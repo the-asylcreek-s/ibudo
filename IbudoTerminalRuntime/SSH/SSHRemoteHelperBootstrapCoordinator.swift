@@ -279,7 +279,7 @@ public final class SSHRemoteHelperBootstrapResult: @unchecked Sendable {
 
 public struct SSHRemoteHelperBootstrapCoordinator: Sendable {
   private let bundleRootURL: URL
-  private let executor: any SSHRemoteHelperProcessExecuting
+  let executor: any SSHRemoteHelperProcessExecuting
   private let randomHex: @Sendable () -> String
   private let diagnosticHandler: @Sendable (SSHRemoteCapabilityDiagnosticEvent) -> Void
 
@@ -326,6 +326,11 @@ public struct SSHRemoteHelperBootstrapCoordinator: Sendable {
       if probe.selfCheck != expected.selfCheck || probe.selfCheckOutput != expected.reuseOutput {
         try await install(selection: selection, expected: expected, nonce: nonce)
       }
+      await installShellIntegrationBestEffort(
+        selection: selection.selection,
+        expected: expected,
+        nonce: nonce
+      )
       let primary = try await startTransport(.primary, expected: expected)
       let filesystem: any SSHRemoteHelperStreamingHandle
       do {
@@ -692,7 +697,7 @@ private struct SSHRemoteHelperProbe {
   }
 }
 
-private struct SSHRemoteHelperExpectation {
+struct SSHRemoteHelperExpectation {
   let appVersion: String
   let platform: SSHRemoteHelperPlatform
   let selfCheck: SSHRemoteHelperSelfCheck
@@ -842,6 +847,13 @@ extension SSHRemoteHelperBootstrapCoordinator {
         *) return 1 ;;
       esac
     }
+    safe_digest() {
+      case "$1" in
+        ????????????????????????????????????????????????????????????????)
+          case "$1" in *[!0-9a-f]*) return 1 ;; *) return 0 ;; esac ;;
+        *) return 1 ;;
+      esac
+    }
     safe_platform() {
       case "$1" in linux-amd64|linux-arm64|darwin-arm64) return 0 ;; *) return 1 ;; esac
     }
@@ -869,6 +881,9 @@ extension SSHRemoteHelperBootstrapCoordinator {
           ibudo-remote)
             valid_helper "$entry" || return 1
             helper_seen=1 ;;
+          ibudo-remote-*)
+            digest=${name#ibudo-remote-}
+            safe_digest "$digest" && valid_helper "$entry" || return 1 ;;
           .ibudo-success)
             valid_marker "$entry" || return 1 ;;
           ibudo-upload-*)

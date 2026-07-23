@@ -96,6 +96,49 @@ extension TerminalRuntimeRegistry {
     generation: SSHCapabilityConnectionGeneration
   ) {
     guard sshRemoteCapabilityGenerations[paneContentID] == generation else { return }
+    recordSSHRemoteCapabilityDiagnosticTrace(diagnosticEvent, paneContentID: paneContentID)
+  }
+
+  internal func recordSSHRemoteCWDTransition(
+    paneContentID: PaneContentID,
+    result: SSHRemoteCWDDiagnosticResult,
+    diagnostic: SSHRemoteCWDDiagnosticCode
+  ) {
+    let entry = entries[paneContentID]
+    traceRecorder?(
+      TerminalRuntimeTraceEvent(
+        name: "terminal.ssh.remote_cwd_operation",
+        workspaceTabID: entry?.workspaceTabID,
+        paneContentID: paneContentID,
+        state: entry?.state ?? .recorded,
+        metadataAttributes: [
+          "pane_kind": PaneKind.sshTerminal.rawValue,
+          "ssh_remote_cwd_operation": SSHRemoteCWDDiagnosticOperation
+            .availabilityTransition.rawValue,
+          "ssh_remote_cwd_result": result.rawValue,
+          "ssh_remote_cwd_shell": SSHRemoteCWDShellCategory.unknown.rawValue,
+          "diagnostic.code": diagnostic.rawValue,
+        ]
+      )
+    )
+  }
+
+  internal func recordOwnedSSHRemoteCapabilityEnd(paneContentID: PaneContentID) {
+    recordSSHRemoteCapabilityDiagnosticTrace(
+      SSHRemoteCapabilityDiagnosticEvent(
+        operation: .sessionTransition,
+        role: nil,
+        state: .ended,
+        result: .ended
+      ),
+      paneContentID: paneContentID
+    )
+  }
+
+  private func recordSSHRemoteCapabilityDiagnosticTrace(
+    _ diagnosticEvent: SSHRemoteCapabilityDiagnosticEvent,
+    paneContentID: PaneContentID
+  ) {
     var attributes = [
       "pane_kind": PaneKind.sshTerminal.rawValue,
       "ssh_capability_operation": diagnosticEvent.operation.rawValue,

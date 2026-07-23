@@ -62,13 +62,16 @@ public struct SSHTerminalPreparationRequest: Equatable, Sendable {
   }
 }
 
-public struct SSHTerminalLaunchRequest: Equatable, Sendable {
+public struct SSHTerminalLaunchRequest: Equatable, Sendable, CustomStringConvertible,
+  CustomDebugStringConvertible, CustomReflectable
+{
   public let workspaceTabID: WorkspaceTabID
   public let paneContentID: PaneContentID
   public let paneIndex: Int
   public let launchIdentity: SSHPaneLaunchIdentity
   public let argv: SSHInvocation
   public let environment: [String: String]
+  let childEnvironment: [String: String]
   public let profileID: String?
   public let effectiveConfiguration: EffectiveTerminalConfiguration?
   public let generation: SSHProcessGeneration
@@ -80,6 +83,7 @@ public struct SSHTerminalLaunchRequest: Equatable, Sendable {
     launchIdentity: SSHPaneLaunchIdentity,
     argv: SSHInvocation,
     environment: [String: String] = [:],
+    childEnvironment: [String: String]? = nil,
     profileID: String? = nil,
     effectiveConfiguration: EffectiveTerminalConfiguration? = nil,
     generation: SSHProcessGeneration
@@ -90,6 +94,7 @@ public struct SSHTerminalLaunchRequest: Equatable, Sendable {
     self.launchIdentity = launchIdentity
     self.argv = argv
     self.environment = environment
+    self.childEnvironment = childEnvironment ?? environment
     self.profileID = profileID
     self.effectiveConfiguration = effectiveConfiguration
     self.generation = generation
@@ -97,20 +102,58 @@ public struct SSHTerminalLaunchRequest: Equatable, Sendable {
 
   init(
     preparation: SSHTerminalPreparationRequest,
-    generation: SSHProcessGeneration
+    generation: SSHProcessGeneration,
+    remoteCWDChannel: SSHRemoteCWDChannel
   ) {
+    let environment = Self.environmentWithoutRemoteCWDChannel(preparation.environment)
+    var childEnvironment = environment
+    childEnvironment[SSHRemoteCWDChannel.environmentName] = remoteCWDChannel.environmentValue
     self.init(
       workspaceTabID: preparation.workspaceTabID,
       paneContentID: preparation.paneContentID,
       paneIndex: preparation.paneIndex,
       launchIdentity: preparation.launchIdentity,
       argv: preparation.argv,
-      environment: preparation.environment,
+      environment: environment,
+      childEnvironment: childEnvironment,
       profileID: preparation.profileID,
       effectiveConfiguration: preparation.effectiveConfiguration,
       generation: generation
     )
   }
+
+  static func environmentWithoutRemoteCWDChannel(
+    _ environment: [String: String]
+  ) -> [String: String] {
+    var environment = environment
+    environment[SSHRemoteCWDChannel.environmentName] = nil
+    return environment
+  }
+
+  public var description: String {
+    "SSHTerminalLaunchRequest(paneContentID: \(paneContentID), paneIndex: \(paneIndex), generation: \(generation))"
+  }
+
+  public var debugDescription: String { description }
+
+  public var customMirror: Mirror {
+    Mirror(
+      self,
+      children: [
+        "paneContentID": paneContentID,
+        "paneIndex": paneIndex,
+        "generation": generation,
+      ],
+      displayStyle: .struct
+    )
+  }
+}
+
+struct SSHRemoteCWDProcessBinding: Sendable {
+  let processGeneration: SSHProcessGeneration
+  let channel: SSHRemoteCWDChannel
+  let launchIdentity: SSHPaneLaunchIdentity
+  let capabilityEnvironment: [String: String]
 }
 
 public enum TerminalAdapterPrepareResult: Equatable, Sendable {
@@ -617,6 +660,34 @@ public struct TerminalRuntimeTraceEvent: Equatable, Sendable {
     }
     return attributes
   }
+}
+
+public enum SSHRemoteCWDDiagnosticOperation: String, CaseIterable, Sendable {
+  case reportTransition = "report_transition"
+  case availabilityTransition = "availability_transition"
+}
+
+public enum SSHRemoteCWDDiagnosticResult: String, CaseIterable, Sendable {
+  case available
+  case unavailable
+}
+
+public enum SSHRemoteCWDDiagnosticCode: String, CaseIterable, Sendable {
+  case accepted
+  case currentInvalid = "current_invalid"
+  case staleInput = "stale_input"
+  case cleared
+}
+
+public enum SSHRemoteCWDShellCategory: String, CaseIterable, Sendable {
+  case bash
+  case zsh
+  case unknown
+}
+
+public enum SSHRemoteCWDDiagnosticLimits {
+  public static let maximumCount = 64
+  public static let maximumDurationMilliseconds = 60_000
 }
 
 public typealias TerminalRuntimeTraceRecorder = @MainActor (TerminalRuntimeTraceEvent) -> Void

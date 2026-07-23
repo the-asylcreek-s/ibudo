@@ -296,6 +296,94 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     XCTAssertEqual(draft.context.cwd, "/tmp/focused/pane")
   }
 
+  func testSSHActivityFallbackSanitizesOnlyFieldsSourcedFromSSH() {
+    let sshResolved = ResolvedTerminalContextSnapshot(
+      workspaceID: "workspace",
+      workspaceTabID: "tab",
+      paneContentID: "ssh-fallback",
+      paneKind: .sshTerminal,
+      resolvedAt: Date()
+    )
+    let sshFallback = TerminalLikeActionContext(
+      id: "ssh-fallback",
+      sourcePaneTitle: "private-ssh-title",
+      localCWD: "/private/ssh/local",
+      remoteCWD: "/private/ssh/remote",
+      resolvedTerminalContext: sshResolved
+    )
+    let localTarget = PaneActionContext(
+      id: "browser",
+      index: 1,
+      kind: .browser,
+      title: "Browser",
+      localCWD: "/safe/browser/local"
+    )
+    let localDraft = ActivityLaunchRecorder.draft(
+      forUnavailableActionID: "browser.reload",
+      reason: "blocked",
+      diagnosticCode: "blocked",
+      context: ActionContextSnapshot(
+        selectedPane: localTarget,
+        deliveryTargetPane: localTarget,
+        lastTerminalLikePane: sshFallback
+      )
+    )
+
+    XCTAssertEqual(localDraft.context.paneKind, .browser)
+    XCTAssertEqual(localDraft.context.paneTitle, "Browser")
+    XCTAssertEqual(localDraft.context.cwd, "/safe/browser/local")
+    XCTAssertNil(localDraft.context.remoteContext)
+
+    let remoteTarget = PaneActionContext(
+      id: "browser",
+      index: 1,
+      kind: .browser,
+      title: "Browser",
+      remoteCWD: "/safe/browser/remote"
+    )
+    let remoteDraft = ActivityLaunchRecorder.draft(
+      forUnavailableActionID: "browser.reload",
+      reason: "blocked",
+      diagnosticCode: "blocked",
+      context: ActionContextSnapshot(
+        selectedPane: remoteTarget,
+        deliveryTargetPane: remoteTarget,
+        lastTerminalLikePane: sshFallback
+      )
+    )
+
+    XCTAssertNil(remoteDraft.context.cwd)
+    XCTAssertEqual(remoteDraft.context.remoteContext, "/safe/browser/remote")
+
+    let sshTarget = PaneActionContext(
+      id: "ssh",
+      index: 2,
+      kind: .sshTerminal,
+      title: "private-ssh-title",
+      localCWD: "/private/ssh/local",
+      remoteCWD: "/private/ssh/remote",
+      resolvedTerminalContext: sshResolved
+    )
+    let sshDraft = ActivityLaunchRecorder.draft(
+      forUnavailableActionID: "terminal.clear",
+      reason: "blocked",
+      diagnosticCode: "blocked",
+      context: ActionContextSnapshot(
+        selectedPane: sshTarget,
+        deliveryTargetPane: sshTarget,
+        lastTerminalLikePane: sshFallback,
+        repo: RepoActionContext(root: "/private/repo", branch: "private")
+      )
+    )
+
+    XCTAssertEqual(sshDraft.context.paneKind, .sshTerminal)
+    XCTAssertNil(sshDraft.context.paneTitle)
+    XCTAssertNil(sshDraft.context.cwd)
+    XCTAssertNil(sshDraft.context.repoPath)
+    XCTAssertNil(sshDraft.context.hostAlias)
+    XCTAssertNil(sshDraft.context.remoteContext)
+  }
+
   func testActionContextSnapshotFallsBackToLastTerminalLikeRemoteContext() {
     let fallbackPane = TerminalLikeActionContext(
       id: "fallback-pane",

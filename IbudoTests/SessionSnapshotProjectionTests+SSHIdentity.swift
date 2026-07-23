@@ -132,6 +132,22 @@ extension SessionSnapshotProjectionTests {
       "path": "SSH_REMOTE_CAPABILITY_LIVE_REPORTED_PATH_SENTINEL",
       "trust": "reported",
     ]
+    let remoteCWDLegacySentinels = [
+      "channel": "SSH_REMOTE_CWD_LEGACY_CHANNEL_SENTINEL",
+      "locator": "SSH_REMOTE_CWD_LEGACY_LOCATOR_SENTINEL",
+      "reporter": "SSH_REMOTE_CWD_LEGACY_REPORTER_SENTINEL",
+      "sequence": "SSH_REMOTE_CWD_LEGACY_SEQUENCE_SENTINEL",
+      "capability": "SSH_REMOTE_CWD_LEGACY_CAPABILITY_SENTINEL",
+      "session": "SSH_REMOTE_CWD_LEGACY_SESSION_SENTINEL",
+      "ingress": "SSH_REMOTE_CWD_LEGACY_INGRESS_SENTINEL",
+      "availability": "SSH_REMOTE_CWD_LEGACY_AVAILABILITY_SENTINEL",
+      "validation": "SSH_REMOTE_CWD_LEGACY_VALIDATION_SENTINEL",
+      "frame": "SSH_REMOTE_CWD_LEGACY_FRAME_SENTINEL",
+      "payload": "SSH_REMOTE_CWD_LEGACY_PAYLOAD_SENTINEL",
+    ]
+    for (key, sentinel) in remoteCWDLegacySentinels {
+      restorationContext[key] = sentinel
+    }
     restorationObject["sshTerminalContext"] = restorationContext
     let restorationData = try JSONSerialization.data(withJSONObject: restorationObject)
     let restoredPayload = try sshProjectionDecoder().decode(
@@ -139,7 +155,7 @@ extension SessionSnapshotProjectionTests {
       from: restorationData
     )
     let restoredJSON = String(decoding: try JSONEncoder().encode(restoredPayload), as: UTF8.self)
-    for sentinel in Array(liveSentinels.values) + [
+    for sentinel in Array(liveSentinels.values) + Array(remoteCWDLegacySentinels.values) + [
       "SSH_REMOTE_CAPABILITY_LIVE_REPORTED_AUTHORITY_SENTINEL",
       "SSH_REMOTE_CAPABILITY_LIVE_REPORTED_PATH_SENTINEL",
     ] {

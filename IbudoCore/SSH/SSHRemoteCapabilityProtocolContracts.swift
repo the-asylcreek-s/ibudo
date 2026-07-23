@@ -15,6 +15,74 @@ public enum SSHRemoteCapabilityProtocolLimits {
   public static let handshakeByteCount = 32
 }
 
+public enum RemoteCapabilityStrictJSON {
+  public static func hasDuplicateTopLevelKeys(_ data: Data) throws -> Bool {
+    let bytes = [UInt8](data)
+    var seenKeys: Set<String> = []
+    var objectDepth = 0
+    var arrayDepth = 0
+    var index = 0
+    while index < bytes.count {
+      switch bytes[index] {
+      case 0x7b:
+        objectDepth += 1
+        index += 1
+      case 0x7d:
+        objectDepth -= 1
+        index += 1
+      case 0x5b:
+        arrayDepth += 1
+        index += 1
+      case 0x5d:
+        arrayDepth -= 1
+        index += 1
+      case 0x22:
+        let start = index
+        let end = try jsonStringEnd(in: bytes, startingAt: start)
+        if objectDepth == 1, arrayDepth == 0,
+          previousNonWhitespaceByte(in: bytes, before: start).map({ $0 == 0x7b || $0 == 0x2c })
+            == true,
+          nextNonWhitespaceByte(in: bytes, after: end) == 0x3a
+        {
+          let key = try JSONDecoder().decode(String.self, from: Data(bytes[start...end]))
+          guard seenKeys.insert(key).inserted else { return true }
+        }
+        index = end + 1
+      default: index += 1
+      }
+    }
+    return false
+  }
+
+  private static func jsonStringEnd(in bytes: [UInt8], startingAt start: Int) throws -> Int {
+    var index = start + 1
+    while index < bytes.count {
+      if bytes[index] == 0x5c {
+        index += 2
+      } else if bytes[index] == 0x22 {
+        return index
+      } else {
+        index += 1
+      }
+    }
+    throw RemoteCapabilityFrameValidationError.malformedFrame
+  }
+
+  private static func previousNonWhitespaceByte(in bytes: [UInt8], before index: Int) -> UInt8? {
+    guard index > 0 else { return nil }
+    return bytes[..<index].reversed().first(where: { !isWhitespace($0) })
+  }
+
+  private static func nextNonWhitespaceByte(in bytes: [UInt8], after index: Int) -> UInt8? {
+    guard index + 1 < bytes.count else { return nil }
+    return bytes[(index + 1)...].first(where: { !isWhitespace($0) })
+  }
+
+  private static func isWhitespace(_ byte: UInt8) -> Bool {
+    byte == 0x20 || byte == 0x09 || byte == 0x0a || byte == 0x0d
+  }
+}
+
 public enum SSHRemoteHelperCapability: String, Sendable, Codable, Equatable, Hashable,
   CaseIterable
 {

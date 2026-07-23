@@ -33,6 +33,7 @@ public struct SSHArgvBuilder: Sendable, Equatable {
       arguments.append(contentsOf: ["-o", option.argumentValue])
     }
 
+    arguments.append(contentsOf: ["-o", "SendEnv=\(SSHRemoteCWDChannel.environmentName)"])
     arguments.append(intent.rawHost)
 
     return SSHInvocation(executable: executablePath, arguments: arguments)
@@ -66,6 +67,7 @@ public struct SSHArgvBuilder: Sendable, Equatable {
       arguments.append(contentsOf: ["-o", "SendEnv=LC_CTYPE"])
     }
     appendSupportedOptions(snapshot.supportedOptions, to: &arguments)
+    arguments.append(contentsOf: ["-o", "SendEnv=\(SSHRemoteCWDChannel.environmentName)"])
     arguments.append(snapshot.address)
     return SSHInvocation(executable: executablePath, arguments: arguments)
   }

@@ -322,7 +322,7 @@ public enum TerminalContextResolver {
   private static func sshProvider(
     from context: SSHTerminalPaneContext?
   ) -> SSHTerminalContextProviderSnapshot {
-    guard let remoteCWD = context?.effectiveRemoteCWD else {
+    guard let remoteCWD = context?.trustedReportedRemoteCWD else {
       return SSHTerminalContextProviderSnapshot(
         status: .unavailable,
         unavailableReasons: [.noRemoteCWD]
@@ -352,11 +352,15 @@ public enum TerminalContextResolver {
     ]
   }
 
-  private static func toolContexts(_ providers: ToolContextProviding...) -> [TerminalToolContextSnapshot] {
+  private static func toolContexts(_ providers: ToolContextProviding...)
+    -> [TerminalToolContextSnapshot]
+  {
     providers.compactMap(\.toolContext)
   }
 
-  private static func capabilities(_ providers: CapabilityProviding...) -> [TerminalContextCapability] {
+  private static func capabilities(_ providers: CapabilityProviding...)
+    -> [TerminalContextCapability]
+  {
     providers.flatMap(\.capabilities).deduplicated()
   }
 
@@ -392,25 +396,30 @@ private protocol UnavailableReasonProviding {
 }
 
 extension ShellTerminalContextProviderSnapshot:
-  ToolContextProviding, CapabilityProviding, UnavailableReasonProviding {}
+  ToolContextProviding, CapabilityProviding, UnavailableReasonProviding
+{}
 extension RequestedCWDTerminalContextProviderSnapshot:
-  ToolContextProviding, CapabilityProviding, UnavailableReasonProviding {}
+  ToolContextProviding, CapabilityProviding, UnavailableReasonProviding
+{}
 extension SSHTerminalContextProviderSnapshot:
-  ToolContextProviding, CapabilityProviding, UnavailableReasonProviding {}
+  ToolContextProviding, CapabilityProviding, UnavailableReasonProviding
+{}
 extension TmuxTerminalContextProviderSnapshot:
-  ToolContextProviding, CapabilityProviding, UnavailableReasonProviding {}
+  ToolContextProviding, CapabilityProviding, UnavailableReasonProviding
+{}
 extension NvimTerminalContextProviderSnapshot:
-  ToolContextProviding, CapabilityProviding, UnavailableReasonProviding {}
+  ToolContextProviding, CapabilityProviding, UnavailableReasonProviding
+{}
 
-private extension Array where Element: Hashable {
-  func deduplicated() -> [Element] {
+extension Array where Element: Hashable {
+  fileprivate func deduplicated() -> [Element] {
     var seen = Set<Element>()
     return filter { seen.insert($0).inserted }
   }
 }
 
-private extension String {
-  var isAbsoluteLocalPath: Bool {
+extension String {
+  fileprivate var isAbsoluteLocalPath: Bool {
     hasPrefix("/") && !trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 }

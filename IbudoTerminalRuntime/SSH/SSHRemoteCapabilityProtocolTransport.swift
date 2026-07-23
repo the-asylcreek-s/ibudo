@@ -7,6 +7,7 @@ public enum SSHRemoteCapabilityTransportError: Error, Sendable, Equatable {
   case preHandshakeUnavailable
   case protocolMismatch
   case transportClosed
+  case configurationInProgress
 }
 
 public actor SSHRemoteCapabilityProtocolTransport {
@@ -15,12 +16,34 @@ public actor SSHRemoteCapabilityProtocolTransport {
 
   private struct PendingRequest {
     let channel: RemoteCapabilityChannel
+    let deadlineFailureClosesTransport: Bool
     let continuation: CheckedContinuation<RemoteCapabilityFrame, Error>
   }
 
   private struct OutboundFrame {
     let data: Data
     let token: RemoteCapabilityQueueToken
+  }
+
+  private struct BufferedRemoteCWDEvent {
+    let event: SSHRemoteCWDHelperEvent
+    let rawWireByteCount: Int
+  }
+
+  private struct ActiveRemoteCWDConfiguration {
+    let generation: UInt64
+    let eventHandler: @Sendable (SSHRemoteCWDHelperEvent) async -> Void
+    let failureHandler: @Sendable () async -> Void
+  }
+
+  private struct CandidateRemoteCWDConfiguration {
+    let token: UUID
+    let eventHandler: @Sendable (SSHRemoteCWDHelperEvent) async -> Void
+    let failureHandler: @Sendable () async -> Void
+    let configurationHandler: @Sendable (UInt64) async -> Void
+    var committedGeneration: UInt64?
+    var bufferedEvents: [BufferedRemoteCWDEvent]
+    var bufferedBytes: Int
   }
 
   private let paneContentID: PaneContentID
@@ -44,6 +67,11 @@ public actor SSHRemoteCapabilityProtocolTransport {
   private var started = false
   private var controlBurst = 0
   private var releasedSecretWasZeroed = false
+  private var activeRemoteCWDConfiguration: ActiveRemoteCWDConfiguration?
+  private var candidateRemoteCWDConfiguration: CandidateRemoteCWDConfiguration?
+  private var ignoredLateResponseIDs: Set<RemoteCapabilityRequestID> = []
+  private var remoteCWDEventRequestIDs: Set<RemoteCapabilityRequestID> = []
+  private var remoteCWDEventRequestIDOrder: [RemoteCapabilityRequestID] = []
 
   public init(
     paneContentID: PaneContentID,
@@ -184,13 +212,84 @@ public actor SSHRemoteCapabilityProtocolTransport {
     payload: Data,
     deadline: Duration = .seconds(30)
   ) async throws -> RemoteCapabilityFrame {
-    try await request(
+    guard channel != .remoteTool else {
+      throw RemoteCapabilityFrameValidationError.channelNotAllowed
+    }
+    return try await request(
       channel: channel,
       requestID: requestID,
       payload: payload,
       deadline: deadline,
-      requiresCurrentGeneration: true
+      requiresCurrentGeneration: true,
+      deadlineFailureClosesTransport: true
     )
+  }
+
+  public func configureRemoteCWD(
+    channel: SSHRemoteCWDChannel,
+    eventHandler: @escaping @Sendable (SSHRemoteCWDHelperEvent) async -> Void,
+    failureHandler: @escaping @Sendable () async -> Void = {},
+    configurationHandler: @escaping @Sendable (UInt64) async -> Void = { _ in },
+    deadline: Duration = .seconds(10)
+  ) async throws -> UInt64 {
+    guard transport == .primary else {
+      throw RemoteCapabilityFrameValidationError.channelNotAllowed
+    }
+    guard candidateRemoteCWDConfiguration == nil else {
+      throw SSHRemoteCapabilityTransportError.configurationInProgress
+    }
+    let token = UUID()
+    candidateRemoteCWDConfiguration = CandidateRemoteCWDConfiguration(
+      token: token,
+      eventHandler: eventHandler,
+      failureHandler: failureHandler,
+      configurationHandler: configurationHandler,
+      committedGeneration: nil,
+      bufferedEvents: [],
+      bufferedBytes: 0
+    )
+    do {
+      struct Configuration: Encodable {
+        let method = "control.configure_remote_cwd"
+        let channel: String
+      }
+      let response = try await request(
+        channel: .control,
+        requestID: try RemoteCapabilityRequestID("control-configure-cwd-\(UUID().uuidString)"),
+        payload: try JSONEncoder().encode(
+          Configuration(channel: channel.environmentValue)
+        ),
+        deadline: deadline,
+        requiresCurrentGeneration: true,
+        deadlineFailureClosesTransport: false
+      )
+      guard response.messageKind == .response,
+        let generation = try Self.configuredRemoteCWDGeneration(response.payload),
+        var candidate = candidateRemoteCWDConfiguration,
+        candidate.token == token
+      else {
+        throw RemoteCapabilityFrameValidationError.malformedFrame
+      }
+      candidate.committedGeneration = generation
+      candidateRemoteCWDConfiguration = candidate
+      activeRemoteCWDConfiguration = ActiveRemoteCWDConfiguration(
+        generation: generation,
+        eventHandler: candidate.eventHandler,
+        failureHandler: candidate.failureHandler
+      )
+      await candidate.configurationHandler(generation)
+      guard await drainCandidateRemoteCWDEvents(token: token, generation: generation) else {
+        throw RemoteCapabilityFrameValidationError.malformedFrame
+      }
+      guard candidateRemoteCWDConfiguration?.token == token else {
+        throw SSHRemoteCapabilityTransportError.transportClosed
+      }
+      candidateRemoteCWDConfiguration = nil
+      return generation
+    } catch {
+      await failRemoteCWDConfiguration(token: token)
+      throw error
+    }
   }
 
   private func request(
@@ -198,7 +297,8 @@ public actor SSHRemoteCapabilityProtocolTransport {
     requestID: RemoteCapabilityRequestID,
     payload: Data,
     deadline: Duration,
-    requiresCurrentGeneration: Bool
+    requiresCurrentGeneration: Bool,
+    deadlineFailureClosesTransport: Bool = true
   ) async throws -> RemoteCapabilityFrame {
     guard !requiresCurrentGeneration || !generation.isEnded else {
       close(with: RemoteCapabilityFrameValidationError.staleGeneration)
@@ -233,7 +333,11 @@ public actor SSHRemoteCapabilityProtocolTransport {
     }
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
-        pending[requestID] = PendingRequest(channel: channel, continuation: continuation)
+        pending[requestID] = PendingRequest(
+          channel: channel,
+          deadlineFailureClosesTransport: deadlineFailureClosesTransport,
+          continuation: continuation
+        )
         queues[channel, default: []].append(OutboundFrame(data: data, token: token))
         deadlineTasks[requestID] = Task { [weak self] in
           try? await Task.sleep(for: deadline)
@@ -252,6 +356,10 @@ public actor SSHRemoteCapabilityProtocolTransport {
     deadlineTasks.removeValue(forKey: requestID)?.cancel()
     validator.cancel(requestID: requestID)
     request.continuation.resume(throwing: CancellationError())
+    guard request.deadlineFailureClosesTransport else {
+      ignoredLateResponseIDs.insert(requestID)
+      return
+    }
     let cancellation = RemoteCapabilityFrame(
       protocolVersion: 1,
       channel: request.channel,
@@ -339,7 +447,7 @@ public actor SSHRemoteCapabilityProtocolTransport {
         while let newline = input.firstIndex(of: 0x0A) {
           let line = Data(input[...newline])
           input.removeSubrange(...newline)
-          try receive(line)
+          try await receive(line)
         }
         guard input.count <= SSHRemoteCapabilityProtocolLimits.maximumUndecodedInputBytes,
           input.count <= SSHRemoteCapabilityProtocolLimits.maximumFrameBytes
@@ -356,8 +464,28 @@ public actor SSHRemoteCapabilityProtocolTransport {
     }
   }
 
-  private func receive(_ line: Data) throws {
+  private func receive(_ line: Data) async throws {
+    if try RemoteCapabilityStrictJSON.hasDuplicateTopLevelKeys(Data(line.dropLast())),
+      let object = try? JSONSerialization.jsonObject(with: line.dropLast()) as? [String: Any],
+      object["messageKind"] as? String == RemoteCapabilityMessageKind.event.rawValue,
+      object["channel"] as? String == RemoteCapabilityChannel.remoteTool.rawValue
+    {
+      await disableRemoteCWD()
+      return
+    }
     let frame = try Self.decodeStrict(RemoteCapabilityFrame.self, line: line)
+    if frame.messageKind == .event {
+      await receiveRemoteCWDEvent(frame, rawWireByteCount: line.count)
+      return
+    }
+    if frame.protocolVersion == 1,
+      frame.channel == .control,
+      frame.sequence == 1,
+      frame.messageKind == .response || frame.messageKind == .error,
+      ignoredLateResponseIDs.remove(frame.requestID) != nil
+    {
+      return
+    }
     if let error = validator.accept(
       frame,
       rawWireByteCount: line.count,
@@ -384,6 +512,114 @@ public actor SSHRemoteCapabilityProtocolTransport {
     deadlineTasks.removeValue(forKey: frame.requestID)?.cancel()
     validator.complete(requestID: frame.requestID)
     request.continuation.resume(returning: frame)
+  }
+
+  private func receiveRemoteCWDEvent(
+    _ frame: RemoteCapabilityFrame,
+    rawWireByteCount: Int
+  ) async {
+    guard transport == .primary,
+      frame.protocolVersion == 1,
+      frame.channel == .remoteTool,
+      frame.sequence == 0,
+      rawWireByteCount > 0,
+      rawWireByteCount <= SSHRemoteCapabilityProtocolLimits.maximumFrameBytes,
+      Self.isRemoteCWDEventRequestID(frame.requestID),
+      let event = try? SSHRemoteCWDHelperEvent.decodePayload(frame.payload),
+      activeRemoteCWDConfiguration != nil || candidateRemoteCWDConfiguration != nil
+    else {
+      await disableRemoteCWD()
+      return
+    }
+    if remoteCWDEventRequestIDs.contains(frame.requestID) { return }
+    if remoteCWDEventRequestIDOrder.count
+      == SSHRemoteCapabilityProtocolLimits.maximumTrackedRequestIDs
+    {
+      remoteCWDEventRequestIDs.remove(remoteCWDEventRequestIDOrder.removeFirst())
+    }
+    remoteCWDEventRequestIDs.insert(frame.requestID)
+    remoteCWDEventRequestIDOrder.append(frame.requestID)
+    if let candidate = candidateRemoteCWDConfiguration {
+      if candidate.committedGeneration == nil,
+        let active = activeRemoteCWDConfiguration,
+        event.configurationGeneration == active.generation
+      {
+        await active.eventHandler(event)
+        return
+      }
+      if let committedGeneration = candidate.committedGeneration,
+        event.configurationGeneration != committedGeneration
+      {
+        return
+      }
+      guard
+        bufferCandidateRemoteCWDEvent(
+          event, rawWireByteCount: rawWireByteCount, token: candidate.token)
+      else {
+        await disableRemoteCWD()
+        return
+      }
+      return
+    }
+    guard let active = activeRemoteCWDConfiguration,
+      event.configurationGeneration == active.generation
+    else {
+      return
+    }
+    await active.eventHandler(event)
+  }
+
+  private func disableRemoteCWD() async {
+    let failureHandler =
+      candidateRemoteCWDConfiguration?.failureHandler
+      ?? activeRemoteCWDConfiguration?.failureHandler
+    discardRemoteCWD()
+    await failureHandler?()
+  }
+
+  private func failRemoteCWDConfiguration(token: UUID) async {
+    guard candidateRemoteCWDConfiguration?.token == token else { return }
+    await disableRemoteCWD()
+  }
+
+  private func bufferCandidateRemoteCWDEvent(
+    _ event: SSHRemoteCWDHelperEvent,
+    rawWireByteCount: Int,
+    token: UUID
+  ) -> Bool {
+    guard var candidate = candidateRemoteCWDConfiguration,
+      candidate.token == token,
+      candidate.bufferedEvents.count
+        < SSHRemoteCapabilityProtocolLimits.maximumQueuedFramesPerChannel,
+      candidate.bufferedBytes + rawWireByteCount
+        <= SSHRemoteCapabilityProtocolLimits.maximumQueuedBytesPerChannel
+    else {
+      return false
+    }
+    candidate.bufferedEvents.append(
+      BufferedRemoteCWDEvent(event: event, rawWireByteCount: rawWireByteCount))
+    candidate.bufferedBytes += rawWireByteCount
+    candidateRemoteCWDConfiguration = candidate
+    return true
+  }
+
+  private func drainCandidateRemoteCWDEvents(token: UUID, generation: UInt64) async -> Bool {
+    while var candidate = candidateRemoteCWDConfiguration,
+      candidate.token == token,
+      !candidate.bufferedEvents.isEmpty
+    {
+      let buffered = candidate.bufferedEvents.removeFirst()
+      candidate.bufferedBytes -= buffered.rawWireByteCount
+      candidateRemoteCWDConfiguration = candidate
+      guard buffered.event.configurationGeneration == generation else { continue }
+      await candidate.eventHandler(buffered.event)
+    }
+    return candidateRemoteCWDConfiguration?.token == token
+  }
+
+  private func discardRemoteCWD() {
+    activeRemoteCWDConfiguration = nil
+    candidateRemoteCWDConfiguration = nil
   }
 
   private func enqueueUnsupportedMethod(for request: RemoteCapabilityFrame) throws {
@@ -464,8 +700,16 @@ public actor SSHRemoteCapabilityProtocolTransport {
   }
 
   private func deadlineExpired(_ requestID: RemoteCapabilityRequestID) {
-    guard pending[requestID] != nil else { return }
-    close(with: RemoteCapabilityFrameValidationError.deadline)
+    guard let request = pending[requestID] else { return }
+    guard !request.deadlineFailureClosesTransport else {
+      close(with: RemoteCapabilityFrameValidationError.deadline)
+      return
+    }
+    pending[requestID] = nil
+    deadlineTasks[requestID] = nil
+    validator.complete(requestID: requestID)
+    ignoredLateResponseIDs.insert(requestID)
+    request.continuation.resume(throwing: RemoteCapabilityFrameValidationError.deadline)
   }
 
   private func close(with error: Error) {
@@ -480,6 +724,7 @@ public actor SSHRemoteCapabilityProtocolTransport {
     for request in pending.values { request.continuation.resume(throwing: error) }
     pending.removeAll()
     queues.removeAll()
+    discardRemoteCWD()
     releaseHandshakeMaterial()
     io.cancel()
     for waiter in closureWaiters { waiter.resume(returning: diagnostic) }
@@ -537,6 +782,9 @@ public actor SSHRemoteCapabilityProtocolTransport {
       throw RemoteCapabilityFrameValidationError.oversizedFrame
     }
     let body = line.dropLast()
+    guard try !RemoteCapabilityStrictJSON.hasDuplicateTopLevelKeys(Data(body)) else {
+      throw RemoteCapabilityFrameValidationError.malformedFrame
+    }
     guard let object = try JSONSerialization.jsonObject(with: body) as? [String: Any] else {
       throw RemoteCapabilityFrameValidationError.malformedFrame
     }
@@ -557,6 +805,31 @@ public actor SSHRemoteCapabilityProtocolTransport {
     } catch {
       throw RemoteCapabilityFrameValidationError.malformedFrame
     }
+  }
+
+  private static func isRemoteCWDEventRequestID(_ requestID: RemoteCapabilityRequestID) -> Bool {
+    let value = requestID.rawValue
+    guard value.utf8.count == 36, value.hasPrefix("cwd-") else { return false }
+    return value.dropFirst(4).utf8.allSatisfy { byte in
+      (48...57).contains(byte) || (97...102).contains(byte)
+    }
+  }
+
+  private static func configuredRemoteCWDGeneration(_ payload: Data) throws -> UInt64? {
+    struct Response: Decodable {
+      let status: String
+      let configurationGeneration: UInt64
+    }
+    guard try !RemoteCapabilityStrictJSON.hasDuplicateTopLevelKeys(payload),
+      let object = try JSONSerialization.jsonObject(with: payload) as? [String: Any],
+      Set(object.keys) == ["status", "configurationGeneration"],
+      let response = try? JSONDecoder().decode(Response.self, from: payload),
+      response.status == "configured",
+      response.configurationGeneration > 0
+    else {
+      return nil
+    }
+    return response.configurationGeneration
   }
 
   private static func secureRandomBytes(_ count: Int) -> Data {

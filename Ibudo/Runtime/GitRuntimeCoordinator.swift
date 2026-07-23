@@ -317,18 +317,22 @@ final class GitRuntimeCoordinator {
     resolvedContext: GitFocusedRepoContext?
   ) -> ActivityEventContext {
     let pane = actionContext.lastTerminalLikePane
-    return ActivityEventContext(
-      workspaceID: resolvedContext?.workspaceID ?? actionContext.workspace?.id,
-      workspaceTabID: resolvedContext?.workspaceTabID ?? actionContext.workspaceTab?.id,
-      paneID: resolvedContext?.sourcePaneContentID ?? pane?.id,
-      paneIndexAtCreation: pane?.sourcePaneIndex,
-      paneTitle: pane?.sourcePaneTitle,
-      cwd: resolvedContext.map { boundedGitPath($0.localCWD) }
-        ?? pane?.resolvedTerminalContext?.localCWD.map(boundedGitPath),
-      repoPath: resolvedContext.map { boundedGitPath($0.repoRoot) },
-      remoteContext: pane?.remoteCWD.map(boundedRemotePath),
-      scopeType: .panel,
-      scopeID: PanelModeID.git.rawValue
+    let paneKind = pane?.resolvedTerminalContext?.paneKind
+    return SSHActivityContextPrivacy.sanitize(
+      ActivityEventContext(
+        workspaceID: resolvedContext?.workspaceID ?? actionContext.workspace?.id,
+        workspaceTabID: resolvedContext?.workspaceTabID ?? actionContext.workspaceTab?.id,
+        paneID: resolvedContext?.sourcePaneContentID ?? pane?.id,
+        paneIndexAtCreation: pane?.sourcePaneIndex,
+        paneKind: paneKind,
+        paneTitle: pane?.sourcePaneTitle,
+        cwd: resolvedContext.map { boundedGitPath($0.localCWD) }
+          ?? pane?.resolvedTerminalContext?.localCWD.map(boundedGitPath),
+        repoPath: resolvedContext.map { boundedGitPath($0.repoRoot) },
+        remoteContext: pane?.remoteCWD.map(boundedRemotePath),
+        scopeType: .panel,
+        scopeID: PanelModeID.git.rawValue
+      )
     )
   }
 

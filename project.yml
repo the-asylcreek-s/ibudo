@@ -475,9 +475,13 @@ targets:
           - SSHCredentialPrivacyAcceptanceTests.swift
           - SSHCredentialProductionCompositionIntegrationTests.swift
           - SSHCredentialRuntimeCompositionTests.swift
+          - SSHRemoteCWDStatusBarTests.swift
+          - SSHRemoteCWDCompositionBindingTests.swift
+          - SSHRemoteCWDRuntimeIntegrationTests.swift
           - DiffRendererBundleWebKitTests.swift
           - DiffRendererBridgeWebKitTests.swift
           - RuntimeLaunchBootstrapGitChangesIdentityTests.swift
+          - RuntimeLaunchBootstrapGitSSHPrivacyTests.swift
           - SSHSecretInsertionPrivacyAcceptanceTests.swift
           - SSHSecretInsertionProductionCompositionIntegrationTests.swift
           - SSHSecretInsertionSignedHostAcceptanceTests.swift
@@ -588,6 +592,8 @@ targets:
           - SSHRemoteCapabilityConfigRaceOpenSSHAcceptanceTests.swift
           - SSHRemoteCapabilityOpenSSHAcceptanceTests.swift
           - SSHRemoteCapabilityRegistryOpenSSHAcceptanceTests.swift
+          - SSHRemoteCWDOpenSSHAcceptanceTests.swift
+          - SSHRemoteCWDReceiptDelayProxyTests.swift
           - StorageLaunchBootstrapTests.swift
           - TerminalConfigReloadCoordinatorTests.swift
           - TerminalMetadataCoordinatorTests.swift
@@ -598,6 +604,13 @@ targets:
           - TestSupport/SSHRemoteCapabilityAcceptanceFixture.swift
           - TestSupport/SSHRemoteCapabilityProcessEvidence.swift
           - TestSupport/SSHRemoteCapabilityRecordingExecutor.swift
+          - TestSupport/SSHRemoteCWDAcceptanceFixture.swift
+          - TestSupport/SSHRemoteCWDAcceptancePrivacy.swift
+          - TestSupport/SSHRemoteCWDAcceptanceRestore.swift
+          - TestSupport/SSHRemoteCWDAcceptanceRuntimeSupport.swift
+          - TestSupport/SSHRemoteCWDAcceptanceTerminal.swift
+          - TestSupport/SSHRemoteCWDInteractiveProcess.swift
+          - TestSupport/SSHRemoteCWDReceiptDelayProxy.swift
           - TerminalRuntime/TerminalMetadataAppHostTests.swift
           - TerminalRuntime/TerminalRuntimeFocusAttachmentTests.swift
           - TerminalRuntime/TerminalRuntimeClosePolicyTests.swift
@@ -717,6 +730,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapFilePreviewTests+LoadLifecycle.swift
       - IbudoTests/RuntimeLaunchBootstrapFilePreviewTests+Watching.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitSSHPrivacyTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+MutationsAndCommit.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+RefreshAndPanel.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+StaleResultsAndFailures.swift
@@ -762,6 +776,9 @@ targets:
       - IbudoTests/IbudoAppDispatchSupportSessionPersistenceTests.swift
       - IbudoTests/SSH09RuntimeIntegrationTests.swift
       - IbudoTests/SSHRemoteCapabilityRuntimeIntegrationTests.swift
+      - IbudoTests/SSHRemoteCWDStatusBarTests.swift
+      - IbudoTests/SSHRemoteCWDCompositionBindingTests.swift
+      - IbudoTests/SSHRemoteCWDRuntimeIntegrationTests.swift
       - IbudoTests/SSHSecretInsertionRuntimeCompositionTests.swift
       - IbudoTests/SSHProfilesRuntimeIntegrationTests.swift
       - IbudoTests/SSHProfilesRuntimeIntegrationTests+AppShell.swift
@@ -870,9 +887,18 @@ targets:
       - IbudoTests/SSHRemoteCapabilityConfigRaceOpenSSHAcceptanceTests.swift
       - IbudoTests/SSHRemoteCapabilityOpenSSHAcceptanceTests.swift
       - IbudoTests/SSHRemoteCapabilityRegistryOpenSSHAcceptanceTests.swift
+      - IbudoTests/SSHRemoteCWDOpenSSHAcceptanceTests.swift
+      - IbudoTests/SSHRemoteCWDReceiptDelayProxyTests.swift
       - IbudoTests/TestSupport/SSHOpenSSHFixture.swift
       - IbudoTests/TestSupport/SSHOpenSSHAcceptanceSupport.swift
       - IbudoTests/TestSupport/SSHRemoteCapabilityAcceptanceFixture.swift
+      - IbudoTests/TestSupport/SSHRemoteCWDAcceptanceFixture.swift
+      - IbudoTests/TestSupport/SSHRemoteCWDAcceptancePrivacy.swift
+      - IbudoTests/TestSupport/SSHRemoteCWDAcceptanceRestore.swift
+      - IbudoTests/TestSupport/SSHRemoteCWDAcceptanceRuntimeSupport.swift
+      - IbudoTests/TestSupport/SSHRemoteCWDAcceptanceTerminal.swift
+      - IbudoTests/TestSupport/SSHRemoteCWDInteractiveProcess.swift
+      - IbudoTests/TestSupport/SSHRemoteCWDReceiptDelayProxy.swift
       - IbudoTests/TestSupport/SSHRemoteCapabilityProcessEvidence.swift
       - IbudoTests/TestSupport/SSHRemoteCapabilityRecordingExecutor.swift
     settings:
@@ -1070,6 +1096,7 @@ schemes:
       environmentVariables:
         IBUDO_SSH09_ACCEPTANCE: "$(IBUDO_SSH09_ACCEPTANCE)"
         IBUDO_SSH_REMOTE_CAPABILITY_ACCEPTANCE: "$(IBUDO_SSH_REMOTE_CAPABILITY_ACCEPTANCE)"
+        IBUDO_SSH_REMOTE_CWD_ACCEPTANCE: "$(IBUDO_SSH_REMOTE_CWD_ACCEPTANCE)"
         IBUDO_REAL_FILE_WATCHER_SMOKE: "$(IBUDO_REAL_FILE_WATCHER_SMOKE)"
         IBUDO_SESSION_RESTORE_SQLITE_INSPECTION_DATABASE_URL: "$(IBUDO_SESSION_RESTORE_SQLITE_INSPECTION_DATABASE_URL)"
       targets:

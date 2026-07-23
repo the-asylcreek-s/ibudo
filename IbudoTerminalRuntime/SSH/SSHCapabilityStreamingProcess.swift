@@ -18,7 +18,8 @@ public final class SSHCapabilityStreamingProcess: @unchecked Sendable {
     snapshotLease: SSHManualConfigGraphLease?,
     ownership: ProcessOwnership,
     onGroupRelinquished: @escaping @Sendable () -> Void,
-    onHandshakeDeadlineDecision: @escaping @Sendable () -> Void
+    onHandshakeDeadlineDecision: @escaping @Sendable () -> Void,
+    beforeRead: @escaping @Sendable () async throws -> Void = {}
   ) {
     self.identity = identity
     processID = spawned.pid
@@ -32,7 +33,8 @@ public final class SSHCapabilityStreamingProcess: @unchecked Sendable {
       snapshotLease: snapshotLease,
       ownership: ownership,
       onGroupRelinquished: onGroupRelinquished,
-      onHandshakeDeadlineDecision: onHandshakeDeadlineDecision
+      onHandshakeDeadlineDecision: onHandshakeDeadlineDecision,
+      beforeRead: beforeRead
     )
   }
 
@@ -99,7 +101,8 @@ private final class SSHCapabilityStreamingProcessState: @unchecked Sendable {
     snapshotLease: SSHManualConfigGraphLease?,
     ownership: ProcessOwnership,
     onGroupRelinquished: @escaping @Sendable () -> Void,
-    onHandshakeDeadlineDecision: @escaping @Sendable () -> Void
+    onHandshakeDeadlineDecision: @escaping @Sendable () -> Void,
+    beforeRead: @escaping @Sendable () async throws -> Void
   ) {
     self.identity = identity
     self.spawned = spawned
@@ -111,7 +114,7 @@ private final class SSHCapabilityStreamingProcessState: @unchecked Sendable {
     self.onGroupRelinquished = onGroupRelinquished
     self.onHandshakeDeadlineDecision = onHandshakeDeadlineDecision
     stdin = SSHCapabilityStreamingStdin(descriptor: spawned.stdinWrite)
-    stdout = SSHCapabilityStreamingStdout(descriptor: spawned.stdoutRead)
+    stdout = SSHCapabilityStreamingStdout(descriptor: spawned.stdoutRead, beforeRead: beforeRead)
     SSHCapabilityProcessAdapter.drain(
       spawned.stderrRead,
       into: stderrCollector,
@@ -251,6 +254,7 @@ private final class SSHCapabilityStreamingProcessState: @unchecked Sendable {
 }
 
 private final class SSHCapabilityStreamingStdout: @unchecked Sendable {
+  private let beforeRead: @Sendable () async throws -> Void
   private let condition = NSCondition()
   private var descriptor: Int32?
   private var activeReads = 0
@@ -270,8 +274,9 @@ private final class SSHCapabilityStreamingStdout: @unchecked Sendable {
     return readCalls
   }
 
-  init(descriptor: Int32) {
+  init(descriptor: Int32, beforeRead: @escaping @Sendable () async throws -> Void) {
     self.descriptor = descriptor
+    self.beforeRead = beforeRead
   }
 
   deinit { closeAtTerminal() }
@@ -283,6 +288,8 @@ private final class SSHCapabilityStreamingStdout: @unchecked Sendable {
 
     var buffer = [UInt8](repeating: 0, count: maxBytes)
     while true {
+      try Task.checkCancellation()
+      try await beforeRead()
       try Task.checkCancellation()
       recordReadCall()
       let count = Darwin.read(descriptor, &buffer, buffer.count)

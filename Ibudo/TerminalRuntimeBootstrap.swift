@@ -64,6 +64,7 @@ struct TerminalRuntimeRegistryInputs {
   let runtimeTraceRecorder: RuntimeTraceRecorder
   let activityEventStore: ActivityEventStore
   let adapterFactory: TerminalRuntimeAdapterFactory
+  let sshRemoteCapabilityRuntime: (any SSHRemoteCapabilityRuntimeManaging)?
 }
 
 @MainActor
@@ -232,7 +233,8 @@ public final class TerminalRuntimeBootstrap {
       configuration: inputs.configuration,
       runtimeTraceRecorder: inputs.runtimeTraceRecorder,
       activityEventStore: inputs.activityEventStore,
-      adapterFactory: inputs.adapterFactory
+      adapterFactory: inputs.adapterFactory,
+      sshRemoteCapabilityRuntime: inputs.sshRemoteCapabilityRuntime
     )
     return TerminalRuntimeRegistryAssembly(
       registry: registry,
@@ -531,19 +533,13 @@ public final class TerminalRuntimeBootstrap {
     configuration: ConfigurationBootstrapResult?,
     runtimeTraceRecorder: RuntimeTraceRecorder,
     activityEventStore: ActivityEventStore,
-    adapterFactory: TerminalRuntimeAdapterFactory
+    adapterFactory: TerminalRuntimeAdapterFactory,
+    sshRemoteCapabilityRuntime: (any SSHRemoteCapabilityRuntimeManaging)?
   ) -> TerminalRuntimeRegistry {
     let adapter = adapterFactory(configuration, runtimeTraceRecorder, activityEventStore)
-    let capabilityRuntime: SSHRemoteCapabilityRuntimeCoordinator? =
-      Bundle.main.bundleURL.pathExtension == "app"
-      ? SSHRemoteCapabilityRuntimeCoordinator(
-        bundleRootURL: (Bundle.main.resourceURL ?? Bundle.main.bundleURL)
-          .appending(path: "remote-helpers", directoryHint: .isDirectory)
-      )
-      : nil
     return TerminalRuntimeRegistry(
       adapter: adapter,
-      sshRemoteCapabilityRuntime: capabilityRuntime
+      sshRemoteCapabilityRuntime: sshRemoteCapabilityRuntime
     ) { event in
       recordTraceEvent(
         event,

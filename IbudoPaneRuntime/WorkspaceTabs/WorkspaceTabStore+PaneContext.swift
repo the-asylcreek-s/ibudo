@@ -73,6 +73,16 @@ extension WorkspaceTabStore {
   }
 
   @discardableResult
+  public func updateSSHTerminalReportedRemoteCWD(
+    _ remoteCWD: RemoteLocation?,
+    for paneContentID: PaneContentID
+  ) -> Bool {
+    updateSSHTerminalContext(for: paneContentID) { context in
+      context.reportedRemoteCWD = remoteCWD
+    }
+  }
+
+  @discardableResult
   public func recordTerminalShellIntegrationStatus(
     _ status: TerminalShellIntegrationStatus,
     for paneContentID: PaneContentID

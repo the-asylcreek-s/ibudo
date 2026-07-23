@@ -470,6 +470,7 @@ struct AppShellView: View {
       )
 
       StatusBarView(
+        sshRemoteCWD: SSHRemoteCWDStatusPresentation(context: currentActionContext()),
         modes: sidebarModes,
         activeMode: statusBarActiveMode,
         selectMode: selectSidebarMode

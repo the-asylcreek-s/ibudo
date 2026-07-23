@@ -36,13 +36,31 @@ extension SSHRemoteCapabilityRuntimeManaging {
   }
 }
 
-public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityRuntimeManaging,
+protocol SSHRemoteCapabilityBindingRuntimeManaging: SSHRemoteCapabilityRuntimeManaging {
+  func start(
+    paneContentID: PaneContentID,
+    processGeneration: SSHProcessGeneration,
+    generation: SSHCapabilityConnectionGeneration,
+    remoteCWDChannel: SSHRemoteCWDChannel,
+    launchIdentity: SSHPaneLaunchIdentity,
+    environment: [String: String],
+    snapshotHandler: @escaping @Sendable (SSHRemoteCapabilitySnapshot) -> Void,
+    remoteCWDHandler: @escaping @Sendable (SSHRemoteCWDStoreTransition) -> Void,
+    diagnosticHandler: @escaping @Sendable (SSHRemoteCapabilityDiagnosticEvent) -> Void
+  )
+}
+
+public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBindingRuntimeManaging,
   @unchecked Sendable
 {
   private struct Entry {
+    let processGeneration: SSHProcessGeneration
     let generation: SSHCapabilityConnectionGeneration
+    let remoteCWDChannel: SSHRemoteCWDChannel
+    let launchIdentity: SSHPaneLaunchIdentity
     let handler: @Sendable (SSHRemoteCapabilitySnapshot) -> Void
     let diagnosticHandler: @Sendable (SSHRemoteCapabilityDiagnosticEvent) -> Void
+    let remoteCWDHandler: @Sendable (SSHRemoteCWDStoreTransition) -> Void
     var snapshot: SSHRemoteCapabilitySnapshot
     var task: Task<Void, Never>?
     var store: SSHRemoteCapabilityStore?
@@ -78,15 +96,43 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityRun
     snapshotHandler: @escaping @Sendable (SSHRemoteCapabilitySnapshot) -> Void,
     diagnosticHandler: @escaping @Sendable (SSHRemoteCapabilityDiagnosticEvent) -> Void
   ) {
+    start(
+      paneContentID: paneContentID,
+      processGeneration: SSHProcessGeneration(),
+      generation: generation,
+      remoteCWDChannel: SSHRemoteCWDChannel(),
+      launchIdentity: launchIdentity,
+      environment: SSHTerminalLaunchRequest.environmentWithoutRemoteCWDChannel(environment),
+      snapshotHandler: snapshotHandler,
+      remoteCWDHandler: { _ in },
+      diagnosticHandler: diagnosticHandler
+    )
+  }
+
+  func start(
+    paneContentID: PaneContentID,
+    processGeneration: SSHProcessGeneration,
+    generation: SSHCapabilityConnectionGeneration,
+    remoteCWDChannel: SSHRemoteCWDChannel,
+    launchIdentity: SSHPaneLaunchIdentity,
+    environment: [String: String],
+    snapshotHandler: @escaping @Sendable (SSHRemoteCapabilitySnapshot) -> Void,
+    remoteCWDHandler: @escaping @Sendable (SSHRemoteCWDStoreTransition) -> Void,
+    diagnosticHandler: @escaping @Sendable (SSHRemoteCapabilityDiagnosticEvent) -> Void
+  ) {
     let snapshot = SSHRemoteCapabilitySnapshot(
       paneContentID: paneContentID,
       generation: generation
     )
     lock.withLock {
       entries[paneContentID] = Entry(
+        processGeneration: processGeneration,
         generation: generation,
+        remoteCWDChannel: remoteCWDChannel,
+        launchIdentity: launchIdentity,
         handler: snapshotHandler,
         diagnosticHandler: diagnosticHandler,
+        remoteCWDHandler: remoteCWDHandler,
         snapshot: snapshot,
         task: nil,
         store: nil
@@ -97,7 +143,9 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityRun
       guard let self else { return }
       await self.run(
         paneContentID: paneContentID,
+        processGeneration: processGeneration,
         generation: generation,
+        remoteCWDChannel: remoteCWDChannel,
         launchIdentity: launchIdentity,
         environment: environment
       )
@@ -124,6 +172,19 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityRun
     generation.markEnded()
     resolver.endGeneration(paneContentID: paneContentID, generation: generation)
     removed?.task?.cancel()
+    if let removed {
+      removed.remoteCWDHandler(
+        SSHRemoteCWDStoreTransition(
+          revision: UInt64.max,
+          paneContentID: paneContentID,
+          processGeneration: removed.processGeneration,
+          capabilityGeneration: generation,
+          remoteCapabilitySessionID: removed.snapshot.sessionID,
+          channel: removed.remoteCWDChannel,
+          launchIdentity: removed.launchIdentity,
+          snapshot: nil
+        ))
+    }
     if let store = removed?.store {
       Task { await store.end() }
     }
@@ -140,7 +201,9 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityRun
 
   private func run(
     paneContentID: PaneContentID,
+    processGeneration: SSHProcessGeneration,
     generation: SSHCapabilityConnectionGeneration,
+    remoteCWDChannel: SSHRemoteCWDChannel,
     launchIdentity: SSHPaneLaunchIdentity,
     environment: [String: String]
   ) async {
@@ -217,9 +280,20 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityRun
       ).start()
       let store = SSHRemoteCapabilityStore(
         paneContentID: paneContentID,
+        processGeneration: processGeneration,
         generation: generation,
+        remoteCWDChannel: remoteCWDChannel,
+        launchIdentity: launchIdentity,
         bootstrapResult: bootstrap,
-        snapshotHandler: { [weak self] snapshot in self?.accept(snapshot) }
+        snapshotHandler: { [weak self] snapshot in self?.accept(snapshot) },
+        remoteCWDHandler: { [weak self] transition in
+          self?.acceptRemoteCWD(
+            transition,
+            paneContentID: paneContentID,
+            processGeneration: processGeneration,
+            generation: generation
+          )
+        }
       )
       guard install(store, paneContentID: paneContentID, generation: generation) else {
         await store.end()
@@ -275,15 +349,32 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityRun
     let handlers = lock.withLock {
       () -> (
         @Sendable (SSHRemoteCapabilitySnapshot) -> Void,
-        @Sendable (SSHRemoteCapabilityDiagnosticEvent) -> Void
+        @Sendable (SSHRemoteCapabilityDiagnosticEvent) -> Void,
+        (@Sendable (SSHRemoteCWDStoreTransition) -> Void)?,
+        SSHRemoteCWDStoreTransition?
       )? in
       guard var entry = entries[snapshot.paneContentID], entry.generation == snapshot.generation,
         Self.stateRank(snapshot.state) >= Self.stateRank(entry.snapshot.state)
       else { return nil }
       entry.snapshot = snapshot
       entries[snapshot.paneContentID] = entry
-      return (entry.handler, entry.diagnosticHandler)
+      let clear =
+        snapshot.state == .degraded || snapshot.state == .ended
+        ? SSHRemoteCWDStoreTransition(
+          revision: UInt64.max,
+          paneContentID: snapshot.paneContentID,
+          processGeneration: entry.processGeneration,
+          capabilityGeneration: entry.generation,
+          remoteCapabilitySessionID: snapshot.sessionID,
+          channel: entry.remoteCWDChannel,
+          launchIdentity: entry.launchIdentity,
+          snapshot: nil
+        ) : nil
+      return (
+        entry.handler, entry.diagnosticHandler, clear == nil ? nil : entry.remoteCWDHandler, clear
+      )
     }
+    if let clear = handlers?.3 { handlers?.2?(clear) }
     handlers?.0(snapshot)
     guard let handlers else { return }
     let result: SSHRemoteCapabilityDiagnosticResult
@@ -305,6 +396,31 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityRun
         helperVersionCategory: snapshot.summary?.helperVersionCategory,
         capabilityCount: snapshot.summary?.capabilities.count
       ))
+  }
+
+  private func acceptRemoteCWD(
+    _ transition: SSHRemoteCWDStoreTransition,
+    paneContentID: PaneContentID,
+    processGeneration: SSHProcessGeneration,
+    generation: SSHCapabilityConnectionGeneration
+  ) {
+    let handler = lock.withLock { () -> (@Sendable (SSHRemoteCWDStoreTransition) -> Void)? in
+      guard let entry = entries[paneContentID],
+        entry.processGeneration == processGeneration,
+        entry.generation == generation,
+        entry.snapshot.state == .ready,
+        transition.paneContentID == paneContentID,
+        transition.processGeneration == processGeneration,
+        transition.capabilityGeneration == generation,
+        transition.channel.authenticates(entry.remoteCWDChannel),
+        transition.launchIdentity == entry.launchIdentity,
+        transition.remoteCapabilitySessionID == entry.snapshot.sessionID
+      else {
+        return nil
+      }
+      return entry.remoteCWDHandler
+    }
+    handler?(transition)
   }
 
   private func acceptHelperDiagnosticEvent(
@@ -438,64 +554,164 @@ extension TerminalRuntimeRegistry {
     sshRemoteCapabilitySnapshots[paneContentID]
   }
 
-  internal func startSSHRemoteCapability(
-    for request: SSHTerminalPreparationRequest
+  public func bindSSHRemoteCWDTransitionHandler(
+    _ handler: (@MainActor (PaneContentID, SSHRemoteCWDSnapshot?) -> Void)?
   ) {
-    endSSHRemoteCapability(for: request.paneContentID)
-    guard let runtime = sshRemoteCapabilityRuntime else { return }
-    let generation = SSHCapabilityConnectionGeneration()
-    sshRemoteCapabilityGenerations[request.paneContentID] = generation
-    let initial = SSHRemoteCapabilitySnapshot(
-      paneContentID: request.paneContentID,
-      generation: generation
-    )
-    applySSHRemoteCapabilitySnapshot(initial)
-    runtime.start(
-      paneContentID: request.paneContentID,
-      generation: generation,
-      launchIdentity: request.launchIdentity,
-      environment: request.environment,
-      snapshotHandler: { [weak self] snapshot in
-        Task { @MainActor [weak self] in
-          self?.applySSHRemoteCapabilitySnapshot(snapshot)
-        }
-      },
-      diagnosticHandler: { [weak self] event in
-        Task { @MainActor [weak self] in
-          self?.recordSSHRemoteCapabilityDiagnostic(
-            event,
-            paneContentID: request.paneContentID,
-            generation: generation
-          )
-        }
-      }
-    )
+    sshRemoteCWDTransitionHandler = handler
   }
 
-  internal func endSSHRemoteCapability(for paneContentID: PaneContentID) {
-    guard let generation = sshRemoteCapabilityGenerations[paneContentID] else { return }
+  public func sshRemoteCWDSnapshot(for paneContentID: PaneContentID) -> SSHRemoteCWDSnapshot? {
+    sshRemoteCWDSnapshots[paneContentID]
+  }
+
+  internal func startSSHRemoteCapability(
+    for paneContentID: PaneContentID,
+    binding: SSHRemoteCWDProcessBinding
+  ) {
+    endSSHRemoteCapability(for: paneContentID)
     guard let runtime = sshRemoteCapabilityRuntime else { return }
-    applySSHRemoteCapabilitySnapshot(
-      runtime.end(paneContentID: paneContentID, generation: generation)
-    )
-    recordSSHRemoteCapabilityDiagnostic(
-      SSHRemoteCapabilityDiagnosticEvent(
-        operation: .sessionTransition,
-        role: nil,
-        state: .ended,
-        result: .ended
-      ),
+    let generation = SSHCapabilityConnectionGeneration()
+    sshRemoteCapabilityGenerations[paneContentID] = generation
+    let initial = SSHRemoteCapabilitySnapshot(
       paneContentID: paneContentID,
       generation: generation
     )
-    sshRemoteCapabilityGenerations[paneContentID] = nil
+    applySSHRemoteCapabilitySnapshot(initial)
+    let snapshotHandler: @Sendable (SSHRemoteCapabilitySnapshot) -> Void = { [weak self] snapshot in
+      Task { @MainActor [weak self] in
+        self?.applySSHRemoteCapabilitySnapshot(snapshot)
+      }
+    }
+    let diagnosticHandler: @Sendable (SSHRemoteCapabilityDiagnosticEvent) -> Void = {
+      [weak self] event in
+      Task { @MainActor [weak self] in
+        self?.recordSSHRemoteCapabilityDiagnostic(
+          event,
+          paneContentID: paneContentID,
+          generation: generation
+        )
+      }
+    }
+    let remoteCWDHandler: @Sendable (SSHRemoteCWDStoreTransition) -> Void = {
+      [weak self] transition in
+      Task { @MainActor [weak self] in
+        self?.applySSHRemoteCWDSnapshot(
+          transition,
+          paneContentID: paneContentID,
+          binding: binding,
+          generation: generation
+        )
+      }
+    }
+    if let bindingRuntime = runtime as? any SSHRemoteCapabilityBindingRuntimeManaging {
+      bindingRuntime.start(
+        paneContentID: paneContentID,
+        processGeneration: binding.processGeneration,
+        generation: generation,
+        remoteCWDChannel: binding.channel,
+        launchIdentity: binding.launchIdentity,
+        environment: binding.capabilityEnvironment,
+        snapshotHandler: snapshotHandler,
+        remoteCWDHandler: remoteCWDHandler,
+        diagnosticHandler: diagnosticHandler
+      )
+    } else {
+      runtime.start(
+        paneContentID: paneContentID,
+        generation: generation,
+        launchIdentity: binding.launchIdentity,
+        environment: binding.capabilityEnvironment,
+        snapshotHandler: snapshotHandler,
+        diagnosticHandler: diagnosticHandler
+      )
+    }
+  }
+
+  @discardableResult
+  internal func replaceSSHRemoteCapability(for paneContentID: PaneContentID) -> Bool {
+    guard let binding = sshRemoteCWDBindings[paneContentID],
+      let process = sshProcessLifecycleStore.snapshot(for: paneContentID),
+      process.generation == binding.processGeneration,
+      process.state == .launching || process.state == .running
+    else {
+      return false
+    }
+    startSSHRemoteCapability(for: paneContentID, binding: binding)
+    return true
+  }
+
+  internal func endSSHProcessRemoteCapability(for paneContentID: PaneContentID) {
+    sshRemoteCWDBindings[paneContentID] = nil
+    endSSHRemoteCapability(for: paneContentID)
+  }
+
+  internal func endSSHRemoteCapability(for paneContentID: PaneContentID) {
+    clearSSHRemoteCWD(for: paneContentID)
+    guard let generation = sshRemoteCapabilityGenerations.removeValue(forKey: paneContentID) else {
+      return
+    }
+    guard let runtime = sshRemoteCapabilityRuntime else { return }
+    let ended = runtime.end(paneContentID: paneContentID, generation: generation)
+    sshRemoteCapabilitySnapshots[paneContentID] = ended
+    sshRemoteCapabilityTransitionHandler?(paneContentID, ended)
+    recordOwnedSSHRemoteCapabilityEnd(paneContentID: paneContentID)
   }
 
   internal func applySSHRemoteCapabilitySnapshot(_ snapshot: SSHRemoteCapabilitySnapshot) {
     guard sshRemoteCapabilityGenerations[snapshot.paneContentID] == snapshot.generation else {
       return
     }
+    if snapshot.state == .degraded || snapshot.state == .ended || snapshot.state == .unavailable {
+      clearSSHRemoteCWD(for: snapshot.paneContentID)
+    }
     sshRemoteCapabilitySnapshots[snapshot.paneContentID] = snapshot
     sshRemoteCapabilityTransitionHandler?(snapshot.paneContentID, snapshot)
+  }
+
+  internal func applySSHRemoteCWDSnapshot(
+    _ transition: SSHRemoteCWDStoreTransition,
+    paneContentID: PaneContentID,
+    binding: SSHRemoteCWDProcessBinding,
+    generation: SSHCapabilityConnectionGeneration
+  ) {
+    guard let currentBinding = sshRemoteCWDBindings[paneContentID],
+      currentBinding.processGeneration == binding.processGeneration,
+      currentBinding.channel.authenticates(binding.channel),
+      currentBinding.launchIdentity == binding.launchIdentity,
+      sshRemoteCapabilityGenerations[paneContentID] == generation,
+      sshRemoteCapabilitySnapshots[paneContentID]?.state == .ready,
+      transition.paneContentID == paneContentID,
+      transition.processGeneration == binding.processGeneration,
+      transition.capabilityGeneration == generation,
+      transition.channel.authenticates(binding.channel),
+      transition.launchIdentity == binding.launchIdentity,
+      transition.remoteCapabilitySessionID
+        == sshRemoteCapabilitySnapshots[paneContentID]?.sessionID,
+      transition.revision > sshRemoteCWDTransitionRevisions[paneContentID, default: 0]
+    else {
+      return
+    }
+    sshRemoteCWDTransitionRevisions[paneContentID] = transition.revision
+    sshRemoteCWDSnapshots[paneContentID] = transition.snapshot
+    sshRemoteCWDTransitionHandler?(paneContentID, transition.snapshot)
+    recordSSHRemoteCWDTransition(
+      paneContentID: paneContentID,
+      result: transition.snapshot == nil ? .unavailable : .available,
+      diagnostic: transition.snapshot == nil ? .currentInvalid : .accepted
+    )
+  }
+
+  internal func clearSSHRemoteCWD(for paneContentID: PaneContentID) {
+    let hadSnapshot = sshRemoteCWDSnapshots[paneContentID] != nil
+    sshRemoteCWDSnapshots[paneContentID] = nil
+    sshRemoteCWDTransitionRevisions[paneContentID] = nil
+    sshRemoteCWDTransitionHandler?(paneContentID, nil)
+    if hadSnapshot {
+      recordSSHRemoteCWDTransition(
+        paneContentID: paneContentID,
+        result: .unavailable,
+        diagnostic: .cleared
+      )
+    }
   }
 }

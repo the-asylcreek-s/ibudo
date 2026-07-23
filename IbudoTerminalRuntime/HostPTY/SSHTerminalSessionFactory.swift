@@ -231,7 +231,7 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
     }
     var masterFD: Int32 = -1
     let argv = [request.argv.executable] + request.argv.arguments
-    let environment = Self.launchEnvironment(overrides: request.environment)
+    let environment = Self.launchEnvironment(overrides: request.childEnvironment)
     let childPID = try Self.spawn(
       executable: request.argv.executable,
       argv: argv,

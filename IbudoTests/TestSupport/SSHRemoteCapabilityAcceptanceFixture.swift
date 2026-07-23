@@ -19,7 +19,7 @@ final class SSHRemoteCapabilityAcceptanceFixture: @unchecked Sendable {
   let sshExecutablePath: String
 
   private unowned let fixture: SSHOpenSSHFixture
-  private let remoteHomeURL: URL
+  let remoteHomeURL: URL
   private let askpassSentinelURL: URL
   private let capabilityInvocationLogURL: URL
 
@@ -130,6 +130,20 @@ final class SSHRemoteCapabilityAcceptanceFixture: @unchecked Sendable {
     try FileManager.default.setAttributes(
       [.posixPermissions: 0o755], ofItemAtPath: installedHelperURL.path)
     return previous
+  }
+
+  func delayCapabilityInvocations(milliseconds: Int) throws {
+    guard (1...2_000).contains(milliseconds) else {
+      throw SSHOpenSSHFixture.FixtureError.unavailable("invalid capability delay")
+    }
+    let url = URL(fileURLWithPath: sshExecutablePath)
+    var source = try String(contentsOf: url, encoding: .utf8)
+    source = source.replacingOccurrences(
+      of: "exec /usr/bin/ssh",
+      with: "/bin/sleep \(Double(milliseconds) / 1_000)\nexec /usr/bin/ssh"
+    )
+    try Data(source.utf8).write(to: url, options: .atomic)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
   }
 
   func makeInvalidSelfCheckBundle() throws -> URL {

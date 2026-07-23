@@ -126,7 +126,10 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     )
     let manualRequest = try XCTUnwrap(adapter.sshPrepareRequests.last)
     XCTAssertEqual(manualRequest.launchIdentity, .manual(SSHHostIntent(rawHost: "manual-alias")))
-    XCTAssertEqual(manualRequest.argv.arguments, ["manual-alias"])
+    XCTAssertEqual(
+      manualRequest.argv.arguments,
+      ["-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL", "manual-alias"]
+    )
     XCTAssertFalse(manualRequest.argv.arguments.contains("-F"))
   }
 

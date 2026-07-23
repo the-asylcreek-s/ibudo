@@ -49,10 +49,11 @@ private final class LockedDiagnosticEvents: @unchecked Sendable {
     }
   }
 
-  @Test func compatibleReuseStartsTransportsWithoutUpload() async throws {
+  @Test func compatibleReuseStartsTransportsWhenShellIntegrationFails() async throws {
     let fixture = try BundleFixture()
     let executor = RecordingBootstrapExecutor(
-      probe: .compatible(fixture.selfCheck)
+      probe: .compatible(fixture.selfCheck),
+      failingRole: .bootstrap
     )
     let coordinator = SSHRemoteHelperBootstrapCoordinator(
       bundleRootURL: fixture.root,
@@ -62,14 +63,14 @@ private final class LockedDiagnosticEvents: @unchecked Sendable {
 
     let result = try await coordinator.start()
 
-    #expect(await executor.roles == [.probe, .primary, .filesystem])
+    #expect(await executor.roles == [.probe, .bootstrap, .primary, .filesystem])
     #expect(result.selection.selection.platform == .linuxAMD64)
     #expect(result.primary.processID != result.filesystem.processID)
     #expect(result.primary.processGroupID != result.filesystem.processGroupID)
     #expect(result.primary.role == .primary)
     #expect(result.filesystem.role == .filesystem)
-    #expect(await Set(executor.processIDs).count == 3)
-    #expect(await Set(executor.processGroupIDs).count == 3)
+    #expect(await Set(executor.processIDs).count == 4)
+    #expect(await Set(executor.processGroupIDs).count == 4)
   }
 
   @Test func incompatibleReuseUploadsAndBootstrapsBeforeTransports() async throws {
@@ -85,12 +86,14 @@ private final class LockedDiagnosticEvents: @unchecked Sendable {
     await result.markTransportsReady()
 
     #expect(
-      await executor.roles == [.probe, .upload, .bootstrap, .primary, .filesystem, .cleanup]
+      await executor.roles == [
+        .probe, .upload, .bootstrap, .bootstrap, .primary, .filesystem, .cleanup,
+      ]
     )
     #expect(await executor.uploadedBytes == fixture.bytes)
     #expect(await executor.commands.allSatisfy { $0.contains("sh -c") })
-    #expect(await Set(executor.processIDs).count == 6)
-    #expect(await Set(executor.processGroupIDs).count == 6)
+    #expect(await Set(executor.processIDs).count == 7)
+    #expect(await Set(executor.processGroupIDs).count == 7)
   }
 
   @Test func diagnosticsFollowActualProcessBoundariesWithBoundedDurations() async throws {
@@ -249,10 +252,10 @@ private final class LockedDiagnosticEvents: @unchecked Sendable {
     )
     let result = try await coordinator.start()
 
-    #expect(await executor.roles == [.probe, .primary, .filesystem])
+    #expect(await executor.roles == [.probe, .bootstrap, .primary, .filesystem])
     await result.markTransportsReady()
     await result.markTransportsReady()
-    #expect(await executor.roles == [.probe, .primary, .filesystem, .cleanup])
+    #expect(await executor.roles == [.probe, .bootstrap, .primary, .filesystem, .cleanup])
   }
 
   @Test func filesystemStartFailureCancelsAlreadyStartedPrimaryHandle() async throws {
@@ -271,7 +274,7 @@ private final class LockedDiagnosticEvents: @unchecked Sendable {
       try await coordinator.start()
     }
 
-    #expect(await executor.roles == [.probe, .primary, .filesystem])
+    #expect(await executor.roles == [.probe, .bootstrap, .primary, .filesystem])
     let primary = await executor.startedHandles.first { $0.role == .primary }
     #expect(primary?.wasCancelled == true)
   }
@@ -311,7 +314,10 @@ private final class LockedDiagnosticEvents: @unchecked Sendable {
 
     _ = try await coordinator.start()
 
-    #expect(await executor.roles == [.probe, .upload, .bootstrap, .primary, .filesystem])
+    #expect(
+      await executor.roles == [
+        .probe, .upload, .bootstrap, .bootstrap, .primary, .filesystem,
+      ])
   }
 
   @Test func bootstrapLaunchFailureUsesFreshCleanupRoleAndPreservesInstall() async throws {

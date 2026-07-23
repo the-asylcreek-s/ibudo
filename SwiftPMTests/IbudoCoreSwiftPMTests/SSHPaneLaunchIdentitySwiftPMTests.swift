@@ -123,6 +123,7 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
       invocation.arguments == [
         "-l", "deploy user",
         "-o", "ProxyCommand=printf '%s' safe",
+        "-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL",
         "prod-alias",
       ])
     #expect(!invocation.arguments.contains("-F"))
@@ -171,6 +172,7 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
         "-o", "SetEnv=\"REGION=west coast\" \"ROLE=api\\\"v2\\\\stable\"",
         "-o", "PermitLocalCommand=yes",
         "-o", "LocalCommand=printf '%s' ready",
+        "-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL",
         "prod.example.com",
       ])
   }
@@ -193,6 +195,7 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
         "-F", "/dev/null",
         "-p", "22",
         "-o", "SendEnv=LC_CTYPE",
+        "-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL",
         "prod.example.com",
       ])
     #expect(!invocation.arguments.contains("-l"))

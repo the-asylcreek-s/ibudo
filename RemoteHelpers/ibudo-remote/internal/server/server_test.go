@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"ibudo-remote/internal/protocol"
+	"ibudo-remote/internal/remotecwd"
 )
 
 func TestSelfCheckIsBoundedAndNormalized(t *testing.T) {
@@ -29,6 +30,58 @@ func TestSelfCheckIsBoundedAndNormalized(t *testing.T) {
 	}
 	if len(data) > protocol.MaximumFrameBytes || value.Platform != "linux-amd64" {
 		t.Fatalf("invalid self-check: %s", data)
+	}
+}
+
+func TestAuthenticatedCWDReporterGetsAdmissionReceiptBeforeOneWayForward(t *testing.T) {
+	base, err := os.MkdirTemp("/tmp", "ibudo-cwd-server-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(base)
+	home := t.TempDir()
+	inputReader, inputWriter := io.Pipe()
+	outputReader, outputWriter := io.Pipe()
+	ready := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- Serve(outputWriter, inputReader, Options{Transport: protocol.Primary, Platform: "darwin-arm64", BuildDigest: strings.Repeat("a", 64), IngressBase: base, RemoteCWDNamespace: remotecwd.DefaultNamespace(home), IngressReady: func(path string) { ready <- path }})
+	}()
+	writeClientHello(t, inputWriter)
+	stdio := bufio.NewReader(outputReader)
+	if _, err := stdio.ReadBytes('\n'); err != nil {
+		t.Fatal(err)
+	}
+	<-ready
+	channel := "v1.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8.ICEiIyQlJicoKSorLC0uLw"
+	configuration := protocol.Frame{ProtocolVersion: 1, Channel: protocol.ControlChannel, RequestID: "configure-cwd", Sequence: 0, MessageKind: protocol.RequestKind, Payload: []byte(`{"method":"control.configure_remote_cwd","channel":"` + channel + `"}`)}
+	line, _ := protocol.EncodeFrameLine(configuration)
+	if _, err := inputWriter.Write(line); err != nil {
+		t.Fatal(err)
+	}
+	configuredLine, err := stdio.ReadBytes('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	configured, err := protocol.DecodeFrameLine(configuredLine, protocol.Primary)
+	if err != nil || configured.MessageKind != protocol.ResponseKind || string(configured.Payload) != `{"configurationGeneration":1,"status":"configured"}` {
+		t.Fatalf("configured=%+v err=%v", configured, err)
+	}
+	reportInput := []byte(channel + "\x00bash\x00reporter-1\x000\x00/srv/app\x00")
+	if err := remotecwd.ReportFromStdin(bytes.NewReader(reportInput), home); err != nil {
+		t.Fatal(err)
+	}
+	forwardedLine, err := stdio.ReadBytes('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	forwarded, err := protocol.DecodeFrameLine(forwardedLine, protocol.Primary)
+	if err != nil || forwarded.MessageKind != protocol.EventKind || !bytes.Contains(forwarded.Payload, []byte(`"method":"shell.cwd.report"`)) || !bytes.Contains(forwarded.Payload, []byte(`"configurationGeneration":1`)) || !bytes.Contains(forwarded.Payload, []byte(`"path":"/srv/app"`)) {
+		t.Fatalf("forwarded=%+v err=%v", forwarded, err)
+	}
+	shutdownPrimary(t, inputWriter, stdio)
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
 

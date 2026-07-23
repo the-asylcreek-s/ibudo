@@ -74,7 +74,7 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
     XCTAssertEqual(
       Set(profile.processIdentities.map(\.role)),
       [
-        .probe, .primary, .filesystem, .cleanup,
+        .probe, .bootstrap, .primary, .filesystem, .cleanup,
       ])
     let capabilityArguments = acceptance.capabilityInvocationArguments
     for option in SSHCapabilityArgvBuilder.safetyOptions {

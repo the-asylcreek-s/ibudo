@@ -368,6 +368,39 @@ struct SSHCapabilityProcessSwiftPMTests {
     #expect(cancelResult.processGroupTerminated)
   }
 
+  @Test func cancellingReadBlockedBeforeSystemCallCompletesWithoutManualRelease() async throws {
+    let barrier = CancellableStreamingReadBarrier()
+    let adapter = SSHCapabilityProcessAdapter(
+      terminationGrace: .milliseconds(50),
+      onGroupRelinquished: {},
+      signalObserver: { _, _ in },
+      beforeStreamingRead: { _ in try await barrier.wait() }
+    )
+    let process = try await adapter.startStreaming(
+      SSHCapabilityStreamingProcessInvocation(
+        executablePath: "/bin/sleep",
+        arguments: ["5"],
+        environment: [:],
+        identity: identity(.primary),
+        handshakeDeadline: .seconds(2)
+      ))
+    #expect(process.acceptHandshake())
+    let completion = StreamingReadCompletion()
+    let read = Task {
+      defer { completion.finish() }
+      return try await process.read(maxBytes: 1)
+    }
+    await barrier.waitUntilBlocked()
+    read.cancel()
+    process.cancel()
+    for _ in 0..<100 where !completion.isFinished {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(completion.isFinished)
+    await #expect(throws: CancellationError.self) { try await read.value }
+    #expect((await process.wait()).cancelled)
+  }
+
   @Test func handshakeDeadlineAndAcceptanceHaveOneAtomicWinner() async throws {
     let observation = HandshakeDeadlineObservation()
     let adapter = SSHCapabilityProcessAdapter(
@@ -502,6 +535,40 @@ struct SSHCapabilityProcessSwiftPMTests {
       role: role
     )
   }
+}
+
+private actor CancellableStreamingReadBarrier {
+  private var continuation: CheckedContinuation<Void, Never>?
+  private var blocked = false
+
+  func wait() async throws {
+    await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        blocked = true
+        self.continuation = continuation
+      }
+    } onCancel: {
+      Task { await self.cancel() }
+    }
+    try Task.checkCancellation()
+  }
+
+  func waitUntilBlocked() async {
+    while !blocked { await Task.yield() }
+  }
+
+  private func cancel() {
+    continuation?.resume()
+    continuation = nil
+  }
+}
+
+private final class StreamingReadCompletion: @unchecked Sendable {
+  private let lock = NSLock()
+  private var finished = false
+
+  var isFinished: Bool { lock.withLock { finished } }
+  func finish() { lock.withLock { finished = true } }
 }
 
 private struct SSHCapabilityProcessInvocation {

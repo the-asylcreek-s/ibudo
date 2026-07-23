@@ -5,11 +5,19 @@ import Testing
 struct SSHArgvBuilderSwiftPMTests {
   @Test
   func buildsStructuredSystemSSHInvocationForConfigAlias() throws {
+    let channel = SSHRemoteCWDChannel()
     let invocation = try SSHArgvBuilder(executablePath: "/usr/bin/ssh")
       .buildInvocation(for: SSHHostIntent(rawHost: "prod-web"))
+    let encodedSecret = channel.environmentValue.split(separator: ".")[1]
 
     #expect(invocation.executable == "/usr/bin/ssh")
-    #expect(invocation.arguments == ["prod-web"])
+    #expect(
+      invocation.arguments == [
+        "-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL",
+        "prod-web",
+      ])
+    #expect(!invocation.arguments.contains(channel.environmentValue))
+    #expect(!invocation.arguments.contains(where: { $0.contains(encodedSecret) }))
   }
 
   @Test
@@ -28,13 +36,15 @@ struct SSHArgvBuilderSwiftPMTests {
       .buildInvocation(for: intent)
 
     #expect(invocation.executable == "/usr/bin/ssh")
-    #expect(invocation.arguments == [
-      "-l", "deploy",
-      "-p", "2222",
-      "-o", "BatchMode=yes",
-      "-o", "StrictHostKeyChecking=accept-new",
-      "prod-web",
-    ])
+    #expect(
+      invocation.arguments == [
+        "-l", "deploy",
+        "-p", "2222",
+        "-o", "BatchMode=yes",
+        "-o", "StrictHostKeyChecking=accept-new",
+        "-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL",
+        "prod-web",
+      ])
   }
 
   @Test
@@ -79,7 +89,13 @@ struct SSHArgvBuilderSwiftPMTests {
       for: SSHHostIntent(rawHost: "prod-web", requestedPort: 65_535)
     )
 
-    #expect(minimumPort.arguments == ["-p", "1", "prod-web"])
-    #expect(maximumPort.arguments == ["-p", "65535", "prod-web"])
+    #expect(
+      minimumPort.arguments == [
+        "-p", "1", "-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL", "prod-web",
+      ])
+    #expect(
+      maximumPort.arguments == [
+        "-p", "65535", "-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL", "prod-web",
+      ])
   }
 }

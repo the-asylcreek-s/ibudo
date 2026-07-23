@@ -574,12 +574,18 @@ struct RightSidebarView: View {
 }
 
 struct StatusBarView: View {
+  let sshRemoteCWD: SSHRemoteCWDStatusPresentation?
   let modes: [RightSidebarModeDescriptor]
   let activeMode: RightSidebarModeDescriptor?
   let selectMode: (RightSidebarModeDescriptor) -> Void
 
   var body: some View {
     HStack(spacing: 10) {
+      if let sshRemoteCWD {
+        SSHRemoteCWDStatusSegment(presentation: sshRemoteCWD)
+          .layoutPriority(-1)
+      }
+
       Spacer(minLength: 0)
 
       ForEach(modes) { mode in
@@ -595,6 +601,8 @@ struct StatusBarView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(mode.label)
+        .accessibilityIdentifier("status-sidebar-\(mode.id.rawValue)")
+        .layoutPriority(1)
         .pointingHandCursor()
       }
     }
@@ -606,6 +614,7 @@ struct StatusBarView: View {
     .overlay(alignment: .top) {
       SeparatorLine(axis: .horizontal)
     }
+    .accessibilityElement(children: .contain)
   }
 
   private func isActive(_ mode: RightSidebarModeDescriptor) -> Bool {

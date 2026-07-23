@@ -409,7 +409,10 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertNil(sshPane.terminalContext)
     XCTAssertNotNil(sshPane.sshTerminalContext)
     XCTAssertEqual(adapter.sshPrepareRequests.map(\.paneContentID), [sshPane.id])
-    XCTAssertEqual(adapter.sshPrepareRequests.first?.argv.arguments, ["prod"])
+    XCTAssertEqual(
+      adapter.sshPrepareRequests.first?.argv.arguments,
+      ["-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL", "prod"]
+    )
     XCTAssertEqual(adapter.focusedPaneContentIDs.last, sshPane.id)
     XCTAssertEqual(surface.mappedTabCount, selectedTab.paneContents.count)
     let focusedPaneID = try XCTUnwrap(surface.controller.focusedPaneId)
@@ -488,7 +491,10 @@ extension RuntimeLaunchBootstrapTests {
     let sshPane = try XCTUnwrap(selectedTab.paneContents.first { $0.kind == .sshTerminal })
     XCTAssertNil(runtime.bonsplitWorkspaceTabSurfaceRegistry.surface(for: selectedTab.id))
     XCTAssertEqual(adapter.sshPrepareRequests.map(\.paneContentID), [sshPane.id])
-    XCTAssertEqual(adapter.sshPrepareRequests.first?.argv.arguments, ["prod"])
+    XCTAssertEqual(
+      adapter.sshPrepareRequests.first?.argv.arguments,
+      ["-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL", "prod"]
+    )
     XCTAssertEqual(adapter.focusedPaneContentIDs.last, sshPane.id)
     XCTAssertEqual(selectedTab.focusState.selectedPaneContentID, sshPane.id)
     XCTAssertEqual(
@@ -572,7 +578,10 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(startRequest.argv.executable, "/usr/bin/ssh")
     XCTAssertEqual(
       startRequest.argv.arguments,
-      ["-l", "debug-user", "-p", "1", "127.0.0.1"]
+      [
+        "-l", "debug-user", "-p", "1", "-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL",
+        "127.0.0.1",
+      ]
     )
     XCTAssertEqual(
       runtime.terminalRuntimeRegistry.debugSnapshot(for: sshPane.id)?.state,
