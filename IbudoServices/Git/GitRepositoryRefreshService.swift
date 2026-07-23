@@ -66,11 +66,12 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
         requestID: request.requestID,
         slices: sliceSet
       )
-      let outcome = await repositoryStore.completeRefresh(
+      let completedOutcome = await repositoryStore.completeRefresh(
         request: request,
         result: result,
         slices: sliceSet
       )
+      let outcome = await resolvingSupersededRefresh(completedOutcome)
       latestOutcome = outcome
       if outcome.error != nil, firstFailure == nil {
         firstFailure = outcome
@@ -104,6 +105,23 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
       ),
       slices: []
     )
+  }
+
+  private func resolvingSupersededRefresh(
+    _ outcome: GitRepositoryRefreshOutcome
+  ) async -> GitRepositoryRefreshOutcome {
+    guard outcome.error?.code == .staleResult else { return outcome }
+    let snapshot = await repositoryStore.successfulSnapshotAfterSupersededRefresh(
+      repoRoot: outcome.request.repoRoot,
+      afterGeneration: outcome.request.refreshGeneration)
+    guard let snapshot,
+      let model = await repositoryStore.model(for: outcome.request.repoRoot)
+    else { return outcome }
+    return GitRepositoryRefreshOutcome(
+      request: outcome.request,
+      snapshot: snapshot,
+      model: model,
+      error: nil)
   }
 
   private func readSnapshot(

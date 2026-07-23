@@ -6,18 +6,19 @@ import Testing
 struct GitFocusedRepoContractSwiftPMTests {
   @Test
   func focusedUnavailableReasonsUseStableRawValues() {
-    #expect(GitFocusedRepoUnavailableReason.allCases.map(\.rawValue) == [
-      "no_terminal_context",
-      "no_local_cwd",
-      "remote_git_unavailable",
-      "path_missing",
-      "path_not_absolute",
-      "not_a_repository",
-      "git_unavailable",
-      "repo_unavailable",
-      "refresh_failed",
-      "stale_result",
-    ])
+    #expect(
+      GitFocusedRepoUnavailableReason.allCases.map(\.rawValue) == [
+        "no_terminal_context",
+        "no_local_cwd",
+        "remote_git_unavailable",
+        "path_missing",
+        "path_not_absolute",
+        "not_a_repository",
+        "git_unavailable",
+        "repo_unavailable",
+        "refresh_failed",
+        "stale_result",
+      ])
   }
 
   @Test
@@ -93,7 +94,7 @@ struct GitFocusedRepoContractSwiftPMTests {
     #expect(context.repositoryID == GitRepositoryID(root: "/Users/asyl/project"))
     #expect(context.openedFromPanelMode == .git)
     #expect(context.selectedFile == nil)
-    #expect(context.diffMode == .workingTreeCombined)
+    #expect(context.diffMode == .workingTree)
     #expect(context.displayMode == .unified)
     #expect(context.rendererRestoreState == ChangesPaneRendererRestoreState())
 

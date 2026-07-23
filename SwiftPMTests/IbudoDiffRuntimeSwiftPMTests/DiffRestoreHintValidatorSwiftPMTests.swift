@@ -20,15 +20,20 @@ struct DiffRestoreHintValidatorSwiftPMTests {
   @Test("rejects reversed, stale, invalid-side, invalid-offset, and cross-file reversal")
   func rejectsInvalidTypedHints() {
     let invalidSelections = [
-      selection(startFile: "file-a", startLine: "line-a", startSide: .old, startOffset: 2,
+      selection(
+        startFile: "file-a", startLine: "line-a", startSide: .old, startOffset: 2,
         endFile: "file-a", endLine: "line-a", endSide: .old, endOffset: 1),
-      selection(startFile: "file-a", startLine: "stale", startSide: .old, startOffset: 0,
+      selection(
+        startFile: "file-a", startLine: "stale", startSide: .old, startOffset: 0,
         endFile: "file-a", endLine: "line-a", endSide: .old, endOffset: 1),
-      selection(startFile: "file-a", startLine: "line-a", startSide: .new, startOffset: 0,
+      selection(
+        startFile: "file-a", startLine: "line-a", startSide: .new, startOffset: 0,
         endFile: "file-b", endLine: "line-b", endSide: .new, endOffset: 1),
-      selection(startFile: "file-a", startLine: "line-a", startSide: .old, startOffset: 99,
+      selection(
+        startFile: "file-a", startLine: "line-a", startSide: .old, startOffset: 99,
         endFile: "file-b", endLine: "line-b", endSide: .new, endOffset: 1),
-      selection(startFile: "file-b", startLine: "line-b", startSide: .new, startOffset: 0,
+      selection(
+        startFile: "file-b", startLine: "line-b", startSide: .new, startOffset: 0,
         endFile: "file-a", endLine: "line-a", endSide: .old, endOffset: 1),
     ]
 
@@ -121,7 +126,7 @@ struct DiffRestoreHintValidatorSwiftPMTests {
     DiffFile(
       fileID: id, displayPath: id, oldDisplayPath: nil, status: .modified,
       stats: DiffStats(additions: new == nil ? 0 : 1, deletions: old == nil ? 0 : 1),
-      language: nil, isBinary: false, isGenerated: false, sizeClass: .normal,
+      language: nil, isBinary: false, isGenerated: false, sizeClass: .renderable,
       sizeReasons: [],
       hunks: [
         DiffHunk(

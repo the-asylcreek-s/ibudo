@@ -200,10 +200,20 @@ public struct DiffRendererWebViewTeardownState: Equatable, Sendable {
 public struct DiffRendererWebLifecycleSnapshot: Decodable, Equatable, Sendable {
   private enum CodingKeys: String, CodingKey {
     case workerPoolReleaseCount
+    case treeCleanupCount
+    case treeMountCount
+    case pierreMountCount
+    case treeFocusCount
+    case pierreFocusCount
     case emittedEventCount
   }
 
   public let workerPoolReleaseCount: Int
+  public let treeCleanupCount: Int
+  public let treeMountCount: Int
+  public let pierreMountCount: Int
+  public let treeFocusCount: Int
+  public let pierreFocusCount: Int
   public let emittedEventCount: Int
 
   public init(from decoder: any Decoder) throws {
@@ -212,10 +222,22 @@ public struct DiffRendererWebLifecycleSnapshot: Decodable, Equatable, Sendable {
       64,
       max(0, try values.decode(Int.self, forKey: .workerPoolReleaseCount))
     )
+    treeCleanupCount = Self.boundedCount(values, key: .treeCleanupCount)
+    treeMountCount = Self.boundedCount(values, key: .treeMountCount)
+    pierreMountCount = Self.boundedCount(values, key: .pierreMountCount)
+    treeFocusCount = Self.boundedCount(values, key: .treeFocusCount)
+    pierreFocusCount = Self.boundedCount(values, key: .pierreFocusCount)
     emittedEventCount = min(
       1_000_000,
       max(0, try values.decode(Int.self, forKey: .emittedEventCount))
     )
+  }
+
+  private static func boundedCount(
+    _ values: KeyedDecodingContainer<CodingKeys>,
+    key: CodingKeys
+  ) -> Int {
+    min(64, max(0, (try? values.decode(Int.self, forKey: key)) ?? 0))
   }
 }
 

@@ -168,6 +168,12 @@ struct DiffRendererWebViewPolicySwiftPMTests {
     #expect(unattached.focus() == .focused)
     #expect(window.firstResponder === unattached.hostView)
 
+    let descendant = FocusAcceptingView()
+    unattached.hostView.addSubview(descendant)
+    #expect(window.makeFirstResponder(descendant))
+    #expect(unattached.focus() == .focused)
+    #expect(window.firstResponder === descendant)
+
     let rejected = DiffRendererWebView(
       paneID: "pane-rejected",
       source: focusSource(),
@@ -181,11 +187,16 @@ struct DiffRendererWebViewPolicySwiftPMTests {
   func boundsWebLifecycleCounters() throws {
     let data = Data(
       """
-      {"workerPoolReleaseCount":999999,"emittedEventCount":-1}
+      {"workerPoolReleaseCount":999999,"treeCleanupCount":999999,"treeMountCount":-1,"pierreMountCount":999999,"treeFocusCount":-1,"pierreFocusCount":999999,"emittedEventCount":-1}
       """.utf8)
     let snapshot = try JSONDecoder().decode(DiffRendererWebLifecycleSnapshot.self, from: data)
 
     #expect(snapshot.workerPoolReleaseCount == 64)
+    #expect(snapshot.treeCleanupCount == 64)
+    #expect(snapshot.treeMountCount == 0)
+    #expect(snapshot.pierreMountCount == 64)
+    #expect(snapshot.treeFocusCount == 0)
+    #expect(snapshot.pierreFocusCount == 64)
     #expect(snapshot.emittedEventCount == 0)
   }
 
@@ -214,6 +225,10 @@ private struct FocusWebViewFactory: DiffRendererWebViewFactory {
     if rejectsFocus { return RejectingFocusWKWebView(frame: frame, configuration: configuration) }
     return WKWebView(frame: frame, configuration: configuration)
   }
+}
+
+private final class FocusAcceptingView: NSView {
+  override var acceptsFirstResponder: Bool { true }
 }
 
 private final class RejectingFocusWKWebView: WKWebView {

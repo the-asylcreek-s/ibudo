@@ -34,23 +34,24 @@ public struct DiffRendererNativeHost: NSViewRepresentable {
   }
 
   public func updateNSView(_ container: DiffRendererHostContainerView, context: Context) {
-    container.install(runtimeView)
     container.claimPaneFocus = claimPaneFocus
-    container.attachmentDidChange = attachmentDidChange
     container.isHidden = !isVisible
     container.setAccessibilityHidden(!isVisible)
     setRuntimeVisible(isVisible)
-    if isVisible, isKeyboardFocused {
-      focusRuntime()
-    }
+    container.install(runtimeView, attachmentDidChange: attachmentDidChange)
+    container.updateFocus(
+      isVisible: isVisible,
+      isKeyboardFocused: isKeyboardFocused,
+      focusRuntime: focusRuntime)
   }
 }
 
 @MainActor
-public final class DiffRendererHostContainerView: NSView {
+public final class DiffRendererHostContainerView: NSView, PaneOwnedTextInputResponder {
   var claimPaneFocus: @MainActor () -> Bool = { false }
   var attachmentDidChange: @MainActor () -> Void = {}
   private var lastMouseDownClaim: (eventNumber: Int, accepted: Bool)?
+  private var wasFocusEligible = false
 
   public override func hitTest(_ point: NSPoint) -> NSView? {
     guard !isHidden else { return nil }
@@ -66,7 +67,11 @@ public final class DiffRendererHostContainerView: NSView {
     attachmentDidChange()
   }
 
-  func install(_ runtimeView: NSView?) {
+  func install(
+    _ runtimeView: NSView?,
+    attachmentDidChange: @escaping @MainActor () -> Void
+  ) {
+    self.attachmentDidChange = attachmentDidChange
     guard let runtimeView else {
       subviews.forEach { $0.removeFromSuperview() }
       return
@@ -83,6 +88,16 @@ public final class DiffRendererHostContainerView: NSView {
       runtimeView.bottomAnchor.constraint(equalTo: bottomAnchor),
     ])
     attachmentDidChange()
+  }
+
+  func updateFocus(
+    isVisible: Bool,
+    isKeyboardFocused: Bool,
+    focusRuntime: @MainActor () -> Void
+  ) {
+    let isFocusEligible = isVisible && isKeyboardFocused
+    if isFocusEligible, !wasFocusEligible { focusRuntime() }
+    wasFocusEligible = isFocusEligible
   }
 
   private func claimPaneFocusForCurrentMouseDown() -> Bool {

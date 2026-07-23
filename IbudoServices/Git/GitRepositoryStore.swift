@@ -226,6 +226,9 @@ public actor GitRepositoryStore {
   public typealias RequestIDGenerator = @Sendable () -> GitRequestID
 
   private var modelsByRoot: [String: GitRepositoryStoreModel] = [:]
+  private var successfulSnapshotWaitersByRoot:
+    [String: [(afterGeneration: Int, continuation: CheckedContinuation<GitRepositorySnapshot?, Never>)]] = [:]
+  private var successfulRefreshGenerationByRoot: [String: Int] = [:]
   private let traceRecorder: AsyncServiceTraceRecorder?
   private let clock: Clock
   private let requestIDGenerator: RequestIDGenerator
@@ -381,6 +384,11 @@ public actor GitRepositoryStore {
           ? model.stashRefresh.recordingSuccess(at: now) : model.stashRefresh
       )
       modelsByRoot[normalizedRoot] = model
+      successfulRefreshGenerationByRoot[normalizedRoot] = max(
+        successfulRefreshGenerationByRoot[normalizedRoot] ?? 0,
+        request.refreshGeneration
+      )
+      resumeSuccessfulSnapshotWaiters(for: normalizedRoot)
       return GitRepositoryRefreshOutcome(request: request, snapshot: freshSnapshot, model: model, error: nil)
     case .failure(let error):
       let now = clock()
@@ -415,6 +423,7 @@ public actor GitRepositoryStore {
           ? model.stashRefresh.recordingFailure(error, at: now) : model.stashRefresh
       )
       modelsByRoot[normalizedRoot] = model
+      resumeSuccessfulSnapshotWaiters(for: normalizedRoot)
       return GitRepositoryRefreshOutcome(request: request, snapshot: currentSnapshot, model: model, error: error)
     }
   }
@@ -425,6 +434,27 @@ public actor GitRepositoryStore {
 
   public func models() -> [GitRepositoryStoreModel] {
     modelsByRoot.keys.sorted().compactMap { modelsByRoot[$0] }
+  }
+
+  func successfulSnapshotAfterSupersededRefresh(
+    repoRoot: String,
+    afterGeneration: Int
+  ) async -> GitRepositorySnapshot? {
+    let normalizedRoot = Self.normalizedRepoRoot(repoRoot)
+    guard let model = modelsByRoot[normalizedRoot] else { return nil }
+    if model.pendingRefreshes.contains(where: { $0.refreshGeneration > afterGeneration }) {
+      return await withCheckedContinuation { continuation in
+        successfulSnapshotWaitersByRoot[normalizedRoot, default: []].append(
+          (afterGeneration: afterGeneration, continuation: continuation))
+      }
+    }
+    if successfulRefreshGenerationByRoot[normalizedRoot, default: 0] > afterGeneration,
+      model.lastKnownGoodSnapshot != nil,
+      model.currentSnapshot.availability.state == .available
+    {
+      return model.currentSnapshot
+    }
+    return nil
   }
 
   public func recordPendingOperation(_ operation: GitPendingOperation) {
@@ -521,6 +551,28 @@ public actor GitRepositoryStore {
       span.finish(status: .cancelled)
     }
     return GitRepositoryRefreshOutcome(request: request, snapshot: model?.currentSnapshot, model: model, error: error)
+  }
+
+  private func resumeSuccessfulSnapshotWaiters(for repoRoot: String) {
+    guard let waiters = successfulSnapshotWaitersByRoot[repoRoot],
+      let model = modelsByRoot[repoRoot]
+    else { return }
+    var retained: [(Int, CheckedContinuation<GitRepositorySnapshot?, Never>)] = []
+    for waiter in waiters {
+      if model.pendingRefreshes.contains(where: {
+        $0.refreshGeneration > waiter.afterGeneration
+      }) {
+        retained.append(waiter)
+      } else if successfulRefreshGenerationByRoot[repoRoot, default: 0] > waiter.afterGeneration,
+        model.lastKnownGoodSnapshot != nil,
+        model.currentSnapshot.availability.state == .available
+      {
+        waiter.continuation.resume(returning: model.currentSnapshot)
+      } else {
+        waiter.continuation.resume(returning: nil)
+      }
+    }
+    successfulSnapshotWaitersByRoot[repoRoot] = retained.isEmpty ? nil : retained
   }
 
   private static func initialModel(repoRoot: String) -> GitRepositoryStoreModel {

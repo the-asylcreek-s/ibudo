@@ -1,11 +1,12 @@
 import {
 	CodeView,
+	type CodeViewDiffItem,
 	type CodeViewItem,
 	type CodeViewOptions,
 	type CodeViewScrollTarget,
+	type FileDiffMetadata,
 	type SelectedLineRange,
-	parsePatchFiles,
-	setLanguageOverride
+	parsePatchFiles
 } from '@pierre/diffs';
 import { WorkerPoolManager } from '@pierre/diffs/worker';
 import pierreWorkerURL from '@pierre/diffs/worker/worker.js?worker&url';
@@ -16,15 +17,23 @@ import {
 	type DiffFocusedTargetAnchor,
 	type DiffRestoreHints,
 	type DiffSelectionAnchor,
-	isMonotonicDiffGrowth,
 	mergeDiffFiles,
 	validatesUniqueDiffIDs
 } from './renderer';
 
+type PierreFileAnnotation = {
+	kind: 'loading' | 'fallback';
+	message: string;
+	content: string | null;
+};
+
+export type PierreCodeViewItem = CodeViewItem<PierreFileAnnotation>;
+
 export interface PierreViewPort {
 	setup(root: HTMLElement): void;
-	addItems(items: readonly CodeViewItem[]): void;
-	setItems(items: readonly CodeViewItem[]): void;
+	addItems(items: readonly PierreCodeViewItem[]): void;
+	updateItem?(item: PierreCodeViewItem): boolean;
+	setItems(items: readonly PierreCodeViewItem[]): void;
 	scrollTo(target: CodeViewScrollTarget): void;
 	setSelectedLines(selection: { id: string; range: SelectedLineRange } | null): void;
 	cleanUp(): void;
@@ -39,6 +48,8 @@ interface HighlightInstance {
 	onHighlightError(error: unknown): unknown;
 }
 
+type PierreFile = DiffFile & { collapsed?: boolean; fallbackReason?: string | null };
+
 export interface PoolConfiguration {
 	workerFactory: () => Worker;
 	poolSize: number;
@@ -48,11 +59,16 @@ export interface PoolConfiguration {
 export interface PierreRendererAdapterOptions {
 	poolSize: number;
 	totalASTLRUCacheSize: number;
-	highlightSourceBytes: number;
 	createPool?: (configuration: PoolConfiguration) => PoolPort;
-	createView?: (options: CodeViewOptions<undefined>, pool: PoolPort) => PierreViewPort;
+	createView?: (options: CodeViewOptions<PierreFileAnnotation>, pool: PoolPort) => PierreViewPort;
 	emit?: (
-		type: 'renderProgress' | 'renderFailed' | 'selectionChanged' | 'focusedTargetChanged',
+		type:
+			| 'renderProgress'
+			| 'renderFailed'
+			| 'selectionChanged'
+			| 'focusedTargetChanged'
+			| 'fileCollapsedChanged'
+			| 'requestFileDiff',
 		payload?: unknown
 	) => void;
 }
@@ -67,6 +83,7 @@ export interface PierreRendererPort {
 	replace(files: readonly DiffFile[]): boolean;
 	find(query: string): unknown[];
 	findNext(): unknown;
+	focusFile?(path: string): boolean;
 	restore(hints: DiffRestoreHints): void;
 	release(): void;
 }
@@ -107,6 +124,60 @@ const patchFor = (file: DiffFile) => {
 		`+++ b/${file.displayPath}`,
 		...lines
 	].join('\n');
+};
+
+const createDiffFileHeader = (file: DiffFile, collapsed: boolean, onActivate: () => void) => {
+	const header = document.createElement('button');
+	header.type = 'button';
+	header.className = 'diff-file-header';
+	header.setAttribute(
+		'aria-label',
+		`${file.loadState === 'loading' ? 'Loading' : collapsed ? 'Expand' : 'Collapse'} diff for ${file.displayPath}`
+	);
+	header.setAttribute('aria-expanded', String(!collapsed));
+	header.disabled = file.loadState === 'loading';
+	header.addEventListener('click', onActivate);
+
+	const chevron = document.createElement('span');
+	chevron.className = 'diff-file-chevron';
+	chevron.setAttribute('aria-hidden', 'true');
+	chevron.textContent = '›';
+
+	const status = document.createElement('span');
+	status.className = 'status-badge';
+	if (file.status === 'added') status.classList.add('status-badge-added');
+	if (file.status === 'deleted') status.classList.add('status-badge-deleted');
+	status.textContent = file.status.slice(0, 1).toUpperCase();
+
+	const path = document.createElement('strong');
+	path.textContent = file.displayPath;
+
+	const delta = document.createElement('span');
+	delta.className = 'diff-file-delta';
+	const additions = document.createElement('span');
+	additions.className = 'summary-additions';
+	additions.textContent = `+${file.stats.additions}`;
+	const deletions = document.createElement('span');
+	deletions.className = 'summary-deletions';
+	deletions.textContent = `−${file.stats.deletions}`;
+	delta.append(additions, deletions);
+
+	header.append(chevron, status, path, delta);
+	return header;
+};
+
+const createFileAnnotation = (annotation: PierreFileAnnotation) => {
+	const content = document.createElement('section');
+	content.className = 'fallback-content';
+	const message = document.createElement('p');
+	message.textContent = annotation.message;
+	content.append(message);
+	if (annotation.content !== null) {
+		const patch = document.createElement('pre');
+		patch.textContent = annotation.content;
+		content.append(patch);
+	}
+	return content;
 };
 
 const highlightErrorMessage = (error: unknown) => {
@@ -196,21 +267,69 @@ const observeHighlightErrors = (
 	});
 };
 
-const itemFor = (file: DiffFile): CodeViewItem | null => {
-	if (file.hunks === null || file.sizeClass === 'unrenderable') return null;
-	const parsed = parsePatchFiles(patchFor(file))[0]?.files[0];
-	const renderable =
-		parsed && file.sizeClass === 'large' && file.sizeReasons.includes('sourceBytes')
-			? setLanguageOverride(parsed, 'text')
-			: parsed;
-	return renderable
-		? {
-				id: file.fileID,
-				type: 'diff',
-				fileDiff: { ...renderable, cacheKey: `${file.fileID}:${contentRevision(file)}` },
-				collapsed: true
-			}
-		: null;
+const changeType = (file: DiffFile): FileDiffMetadata['type'] => {
+	switch (file.status) {
+		case 'added':
+			return 'new';
+		case 'deleted':
+			return 'deleted';
+		case 'renamed':
+			return file.stats.additions === 0 && file.stats.deletions === 0
+				? 'rename-pure'
+				: 'rename-changed';
+		default:
+			return 'change';
+	}
+};
+
+const emptyFileDiff = (file: DiffFile): FileDiffMetadata => ({
+	name: file.displayPath,
+	prevName: file.oldDisplayPath ?? undefined,
+	type: changeType(file),
+	hunks: [],
+	splitLineCount: 0,
+	unifiedLineCount: 0,
+	isPartial: true,
+	deletionLines: [],
+	additionLines: []
+});
+
+const annotationFor = (file: PierreFile): PierreFileAnnotation | null => {
+	if (file.loadState === 'loading')
+		return { kind: 'loading', message: 'Loading diff…', content: null };
+	const fallbackReason =
+		file.fallbackReason ??
+		(file.fallback?.type === 'metadataOnly' || file.fallback?.type === 'unavailable'
+			? file.fallback.reason
+			: file.fallback?.type === 'boundedRawPatch'
+				? file.fallback.isTruncated
+					? 'Showing bounded plain text'
+					: 'Showing plain text'
+				: file.sizeReasons.join(', '));
+	if (!fallbackReason) return null;
+	return {
+		kind: 'fallback',
+		message: fallbackReason,
+		content: file.fallback?.type === 'boundedRawPatch' ? file.fallback.content : null
+	};
+};
+
+const itemFor = (file: PierreFile, version: number): CodeViewDiffItem<PierreFileAnnotation> => {
+	const parsed = file.hunks === null ? null : parsePatchFiles(patchFor(file))[0]?.files[0];
+	const annotation = annotationFor(file);
+	return {
+		id: file.fileID,
+		type: 'diff',
+		fileDiff: {
+			...(parsed ?? emptyFileDiff(file)),
+			cacheKey: `${file.fileID}:${contentRevision(file)}`
+		},
+		annotations: annotation
+			? [{ side: 'additions', lineNumber: 0, metadata: annotation }]
+			: undefined,
+		collapsed: file.collapsed ?? true,
+		version
+	};
 };
 
 export class PierreNativeSourceIndex {
@@ -335,13 +454,14 @@ export class PierreRendererAdapter {
 	private view: PierreViewPort | null = null;
 	private pool: PoolPort | null = null;
 	private host: HTMLElement | null = null;
-	private files: DiffFile[] = [];
+	private files: PierreFile[] = [];
 	private findResults: IndexedNativeMatch[] = [];
 	private findQuery = '';
 	private findCursor: IndexedNativeMatch | null = null;
 	private epoch = 0;
 	private active = false;
 	private highlightCompleted = 0;
+	private itemVersions = new Map<string, number>();
 
 	constructor(private readonly options: PierreRendererAdapterOptions) {}
 
@@ -355,10 +475,7 @@ export class PierreRendererAdapter {
 		if (!validatesUniqueDiffIDs(this.files, files)) return false;
 		this.files.push(...files);
 		this.index.append(files);
-		const items = files.flatMap((file) => {
-			const item = itemFor(file);
-			return item ? [item] : [];
-		});
+		const items = files.map((file) => itemFor(file, this.nextItemVersion(file.fileID)));
 		try {
 			this.view?.addItems(items);
 			this.options.emit?.('renderProgress', { completedItems: this.files.length });
@@ -370,9 +487,16 @@ export class PierreRendererAdapter {
 	}
 
 	update(files: readonly DiffFile[]) {
-		if (!this.active || !isMonotonicDiffGrowth(this.files, files)) return false;
+		if (
+			!this.active ||
+			files.length < this.files.length ||
+			!validatesUniqueDiffIDs([], files) ||
+			this.files.some((file, index) => files[index]?.fileID !== file.fileID)
+		)
+			return false;
+		const previousFiles = this.files;
 		const cursor = this.findCursor;
-		this.files = structuredClone(files) as DiffFile[];
+		this.files = structuredClone(files) as PierreFile[];
 		this.index.clear();
 		this.index.append(this.files);
 		if (this.findQuery) {
@@ -388,12 +512,17 @@ export class PierreRendererAdapter {
 					) ?? null)
 				: null;
 		}
-		const items = this.files.flatMap((file) => {
-			const item = itemFor(file);
-			return item ? [item] : [];
-		});
 		try {
-			this.view?.setItems(items);
+			for (const [index, file] of this.files.entries()) {
+				if (index >= previousFiles.length) continue;
+				if (JSON.stringify(file) === JSON.stringify(previousFiles[index])) continue;
+				const item = itemFor(file, this.nextItemVersion(file.fileID));
+				if (this.view?.updateItem?.(item) !== true) return false;
+			}
+			const additions = this.files
+				.slice(previousFiles.length)
+				.map((file) => itemFor(file, this.nextItemVersion(file.fileID)));
+			if (additions.length > 0) this.view?.addItems(additions);
 			this.options.emit?.('renderProgress', { completedItems: this.files.length });
 			return true;
 		} catch (error) {
@@ -403,15 +532,25 @@ export class PierreRendererAdapter {
 	}
 
 	replace(files: readonly DiffFile[]) {
-		this.stop();
-		this.files = [];
+		if (!this.active || !validatesUniqueDiffIDs([], files)) return false;
+		this.files = structuredClone(files) as PierreFile[];
+		this.itemVersions.clear();
 		this.index.clear();
+		this.index.append(this.files);
+		this.selection = null;
 		this.findResults = [];
 		this.findQuery = '';
 		this.findCursor = null;
 		this.findHasMore = false;
-		this.start();
-		return this.append(files);
+		const items = this.files.map((file) => itemFor(file, this.nextItemVersion(file.fileID)));
+		try {
+			this.view?.setItems(items);
+			this.options.emit?.('renderProgress', { completedItems: this.files.length });
+			return true;
+		} catch (error) {
+			this.fail(error);
+			return false;
+		}
 	}
 
 	focus(target: {
@@ -444,6 +583,46 @@ export class PierreRendererAdapter {
 			this.focus({ fileID: result.fileID, lineNumber, side });
 		}
 		return result;
+	}
+
+	focusFile(path: string) {
+		if (!this.active || !this.view) return false;
+		const file = this.files.find((candidate) => candidate.displayPath === path);
+		if (!file) return false;
+		try {
+			this.view.scrollTo({ type: 'item', id: file.fileID, align: 'start' });
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
+	private setFileCollapsed(fileID: string, collapsed: boolean) {
+		const fileIndex = this.files.findIndex((file) => file.fileID === fileID);
+		if (fileIndex < 0) return false;
+		const file = { ...this.files[fileIndex], collapsed };
+		const item = itemFor(file, this.nextItemVersion(fileID));
+		if (this.view?.updateItem?.(item) !== true) return false;
+		this.files[fileIndex] = file;
+		return true;
+	}
+
+	private activateFileHeader(fileID: string) {
+		const file = this.files.find((candidate) => candidate.fileID === fileID);
+		if (!file || file.loadState === 'loading') return;
+		if (file.loadState === 'unloaded') {
+			this.options.emit?.('requestFileDiff', { fileID });
+			return;
+		}
+		const collapsed = !(file.collapsed ?? true);
+		if (!this.setFileCollapsed(fileID, collapsed)) return;
+		this.options.emit?.('fileCollapsedChanged', { fileID, collapsed });
+	}
+
+	private nextItemVersion(fileID: string) {
+		const version = (this.itemVersions.get(fileID) ?? 0) + 1;
+		this.itemVersions.set(fileID, version);
+		return version;
 	}
 
 	restore(hints: DiffRestoreHints) {
@@ -491,6 +670,7 @@ export class PierreRendererAdapter {
 	release() {
 		this.stop();
 		this.files = [];
+		this.itemVersions.clear();
 		this.index.clear();
 		this.findResults = [];
 		this.findQuery = '';
@@ -533,11 +713,22 @@ export class PierreRendererAdapter {
 				},
 				() => this.active && epoch === this.epoch
 			);
-			const codeViewOptions: CodeViewOptions<undefined> = {
+			const codeViewOptions: CodeViewOptions<PierreFileAnnotation> = {
 				...ibudoCodeViewOptions,
 				disableErrorHandling: true,
 				enableLineSelection: true,
 				controlledSelection: true,
+				renderCustomHeader: (_fileDiff, context) => {
+					const file = this.files.find((candidate) => candidate.fileID === context.item.id);
+					if (!file) return null;
+					const collapsed = context.item.collapsed === true;
+					return createDiffFileHeader(file, collapsed, () => {
+						if (!this.active || epoch !== this.epoch) return;
+						this.activateFileHeader(file.fileID);
+					});
+				},
+				renderAnnotation: (annotation) =>
+					annotation.metadata ? createFileAnnotation(annotation.metadata) : undefined,
 				onSelectedLinesChange: (value) => {
 					if (!this.active || epoch !== this.epoch) return;
 					this.selection = value ? this.index.nativeSelection(value.id, value.range) : null;

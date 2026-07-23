@@ -131,7 +131,7 @@ final class DiffRendererHostedAppTests: XCTestCase {
           language: "swift",
           isBinary: false,
           isGenerated: false,
-          sizeClass: .normal,
+          sizeClass: .renderable,
           sizeReasons: [],
           hunks: [
             DiffHunk(

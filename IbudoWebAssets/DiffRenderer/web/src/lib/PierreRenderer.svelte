@@ -8,29 +8,36 @@
 	} from './pierre-adapter';
 	import type {
 		DiffRestoreHints,
-		DiffSelectionAnchor,
 		RendererFileSnapshot,
 		RendererRuntimeConfiguration
 	} from './renderer';
 
 	let {
 		files,
+		retainOnEmpty = false,
+		focusPath = null,
+		focusRevision = 0,
 		runtimeConfiguration,
 		renderRevision = 0,
 		restoreHints = null,
 		onEvent = () => undefined,
-		onCopy = () => undefined,
+		onAdapterMount = () => undefined,
+		onFocus = () => undefined,
 		onRelease = () => undefined,
 		onIncrementalUpdate = () => undefined,
 		onRenderCommitted = () => undefined,
 		createAdapter = (options) => new PierreRendererAdapter(options)
 	}: {
 		files: RendererFileSnapshot[];
+		retainOnEmpty?: boolean;
+		focusPath?: string | null;
+		focusRevision?: number;
 		runtimeConfiguration: RendererRuntimeConfiguration;
 		renderRevision?: number;
 		restoreHints?: DiffRestoreHints | null;
 		onEvent?: (type: string, payload?: unknown) => void;
-		onCopy?: (selection: DiffSelectionAnchor | null) => void;
+		onAdapterMount?: () => void;
+		onFocus?: () => void;
 		onRelease?: () => void;
 		onIncrementalUpdate?: () => void;
 		onRenderCommitted?: (revision: number) => void;
@@ -41,13 +48,30 @@
 	let deliveredFiles: RendererFileSnapshot[] = [];
 	let deliveredRevision = -1;
 	let fallback = $state<string | null>(null);
-	let query = $state('');
-	let matches = $state(0);
-	let matchesTruncated = $state(false);
+
+	const mountAdapter = () => {
+		adapter = createAdapter({
+			poolSize: runtimeConfiguration.workerPoolSize,
+			totalASTLRUCacheSize: runtimeConfiguration.highlightCacheEntries,
+			emit: (type, payload) => {
+				if (type === 'renderFailed') fallback = adapter?.fallback?.text ?? 'Highlighting failed';
+				onEvent(type, payload);
+			}
+		});
+		adapter.mount(host);
+		onAdapterMount();
+	};
+
+	const releaseAdapter = () => {
+		adapter?.release();
+		adapter = null;
+		onRelease();
+	};
 
 	const deliver = (currentFiles: RendererFileSnapshot[]) => {
 		if (!adapter) return;
 		const nextFiles = $state.snapshot(currentFiles);
+		if (retainOnEmpty && nextFiles.length === 0 && deliveredFiles.length > 0) return;
 		const keepsExactPrefix = deliveredFiles.every(
 			(file, index) => JSON.stringify(nextFiles[index]) === JSON.stringify(file)
 		);
@@ -70,10 +94,9 @@
 			(file, index) => nextFiles[index]?.fileID === file.fileID
 		);
 		if (growsExistingFiles) {
-			if (adapter.update(nextFiles)) {
-				onIncrementalUpdate();
-				onRenderCommitted(renderRevision);
-			} else return;
+			if (adapter.update(nextFiles)) onIncrementalUpdate();
+			else if (!adapter.replace(nextFiles)) return;
+			onRenderCommitted(renderRevision);
 		} else {
 			if (!adapter.replace(nextFiles)) return;
 			onRenderCommitted(renderRevision);
@@ -82,36 +105,11 @@
 		deliveredRevision = renderRevision;
 	};
 
-	const search = () => {
-		matches = adapter?.find(query).length ?? 0;
-		matchesTruncated = adapter?.findHasMore ?? false;
-		adapter?.findNext();
-	};
-
-	const nextMatch = () => adapter?.findNext();
-
-	const handleKeydown = (event: KeyboardEvent) => {
-		if (event.key === 'F3' || (event.key === 'Enter' && event.target instanceof HTMLInputElement)) {
-			event.preventDefault();
-			nextMatch();
-		}
-	};
-
 	onMount(() => {
-		adapter = createAdapter({
-			poolSize: runtimeConfiguration.workerPoolSize,
-			totalASTLRUCacheSize: runtimeConfiguration.highlightCacheEntries,
-			highlightSourceBytes: runtimeConfiguration.renderPolicy.budget.highlightSourceBytes,
-			emit: (type, payload) => {
-				if (type === 'renderFailed') fallback = adapter?.fallback?.text ?? 'Highlighting failed';
-				onEvent(type, payload);
-			}
-		});
-		adapter.mount(host);
+		mountAdapter();
 		deliver(files);
 		return () => {
-			adapter?.release();
-			onRelease();
+			releaseAdapter();
 		};
 	});
 
@@ -122,30 +120,18 @@
 	$effect(() => {
 		if (restoreHints) adapter?.restore(restoreHints);
 	});
+
+	$effect(() => {
+		if (focusRevision >= 0 && focusPath && adapter?.focusFile?.(focusPath)) onFocus();
+	});
 </script>
 
-<section aria-label="Highlighted diff interactions">
-	<div class="mb-2 flex flex-wrap items-center gap-2">
-		<label for="diff-find" class="text-sm">Find in diff</label>
-		<input
-			id="diff-find"
-			type="search"
-			bind:value={query}
-			onkeydown={handleKeydown}
-			class="rounded border border-zinc-600 bg-zinc-900 px-2 py-1"
-		/>
-		<button type="button" onclick={search}>Find</button>
-		<button type="button" onclick={nextMatch} disabled={matches === 0}>Next match</button>
-		<button type="button" onclick={() => onCopy(adapter?.selection ?? null)}>Copy selection</button>
-		<span role="status" aria-live="polite">
-			{matchesTruncated ? `At least ${matches}` : matches} matches
-		</span>
-	</div>
+<section aria-label="Highlighted diff interactions" class="diff-interactions">
 	{#if fallback}
-		<section aria-label="Highlighting fallback" class="rounded border border-zinc-700 p-3">
+		<section aria-label="Highlighting fallback" class="highlight-fallback">
 			<h3>Plain-text highlighting fallback</h3>
-			<pre class="max-h-80 overflow-auto whitespace-pre-wrap">{fallback}</pre>
+			<pre>{fallback}</pre>
 		</section>
 	{/if}
-	<div class="min-h-8" aria-label="Highlighted unified diff" bind:this={host}></div>
+	<div class="diff-host" aria-label="Highlighted unified diff" bind:this={host}></div>
 </section>

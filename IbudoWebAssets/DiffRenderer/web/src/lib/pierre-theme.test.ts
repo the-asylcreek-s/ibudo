@@ -38,4 +38,24 @@ describe('Ibudo Pierre theme', () => {
 		);
 		expect(ibudoPierreUnsafeCSS).not.toContain('font-style: italic');
 	});
+
+	it('lets Pierre derive diff backgrounds from solid Gruvbox colors', () => {
+		expect(ibudoPierreUnsafeCSS).toContain('--diffs-addition-color-override');
+		expect(ibudoPierreUnsafeCSS).toContain('--diffs-deletion-color-override');
+		for (const override of [
+			'--diffs-bg-addition-override',
+			'--diffs-bg-addition-emphasis-override',
+			'--diffs-bg-addition-number-override',
+			'--diffs-bg-deletion-override',
+			'--diffs-bg-deletion-emphasis-override',
+			'--diffs-bg-deletion-number-override'
+		])
+			expect(ibudoPierreUnsafeCSS).not.toContain(override);
+	});
+
+	it('separates adjacent diff accordions without trailing space', () => {
+		const appCSS = readFileSync(join(process.cwd(), 'src/app.css'), 'utf8');
+		expect(appCSS).toContain('diffs-container:not(:last-child)');
+		expect(appCSS).toContain('margin-block-end: 0.5rem');
+	});
 });

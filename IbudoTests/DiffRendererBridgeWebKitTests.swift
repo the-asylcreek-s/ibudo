@@ -7,6 +7,53 @@ import XCTest
 
 @MainActor
 final class DiffRendererBridgeWebKitTests: XCTestCase {
+  func testFileRailDegradationEmitsBoundedNativeTrace() async throws {
+    _ = NSApplication.shared
+    let identity = DiffRendererIdentity(
+      requestID: "rail-request", paneID: "rail-pane",
+      documentID: "rail-document", generation: 1)
+    let catalog = try DiffRendererAssetCatalog(bundle: Bundle(for: Self.self))
+    let probe = DiffRendererRuntimeTeardownProbe()
+    let recorder = LockedDiagnosticEvents()
+    let factory = CapturingWebKitRuntimeSessionFactory(
+      source: DiffRendererSchemeAssetSource(catalog: catalog),
+      probe: probe,
+      diagnostics: DiffRendererDiagnostics(recorder: recorder.record)
+    )
+    let handle = DiffRendererRuntimeHandle(paneID: identity.paneID, sessionFactory: factory)
+    try await handle.render(
+      document(identity: identity, fileCount: 1), requestID: identity.requestID)
+    let handler = try XCTUnwrap(probe.webView?.rendererEventHandler)
+
+    handler(
+      [
+        "protocolVersion": 1,
+        "requestID": identity.requestID,
+        "paneID": identity.paneID,
+        "documentID": identity.documentID,
+        "generation": identity.generation,
+        "eventID": "rail-degraded",
+        "event": "renderProgress",
+        "payload": [
+          "progress": ["phase": "degraded", "completedItems": 0, "totalItems": NSNull()],
+          "degradedCode": "fileRailUnavailable",
+        ],
+      ],
+      true
+    )
+    for _ in 0..<100 where recorder.events.last?.failureCode != "fileRailUnavailable" {
+      await Task.yield()
+    }
+
+    let event = try XCTUnwrap(recorder.events.last)
+    XCTAssertEqual(event.phase, .progress)
+    XCTAssertEqual(event.failureCode, "fileRailUnavailable")
+    XCTAssertEqual(event.requestID, identity.requestID)
+    XCTAssertEqual(event.documentID, identity.documentID)
+    XCTAssertFalse(String(describing: event).contains("Sources/App.swift"))
+    await handle.release()
+  }
+
   func testWorkerFailureKeepsCurrentAndSuccessorGenerationsReady() async throws {
     _ = NSApplication.shared
     let first = DiffRendererIdentity(
@@ -283,16 +330,6 @@ final class DiffRendererBridgeWebKitTests: XCTestCase {
     XCTAssertTrue(completedInitialRender)
     XCTAssertEqual(events.renderCompletionCount(for: identity), 1)
     XCTAssertEqual(transport.operations, [.beginDocument, .appendItems, .completeDocument])
-    let normalHeadingCount = try await headingCount(in: shell)
-    XCTAssertEqual(normalHeadingCount, 1)
-    try await exerciseInteractions(
-      identity: identity,
-      fileIndex: 0,
-      shell: shell,
-      bridge: bridge,
-      consumer: consumer,
-      events: events
-    )
 
     let nextIdentity = DiffRendererIdentity(
       requestID: "fragmented-request",
@@ -344,8 +381,6 @@ final class DiffRendererBridgeWebKitTests: XCTestCase {
       [
         .beginDocument, .appendItems, .appendItems, .completeDocument,
       ])
-    let fragmentedHeadingCount = try await headingCount(in: shell)
-    XCTAssertEqual(fragmentedHeadingCount, 1)
     let lifecycle =
       try await shell.evaluateJavaScript(
         "window.ibudoDiffRenderer?.lifecycleSnapshot()") as? [String: Any]
@@ -357,21 +392,6 @@ final class DiffRendererBridgeWebKitTests: XCTestCase {
       - (lifecycleBeforeFragmentedDelivery?["workerPoolReleaseCount"] as? Int ?? -1)
     XCTAssertEqual(incrementalUpdates, 1)
     XCTAssertEqual(workerPoolReleases, 0)
-    _ = try await shell.evaluateJavaScript(
-      """
-      (() => {
-      const input = document.querySelector('#diff-find');
-      input.value = 'structured-payload-marker';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      document.querySelector('section[aria-label="Highlighted diff interactions"] button')?.click();
-      })()
-      """
-    )
-    for _ in 0..<100 where await bridge.focusedTarget?.lineID != "line-2-39" {
-      try await Task.sleep(for: .milliseconds(20))
-    }
-    let focusedLineID = await bridge.focusedTarget?.lineID
-    XCTAssertEqual(focusedLineID, "line-2-39")
     let injected = try await shell.evaluateJavaScript("window.__ibudoInjected === true") as? Bool
     XCTAssertEqual(injected, false)
     XCTAssertGreaterThan(transport.mainActorSentinelCount, 0)
@@ -386,84 +406,6 @@ final class DiffRendererBridgeWebKitTests: XCTestCase {
     shell.detach()
   }
 
-  private func headingCount(in shell: DiffRendererWebView) async throws -> Int {
-    try await shell.evaluateJavaScript("document.querySelectorAll('article').length") as? Int ?? -1
-  }
-
-  private func exerciseInteractions(
-    identity: DiffRendererIdentity,
-    fileIndex: Int,
-    shell: DiffRendererWebView,
-    bridge: DiffRendererBridge,
-    consumer: WebKitIntentConsumer,
-    events: WebKitEventRecorder
-  ) async throws {
-    let fileID = "file-\(identity.generation)-\(fileIndex)"
-    let lineID = "line-\(identity.generation)-\(fileIndex)"
-    let selectionStart = DiffLineAnchor(fileID: fileID, lineID: lineID, side: .new, offset: 0)
-    let selectionEnd = DiffLineAnchor(fileID: fileID, lineID: lineID, side: .new, offset: 6)
-    let hints = DiffRestoreHints(
-      focusedTarget: DiffFocusedTargetAnchor(fileID: fileID, hunkID: nil, lineID: lineID),
-      selection: DiffSelectionAnchor(start: selectionStart, end: selectionEnd)
-    )
-    try await bridge.restore(hints)
-    try await Task.sleep(for: .milliseconds(50))
-    let restoredHints = await bridge.restoreHints
-    let restoredTarget = await bridge.focusedTarget
-    let restoredSelection = await bridge.selection
-    XCTAssertEqual(restoredHints?.focusedTarget, restoredTarget)
-    XCTAssertEqual(restoredHints?.selection, restoredSelection)
-    XCTAssertEqual(restoredTarget, hints.focusedTarget)
-    XCTAssertEqual(restoredSelection?.start.fileID, fileID)
-    XCTAssertEqual(restoredSelection?.start.lineID, lineID)
-    XCTAssertEqual(restoredSelection?.end.fileID, fileID)
-    XCTAssertEqual(restoredSelection?.end.lineID, lineID)
-
-    let priorIntentCount = await consumer.intents.count
-    _ = try await shell.evaluateJavaScript(
-      "[...document.querySelectorAll('button')].find((button) => button.textContent?.includes('Copy selection'))?.click()"
-    )
-    try await Task.sleep(for: .milliseconds(50))
-    let currentIntentCount = await consumer.intents.count
-    XCTAssertEqual(currentIntentCount, priorIntentCount + 1)
-
-    let query = "needle-\(fileIndex)"
-    let focusedTargetChanges = events.focusedTargetChangeCount
-    _ = try await shell.evaluateJavaScript(
-      """
-      (() => {
-      const input = document.querySelector('#diff-find');
-      input.value = '\(query)';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      document.querySelector('section[aria-label="Highlighted diff interactions"] button')?.click();
-      })()
-      """
-    )
-    for _ in 0..<100 {
-      if events.focusedTargetChangeCount > focusedTargetChanges { break }
-      try await Task.sleep(for: .milliseconds(20))
-    }
-    XCTAssertGreaterThan(events.focusedTargetChangeCount, focusedTargetChanges)
-
-    if fileIndex > 0 {
-      _ = try await shell.evaluateJavaScript(
-        """
-        (() => {
-        const input = document.querySelector('#diff-find');
-        input.value = 'needle-';
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        document.querySelector('section[aria-label="Highlighted diff interactions"] button')?.click();
-        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-        })()
-        """
-      )
-      try await Task.sleep(for: .milliseconds(50))
-      let keyboardFocusedTarget = await bridge.focusedTarget
-      XCTAssertEqual(keyboardFocusedTarget?.fileID, "file-\(identity.generation)-1")
-      XCTAssertEqual(keyboardFocusedTarget?.lineID, "line-\(identity.generation)-1")
-    }
-  }
-
   private func document(identity: DiffRendererIdentity, fileCount: Int) -> DiffDocument {
     let files = (0..<fileCount).map { index in
       DiffFile(
@@ -475,8 +417,8 @@ final class DiffRendererBridgeWebKitTests: XCTestCase {
         language: "swift",
         isBinary: false,
         isGenerated: false,
-        sizeClass: fileCount > 100 ? .large : .normal,
-        sizeReasons: fileCount > 100 ? [.fileCount] : [],
+        sizeClass: .renderable,
+        sizeReasons: [],
         hunks: [
           DiffHunk(
             hunkID: "hunk-\(identity.generation)-\(index)",
@@ -530,7 +472,7 @@ final class DiffRendererBridgeWebKitTests: XCTestCase {
       language: "swift",
       isBinary: false,
       isGenerated: false,
-      sizeClass: .normal,
+      sizeClass: .renderable,
       sizeReasons: [],
       hunks: [
         DiffHunk(
@@ -595,30 +537,47 @@ private final class CapturingWebKitRuntimeSessionFactory: DiffRendererRuntimeSes
   var session: DiffRendererWebKitRuntimeSession?
   let snapshotProvider: (@MainActor () async throws -> DiffRendererWebLifecycleSnapshot?)?
   let eventTaskBarrier: (@MainActor () async -> Void)?
+  let diagnostics: DiffRendererDiagnostics
 
   init(
     source: DiffRendererSchemeAssetSource,
     probe: DiffRendererRuntimeTeardownProbe,
     snapshotProvider:
       (@MainActor () async throws -> DiffRendererWebLifecycleSnapshot?)? = nil,
-    eventTaskBarrier: (@MainActor () async -> Void)? = nil
+    eventTaskBarrier: (@MainActor () async -> Void)? = nil,
+    diagnostics: DiffRendererDiagnostics = DiffRendererDiagnostics()
   ) {
     self.source = source
     self.probe = probe
     self.snapshotProvider = snapshotProvider
     self.eventTaskBarrier = eventTaskBarrier
+    self.diagnostics = diagnostics
   }
 
   func makeSession(paneID: String) -> any DiffRendererRuntimeSession {
     let session = DiffRendererWebKitRuntimeSession(
       paneID: paneID,
       source: source,
+      diagnostics: diagnostics,
       teardownProbe: probe,
       teardownSnapshotProvider: snapshotProvider,
       eventTaskBarrier: eventTaskBarrier
     )
     self.session = session
     return session
+  }
+}
+
+private final class LockedDiagnosticEvents: @unchecked Sendable {
+  private let lock = NSLock()
+  private var stored: [DiffRendererDiagnosticEvent] = []
+
+  var events: [DiffRendererDiagnosticEvent] {
+    lock.withLock { stored }
+  }
+
+  func record(_ event: DiffRendererDiagnosticEvent) {
+    lock.withLock { stored.append(event) }
   }
 }
 

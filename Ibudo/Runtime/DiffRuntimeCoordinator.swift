@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import IbudoAppShell
+import IbudoCommands
 import IbudoCore
 import IbudoDiffRuntime
 import IbudoPaneRuntime
@@ -130,18 +131,29 @@ final class DiffRuntimeCoordinator {
 
   private let workspaceStore: WorkspaceStore
   private let runtimeStore: DiffRendererRuntimeStore
-  private let documentProviderFactory: DocumentProviderFactory
+  private let documentProviderFactory: DocumentProviderFactory?
+  private let changesRuntimeDependencies: ChangesPaneRuntimeDependencies?
+  private let sessionPersistenceCoordinator: SessionPersistenceCoordinator?
+  private let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry?
   private var models: [PaneContentID: DiffRuntimePaneModel] = [:]
+  private var changesModels: [PaneContentID: ChangesPaneRuntimeModel] = [:]
+  private var pendingChangesFileActivations: [PaneContentID: [String]] = [:]
   private var isTerminating = false
 
   init(
     workspaceStore: WorkspaceStore,
     runtimeStore: DiffRendererRuntimeStore,
-    documentProviderFactory: @escaping DocumentProviderFactory
+    documentProviderFactory: DocumentProviderFactory?,
+    changesRuntimeDependencies: ChangesPaneRuntimeDependencies? = nil,
+    sessionPersistenceCoordinator: SessionPersistenceCoordinator? = nil,
+    bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry? = nil
   ) {
     self.workspaceStore = workspaceStore
     self.runtimeStore = runtimeStore
     self.documentProviderFactory = documentProviderFactory
+    self.changesRuntimeDependencies = changesRuntimeDependencies
+    self.sessionPersistenceCoordinator = sessionPersistenceCoordinator
+    self.bonsplitWorkspaceTabSurfaceRegistry = bonsplitWorkspaceTabSurfaceRegistry
   }
 
   convenience init(
@@ -163,6 +175,18 @@ final class DiffRuntimeCoordinator {
         return AnyView(DiffRendererUnavailableView())
       }
       guard !self.isTerminating else { return AnyView(DiffRendererUnavailableView()) }
+      if self.documentProviderFactory == nil, self.changesRuntimeDependencies != nil {
+        let model = self.changesModel(for: request.paneContentID, context: context)
+        model.handle.setPaneFocusClaim { claimPaneFocus(request.paneContentID) }
+        model.handle.setVisible(request.isVisible)
+        model.load()
+        return AnyView(
+          ChangesRuntimePaneBridge(
+            model: model,
+            isVisible: request.isVisible,
+            isKeyboardFocused: request.isKeyboardFocused,
+            claimPaneFocus: { claimPaneFocus(request.paneContentID) }))
+      }
       let model = self.model(for: request.paneContentID, context: context)
       model.handle.setPaneFocusClaim { claimPaneFocus(request.paneContentID) }
       model.handle.setVisible(request.isVisible)
@@ -179,7 +203,21 @@ final class DiffRuntimeCoordinator {
 
   func releaseRuntime(for paneID: PaneContentID) {
     models.removeValue(forKey: paneID)?.cancel()
+    changesModels.removeValue(forKey: paneID)?.cancel()
+    pendingChangesFileActivations.removeValue(forKey: paneID)
     Task { @MainActor in await runtimeStore.releaseHandle(for: paneID.rawValue) }
+  }
+
+  func realizeFocus(for paneID: PaneContentID, intendedWindowID: String?) -> Bool {
+    runtimeStore.realizeFocus(paneID.rawValue, intendedWindowID: intendedWindowID)
+  }
+
+  func isFocusRealized(for paneID: PaneContentID, intendedWindowID: String?) -> Bool {
+    runtimeStore.isFocusRealized(paneID.rawValue, intendedWindowID: intendedWindowID)
+  }
+
+  func cancelPendingFocus() {
+    runtimeStore.cancelPendingFocus()
   }
 
   func scheduleReconcile() {
@@ -189,12 +227,17 @@ final class DiffRuntimeCoordinator {
   func releaseAll() async {
     models.values.forEach { $0.cancel() }
     models.removeAll()
+    changesModels.values.forEach { $0.cancel() }
+    changesModels.removeAll()
+    pendingChangesFileActivations.removeAll()
     await runtimeStore.releaseAll()
   }
 
   func commitRestoreHints() async {
-    for (paneID, model) in models {
-      guard let hints = await model.handle.validatedRestoreHints(),
+    let handles = models.mapValues(\.handle).merging(
+      changesModels.mapValues(\.handle), uniquingKeysWith: { current, _ in current })
+    for (paneID, handle) in handles {
+      guard let hints = await handle.validatedRestoreHints(),
         let owner = workspaceStore.workspace(containingPaneContentID: paneID),
         let tabID = owner.workspaceTabID,
         let tab = owner.tabStore.tabs.first(where: { $0.id == tabID }),
@@ -204,7 +247,11 @@ final class DiffRuntimeCoordinator {
       var updatedPane = pane
       updatedPane.changesContext = context.replacingRendererRestoreState(
         ChangesPaneRendererRestoreState(values: Self.values(from: hints)))
-      _ = owner.tabStore.replacePaneContent(paneID, with: updatedPane, in: tabID)
+      guard
+        case .replaced = owner.tabStore.replacePaneContent(
+          paneID, with: updatedPane, in: tabID)
+      else { continue }
+      bonsplitWorkspaceTabSurfaceRegistry?.surface(for: tabID)?.updatePaneContent(updatedPane)
     }
   }
 
@@ -212,10 +259,95 @@ final class DiffRuntimeCoordinator {
     guard !isTerminating else { return }
     isTerminating = true
     models.values.forEach { $0.cancel() }
+    changesModels.values.forEach { $0.cancel() }
+    pendingChangesFileActivations.removeAll()
   }
 
   func state(for paneID: PaneContentID) -> DiffRuntimePaneModel.State? {
-    models[paneID]?.state
+    if let state = models[paneID]?.state { return state }
+    guard let state = changesModels[paneID]?.presentationState else { return nil }
+    switch state {
+    case .loading: return .loading
+    case .unavailable: return .unavailable
+    case .degraded: return .degraded
+    case .clean, .ready, .refreshing, .pending, .failure: return .ready
+    }
+  }
+
+  func changesPresentationState(for paneID: PaneContentID) -> ChangesPanePresentationState? {
+    changesModels[paneID]?.presentationState
+  }
+  func changesContext(for paneID: PaneContentID) -> ChangesPaneContext? {
+    changesModels[paneID]?.context
+  }
+  func refreshChangesPane(for paneID: PaneContentID) { changesModels[paneID]?.refresh() }
+  func selectChangesPaneMode(_ mode: ChangesPaneDiffMode, for paneID: PaneContentID) {
+    changesModels[paneID]?.selectMode(mode)
+  }
+  func toggleChangesPaneRail(for paneID: PaneContentID) { changesModels[paneID]?.toggleFileRail() }
+  func activateChangesFile(_ path: String, for paneID: PaneContentID) {
+    guard let model = changesModels[paneID] else {
+      pendingChangesFileActivations[paneID, default: []].append(path)
+      return
+    }
+    model.activateFile(path)
+  }
+
+  func dispatchChangesPaneAction(
+    _ action: ChangesPaneAction,
+    for paneID: PaneContentID
+  ) -> ChangesPaneActionResult {
+    guard let model = changesModels[paneID] else {
+      return .unavailable(ChangesPaneActionHandlers.missingRuntime())
+    }
+    let succeeded: Bool
+    switch action {
+    case .refresh:
+      model.refresh()
+      succeeded = true
+    case .selectFile(let path):
+      succeeded = model.selectFile(path, origin: .native)
+    case .selectMode(let mode):
+      model.selectMode(mode)
+      succeeded = true
+    case .toggleFileRail:
+      model.toggleFileRail()
+      succeeded = true
+    case .stageSelectedFile:
+      succeeded = model.invokeSelectedFileAction(.stage)
+    case .unstageSelectedFile:
+      succeeded = model.invokeSelectedFileAction(.unstage)
+    case .navigate(let target):
+      succeeded = model.navigate(target)
+    }
+    return succeeded
+      ? .succeeded
+      : .unavailable(
+        ActionUnavailable(
+          reason: "The Changes action is unavailable for the current pane state.",
+          diagnosticCode: "changes_action_unavailable"))
+  }
+
+  func changesPaneActionAvailability(
+    _ kind: ChangesPaneActionKind,
+    for paneID: PaneContentID
+  ) -> ActionAvailability {
+    guard let model = changesModels[paneID], model.isActionAvailable(kind) else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "The Changes action is unavailable for the current pane state.",
+          diagnosticCode: "changes_action_unavailable"))
+    }
+    return .available
+  }
+
+  func consumeRendererIntent(
+    _ intent: DiffRendererIntent,
+    identity: DiffRendererIdentity
+  ) -> Bool? {
+    let paneID = PaneContentID(rawValue: identity.paneID)
+    guard let model = changesModels[paneID] else { return nil }
+    return model.consumeRendererIntent(intent, identity: identity)
   }
 
   var runtimeCount: Int { runtimeStore.count }
@@ -225,6 +357,9 @@ final class DiffRuntimeCoordinator {
     context: ChangesPaneContext
   ) -> DiffRuntimePaneModel {
     if let existing = models[paneID] { return existing }
+    guard let documentProviderFactory else {
+      preconditionFailure("A fixture document provider is required for the legacy diff runtime")
+    }
     let provider = documentProviderFactory(context)
     let handle = runtimeStore.prepareHandle(
       for: paneID.rawValue,
@@ -244,6 +379,46 @@ final class DiffRuntimeCoordinator {
     return model
   }
 
+  private func changesModel(
+    for paneID: PaneContentID,
+    context: ChangesPaneContext
+  ) -> ChangesPaneRuntimeModel {
+    if let existing = changesModels[paneID] {
+      existing.applyPersistedIntent(context)
+      return existing
+    }
+    guard let changesRuntimeDependencies else {
+      preconditionFailure("Changes runtime dependencies are unavailable")
+    }
+    let handle = runtimeStore.prepareHandle(
+      for: paneID.rawValue,
+      documentProvider: UnavailableDiffDocumentProvider())
+    let model = ChangesPaneRuntimeModel(
+      paneContentID: paneID,
+      capturedContext: context,
+      handle: handle,
+      dependencies: changesRuntimeDependencies,
+      contextDidChange: { [weak self] context in
+        self?.persist(context: context, for: paneID)
+      })
+    changesModels[paneID] = model
+    pendingChangesFileActivations.removeValue(forKey: paneID)?.forEach(model.activateFile)
+    return model
+  }
+
+  private func persist(context: ChangesPaneContext, for paneID: PaneContentID) {
+    guard let owner = workspaceStore.workspace(containingPaneContentID: paneID),
+      let tabID = owner.workspaceTabID,
+      let tab = owner.tabStore.tabs.first(where: { $0.id == tabID }),
+      var pane = tab.paneContents.first(where: { $0.id == paneID })
+    else { return }
+    pane.changesContext = context
+    guard case .replaced = owner.tabStore.replacePaneContent(paneID, with: pane, in: tabID)
+    else { return }
+    bonsplitWorkspaceTabSurfaceRegistry?.surface(for: tabID)?.updatePaneContent(pane)
+    sessionPersistenceCoordinator?.scheduleDebouncedWrite(reason: "changes.intent")
+  }
+
   private func reconcile() async {
     let livePaneIDs = Set(
       workspaceStore.workspaces.flatMap { workspace in
@@ -255,6 +430,10 @@ final class DiffRuntimeCoordinator {
       })
     for paneID in Set(models.keys).subtracting(livePaneIDs) {
       models.removeValue(forKey: paneID)?.cancel()
+    }
+    for paneID in Set(changesModels.keys).subtracting(livePaneIDs) {
+      changesModels.removeValue(forKey: paneID)?.cancel()
+      pendingChangesFileActivations.removeValue(forKey: paneID)
     }
     await runtimeStore.reconcile(livePaneIDs: Set(livePaneIDs.map(\.rawValue)))
   }
@@ -277,24 +456,6 @@ final class DiffRuntimeCoordinator {
       values["selection_end_offset"] = String(selection.end.offset)
     }
     return values
-  }
-}
-
-extension ChangesPaneContext {
-  fileprivate func replacingRendererRestoreState(
-    _ rendererRestoreState: ChangesPaneRendererRestoreState
-  ) -> ChangesPaneContext {
-    ChangesPaneContext(
-      repoRoot: repoRoot,
-      sourceWorkspaceID: sourceWorkspaceID,
-      sourceWorkspaceTabID: sourceWorkspaceTabID,
-      sourcePaneContentID: sourcePaneContentID,
-      openedFromPanelMode: openedFromPanelMode,
-      selectedFile: selectedFile,
-      diffMode: diffMode,
-      displayMode: displayMode,
-      rendererRestoreState: rendererRestoreState
-    )
   }
 }
 
@@ -324,9 +485,60 @@ private struct DiffRuntimePaneBridge: View {
           isKeyboardFocused: isKeyboardFocused,
           claimPaneFocus: claimPaneFocus,
           setRuntimeVisible: model.handle.setVisible,
-          focusRuntime: { _ = model.handle.focus() },
+          focusRuntime: { _ = model.handle.realizeFocus() },
           attachmentDidChange: model.handle.attachmentDidChange
         )
+      }
+    }
+    .onAppear { model.handle.setVisible(isVisible) }
+    .onDisappear { model.handle.setVisible(false) }
+  }
+}
+
+@MainActor
+enum ChangesPaneRuntimeSurface: Equatable {
+  case loading
+  case renderer
+  case degraded
+
+  init(presentationState: ChangesPanePresentationState) {
+    switch presentationState {
+    case .loading:
+      self = .loading
+    case .degraded:
+      self = .degraded
+    case .clean, .ready, .refreshing, .pending, .unavailable, .failure:
+      self = .renderer
+    }
+  }
+}
+
+@MainActor
+private struct ChangesRuntimePaneBridge: View {
+  @ObservedObject var model: ChangesPaneRuntimeModel
+  let isVisible: Bool
+  let isKeyboardFocused: Bool
+  let claimPaneFocus: @MainActor () -> Bool
+
+  var body: some View {
+    Group {
+      switch ChangesPaneRuntimeSurface(presentationState: model.presentationState) {
+      case .loading:
+        ProgressView("Preparing Changes…")
+      case .degraded:
+        VStack(spacing: 8) {
+          Text("Changes renderer is unavailable.")
+          Button("Retry", action: model.retry)
+        }
+      case .renderer:
+        DiffRendererNativeHost(
+          runtimeView: model.hostView,
+          isVisible: isVisible,
+          isKeyboardFocused: isKeyboardFocused,
+          claimPaneFocus: claimPaneFocus,
+          setRuntimeVisible: model.handle.setVisible,
+          focusRuntime: { _ = model.handle.realizeFocus() },
+          attachmentDidChange: model.handle.attachmentDidChange)
       }
     }
     .onAppear { model.handle.setVisible(isVisible) }
@@ -345,6 +557,27 @@ private struct DiffRendererUnavailableView: View {
 }
 
 extension IbudoRuntime {
+  func changesPaneActionAvailability(
+    _ kind: ChangesPaneActionKind,
+    paneID: PaneContentID
+  ) -> ActionAvailability {
+    diffRuntimeCoordinator.changesPaneActionAvailability(kind, for: paneID)
+  }
+
+  func dispatchChangesPaneAction(
+    _ action: ChangesPaneAction,
+    paneID: PaneContentID
+  ) -> ChangesPaneActionResult {
+    diffRuntimeCoordinator.dispatchChangesPaneAction(action, for: paneID)
+  }
+
+  func consumeChangesRendererIntent(
+    _ intent: DiffRendererIntent,
+    identity: DiffRendererIdentity
+  ) -> Bool? {
+    diffRuntimeCoordinator.consumeRendererIntent(intent, identity: identity)
+  }
+
   func diffPaneContentRenderer() -> (PaneContentRenderRequest) -> AnyView {
     diffRuntimeCoordinator.paneContentRenderer { [weak self] paneID in
       guard let self else { return false }

@@ -18,7 +18,7 @@ enum RuntimeLaunchComposition {
         foundation: foundation
       )
       let git = GitRuntimeComposition.makeAssembly(
-        inputs: inputs.git, foundation: foundation)
+        inputs: inputs.git, presentation: inputs.presentation, foundation: foundation)
       let filesRuntime = FilesRuntimeComposition.makeSearchWatchAssembly(
         inputs: FilesRuntimeComposition.SearchWatchInputs(
           database: inputs.core.database,
@@ -122,6 +122,7 @@ enum RuntimeLaunchComposition {
       browserSearchEngine: browser.searchEngine,
       diffRendererRuntimeStore: diff.runtimeStore,
       diffDocumentProviderFactory: diff.documentProviderFactory,
+      changesPaneRuntimeDependencies: git.changesRuntimeDependencies,
       snippetStore: foundation.snippetStore,
       snippetLoader: foundation.snippetLoader,
       snippets: foundation.initialSnippets,

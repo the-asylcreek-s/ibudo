@@ -111,7 +111,8 @@ final class GitRuntimeCoordinator {
     actionContext: ActionContextSnapshot,
     selectedFile: String?,
     tabStore: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?,
-    focusPane: @MainActor (PaneContentID, WorkspaceTabID, ActionContextSnapshot) -> Void
+    focusPane: @MainActor (PaneContentID, WorkspaceTabID, ActionContextSnapshot) -> Void,
+    activateFile: @MainActor (PaneContentID, String) -> Void = { _, _ in }
   ) -> GitActionResult {
     guard
       let workspaceTabID = actionContext.workspaceTab?.id,
@@ -121,13 +122,18 @@ final class GitRuntimeCoordinator {
       recordChangesPaneCaptureUnavailable(actionContext: actionContext)
       return .unavailable(GitActionHandlers.missingResolvedRepo())
     }
+    let unstagedFileCount =
+      resolvedContext.snapshot?.workingTree.changedFiles.filter {
+        $0.unstagedState != .none || $0.partiallyStaged
+      }.count ?? 0
     let changesContext = ChangesPaneContext(
       repoRoot: resolvedContext.repoRoot,
       repositoryID: resolvedContext.repositoryID,
       sourceWorkspaceID: resolvedContext.workspaceID,
       sourceWorkspaceTabID: resolvedContext.workspaceTabID,
       sourcePaneContentID: resolvedContext.sourcePaneContentID,
-      selectedFile: selectedFile
+      selectedFile: selectedFile,
+      fileRailState: .initial(fileCount: unstagedFileCount)
     )
     switch createOrFocusChangesPane(
       context: changesContext,
@@ -136,6 +142,7 @@ final class GitRuntimeCoordinator {
     ) {
     case .created(let paneID), .focusedExisting(let paneID):
       focusPane(paneID, workspaceTabID, actionContext)
+      if let selectedFile { activateFile(paneID, selectedFile) }
       recordChangesPaneCaptureSucceeded(resolvedContext: resolvedContext)
       return .succeeded
     case .invalidContext:
@@ -184,10 +191,36 @@ final class GitRuntimeCoordinator {
     guard let tab = tabStore.tabs.first(where: { $0.id == workspaceTabID }) else {
       return .tabNotFound(workspaceTabID)
     }
-    if let existingPane = tab.paneContents.first(where: {
-      $0.kind == .changes
-        && $0.changesContext?.hasSameStableIdentity(as: changesContext) == true
-    }) {
+    if var existingPane = tabStore.preferredChangesPane(
+      matching: changesContext,
+      in: workspaceTabID
+    ) {
+      if let selectedFile = changesContext.selectedFile,
+        let existingContext = existingPane.changesContext
+      {
+        existingPane.changesContext = existingContext.replacingSelectedFile(selectedFile)
+        switch tabStore.replacePaneContent(
+          existingPane.id,
+          with: existingPane,
+          in: workspaceTabID
+        ) {
+        case .replaced:
+          guard
+            let updatedPane = tabStore.tabs.first(where: { $0.id == workspaceTabID })?
+              .paneContents.first(where: { $0.id == existingPane.id })
+          else {
+            return .layoutRejected("changes_context_update_missing")
+          }
+          existingPane = updatedPane
+          surface.updatePaneContent(updatedPane)
+        case .tabNotFound(let tabID):
+          return .tabNotFound(tabID)
+        case .paneNotFound:
+          return .layoutRejected("changes_context_update_missing")
+        case .duplicatePaneContentID:
+          return .layoutRejected("changes_context_update_duplicate")
+        }
+      }
       switch surface.performFocus(paneContentID: existingPane.id) {
       case .succeeded:
         return .focusedExisting(existingPane.id)
@@ -305,7 +338,7 @@ final class GitRuntimeCoordinator {
           scopeID: PanelModeID.git.rawValue
         ),
         metadata: [
-          "repo_root": .string(boundedGitPath(resolvedContext.repoRoot)),
+          "repository_identity": .string(changesRepositoryIdentity(resolvedContext.repoRoot)),
           "request_id": .string(resolvedContext.requestID.rawValue),
           "context_generation": .number(Double(resolvedContext.contextGeneration)),
         ]
@@ -321,12 +354,6 @@ final class GitRuntimeCoordinator {
       workspaceID: resolvedContext?.workspaceID ?? actionContext.workspace?.id,
       workspaceTabID: resolvedContext?.workspaceTabID ?? actionContext.workspaceTab?.id,
       paneID: resolvedContext?.sourcePaneContentID ?? pane?.id,
-      paneIndexAtCreation: pane?.sourcePaneIndex,
-      paneTitle: pane?.sourcePaneTitle,
-      cwd: resolvedContext.map { boundedGitPath($0.localCWD) }
-        ?? pane?.resolvedTerminalContext?.localCWD.map(boundedGitPath),
-      repoPath: resolvedContext.map { boundedGitPath($0.repoRoot) },
-      remoteContext: pane?.remoteCWD.map(boundedRemotePath),
       scopeType: .panel,
       scopeID: PanelModeID.git.rawValue
     )
@@ -337,7 +364,7 @@ final class GitRuntimeCoordinator {
   ) -> [String: ActivityMetadataValue] {
     guard let resolvedContext else { return [:] }
     return [
-      "repo_root": .string(boundedGitPath(resolvedContext.repoRoot)),
+      "repository_identity": .string(changesRepositoryIdentity(resolvedContext.repoRoot)),
       "request_id": .string(resolvedContext.requestID.rawValue),
       "context_generation": .number(Double(resolvedContext.contextGeneration)),
     ]
@@ -359,23 +386,18 @@ final class GitRuntimeCoordinator {
     }
     if let resolvedContext {
       attributes["pane.id"] = .string(resolvedContext.sourcePaneContentID.rawValue)
-      attributes["cwd.path"] = .string(boundedGitPath(resolvedContext.localCWD))
-      attributes["cwd.source"] = .string(resolvedContext.cwdSource.rawValue)
       if let providerGeneration = resolvedContext.terminalProviderGeneration {
         attributes["provider.generation"] = .number(Double(providerGeneration))
       }
-      attributes["repo.root"] = .string(boundedGitPath(resolvedContext.repoRoot))
+      attributes["repository.identity"] = .string(
+        changesRepositoryIdentity(resolvedContext.repoRoot))
       attributes["request.id"] = .string(resolvedContext.requestID.rawValue)
       attributes["context.generation"] = .number(Double(resolvedContext.contextGeneration))
     } else if let pane = actionContext?.lastTerminalLikePane {
       attributes["pane.id"] = .string(pane.id.rawValue)
       if let resolved = pane.resolvedTerminalContext {
-        attributes["cwd.source"] = .string(resolved.cwdSource.rawValue)
         if let providerGeneration = resolved.providerGeneration {
           attributes["provider.generation"] = .number(Double(providerGeneration))
-        }
-        if let localCWD = resolved.localCWD {
-          attributes["cwd.path"] = .string(boundedGitPath(localCWD))
         }
       }
     }
@@ -383,6 +405,10 @@ final class GitRuntimeCoordinator {
       attributes["diagnostic.code"] = .string(diagnosticCode)
     }
     return attributes
+  }
+
+  private func changesRepositoryIdentity(_ repoRoot: String) -> String {
+    ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: repoRoot)
   }
 
   private func boundedGitPath(_ path: String) -> String {

@@ -1,4 +1,5 @@
-@import 'tailwindcss';
+@import 'tailwindcss' source(none);
+@source './';
 
 :root {
 	--ibudo-font-family: 'Maple Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -17,9 +18,23 @@
 	--ibudo-diff-hover: #458588;
 	--ibudo-diff-separator: #3c3836;
 	--ibudo-diff-border: #504945;
+	--ibudo-surface: #1d2021;
+	--ibudo-surface-raised: #202223;
+	--ibudo-surface-hover: #282828;
+	--ibudo-muted: #928374;
+	--ibudo-muted-subtle: #665c54;
 
 	font-family: var(--ibudo-font-family);
 	color-scheme: dark;
+}
+
+html,
+body {
+	height: 100%;
+	min-height: 100%;
+	margin: 0;
+	overflow: hidden;
+	background: var(--ibudo-surface);
 }
 
 body,
@@ -29,9 +44,7 @@ diffs-container {
 }
 
 button {
-	border: 1px solid rgb(82 82 91);
-	border-radius: 0.375rem;
-	padding: 0.35rem 0.65rem;
+	font: inherit;
 }
 
 button:focus-visible,
@@ -42,4 +55,310 @@ button:focus-visible,
 
 button:disabled {
 	opacity: 0.5;
+}
+
+select {
+	font: inherit;
+}
+
+.changes-shell {
+	display: flex;
+	height: 100vh;
+	height: 100dvh;
+	min-height: 0;
+	flex-direction: column;
+	overflow: hidden;
+	background: var(--ibudo-surface);
+	color: var(--ibudo-diff-foreground);
+	font-size: 11px;
+}
+
+.changes-toolbar {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	display: flex;
+	min-height: 46px;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 10px;
+	border-bottom: 1px solid var(--ibudo-diff-separator);
+	padding: 7px 10px;
+	background: var(--ibudo-surface-raised);
+}
+
+.repository-label {
+	max-width: 14rem;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.source-control {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--ibudo-muted);
+}
+
+.source-control select,
+.changes-toolbar-actions button,
+.changes-status button {
+	border: 1px solid var(--ibudo-diff-border);
+	border-radius: 5px;
+	padding: 5px 8px;
+	background: var(--ibudo-surface);
+	color: var(--ibudo-diff-foreground);
+}
+
+.changes-summary-group {
+	display: flex;
+	min-width: 0;
+	align-items: center;
+	gap: 10px;
+}
+
+.changes-toolbar-actions {
+	display: flex;
+	margin-left: auto;
+	gap: 6px;
+}
+
+.changes-status {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: space-between;
+	border-bottom: 1px solid var(--ibudo-diff-separator);
+	padding: 6px 10px;
+	color: #fabd2f;
+}
+
+.changes-summary {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	margin: 0;
+	color: var(--ibudo-muted);
+	font-variant-numeric: tabular-nums;
+}
+
+.summary-separator {
+	color: var(--ibudo-muted-subtle);
+}
+
+.summary-additions {
+	color: var(--ibudo-diff-addition);
+}
+
+.summary-deletions {
+	color: var(--ibudo-diff-deletion);
+}
+
+.stale-status {
+	margin: 0;
+	color: #fabd2f;
+}
+
+.changes-workspace {
+	display: flex;
+	min-height: 0;
+	flex: 1;
+	overflow: hidden;
+}
+
+.changes-main {
+	min-width: 0;
+	min-height: 0;
+	flex: 1;
+	overflow: auto;
+	overscroll-behavior: contain;
+	padding: 10px;
+}
+
+.files-sidebar {
+	display: flex;
+	min-width: 300px;
+	max-width: 1500px;
+	min-height: 0;
+	flex-shrink: 0;
+	flex-direction: column;
+	overflow: hidden;
+	overscroll-behavior: contain;
+	border-left: 1px solid var(--ibudo-diff-separator);
+	background: var(--ibudo-surface);
+}
+
+.files-sidebar-header {
+	display: flex;
+	height: 38px;
+	align-items: center;
+	justify-content: space-between;
+	border-bottom: 1px solid var(--ibudo-diff-separator);
+	padding: 0 11px;
+	background: var(--ibudo-surface-raised);
+}
+
+.files-sidebar-header h2 {
+	margin: 0;
+	font-size: 11px;
+	font-weight: 600;
+}
+
+.files-sidebar-header span {
+	color: var(--ibudo-muted);
+	font-size: 10px;
+	font-variant-numeric: tabular-nums;
+}
+
+.empty-state {
+	margin: 0;
+	border: 1px solid var(--ibudo-diff-separator);
+	border-radius: 6px;
+	padding: 36px 20px;
+	color: var(--ibudo-muted);
+	text-align: center;
+}
+
+.diff-interactions {
+	min-width: 0;
+}
+
+.diff-host {
+	min-height: 2rem;
+}
+
+.diff-host diffs-container {
+	display: block;
+	overflow: clip;
+	border: 1px solid var(--ibudo-diff-separator);
+	border-radius: 6px;
+}
+
+.diff-host diffs-container:not(:last-child) {
+	margin-block-end: 0.5rem;
+}
+
+.highlight-fallback {
+	border: 1px solid var(--ibudo-diff-separator);
+	border-radius: 6px;
+	background: var(--ibudo-surface-raised);
+}
+
+.highlight-fallback {
+	overflow: hidden;
+	margin-bottom: 8px;
+	padding: 10px;
+}
+
+.highlight-fallback h3,
+.highlight-fallback pre {
+	margin: 0;
+}
+
+.highlight-fallback pre {
+	max-height: 20rem;
+	overflow: auto;
+	white-space: pre-wrap;
+}
+
+.diff-file-header {
+	appearance: none;
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	display: grid;
+	width: 100%;
+	min-height: 38px;
+	grid-template-columns: 20px 25px minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 6px;
+	border: 0;
+	padding: 0 10px;
+	background: var(--ibudo-surface-raised);
+	color: #d5c4a1;
+	text-align: left;
+	cursor: pointer;
+}
+
+.diff-file-header:hover {
+	background: var(--ibudo-surface-hover);
+}
+
+.diff-file-header strong {
+	overflow: hidden;
+	font-weight: 500;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.diff-file-chevron {
+	display: grid;
+	width: 20px;
+	height: 20px;
+	place-items: center;
+	color: var(--ibudo-muted);
+	font-size: 16px;
+	line-height: 1;
+	transform-origin: center;
+}
+
+.diff-file-header[aria-expanded='true'] .diff-file-chevron {
+	transform: rotate(90deg);
+}
+
+.status-badge {
+	display: inline-grid;
+	width: 20px;
+	height: 20px;
+	place-items: center;
+	border: 1px solid rgb(215 153 33 / 35%);
+	border-radius: 4px;
+	background: rgb(215 153 33 / 9%);
+	color: #fabd2f;
+	font-size: 10px;
+	font-weight: 700;
+	line-height: 1;
+}
+
+.status-badge-added {
+	border-color: rgb(142 192 124 / 45%);
+	background: var(--ibudo-diff-addition-background);
+	color: var(--ibudo-diff-addition);
+}
+
+.status-badge-deleted {
+	border-color: rgb(251 73 52 / 45%);
+	background: var(--ibudo-diff-deletion-background);
+	color: var(--ibudo-diff-deletion);
+}
+
+.diff-file-delta {
+	display: flex;
+	gap: 7px;
+	font-size: 10px;
+	font-variant-numeric: tabular-nums;
+}
+
+.fallback-content {
+	border-top: 1px solid var(--ibudo-diff-separator);
+	padding: 10px;
+	background: #181a1b;
+}
+
+.fallback-content p,
+.fallback-content pre {
+	margin: 0;
+}
+
+.fallback-content pre {
+	max-height: 20rem;
+	overflow: auto;
+	white-space: pre-wrap;
+}
+
+@media (max-width: 760px) {
+	.files-sidebar {
+		width: 18rem;
+	}
 }

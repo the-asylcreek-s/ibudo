@@ -24,12 +24,20 @@ public enum DiffRendererFocusOutcome: Equatable, Sendable {
   case rejected
 }
 
+public enum DiffRendererRestoreIntent: Sendable {
+  case preserveSession
+  case native(DiffRestoreHints?)
+}
+
 @MainActor
 public protocol DiffRendererRuntimeSession: AnyObject {
   var hostView: NSView { get }
   var contentProcessTerminationHandler: (@MainActor () -> Void)? { get set }
   func setRendererFailureHandler(_ handler: (@MainActor (DiffRendererIdentity) -> Void)?)
   func render(_ document: DiffDocument, identity: DiffRendererIdentity) async throws
+  func updateChangesPane(_ document: DiffDocument) async throws
+  func replaceFile(_ file: DiffFile, in document: DiffDocument) async throws
+  func activateFile(_ fileID: String) async throws
   func restore(_ hints: DiffRestoreHints) async throws
   func restoreHints() async -> DiffRestoreHints?
   func setVisible(_ isVisible: Bool)
@@ -40,6 +48,9 @@ public protocol DiffRendererRuntimeSession: AnyObject {
 extension DiffRendererRuntimeSession {
   public func setRendererFailureHandler(_: (@MainActor (DiffRendererIdentity) -> Void)?) {}
   public func restore(_: DiffRestoreHints) async throws {}
+  public func updateChangesPane(_: DiffDocument) async throws {}
+  public func replaceFile(_: DiffFile, in _: DiffDocument) async throws {}
+  public func activateFile(_: String) async throws {}
   public func restoreHints() async -> DiffRestoreHints? { nil }
 }
 
@@ -60,6 +71,10 @@ public final class DiffRendererRuntimeHandle {
   private let sessionFactory: any DiffRendererRuntimeSessionCreating
   private let documentProvider: (any DiffDocumentProviding)?
   private var paneFocusClaim: @MainActor () -> Bool
+  private var focusRealizedHandler: (@MainActor (String, String) -> Void)?
+  private var pendingFocusWindowID: String?
+  private var hasRealizedFocus = false
+  private var realizedFocusWindowID: String?
   private let diagnostics: DiffRendererDiagnostics
   private let hostContainer = DiffRendererRuntimeHostView()
   private var session: (any DiffRendererRuntimeSession)?
@@ -98,6 +113,12 @@ public final class DiffRendererRuntimeHandle {
     paneFocusClaim = claim
   }
 
+  public func setFocusRealizedHandler(
+    _ handler: (@MainActor (String, String) -> Void)?
+  ) {
+    focusRealizedHandler = handler
+  }
+
   public func observeState(
     _ observer: @escaping (DiffRendererRuntimeHandleState) -> Void
   ) -> DiffRendererRuntimeStateObservation {
@@ -115,7 +136,7 @@ public final class DiffRendererRuntimeHandle {
   public func render(
     _ document: DiffDocument,
     requestID: String,
-    restoreHints initialRestoreHints: DiffRestoreHints? = nil
+    restoreIntent: DiffRendererRestoreIntent = .preserveSession
   ) async throws {
     guard state != .released else { throw DiffRendererBridgeError.superseded }
     let identity = DiffRendererIdentity(
@@ -131,7 +152,9 @@ public final class DiffRendererRuntimeHandle {
       await drainTerminatedSessionReleases()
       try validate(epoch: epoch, identity: identity)
       let rawHints: DiffRestoreHints?
-      if let snapshotSession = session {
+      if case .native(let nativeHints) = restoreIntent {
+        rawHints = nativeHints
+      } else if let snapshotSession = session {
         let snapshotSessionID = ObjectIdentifier(snapshotSession)
         rawHints = await snapshotSession.restoreHints()
         guard
@@ -146,7 +169,7 @@ public final class DiffRendererRuntimeHandle {
           throw DiffRendererBridgeError.superseded
         }
       } else {
-        rawHints = initialRestoreHints
+        rawHints = nil
       }
       let hints = rawHints.flatMap { DiffRestoreHintValidator.validated($0, in: document) }
       currentRestoreHints = hints
@@ -158,6 +181,7 @@ public final class DiffRendererRuntimeHandle {
       record("diff_renderer_completion", phase: .completion)
       retryPendingFocus()
     } catch {
+      if await completedThroughRecovery(error, epoch: epoch, identity: identity) { return }
       if isCurrent(epoch: epoch, identity: identity), !isCancellation(error) {
         state = .degraded(.rendererFailed)
         record(
@@ -166,6 +190,35 @@ public final class DiffRendererRuntimeHandle {
       }
       throw error
     }
+  }
+
+  public func updateChangesPane(_ document: DiffDocument) async throws {
+    guard state != .released, let identity = currentIdentity, let session,
+      identity.documentID == document.documentID,
+      identity.generation == document.generation
+    else { throw DiffRendererBridgeError.superseded }
+    currentDocument = document
+    try await session.updateChangesPane(document)
+  }
+
+  public func replaceFile(_ file: DiffFile, in document: DiffDocument) async throws {
+    guard state != .released, let identity = currentIdentity, let session,
+      identity.documentID == document.documentID,
+      identity.generation == document.generation
+    else { throw DiffRendererBridgeError.superseded }
+    currentDocument = document
+    try await session.replaceFile(file, in: document)
+  }
+
+  public func activateFile(_ fileID: String) async throws {
+    guard state != .released, let session else { throw DiffRendererBridgeError.superseded }
+    try await session.activateFile(fileID)
+  }
+
+  public func restore(_ hints: DiffRestoreHints) async throws {
+    guard state != .released, let session else { throw DiffRendererBridgeError.superseded }
+    currentRestoreHints = hints
+    try await session.restore(hints)
   }
 
   public func render(
@@ -214,6 +267,7 @@ public final class DiffRendererRuntimeHandle {
       record("diff_renderer_completion", phase: .completion)
       retryPendingFocus()
     } catch {
+      if await completedThroughRecovery(error, epoch: epoch, identity: identity) { return }
       if isCurrent(epoch: epoch, identity: identity), !isCancellation(error) {
         state = .degraded(.rendererFailed)
         record(
@@ -252,41 +306,100 @@ public final class DiffRendererRuntimeHandle {
 
   public func setVisible(_ visible: Bool) {
     guard state != .released else { return }
+    let becameVisible = visible && !isVisible
     isVisible = visible
     session?.setVisible(visible)
     updateHostVisibility()
     if visible {
       if state == .hidden { state = .ready }
-      if hasPendingFocus { _ = focus() }
     } else if session != nil, state == .ready {
       state = .hidden
+    }
+    if becameVisible {
+      retryPendingFocus()
+    } else if !visible {
+      cancelPendingFocus()
     }
   }
 
   @discardableResult
-  public func focus() -> Bool {
-    guard state != .released, isVisible, let session else {
-      hasPendingFocus = true
-      return false
-    }
+  public func requestFocus() -> Bool {
     guard paneFocusClaim() else {
+      cancelPendingFocus()
+      return false
+    }
+    return realizeFocus()
+  }
+
+  @discardableResult
+  public func realizeFocus(intendedWindowID: String? = nil) -> Bool {
+    guard state != .released else {
+      cancelPendingFocus()
+      return false
+    }
+    let focusWindowID = intendedWindowID ?? pendingFocusWindowID
+    guard isVisible else {
+      hasPendingFocus = true
+      pendingFocusWindowID = focusWindowID
+      return false
+    }
+    if isFocusRealized(intendedWindowID: focusWindowID) {
+      return true
+    }
+    guard let session else {
+      hasPendingFocus = true
+      pendingFocusWindowID = focusWindowID
+      return false
+    }
+    if let windowID = windowID(for: session),
+      !matches(windowID: windowID, intendedWindowID: focusWindowID)
+    {
+      cancelPendingFocus()
+      return false
+    }
+    pendingFocusWindowID = focusWindowID
+    switch session.focus() {
+    case .focused:
+      break
+    case .notAttached:
+      hasPendingFocus = true
+      return false
+    case .rejected:
       hasPendingFocus = true
       return false
     }
-    guard session.focus() == .focused else {
-      hasPendingFocus = true
+    let realizedWindowID = windowID(for: session) ?? focusWindowID
+    guard
+      realizedWindowID.map({ matches(windowID: $0, intendedWindowID: focusWindowID) }) ?? true
+    else {
+      cancelPendingFocus()
       return false
     }
     hasPendingFocus = false
+    pendingFocusWindowID = nil
+    hasRealizedFocus = true
+    realizedFocusWindowID = realizedWindowID
+    if let realizedWindowID {
+      focusRealizedHandler?(paneID, realizedWindowID)
+    }
     return true
   }
 
-  public func attachmentDidChange() {
-    if hasPendingFocus { _ = focus() }
+  public func isFocusRealized(intendedWindowID: String? = nil) -> Bool {
+    guard state != .released, isVisible, hasRealizedFocus else { return false }
+    guard let realizedFocusWindowID else { return intendedWindowID == nil }
+    return matches(windowID: realizedFocusWindowID, intendedWindowID: intendedWindowID)
   }
 
-  public func focusAuthorizationDidChange() {
-    if hasPendingFocus { _ = focus() }
+  public func cancelPendingFocus() {
+    hasPendingFocus = false
+    pendingFocusWindowID = nil
+    hasRealizedFocus = false
+    realizedFocusWindowID = nil
+  }
+
+  public func attachmentDidChange() {
+    retryPendingFocus()
   }
 
   public func retry() async throws {
@@ -383,7 +496,7 @@ public final class DiffRendererRuntimeHandle {
     currentDocument = nil
     currentIdentity = nil
     currentRestoreHints = nil
-    hasPendingFocus = false
+    cancelPendingFocus()
   }
 
   private func prepareSession(
@@ -416,6 +529,7 @@ public final class DiffRendererRuntimeHandle {
     guard state != .released, let identity = currentIdentity, let document = currentDocument,
       let terminatedSession = session, ObjectIdentifier(terminatedSession) == sessionID
     else { return }
+    invalidateFocusForSessionReplacement()
     session = nil
     terminatedSession.contentProcessTerminationHandler = nil
     let releaseTaskID = scheduleRelease(of: terminatedSession)
@@ -506,6 +620,21 @@ public final class DiffRendererRuntimeHandle {
     state != .released && operationEpoch == epoch && currentIdentity == identity
   }
 
+  private func completedThroughRecovery(
+    _ error: Error,
+    epoch: UUID,
+    identity: DiffRendererIdentity
+  ) async -> Bool {
+    guard error as? DiffRendererBridgeError == .superseded,
+      isCurrent(epoch: epoch, identity: identity)
+    else { return false }
+    if state == .recovering {
+      for task in Array(lifecycleTasks.values) { await task.value }
+    }
+    guard isCurrent(epoch: epoch, identity: identity), session != nil else { return false }
+    return state == .ready || state == .hidden
+  }
+
   private func requestDocument(
     from provider: any DiffDocumentProviding,
     request: DiffDocumentRequest,
@@ -575,6 +704,7 @@ public final class DiffRendererRuntimeHandle {
   ) async throws {
     try validate(epoch: epoch, identity: identity)
     guard session === expectedSession else { throw DiffRendererBridgeError.superseded }
+    invalidateFocusForSessionReplacement()
     session = nil
     expectedSession.contentProcessTerminationHandler = nil
     await Self.release(expectedSession, boundedBy: .milliseconds(250))
@@ -643,7 +773,29 @@ public final class DiffRendererRuntimeHandle {
   }
 
   private func retryPendingFocus() {
-    if hasPendingFocus { _ = focus() }
+    guard hasPendingFocus else { return }
+    _ = realizeFocus(intendedWindowID: pendingFocusWindowID)
+  }
+
+  private func invalidateFocusForSessionReplacement() {
+    let shouldRetry = hasPendingFocus || hasRealizedFocus
+    let intendedWindowID = pendingFocusWindowID ?? realizedFocusWindowID
+    hasPendingFocus = shouldRetry
+    pendingFocusWindowID = shouldRetry ? intendedWindowID : nil
+    hasRealizedFocus = false
+    realizedFocusWindowID = nil
+  }
+
+  private func windowID(for session: any DiffRendererRuntimeSession) -> String? {
+    session.hostView.window.map { String($0.windowNumber) }
+  }
+
+  private func matches(windowID: String, intendedWindowID: String?) -> Bool {
+    guard let intendedWindowID else { return true }
+    if intendedWindowID == "main-window" {
+      return NSApp.mainWindow.map { String($0.windowNumber) } == windowID
+    }
+    return intendedWindowID == windowID
   }
 
   private func isCancellation(_ error: Error) -> Bool {

@@ -202,10 +202,15 @@ extension WorkspaceTabStore {
       return .tabNotFound(targetTabID)
     }
 
-    if let existingPane = tab.paneContents.first(where: {
-      $0.kind == .changes
-        && $0.changesContext?.hasSameStableIdentity(as: context) == true
-    }) {
+    if let existingPane = preferredChangesPane(matching: context, in: targetTabID) {
+      if let selectedFile = context.selectedFile,
+        let tabIndex = tabs.firstIndex(where: { $0.id == targetTabID }),
+        let paneIndex = tabs[tabIndex].paneContents.firstIndex(where: { $0.id == existingPane.id }),
+        let existingContext = tabs[tabIndex].paneContents[paneIndex].changesContext
+      {
+        tabs[tabIndex].paneContents[paneIndex].changesContext =
+          existingContext.replacingSelectedFile(selectedFile)
+      }
       switch selectPaneContent(existingPane.id, in: targetTabID, now: now) {
       case .focused, .unchanged:
         return .focusedExisting(existingPane.id)
@@ -232,6 +237,27 @@ extension WorkspaceTabStore {
     case .tabNotFound(let tabID):
       return .tabNotFound(tabID)
     }
+  }
+
+  public func preferredChangesPane(
+    matching context: ChangesPaneContext,
+    in tabID: WorkspaceTabID? = nil
+  ) -> PaneContentRecord? {
+    let targetTabID = tabID ?? selectedTabID
+    guard let tab = tabs.first(where: { $0.id == targetTabID }) else { return nil }
+    let matches = tab.paneContents.filter {
+      $0.kind == .changes
+        && $0.changesContext?.hasSameStableIdentity(as: context) == true
+    }
+    if let selectedPaneID = tab.focusState.selectedPaneContentID,
+      let selected = matches.first(where: { $0.id == selectedPaneID })
+    {
+      return selected
+    }
+    for paneID in tab.focusState.focusHistory {
+      if let recent = matches.first(where: { $0.id == paneID }) { return recent }
+    }
+    return matches.first
   }
 
   public func reserveSSHTerminalPaneContent(

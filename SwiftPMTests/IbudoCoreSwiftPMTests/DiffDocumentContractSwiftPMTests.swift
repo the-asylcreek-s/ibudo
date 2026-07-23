@@ -29,7 +29,7 @@ struct DiffDocumentContractSwiftPMTests {
       language: "swift",
       isBinary: false,
       isGenerated: false,
-      sizeClass: .normal,
+      sizeClass: .renderable,
       sizeReasons: [],
       hunks: [hunk],
       fallback: nil
@@ -40,20 +40,7 @@ struct DiffDocumentContractSwiftPMTests {
       generation: 7,
       files: [file],
       summary: DiffDocumentSummary(filesChanged: 1, additions: 1, deletions: 0),
-      renderPolicy: DiffRenderPolicy(
-        budget: DiffRenderBudget(
-          normalSourceBytes: 100,
-          normalFileCount: 2,
-          normalLineCount: 10,
-          normalMaximumLineBytes: 50,
-          highlightSourceBytes: 60,
-          hardSourceBytes: 200,
-          hardFileCount: 4,
-          hardLineCount: 20,
-          hardMaximumLineBytes: 100
-        ),
-        boundedFallbackBytes: 40
-      ),
+      renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 40),
       capabilities: .disabled
     )
 
@@ -66,6 +53,13 @@ struct DiffDocumentContractSwiftPMTests {
     #expect(json["documentID"] as? String == "document-1")
     #expect(json["sourceKey"] as? String == "captured-source-1")
     #expect(!String(decoding: data, as: UTF8.self).contains("/Users/"))
+    let wire = String(decoding: data, as: UTF8.self)
+    for removedBudgetKey in [
+      "normalSourceBytes", "normalFileCount", "normalLineCount",
+      "normalMaximumLineBytes", "highlightSourceBytes",
+    ] {
+      #expect(!wire.contains(removedBudgetKey))
+    }
   }
 
   @Test
@@ -76,8 +70,7 @@ struct DiffDocumentContractSwiftPMTests {
         == DiffRendererCapabilities(
           navigation: false,
           copy: false,
-          stageHunk: false,
-          unstageHunk: false,
+          fileAction: false,
           discardHunk: false,
           commentChip: false
         )
@@ -85,80 +78,30 @@ struct DiffDocumentContractSwiftPMTests {
   }
 
   @Test
-  func injectedBudgetClassifiesExactNormalAndHardBoundaries() {
-    let budget = DiffRenderBudget(
-      normalSourceBytes: 100,
-      normalFileCount: 2,
-      normalLineCount: 10,
-      normalMaximumLineBytes: 50,
-      highlightSourceBytes: 60,
-      hardSourceBytes: 200,
-      hardFileCount: 4,
-      hardLineCount: 20,
-      hardMaximumLineBytes: 100
+  func fileRenderItemsCarryOptionalSourceNeutralLaneIdentityWithoutHunks() throws {
+    let legacyFile = Data(
+      """
+      {"fileID":"file-1","displayPath":"image.png","oldDisplayPath":null,"status":"modified","stats":{"additions":0,"deletions":0},"language":null,"isBinary":true,"isGenerated":false,"sizeClass":"unrenderable","sizeReasons":["binary"],"hunks":null,"fallback":{"type":"metadataOnly","reason":"Binary file"}}
+      """.utf8
     )
+    #expect(try JSONDecoder().decode(DiffFile.self, from: legacyFile).lane == nil)
 
-    #expect(
-      budget.classify(
-        DiffDocumentMeasurements(
-          sourceBytes: 100,
-          fileCount: 2,
-          lineCount: 10,
-          maximumLineBytes: 50
-        )
-      ) == DiffSizeClassification(sizeClass: .normal, reasons: [])
+    let staged = DiffFile(
+      fileID: "file-1",
+      displayPath: "image.png",
+      oldDisplayPath: nil,
+      status: .modified,
+      stats: DiffStats(additions: 0, deletions: 0),
+      language: nil,
+      isBinary: true,
+      isGenerated: false,
+      sizeClass: .unrenderable,
+      sizeReasons: [.binary],
+      hunks: nil,
+      fallback: .metadataOnly(reason: "Binary file"),
+      lane: .staged
     )
-    #expect(
-      budget.classify(
-        DiffDocumentMeasurements(
-          sourceBytes: 101,
-          fileCount: 2,
-          lineCount: 10,
-          maximumLineBytes: 50
-        )
-      ) == DiffSizeClassification(sizeClass: .large, reasons: [.sourceBytes])
-    )
-    #expect(
-      budget.classify(
-        DiffDocumentMeasurements(
-          sourceBytes: 201,
-          fileCount: 2,
-          lineCount: 10,
-          maximumLineBytes: 50
-        )
-      ) == DiffSizeClassification(sizeClass: .unrenderable, reasons: [.sourceBytes])
-    )
-    #expect(
-      budget.classify(
-        DiffDocumentMeasurements(
-          sourceBytes: 100,
-          fileCount: 3,
-          lineCount: 11,
-          maximumLineBytes: 51
-        )
-      )
-        == DiffSizeClassification(
-          sizeClass: .large,
-          reasons: [.fileCount, .lineCount, .maximumLineBytes]
-        )
-    )
-    #expect(
-      budget.classify(
-        DiffDocumentMeasurements(
-          sourceBytes: 200,
-          fileCount: 5,
-          lineCount: 21,
-          maximumLineBytes: 101
-        )
-      )
-        == DiffSizeClassification(
-          sizeClass: .unrenderable,
-          reasons: [.fileCount, .lineCount, .maximumLineBytes]
-        )
-    )
-    #expect(budget.permitsHighlighting(sourceBytes: 60))
-    #expect(!budget.permitsHighlighting(sourceBytes: 61))
-    #expect(DiffSizeClass.unrenderable.rawValue == "unrenderable")
+    #expect(try JSONDecoder().decode(DiffFile.self, from: JSONEncoder().encode(staged)) == staged)
   }
 
   @Test
@@ -306,24 +249,13 @@ private struct StubDiffDocumentProvider: DiffDocumentProviding {
   func beginDocumentRequest(
     _ request: DiffDocumentRequest
   ) -> any DiffDocumentProviderOperation {
-    let budget = DiffRenderBudget(
-      normalSourceBytes: 100,
-      normalFileCount: 2,
-      normalLineCount: 10,
-      normalMaximumLineBytes: 50,
-      highlightSourceBytes: 60,
-      hardSourceBytes: 200,
-      hardFileCount: 4,
-      hardLineCount: 20,
-      hardMaximumLineBytes: 100
-    )
     let document = DiffDocument(
       documentID: request.documentID,
       sourceKey: "injected-source",
       generation: request.generation,
       files: [],
       summary: DiffDocumentSummary(filesChanged: 0, additions: 0, deletions: 0),
-      renderPolicy: DiffRenderPolicy(budget: budget, boundedFallbackBytes: 40),
+      renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 40),
       capabilities: .disabled
     )
     let operation = DiffDocumentProviderOperationTicket(request: request)

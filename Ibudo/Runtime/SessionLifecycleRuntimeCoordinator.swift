@@ -30,8 +30,10 @@ final class SessionLifecycleRuntimeCoordinator {
     self.diffRuntimeCoordinator = diffRuntimeCoordinator
     self.diffTerminationSequence = DiffRuntimeTerminationSequence(
       commitRestoreHints: {
-        diffRuntimeCoordinator.beginTermination()
         await diffRuntimeCoordinator.commitRestoreHints()
+      },
+      cancelRuntimes: {
+        diffRuntimeCoordinator.beginTermination()
       },
       flushPersistence: {
         sessionPersistenceCoordinator?.flushForAppTermination()

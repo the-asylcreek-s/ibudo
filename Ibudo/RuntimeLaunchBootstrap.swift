@@ -270,7 +270,7 @@ enum RuntimeLaunchBootstrap {
     },
     diffWebViewFactory: any DiffRendererWebViewFactory = WKDiffRendererWebViewFactory(),
     diffBudgets: DiffRendererBridgeBudgets = .default,
-    diffDocumentProvider: any DiffDocumentProviding = UnavailableDiffDocumentProvider(),
+    diffDocumentProvider: (any DiffDocumentProviding)? = nil,
     diffDocumentProviderFactory: DiffRuntimeCoordinator.DocumentProviderFactory? = nil,
     diffIntentConsumer: any DiffRendererIntentConsuming = DisabledDiffRendererIntentConsumer(),
     nvimRPCClient: any NvimRPCClient = NvimUnixRPCClient(),
@@ -387,7 +387,11 @@ enum RuntimeLaunchBootstrap {
         assetCatalog: diffAssetCatalog,
         webViewFactory: diffWebViewFactory,
         budgets: diffBudgets,
-        documentProviderFactory: diffDocumentProviderFactory ?? { _ in diffDocumentProvider },
+        documentProviderFactory: diffDocumentProviderFactory
+          ?? diffDocumentProvider.map {
+            provider -> DiffRuntimeCoordinator.DocumentProviderFactory in
+            { @MainActor @Sendable _ in provider }
+          },
         intentConsumer: diffIntentConsumer
       ),
       tools: RuntimeLaunchInputs.Tools(

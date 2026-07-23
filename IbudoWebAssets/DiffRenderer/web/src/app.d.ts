@@ -10,6 +10,11 @@ declare global {
 			configure(configuration: unknown): boolean | Promise<boolean>;
 			lifecycleSnapshot(): {
 				workerPoolReleaseCount: number;
+				treeCleanupCount: number;
+				treeMountCount: number;
+				pierreMountCount: number;
+				treeFocusCount: number;
+				pierreFocusCount: number;
 				incrementalUpdateCount: number;
 				emittedEventCount: number;
 			};

@@ -1,9 +1,9 @@
-import type { CodeViewItem } from '@pierre/diffs';
 import { describe, expect, it, vi } from 'vitest';
 
 import { fixtureMetadata, fixtureRequest, normalFixture } from './fixtures';
 import {
 	MAX_RETAINED_FIND_RESULTS,
+	type PierreCodeViewItem,
 	PierreRendererAdapter,
 	type PierreViewPort
 } from './pierre-adapter';
@@ -11,25 +11,26 @@ import { RendererController } from './renderer';
 
 const setup = (limits: { poolSize?: number; totalASTLRUCacheSize?: number } = {}) => {
 	const calls: Array<{ kind: string; value?: unknown }> = [];
-	const view: PierreViewPort = {
+	const updateItem = vi.fn<(item: PierreCodeViewItem) => boolean>(() => true);
+	const view = {
 		setup: vi.fn(),
-		addItems: vi.fn((items: readonly CodeViewItem[]) =>
+		addItems: vi.fn((items: readonly PierreCodeViewItem[]) =>
 			calls.push({ kind: 'add', value: items.map((item) => item.id) })
 		),
-		setItems: vi.fn((items: readonly CodeViewItem[]) =>
+		updateItem,
+		setItems: vi.fn((items: readonly PierreCodeViewItem[]) =>
 			calls.push({ kind: 'set', value: items.map((item) => item.id) })
 		),
 		scrollTo: vi.fn((target) => calls.push({ kind: 'scroll', value: target })),
 		setSelectedLines: vi.fn(),
 		cleanUp: vi.fn()
-	};
+	} satisfies PierreViewPort;
 	const terminate = vi.fn();
 	const events: Array<{ type: string; payload?: unknown }> = [];
 	let options: Record<string, unknown> = {};
 	const adapter = new PierreRendererAdapter({
 		poolSize: limits.poolSize ?? 2,
 		totalASTLRUCacheSize: limits.totalASTLRUCacheSize ?? 32,
-		highlightSourceBytes: 524_288,
 		createPool: (configuration) => {
 			calls.push({ kind: 'pool', value: configuration });
 			return { terminate };
@@ -41,7 +42,7 @@ const setup = (limits: { poolSize?: number; totalASTLRUCacheSize?: number } = {}
 		emit: (type, payload) => events.push({ type, payload })
 	});
 	adapter.mount(document.createElement('div'));
-	return { adapter, calls, events, options, terminate, view };
+	return { adapter, calls, events, options, terminate, updateItem, view };
 };
 
 describe('production Pierre adapter', () => {
@@ -74,8 +75,138 @@ describe('production Pierre adapter', () => {
 		});
 	});
 
-	it('updates a growing file through setItems without recreating its view or worker pool', () => {
-		const { adapter, options, terminate, view } = setup();
+	it('renders the approved controlled header and requests expansion', () => {
+		const { adapter, events, options, updateItem, view } = setup();
+		const file = { ...normalFixture(), collapsed: true, fallbackReason: null };
+		adapter.append([file]);
+		const item = vi.mocked(view.addItems).mock.calls[0][0][0];
+		if (item.type !== 'diff') throw new Error('Expected a diff item');
+		expect(item.collapsed).toBe(true);
+		expect(item.version).toEqual(expect.any(Number));
+
+		const renderHeader = options.renderCustomHeader as (
+			metadata: unknown,
+			context: { item: PierreCodeViewItem }
+		) => Element;
+		const header = renderHeader(item.fileDiff, { item }) as HTMLButtonElement;
+
+		expect(header.className).toBe('diff-file-header');
+		expect(header.getAttribute('aria-label')).toBe('Expand diff for Sources/App.swift');
+		expect(header.getAttribute('aria-expanded')).toBe('false');
+		expect(header.textContent?.replaceAll(/\s/g, '')).toBe('›MSources/App.swift+1−1');
+
+		header.click();
+
+		expect(updateItem).toHaveBeenCalledWith(
+			expect.objectContaining({ id: 'normal-file', collapsed: false })
+		);
+		expect(events.at(-1)).toEqual({
+			type: 'fileCollapsedChanged',
+			payload: { fileID: 'normal-file', collapsed: false }
+		});
+	});
+
+	it('keeps one Pierre item while an unloaded file loads', () => {
+		const { adapter, events, options, updateItem, view } = setup();
+		const unloaded = {
+			...normalFixture(),
+			hunks: null,
+			loadState: 'unloaded' as const,
+			collapsed: true,
+			fallback: null
+		};
+
+		expect(adapter.append([unloaded])).toBe(true);
+		const item = vi.mocked(view.addItems).mock.calls[0][0][0];
+		if (item.type !== 'diff') throw new Error('Expected a diff item');
+		expect(item).toMatchObject({
+			id: 'normal-file',
+			collapsed: true,
+			fileDiff: {
+				name: 'Sources/App.swift',
+				hunks: [],
+				additionLines: [],
+				deletionLines: [],
+				unifiedLineCount: 0,
+				splitLineCount: 0
+			}
+		});
+
+		const renderHeader = options.renderCustomHeader as (
+			metadata: unknown,
+			context: { item: PierreCodeViewItem }
+		) => Element;
+		const header = renderHeader(item.fileDiff, { item }) as HTMLButtonElement;
+		header.click();
+		expect(events.at(-1)).toEqual({
+			type: 'requestFileDiff',
+			payload: { fileID: 'normal-file' }
+		});
+
+		const loading = { ...unloaded, loadState: 'loading' as const, collapsed: false };
+		expect(adapter.update([loading])).toBe(true);
+		expect(updateItem).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				id: 'normal-file',
+				collapsed: false,
+				annotations: [
+					{
+						side: 'additions',
+						lineNumber: 0,
+						metadata: { kind: 'loading', message: 'Loading diff…', content: null }
+					}
+				]
+			})
+		);
+		header.click();
+		expect(events.filter((event) => event.type === 'requestFileDiff')).toHaveLength(1);
+
+		const loaded = { ...normalFixture(), collapsed: false, loadState: null };
+		expect(adapter.update([loaded])).toBe(true);
+		expect(updateItem).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				id: 'normal-file',
+				collapsed: false,
+				annotations: undefined,
+				fileDiff: expect.objectContaining({ hunks: expect.arrayContaining([expect.anything()]) })
+			})
+		);
+		expect(view.setItems).not.toHaveBeenCalled();
+		expect(view.scrollTo).not.toHaveBeenCalled();
+	});
+
+	it('renders a file-level Pierre annotation for non-renderable content', () => {
+		const { adapter, options, view } = setup();
+		const failed = {
+			...normalFixture(),
+			hunks: null,
+			fallback: { type: 'unavailable' as const, reason: 'Diff unavailable' },
+			collapsed: false
+		};
+
+		expect(adapter.append([failed])).toBe(true);
+		const item = vi.mocked(view.addItems).mock.calls[0][0][0];
+		if (item.type !== 'diff') throw new Error('Expected a diff item');
+		expect(item.annotations).toEqual([
+			{
+				side: 'additions',
+				lineNumber: 0,
+				metadata: { kind: 'fallback', message: 'Diff unavailable', content: null }
+			}
+		]);
+
+		const renderAnnotation = options.renderAnnotation as (annotation: {
+			metadata: { kind: string; message: string; content: string | null };
+		}) => HTMLElement;
+		const fileAnnotation = item.annotations?.[0];
+		if (!fileAnnotation) throw new Error('Expected a file annotation');
+		const annotation = renderAnnotation(fileAnnotation as never);
+		expect(annotation.className).toBe('fallback-content');
+		expect(annotation.textContent).toBe('Diff unavailable');
+	});
+
+	it('updates a growing file through updateItem without recreating its view or worker pool', () => {
+		const { adapter, options, terminate, updateItem, view } = setup();
 		const first = normalFixture();
 		adapter.append([first]);
 		(options.onSelectedLinesChange as (selection: unknown) => void)({
@@ -106,12 +237,14 @@ describe('production Pierre adapter', () => {
 
 		const initialItem = vi.mocked(view.addItems).mock.calls[0][0][0];
 		adapter.update([grown]);
-		const updatedItem = vi.mocked(view.setItems).mock.calls[0][0][0];
+		const updatedItem = updateItem.mock.calls[0]?.[0];
 
-		expect(view.setItems).toHaveBeenCalledOnce();
-		if (initialItem.type !== 'diff' || updatedItem.type !== 'diff')
+		expect(updateItem).toHaveBeenCalledOnce();
+		expect(view.setItems).not.toHaveBeenCalled();
+		if (initialItem.type !== 'diff' || updatedItem?.type !== 'diff')
 			throw new Error('Expected diff items');
 		expect(updatedItem.fileDiff.cacheKey).not.toBe(initialItem.fileDiff.cacheKey);
+		expect(updatedItem.version).toBeGreaterThan(initialItem.version ?? -1);
 		expect(view.cleanUp).not.toHaveBeenCalled();
 		expect(terminate).not.toHaveBeenCalled();
 		expect(adapter.selection).toEqual(selection);
@@ -131,7 +264,6 @@ describe('production Pierre adapter', () => {
 		const current = new PierreRendererAdapter({
 			poolSize: 2,
 			totalASTLRUCacheSize: 32,
-			highlightSourceBytes: 524_288,
 			createPool: () => ({
 				terminate: vi.fn(),
 				highlightDiffAST(instance: { onHighlightSuccess(): void }) {
@@ -179,16 +311,23 @@ describe('production Pierre adapter', () => {
 		expect(adapter.index.lineByID('normal-file', 'added-line')).toBeDefined();
 	});
 
-	it('uses bounded real pool settings and terminates on replacement, failure, and release', () => {
+	it('replaces files in the existing view and terminates on failure and release', () => {
 		const first = setup();
 		expect(first.calls.find((call) => call.kind === 'pool')?.value).toMatchObject({
 			poolSize: 2,
 			totalASTLRUCacheSize: 32
 		});
 		expect(first.options.disableErrorHandling).toBe(true);
-		first.adapter.replace([normalFixture()]);
-		expect(first.terminate).toHaveBeenCalledOnce();
+		const replacement = normalFixture({ fileID: 'replacement', displayPath: 'Replacement.swift' });
+		first.adapter.replace([replacement]);
+		expect(first.view.setItems).toHaveBeenCalledWith([
+			expect.objectContaining({ id: 'replacement' })
+		]);
+		expect(first.adapter.index.lineByID('replacement', 'added-line')).toBeDefined();
+		expect(first.view.cleanUp).not.toHaveBeenCalled();
+		expect(first.terminate).not.toHaveBeenCalled();
 		first.adapter.fail(new Error('highlight failed'));
+		expect(first.terminate).toHaveBeenCalledOnce();
 		expect(first.events.at(-1)).toMatchObject({ type: 'renderFailed' });
 		expect(first.adapter.fallback).toMatchObject({ code: 'workerFailed', phase: 'degraded' });
 		first.adapter.release();
@@ -219,7 +358,6 @@ describe('production Pierre adapter', () => {
 		const adapter = new PierreRendererAdapter({
 			poolSize: 2,
 			totalASTLRUCacheSize: 32,
-			highlightSourceBytes: 524_288,
 			createPool: () => pool,
 			createView: (_options, observedPool) => ({
 				setup: () => undefined,
@@ -264,13 +402,12 @@ describe('production Pierre adapter', () => {
 		});
 	});
 
-	it('keeps structured large hunks and forces plain text above the highlight budget', () => {
+	it('leaves syntax-language decisions to CodeView', () => {
 		const { adapter, view } = setup();
-		adapter.append([
-			normalFixture({ sizeClass: 'large', sizeReasons: ['sourceBytes'], fallback: null })
-		]);
+		adapter.append([normalFixture()]);
 		const item = vi.mocked(view.addItems).mock.calls[0][0][0];
-		expect(item).toMatchObject({ type: 'diff', fileDiff: { lang: 'text' } });
+		expect(item).toMatchObject({ type: 'diff' });
+		expect(item).not.toMatchObject({ fileDiff: { lang: 'text' } });
 	});
 
 	it('restores and finds through the sidecar without scraping shadow DOM', () => {

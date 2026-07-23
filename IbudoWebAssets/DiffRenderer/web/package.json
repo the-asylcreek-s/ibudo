@@ -47,6 +47,8 @@
 		"vitest": "^4.1.10"
 	},
 	"dependencies": {
-		"@pierre/diffs": "1.2.12"
+		"@pierre/diffs": "1.2.12",
+		"@pierre/trees": "1.0.0-beta.5",
+		"bits-ui": "^2.18.1"
 	}
 }

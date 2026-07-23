@@ -120,6 +120,7 @@ public struct DiffRendererDiagnosticEvent: Equatable, Sendable {
       "content_policy_unavailable",
       "contentUnavailable",
       "fragment_not_allowed",
+      "fileRailUnavailable",
       "hash_mismatch",
       "highlightingUnavailable",
       "incompatibleProtocol",
@@ -133,14 +134,14 @@ public struct DiffRendererDiagnosticEvent: Equatable, Sendable {
       "resource_unavailable",
       "resourceUnavailable",
       "renderer_failed",
-	  "renderer_event_rejected_incompatibleProtocolVersion",
-	  "renderer_event_rejected_malformedEvent",
-	  "renderer_event_rejected_malformedIdentity",
-	  "renderer_event_rejected_malformedPayload",
-	  "renderer_event_rejected_staleGeneration",
-	  "renderer_event_rejected_staleRequest",
-	  "renderer_event_rejected_subframeEvent",
-	  "renderer_event_rejected_unknownEvent",
+      "renderer_event_rejected_incompatibleProtocolVersion",
+      "renderer_event_rejected_malformedEvent",
+      "renderer_event_rejected_malformedIdentity",
+      "renderer_event_rejected_malformedPayload",
+      "renderer_event_rejected_staleGeneration",
+      "renderer_event_rejected_staleRequest",
+      "renderer_event_rejected_subframeEvent",
+      "renderer_event_rejected_unknownEvent",
       "renderFailed",
       "recoveryExhausted",
       "shell_readiness_timeout",
@@ -161,8 +162,9 @@ public struct DiffRendererDiagnosticEvent: Equatable, Sendable {
   private static func safeOperation(_ value: String?) -> String? {
     guard let value else { return nil }
     let operations: Set<String> = [
-      "beginDocument", "appendItems", "completeDocument", "updateOptions", "restoreHints",
-      "cancelRequest", "release",
+      "beginDocument", "appendItems", "completeDocument", "updateChangesPane",
+      "beginFileUpdate", "appendFileUpdate", "completeFileUpdate", "activateFile",
+      "updateOptions", "restoreHints", "cancelRequest", "release",
     ]
     return operations.contains(value) ? value : "redacted"
   }

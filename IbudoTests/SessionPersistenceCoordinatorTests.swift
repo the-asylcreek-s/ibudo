@@ -597,10 +597,12 @@ private final class TestSessionWindowMetadataProvider {
 @MainActor
 final class TestSessionPersistenceScheduler: SessionPersistenceScheduling {
   private var scheduled: [@MainActor () -> Void] = []
+  private(set) var scheduleInvocationCount = 0
 
   func schedule(after delay: TimeInterval, _ operation: @escaping @MainActor () -> Void)
     -> SessionPersistenceScheduledWork
   {
+    scheduleInvocationCount += 1
     let index = scheduled.count
     scheduled.append(operation)
     return TestSessionPersistenceScheduledWork { [weak self] in
