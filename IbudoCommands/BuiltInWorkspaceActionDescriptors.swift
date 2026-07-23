@@ -1,0 +1,83 @@
+import Foundation
+import IbudoCore
+
+extension BuiltInActions {
+  private static let workspaceCreatePayloadSchema = ActionPayloadSchema(fields: [
+    "name": ActionPayloadField(.string, required: false)
+  ])
+
+  private static let workspaceIDPayloadSchema = ActionPayloadSchema(fields: [
+    "workspace_id": ActionPayloadField(.string)
+  ])
+
+  private static let workspaceRenamePayloadSchema = ActionPayloadSchema(fields: [
+    "name": ActionPayloadField(.string),
+    "workspace_id": ActionPayloadField(.string),
+  ])
+
+  static func workspaceActionDescriptors(
+    actions: WorkspaceActionHandlers
+  ) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "workspace.create",
+        title: "New Workspace",
+        category: .workspace,
+        context: .workspace,
+        payloadSchema: workspaceCreatePayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.createAvailability,
+        handler: actions.create
+      ),
+      descriptor(
+        id: "workspace.select",
+        title: "Select Workspace",
+        category: .workspace,
+        context: .workspace,
+        payloadSchema: workspaceIDPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.selectAvailability,
+        handler: actions.select
+      ),
+      descriptor(
+        id: "workspace.rename",
+        title: "Rename Workspace",
+        category: .workspace,
+        context: .workspace,
+        payloadSchema: workspaceRenamePayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.renameAvailability,
+        handler: actions.rename
+      ),
+      descriptor(
+        id: "workspace.delete",
+        title: "Delete Workspace",
+        category: .workspace,
+        context: .workspace,
+        payloadSchema: workspaceIDPayloadSchema,
+        sideEffects: [.mutatesSession],
+        requiresConfirmation: false,
+        availability: actions.deleteAvailability,
+        handler: actions.delete
+      ),
+      descriptor(
+        id: "workspace.next",
+        title: "Next Workspace",
+        category: .workspace,
+        context: .workspace,
+        sideEffects: [.mutatesSession],
+        availability: actions.nextAvailability,
+        handler: actions.next
+      ),
+      descriptor(
+        id: "workspace.previous",
+        title: "Previous Workspace",
+        category: .workspace,
+        context: .workspace,
+        sideEffects: [.mutatesSession],
+        availability: actions.previousAvailability,
+        handler: actions.previous
+      ),
+    ]
+  }
+}

@@ -1,0 +1,92 @@
+import Foundation
+import IbudoCore
+
+extension BuiltInActions {
+  private static let workspaceTabIDPayloadSchema = ActionPayloadSchema(fields: [
+    "workspace_tab_id": ActionPayloadField(.string)
+  ])
+
+  static func workspaceTabDescriptors(
+    actions: WorkspaceTabActionHandlers
+  ) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "workspace_tab.create",
+        title: "New Tab",
+        category: .workspaceTab,
+        context: .workspace,
+        sideEffects: [.mutatesSession],
+        availability: { _, _ in .available },
+        handler: actions.create
+      ),
+      descriptor(
+        id: "workspace_tab.select",
+        title: "Select Tab",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        payloadSchema: workspaceTabIDPayloadSchema,
+        availability: { _, _ in .available },
+        handler: actions.select
+      ),
+      descriptor(
+        id: "workspace_tab.rename",
+        title: "Rename Tab",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        payloadSchema: ActionPayloadSchema(fields: [
+          "title": ActionPayloadField(.string),
+          "workspace_tab_id": ActionPayloadField(.string),
+        ]),
+        sideEffects: [.mutatesSession],
+        availability: { _, _ in .available },
+        handler: actions.rename
+      ),
+      descriptor(
+        id: "workspace_tab.close",
+        title: "Close Tab",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        payloadSchema: workspaceTabIDPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: { _, _ in .available },
+        handler: actions.close
+      ),
+      descriptor(
+        id: "workspace_tab.toggle_snippets_sidebar",
+        title: "Toggle Snippets Sidebar",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        sideEffects: [.mutatesSession],
+        availability: actions.toggleSnippetsSidebarAvailability,
+        handler: actions.toggleSnippetsSidebar
+      ),
+      descriptor(
+        id: "workspace_tab.toggle_files_sidebar",
+        title: "Toggle Files Sidebar",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        sideEffects: [.mutatesSession],
+        availability: actions.toggleFilesSidebarAvailability,
+        handler: actions.toggleFilesSidebar
+      ),
+      descriptor(
+        id: "workspace_tab.toggle_git_sidebar",
+        title: "Toggle Git Sidebar",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        sideEffects: [.mutatesSession],
+        availability: actions.toggleGitSidebarAvailability,
+        handler: actions.toggleGitSidebar
+      ),
+      descriptor(
+        id: "workspace_tab.toggle_ssh_sidebar",
+        title: "Toggle SSH Sidebar",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        sideEffects: [.mutatesSession],
+        availability: actions.toggleSSHSidebarAvailability,
+        handler: actions.toggleSSHSidebar
+      ),
+    ]
+  }
+}
