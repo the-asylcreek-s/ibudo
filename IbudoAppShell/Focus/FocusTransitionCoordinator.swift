@@ -11,6 +11,8 @@ public final class FocusTransitionCoordinator {
   public typealias RestoreStarted = @MainActor (FocusSnapshot, FocusTransitionReason) -> Void
   public typealias FocusPresentationUpdater =
     @MainActor (PaneContentID?, ActionContextSnapshot) -> Void
+  public typealias FocusRevisionUpdater =
+    @MainActor (UInt64, PaneContentID, ActionContextSnapshot) -> Void
   public typealias PaneFocusRealizationProvider =
     @MainActor (PaneContentID, ActionContextSnapshot) -> Bool
 
@@ -21,6 +23,7 @@ public final class FocusTransitionCoordinator {
   private let isComposerFocused: @MainActor () -> Bool
   private let restoreStarted: RestoreStarted
   private let focusPresentationUpdater: FocusPresentationUpdater
+  private let focusRevisionUpdater: FocusRevisionUpdater
   private let isPaneFocusRealized: PaneFocusRealizationProvider
   private let cancelPendingPaneFocus: @MainActor () -> Void
   private var focusRevision = 0
@@ -54,6 +57,7 @@ public final class FocusTransitionCoordinator {
     traceRecorder: FocusTransitionTraceRecorder? = nil,
     restoreStarted: @escaping RestoreStarted = { _, _ in },
     focusPresentationUpdater: @escaping FocusPresentationUpdater = { _, _ in },
+    focusRevisionUpdater: @escaping FocusRevisionUpdater = { _, _, _ in },
     isPaneFocusRealized: @escaping PaneFocusRealizationProvider = { _, _ in true },
     cancelPendingPaneFocus: @escaping @MainActor () -> Void = {}
   ) {
@@ -67,6 +71,7 @@ public final class FocusTransitionCoordinator {
     self.isComposerFocused = isComposerFocused
     self.restoreStarted = restoreStarted
     self.focusPresentationUpdater = focusPresentationUpdater
+    self.focusRevisionUpdater = focusRevisionUpdater
     self.isPaneFocusRealized = isPaneFocusRealized
     self.cancelPendingPaneFocus = cancelPendingPaneFocus
   }
@@ -449,6 +454,7 @@ public final class FocusTransitionCoordinator {
     let result = dispatchPaneFocus(paneID, context)
     if result.succeeded {
       focusRevision += 1
+      focusRevisionUpdater(UInt64(focusRevision), paneID, context)
     }
     let realized = result.succeeded && isPaneFocusRealized(paneID, context)
     if result.succeeded && !realized {

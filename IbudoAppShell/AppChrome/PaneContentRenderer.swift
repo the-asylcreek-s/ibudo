@@ -12,6 +12,7 @@ public struct PaneContentRenderRequest: Equatable, Sendable {
   public var paneContent: PaneContentRecord
   public var isVisible: Bool
   public var isKeyboardFocused: Bool
+  public var keyboardFocusRevision: UInt64
 
   public init(
     workspaceTabID: WorkspaceTabID = "",
@@ -21,7 +22,8 @@ public struct PaneContentRenderRequest: Equatable, Sendable {
     kind: PaneKind,
     paneContent: PaneContentRecord,
     isVisible: Bool = true,
-    isKeyboardFocused: Bool
+    isKeyboardFocused: Bool,
+    keyboardFocusRevision: UInt64 = 0
   ) {
     self.workspaceTabID = workspaceTabID
     self.paneContentID = paneContentID
@@ -31,6 +33,7 @@ public struct PaneContentRenderRequest: Equatable, Sendable {
     self.paneContent = paneContent
     self.isVisible = isVisible
     self.isKeyboardFocused = isKeyboardFocused
+    self.keyboardFocusRevision = keyboardFocusRevision
   }
 }
 

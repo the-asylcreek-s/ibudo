@@ -109,7 +109,7 @@ extension WorkspaceTabActionHandlers {
           for paneContent in tab.paneContents {
             terminalRuntimeBootstrap?.prepare(paneContent, in: tab.id)
           }
-          focusCurrentTerminal(
+          focusSelectedPane(
             in: tabID,
             store: store,
             context: context,
@@ -147,7 +147,7 @@ extension WorkspaceTabActionHandlers {
         let tabID = WorkspaceTabID(id)
         switch store.selectTab(tabID) {
         case .selected:
-          focusCurrentTerminal(
+          focusSelectedPane(
             in: tabID,
             store: store,
             context: context,
@@ -161,7 +161,7 @@ extension WorkspaceTabActionHandlers {
     }
   }
 
-  private static func focusCurrentTerminal(
+  private static func focusSelectedPane(
     in tabID: WorkspaceTabID,
     store: WorkspaceTabStore,
     context: ActionContextSnapshot,
@@ -170,8 +170,7 @@ extension WorkspaceTabActionHandlers {
     guard
       let focusPaneKeyboardOwner,
       let tab = store.tabs.first(where: { $0.id == tabID }),
-      let paneID = tab.focusState.selectedPaneContentID,
-      tab.paneContents.first(where: { $0.id == paneID })?.kind.isTerminalLike == true
+      let paneID = tab.focusState.selectedPaneContentID
     else {
       return
     }

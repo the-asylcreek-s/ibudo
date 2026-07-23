@@ -450,6 +450,7 @@ targets:
         excludes:
           - ActivityLaunchRecorderTests.swift
           - AppBundleExportTests.swift
+          - AppShellBonsplitFocusRealizationTests.swift
           - AppShellWorkspaceTabIntegrationTests.swift
           - AppShellWorkspaceTabIntegrationTests+WorkspaceSwitcher.swift
           - AppShellSSHImportTests.swift
@@ -682,6 +683,7 @@ targets:
       - IbudoTests/ActivityLaunchRecorderTests.swift
       - IbudoTests/AppShellWorkspaceTabIntegrationTests.swift
       - IbudoTests/AppShellWorkspaceTabIntegrationTests+WorkspaceSwitcher.swift
+      - IbudoTests/AppShellBonsplitFocusRealizationTests.swift
       - IbudoTests/AppShellSSHImportTests.swift
       - IbudoTests/FilePreviewLocalServiceTests.swift
       - IbudoTests/FileWatchRefreshCoordinatorTests.swift

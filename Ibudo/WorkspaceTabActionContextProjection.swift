@@ -13,6 +13,7 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
   private var dispatchActionCallback:
     (@MainActor (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult)?
   private var refreshViewMenuAvailabilityCallback: (() -> Void)?
+  private var interactionFocusRealizedCallback: ((PaneContentID, String) -> Void)?
 
   func surface(for tabID: WorkspaceTabID) -> BonsplitWorkspaceTabSurface? {
     surfaces[tabID]
@@ -31,6 +32,21 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
       ) -> ActionDispatchResult
   ) {
     dispatchActionCallback = callback
+  }
+
+  func bindInteractionFocusRealized(
+    _ callback: @escaping (PaneContentID, String) -> Void
+  ) {
+    interactionFocusRealizedCallback = callback
+    for surface in surfaces.values {
+      surface.bindInteractionFocusRealizedHandler(callback)
+    }
+  }
+
+  func cancelPendingInteractionFocus() {
+    for surface in surfaces.values {
+      surface.cancelPendingInteractionFocus()
+    }
   }
 
   func refreshViewMenuAvailability() {
@@ -52,6 +68,7 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
 
   func register(_ surface: BonsplitWorkspaceTabSurface, for tabID: WorkspaceTabID) {
     surfaces[tabID] = surface
+    surface.bindInteractionFocusRealizedHandler(interactionFocusRealizedCallback)
   }
 
   func transitionSelection(to selectedTabID: WorkspaceTabID, activeTabIDs: Set<WorkspaceTabID>) {

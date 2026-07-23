@@ -385,6 +385,16 @@ public final class DiffRendererRuntimeHandle {
     return true
   }
 
+  @discardableResult
+  public func reverifyFocus(intendedWindowID: String? = nil) -> Bool {
+    let focusWindowID = intendedWindowID ?? pendingFocusWindowID ?? realizedFocusWindowID
+    hasPendingFocus = true
+    pendingFocusWindowID = focusWindowID
+    hasRealizedFocus = false
+    realizedFocusWindowID = nil
+    return realizeFocus(intendedWindowID: focusWindowID)
+  }
+
   public func isFocusRealized(intendedWindowID: String? = nil) -> Bool {
     guard state != .released, isVisible, hasRealizedFocus else { return false }
     guard let realizedFocusWindowID else { return intendedWindowID == nil }
@@ -399,6 +409,12 @@ public final class DiffRendererRuntimeHandle {
   }
 
   public func attachmentDidChange() {
+    if hasRealizedFocus {
+      hasPendingFocus = true
+      pendingFocusWindowID = realizedFocusWindowID
+      hasRealizedFocus = false
+      realizedFocusWindowID = nil
+    }
     retryPendingFocus()
   }
 

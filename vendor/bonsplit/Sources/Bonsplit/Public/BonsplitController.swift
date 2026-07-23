@@ -5,6 +5,21 @@ import SwiftUI
 @MainActor
 @Observable
 public final class BonsplitController {
+  struct PaneInteractionFocusAnchor {
+    let id: UUID
+    let realize: (String?) -> String?
+    let realizedWindowID: (String?) -> String?
+  }
+
+  struct PendingPaneInteractionFocus {
+    let intendedWindowID: String?
+  }
+
+  struct PaneInteractionFocusReverification {
+    let paneID: PaneID
+    let intendedWindowID: String?
+    let revision: UInt64
+  }
 
   public enum LocalTabDropEdge: String, Sendable {
     case left
@@ -90,6 +105,13 @@ public final class BonsplitController {
   // MARK: - Internal State
 
   internal var internalController: SplitViewController
+  @ObservationIgnored private var paneInteractionFocusAnchors:
+    [PaneID: PaneInteractionFocusAnchor] = [:]
+  @ObservationIgnored private var pendingPaneInteractionFocus:
+    [PaneID: PendingPaneInteractionFocus] = [:]
+  var paneInteractionFocusReverification: PaneInteractionFocusReverification?
+  @ObservationIgnored public var onPaneInteractionFocusRealized:
+    ((_ paneId: PaneID, _ windowID: String) -> Void)?
 
   // MARK: - Initialization
 
@@ -631,6 +653,87 @@ public final class BonsplitController {
   public func focusPane(_ paneId: PaneID) {
     internalController.focusPane(PaneID(id: paneId.id))
     delegate?.splitTabBar(self, didFocusPane: paneId)
+  }
+
+  @discardableResult
+  public func realizePaneInteractionFocus(
+    _ paneId: PaneID,
+    intendedWindowID: String? = nil
+  ) -> Bool {
+    guard let anchor = paneInteractionFocusAnchors[paneId] else {
+      pendingPaneInteractionFocus[paneId] = PendingPaneInteractionFocus(
+        intendedWindowID: intendedWindowID)
+      return false
+    }
+    if let windowID = anchor.realizedWindowID(intendedWindowID) {
+      pendingPaneInteractionFocus[paneId] = nil
+      onPaneInteractionFocusRealized?(paneId, windowID)
+      return true
+    }
+    guard let windowID = anchor.realize(intendedWindowID) else {
+      pendingPaneInteractionFocus[paneId] = PendingPaneInteractionFocus(
+        intendedWindowID: intendedWindowID)
+      return false
+    }
+    pendingPaneInteractionFocus[paneId] = nil
+    onPaneInteractionFocusRealized?(paneId, windowID)
+    return true
+  }
+
+  public func isPaneInteractionFocusRealized(
+    _ paneId: PaneID,
+    intendedWindowID: String? = nil
+  ) -> Bool {
+    paneInteractionFocusAnchors[paneId]?.realizedWindowID(intendedWindowID) != nil
+  }
+
+  public func cancelPendingPaneInteractionFocus() {
+    pendingPaneInteractionFocus.removeAll()
+  }
+
+  public func requestPaneInteractionFocusReverification(
+    _ paneId: PaneID,
+    intendedWindowID: String?,
+    revision: UInt64
+  ) {
+    pendingPaneInteractionFocus[paneId] = PendingPaneInteractionFocus(
+      intendedWindowID: intendedWindowID)
+    paneInteractionFocusReverification = PaneInteractionFocusReverification(
+      paneID: paneId,
+      intendedWindowID: intendedWindowID,
+      revision: revision
+    )
+  }
+
+  func bindPaneInteractionFocusAnchor(
+    _ anchor: PaneInteractionFocusAnchor,
+    to paneId: PaneID
+  ) {
+    paneInteractionFocusAnchors[paneId] = anchor
+    guard let pending = pendingPaneInteractionFocus[paneId] else {
+      return
+    }
+    _ = realizePaneInteractionFocus(
+      paneId,
+      intendedWindowID: pending.intendedWindowID
+    )
+  }
+
+  func unbindPaneInteractionFocusAnchor(id: UUID, from paneId: PaneID) {
+    guard paneInteractionFocusAnchors[paneId]?.id == id else {
+      return
+    }
+    paneInteractionFocusAnchors[paneId] = nil
+  }
+
+  func paneInteractionFocusAnchorDidAttach(to paneId: PaneID) {
+    guard let pending = pendingPaneInteractionFocus[paneId] else {
+      return
+    }
+    _ = realizePaneInteractionFocus(
+      paneId,
+      intendedWindowID: pending.intendedWindowID
+    )
   }
 
   /// Navigate focus in a direction

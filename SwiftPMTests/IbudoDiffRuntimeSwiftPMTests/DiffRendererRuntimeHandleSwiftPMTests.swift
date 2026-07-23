@@ -822,7 +822,7 @@ private final class FocusEvents {
 }
 
 @MainActor
-private final class RecordingRuntimeSessionFactory: DiffRendererRuntimeSessionCreating {
+final class RecordingRuntimeSessionFactory: DiffRendererRuntimeSessionCreating {
   var sessions: [RecordingRuntimeSession] = []
   var suspendNextCreatedSessionRender = false
   var suspendCreatedSessionRelease = false
@@ -850,7 +850,7 @@ private final class RecordingRuntimeSessionFactory: DiffRendererRuntimeSessionCr
 }
 
 @MainActor
-private final class RecordingRuntimeSession: DiffRendererRuntimeSession {
+final class RecordingRuntimeSession: DiffRendererRuntimeSession {
   let hostView = NSView()
   var contentProcessTerminationHandler: (@MainActor () -> Void)?
   var rendererFailureHandler: (@MainActor (DiffRendererIdentity) -> Void)?

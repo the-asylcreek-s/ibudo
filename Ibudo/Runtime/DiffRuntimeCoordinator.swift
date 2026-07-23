@@ -185,6 +185,7 @@ final class DiffRuntimeCoordinator {
             model: model,
             isVisible: request.isVisible,
             isKeyboardFocused: request.isKeyboardFocused,
+            keyboardFocusRevision: request.keyboardFocusRevision,
             claimPaneFocus: { claimPaneFocus(request.paneContentID) }))
       }
       let model = self.model(for: request.paneContentID, context: context)
@@ -196,6 +197,7 @@ final class DiffRuntimeCoordinator {
           model: model,
           isVisible: request.isVisible,
           isKeyboardFocused: request.isKeyboardFocused,
+          keyboardFocusRevision: request.keyboardFocusRevision,
           claimPaneFocus: { claimPaneFocus(request.paneContentID) }
         ))
     }
@@ -464,6 +466,7 @@ private struct DiffRuntimePaneBridge: View {
   @ObservedObject var model: DiffRuntimePaneModel
   let isVisible: Bool
   let isKeyboardFocused: Bool
+  let keyboardFocusRevision: UInt64
   let claimPaneFocus: @MainActor () -> Bool
 
   var body: some View {
@@ -483,9 +486,10 @@ private struct DiffRuntimePaneBridge: View {
           runtimeView: model.hostView,
           isVisible: isVisible,
           isKeyboardFocused: isKeyboardFocused,
+          keyboardFocusRevision: keyboardFocusRevision,
           claimPaneFocus: claimPaneFocus,
           setRuntimeVisible: model.handle.setVisible,
-          focusRuntime: { _ = model.handle.realizeFocus() },
+          focusRuntime: { _ = model.handle.reverifyFocus() },
           attachmentDidChange: model.handle.attachmentDidChange
         )
       }
@@ -518,6 +522,7 @@ private struct ChangesRuntimePaneBridge: View {
   @ObservedObject var model: ChangesPaneRuntimeModel
   let isVisible: Bool
   let isKeyboardFocused: Bool
+  let keyboardFocusRevision: UInt64
   let claimPaneFocus: @MainActor () -> Bool
 
   var body: some View {
@@ -535,9 +540,10 @@ private struct ChangesRuntimePaneBridge: View {
           runtimeView: model.hostView,
           isVisible: isVisible,
           isKeyboardFocused: isKeyboardFocused,
+          keyboardFocusRevision: keyboardFocusRevision,
           claimPaneFocus: claimPaneFocus,
           setRuntimeVisible: model.handle.setVisible,
-          focusRuntime: { _ = model.handle.realizeFocus() },
+          focusRuntime: { _ = model.handle.reverifyFocus() },
           attachmentDidChange: model.handle.attachmentDidChange)
       }
     }

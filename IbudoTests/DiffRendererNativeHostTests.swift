@@ -11,11 +11,13 @@ final class DiffRendererNativeHostTests: XCTestCase {
     container.updateFocus(isVisible: true, isKeyboardFocused: false) { focusCount += 1 }
     container.updateFocus(isVisible: true, isKeyboardFocused: true) { focusCount += 1 }
     container.updateFocus(isVisible: true, isKeyboardFocused: true) { focusCount += 1 }
+    container.layout()
 
     XCTAssertEqual(focusCount, 1)
 
     container.updateFocus(isVisible: false, isKeyboardFocused: true) { focusCount += 1 }
     container.updateFocus(isVisible: true, isKeyboardFocused: true) { focusCount += 1 }
+    container.layout()
 
     XCTAssertEqual(focusCount, 2)
   }

@@ -228,6 +228,9 @@ struct PaneContainerView<Content: View, EmptyContent: View>: View {
     .overlay {
       if shouldClaimInteractionFocusAnchor {
         PaneInteractionFocusBridge(
+          paneID: pane.id,
+          controller: bonsplitController,
+          focusReverification: bonsplitController.paneInteractionFocusReverification,
           isFocused: isFocused,
           shouldClaimFirstResponder: true,
           requestFocus: requestFocusFromInteraction
@@ -340,6 +343,9 @@ struct PaneContainerView<Content: View, EmptyContent: View>: View {
 }
 
 private struct PaneInteractionFocusBridge: NSViewRepresentable {
+  let paneID: PaneID
+  let controller: BonsplitController
+  let focusReverification: BonsplitController.PaneInteractionFocusReverification?
   let isFocused: Bool
   let shouldClaimFirstResponder: Bool
   let requestFocus: () -> Bool
@@ -350,18 +356,22 @@ private struct PaneInteractionFocusBridge: NSViewRepresentable {
 
   func makeNSView(context: Context) -> PaneInteractionFocusView {
     let view = PaneInteractionFocusView(frame: .zero)
-    context.coordinator.attach(to: view)
+    context.coordinator.attach(to: view, controller: controller, paneID: paneID)
     context.coordinator.isFocused = isFocused
     context.coordinator.shouldClaimFirstResponder = shouldClaimFirstResponder
+    view.focusClaimEnabled = shouldClaimFirstResponder
     context.coordinator.requestFocus = requestFocus
+    context.coordinator.scheduleFocusReverification(focusReverification)
     return view
   }
 
   func updateNSView(_ nsView: PaneInteractionFocusView, context: Context) {
-    context.coordinator.attach(to: nsView)
+    context.coordinator.attach(to: nsView, controller: controller, paneID: paneID)
     context.coordinator.isFocused = isFocused
     context.coordinator.shouldClaimFirstResponder = shouldClaimFirstResponder
+    nsView.focusClaimEnabled = shouldClaimFirstResponder
     context.coordinator.requestFocus = requestFocus
+    context.coordinator.scheduleFocusReverification(focusReverification)
     if isFocused {
       context.coordinator.focusRequestPending = false
       context.coordinator.claimPendingFocusAnchor()
@@ -372,8 +382,12 @@ private struct PaneInteractionFocusBridge: NSViewRepresentable {
     coordinator.detach()
   }
 
+  @MainActor
   final class Coordinator {
+    let anchorID = UUID()
     weak var view: PaneInteractionFocusView?
+    weak var controller: BonsplitController?
+    var paneID: PaneID?
     var monitor: Any?
     var isFocused = false
     var shouldClaimFirstResponder = true
@@ -382,13 +396,15 @@ private struct PaneInteractionFocusBridge: NSViewRepresentable {
     var focusAnchorClaimPending = false
     var focusAnchorClaimScheduled = false
     var requestFocus: (() -> Bool)?
+    var lastFocusReverificationRevision: UInt64?
 
-    deinit {
-      detach()
-    }
-
-    func attach(to view: PaneInteractionFocusView) {
+    func attach(
+      to view: PaneInteractionFocusView,
+      controller: BonsplitController,
+      paneID: PaneID
+    ) {
       self.view = view
+      bind(to: controller, paneID: paneID)
       guard monitor == nil else { return }
       monitor = NSEvent.addLocalMonitorForEvents(
         matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
@@ -399,16 +415,69 @@ private struct PaneInteractionFocusBridge: NSViewRepresentable {
     }
 
     func detach() {
+      if let controller, let paneID {
+        controller.unbindPaneInteractionFocusAnchor(id: anchorID, from: paneID)
+      }
       if let monitor {
         NSEvent.removeMonitor(monitor)
         self.monitor = nil
       }
+      view?.attachmentDidChange = nil
       view = nil
+      controller = nil
+      paneID = nil
       requestFocus = nil
       focusRequestPending = false
       focusRequestResetScheduled = false
       focusAnchorClaimPending = false
       focusAnchorClaimScheduled = false
+      lastFocusReverificationRevision = nil
+    }
+
+    func scheduleFocusReverification(
+      _ request: BonsplitController.PaneInteractionFocusReverification?
+    ) {
+      guard let request, request.paneID == paneID,
+        request.revision != lastFocusReverificationRevision
+      else {
+        return
+      }
+      lastFocusReverificationRevision = request.revision
+      view?.scheduleFocusRealization { [weak controller] in
+        _ = controller?.realizePaneInteractionFocus(
+          request.paneID,
+          intendedWindowID: request.intendedWindowID
+        )
+      }
+    }
+
+    private func bind(to controller: BonsplitController, paneID: PaneID) {
+      guard self.controller !== controller || self.paneID != paneID else {
+        return
+      }
+      if let previousController = self.controller, let previousPaneID = self.paneID {
+        previousController.unbindPaneInteractionFocusAnchor(
+          id: anchorID,
+          from: previousPaneID
+        )
+      }
+      self.controller = controller
+      self.paneID = paneID
+      view?.attachmentDidChange = { [weak controller] in
+        controller?.paneInteractionFocusAnchorDidAttach(to: paneID)
+      }
+      controller.bindPaneInteractionFocusAnchor(
+        BonsplitController.PaneInteractionFocusAnchor(
+          id: anchorID,
+          realize: { [weak view] intendedWindowID in
+            view?.realizeFocus(intendedWindowID: intendedWindowID)
+          },
+          realizedWindowID: { [weak view] intendedWindowID in
+            view?.realizedWindowID(intendedWindowID: intendedWindowID)
+          }
+        ),
+        to: paneID
+      )
     }
 
     private func handle(_ event: NSEvent) {
@@ -464,16 +533,37 @@ private struct PaneInteractionFocusBridge: NSViewRepresentable {
 }
 
 private final class PaneInteractionFocusView: NSView {
+  var focusClaimEnabled = false
+  var attachmentDidChange: (() -> Void)?
+  private var pendingFocusRealization: (() -> Void)?
+
   var isPaneInteractionEligible: Bool {
     !isHidden && !(superview?.isHiddenOrHasHiddenAncestor ?? false)
   }
 
   override var acceptsFirstResponder: Bool {
-    true
+    focusClaimEnabled
   }
 
   override var canBecomeKeyView: Bool {
-    true
+    focusClaimEnabled
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    attachmentDidChange?()
+  }
+
+  override func layout() {
+    super.layout()
+    let focusRealization = pendingFocusRealization
+    pendingFocusRealization = nil
+    focusRealization?()
+  }
+
+  func scheduleFocusRealization(_ realization: @escaping () -> Void) {
+    pendingFocusRealization = realization
+    needsLayout = true
   }
 
   func claimFirstResponder() -> Bool {
@@ -486,13 +576,41 @@ private final class PaneInteractionFocusView: NSView {
     return window.makeFirstResponder(self)
   }
 
+  func realizeFocus(intendedWindowID: String?) -> String? {
+    guard let window, matches(window, intendedWindowID: intendedWindowID) else {
+      return nil
+    }
+    focusClaimEnabled = true
+    guard claimFirstResponder(), window.firstResponder === self else {
+      return nil
+    }
+    return String(window.windowNumber)
+  }
+
+  func realizedWindowID(intendedWindowID: String?) -> String? {
+    guard let window, matches(window, intendedWindowID: intendedWindowID) else {
+      return nil
+    }
+    return window.firstResponder === self ? String(window.windowNumber) : nil
+  }
+
+  private func matches(_ window: NSWindow, intendedWindowID: String?) -> Bool {
+    guard let intendedWindowID else {
+      return true
+    }
+    if intendedWindowID == "main-window" {
+      return NSApp.mainWindow === window
+    }
+    return intendedWindowID == String(window.windowNumber)
+  }
+
   override func hitTest(_ point: NSPoint) -> NSView? {
     nil
   }
 }
 
-private extension NSView {
-  var isHiddenOrHasHiddenAncestor: Bool {
+extension NSView {
+  fileprivate var isHiddenOrHasHiddenAncestor: Bool {
     if isHidden { return true }
     return superview?.isHiddenOrHasHiddenAncestor ?? false
   }
@@ -696,7 +814,9 @@ struct UnifiedPaneDropDelegate: DropDelegate {
     return handled
   }
 
-  private func localDestination(for zone: DropZone) -> BonsplitController.LocalTabDropRequest.Destination? {
+  private func localDestination(for zone: DropZone) -> BonsplitController.LocalTabDropRequest
+    .Destination?
+  {
     switch zone {
     case .center:
       return .insert(targetPane: pane.id, targetIndex: nil)
