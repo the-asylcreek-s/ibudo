@@ -663,7 +663,7 @@ enum InstalledSelfCheckFault: CaseIterable {
   }
 }
 
-private final class BundleFixture {
+final class BundleFixture {
   let root: URL
   let bytes = Data("verified helper".utf8)
   let digest: String
@@ -841,7 +841,7 @@ private actor LocalBootstrapExecutor: SSHRemoteHelperProcessExecuting {
   }
 }
 
-private actor RecordingBootstrapExecutor: SSHRemoteHelperProcessExecuting {
+actor RecordingBootstrapExecutor: SSHRemoteHelperProcessExecuting {
   enum Probe {
     case compatible(SSHRemoteHelperSelfCheck)
     case incompatible
@@ -930,7 +930,7 @@ private actor RecordingBootstrapExecutor: SSHRemoteHelperProcessExecuting {
   }
 }
 
-private enum BootstrapExecutionFailure: CaseIterable {
+enum BootstrapExecutionFailure: CaseIterable {
   case manualConfigDrift
   case localProcessLaunchFailure
   case remoteUnavailable
@@ -948,7 +948,7 @@ private enum BootstrapExecutionFailure: CaseIterable {
   }
 }
 
-private final class TestStreamingHandle: SSHRemoteHelperStreamingHandle, @unchecked Sendable {
+final class TestStreamingHandle: SSHRemoteHelperStreamingHandle, @unchecked Sendable {
   let role: SSHCapabilityProcessRole
   let processID: Int32
   let processGroupID: Int32

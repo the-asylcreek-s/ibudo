@@ -668,6 +668,16 @@ extension TerminalRuntimeRegistry {
     }
     sshRemoteCapabilitySnapshots[snapshot.paneContentID] = snapshot
     sshRemoteCapabilityTransitionHandler?(snapshot.paneContentID, snapshot)
+    if snapshot.state == .ready,
+      let pending = pendingSSHRemoteCWDTransitions.removeValue(forKey: snapshot.paneContentID)
+    {
+      applySSHRemoteCWDSnapshot(
+        pending.transition,
+        paneContentID: snapshot.paneContentID,
+        binding: pending.binding,
+        generation: pending.generation
+      )
+    }
   }
 
   internal func applySSHRemoteCWDSnapshot(
@@ -681,18 +691,37 @@ extension TerminalRuntimeRegistry {
       currentBinding.channel.authenticates(binding.channel),
       currentBinding.launchIdentity == binding.launchIdentity,
       sshRemoteCapabilityGenerations[paneContentID] == generation,
-      sshRemoteCapabilitySnapshots[paneContentID]?.state == .ready,
       transition.paneContentID == paneContentID,
       transition.processGeneration == binding.processGeneration,
       transition.capabilityGeneration == generation,
       transition.channel.authenticates(binding.channel),
       transition.launchIdentity == binding.launchIdentity,
-      transition.remoteCapabilitySessionID
-        == sshRemoteCapabilitySnapshots[paneContentID]?.sessionID,
-      transition.revision > sshRemoteCWDTransitionRevisions[paneContentID, default: 0]
+      let capabilitySnapshot = sshRemoteCapabilitySnapshots[paneContentID],
+      transition.revision
+        > max(
+          sshRemoteCWDTransitionRevisions[paneContentID, default: 0],
+          pendingSSHRemoteCWDTransitions[paneContentID]?.transition.revision ?? 0
+        )
     else {
       return
     }
+    guard capabilitySnapshot.state == .ready else {
+      switch capabilitySnapshot.state {
+      case .notStarted, .evaluating, .probing, .bootstrapping, .startingHelper:
+        pendingSSHRemoteCWDTransitions[paneContentID] = PendingSSHRemoteCWDTransition(
+          transition: transition,
+          binding: binding,
+          generation: generation
+        )
+      case .ready, .unavailable, .degraded, .ended:
+        break
+      }
+      return
+    }
+    guard transition.remoteCapabilitySessionID == capabilitySnapshot.sessionID else {
+      return
+    }
+    pendingSSHRemoteCWDTransitions[paneContentID] = nil
     sshRemoteCWDTransitionRevisions[paneContentID] = transition.revision
     sshRemoteCWDSnapshots[paneContentID] = transition.snapshot
     sshRemoteCWDTransitionHandler?(paneContentID, transition.snapshot)
@@ -705,6 +734,7 @@ extension TerminalRuntimeRegistry {
 
   internal func clearSSHRemoteCWD(for paneContentID: PaneContentID) {
     let hadSnapshot = sshRemoteCWDSnapshots[paneContentID] != nil
+    pendingSSHRemoteCWDTransitions[paneContentID] = nil
     sshRemoteCWDSnapshots[paneContentID] = nil
     sshRemoteCWDTransitionRevisions[paneContentID] = nil
     sshRemoteCWDTransitionHandler?(paneContentID, nil)

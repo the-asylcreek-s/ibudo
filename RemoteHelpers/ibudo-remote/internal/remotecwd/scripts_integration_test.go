@@ -91,6 +91,68 @@ for hook in $precmd_functions; do $hook "$1"; done
 	}
 }
 
+func TestStartupRetryReportsWithoutAnotherPrompt(t *testing.T) {
+	testCases := []struct {
+		name       string
+		shell      Shell
+		executable string
+		arguments  []string
+	}{
+		{
+			name:       "bash",
+			shell:      Bash,
+			executable: "bash",
+			arguments:  []string{"--noprofile", "--norc", "-c"},
+		},
+		{
+			name:       "zsh",
+			shell:      Zsh,
+			executable: "zsh",
+			arguments:  []string{"-f", "-c"},
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			if _, err := exec.LookPath(testCase.executable); err != nil {
+				t.Skip(testCase.executable + " unavailable")
+			}
+			directory := t.TempDir()
+			reporter, inputs := sequencedReporterFixture(t, directory, []int{2, 2, 2, 0})
+			script, err := RenderScript(testCase.shell, reporter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			scriptPath := filepath.Join(directory, "ibudo."+testCase.name)
+			if err := os.WriteFile(scriptPath, script, 0600); err != nil {
+				t.Fatal(err)
+			}
+			commandText := `
+IBUDO_REMOTE_CWD_CHANNEL=private-channel
+export IBUDO_REMOTE_CWD_CHANNEL
+cd /
+. "$1"
+attempt=0
+while [ ! -f "$2/4" ] && [ "$attempt" -lt 100 ]; do
+  sleep 0.02
+  attempt=$((attempt + 1))
+done
+[ -f "$2/4" ]
+`
+			arguments := append(
+				testCase.arguments,
+				commandText,
+				testCase.executable,
+				scriptPath,
+				inputs,
+			)
+			command := exec.Command(testCase.executable, arguments...)
+			if output, err := command.CombinedOutput(); err != nil || len(output) != 0 {
+				t.Fatalf("%s err=%v output=%q", testCase.name, err, output)
+			}
+		})
+	}
+}
+
 func TestBashArrayPromptCommandPreservesOrderAfterReporter(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash unavailable")

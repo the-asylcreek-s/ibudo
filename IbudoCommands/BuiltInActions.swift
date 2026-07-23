@@ -421,6 +421,15 @@ public enum BuiltInActions {
         handler: actions.profileActions.editProfile
       ),
       descriptor(
+        id: "ssh.view_remote_cwd_setup_guide",
+        title: "View Remote Cwd Setup Guide",
+        category: .ssh,
+        context: .workspace,
+        payloadSchema: sshProfileIDPayloadSchema,
+        availability: actions.profileActions.availability,
+        handler: actions.profileActions.openRemoteCWDSetupGuide
+      ),
+      descriptor(
         id: "ssh.update_profile",
         title: "Update SSH Profile",
         category: .ssh,

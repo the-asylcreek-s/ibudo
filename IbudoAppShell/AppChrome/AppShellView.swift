@@ -351,6 +351,14 @@ struct AppShellView: View {
     .sheet(isPresented: sshProfileEditorPresented) {
       sshProfileEditorSheet
     }
+    .sheet(isPresented: sshRemoteCWDSetupGuidePresented) {
+      if let guide = sshProfilesPanelState.remoteCWDSetupGuide {
+        SSHRemoteCWDSetupGuideView(
+          content: guide,
+          dismiss: { sshProfilesPanelState.remoteCWDSetupGuide = nil }
+        )
+      }
+    }
     .confirmationDialog(
       snippetsDeleteConfirmationPrompt?.title ?? "",
       isPresented: snippetsDeleteConfirmationPresented,
@@ -470,7 +478,6 @@ struct AppShellView: View {
       )
 
       StatusBarView(
-        sshRemoteCWD: SSHRemoteCWDStatusPresentation(context: currentActionContext()),
         modes: sidebarModes,
         activeMode: statusBarActiveMode,
         selectMode: selectSidebarMode
@@ -617,6 +624,14 @@ struct AppShellView: View {
       }
     }
   }
+
+  private var sshRemoteCWDSetupGuidePresented: Binding<Bool> {
+    Binding {
+      sshProfilesPanelState.remoteCWDSetupGuide != nil
+    } set: { isPresented in
+      if !isPresented { sshProfilesPanelState.remoteCWDSetupGuide = nil }
+    }
+  }
   private func beginSSHCredentialSave(
     _ request: SSHProfileEditorCredentialSaveRequest,
     currentDraft: SSHProfileEditableDraft?,
@@ -677,6 +692,8 @@ struct AppShellView: View {
       profileID = nil
     case .edit(let id, _, _), .deleteOrReimport(let id, _):
       profileID = id
+    case .remoteCWDSetup(let profile):
+      profileID = profile.profileID
     }
     return sshProfilesProjection()?.validRows.first { $0.profile.id == profileID }?.profile
   }

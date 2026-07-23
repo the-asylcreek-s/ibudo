@@ -133,6 +133,40 @@ struct SSHRemoteShellIntegrationBootstrapSwiftPMTests {
     #expect(home.reporterExists(digest: firstDigest))
   }
 
+  @Test func securesExistingOwnedHelperNamespaceBeforeInstallingIntegration() async throws {
+    let home = try TemporaryShellHome()
+    let digest = String(repeating: "0", count: 64)
+    let expected = "{\"verified\":true}"
+    try home.installFakeHelper(expectedSelfCheck: expected, failRendering: false)
+    let directories = [
+      ".ibudo",
+      ".ibudo/bin",
+      ".ibudo/bin/ibudo-remote",
+      ".ibudo/bin/ibudo-remote/1.0",
+      ".ibudo/bin/ibudo-remote/1.0/darwin-arm64",
+    ]
+    for directory in directories {
+      try FileManager.default.setAttributes(
+        [.posixPermissions: 0o775],
+        ofItemAtPath: home.url.appending(path: directory).path
+      )
+    }
+    let request = try SSHRemoteShellIntegrationBootstrap.request(
+      selection: fixtureSelection(digest: digest),
+      canonicalSelfCheck: expected,
+      nonce: String(repeating: "0", count: 32)
+    )
+
+    #expect(await home.run(request.remoteCommand) == 0)
+    for directory in directories {
+      let attributes = try FileManager.default.attributesOfItem(
+        atPath: home.url.appending(path: directory).path)
+      #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o700)
+    }
+    #expect(try home.integration(name: "ibudo.bash").contains("ibudo-remote-\(digest)"))
+    #expect(try home.integration(name: "ibudo.zsh").contains("ibudo-remote-\(digest)"))
+  }
+
   @Test func concurrentBootstrapFailsWithoutMutatingLockOwnerTransaction() async throws {
     let home = try TemporaryShellHome()
     let firstDigest = String(repeating: "1", count: 64)

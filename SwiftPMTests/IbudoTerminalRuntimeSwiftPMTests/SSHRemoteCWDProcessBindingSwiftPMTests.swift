@@ -188,6 +188,27 @@ struct SSHRemoteCWDProcessBindingSwiftPMTests {
     #expect(registry.sshRemoteCWDSnapshot(for: launch.paneContentID) == nil)
   }
 
+  @Test func registryProjectsCWDThatArrivesBeforeReadySnapshot() async throws {
+    let adapter = CWDRecordingTerminalAdapter()
+    let runtime = CWDRecordingCapabilityRuntime()
+    let registry = TerminalRuntimeRegistry(adapter: adapter, sshRemoteCapabilityRuntime: runtime)
+    let launch = try request(kind: .manual, paneContentID: "ssh-cwd-before-ready")
+
+    _ = registry.prepareSSHTerminal(launch)
+    let start = try #require(runtime.starts.first)
+    let current = try cwdSnapshot(for: start, sessionID: "session-first", path: "/current")
+    start.remoteCWDHandler(transition(for: start, revision: 1, snapshot: current))
+    for _ in 0..<20 { await Task.yield() }
+    #expect(registry.sshRemoteCWDSnapshot(for: launch.paneContentID) == nil)
+
+    start.handler(capabilityReadySnapshot(for: start, sessionID: "session-first"))
+    for _ in 0..<20 {
+      if registry.sshRemoteCWDSnapshot(for: launch.paneContentID) == current { break }
+      await Task.yield()
+    }
+    #expect(registry.sshRemoteCWDSnapshot(for: launch.paneContentID) == current)
+  }
+
   @Test func registryRejectsReversedAndWrongBindingCWDTransitions() async throws {
     let adapter = CWDRecordingTerminalAdapter()
     let runtime = CWDRecordingCapabilityRuntime()

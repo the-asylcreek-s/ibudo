@@ -78,7 +78,6 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
         selected.resolvedTerminalContext?.capabilities,
         [.reportRemoteCWD, .describeRemoteLocation]
       )
-      XCTAssertEqual(SSHRemoteCWDStatusPresentation(context: context)?.text, "/srv/current")
 
       runtime.terminalRuntimeRegistry.applySSHRemoteCWDSnapshot(
         authority.transition(path: "/stale", revision: 1),
@@ -98,10 +97,6 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
       )
       let unavailable = runtime.currentActionContext(focusedWindowID: "window")
       XCTAssertNil(unavailable.selectedPane?.remoteCWD)
-      XCTAssertEqual(
-        SSHRemoteCWDStatusPresentation(context: unavailable)?.text,
-        "Remote cwd unavailable"
-      )
       XCTAssertEqual(unavailable.selectedPane?.title, title)
     }
   }
@@ -227,10 +222,6 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
     XCTAssertNil(context.selectedPane?.remoteCWD)
     XCTAssertNil(context.selectedPane?.localCWD)
     XCTAssertEqual(context.selectedPane?.title, title)
-    XCTAssertEqual(
-      SSHRemoteCWDStatusPresentation(context: context)?.text,
-      "Remote cwd unavailable"
-    )
     XCTAssertEqual(
       runtime.selectedWorkspaceTabStore.selectedTab?.paneContents.first?
         .sshTerminalContext?.requestedRemoteCWD?.path,
@@ -362,8 +353,12 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
       ))
     XCTAssertTrue(documentation.contains("Users own these configuration edits"))
     XCTAssertTrue(documentation.contains("Ibudo never edits"))
-    XCTAssertTrue(documentation.contains("Remote cwd unavailable"))
+    XCTAssertTrue(documentation.contains("leaves trusted remote cwd context unavailable"))
 
+    let setupGuideSources = Set([
+      "SSHRemoteCWDSetupGuide.swift",
+      "SSHRemoteCWDSetupGuideView.swift",
+    ])
     let productionRoots = try FileManager.default.contentsOfDirectory(
       at: root,
       includingPropertiesForKeys: [.isDirectoryKey]
@@ -387,6 +382,7 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
         else { continue }
         let sourceExtensions = Set(["swift", "go", "sh", "bash", "zsh", "rb"])
         let extensionMatches = sourceExtensions.contains(sourceURL.pathExtension)
+        guard !setupGuideSources.contains(sourceURL.lastPathComponent) else { continue }
         let prefix = try Data(contentsOf: sourceURL, options: .mappedIfSafe).prefix(128)
         let shebang = String(decoding: prefix, as: UTF8.self)
         guard extensionMatches || shebang.hasPrefix("#!") else { continue }

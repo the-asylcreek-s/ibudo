@@ -475,7 +475,7 @@ targets:
           - SSHCredentialPrivacyAcceptanceTests.swift
           - SSHCredentialProductionCompositionIntegrationTests.swift
           - SSHCredentialRuntimeCompositionTests.swift
-          - SSHRemoteCWDStatusBarTests.swift
+          - StatusBarTests.swift
           - SSHRemoteCWDCompositionBindingTests.swift
           - SSHRemoteCWDRuntimeIntegrationTests.swift
           - DiffRendererBundleWebKitTests.swift
@@ -776,7 +776,8 @@ targets:
       - IbudoTests/IbudoAppDispatchSupportSessionPersistenceTests.swift
       - IbudoTests/SSH09RuntimeIntegrationTests.swift
       - IbudoTests/SSHRemoteCapabilityRuntimeIntegrationTests.swift
-      - IbudoTests/SSHRemoteCWDStatusBarTests.swift
+      - IbudoTests/StatusBarTests.swift
+      - IbudoTests/SSHRemoteCWDSetupGuideTests.swift
       - IbudoTests/SSHRemoteCWDCompositionBindingTests.swift
       - IbudoTests/SSHRemoteCWDRuntimeIntegrationTests.swift
       - IbudoTests/SSHSecretInsertionRuntimeCompositionTests.swift

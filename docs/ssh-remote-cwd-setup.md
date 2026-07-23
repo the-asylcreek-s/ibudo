@@ -19,4 +19,4 @@ Source the matching integration from the remote account's Bash or Zsh startup fi
 Users own these configuration edits and any required server reload. Ibudo never edits
 shell startup files or SSH server configuration, reloads the SSH server, or elevates
 privileges. If any setup step is missing, the SSH session remains usable and Ibudo
-shows `Remote cwd unavailable` without classifying the missing step.
+leaves trusted remote cwd context unavailable without classifying the missing step.

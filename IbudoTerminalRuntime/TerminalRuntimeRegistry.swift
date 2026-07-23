@@ -6,6 +6,12 @@ struct PendingFocusIntent {
   let intendedWindowID: String?
 }
 
+struct PendingSSHRemoteCWDTransition {
+  let transition: SSHRemoteCWDStoreTransition
+  let binding: SSHRemoteCWDProcessBinding
+  let generation: SSHCapabilityConnectionGeneration
+}
+
 @MainActor
 public final class TerminalRuntimeRegistry {
   internal let adapter: TerminalRuntimeAdapter
@@ -19,6 +25,7 @@ public final class TerminalRuntimeRegistry {
   internal var sshRemoteCapabilitySnapshots: [PaneContentID: SSHRemoteCapabilitySnapshot] = [:]
   internal var sshRemoteCWDSnapshots: [PaneContentID: SSHRemoteCWDSnapshot] = [:]
   internal var sshRemoteCWDTransitionRevisions: [PaneContentID: UInt64] = [:]
+  internal var pendingSSHRemoteCWDTransitions: [PaneContentID: PendingSSHRemoteCWDTransition] = [:]
   internal var entries: [PaneContentID: Entry] = [:]
   internal var hostViews: [PaneContentID: NSView] = [:]
   internal var focusedPaneContentID: PaneContentID?

@@ -574,18 +574,12 @@ struct RightSidebarView: View {
 }
 
 struct StatusBarView: View {
-  let sshRemoteCWD: SSHRemoteCWDStatusPresentation?
   let modes: [RightSidebarModeDescriptor]
   let activeMode: RightSidebarModeDescriptor?
   let selectMode: (RightSidebarModeDescriptor) -> Void
 
   var body: some View {
     HStack(spacing: 10) {
-      if let sshRemoteCWD {
-        SSHRemoteCWDStatusSegment(presentation: sshRemoteCWD)
-          .layoutPriority(-1)
-      }
-
       Spacer(minLength: 0)
 
       ForEach(modes) { mode in

@@ -142,8 +142,13 @@ enum SSHRemoteShellIntegrationBootstrap {
     [ -f "$installed" ] && [ ! -L "$installed" ] && [ -x "$installed" ] || exit 1
     umask 077
     uid=$(id -u) || exit 1
-    parent_mode=$(find "$HOME/.ibudo" -prune -type d -user "$uid" ! -perm -020 ! -perm -002 -exec printf x \\;) || exit 1
-    [ "$parent_mode" = x ] || exit 1
+    for checked in "$HOME/.ibudo" "$HOME/.ibudo/bin" "$HOME/.ibudo/bin/ibudo-remote" "$HOME/.ibudo/bin/ibudo-remote/$1" "$directory"; do
+      owned=$(find "$checked" -prune -type d -user "$uid" -exec printf x \\;) || exit 1
+      [ "$owned" = x ] || exit 1
+      chmod 700 "$checked" || exit 1
+      mode=$(find "$checked" -prune -type d -user "$uid" -perm 0700 -exec printf x \\;) || exit 1
+      [ "$mode" = x ] || exit 1
+    done
     [ ! -e "$release_path" ] && [ ! -L "$release_path" ] || exit 1
     trap '' 1 2 3 15
     if ! mkdir "$lock"; then arm_signal_traps; exit 1; fi

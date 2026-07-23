@@ -21,7 +21,7 @@ if [ -n "${IBUDO_REMOTE_CWD_CHANNEL-}" ]; then
     *a*) set +a; __ibudo_remote_cwd_activation_allexport=1 ;;
     *) __ibudo_remote_cwd_activation_allexport= ;;
   esac
-  typeset +x __ibudo_remote_cwd_activation_allexport __ibudo_remote_cwd_report_allexport __ibudo_remote_cwd_channel __ibudo_remote_cwd_reporter __ibudo_remote_cwd_instance __ibudo_remote_cwd_next_sequence __ibudo_remote_cwd_receipt_sequence __ibudo_remote_cwd_last __ibudo_remote_cwd_sequence __ibudo_remote_cwd_status 2>/dev/null
+  typeset +x __ibudo_remote_cwd_activation_allexport __ibudo_remote_cwd_report_allexport __ibudo_remote_cwd_channel __ibudo_remote_cwd_reporter __ibudo_remote_cwd_instance __ibudo_remote_cwd_next_sequence __ibudo_remote_cwd_receipt_sequence __ibudo_remote_cwd_last __ibudo_remote_cwd_sequence __ibudo_remote_cwd_status __ibudo_remote_cwd_starting __ibudo_remote_cwd_retry_pid __ibudo_remote_cwd_retry_attempt __ibudo_remote_cwd_retry_monitor 2>/dev/null
   __ibudo_remote_cwd_channel=$IBUDO_REMOTE_CWD_CHANNEL
   unset IBUDO_REMOTE_CWD_CHANNEL
   __ibudo_remote_cwd_reporter=%s
@@ -30,7 +30,49 @@ if [ -n "${IBUDO_REMOTE_CWD_CHANNEL-}" ]; then
   __ibudo_remote_cwd_next_sequence=0
   __ibudo_remote_cwd_receipt_sequence=0
   __ibudo_remote_cwd_last=
+  __ibudo_remote_cwd_starting=1
+  __ibudo_remote_cwd_stop_retry() {
+    if [ -n "${__ibudo_remote_cwd_retry_pid-}" ]; then
+      kill "$__ibudo_remote_cwd_retry_pid" >/dev/null 2>&1 || :
+      wait "$__ibudo_remote_cwd_retry_pid" >/dev/null 2>&1 || :
+      unset __ibudo_remote_cwd_retry_pid
+      __ibudo_remote_cwd_instance="ibudo-$$-${RANDOM-0}-${RANDOM-0}"
+      __ibudo_remote_cwd_next_sequence=0
+      __ibudo_remote_cwd_receipt_sequence=0
+      __ibudo_remote_cwd_last=
+    fi
+  }
+  __ibudo_remote_cwd_start_retry() {
+    [ -z "${__ibudo_remote_cwd_retry_pid-}" ] || return
+    case $- in
+      *m*) set +m; __ibudo_remote_cwd_retry_monitor=1 ;;
+      *) __ibudo_remote_cwd_retry_monitor= ;;
+    esac
+    {
+      (
+        unset __ibudo_remote_cwd_retry_pid
+        __ibudo_remote_cwd_retry_attempt=0
+        while [ "$__ibudo_remote_cwd_retry_attempt" -lt 180 ]; do
+          sleep 0.1 2>/dev/null || exit
+          if __ibudo_remote_cwd_report __ibudo_retry; then
+            exit
+          fi
+          __ibudo_remote_cwd_retry_attempt=$((__ibudo_remote_cwd_retry_attempt + 1))
+        done
+      ) >/dev/null 2>&1 &
+      __ibudo_remote_cwd_retry_pid=$!
+      disown "$__ibudo_remote_cwd_retry_pid" >/dev/null 2>&1 || :
+    } >/dev/null 2>&1
+    if [ -n "$__ibudo_remote_cwd_retry_monitor" ]; then
+      set -m
+    fi
+    unset __ibudo_remote_cwd_retry_monitor
+  }
   __ibudo_remote_cwd_report() {
+    if [ "${1-}" != "__ibudo_retry" ]; then
+      __ibudo_remote_cwd_stop_retry
+    fi
+    unset __ibudo_remote_cwd_status
     case $- in
       *a*) set +a; __ibudo_remote_cwd_report_allexport=1 ;;
       *) __ibudo_remote_cwd_report_allexport= ;;
@@ -46,6 +88,9 @@ if [ -n "${IBUDO_REMOTE_CWD_CHANNEL-}" ]; then
         __ibudo_remote_cwd_receipt_sequence=$__ibudo_remote_cwd_next_sequence
         __ibudo_remote_cwd_next_sequence=$((__ibudo_remote_cwd_next_sequence + 1))
       fi
+      if [ "${1-}" != "__ibudo_retry" ]; then
+        __ibudo_remote_cwd_starting=
+      fi
     else
       __ibudo_remote_cwd_status=$?
       if [ "$__ibudo_remote_cwd_status" -eq 3 ]; then
@@ -57,13 +102,22 @@ if [ -n "${IBUDO_REMOTE_CWD_CHANNEL-}" ]; then
         __ibudo_remote_cwd_receipt_sequence=0
         __ibudo_remote_cwd_last=
       fi
-      unset __ibudo_remote_cwd_status
     fi
     unset __ibudo_remote_cwd_sequence
     if [ -n "$__ibudo_remote_cwd_report_allexport" ]; then
       set -a
     fi
     unset __ibudo_remote_cwd_report_allexport
+    if [ -n "${__ibudo_remote_cwd_status-}" ]; then
+      if [ "${1-}" = "__ibudo_retry" ]; then
+        return "$__ibudo_remote_cwd_status"
+      fi
+      unset __ibudo_remote_cwd_status
+      if [ -n "$__ibudo_remote_cwd_starting" ]; then
+        __ibudo_remote_cwd_start_retry
+      fi
+    fi
+    return 0
   }
 `, quoted, shellQuote(string(shell)))
 	var composition string

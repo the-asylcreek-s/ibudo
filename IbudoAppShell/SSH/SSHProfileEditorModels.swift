@@ -547,6 +547,13 @@ public enum SSHProfilesPanelActionRequests {
     ActionRequest(id: "ssh.edit_profile", payload: ["profile_id": .string(profileID.uuidString)])
   }
 
+  public static func viewRemoteCWDSetupGuide(_ profileID: UUID) -> ActionRequest {
+    ActionRequest(
+      id: "ssh.view_remote_cwd_setup_guide",
+      payload: ["profile_id": .string(profileID.uuidString)]
+    )
+  }
+
   public static func duplicate(_ profile: SSHProfile) -> ActionRequest {
     revisionRequest(id: "ssh.duplicate_profile", profile: profile)
   }

@@ -101,10 +101,7 @@ Included:
 - Make requested startup cwd distinct from trusted live reported cwd.
 - Clear live cwd on reconnect, helper/session replacement, launch-identity replacement,
   terminal end, pane close, or restore.
-- Add one focused-SSH remote-cwd segment to the existing bottom `StatusBarView`,
-  separate from title and local path, showing the current remote path or a clear
-  unavailable state.
-- Add focused contract, helper, runtime, restore, controlled OpenSSH, privacy, and UI
+- Add focused contract, helper, runtime, restore, controlled OpenSSH, and privacy
   evidence.
 
 Excluded:
@@ -120,8 +117,7 @@ Excluded:
 - Remote directory reads, stat, preview, or Files UI, owned by `ssh.04` and
   `file-preview.06`.
 - Remote Git, ports, browser proxying, command execution, or arbitrary helper methods.
-- Background retry loops, polling, connection pooling, or performance work without
-  runtime evidence.
+- Unbounded background retries, polling, connection pooling, or performance work.
 
 ## Shell Activation Contract
 
@@ -175,11 +171,11 @@ Bash and Zsh integrations must compose with existing prompt hooks rather than re
 them. Hook failure must not block login, change prompt output, write terminal text, or
 make the interactive shell unusable.
 
-Activation does not wait or retry in the background for reporter ingress. If ingress
-is not ready for the immediate activation attempt, cwd remains unavailable until a
-later prompt-time attempt succeeds. The first shell prompt is therefore not
-unconditionally required to produce a report; the first prompt occurring after
-ingress readiness must attempt one.
+Activation does not wait for reporter ingress. If ingress is not ready for the
+immediate activation attempt, the hook starts one silent bounded retry for at most 30
+seconds. A prompt-time attempt cancels and replaces that retry before reporting the
+prompt's current `$PWD`. The retry stops after a helper-local receipt, never blocks
+login, and prints no terminal output.
 
 ## Reporter Discovery And Authentication
 
@@ -257,14 +253,14 @@ Rules:
   and remains subject to the current pane, process generation, capability generation,
   helper session, reporter instance, and report sequence checks.
 
-The hook retries only on a later prompt. It adds no polling or background reconnect
-loop. Each report has a 50-millisecond hard deadline covering only remote-local
-discovery, challenge-response, helper-owned validation, and acceptance into the current
-primary helper's bounded outbound queue. Queue refusal or failure to receive the
-helper-local receipt before that deadline leaves the path unacknowledged for unchanged-
-path suppression, so a later prompt retries it. A frame already accepted into the queue
-may still reach and be accepted by the app after the reporter deadline. Protocol errors
-remain bounded, and reporting prints no terminal output.
+The hook retries on later prompts and, during activation, through the single bounded
+startup retry. Each report has a 50-millisecond hard deadline covering only
+remote-local discovery, challenge-response, helper-owned validation, and acceptance
+into the current primary helper's bounded outbound queue. Queue refusal or failure to
+receive the helper-local receipt before that deadline leaves the path unacknowledged
+for unchanged-path suppression. A frame already accepted into the queue may still
+reach and be accepted by the app after the reporter deadline. Protocol errors remain
+bounded, and reporting prints no terminal output.
 
 ## Runtime Context And Binding
 
@@ -374,19 +370,9 @@ it available.
 
 ## User-Visible Behavior
 
-For the focused SSH pane, `ssh.03` adds one minimal remote-cwd segment to the existing
-bottom `StatusBarView`. It shows:
-
-- the current remote path when a trusted report is available; or
-- `Remote cwd unavailable` when it is not.
-
-Remote cwd stays separate from the pane title and local-path presentation and is never
-formatted as a local path. The segment uses the existing help/accessibility treatment.
-The unavailable state's help/accessibility text is:
-
-```text
-Configure Ibudo shell integration on the remote host to enable trusted cwd tracking.
-```
+Remote cwd is not rendered in the bottom status bar, pane title, or local-path
+presentation. It remains trusted runtime context for features that explicitly consume
+reported remote cwd.
 
 Task documentation supplies the guarded Bash/Zsh source lines and the required
 `AcceptEnv IBUDO_REMOTE_CWD_CHANNEL` server setting. Ibudo does not claim the server
@@ -434,7 +420,6 @@ path data.
 | Capability registry | Bind reports to current pane/process/generation/session and reject stale work. |
 | Pane projection | Publish or clear the current reported location for the owning SSH pane. |
 | Terminal context resolver | Expose only current reported cwd as trusted SSH context and project clear unavailability otherwise. |
-| Bottom status bar | Render the focused SSH pane's remote-cwd or unavailable segment with existing help/accessibility treatment. |
 | Session persistence | Preserve requested intent and strip every live cwd/reporting field. |
 
 Pure contracts and reducers belong in SwiftPM. Helper protocol/reporting behavior has
@@ -536,20 +521,15 @@ Use the existing controlled SSH fixture to prove:
 Swift/Xcode verification follows the repository's shared DerivedData,
 `-enableCodeCoverage NO`, serial Xcode test, and repository-wide `file_length` rules.
 
-## UI Verification Ownership
+## Runtime Verification Ownership
 
 Automated evidence owns report provenance, stale rejection, context projection,
-restore, unavailable-state selection, accessibility text, and privacy.
+restore, unavailable-state selection, and privacy.
 
-The user owns final live verification that:
+The user owns final live verification that manual and profile panes behave consistently
+and the Bash/Zsh hook does not noticeably delay or disturb the prompt.
 
-- available remote cwd is readable and clearly remote;
-- `Remote cwd unavailable` is understandable when setup is absent;
-- cwd changes do not alter pane titles or appear as local paths;
-- manual and profile panes behave consistently; and
-- the Bash/Zsh hook does not noticeably delay or disturb the prompt.
-
-Automated checks must not claim subjective UI or prompt-quality acceptance.
+Automated checks must not claim subjective prompt-quality acceptance.
 
 ## Exit Criteria
 

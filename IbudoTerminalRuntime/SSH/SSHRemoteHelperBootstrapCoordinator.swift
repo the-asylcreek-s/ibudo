@@ -756,6 +756,7 @@ extension SSHRemoteHelperBootstrapCoordinator {
 
   fileprivate static let uploadScript = """
     set -f
+    umask 077
     directory=$HOME
     for component in .ibudo bin ibudo-remote "$1" "$2"; do
       next="$directory/$component"
@@ -766,7 +767,6 @@ extension SSHRemoteHelperBootstrapCoordinator {
     done
     candidate="$directory/$3"
     mkdir -p "$directory" || exit 1
-    umask 077
     trap 'rm -f "$candidate"' 0 1 2 3 15
     cat > "$candidate" || exit 1
     chmod 600 "$candidate" || exit 1
