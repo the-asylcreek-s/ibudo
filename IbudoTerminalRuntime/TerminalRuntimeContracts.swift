@@ -674,7 +674,9 @@ public enum SSHRemoteCWDDiagnosticResult: String, CaseIterable, Sendable {
 
 public enum SSHRemoteCWDDiagnosticCode: String, CaseIterable, Sendable {
   case accepted
+  case configurationFailed = "configuration_failed"
   case currentInvalid = "current_invalid"
+  case ingressUnavailable = "ingress_unavailable"
   case staleInput = "stale_input"
   case cleared
 }

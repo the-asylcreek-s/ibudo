@@ -213,7 +213,8 @@ struct SSHRemoteCWDProcessBindingSwiftPMTests {
         remoteCapabilitySessionID: "session-first",
         channel: start.channel,
         launchIdentity: start.launchIdentity,
-        snapshot: old
+        snapshot: old,
+        diagnostic: .accepted
       ))
     for _ in 0..<20 { await Task.yield() }
     #expect(registry.sshRemoteCWDSnapshot(for: launch.paneContentID) == newest)
@@ -455,7 +456,8 @@ struct SSHRemoteCWDProcessBindingSwiftPMTests {
       remoteCapabilitySessionID: "session-first",
       channel: start.channel,
       launchIdentity: start.launchIdentity,
-      snapshot: snapshot
+      snapshot: snapshot,
+      diagnostic: snapshot == nil ? .cleared : .accepted
     )
   }
 }

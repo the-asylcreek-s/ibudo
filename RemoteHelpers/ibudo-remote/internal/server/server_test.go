@@ -128,6 +128,89 @@ func TestControlHealthReportsIngressFailureAndShutdownIsGraceful(t *testing.T) {
 	}
 }
 
+func TestPrimaryDefaultIngressIgnoresLongTMPDIR(t *testing.T) {
+	longTemp := filepath.Join(t.TempDir(), strings.Repeat("x", 96))
+	if err := os.MkdirAll(longTemp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", longTemp)
+	client := protocol.ClientHello{MinimumProtocolVersion: 1, MaximumProtocolVersion: 1, RequestedCapabilities: []protocol.Capability{protocol.Control, protocol.RemoteToolIngress}, Challenge: bytes.Repeat([]byte{1}, 32), SessionSecret: bytes.Repeat([]byte{2}, 32)}
+	clientLine, _ := json.Marshal(client)
+	health := protocol.Frame{ProtocolVersion: 1, Channel: protocol.ControlChannel, RequestID: "health", Sequence: 0, MessageKind: protocol.RequestKind, Payload: []byte(`{"method":"control.health"}`)}
+	healthLine, _ := protocol.EncodeFrameLine(health)
+	shutdown := protocol.Frame{ProtocolVersion: 1, Channel: protocol.ControlChannel, RequestID: "shutdown", Sequence: 0, MessageKind: protocol.RequestKind, Payload: []byte(`{"method":"control.shutdown"}`)}
+	shutdownLine, _ := protocol.EncodeFrameLine(shutdown)
+	input := append(append(append(clientLine, '\n'), healthLine...), shutdownLine...)
+	var output bytes.Buffer
+	if err := Serve(&output, bytes.NewReader(input), Options{Transport: protocol.Primary, Platform: "linux-amd64", BuildDigest: strings.Repeat("a", 64), RemoteCWDNamespace: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	lines := bytes.Split(bytes.TrimSpace(output.Bytes()), []byte{'\n'})
+	healthResponse, err := protocol.DecodeFrameLine(append(lines[1], '\n'), protocol.Primary)
+	if err != nil || healthResponse.MessageKind != protocol.ResponseKind || !bytes.Contains(healthResponse.Payload, []byte(`"ingressAvailable":true`)) {
+		t.Fatalf("health=%s err=%v", lines[1], err)
+	}
+}
+
+func TestRemoteCWDConfigurationErrorsAreTypedAndPathFree(t *testing.T) {
+	channel := "v1.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8.ICEiIyQlJicoKSorLC0uLw"
+	ingressBase, err := os.MkdirTemp("/tmp", "ibudo-cwd-errors-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(ingressBase)
+	blockedParent := filepath.Join(t.TempDir(), "blocked")
+	if err := os.WriteFile(blockedParent, []byte("blocked"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name      string
+		options   Options
+		errorCode string
+		secret    string
+	}{
+		{
+			name:      "ingress unavailable",
+			options:   Options{IngressBase: filepath.Join(t.TempDir(), "missing")},
+			errorCode: "ingress_unavailable",
+			secret:    "missing",
+		},
+		{
+			name:      "publication failed",
+			options:   Options{IngressBase: ingressBase, RemoteCWDNamespace: filepath.Join(blockedParent, "remote-cwd-v1")},
+			errorCode: "remote_cwd_configuration_failed",
+			secret:    blockedParent,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			client := protocol.ClientHello{MinimumProtocolVersion: 1, MaximumProtocolVersion: 1, RequestedCapabilities: []protocol.Capability{protocol.Control, protocol.RemoteToolIngress}, Challenge: bytes.Repeat([]byte{1}, 32), SessionSecret: bytes.Repeat([]byte{2}, 32)}
+			clientLine, _ := json.Marshal(client)
+			configure := protocol.Frame{ProtocolVersion: 1, Channel: protocol.ControlChannel, RequestID: "configure", Sequence: 0, MessageKind: protocol.RequestKind, Payload: []byte(`{"method":"control.configure_remote_cwd","channel":"` + channel + `"}`)}
+			configureLine, _ := protocol.EncodeFrameLine(configure)
+			shutdown := protocol.Frame{ProtocolVersion: 1, Channel: protocol.ControlChannel, RequestID: "shutdown", Sequence: 0, MessageKind: protocol.RequestKind, Payload: []byte(`{"method":"control.shutdown"}`)}
+			shutdownLine, _ := protocol.EncodeFrameLine(shutdown)
+			input := append(append(append(clientLine, '\n'), configureLine...), shutdownLine...)
+			var output bytes.Buffer
+			options := test.options
+			options.Transport = protocol.Primary
+			options.Platform = "linux-amd64"
+			options.BuildDigest = strings.Repeat("a", 64)
+			if err := Serve(&output, bytes.NewReader(input), options); err != nil {
+				t.Fatal(err)
+			}
+			lines := bytes.Split(bytes.TrimSpace(output.Bytes()), []byte{'\n'})
+			response, err := protocol.DecodeFrameLine(append(lines[1], '\n'), protocol.Primary)
+			if err != nil || response.MessageKind != protocol.ErrorKind || !bytes.Contains(response.Payload, []byte(`"code":"`+test.errorCode+`"`)) {
+				t.Fatalf("response=%s err=%v", lines[1], err)
+			}
+			if bytes.Contains(response.Payload, []byte(test.secret)) {
+				t.Fatalf("response leaked path: %s", response.Payload)
+			}
+		})
+	}
+}
+
 func TestClientCancellationKeepsTransportAvailableForNextRequest(t *testing.T) {
 	client := protocol.ClientHello{MinimumProtocolVersion: 1, MaximumProtocolVersion: 1, RequestedCapabilities: []protocol.Capability{protocol.FilesystemTransport}, Challenge: bytes.Repeat([]byte{1}, 32), SessionSecret: bytes.Repeat([]byte{2}, 32)}
 	clientLine, _ := json.Marshal(client)

@@ -326,6 +326,7 @@ struct SSHRemoteCWDTransportSwiftPMTests {
     let primaryIO = CWDTransportIO(
       role: .primary, pid: 503, digest: fixture.digest, configureAccepted: false)
     let filesystemIO = CWDTransportIO(role: .filesystem, pid: 504, digest: fixture.digest)
+    let transitions = CWDSnapshotCollector()
     let store = SSHRemoteCapabilityStore(
       paneContentID: fixture.paneContentID,
       processGeneration: fixture.processGeneration,
@@ -334,13 +335,43 @@ struct SSHRemoteCWDTransportSwiftPMTests {
       launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
       primary: fixture.transport(.primary, io: primaryIO),
       filesystem: fixture.transport(.filesystem, io: filesystemIO),
-      sessionIdentifier: { "cwd-session" }
+      sessionIdentifier: { "cwd-session" },
+      remoteCWDHandler: { transition in Task { await transitions.append(transition) } }
     )
 
     try await store.start()
+    await transitions.waitForCount(1)
 
     #expect(await store.snapshot.state == .ready)
     #expect(await store.remoteCWDSnapshot == nil)
+    #expect(await transitions.values.last?.diagnostic == .configurationFailed)
+    await store.end()
+  }
+
+  @Test func unavailableIngressSkipsConfigurationAndReportsReason() async throws {
+    let fixture = CWDTransportFixture()
+    let primaryIO = CWDTransportIO(
+      role: .primary, pid: 505, digest: fixture.digest, ingressAvailable: false)
+    let filesystemIO = CWDTransportIO(role: .filesystem, pid: 506, digest: fixture.digest)
+    let transitions = CWDSnapshotCollector()
+    let store = SSHRemoteCapabilityStore(
+      paneContentID: fixture.paneContentID,
+      processGeneration: fixture.processGeneration,
+      generation: fixture.generation,
+      remoteCWDChannel: fixture.channel,
+      launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+      primary: fixture.transport(.primary, io: primaryIO),
+      filesystem: fixture.transport(.filesystem, io: filesystemIO),
+      sessionIdentifier: { "cwd-session" },
+      remoteCWDHandler: { transition in Task { await transitions.append(transition) } }
+    )
+
+    try await store.start()
+    await transitions.waitForCount(1)
+
+    #expect(await store.snapshot.state == .ready)
+    #expect(await primaryIO.configurationRequestCount() == 0)
+    #expect(await transitions.values.last?.diagnostic == .ingressUnavailable)
     await store.end()
   }
 
@@ -706,6 +737,7 @@ private actor CWDTransportIO: SSHRemoteHelperStreamingHandle {
   nonisolated let processID: pid_t
   nonisolated let processGroupID: pid_t
   private let digest: String
+  private let ingressAvailable: Bool
   private let configureAccepted: Bool
   private let configureResponds: Bool
   private let preResponseEventCount: Int
@@ -723,6 +755,7 @@ private actor CWDTransportIO: SSHRemoteHelperStreamingHandle {
     role: SSHCapabilityProcessRole,
     pid: pid_t,
     digest: String,
+    ingressAvailable: Bool = true,
     configureAccepted: Bool = true,
     configureResponds: Bool = true,
     preResponseEventCount: Int = 0,
@@ -732,6 +765,7 @@ private actor CWDTransportIO: SSHRemoteHelperStreamingHandle {
     processID = pid
     processGroupID = pid
     self.digest = digest
+    self.ingressAvailable = ingressAvailable
     self.configureAccepted = configureAccepted
     self.configureResponds = configureResponds
     self.preResponseEventCount = preResponseEventCount
@@ -769,7 +803,8 @@ private actor CWDTransportIO: SSHRemoteHelperStreamingHandle {
     }
     switch method {
     case "control.health":
-      responsePayload = Data(#"{"status":"ok","ingressAvailable":true}"#.utf8)
+      responsePayload = Data(
+        #"{"status":"ok","ingressAvailable":\#(ingressAvailable)}"#.utf8)
       responseKind = .response
     case "control.configure_remote_cwd" where configureAccepted:
       guard configureResponds else { return }

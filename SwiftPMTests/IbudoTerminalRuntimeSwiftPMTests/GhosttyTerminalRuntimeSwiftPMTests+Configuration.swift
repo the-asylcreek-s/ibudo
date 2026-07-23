@@ -148,7 +148,8 @@ extension GhosttyTerminalRuntimeSPMTests {
         remoteCapabilitySessionID: sessionSentinel,
         channel: channel,
         launchIdentity: launchIdentity,
-        snapshot: cwdSnapshot
+        snapshot: cwdSnapshot,
+        diagnostic: .accepted
       ),
       paneContentID: paneID,
       binding: binding,

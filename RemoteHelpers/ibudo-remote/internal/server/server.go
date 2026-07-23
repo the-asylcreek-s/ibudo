@@ -149,7 +149,7 @@ func Serve(output io.Writer, input io.Reader, options Options) error {
 	if options.Transport == protocol.Primary {
 		base := options.IngressBase
 		if base == "" {
-			base = os.TempDir()
+			base = "/tmp"
 		}
 		_, _ = ingress.CleanupStale(base, 8)
 		if entry, createError := ingress.Create(base); createError == nil {
@@ -287,15 +287,21 @@ func localResponse(request protocol.Frame, bridge *ingressBridge) (protocol.Fram
 		payload = map[string]any{"status": "ok", "ingressAvailable": bridge != nil}
 		kind = protocol.ResponseKind
 	}
-	if request.Channel == protocol.ControlChannel && requestPayload.Method == "control.configure_remote_cwd" && bridge != nil {
-		var configuration struct {
-			Method  string `json:"method"`
-			Channel string `json:"channel"`
-		}
-		if decodeSingleJSON(request.Payload, &configuration) == nil && configuration.Method == requestPayload.Method {
-			if generation, err := bridge.configureRemoteCWD(configuration.Channel); err == nil {
-				payload = map[string]any{"status": "configured", "configurationGeneration": generation}
-				kind = protocol.ResponseKind
+	if request.Channel == protocol.ControlChannel && requestPayload.Method == "control.configure_remote_cwd" {
+		if bridge == nil {
+			payload = map[string]any{"code": "ingress_unavailable", "message": "remote cwd ingress is unavailable"}
+		} else {
+			var configuration struct {
+				Method  string `json:"method"`
+				Channel string `json:"channel"`
+			}
+			if decodeSingleJSON(request.Payload, &configuration) == nil && configuration.Method == requestPayload.Method {
+				if generation, err := bridge.configureRemoteCWD(configuration.Channel); err == nil {
+					payload = map[string]any{"status": "configured", "configurationGeneration": generation}
+					kind = protocol.ResponseKind
+				} else {
+					payload = map[string]any{"code": "remote_cwd_configuration_failed", "message": "remote cwd configuration failed"}
+				}
 			}
 		}
 	}

@@ -182,7 +182,8 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
           remoteCapabilitySessionID: removed.snapshot.sessionID,
           channel: removed.remoteCWDChannel,
           launchIdentity: removed.launchIdentity,
-          snapshot: nil
+          snapshot: nil,
+          diagnostic: .cleared
         ))
     }
     if let store = removed?.store {
@@ -368,7 +369,8 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
           remoteCapabilitySessionID: snapshot.sessionID,
           channel: entry.remoteCWDChannel,
           launchIdentity: entry.launchIdentity,
-          snapshot: nil
+          snapshot: nil,
+          diagnostic: .cleared
         ) : nil
       return (
         entry.handler, entry.diagnosticHandler, clear == nil ? nil : entry.remoteCWDHandler, clear
@@ -697,7 +699,7 @@ extension TerminalRuntimeRegistry {
     recordSSHRemoteCWDTransition(
       paneContentID: paneContentID,
       result: transition.snapshot == nil ? .unavailable : .available,
-      diagnostic: transition.snapshot == nil ? .currentInvalid : .accepted
+      diagnostic: transition.diagnostic
     )
   }
 

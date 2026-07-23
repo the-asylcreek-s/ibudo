@@ -71,7 +71,8 @@ extension SSHRemoteCWDAcceptanceFixture {
         remoteCapabilitySessionID: oldSnapshot.remoteCapabilitySessionID,
         channel: oldBinding.channel,
         launchIdentity: oldBinding.launchIdentity,
-        snapshot: oldSnapshot
+        snapshot: oldSnapshot,
+        diagnostic: .accepted
       ),
       paneContentID: pane.id,
       binding: oldBinding,

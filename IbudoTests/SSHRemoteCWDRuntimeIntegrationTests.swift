@@ -719,7 +719,8 @@ private struct RemoteCWDAuthorityFixture {
       remoteCapabilitySessionID: sessionID,
       channel: binding.channel,
       launchIdentity: binding.launchIdentity,
-      snapshot: snapshot
+      snapshot: snapshot,
+      diagnostic: snapshot == nil ? .cleared : .accepted
     )
   }
 }
@@ -877,7 +878,8 @@ private final class RemoteCWDCapabilityRuntimeDouble:
         remoteCapabilitySessionID: start.sessionID,
         channel: start.channel,
         launchIdentity: start.launchIdentity,
-        snapshot: reduction.state?.snapshot
+        snapshot: reduction.state?.snapshot,
+        diagnostic: reduction.state?.snapshot == nil ? .currentInvalid : .accepted
       )
     )
   }

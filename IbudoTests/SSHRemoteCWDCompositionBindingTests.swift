@@ -225,7 +225,8 @@ final class SSHRemoteCWDCompositionBindingTests: XCTestCase {
       remoteCapabilitySessionID: sessionID,
       channel: binding.channel,
       launchIdentity: binding.launchIdentity,
-      snapshot: snapshot
+      snapshot: snapshot,
+      diagnostic: snapshot == nil ? .cleared : .accepted
     )
   }
 

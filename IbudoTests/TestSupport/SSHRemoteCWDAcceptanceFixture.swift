@@ -269,7 +269,8 @@ final class SSHRemoteCWDAcceptanceFixture {
         remoteCapabilitySessionID: oldCapability.sessionID,
         channel: oldBinding.channel,
         launchIdentity: oldBinding.launchIdentity,
-        snapshot: oldCWD
+        snapshot: oldCWD,
+        diagnostic: .accepted
       ),
       paneContentID: session.paneID,
       binding: oldBinding,

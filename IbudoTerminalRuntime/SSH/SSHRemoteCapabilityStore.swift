@@ -10,6 +10,7 @@ public struct SSHRemoteCWDStoreTransition: Sendable {
   public let channel: SSHRemoteCWDChannel
   public let launchIdentity: SSHPaneLaunchIdentity
   public let snapshot: SSHRemoteCWDSnapshot?
+  public let diagnostic: SSHRemoteCWDDiagnosticCode
 
   public init(
     revision: UInt64,
@@ -19,7 +20,8 @@ public struct SSHRemoteCWDStoreTransition: Sendable {
     remoteCapabilitySessionID: String?,
     channel: SSHRemoteCWDChannel,
     launchIdentity: SSHPaneLaunchIdentity,
-    snapshot: SSHRemoteCWDSnapshot?
+    snapshot: SSHRemoteCWDSnapshot?,
+    diagnostic: SSHRemoteCWDDiagnosticCode
   ) {
     self.revision = revision
     self.paneContentID = paneContentID
@@ -29,6 +31,7 @@ public struct SSHRemoteCWDStoreTransition: Sendable {
     self.channel = channel
     self.launchIdentity = launchIdentity
     self.snapshot = snapshot
+    self.diagnostic = diagnostic
   }
 }
 
@@ -167,29 +170,40 @@ public actor SSHRemoteCapabilityStore {
       if let launchIdentity {
         remoteCWDConfigurationEpoch &+= 1
         let configurationEpoch = remoteCWDConfigurationEpoch
-        if let configurationGeneration = try? await primary.configureRemoteCWD(
-          channel: remoteCWDChannel,
-          eventHandler: { [weak self] event in
-            await self?.receiveRemoteCWDEvent(
-              event,
-              remoteCapabilitySessionID: remoteCapabilitySessionID,
-              launchIdentity: launchIdentity
+        if ingressAvailable {
+          do {
+            let configurationGeneration = try await primary.configureRemoteCWD(
+              channel: remoteCWDChannel,
+              eventHandler: { [weak self] event in
+                await self?.receiveRemoteCWDEvent(
+                  event,
+                  remoteCapabilitySessionID: remoteCapabilitySessionID,
+                  launchIdentity: launchIdentity
+                )
+              },
+              failureHandler: { [weak self] in
+                await self?.clearRemoteCWD(diagnostic: .configurationFailed)
+              },
+              configurationHandler: { [weak self] configurationGeneration in
+                await self?.acceptRemoteCWDConfiguration(
+                  configurationGeneration,
+                  configurationEpoch: configurationEpoch
+                )
+              }
             )
-          },
-          failureHandler: { [weak self] in
-            await self?.clearRemoteCWD()
-          },
-          configurationHandler: { [weak self] configurationGeneration in
-            await self?.acceptRemoteCWDConfiguration(
-              configurationGeneration,
-              configurationEpoch: configurationEpoch
-            )
+            if remoteCWDConfigurationEpoch == configurationEpoch,
+              snapshot.state == .ready, !generation.isEnded
+            {
+              remoteCWDConfigurationGeneration = configurationGeneration
+              acceptsRemoteCWDEvents = true
+            }
+          } catch {
+            if remoteCWDConfigurationEpoch == configurationEpoch {
+              clearRemoteCWD(diagnostic: .configurationFailed)
+            }
           }
-        ), remoteCWDConfigurationEpoch == configurationEpoch,
-          snapshot.state == .ready, !generation.isEnded
-        {
-          remoteCWDConfigurationGeneration = configurationGeneration
-          acceptsRemoteCWDEvents = true
+        } else {
+          clearRemoteCWD(diagnostic: .ingressUnavailable)
         }
       }
       if let markTransportsReady {
@@ -324,7 +338,9 @@ public actor SSHRemoteCapabilityStore {
     remoteCWDReducerState = reduction.state
     remoteCWDSnapshot = reduction.state?.snapshot
     if remoteCWDSnapshot != previousSnapshot {
-      publishRemoteCWDTransition()
+      publishRemoteCWDTransition(
+        diagnostic: remoteCWDSnapshot == nil ? .currentInvalid : .accepted
+      )
     }
   }
 
@@ -342,16 +358,16 @@ public actor SSHRemoteCapabilityStore {
     acceptsRemoteCWDEvents = true
   }
 
-  private func clearRemoteCWD() {
+  private func clearRemoteCWD(diagnostic: SSHRemoteCWDDiagnosticCode = .cleared) {
     remoteCWDConfigurationEpoch &+= 1
     acceptsRemoteCWDEvents = false
     remoteCWDConfigurationGeneration = nil
     remoteCWDReducerState = nil
     remoteCWDSnapshot = nil
-    publishRemoteCWDTransition()
+    publishRemoteCWDTransition(diagnostic: diagnostic)
   }
 
-  private func publishRemoteCWDTransition() {
+  private func publishRemoteCWDTransition(diagnostic: SSHRemoteCWDDiagnosticCode) {
     guard let launchIdentity else { return }
     remoteCWDRevision &+= 1
     remoteCWDHandler(
@@ -363,7 +379,8 @@ public actor SSHRemoteCapabilityStore {
         remoteCapabilitySessionID: snapshot.sessionID,
         channel: remoteCWDChannel,
         launchIdentity: launchIdentity,
-        snapshot: remoteCWDSnapshot
+        snapshot: remoteCWDSnapshot,
+        diagnostic: diagnostic
       ))
   }
 
