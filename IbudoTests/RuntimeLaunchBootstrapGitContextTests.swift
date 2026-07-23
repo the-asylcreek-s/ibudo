@@ -248,7 +248,7 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     XCTAssertEqual(pane.changesContext?.selectedFile, "README.md")
   }
 
-  func testOpenChangesActionAppendsAndFocusesCapturedPaneThroughRegisteredSurface()
+  func testOpenChangesActionSelectsCapturedPaneWithFocusPendingWithoutHost()
     async throws
   {
     let repo = try makeGitRepository()
@@ -283,11 +283,8 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     let surfaceTabID = try XCTUnwrap(surface.tabID(for: pane.id))
     XCTAssertEqual(pane.changesContext?.repoRoot, canonicalPath(repo))
     XCTAssertEqual(surface.controller.selectedTab(inPane: surfacePaneID)?.id, surfaceTabID)
-    XCTAssertEqual(surface.controller.keyboardFocusedPaneId, surfacePaneID)
-    XCTAssertEqual(
-      runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
-      pane.id
-    )
+    XCTAssertNil(surface.controller.keyboardFocusedPaneId)
+    XCTAssertNil(runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane)
   }
 
   func testOpenChangesActionUnavailableWithoutResolvedRepoDoesNotCreatePane() async throws {

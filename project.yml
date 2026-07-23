@@ -547,6 +547,7 @@ targets:
           - RuntimeLaunchBootstrapDiffRendererTests.swift
           - RuntimeLaunchBootstrapDiffRendererTests+RestoreHints.swift
           - DiffRendererHostedAppTests.swift
+          - ChangesPaneHostedAppTests.swift
           - RuntimeLaunchBootstrapNvimTests.swift
           - RuntimeLaunchBootstrapNvimTests+Navigation.swift
           - RuntimeLaunchBootstrapNvimTests+OpenFile.swift

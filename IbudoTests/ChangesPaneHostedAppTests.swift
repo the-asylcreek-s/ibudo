@@ -12,6 +12,8 @@ import XCTest
 
 @MainActor
 final class ChangesPaneHostedAppTests: XCTestCase {
+  private static var retainedWindows: [NSWindow] = []
+
   func testHostedProductionChangesRuntimeRetainsCapturedIntentAcrossActionsAndRecovery()
     async throws
   {
@@ -29,13 +31,20 @@ final class ChangesPaneHostedAppTests: XCTestCase {
     let diffService = GitChangesDiffService()
     let mutations = HostedChangesMutationRecorder()
     let probe = DiffRendererRuntimeTeardownProbe()
+    let diagnosticRecorder = HostedChangesDiagnosticRecorder()
+    let diagnostics = DiffRendererDiagnostics { event in
+      Task { await diagnosticRecorder.append(event) }
+    }
     let catalog = try DiffRendererAssetCatalog(bundle: .main)
     let runtimeStore = DiffRendererRuntimeStore { paneID, provider in
       DiffRendererRuntimeHandle(
         paneID: paneID,
         sessionFactory: DiffRendererWebKitRuntimeSessionFactory(
-          source: DiffRendererSchemeAssetSource(catalog: catalog), teardownProbe: probe),
-        documentProvider: provider)
+          source: DiffRendererSchemeAssetSource(catalog: catalog),
+          diagnostics: diagnostics,
+          teardownProbe: probe),
+        documentProvider: provider,
+        diagnostics: diagnostics)
     }
     let coordinator = DiffRuntimeCoordinator(
       workspaceStore: WorkspaceStore(),
@@ -52,11 +61,28 @@ final class ChangesPaneHostedAppTests: XCTestCase {
       Self.request(
         paneID: paneID, repoRoot: repo.root.path, selectedFile: "Value.swift",
         mode: .workingTree))
+    let handle = try XCTUnwrap(runtimeStore.handle(for: paneID.rawValue))
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
+      styleMask: [.borderless],
+      backing: .buffered,
+      defer: false
+    )
+    window.animationBehavior = .none
+    window.isReleasedWhenClosed = false
+    window.contentView = handle.hostView
+    Self.retainedWindows.append(window)
+    window.orderFrontRegardless()
+    defer {
+      window.orderOut(nil)
+      window.contentView = nil
+    }
     try await waitUntil("initial") {
       coordinator.changesPresentationState(for: paneID) == .ready
     }
-    let handle = try XCTUnwrap(runtimeStore.handle(for: paneID.rawValue))
     do {
+      let initialWebView = try XCTUnwrap(probe.webView?.hostView as? WKWebView)
+      try await waitForRenderedFiles(1, in: initialWebView, label: "initial renderer commit")
       XCTAssertEqual(coordinator.changesContext(for: paneID)?.repoRoot, repo.root.path)
       XCTAssertEqual(coordinator.changesContext(for: paneID)?.diffMode, .workingTree)
 
@@ -65,11 +91,7 @@ final class ChangesPaneHostedAppTests: XCTestCase {
           paneID: paneID, repoRoot: otherRepo.root.path, selectedFile: "Value.swift",
           mode: .workingTree))
       XCTAssertEqual(coordinator.changesContext(for: paneID)?.repoRoot, repo.root.path)
-      XCTAssertEqual(
-        coordinator.dispatchChangesPaneAction(
-          .selectFile(try XCTUnwrap(RepositoryRelativePath(rawValue: "Value.swift"))),
-          for: paneID),
-        .succeeded)
+      XCTAssertEqual(coordinator.changesContext(for: paneID)?.selectedFile, "Value.swift")
 
       XCTAssertEqual(
         coordinator.dispatchChangesPaneAction(.stageSelectedFile, for: paneID), .succeeded)
@@ -88,22 +110,36 @@ final class ChangesPaneHostedAppTests: XCTestCase {
         coordinator.changesPresentationState(for: paneID) == .ready
           && coordinator.changesContext(for: paneID)?.diffMode == .staged
       }
+      try await waitForRenderedFiles(1, in: initialWebView, label: "staged renderer commit")
+      let focusCount = try await rendererFocusCount(in: initialWebView)
       XCTAssertEqual(
         coordinator.dispatchChangesPaneAction(
           .selectFile(try XCTUnwrap(RepositoryRelativePath(rawValue: "Value.swift"))),
           for: paneID),
         .succeeded)
+      try await waitForSelectedFile(
+        "Value.swift",
+        minimumFocusCount: focusCount + 1,
+        in: initialWebView,
+        label: "staged selection projection")
       XCTAssertEqual(
         coordinator.dispatchChangesPaneAction(.unstageSelectedFile, for: paneID), .succeeded)
-      try await waitUntil("unstage refresh") {
+      try await waitUntil(
+        "unstage refresh",
+        details: {
+          "presentation=\(String(describing: coordinator.changesPresentationState(for: paneID))) "
+            + "handle=\(handle.state) operations=\(mutations.operations)"
+        }
+      ) {
         mutations.operations == [.stage, .unstage]
           && coordinator.changesPresentationState(for: paneID) == .clean
       }
-      coordinator.selectChangesPaneMode(.staged, for: paneID)
-      try await waitUntil("staged reload") {
+      coordinator.selectChangesPaneMode(.workingTree, for: paneID)
+      try await waitUntil("working tree reload") {
         coordinator.changesPresentationState(for: paneID) == .ready
-          && coordinator.changesContext(for: paneID)?.diffMode == .staged
+          && coordinator.changesContext(for: paneID)?.diffMode == .workingTree
       }
+      try await waitForRenderedFiles(1, in: initialWebView, label: "working tree renderer commit")
       XCTAssertEqual(mutations.repoRoots, [repo.root.path, repo.root.path])
 
       XCTAssertEqual(
@@ -139,7 +175,8 @@ final class ChangesPaneHostedAppTests: XCTestCase {
       XCTAssertEqual(mutationControls, 0)
     } catch {
       await coordinator.releaseAll()
-      throw error
+      throw HostedChangesRepositoryError.runtime(
+        "\(error) diagnostics=\(await diagnosticRecorder.summary())")
     }
     await coordinator.releaseAll()
   }
@@ -207,6 +244,57 @@ final class ChangesPaneHostedAppTests: XCTestCase {
     }
     throw HostedChangesRepositoryError.timedOut("\(label) \(details())")
   }
+
+  private func waitForRenderedFiles(
+    _ count: Int,
+    in webView: WKWebView,
+    label: String
+  ) async throws {
+    for _ in 0..<250 {
+      let rendered =
+        try await webView.evaluateJavaScript(
+          "document.querySelectorAll('.diff-host diffs-container').length") as? Int
+      if rendered == count { return }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    throw HostedChangesRepositoryError.timedOut(label)
+  }
+
+  private func waitForSelectedFile(
+    _ path: String,
+    minimumFocusCount: Int,
+    in webView: WKWebView,
+    label: String
+  ) async throws {
+    let encodedPath = try XCTUnwrap(
+      String(data: JSONEncoder().encode(path), encoding: .utf8))
+    for _ in 0..<250 {
+      let state =
+        try await webView.evaluateJavaScript(
+          """
+          ({
+            selected: Array.from(
+              document.querySelector('file-tree-container')?.shadowRoot
+                ?.querySelectorAll('[data-item-path]') ?? []
+            ).find((element) => element.dataset.itemPath === \(encodedPath))
+              ?.getAttribute('aria-selected') ?? null,
+            focusCount: window.ibudoDiffRenderer.lifecycleSnapshot().pierreFocusCount
+          })
+          """) as? [String: Any]
+      if state?["selected"] as? String == "true",
+        (state?["focusCount"] as? Int ?? 0) >= minimumFocusCount
+      {
+        return
+      }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    throw HostedChangesRepositoryError.timedOut(label)
+  }
+
+  private func rendererFocusCount(in webView: WKWebView) async throws -> Int {
+    try await webView.evaluateJavaScript(
+      "window.ibudoDiffRenderer.lifecycleSnapshot().pierreFocusCount") as? Int ?? 0
+  }
 }
 
 @MainActor
@@ -217,6 +305,20 @@ private final class HostedChangesMutationRecorder {
   func record(_ operation: GitChangesFileActionOperation, repoRoot: String) {
     operations.append(operation)
     repoRoots.append(repoRoot)
+  }
+}
+
+private actor HostedChangesDiagnosticRecorder {
+  private var events: [DiffRendererDiagnosticEvent] = []
+
+  func append(_ event: DiffRendererDiagnosticEvent) {
+    events.append(event)
+  }
+
+  func summary() -> String {
+    events.map {
+      "\($0.phase.rawValue):\($0.operation ?? "-"):\($0.failureCode ?? "-")"
+    }.joined(separator: ",")
   }
 }
 
@@ -256,5 +358,6 @@ private struct HostedChangesRepository {
 
 private enum HostedChangesRepositoryError: Error {
   case commandFailed
+  case runtime(String)
   case timedOut(String)
 }

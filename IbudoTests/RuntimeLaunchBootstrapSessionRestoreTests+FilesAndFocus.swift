@@ -159,14 +159,13 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     )
   }
 
-  func testRestoredSelectedFilePreviewPaneBecomesKeyboardOwnerAfterRuntimeLaunch() throws {
+  func testRestoredSelectedFilePreviewPaneFocusStaysPendingUntilHostAttaches() throws {
     let savedRows = try Self.multiWorkspaceRowsWithSelectedFilePreviewAndLastTerminal()
     let harness = try Self.harness(restoreOnStartup: .lastSession, savedRows: savedRows)
 
     let context = harness.runtime.currentActionContext()
 
-    XCTAssertEqual(context.keyboardOwnerPane?.id, "pane-preview")
-    XCTAssertEqual(context.keyboardOwnerPane?.kind, .filePreview)
+    XCTAssertNil(context.keyboardOwnerPane)
     XCTAssertEqual(context.selectedPane?.id, "pane-preview")
     XCTAssertEqual(context.deliveryTargetPane?.id, "pane-preview")
     XCTAssertEqual(context.lastTerminalLikePane?.id, "pane-last-terminal")
@@ -177,10 +176,14 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     let appliedAttributes = try harness.traceLines.attributes(
       named: "focus.transition.restore_applied")
     XCTAssertEqual(appliedAttributes["focus.reason"] as? String, "session_restore")
-    XCTAssertEqual(appliedAttributes["focus.owner.restored"] as? String, "pane")
-    XCTAssertEqual(appliedAttributes["pane.focused.id"] as? String, "pane-preview")
-    XCTAssertEqual(appliedAttributes["pane.focused.kind"] as? String, "filePreview")
-    XCTAssertEqual(appliedAttributes["route.pane_keyboard_focused"] as? Bool, true)
+    XCTAssertNil(appliedAttributes["focus.owner.restored"] as? String)
+    XCTAssertTrue(appliedAttributes["pane.focused.id"] is NSNull)
+    XCTAssertTrue(appliedAttributes["pane.focused.kind"] is NSNull)
+    XCTAssertEqual(
+      appliedAttributes["diagnostic.code"] as? String,
+      "pane_focus_realization_pending"
+    )
+    XCTAssertEqual(appliedAttributes["route.pane_keyboard_focused"] as? Bool, false)
     XCTAssertEqual(appliedAttributes["route.terminal_focused"] as? Bool, false)
   }
 
@@ -213,7 +216,7 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertEqual(previewScope.recoveryRootPath, directory.path)
   }
 
-  func testRestoredSelectedFilePreviewPaneReplaysBonsplitVisualKeyboardFocus() throws {
+  func testRestoredSelectedFilePreviewPaneDoesNotProjectVisualFocusBeforeHostAttaches() throws {
     let savedRows = try Self.multiWorkspaceRowsWithSelectedFilePreviewAndLastTerminal()
     let harness = try Self.harness(restoreOnStartup: .lastSession, savedRows: savedRows)
     let projection = WorkspaceTabActionContextProjection(
@@ -222,9 +225,8 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
       paneKeyboardOwner: harness.runtime.paneKeyboardOwner(in:)
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    let focusedPaneID = try XCTUnwrap(surface.paneID(for: "pane-preview"))
-
-    XCTAssertEqual(surface.controller.keyboardFocusedPaneId, focusedPaneID)
+    XCTAssertNotNil(surface.paneID(for: "pane-preview"))
+    XCTAssertNil(surface.controller.keyboardFocusedPaneId)
   }
 
   func testRestoredSelectedTerminalPaneFocusesTerminalRuntime() throws {

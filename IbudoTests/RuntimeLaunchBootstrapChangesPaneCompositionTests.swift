@@ -42,7 +42,7 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
     _ = render(Self.request(paneID: "repo-two", repoRoot: "/repos/two"))
     _ = render(Self.request(paneID: "missing", repoRoot: "/repos/missing"))
     await recorder.waitForRequestCount(2)
-    await Self.waitUntil {
+    try await Self.waitUntil("mode states") {
       coordinator.changesPresentationState(for: "repo-one") == .ready
         && coordinator.changesPresentationState(for: "repo-two") == .clean
         && coordinator.changesPresentationState(for: "missing") == .unavailable
@@ -64,7 +64,7 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
     XCTAssertEqual(coordinator.changesContext(for: "repo-one")?.repoRoot, "/repos/one")
     XCTAssertEqual(recorder.requests.last?.repoRoot, "/repos/one")
     XCTAssertEqual(coordinator.runtimeCount, 3)
-    XCTAssertEqual(sessionFactory.sessions.count, 2)
+    XCTAssertEqual(sessionFactory.sessions.count, 3)
   }
 
   func testModeAndRailIntentScheduleDurableContextWithoutLiveAuthority() async throws {
@@ -177,7 +177,7 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
     _ = coordinator.paneContentRenderer(claimPaneFocus: { _ in true })(
       Self.request(paneID: "repo-one", repoRoot: "/repos/one"))
     await recorder.waitForRequestCount(1)
-    await Self.waitUntil {
+    try await Self.waitUntil("initial web projection") {
       sessions.sessions.first?.renderedDocuments.last?.changesPane?.phase == .ready
     }
     let document = try XCTUnwrap(sessions.sessions.first?.renderedDocuments.last)
@@ -188,13 +188,18 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
     XCTAssertFalse(projection.repositoryID.contains("/repos/one"))
     XCTAssertEqual(projection.sourceMode, .workingTree)
     XCTAssertEqual(projection.phase, .ready)
-    XCTAssertEqual(projection.fileRail?.isVisible, false)
+    XCTAssertEqual(
+      sessions.sessions.first?.renderedDocuments
+        .compactMap(\.changesPane)
+        .last(where: { $0.fileRail != nil })?
+        .fileRail?.isVisible,
+      false)
     XCTAssertEqual(
       coordinator.consumeRendererIntent(
         .selectChangesPaneSourceMode(ChangesPaneSourceModeIntent(mode: .staged)),
         identity: identity),
       true)
-    await Self.waitUntil {
+    try await Self.waitUntil("staged web projection") {
       let projection = sessions.sessions.first?.renderedDocuments.last?.changesPane
       return projection?.phase == .ready && projection?.sourceMode == .staged
     }
@@ -242,14 +247,14 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
     _ = coordinator.paneContentRenderer(claimPaneFocus: { _ in true })(
       Self.request(paneID: paneID, repoRoot: context.repoRoot))
     await recorder.waitForRequestCount(1)
-    await Self.waitUntil { coordinator.runtimeCount == 1 }
+    try await Self.waitUntil("runtime creation") { coordinator.runtimeCount == 1 }
 
     guard case .closed(let closedPaneID, _) = tabStore.closePaneContent(paneID, in: tabID)
     else { return XCTFail("Expected Changes pane close") }
     XCTAssertEqual(closedPaneID, paneID)
     coordinator.scheduleReconcile()
-    await Self.waitUntil { coordinator.runtimeCount == 0 }
-    await Self.waitUntil { sessions.sessions.first?.releaseCount == 1 }
+    try await Self.waitUntil("runtime release") { coordinator.runtimeCount == 0 }
+    try await Self.waitUntil("session release") { sessions.sessions.first?.releaseCount == 1 }
 
     XCTAssertEqual(sessions.sessions.count, 1)
     XCTAssertEqual(sessions.sessions.first?.releaseCount, 1)
@@ -281,7 +286,9 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
     let render = coordinator.paneContentRenderer(claimPaneFocus: { _ in true })
     _ = render(Self.request(paneID: paneID, repoRoot: context.repoRoot))
     await recorder.waitForRequestCount(1)
-    await Self.waitUntil { coordinator.changesPresentationState(for: paneID) == .ready }
+    try await Self.waitUntil("moving pane initial state") {
+      coordinator.changesPresentationState(for: paneID) == .ready
+    }
     let originalHandle = try XCTUnwrap(runtimeStore.handle(for: paneID.rawValue))
     XCTAssertEqual(
       tabStore.applyBonsplitLayoutSnapshot(
@@ -321,7 +328,9 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
     _ = coordinator.paneContentRenderer(claimPaneFocus: { _ in true })(
       Self.request(paneID: paneID, repoRoot: "/repos/one"))
     await recorder.waitForRequestCount(1)
-    await Self.waitUntil { coordinator.changesPresentationState(for: paneID) == .ready }
+    try await Self.waitUntil("focus realization initial state") {
+      coordinator.changesPresentationState(for: paneID) == .ready
+    }
     let session = try XCTUnwrap(sessions.sessions.first)
     let window = NSWindow()
     window.contentView = NSView()
@@ -360,9 +369,22 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
       isKeyboardFocused: true)
   }
 
-  private static func waitUntil(_ predicate: @escaping @MainActor () -> Bool) async {
-    while !predicate() { await Task.yield() }
+  private static func waitUntil(
+    _ label: String,
+    _ predicate: @escaping @MainActor () -> Bool
+  ) async throws {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while !predicate(), ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    guard predicate() else {
+      throw ChangesPaneCompositionTestError.timedOut(label)
+    }
   }
+}
+
+private enum ChangesPaneCompositionTestError: Error {
+  case timedOut(String)
 }
 
 @MainActor
@@ -454,6 +476,9 @@ private final class ChangesPaneCompositionSession: DiffRendererRuntimeSession {
   func render(_ document: DiffDocument, identity: DiffRendererIdentity) async throws {
     renderedDocuments.append(document)
     renderedIdentities.append(identity)
+  }
+  func updateChangesPane(_ document: DiffDocument) async throws {
+    renderedDocuments.append(document)
   }
   func setVisible(_: Bool) {}
   func focus() -> DiffRendererFocusOutcome {

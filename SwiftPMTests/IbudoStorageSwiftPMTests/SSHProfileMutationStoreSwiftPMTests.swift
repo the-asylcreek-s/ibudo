@@ -160,8 +160,12 @@ struct SSHProfileMutationStoreSwiftPMTests {
   func updateClearsUsernameToNull() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let original = try preservedProfile(revision: 2)
-    let store = SSHProfileStore(database: database)
-    try store.insert(profile: original)
+    let baseStore = SSHProfileStore(database: database)
+    try baseStore.insert(profile: original)
+    let store = fixedStore(
+      database: database,
+      id: UUID(),
+      timestamp: Date(timeIntervalSince1970: 8_000))
     let draft = try SSHProfileEditableDraft(
       displayName: original.displayName,
       address: original.address,

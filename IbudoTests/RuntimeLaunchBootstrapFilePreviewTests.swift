@@ -206,7 +206,7 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
       fileURL.path)
   }
 
-  func testPaneFocusActionClaimsFilePreviewKeyboardOwnership() async throws {
+  func testPaneFocusActionKeepsFilePreviewFocusPendingWithoutAttachedHost() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let fileURL = directory.appendingPathComponent("readme.txt")
@@ -276,11 +276,12 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
       previewFocusResult,
       .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
     )
-    XCTAssertEqual(surface.controller.keyboardFocusedPaneId, surface.paneID(for: previewPane.id))
     XCTAssertEqual(
-      runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID,
       previewPane.id
     )
+    XCTAssertNil(surface.controller.keyboardFocusedPaneId)
+    XCTAssertNil(runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane)
   }
 
   func testChooseLocalFileUsesResolverDerivedLastTerminalCWD() async throws {

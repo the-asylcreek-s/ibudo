@@ -368,7 +368,7 @@ extension RuntimeLaunchBootstrapTests {
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID,
       previewPane.id
     )
-    XCTAssertEqual(runtime.currentActionContext().keyboardOwnerPane?.id, previewPane.id)
+    XCTAssertNil(runtime.currentActionContext().keyboardOwnerPane)
     XCTAssertNil(try runtime.commandUsageStore.usageEntry(actionID: "file_preview.open"))
 
     runtime.recordNvimTerminalContextProvider(

@@ -75,13 +75,7 @@ final class DiffRendererTreesWebKitTests: XCTestCase {
     try await configuration.value
     let webView = try XCTUnwrap(shell.hostView as? WKWebView)
     let userContentController = shell.configuration.userContentController
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
-      styleMask: [.titled], backing: .buffered, defer: false)
-    window.contentView = webView
-    window.makeKeyAndOrderFront(nil)
-    defer { window.close() }
-    XCTAssertEqual(shell.focus(), .focused)
+    defer { shell.detach() }
 
     _ = try await shell.evaluateJavaScript(Self.firstDocumentScript)
     let mounted = await waitUntil(shell) {
@@ -127,11 +121,22 @@ final class DiffRendererTreesWebKitTests: XCTestCase {
         const state = window.ibudoDiffRenderer.lifecycleSnapshot();
         const selected = document.querySelector('file-tree-container')?.shadowRoot
           ?.querySelector('[data-item-path="Sources/New.swift"]')?.getAttribute('aria-selected');
-        return state.treeFocusCount >= 1 && state.pierreFocusCount >= 1 && selected === 'true';
+        return state.treeFocusCount === 0 && state.pierreFocusCount >= 1 && selected === 'true';
       })()
       """
     }
-    XCTAssertTrue(restored)
+    let restoredState =
+      try await shell.evaluateJavaScript(
+        """
+        (() => {
+          const state = window.ibudoDiffRenderer.lifecycleSnapshot();
+          const selected = document.querySelector('file-tree-container')?.shadowRoot
+            ?.querySelector('[data-item-path="Sources/New.swift"]')?.getAttribute('aria-selected');
+          return { ...state, selected };
+        })()
+        """
+      )
+    XCTAssertTrue(restored, "Renderer restore state: \(String(describing: restoredState))")
 
     _ = try await shell.evaluateJavaScript(Self.secondDocumentScript)
     let preserved = await waitUntil(shell) {
@@ -170,7 +175,6 @@ final class DiffRendererTreesWebKitTests: XCTestCase {
     XCTAssertEqual(lifecycle.pierreMountCount, 1)
     XCTAssertEqual(lifecycle.treeCleanupCount, 1)
     XCTAssertEqual(lifecycle.workerPoolReleaseCount, 1)
-    shell.detach()
   }
 
   private func waitUntil(

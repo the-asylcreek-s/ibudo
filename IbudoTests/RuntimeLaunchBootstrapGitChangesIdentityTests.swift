@@ -55,7 +55,9 @@ final class RuntimeLaunchBootstrapGitChangesIdentityTests: XCTestCase {
       [pane.id]
     )
     let surfacePaneID = try XCTUnwrap(surface.paneID(for: pane.id))
-    XCTAssertEqual(surface.controller.keyboardFocusedPaneId, surfacePaneID)
+    let surfaceTabID = try XCTUnwrap(surface.tabID(for: pane.id))
+    XCTAssertEqual(surface.controller.selectedTab(inPane: surfacePaneID)?.id, surfaceTabID)
+    XCTAssertNil(surface.controller.keyboardFocusedPaneId)
   }
 
   func testBonsplitReusesChangesPaneForFileTargetAndPreservesSelectionWithoutTarget() async throws {

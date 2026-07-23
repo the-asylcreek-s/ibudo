@@ -495,22 +495,37 @@ extension RuntimeLaunchBootstrapTmuxTests {
   }
 
   func testAsyncTmuxFailureReopensPalette() async throws {
+    let clock = TmuxTestClock(now: Date())
     let runner = RecordingTmuxCommandRunner()
     await runner.setOutputs(.available(socketPath: "/private/tmp/tmux-501/default"))
-    let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
+    let runtime = try RuntimeLaunchBootstrapTests.runtime(
+      tmuxCommandRunner: runner,
+      tmuxNow: clock.now
+    )
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
-        Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
+        Self.identityHint(tabID: tabID, paneID: paneID, observedAt: clock.now()),
         instanceID: "tmux-1"
       )
     )
     await runtime.refreshFocusedTmuxTerminalContext()
+    var provider = Self.availableProvider()
+    provider.lastSeenAt = clock.now()
+    provider.staleAfter = clock.now().addingTimeInterval(30).timeIntervalSince1970
+    runtime.recordTmuxTerminalContextProvider(provider, for: paneID)
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("logs")
     await runtime.waitForPendingTmuxWork()
+    let targetRowID = "tmux-window:@5:\(paneID.rawValue)"
+    let rows = runtime.commandPaletteController.results.sections.flatMap(\.rows)
+    let targetIndex = try XCTUnwrap(rows.firstIndex { $0.id == targetRowID })
+    runtime.commandPaletteController.moveSelection(
+      targetIndex - runtime.commandPaletteController.selectedIndex
+    )
+    XCTAssertEqual(Self.selectedPaletteRowID(runtime), targetRowID)
     await runner.resetCommands()
     await runner.setError(.serverMissing)
 
@@ -521,22 +536,37 @@ extension RuntimeLaunchBootstrapTmuxTests {
   }
 
   func testAsyncTmuxFailureAfterProviderCleanupDoesNotReopenCapturedPaletteRows() async throws {
+    let clock = TmuxTestClock(now: Date())
     let runner = RecordingTmuxCommandRunner()
     await runner.setOutputs(.available(socketPath: "/private/tmp/tmux-501/default"))
-    let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
+    let runtime = try RuntimeLaunchBootstrapTests.runtime(
+      tmuxCommandRunner: runner,
+      tmuxNow: clock.now
+    )
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
-        Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
+        Self.identityHint(tabID: tabID, paneID: paneID, observedAt: clock.now()),
         instanceID: "tmux-1"
       )
     )
     await runtime.refreshFocusedTmuxTerminalContext()
+    var provider = Self.availableProvider()
+    provider.lastSeenAt = clock.now()
+    provider.staleAfter = clock.now().addingTimeInterval(30).timeIntervalSince1970
+    runtime.recordTmuxTerminalContextProvider(provider, for: paneID)
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("logs")
     await runtime.waitForPendingTmuxWork()
+    let targetRowID = "tmux-window:@5:\(paneID.rawValue)"
+    let rows = runtime.commandPaletteController.results.sections.flatMap(\.rows)
+    let targetIndex = try XCTUnwrap(rows.firstIndex { $0.id == targetRowID })
+    runtime.commandPaletteController.moveSelection(
+      targetIndex - runtime.commandPaletteController.selectedIndex
+    )
+    XCTAssertEqual(Self.selectedPaletteRowID(runtime), targetRowID)
     await runner.resetCommands()
     await runner.setError(.serverMissing)
     await runner.suspendNextCommand(named: "select-window")
