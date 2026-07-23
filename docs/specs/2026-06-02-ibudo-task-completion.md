@@ -102,7 +102,7 @@ Status values:
 | `git-changes.02` | Focused Repo Resolution | Git and Changes | Complete | Design: `docs/specs/2026-07-08-ibudo-git-changes-02-design.md`; Plan: `docs/plans/2026-07-08-ibudo-git-changes-02.md`; Completion: `docs/specs/2026-07-08-ibudo-git-changes-02-completion.md` |
 | `git-changes.03` | Git Sidebar Panel | Git and Changes | Complete | Design: `docs/specs/2026-07-09-ibudo-git-changes-03-design.md`; Plan: `docs/plans/2026-07-09-ibudo-git-changes-03.md`; Completion: `docs/specs/2026-07-09-ibudo-git-changes-03-completion.md` |
 | `git-changes.04` | Reusable Diff Renderer Host | Git and Changes | Complete | Design: `docs/specs/2026-07-18-ibudo-git-changes-04-design.md`; Plan: `docs/plans/2026-07-18-ibudo-git-changes-04.md`; Completion: `docs/specs/2026-07-20-ibudo-git-changes-04-completion.md` |
-| `git-changes.05` | Changes Pane | Git and Changes | Not started |  |
+| `git-changes.05` | Changes Pane | Git and Changes | Complete | Design: `docs/specs/2026-07-20-ibudo-git-changes-05-design.md`; Plan: `docs/plans/2026-07-20-ibudo-git-changes-05.md`; Completion: `docs/specs/2026-07-23-ibudo-git-changes-05-completion.md` |
 | `ports.01` | Local Port Detection Service | Ports | Complete | `docs/specs/2026-07-07-ibudo-ports-01-design.md`; `docs/plans/2026-07-07-ibudo-ports-01.md`; `docs/specs/2026-07-07-ibudo-ports-01-completion.md` |
 | `snippets.02` | Snippets Panel And Palette Source | Snippets | Complete | `docs/specs/2026-06-27-ibudo-snippets-02-design.md`; `docs/plans/2026-06-28-ibudo-snippets-02.md`; `docs/specs/2026-06-28-ibudo-snippets-02-completion.md` |
 
