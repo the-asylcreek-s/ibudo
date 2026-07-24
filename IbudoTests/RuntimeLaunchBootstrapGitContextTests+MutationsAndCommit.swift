@@ -414,6 +414,58 @@ extension RuntimeLaunchBootstrapGitContextTests {
       ])
   }
 
+  func testMutationUsesExactReturnedDomainsAndOperationID() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let repoRoot = canonicalPath(repo)
+    let staged = snapshot(
+      repoRoot: repoRoot,
+      files: [
+        GitChangedFile(path: "README.md", stagedState: .modified, bucket: .staged)
+      ])
+    let refresher = RecordingGitRefreshService(snapshots: [staged, staged, staged])
+    let mutations = DeferredGitMutationService()
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repo.path,
+      gitRepositoryRefresh: { request in await refresher.refresh(request) },
+      gitCommit: { request in try await mutations.commit(request) }
+    )
+
+    await runtime.reconcileGitFocusedRepoRuntime()
+    try focusedGitModel(in: runtime).selectPanelTab(.history)
+    var refreshCount = await refresher.requestedSlices().count
+    for _ in 0..<200 where refreshCount < 2 {
+      try? await Task.sleep(for: .milliseconds(10))
+      refreshCount = await refresher.requestedSlices().count
+    }
+    XCTAssertEqual(refreshCount, 2)
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "git.commit", payload: ["message": .string("ship it")]),
+        context: runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "git.commit"))
+    )
+    await mutations.waitForCommitCount(1)
+    let commitRequests = await mutations.commitRequests()
+    let operationID = try XCTUnwrap(commitRequests.first?.operationID)
+    await mutations.completeCommit(
+      at: 0,
+      with: .success(GitOperationCompletion(refreshDomains: [.stash]))
+    )
+    refreshCount = await refresher.requestedSlices().count
+    for _ in 0..<200 where refreshCount < 3 {
+      try? await Task.sleep(for: .milliseconds(10))
+      refreshCount = await refresher.requestedSlices().count
+    }
+    XCTAssertEqual(refreshCount, 3)
+
+    let requestedSlices = await refresher.requestedSlices()
+    let refreshRequests = await refresher.requests()
+    XCTAssertEqual(requestedSlices.last, [.stash])
+    XCTAssertEqual(refreshRequests.last?.operationID, operationID)
+  }
+
   func testDuplicateCommitWhilePendingIsRejectedBeforeSecondMutation() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }

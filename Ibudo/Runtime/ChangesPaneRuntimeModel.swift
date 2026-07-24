@@ -25,37 +25,38 @@ struct ChangesPaneInlineFailure: Equatable {
 @MainActor
 final class ChangesPaneRuntimeModel: ObservableObject {
   @Published private(set) var context: ChangesPaneContext
-  @Published private(set) var presentationState: ChangesPanePresentationState = .loading
+  @Published var presentationState: ChangesPanePresentationState = .loading
   @Published private(set) var lastSafeDocument: DiffDocument?
-  @Published private(set) var inlineFailure: ChangesPaneInlineFailure?
+  @Published var inlineFailure: ChangesPaneInlineFailure?
   @Published private(set) var hostView: NSView?
-  @Published private(set) var generation = 0
+  @Published var generation = 0
   @Published private(set) var statusSnapshot: GitRepositorySnapshot?
 
   let paneContentID: PaneContentID
   let handle: DiffRendererRuntimeHandle
 
   let capturedRepoRoot: String
-  private let capturedRepositoryID: GitRepositoryID
+  let capturedRepositoryID: GitRepositoryID
   let dependencies: ChangesPaneRuntimeDependencies
   private let contextDidChange: @MainActor (ChangesPaneContext) -> Void
   private var currentSnapshot: GitChangesDiffSnapshot?
   var baseSnapshot: GitChangesDiffSnapshot?
-  private var refreshTask: Task<Void, Never>?
-  private var fileActivationTask: Task<Void, Never>?
-  private var fileActivationTaskID: UUID?
+  var refreshTask: Task<Void, Never>?
+  var fileActivationTask: Task<Void, Never>?
+  var fileActivationTaskID: UUID?
   private var pendingFileActivations: [String] = []
   var fileDiffTasks: [RepositoryRelativePath: Task<Void, Never>] = [:]
   var currentDiffRequest: GitChangesDiffRequest?
   private var mutationTasks: [GitOperationID: Task<Void, Never>] = [:]
-  private var pendingFileOperations: [GitOperationID: GitChangesPendingFileOperation] = [:]
+  var pendingFileOperations: [GitOperationID: GitChangesPendingFileOperation] = [:]
   var pendingProjectionTask: Task<Void, Never>?
   var pendingFileUpdateTasks: [String: Task<Void, Never>] = [:]
   var requestID: GitRequestID?
   var presentedRequestID: GitRequestID?
   private var stateObservation: DiffRendererRuntimeStateObservation?
-  private var hasLoaded = false
+  var hasLoaded = false
   var isClosed = false
+  var isVisible = false
   var projectionRevision = 0
   private var latestSelectionRevision = 0
   private var latestFilterRevision = 0
@@ -87,26 +88,6 @@ final class ChangesPaneRuntimeModel: ObservableObject {
         self.presentationState = .degraded
       }
     }
-  }
-
-  func load() {
-    guard !hasLoaded else { return }
-    hasLoaded = true
-    startRefresh(operationID: nil, trigger: .automaticRestore)
-  }
-
-  func refresh() {
-    startRefresh(operationID: nil, trigger: .userAction)
-  }
-
-  func retry() {
-    startRefresh(operationID: nil, trigger: .userAction)
-  }
-
-  func selectMode(_ mode: ChangesPaneDiffMode) {
-    guard context.diffMode != mode else { return }
-    updateContext(context.replacingDiffMode(mode))
-    startRefresh(operationID: nil, trigger: .userAction)
   }
 
   func applyPersistedIntent(_ updated: ChangesPaneContext) {
@@ -190,39 +171,58 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     inlineFailure = nil
     recordDiagnostic(
       phase: .fileAction, result: .started, operationFamily: action.operation.operationFamily)
+    let dependencies = dependencies
+    let repositoryID = capturedRepositoryID
     mutationTasks[operationID] = Task { @MainActor [weak self] in
-      guard let self else { return }
+      defer { self?.mutationTasks[operationID] = nil }
       do {
-        try await dependencies.mutateFile(action, operationID, mutationRequestID)
-        guard !Task.isCancelled, !isClosed else { return }
-        guard pendingFileOperations.removeValue(forKey: operationID) != nil else { return }
-        mutationTasks[operationID] = nil
-        recordDiagnostic(
-          phase: .fileAction, result: .succeeded,
-          operationFamily: action.operation.operationFamily)
-        projectPendingFileOperations(render: true)
-        startRefresh(operationID: operationID, trigger: .userAction)
+        let completion = try await dependencies.mutateFile(
+          action, operationID, mutationRequestID)
+        if let self, !self.isClosed,
+          self.pendingFileOperations.removeValue(forKey: operationID) != nil
+        {
+          self.recordDiagnostic(
+            phase: .fileAction, result: .succeeded,
+            operationFamily: action.operation.operationFamily)
+          self.projectPendingFileOperations(render: true)
+        }
+        if let submitSharedRefresh = dependencies.submitSharedRefresh,
+          let bridge = dependencies.sharedRefreshBridge
+        {
+          let effect = GitRefreshRoutingPolicy.effect(
+            for: completion.refreshDomains,
+            operationID: operationID,
+            operationFamily: action.operation.operationFamily
+          )
+          await bridge.prepareForMutation(repositoryID: repositoryID, effect: effect)
+          await submitSharedRefresh(
+            repositoryID,
+            effect
+          )
+        } else if let self, !self.isClosed {
+          self.startRefresh(operationID: operationID, trigger: .userAction)
+        }
       } catch is CancellationError {
-        recordDiagnostic(
+        guard let self, !self.isClosed else { return }
+        self.recordDiagnostic(
           phase: .fileAction, result: .cancelled,
           operationFamily: action.operation.operationFamily)
       } catch {
-        guard !Task.isCancelled, !isClosed else { return }
-        guard pendingFileOperations.removeValue(forKey: operationID) != nil else { return }
-        mutationTasks[operationID] = nil
-        projectPendingFileOperations(render: true)
-        inlineFailure = ChangesPaneInlineFailure(
+        guard let self, !Task.isCancelled, !self.isClosed else { return }
+        guard self.pendingFileOperations.removeValue(forKey: operationID) != nil else { return }
+        self.projectPendingFileOperations(render: true)
+        self.inlineFailure = ChangesPaneInlineFailure(
           message: "The file could not be updated.",
           diagnosticCode: "git_changes_file_action_failed")
         dependencies.recordFileActionFailure()
-        recordDiagnostic(
+        self.recordDiagnostic(
           phase: .fileAction, result: .failed,
           operationFamily: action.operation.operationFamily,
           diagnosticCode: "git_changes_file_action_failed")
-        presentationState =
-          pendingFileOperations.isEmpty
-          ? (lastSafeDocument == nil ? .failure : .ready) : .pending
-        publishProjection()
+        self.presentationState =
+          self.pendingFileOperations.isEmpty
+          ? (self.lastSafeDocument == nil ? .failure : .ready) : .pending
+        self.publishProjection()
       }
     }
     return true
@@ -367,8 +367,6 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     fileDiffTasks.values.forEach { $0.cancel() }
     fileDiffTasks.removeAll()
     currentDiffRequest = nil
-    mutationTasks.values.forEach { $0.cancel() }
-    mutationTasks.removeAll()
     pendingFileOperations.removeAll()
     pendingProjectionTask?.cancel()
     pendingProjectionTask = nil
@@ -388,14 +386,14 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     fileActivationTask = nil
     fileActivationTaskID = nil
     fileDiffTasks.values.forEach { $0.cancel() }
-    mutationTasks.values.forEach { $0.cancel() }
     pendingProjectionTask?.cancel()
     pendingFileUpdateTasks.values.forEach { $0.cancel() }
   }
 
-  private func startRefresh(
+  func startRefresh(
     operationID: GitOperationID?,
-    trigger: ChangesPaneRefreshTrigger
+    trigger: ChangesPaneRefreshTrigger,
+    acceptedStatus: GitRepositorySnapshot? = nil
   ) {
     guard !isClosed else { return }
     refreshTask?.cancel()
@@ -408,7 +406,9 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     pendingProjectionTask?.cancel()
     cancelPendingFileUpdateTasks()
     let isInitialLoad = lastSafeDocument == nil
-    generation += 1
+    if acceptedStatus == nil {
+      generation += 1
+    }
     let refreshGeneration = generation
     let refreshRequestID = GitRequestID(UUID().uuidString)
     requestID = refreshRequestID
@@ -417,7 +417,9 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       pendingFileOperations.isEmpty
       ? (lastSafeDocument == nil ? .loading : .refreshing) : .pending
     inlineFailure = nil
-    publishProjection(includeFileRail: true)
+    if acceptedStatus == nil {
+      publishProjection(includeFileRail: true)
+    }
     recordDiagnostic(
       phase: .acquisition, result: .started,
       requestID: refreshRequestID,
@@ -426,7 +428,12 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     refreshTask = Task { @MainActor [weak self] in
       guard let self else { return }
       do {
-        let status = try await dependencies.refreshStatus(capturedRepoRoot, operationID)
+        let status =
+          if let acceptedStatus {
+            acceptedStatus
+          } else {
+            try await dependencies.refreshStatus(capturedRepoRoot, operationID)
+          }
         try Task.checkCancellation()
         guard owns(generation: refreshGeneration, requestID: refreshRequestID) else { return }
         guard status.repositoryID == capturedRepositoryID,
@@ -474,7 +481,8 @@ final class ChangesPaneRuntimeModel: ObservableObject {
           guard owns(snapshot: snapshot, request: request) else { return }
           inlineFailure = ChangesPaneInlineFailure(
             message: "The renderer is unavailable.", diagnosticCode: "renderer_failed")
-          presentationState = .degraded
+          presentationState = pendingFileOperations.isEmpty ? .degraded : .pending
+          if trigger.recordsFailureActivity { dependencies.recordAcquisitionFailure() }
           return
         }
         guard owns(snapshot: snapshot, request: request) else { return }
@@ -539,7 +547,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     guard owns(generation: refreshGeneration, requestID: refreshRequestID) else { return }
     inlineFailure = ChangesPaneInlineFailure(
       message: "Changes could not be refreshed.", diagnosticCode: code)
-    presentationState = .failure
+    presentationState = pendingFileOperations.isEmpty ? .failure : .pending
     publishProjection()
     if trigger.recordsFailureActivity { dependencies.recordAcquisitionFailure() }
     recordDiagnostic(
@@ -559,7 +567,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     inlineFailure = ChangesPaneInlineFailure(
       message: "The captured repository is unavailable.",
       diagnosticCode: "git_changes_repository_unavailable")
-    presentationState = .unavailable
+    presentationState = pendingFileOperations.isEmpty ? .unavailable : .pending
     publishProjection()
     if trigger.recordsFailureActivity { dependencies.recordAcquisitionFailure() }
     recordDiagnostic(
@@ -570,11 +578,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       diagnosticCode: "git_changes_repository_unavailable")
   }
 
-  func owns(generation: Int, requestID: GitRequestID) -> Bool {
-    !isClosed && self.generation == generation && self.requestID == requestID
-  }
-
-  private func recordDiagnostic(
+  func recordDiagnostic(
     phase: ChangesPaneRuntimeDiagnosticPhase,
     result: ChangesPaneRuntimeDiagnosticResult,
     requestID: GitRequestID? = nil,
@@ -770,7 +774,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     updateContext(context.replacingSelectedFile(replacement))
   }
 
-  private func updateContext(_ context: ChangesPaneContext) {
+  func updateContext(_ context: ChangesPaneContext) {
     self.context = context
     contextDidChange(context)
   }
@@ -910,7 +914,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       actions: snapshot.fileActionsByID)
   }
 
-  private func markRetainedContentStale() {
+  func markRetainedContentStale() {
     guard let retainedSnapshot = currentSnapshot ?? baseSnapshot,
       let rail = retainedSnapshot.document.fileRail,
       let rows = try? rail.rows.map({ row in
@@ -982,14 +986,15 @@ private enum ChangesPaneRuntimeError: Error {
   case unavailableRepository
 }
 
-private enum ChangesPaneRefreshTrigger {
+enum ChangesPaneRefreshTrigger {
   case automaticRestore
   case userAction
+  case mutation
 
   var recordsFailureActivity: Bool {
     switch self {
     case .automaticRestore: false
-    case .userAction: true
+    case .userAction, .mutation: true
     }
   }
 }

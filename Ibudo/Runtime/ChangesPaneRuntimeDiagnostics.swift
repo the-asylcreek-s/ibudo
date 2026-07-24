@@ -4,6 +4,7 @@ import IbudoServices
 
 enum ChangesPaneRuntimeDiagnosticPhase: String, Sendable, Equatable {
   case acquisition
+  case sharedStatus = "shared_status"
   case parsingFallback = "parsing_fallback"
   case refresh
   case fileAction = "file_action"

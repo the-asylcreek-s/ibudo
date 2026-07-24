@@ -12,6 +12,7 @@ import IbudoStorage
 final class GitRuntimeCoordinator {
   private let workspaceStore: WorkspaceStore
   private let gitFocusedRepoRuntimeStore: GitFocusedRepoRuntimeStore
+  private let refreshCoordinator: GitRefreshCoordinator
   private let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   private let runtimeTraceRecorder: RuntimeTraceRecorder
   private let activityEventStore: ActivityEventStore
@@ -19,12 +20,14 @@ final class GitRuntimeCoordinator {
   init(
     workspaceStore: WorkspaceStore,
     gitFocusedRepoRuntimeStore: GitFocusedRepoRuntimeStore,
+    refreshCoordinator: GitRefreshCoordinator,
     bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
     runtimeTraceRecorder: RuntimeTraceRecorder,
     activityEventStore: ActivityEventStore
   ) {
     self.workspaceStore = workspaceStore
     self.gitFocusedRepoRuntimeStore = gitFocusedRepoRuntimeStore
+    self.refreshCoordinator = refreshCoordinator
     self.bonsplitWorkspaceTabSurfaceRegistry = bonsplitWorkspaceTabSurfaceRegistry
     self.runtimeTraceRecorder = runtimeTraceRecorder
     self.activityEventStore = activityEventStore
@@ -93,11 +96,61 @@ final class GitRuntimeCoordinator {
   }
 
   func reconcileFocusedRepoRuntime(context: ActionContextSnapshot) async {
-    await gitFocusedRepoRuntimeStore.reconcileSelectedTab(
+    let didResolveNewContext = await gitFocusedRepoRuntimeStore.reconcileSelectedTab(
       context: context,
       liveTabIDs: Set(workspaceStore.workspaces.flatMap { $0.tabStore.tabs.map(\.id) })
     )
+    guard gitFocusedRepoRuntimeStore.usesCoordinatedRefresh else {
+      return
+    }
+    var demands: Set<GitRepositoryDemand> = []
+    let sidebarDemand = gitFocusedRepoRuntimeStore.sidebarDemand(context: context)
+    if let sidebar = sidebarDemand {
+      demands.insert(sidebar)
+    }
+    var presentedSlices: [GitRepositoryID: Set<GitRepositoryRefreshSlice>] = [:]
+    for demand in demands {
+      switch demand.source {
+      case .sidebar:
+        presentedSlices[demand.repositoryID, default: []].formUnion(
+          gitFocusedRepoRuntimeStore.sidebarPresentedSlices(context: context)
+        )
+      case .changesPane:
+        break
+      }
+    }
+    await refreshCoordinator.reconcileSidebarDemands(
+      demands,
+      presentedSlices: presentedSlices
+    )
+    if didResolveNewContext, sidebarDemand == nil,
+      let oneShot = gitFocusedRepoRuntimeStore.sidebarDemand(
+        context: context,
+        requiresVisiblePanel: false
+      ),
+      case .sidebar(let receipt) = oneShot.source
+    {
+      await refreshCoordinator.submitImmediate(
+        repositoryID: oneShot.repositoryID,
+        trigger: .context,
+        slices: [.workingTree],
+        consumerReceipts: [.sidebar(receipt)]
+      )
+    }
   }
+
+  func stopRefreshRuntime() async {
+    await refreshCoordinator.stop()
+  }
+
+  #if DEBUG
+    func terminalReceiptPartition(
+      _ receipts: Set<GitRefreshConsumerReceipt>,
+      repositoryID: GitRepositoryID
+    ) -> GitRefreshTerminalReceiptPartition {
+      refreshCoordinator.terminalReceiptPartition(receipts, repositoryID: repositoryID)
+    }
+  #endif
 
   func scheduleFocusedRepoRuntimeReconcile(
     currentActionContext: @escaping @MainActor () -> ActionContextSnapshot

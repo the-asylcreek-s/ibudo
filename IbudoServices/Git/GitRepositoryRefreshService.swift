@@ -1,12 +1,6 @@
 import Foundation
 import IbudoCore
 
-public enum GitRepositoryRefreshSlice: String, Sendable, Codable, Equatable, Hashable, CaseIterable {
-  case workingTree = "working_tree"
-  case history
-  case stash
-}
-
 public final class GitRepositoryRefreshService: @unchecked Sendable {
   private let repositoryStore: GitRepositoryStore
   private let commandRunner: GitCommandRunning
@@ -14,6 +8,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
   private let timeout: TimeInterval
   private let maxHistoryCount: Int
   private let maxStashCount: Int
+  private let beforeStoreAcceptance: @Sendable () async -> Void
 
   public init(
     repositoryStore: GitRepositoryStore,
@@ -21,7 +16,8 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     diagnostics: GitDiagnostics? = nil,
     timeout: TimeInterval = 5,
     maxHistoryCount: Int = 50,
-    maxStashCount: Int = 20
+    maxStashCount: Int = 20,
+    beforeStoreAcceptance: @escaping @Sendable () async -> Void = {}
   ) {
     self.repositoryStore = repositoryStore
     self.commandRunner = commandRunner
@@ -29,10 +25,27 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     self.timeout = timeout
     self.maxHistoryCount = max(0, maxHistoryCount)
     self.maxStashCount = max(0, maxStashCount)
+    self.beforeStoreAcceptance = beforeStoreAcceptance
   }
 
   public func cachedModel(for repoRoot: String) async -> GitRepositoryStoreModel? {
     await repositoryStore.model(for: repoRoot)
+  }
+
+  public func refresh(
+    request: GitCoalescedRefreshRequest
+  ) async -> GitRepositoryRefreshOutcome {
+    guard request.ownershipLease.claimAcquisitionStart() else {
+      return await rejectedOutcome(for: request)
+    }
+    let operationID = request.effect.operationIDs.count == 1
+      ? request.effect.operationIDs.first : nil
+    return await refresh(
+      repoRoot: request.acquisition.repositoryID.root,
+      slices: request.requestedSlices,
+      operationID: operationID,
+      ownershipLease: request.ownershipLease
+    )
   }
 
   public func refresh(
@@ -43,7 +56,8 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     workspaceTabID: WorkspaceTabID? = nil,
     paneContentID: PaneContentID? = nil,
     panelMode: String? = nil,
-    diffSource: String? = nil
+    diffSource: String? = nil,
+    ownershipLease: GitRefreshOwnershipLease? = nil
   ) async -> GitRepositoryRefreshOutcome {
     let orderedSlices = GitRepositoryRefreshSlice.allCases.filter(slices.contains)
     var latestOutcome: GitRepositoryRefreshOutcome?
@@ -61,15 +75,20 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
         panelMode: panelMode,
         diffSource: diffSource
       )
-      let result = await readSnapshot(
+      var result = await readSnapshot(
         repoRoot: request.repoRoot,
         requestID: request.requestID,
         slices: sliceSet
       )
+      if Task.isCancelled {
+        result = .failure(Self.cancelledError(repoRoot: request.repoRoot))
+      }
+      await beforeStoreAcceptance()
       let completedOutcome = await repositoryStore.completeRefresh(
         request: request,
         result: result,
-        slices: sliceSet
+        slices: sliceSet,
+        ownershipLease: ownershipLease
       )
       let outcome = await resolvingSupersededRefresh(completedOutcome)
       latestOutcome = outcome
@@ -329,6 +348,34 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     let stderr = result.stderrPreview.lowercased()
     return stderr.contains("does not have any commits yet")
       || stderr.contains("bad default revision 'head'")
+  }
+
+  private static func cancelledError(repoRoot: String) -> GitContractError {
+    GitContractError(
+      code: .cancelled,
+      repoRoot: repoRoot,
+      operationFamily: .refresh,
+      diagnosticCode: "git_refresh_cancelled",
+      retrySuitability: .retryable,
+      message: "Git repository refresh was cancelled."
+    )
+  }
+
+  private func rejectedOutcome(
+    for request: GitCoalescedRefreshRequest
+  ) async -> GitRepositoryRefreshOutcome {
+    let repoRoot = request.acquisition.repositoryID.root
+    let model = await repositoryStore.model(for: repoRoot)
+    return GitRepositoryRefreshOutcome(
+      request: GitRefreshRequest(
+        repoRoot: repoRoot,
+        requestID: GitRequestID(UUID().uuidString),
+        refreshGeneration: request.acquisition.generation
+      ),
+      snapshot: model?.currentSnapshot,
+      model: model,
+      error: Self.cancelledError(repoRoot: repoRoot)
+    )
   }
 
 }

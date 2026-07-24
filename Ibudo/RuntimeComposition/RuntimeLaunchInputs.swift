@@ -12,6 +12,10 @@ import IbudoStorage
 import IbudoTerminalRuntime
 import IbudoWebAssets
 
+typealias GitCoordinatedRepositoryRefresher =
+  @Sendable (GitCoalescedRefreshRequest, GitRepositoryStore) async
+  -> GitRepositoryRefreshOutcome?
+
 struct RuntimeLaunchInputs {
   let core: Core
   let presentation: Presentation
@@ -81,6 +85,11 @@ struct RuntimeLaunchInputs {
     let focusedRepoResolver: GitFocusedRepoRuntimeResolver?
     let repositoryCacheLookup: GitFocusedRepoRuntimeCacheLookup?
     let repositoryRefresh: GitFocusedRepoRuntimeRefresher?
+    let coordinatedRepositoryRefresh: GitCoordinatedRepositoryRefresher?
+    let watchLayoutResolver:
+      (@Sendable (GitRepositoryID, GitRequestID) async throws -> GitRepositoryWatchLayout)?
+    let watchStarter:
+      (@Sendable (GitRepositoryWatchLayout) async -> any GitRepositoryWatchSubscription)?
     let stageFile: GitFocusedRepoRuntimeFileMutation?
     let unstageFile: GitFocusedRepoRuntimeFileMutation?
     let stageFiles: GitFocusedRepoRuntimeFileBatchMutation?
@@ -88,6 +97,38 @@ struct RuntimeLaunchInputs {
     let stageAll: GitFocusedRepoRuntimeBulkMutation?
     let unstageAll: GitFocusedRepoRuntimeBulkMutation?
     let commit: GitFocusedRepoRuntimeCommitMutation?
+
+    init(
+      focusedRepoResolver: GitFocusedRepoRuntimeResolver?,
+      repositoryCacheLookup: GitFocusedRepoRuntimeCacheLookup?,
+      repositoryRefresh: GitFocusedRepoRuntimeRefresher?,
+      coordinatedRepositoryRefresh: GitCoordinatedRepositoryRefresher? = nil,
+      watchLayoutResolver:
+        (@Sendable (GitRepositoryID, GitRequestID) async throws -> GitRepositoryWatchLayout)? = nil,
+      watchStarter:
+        (@Sendable (GitRepositoryWatchLayout) async -> any GitRepositoryWatchSubscription)? = nil,
+      stageFile: GitFocusedRepoRuntimeFileMutation?,
+      unstageFile: GitFocusedRepoRuntimeFileMutation?,
+      stageFiles: GitFocusedRepoRuntimeFileBatchMutation?,
+      unstageFiles: GitFocusedRepoRuntimeFileBatchMutation?,
+      stageAll: GitFocusedRepoRuntimeBulkMutation?,
+      unstageAll: GitFocusedRepoRuntimeBulkMutation?,
+      commit: GitFocusedRepoRuntimeCommitMutation?
+    ) {
+      self.focusedRepoResolver = focusedRepoResolver
+      self.repositoryCacheLookup = repositoryCacheLookup
+      self.repositoryRefresh = repositoryRefresh
+      self.coordinatedRepositoryRefresh = coordinatedRepositoryRefresh
+      self.watchLayoutResolver = watchLayoutResolver
+      self.watchStarter = watchStarter
+      self.stageFile = stageFile
+      self.unstageFile = unstageFile
+      self.stageFiles = stageFiles
+      self.unstageFiles = unstageFiles
+      self.stageAll = stageAll
+      self.unstageAll = unstageAll
+      self.commit = commit
+    }
   }
 
   struct Browser {

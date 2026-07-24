@@ -24,6 +24,136 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
       .degraded)
   }
 
+  func testSharedRefreshUsesCurrentVisiblePaneReceiptsAndIndependentModes() async throws {
+    let recorder = SharedChangesPaneCompositionRecorder()
+    let sessions = ChangesPaneCompositionSessionFactory()
+    let coordinator = DiffRuntimeCoordinator(
+      workspaceStore: WorkspaceStore(),
+      runtimeStore: DiffRendererRuntimeStore { paneID, provider in
+        DiffRendererRuntimeHandle(
+          paneID: paneID, sessionFactory: sessions, documentProvider: provider)
+      },
+      documentProviderFactory: nil,
+      changesRuntimeDependencies: recorder.dependencies)
+    let render = coordinator.paneContentRenderer(claimPaneFocus: { _ in true })
+
+    _ = render(Self.request(paneID: "working", repoRoot: "/repos/one"))
+    _ = render(Self.request(paneID: "staged", repoRoot: "/repos/one", mode: .staged))
+    try await Self.waitUntil("two shared demands") { recorder.latestDemands.count == 2 }
+    let initialReceipts = recorder.latestReceipts
+    XCTAssertTrue(initialReceipts.allSatisfy { $0.paneAcquisitionGeneration > 0 })
+    XCTAssertEqual(Set(initialReceipts.map(\.activeSourceMode)), [.workingTree, .staged])
+
+    recorder.publish(to: coordinator, receipts: initialReceipts)
+    try await Self.waitUntil("two independent diff acquisitions") {
+      recorder.acquisitionRequests.count == 2
+    }
+    XCTAssertEqual(Set(recorder.acquisitionRequests.map(\.sourceMode)), [.workingTree, .staged])
+    XCTAssertEqual(recorder.legacyStatusRefreshCount, 0)
+
+    let staleStagedReceipt = try XCTUnwrap(
+      initialReceipts.first { $0.paneContentID == PaneContentID("staged") })
+    _ = render(
+      Self.request(
+        paneID: "staged", repoRoot: "/repos/one", mode: .staged, isVisible: false))
+    try await Self.waitUntil("hidden pane demand removed") {
+      recorder.latestReceipts.map(\.paneContentID) == [PaneContentID("working")]
+    }
+    recorder.publish(to: coordinator, receipts: recorder.latestReceipts)
+    try await Self.waitUntil("visible pane watcher reacquisition") {
+      recorder.acquisitionRequests.count == 3
+    }
+    XCTAssertEqual(recorder.acquisitionRequests.last?.paneContentID, "working")
+
+    _ = render(
+      Self.request(
+        paneID: "staged", repoRoot: "/repos/one", mode: .staged, isVisible: true))
+    try await Self.waitUntil("visible pane catch-up demand") {
+      recorder.latestDemands.count == 2
+        && recorder.latestReceipts.contains {
+          $0.paneContentID == PaneContentID("staged")
+            && $0.paneAcquisitionGeneration > staleStagedReceipt.paneAcquisitionGeneration
+        }
+    }
+    recorder.publish(to: coordinator, receipts: recorder.latestReceipts)
+    try await Self.waitUntil("visible pane catch-up diff") {
+      recorder.acquisitionRequests.count == 5
+    }
+
+    recorder.publish(to: coordinator, receipts: [staleStagedReceipt])
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertEqual(recorder.acquisitionRequests.count, 5)
+    XCTAssertEqual(sessions.sessions.count, 2)
+  }
+
+  func testNonWorkingTreeEffectsLeaveVisibleChangesPaneUntouched() async throws {
+    let recorder = SharedChangesPaneCompositionRecorder()
+    let coordinator = DiffRuntimeCoordinator(
+      workspaceStore: WorkspaceStore(),
+      runtimeStore: DiffRendererRuntimeStore { paneID, provider in
+        DiffRendererRuntimeHandle(
+          paneID: paneID,
+          sessionFactory: ChangesPaneCompositionSessionFactory(),
+          documentProvider: provider
+        )
+      },
+      documentProviderFactory: nil,
+      changesRuntimeDependencies: recorder.dependencies
+    )
+    let render = coordinator.paneContentRenderer(claimPaneFocus: { _ in true })
+    _ = render(Self.request(paneID: "working", repoRoot: "/repos/one"))
+    try await Self.waitUntil("initial shared demand") { recorder.latestReceipts.count == 1 }
+    recorder.publish(to: coordinator, receipts: recorder.latestReceipts)
+    try await Self.waitUntil("initial Changes acquisition") {
+      recorder.acquisitionRequests.count == 1
+        && coordinator.changesPresentationState(for: "working") == .ready
+    }
+    let initialReceipt = try XCTUnwrap(recorder.latestReceipts.first)
+
+    let effects: [(GitRepositoryRefreshEffect, Set<GitRepositoryRefreshSlice>)] = [
+      (
+        GitRefreshRoutingPolicy.effect(
+          for: [.stash],
+          operationID: GitOperationID("stash-only")
+        ),
+        [.stash]
+      ),
+      (
+        GitRefreshRoutingPolicy.effect(
+          for: [.history],
+          operationID: GitOperationID("history-only")
+        ),
+        [.history]
+      ),
+      (
+        GitRefreshRoutingPolicy.effect(
+          for: [],
+          operationID: GitOperationID("empty-domains")
+        ),
+        []
+      ),
+    ]
+
+    for (effect, requestedSlices) in effects {
+      await recorder.bridge.prepareForMutation(
+        repositoryID: GitRepositoryID(root: "/repos/one"),
+        effect: effect
+      )
+      recorder.publish(
+        to: coordinator,
+        receipts: recorder.latestReceipts,
+        effect: effect,
+        requestedSlices: requestedSlices,
+        includesOutcome: false
+      )
+    }
+    try await Task.sleep(for: .milliseconds(50))
+
+    XCTAssertEqual(recorder.latestReceipts, [initialReceipt])
+    XCTAssertEqual(recorder.acquisitionRequests.count, 1)
+    XCTAssertEqual(coordinator.changesPresentationState(for: "working"), .ready)
+  }
+
   func testProductionPathKeepsCapturedReposAcrossFocusSourcesAndShowsModeStates() async throws {
     let recorder = ChangesPaneCompositionRecorder()
     let sessionFactory = ChangesPaneCompositionSessionFactory()
@@ -350,7 +480,8 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
     paneID: PaneContentID,
     repoRoot: String,
     sourcePaneContentID: PaneContentID = "terminal",
-    mode: ChangesPaneDiffMode = .workingTree
+    mode: ChangesPaneDiffMode = .workingTree,
+    isVisible: Bool = true
   ) -> PaneContentRenderRequest {
     let context = ChangesPaneContext(
       repoRoot: repoRoot,
@@ -366,6 +497,7 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
       paneContent: PaneContentRecord(
         id: paneID, displayIndex: 1, kind: .changes,
         changesContext: context, fallbackTitle: "Changes"),
+      isVisible: isVisible,
       isKeyboardFocused: true)
   }
 
@@ -385,6 +517,91 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
 
 private enum ChangesPaneCompositionTestError: Error {
   case timedOut(String)
+}
+
+@MainActor
+private final class SharedChangesPaneCompositionRecorder {
+  let bridge = ChangesPaneSharedRefreshBridge()
+  private(set) var latestDemands: Set<GitRepositoryDemand> = []
+  private(set) var acquisitionRequests: [GitChangesDiffRequest] = []
+  private(set) var legacyStatusRefreshCount = 0
+
+  var latestReceipts: [GitChangesPaneRefreshReceipt] {
+    latestDemands.compactMap {
+      guard case .changesPane(let receipt) = $0.source else { return nil }
+      return receipt
+    }.sorted { $0.paneContentID.rawValue < $1.paneContentID.rawValue }
+  }
+
+  var dependencies: ChangesPaneRuntimeDependencies {
+    ChangesPaneRuntimeDependencies(
+      refreshStatus: { [weak self] repoRoot, _ in
+        await MainActor.run { self?.legacyStatusRefreshCount += 1 }
+        return Self.repositorySnapshot(repoRoot: repoRoot)
+      },
+      acquireDiff: { [weak self] request in
+        await MainActor.run { self?.acquisitionRequests.append(request) }
+        return ChangesPaneCompositionRecorder.snapshot(request)
+      },
+      mutateFile: { _, _, _ in GitOperationCompletion(refreshDomains: [.status]) },
+      sharedRefreshBridge: bridge,
+      reconcileSharedDemands: { [weak self] demands, _ in
+        self?.latestDemands = demands
+      },
+      submitSharedRefresh: { _, _ in })
+  }
+
+  func publish(
+    to coordinator: DiffRuntimeCoordinator,
+    receipts: [GitChangesPaneRefreshReceipt],
+    effect: GitRepositoryRefreshEffect = GitRepositoryRefreshEffect(
+      repositorySlices: [.workingTree],
+      invalidatesActiveDiffs: true,
+      triggers: [.watcher],
+      eventCount: 1
+    ),
+    requestedSlices: Set<GitRepositoryRefreshSlice> = [.workingTree],
+    includesOutcome: Bool = true
+  ) {
+    let repositoryID = GitRepositoryID(root: "/repos/one")
+    let consumerReceipts = Set(receipts.map(GitRefreshConsumerReceipt.changesPane))
+    let request = GitCoalescedRefreshRequest(
+      acquisition: GitRepositoryRefreshAcquisitionIdentity(
+        repositoryID: repositoryID,
+        generation: acquisitionRequests.count + 1),
+      requestedSlices: requestedSlices,
+      effect: effect,
+      consumerReceipts: consumerReceipts,
+      createdAt: Date(),
+      ownershipLease: GitRefreshOwnershipLease())
+    let outcome =
+      includesOutcome
+      ? GitRepositoryRefreshOutcome(
+        request: GitRefreshRequest(
+          repoRoot: repositoryID.root,
+          requestID: GitRequestID("shared-\(acquisitionRequests.count + 1)"),
+          refreshGeneration: acquisitionRequests.count + 1),
+        snapshot: Self.repositorySnapshot(repoRoot: repositoryID.root),
+        model: nil,
+        error: nil)
+      : nil
+    coordinator.publishSharedRefresh(
+      GitCoalescedRefreshResult(request: request, outcome: outcome),
+      receipts: consumerReceipts)
+  }
+
+  nonisolated private static func repositorySnapshot(
+    repoRoot: String
+  ) -> GitRepositorySnapshot {
+    GitRepositorySnapshot(
+      repositoryID: GitRepositoryID(root: repoRoot),
+      displayName: "one",
+      workingTree: GitWorkingTreeSnapshot(
+        changedFiles: [
+          GitChangedFile(path: "One.swift", status: .modified, unstagedState: .modified)
+        ]),
+      availability: GitRepositoryAvailability(state: .available))
+  }
 }
 
 @MainActor
@@ -409,14 +626,14 @@ private final class ChangesPaneCompositionRecorder {
         await MainActor.run { self?.requests.append(request) }
         return Self.snapshot(request)
       },
-      mutateFile: { _, _, _ in })
+      mutateFile: { _, _, _ in GitOperationCompletion(refreshDomains: [.status]) })
   }
 
   func waitForRequestCount(_ count: Int) async {
     while requests.count < count { await Task.yield() }
   }
 
-  nonisolated private static func snapshot(
+  nonisolated fileprivate static func snapshot(
     _ request: GitChangesDiffRequest
   ) -> GitChangesDiffSnapshot {
     let rows = request.workingTree.changedFiles.enumerated().map { index, file in

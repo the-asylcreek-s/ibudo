@@ -7,6 +7,98 @@ import Testing
 @Suite("GitRepositoryRefreshServiceSwiftPMTests")
 struct GitRepositoryRefreshServiceSwiftPMTests {
   @Test
+  func cancelledOwnershipBeforeServiceEntryDoesNotStartGitRead() async {
+    let store = GitRepositoryStore()
+    let runner = CountingGitCommandRunner()
+    let service = GitRepositoryRefreshService(repositoryStore: store, commandRunner: runner)
+    let lease = GitRefreshOwnershipLease()
+    lease.cancel()
+    let request = GitCoalescedRefreshRequest(
+      acquisition: GitRepositoryRefreshAcquisitionIdentity(
+        repositoryID: GitRepositoryID(root: "/repo"), generation: 1),
+      requestedSlices: [.workingTree],
+      effect: GitRepositoryRefreshEffect(
+        repositorySlices: [.workingTree], triggers: [.manual], requestCount: 1),
+      consumerReceipts: [],
+      createdAt: Date(timeIntervalSince1970: 1),
+      ownershipLease: lease
+    )
+
+    let outcome = await service.refresh(request: request)
+
+    #expect(outcome.error?.code == .cancelled)
+    #expect(await runner.count == 0)
+    #expect(await store.model(for: "/repo") == nil)
+  }
+
+  @Test
+  func ownershipCancellationAtStoreAcceptanceRejectsDisjointLateSuccess() async throws {
+    let store = GitRepositoryStore()
+    let history = await store.beginRefresh(repoRoot: "/repo", slices: [.history])
+    _ = await store.completeRefresh(
+      request: history,
+      result: .success(
+        GitRepositorySnapshot(
+          repositoryID: GitRepositoryID(root: "/repo"),
+          displayName: "repo",
+          availability: GitRepositoryAvailability(state: .available)
+        )
+      ),
+      slices: [.history]
+    )
+    await store.invalidate(slices: [.stash], repoRoot: "/repo")
+    let acceptance = RefreshAcceptanceGate()
+    let service = GitRepositoryRefreshService(
+      repositoryStore: store,
+      commandRunner: FixedGitCommandRunner(result: .succeeded(stdout: Data(), stderr: Data())),
+      beforeStoreAcceptance: acceptance.wait
+    )
+    let lease = GitRefreshOwnershipLease()
+    let request = GitCoalescedRefreshRequest(
+      acquisition: GitRepositoryRefreshAcquisitionIdentity(
+        repositoryID: GitRepositoryID(root: "/repo"), generation: 1),
+      requestedSlices: [.workingTree],
+      effect: GitRepositoryRefreshEffect(
+        repositorySlices: [.workingTree], triggers: [.manual], requestCount: 1),
+      consumerReceipts: [],
+      createdAt: Date(timeIntervalSince1970: 1),
+      ownershipLease: lease
+    )
+    let refresh = Task { await service.refresh(request: request) }
+    await acceptance.waitUntilEntered()
+
+    lease.cancel()
+    await acceptance.release()
+    let outcome = await refresh.value
+    let model = try #require(await store.model(for: "/repo"))
+
+    #expect(outcome.error?.code == .cancelled)
+    #expect(model.workingTreeRefresh.hasSuccessfulValue == false)
+    #expect(model.historyRefresh.hasSuccessfulValue)
+    #expect(model.invalidatedSlices == [.stash])
+  }
+
+  @Test
+  func cancelledRefreshRejectsLateSuccessFromCancellationInsensitiveRunner() async throws {
+    let repo = try RefreshTemporaryGitRepository()
+    defer { try? repo.remove() }
+    let runner = ControlledRefreshRunner()
+    let store = GitRepositoryStore()
+    let service = GitRepositoryRefreshService(repositoryStore: store, commandRunner: runner)
+
+    let refresh = Task {
+      await service.refresh(repoRoot: repo.root.path, slices: [.workingTree])
+    }
+    await runner.waitForRequestCount(1)
+    refresh.cancel()
+    await runner.complete(at: 0)
+    let outcome = await refresh.value
+
+    #expect(outcome.error?.code == .cancelled)
+    #expect(await store.model(for: repo.root.path)?.workingTreeRefresh.hasSuccessfulValue == false)
+  }
+
+  @Test
   func concurrentSameRepositoryRefreshesReturnCurrentSuccessfulTruth() async throws {
     let repo = try RefreshTemporaryGitRepository()
     defer { try? repo.remove() }
@@ -468,6 +560,15 @@ private actor RecordingGitCommandRunner: GitCommandRunning {
   }
 }
 
+private actor CountingGitCommandRunner: GitCommandRunning {
+  private(set) var count = 0
+
+  func run(_ request: GitCommandRequest) async -> GitCommandResult {
+    count += 1
+    return .succeeded(stdout: Data(), stderr: Data())
+  }
+}
+
 private actor SelectiveFailureGitCommandRunner: GitCommandRunning {
   let failingCommand: String
 
@@ -520,6 +621,27 @@ private actor RefreshCompletionProbe {
 
   func recordFirst() {
     firstCompleted = true
+  }
+}
+
+private actor RefreshAcceptanceGate {
+  private var entered = false
+  private var continuation: CheckedContinuation<Void, Never>?
+
+  func wait() async {
+    entered = true
+    await withCheckedContinuation { continuation in
+      self.continuation = continuation
+    }
+  }
+
+  func waitUntilEntered() async {
+    while entered == false { await Task.yield() }
+  }
+
+  func release() {
+    continuation?.resume()
+    continuation = nil
   }
 }
 

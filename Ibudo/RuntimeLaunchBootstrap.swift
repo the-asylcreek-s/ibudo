@@ -248,6 +248,11 @@ enum RuntimeLaunchBootstrap {
     gitFocusedRepoResolver: GitFocusedRepoRuntimeResolver? = nil,
     gitRepositoryCacheLookup: GitFocusedRepoRuntimeCacheLookup? = nil,
     gitRepositoryRefresh: GitFocusedRepoRuntimeRefresher? = nil,
+    gitCoordinatedRepositoryRefresh: GitCoordinatedRepositoryRefresher? = nil,
+    gitWatchLayoutResolver:
+      (@Sendable (GitRepositoryID, GitRequestID) async throws -> GitRepositoryWatchLayout)? = nil,
+    gitWatchStarter:
+      (@Sendable (GitRepositoryWatchLayout) async -> any GitRepositoryWatchSubscription)? = nil,
     gitStageFile: GitFocusedRepoRuntimeFileMutation? = nil,
     gitUnstageFile: GitFocusedRepoRuntimeFileMutation? = nil,
     gitStageFiles: GitFocusedRepoRuntimeFileBatchMutation? = nil,
@@ -375,6 +380,9 @@ enum RuntimeLaunchBootstrap {
         focusedRepoResolver: gitFocusedRepoResolver,
         repositoryCacheLookup: gitRepositoryCacheLookup,
         repositoryRefresh: gitRepositoryRefresh,
+        coordinatedRepositoryRefresh: gitCoordinatedRepositoryRefresh,
+        watchLayoutResolver: gitWatchLayoutResolver,
+        watchStarter: gitWatchStarter,
         stageFile: gitStageFile,
         unstageFile: gitUnstageFile,
         stageFiles: gitStageFiles,

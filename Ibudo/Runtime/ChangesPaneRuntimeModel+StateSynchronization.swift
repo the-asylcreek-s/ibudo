@@ -4,6 +4,10 @@ import IbudoDiffRuntime
 import IbudoServices
 
 extension ChangesPaneRuntimeModel {
+  func owns(generation: Int, requestID: GitRequestID) -> Bool {
+    !isClosed && self.generation == generation && self.requestID == requestID
+  }
+
   var canRefresh: Bool {
     presentationState == .clean || presentationState == .ready
   }

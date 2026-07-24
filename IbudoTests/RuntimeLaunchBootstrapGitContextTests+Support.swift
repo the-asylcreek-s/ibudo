@@ -18,6 +18,11 @@ func makeRuntime(
   gitFocusedRepoResolver: GitFocusedRepoRuntimeResolver? = nil,
   gitRepositoryCacheLookup: GitFocusedRepoRuntimeCacheLookup? = nil,
   gitRepositoryRefresh: GitFocusedRepoRuntimeRefresher? = nil,
+  gitCoordinatedRepositoryRefresh: GitCoordinatedRepositoryRefresher? = nil,
+  gitWatchLayoutResolver:
+    (@Sendable (GitRepositoryID, GitRequestID) async throws -> GitRepositoryWatchLayout)? = nil,
+  gitWatchStarter:
+    (@Sendable (GitRepositoryWatchLayout) async -> any GitRepositoryWatchSubscription)? = nil,
   gitStageFile: GitFocusedRepoRuntimeFileMutation? = nil,
   gitUnstageFile: GitFocusedRepoRuntimeFileMutation? = nil,
   gitStageFiles: GitFocusedRepoRuntimeFileBatchMutation? = nil,
@@ -36,6 +41,9 @@ func makeRuntime(
     gitFocusedRepoResolver: gitFocusedRepoResolver,
     gitRepositoryCacheLookup: gitRepositoryCacheLookup,
     gitRepositoryRefresh: gitRepositoryRefresh,
+    gitCoordinatedRepositoryRefresh: gitCoordinatedRepositoryRefresh,
+    gitWatchLayoutResolver: gitWatchLayoutResolver,
+    gitWatchStarter: gitWatchStarter,
     gitStageFile: gitStageFile,
     gitUnstageFile: gitUnstageFile,
     gitStageFiles: gitStageFiles,

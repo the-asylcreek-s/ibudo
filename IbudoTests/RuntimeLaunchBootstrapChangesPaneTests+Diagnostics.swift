@@ -1,3 +1,4 @@
+import IbudoCore
 import IbudoServices
 import XCTest
 
@@ -102,5 +103,254 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
       XCTAssertEqual(harness.acquisitionFailureCount, activityCount)
       if result == .cancelled { XCTAssertNotEqual(model.presentationState, .failure) }
     }
+  }
+
+  func testSharedStatusDiagnosticsPreserveSafeDocumentAcrossFailureAndCancellation()
+    async throws
+  {
+    let harness = ChangesPaneRuntimeHarness()
+    let model = harness.makeModel(
+      repoRoot: "/private/secret/repo",
+      sharedRefresh: true
+    )
+    defer {
+      model.cancel()
+      harness.cancelAll()
+    }
+
+    model.setSharedVisibility(true)
+    let initialDemand = try XCTUnwrap(model.sharedRefreshDemand)
+    guard case .changesPane(let initialReceipt) = initialDemand.source else {
+      return XCTFail("Expected Changes receipt.")
+    }
+    model.acceptSharedRefresh(
+      GitRepositoryRefreshOutcome(
+        request: GitRefreshRequest(
+          repoRoot: "/private/secret/repo",
+          requestID: GitRequestID("shared-status-1"),
+          refreshGeneration: 1
+        ),
+        snapshot: harness.statusSnapshot(repoRoot: "/private/secret/repo"),
+        model: nil,
+        error: nil
+      ),
+      receipt: initialReceipt,
+      slices: [.workingTree],
+      trigger: .context
+    )
+    await harness.waitForAcquisitionCount(1)
+    harness.completeNext(with: harness.snapshot(generation: 1, paths: ["One.swift"]))
+    await harness.waitUntil { model.presentationState == .ready }
+    let safeDocument = try XCTUnwrap(model.lastSafeDocument)
+
+    model.prepareSharedAcquisition()
+    let failedDemand = try XCTUnwrap(model.sharedRefreshDemand)
+    guard case .changesPane(let failedReceipt) = failedDemand.source else {
+      return XCTFail("Expected Changes receipt.")
+    }
+    model.acceptSharedRefresh(
+      GitRepositoryRefreshOutcome(
+        request: GitRefreshRequest(
+          repoRoot: "/private/secret/repo",
+          requestID: GitRequestID("shared-status-2"),
+          refreshGeneration: 2
+        ),
+        snapshot: harness.statusSnapshot(repoRoot: "/private/secret/repo"),
+        model: nil,
+        error: GitContractError(
+          code: .commandFailed,
+          repoRoot: "/private/secret/repo",
+          operationFamily: .status,
+          diagnosticCode: "git_status_failed",
+          retrySuitability: .retryable,
+          message: "raw /private/secret stderr"
+        )
+      ),
+      receipt: failedReceipt,
+      slices: [.workingTree],
+      trigger: .watcher
+    )
+    await harness.waitUntil {
+      harness.diagnostics.contains {
+        $0.phase == .sharedStatus && $0.result == .failed
+      }
+    }
+    XCTAssertEqual(model.lastSafeDocument?.files, safeDocument.files)
+    XCTAssertEqual(model.lastSafeDocument?.summary, safeDocument.summary)
+    XCTAssertEqual(model.inlineFailure?.diagnosticCode, "git_status_failed")
+    XCTAssertEqual(harness.acquisitionFailureCount, 0)
+
+    model.prepareSharedAcquisition()
+    model.setSharedVisibility(false)
+    await harness.waitUntil {
+      harness.diagnostics.contains {
+        $0.phase == .sharedStatus && $0.result == .cancelled
+      }
+    }
+    XCTAssertEqual(model.lastSafeDocument?.files, safeDocument.files)
+    XCTAssertEqual(model.lastSafeDocument?.summary, safeDocument.summary)
+    XCTAssertTrue(
+      harness.diagnostics.contains {
+        $0.phase == .sharedStatus
+          && $0.result == .succeeded
+          && $0.diagnosticCode == "git_changes_shared_refresh_accepted"
+      }
+    )
+    XCTAssertFalse(String(describing: harness.diagnostics).contains("/private/secret"))
+    XCTAssertFalse(String(describing: harness.diagnostics).contains("stderr"))
+  }
+
+  func testSharedStatusStaleCancelledAndMissingOutcomesAreTraceOnly() async throws {
+    for errorCode in [GitErrorCode?.none, .staleResult, .cancelled] {
+      let harness = ChangesPaneRuntimeHarness()
+      let model = harness.makeModel(
+        repoRoot: "/captured/repo",
+        sharedRefresh: true
+      )
+      defer {
+        model.cancel()
+        harness.cancelAll()
+      }
+
+      model.setSharedVisibility(true)
+      let initialDemand = try XCTUnwrap(model.sharedRefreshDemand)
+      guard case .changesPane(let initialReceipt) = initialDemand.source else {
+        return XCTFail("Expected Changes receipt.")
+      }
+      model.acceptSharedRefresh(
+        GitRepositoryRefreshOutcome(
+          request: GitRefreshRequest(
+            repoRoot: "/captured/repo",
+            requestID: GitRequestID("initial-status"),
+            refreshGeneration: 1
+          ),
+          snapshot: harness.statusSnapshot(repoRoot: "/captured/repo"),
+          model: nil,
+          error: nil
+        ),
+        receipt: initialReceipt,
+        slices: [.workingTree],
+        trigger: .context
+      )
+      await harness.waitForAcquisitionCount(1)
+      harness.completeNext(with: harness.snapshot(generation: 1, paths: ["One.swift"]))
+      await harness.waitUntil { model.presentationState == .ready }
+
+      model.prepareSharedAcquisition()
+      let demand = try XCTUnwrap(model.sharedRefreshDemand)
+      guard case .changesPane(let receipt) = demand.source else {
+        return XCTFail("Expected Changes receipt.")
+      }
+      let preservedPresentation = model.presentationState
+      let preservedDocument = model.lastSafeDocument
+      let preservedFailure = model.inlineFailure
+      let preservedPendingOperations = model.pendingFileOperations
+      let outcome = errorCode.map { code in
+        GitRepositoryRefreshOutcome(
+          request: GitRefreshRequest(
+            repoRoot: "/captured/repo",
+            requestID: GitRequestID("ignored-status"),
+            refreshGeneration: 2
+          ),
+          snapshot: nil,
+          model: nil,
+          error: GitContractError(
+            code: code,
+            repoRoot: "/captured/repo",
+            operationFamily: .status,
+            diagnosticCode: code == .staleResult
+              ? "git_refresh_stale" : "git_refresh_cancelled",
+            retrySuitability: .retryAfterUserAction,
+            message: "Ignored shared refresh."
+          )
+        )
+      }
+
+      model.acceptSharedRefresh(
+        outcome,
+        receipt: receipt,
+        slices: [.workingTree],
+        trigger: .manual
+      )
+      await harness.waitUntil {
+        harness.diagnostics.contains {
+          $0.phase == .sharedStatus && $0.result == .cancelled
+        }
+      }
+
+      XCTAssertEqual(model.presentationState, preservedPresentation)
+      XCTAssertEqual(model.lastSafeDocument, preservedDocument)
+      XCTAssertEqual(model.inlineFailure, preservedFailure)
+      XCTAssertEqual(model.pendingFileOperations, preservedPendingOperations)
+      XCTAssertEqual(harness.acquisitionFailureCount, 0)
+      XCTAssertTrue(
+        harness.diagnostics.contains {
+          $0.phase == .sharedStatus && $0.result == .cancelled
+        })
+    }
+  }
+
+  func testManualSharedStatusFailureRecordsExistingActionableActivityOnly() async throws {
+    let harness = ChangesPaneRuntimeHarness()
+    let model = harness.makeModel(
+      repoRoot: "/captured/repo",
+      sharedRefresh: true
+    )
+    defer {
+      model.cancel()
+      harness.cancelAll()
+    }
+
+    model.setSharedVisibility(true)
+    for (trigger, expectedActivityCount) in [
+      (GitRepositoryRefreshTrigger.manual, 1),
+      (.watcher, 1),
+    ] {
+      model.prepareSharedAcquisition()
+      let demand = try XCTUnwrap(model.sharedRefreshDemand)
+      guard case .changesPane(let receipt) = demand.source else {
+        return XCTFail("Expected Changes receipt.")
+      }
+      model.acceptSharedRefresh(
+        GitRepositoryRefreshOutcome(
+          request: GitRefreshRequest(
+            repoRoot: "/captured/repo",
+            requestID: GitRequestID("failed-\(trigger.rawValue)"),
+            refreshGeneration: model.generation
+          ),
+          snapshot: nil,
+          model: nil,
+          error: GitContractError(
+            code: .commandFailed,
+            repoRoot: "/captured/repo",
+            operationFamily: .status,
+            diagnosticCode: "git_status_failed",
+            retrySuitability: .retryable,
+            message: "Status failed."
+          )
+        ),
+        receipt: receipt,
+        slices: [.workingTree],
+        trigger: trigger
+      )
+      await harness.waitUntil {
+        harness.acquisitionFailureCount == expectedActivityCount
+      }
+      XCTAssertEqual(model.inlineFailure?.diagnosticCode, "git_status_failed")
+      XCTAssertEqual(model.presentationState, .failure)
+    }
+
+    model.prepareSharedAcquisition()
+    let cancelledDemand = try XCTUnwrap(model.sharedRefreshDemand)
+    guard case .changesPane(let cancelledReceipt) = cancelledDemand.source else {
+      return XCTFail("Expected Changes receipt.")
+    }
+    model.acceptSharedRefresh(
+      nil,
+      receipt: cancelledReceipt,
+      slices: [.workingTree],
+      trigger: .manual
+    )
+    XCTAssertEqual(harness.acquisitionFailureCount, 1)
   }
 }

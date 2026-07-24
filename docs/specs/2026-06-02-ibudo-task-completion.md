@@ -115,7 +115,7 @@ Status values:
 | `composer.05` | Diff Selection Chips | Composer | Not started |  |
 | `browser.03` | Browser Pane Actions | Browser | Complete | Design: `docs/specs/2026-07-20-ibudo-browser-03-design.md`; Plan: `docs/plans/2026-07-20-ibudo-browser-03.md`; Completion: `docs/specs/2026-07-21-ibudo-browser-03-completion.md` |
 | `browser.04` | Port To Browser Workflow | Browser | Not started |  |
-| `git-changes.06` | Git Refresh And File Watch Coordination | Git and Changes | Not started |  |
+| `git-changes.06` | Git Refresh And File Watch Coordination | Git and Changes | Complete | Design: `docs/specs/2026-07-23-ibudo-git-changes-06-design.md`; Plan: `docs/plans/2026-07-23-ibudo-git-changes-06.md`; Completion: `docs/specs/2026-07-23-ibudo-git-changes-06-completion.md` |
 | `git-changes.07` | History And Stash Workflows | Git and Changes | Not started |  |
 | `git-changes.08` | Branch Workflows | Git and Changes | Not started |  |
 | `git-changes.09` | GitHub PR Workflows | Git and Changes | Not started |  |

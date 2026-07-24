@@ -131,6 +131,9 @@ extension CommandRoutingLaunchBootstrap {
         onFilesSidebarShown: { _, _ in
           runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
         },
+        onSidebarChanged: { _, _ in
+          runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()
+        },
         onTabClosed: { _, terminalPaneIDs in
           runtimeReference.runtime?.removeTerminalContextProviders(for: terminalPaneIDs)
           runtimeReference.runtime?.refreshSSHProfilePaneProjection()

@@ -757,10 +757,7 @@ struct IbudoApp: App {
           let context = currentActionContext()
           switch interaction {
           case .selectTab(let tab):
-            _ = runtime.gitFocusedRepoRuntimeStore.selectPanelTab(
-              tab == .history ? .history : .changes,
-              context: context
-            )
+            runtime.selectGitPanelTab(tab, context: context)
           case .selectPath(let path):
             _ = runtime.gitFocusedRepoRuntimeStore.selectPanelPath(path, context: context)
           case .setExpandedNodeIDs(let nodeIDs):

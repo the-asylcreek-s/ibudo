@@ -1,14 +1,6 @@
 import Foundation
 import IbudoCore
 
-public enum GitOperationRefreshDomain: String, Sendable, Codable, CaseIterable {
-  case branch
-  case status
-  case history
-  case stash
-  case cache
-}
-
 public struct GitOperationCompletion: Sendable, Codable, Equatable {
   public let refreshDomains: Set<GitOperationRefreshDomain>
 

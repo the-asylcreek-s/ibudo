@@ -13,6 +13,8 @@ typealias WorkspaceTabPaneFocusHandler =
   ActionDispatchResult
 typealias WorkspaceTabFilesSidebarShownHandler =
   @MainActor @Sendable (WorkspaceTabID, ActionContextSnapshot) -> Void
+typealias WorkspaceTabSidebarChangedHandler =
+  @MainActor @Sendable (WorkspaceTabID, ActionContextSnapshot) -> Void
 
 @MainActor
 extension WorkspaceTabActionHandlers {
@@ -21,6 +23,7 @@ extension WorkspaceTabActionHandlers {
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
     onFilesSidebarShown: WorkspaceTabFilesSidebarShownHandler? = nil,
+    onSidebarChanged: WorkspaceTabSidebarChangedHandler? = nil,
     onTabClosed: WorkspaceTabClosedHandler? = nil
   ) -> WorkspaceTabActionHandlers {
     storeBacked(
@@ -29,6 +32,7 @@ extension WorkspaceTabActionHandlers {
       terminalRuntimeRegistry: terminalRuntimeRegistry,
       focusPaneKeyboardOwner: nil,
       onFilesSidebarShown: onFilesSidebarShown,
+      onSidebarChanged: onSidebarChanged,
       onTabClosed: onTabClosed
     )
   }
@@ -40,6 +44,7 @@ extension WorkspaceTabActionHandlers {
     terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
     focusPaneKeyboardOwner: WorkspaceTabPaneFocusHandler? = nil,
     onFilesSidebarShown: WorkspaceTabFilesSidebarShownHandler? = nil,
+    onSidebarChanged: WorkspaceTabSidebarChangedHandler? = nil,
     onTabClosed: WorkspaceTabClosedHandler? = nil
   ) -> WorkspaceTabActionHandlers {
     WorkspaceTabActionHandlers(
@@ -64,23 +69,27 @@ extension WorkspaceTabActionHandlers {
       toggleSnippetsSidebarAvailability: { _, _ in .available },
       toggleSnippetsSidebar: toggleSnippetsSidebarHandler(
         storeProvider,
-        storeProviderForContext: storeProviderForContext
+        storeProviderForContext: storeProviderForContext,
+        onSidebarChanged: onSidebarChanged
       ),
       toggleFilesSidebarAvailability: { _, _ in .available },
       toggleFilesSidebar: toggleFilesSidebarHandler(
         storeProvider,
         storeProviderForContext: storeProviderForContext,
-        onFilesSidebarShown: onFilesSidebarShown
+        onFilesSidebarShown: onFilesSidebarShown,
+        onSidebarChanged: onSidebarChanged
       ),
       toggleGitSidebarAvailability: { _, _ in .available },
       toggleGitSidebar: toggleGitSidebarHandler(
         storeProvider,
-        storeProviderForContext: storeProviderForContext
+        storeProviderForContext: storeProviderForContext,
+        onSidebarChanged: onSidebarChanged
       ),
       toggleSSHSidebarAvailability: { _, _ in .available },
       toggleSSHSidebar: toggleSSHSidebarHandler(
         storeProvider,
-        storeProviderForContext: storeProviderForContext
+        storeProviderForContext: storeProviderForContext,
+        onSidebarChanged: onSidebarChanged
       )
     )
   }
@@ -260,7 +269,8 @@ extension WorkspaceTabActionHandlers {
 
   private static func toggleSnippetsSidebarHandler(
     _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
-    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?
+    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
+    onSidebarChanged: WorkspaceTabSidebarChangedHandler?
   ) -> ActionHandler {
     { request, context, _ in
       guard Thread.isMainThread else {
@@ -274,7 +284,11 @@ extension WorkspaceTabActionHandlers {
           context: context
         )
         let tabID = context.workspaceTab?.id ?? store.selectedTabID
+        let previousSidebarState = store.tabs.first { $0.id == tabID }?.sidebarState
         store.toggleSidebarMode(.snippets, for: tabID)
+        if store.tabs.first(where: { $0.id == tabID })?.sidebarState != previousSidebarState {
+          onSidebarChanged?(tabID, context)
+        }
         return succeeded(request.id)
       }
     }
@@ -283,7 +297,8 @@ extension WorkspaceTabActionHandlers {
   private static func toggleFilesSidebarHandler(
     _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
     storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
-    onFilesSidebarShown: WorkspaceTabFilesSidebarShownHandler?
+    onFilesSidebarShown: WorkspaceTabFilesSidebarShownHandler?,
+    onSidebarChanged: WorkspaceTabSidebarChangedHandler?
   ) -> ActionHandler {
     { request, context, _ in
       guard Thread.isMainThread else {
@@ -300,6 +315,9 @@ extension WorkspaceTabActionHandlers {
         let previousSidebarState = store.tabs.first { $0.id == tabID }?.sidebarState
         store.toggleSidebarMode(.files, for: tabID)
         let currentSidebarState = store.tabs.first { $0.id == tabID }?.sidebarState
+        if previousSidebarState != currentSidebarState {
+          onSidebarChanged?(tabID, context)
+        }
         if currentSidebarState?.activeMode == .files,
           currentSidebarState?.isVisible == true,
           previousSidebarState != currentSidebarState
@@ -313,7 +331,8 @@ extension WorkspaceTabActionHandlers {
 
   private static func toggleGitSidebarHandler(
     _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
-    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?
+    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
+    onSidebarChanged: WorkspaceTabSidebarChangedHandler?
   ) -> ActionHandler {
     { request, context, _ in
       guard Thread.isMainThread else {
@@ -327,7 +346,11 @@ extension WorkspaceTabActionHandlers {
           context: context
         )
         let tabID = context.workspaceTab?.id ?? store.selectedTabID
+        let previousSidebarState = store.tabs.first { $0.id == tabID }?.sidebarState
         store.toggleSidebarMode(.git, for: tabID)
+        if store.tabs.first(where: { $0.id == tabID })?.sidebarState != previousSidebarState {
+          onSidebarChanged?(tabID, context)
+        }
         return succeeded(request.id)
       }
     }
@@ -335,7 +358,8 @@ extension WorkspaceTabActionHandlers {
 
   private static func toggleSSHSidebarHandler(
     _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
-    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?
+    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
+    onSidebarChanged: WorkspaceTabSidebarChangedHandler?
   ) -> ActionHandler {
     { request, context, _ in
       guard Thread.isMainThread else {
@@ -349,7 +373,11 @@ extension WorkspaceTabActionHandlers {
           context: context
         )
         let tabID = context.workspaceTab?.id ?? store.selectedTabID
+        let previousSidebarState = store.tabs.first { $0.id == tabID }?.sidebarState
         store.toggleSidebarMode(.ssh, for: tabID)
+        if store.tabs.first(where: { $0.id == tabID })?.sidebarState != previousSidebarState {
+          onSidebarChanged?(tabID, context)
+        }
         return succeeded(request.id)
       }
     }

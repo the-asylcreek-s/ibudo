@@ -78,6 +78,7 @@ final class IbudoRuntime {
     fileTreeRuntimeStore: FileTreeRuntimeStore,
     fileSearchRuntimeStore: FileSearchRuntimeStore,
     gitFocusedRepoRuntimeStore: GitFocusedRepoRuntimeStore,
+    gitRefreshCoordinator: GitRefreshCoordinator,
     fileWatchRefreshCoordinator: FileWatchRefreshCoordinator,
     browserRuntimeStore: BrowserRuntimeStore,
     browserExternalURLOpener: BrowserExternalURLOpener,
@@ -169,6 +170,7 @@ final class IbudoRuntime {
     )
     self.gitRuntimeCoordinator = GitRuntimeCoordinator(
       workspaceStore: workspaceStore, gitFocusedRepoRuntimeStore: gitFocusedRepoRuntimeStore,
+      refreshCoordinator: gitRefreshCoordinator,
       bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
       runtimeTraceRecorder: runtimeTraceRecorder, activityEventStore: activityEventStore
     )
@@ -194,6 +196,7 @@ final class IbudoRuntime {
       fileSearchRuntimeStore: fileSearchRuntimeStore,
       sessionPersistenceCoordinator: sessionPersistenceCoordinator,
       localControlRuntimeIdentity: localControlRuntimeIdentity, workspaceStore: workspaceStore,
+      gitRuntimeCoordinator: gitRuntimeCoordinator,
       diffRuntimeCoordinator: diffRuntimeCoordinator
     )
     self.terminalToolRuntimeReference = terminalReference
@@ -357,6 +360,18 @@ extension IbudoRuntime {
     gitRuntimeCoordinator.scheduleFocusedRepoRuntimeReconcile {
       self.currentActionContextSnapshot()
     }
+  }
+
+  func selectGitPanelTab(_ tab: GitPanelTab, context: ActionContextSnapshot) {
+    guard
+      gitFocusedRepoRuntimeStore.selectPanelTab(
+        tab == .history ? .history : .changes,
+        context: context
+      ) == .succeeded
+    else {
+      return
+    }
+    scheduleGitFocusedRepoRuntimeReconcile()
   }
 
   func openChangesPaneFromFocusedGitContext(

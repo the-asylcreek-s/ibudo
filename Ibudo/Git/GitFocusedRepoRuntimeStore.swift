@@ -13,6 +13,7 @@ final class GitFocusedRepoRuntimeStore {
   @ObservationIgnored private let resolver: GitFocusedRepoRuntimeResolver
   @ObservationIgnored private let cacheLookup: GitFocusedRepoRuntimeCacheLookup
   @ObservationIgnored private let refresher: GitFocusedRepoRuntimeRefresher
+  @ObservationIgnored private let coordinatedRefresh: GitFocusedRepoCoordinatedRefresh?
   @ObservationIgnored private let stageFile: GitFocusedRepoRuntimeFileMutation
   @ObservationIgnored private let unstageFile: GitFocusedRepoRuntimeFileMutation
   @ObservationIgnored private let stageFiles: GitFocusedRepoRuntimeFileBatchMutation
@@ -22,6 +23,10 @@ final class GitFocusedRepoRuntimeStore {
   @ObservationIgnored private let commit: GitFocusedRepoRuntimeCommitMutation
   @ObservationIgnored private let traceRecorder: RuntimeTraceRecorder?
   @ObservationIgnored private let recordActivity: GitFocusedRepoRuntimeActivityRecorder?
+
+  var usesCoordinatedRefresh: Bool {
+    coordinatedRefresh != nil
+  }
 
   init(
     repositoryResolver: GitRepositoryResolver = GitRepositoryResolver(),
@@ -47,6 +52,7 @@ final class GitFocusedRepoRuntimeStore {
         diffSource: request.diffSource
       )
     }
+    self.coordinatedRefresh = nil
     self.stageFile = { request in
       try await repositoryMutationService.stageFile(
         repoRoot: request.repoRoot,
@@ -117,11 +123,13 @@ final class GitFocusedRepoRuntimeStore {
     unstageAll: @escaping GitFocusedRepoRuntimeBulkMutation,
     commit: @escaping GitFocusedRepoRuntimeCommitMutation,
     traceRecorder: RuntimeTraceRecorder?,
-    recordActivity: GitFocusedRepoRuntimeActivityRecorder? = nil
+    recordActivity: GitFocusedRepoRuntimeActivityRecorder? = nil,
+    coordinatedRefresh: GitFocusedRepoCoordinatedRefresh? = nil
   ) {
     self.resolver = resolver
     self.cacheLookup = cacheLookup
     self.refresher = refresher
+    self.coordinatedRefresh = coordinatedRefresh
     self.stageFile = stageFile
     self.unstageFile = unstageFile
     self.stageFiles = stageFiles
@@ -131,6 +139,68 @@ final class GitFocusedRepoRuntimeStore {
     self.commit = commit
     self.traceRecorder = traceRecorder
     self.recordActivity = recordActivity
+  }
+
+  func sidebarDemand(
+    context: ActionContextSnapshot,
+    requiresVisiblePanel: Bool = true
+  ) -> GitRepositoryDemand? {
+    guard !requiresVisiblePanel || context.activePanelMode == .git,
+      let tabID = context.workspaceTab?.id,
+      let model = models[tabID],
+      sourceActionContext(context, matches: model),
+      let resolved = model.state.resolvedContext,
+      let receipt = try? GitSidebarRefreshReceipt(
+        workspaceID: resolved.workspaceID,
+        workspaceTabID: resolved.workspaceTabID,
+        sourcePaneContentID: resolved.sourcePaneContentID,
+        resolvedContextGeneration: resolved.contextGeneration,
+        terminalProviderGeneration: resolved.terminalProviderGeneration,
+        repositoryID: resolved.repositoryID,
+        repoRoot: resolved.repoRoot
+      )
+    else {
+      return nil
+    }
+    return try? GitRepositoryDemand(
+      id: GitRepositoryDemandID("sidebar:\(resolved.workspaceTabID.rawValue)"),
+      repositoryID: resolved.repositoryID,
+      source: .sidebar(receipt)
+    )
+  }
+
+  func publishCoordinatedRefresh(
+    _ result: GitCoalescedRefreshResult,
+    consumerReceipts: Set<GitRefreshConsumerReceipt>
+  ) {
+    guard let outcome = result.outcome else { return }
+    for receipt in consumerReceipts {
+      guard case .sidebar(let sidebar) = receipt,
+        let model = models[sidebar.workspaceTabID]
+      else {
+        continue
+      }
+      model.publishCoordinatedRefresh(
+        outcome,
+        receipt: sidebar,
+        effect: result.request.effect,
+        slices: result.request.requestedSlices
+      )
+    }
+  }
+
+  func sidebarPresentedSlices(context: ActionContextSnapshot)
+    -> Set<GitRepositoryRefreshSlice>
+  {
+    guard let tabID = context.workspaceTab?.id,
+      let model = models[tabID],
+      sourceActionContext(context, matches: model)
+    else {
+      return []
+    }
+    return model.selectedPanelTab == .history
+      ? Set(GitRepositoryRefreshSlice.allCases)
+      : [.workingTree]
   }
 
   func refreshFocusedRepo(context: ActionContextSnapshot) -> GitActionResult {
@@ -290,14 +360,14 @@ final class GitFocusedRepoRuntimeStore {
   func reconcileSelectedTab(
     context: ActionContextSnapshot,
     liveTabIDs: Set<WorkspaceTabID>
-  ) async {
+  ) async -> Bool {
     closeRemovedModels(liveTabIDs: liveTabIDs)
 
     guard
       let workspaceID = context.workspace?.id,
       let workspaceTabID = context.workspaceTab?.id
     else {
-      return
+      return false
     }
 
     let model = model(workspaceID: workspaceID, workspaceTabID: workspaceTabID)
@@ -309,10 +379,10 @@ final class GitFocusedRepoRuntimeStore {
         workspaceID: workspaceID,
         workspaceTabID: workspaceTabID
       )
-      return
+      return false
     }
 
-    await model.retargetAndResolve(target)
+    return await model.retargetAndResolve(target)
   }
 
   private func model(
@@ -328,6 +398,7 @@ final class GitFocusedRepoRuntimeStore {
       resolver: resolver,
       cacheLookup: cacheLookup,
       refresher: refresher,
+      coordinatedRefresh: coordinatedRefresh,
       stageFile: stageFile,
       unstageFile: unstageFile,
       stageFiles: stageFiles,
@@ -411,6 +482,20 @@ final class GitFocusedRepoRuntimeStore {
   ) -> Bool {
     guard
       let repo = actionContext.repo,
+      sourceActionContext(actionContext, matches: model),
+      let context = model.state.resolvedContext,
+      GitRepositoryPath.canonicalRoot(repo.root) == context.repoRoot
+    else {
+      return false
+    }
+    return true
+  }
+
+  private func sourceActionContext(
+    _ actionContext: ActionContextSnapshot,
+    matches model: GitFocusedRepoRuntimeModel
+  ) -> Bool {
+    guard
       let context = model.state.resolvedContext,
       actionContext.workspace?.id == context.workspaceID,
       actionContext.workspaceTab?.id == context.workspaceTabID,
@@ -424,8 +509,7 @@ final class GitFocusedRepoRuntimeStore {
       resolved.remoteCWD == nil,
       resolved.localCWD == context.localCWD,
       resolved.cwdSource == context.cwdSource,
-      resolved.providerGeneration == context.terminalProviderGeneration,
-      GitRepositoryPath.canonicalRoot(repo.root) == context.repoRoot
+      resolved.providerGeneration == context.terminalProviderGeneration
     else {
       return false
     }

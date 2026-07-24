@@ -116,6 +116,7 @@ enum RuntimeLaunchComposition {
       fileTreeRuntimeStore: filesRuntime.previewTree.treeStore,
       fileSearchRuntimeStore: filesRuntime.searchStore,
       gitFocusedRepoRuntimeStore: git.runtimeStore,
+      gitRefreshCoordinator: git.refreshCoordinator,
       fileWatchRefreshCoordinator: filesRuntime.watchCoordinator,
       browserRuntimeStore: browser.runtimeStore,
       browserExternalURLOpener: browser.externalURLOpener,

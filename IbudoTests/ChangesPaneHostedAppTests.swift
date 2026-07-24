@@ -197,15 +197,17 @@ final class ChangesPaneHostedAppTests: XCTestCase {
       },
       acquireDiff: diffService.acquire,
       mutateFile: { action, operationID, _ in
+        let completion: GitOperationCompletion
         switch action.operation {
         case .stage:
-          _ = try await mutationService.stageFile(
+          completion = try await mutationService.stageFile(
             repoRoot: action.repoRoot, file: action.status, operationID: operationID)
         case .unstage:
-          _ = try await mutationService.unstageFile(
+          completion = try await mutationService.unstageFile(
             repoRoot: action.repoRoot, file: action.status, operationID: operationID)
         }
         await MainActor.run { mutations.record(action.operation, repoRoot: action.repoRoot) }
+        return completion
       })
   }
 

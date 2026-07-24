@@ -166,6 +166,7 @@ public struct GitRepositoryStoreModel: Sendable, Codable, Equatable {
   public let workingTreeRefresh: GitRepositorySliceRefreshState
   public let historyRefresh: GitRepositorySliceRefreshState
   public let stashRefresh: GitRepositorySliceRefreshState
+  public let invalidatedSlices: Set<GitRepositoryRefreshSlice>
 
   public init(
     repoRoot: String,
@@ -178,7 +179,8 @@ public struct GitRepositoryStoreModel: Sendable, Codable, Equatable {
     lastError: GitContractError? = nil,
     workingTreeRefresh: GitRepositorySliceRefreshState = GitRepositorySliceRefreshState(),
     historyRefresh: GitRepositorySliceRefreshState = GitRepositorySliceRefreshState(),
-    stashRefresh: GitRepositorySliceRefreshState = GitRepositorySliceRefreshState()
+    stashRefresh: GitRepositorySliceRefreshState = GitRepositorySliceRefreshState(),
+    invalidatedSlices: Set<GitRepositoryRefreshSlice> = []
   ) {
     self.repoRoot = repoRoot
     self.currentSnapshot = currentSnapshot
@@ -191,6 +193,7 @@ public struct GitRepositoryStoreModel: Sendable, Codable, Equatable {
     self.workingTreeRefresh = workingTreeRefresh
     self.historyRefresh = historyRefresh
     self.stashRefresh = stashRefresh
+    self.invalidatedSlices = invalidatedSlices
   }
 
   public func refreshState(for slice: GitRepositoryRefreshSlice) -> GitRepositorySliceRefreshState {
@@ -304,7 +307,8 @@ public actor GitRepositoryStore {
       lastError: existing.lastError,
       workingTreeRefresh: workingTreeRefresh,
       historyRefresh: historyRefresh,
-      stashRefresh: stashRefresh
+      stashRefresh: stashRefresh,
+      invalidatedSlices: existing.invalidatedSlices
     )
 
     return GitRefreshRequest(
@@ -323,7 +327,25 @@ public actor GitRepositoryStore {
   public func completeRefresh(
     request: GitRefreshRequest,
     result: Result<GitRepositorySnapshot, GitContractError>,
-    slices: Set<GitRepositoryRefreshSlice> = Set(GitRepositoryRefreshSlice.allCases)
+    slices: Set<GitRepositoryRefreshSlice> = Set(GitRepositoryRefreshSlice.allCases),
+    ownershipLease: GitRefreshOwnershipLease? = nil
+  ) -> GitRepositoryRefreshOutcome {
+    guard let ownershipLease else {
+      return completeRefreshAccepted(request: request, result: result, slices: slices)
+    }
+    return ownershipLease.withValidAccess {
+      completeRefreshAccepted(request: request, result: result, slices: slices)
+    } ?? completeRefreshAccepted(
+      request: request,
+      result: .failure(Self.cancelledError(repoRoot: request.repoRoot)),
+      slices: slices
+    )
+  }
+
+  private func completeRefreshAccepted(
+    request: GitRefreshRequest,
+    result: Result<GitRepositorySnapshot, GitContractError>,
+    slices: Set<GitRepositoryRefreshSlice>
   ) -> GitRepositoryRefreshOutcome {
     let normalizedRoot = Self.normalizedRepoRoot(request.repoRoot)
     guard var model = modelsByRoot[normalizedRoot] else {
@@ -381,7 +403,8 @@ public actor GitRepositoryStore {
         historyRefresh: slices.contains(.history)
           ? model.historyRefresh.recordingSuccess(at: now) : model.historyRefresh,
         stashRefresh: slices.contains(.stash)
-          ? model.stashRefresh.recordingSuccess(at: now) : model.stashRefresh
+          ? model.stashRefresh.recordingSuccess(at: now) : model.stashRefresh,
+        invalidatedSlices: model.invalidatedSlices.subtracting(slices)
       )
       modelsByRoot[normalizedRoot] = model
       successfulRefreshGenerationByRoot[normalizedRoot] = max(
@@ -420,7 +443,8 @@ public actor GitRepositoryStore {
         historyRefresh: slices.contains(.history)
           ? model.historyRefresh.recordingFailure(error, at: now) : model.historyRefresh,
         stashRefresh: slices.contains(.stash)
-          ? model.stashRefresh.recordingFailure(error, at: now) : model.stashRefresh
+          ? model.stashRefresh.recordingFailure(error, at: now) : model.stashRefresh,
+        invalidatedSlices: model.invalidatedSlices
       )
       modelsByRoot[normalizedRoot] = model
       resumeSuccessfulSnapshotWaiters(for: normalizedRoot)
@@ -434,6 +458,28 @@ public actor GitRepositoryStore {
 
   public func models() -> [GitRepositoryStoreModel] {
     modelsByRoot.keys.sorted().compactMap { modelsByRoot[$0] }
+  }
+
+  public func invalidate(
+    slices: Set<GitRepositoryRefreshSlice>,
+    repoRoot: String
+  ) {
+    guard slices.isEmpty == false else { return }
+    let normalizedRoot = Self.normalizedRepoRoot(repoRoot)
+    let existing = modelsByRoot[normalizedRoot] ?? Self.initialModel(repoRoot: normalizedRoot)
+    modelsByRoot[normalizedRoot] = Self.copying(
+      existing,
+      invalidatedSlices: existing.invalidatedSlices.union(slices)
+    )
+  }
+
+  public func materializedSlices(
+    for repoRoot: String
+  ) -> Set<GitRepositoryRefreshSlice> {
+    guard let model = modelsByRoot[Self.normalizedRepoRoot(repoRoot)] else { return [] }
+    return Set(GitRepositoryRefreshSlice.allCases.filter {
+      model.refreshState(for: $0).hasSuccessfulValue
+    })
   }
 
   func successfulSnapshotAfterSupersededRefresh(
@@ -480,7 +526,8 @@ public actor GitRepositoryStore {
       lastError: existing.lastError,
       workingTreeRefresh: existing.workingTreeRefresh,
       historyRefresh: existing.historyRefresh,
-      stashRefresh: existing.stashRefresh
+      stashRefresh: existing.stashRefresh,
+      invalidatedSlices: existing.invalidatedSlices
     )
   }
 
@@ -507,7 +554,8 @@ public actor GitRepositoryStore {
       lastError: existing.lastError,
       workingTreeRefresh: existing.workingTreeRefresh,
       historyRefresh: existing.historyRefresh,
-      stashRefresh: existing.stashRefresh
+      stashRefresh: existing.stashRefresh,
+      invalidatedSlices: existing.invalidatedSlices
     )
   }
 
@@ -527,7 +575,8 @@ public actor GitRepositoryStore {
       lastError: model.lastError,
       workingTreeRefresh: model.workingTreeRefresh,
       historyRefresh: model.historyRefresh,
-      stashRefresh: model.stashRefresh
+      stashRefresh: model.stashRefresh,
+      invalidatedSlices: model.invalidatedSlices
     )
   }
 
@@ -582,6 +631,26 @@ public actor GitRepositoryStore {
       availability: GitRepositoryAvailability(state: .unavailable)
     )
     return GitRepositoryStoreModel(repoRoot: repoRoot, currentSnapshot: snapshot)
+  }
+
+  private static func copying(
+    _ model: GitRepositoryStoreModel,
+    invalidatedSlices: Set<GitRepositoryRefreshSlice>
+  ) -> GitRepositoryStoreModel {
+    GitRepositoryStoreModel(
+      repoRoot: model.repoRoot,
+      currentSnapshot: model.currentSnapshot,
+      lastKnownGoodSnapshot: model.lastKnownGoodSnapshot,
+      freshness: model.freshness,
+      refreshGeneration: model.refreshGeneration,
+      pendingRefreshes: model.pendingRefreshes,
+      pendingOperations: model.pendingOperations,
+      lastError: model.lastError,
+      workingTreeRefresh: model.workingTreeRefresh,
+      historyRefresh: model.historyRefresh,
+      stashRefresh: model.stashRefresh,
+      invalidatedSlices: invalidatedSlices
+    )
   }
 
   private static func normalizedRepoRoot(_ repoRoot: String) -> String {
@@ -654,6 +723,17 @@ public actor GitRepositoryStore {
     case .commandFailed, .parseFailed, .timeout, .cancelled, .staleResult, .operationBusy:
       return false
     }
+  }
+
+  private static func cancelledError(repoRoot: String) -> GitContractError {
+    GitContractError(
+      code: .cancelled,
+      repoRoot: repoRoot,
+      operationFamily: .refresh,
+      diagnosticCode: "git_refresh_ownership_cancelled",
+      retrySuitability: .retryable,
+      message: "Git repository refresh ownership was cancelled."
+    )
   }
 }
 

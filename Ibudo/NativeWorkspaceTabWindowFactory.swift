@@ -345,10 +345,7 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
         let context = currentActionContext()
         switch interaction {
         case .selectTab(let tab):
-          _ = request.runtime.gitFocusedRepoRuntimeStore.selectPanelTab(
-            tab == .history ? .history : .changes,
-            context: context
-          )
+          request.runtime.selectGitPanelTab(tab, context: context)
         case .selectPath(let path):
           _ = request.runtime.gitFocusedRepoRuntimeStore.selectPanelPath(path, context: context)
         case .setExpandedNodeIDs(let nodeIDs):

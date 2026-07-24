@@ -73,7 +73,7 @@ enum GitFocusedRepoMutationPreparation {
 }
 
 enum GitFocusedRepoMutationExecution {
-  case succeeded
+  case succeeded(GitOperationCompletion)
   case failed(GitContractError)
 }
 
@@ -102,6 +102,15 @@ enum GitFocusedRepoMutation {
     case .fileBatch(let mutation): mutation.operationID
     case .bulk(let mutation): mutation.operationID
     case .commit(let mutation): mutation.operationID
+    }
+  }
+
+  var operationFamily: GitOperationFamily {
+    switch self {
+    case .file(let mutation): mutation.operation == .stage ? .stage : .unstage
+    case .fileBatch(let mutation): mutation.operation == .stage ? .stage : .unstage
+    case .bulk(let mutation): mutation.operation == .stage ? .stage : .unstage
+    case .commit: .commit
     }
   }
 
@@ -410,9 +419,10 @@ final class GitFocusedRepoMutationCoordinator {
 
   func execute(_ mutation: GitFocusedRepoMutation) async -> GitFocusedRepoMutationExecution {
     do {
+      let completion: GitOperationCompletion
       switch mutation {
       case .file(let mutation):
-        _ = try await fileAdapter(for: mutation.operation)(
+        completion = try await fileAdapter(for: mutation.operation)(
           GitFocusedRepoRuntimeFileMutationRequest(
             repoRoot: mutation.context.repoRoot,
             file: mutation.row,
@@ -421,7 +431,7 @@ final class GitFocusedRepoMutationCoordinator {
           )
         )
       case .fileBatch(let mutation):
-        _ = try await fileBatchAdapter(for: mutation.operation)(
+        completion = try await fileBatchAdapter(for: mutation.operation)(
           GitFocusedRepoRuntimeFileBatchMutationRequest(
             repoRoot: mutation.context.repoRoot,
             files: mutation.rows,
@@ -430,7 +440,7 @@ final class GitFocusedRepoMutationCoordinator {
           )
         )
       case .bulk(let mutation):
-        _ = try await bulkAdapter(for: mutation.operation)(
+        completion = try await bulkAdapter(for: mutation.operation)(
           GitFocusedRepoRuntimeBulkMutationRequest(
             repoRoot: mutation.context.repoRoot,
             operationID: mutation.operationID,
@@ -438,7 +448,7 @@ final class GitFocusedRepoMutationCoordinator {
           )
         )
       case .commit(let mutation):
-        _ = try await commit(
+        completion = try await commit(
           GitFocusedRepoRuntimeCommitRequest(
             repoRoot: mutation.context.repoRoot,
             message: mutation.message,
@@ -447,7 +457,7 @@ final class GitFocusedRepoMutationCoordinator {
           )
         )
       }
-      return .succeeded
+      return .succeeded(completion)
     } catch {
       return .failed(contractError(error, for: mutation))
     }
@@ -754,18 +764,22 @@ extension GitFocusedRepoRuntimeModel {
       return
     }
     let execution = await mutationCoordinator.execute(mutation)
-    guard mutationIsCurrent(mutation) else {
-      publishStaleMutation(mutation)
-      return
-    }
     switch execution {
-    case .succeeded:
-      publishSuccessfulMutation(mutation)
-      await refreshAfterMutation(mutation)
+    case .succeeded(let completion):
+      if mutationIsCurrent(mutation) {
+        publishSuccessfulMutation(mutation)
+      } else {
+        publishStaleMutation(mutation)
+      }
+      await refreshAfterMutation(mutation, completion: completion)
       mutationCoordinator.finish(mutation)
     case .failed(let error):
       mutationCoordinator.finish(mutation)
-      publishFailedMutation(mutation, error: error)
+      if mutationIsCurrent(mutation) {
+        publishFailedMutation(mutation, error: error)
+      } else {
+        publishStaleMutation(mutation)
+      }
     }
   }
 }

@@ -490,6 +490,7 @@ targets:
           - RuntimeLaunchBootstrapChangesPaneTests+Diagnostics.swift
           - RuntimeLaunchBootstrapChangesPaneTests+Loading.swift
           - RuntimeLaunchBootstrapChangesPaneTests+Recovery.swift
+          - RuntimeLaunchBootstrapChangesPaneTests+SharedRefresh.swift
           - RuntimeLaunchBootstrapChangesPaneTests+StateSynchronization.swift
           - RuntimeLaunchBootstrapChangesPaneCompositionTests.swift
           - SSHSecretInsertionPrivacyAcceptanceTests.swift
@@ -497,6 +498,9 @@ targets:
           - SSHSecretInsertionSignedHostAcceptanceTests.swift
           - SSHSecretInsertionEvidenceRuntimeFixture.swift
           - FileWatchProductionSmokeTests.swift
+          - GitRepositoryWatchProductionSmokeTests.swift
+          - GitRefreshCoordinatorTests.swift
+          - GitRefreshCoordinatorTests+WatchLifecycle.swift
           - FileWatchRefreshCoordinatorTests.swift
           - FileWatchRefreshCoordinatorTests+LifecycleDiagnostics.swift
           - FileWatchRefreshCoordinatorTests+PreviewWatching.swift
@@ -548,6 +552,9 @@ targets:
           - RuntimeLaunchBootstrapGitContextTests+RefreshAndPanel.swift
           - RuntimeLaunchBootstrapGitContextTests+StaleResultsAndFailures.swift
           - RuntimeLaunchBootstrapGitContextTests+Support.swift
+          - RuntimeLaunchBootstrapGitRefreshRuntimeTests.swift
+          - RuntimeLaunchBootstrapGitRefreshRuntimeTests+Diagnostics.swift
+          - RuntimeLaunchBootstrapGitMutationLifetimeTests.swift
           - RuntimeLaunchBootstrapDiffRendererTests.swift
           - RuntimeLaunchBootstrapDiffRendererTests+RestoreHints.swift
           - DiffRendererHostedAppTests.swift
@@ -749,11 +756,15 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+RefreshAndPanel.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+StaleResultsAndFailures.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+Support.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitRefreshRuntimeTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitRefreshRuntimeTests+Diagnostics.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitMutationLifetimeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitChangesIdentityTests.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Diagnostics.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Loading.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Recovery.swift
+      - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+SharedRefresh.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+StateSynchronization.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneCompositionTests.swift
       - IbudoTests/DiffRendererNativeHostTests.swift
@@ -829,6 +840,9 @@ targets:
       - IbudoTests/DiffRendererBridgeWebKitTests.swift
       - IbudoTests/DiffRendererChangesHostedWebKitTests.swift
       - IbudoTests/DiffRendererTreesWebKitTests.swift
+      - IbudoTests/GitRepositoryWatchProductionSmokeTests.swift
+      - IbudoTests/GitRefreshCoordinatorTests.swift
+      - IbudoTests/GitRefreshCoordinatorTests+WatchLifecycle.swift
       - path: IbudoWebAssets/DiffRenderer/web/build
         name: DiffRenderer
         type: folder
@@ -1108,6 +1122,8 @@ schemes:
           - test
     test:
       config: Debug
+      environmentVariables:
+        IBUDO_REAL_FILE_WATCHER_SMOKE: "$(IBUDO_REAL_FILE_WATCHER_SMOKE)"
       targets:
         - name: IbudoComponentTests
           parallelizable: false

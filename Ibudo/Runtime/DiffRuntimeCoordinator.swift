@@ -5,6 +5,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiffRuntime
 import IbudoPaneRuntime
+import IbudoServices
 import SwiftUI
 
 @MainActor
@@ -125,7 +126,7 @@ final class DiffRuntimePaneModel: ObservableObject {
 }
 
 @MainActor
-final class DiffRuntimeCoordinator {
+final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
   typealias DocumentProviderFactory =
     @MainActor (ChangesPaneContext) -> any DiffDocumentProviding
 
@@ -137,6 +138,7 @@ final class DiffRuntimeCoordinator {
   private let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry?
   private var models: [PaneContentID: DiffRuntimePaneModel] = [:]
   private var changesModels: [PaneContentID: ChangesPaneRuntimeModel] = [:]
+  private var visibleChangesPaneIDs: Set<PaneContentID> = []
   private var pendingChangesFileActivations: [PaneContentID: [String]] = [:]
   private var isTerminating = false
 
@@ -154,6 +156,7 @@ final class DiffRuntimeCoordinator {
     self.changesRuntimeDependencies = changesRuntimeDependencies
     self.sessionPersistenceCoordinator = sessionPersistenceCoordinator
     self.bonsplitWorkspaceTabSurfaceRegistry = bonsplitWorkspaceTabSurfaceRegistry
+    changesRuntimeDependencies?.sharedRefreshBridge?.bind(self)
   }
 
   convenience init(
@@ -179,6 +182,7 @@ final class DiffRuntimeCoordinator {
         let model = self.changesModel(for: request.paneContentID, context: context)
         model.handle.setPaneFocusClaim { claimPaneFocus(request.paneContentID) }
         model.handle.setVisible(request.isVisible)
+        self.setChangesPaneVisible(request.isVisible, paneID: request.paneContentID)
         model.load()
         return AnyView(
           ChangesRuntimePaneBridge(
@@ -186,6 +190,9 @@ final class DiffRuntimeCoordinator {
             isVisible: request.isVisible,
             isKeyboardFocused: request.isKeyboardFocused,
             keyboardFocusRevision: request.keyboardFocusRevision,
+            setRuntimeVisible: { [weak self] isVisible in
+              self?.setChangesPaneVisible(isVisible, paneID: request.paneContentID)
+            },
             claimPaneFocus: { claimPaneFocus(request.paneContentID) }))
       }
       let model = self.model(for: request.paneContentID, context: context)
@@ -206,6 +213,8 @@ final class DiffRuntimeCoordinator {
   func releaseRuntime(for paneID: PaneContentID) {
     models.removeValue(forKey: paneID)?.cancel()
     changesModels.removeValue(forKey: paneID)?.cancel()
+    visibleChangesPaneIDs.remove(paneID)
+    scheduleChangesDemandReconcile()
     pendingChangesFileActivations.removeValue(forKey: paneID)
     Task { @MainActor in await runtimeStore.releaseHandle(for: paneID.rawValue) }
   }
@@ -231,7 +240,9 @@ final class DiffRuntimeCoordinator {
     models.removeAll()
     changesModels.values.forEach { $0.cancel() }
     changesModels.removeAll()
+    visibleChangesPaneIDs.removeAll()
     pendingChangesFileActivations.removeAll()
+    await reconcileChangesDemands()
     await runtimeStore.releaseAll()
   }
 
@@ -262,7 +273,9 @@ final class DiffRuntimeCoordinator {
     isTerminating = true
     models.values.forEach { $0.cancel() }
     changesModels.values.forEach { $0.cancel() }
+    visibleChangesPaneIDs.removeAll()
     pendingChangesFileActivations.removeAll()
+    scheduleChangesDemandReconcile()
   }
 
   func state(for paneID: PaneContentID) -> DiffRuntimePaneModel.State? {
@@ -408,6 +421,92 @@ final class DiffRuntimeCoordinator {
     return model
   }
 
+  private func setChangesPaneVisible(_ isVisible: Bool, paneID: PaneContentID) {
+    guard let model = changesModels[paneID] else { return }
+    let wasVisible = visibleChangesPaneIDs.contains(paneID)
+    guard wasVisible != isVisible else { return }
+    if isVisible {
+      visibleChangesPaneIDs.insert(paneID)
+    } else {
+      visibleChangesPaneIDs.remove(paneID)
+    }
+    model.setSharedVisibility(isVisible)
+    scheduleChangesDemandReconcile()
+  }
+
+  private func scheduleChangesDemandReconcile() {
+    Task { @MainActor [weak self] in
+      await self?.reconcileChangesDemands()
+    }
+  }
+
+  private func reconcileChangesDemands(catchUp: Bool = true) async {
+    guard let reconcileSharedDemands = changesRuntimeDependencies?.reconcileSharedDemands else {
+      return
+    }
+    let demands = Set(
+      visibleChangesPaneIDs.compactMap { changesModels[$0]?.sharedRefreshDemand }
+    )
+    await reconcileSharedDemands(demands, catchUp)
+  }
+
+  func requestSharedRefresh(
+    for paneID: PaneContentID,
+    trigger: GitRepositoryRefreshTrigger
+  ) {
+    guard let model = changesModels[paneID], model.isVisible else { return }
+    model.prepareSharedAcquisition()
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      await reconcileChangesDemands(catchUp: false)
+      guard let demand = model.sharedRefreshDemand,
+        let submitSharedRefresh = changesRuntimeDependencies?.submitSharedRefresh
+      else { return }
+      await submitSharedRefresh(
+        demand.repositoryID,
+        GitRepositoryRefreshEffect(
+          repositorySlices: [.workingTree],
+          invalidatesActiveDiffs: true,
+          triggers: [trigger],
+          requestCount: 1)
+      )
+    }
+  }
+
+  func prepareForSharedMutation(
+    repositoryID: GitRepositoryID,
+    effect: GitRepositoryRefreshEffect
+  ) async {
+    guard effect.repositorySlices.contains(.workingTree) else { return }
+    for model in changesModels.values
+    where model.isVisible && model.sharedRefreshDemand?.repositoryID == repositoryID {
+      model.prepareSharedAcquisition()
+    }
+    await reconcileChangesDemands(catchUp: false)
+  }
+
+  func publishSharedRefresh(
+    _ result: GitCoalescedRefreshResult,
+    receipts: Set<GitRefreshConsumerReceipt>
+  ) {
+    guard result.request.requestedSlices.contains(.workingTree) else { return }
+    let trigger =
+      result.request.effect.triggers.contains(.mutation)
+      ? GitRepositoryRefreshTrigger.mutation
+      : result.request.effect.triggers.contains(.manual)
+        ? .manual
+        : result.request.effect.triggers.contains(.watcher) ? .watcher : .context
+    for receipt in receipts {
+      guard case .changesPane(let changesReceipt) = receipt else { continue }
+      changesModels[changesReceipt.paneContentID]?.acceptSharedRefresh(
+        result.outcome,
+        receipt: changesReceipt,
+        slices: result.request.requestedSlices,
+        trigger: trigger
+      )
+    }
+  }
+
   private func persist(context: ChangesPaneContext, for paneID: PaneContentID) {
     guard let owner = workspaceStore.workspace(containingPaneContentID: paneID),
       let tabID = owner.workspaceTabID,
@@ -435,8 +534,10 @@ final class DiffRuntimeCoordinator {
     }
     for paneID in Set(changesModels.keys).subtracting(livePaneIDs) {
       changesModels.removeValue(forKey: paneID)?.cancel()
+      visibleChangesPaneIDs.remove(paneID)
       pendingChangesFileActivations.removeValue(forKey: paneID)
     }
+    await reconcileChangesDemands()
     await runtimeStore.reconcile(livePaneIDs: Set(livePaneIDs.map(\.rawValue)))
   }
 
@@ -523,6 +624,7 @@ private struct ChangesRuntimePaneBridge: View {
   let isVisible: Bool
   let isKeyboardFocused: Bool
   let keyboardFocusRevision: UInt64
+  let setRuntimeVisible: @MainActor (Bool) -> Void
   let claimPaneFocus: @MainActor () -> Bool
 
   var body: some View {
@@ -547,8 +649,14 @@ private struct ChangesRuntimePaneBridge: View {
           attachmentDidChange: model.handle.attachmentDidChange)
       }
     }
-    .onAppear { model.handle.setVisible(isVisible) }
-    .onDisappear { model.handle.setVisible(false) }
+    .onAppear {
+      model.handle.setVisible(isVisible)
+      setRuntimeVisible(isVisible)
+    }
+    .onDisappear {
+      model.handle.setVisible(false)
+      setRuntimeVisible(false)
+    }
   }
 }
 

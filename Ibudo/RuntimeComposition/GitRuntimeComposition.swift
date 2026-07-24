@@ -5,6 +5,7 @@ import IbudoServices
 @MainActor
 struct GitRuntimeAssembly {
   let runtimeStore: GitFocusedRepoRuntimeStore
+  let refreshCoordinator: GitRefreshCoordinator
   let changesRuntimeDependencies: ChangesPaneRuntimeDependencies
 }
 
@@ -23,6 +24,36 @@ enum GitRuntimeComposition {
     let mutationService = GitRepositoryMutationService(operationQueue: operationQueue)
     let diffService = GitChangesDiffService()
     let traceRecorder = foundation.traceRecorder
+    let refreshDiagnostics = GitRefreshDiagnostics(
+      traceRecorder: traceRecorder,
+      recordActivity: { activity in
+        _ = try? foundation.activityEventStore.append(
+          GitRuntimeComposition.activityDraft(for: activity)
+        )
+      }
+    )
+    let coordinatorReference = GitRefreshCoordinatorReference()
+    let changesRefreshBridge = ChangesPaneSharedRefreshBridge()
+    let coordinatedRefresh: GitFocusedRepoCoordinatedRefresh?
+    if inputs.repositoryRefresh == nil {
+      coordinatedRefresh = { repositoryID, effect in
+        guard let coordinator = coordinatorReference.coordinator else { return }
+        if effect.triggers.contains(.mutation),
+          effect.repositorySlices.contains(.workingTree)
+        {
+          await changesRefreshBridge.prepareForMutation(
+            repositoryID: repositoryID,
+            effect: effect
+          )
+        }
+        await coordinator.submitImmediate(
+          repositoryID: repositoryID,
+          effect: effect
+        )
+      }
+    } else {
+      coordinatedRefresh = nil
+    }
 
     let changesRuntimeDependencies = ChangesPaneRuntimeDependencies(
       refreshStatus: { repoRoot, operationID in
@@ -43,20 +74,45 @@ enum GitRuntimeComposition {
         try await diffService.acquireFile(request, path: path)
       },
       mutateFile: { action, operationID, requestID in
+        let request = GitFocusedRepoRuntimeFileMutationRequest(
+          repoRoot: action.repoRoot,
+          file: action.status,
+          operationID: operationID,
+          requestID: requestID
+        )
         switch action.operation {
         case .stage:
-          _ = try await mutationService.stageFile(
+          if let stageFile = inputs.stageFile {
+            return try await stageFile(request)
+          }
+          return try await mutationService.stageFile(
             repoRoot: action.repoRoot,
             file: action.status,
             operationID: operationID,
             requestID: requestID)
         case .unstage:
-          _ = try await mutationService.unstageFile(
+          if let unstageFile = inputs.unstageFile {
+            return try await unstageFile(request)
+          }
+          return try await mutationService.unstageFile(
             repoRoot: action.repoRoot,
             file: action.status,
             operationID: operationID,
             requestID: requestID)
         }
+      },
+      sharedRefreshBridge: changesRefreshBridge,
+      reconcileSharedDemands: { demands, catchUp in
+        await coordinatorReference.coordinator?.reconcileChangesPaneDemands(
+          demands,
+          catchUp: catchUp
+        )
+      },
+      submitSharedRefresh: { repositoryID, effect in
+        await coordinatorReference.coordinator?.submitImmediate(
+          repositoryID: repositoryID,
+          effect: effect
+        )
       },
       copyText: presentation.pasteboardCopyResult,
       recordFileActionFailure: {
@@ -98,96 +154,251 @@ enum GitRuntimeComposition {
         }
       })
 
-    return GitRuntimeAssembly(
-      runtimeStore: GitFocusedRepoRuntimeStore(
-        resolver: inputs.focusedRepoResolver
-          ?? { path, requestID in
-            await GitRepositoryResolver().resolve(path: path, requestID: requestID)
-          },
-        cacheLookup: inputs.repositoryCacheLookup
-          ?? { repoRoot in await repositoryStore.model(for: repoRoot) },
-        refresher: inputs.repositoryRefresh
-          ?? { request in
-            await refreshService.refresh(
-              repoRoot: request.repoRoot,
-              slices: request.slices,
-              operationID: request.operationID,
-              workspaceID: request.workspaceID,
-              workspaceTabID: request.workspaceTabID,
-              paneContentID: request.sourcePaneContentID,
-              panelMode: request.panelMode.rawValue,
-              diffSource: request.diffSource
-            )
-          },
-        stageFile: inputs.stageFile
-          ?? { request in
-            try await mutationService.stageFile(
-              repoRoot: request.repoRoot,
-              file: request.file,
-              operationID: request.operationID,
-              requestID: request.requestID
-            )
-          },
-        unstageFile: inputs.unstageFile
-          ?? { request in
-            try await mutationService.unstageFile(
-              repoRoot: request.repoRoot,
-              file: request.file,
-              operationID: request.operationID,
-              requestID: request.requestID
-            )
-          },
-        stageFiles: inputs.stageFiles
-          ?? { request in
-            try await mutationService.stageFiles(
-              repoRoot: request.repoRoot,
-              files: request.files,
-              operationID: request.operationID,
-              requestID: request.requestID
-            )
-          },
-        unstageFiles: inputs.unstageFiles
-          ?? { request in
-            try await mutationService.unstageFiles(
-              repoRoot: request.repoRoot,
-              files: request.files,
-              operationID: request.operationID,
-              requestID: request.requestID
-            )
-          },
-        stageAll: inputs.stageAll
-          ?? { request in
-            try await mutationService.stageAll(
-              repoRoot: request.repoRoot,
-              operationID: request.operationID,
-              requestID: request.requestID
-            )
-          },
-        unstageAll: inputs.unstageAll
-          ?? { request in
-            try await mutationService.unstageAll(
-              repoRoot: request.repoRoot,
-              operationID: request.operationID,
-              requestID: request.requestID
-            )
-          },
-        commit: inputs.commit
-          ?? { request in
-            try await mutationService.commit(
-              repoRoot: request.repoRoot,
-              message: request.message,
-              operationID: request.operationID,
-              requestID: request.requestID
-            )
-          },
-        traceRecorder: foundation.traceRecorder,
-        recordActivity: { draft in
-          _ = try? foundation.activityEventStore.append(draft)
+    let runtimeStore = GitFocusedRepoRuntimeStore(
+      resolver: inputs.focusedRepoResolver
+        ?? { path, requestID in
+          await GitRepositoryResolver().resolve(path: path, requestID: requestID)
+        },
+      cacheLookup: inputs.repositoryCacheLookup
+        ?? { repoRoot in await repositoryStore.model(for: repoRoot) },
+      refresher: inputs.repositoryRefresh
+        ?? { request in
+          await refreshService.refresh(
+            repoRoot: request.repoRoot,
+            slices: request.slices,
+            operationID: request.operationID,
+            workspaceID: request.workspaceID,
+            workspaceTabID: request.workspaceTabID,
+            paneContentID: request.sourcePaneContentID,
+            panelMode: request.panelMode.rawValue,
+            diffSource: request.diffSource
+          )
+        },
+      stageFile: inputs.stageFile
+        ?? { request in
+          try await mutationService.stageFile(
+            repoRoot: request.repoRoot,
+            file: request.file,
+            operationID: request.operationID,
+            requestID: request.requestID
+          )
+        },
+      unstageFile: inputs.unstageFile
+        ?? { request in
+          try await mutationService.unstageFile(
+            repoRoot: request.repoRoot,
+            file: request.file,
+            operationID: request.operationID,
+            requestID: request.requestID
+          )
+        },
+      stageFiles: inputs.stageFiles
+        ?? { request in
+          try await mutationService.stageFiles(
+            repoRoot: request.repoRoot,
+            files: request.files,
+            operationID: request.operationID,
+            requestID: request.requestID
+          )
+        },
+      unstageFiles: inputs.unstageFiles
+        ?? { request in
+          try await mutationService.unstageFiles(
+            repoRoot: request.repoRoot,
+            files: request.files,
+            operationID: request.operationID,
+            requestID: request.requestID
+          )
+        },
+      stageAll: inputs.stageAll
+        ?? { request in
+          try await mutationService.stageAll(
+            repoRoot: request.repoRoot,
+            operationID: request.operationID,
+            requestID: request.requestID
+          )
+        },
+      unstageAll: inputs.unstageAll
+        ?? { request in
+          try await mutationService.unstageAll(
+            repoRoot: request.repoRoot,
+            operationID: request.operationID,
+            requestID: request.requestID
+          )
+        },
+      commit: inputs.commit
+        ?? { request in
+          try await mutationService.commit(
+            repoRoot: request.repoRoot,
+            message: request.message,
+            operationID: request.operationID,
+            requestID: request.requestID
+          )
+        },
+      traceRecorder: foundation.traceRecorder,
+      recordActivity: { draft in
+        _ = try? foundation.activityEventStore.append(draft)
+      },
+      coordinatedRefresh: coordinatedRefresh
+    )
+    let coalescer = GitRefreshCoalescer(
+      repositoryStore: repositoryStore,
+      acquire: { request in
+        if let coordinatedRefresh = inputs.coordinatedRepositoryRefresh {
+          return await coordinatedRefresh(request, repositoryStore)
         }
-      ),
+        if let injectedRefresh = inputs.repositoryRefresh,
+          let sidebarReceipt = request.consumerReceipts.compactMap({
+            receipt -> GitSidebarRefreshReceipt? in
+            guard case .sidebar(let sidebar) = receipt else { return nil }
+            return sidebar
+          }).first
+        {
+          return await injectedRefresh(
+            GitFocusedRepoRuntimeRefreshRequest(
+              repoRoot: request.acquisition.repositoryID.root,
+              slices: request.requestedSlices,
+              operationID: request.effect.operationIDs.count == 1
+                ? request.effect.operationIDs.first : nil,
+              workspaceID: sidebarReceipt.workspaceID,
+              workspaceTabID: sidebarReceipt.workspaceTabID,
+              sourcePaneContentID: sidebarReceipt.sourcePaneContentID,
+              panelMode: .git,
+              diffSource: nil
+            )
+          )
+        }
+        return await refreshService.refresh(request: request)
+      },
+      didComplete: { result in
+        await MainActor.run {
+          let receipts =
+            coordinatorReference.coordinator?.publishableReceipts(
+              result.request.consumerReceipts,
+              repositoryID: result.request.acquisition.repositoryID
+            ) ?? []
+          runtimeStore.publishCoordinatedRefresh(
+            result,
+            consumerReceipts: receipts
+          )
+          changesRefreshBridge.publish(result, receipts: receipts)
+        }
+      },
+      lifecycle: { diagnostic in
+        await refreshDiagnostics.recordRefreshLifecycle(diagnostic)
+      },
+      classifyTerminal: { result in
+        await MainActor.run {
+          coordinatorReference.coordinator?.terminalReceiptPartition(
+            result.request.consumerReceipts,
+            repositoryID: result.request.acquisition.repositoryID
+          )
+            ?? GitRefreshTerminalReceiptPartition(
+              currentReceipts: [],
+              staleReceipts: result.request.consumerReceipts,
+              staleReason: "refresh_coordinator_unavailable"
+            )
+        }
+      }
+    )
+    let refreshCoordinator = GitRefreshCoordinator(
+      resolveLayout: { repositoryID, requestID in
+        if let resolveLayout = inputs.watchLayoutResolver {
+          return try await resolveLayout(repositoryID, requestID)
+        }
+        return try await GitRepositoryWatchLayoutResolver().resolve(
+          repositoryID: repositoryID,
+          requestID: requestID
+        )
+      },
+      startWatching: { layout in
+        if let startWatching = inputs.watchStarter {
+          return await startWatching(layout)
+        }
+        return await GitRepositoryWatchService().startWatching(layout)
+      },
+      submit: { repositoryID, effect, receipts in
+        await coalescer.submit(
+          repositoryID: repositoryID,
+          effect: effect,
+          consumerReceipts: receipts
+        )
+        if effect.triggers != [.watcher] {
+          await coalescer.drain(repositoryID: repositoryID)
+        }
+      },
+      removeAllDemand: { repositoryID in
+        await coalescer.removeAllDemand(repositoryID: repositoryID)
+        await coalescer.drain(repositoryID: repositoryID)
+      },
+      diagnostics: refreshDiagnostics
+    )
+    coordinatorReference.coordinator = refreshCoordinator
+
+    return GitRuntimeAssembly(
+      runtimeStore: runtimeStore,
+      refreshCoordinator: refreshCoordinator,
       changesRuntimeDependencies: changesRuntimeDependencies
     )
   }
+
+  nonisolated private static func activityDraft(
+    for failure: GitRefreshFailureActivity
+  ) -> ActivityEventDraft {
+    let isWatcher = failure.kind == .watcher
+    return ActivityEventDraft(
+      category: .git,
+      eventType: isWatcher ? "git.watch.failed" : "git.refresh.automatic.failed",
+      severity: .error,
+      status: .failed,
+      summary: isWatcher
+        ? "Git file watching is unavailable."
+        : "Automatic Git refresh failed.",
+      diagnosticCode: failure.diagnosticCode,
+      recovery: .retryable,
+      attentionState: .unread,
+      context: activityContext(for: failure.consumerReceipts),
+      metadata: ["failure_kind": .string(failure.kind.rawValue)]
+    )
+  }
+
+  nonisolated private static func activityContext(
+    for receipts: Set<GitRefreshConsumerReceipt>
+  ) -> ActivityEventContext {
+    let sidebarReceipts = receipts.compactMap {
+      receipt -> GitSidebarRefreshReceipt? in
+      guard case .sidebar(let sidebar) = receipt else { return nil }
+      return sidebar
+    }.sorted { $0.workspaceTabID.rawValue < $1.workspaceTabID.rawValue }
+    if let sidebar = sidebarReceipts.first {
+      return ActivityEventContext(
+        workspaceID: sidebar.workspaceID,
+        workspaceTabID: sidebar.workspaceTabID,
+        paneID: sidebar.sourcePaneContentID,
+        scopeType: .panel,
+        scopeID: PanelModeID.git.rawValue
+      )
+    }
+    let changesReceipts = receipts.compactMap {
+      receipt -> GitChangesPaneRefreshReceipt? in
+      guard case .changesPane(let changes) = receipt else { return nil }
+      return changes
+    }.sorted { $0.paneContentID.rawValue < $1.paneContentID.rawValue }
+    if let changes = changesReceipts.first {
+      return ActivityEventContext(
+        paneID: changes.paneContentID,
+        paneKind: .changes,
+        scopeType: .pane,
+        scopeID: changes.paneContentID.rawValue
+      )
+    }
+    return ActivityEventContext(scopeType: .repo)
+  }
+}
+
+@MainActor
+private final class GitRefreshCoordinatorReference {
+  weak var coordinator: GitRefreshCoordinator?
 }
 
 extension ChangesPaneRuntimeDiagnostic {

@@ -176,6 +176,11 @@ extension RuntimePersistenceComposition {
       providedPostDispatchObserver,
       { request, result in
         coordinator.recordDispatch(request: request, result: result)
+        if case .succeeded(let receipt) = result,
+          receipt.actionID.rawValue == "workspace_tab.select"
+        {
+          runtimeReference.runtime?.refreshActionContextProjection()
+        }
         if case .succeeded = result {
           if let runtime = runtimeReference.runtime {
             runtime.refreshSSHProfilePaneProjection()
@@ -189,6 +194,7 @@ extension RuntimePersistenceComposition {
           } else if RuntimePersistenceReconciliationPolicy.contains(request.id) {
             runtimeReference.runtime?.scheduleFilePreviewRuntimeReconcile()
             runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
+            runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()
           }
         }
         recordContextMutationIfNeeded(
@@ -196,11 +202,6 @@ extension RuntimePersistenceComposition {
           result: result,
           inputs: mutationInputs
         )
-        if case .succeeded(let receipt) = result,
-          receipt.actionID.rawValue == "workspace_tab.select"
-        {
-          runtimeReference.runtime?.refreshActionContextProjection()
-        }
       }
     )
     let workspaceTabMutationObserver = composeWorkspaceTabStoreMutationObservers(
@@ -338,6 +339,8 @@ enum RuntimePersistenceReconciliationPolicy {
     "pane.go_down", "pane.go_left", "pane.go_right", "pane.toggle_maximize", "pane.unmaximize",
     "pane.arrange_grid", "pane.arrange_horizontal", "pane.arrange_vertical", "pane.arrange_evenly",
     "pane.balance", "file_tree.open_preview", "file_preview.open", "file_preview.refresh",
+    "workspace.create", "workspace.select", "workspace.delete", "workspace.next",
+    "workspace.previous",
     "workspace_tab.create", "workspace_tab.select", "workspace_tab.close",
     "workspace_tab.toggle_files_sidebar", "workspace_tab.toggle_snippets_sidebar",
     "workspace_tab.toggle_git_sidebar", "workspace_tab.toggle_ssh_sidebar", "workspace_tab.goto",

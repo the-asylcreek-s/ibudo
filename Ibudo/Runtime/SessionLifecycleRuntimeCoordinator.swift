@@ -9,6 +9,7 @@ final class SessionLifecycleRuntimeCoordinator {
   private let sessionPersistenceCoordinator: SessionPersistenceCoordinator?
   private let localControlRuntimeIdentity: LocalControlRuntimeIdentity
   private let workspaceStore: WorkspaceStore
+  private let gitRuntimeCoordinator: GitRuntimeCoordinator
   private let diffRuntimeCoordinator: DiffRuntimeCoordinator
   private let diffTerminationSequence: DiffRuntimeTerminationSequence
 
@@ -19,6 +20,7 @@ final class SessionLifecycleRuntimeCoordinator {
     sessionPersistenceCoordinator: SessionPersistenceCoordinator?,
     localControlRuntimeIdentity: LocalControlRuntimeIdentity,
     workspaceStore: WorkspaceStore,
+    gitRuntimeCoordinator: GitRuntimeCoordinator,
     diffRuntimeCoordinator: DiffRuntimeCoordinator
   ) {
     self.localControlEndpoint = localControlEndpoint
@@ -27,6 +29,7 @@ final class SessionLifecycleRuntimeCoordinator {
     self.sessionPersistenceCoordinator = sessionPersistenceCoordinator
     self.localControlRuntimeIdentity = localControlRuntimeIdentity
     self.workspaceStore = workspaceStore
+    self.gitRuntimeCoordinator = gitRuntimeCoordinator
     self.diffRuntimeCoordinator = diffRuntimeCoordinator
     self.diffTerminationSequence = DiffRuntimeTerminationSequence(
       commitRestoreHints: {
@@ -49,7 +52,14 @@ final class SessionLifecycleRuntimeCoordinator {
     localControlEndpoint?.stop()
     fileWatchRefreshCoordinator.stop()
     fileSearchRuntimeStore.stop()
-    return diffTerminationSequence.run()
+    let gitTermination = Task { @MainActor in
+      await gitRuntimeCoordinator.stopRefreshRuntime()
+    }
+    let diffTermination = diffTerminationSequence.run()
+    return Task {
+      await gitTermination.value
+      await diffTermination.value
+    }
   }
 
   func recordObservedLayoutMutation(

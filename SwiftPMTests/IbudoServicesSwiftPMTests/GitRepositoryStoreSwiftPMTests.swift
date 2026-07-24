@@ -7,6 +7,63 @@ import Testing
 @Suite("GitRepositoryStoreSwiftPMTests")
 struct GitRepositoryStoreSwiftPMTests {
   @Test
+  func invalidationIsRepositoryKeyedAndAcceptedRefreshClearsOnlyItsSlice() async throws {
+    let store = GitRepositoryStore(
+      requestIDGenerator: TestRequestIDs(["history", "working-tree"]).next
+    )
+
+    await store.invalidate(slices: [.history, .stash], repoRoot: "/repo")
+    await store.invalidate(slices: [.history], repoRoot: "/other")
+    let history = await store.beginRefresh(repoRoot: "/repo", slices: [.history])
+    _ = await store.completeRefresh(
+      request: history,
+      result: .success(Self.snapshot(root: "/repo", branch: "ignored")),
+      slices: [.history]
+    )
+
+    #expect(await store.model(for: "/repo")?.invalidatedSlices == [.stash])
+    #expect(await store.model(for: "/other")?.invalidatedSlices == [.history])
+  }
+
+  @Test
+  func failedAndStaleRefreshesPreserveSliceInvalidation() async throws {
+    let store = GitRepositoryStore(
+      requestIDGenerator: TestRequestIDs(["failed", "stale", "new"]).next
+    )
+    await store.invalidate(slices: [.history, .stash], repoRoot: "/repo")
+    let failed = await store.beginRefresh(repoRoot: "/repo", slices: [.history])
+    _ = await store.completeRefresh(
+      request: failed,
+      result: .failure(
+        GitErrorClassifier.commandFailed(
+          repoRoot: "/repo", operationFamily: .history, message: "failed")),
+      slices: [.history]
+    )
+    let stale = await store.beginRefresh(repoRoot: "/repo", slices: [.stash])
+    _ = await store.beginRefresh(repoRoot: "/repo", slices: [.stash])
+    _ = await store.completeRefresh(
+      request: stale,
+      result: .success(Self.snapshot(root: "/repo", branch: "ignored")),
+      slices: [.stash]
+    )
+
+    #expect(await store.model(for: "/repo")?.invalidatedSlices == [.history, .stash])
+  }
+
+  @Test
+  func emptySuccessfulSliceIsMaterialized() async throws {
+    let store = GitRepositoryStore(requestIDGenerator: TestRequestIDs(["history"]).next)
+    let history = await store.beginRefresh(repoRoot: "/repo", slices: [.history])
+    _ = await store.completeRefresh(
+      request: history,
+      result: .success(Self.snapshot(root: "/repo", branch: "ignored")),
+      slices: [.history]
+    )
+
+    #expect(await store.materializedSlices(for: "/repo") == [.history])
+  }
+
+  @Test
   func sliceStateDistinguishesColdLoadFromRevalidationWithoutChangingOtherSlices() async throws {
     let clock = TestClock(Date(timeIntervalSince1970: 1))
     let store = GitRepositoryStore(
