@@ -305,7 +305,7 @@ struct BuiltInActionCatalogSwiftPMTests {
     let unstageFolder = try #require(registry.descriptor(for: "git.unstage_folder"))
     let commit = try #require(registry.descriptor(for: "git.commit"))
 
-    expectEqual(openChanges.title, "Open Changes")
+    expectEqual(openChanges.title, "Open Changes Pane")
     expectEqual(refresh.title, "Refresh Git")
     expectEqual(stageFile.title, "Stage File")
     expectEqual(unstageFile.title, "Unstage File")
@@ -313,8 +313,9 @@ struct BuiltInActionCatalogSwiftPMTests {
     expectEqual(unstageFolder.title, "Unstage Folder")
     expectEqual(commit.title, "Commit")
 
+    expectEqual(openChanges.context, .workspaceTab)
     for descriptor in [
-      openChanges, refresh, stageFile, unstageFile, stageFolder, unstageFolder, commit,
+      refresh, stageFile, unstageFile, stageFolder, unstageFolder, commit,
     ] {
       expectEqual(descriptor.category, .git)
       expectEqual(descriptor.context, .gitPanel)

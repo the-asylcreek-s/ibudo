@@ -395,6 +395,28 @@ struct ActionRootSearchSourceSwiftPMTests {
     expectTrue(actionIDs.contains("workspace_tab.toggle_git_sidebar"))
   }
 
+  @MainActor @Test
+  func openChangesIsVisibleFromResolvedWorkspaceTabContext() throws {
+    let registry = try ActionRegistry.builtIns(
+      gitActions: GitActionHandlers(openChanges: { _, _, _ in .succeeded })
+    )
+    let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
+    let context = ActionContextSnapshot(
+      workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "Main"),
+      repo: RepoActionContext(root: "/tmp/repo")
+    )
+
+    let actionIDs = source.rows(
+      context: RootSearchContext(
+        capturedActionContext: context,
+        activeContexts: [.terminalPane, .workspaceTab, .workspace],
+        paletteOpen: true
+      )
+    ).compactMap(\.actionID)
+
+    expectTrue(actionIDs.contains("git.open_changes"))
+  }
+
   @Test
   func payloadFreeWorkspaceActionsAreVisibleAndRequiredPayloadWorkspaceActionsAreHidden() throws {
     let registry = try ActionRegistry.builtIns(workspaceActions: workspaceHandlers())

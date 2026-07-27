@@ -6,9 +6,9 @@ extension BuiltInActions {
     [
       descriptor(
         id: "git.open_changes",
-        title: "Open Changes",
+        title: "Open Changes Pane",
         category: .git,
-        context: .gitPanel,
+        context: .workspaceTab,
         payloadSchema: ActionPayloadSchema(fields: [
           "path": ActionPayloadField(.string, required: false)
         ]),
