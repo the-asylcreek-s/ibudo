@@ -208,7 +208,7 @@ describe('production Pierre adapter', () => {
 
 	it('updates a growing file through updateItem without recreating its view or worker pool', () => {
 		const { adapter, options, terminate, updateItem, view } = setup();
-		const first = normalFixture();
+		const first = { ...normalFixture(), collapsed: false };
 		adapter.append([first]);
 		(options.onSelectedLinesChange as (selection: unknown) => void)({
 			id: first.fileID,
@@ -251,6 +251,50 @@ describe('production Pierre adapter', () => {
 		expect(adapter.selection).toEqual(selection);
 		expect(adapter.index.lineByID(first.fileID, 'later-fragment-line')).toBeDefined();
 		expect(adapter.find('later fragment')).toHaveLength(1);
+	});
+
+	it('retains a collapsed item during a body-only refresh and applies it on expansion', () => {
+		const { adapter, options, updateItem, view } = setup();
+		const first = { ...normalFixture(), collapsed: true };
+		adapter.append([first]);
+		const item = vi.mocked(view.addItems).mock.calls[0][0][0];
+		if (item.type !== 'diff') throw new Error('Expected a diff item');
+		const hunk = first.hunks?.[0];
+		if (!hunk) throw new Error('Expected a structured fixture hunk');
+		const grown = {
+			...first,
+			hunks: [
+				{
+					...hunk,
+					lines: [
+						...hunk.lines,
+						{
+							lineID: 'later-fragment-line',
+							kind: 'addition' as const,
+							oldLineNumber: null,
+							newLineNumber: 3,
+							content: 'later fragment'
+						}
+					]
+				}
+			]
+		};
+
+		expect(adapter.update([grown])).toBe(true);
+		expect(updateItem).not.toHaveBeenCalled();
+		expect(adapter.index.lineByID(first.fileID, 'later-fragment-line')).toBeDefined();
+
+		const renderHeader = options.renderCustomHeader as (
+			metadata: unknown,
+			context: { item: PierreCodeViewItem }
+		) => Element;
+		const header = renderHeader(item.fileDiff, { item }) as HTMLButtonElement;
+		header.click();
+
+		const expandedItem = updateItem.mock.calls[0]?.[0];
+		expect(expandedItem).toMatchObject({ id: first.fileID, collapsed: false });
+		if (expandedItem?.type !== 'diff') throw new Error('Expected a diff item');
+		expect(expandedItem.fileDiff.cacheKey).not.toBe(item.fileDiff.cacheKey);
 	});
 
 	it('reports failed layout commits and bounded current highlight progress', () => {

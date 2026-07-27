@@ -51,6 +51,16 @@ interface HighlightInstance {
 
 type PierreFile = DiffFile & { collapsed?: boolean; fallbackReason?: string | null };
 
+const canRetainCollapsedItem = (current: PierreFile, next: PierreFile) =>
+	current.fileID === next.fileID &&
+	current.collapsed !== false &&
+	next.collapsed !== false &&
+	current.displayPath === next.displayPath &&
+	current.status === next.status &&
+	current.loadState === next.loadState &&
+	current.stats.additions === next.stats.additions &&
+	current.stats.deletions === next.stats.deletions;
+
 export interface PoolConfiguration {
 	workerFactory: () => Worker;
 	poolSize: number;
@@ -517,8 +527,10 @@ export class PierreRendererAdapter {
 		}
 		try {
 			for (const [index, file] of this.files.entries()) {
-				if (index >= previousFiles.length) continue;
-				if (JSON.stringify(file) === JSON.stringify(previousFiles[index])) continue;
+				const previousFile = previousFiles[index];
+				if (!previousFile) continue;
+				if (JSON.stringify(file) === JSON.stringify(previousFile)) continue;
+				if (canRetainCollapsedItem(previousFile, file)) continue;
 				const item = itemFor(file, this.nextItemVersion(file.fileID));
 				if (this.view?.updateItem?.(item) !== true) return false;
 			}
