@@ -1,5 +1,11 @@
 <script lang="ts">
-	import { RefreshCw } from 'lucide-svelte';
+	import {
+		ChevronsDownUp,
+		ChevronsUpDown,
+		PanelRightClose,
+		PanelRightOpen,
+		RefreshCw
+	} from 'lucide-svelte';
 	import { flushSync, onMount, tick, untrack } from 'svelte';
 
 	import FileRail from '$lib/FileRail.svelte';
@@ -353,8 +359,14 @@
 					type="button"
 					onclick={toggleAllFiles}
 					disabled={snapshot.files.length === 0 || isRefreshing}
+					aria-label={hasExpandedFiles ? 'Collapse all' : 'Expand all'}
+					title={hasExpandedFiles ? 'Collapse all' : 'Expand all'}
 				>
-					{hasExpandedFiles ? 'Collapse all' : 'Expand all'}
+					{#if hasExpandedFiles}
+						<ChevronsDownUp size={12} aria-hidden="true" />
+					{:else}
+						<ChevronsUpDown size={12} aria-hidden="true" />
+					{/if}
 				</button>
 				<button
 					type="button"
@@ -363,6 +375,7 @@
 					disabled={!pane.capabilities.canRefresh || isRefreshing}
 					aria-busy={isRefreshing}
 					aria-label={isRefreshing ? 'Refreshing changes' : 'Refresh'}
+					title={isRefreshing ? 'Refreshing changes' : 'Refresh'}
 				>
 					<span class="refresh-indicator" aria-hidden="true">
 						<RefreshCw
@@ -371,14 +384,19 @@
 							data-refresh-spinner={isRefreshing ? '' : undefined}
 						/>
 					</span>
-					<span>Refresh</span>
 				</button>
 				<button
 					type="button"
 					onclick={() => setFileRailVisible(!isFileRailVisible)}
 					disabled={!pane.capabilities.canToggleFileRail}
+					aria-label={isFileRailVisible ? 'Hide files' : 'Show files'}
+					title={isFileRailVisible ? 'Hide files' : 'Show files'}
 				>
-					{isFileRailVisible ? 'Hide files' : 'Show files'}
+					{#if isFileRailVisible}
+						<PanelRightClose size={12} aria-hidden="true" />
+					{:else}
+						<PanelRightOpen size={12} aria-hidden="true" />
+					{/if}
 				</button>
 			</div>
 		{/if}

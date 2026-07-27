@@ -379,9 +379,20 @@ describe('diff renderer semantics', () => {
 		).toBe(true);
 
 		expect(await within(page.container).findByText('ibudo')).toBeTruthy();
+		const expandAll = within(page.container).getByRole('button', { name: 'Expand all' });
+		const refresh = within(page.container).getByRole('button', { name: 'Refresh' });
+		const hideFiles = within(page.container).getByRole('button', { name: 'Hide files' });
+		expect(expandAll.querySelector('.lucide-chevrons-up-down')).toBeTruthy();
+		expect(refresh.querySelector('.lucide-refresh-cw')).toBeTruthy();
+		expect(hideFiles.querySelector('.lucide-panel-right-close')).toBeTruthy();
 		await user.selectOptions(within(page.container).getByLabelText('Source'), 'staged');
-		await user.click(within(page.container).getByRole('button', { name: 'Refresh' }));
-		await user.click(within(page.container).getByRole('button', { name: 'Hide files' }));
+		await user.click(refresh);
+		await user.click(hideFiles);
+		expect(
+			within(page.container)
+				.getByRole('button', { name: 'Show files' })
+				.querySelector('.lucide-panel-right-open')
+		).toBeTruthy();
 
 		const intents = postMessage.mock.calls
 			.map(([message]) => message)
@@ -1142,7 +1153,7 @@ describe('diff renderer semantics', () => {
 		const collapseAll = await within(page.container).findByRole('button', {
 			name: 'Collapse all'
 		});
-		expect(collapseAll).toBeTruthy();
+		expect(collapseAll.querySelector('.lucide-chevrons-down-up')).toBeTruthy();
 		await user.click(collapseAll);
 
 		expect(within(page.container).getByRole('button', { name: 'Expand all' })).toBeTruthy();

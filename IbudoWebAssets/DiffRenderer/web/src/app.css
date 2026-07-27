@@ -124,12 +124,12 @@ select {
 	gap: 6px;
 }
 
-.refresh-button {
-	display: inline-flex;
-	min-width: 82px;
-	align-items: center;
-	justify-content: center;
-	gap: 5px;
+.changes-toolbar-actions button {
+	display: inline-grid;
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	place-items: center;
 }
 
 .refresh-indicator {
