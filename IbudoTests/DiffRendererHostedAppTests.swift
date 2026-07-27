@@ -55,7 +55,12 @@ final class DiffRendererHostedAppTests: XCTestCase {
       window.contentView = nil
     }
 
-    try await handle.render(Self.document(), requestID: "hosted-request")
+    try await handle.render(
+      Self.document(
+        generation: 1,
+        paths: ["Sources/Alpha.swift", "Sources/Hosted.swift", "Sources/Omega.swift"],
+        contentVersion: 1),
+      requestID: "hosted-request")
     for _ in 0..<100 where !(await events.phases()).contains(.completion) { await Task.yield() }
 
     XCTAssertEqual(handle.state, .ready)
@@ -75,6 +80,39 @@ final class DiffRendererHostedAppTests: XCTestCase {
       }
     }
     XCTAssertGreaterThan(renderedFileCount, 0)
+    try await waitForFileHeader(
+      "Sources/Hosted.swift", expanded: false, in: webView, label: "initial collapsed file")
+    try await clickFileHeader("Sources/Hosted.swift", in: webView)
+    try await waitForFileHeader(
+      "Sources/Hosted.swift", expanded: true, in: webView, label: "expanded file")
+
+    try await handle.render(
+      Self.document(
+        generation: 1,
+        paths: [
+          "Sources/Added.swift", "Sources/Alpha.swift", "Sources/Hosted.swift",
+          "Sources/Omega.swift",
+        ],
+        contentVersion: 2,
+        metadataOnly: true),
+      requestID: "hosted-automatic-request")
+    try await waitForFileHeader(
+      "Sources/Hosted.swift", expanded: true, in: webView,
+      label: "expanded file after automatic refresh")
+
+    try await handle.render(
+      Self.document(
+        generation: 2,
+        paths: [
+          "Sources/Added.swift", "Sources/Alpha.swift", "Sources/Hosted.swift",
+          "Sources/Omega.swift",
+        ],
+        contentVersion: 3),
+      requestID: "hosted-manual-request")
+    try await waitForFileHeader(
+      "Sources/Hosted.swift", expanded: true, in: webView,
+      label: "expanded file after manual refresh")
+
     let workerDeadline = ContinuousClock.now.advanced(by: .seconds(5))
     while !catalog.manifest.workers.contains(where: { servedResources.paths.contains($0) }),
       ContinuousClock.now < workerDeadline
@@ -140,43 +178,132 @@ final class DiffRendererHostedAppTests: XCTestCase {
     shell.detach()
   }
 
-  private static func document() -> DiffDocument {
+  private func clickFileHeader(_ path: String, in webView: WKWebView) async throws {
+    let encodedPath = try XCTUnwrap(String(data: JSONEncoder().encode(path), encoding: .utf8))
+    let clicked =
+      try await webView.evaluateJavaScript(
+        """
+        (() => {
+          const findHeader = (root) => {
+            const header = Array.from(root.querySelectorAll('button[aria-label]'))
+              .find((element) => element.getAttribute('aria-label')?.endsWith(\(encodedPath)));
+            if (header) return header;
+            for (const element of root.querySelectorAll('*')) {
+              if (!element.shadowRoot) continue;
+              const nested = findHeader(element.shadowRoot);
+              if (nested) return nested;
+            }
+            return null;
+          };
+          const header = findHeader(document);
+          header?.click();
+          return header !== null;
+        })()
+        """) as? Bool
+    XCTAssertEqual(clicked, true)
+  }
+
+  private func waitForFileHeader(
+    _ path: String,
+    expanded: Bool,
+    in webView: WKWebView,
+    label: String
+  ) async throws {
+    let encodedPath = try XCTUnwrap(String(data: JSONEncoder().encode(path), encoding: .utf8))
+    var consecutiveMatches = 0
+    for _ in 0..<250 {
+      let state =
+        try await webView.evaluateJavaScript(
+          """
+          (() => {
+            const findHeaders = (root) => {
+              const headers = Array.from(root.querySelectorAll('button[aria-label]'))
+                .filter((element) => element.getAttribute('aria-label')?.endsWith(\(encodedPath)));
+              for (const element of root.querySelectorAll('*')) {
+                if (!element.shadowRoot) continue;
+                headers.push(...findHeaders(element.shadowRoot));
+              }
+              return headers;
+            };
+            const headers = findHeaders(document);
+            return {
+              count: headers.length,
+              matches: headers.every(
+                (header) => {
+                  const container = header.closest('diffs-container');
+                  const hasBody = container
+                    ? container.getBoundingClientRect().height >
+                      header.getBoundingClientRect().height + 1
+                    : false;
+                  return header.getAttribute('aria-expanded') === '\(expanded)' &&
+                    (!\(expanded) || hasBody);
+                }
+              )
+            };
+          })()
+          """) as? [String: Any]
+      if state?["count"] as? Int == 1, state?["matches"] as? Bool == true {
+        consecutiveMatches += 1
+        if consecutiveMatches == 15 { return }
+      } else {
+        consecutiveMatches = 0
+      }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    throw HostedDiffTestError.timedOut(label)
+  }
+
+  private static func document(
+    generation: Int,
+    paths: [String],
+    contentVersion: Int,
+    metadataOnly: Bool = false
+  )
+    -> DiffDocument
+  {
     DiffDocument(
       documentID: "hosted-document",
       sourceKey: "hosted-fixture",
-      generation: 1,
-      files: [
-        DiffFile(
-          fileID: "hosted-file",
-          displayPath: "Sources/Hosted.swift",
+      generation: generation,
+      files: paths.map { path in
+        let fileID = "unstaged:\(path)"
+        return DiffFile(
+          fileID: fileID,
+          displayPath: path,
           oldDisplayPath: nil,
           status: .modified,
           stats: DiffStats(additions: 1, deletions: 1),
-          language: "swift",
+          language: metadataOnly ? nil : "swift",
           isBinary: false,
           isGenerated: false,
           sizeClass: .renderable,
           sizeReasons: [],
-          hunks: [
-            DiffHunk(
-              hunkID: "hosted-hunk",
-              header: "@@ -1 +1 @@",
-              oldRange: DiffRange(start: 1, count: 1),
-              newRange: DiffRange(start: 1, count: 1),
-              lines: [
-                DiffLine(
-                  lineID: "hosted-old", kind: .deletion, oldLineNumber: 1,
-                  newLineNumber: nil, content: "let value = 1"),
-                DiffLine(
-                  lineID: "hosted-new", kind: .addition, oldLineNumber: nil,
-                  newLineNumber: 1, content: "let value = 2"),
-              ]
-            )
-          ],
-          fallback: nil
+          hunks: metadataOnly
+            ? nil
+            : [
+              DiffHunk(
+                hunkID: "\(fileID):hunk:0",
+                header: "@@ -1 +1 @@",
+                oldRange: DiffRange(start: 1, count: 1),
+                newRange: DiffRange(start: 1, count: 1),
+                lines: [
+                  DiffLine(
+                    lineID: "\(fileID):hunk:0:line:0", kind: .deletion, oldLineNumber: 1,
+                    newLineNumber: nil, content: "let value = \(contentVersion - 1)"),
+                  DiffLine(
+                    lineID: "\(fileID):hunk:0:line:1", kind: .addition,
+                    oldLineNumber: nil,
+                    newLineNumber: 1, content: "let value = \(contentVersion)"),
+                ]
+              )
+            ],
+          fallback: nil,
+          lane: .unstaged,
+          loadState: metadataOnly ? .unloaded : nil
         )
-      ],
-      summary: DiffDocumentSummary(filesChanged: 1, additions: 1, deletions: 1),
+      },
+      summary: DiffDocumentSummary(
+        filesChanged: paths.count, additions: paths.count, deletions: paths.count),
       renderPolicy: DiffRendererBridgeBudgets.default.renderPolicy,
       capabilities: .disabled
     )
@@ -200,4 +327,8 @@ private actor HostedDiffDiagnosticRecorder {
 private final class HostedDiffResourceRecorder {
   private(set) var paths: [String] = []
   func append(_ path: String) { paths.append(path) }
+}
+
+private enum HostedDiffTestError: Error {
+  case timedOut(String)
 }

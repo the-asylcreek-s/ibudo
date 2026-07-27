@@ -729,8 +729,28 @@ describe('renderer presentation and event parity', () => {
 		expect(controller.snapshot.files.every((file) => file.collapsed)).toBe(true);
 	});
 
-	it('preserves interaction state when native redelivers the current document', () => {
-		const controller = new RendererController(() => {});
+	it('preserves interaction state when native redelivers the current document', async () => {
+		const emitted: RendererEvent[] = [];
+		const controller = new RendererController((event) => emitted.push(event));
+		const initialNormal = { ...rendererFixtures.normal, fileID: 'unstaged:1:0' };
+		const initialFallback = {
+			...rendererFixtures.rawFallback,
+			fileID: 'unstaged:1:1',
+			displayPath: 'Sources/Fallback.swift'
+		};
+		const refreshedNormal = {
+			...rendererFixtures.normal,
+			fileID: 'unstaged:2:0',
+			language: null,
+			hunks: null,
+			fallback: null,
+			loadState: 'unloaded' as const
+		};
+		const refreshedFallback = {
+			...rendererFixtures.rawFallback,
+			fileID: 'unstaged:2:1',
+			displayPath: 'Sources/Fallback.swift'
+		};
 		const fileRail = {
 			rows: [],
 			isVisible: true,
@@ -744,11 +764,7 @@ describe('renderer presentation and event parity', () => {
 			})
 		);
 		controller.receive(
-			fixtureRequest(
-				'appendItems',
-				{ items: [rendererFixtures.normal, rendererFixtures.rawFallback] },
-				1
-			)
+			fixtureRequest('appendItems', { items: [initialNormal, initialFallback] }, 1)
 		);
 		controller.receive(fixtureRequest('completeDocument', null, 2));
 		controller.rendererDidCommit({
@@ -757,7 +773,7 @@ describe('renderer presentation and event parity', () => {
 			generation: 1,
 			revision: controller.snapshot.renderRevision
 		});
-		controller.setFileCollapsed('normal-file', false);
+		controller.setFileCollapsed(initialNormal.fileID, false);
 		controller.requestAction({
 			type: 'setChangesPaneFileRailVisibility',
 			isVisible: false
@@ -800,7 +816,7 @@ describe('renderer presentation and event parity', () => {
 		expect(controller.snapshot.files).toBe(retainedFiles);
 		expect(controller.snapshot.renderRevision).toBe(retainedRevision);
 		controller.receive(
-			fixtureRequest('appendItems', { items: [rendererFixtures.normal] }, 1, {
+			fixtureRequest('appendItems', { items: [refreshedNormal] }, 1, {
 				requestID: 'request-2',
 				generation: 2
 			})
@@ -808,7 +824,7 @@ describe('renderer presentation and event parity', () => {
 		expect(controller.snapshot.files).toBe(retainedFiles);
 		expect(controller.snapshot.renderRevision).toBe(retainedRevision);
 		controller.receive(
-			fixtureRequest('appendItems', { items: [rendererFixtures.rawFallback] }, 2, {
+			fixtureRequest('appendItems', { items: [refreshedFallback] }, 2, {
 				requestID: 'request-2',
 				generation: 2
 			})
@@ -825,11 +841,30 @@ describe('renderer presentation and event parity', () => {
 		expect(controller.snapshot.files).not.toBe(retainedFiles);
 		expect(controller.snapshot.files).toHaveLength(2);
 		expect(controller.snapshot.renderRevision).toBe(retainedRevision + 1);
-		expect(controller.snapshot.files.find((file) => file.fileID === 'normal-file')?.collapsed).toBe(
-			false
-		);
 		expect(
-			controller.snapshot.files.find((file) => file.fileID === 'raw-fallback')?.collapsed
+			controller.snapshot.files.find((file) => file.fileID === refreshedNormal.fileID)?.collapsed
+		).toBe(false);
+		expect(
+			controller.snapshot.files.find((file) => file.fileID === refreshedNormal.fileID)?.hunks
+		).toEqual(initialNormal.hunks);
+		expect(
+			controller.snapshot.files.find((file) => file.fileID === refreshedNormal.fileID)?.loadState
+		).toBe('unloaded');
+		await new Promise((resolve) => setTimeout(resolve));
+		expect(
+			controller.snapshot.files.find((file) => file.fileID === refreshedNormal.fileID)?.loadState
+		).toBe('loading');
+		expect(emitted.at(-1)).toMatchObject({
+			event: 'actionRequested',
+			payload: {
+				intent: {
+					type: 'requestFileDiff',
+					path: refreshedNormal.displayPath
+				}
+			}
+		});
+		expect(
+			controller.snapshot.files.find((file) => file.fileID === refreshedFallback.fileID)?.collapsed
 		).toBe(true);
 		expect(controller.snapshot.fileRail).toBe(retainedFileRail);
 		expect(controller.snapshot.fileRail?.isVisible).toBe(false);

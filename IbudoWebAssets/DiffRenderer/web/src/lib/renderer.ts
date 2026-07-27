@@ -1061,6 +1061,24 @@ export interface RendererFileSnapshot extends DiffFile {
 	fallbackReason: string | null;
 }
 
+const collapseStateKey = (file: DiffFile, path = file.displayPath) =>
+	JSON.stringify([file.lane ?? null, path]);
+
+const captureCollapseState = (files: readonly RendererFileSnapshot[]) =>
+	new Map(files.map((file) => [collapseStateKey(file), file.collapsed]));
+
+const restoredCollapseState = (state: ReadonlyMap<string, boolean>, file: DiffFile) =>
+	state.get(collapseStateKey(file)) ??
+	(file.oldDisplayPath ? state.get(collapseStateKey(file, file.oldDisplayPath)) : undefined) ??
+	true;
+
+const capturePresentedFiles = (files: readonly RendererFileSnapshot[]) =>
+	new Map(files.map((file) => [collapseStateKey(file), file]));
+
+const restoredPresentedFile = (files: ReadonlyMap<string, RendererFileSnapshot>, file: DiffFile) =>
+	files.get(collapseStateKey(file)) ??
+	(file.oldDisplayPath ? files.get(collapseStateKey(file, file.oldDisplayPath)) : undefined);
+
 export interface RendererSnapshot {
 	requestID: string | null;
 	documentID: string | null;
@@ -1247,7 +1265,7 @@ export class RendererController {
 				const currentFileRail = this.snapshot.fileRail;
 				this.retainsPresentation = false;
 				this.preservedCollapseState = isPresentationRedelivery
-					? new Map(this.snapshot.files.map((file) => [file.fileID, file.collapsed]))
+					? captureCollapseState(this.snapshot.files)
 					: new Map();
 				this.pendingRedeliveryFiles = isPresentationRedelivery ? [] : null;
 				if (!isPresentationRedelivery) this.model.clear();
@@ -1302,7 +1320,7 @@ export class RendererController {
 					};
 					return {
 						...normalized,
-						collapsed: this.preservedCollapseState.get(file.fileID) ?? true,
+						collapsed: restoredCollapseState(this.preservedCollapseState, file),
 						fallbackReason: this.fallbackReason(normalized)
 					};
 				});
@@ -1316,27 +1334,38 @@ export class RendererController {
 				break;
 			}
 			case 'completeDocument': {
+				let expandedUnloadedFileIDs: string[] = [];
 				if (this.pendingRedeliveryFiles !== null) {
 					const files = this.pendingRedeliveryFiles;
-					const collapseState = new Map(
-						this.snapshot.files.map((file) => [file.fileID, file.collapsed])
-					);
+					const presentedFiles = capturePresentedFiles(this.snapshot.files);
 					this.model.clear();
 					this.model.append(files);
 					this.snapshot.files = files.map((file) => {
+						const presentedFile = restoredPresentedFile(presentedFiles, file);
+						const retainsExpandedContent =
+							file.loadState === 'unloaded' &&
+							presentedFile?.collapsed === false &&
+							(presentedFile.hunks !== null || presentedFile.fallback !== null);
 						const normalized = {
 							...file,
 							oldDisplayPath: file.oldDisplayPath ?? null,
-							language: file.language ?? null,
-							hunks: file.hunks ?? null,
-							fallback: file.fallback ?? null
+							language: retainsExpandedContent ? presentedFile.language : (file.language ?? null),
+							isBinary: retainsExpandedContent ? presentedFile.isBinary : file.isBinary,
+							isGenerated: retainsExpandedContent ? presentedFile.isGenerated : file.isGenerated,
+							sizeClass: retainsExpandedContent ? presentedFile.sizeClass : file.sizeClass,
+							sizeReasons: retainsExpandedContent ? presentedFile.sizeReasons : file.sizeReasons,
+							hunks: retainsExpandedContent ? presentedFile.hunks : (file.hunks ?? null),
+							fallback: retainsExpandedContent ? presentedFile.fallback : (file.fallback ?? null)
 						};
 						return {
 							...normalized,
-							collapsed: collapseState.get(file.fileID) ?? true,
+							collapsed: presentedFile?.collapsed ?? true,
 							fallbackReason: this.fallbackReason(normalized)
 						};
 					});
+					expandedUnloadedFileIDs = this.snapshot.files
+						.filter((file) => file.loadState === 'unloaded' && !file.collapsed)
+						.map((file) => file.fileID);
 					this.pendingRedeliveryFiles = null;
 					this.snapshot.renderRevision += 1;
 					if (!this.snapshot.stale) {
@@ -1349,6 +1378,13 @@ export class RendererController {
 				if (this.snapshot.files.length === 0)
 					this.committedRevision = this.completedDeliveryRevision;
 				this.finishCurrentRender();
+				if (expandedUnloadedFileIDs.length > 0) {
+					const requestID = this.identity.requestID;
+					setTimeout(() => {
+						if (this.lifecycle !== 'active' || this.identity.requestID !== requestID) return;
+						for (const fileID of expandedUnloadedFileIDs) this.requestFileDiff(fileID);
+					});
+				}
 				break;
 			}
 			case 'updateChangesPane': {
@@ -1611,11 +1647,12 @@ export class RendererController {
 	requestFileDiff(fileID: string) {
 		const file = this.snapshot.files.find((candidate) => candidate.fileID === fileID);
 		if (!file || file.loadState !== 'unloaded') return false;
+		const wasCollapsed = file.collapsed;
 		file.loadState = 'loading';
 		file.collapsed = false;
 		if (this.requestAction({ type: 'requestFileDiff', path: file.displayPath })) return true;
 		file.loadState = 'unloaded';
-		file.collapsed = true;
+		file.collapsed = wasCollapsed;
 		return false;
 	}
 
