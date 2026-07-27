@@ -41,7 +41,7 @@ struct DiffRendererBridgeSwiftPMTests {
     }
   }
 
-  @Test("mismatched acknowledgement stops sequencing")
+  @Test("mismatched acknowledgement stops delivery without reusing its sequence")
   func mismatchedAcknowledgement() async {
     let transport = RecordingDiffRendererTransport(acknowledgementMutation: { acknowledgement in
       DiffRendererAcknowledgement(
@@ -62,7 +62,14 @@ struct DiffRendererBridgeSwiftPMTests {
     await #expect(throws: DiffRendererBridgeError.mismatchedAcknowledgement) {
       try await bridge.deliver(makeDocument(fileCount: 1))
     }
-    #expect(await transport.envelopes.count == 1)
+    await #expect(throws: DiffRendererBridgeError.mismatchedAcknowledgement) {
+      try await bridge.updateOptions(
+        DiffRendererOptions(
+          renderPolicy: DiffRendererBridgeBudgets.default.renderPolicy,
+          capabilities: .disabled
+        ))
+    }
+    #expect(await transport.envelopes.map(\.sequence) == [0, 1])
   }
 
   @Test("numeric defaults retain transport scheduling values without content caps")
@@ -112,7 +119,7 @@ struct DiffRendererBridgeSwiftPMTests {
     #expect(await transport.configurations.last?.identity == second)
   }
 
-  @Test("normal outbound stream waits for each exact acknowledgement before assigning sequence")
+  @Test("normal outbound stream serializes each exact acknowledgement")
   func globallySerializedOutboundStream() async throws {
     let transport = SuspendingDiffRendererTransport()
     let identity = DiffRendererIdentity(

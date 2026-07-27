@@ -296,8 +296,9 @@ public actor DiffRendererBridge {
           envelope(
             operation: .appendFileUpdate,
             sequence: sequence,
-            payload: .fileItems(fileID: file.fileID, items: files)))
-          .count
+            payload: .fileItems(fileID: file.fileID, items: files))
+        )
+        .count
       },
       fallback: { file })
     for fragment in fragments {
@@ -332,7 +333,8 @@ public actor DiffRendererBridge {
       operation.succeed(acknowledgement(for: envelope))
       return DiffRendererBridgeReleaseSignal(operation: operation, envelope: envelope)
     }
-    let releaseSequence = outboundBusy ? nextSequence + 1 : nextSequence
+    let releaseSequence = nextSequence
+    nextSequence += 1
     let releaseIdentity = rendererIdentity ?? identity
     let releaseEnvelope = envelope(
       identity: releaseIdentity, operation: .release, sequence: releaseSequence, payload: nil)
@@ -459,10 +461,10 @@ public actor DiffRendererBridge {
           sequence: nextSequence,
           payload: nil
         )
+        nextSequence += 1
         let acknowledgement = try await performTransition(cancellation, epoch: epoch)
         guard DiffBridgeValidator.validate(acknowledgement, matching: cancellation) == .accepted
         else { throw DiffRendererBridgeError.mismatchedAcknowledgement }
-        nextSequence += 1
         rendererWasCancelled = true
       }
       let targetIdentity = identity
@@ -674,11 +676,11 @@ public actor DiffRendererBridge {
   ) async throws {
     guard token == deliveryToken else { throw DiffRendererBridgeError.superseded }
     let envelope = envelope(operation: operation, sequence: nextSequence, payload: payload)
+    nextSequence += 1
     let acknowledgement = try await perform(envelope, token: token)
     guard DiffBridgeValidator.validate(acknowledgement, matching: envelope) == .accepted else {
       throw DiffRendererBridgeError.mismatchedAcknowledgement
     }
-    nextSequence += 1
     guard token == deliveryToken else { throw DiffRendererBridgeError.superseded }
   }
 
@@ -747,7 +749,6 @@ public actor DiffRendererBridge {
   private func cancelCurrentOperation() {
     let operation = currentOperation?.operation
     currentOperation = nil
-    if operation?.isComplete == false { nextSequence += 1 }
     operation?.cancel()
   }
 
@@ -834,7 +835,11 @@ public actor DiffRendererBridge {
             operation: .appendItems, sequence: startingSequence + result.count,
             payload: .items([fragment]))
         ).count
-        if singleBytes <= budgets.encodedBatchBytes { current = [fragment] } else { result.append([fragment]) }
+        if singleBytes <= budgets.encodedBatchBytes {
+          current = [fragment]
+        } else {
+          result.append([fragment])
+        }
       }
     }
     if !current.isEmpty { result.append(current) }
