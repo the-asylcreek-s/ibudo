@@ -238,6 +238,7 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertTrue(IbudoApp.shouldRefreshViewMenuAvailability(after: "workspace.previous"))
     XCTAssertTrue(IbudoApp.shouldRefreshViewMenuAvailability(after: "workspace_tab.next"))
     XCTAssertTrue(IbudoApp.shouldRefreshViewMenuAvailability(after: "workspace_tab.close"))
+    XCTAssertTrue(IbudoApp.shouldRefreshViewMenuAvailability(after: "terminal.new_pane"))
     XCTAssertFalse(IbudoApp.shouldRefreshViewMenuAvailability(after: "command_palette.open"))
     XCTAssertFalse(
       IbudoApp.shouldRefreshViewMenuAvailability(after: "diagnostics.copy_action_context"))

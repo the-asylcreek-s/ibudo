@@ -149,6 +149,7 @@ extension CommandRoutingLaunchBootstrap {
     private func makePaneActions() -> PaneActionHandlers {
       let resolvedWorkspaceStore = foundation.workspaceStore
       let workspaceTabStoreForContext = dependencies.earlyHandlers.workspaceTabStore
+      let terminalRuntimeBootstrap = terminal.bootstrap
       let terminalRuntimeRegistry = terminal.registryAssembly.registry
       let runtimeTraceRecorder = foundation.traceRecorder
       let activityEventStore = foundation.activityEventStore
@@ -160,6 +161,7 @@ extension CommandRoutingLaunchBootstrap {
       return .storeBacked(
         storeProvider: { resolvedWorkspaceStore().selectedTabStore },
         storeProviderForContext: workspaceTabStoreForContext,
+        terminalRuntimeBootstrap: terminalRuntimeBootstrap,
         terminalRuntimeRegistry: terminalRuntimeRegistry,
         runtimeTraceRecorder: runtimeTraceRecorder,
         activityEventStore: activityEventStore,

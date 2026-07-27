@@ -333,6 +333,7 @@ private func refreshCommandPaletteResultsIfOpen(
 
 enum RuntimePersistenceReconciliationPolicy {
   private static let actionIDs: Set<ActionID> = [
+    "terminal.new_pane",
     "pane.focus", "pane.focus_left", "pane.focus_right", "pane.focus_up", "pane.focus_down",
     "pane.focus_in_slot", "pane.close", "pane.move_to_tab", "pane.split_down", "pane.split_right",
     "pane.swap", "pane.move_focus", "pane.goto", "pane.go_back", "pane.go_forward", "pane.go_up",

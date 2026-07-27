@@ -218,6 +218,11 @@ extension SessionPersistenceCoordinatorTests {
     XCTAssertEqual(try harness.sessionStore.currentSessionRows().windows, [])
   }
 
+  func testNewTerminalPaneIsDurableAndReconciled() {
+    XCTAssertTrue(DurableSessionActionPolicy().contains("terminal.new_pane"))
+    XCTAssertTrue(RuntimePersistenceReconciliationPolicy.contains("terminal.new_pane"))
+  }
+
   func testDirectWorkspaceTabStoreMutationNotificationWritesOnlyForSuccessfulStructuralMutation()
     throws
   {

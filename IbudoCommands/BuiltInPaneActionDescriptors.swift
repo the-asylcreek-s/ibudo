@@ -80,6 +80,15 @@ extension BuiltInActions {
   ) -> [ActionDescriptor] {
     [
       descriptor(
+        id: "terminal.new_pane",
+        title: "New Terminal Pane",
+        category: .terminal,
+        context: .workspaceTab,
+        sideEffects: [.mutatesSession],
+        availability: actions.newTerminalAvailability,
+        handler: actions.newTerminal
+      ),
+      descriptor(
         id: "pane.split_right",
         title: "Split Right",
         category: .pane,

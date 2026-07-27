@@ -75,6 +75,9 @@ extension IbudoKeymap {
       context: .workspaceTab, shortcut: Shortcut("ctrl-9"),
       value: .action("pane.focus_in_slot", payload: ["index": .number(9)])),
     KeymapBinding(
+      context: .workspaceTab, shortcut: Shortcut("cmd-shift-t"),
+      value: .action("terminal.new_pane", payload: [:])),
+    KeymapBinding(
       context: .terminalPane, shortcut: Shortcut("cmd-d"),
       value: .action("pane.split_right", payload: [:])),
     KeymapBinding(

@@ -12,6 +12,8 @@ public let paneOperationUnavailableHandler: ActionHandler = { _, _, _ in
 }
 
 public struct PaneActionHandlers: Sendable {
+  public let newTerminalAvailability: ActionAvailabilityEvaluator
+  public let newTerminal: ActionHandler
   public let splitRightAvailability: ActionAvailabilityEvaluator
   public let splitRight: ActionHandler
   public let splitDownAvailability: ActionAvailabilityEvaluator
@@ -58,6 +60,9 @@ public struct PaneActionHandlers: Sendable {
   public let tabGoto: ActionHandler
 
   public init(
+    newTerminalAvailability: @escaping ActionAvailabilityEvaluator =
+      paneOperationUnavailableEvaluator,
+    newTerminal: @escaping ActionHandler = paneOperationUnavailableHandler,
     splitRightAvailability: @escaping ActionAvailabilityEvaluator,
     splitRight: @escaping ActionHandler,
     splitDownAvailability: @escaping ActionAvailabilityEvaluator,
@@ -104,6 +109,8 @@ public struct PaneActionHandlers: Sendable {
     tabGotoAvailability: @escaping ActionAvailabilityEvaluator,
     tabGoto: @escaping ActionHandler
   ) {
+    self.newTerminalAvailability = newTerminalAvailability
+    self.newTerminal = newTerminal
     self.splitRightAvailability = splitRightAvailability
     self.splitRight = splitRight
     self.splitDownAvailability = splitDownAvailability
@@ -152,6 +159,8 @@ public struct PaneActionHandlers: Sendable {
 
   public init(handler: @escaping ActionHandler) {
     self.init(
+      newTerminalAvailability: { _, _ in .available },
+      newTerminal: handler,
       splitRightAvailability: { _, _ in .available },
       splitRight: handler,
       splitDownAvailability: { _, _ in .available },
@@ -199,6 +208,8 @@ public struct PaneActionHandlers: Sendable {
   }
 
   public static let unavailable = PaneActionHandlers(
+    newTerminalAvailability: paneOperationUnavailableEvaluator,
+    newTerminal: paneOperationUnavailableHandler,
     splitRightAvailability: paneOperationUnavailableEvaluator,
     splitRight: paneOperationUnavailableHandler,
     splitDownAvailability: paneOperationUnavailableEvaluator,

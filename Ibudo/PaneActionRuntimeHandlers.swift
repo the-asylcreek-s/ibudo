@@ -21,6 +21,7 @@ typealias PaneClosedHandler =
 private struct PaneActionRuntimeContext: @unchecked Sendable {
   let storeProvider: @MainActor () -> WorkspaceTabStore
   let storeProviderForContext: WorkspaceTabStoreForActionContextProvider?
+  let terminalRuntimeBootstrap: TerminalRuntimeBootstrap?
   let terminalRuntimeRegistry: TerminalRuntimeRegistry?
   let runtimeTraceRecorder: RuntimeTraceRecorder?
   let activityEventStore: ActivityEventStore?
@@ -43,6 +44,7 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
     return PaneActionRuntimeContext(
       storeProvider: { store },
       storeProviderForContext: nil,
+      terminalRuntimeBootstrap: terminalRuntimeBootstrap,
       terminalRuntimeRegistry: terminalRuntimeRegistry,
       runtimeTraceRecorder: runtimeTraceRecorder,
       activityEventStore: activityEventStore,
@@ -61,6 +63,7 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
 extension PaneActionHandlers {
   static func storeBacked(
     store: WorkspaceTabStore,
+    terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     activityEventStore: ActivityEventStore? = nil,
@@ -74,6 +77,7 @@ extension PaneActionHandlers {
   ) -> PaneActionHandlers {
     storeBacked(
       storeProvider: { store },
+      terminalRuntimeBootstrap: terminalRuntimeBootstrap,
       terminalRuntimeRegistry: terminalRuntimeRegistry,
       runtimeTraceRecorder: runtimeTraceRecorder,
       activityEventStore: activityEventStore,
@@ -90,6 +94,7 @@ extension PaneActionHandlers {
   static func storeBacked(
     storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
     storeProviderForContext: WorkspaceTabStoreForActionContextProvider? = nil,
+    terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     activityEventStore: ActivityEventStore? = nil,
@@ -104,6 +109,7 @@ extension PaneActionHandlers {
     let runtime = PaneActionRuntimeContext(
       storeProvider: storeProvider,
       storeProviderForContext: storeProviderForContext,
+      terminalRuntimeBootstrap: terminalRuntimeBootstrap,
       terminalRuntimeRegistry: terminalRuntimeRegistry,
       runtimeTraceRecorder: runtimeTraceRecorder,
       activityEventStore: activityEventStore,
@@ -117,6 +123,8 @@ extension PaneActionHandlers {
     )
 
     return PaneActionHandlers(
+      newTerminalAvailability: focusedAvailability(runtime),
+      newTerminal: newTerminalHandler(runtime),
       splitRightAvailability: focusedAvailability(runtime),
       splitRight: splitRightHandler(runtime),
       splitDownAvailability: focusedAvailability(runtime),
@@ -301,6 +309,20 @@ extension PaneActionHandlers {
         )
       }
     )
+  }
+
+  private static func newTerminalHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
+    tracedPaneHandler(runtime, spanName: "pane.operation.new_terminal") {
+      _, target, runtime, context, _ in
+      dispatchNewTerminal(
+        target: target,
+        context: context,
+        store: runtime.store(),
+        terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap,
+        claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
+        surfaceForTab: runtime.surfaceForTab
+      )
+    }
   }
 
   private static func splitDownHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {

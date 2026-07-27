@@ -7,25 +7,47 @@ extension WorkspaceTabStore {
     inheritingFrom sourcePaneContentID: PaneContentID? = nil
   ) -> ReservedPanePlaceholder {
     let targetTabID = tabID ?? selectedTabID
-    let paneDisplayIndex = nextPaneDisplayIndex(for: targetTabID)
     let slotID = PaneSlotID("slot-\(nextPaneSlotIndex)")
-    let paneContentID = nextFreshPaneContentID()
     nextPaneSlotIndex += 1
-    let inheritedCWD =
-      tabs.first { $0.id == targetTabID }
-      .map { terminalCWD(in: $0, inheritingFrom: sourcePaneContentID) }
-      ?? defaultTerminalCWD
+    let paneContent = makeLocalTerminalPaneContent(
+      inheritingFrom: sourcePaneContentID,
+      in: targetTabID
+    )
 
     return ReservedPanePlaceholder(
       slotID: slotID,
-      paneContent: PaneContentRecord(
-        id: paneContentID,
-        displayIndex: paneDisplayIndex,
-        kind: .terminal,
-        terminalContext: TerminalPaneContext(requestedCWD: inheritedCWD),
-        fallbackTitle: "Terminal \(paneDisplayIndex)"
-      )
+      paneContent: paneContent
     )
+  }
+
+  @discardableResult
+  public func createLocalTerminalPane(
+    inheritingFrom sourcePaneContentID: PaneContentID? = nil,
+    in tabID: WorkspaceTabID? = nil,
+    now: Date = Date()
+  ) -> WorkspaceTabLocalTerminalCreateResult {
+    let targetTabID = tabID ?? selectedTabID
+    guard let tab = tabs.first(where: { $0.id == targetTabID }) else {
+      return .tabNotFound(targetTabID)
+    }
+
+    let pane = makeLocalTerminalPaneContent(
+      inheritingFrom: sourcePaneContentID,
+      in: targetTabID
+    )
+    var snapshot = tab.layoutState
+    snapshot.appendContent(pane.id, now: now)
+
+    switch applyBonsplitLayoutSnapshot(
+      snapshot, to: targetTabID, appendingPaneContent: pane, now: now)
+    {
+    case .applied:
+      return .created(pane.id)
+    case .rejected(let reason):
+      return .layoutRejected(reason)
+    case .tabNotFound(let tabID):
+      return .tabNotFound(tabID)
+    }
   }
 
   @discardableResult
@@ -278,6 +300,20 @@ extension WorkspaceTabStore {
     return makeSSHTerminalPaneContent(launchIdentity: launchIdentity, in: targetTabID)
   }
 
+  public func reserveLocalTerminalPaneContent(
+    inheritingFrom sourcePaneContentID: PaneContentID? = nil,
+    in tabID: WorkspaceTabID? = nil
+  ) -> PaneContentRecord? {
+    let targetTabID = tabID ?? selectedTabID
+    guard tabs.contains(where: { $0.id == targetTabID }) else {
+      return nil
+    }
+    return makeLocalTerminalPaneContent(
+      inheritingFrom: sourcePaneContentID,
+      in: targetTabID
+    )
+  }
+
   public func reserveLocalFilePreviewPaneContent(
     context: FilePreviewPaneContext,
     in tabID: WorkspaceTabID? = nil
@@ -323,6 +359,24 @@ extension WorkspaceTabStore {
       terminalContext: nil,
       sshTerminalContext: sshContext,
       fallbackTitle: "ssh \(sshContext.resolvedDisplayLabel)"
+    )
+  }
+
+  private func makeLocalTerminalPaneContent(
+    inheritingFrom sourcePaneContentID: PaneContentID?,
+    in tabID: WorkspaceTabID
+  ) -> PaneContentRecord {
+    let displayIndex = nextPaneDisplayIndex(for: tabID)
+    let inheritedCWD =
+      tabs.first { $0.id == tabID }
+      .map { terminalCWD(in: $0, inheritingFrom: sourcePaneContentID) }
+      ?? defaultTerminalCWD
+    return PaneContentRecord(
+      id: nextFreshPaneContentID(),
+      displayIndex: displayIndex,
+      kind: .terminal,
+      terminalContext: TerminalPaneContext(requestedCWD: inheritedCWD),
+      fallbackTitle: "Terminal \(displayIndex)"
     )
   }
 

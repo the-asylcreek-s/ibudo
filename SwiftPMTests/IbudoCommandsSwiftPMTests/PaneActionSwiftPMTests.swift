@@ -27,6 +27,7 @@ struct PaneActionSwiftPMTests {
     let registry = try ActionRegistry.builtIns(paneActions: .unavailable)
 
     let expected: [ActionID] = [
+      "terminal.new_pane",
       "pane.split_right",
       "pane.split_down",
       "pane.close",
@@ -57,6 +58,18 @@ struct PaneActionSwiftPMTests {
 
     expectNil(registry.descriptor(for: "workspace_tab.first"))
     expectNil(registry.descriptor(for: "workspace_tab.last"))
+  }
+
+  @Test
+  func newTerminalPaneIsAWorkspaceTabSessionMutation() throws {
+    let registry = try ActionRegistry.builtIns(paneActions: .unavailable)
+    let descriptor = try #require(registry.descriptor(for: "terminal.new_pane"))
+
+    expectEqual(descriptor.title, "New Terminal Pane")
+    expectEqual(descriptor.category, .terminal)
+    expectEqual(descriptor.context, .workspaceTab)
+    expectEqual(descriptor.payloadSchema.fields.isEmpty, true)
+    expectEqual(descriptor.sideEffects.contains(.mutatesSession), true)
   }
 
   @Test

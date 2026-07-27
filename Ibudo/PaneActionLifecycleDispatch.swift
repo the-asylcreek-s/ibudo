@@ -31,6 +31,61 @@ private struct PaneCloseLifecycleContext {
 
 @MainActor
 extension PaneActionHandlers {
+  static func dispatchNewTerminal(
+    target: PaneActionTarget,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore,
+    terminalRuntimeBootstrap: TerminalRuntimeBootstrap?,
+    claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> ActionDispatchResult {
+    guard let tabID = target.tabID else {
+      return paneUnavailable(
+        reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+    }
+    guard let paneID = target.paneID else {
+      return paneUnavailable(
+        reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
+    }
+
+    let result: WorkspaceTabLocalTerminalCreateResult
+    if let surface = surfaceForTab(tabID),
+      let pane = store.reserveLocalTerminalPaneContent(
+        inheritingFrom: paneID,
+        in: tabID
+      )
+    {
+      switch surface.performAppendPaneContent(pane) {
+      case .succeeded:
+        result = .created(pane.id)
+      case .unavailable(let reason), .rejected(let reason):
+        result = .layoutRejected(reason)
+      }
+    } else {
+      result = store.createLocalTerminalPane(inheritingFrom: paneID, in: tabID)
+    }
+
+    switch result {
+    case .created(let createdPaneID):
+      if let pane = paneRecord(createdPaneID, in: tabID, store: store) {
+        terminalRuntimeBootstrap?.prepare(pane, in: tabID)
+      }
+      if let claimPaneKeyboardFocus {
+        return remapSuccessfulPaneFocusClaim(
+          claimPaneKeyboardFocus(tabID, createdPaneID, context, .paneFocusAction),
+          actionID: "terminal.new_pane"
+        )
+      }
+      return succeeded("terminal.new_pane")
+    case .tabNotFound:
+      return paneUnavailable(
+        reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+    case .layoutRejected(let reason):
+      return paneUnavailable(
+        reason: "New terminal pane was rejected.", diagnosticCode: reason)
+    }
+  }
+
   static func dispatchSplitRight(
     target: PaneActionTarget,
     context: ActionContextSnapshot,

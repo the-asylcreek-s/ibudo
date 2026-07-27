@@ -14,6 +14,7 @@ import SwiftUI
       actionID.rawValue.hasPrefix("pane.") || actionID.rawValue.hasPrefix("workspace.")
         || actionID.rawValue.hasPrefix("workspace_tab.")
         || actionID.rawValue.hasPrefix("browser.")
+        || actionID == "terminal.new_pane"
     }
 
     struct NativeMenuShortcutDescriptor: Equatable {

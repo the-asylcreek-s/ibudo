@@ -134,6 +134,12 @@ public enum WorkspaceTabLocalFilePreviewCreateResult: Equatable, Sendable {
   case layoutRejected(String)
 }
 
+public enum WorkspaceTabLocalTerminalCreateResult: Equatable, Sendable {
+  case created(PaneContentID)
+  case tabNotFound(WorkspaceTabID)
+  case layoutRejected(String)
+}
+
 public enum WorkspaceTabSSHTerminalCreateResult: Equatable, Sendable {
   case created(PaneContentID)
   case tabNotFound(WorkspaceTabID)
