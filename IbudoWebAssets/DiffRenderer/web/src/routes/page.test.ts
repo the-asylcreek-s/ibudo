@@ -1044,13 +1044,23 @@ describe('diff renderer semantics', () => {
 		});
 		const bridge = window.ibudoDiffRenderer;
 		expect(
-			bridge?.receive(fixtureRequest('beginDocument', { documentMetadata: fixtureMetadata() }))
+			bridge?.receive(
+				fixtureRequest('beginDocument', {
+					documentMetadata: fixtureMetadata('current', {
+						changesPane: fixtureChangesPaneProjection({
+							phase: 'clean',
+							summary: { filesChanged: 0, additions: 0, deletions: 0 }
+						})
+					})
+				})
+			)
 		).toBe(true);
 		expect(bridge?.receive(fixtureRequest('completeDocument', null, 1))).toBe(true);
 
 		await waitFor(() =>
 			expect(within(page.container).getByText('No changes to display')).toBeTruthy()
 		);
+		expect(page.container.querySelector('.changes-status')).toBeNull();
 		expect(within(page.container).queryByText('Waiting for diff content')).toBeNull();
 	});
 

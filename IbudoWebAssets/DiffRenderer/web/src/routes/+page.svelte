@@ -253,8 +253,6 @@
 		switch (phase) {
 			case 'loading':
 				return 'Loading changes…';
-			case 'clean':
-				return 'No changes';
 			case 'pending':
 				return 'Updating file…';
 			case 'unavailable':
