@@ -727,9 +727,20 @@ describe('renderer presentation and event parity', () => {
 		expect(controller.snapshot.files.every((file) => file.collapsed)).toBe(true);
 	});
 
-	it('preserves accordion state when native redelivers the current document', () => {
+	it('preserves interaction state when native redelivers the current document', () => {
 		const controller = new RendererController(() => {});
-		controller.receive(begin());
+		const fileRail = {
+			rows: [],
+			isVisible: true,
+			filterText: '',
+			selectedPath: null
+		};
+		const changesPane = fixtureChangesPaneProjection({ fileRail });
+		controller.receive(
+			fixtureRequest('beginDocument', {
+				documentMetadata: fixtureMetadata('current', { changesPane, fileRail })
+			})
+		);
 		controller.receive(
 			fixtureRequest(
 				'appendItems',
@@ -738,8 +749,26 @@ describe('renderer presentation and event parity', () => {
 			)
 		);
 		controller.setFileCollapsed('normal-file', false);
+		controller.requestAction({
+			type: 'setChangesPaneFileRailVisibility',
+			isVisible: false
+		});
+		const retainedFileRail = controller.snapshot.fileRail;
+		const changesPaneWithoutRail = { ...changesPane };
+		Reflect.deleteProperty(changesPaneWithoutRail, 'fileRail');
 
-		controller.receive(begin('current', {}, 2));
+		controller.receive(
+			fixtureRequest(
+				'beginDocument',
+				{
+					documentMetadata: fixtureMetadata('current', {
+						changesPane: changesPaneWithoutRail,
+						fileRail
+					})
+				},
+				2
+			)
+		);
 		controller.receive(
 			fixtureRequest(
 				'appendItems',
@@ -754,6 +783,8 @@ describe('renderer presentation and event parity', () => {
 		expect(
 			controller.snapshot.files.find((file) => file.fileID === 'raw-fallback')?.collapsed
 		).toBe(true);
+		expect(controller.snapshot.fileRail).toBe(retainedFileRail);
+		expect(controller.snapshot.fileRail?.isVisible).toBe(false);
 	});
 
 	it('completes an empty delivered revision exactly once without a renderer commit', () => {

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { RefreshCw } from 'lucide-svelte';
 	import { flushSync, onMount, tick, untrack } from 'svelte';
 
 	import FileRail from '$lib/FileRail.svelte';
@@ -40,13 +41,21 @@
 				}) || left.fileID.localeCompare(right.fileID)
 		)
 	);
-	let summary = $derived(
+	let liveSummary = $derived(
 		pane?.summary ?? {
 			filesChanged: snapshot.files.length,
 			additions: snapshot.files.reduce((sum, file) => sum + file.stats.additions, 0),
 			deletions: snapshot.files.reduce((sum, file) => sum + file.stats.deletions, 0)
 		}
 	);
+	let settledSummary = $state<typeof liveSummary | null>(null);
+	let isRefreshing = $derived(
+		settledSummary !== null &&
+			(pane?.phase === 'refreshing' ||
+				(snapshot.stale && (pane?.phase === 'ready' || pane?.phase === 'clean')))
+	);
+	let summary = $derived(isRefreshing && settledSummary ? settledSummary : liveSummary);
+	let isFileRailVisible = $derived(snapshot.fileRail?.isVisible !== false);
 	let usesFocusedFilePresentation = $derived(
 		(snapshot.fileRail?.rows.length ?? 0) > focusedFileThreshold
 	);
@@ -102,6 +111,12 @@
 	let nativeSelectionProjection = $derived(
 		`${snapshot.renderRevision}:${nativeRailPath ?? ''}:${nativeRestorePath ?? ''}`
 	);
+
+	$effect(() => {
+		if (!snapshot.stale && (pane?.phase === 'ready' || pane?.phase === 'clean')) {
+			settledSummary = liveSummary;
+		}
+	});
 
 	$effect(() => {
 		if (usesFocusedFilePresentation) {
@@ -213,8 +228,6 @@
 				return 'Loading changes…';
 			case 'clean':
 				return 'No changes';
-			case 'refreshing':
-				return 'Refreshing changes…';
 			case 'pending':
 				return 'Updating file…';
 			case 'unavailable':
@@ -308,7 +321,7 @@
 				<span class="summary-additions">+{summary.additions}</span>
 				<span class="summary-deletions">−{summary.deletions}</span>
 			</p>
-			{#if snapshot.stale && pane?.phase !== 'refreshing'}<p role="status" class="stale-status">
+			{#if snapshot.stale && !isRefreshing}<p role="status" class="stale-status">
 					Stale content; stage and unstage actions are disabled
 				</p>{/if}
 		</div>
@@ -317,15 +330,29 @@
 				<button type="button" onclick={toggleAllFiles} disabled={snapshot.files.length === 0}>
 					{hasExpandedFiles ? 'Collapse all' : 'Expand all'}
 				</button>
-				<button type="button" onclick={refreshChanges} disabled={!pane.capabilities.canRefresh}
-					>Refresh</button
-				>
 				<button
 					type="button"
-					onclick={() => setFileRailVisible(pane.fileRail?.isVisible === false)}
+					class="refresh-button"
+					onclick={refreshChanges}
+					disabled={!pane.capabilities.canRefresh || isRefreshing}
+					aria-busy={isRefreshing}
+					aria-label={isRefreshing ? 'Refreshing changes' : 'Refresh'}
+				>
+					<span class="refresh-indicator" aria-hidden="true">
+						<RefreshCw
+							size={12}
+							class={isRefreshing ? 'refresh-spinner' : undefined}
+							data-refresh-spinner={isRefreshing ? '' : undefined}
+						/>
+					</span>
+					<span>Refresh</span>
+				</button>
+				<button
+					type="button"
+					onclick={() => setFileRailVisible(!isFileRailVisible)}
 					disabled={!pane.capabilities.canToggleFileRail}
 				>
-					{pane.fileRail?.isVisible === false ? 'Show files' : 'Hide files'}
+					{isFileRailVisible ? 'Hide files' : 'Show files'}
 				</button>
 			</div>
 		{/if}
@@ -340,16 +367,16 @@
 		</div>
 	{/if}
 
-	{#if pane?.phase !== 'refreshing'}
-		<p role="status" aria-live="polite" class="sr-only">{snapshot.announcement}</p>
-	{/if}
+	<p role="status" aria-live="polite" class="sr-only">
+		{isRefreshing ? 'Refreshing changes…' : snapshot.announcement}
+	</p>
 
 	<div class="changes-workspace">
 		<section aria-labelledby="diff-files-heading" class="changes-main" data-changes-main>
 			<h1 id="diff-files-heading" class="sr-only">Changed files</h1>
 			{#if snapshot.files.length === 0}
 				<p class="empty-state">
-					{pane?.phase === 'clean' || (!pane && snapshot.phase === 'ready')
+					{pane?.phase === 'clean' || isRefreshing || (!pane && snapshot.phase === 'ready')
 						? 'No changes to display'
 						: 'Waiting for diff content'}
 				</p>

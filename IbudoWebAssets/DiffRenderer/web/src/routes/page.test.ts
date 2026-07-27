@@ -440,7 +440,7 @@ describe('diff renderer semantics', () => {
 		expect(within(page.container).queryByText('No changes to display')).toBeNull();
 	});
 
-	it('shows only the refresh status while stale content is revalidated', async () => {
+	it('keeps retained refresh feedback in the fixed toolbar control', async () => {
 		const page = render(Page);
 		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
 		await window.ibudoDiffRenderer?.configure({
@@ -448,25 +448,60 @@ describe('diff renderer semantics', () => {
 			buildIdentity: 'build-123',
 			runtime: fixtureRuntimeConfiguration()
 		});
+		const hiddenFileRail = { rows: [], isVisible: false, filterText: '', selectedPath: null };
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest('beginDocument', {
+					documentMetadata: fixtureMetadata('current', {
+						changesPane: fixtureChangesPaneProjection({ fileRail: hiddenFileRail }),
+						fileRail: hiddenFileRail
+					})
+				})
+			)
+		).toBe(true);
+		expect(await within(page.container).findByText('1 file')).toBeTruthy();
+
 		const refreshingProjection = fixtureChangesPaneProjection({
-			phase: 'refreshing',
+			phase: 'ready',
 			contentState: 'stale',
+			summary: { filesChanged: 0, additions: 0, deletions: 0 },
+			fileRail: undefined,
 			capabilities: {
 				availableSourceModes: ['working_tree', 'staged'],
-				canRefresh: false,
+				canRefresh: true,
 				canRetry: false,
 				canToggleFileRail: true
 			}
 		});
+		const staleDocumentFileRail = { ...hiddenFileRail, isVisible: true };
 
 		expect(
 			window.ibudoDiffRenderer?.receive(
-				fixtureRequest('beginDocument', {
-					documentMetadata: fixtureMetadata('stale', { changesPane: refreshingProjection })
-				})
+				fixtureRequest(
+					'beginDocument',
+					{
+						documentMetadata: fixtureMetadata('stale', {
+							changesPane: refreshingProjection,
+							fileRail: staleDocumentFileRail
+						})
+					},
+					1
+				)
 			)
 		).toBe(true);
-		expect(await within(page.container).findByText('Refreshing changes…')).toBeTruthy();
+		const refreshButton = await within(page.container).findByRole('button', {
+			name: 'Refreshing changes'
+		});
+		expect((refreshButton as HTMLButtonElement).disabled).toBe(true);
+		expect(refreshButton.getAttribute('aria-busy')).toBe('true');
+		expect(refreshButton.querySelector('[data-refresh-spinner]')).toBeTruthy();
+		expect(page.container.querySelector('.changes-status')).toBeNull();
+		expect(within(page.container).getByRole('status').textContent).toContain('Refreshing changes…');
+		expect(within(page.container).getByRole('button', { name: 'Show files' })).toBeTruthy();
+		expect(within(page.container).getByText('1 file')).toBeTruthy();
+		expect(within(page.container).queryByText('0 files')).toBeNull();
+		expect(within(page.container).getByText('No changes to display')).toBeTruthy();
+		expect(within(page.container).queryByText('Waiting for diff content')).toBeNull();
 		expect(
 			within(page.container).queryByText('Stale content; stage and unstage actions are disabled')
 		).toBeNull();

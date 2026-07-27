@@ -1220,6 +1220,7 @@ export class RendererController {
 		switch (request.operation) {
 			case 'beginDocument': {
 				const metadata = request.payload?.documentMetadata as DocumentMetadata;
+				const currentFileRail = this.snapshot.fileRail;
 				this.preservedCollapseState = isCurrentDocumentRedelivery
 					? new Map(this.snapshot.files.map((file) => [file.fileID, file.collapsed]))
 					: new Map();
@@ -1230,7 +1231,13 @@ export class RendererController {
 				this.snapshot.generation = metadata.generation;
 				this.snapshot.files = [];
 				this.snapshot.changesPane = metadata.changesPane ?? null;
-				this.snapshot.fileRail = metadata.changesPane?.fileRail ?? metadata.fileRail ?? null;
+				this.snapshot.fileRail =
+					isCurrentDocumentRedelivery &&
+					metadata.changesPane !== undefined &&
+					metadata.changesPane !== null &&
+					metadata.changesPane.fileRail === undefined
+						? currentFileRail
+						: (metadata.changesPane?.fileRail ?? metadata.fileRail ?? null);
 				this.snapshot.restoreHints = null;
 				this.snapshot.activatedFileID = null;
 				this.snapshot.fileActivationRevision = 0;

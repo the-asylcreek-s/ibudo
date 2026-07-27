@@ -27,6 +27,7 @@ hast-util-whitespace 3.0.0 - MIT - licenses/hast-util-whitespace-3.0.0.txt
 html-void-elements 3.0.0 - MIT - licenses/html-void-elements-3.0.0.txt
 inline-style-parser 0.2.7 - MIT - licenses/inline-style-parser-0.2.7.txt
 lru_map 0.4.1 - MIT - licenses/lru_map-0.4.1.txt
+lucide-svelte 0.564.0 - ISC - licenses/lucide-svelte-0.564.0.txt
 oniguruma-parser 0.12.2 - MIT - licenses/oniguruma-parser-0.12.2.txt
 oniguruma-to-es 4.3.6 - MIT - licenses/oniguruma-to-es-4.3.6.txt
 preact 11.0.0-beta.0 - MIT - licenses/preact-11.0.0-beta.0.txt

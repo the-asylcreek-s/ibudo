@@ -175,6 +175,12 @@
     "licenseFile": "licenses/lru_map-0.4.1.txt"
   },
   {
+    "name": "lucide-svelte",
+    "version": "0.564.0",
+    "license": "ISC",
+    "licenseFile": "licenses/lucide-svelte-0.564.0.txt"
+  },
+  {
     "name": "oniguruma-parser",
     "version": "0.12.2",
     "license": "MIT",
