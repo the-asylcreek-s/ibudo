@@ -241,8 +241,9 @@ public actor DiffRendererBridge {
       return
     }
     let epoch = supersessionEpoch
+    let driver = Task { try await driveSupersession(epoch: epoch) }
     do {
-      try await driveSupersession(epoch: epoch)
+      try await driver.value
       finishSupersession(with: identity)
     } catch {
       finishSupersession(with: nil)

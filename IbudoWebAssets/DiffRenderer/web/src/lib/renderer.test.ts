@@ -835,6 +835,32 @@ describe('renderer presentation and event parity', () => {
 		expect(controller.snapshot.fileRail?.isVisible).toBe(false);
 	});
 
+	it('retains visible files when refresh cancels before the renderer commits', () => {
+		const controller = new RendererController(() => {});
+		controller.receive(begin());
+		controller.receive(fixtureRequest('appendItems', { items: [rendererFixtures.normal] }, 1));
+		controller.receive(fixtureRequest('completeDocument', null, 2));
+		const retainedFiles = controller.snapshot.files;
+
+		controller.receive(fixtureRequest('cancelRequest', null, 3));
+
+		expect(controller.snapshot.files).toBe(retainedFiles);
+		expect(controller.snapshot.phase).toBe('receiving');
+
+		controller.configure(
+			fixtureRuntimeConfiguration({
+				identity: {
+					requestID: 'request-2',
+					paneID: 'pane-1',
+					documentID: 'document-1',
+					generation: 2
+				}
+			})
+		);
+
+		expect(controller.snapshot.files).toBe(retainedFiles);
+	});
+
 	it('completes an empty delivered revision exactly once without a renderer commit', () => {
 		const emitted: RendererEvent[] = [];
 		const controller = new RendererController((event) => emitted.push(event));

@@ -442,6 +442,45 @@ struct DiffRendererBridgeSwiftPMTests {
     #expect(await transport.envelopes.map(\.sequence) == [0, 1, 2])
   }
 
+  @Test("cancelling the supersession caller does not abandon its successor")
+  func cancelledSupersessionCallerHandsOffToSuccessor() async throws {
+    let transport = SuspendingDiffRendererTransport()
+    let first = DiffRendererIdentity(
+      requestID: "request-1", paneID: "pane-1", documentID: "document-1", generation: 1)
+    let second = DiffRendererIdentity(
+      requestID: "request-2", paneID: "pane-1", documentID: "document-2", generation: 2)
+    let third = DiffRendererIdentity(
+      requestID: "request-3", paneID: "pane-1", documentID: "document-3", generation: 3)
+    let bridge = DiffRendererBridge(identity: first, transport: transport)
+    _ = await bridge.receiveReady(first, isMainFrame: true)
+
+    let firstSupersession = Task { try await bridge.supersede(with: second) }
+    await transport.waitForEnvelopeCount(1)
+    let secondSupersession = Task { try await bridge.supersede(with: third) }
+    while await bridge.identity != third { await Task.yield() }
+
+    firstSupersession.cancel()
+    transport.acknowledge(sequence: 0)
+    let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+    while transport.configurations.isEmpty, ContinuousClock.now < deadline {
+      await Task.yield()
+    }
+    guard !transport.configurations.isEmpty else {
+      #expect(Bool(false), "The active supersession driver was abandoned")
+      secondSupersession.cancel()
+      _ = try? await firstSupersession.value
+      _ = try? await secondSupersession.value
+      return
+    }
+
+    #expect(transport.configurations.map(\.identity) == [third])
+    #expect(await bridge.receiveReady(third, isMainFrame: true) == .accepted)
+    await #expect(throws: DiffRendererBridgeError.superseded) {
+      try await firstSupersession.value
+    }
+    try await secondSupersession.value
+  }
+
   @Test("release during supersession targets the renderer-adopted identity")
   func releaseDuringSupersession() async throws {
     let transport = SuspendingDiffRendererTransport()

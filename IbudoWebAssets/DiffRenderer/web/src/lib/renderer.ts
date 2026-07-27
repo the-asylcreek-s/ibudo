@@ -1130,10 +1130,14 @@ export class RendererController {
 
 	constructor(private readonly emit: (event: RendererEvent) => void) {}
 
+	private get hasVisibleContent() {
+		return this.hasPresentedDocument || this.snapshot.files.length > 0;
+	}
+
 	configure(runtimeConfiguration: unknown) {
 		if (!parseRuntimeConfiguration(runtimeConfiguration)) return false;
 		const retainsPresentation =
-			this.hasPresentedDocument &&
+			this.hasVisibleContent &&
 			this.identity.paneID === runtimeConfiguration.identity.paneID &&
 			this.identity.documentID === runtimeConfiguration.identity.documentID;
 		if (
@@ -1431,7 +1435,7 @@ export class RendererController {
 				this.pendingRedeliveryFiles = null;
 				this.retainsPresentation = false;
 				this.fileUpdate = null;
-				if (this.hasPresentedDocument) {
+				if (this.hasVisibleContent) {
 					this.snapshot.phase = 'receiving';
 					this.snapshot.announcement = 'Preparing refreshed diff';
 				} else {
