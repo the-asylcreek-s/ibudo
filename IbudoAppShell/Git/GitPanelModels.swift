@@ -386,8 +386,8 @@ struct GitPanelModel: Equatable, Sendable {
     let sections =
       sectionCache?.sections(files: files, pending: transient.pendingRowOperations)
       ?? sections(for: files, pending: transient.pendingRowOperations)
-    let cleanStateTitle = workingTree?.hasChanges == false ? "Working tree clean" : nil
-    let cleanStateDetail = workingTree?.hasChanges == false ? "No changes" : nil
+    let cleanStateTitle = workingTree != nil && sections.isEmpty ? "Working tree is clean" : nil
+    let cleanStateDetail: String? = nil
     let hasPendingRowOperations = !transient.pendingRowOperations.isEmpty
     let isCommitEnabled =
       workingTree?.hasStagedChanges == true

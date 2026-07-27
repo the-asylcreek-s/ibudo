@@ -13,48 +13,48 @@ struct GitPanelChangesList: View {
       expandedNodeIDs: model.expandedNodeIDs
     )
     ScrollViewReader { scrollProxy in
-      List {
-        if model.statusTitle != "Repository ready" {
-          GitPanelStatus(title: model.statusTitle, detail: model.statusDetail)
-            .gitPanelListRow(spacingAfter: true)
-        }
+      ZStack {
+        List {
+          if model.statusTitle != "Repository ready" {
+            GitPanelStatus(title: model.statusTitle, detail: model.statusDetail)
+              .gitPanelListRow(spacingAfter: true)
+          }
 
-        if let inlineFailure = model.inlineFailure {
-          GitPanelInlineFailureView(failure: inlineFailure)
-            .gitPanelListRow(spacingAfter: true)
-        }
+          if let inlineFailure = model.inlineFailure {
+            GitPanelInlineFailureView(failure: inlineFailure)
+              .gitPanelListRow(spacingAfter: true)
+          }
 
-        if let message = model.workingTreeRefreshMessage {
-          GitPanelSectionRefreshMessage(message: message)
-            .gitPanelListRow(spacingAfter: true)
+          if let message = model.workingTreeRefreshMessage {
+            GitPanelSectionRefreshMessage(message: message)
+              .gitPanelListRow(spacingAfter: true)
+          }
+
+          if model.cleanStateTitle == nil {
+            ForEach(model.visibleTreeRows) { row in
+              GitPanelVisibleTreeRowView(
+                row: row,
+                selectedPath: model.selectedPath,
+                expansionDefaults: expansionDefaults,
+                dispatch: dispatch,
+                updateInteraction: updateInteraction
+              )
+              .equatable()
+              .id(row.id)
+              .gitPanelListRow()
+            }
+            .scrollTargetLayout()
+          }
         }
+        .environment(\.defaultMinListRowHeight, 0)
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .contentMargins(AppChromeStyle.innerPadding, for: .scrollContent)
 
         if let cleanStateTitle = model.cleanStateTitle {
-          GitPanelCleanState(
-            title: cleanStateTitle,
-            detail: model.cleanStateDetail
-          )
-          .gitPanelListRow()
-        } else {
-          ForEach(model.visibleTreeRows) { row in
-            GitPanelVisibleTreeRowView(
-              row: row,
-              selectedPath: model.selectedPath,
-              expansionDefaults: expansionDefaults,
-              dispatch: dispatch,
-              updateInteraction: updateInteraction
-            )
-            .equatable()
-            .id(row.id)
-            .gitPanelListRow()
-          }
-          .scrollTargetLayout()
+          GitPanelCleanState(title: cleanStateTitle)
         }
       }
-      .environment(\.defaultMinListRowHeight, 0)
-      .listStyle(.plain)
-      .scrollContentBackground(.hidden)
-      .contentMargins(AppChromeStyle.innerPadding, for: .scrollContent)
       .onScrollTargetVisibilityChange(idType: String.self) { visibleIDs in
         guard let anchor = visibleIDs.first, anchor != model.scrollAnchor else {
           return
@@ -302,19 +302,12 @@ private struct GitPanelCheckbox: View {
 
 private struct GitPanelCleanState: View {
   let title: String
-  let detail: String?
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 3) {
-      Text(title)
-        .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
-        .foregroundStyle(AppChromeStyle.primaryText)
-      if let detail {
-        Text(detail)
-          .font(AppChromeStyle.bodyFont(size: 10))
-          .foregroundStyle(AppChromeStyle.tertiaryText)
-      }
-    }
+    Text(title)
+      .font(AppChromeStyle.bodyFont(size: 11))
+      .foregroundStyle(AppChromeStyle.tertiaryText)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 }
 

@@ -100,6 +100,28 @@ final class GitPanelViewTests: XCTestCase {
     XCTAssertEqual(model.sections.flatMap(\.rows).map(\.path), ["Sources/App.swift"])
   }
 
+  func testIgnoredOnlyRepoShowsCleanState() throws {
+    let model = GitPanelModel(
+      state: .resolved(
+        context(
+          snapshot: snapshot(
+            changedFiles: [
+              GitChangedFile(
+                path: ".env",
+                status: .ignored,
+                unstagedState: .ignored,
+                bucket: .ignored
+              )
+            ]
+          )
+        )
+      )
+    )
+
+    XCTAssertEqual(model.cleanStateTitle, "Working tree is clean")
+    XCTAssertEqual(model.sections, [])
+  }
+
   func testChangeRowsExposeGitStatusLetters() throws {
     let model = GitPanelModel(
       state: .resolved(
@@ -536,9 +558,10 @@ final class GitPanelViewTests: XCTestCase {
   func testCleanRepoShowsOneCleanStateWithoutEmptyBuckets() throws {
     let model = GitPanelModel(state: .resolved(context(snapshot: snapshot(changedFiles: []))))
 
-    XCTAssertEqual(model.cleanStateTitle, "Working tree clean")
+    XCTAssertEqual(model.cleanStateTitle, "Working tree is clean")
+    XCTAssertNil(model.cleanStateDetail)
     XCTAssertEqual(model.sections, [])
-    XCTAssertEqual(model.visibleText.filter { $0 == "No changes" }.count, 1)
+    XCTAssertEqual(model.visibleText.filter { $0 == "Working tree is clean" }.count, 1)
     XCTAssertFalse(model.visibleText.contains("Staged"))
     XCTAssertFalse(model.visibleText.contains("Unstaged"))
   }
@@ -552,7 +575,7 @@ final class GitPanelViewTests: XCTestCase {
     XCTAssertNil(model.cleanStateDetail)
     XCTAssertFalse(model.isCommitEnabled)
     XCTAssertFalse(model.showsCommitControls)
-    XCTAssertFalse(model.visibleText.contains("Working tree clean"))
+    XCTAssertFalse(model.visibleText.contains("Working tree is clean"))
     XCTAssertFalse(model.visibleText.contains("No changes"))
   }
 
