@@ -4,7 +4,8 @@
 		ChevronsUpDown,
 		PanelRightClose,
 		PanelRightOpen,
-		RefreshCw
+		RefreshCw,
+		TextWrap
 	} from 'lucide-svelte';
 	import { flushSync, onMount, tick, untrack } from 'svelte';
 
@@ -37,6 +38,7 @@
 	let treeSelectedPath = $state<string | null>(null);
 	let railFilter = $state('');
 	let filesSidebarWidth = $state(defaultFilesSidebarWidth);
+	let isDiffWrapping = $state(true);
 	let pane = $derived(snapshot.changesPane);
 	let blocksRefreshPresentation = $derived(
 		pane?.phase === 'pending' ||
@@ -370,6 +372,15 @@
 				</button>
 				<button
 					type="button"
+					onclick={() => (isDiffWrapping = !isDiffWrapping)}
+					aria-label={isDiffWrapping ? 'Unwrap lines' : 'Wrap lines'}
+					aria-pressed={isDiffWrapping}
+					title={isDiffWrapping ? 'Unwrap lines' : 'Wrap lines'}
+				>
+					<TextWrap size={12} aria-hidden="true" />
+				</button>
+				<button
+					type="button"
 					class="refresh-button"
 					onclick={refreshChanges}
 					disabled={!pane.capabilities.canRefresh || isRefreshing}
@@ -429,6 +440,7 @@
 			{#if snapshot.runtimeConfiguration}
 				<PierreRenderer
 					files={presentedFiles}
+					overflow={isDiffWrapping ? 'wrap' : 'scroll'}
 					retainOnEmpty={usesFocusedFilePresentation}
 					focusPath={pierrePath}
 					focusRevision={snapshot.fileActivationRevision}

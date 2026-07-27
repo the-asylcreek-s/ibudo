@@ -380,12 +380,21 @@ describe('diff renderer semantics', () => {
 
 		expect(await within(page.container).findByText('ibudo')).toBeTruthy();
 		const expandAll = within(page.container).getByRole('button', { name: 'Expand all' });
+		const unwrapLines = within(page.container).getByRole('button', { name: 'Unwrap lines' });
 		const refresh = within(page.container).getByRole('button', { name: 'Refresh' });
 		const hideFiles = within(page.container).getByRole('button', { name: 'Hide files' });
 		expect(expandAll.querySelector('.lucide-chevrons-up-down')).toBeTruthy();
+		expect(unwrapLines.querySelector('.lucide-text-wrap')).toBeTruthy();
+		expect(unwrapLines.getAttribute('aria-pressed')).toBe('true');
 		expect(refresh.querySelector('.lucide-refresh-cw')).toBeTruthy();
 		expect(hideFiles.querySelector('.lucide-panel-right-close')).toBeTruthy();
 		await user.selectOptions(within(page.container).getByLabelText('Source'), 'staged');
+		await user.click(unwrapLines);
+		expect(
+			within(page.container)
+				.getByRole('button', { name: 'Wrap lines' })
+				.getAttribute('aria-pressed')
+		).toBe('false');
 		await user.click(refresh);
 		await user.click(hideFiles);
 		expect(

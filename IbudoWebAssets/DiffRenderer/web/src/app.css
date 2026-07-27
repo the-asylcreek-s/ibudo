@@ -132,6 +132,11 @@ select {
 	place-items: center;
 }
 
+.changes-toolbar-actions button[aria-pressed='true'] {
+	background: var(--ibudo-surface-hover);
+	color: #fabd2f;
+}
+
 .refresh-indicator {
 	display: inline-grid;
 	width: 12px;

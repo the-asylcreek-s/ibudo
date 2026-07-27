@@ -14,6 +14,7 @@
 
 	let {
 		files,
+		overflow = 'scroll',
 		retainOnEmpty = false,
 		focusPath = null,
 		focusRevision = 0,
@@ -29,6 +30,7 @@
 		createAdapter = (options) => new PierreRendererAdapter(options)
 	}: {
 		files: RendererFileSnapshot[];
+		overflow?: 'scroll' | 'wrap';
 		retainOnEmpty?: boolean;
 		focusPath?: string | null;
 		focusRevision?: number;
@@ -115,6 +117,10 @@
 
 	$effect(() => {
 		deliver(files);
+	});
+
+	$effect(() => {
+		adapter?.setOverflow?.(overflow);
 	});
 
 	$effect(() => {

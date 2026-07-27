@@ -34,6 +34,7 @@ export interface PierreViewPort {
 	addItems(items: readonly PierreCodeViewItem[]): void;
 	updateItem?(item: PierreCodeViewItem): boolean;
 	setItems(items: readonly PierreCodeViewItem[]): void;
+	setOptions?(options: CodeViewOptions<PierreFileAnnotation>): void;
 	scrollTo(target: CodeViewScrollTarget): void;
 	setSelectedLines(selection: { id: string; range: SelectedLineRange } | null): void;
 	cleanUp(): void;
@@ -78,6 +79,7 @@ export interface PierreRendererPort {
 	readonly fallback: { text: string; code: 'workerFailed'; phase: 'degraded' } | null;
 	readonly findHasMore: boolean;
 	mount(host: HTMLElement): void;
+	setOverflow?(overflow: 'scroll' | 'wrap'): void;
 	append(files: readonly DiffFile[]): boolean;
 	update(files: readonly DiffFile[]): boolean;
 	replace(files: readonly DiffFile[]): boolean;
@@ -462,6 +464,7 @@ export class PierreRendererAdapter {
 	private active = false;
 	private highlightCompleted = 0;
 	private itemVersions = new Map<string, number>();
+	private codeViewOptions: CodeViewOptions<PierreFileAnnotation> | null = null;
 
 	constructor(private readonly options: PierreRendererAdapterOptions) {}
 
@@ -551,6 +554,18 @@ export class PierreRendererAdapter {
 			this.fail(error);
 			return false;
 		}
+	}
+
+	setOverflow(overflow: 'scroll' | 'wrap') {
+		if (
+			!this.active ||
+			!this.view ||
+			!this.codeViewOptions ||
+			(this.codeViewOptions.overflow ?? 'scroll') === overflow
+		)
+			return;
+		this.codeViewOptions = { ...this.codeViewOptions, overflow };
+		this.view.setOptions?.(this.codeViewOptions);
 	}
 
 	focus(target: {
@@ -743,6 +758,7 @@ export class PierreRendererAdapter {
 					});
 				}
 			};
+			this.codeViewOptions = codeViewOptions;
 			this.view =
 				this.options.createView?.(codeViewOptions, this.pool) ??
 				new CodeView(codeViewOptions, this.pool as WorkerPoolManager);
@@ -759,5 +775,6 @@ export class PierreRendererAdapter {
 		this.pool?.terminate();
 		this.view = null;
 		this.pool = null;
+		this.codeViewOptions = null;
 	}
 }

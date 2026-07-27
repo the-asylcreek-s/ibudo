@@ -21,6 +21,7 @@ const setup = (limits: { poolSize?: number; totalASTLRUCacheSize?: number } = {}
 		setItems: vi.fn((items: readonly PierreCodeViewItem[]) =>
 			calls.push({ kind: 'set', value: items.map((item) => item.id) })
 		),
+		setOptions: vi.fn((value) => calls.push({ kind: 'options', value })),
 		scrollTo: vi.fn((target) => calls.push({ kind: 'scroll', value: target })),
 		setSelectedLines: vi.fn(),
 		cleanUp: vi.fn()
@@ -318,6 +319,14 @@ describe('production Pierre adapter', () => {
 			totalASTLRUCacheSize: 32
 		});
 		expect(first.options.disableErrorHandling).toBe(true);
+		first.adapter.setOverflow('wrap');
+		expect(first.view.setOptions).toHaveBeenCalledWith(
+			expect.objectContaining({
+				overflow: 'wrap',
+				onSelectedLinesChange: first.options.onSelectedLinesChange
+			})
+		);
+		expect(first.view.cleanUp).not.toHaveBeenCalled();
 		const replacement = normalFixture({ fileID: 'replacement', displayPath: 'Replacement.swift' });
 		first.adapter.replace([replacement]);
 		expect(first.view.setItems).toHaveBeenCalledWith([
