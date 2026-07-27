@@ -32,6 +32,12 @@ export const ibudoPierreUnsafeCSS = `
 
 export const ibudoCodeViewOptions = {
 	diffStyle: 'unified',
+	lineDiffType: 'none',
+	layout: {
+		gap: 4,
+		paddingBottom: 32,
+		paddingTop: 8
+	},
 	overflow: 'scroll',
 	stickyHeaders: true,
 	theme: 'gruvbox-dark-hard',
