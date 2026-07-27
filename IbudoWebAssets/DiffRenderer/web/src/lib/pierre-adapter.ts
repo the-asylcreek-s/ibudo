@@ -49,7 +49,14 @@ interface HighlightInstance {
 	onHighlightError(error: unknown): unknown;
 }
 
-type PierreFile = DiffFile & { collapsed?: boolean; fallbackReason?: string | null };
+export type PierreRendererFile = DiffFile & {
+	isRevalidating?: boolean;
+};
+
+type PierreFile = PierreRendererFile & {
+	collapsed?: boolean;
+	fallbackReason?: string | null;
+};
 
 const canRetainCollapsedItem = (current: PierreFile, next: PierreFile) =>
 	current.fileID === next.fileID &&
@@ -90,9 +97,9 @@ export interface PierreRendererPort {
 	readonly findHasMore: boolean;
 	mount(host: HTMLElement): void;
 	setOverflow?(overflow: 'scroll' | 'wrap'): void;
-	append(files: readonly DiffFile[]): boolean;
-	update(files: readonly DiffFile[]): boolean;
-	replace(files: readonly DiffFile[]): boolean;
+	append(files: readonly PierreRendererFile[]): boolean;
+	update(files: readonly PierreRendererFile[]): boolean;
+	replace(files: readonly PierreRendererFile[]): boolean;
 	find(query: string): unknown[];
 	findNext(): unknown;
 	focusFile?(path: string): boolean;
@@ -138,16 +145,17 @@ const patchFor = (file: DiffFile) => {
 	].join('\n');
 };
 
-const createDiffFileHeader = (file: DiffFile, collapsed: boolean, onActivate: () => void) => {
+const createDiffFileHeader = (file: PierreFile, collapsed: boolean, onActivate: () => void) => {
+	const isBlockingLoad = file.loadState === 'loading' && !file.isRevalidating;
 	const header = document.createElement('button');
 	header.type = 'button';
 	header.className = 'diff-file-header';
 	header.setAttribute(
 		'aria-label',
-		`${file.loadState === 'loading' ? 'Loading' : collapsed ? 'Expand' : 'Collapse'} diff for ${file.displayPath}`
+		`${isBlockingLoad ? 'Loading' : collapsed ? 'Expand' : 'Collapse'} diff for ${file.displayPath}`
 	);
 	header.setAttribute('aria-expanded', String(!collapsed));
-	header.disabled = file.loadState === 'loading';
+	header.disabled = isBlockingLoad;
 	header.addEventListener('click', onActivate);
 
 	const chevron = document.createElement('span');
@@ -307,7 +315,7 @@ const emptyFileDiff = (file: DiffFile): FileDiffMetadata => ({
 });
 
 const annotationFor = (file: PierreFile): PierreFileAnnotation | null => {
-	if (file.loadState === 'loading')
+	if (file.loadState === 'loading' && !file.isRevalidating)
 		return { kind: 'loading', message: 'Loading diff…', content: null };
 	const fallbackReason =
 		file.fallbackReason ??
@@ -348,7 +356,7 @@ export class PierreNativeSourceIndex {
 	private files = new Map<string, DiffFile>();
 	private lines: IndexedNativeLine[] = [];
 
-	append(files: readonly DiffFile[]) {
+	append(files: readonly PierreRendererFile[]) {
 		const merged = mergeDiffFiles([...this.files.values()], files);
 		if (!merged) return false;
 		this.files = new Map(merged.map((file) => [file.fileID, file]));
@@ -499,7 +507,7 @@ export class PierreRendererAdapter {
 		}
 	}
 
-	update(files: readonly DiffFile[]) {
+	update(files: readonly PierreRendererFile[]) {
 		if (
 			!this.active ||
 			files.length < this.files.length ||
@@ -546,7 +554,7 @@ export class PierreRendererAdapter {
 		}
 	}
 
-	replace(files: readonly DiffFile[]) {
+	replace(files: readonly PierreRendererFile[]) {
 		if (!this.active || !validatesUniqueDiffIDs([], files)) return false;
 		this.files = structuredClone(files) as PierreFile[];
 		this.itemVersions.clear();
@@ -636,7 +644,7 @@ export class PierreRendererAdapter {
 
 	private activateFileHeader(fileID: string) {
 		const file = this.files.find((candidate) => candidate.fileID === fileID);
-		if (!file || file.loadState === 'loading') return;
+		if (!file || (file.loadState === 'loading' && !file.isRevalidating)) return;
 		if (file.loadState === 'unloaded') {
 			this.options.emit?.('requestFileDiff', { fileID });
 			return;

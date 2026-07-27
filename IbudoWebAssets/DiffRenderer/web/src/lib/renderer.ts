@@ -1059,6 +1059,7 @@ export class NormalizedDiffModel {
 export interface RendererFileSnapshot extends DiffFile {
 	collapsed: boolean;
 	fallbackReason: string | null;
+	isRevalidating?: boolean;
 }
 
 const collapseStateKey = (file: DiffFile, path = file.displayPath) =>
@@ -1321,7 +1322,8 @@ export class RendererController {
 					return {
 						...normalized,
 						collapsed: restoredCollapseState(this.preservedCollapseState, file),
-						fallbackReason: this.fallbackReason(normalized)
+						fallbackReason: this.fallbackReason(normalized),
+						isRevalidating: false
 					};
 				});
 				this.snapshot.renderRevision += 1;
@@ -1360,7 +1362,8 @@ export class RendererController {
 						return {
 							...normalized,
 							collapsed: presentedFile?.collapsed ?? true,
-							fallbackReason: this.fallbackReason(normalized)
+							fallbackReason: this.fallbackReason(normalized),
+							isRevalidating: retainsExpandedContent
 						};
 					});
 					expandedUnloadedFileIDs = this.snapshot.files
@@ -1427,7 +1430,8 @@ export class RendererController {
 					hunks: replacement.hunks ?? null,
 					fallback: replacement.fallback ?? null,
 					collapsed: current.collapsed,
-					fallbackReason: this.fallbackReason(replacement)
+					fallbackReason: this.fallbackReason(replacement),
+					isRevalidating: false
 				};
 				this.model.clear();
 				if (!this.model.append(files)) return false;
@@ -1653,6 +1657,7 @@ export class RendererController {
 		if (this.requestAction({ type: 'requestFileDiff', path: file.displayPath })) return true;
 		file.loadState = 'unloaded';
 		file.collapsed = wasCollapsed;
+		file.isRevalidating = false;
 		return false;
 	}
 

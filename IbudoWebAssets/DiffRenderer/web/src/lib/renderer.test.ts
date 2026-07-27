@@ -850,10 +850,18 @@ describe('renderer presentation and event parity', () => {
 		expect(
 			controller.snapshot.files.find((file) => file.fileID === refreshedNormal.fileID)?.loadState
 		).toBe('unloaded');
+		expect(
+			controller.snapshot.files.find((file) => file.fileID === refreshedNormal.fileID)
+				?.isRevalidating
+		).toBe(true);
 		await new Promise((resolve) => setTimeout(resolve));
 		expect(
 			controller.snapshot.files.find((file) => file.fileID === refreshedNormal.fileID)?.loadState
 		).toBe('loading');
+		expect(
+			controller.snapshot.files.find((file) => file.fileID === refreshedNormal.fileID)
+				?.isRevalidating
+		).toBe(true);
 		expect(emitted.at(-1)).toMatchObject({
 			event: 'actionRequested',
 			payload: {

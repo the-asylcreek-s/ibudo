@@ -176,6 +176,24 @@ describe('production Pierre adapter', () => {
 		expect(view.scrollTo).not.toHaveBeenCalled();
 	});
 
+	it('keeps rendered content while an expanded file refreshes', () => {
+		const { adapter, updateItem } = setup();
+		const loaded = { ...normalFixture(), collapsed: false, loadState: null };
+
+		expect(adapter.append([loaded])).toBe(true);
+		expect(
+			adapter.update([{ ...loaded, loadState: 'loading' as const, isRevalidating: true }])
+		).toBe(true);
+		expect(updateItem).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				id: 'normal-file',
+				collapsed: false,
+				annotations: undefined,
+				fileDiff: expect.objectContaining({ hunks: expect.arrayContaining([expect.anything()]) })
+			})
+		);
+	});
+
 	it('renders a file-level Pierre annotation for non-renderable content', () => {
 		const { adapter, options, view } = setup();
 		const failed = {
