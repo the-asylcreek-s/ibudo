@@ -459,10 +459,23 @@ describe('diff renderer semantics', () => {
 				})
 			)
 		).toBe(true);
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest('appendItems', { items: [normalFixture()] }, 1)
+			)
+		).toBe(true);
+		expect(window.ibudoDiffRenderer?.receive(fixtureRequest('completeDocument', null, 2))).toBe(
+			true
+		);
 		expect(await within(page.container).findByText('1 file')).toBeTruthy();
+		expect(
+			await within(page.container).findByRole('button', {
+				name: 'Expand diff for Sources/App.swift'
+			})
+		).toBeTruthy();
 
 		const refreshingProjection = fixtureChangesPaneProjection({
-			phase: 'ready',
+			phase: 'refreshing',
 			contentState: 'stale',
 			summary: { filesChanged: 0, additions: 0, deletions: 0 },
 			fileRail: undefined,
@@ -477,16 +490,7 @@ describe('diff renderer semantics', () => {
 
 		expect(
 			window.ibudoDiffRenderer?.receive(
-				fixtureRequest(
-					'beginDocument',
-					{
-						documentMetadata: fixtureMetadata('stale', {
-							changesPane: refreshingProjection,
-							fileRail: staleDocumentFileRail
-						})
-					},
-					1
-				)
+				fixtureRequest('updateChangesPane', { changesPane: refreshingProjection }, 3)
 			)
 		).toBe(true);
 		const refreshButton = await within(page.container).findByRole('button', {
@@ -500,11 +504,112 @@ describe('diff renderer semantics', () => {
 		expect(within(page.container).getByRole('button', { name: 'Show files' })).toBeTruthy();
 		expect(within(page.container).getByText('1 file')).toBeTruthy();
 		expect(within(page.container).queryByText('0 files')).toBeNull();
-		expect(within(page.container).getByText('No changes to display')).toBeTruthy();
+		expect(
+			within(page.container).getByRole('button', {
+				name: 'Expand diff for Sources/App.swift'
+			})
+		).toBeTruthy();
+		expect(within(page.container).queryByText('No changes to display')).toBeNull();
 		expect(within(page.container).queryByText('Waiting for diff content')).toBeNull();
 		expect(
 			within(page.container).queryByText('Stale content; stage and unstage actions are disabled')
 		).toBeNull();
+
+		expect(window.ibudoDiffRenderer?.receive(fixtureRequest('cancelRequest', null, 4))).toBe(true);
+		expect(
+			await window.ibudoDiffRenderer?.configure({
+				protocolVersion: 1,
+				buildIdentity: 'build-123',
+				runtime: fixtureRuntimeConfiguration({
+					identity: {
+						requestID: 'request-2',
+						paneID: 'pane-1',
+						documentID: 'document-1',
+						generation: 2
+					}
+				})
+			})
+		).toBe(true);
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest(
+					'beginDocument',
+					{
+						documentMetadata: fixtureMetadata('current', {
+							generation: 2,
+							changesPane: fixtureChangesPaneProjection({
+								requestID: 'request-2',
+								generation: 2,
+								fileRail: undefined,
+								summary: { filesChanged: 2, additions: 2, deletions: 2 }
+							}),
+							fileRail: staleDocumentFileRail
+						})
+					},
+					0,
+					{ requestID: 'request-2', generation: 2 }
+				)
+			)
+		).toBe(true);
+		expect(
+			within(page.container).getByRole('button', {
+				name: 'Refreshing changes'
+			})
+		).toBeTruthy();
+		expect(within(page.container).getByText('1 file')).toBeTruthy();
+		expect(within(page.container).queryByText('2 files')).toBeNull();
+		expect(
+			within(page.container).getByRole('button', {
+				name: 'Expand diff for Sources/App.swift'
+			})
+		).toBeTruthy();
+		expect(within(page.container).queryByText('No changes to display')).toBeNull();
+
+		const otherFile = {
+			...rendererFixtures.rawFallback,
+			displayPath: 'Sources/Other.swift'
+		};
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest('appendItems', { items: [otherFile] }, 1, {
+					requestID: 'request-2',
+					generation: 2
+				})
+			)
+		).toBe(true);
+		expect(
+			within(page.container).getByRole('button', {
+				name: 'Expand diff for Sources/App.swift'
+			})
+		).toBeTruthy();
+		expect(
+			within(page.container).queryByRole('button', {
+				name: 'Expand diff for Sources/Other.swift'
+			})
+		).toBeNull();
+
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest('appendItems', { items: [normalFixture()] }, 2, {
+					requestID: 'request-2',
+					generation: 2
+				})
+			)
+		).toBe(true);
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest('completeDocument', null, 3, {
+					requestID: 'request-2',
+					generation: 2
+				})
+			)
+		).toBe(true);
+		expect(await within(page.container).findByText('2 files')).toBeTruthy();
+		expect(
+			await within(page.container).findByRole('button', {
+				name: 'Expand diff for Sources/Other.swift'
+			})
+		).toBeTruthy();
 	});
 
 	it('rejects the removed Combined source mode', async () => {

@@ -1122,6 +1122,9 @@ export class RendererController {
 	private completedDeliveryRevision: number | null = null;
 	private didEmitCompletion = false;
 	private preservedCollapseState = new Map<string, boolean>();
+	private pendingRedeliveryFiles: DiffFile[] | null = null;
+	private hasPresentedDocument = false;
+	private retainsPresentation = false;
 	private fileUpdate: { fileID: string; fragments: DiffFile[] } | null = null;
 	private interactionRevisions = { selection: 0, filter: 0, sourceMode: 0, visibility: 0 };
 
@@ -1129,13 +1132,20 @@ export class RendererController {
 
 	configure(runtimeConfiguration: unknown) {
 		if (!parseRuntimeConfiguration(runtimeConfiguration)) return false;
+		const retainsPresentation =
+			this.hasPresentedDocument &&
+			this.identity.paneID === runtimeConfiguration.identity.paneID &&
+			this.identity.documentID === runtimeConfiguration.identity.documentID;
 		if (
 			this.identity.requestID &&
 			this.identity.requestID !== runtimeConfiguration.identity.requestID
 		)
 			this.retire(this.identity.requestID);
-		this.model.clear();
+		if (!retainsPresentation) this.model.clear();
 		this.preservedCollapseState.clear();
+		this.pendingRedeliveryFiles = null;
+		this.retainsPresentation = retainsPresentation;
+		if (!retainsPresentation) this.hasPresentedDocument = false;
 		this.fileUpdate = null;
 		this.interactionRevisions = { selection: 0, filter: 0, sourceMode: 0, visibility: 0 };
 		this.identity = { ...runtimeConfiguration.identity };
@@ -1145,18 +1155,22 @@ export class RendererController {
 		this.snapshot.requestID = runtimeConfiguration.identity.requestID;
 		this.snapshot.documentID = runtimeConfiguration.identity.documentID;
 		this.snapshot.generation = runtimeConfiguration.identity.generation;
-		this.snapshot.phase = 'loading';
-		this.snapshot.announcement = 'Renderer configured';
-		this.snapshot.files = [];
-		this.snapshot.fileRail = null;
-		this.snapshot.changesPane = null;
-		this.snapshot.capabilities = disabledCapabilities;
-		this.snapshot.stale = false;
-		this.snapshot.restoreHints = null;
-		this.snapshot.activatedFileID = null;
-		this.snapshot.fileActivationRevision = 0;
+		this.snapshot.phase = retainsPresentation ? 'receiving' : 'loading';
+		this.snapshot.announcement = retainsPresentation
+			? 'Preparing refreshed diff'
+			: 'Renderer configured';
+		if (!retainsPresentation) {
+			this.snapshot.files = [];
+			this.snapshot.fileRail = null;
+			this.snapshot.changesPane = null;
+			this.snapshot.capabilities = disabledCapabilities;
+			this.snapshot.stale = false;
+			this.snapshot.restoreHints = null;
+			this.snapshot.activatedFileID = null;
+			this.snapshot.fileActivationRevision = 0;
+			this.snapshot.renderRevision = 0;
+		}
 		this.snapshot.runtimeConfiguration = structuredClone(runtimeConfiguration);
-		this.snapshot.renderRevision = 0;
 		this.resetRenderHandshake();
 		this.emitEvent('ready');
 		return true;
@@ -1179,9 +1193,15 @@ export class RendererController {
 			request.paneID === this.identity.paneID &&
 			request.documentID === this.identity.documentID &&
 			request.generation === this.identity.generation;
+		const isPresentationRedelivery =
+			request.operation === 'beginDocument' &&
+			(isCurrentDocumentRedelivery || this.retainsPresentation);
 		if (
 			request.operation === 'appendItems' &&
-			!mergeDiffFiles(this.snapshot.files, request.payload?.items as unknown as DiffFile[])
+			!mergeDiffFiles(
+				this.pendingRedeliveryFiles ?? this.snapshot.files,
+				request.payload?.items as unknown as DiffFile[]
+			)
 		)
 			return false;
 		if (
@@ -1221,18 +1241,20 @@ export class RendererController {
 			case 'beginDocument': {
 				const metadata = request.payload?.documentMetadata as DocumentMetadata;
 				const currentFileRail = this.snapshot.fileRail;
-				this.preservedCollapseState = isCurrentDocumentRedelivery
+				this.retainsPresentation = false;
+				this.preservedCollapseState = isPresentationRedelivery
 					? new Map(this.snapshot.files.map((file) => [file.fileID, file.collapsed]))
 					: new Map();
-				this.model.clear();
+				this.pendingRedeliveryFiles = isPresentationRedelivery ? [] : null;
+				if (!isPresentationRedelivery) this.model.clear();
 				this.fileUpdate = null;
 				this.snapshot.requestID = request.requestID;
 				this.snapshot.documentID = metadata.documentID;
 				this.snapshot.generation = metadata.generation;
-				this.snapshot.files = [];
+				if (!isPresentationRedelivery) this.snapshot.files = [];
 				this.snapshot.changesPane = metadata.changesPane ?? null;
 				this.snapshot.fileRail =
-					isCurrentDocumentRedelivery &&
+					isPresentationRedelivery &&
 					metadata.changesPane !== undefined &&
 					metadata.changesPane !== null &&
 					metadata.changesPane.fileRail === undefined
@@ -1241,7 +1263,7 @@ export class RendererController {
 				this.snapshot.restoreHints = null;
 				this.snapshot.activatedFileID = null;
 				this.snapshot.fileActivationRevision = 0;
-				this.snapshot.renderRevision = 0;
+				if (!isPresentationRedelivery) this.snapshot.renderRevision = 0;
 				this.resetRenderHandshake();
 				this.lifecycle = 'active';
 				this.applyOptions(metadata.options);
@@ -1254,6 +1276,16 @@ export class RendererController {
 			}
 			case 'appendItems': {
 				const files = request.payload?.items as DiffFile[];
+				if (this.pendingRedeliveryFiles !== null) {
+					this.pendingRedeliveryFiles = mergeDiffFiles(this.pendingRedeliveryFiles, files)!;
+					if (this.snapshot.stale) this.emitStaleProgress();
+					else {
+						this.snapshot.phase = 'receiving';
+						this.snapshot.announcement = 'Receiving refreshed diff';
+						this.emitProgress('receiving', this.pendingRedeliveryFiles.length, null);
+					}
+					break;
+				}
 				this.model.append(files);
 				const merged = mergeDiffFiles(this.snapshot.files, files) ?? [];
 				this.snapshot.files = merged.map((file) => {
@@ -1279,13 +1311,42 @@ export class RendererController {
 				}
 				break;
 			}
-			case 'completeDocument':
+			case 'completeDocument': {
+				if (this.pendingRedeliveryFiles !== null) {
+					const files = this.pendingRedeliveryFiles;
+					const collapseState = new Map(
+						this.snapshot.files.map((file) => [file.fileID, file.collapsed])
+					);
+					this.model.clear();
+					this.model.append(files);
+					this.snapshot.files = files.map((file) => {
+						const normalized = {
+							...file,
+							oldDisplayPath: file.oldDisplayPath ?? null,
+							language: file.language ?? null,
+							hunks: file.hunks ?? null,
+							fallback: file.fallback ?? null
+						};
+						return {
+							...normalized,
+							collapsed: collapseState.get(file.fileID) ?? true,
+							fallbackReason: this.fallbackReason(normalized)
+						};
+					});
+					this.pendingRedeliveryFiles = null;
+					this.snapshot.renderRevision += 1;
+					if (!this.snapshot.stale) {
+						this.snapshot.phase = 'rendering';
+						this.snapshot.announcement = `Rendering ${this.snapshot.files.length} files`;
+					}
+				}
 				this.completedDeliveryRevision = this.snapshot.renderRevision;
 				this.preservedCollapseState.clear();
 				if (this.snapshot.files.length === 0)
 					this.committedRevision = this.completedDeliveryRevision;
 				this.finishCurrentRender();
 				break;
+			}
 			case 'updateChangesPane': {
 				const changesPane = request.payload?.changesPane as unknown as ChangesPaneProjection;
 				if (
@@ -1367,21 +1428,31 @@ export class RendererController {
 			case 'cancelRequest':
 				this.retire(this.identity.requestID);
 				this.preservedCollapseState.clear();
+				this.pendingRedeliveryFiles = null;
+				this.retainsPresentation = false;
 				this.fileUpdate = null;
-				this.model.clear();
-				this.snapshot.files = [];
-				this.snapshot.fileRail = null;
-				this.snapshot.changesPane = null;
-				this.snapshot.activatedFileID = null;
-				this.snapshot.fileActivationRevision = 0;
-				this.snapshot.phase = 'loading';
-				this.snapshot.announcement = 'Loading diff';
+				if (this.hasPresentedDocument) {
+					this.snapshot.phase = 'receiving';
+					this.snapshot.announcement = 'Preparing refreshed diff';
+				} else {
+					this.model.clear();
+					this.snapshot.files = [];
+					this.snapshot.fileRail = null;
+					this.snapshot.changesPane = null;
+					this.snapshot.activatedFileID = null;
+					this.snapshot.fileActivationRevision = 0;
+					this.snapshot.phase = 'loading';
+					this.snapshot.announcement = 'Loading diff';
+				}
 				this.lifecycle = 'cancelled';
 				this.resetRenderHandshake();
 				break;
 			case 'release':
 				this.model.clear();
 				this.preservedCollapseState.clear();
+				this.pendingRedeliveryFiles = null;
+				this.hasPresentedDocument = false;
+				this.retainsPresentation = false;
 				this.fileUpdate = null;
 				this.snapshot.requestID = null;
 				this.snapshot.documentID = null;
@@ -1395,6 +1466,7 @@ export class RendererController {
 				this.snapshot.stale = false;
 				this.snapshot.capabilities = disabledCapabilities;
 				this.snapshot.runtimeConfiguration = null;
+				this.snapshot.renderRevision = 0;
 				this.lifecycle = 'released';
 				this.requestSequence = -1;
 				this.retiredRequestGenerations.clear();
@@ -1698,6 +1770,7 @@ export class RendererController {
 				this.snapshot.files.length
 			);
 		}
+		this.hasPresentedDocument = true;
 		this.didEmitCompletion = true;
 		this.emitEvent('renderCompleted');
 	}

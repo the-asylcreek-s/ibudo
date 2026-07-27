@@ -32,6 +32,24 @@
 	let railFilter = $state('');
 	let filesSidebarWidth = $state(defaultFilesSidebarWidth);
 	let pane = $derived(snapshot.changesPane);
+	let blocksRefreshPresentation = $derived(
+		pane?.phase === 'pending' ||
+			pane?.phase === 'unavailable' ||
+			pane?.phase === 'failure' ||
+			pane?.phase === 'degraded'
+	);
+	let settledSummary = $state<{
+		renderRevision: number;
+		value: { filesChanged: number; additions: number; deletions: number };
+	} | null>(null);
+	let isRefreshing = $derived(
+		settledSummary !== null &&
+			!blocksRefreshPresentation &&
+			(pane?.phase === 'refreshing' ||
+				snapshot.stale ||
+				snapshot.phase === 'receiving' ||
+				snapshot.phase === 'rendering')
+	);
 	let orderedFiles = $derived(
 		[...snapshot.files].sort(
 			(left, right) =>
@@ -48,14 +66,19 @@
 			deletions: snapshot.files.reduce((sum, file) => sum + file.stats.deletions, 0)
 		}
 	);
-	let settledSummary = $state<typeof liveSummary | null>(null);
-	let isRefreshing = $derived(
-		settledSummary !== null &&
-			(pane?.phase === 'refreshing' ||
-				(snapshot.stale && (pane?.phase === 'ready' || pane?.phase === 'clean')))
+	let summary = $derived(
+		isRefreshing && settledSummary && snapshot.renderRevision === settledSummary.renderRevision
+			? settledSummary.value
+			: liveSummary
 	);
-	let summary = $derived(isRefreshing && settledSummary ? settledSummary : liveSummary);
 	let isFileRailVisible = $derived(snapshot.fileRail?.isVisible !== false);
+	let statusMessage = $derived(
+		pane?.failure?.message ??
+			(pane?.phase === 'refreshing' ? '' : phaseLabel(pane?.phase ?? '')) ??
+			(snapshot.stale && !isRefreshing
+				? 'Stale content; stage and unstage actions are disabled'
+				: '')
+	);
 	let usesFocusedFilePresentation = $derived(
 		(snapshot.fileRail?.rows.length ?? 0) > focusedFileThreshold
 	);
@@ -113,8 +136,12 @@
 	);
 
 	$effect(() => {
-		if (!snapshot.stale && (pane?.phase === 'ready' || pane?.phase === 'clean')) {
-			settledSummary = liveSummary;
+		if (
+			!snapshot.stale &&
+			(snapshot.phase === 'ready' || snapshot.phase === 'degraded') &&
+			(pane?.phase === 'ready' || pane?.phase === 'clean')
+		) {
+			settledSummary = { renderRevision: snapshot.renderRevision, value: liveSummary };
 		}
 	});
 
@@ -222,7 +249,7 @@
 	};
 	const sourceModeLabel = (mode: 'working_tree' | 'staged') =>
 		mode === 'working_tree' ? 'Unstaged' : 'Staged';
-	const phaseLabel = (phase: string) => {
+	function phaseLabel(phase: string) {
 		switch (phase) {
 			case 'loading':
 				return 'Loading changes…';
@@ -239,7 +266,7 @@
 			default:
 				return '';
 		}
-	};
+	}
 	const fileRailDegraded = () => {
 		controller.markFileRailDegraded();
 	};
@@ -321,13 +348,14 @@
 				<span class="summary-additions">+{summary.additions}</span>
 				<span class="summary-deletions">−{summary.deletions}</span>
 			</p>
-			{#if snapshot.stale && !isRefreshing}<p role="status" class="stale-status">
-					Stale content; stage and unstage actions are disabled
-				</p>{/if}
 		</div>
 		{#if pane}
 			<div class="changes-toolbar-actions">
-				<button type="button" onclick={toggleAllFiles} disabled={snapshot.files.length === 0}>
+				<button
+					type="button"
+					onclick={toggleAllFiles}
+					disabled={snapshot.files.length === 0 || isRefreshing}
+				>
 					{hasExpandedFiles ? 'Collapse all' : 'Expand all'}
 				</button>
 				<button
@@ -358,9 +386,9 @@
 		{/if}
 	</header>
 
-	{#if pane && (pane.failure || phaseLabel(pane.phase))}
+	{#if pane && statusMessage}
 		<div class="changes-status" role="status">
-			<span>{pane.failure?.message ?? phaseLabel(pane.phase)}</span>
+			<span>{statusMessage}</span>
 			{#if pane.capabilities.canRetry}
 				<button type="button" onclick={retryChanges}>Retry</button>
 			{/if}

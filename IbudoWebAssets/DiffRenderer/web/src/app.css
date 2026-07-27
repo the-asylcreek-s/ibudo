@@ -187,11 +187,6 @@ select {
 	color: var(--ibudo-diff-deletion);
 }
 
-.stale-status {
-	margin: 0;
-	color: #fabd2f;
-}
-
 .changes-workspace {
 	display: flex;
 	min-height: 0;

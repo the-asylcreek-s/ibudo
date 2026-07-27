@@ -401,6 +401,8 @@ describe('renderer request lifecycle', () => {
 		expect(controller.snapshot.requestID).toBe('request-1');
 		expect(controller.snapshot.files).toHaveLength(1);
 		expect(controller.receive(begin('current', {}, 2))).toBe(true);
+		expect(controller.snapshot.files).toHaveLength(1);
+		expect(controller.receive(fixtureRequest('completeDocument', null, 3))).toBe(true);
 		expect(controller.snapshot.files).toHaveLength(0);
 	});
 
@@ -748,35 +750,81 @@ describe('renderer presentation and event parity', () => {
 				1
 			)
 		);
+		controller.receive(fixtureRequest('completeDocument', null, 2));
+		controller.rendererDidCommit({
+			requestID: 'request-1',
+			documentID: 'document-1',
+			generation: 1,
+			revision: controller.snapshot.renderRevision
+		});
 		controller.setFileCollapsed('normal-file', false);
 		controller.requestAction({
 			type: 'setChangesPaneFileRailVisibility',
 			isVisible: false
 		});
+		const retainedFiles = controller.snapshot.files;
+		const retainedRevision = controller.snapshot.renderRevision;
 		const retainedFileRail = controller.snapshot.fileRail;
 		const changesPaneWithoutRail = { ...changesPane };
 		Reflect.deleteProperty(changesPaneWithoutRail, 'fileRail');
 
+		controller.receive(fixtureRequest('cancelRequest', null, 3));
+		controller.configure(
+			fixtureRuntimeConfiguration({
+				identity: {
+					requestID: 'request-2',
+					paneID: 'pane-1',
+					documentID: 'document-1',
+					generation: 2
+				}
+			})
+		);
 		controller.receive(
 			fixtureRequest(
 				'beginDocument',
 				{
 					documentMetadata: fixtureMetadata('current', {
-						changesPane: changesPaneWithoutRail,
+						generation: 2,
+						changesPane: {
+							...changesPaneWithoutRail,
+							requestID: 'request-2',
+							generation: 2
+						},
 						fileRail
 					})
 				},
-				2
+				0,
+				{ requestID: 'request-2', generation: 2 }
 			)
 		);
+		expect(controller.snapshot.files).toBe(retainedFiles);
+		expect(controller.snapshot.renderRevision).toBe(retainedRevision);
 		controller.receive(
-			fixtureRequest(
-				'appendItems',
-				{ items: [rendererFixtures.normal, rendererFixtures.rawFallback] },
-				3
-			)
+			fixtureRequest('appendItems', { items: [rendererFixtures.normal] }, 1, {
+				requestID: 'request-2',
+				generation: 2
+			})
+		);
+		expect(controller.snapshot.files).toBe(retainedFiles);
+		expect(controller.snapshot.renderRevision).toBe(retainedRevision);
+		controller.receive(
+			fixtureRequest('appendItems', { items: [rendererFixtures.rawFallback] }, 2, {
+				requestID: 'request-2',
+				generation: 2
+			})
+		);
+		expect(controller.snapshot.files).toBe(retainedFiles);
+		expect(controller.snapshot.renderRevision).toBe(retainedRevision);
+		controller.receive(
+			fixtureRequest('completeDocument', null, 3, {
+				requestID: 'request-2',
+				generation: 2
+			})
 		);
 
+		expect(controller.snapshot.files).not.toBe(retainedFiles);
+		expect(controller.snapshot.files).toHaveLength(2);
+		expect(controller.snapshot.renderRevision).toBe(retainedRevision + 1);
 		expect(controller.snapshot.files.find((file) => file.fileID === 'normal-file')?.collapsed).toBe(
 			false
 		);
