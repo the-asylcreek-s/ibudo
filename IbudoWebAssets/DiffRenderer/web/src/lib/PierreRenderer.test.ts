@@ -9,12 +9,14 @@ import type { DiffFile } from './renderer';
 describe('Pierre renderer component integration', () => {
 	it('delivers ordered append-only updates without renderer-local action controls', async () => {
 		const append = vi.fn<(files: readonly DiffFile[]) => boolean>(() => true);
+		const setDiffStyle = vi.fn();
 		const setOverflow = vi.fn();
 		const adapter: PierreRendererPort = {
 			selection: null,
 			fallback: null,
 			findHasMore: false,
 			mount: vi.fn(),
+			setDiffStyle,
 			setOverflow,
 			append,
 			update: vi.fn(() => true),
@@ -53,6 +55,7 @@ describe('Pierre renderer component integration', () => {
 				{ ...first, collapsed: false, fallbackReason: null },
 				{ ...second, collapsed: false, fallbackReason: null }
 			],
+			diffStyle: 'split',
 			overflow: 'wrap',
 			runtimeConfiguration,
 			createAdapter
@@ -66,10 +69,12 @@ describe('Pierre renderer component integration', () => {
 				{ ...first, collapsed: false, fallbackReason: null },
 				{ ...second, collapsed: false, fallbackReason: null }
 			],
+			diffStyle: 'split',
 			overflow: 'wrap',
 			runtimeConfiguration,
 			createAdapter
 		});
+		expect(setDiffStyle).toHaveBeenLastCalledWith('split');
 		expect(setOverflow).toHaveBeenLastCalledWith('wrap');
 		expect(append).toHaveBeenCalledTimes(appendCount);
 		expect(createAdapter).toHaveBeenCalledOnce();

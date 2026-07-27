@@ -388,6 +388,14 @@ describe('production Pierre adapter', () => {
 				onSelectedLinesChange: first.options.onSelectedLinesChange
 			})
 		);
+		first.adapter.setDiffStyle('split');
+		expect(first.view.setOptions).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				diffStyle: 'split',
+				overflow: 'wrap',
+				onSelectedLinesChange: first.options.onSelectedLinesChange
+			})
+		);
 		expect(first.view.cleanUp).not.toHaveBeenCalled();
 		const replacement = normalFixture({ fileID: 'replacement', displayPath: 'Replacement.swift' });
 		first.adapter.replace([replacement]);

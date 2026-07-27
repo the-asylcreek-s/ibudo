@@ -2,6 +2,7 @@
 	import {
 		ChevronsDownUp,
 		ChevronsUpDown,
+		Columns2,
 		PanelRightClose,
 		PanelRightOpen,
 		RefreshCw,
@@ -38,6 +39,7 @@
 	let treeSelectedPath = $state<string | null>(null);
 	let railFilter = $state('');
 	let filesSidebarWidth = $state(defaultFilesSidebarWidth);
+	let diffStyle = $state<'unified' | 'split'>('unified');
 	let isDiffWrapping = $state(true);
 	let pane = $derived(snapshot.changesPane);
 	let blocksRefreshPresentation = $derived(
@@ -381,6 +383,15 @@
 				</button>
 				<button
 					type="button"
+					onclick={() => (diffStyle = diffStyle === 'unified' ? 'split' : 'unified')}
+					aria-label={diffStyle === 'unified' ? 'Use split diff' : 'Use unified diff'}
+					aria-pressed={diffStyle === 'split'}
+					title={diffStyle === 'unified' ? 'Use split diff' : 'Use unified diff'}
+				>
+					<Columns2 size={12} aria-hidden="true" />
+				</button>
+				<button
+					type="button"
 					class="refresh-button"
 					onclick={refreshChanges}
 					disabled={!pane.capabilities.canRefresh || isRefreshing}
@@ -440,6 +451,7 @@
 			{#if snapshot.runtimeConfiguration}
 				<PierreRenderer
 					files={presentedFiles}
+					{diffStyle}
 					overflow={isDiffWrapping ? 'wrap' : 'scroll'}
 					retainOnEmpty={usesFocusedFilePresentation}
 					focusPath={pierrePath}

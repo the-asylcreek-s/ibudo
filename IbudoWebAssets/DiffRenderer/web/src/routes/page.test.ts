@@ -381,11 +381,14 @@ describe('diff renderer semantics', () => {
 		expect(await within(page.container).findByText('ibudo')).toBeTruthy();
 		const expandAll = within(page.container).getByRole('button', { name: 'Expand all' });
 		const unwrapLines = within(page.container).getByRole('button', { name: 'Unwrap lines' });
+		const useSplitDiff = within(page.container).getByRole('button', { name: 'Use split diff' });
 		const refresh = within(page.container).getByRole('button', { name: 'Refresh' });
 		const hideFiles = within(page.container).getByRole('button', { name: 'Hide files' });
 		expect(expandAll.querySelector('.lucide-chevrons-up-down')).toBeTruthy();
 		expect(unwrapLines.querySelector('.lucide-text-wrap')).toBeTruthy();
 		expect(unwrapLines.getAttribute('aria-pressed')).toBe('true');
+		expect(useSplitDiff.querySelector('.lucide-columns-2')).toBeTruthy();
+		expect(useSplitDiff.getAttribute('aria-pressed')).toBe('false');
 		expect(refresh.querySelector('.lucide-refresh-cw')).toBeTruthy();
 		expect(hideFiles.querySelector('.lucide-panel-right-close')).toBeTruthy();
 		await user.selectOptions(within(page.container).getByLabelText('Source'), 'staged');
@@ -395,6 +398,12 @@ describe('diff renderer semantics', () => {
 				.getByRole('button', { name: 'Wrap lines' })
 				.getAttribute('aria-pressed')
 		).toBe('false');
+		await user.click(useSplitDiff);
+		expect(
+			within(page.container)
+				.getByRole('button', { name: 'Use unified diff' })
+				.getAttribute('aria-pressed')
+		).toBe('true');
 		await user.click(refresh);
 		await user.click(hideFiles);
 		expect(

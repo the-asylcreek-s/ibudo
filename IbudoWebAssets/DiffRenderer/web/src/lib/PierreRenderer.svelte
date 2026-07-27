@@ -14,6 +14,7 @@
 
 	let {
 		files,
+		diffStyle = 'unified',
 		overflow = 'scroll',
 		retainOnEmpty = false,
 		focusPath = null,
@@ -30,6 +31,7 @@
 		createAdapter = (options) => new PierreRendererAdapter(options)
 	}: {
 		files: RendererFileSnapshot[];
+		diffStyle?: 'unified' | 'split';
 		overflow?: 'scroll' | 'wrap';
 		retainOnEmpty?: boolean;
 		focusPath?: string | null;
@@ -117,6 +119,10 @@
 
 	$effect(() => {
 		deliver(files);
+	});
+
+	$effect(() => {
+		adapter?.setDiffStyle?.(diffStyle);
 	});
 
 	$effect(() => {

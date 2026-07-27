@@ -96,6 +96,7 @@ export interface PierreRendererPort {
 	readonly fallback: { text: string; code: 'workerFailed'; phase: 'degraded' } | null;
 	readonly findHasMore: boolean;
 	mount(host: HTMLElement): void;
+	setDiffStyle?(diffStyle: 'unified' | 'split'): void;
 	setOverflow?(overflow: 'scroll' | 'wrap'): void;
 	append(files: readonly PierreRendererFile[]): boolean;
 	update(files: readonly PierreRendererFile[]): boolean;
@@ -585,6 +586,18 @@ export class PierreRendererAdapter {
 		)
 			return;
 		this.codeViewOptions = { ...this.codeViewOptions, overflow };
+		this.view.setOptions?.(this.codeViewOptions);
+	}
+
+	setDiffStyle(diffStyle: 'unified' | 'split') {
+		if (
+			!this.active ||
+			!this.view ||
+			!this.codeViewOptions ||
+			(this.codeViewOptions.diffStyle ?? 'unified') === diffStyle
+		)
+			return;
+		this.codeViewOptions = { ...this.codeViewOptions, diffStyle };
 		this.view.setOptions?.(this.codeViewOptions);
 	}
 
