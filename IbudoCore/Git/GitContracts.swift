@@ -42,11 +42,13 @@ public struct GitObjectID: Sendable, Codable, Equatable, Hashable {
     guard rawValue.count == 40 || rawValue.count == 64 else {
       throw GitObjectIDError.invalidLength
     }
-    guard rawValue.unicodeScalars.allSatisfy({
-      (48...57).contains($0.value)
-        || (65...70).contains($0.value)
-        || (97...102).contains($0.value)
-    }) else {
+    guard
+      rawValue.unicodeScalars.allSatisfy({
+        (48...57).contains($0.value)
+          || (65...70).contains($0.value)
+          || (97...102).contains($0.value)
+      })
+    else {
       throw GitObjectIDError.invalidHexadecimal
     }
     self.rawValue = rawValue.lowercased()

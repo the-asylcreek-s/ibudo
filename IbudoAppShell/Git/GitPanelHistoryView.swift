@@ -20,6 +20,7 @@ enum GitPanelStashSupplementaryItem: Equatable, Identifiable {
 
 struct GitPanelHistory: View {
   let model: GitPanelModel
+  let sectionListMaxHeight: CGFloat
   let dispatch: (ActionRequest) -> ActionDispatchResult
   @State private var presentsStashPicker = false
 
@@ -27,7 +28,7 @@ struct GitPanelHistory: View {
     VStack(alignment: .leading, spacing: 14) {
       historySection
       stashSection
-      GitPanelPREntry(title: model.prTitle, stateTitle: model.prStateTitle)
+      prSection
     }
     .sheet(isPresented: $presentsStashPicker) {
       GitStashCreatePicker(
@@ -69,6 +70,16 @@ struct GitPanelHistory: View {
       if model.historyRows.isEmpty, model.historyRefreshPhase == .idle {
         GitPanelSectionRefreshMessage(message: "No recent commits.")
       }
+      if !model.historyRows.isEmpty {
+        boundedList {
+          historyRows
+        }
+      }
+    }
+  }
+
+  private var historyRows: some View {
+    VStack(alignment: .leading, spacing: 7) {
       ForEach(model.historyRows) { row in
         Button {
           _ = dispatch(model.request(for: row))
@@ -117,6 +128,16 @@ struct GitPanelHistory: View {
           GitPanelSectionRefreshMessage(message: message)
         }
       }
+      if !model.stashRows.isEmpty {
+        boundedList {
+          stashRows
+        }
+      }
+    }
+  }
+
+  private var stashRows: some View {
+    VStack(alignment: .leading, spacing: 7) {
       ForEach(model.stashRows) { row in
         Button {
           dispatch(row, actionID: "git.open_stash_diff")
@@ -133,6 +154,29 @@ struct GitPanelHistory: View {
         .id("stash:\(row.id)")
       }
     }
+  }
+
+  private var prSection: some View {
+    VStack(alignment: .leading, spacing: 7) {
+      sectionHeading("PR")
+      boundedList {
+        GitPanelPREntry(title: model.prTitle, stateTitle: model.prStateTitle)
+      }
+    }
+  }
+
+  private func boundedList<Content: View>(
+    @ViewBuilder content: () -> Content
+  ) -> some View {
+    ViewThatFits(in: .vertical) {
+      content()
+        .fixedSize(horizontal: false, vertical: true)
+
+      ScrollView(.vertical) {
+        content()
+      }
+    }
+    .frame(maxHeight: sectionListMaxHeight, alignment: .top)
   }
 
   private func sectionHeading(_ title: String) -> some View {

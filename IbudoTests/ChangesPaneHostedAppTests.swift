@@ -445,10 +445,11 @@ private struct HostedChangesRepository {
     guard process.terminationStatus == 0 else {
       throw HostedChangesRepositoryError.commandFailed
     }
-    let raw = String(
-      data: pipe.fileHandleForReading.readDataToEndOfFile(),
-      encoding: .utf8
-    )?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let raw =
+      String(
+        data: pipe.fileHandleForReading.readDataToEndOfFile(),
+        encoding: .utf8
+      )?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     return try GitObjectID(raw)
   }
 

@@ -25,8 +25,9 @@ extension GitFocusedRepoRuntimeModel {
   }
 
   func invalidateStashOperationPresentationOwnership() {
-    guard stashOperationState.activeOperationID != nil
-      || stashOperationState.notification != nil
+    guard
+      stashOperationState.activeOperationID != nil
+        || stashOperationState.notification != nil
     else { return }
     stashOperationState.activeOperationID = nil
     stashOperationState.notification = nil

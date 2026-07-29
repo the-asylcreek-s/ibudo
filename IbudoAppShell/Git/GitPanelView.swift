@@ -38,32 +38,38 @@ struct GitPanelView: View {
           updateInteraction: updateInteraction
         )
       case .history:
-        ScrollViewReader { scrollProxy in
-          ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-              if model.statusTitle != "Repository ready" {
-                GitPanelStatus(title: model.statusTitle, detail: model.statusDetail)
-              }
+        GeometryReader { geometry in
+          ScrollViewReader { scrollProxy in
+            ScrollView {
+              VStack(alignment: .leading, spacing: 10) {
+                if model.statusTitle != "Repository ready" {
+                  GitPanelStatus(title: model.statusTitle, detail: model.statusDetail)
+                }
 
-              if let inlineFailure = model.generalInlineFailure {
-                GitPanelInlineFailureView(failure: inlineFailure)
-              }
+                if let inlineFailure = model.generalInlineFailure {
+                  GitPanelInlineFailureView(failure: inlineFailure)
+                }
 
-              GitPanelHistory(model: model, dispatch: dispatch)
+                GitPanelHistory(
+                  model: model,
+                  sectionListMaxHeight: geometry.size.height * 0.33,
+                  dispatch: dispatch
+                )
+              }
+              .padding(AppChromeStyle.innerPadding)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .scrollTargetLayout()
             }
-            .padding(AppChromeStyle.innerPadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .scrollTargetLayout()
-          }
-          .onScrollTargetVisibilityChange(idType: String.self) { visibleIDs in
-            guard let anchor = visibleIDs.first, anchor != model.scrollAnchor else {
-              return
+            .onScrollTargetVisibilityChange(idType: String.self) { visibleIDs in
+              guard let anchor = visibleIDs.first, anchor != model.scrollAnchor else {
+                return
+              }
+              updateInteraction(.setScrollAnchor(anchor))
             }
-            updateInteraction(.setScrollAnchor(anchor))
+            .onChange(of: model.repositoryKey) { _, _ in restoreScroll(using: scrollProxy) }
+            .onChange(of: model.selectedTab) { _, _ in restoreScroll(using: scrollProxy) }
+            .onAppear { restoreScroll(using: scrollProxy) }
           }
-          .onChange(of: model.repositoryKey) { _, _ in restoreScroll(using: scrollProxy) }
-          .onChange(of: model.selectedTab) { _, _ in restoreScroll(using: scrollProxy) }
-          .onAppear { restoreScroll(using: scrollProxy) }
         }
       }
 

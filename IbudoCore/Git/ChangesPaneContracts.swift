@@ -110,7 +110,7 @@ public struct ChangesPaneContext: Sendable, Codable, Equatable {
     self.openedFromPanelMode = openedFromPanelMode
     self.selectedFile = selectedFile
     let resolvedCapturedSource = capturedSource ?? .workingTree(diffMode)
-    if case let .workingTree(sourceMode) = resolvedCapturedSource {
+    if case .workingTree(let sourceMode) = resolvedCapturedSource {
       self.diffMode = sourceMode
     } else {
       self.diffMode = diffMode

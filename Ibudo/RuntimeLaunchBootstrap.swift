@@ -790,7 +790,8 @@ extension RuntimeLaunchBootstrap {
       attributes["context.pane_id"] = .string(paneID.rawValue)
     }
 
-    if let repoPath = context.repo?.root, GitHistoryStashTracePrivacy.includesRepositoryPath(for: request.id) {
+    let includesRepoPath = GitHistoryStashTracePrivacy.includesRepositoryPath(for: request.id)
+    if let repoPath = context.repo?.root, includesRepoPath {
       attributes["context.repo_path"] = .string(boundedContextPath(repoPath))
     }
 
@@ -986,9 +987,7 @@ private func fileTreePanelCompactFailure(
     }
     return false
   }()
-  guard treeFailed || searchFailed else {
-    return nil
-  }
+  guard treeFailed || searchFailed else { return nil }
 
   let detail =
     treeFailed

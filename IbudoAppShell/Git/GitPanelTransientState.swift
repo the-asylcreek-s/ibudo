@@ -24,7 +24,7 @@ public enum GitPanelPendingRowOperation: String, Sendable, Equatable {
 
 public enum GitPanelTab: String, CaseIterable, Identifiable, Sendable, Equatable {
   case changes = "Changes"
-  case history = "History"
+  case history = "History, Stash, PR"
 
   public var id: String { rawValue }
 }
@@ -74,8 +74,7 @@ public struct GitPanelTransientState: Sendable, Equatable {
   public let stashRefreshPhase: GitPanelRefreshPhase
   public let historyTargetIDs: [String]
   public let stashTargetIDs: [String]
-  public let stashCreateTargetAvailability:
-    [GitStashCreateTarget: GitStashCreateTargetAvailability]
+  public let stashCreateTargetAvailability: [GitStashCreateTarget: GitStashCreateTargetAvailability]
   public let isStashOperationPending: Bool
 
   public init(

@@ -128,7 +128,9 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let objectID = try GitObjectID("4545454545454545454545454545454545454545")
     let subject = "private commit subject"
     let setup = try await makeCapturedStashRuntime(
-      history: [GitHistoryEntry(objectID: objectID, authorName: "Private Author", subject: subject)],
+      history: [
+        GitHistoryEntry(objectID: objectID, authorName: "Private Author", subject: subject)
+      ],
       lineSink: traceLines.enqueue,
       capturedDiffAcquisition: probe.acquire
     )
@@ -174,7 +176,8 @@ extension RuntimeLaunchBootstrapGitContextTests {
 
     let events = readEvents(in: setup.runtime, actionID: "git.open_commit_diff")
     XCTAssertEqual(events.map(\.status), [.succeeded, .succeeded])
-    XCTAssertEqual(events.map { $0.metadata["source_kind"] }, [.string("commit"), .string("commit")])
+    XCTAssertEqual(
+      events.map { $0.metadata["source_kind"] }, [.string("commit"), .string("commit")])
     XCTAssertNotEqual(events.first?.metadata["request_id"], events.last?.metadata["request_id"])
     let traces = traceLines.lines.filter {
       $0.contains("\"name\":\"git.captured_read.succeeded\"")
@@ -299,10 +302,12 @@ extension RuntimeLaunchBootstrapGitContextTests {
 
     setup.runtime.diffRuntimeCoordinator.refreshChangesPane(for: changesPane.id)
     try await probe.waitForCount(2)
-    XCTAssertEqual(probe.requests.map(\.source), [
-      .commit(objectID: objectID),
-      .commit(objectID: objectID),
-    ])
+    XCTAssertEqual(
+      probe.requests.map(\.source),
+      [
+        .commit(objectID: objectID),
+        .commit(objectID: objectID),
+      ])
   }
 
   func testCapturedCommitLoadsAgainstCapturedRepositoryAfterSourceTerminalCWDChanges()
@@ -372,10 +377,12 @@ extension RuntimeLaunchBootstrapGitContextTests {
     )
     setup.runtime.diffRuntimeCoordinator.refreshChangesPane(for: changesPane.id)
     try await probe.waitForCount(2)
-    XCTAssertEqual(probe.requests.map(\.source), [
-      .commit(objectID: objectID),
-      .commit(objectID: objectID),
-    ])
+    XCTAssertEqual(
+      probe.requests.map(\.source),
+      [
+        .commit(objectID: objectID),
+        .commit(objectID: objectID),
+      ])
   }
 
   private func presentedHistoryTarget(

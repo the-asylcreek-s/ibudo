@@ -290,6 +290,7 @@ extension GitPanelViewTests {
     let host = NSHostingView(
       rootView: GitPanelHistory(
         model: model,
+        sectionListMaxHeight: 260,
         dispatch: { .succeeded(ActionDispatchReceipt(actionID: $0.id)) }
       ))
     host.frame = NSRect(x: 0, y: 0, width: 320, height: 520)

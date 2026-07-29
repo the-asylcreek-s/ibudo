@@ -478,7 +478,8 @@ extension CommandRoutingLaunchBootstrap {
           else {
             return GitActionHandlers.nativeTargetAvailability(request, context)
           }
-          guard Thread.isMainThread, case .string(let targetID) = request.payload["target_id"] else {
+          guard Thread.isMainThread, case .string(let targetID) = request.payload["target_id"]
+          else {
             return .unavailable(GitActionHandlers.unavailableRuntime())
           }
           return MainActor.assumeIsolated {
