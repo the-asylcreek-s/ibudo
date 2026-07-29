@@ -74,9 +74,26 @@ struct GitPanelHistoryRow: Equatable, Identifiable, Sendable {
   let id: String
   let hash: String
   let subject: String
+  let author: String
+  let relativeTime: String?
+  let absoluteTime: String?
 }
 
-struct GitPanelStashPreview: Equatable, Sendable {
+struct GitPanelStashRow: Equatable, Identifiable, Sendable {
+  let id: String
+  let selector: String
+  let subject: String
+  let branch: String?
+  let relativeTime: String?
+  let absoluteTime: String?
+  let mutationsEnabled: Bool
+}
+
+struct GitPanelStashCreateOption: Equatable, Identifiable, Sendable {
+  let target: GitStashCreateTarget
   let title: String
-  let subject: String?
+  let availability: GitStashCreateTargetAvailability
+
+  var id: GitStashCreateTarget { target }
+  var isAvailable: Bool { availability == .available }
 }

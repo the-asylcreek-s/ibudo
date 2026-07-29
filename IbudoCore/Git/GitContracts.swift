@@ -30,6 +30,38 @@ public struct GitOperationID: Sendable, Codable, Equatable, Hashable {
   }
 }
 
+public enum GitObjectIDError: Error, Sendable, Equatable {
+  case invalidLength
+  case invalidHexadecimal
+}
+
+public struct GitObjectID: Sendable, Codable, Equatable, Hashable {
+  public let rawValue: String
+
+  public init(_ rawValue: String) throws {
+    guard rawValue.count == 40 || rawValue.count == 64 else {
+      throw GitObjectIDError.invalidLength
+    }
+    guard rawValue.unicodeScalars.allSatisfy({
+      (48...57).contains($0.value)
+        || (65...70).contains($0.value)
+        || (97...102).contains($0.value)
+    }) else {
+      throw GitObjectIDError.invalidHexadecimal
+    }
+    self.rawValue = rawValue.lowercased()
+  }
+
+  public init(from decoder: Decoder) throws {
+    try self.init(decoder.singleValueContainer().decode(String.self))
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(rawValue)
+  }
+}
+
 public enum GitStatusBucket: String, Sendable, Codable, CaseIterable {
   case staged
   case unstaged
@@ -267,6 +299,49 @@ public struct GitWorkingTreeSnapshot: Sendable, Codable, Equatable {
       }
   }
 
+  public var hasTrackedStagedChanges: Bool {
+    statusBuckets.contains(.staged)
+      || statusBuckets.contains(.partiallyStaged)
+      || changedFiles.contains {
+        $0.stagedState != .none
+          && $0.stagedState != .untracked
+          && $0.stagedState != .ignored
+          && $0.stagedState != .conflicted
+      }
+  }
+
+  public var hasTrackedUnstagedChanges: Bool {
+    statusBuckets.contains(.unstaged)
+      || statusBuckets.contains(.partiallyStaged)
+      || changedFiles.contains {
+        $0.unstagedState != .none
+          && $0.unstagedState != .untracked
+          && $0.unstagedState != .ignored
+          && $0.unstagedState != .conflicted
+      }
+  }
+
+  public var hasRenamedOrDeletedChanges: Bool {
+    statusBuckets.contains(.renamed)
+      || statusBuckets.contains(.deleted)
+      || changedFiles.contains {
+        $0.status == .renamed
+          || $0.status == .deleted
+          || $0.stagedState == .renamed
+          || $0.stagedState == .deleted
+          || $0.unstagedState == .renamed
+          || $0.unstagedState == .deleted
+      }
+  }
+
+  public var isDirtyForStashMutation: Bool {
+    hasConflicts
+      || hasTrackedStagedChanges
+      || hasTrackedUnstagedChanges
+      || hasRenamedOrDeletedChanges
+      || hasUntrackedChanges
+  }
+
   public init(statusBuckets: [GitStatusBucket] = [], changedFiles: [GitChangedFile] = []) {
     self.statusBuckets = statusBuckets
     self.changedFiles = changedFiles
@@ -274,7 +349,7 @@ public struct GitWorkingTreeSnapshot: Sendable, Codable, Equatable {
 }
 
 public struct GitHistoryEntry: Sendable, Codable, Equatable {
-  public let hash: String
+  public let objectID: GitObjectID
   public let parents: [String]
   public let shortHash: String?
   public let authorName: String
@@ -282,12 +357,13 @@ public struct GitHistoryEntry: Sendable, Codable, Equatable {
   public let authoredAt: Date?
   public let subject: String
 
-  public var commitHash: String { hash }
+  public var hash: String { objectID.rawValue }
+  public var commitHash: String { objectID.rawValue }
   public var summary: String { subject }
   public var committedAt: Date? { authoredAt }
 
   public init(
-    hash: String,
+    objectID: GitObjectID,
     parents: [String] = [],
     shortHash: String? = nil,
     authorName: String,
@@ -295,7 +371,7 @@ public struct GitHistoryEntry: Sendable, Codable, Equatable {
     authoredAt: Date? = nil,
     subject: String
   ) {
-    self.hash = hash
+    self.objectID = objectID
     self.parents = parents
     self.shortHash = shortHash
     self.authorName = authorName
@@ -303,30 +379,32 @@ public struct GitHistoryEntry: Sendable, Codable, Equatable {
     self.authoredAt = authoredAt
     self.subject = subject
   }
+
 }
 
 public struct GitStashEntry: Sendable, Codable, Equatable {
   public let ref: String
   public let index: Int
-  public let hash: String?
+  public let objectID: GitObjectID
   public let subject: String
   public let branchName: String?
   public let createdAt: Date?
 
   public var identifier: String { ref }
   public var message: String { subject }
+  public var hash: String { objectID.rawValue }
 
   public init(
     ref: String,
     index: Int,
-    hash: String? = nil,
+    objectID: GitObjectID,
     subject: String,
     branchName: String? = nil,
     createdAt: Date? = nil
   ) {
     self.ref = ref
     self.index = index
-    self.hash = hash
+    self.objectID = objectID
     self.subject = subject
     self.branchName = branchName
     self.createdAt = createdAt

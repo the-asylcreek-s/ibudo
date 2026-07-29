@@ -39,6 +39,77 @@ struct ChangesPaneContractSwiftPMTests {
   @Test
   func newContextsDefaultToUnstaged() {
     #expect(context().diffMode == .workingTree)
+    #expect(context().capturedSource == .workingTree(.workingTree))
+  }
+
+  @Test
+  func legacyContextDecodesAsWorkingTreeWithoutLosingRestoreIntent() throws {
+    let data = Data(
+      """
+      {"repoRoot":"/workspace/project","repositoryID":{"root":"/workspace/project"},"sourceWorkspaceID":"workspace-1","sourceWorkspaceTabID":"tab-1","sourcePaneContentID":"pane-1","openedFromPanelMode":"git","selectedFile":"Sources/App.swift","diffMode":"staged","displayMode":"unified","fileRailState":{"isVisible":true,"filterText":"App"},"rendererRestoreState":{"values":{"focused_file":"file-1"}}}
+      """.utf8
+    )
+
+    let decoded = try JSONDecoder().decode(ChangesPaneContext.self, from: data)
+
+    #expect(decoded.capturedSource == .workingTree(.staged))
+    #expect(decoded.selectedFile == "Sources/App.swift")
+    #expect(decoded.fileRailState.isVisible)
+    #expect(decoded.fileRailState.filterText == "App")
+    #expect(decoded.displayMode == .unified)
+    #expect(decoded.rendererRestoreState.values == ["focused_file": "file-1"])
+  }
+
+  @Test
+  func workingTreeCapturedSourceModeIsCanonical() {
+    let initialized = ChangesPaneContext(
+      repoRoot: "/workspace/project",
+      sourceWorkspaceID: "workspace-1",
+      sourceWorkspaceTabID: "tab-1",
+      sourcePaneContentID: "pane-1",
+      diffMode: .workingTree,
+      capturedSource: .workingTree(.staged)
+    )
+
+    #expect(initialized.diffMode == .staged)
+    #expect(initialized.capturedSource == .workingTree(.staged))
+  }
+
+  @Test
+  func contradictoryPersistedWorkingTreeModesDecodeCanonically() throws {
+    let data = Data(
+      """
+      {"repoRoot":"/workspace/project","repositoryID":{"root":"/workspace/project"},"sourceWorkspaceID":"workspace-1","sourceWorkspaceTabID":"tab-1","sourcePaneContentID":"pane-1","openedFromPanelMode":"git","selectedFile":null,"diffMode":"working_tree","displayMode":"unified","rendererRestoreState":{"values":{}},"capturedSource":{"kind":"working_tree","mode":"staged"}}
+      """.utf8
+    )
+
+    let decoded = try JSONDecoder().decode(ChangesPaneContext.self, from: data)
+
+    #expect(decoded.diffMode == .staged)
+    #expect(decoded.capturedSource == .workingTree(.staged))
+  }
+
+  @Test
+  func capturedCommitAndStashDoNotOverwriteRestoreMode() throws {
+    let objectID = try GitObjectID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    let sources: [CapturedDiffSource] = [
+      .commit(objectID: objectID),
+      .stash(ref: "stash@{0}", objectID: objectID),
+    ]
+
+    for source in sources {
+      let captured = ChangesPaneContext(
+        repoRoot: "/workspace/project",
+        sourceWorkspaceID: "workspace-1",
+        sourceWorkspaceTabID: "tab-1",
+        sourcePaneContentID: "pane-1",
+        diffMode: .staged,
+        capturedSource: source
+      )
+
+      #expect(captured.diffMode == .staged)
+      #expect(captured.capturedSource == source)
+    }
   }
 
   @Test
@@ -82,6 +153,40 @@ struct ChangesPaneContractSwiftPMTests {
     #expect(changed.diffMode == .workingTree)
     #expect(changed.fileRailState == rail)
     #expect(changed.rendererRestoreState == hints)
+    #expect(changed.capturedSource == original.capturedSource)
+  }
+
+  @Test
+  func stableIdentityIncludesCapturedSourceKindAndFullObjectIdentity() throws {
+    let firstObjectID = try GitObjectID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    let secondObjectID = try GitObjectID("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+    let commit = context(
+      source: .commit(objectID: firstObjectID)
+    )
+    let sameCommit = context(
+      source: .commit(objectID: firstObjectID)
+    )
+    let otherCommit = context(
+      source: .commit(objectID: secondObjectID)
+    )
+    let stash = context(
+      source: .stash(
+        ref: "stash@{0}",
+        objectID: firstObjectID
+      )
+    )
+    let renumberedStash = context(
+      source: .stash(
+        ref: "stash@{7}",
+        objectID: firstObjectID
+      )
+    )
+
+    #expect(commit.hasSameStableIdentity(as: sameCommit))
+    #expect(!commit.hasSameStableIdentity(as: otherCommit))
+    #expect(!commit.hasSameStableIdentity(as: stash))
+    #expect(stash.hasSameStableIdentity(as: renumberedStash))
+    #expect(!commit.hasSameStableIdentity(as: context()))
   }
 
   @Test
@@ -105,13 +210,15 @@ struct ChangesPaneContractSwiftPMTests {
 
   private func context(
     repoRoot: String = "/workspace/project",
-    tabID: WorkspaceTabID = "tab-1"
+    tabID: WorkspaceTabID = "tab-1",
+    source: CapturedDiffSource? = nil
   ) -> ChangesPaneContext {
     ChangesPaneContext(
       repoRoot: repoRoot,
       sourceWorkspaceID: "workspace-1",
       sourceWorkspaceTabID: tabID,
-      sourcePaneContentID: "pane-1"
+      sourcePaneContentID: "pane-1",
+      capturedSource: source
     )
   }
 }

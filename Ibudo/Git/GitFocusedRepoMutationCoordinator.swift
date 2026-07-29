@@ -235,6 +235,7 @@ final class GitFocusedRepoMutationCoordinator {
   private var pendingRows: [String: GitFocusedRepoPendingRowOperation] = [:]
   private var pendingCommit: GitFocusedRepoPendingCommitOperation?
   private var pendingBulk: GitFocusedRepoPendingBulkOperation?
+  private var pendingStashOperationID: GitOperationID?
 
   init(
     stageFile: @escaping GitFocusedRepoRuntimeFileMutation,
@@ -258,6 +259,21 @@ final class GitFocusedRepoMutationCoordinator {
     pendingRows.mapValues(\.operation)
   }
 
+  var isStashMutationPending: Bool {
+    pendingStashOperationID != nil
+  }
+
+  func beginStashMutation(_ operationID: GitOperationID) -> Bool {
+    guard pendingStashOperationID == nil else { return false }
+    pendingStashOperationID = operationID
+    return true
+  }
+
+  func finishStashMutation(_ operationID: GitOperationID) {
+    guard pendingStashOperationID == operationID else { return }
+    pendingStashOperationID = nil
+  }
+
   var isBulkOperationPending: Bool {
     pendingBulk != nil
   }
@@ -266,6 +282,7 @@ final class GitFocusedRepoMutationCoordinator {
     pendingRows = [:]
     pendingCommit = nil
     pendingBulk = nil
+    pendingStashOperationID = nil
   }
 
   func prepareFile(

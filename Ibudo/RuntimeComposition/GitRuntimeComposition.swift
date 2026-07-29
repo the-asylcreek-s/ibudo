@@ -1,5 +1,7 @@
+import Foundation
 import IbudoCore
 import IbudoDiagnostics
+import IbudoPaneRuntime
 import IbudoServices
 
 @MainActor
@@ -22,7 +24,15 @@ enum GitRuntimeComposition {
     let operationQueue = GitOperationQueue(repositoryStore: repositoryStore)
     let refreshService = GitRepositoryRefreshService(repositoryStore: repositoryStore)
     let mutationService = GitRepositoryMutationService(operationQueue: operationQueue)
+    let stashMutationService =
+      inputs.stashMutationService
+      ?? GitStashMutationService(
+        operationQueue: operationQueue,
+        diagnostics: GitDiagnostics(traceRecorder: foundation.traceRecorder)
+      )
     let diffService = GitChangesDiffService()
+    let capturedDiffService = GitCapturedDiffService()
+    let capturedContextResolver = GitRepositoryResolver()
     let traceRecorder = foundation.traceRecorder
     let refreshDiagnostics = GitRefreshDiagnostics(
       traceRecorder: traceRecorder,
@@ -36,8 +46,10 @@ enum GitRuntimeComposition {
     let changesRefreshBridge = ChangesPaneSharedRefreshBridge()
     let coordinatedRefresh: GitFocusedRepoCoordinatedRefresh?
     if inputs.repositoryRefresh == nil {
-      coordinatedRefresh = { repositoryID, effect in
-        guard let coordinator = coordinatorReference.coordinator else { return }
+      coordinatedRefresh = { repositoryID, effect, originatingReceipt in
+        guard let coordinator = coordinatorReference.coordinator else { return .unavailable }
+        let slices = effect.requestedSlices(materializedSlices: [.history, .stash])
+        let before = await repositoryStore.model(for: repositoryID.root)
         if effect.triggers.contains(.mutation),
           effect.repositorySlices.contains(.workingTree)
         {
@@ -48,7 +60,30 @@ enum GitRuntimeComposition {
         }
         await coordinator.submitImmediate(
           repositoryID: repositoryID,
-          effect: effect
+          effect: effect,
+          originatingReceipt: originatingReceipt
+        )
+        if let originatingReceipt,
+          coordinator.publishableReceipts(
+            [.sidebar(originatingReceipt)],
+            repositoryID: repositoryID
+          ).isEmpty
+        {
+          return .superseded
+        }
+        guard let after = await repositoryStore.model(for: repositoryID.root) else {
+          return .unavailable
+        }
+        let accepted = slices.allSatisfy { slice in
+          let previousGeneration = before?.refreshState(for: slice).refreshGeneration ?? -1
+          let current = after.refreshState(for: slice)
+          return current.refreshGeneration > previousGeneration
+            && current.lastError == nil
+            && !after.invalidatedSlices.contains(slice)
+        }
+        return GitFocusedRepoRefreshAcceptance(
+          accepted: accepted,
+          diagnosticCode: accepted ? nil : "git_refresh_not_accepted"
         )
       }
     } else {
@@ -69,6 +104,24 @@ enum GitRuntimeComposition {
       },
       acquireDiff: { request in
         try await diffService.acquireMetadata(request)
+      },
+      acquireCapturedDiff: inputs.capturedDiffAcquisition
+        ?? { request in try await capturedDiffService.acquire(request) },
+      validateCapturedContext: { context in
+        let resolution = await capturedContextResolver.resolve(
+          path: context.repoRoot,
+          requestID: GitRequestID(UUID().uuidString)
+        )
+        return resolution.availability.state == .available
+          && resolution.repositoryID == context.repositoryID
+          && resolution.repoRoot == context.repoRoot
+      },
+      resolveCurrentStashEntry: { repoRoot, objectID, requestID in
+        try await capturedDiffService.currentStashEntry(
+          repoRoot: repoRoot,
+          objectID: objectID,
+          requestID: requestID
+        )
       },
       acquireFileDiff: { request, path in
         try await diffService.acquireFile(request, path: path)
@@ -138,6 +191,69 @@ enum GitRuntimeComposition {
             diagnosticCode: "git_changes_refresh_failed",
             recovery: .retryable,
             attentionState: .unread))
+      },
+      recordCapturedUserRead: { outcome in
+        var attributes: [String: RuntimeTraceAttributeValue] = [
+          "repository.identity": .string(outcome.intent.repositoryIdentity),
+          "surface.receipt": .string(outcome.intent.surfaceReceipt),
+          "source.kind": .string(outcome.intent.sourceKind),
+          "opaque_source.fingerprint": .string(outcome.intent.opaqueSourceFingerprint),
+          "operation.family": .string("read"),
+          "request.id": .string(outcome.requestID.rawValue),
+          "context.generation": .number(Double(outcome.intent.contextGeneration)),
+          "duration.ms": .number(outcome.durationMilliseconds),
+          "result": .string(outcome.result.rawValue),
+        ]
+        if let diagnosticCode = outcome.diagnosticCode {
+          attributes["diagnostic.code"] = .string(diagnosticCode)
+        }
+        let span = traceRecorder.startSpan(
+          name: "git.captured_read.\(outcome.result.rawValue)",
+          category: .action,
+          attributes: attributes
+        )
+        switch outcome.result {
+        case .succeeded:
+          span.finish(status: .succeeded)
+        case .failed:
+          span.finish(status: .failed)
+        case .cancelled:
+          span.cancel()
+          return
+        }
+        let succeeded = outcome.result == .succeeded
+        _ = try? foundation.activityEventStore.append(
+          ActivityEventDraft(
+            category: .git,
+            eventType: "\(outcome.intent.actionID.rawValue).\(succeeded ? "succeeded" : "failed")",
+            severity: succeeded ? .info : .error,
+            status: succeeded ? .succeeded : .failed,
+            summary: succeeded ? "Git diff loaded." : "Git diff could not be loaded.",
+            actionID: outcome.intent.actionID,
+            diagnosticCode: outcome.diagnosticCode,
+            recovery: succeeded ? nil : .retryable,
+            attentionState: succeeded ? .none : .unread,
+            context: ActivityEventContext(
+              workspaceID: outcome.intent.workspaceID,
+              workspaceTabID: outcome.intent.workspaceTabID,
+              paneID: outcome.intent.sourcePaneContentID,
+              scopeType: .pane,
+              scopeID: outcome.intent.surfaceReceipt
+            ),
+            metadata: [
+              "repository_identity": .string(outcome.intent.repositoryIdentity),
+              "surface_receipt": .string(outcome.intent.surfaceReceipt),
+              "source_kind": .string(outcome.intent.sourceKind),
+              "opaque_source_fingerprint": .string(
+                outcome.intent.opaqueSourceFingerprint),
+              "operation_family": .string("read"),
+              "request_id": .string(outcome.requestID.rawValue),
+              "context_generation": .number(Double(outcome.intent.contextGeneration)),
+              "duration_ms": .number(outcome.durationMilliseconds),
+              "result": .string(outcome.result.rawValue),
+            ]
+          )
+        )
       },
       recordDiagnostic: { diagnostic in
         let span = traceRecorder.startSpan(
@@ -235,6 +351,7 @@ enum GitRuntimeComposition {
             requestID: request.requestID
           )
         },
+      stashMutationService: stashMutationService,
       traceRecorder: foundation.traceRecorder,
       recordActivity: { draft in
         _ = try? foundation.activityEventStore.append(draft)

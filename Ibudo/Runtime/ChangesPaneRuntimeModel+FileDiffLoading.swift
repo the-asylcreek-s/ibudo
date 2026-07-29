@@ -5,7 +5,8 @@ import IbudoServices
 extension ChangesPaneRuntimeModel {
   @discardableResult
   func requestFileDiff(_ path: RepositoryRelativePath) -> Bool {
-    guard fileDiffTasks[path] == nil,
+    guard isWorkingTreeSource,
+      fileDiffTasks[path] == nil,
       let request = currentDiffRequest,
       owns(generation: request.generation, requestID: request.requestID),
       let snapshot = baseSnapshot,

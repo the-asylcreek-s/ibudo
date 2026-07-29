@@ -224,6 +224,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
       family: .history,
       arguments: [
         "log",
+        "-z",
         "--max-count=\(maxHistoryCount)",
         "--date=iso-strict",
         "--format=\(GitParseFormat.historyPrettyFormat)",
@@ -231,7 +232,11 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     )
     switch result {
     case .success(let output):
-      return GitHistoryParser.parseHistory(output, repoRoot: repoRoot)
+      return GitHistoryParser.parseHistory(
+        output,
+        repoRoot: repoRoot,
+        maximumCount: maxHistoryCount
+      )
     case .failure(let error):
       return .failure(error)
     }
@@ -248,13 +253,18 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
       arguments: [
         "stash",
         "list",
+        "-z",
         "--format=\(GitParseFormat.stashPrettyFormat)",
         "--max-count=\(maxStashCount)",
       ]
     )
     switch result {
     case .success(let output):
-      return GitStashParser.parseStash(output, repoRoot: repoRoot)
+      return GitStashParser.parseStash(
+        output,
+        repoRoot: repoRoot,
+        maximumCount: maxStashCount
+      )
     case .failure(let error):
       return .failure(error)
     }
@@ -281,6 +291,17 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
       let error = commandError(result, repoRoot: repoRoot, family: family)
       diagnostics?.recordCommandFailure(error)
       return .failure(error)
+    }
+    if result.stdoutTruncated, family == .history || family == .stash {
+      return .failure(
+        GitErrorClassifier.parseFailure(
+          repoRoot: repoRoot,
+          operationFamily: family,
+          diagnosticCode: "git_\(family.rawValue)_output_truncated",
+          message: "Git \(family.rawValue) output exceeded its bound.",
+          redactedCommandSummary: result.commandSummary
+        )
+      )
     }
     return .success(result.stdout)
   }

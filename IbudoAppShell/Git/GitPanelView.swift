@@ -45,11 +45,11 @@ struct GitPanelView: View {
                 GitPanelStatus(title: model.statusTitle, detail: model.statusDetail)
               }
 
-              if let inlineFailure = model.inlineFailure {
+              if let inlineFailure = model.generalInlineFailure {
                 GitPanelInlineFailureView(failure: inlineFailure)
               }
 
-              GitPanelHistory(model: model)
+              GitPanelHistory(model: model, dispatch: dispatch)
             }
             .padding(AppChromeStyle.innerPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -264,24 +264,6 @@ private struct GitPanelActionRow: View {
   }
 }
 
-private struct GitPanelHistory: View {
-  let model: GitPanelModel
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      if let message = model.historyRefreshMessage {
-        GitPanelSectionRefreshMessage(message: message)
-      }
-      GitPanelRecentHistory(rows: model.recentHistory)
-      if let message = model.stashRefreshMessage {
-        GitPanelSectionRefreshMessage(message: message)
-      }
-      GitPanelStashPreviewView(preview: model.stashPreview)
-      GitPanelPREntry(title: model.prTitle, stateTitle: model.prStateTitle)
-    }
-  }
-}
-
 struct GitPanelSectionRefreshMessage: View {
   let message: String
 
@@ -426,62 +408,7 @@ private struct GitPanelCommitBox: View {
   }
 }
 
-private struct GitPanelRecentHistory: View {
-  let rows: [GitPanelHistoryRow]
-
-  var body: some View {
-    if !rows.isEmpty {
-      VStack(alignment: .leading, spacing: 6) {
-        Text("History")
-          .font(AppChromeStyle.labelFont(size: 10, weight: .semibold))
-          .foregroundStyle(AppChromeStyle.secondaryText)
-          .textCase(.uppercase)
-
-        ForEach(rows) { row in
-          HStack(spacing: 7) {
-            Text(row.hash)
-              .font(.system(size: 10, design: .monospaced))
-              .foregroundStyle(AppChromeStyle.tertiaryText)
-              .lineLimit(1)
-            Text(row.subject)
-              .font(AppChromeStyle.bodyFont(size: 11))
-              .foregroundStyle(AppChromeStyle.primaryText)
-              .lineLimit(1)
-              .truncationMode(.tail)
-          }
-        }
-      }
-    }
-  }
-}
-
-private struct GitPanelStashPreviewView: View {
-  let preview: GitPanelStashPreview?
-
-  var body: some View {
-    if let preview {
-      VStack(alignment: .leading, spacing: 4) {
-        Text("Stash")
-          .font(AppChromeStyle.labelFont(size: 10, weight: .semibold))
-          .foregroundStyle(AppChromeStyle.secondaryText)
-          .textCase(.uppercase)
-
-        Text(preview.title)
-          .font(AppChromeStyle.bodyFont(size: 11))
-          .foregroundStyle(AppChromeStyle.primaryText)
-
-        if let subject = preview.subject {
-          Text(subject)
-            .font(AppChromeStyle.bodyFont(size: 10))
-            .foregroundStyle(AppChromeStyle.tertiaryText)
-            .lineLimit(1)
-        }
-      }
-    }
-  }
-}
-
-private struct GitPanelPREntry: View {
+struct GitPanelPREntry: View {
   let title: String?
   let stateTitle: String?
 

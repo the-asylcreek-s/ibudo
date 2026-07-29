@@ -225,13 +225,12 @@ extension WorkspaceTabStore {
     }
 
     if let existingPane = preferredChangesPane(matching: context, in: targetTabID) {
-      if let selectedFile = context.selectedFile,
-        let tabIndex = tabs.firstIndex(where: { $0.id == targetTabID }),
+      if let tabIndex = tabs.firstIndex(where: { $0.id == targetTabID }),
         let paneIndex = tabs[tabIndex].paneContents.firstIndex(where: { $0.id == existingPane.id }),
         let existingContext = tabs[tabIndex].paneContents[paneIndex].changesContext
       {
         tabs[tabIndex].paneContents[paneIndex].changesContext =
-          existingContext.replacingSelectedFile(selectedFile)
+          mergedChangesContext(existingContext, activating: context)
       }
       switch selectPaneContent(existingPane.id, in: targetTabID, now: now) {
       case .focused, .unchanged:
@@ -259,6 +258,25 @@ extension WorkspaceTabStore {
     case .tabNotFound(let tabID):
       return .tabNotFound(tabID)
     }
+  }
+
+  private func mergedChangesContext(
+    _ existing: ChangesPaneContext,
+    activating incoming: ChangesPaneContext
+  ) -> ChangesPaneContext {
+    ChangesPaneContext(
+      repoRoot: existing.repoRoot,
+      sourceWorkspaceID: existing.sourceWorkspaceID,
+      sourceWorkspaceTabID: existing.sourceWorkspaceTabID,
+      sourcePaneContentID: existing.sourcePaneContentID,
+      openedFromPanelMode: existing.openedFromPanelMode,
+      selectedFile: incoming.selectedFile ?? existing.selectedFile,
+      diffMode: incoming.diffMode,
+      displayMode: existing.displayMode,
+      fileRailState: existing.fileRailState,
+      rendererRestoreState: existing.rendererRestoreState,
+      capturedSource: incoming.capturedSource
+    )
   }
 
   public func preferredChangesPane(

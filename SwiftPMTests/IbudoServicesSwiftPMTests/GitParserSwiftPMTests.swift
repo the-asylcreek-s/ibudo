@@ -102,13 +102,21 @@ struct GitParserSwiftPMTests {
   func historyFixtureParsesEmptyAndBoundedRecords() throws {
     #expect(try Self.parseHistory("") == [])
 
-    let entries = try Self.parseHistory(
-      "abcdef123456\u{1F}111111 222222\u{1F}Ada Lovelace\u{1F}ada@example.com\u{1F}2026-07-06T10:11:12+01:00\u{1F}Add parser\u{1E}"
-    )
+    let entries = try Self.parseHistory(fields: [[
+      "abcdef123456abcdef123456abcdef123456abcd",
+      "1111111111111111111111111111111111111111 2222222222222222222222222222222222222222",
+      "Ada Lovelace",
+      "ada@example.com",
+      "2026-07-06T10:11:12+01:00",
+      "Add parser",
+    ]])
 
     #expect(entries.count == 1)
-    #expect(entries[0].hash == "abcdef123456")
-    #expect(entries[0].parents == ["111111", "222222"])
+    #expect(entries[0].hash == "abcdef123456abcdef123456abcdef123456abcd")
+    #expect(entries[0].parents == [
+      "1111111111111111111111111111111111111111",
+      "2222222222222222222222222222222222222222",
+    ])
     #expect(entries[0].shortHash == "abcdef1")
     #expect(entries[0].authorName == "Ada Lovelace")
     #expect(entries[0].authorEmail == "ada@example.com")
@@ -120,13 +128,39 @@ struct GitParserSwiftPMTests {
   func stashFixtureParsesEmptyAndBoundedRecords() throws {
     #expect(try Self.parseStash("") == [])
 
-    let entries = try Self.parseStash(
-      "stash@{0}\u{1F}abcdef123456\u{1F}WIP on main: subject\u{1E}"
-    )
+    let entries = try Self.parseStash(fields: [[
+      "stash@{0}",
+      "abcdef123456abcdef123456abcdef123456abcd",
+      "WIP on main: subject",
+      "2026-07-06T10:11:12+01:00",
+    ]])
 
     #expect(entries == [
-      GitStashEntry(ref: "stash@{0}", index: 0, hash: "abcdef123456", subject: "WIP on main: subject")
+      GitStashEntry(
+        ref: "stash@{0}",
+        index: 0,
+        objectID: try GitObjectID("abcdef123456abcdef123456abcdef123456abcd"),
+        subject: "WIP on main: subject",
+        branchName: "main",
+        createdAt: ISO8601DateFormatter().date(from: "2026-07-06T10:11:12+01:00")
+      )
     ])
+  }
+
+  @Test
+  func stashFixturePreservesGitOrderAndAllowsMissingOptionalMetadata() throws {
+    let entries = try Self.parseStash(fields: [
+      ["stash@{0}", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "newest", ""],
+      [
+        "stash@{1}", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "On feature/test: older", "2026-07-05T09:00:00Z",
+      ],
+    ])
+
+    #expect(entries.map(\.ref) == ["stash@{0}", "stash@{1}"])
+    #expect(entries[0].branchName == nil)
+    #expect(entries[0].createdAt == nil)
+    #expect(entries[1].branchName == "feature/test")
   }
 
   @Test(arguments: [
@@ -146,20 +180,28 @@ struct GitParserSwiftPMTests {
   }
 
   @Test
-  func malformedHistoryReturnsParseFailed() {
-    let result = GitHistoryParser.parseHistory(Data("hash\u{1F}parents\u{1F}author\u{1E}".utf8), repoRoot: "/repo")
+  func malformedMetadataTokenCountsReturnParseFailed() {
+    let history = GitHistoryParser.parseHistory(
+      Self.nulData(["hash", "parents", "author"]),
+      repoRoot: "/repo"
+    )
+    let stash = GitStashParser.parseStash(
+      Self.nulData(["stash@{0}", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "subject"]),
+      repoRoot: "/repo"
+    )
 
-    Self.expectParseFailed(result.error)
+    Self.expectParseFailed(history.error)
+    Self.expectParseFailed(stash.error)
   }
 
   @Test
   func malformedHistoryTimestampReturnsParseFailed() {
     let invalid = GitHistoryParser.parseHistory(
-      Data("hash\u{1F}\u{1F}Author\u{1F}author@example.com\u{1F}not-a-date\u{1F}Subject\u{1E}".utf8),
+      Self.nulData(["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "", "Author", "author@example.com", "not-a-date", "Subject"]),
       repoRoot: "/repo"
     )
     let empty = GitHistoryParser.parseHistory(
-      Data("hash\u{1F}\u{1F}Author\u{1F}author@example.com\u{1F}\u{1F}Subject\u{1E}".utf8),
+      Self.nulData(["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "", "Author", "author@example.com", "", "Subject"]),
       repoRoot: "/repo"
     )
 
@@ -213,13 +255,86 @@ struct GitParserSwiftPMTests {
     #expect(operationBusy.redactedCommandSummary == nil)
   }
 
-  @Test
-  func malformedStashReturnsParseFailed() {
-    let malformed = GitStashParser.parseStash(Data("stash@{x}\u{1F}hash\u{1F}subject\u{1E}".utf8), repoRoot: "/repo")
-    let negative = GitStashParser.parseStash(Data("stash@{-1}\u{1F}hash\u{1F}subject\u{1E}".utf8), repoRoot: "/repo")
+  @Test(arguments: [
+    "stash@{x}", "stash@{-1}", "stash@{+1}", "stash@{01}", "stash@{00}",
+    "stash@{}", "refs/stash",
+  ])
+  func malformedStashSelectorReturnsParseFailed(selector: String) {
+    let result = GitStashParser.parseStash(
+      Self.nulData([selector, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "subject", ""]),
+      repoRoot: "/repo"
+    )
 
-    Self.expectParseFailed(malformed.error)
-    Self.expectParseFailed(negative.error)
+    Self.expectParseFailed(result.error)
+  }
+
+  @Test(arguments: ["", "abcdef123456", String(repeating: "g", count: 40)])
+  func malformedStashObjectIDReturnsParseFailed(objectID: String) {
+    let data = Self.nulData(["stash@{0}", objectID, "subject", ""])
+
+    switch GitStashParser.parseStash(data, repoRoot: "/repo") {
+    case .success:
+      Issue.record("Expected malformed stash object ID to fail")
+    case .failure(let error):
+      #expect(error.code == .parseFailed)
+    }
+  }
+
+  @Test
+  func malformedStashDateAndOverBoundedRowsReturnParseFailed() {
+    let malformedDate = GitStashParser.parseStash(
+      Self.nulData(["stash@{0}", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "subject", "yesterday"]),
+      repoRoot: "/repo",
+      maximumCount: 1
+    )
+    let overBound = GitStashParser.parseStash(
+      Self.nulData([
+        "stash@{0}", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "one", "",
+        "stash@{1}", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "two", "",
+      ]),
+      repoRoot: "/repo",
+      maximumCount: 1
+    )
+
+    Self.expectParseFailed(malformedDate.error)
+    Self.expectParseFailed(overBound.error)
+  }
+
+  @Test(arguments: ["", "abcdef123456", String(repeating: "g", count: 40)])
+  func malformedHistoryObjectIDReturnsParseFailed(objectID: String) {
+    let data = Self.nulData([
+      objectID, "", "Ada", "", "2026-07-06T10:11:12+01:00", "Subject",
+    ])
+
+    switch GitHistoryParser.parseHistory(data, repoRoot: "/repo") {
+    case .success:
+      Issue.record("Expected malformed history object ID to fail")
+    case .failure(let error):
+      #expect(error.code == .parseFailed)
+    }
+  }
+
+  @Test
+  func reservedSeparatorsInsideHistoryAndStashSubjectsReturnParseFailed() {
+    for separator in [GitParseFormat.fieldSeparator, GitParseFormat.recordSeparator] {
+      let history = GitHistoryParser.parseHistory(
+        Self.nulData([
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "", "Ada", "",
+          "2026-07-06T10:11:12+01:00", "subject\(separator)forged",
+        ]),
+        repoRoot: "/repo"
+      )
+      let stash = GitStashParser.parseStash(
+        Self.nulData([
+          "stash@{0}", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "subject\(separator)forged", "",
+        ]),
+        repoRoot: "/repo"
+      )
+
+      Self.expectParseFailed(history.error)
+      Self.expectParseFailed(stash.error)
+    }
   }
 
   @Test
@@ -292,7 +407,7 @@ struct GitParserSwiftPMTests {
     #expect(entries.count == 1)
     #expect(entries[0].ref == "stash@{0}")
     #expect(entries[0].index == 0)
-    #expect(entries[0].hash?.isEmpty == false)
+    #expect(entries[0].hash.isEmpty == false)
     #expect(entries[0].subject.contains("parser stash"))
   }
 
@@ -322,6 +437,18 @@ struct GitParserSwiftPMTests {
     }
   }
 
+  private static func parseHistory(fields: [[String]]) throws -> [GitHistoryEntry] {
+    switch GitHistoryParser.parseHistory(
+      Self.nulData(fields.flatMap { $0 }),
+      repoRoot: "/repo"
+    ) {
+    case .success(let entries):
+      return entries
+    case .failure(let error):
+      throw error
+    }
+  }
+
   private static func parseStash(_ string: String) throws -> [GitStashEntry] {
     switch GitStashParser.parseStash(Data(string.utf8), repoRoot: "/repo") {
     case .success(let entries):
@@ -329,6 +456,22 @@ struct GitParserSwiftPMTests {
     case .failure(let error):
       throw error
     }
+  }
+
+  private static func parseStash(fields: [[String]]) throws -> [GitStashEntry] {
+    switch GitStashParser.parseStash(
+      Self.nulData(fields.flatMap { $0 }),
+      repoRoot: "/repo"
+    ) {
+    case .success(let entries):
+      return entries
+    case .failure(let error):
+      throw error
+    }
+  }
+
+  private static func nulData(_ fields: [String]) -> Data {
+    Data((fields.joined(separator: "\0") + "\0").utf8)
   }
 
   private static func statusData(records: [String]) -> Data {
@@ -394,6 +537,7 @@ private struct ParserTemporaryGitRepository {
   func parseHistory(maxCount: Int) async throws -> [GitHistoryEntry] {
     let result = try gitOutput([
       "log",
+      "-z",
       "--max-count=\(maxCount)",
       "--date=iso-strict",
       "--format=\(GitParseFormat.historyPrettyFormat)",
@@ -410,6 +554,7 @@ private struct ParserTemporaryGitRepository {
     let result = try gitOutput([
       "stash",
       "list",
+      "-z",
       "--max-count=\(maxCount)",
       "--format=\(GitParseFormat.stashPrettyFormat)",
     ])

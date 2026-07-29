@@ -67,7 +67,18 @@ extension RuntimeLaunchBootstrapGitContextTests {
     await harness.emit(.headReplacement)
     let failureAfterRecoveryCompleted = await harness.waitForAcquisitionCount(6)
     XCTAssertTrue(failureAfterRecoveryCompleted)
+    let activityDeadline = ContinuousClock.now.advanced(by: .seconds(2))
+    while try automaticFailureCount(in: runtime) < 2,
+      ContinuousClock.now < activityDeadline
+    {
+      try? await Task.sleep(for: .milliseconds(10))
+    }
     XCTAssertEqual(try automaticFailureCount(in: runtime), 2)
+    XCTAssertLessThan(
+      ContinuousClock.now,
+      activityDeadline,
+      "Timed out waiting for the post-recovery automatic refresh failure activity."
+    )
     XCTAssertTrue(trace.lines.contains { $0.contains("\"name\":\"git.refresh.failed\"") })
     XCTAssertTrue(trace.lines.contains { $0.contains("\"name\":\"git.refresh.completed\"") })
     XCTAssertTrue(trace.lines.contains { $0.contains("\"name\":\"git.refresh.stale_discarded\"") })

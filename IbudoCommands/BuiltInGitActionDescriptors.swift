@@ -109,6 +109,57 @@ extension BuiltInActions {
         handler: { request, context, _ in actions.commit(request, context) }
       ),
       descriptor(
+        id: "git.open_commit_diff",
+        title: "Open Commit Diff",
+        category: .git,
+        context: .gitPanel,
+        payloadSchema: nativeTargetSchema,
+        sideEffects: [.mutatesSession],
+        recordsActivity: true,
+        availability: actions.nativeHistoryAvailability,
+        asyncHandler: actions.openCommitDiff
+      ),
+      descriptor(
+        id: "git.open_stash_diff",
+        title: "Open Stash Diff",
+        category: .git,
+        context: .gitPanel,
+        payloadSchema: nativeTargetSchema,
+        sideEffects: [.mutatesSession],
+        recordsActivity: true,
+        availability: actions.nativeHistoryAvailability,
+        asyncHandler: actions.openStashDiff
+      ),
+      descriptor(
+        id: "git.create_stash",
+        title: "Create Stash",
+        category: .git,
+        context: .gitPanel,
+        payloadSchema: ActionPayloadSchema(fields: [
+          "target": ActionPayloadField(.string),
+          "message": ActionPayloadField(.string, required: false),
+        ]),
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.createStashAvailability,
+        asyncHandler: actions.createStash
+      ),
+      stashDescriptor(
+        id: "git.apply_stash",
+        title: "Apply Stash",
+        actions: actions
+      ),
+      stashDescriptor(
+        id: "git.pop_stash",
+        title: "Pop Stash",
+        actions: actions
+      ),
+      stashDescriptor(
+        id: "git.drop_stash",
+        title: "Drop Stash",
+        actions: actions
+      ),
+      descriptor(
         id: "git.discard_selected",
         title: "Discard Selected Changes",
         category: .git,
@@ -125,6 +176,28 @@ extension BuiltInActions {
         availability: gitDiscardAvailability
       ),
     ]
+  }
+
+  private static let nativeTargetSchema = ActionPayloadSchema(fields: [
+    "target_id": ActionPayloadField(.string)
+  ])
+
+  private static func stashDescriptor(
+    id: ActionID,
+    title: String,
+    actions: GitActionHandlers
+  ) -> ActionDescriptor {
+    descriptor(
+      id: id,
+      title: title,
+      category: .git,
+      context: .gitPanel,
+      payloadSchema: nativeTargetSchema,
+      sideEffects: [.mutatesExternalState],
+      recordsActivity: true,
+      availability: actions.stashMutationAvailability,
+      asyncHandler: actions.stashAction
+    )
   }
 
   private static let gitDiscardAvailability: ActionAvailabilityEvaluator = { _, _ in

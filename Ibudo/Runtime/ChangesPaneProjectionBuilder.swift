@@ -61,7 +61,8 @@ enum ChangesPaneProjectionBuilder {
       summary: document.summary,
       fileRail: document.fileRail,
       capabilities: ChangesPaneProjectionCapabilities(
-        availableSourceModes: ChangesPaneDiffMode.allCases,
+        availableSourceModes: isWorkingTree(context.capturedSource)
+          ? ChangesPaneDiffMode.allCases : [],
         canRefresh: canRefresh,
         canRetry: canRetry,
         canToggleFileRail: true),
@@ -83,6 +84,11 @@ enum ChangesPaneProjectionBuilder {
       capabilities: document.capabilities,
       fileRail: document.fileRail,
       changesPane: projection)
+  }
+
+  private static func isWorkingTree(_ source: CapturedDiffSource) -> Bool {
+    if case .workingTree = source { return true }
+    return false
   }
 }
 

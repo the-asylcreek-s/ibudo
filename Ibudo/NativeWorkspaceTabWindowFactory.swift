@@ -112,6 +112,16 @@ func nativeWorkspaceTabGitPanelTransientState(
     return GitPanelTransientState()
   }
   let repositoryModel = model.repositoryModel
+  let workingTree = model.state.resolvedContext?.snapshot?.workingTree
+  let stashCreateTargetAvailability = Dictionary(
+    uniqueKeysWithValues: GitStashCreateTarget.allCases.map { target in
+      (
+        target,
+        workingTree.map { GitStashCreateTargetPolicy.availability(of: target, in: $0) }
+          ?? .unavailable(.unsupported)
+      )
+    }
+  )
   return GitPanelTransientState(
     commitDraft: model.commitDraft,
     pendingRowOperations: model.pendingRowOperations.mapValues {
@@ -125,7 +135,17 @@ func nativeWorkspaceTabGitPanelTransientState(
         recovery: $0.recovery
       )
     },
+    stashInlineNotification: model.stashInlineNotification.map {
+      GitPanelInlineFailure(
+        actionID: $0.actionID,
+        message: $0.message,
+        recovery: $0.recovery
+      )
+    },
     repositoryKey: model.state.resolvedContext?.repoRoot,
+    stashPickerOwnerID: model.state.resolvedContext.map {
+      "\(tabID.rawValue)|\($0.repoRoot)"
+    },
     selectedTab: model.selectedPanelTab == .history ? .history : .changes,
     selectedPath: model.selectedPanelPath,
     expandedNodeIDs: model.expandedPanelNodeIDs,
@@ -145,7 +165,11 @@ func nativeWorkspaceTabGitPanelTransientState(
       repositoryModel?.stashRefresh,
       isActive: model.activeRefreshSlices.contains(.stash),
       hasSnapshot: model.state.resolvedContext?.snapshot != nil
-    )
+    ),
+    historyTargetIDs: model.nativeHistoryTargets.map(\.id),
+    stashTargetIDs: model.nativeStashTargets.map(\.id),
+    stashCreateTargetAvailability: stashCreateTargetAvailability,
+    isStashOperationPending: model.isStashMutationPending
   )
 }
 
@@ -254,6 +278,30 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
   let dispatchWorkspaceTabAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult = {
     actionRequest in
     let focusedWindowID = String(child.windowNumber)
+    let actionContext =
+      nativeWorkspaceTabActionContext(
+        tabID: request.workspaceTabID,
+        focusedWindowID: focusedWindowID,
+        projection: request.workspaceTabActionContextProjection,
+        tabRuntimeContext: {
+          request.runtime.actionContext(
+            tabID: request.workspaceTabID,
+            focusedWindowID: focusedWindowID
+          )
+        },
+        fallbackContext: currentActionContext
+      )
+    if let result = dispatchGitPanelActionIfAsync(
+      actionRequest,
+      context: actionContext,
+      runtime: request.runtime,
+      tracing: ActionDispatchTraceContext(
+        runtimeTraceRecorder: request.runtime.runtimeTraceRecorder
+      ),
+      refresh: { request.workspaceTabActionContextProjection?.refresh() }
+    ) {
+      return result
+    }
     let result = request.runtime.commandRoutingRuntime
       .dispatchSuppressingActionMediatedObservations(actionRequest) {
         nativeWorkspaceTabDispatchAction(

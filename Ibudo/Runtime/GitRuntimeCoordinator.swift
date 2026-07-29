@@ -10,12 +10,38 @@ import IbudoStorage
 
 @MainActor
 final class GitRuntimeCoordinator {
+  typealias StashObjectIDResolver =
+    @Sendable (String, String, GitRequestID) async throws -> GitObjectID
+
   private let workspaceStore: WorkspaceStore
   private let gitFocusedRepoRuntimeStore: GitFocusedRepoRuntimeStore
   private let refreshCoordinator: GitRefreshCoordinator
   private let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   private let runtimeTraceRecorder: RuntimeTraceRecorder
   private let activityEventStore: ActivityEventStore
+  private let resolveStashObjectID: StashObjectIDResolver
+
+  private struct CapturedChangesActivationReceipt: Equatable {
+    let workspaceID: WorkspaceID
+    let workspaceTabID: WorkspaceTabID
+    let sourcePaneContentID: PaneContentID
+    let terminalProviderGeneration: UInt64?
+    let repositoryID: GitRepositoryID
+    let repoRoot: String
+    let requestID: GitRequestID
+    let contextGeneration: Int
+
+    init(context: GitFocusedRepoContext) {
+      workspaceID = context.workspaceID
+      workspaceTabID = context.workspaceTabID
+      sourcePaneContentID = context.sourcePaneContentID
+      terminalProviderGeneration = context.terminalProviderGeneration
+      repositoryID = context.repositoryID
+      repoRoot = context.repoRoot
+      requestID = context.requestID
+      contextGeneration = context.contextGeneration
+    }
+  }
 
   init(
     workspaceStore: WorkspaceStore,
@@ -23,7 +49,14 @@ final class GitRuntimeCoordinator {
     refreshCoordinator: GitRefreshCoordinator,
     bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
     runtimeTraceRecorder: RuntimeTraceRecorder,
-    activityEventStore: ActivityEventStore
+    activityEventStore: ActivityEventStore,
+    resolveStashObjectID: @escaping StashObjectIDResolver = { repoRoot, selector, requestID in
+      try await GitCapturedDiffService().resolveStashObjectID(
+        repoRoot: repoRoot,
+        selector: selector,
+        requestID: requestID
+      )
+    }
   ) {
     self.workspaceStore = workspaceStore
     self.gitFocusedRepoRuntimeStore = gitFocusedRepoRuntimeStore
@@ -31,6 +64,7 @@ final class GitRuntimeCoordinator {
     self.bonsplitWorkspaceTabSurfaceRegistry = bonsplitWorkspaceTabSurfaceRegistry
     self.runtimeTraceRecorder = runtimeTraceRecorder
     self.activityEventStore = activityEventStore
+    self.resolveStashObjectID = resolveStashObjectID
   }
 
   func actionContextWithRepoContext(
@@ -233,6 +267,284 @@ final class GitRuntimeCoordinator {
     }
   }
 
+  func openCapturedChangesPaneFromFocusedContext(
+    actionContext: ActionContextSnapshot,
+    source: CapturedDiffSource,
+    selectedFile: String? = nil,
+    userReadIntent: CapturedChangesUserReadIntent? = nil,
+    currentActionContext: @MainActor () -> ActionContextSnapshot,
+    stashObjectIDResolver: StashObjectIDResolver? = nil,
+    tabStore: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?,
+    focusPane: @MainActor (PaneContentID, WorkspaceTabID, ActionContextSnapshot) -> Void,
+    registerUserReadIntent:
+      @MainActor (PaneContentID, CapturedChangesUserReadIntent) -> Void = { _, _ in },
+    activateFile: @MainActor (PaneContentID, String) -> Void = { _, _ in }
+  ) async -> GitActionResult {
+    guard isCapturedSource(source),
+      let workspaceTabID = actionContext.workspaceTab?.id,
+      let initialContext = resolvedContext(for: workspaceTabID, matching: actionContext),
+      let snapshot = initialContext.snapshot,
+      snapshot.repositoryID == initialContext.repositoryID,
+      snapshot.availability.state == .available
+    else {
+      return .unavailable(GitActionHandlers.missingResolvedRepo())
+    }
+    guard capturedSourceIsCurrent(source, in: snapshot) else {
+      if case .stash = source {
+        await requestCapturedSliceRefresh(.stash, repositoryID: initialContext.repositoryID)
+      }
+      return capturedSourceStale()
+    }
+    let receipt = CapturedChangesActivationReceipt(context: initialContext)
+    let resolvedStashObjectID: GitObjectID?
+    do {
+      switch source {
+      case .workingTree:
+        return .unavailable(GitActionHandlers.missingResolvedRepo())
+      case .commit:
+        resolvedStashObjectID = nil
+      case .stash(let ref, _):
+        resolvedStashObjectID = try await (stashObjectIDResolver ?? resolveStashObjectID)(
+          initialContext.repoRoot,
+          ref,
+          GitRequestID(UUID().uuidString)
+        )
+      }
+    } catch {
+      await requestCapturedSliceRefresh(.stash, repositoryID: initialContext.repositoryID)
+      return capturedSourceStale()
+    }
+    let liveActionContext = currentActionContext()
+    guard
+      let liveContext = resolvedContext(for: workspaceTabID, matching: liveActionContext),
+      CapturedChangesActivationReceipt(context: liveContext) == receipt,
+      let liveSnapshot = liveContext.snapshot,
+      liveSnapshot.availability.state == .available
+    else {
+      return capturedSourceStale()
+    }
+    guard capturedSourceIsCurrent(source, in: liveSnapshot),
+      stashResolution(resolvedStashObjectID, matches: source)
+    else {
+      if case .stash = source {
+        await requestCapturedSliceRefresh(.stash, repositoryID: liveContext.repositoryID)
+      }
+      return capturedSourceStale()
+    }
+    guard let workspaceTabStore = tabStore(workspaceTabID) else {
+      return .unavailable(GitActionHandlers.missingResolvedRepo())
+    }
+    let finalActionContext = currentActionContext()
+    guard
+      let finalContext = resolvedContext(for: workspaceTabID, matching: finalActionContext),
+      CapturedChangesActivationReceipt(context: finalContext) == receipt,
+      let finalSnapshot = finalContext.snapshot,
+      finalSnapshot.availability.state == .available
+    else {
+      return capturedSourceStale()
+    }
+    guard capturedSourceIsCurrent(source, in: finalSnapshot) else {
+      if case .stash = source {
+        await requestCapturedSliceRefresh(.stash, repositoryID: finalContext.repositoryID)
+      }
+      return capturedSourceStale()
+    }
+    let changesContext = ChangesPaneContext(
+      repoRoot: finalContext.repoRoot,
+      repositoryID: finalContext.repositoryID,
+      sourceWorkspaceID: finalContext.workspaceID,
+      sourceWorkspaceTabID: finalContext.workspaceTabID,
+      sourcePaneContentID: finalContext.sourcePaneContentID,
+      selectedFile: selectedFile,
+      capturedSource: source
+    )
+    switch createOrFocusChangesPane(
+      context: changesContext,
+      in: workspaceTabID,
+      tabStore: workspaceTabStore
+    ) {
+    case .created(let paneID):
+      if let userReadIntent {
+        registerUserReadIntent(paneID, userReadIntent)
+      }
+      focusPane(paneID, workspaceTabID, actionContext)
+      if let selectedFile { activateFile(paneID, selectedFile) }
+      return .succeeded
+    case .focusedExisting(let paneID):
+      focusPane(paneID, workspaceTabID, actionContext)
+      if let selectedFile { activateFile(paneID, selectedFile) }
+      return .succeeded
+    case .invalidContext:
+      return .unavailable(GitActionHandlers.missingResolvedRepo())
+    case .tabNotFound:
+      return .unavailable(
+        ActionUnavailable(
+          reason: "The Git workspace tab is no longer available.",
+          diagnosticCode: "git_workspace_tab_missing"
+        )
+      )
+    case .layoutRejected(let reason):
+      return .failed(
+        ActionDispatchFailure(
+          message: "Changes pane could not be opened.",
+          diagnostic: ActionDispatchDiagnostic(
+            actionID: "git.open_captured_changes",
+            domain: .git,
+            severity: .error,
+            recovery: .needsUserAction,
+            message: "Changes pane could not be opened.",
+            diagnosticCode: reason
+          )
+        )
+      )
+    }
+  }
+
+  func openNativeCommitDiff(
+    actionContext: ActionContextSnapshot,
+    targetID: String,
+    currentActionContext: @MainActor () -> ActionContextSnapshot,
+    tabStore: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?,
+    focusPane: @MainActor (PaneContentID, WorkspaceTabID, ActionContextSnapshot) -> Void,
+    registerUserReadIntent:
+      @MainActor (PaneContentID, CapturedChangesUserReadIntent) -> Void = { _, _ in }
+  ) async -> GitActionResult {
+    guard
+      let source = await gitFocusedRepoRuntimeStore.nativeHistorySource(
+        targetID: targetID,
+        context: actionContext
+      )
+    else {
+      return capturedSourceStale()
+    }
+    return await openCapturedChangesPaneFromFocusedContext(
+      actionContext: actionContext,
+      source: source,
+      userReadIntent: nativeUserReadIntent(
+        actionID: "git.open_commit_diff",
+        sourceKind: "commit",
+        targetID: targetID,
+        context: actionContext
+      ),
+      currentActionContext: currentActionContext,
+      tabStore: tabStore,
+      focusPane: focusPane,
+      registerUserReadIntent: registerUserReadIntent
+    )
+  }
+
+  func openNativeStashDiff(
+    actionContext: ActionContextSnapshot,
+    targetID: String,
+    currentActionContext: @MainActor () -> ActionContextSnapshot,
+    tabStore: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?,
+    focusPane: @MainActor (PaneContentID, WorkspaceTabID, ActionContextSnapshot) -> Void,
+    registerUserReadIntent:
+      @MainActor (PaneContentID, CapturedChangesUserReadIntent) -> Void = { _, _ in }
+  ) async -> GitActionResult {
+    guard
+      let target = await gitFocusedRepoRuntimeStore.nativeStashTarget(
+        targetID: targetID,
+        context: actionContext
+      )
+    else {
+      return capturedSourceStale()
+    }
+    return await openCapturedChangesPaneFromFocusedContext(
+      actionContext: actionContext,
+      source: target.source,
+      userReadIntent: nativeUserReadIntent(
+        actionID: "git.open_stash_diff",
+        sourceKind: "stash",
+        targetID: targetID,
+        context: actionContext
+      ),
+      currentActionContext: currentActionContext,
+      tabStore: tabStore,
+      focusPane: focusPane,
+      registerUserReadIntent: registerUserReadIntent
+    )
+  }
+
+  private func nativeUserReadIntent(
+    actionID: ActionID,
+    sourceKind: String,
+    targetID: String,
+    context: ActionContextSnapshot
+  ) -> CapturedChangesUserReadIntent? {
+    guard let resolved = resolvedContext(for: context.workspaceTab?.id, matching: context) else {
+      return nil
+    }
+    return CapturedChangesUserReadIntent(
+      actionID: actionID,
+      sourceKind: sourceKind,
+      opaqueSourceFingerprint: ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: targetID),
+      repositoryIdentity: changesRepositoryIdentity(resolved.repoRoot),
+      surfaceReceipt:
+        "\(resolved.workspaceTabID.rawValue):\(resolved.sourcePaneContentID.rawValue)",
+      contextGeneration: resolved.contextGeneration,
+      workspaceID: resolved.workspaceID,
+      workspaceTabID: resolved.workspaceTabID,
+      sourcePaneContentID: resolved.sourcePaneContentID
+    )
+  }
+
+  private func isCapturedSource(_ source: CapturedDiffSource) -> Bool {
+    if case .workingTree = source { return false }
+    return true
+  }
+
+  private func capturedSourceIsCurrent(
+    _ source: CapturedDiffSource,
+    in snapshot: GitRepositorySnapshot
+  ) -> Bool {
+    switch source {
+    case .workingTree:
+      return false
+    case .commit(let objectID):
+      return snapshot.recentHistory.contains { $0.objectID == objectID }
+    case .stash(let ref, let objectID):
+      return snapshot.stashes.contains { $0.ref == ref && $0.objectID == objectID }
+    }
+  }
+
+  private func stashResolution(
+    _ resolvedObjectID: GitObjectID?,
+    matches source: CapturedDiffSource
+  ) -> Bool {
+    switch source {
+    case .workingTree:
+      false
+    case .commit:
+      resolvedObjectID == nil
+    case .stash(_, let objectID):
+      resolvedObjectID == objectID
+    }
+  }
+
+  private func capturedSourceStale() -> GitActionResult {
+    .unavailable(
+      ActionUnavailable(
+        reason: "The selected Git item is no longer current. Refresh and use the current row.",
+        diagnosticCode: "git_captured_source_stale"
+      )
+    )
+  }
+
+  private func requestCapturedSliceRefresh(
+    _ slice: GitRepositoryRefreshSlice,
+    repositoryID: GitRepositoryID
+  ) async {
+    await refreshCoordinator.submitImmediate(
+      repositoryID: repositoryID,
+      effect: GitRepositoryRefreshEffect(
+        repositorySlices: [slice],
+        triggers: [.context],
+        requestCount: 1
+      )
+    )
+  }
+
   private func createOrFocusChangesPane(
     context changesContext: ChangesPaneContext,
     in workspaceTabID: WorkspaceTabID,
@@ -241,17 +553,18 @@ final class GitRuntimeCoordinator {
     guard let surface = bonsplitWorkspaceTabSurfaceRegistry.surface(for: workspaceTabID) else {
       return tabStore.createOrFocusChangesPane(context: changesContext, in: workspaceTabID)
     }
-    guard let tab = tabStore.tabs.first(where: { $0.id == workspaceTabID }) else {
+    guard tabStore.tabs.contains(where: { $0.id == workspaceTabID }) else {
       return .tabNotFound(workspaceTabID)
     }
     if var existingPane = tabStore.preferredChangesPane(
       matching: changesContext,
       in: workspaceTabID
     ) {
-      if let selectedFile = changesContext.selectedFile,
-        let existingContext = existingPane.changesContext
-      {
-        existingPane.changesContext = existingContext.replacingSelectedFile(selectedFile)
+      if let existingContext = existingPane.changesContext {
+        existingPane.changesContext = mergedChangesContext(
+          existingContext,
+          activating: changesContext
+        )
         switch tabStore.replacePaneContent(
           existingPane.id,
           with: existingPane,
@@ -297,6 +610,25 @@ final class GitRuntimeCoordinator {
     case .unavailable(let reason), .rejected(let reason):
       return .layoutRejected(reason)
     }
+  }
+
+  private func mergedChangesContext(
+    _ existing: ChangesPaneContext,
+    activating incoming: ChangesPaneContext
+  ) -> ChangesPaneContext {
+    ChangesPaneContext(
+      repoRoot: existing.repoRoot,
+      sourceWorkspaceID: existing.sourceWorkspaceID,
+      sourceWorkspaceTabID: existing.sourceWorkspaceTabID,
+      sourcePaneContentID: existing.sourcePaneContentID,
+      openedFromPanelMode: existing.openedFromPanelMode,
+      selectedFile: incoming.selectedFile ?? existing.selectedFile,
+      diffMode: incoming.diffMode,
+      displayMode: existing.displayMode,
+      fileRailState: existing.fileRailState,
+      rendererRestoreState: existing.rendererRestoreState,
+      capturedSource: incoming.capturedSource
+    )
   }
 
   private func appendExistingChangesPane(

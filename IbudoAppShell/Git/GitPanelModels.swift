@@ -11,8 +11,9 @@ private struct GitPanelResolvedContentProjection {
   let cleanStateDetail: String?
   let isCommitEnabled: Bool
   let showsCommitControls: Bool
-  let recentHistory: [GitPanelHistoryRow]
-  let stashPreview: GitPanelStashPreview?
+  let historyRows: [GitPanelHistoryRow]
+  let stashRows: [GitPanelStashRow]
+  let createStashOptions: [GitPanelStashCreateOption]
 }
 
 struct GitPanelModel: Equatable, Sendable {
@@ -29,11 +30,14 @@ struct GitPanelModel: Equatable, Sendable {
   let cleanStateDetail: String?
   let commitDraft: String
   let isCommitEnabled: Bool
-  let recentHistory: [GitPanelHistoryRow]
-  let stashPreview: GitPanelStashPreview?
+  let historyRows: [GitPanelHistoryRow]
+  let stashRows: [GitPanelStashRow]
+  let createStashOptions: [GitPanelStashCreateOption]
+  let isStashOperationPending: Bool
   let prTitle: String?
   let prStateTitle: String?
   let inlineFailure: GitPanelInlineFailure?
+  let stashInlineNotification: GitPanelInlineFailure?
   let showsCommitControls: Bool
   let branchTitle: String?
   let aheadCount: Int
@@ -43,6 +47,7 @@ struct GitPanelModel: Equatable, Sendable {
   let isStageAllEnabled: Bool
   let isUnstageAllEnabled: Bool
   let repositoryKey: String?
+  let stashPickerOwnerID: String?
   let selectedTab: GitPanelTab
   let selectedPath: String?
   let expandedNodeIDs: Set<String>?
@@ -54,6 +59,7 @@ struct GitPanelModel: Equatable, Sendable {
 
   static func == (lhs: GitPanelModel, rhs: GitPanelModel) -> Bool {
     lhs.repositoryKey == rhs.repositoryKey
+      && lhs.stashPickerOwnerID == rhs.stashPickerOwnerID
       && lhs.selectedTab == rhs.selectedTab
       && lhs.selectedPath == rhs.selectedPath
       && lhs.expandedNodeIDs == rhs.expandedNodeIDs
@@ -64,6 +70,7 @@ struct GitPanelModel: Equatable, Sendable {
       && lhs.stashRefreshPhase == rhs.stashRefreshPhase
       && lhs.commitDraft == rhs.commitDraft
       && lhs.inlineFailure == rhs.inlineFailure
+      && lhs.stashInlineNotification == rhs.stashInlineNotification
       && lhs.title == rhs.title
       && lhs.statusTitle == rhs.statusTitle
       && lhs.statusDetail == rhs.statusDetail
@@ -74,7 +81,9 @@ struct GitPanelModel: Equatable, Sendable {
       && lhs.cleanStateTitle == rhs.cleanStateTitle
       && lhs.cleanStateDetail == rhs.cleanStateDetail
       && lhs.isCommitEnabled == rhs.isCommitEnabled
-      && lhs.stashPreview == rhs.stashPreview
+      && lhs.stashRows == rhs.stashRows
+      && lhs.createStashOptions == rhs.createStashOptions
+      && lhs.isStashOperationPending == rhs.isStashOperationPending
       && lhs.prTitle == rhs.prTitle
       && lhs.prStateTitle == rhs.prStateTitle
       && lhs.showsCommitControls == rhs.showsCommitControls
@@ -87,7 +96,7 @@ struct GitPanelModel: Equatable, Sendable {
       && lhs.isUnstageAllEnabled == rhs.isUnstageAllEnabled
       && lhs.rows == rhs.rows
       && lhs.sections == rhs.sections
-      && lhs.recentHistory == rhs.recentHistory
+      && lhs.historyRows == rhs.historyRows
   }
 
   init(
@@ -95,11 +104,14 @@ struct GitPanelModel: Equatable, Sendable {
       GitFocusedRepoUnavailableState(reason: .noTerminalContext)
     ),
     transient: GitPanelTransientState = GitPanelTransientState(),
-    sectionCache: GitPanelSectionProjectionCache? = nil
+    sectionCache: GitPanelSectionProjectionCache? = nil,
+    now: Date = .now
   ) {
     commitDraft = transient.commitDraft
     inlineFailure = transient.inlineFailure
+    stashInlineNotification = transient.stashInlineNotification
     repositoryKey = transient.repositoryKey
+    stashPickerOwnerID = transient.stashPickerOwnerID
     selectedTab = transient.selectedTab
     selectedPath = transient.selectedPath
     expandedNodeIDs = transient.expandedNodeIDs
@@ -108,6 +120,7 @@ struct GitPanelModel: Equatable, Sendable {
     workingTreeRefreshPhase = transient.workingTreeRefreshPhase
     historyRefreshPhase = transient.historyRefreshPhase
     stashRefreshPhase = transient.stashRefreshPhase
+    isStashOperationPending = transient.isStashOperationPending
     var headerBranchTitle: String?
     var headerAheadCount = 0
     var headerBehindCount = 0
@@ -130,8 +143,9 @@ struct GitPanelModel: Equatable, Sendable {
       cleanStateTitle = nil
       cleanStateDetail = nil
       isCommitEnabled = false
-      recentHistory = []
-      stashPreview = nil
+      historyRows = []
+      stashRows = []
+      createStashOptions = []
       prTitle = nil
       prStateTitle = nil
       showsCommitControls = false
@@ -139,7 +153,8 @@ struct GitPanelModel: Equatable, Sendable {
       let resolved = Self.resolvedContent(
         context: context,
         transient: transient,
-        sectionCache: sectionCache
+        sectionCache: sectionCache,
+        now: now
       )
       title = resolved.title
       statusTitle = "Repository ready"
@@ -153,8 +168,9 @@ struct GitPanelModel: Equatable, Sendable {
       cleanStateTitle = resolved.cleanStateTitle
       cleanStateDetail = resolved.cleanStateDetail
       isCommitEnabled = resolved.isCommitEnabled
-      recentHistory = resolved.recentHistory
-      stashPreview = resolved.stashPreview
+      historyRows = resolved.historyRows
+      stashRows = resolved.stashRows
+      createStashOptions = resolved.createStashOptions
       prTitle = "Create PR"
       prStateTitle = "Unavailable"
       showsCommitControls = resolved.showsCommitControls
@@ -177,7 +193,8 @@ struct GitPanelModel: Equatable, Sendable {
       let resolved = Self.resolvedContent(
         context: context,
         transient: transient,
-        sectionCache: sectionCache
+        sectionCache: sectionCache,
+        now: now
       )
       title = resolved.title
       statusTitle = "Repository metadata unavailable"
@@ -191,8 +208,9 @@ struct GitPanelModel: Equatable, Sendable {
       cleanStateTitle = resolved.cleanStateTitle
       cleanStateDetail = resolved.cleanStateDetail
       isCommitEnabled = resolved.isCommitEnabled
-      recentHistory = resolved.recentHistory
-      stashPreview = resolved.stashPreview
+      historyRows = resolved.historyRows
+      stashRows = resolved.stashRows
+      createStashOptions = resolved.createStashOptions
       prTitle = "Create PR"
       prStateTitle = "Unavailable"
       showsCommitControls = resolved.showsCommitControls
@@ -225,8 +243,9 @@ struct GitPanelModel: Equatable, Sendable {
       cleanStateTitle = nil
       cleanStateDetail = nil
       isCommitEnabled = false
-      recentHistory = []
-      stashPreview = nil
+      historyRows = []
+      stashRows = []
+      createStashOptions = []
       prTitle = nil
       prStateTitle = nil
       showsCommitControls = false
@@ -258,15 +277,22 @@ struct GitPanelModel: Equatable, Sendable {
     if !commitDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       text.append(commitDraft.trimmingCharacters(in: .whitespacesAndNewlines))
     }
-    text.append(contentsOf: recentHistory.flatMap { [$0.hash, $0.subject] })
-    if let stashPreview {
-      text.append(stashPreview.title)
-      text.append(contentsOf: [stashPreview.subject].compactMap { $0 })
-    }
+    text.append(
+      contentsOf: historyRows.flatMap {
+        [$0.hash, $0.subject, $0.author, $0.relativeTime, $0.absoluteTime].compactMap { $0 }
+      })
+    text.append(
+      contentsOf: stashRows.flatMap {
+        [$0.selector, $0.subject, $0.branch, $0.relativeTime, $0.absoluteTime].compactMap { $0 }
+      })
     text.append(contentsOf: [prTitle, prStateTitle].compactMap { $0 })
     if let inlineFailure {
       text.append(inlineFailure.message)
       text.append(inlineFailure.recovery)
+    }
+    if let stashInlineNotification {
+      text.append(stashInlineNotification.message)
+      text.append(stashInlineNotification.recovery)
     }
     return text
   }
@@ -290,6 +316,20 @@ struct GitPanelModel: Equatable, Sendable {
     }
     if isCommitEnabled {
       ids.append("git.commit")
+    }
+    if selectedTab == .history {
+      if !historyRows.isEmpty {
+        ids.append("git.open_commit_diff")
+      }
+      if !stashRows.isEmpty {
+        ids.append("git.open_stash_diff")
+      }
+      if stashRows.contains(where: \.mutationsEnabled) {
+        ids.append(contentsOf: ["git.apply_stash", "git.pop_stash", "git.drop_stash"])
+      }
+      if !isStashOperationPending && createStashOptions.contains(where: \.isAvailable) {
+        ids.append("git.create_stash")
+      }
     }
     return ids.reduce(into: []) { unique, id in
       if !unique.contains(id) {
@@ -378,7 +418,8 @@ struct GitPanelModel: Equatable, Sendable {
   private static func resolvedContent(
     context: GitFocusedRepoContext,
     transient: GitPanelTransientState,
-    sectionCache: GitPanelSectionProjectionCache?
+    sectionCache: GitPanelSectionProjectionCache?,
+    now: Date
   ) -> GitPanelResolvedContentProjection {
     let snapshot = context.snapshot
     let workingTree = snapshot?.workingTree
@@ -403,8 +444,20 @@ struct GitPanelModel: Equatable, Sendable {
       cleanStateDetail: cleanStateDetail,
       isCommitEnabled: isCommitEnabled,
       showsCommitControls: snapshot != nil,
-      recentHistory: historyRows(for: snapshot?.recentHistory ?? []),
-      stashPreview: stashPreview(for: snapshot?.stashes ?? [])
+      historyRows: historyRows(
+        for: snapshot?.recentHistory ?? [],
+        targetIDs: transient.historyTargetIDs,
+        now: now
+      ),
+      stashRows: stashRows(
+        for: snapshot?.stashes ?? [],
+        targetIDs: transient.stashTargetIDs,
+        mutationsEnabled: !transient.isStashOperationPending,
+        now: now
+      ),
+      createStashOptions: createStashOptions(
+        availability: transient.stashCreateTargetAvailability
+      )
     )
   }
 
@@ -735,23 +788,6 @@ struct GitPanelModel: Equatable, Sendable {
       : "Ready"
   }
 
-  private static func historyRows(for history: [GitHistoryEntry]) -> [GitPanelHistoryRow] {
-    history.prefix(3).map { entry in
-      GitPanelHistoryRow(
-        id: entry.hash,
-        hash: entry.shortHash ?? String(entry.hash.prefix(7)),
-        subject: entry.subject
-      )
-    }
-  }
-
-  private static func stashPreview(for stashes: [GitStashEntry]) -> GitPanelStashPreview? {
-    guard !stashes.isEmpty else {
-      return nil
-    }
-    let title = stashes.count == 1 ? "1 stash" : "\(stashes.count) stashes"
-    return GitPanelStashPreview(title: title, subject: stashes.first?.subject)
-  }
 }
 
 extension GitPanelModel {
@@ -781,7 +817,7 @@ extension GitPanelModel {
     case .revalidating:
       "Refreshing history…"
     case .failed:
-      recentHistory.isEmpty
+      historyRows.isEmpty
         ? "History unavailable." : "History refresh failed. Showing cached data."
     case .idle:
       nil
@@ -795,7 +831,7 @@ extension GitPanelModel {
     case .revalidating:
       "Refreshing stashes…"
     case .failed:
-      stashPreview == nil ? "Stashes unavailable." : "Stash refresh failed. Showing cached data."
+      stashRows.isEmpty ? "Stashes unavailable." : "Stash refresh failed. Showing cached data."
     case .idle:
       nil
     }

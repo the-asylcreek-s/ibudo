@@ -26,6 +26,13 @@ public struct GitActionHandlers: Sendable {
   public let unstageFolder: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let commitAvailability: ActionAvailabilityEvaluator
   public let commit: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  public let nativeHistoryAvailability: ActionAvailabilityEvaluator
+  public let openCommitDiff: AsyncActionHandler
+  public let openStashDiff: AsyncActionHandler
+  public let createStashAvailability: ActionAvailabilityEvaluator
+  public let createStash: AsyncActionHandler
+  public let stashMutationAvailability: ActionAvailabilityEvaluator
+  public let stashAction: AsyncActionHandler
 
   public init(
     openChangesAvailability: @escaping ActionAvailabilityEvaluator = Self.resolvedRepoAvailability,
@@ -64,7 +71,30 @@ public struct GitActionHandlers: Sendable {
     commitAvailability: @escaping ActionAvailabilityEvaluator = Self.commitPayloadAvailability,
     commit:
       @escaping @MainActor @Sendable (RepoActionContext, String?, ActionContextSnapshot) ->
-      GitActionResult = { _, _, _ in .unavailable(unavailableRuntime()) }
+      GitActionResult = { _, _, _ in .unavailable(unavailableRuntime()) },
+    nativeHistoryAvailability:
+      @escaping ActionAvailabilityEvaluator = Self.nativeTargetAvailability,
+    openCommitDiff:
+      @escaping @MainActor @Sendable (RepoActionContext, String, ActionContextSnapshot) async ->
+      GitActionResult = { _, _, _ in .unavailable(unavailableRuntime()) },
+    openStashDiff:
+      @escaping @MainActor @Sendable (RepoActionContext, String, ActionContextSnapshot) async ->
+      GitActionResult = { _, _, _ in .unavailable(unavailableRuntime()) },
+    createStashAvailability:
+      @escaping ActionAvailabilityEvaluator = Self.createStashAvailability,
+    createStash:
+      @escaping @MainActor @Sendable (
+        RepoActionContext, GitStashCreateTarget, String?, ActionContextSnapshot
+      ) async -> GitActionResult = { _, _, _, _ in .unavailable(unavailableRuntime()) },
+    stashMutationAvailability:
+      @escaping ActionAvailabilityEvaluator = Self.nativeTargetAvailability,
+    stashAction:
+      @escaping @MainActor @Sendable (
+        GitStashActionKind, RepoActionContext, String, ActionContextSnapshot,
+        ActionDispatchConfirmation
+      ) async -> ActionDispatchResult = { _, _, _, _, _ in
+        .unavailable(unavailableRuntime())
+      }
   ) {
     self.openChangesAvailability = openChangesAvailability
     self.openChanges = Self.optionalPathAction(openChangesAvailability, openChanges)
@@ -84,6 +114,22 @@ public struct GitActionHandlers: Sendable {
     self.unstageFolder = Self.folderAction(unstageFolderAvailability, unstageFolder)
     self.commitAvailability = commitAvailability
     self.commit = Self.optionalTrimmedMessageAction(commitAvailability, commit)
+    self.nativeHistoryAvailability = nativeHistoryAvailability
+    self.openCommitDiff = Self.nativeTargetAsyncAction(
+      nativeHistoryAvailability,
+      operation: openCommitDiff
+    )
+    self.openStashDiff = Self.nativeTargetAsyncAction(
+      nativeHistoryAvailability,
+      operation: openStashDiff
+    )
+    self.createStashAvailability = createStashAvailability
+    self.createStash = Self.createStashAsyncAction(createStash)
+    self.stashMutationAvailability = stashMutationAvailability
+    self.stashAction = Self.stashAsyncAction(
+      stashMutationAvailability,
+      operation: stashAction
+    )
   }
 
   private enum PayloadResolution<Payload: Sendable>: Sendable {
@@ -224,6 +270,70 @@ public struct GitActionHandlers: Sendable {
     )
   }
 
+  private static func nativeTargetAsyncAction(
+    _ availability: @escaping ActionAvailabilityEvaluator,
+    operation:
+      @escaping @MainActor @Sendable (RepoActionContext, String, ActionContextSnapshot) async ->
+      GitActionResult
+  ) -> AsyncActionHandler {
+    { request, context, _, _ in
+      if let result = unavailableResult(availability(request, context)) {
+        return result
+      }
+      guard let repo = context.repo, let targetID = stringPayload("target_id", in: request) else {
+        return .unavailable(missingNativeTarget())
+      }
+      return dispatch(request.id, await operation(repo, targetID, context))
+    }
+  }
+
+  private static func createStashAsyncAction(
+    _ operation:
+      @escaping @MainActor @Sendable (
+        RepoActionContext, GitStashCreateTarget, String?, ActionContextSnapshot
+      ) async -> GitActionResult
+  ) -> AsyncActionHandler {
+    { request, context, _, _ in
+      if let result = unavailableResult(createStashAvailability(request, context)) {
+        return result
+      }
+      guard let repo = context.repo,
+        let rawTarget = stringPayload("target", in: request),
+        let target = GitStashCreateTarget(rawValue: rawTarget)
+      else {
+        return .unavailable(invalidStashTarget())
+      }
+      let message: String? = request.payload["message"].flatMap {
+        guard case .string(let value) = $0 else { return nil }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+      }
+      return dispatch(request.id, await operation(repo, target, message, context))
+    }
+  }
+
+  private static func stashAsyncAction(
+    _ availability: @escaping ActionAvailabilityEvaluator,
+    operation:
+      @escaping @MainActor @Sendable (
+        GitStashActionKind, RepoActionContext, String, ActionContextSnapshot,
+        ActionDispatchConfirmation
+      ) async -> ActionDispatchResult
+  ) -> AsyncActionHandler {
+    { request, context, confirmation, _ in
+      if let result = unavailableResult(availability(request, context)) {
+        return result
+      }
+      guard let action = GitStashActionKind(actionID: request.id),
+        let repo = context.repo,
+        let targetID = stringPayload("target_id", in: request)
+      else {
+        return .unavailable(missingNativeTarget())
+      }
+      return await operation(action, repo, targetID, context, confirmation)
+    }
+  }
+
   public static let unavailable = GitActionHandlers(
     openChangesAvailability: unavailableRuntimeAvailability(Self.resolvedRepoAvailability),
     openChanges: { _, _, _ in .unavailable(unavailableRuntime()) },
@@ -296,6 +406,28 @@ public struct GitActionHandlers: Sendable {
     }
     if request.payload["message"] != nil, trimmedStringPayload("message", in: request) == nil {
       return .unavailable(emptyCommitMessage())
+    }
+    return .available
+  }
+
+  public static let nativeTargetAvailability: ActionAvailabilityEvaluator = { request, context in
+    guard context.repo != nil else {
+      return .unavailable(missingResolvedRepo())
+    }
+    guard stringPayload("target_id", in: request) != nil else {
+      return .unavailable(missingNativeTarget())
+    }
+    return .available
+  }
+
+  public static let createStashAvailability: ActionAvailabilityEvaluator = { request, context in
+    guard context.repo != nil else {
+      return .unavailable(missingResolvedRepo())
+    }
+    guard let rawTarget = stringPayload("target", in: request),
+      GitStashCreateTarget(rawValue: rawTarget) != nil
+    else {
+      return .unavailable(invalidStashTarget())
     }
     return .available
   }
@@ -395,6 +527,20 @@ public struct GitActionHandlers: Sendable {
     )
   }
 
+  public static func missingNativeTarget() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "No current native Git row target was provided.",
+      diagnosticCode: "missing_git_native_target"
+    )
+  }
+
+  public static func invalidStashTarget() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "The stash target is not supported.",
+      diagnosticCode: "invalid_git_stash_target"
+    )
+  }
+
   private static func trimmedStringPayload(_ key: String, in request: ActionRequest) -> String? {
     guard case .string(let value) = request.payload[key] else {
       return nil
@@ -426,5 +572,24 @@ public struct GitActionHandlers: Sendable {
         diagnosticCode: diagnosticCode
       )
     )
+  }
+}
+
+extension GitStashActionKind {
+  public var actionID: ActionID {
+    switch self {
+    case .apply: "git.apply_stash"
+    case .pop: "git.pop_stash"
+    case .drop: "git.drop_stash"
+    }
+  }
+
+  fileprivate init?(actionID: ActionID) {
+    switch actionID.rawValue {
+    case "git.apply_stash": self = .apply
+    case "git.pop_stash": self = .pop
+    case "git.drop_stash": self = .drop
+    default: return nil
+    }
   }
 }

@@ -398,6 +398,46 @@ extension IbudoRuntime {
     )
   }
 
+  func openNativeGitDiff(
+    actionContext: ActionContextSnapshot,
+    targetID: String,
+    stash: Bool
+  ) async -> GitActionResult {
+    let currentActionContext = { @MainActor in self.currentActionContextSnapshot() }
+    let tabStore = { @MainActor (tabID: WorkspaceTabID) in self.tabStore(containing: tabID) }
+    let focusPane = {
+      @MainActor (paneID: PaneContentID, tabID: WorkspaceTabID, context: ActionContextSnapshot) in
+      _ = self.focusPaneKeyboardOwner(
+        paneID,
+        tabID: tabID,
+        context: context,
+        reason: .paneFocusAction
+      )
+    }
+    if stash {
+      return await gitRuntimeCoordinator.openNativeStashDiff(
+        actionContext: actionContext,
+        targetID: targetID,
+        currentActionContext: currentActionContext,
+        tabStore: tabStore,
+        focusPane: focusPane,
+        registerUserReadIntent: {
+          self.diffRuntimeCoordinator.registerCapturedUserReadIntent($1, for: $0)
+        }
+      )
+    }
+    return await gitRuntimeCoordinator.openNativeCommitDiff(
+      actionContext: actionContext,
+      targetID: targetID,
+      currentActionContext: currentActionContext,
+      tabStore: tabStore,
+      focusPane: focusPane,
+      registerUserReadIntent: {
+        self.diffRuntimeCoordinator.registerCapturedUserReadIntent($1, for: $0)
+      }
+    )
+  }
+
   func recordChangesPaneCaptureUnavailable(
     actionContext: ActionContextSnapshot,
     resolvedContext: GitFocusedRepoContext? = nil,

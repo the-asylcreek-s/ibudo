@@ -14,8 +14,24 @@ typealias GitFocusedRepoRuntimeCacheLookup =
 typealias GitFocusedRepoCoordinatedRefresh =
   @MainActor @Sendable (
     GitRepositoryID,
-    GitRepositoryRefreshEffect
-  ) async -> Void
+    GitRepositoryRefreshEffect,
+    GitSidebarRefreshReceipt?
+  ) async -> GitFocusedRepoRefreshAcceptance
+
+struct GitFocusedRepoRefreshAcceptance: Sendable, Equatable {
+  let accepted: Bool
+  let diagnosticCode: String?
+
+  static let unavailable = GitFocusedRepoRefreshAcceptance(
+    accepted: false,
+    diagnosticCode: "git_refresh_not_accepted"
+  )
+
+  static let superseded = GitFocusedRepoRefreshAcceptance(
+    accepted: false,
+    diagnosticCode: "git_stash_action_superseded"
+  )
+}
 
 enum GitFocusedRepoPanelTab: String, Sendable, Codable, Equatable {
   case changes
@@ -48,6 +64,8 @@ final class GitFocusedRepoRuntimeModel {
   private(set) var repositoryModel: GitRepositoryStoreModel?
   private(set) var activeRefreshSlices: Set<GitRepositoryRefreshSlice> = []
   private(set) var panelPresentationRevision = 0
+  var nativeHistoryTargets: [GitFocusedRepoHistoryActionTarget] = []
+  var nativeStashTargets: [GitFocusedRepoStashActionTarget] = []
 
   @ObservationIgnored private let resolver: GitFocusedRepoRuntimeResolver
   @ObservationIgnored private let cacheLookup: GitFocusedRepoRuntimeCacheLookup
@@ -66,6 +84,8 @@ final class GitFocusedRepoRuntimeModel {
   @ObservationIgnored private var customizedExpansionRepoRoots: Set<String> = []
   @ObservationIgnored private var scrollAnchorsByRepoRoot: [String: String] = [:]
   @ObservationIgnored private var activeRefreshSliceCounts: [GitRepositoryRefreshSlice: Int] = [:]
+  @ObservationIgnored var nativePresentation = GitFocusedRepoNativePresentation()
+  @ObservationIgnored let stashOperationState = GitFocusedRepoStashOperationState()
 
   init(
     workspaceID: WorkspaceID,
@@ -119,6 +139,8 @@ final class GitFocusedRepoRuntimeModel {
     repositoryModel = nil
     activeRefreshSlices = []
     activeRefreshSliceCounts = [:]
+    stashOperationState.reset()
+    resetNativePresentation()
     state = .unavailable(GitFocusedRepoUnavailableState(reason: reason))
     traceState(.unavailable(reason), target: nil, requestID: nil, repoRoot: nil)
   }
@@ -140,6 +162,8 @@ final class GitFocusedRepoRuntimeModel {
     repositoryModel = nil
     activeRefreshSlices = []
     activeRefreshSliceCounts = [:]
+    stashOperationState.reset()
+    resetNativePresentation()
     state = .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
   }
 
@@ -162,6 +186,19 @@ final class GitFocusedRepoRuntimeModel {
       return .changes
     }
     return selectedTabsByRepoRoot[repoRoot] ?? .changes
+  }
+
+  var usesCoordinatedRefresh: Bool {
+    coordinatedRefresh != nil
+  }
+
+  var isStashMutationPending: Bool {
+    _ = panelPresentationRevision
+    return mutationCoordinator.isStashMutationPending
+  }
+
+  func invalidatePanelPresentation() {
+    panelPresentationRevision += 1
   }
 
   var selectedPanelPath: String? {
@@ -269,6 +306,8 @@ final class GitFocusedRepoRuntimeModel {
     lastInlineFailure = nil
     activeRefreshSlices = []
     activeRefreshSliceCounts = [:]
+    stashOperationState.reset()
+    resetNativePresentation()
     let requestID = GitRequestID(UUID().uuidString)
     currentRequestID = requestID
     isRetargeting = state.resolvedContext != nil
@@ -299,7 +338,6 @@ final class GitFocusedRepoRuntimeModel {
   }
 
   func refreshFromUserAction() {
-    lastInlineFailure = nil
     Task { @MainActor in
       let slices: Set<GitRepositoryRefreshSlice> =
         selectedPanelTab == .history
@@ -315,7 +353,7 @@ final class GitFocusedRepoRuntimeModel {
           refreshSlices: slices
         )
         beginActiveRefresh(slices)
-        await requestCoordinatedRefresh(trigger: .manual, slices: slices)
+        _ = await requestCoordinatedRefresh(trigger: .manual, slices: slices)
         if state.resolvedContext?.contextGeneration == generation {
           endActiveRefresh(slices)
         }
@@ -325,7 +363,7 @@ final class GitFocusedRepoRuntimeModel {
     }
   }
 
-  private enum RefreshKind {
+  enum RefreshKind {
     case automatic
     case manual
     case mutation(GitOperationID)
@@ -341,7 +379,7 @@ final class GitFocusedRepoRuntimeModel {
     }
   }
 
-  private func refreshSnapshot(
+  func refreshSnapshot(
     kind: RefreshKind,
     operationID: GitOperationID?,
     slices: Set<GitRepositoryRefreshSlice> = [.workingTree]
@@ -350,7 +388,6 @@ final class GitFocusedRepoRuntimeModel {
       return
     }
     if case .manual = kind {
-      lastInlineFailure = nil
       traceAction("git.sidebar.refresh_requested", actionID: "git.refresh", rowPath: nil)
     }
     traceAction(
@@ -492,6 +529,7 @@ final class GitFocusedRepoRuntimeModel {
       contextGeneration: contextGeneration
     )
     state = .resolved(context)
+    reconcileNativePresentation(with: context.snapshot)
     traceState(.resolved, target: target, requestID: requestID, repoRoot: context.repoRoot)
     traceAction(
       "git.sidebar.retarget_resolved",
@@ -546,6 +584,7 @@ final class GitFocusedRepoRuntimeModel {
       )
       if let retainedSnapshot = outcome.snapshot ?? context.snapshot {
         state = .resolved(context.replacingSnapshot(retainedSnapshot))
+        reconcileNativePresentation(with: retainedSnapshot)
       } else if error.operationFamily == .status || error.operationFamily == .refresh {
         state = .refreshFailed(context: context, error: error)
       }
@@ -567,6 +606,7 @@ final class GitFocusedRepoRuntimeModel {
     let updated = context.replacingSnapshot(snapshot)
     state = .resolved(updated)
     repositoryModel = outcome.model
+    reconcileNativePresentation(with: snapshot)
     lastInlineFailure = nil
     traceAction(
       "git.sidebar.snapshot_refreshed",
@@ -611,7 +651,16 @@ final class GitFocusedRepoRuntimeModel {
       operationFamily: mutation.operationFamily
     )
     if let coordinatedRefresh {
-      await coordinatedRefresh(mutation.context.repositoryID, effect)
+      let receipt = try? GitSidebarRefreshReceipt(
+        workspaceID: mutation.context.workspaceID,
+        workspaceTabID: mutation.context.workspaceTabID,
+        sourcePaneContentID: mutation.context.sourcePaneContentID,
+        resolvedContextGeneration: mutation.context.contextGeneration,
+        terminalProviderGeneration: mutation.context.terminalProviderGeneration,
+        repositoryID: mutation.context.repositoryID,
+        repoRoot: mutation.context.repoRoot
+      )
+      _ = await coordinatedRefresh(mutation.context.repositoryID, effect, receipt)
       return
     }
     let materializedSlices: Set<GitRepositoryRefreshSlice> =
@@ -659,13 +708,20 @@ final class GitFocusedRepoRuntimeModel {
     )
   }
 
-  private func requestCoordinatedRefresh(
+  func requestCoordinatedRefresh(
     trigger: GitRepositoryRefreshTrigger,
-    slices: Set<GitRepositoryRefreshSlice>
-  ) async {
-    guard let coordinatedRefresh,
-      let context = state.resolvedContext,
-      let receipt = try? GitSidebarRefreshReceipt(
+    slices: Set<GitRepositoryRefreshSlice>,
+    originatingPresentationGeneration: Int? = nil,
+    originatingReceipt: GitSidebarRefreshReceipt? = nil
+  ) async -> GitFocusedRepoRefreshAcceptance {
+    guard let coordinatedRefresh else {
+      return .unavailable
+    }
+    let receipt: GitSidebarRefreshReceipt
+    if let originatingReceipt {
+      receipt = originatingReceipt
+    } else if let context = state.resolvedContext,
+      let currentReceipt = try? GitSidebarRefreshReceipt(
         workspaceID: context.workspaceID,
         workspaceTabID: context.workspaceTabID,
         sourcePaneContentID: context.sourcePaneContentID,
@@ -674,18 +730,27 @@ final class GitFocusedRepoRuntimeModel {
         repositoryID: context.repositoryID,
         repoRoot: context.repoRoot
       )
-    else {
-      return
+    {
+      receipt = currentReceipt
+    } else {
+      return .unavailable
     }
-    _ = receipt
-    await coordinatedRefresh(
-      context.repositoryID,
+    let originatingPresentationWasCurrent =
+      originatingPresentationGeneration.map { nativePresentation.generation == $0 } ?? true
+    let originatingReceiptWasCurrent = matches(receipt)
+    let acceptance = await coordinatedRefresh(
+      receipt.repositoryID,
       GitRepositoryRefreshEffect(
         repositorySlices: slices,
         invalidatesActiveDiffs: slices.contains(.workingTree),
         triggers: [trigger],
-        requestCount: 1)
+        requestCount: 1),
+      receipt
     )
+    guard originatingPresentationWasCurrent, originatingReceiptWasCurrent else {
+      return .superseded
+    }
+    return acceptance
   }
 
   func publishFailedMutation(
@@ -714,6 +779,10 @@ final class GitFocusedRepoRuntimeModel {
       actionID: mutation.actionID,
       rowPath: mutation.rowPath
     )
+  }
+
+  func updateStashInlineFailure(_ failure: GitFocusedRepoInlineFailure?) {
+    lastInlineFailure = failure
   }
 
   private func setFailure(

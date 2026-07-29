@@ -424,6 +424,83 @@ extension CommandRoutingLaunchBootstrap {
             return .unavailable(GitActionHandlers.unavailableRuntime())
           }
           return runtime.gitFocusedRepoRuntimeStore.commit(message: message, context: context)
+        },
+        openCommitDiff: { _, targetID, context in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitActionHandlers.unavailableRuntime())
+          }
+          return await runtime.openNativeGitDiff(
+            actionContext: context,
+            targetID: targetID,
+            stash: false
+          )
+        },
+        openStashDiff: { _, targetID, context in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitActionHandlers.unavailableRuntime())
+          }
+          return await runtime.openNativeGitDiff(
+            actionContext: context,
+            targetID: targetID,
+            stash: true
+          )
+        },
+        createStashAvailability: { request, context in
+          guard case .available = GitActionHandlers.createStashAvailability(request, context)
+          else {
+            return GitActionHandlers.createStashAvailability(request, context)
+          }
+          guard Thread.isMainThread else {
+            return .unavailable(GitActionHandlers.unavailableRuntime())
+          }
+          return MainActor.assumeIsolated {
+            guard let runtime = runtimeReference.runtime else {
+              return .unavailable(GitActionHandlers.unavailableRuntime())
+            }
+            return runtime.gitFocusedRepoRuntimeStore.stashMutationAvailability(
+              targetID: nil,
+              context: context
+            )
+          }
+        },
+        createStash: { _, target, message, context in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitActionHandlers.unavailableRuntime())
+          }
+          return await runtime.gitFocusedRepoRuntimeStore.createStash(
+            target: target,
+            message: message,
+            context: context
+          )
+        },
+        stashMutationAvailability: { request, context in
+          guard case .available = GitActionHandlers.nativeTargetAvailability(request, context)
+          else {
+            return GitActionHandlers.nativeTargetAvailability(request, context)
+          }
+          guard Thread.isMainThread, case .string(let targetID) = request.payload["target_id"] else {
+            return .unavailable(GitActionHandlers.unavailableRuntime())
+          }
+          return MainActor.assumeIsolated {
+            guard let runtime = runtimeReference.runtime else {
+              return .unavailable(GitActionHandlers.unavailableRuntime())
+            }
+            return runtime.gitFocusedRepoRuntimeStore.stashMutationAvailability(
+              targetID: targetID,
+              context: context
+            )
+          }
+        },
+        stashAction: { action, _, targetID, context, confirmation in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitActionHandlers.unavailableRuntime())
+          }
+          return await runtime.gitFocusedRepoRuntimeStore.performStashAction(
+            action,
+            targetID: targetID,
+            context: context,
+            confirmation: confirmation
+          )
         }
       )
     }

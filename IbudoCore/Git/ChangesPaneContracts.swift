@@ -1,6 +1,6 @@
 import Foundation
 
-public enum ChangesPaneDiffMode: String, Sendable, Codable, Equatable, CaseIterable {
+public enum ChangesPaneDiffMode: String, Sendable, Codable, Equatable, Hashable, CaseIterable {
   case workingTree = "working_tree"
   case staged
 
@@ -85,6 +85,7 @@ public struct ChangesPaneContext: Sendable, Codable, Equatable {
   public let displayMode: ChangesPaneDisplayMode
   public let fileRailState: ChangesPaneFileRailState
   public let rendererRestoreState: ChangesPaneRendererRestoreState
+  public let capturedSource: CapturedDiffSource
 
   public init(
     repoRoot: String,
@@ -97,7 +98,8 @@ public struct ChangesPaneContext: Sendable, Codable, Equatable {
     diffMode: ChangesPaneDiffMode = .workingTree,
     displayMode: ChangesPaneDisplayMode = .unified,
     fileRailState: ChangesPaneFileRailState = .default,
-    rendererRestoreState: ChangesPaneRendererRestoreState = ChangesPaneRendererRestoreState()
+    rendererRestoreState: ChangesPaneRendererRestoreState = ChangesPaneRendererRestoreState(),
+    capturedSource: CapturedDiffSource? = nil
   ) {
     let canonicalRoot = GitRepositoryPath.canonicalRoot(repoRoot)
     self.repoRoot = canonicalRoot
@@ -107,16 +109,23 @@ public struct ChangesPaneContext: Sendable, Codable, Equatable {
     self.sourcePaneContentID = sourcePaneContentID
     self.openedFromPanelMode = openedFromPanelMode
     self.selectedFile = selectedFile
-    self.diffMode = diffMode
+    let resolvedCapturedSource = capturedSource ?? .workingTree(diffMode)
+    if case let .workingTree(sourceMode) = resolvedCapturedSource {
+      self.diffMode = sourceMode
+    } else {
+      self.diffMode = diffMode
+    }
     self.displayMode = displayMode
     self.fileRailState = fileRailState
     self.rendererRestoreState = rendererRestoreState
+    self.capturedSource = resolvedCapturedSource
   }
 
   public func hasSameStableIdentity(as other: ChangesPaneContext) -> Bool {
     repositoryID == other.repositoryID
       && sourceWorkspaceID == other.sourceWorkspaceID
       && sourceWorkspaceTabID == other.sourceWorkspaceTabID
+      && capturedSource.hasSameStableIdentity(as: other.capturedSource)
   }
 
   public func replacingSelectedFile(_ selectedFile: String?) -> Self {
@@ -130,12 +139,16 @@ public struct ChangesPaneContext: Sendable, Codable, Equatable {
       diffMode: diffMode,
       displayMode: displayMode,
       fileRailState: fileRailState,
-      rendererRestoreState: rendererRestoreState
+      rendererRestoreState: rendererRestoreState,
+      capturedSource: capturedSource
     )
   }
 
   public func replacingDiffMode(_ diffMode: ChangesPaneDiffMode) -> Self {
-    replacing(diffMode: diffMode)
+    replacing(
+      diffMode: diffMode,
+      capturedSource: capturedSource.replacingWorkingTreeMode(diffMode)
+    )
   }
 
   public func replacingFileRailState(_ fileRailState: ChangesPaneFileRailState) -> Self {
@@ -148,10 +161,15 @@ public struct ChangesPaneContext: Sendable, Codable, Equatable {
     replacing(rendererRestoreState: rendererRestoreState)
   }
 
+  public func replacingCapturedSource(_ capturedSource: CapturedDiffSource) -> Self {
+    replacing(capturedSource: capturedSource)
+  }
+
   private func replacing(
     diffMode: ChangesPaneDiffMode? = nil,
     fileRailState: ChangesPaneFileRailState? = nil,
-    rendererRestoreState: ChangesPaneRendererRestoreState? = nil
+    rendererRestoreState: ChangesPaneRendererRestoreState? = nil,
+    capturedSource: CapturedDiffSource? = nil
   ) -> Self {
     Self(
       repoRoot: repoRoot,
@@ -163,7 +181,8 @@ public struct ChangesPaneContext: Sendable, Codable, Equatable {
       diffMode: diffMode ?? self.diffMode,
       displayMode: displayMode,
       fileRailState: fileRailState ?? self.fileRailState,
-      rendererRestoreState: rendererRestoreState ?? self.rendererRestoreState
+      rendererRestoreState: rendererRestoreState ?? self.rendererRestoreState,
+      capturedSource: capturedSource ?? self.capturedSource
     )
   }
 
@@ -179,10 +198,12 @@ public struct ChangesPaneContext: Sendable, Codable, Equatable {
     case displayMode
     case fileRailState
     case rendererRestoreState
+    case capturedSource
   }
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
+    let diffMode = try container.decode(ChangesPaneDiffMode.self, forKey: .diffMode)
     self.init(
       repoRoot: try container.decode(String.self, forKey: .repoRoot),
       repositoryID: try container.decodeIfPresent(GitRepositoryID.self, forKey: .repositoryID),
@@ -192,12 +213,15 @@ public struct ChangesPaneContext: Sendable, Codable, Equatable {
       sourcePaneContentID: try container.decode(PaneContentID.self, forKey: .sourcePaneContentID),
       openedFromPanelMode: try container.decode(PanelModeID.self, forKey: .openedFromPanelMode),
       selectedFile: try container.decodeIfPresent(String.self, forKey: .selectedFile),
-      diffMode: try container.decode(ChangesPaneDiffMode.self, forKey: .diffMode),
+      diffMode: diffMode,
       displayMode: try container.decode(ChangesPaneDisplayMode.self, forKey: .displayMode),
       fileRailState: try container.decodeIfPresent(
         ChangesPaneFileRailState.self, forKey: .fileRailState) ?? .default,
       rendererRestoreState: try container.decode(
-        ChangesPaneRendererRestoreState.self, forKey: .rendererRestoreState)
+        ChangesPaneRendererRestoreState.self, forKey: .rendererRestoreState),
+      capturedSource: try container.decodeIfPresent(
+        CapturedDiffSource.self, forKey: .capturedSource
+      ) ?? .workingTree(diffMode)
     )
   }
 }

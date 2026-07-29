@@ -4,8 +4,8 @@ import IbudoCore
 public enum GitParseFormat {
   public static let fieldSeparator = "\u{1F}"
   public static let recordSeparator = "\u{1E}"
-  public static let historyPrettyFormat = "%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%s%x1e"
-  public static let stashPrettyFormat = "%gd%x1f%H%x1f%gs%x1e"
+  public static let historyPrettyFormat = "%H%x00%P%x00%an%x00%ae%x00%aI%x00%s"
+  public static let stashPrettyFormat = "%gd%x00%H%x00%gs%x00%aI"
 }
 
 public enum GitStatusParser {
@@ -34,48 +34,44 @@ public enum GitStatusParser {
 public enum GitHistoryParser {
   public static func parseHistory(
     _ data: Data,
-    repoRoot: String?
+    repoRoot: String?,
+    maximumCount: Int = 50
   ) -> Result<[GitHistoryEntry], GitContractError> {
-    guard let string = String(data: data, encoding: .utf8) else {
+    guard let fields = nulFields(data, fieldsPerRecord: 6) else {
       return .failure(parseFailure(repoRoot: repoRoot, message: "History output is not valid UTF-8."))
     }
-    let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard trimmed.isEmpty == false else {
+    guard !fields.isEmpty else {
       return .success([])
+    }
+    guard fields.count / 6 <= maximumCount else {
+      return .failure(parseFailure(repoRoot: repoRoot, message: "History output exceeds its bound."))
     }
 
     var entries: [GitHistoryEntry] = []
-    for rawRecord in string.split(separator: Character(GitParseFormat.recordSeparator), omittingEmptySubsequences: true) {
-      let record = rawRecord.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard record.isEmpty == false else {
-        continue
-      }
-      let fields = record.split(
-        separator: Character(GitParseFormat.fieldSeparator),
-        omittingEmptySubsequences: false
-      ).map(String.init)
-      guard fields.count == 6 else {
-        return .failure(parseFailure(repoRoot: repoRoot, message: "History record has \(fields.count) fields."))
-      }
-      guard fields[0].isEmpty == false, fields[2].isEmpty == false else {
+    for offset in stride(from: 0, to: fields.count, by: 6) {
+      let record = Array(fields[offset..<(offset + 6)])
+      guard record[0].isEmpty == false, record[2].isEmpty == false else {
         return .failure(parseFailure(repoRoot: repoRoot, message: "History record is missing required fields."))
       }
-      guard fields[5].contains(GitParseFormat.fieldSeparator) == false else {
+      guard !containsReservedSeparator(record) else {
         return .failure(parseFailure(repoRoot: repoRoot, message: "History subject contains a reserved separator."))
       }
-      guard let authoredAt = parseAuthoredAt(fields[4]) else {
+      guard let authoredAt = parseAuthoredAt(record[4]) else {
         return .failure(parseFailure(repoRoot: repoRoot, message: "History authored timestamp is malformed."))
+      }
+      guard let objectID = try? GitObjectID(record[0]) else {
+        return .failure(parseFailure(repoRoot: repoRoot, message: "History object ID is malformed."))
       }
 
       entries.append(
         GitHistoryEntry(
-          hash: fields[0],
-          parents: fields[1].split(separator: " ").map(String.init),
-          shortHash: String(fields[0].prefix(7)),
-          authorName: fields[2],
-          authorEmail: fields[3].isEmpty ? nil : fields[3],
+          objectID: objectID,
+          parents: record[1].split(separator: " ").map(String.init),
+          shortHash: String(record[0].prefix(7)),
+          authorName: record[2],
+          authorEmail: record[3].isEmpty ? nil : record[3],
           authoredAt: authoredAt,
-          subject: fields[5]
+          subject: record[5]
         )
       )
     }
@@ -102,38 +98,47 @@ public enum GitHistoryParser {
 public enum GitStashParser {
   public static func parseStash(
     _ data: Data,
-    repoRoot: String?
+    repoRoot: String?,
+    maximumCount: Int = 20
   ) -> Result<[GitStashEntry], GitContractError> {
-    guard let string = String(data: data, encoding: .utf8) else {
+    guard let fields = nulFields(data, fieldsPerRecord: 4) else {
       return .failure(parseFailure(repoRoot: repoRoot, message: "Stash output is not valid UTF-8."))
     }
-    let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard trimmed.isEmpty == false else {
+    guard !fields.isEmpty else {
       return .success([])
+    }
+    guard fields.count / 4 <= maximumCount else {
+      return .failure(parseFailure(repoRoot: repoRoot, message: "Stash output exceeds its bound."))
     }
 
     var entries: [GitStashEntry] = []
-    for rawRecord in string.split(separator: Character(GitParseFormat.recordSeparator), omittingEmptySubsequences: true) {
-      let record = rawRecord.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard record.isEmpty == false else {
-        continue
+    for offset in stride(from: 0, to: fields.count, by: 4) {
+      let record = Array(fields[offset..<(offset + 4)])
+      guard !containsReservedSeparator(record) else {
+        return .failure(parseFailure(repoRoot: repoRoot, message: "Stash subject contains a reserved separator."))
       }
-      let fields = record.split(
-        separator: Character(GitParseFormat.fieldSeparator),
-        omittingEmptySubsequences: false
-      ).map(String.init)
-      guard fields.count == 3 else {
-        return .failure(parseFailure(repoRoot: repoRoot, message: "Stash record has \(fields.count) fields."))
-      }
-      guard let index = stashIndex(from: fields[0]) else {
+      guard let index = stashIndex(from: record[0]) else {
         return .failure(parseFailure(repoRoot: repoRoot, message: "Stash ref is malformed."))
+      }
+      guard let objectID = try? GitObjectID(record[1]) else {
+        return .failure(parseFailure(repoRoot: repoRoot, message: "Stash object ID is malformed."))
+      }
+      let createdAt: Date?
+      if record[3].isEmpty {
+        createdAt = nil
+      } else if let date = GitISO8601DateParser.date(from: record[3]) {
+        createdAt = date
+      } else {
+        return .failure(parseFailure(repoRoot: repoRoot, message: "Stash timestamp is malformed."))
       }
       entries.append(
         GitStashEntry(
-          ref: fields[0],
+          ref: record[0],
           index: index,
-          hash: fields[1].isEmpty ? nil : fields[1],
-          subject: fields[2]
+          objectID: objectID,
+          subject: record[2],
+          branchName: branchName(from: record[2]),
+          createdAt: createdAt
         )
       )
     }
@@ -144,10 +149,25 @@ public enum GitStashParser {
     guard ref.hasPrefix("stash@{"), ref.hasSuffix("}") else {
       return nil
     }
-    guard let index = Int(ref.dropFirst("stash@{".count).dropLast()), index >= 0 else {
+    let digits = ref.dropFirst("stash@{".count).dropLast()
+    guard !digits.isEmpty, digits.allSatisfy(\.isNumber),
+      let index = Int(digits), String(index) == digits
+    else {
       return nil
     }
     return index
+  }
+
+  private static func branchName(from subject: String) -> String? {
+    let prefixes = ["WIP on ", "On "]
+    guard let prefix = prefixes.first(where: subject.hasPrefix),
+      let separator = subject.dropFirst(prefix.count).firstIndex(of: ":")
+    else {
+      return nil
+    }
+    let branch = subject.dropFirst(prefix.count)[..<separator]
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    return branch.isEmpty ? nil : branch
   }
 
   private static func parseFailure(repoRoot: String?, message: String) -> GitContractError {
@@ -157,6 +177,26 @@ public enum GitStashParser {
       diagnosticCode: "git_stash_parse_failed",
       message: message
     )
+  }
+}
+
+private func nulFields(_ data: Data, fieldsPerRecord: Int) -> [String]? {
+  guard !data.isEmpty else { return [] }
+  guard data.last == 0, let string = String(data: data, encoding: .utf8) else {
+    return nil
+  }
+  var fields = string.split(separator: "\0", omittingEmptySubsequences: false)
+    .map(String.init)
+  guard fields.last == "" else { return nil }
+  fields.removeLast()
+  guard fields.count.isMultiple(of: fieldsPerRecord) else { return nil }
+  return fields
+}
+
+private func containsReservedSeparator(_ fields: [String]) -> Bool {
+  fields.contains {
+    $0.contains(GitParseFormat.fieldSeparator)
+      || $0.contains(GitParseFormat.recordSeparator)
   }
 }
 

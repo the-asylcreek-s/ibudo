@@ -154,6 +154,102 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
     XCTAssertEqual(coordinator.changesPresentationState(for: "working"), .ready)
   }
 
+  func testCapturedStashAcceptsOnlySuccessfulAuthoritativeRefresh() throws {
+    let objectID = try GitObjectID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    let coordinator = DiffRuntimeCoordinator(
+      workspaceStore: WorkspaceStore(),
+      runtimeStore: DiffRendererRuntimeStore { paneID, provider in
+        DiffRendererRuntimeHandle(
+          paneID: paneID,
+          sessionFactory: ChangesPaneCompositionSessionFactory(),
+          documentProvider: provider
+        )
+      },
+      documentProviderFactory: nil,
+      changesRuntimeDependencies: ChangesPaneCompositionRecorder().dependencies
+    )
+    let paneID = PaneContentID("captured-stash")
+    _ = coordinator.paneContentRenderer(claimPaneFocus: { _ in true })(
+      Self.request(
+        paneID: paneID,
+        repoRoot: "/repos/one",
+        capturedSource: .stash(ref: "stash@{3}", objectID: objectID)
+      )
+    )
+    let refreshed = GitRepositorySnapshot(
+      repositoryID: GitRepositoryID(root: "/repos/one"),
+      displayName: "one",
+      stashes: [
+        GitStashEntry(
+          ref: "stash@{1}",
+          index: 1,
+          objectID: objectID,
+          subject: "same"
+        )
+      ],
+      availability: GitRepositoryAvailability(state: .available)
+    )
+    let request = GitCoalescedRefreshRequest(
+      acquisition: GitRepositoryRefreshAcquisitionIdentity(
+        repositoryID: refreshed.repositoryID,
+        generation: 1
+      ),
+      requestedSlices: [.stash],
+      effect: GitRepositoryRefreshEffect(
+        repositorySlices: [.stash],
+        triggers: [.context],
+        requestCount: 1
+      ),
+      consumerReceipts: [],
+      createdAt: Date(),
+      ownershipLease: GitRefreshOwnershipLease()
+    )
+    let refreshRequest = GitRefreshRequest(
+      repoRoot: "/repos/one",
+      requestID: GitRequestID("stash-refresh"),
+      refreshGeneration: 1
+    )
+    coordinator.publishSharedRefresh(
+      GitCoalescedRefreshResult(
+        request: request,
+        outcome: GitRepositoryRefreshOutcome(
+          request: refreshRequest,
+          snapshot: refreshed,
+          model: nil,
+          error: GitContractError(
+            code: .commandFailed,
+            operationFamily: .refresh,
+            diagnosticCode: "failed",
+            retrySuitability: .retryable,
+            message: "failed"
+          )
+        )
+      ),
+      receipts: []
+    )
+    XCTAssertEqual(
+      coordinator.changesContext(for: paneID)?.capturedSource,
+      .stash(ref: "stash@{3}", objectID: objectID)
+    )
+
+    coordinator.publishSharedRefresh(
+      GitCoalescedRefreshResult(
+        request: request,
+        outcome: GitRepositoryRefreshOutcome(
+          request: refreshRequest,
+          snapshot: refreshed,
+          model: nil,
+          error: nil
+        )
+      ),
+      receipts: []
+    )
+    XCTAssertEqual(
+      coordinator.changesContext(for: paneID)?.capturedSource,
+      .stash(ref: "stash@{1}", objectID: objectID)
+    )
+  }
+
   func testProductionPathKeepsCapturedReposAcrossFocusSourcesAndShowsModeStates() async throws {
     let recorder = ChangesPaneCompositionRecorder()
     let sessionFactory = ChangesPaneCompositionSessionFactory()
@@ -481,6 +577,7 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
     repoRoot: String,
     sourcePaneContentID: PaneContentID = "terminal",
     mode: ChangesPaneDiffMode = .workingTree,
+    capturedSource: CapturedDiffSource? = nil,
     isVisible: Bool = true
   ) -> PaneContentRenderRequest {
     let context = ChangesPaneContext(
@@ -488,7 +585,8 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
       sourceWorkspaceID: "workspace",
       sourceWorkspaceTabID: "tab",
       sourcePaneContentID: sourcePaneContentID,
-      diffMode: mode)
+      diffMode: mode,
+      capturedSource: capturedSource)
     return PaneContentRenderRequest(
       paneContentID: paneID,
       displayIndex: 1,

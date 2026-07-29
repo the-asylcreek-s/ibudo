@@ -86,6 +86,7 @@ struct RuntimeLaunchInputs {
     let repositoryCacheLookup: GitFocusedRepoRuntimeCacheLookup?
     let repositoryRefresh: GitFocusedRepoRuntimeRefresher?
     let coordinatedRepositoryRefresh: GitCoordinatedRepositoryRefresher?
+    let capturedDiffAcquisition: ChangesPaneRuntimeDependencies.CapturedDiffAcquisition?
     let watchLayoutResolver:
       (@Sendable (GitRepositoryID, GitRequestID) async throws -> GitRepositoryWatchLayout)?
     let watchStarter:
@@ -97,12 +98,14 @@ struct RuntimeLaunchInputs {
     let stageAll: GitFocusedRepoRuntimeBulkMutation?
     let unstageAll: GitFocusedRepoRuntimeBulkMutation?
     let commit: GitFocusedRepoRuntimeCommitMutation?
+    let stashMutationService: GitStashMutationService?
 
     init(
       focusedRepoResolver: GitFocusedRepoRuntimeResolver?,
       repositoryCacheLookup: GitFocusedRepoRuntimeCacheLookup?,
       repositoryRefresh: GitFocusedRepoRuntimeRefresher?,
       coordinatedRepositoryRefresh: GitCoordinatedRepositoryRefresher? = nil,
+      capturedDiffAcquisition: ChangesPaneRuntimeDependencies.CapturedDiffAcquisition? = nil,
       watchLayoutResolver:
         (@Sendable (GitRepositoryID, GitRequestID) async throws -> GitRepositoryWatchLayout)? = nil,
       watchStarter:
@@ -113,12 +116,14 @@ struct RuntimeLaunchInputs {
       unstageFiles: GitFocusedRepoRuntimeFileBatchMutation?,
       stageAll: GitFocusedRepoRuntimeBulkMutation?,
       unstageAll: GitFocusedRepoRuntimeBulkMutation?,
-      commit: GitFocusedRepoRuntimeCommitMutation?
+      commit: GitFocusedRepoRuntimeCommitMutation?,
+      stashMutationService: GitStashMutationService? = nil
     ) {
       self.focusedRepoResolver = focusedRepoResolver
       self.repositoryCacheLookup = repositoryCacheLookup
       self.repositoryRefresh = repositoryRefresh
       self.coordinatedRepositoryRefresh = coordinatedRepositoryRefresh
+      self.capturedDiffAcquisition = capturedDiffAcquisition
       self.watchLayoutResolver = watchLayoutResolver
       self.watchStarter = watchStarter
       self.stageFile = stageFile
@@ -128,6 +133,7 @@ struct RuntimeLaunchInputs {
       self.stageAll = stageAll
       self.unstageAll = unstageAll
       self.commit = commit
+      self.stashMutationService = stashMutationService
     }
   }
 

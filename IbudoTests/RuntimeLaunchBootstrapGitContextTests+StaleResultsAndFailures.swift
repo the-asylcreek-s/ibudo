@@ -23,7 +23,13 @@ extension RuntimeLaunchBootstrapGitContextTests {
           files: [
             GitChangedFile(path: "README.md", unstagedState: .modified, bucket: .unstaged)
           ]
-        )
+        ),
+        snapshot(
+          repoRoot: canonicalPath(repo),
+          files: [
+            GitChangedFile(path: "README.md", unstagedState: .modified, bucket: .unstaged)
+          ]
+        ),
       ]
     )
     let runtime = try makeRuntime(
@@ -43,6 +49,10 @@ extension RuntimeLaunchBootstrapGitContextTests {
     )
 
     await runtime.reconcileGitFocusedRepoRuntime()
+    let model = try focusedGitModel(in: runtime)
+    let completedStashOperation = GitOperationID("completed-stash")
+    model.beginStashOperation(completedStashOperation)
+    model.finishStashOperation(completedStashOperation)
     let safeSnapshot = try XCTUnwrap(try resolvedContext(in: runtime).snapshot)
     XCTAssertEqual(
       runtime.actionDispatcher.dispatch(
@@ -69,6 +79,15 @@ extension RuntimeLaunchBootstrapGitContextTests {
       traceLines.lines.contains { $0.contains("\"name\":\"git.stage_file.failed\"") }
     }
     XCTAssertTrue(traceRecorded)
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "git.refresh"),
+        context: runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "git.refresh"))
+    )
+    let cleared = await waitUntilGitContext { model.lastInlineFailure == nil }
+    XCTAssertTrue(cleared)
   }
 
   func testManualRefreshFailureRecordsInlineFailureAndActivity() async throws {

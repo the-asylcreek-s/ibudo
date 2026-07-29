@@ -1,11 +1,21 @@
 import Foundation
 import IbudoCore
 
+public enum GitCommandStartedDisposition: Sendable, Codable, Equatable {
+  case succeeded
+  case failed(GitContractError)
+}
+
 public struct GitOperationCompletion: Sendable, Codable, Equatable {
   public let refreshDomains: Set<GitOperationRefreshDomain>
+  public let commandStartedDisposition: GitCommandStartedDisposition?
 
-  public init(refreshDomains: Set<GitOperationRefreshDomain> = []) {
+  public init(
+    refreshDomains: Set<GitOperationRefreshDomain> = [],
+    commandStartedDisposition: GitCommandStartedDisposition? = nil
+  ) {
     self.refreshDomains = refreshDomains
+    self.commandStartedDisposition = commandStartedDisposition
   }
 }
 
@@ -43,7 +53,8 @@ public struct GitOperationContext: Sendable, Equatable {
 
 public actor GitOperationQueue {
   public typealias Clock = @Sendable () -> Date
-  public typealias Operation = @Sendable (GitOperationContext) async throws -> GitOperationCompletion
+  public typealias Operation =
+    @Sendable (GitOperationContext) async throws -> GitOperationCompletion
 
   private struct RepoTail {
     let token: UUID
@@ -54,16 +65,38 @@ public actor GitOperationQueue {
   private var repoTails: [String: RepoTail] = [:]
   private let repositoryStore: GitRepositoryStore?
   private let clock: Clock
+  private let beforeStartGateOpen: @Sendable () async -> Void
 
-  public init(repositoryStore: GitRepositoryStore? = nil, clock: @escaping Clock = { Date() }) {
+  public init(
+    repositoryStore: GitRepositoryStore? = nil,
+    clock: @escaping Clock = { Date() },
+    beforeStartGateOpen: @escaping @Sendable () async -> Void = {}
+  ) {
     self.repositoryStore = repositoryStore
     self.clock = clock
+    self.beforeStartGateOpen = beforeStartGateOpen
   }
 
   public func enqueue(
     _ request: GitOperationRequest,
     operation: @escaping Operation
   ) async throws -> GitOperationCompletion {
+    let cancellation = OperationCancellationController()
+    return try await withTaskCancellationHandler {
+      try await enqueue(request, cancellation: cancellation, operation: operation)
+    } onCancel: {
+      cancellation.cancel()
+    }
+  }
+
+  private func enqueue(
+    _ request: GitOperationRequest,
+    cancellation: OperationCancellationController,
+    operation: @escaping Operation
+  ) async throws -> GitOperationCompletion {
+    if cancellation.isCancelled {
+      throw GitErrorClassifier.operationFailure(CancellationError(), request: request)
+    }
     if pendingByID[request.operationID] != nil {
       throw GitErrorClassifier.operationBusy(
         repoRoot: request.repoRoot,
@@ -87,8 +120,10 @@ public actor GitOperationQueue {
     let execution = Task {
       await startGate.wait()
       await previousTail?.value
+      try Task.checkCancellation()
       return try await operation(context)
     }
+    cancellation.register(execution)
     let tailToken = UUID()
     let tailTask = Task {
       _ = try? await execution.value
@@ -98,6 +133,7 @@ public actor GitOperationQueue {
     if let repositoryStore {
       await repositoryStore.recordPendingOperation(pending)
     }
+    await beforeStartGateOpen()
     await startGate.open()
 
     do {
@@ -115,7 +151,9 @@ public actor GitOperationQueue {
 
   public func pendingOperations(repoRoot: String? = nil) -> [GitPendingOperation] {
     let operations = pendingByID.values.sorted {
-      ($0.startedAt ?? .distantPast, $0.id.rawValue) < ($1.startedAt ?? .distantPast, $1.id.rawValue)
+      ($0.startedAt ?? .distantPast, $0.id.rawValue) < (
+        $1.startedAt ?? .distantPast, $1.id.rawValue
+      )
     }
     guard let repoRoot else { return operations }
     let normalizedRoot = GitRepositoryPath.canonicalRoot(repoRoot)
@@ -137,6 +175,36 @@ public actor GitOperationQueue {
   private func clearRepoTail(repoRoot: String, token: UUID) {
     guard repoTails[repoRoot]?.token == token else { return }
     repoTails[repoRoot] = nil
+  }
+}
+
+private final class OperationCancellationController: @unchecked Sendable {
+  private let lock = NSLock()
+  private var execution: Task<GitOperationCompletion, any Error>?
+  private var cancelled = false
+
+  var isCancelled: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return cancelled
+  }
+
+  func register(_ execution: Task<GitOperationCompletion, any Error>) {
+    lock.lock()
+    self.execution = execution
+    let shouldCancel = cancelled
+    lock.unlock()
+    if shouldCancel {
+      execution.cancel()
+    }
+  }
+
+  func cancel() {
+    lock.lock()
+    cancelled = true
+    let execution = execution
+    lock.unlock()
+    execution?.cancel()
   }
 }
 

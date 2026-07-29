@@ -186,12 +186,17 @@ final class GitRefreshCoordinator {
 
   func submitImmediate(
     repositoryID: GitRepositoryID,
-    effect: GitRepositoryRefreshEffect
+    effect: GitRepositoryRefreshEffect,
+    originatingReceipt: GitSidebarRefreshReceipt? = nil
   ) async {
     guard isStopped == false, effect != .none else { return }
     let repositoryID = GitRepositoryID(root: repositoryID.root)
     immediateSubmissionCounts[repositoryID, default: 0] += 1
-    await submit(repositoryID, effect, receipts(for: repositoryID))
+    var consumerReceipts = receipts(for: repositoryID)
+    if let originatingReceipt {
+      consumerReceipts.insert(.sidebar(originatingReceipt))
+    }
+    await submit(repositoryID, effect, consumerReceipts)
     finishImmediateSubmission(repositoryID)
   }
 

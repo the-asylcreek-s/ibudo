@@ -249,6 +249,8 @@ enum RuntimeLaunchBootstrap {
     gitRepositoryCacheLookup: GitFocusedRepoRuntimeCacheLookup? = nil,
     gitRepositoryRefresh: GitFocusedRepoRuntimeRefresher? = nil,
     gitCoordinatedRepositoryRefresh: GitCoordinatedRepositoryRefresher? = nil,
+    gitCapturedDiffAcquisition:
+      ChangesPaneRuntimeDependencies.CapturedDiffAcquisition? = nil,
     gitWatchLayoutResolver:
       (@Sendable (GitRepositoryID, GitRequestID) async throws -> GitRepositoryWatchLayout)? = nil,
     gitWatchStarter:
@@ -260,6 +262,7 @@ enum RuntimeLaunchBootstrap {
     gitStageAll: GitFocusedRepoRuntimeBulkMutation? = nil,
     gitUnstageAll: GitFocusedRepoRuntimeBulkMutation? = nil,
     gitCommit: GitFocusedRepoRuntimeCommitMutation? = nil,
+    gitStashMutationService: GitStashMutationService? = nil,
     localFileWatchStarter: LocalFileWatchStarter? = nil,
     snippetLoader: SnippetRuntimeLoader? = nil,
     fileTreeRevealInFinder: @escaping @MainActor @Sendable (URL) -> Bool = { url in
@@ -381,6 +384,7 @@ enum RuntimeLaunchBootstrap {
         repositoryCacheLookup: gitRepositoryCacheLookup,
         repositoryRefresh: gitRepositoryRefresh,
         coordinatedRepositoryRefresh: gitCoordinatedRepositoryRefresh,
+        capturedDiffAcquisition: gitCapturedDiffAcquisition,
         watchLayoutResolver: gitWatchLayoutResolver,
         watchStarter: gitWatchStarter,
         stageFile: gitStageFile,
@@ -389,7 +393,8 @@ enum RuntimeLaunchBootstrap {
         unstageFiles: gitUnstageFiles,
         stageAll: gitStageAll,
         unstageAll: gitUnstageAll,
-        commit: gitCommit
+        commit: gitCommit,
+        stashMutationService: gitStashMutationService
       ),
       browser: RuntimeLaunchInputs.Browser(
         webViewFactory: browserWebViewFactory,
@@ -785,7 +790,7 @@ extension RuntimeLaunchBootstrap {
       attributes["context.pane_id"] = .string(paneID.rawValue)
     }
 
-    if let repoPath = context.repo?.root {
+    if let repoPath = context.repo?.root, GitHistoryStashTracePrivacy.includesRepositoryPath(for: request.id) {
       attributes["context.repo_path"] = .string(boundedContextPath(repoPath))
     }
 
@@ -985,16 +990,11 @@ private func fileTreePanelCompactFailure(
     return nil
   }
 
-  let detail: String
-  switch (treeFailed, searchFailed) {
-  case (true, true):
-    detail = "Some folders and search results could not be refreshed."
-  case (true, false):
-    detail = "Some folders could not be refreshed."
-  case (false, true):
-    detail = "Search results could not be refreshed."
-  case (false, false):
-    return nil
-  }
+  let detail =
+    treeFailed
+    ? (searchFailed
+      ? "Some folders and search results could not be refreshed."
+      : "Some folders could not be refreshed.")
+    : "Search results could not be refreshed."
   return FileTreePanelCompactFailure(title: "Files refresh failed", detail: detail)
 }

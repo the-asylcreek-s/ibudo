@@ -1,5 +1,6 @@
 import AppKit
 import IbudoAppShell
+import IbudoCommands
 import IbudoCore
 import IbudoDiffRuntime
 import IbudoPaneRuntime
@@ -173,6 +174,58 @@ final class ChangesPaneHostedAppTests: XCTestCase {
         try await webView.evaluateJavaScript(
           "document.body.innerText.match(/stage hunk|unstage hunk/gi)?.length ?? 0") as? Int
       XCTAssertEqual(mutationControls, 0)
+
+      let commitObjectID = try repo.headObjectID()
+      let stashObjectID = try repo.stashObjectID()
+      let capturedCases: [(label: String, source: CapturedDiffSource)] = [
+        ("commit", .commit(objectID: commitObjectID)),
+        ("stash", .stash(ref: "stash@{0}", objectID: stashObjectID)),
+      ]
+      let unavailable = ActionUnavailable(
+        reason: "The Changes action is unavailable for the current pane state.",
+        diagnosticCode: "changes_action_unavailable"
+      )
+      for capturedCase in capturedCases {
+        let capturedPaneID = PaneContentID("hosted-captured-\(capturedCase.label)")
+        _ = render(
+          Self.request(
+            paneID: capturedPaneID,
+            repoRoot: repo.root.path,
+            selectedFile: "Value.swift",
+            capturedSource: capturedCase.source
+          )
+        )
+        let capturedHandle = try XCTUnwrap(runtimeStore.handle(for: capturedPaneID.rawValue))
+        window.contentView = capturedHandle.hostView
+        try await waitUntil("captured \(capturedCase.label)") {
+          coordinator.changesPresentationState(for: capturedPaneID) == .ready
+        }
+        let capturedWebView = try XCTUnwrap(
+          capturedHandle.hostView?.subviews.first as? WKWebView
+        )
+        try await waitForRenderedFiles(
+          1,
+          in: capturedWebView,
+          label: "captured \(capturedCase.label) renderer"
+        )
+        try await waitForRailRows(
+          1,
+          in: capturedWebView,
+          label: "captured \(capturedCase.label) rail"
+        )
+        XCTAssertEqual(
+          coordinator.changesPaneActionAvailability(.selectStagedMode, for: capturedPaneID),
+          .unavailable(unavailable)
+        )
+        XCTAssertEqual(
+          coordinator.dispatchChangesPaneAction(.stageSelectedFile, for: capturedPaneID),
+          .unavailable(unavailable)
+        )
+        let capturedMutationControls =
+          try await capturedWebView.evaluateJavaScript(
+            "document.body.innerText.match(/stage hunk|unstage hunk/gi)?.length ?? 0") as? Int
+        XCTAssertEqual(capturedMutationControls, 0, capturedCase.label)
+      }
     } catch {
       await coordinator.releaseAll()
       throw HostedChangesRepositoryError.runtime(
@@ -187,7 +240,8 @@ final class ChangesPaneHostedAppTests: XCTestCase {
     mutationService: GitRepositoryMutationService,
     mutations: HostedChangesMutationRecorder
   ) -> ChangesPaneRuntimeDependencies {
-    ChangesPaneRuntimeDependencies(
+    let capturedDiffService = GitCapturedDiffService()
+    return ChangesPaneRuntimeDependencies(
       refreshStatus: { repoRoot, operationID in
         let outcome = await refreshService.refresh(
           repoRoot: repoRoot, slices: [.workingTree], operationID: operationID)
@@ -196,6 +250,8 @@ final class ChangesPaneHostedAppTests: XCTestCase {
         return snapshot
       },
       acquireDiff: diffService.acquire,
+      acquireCapturedDiff: capturedDiffService.acquire,
+      resolveCurrentStashEntry: capturedDiffService.currentStashEntry,
       mutateFile: { action, operationID, _ in
         let completion: GitOperationCompletion
         switch action.operation {
@@ -215,7 +271,8 @@ final class ChangesPaneHostedAppTests: XCTestCase {
     paneID: PaneContentID,
     repoRoot: String,
     selectedFile: String,
-    mode: ChangesPaneDiffMode = .workingTree
+    mode: ChangesPaneDiffMode = .workingTree,
+    capturedSource: CapturedDiffSource = .workingTree(.workingTree)
   ) -> PaneContentRenderRequest {
     let context = ChangesPaneContext(
       repoRoot: repoRoot,
@@ -223,7 +280,8 @@ final class ChangesPaneHostedAppTests: XCTestCase {
       sourceWorkspaceTabID: "tab",
       sourcePaneContentID: "terminal",
       selectedFile: selectedFile,
-      diffMode: mode)
+      diffMode: mode,
+      capturedSource: capturedSource)
     return PaneContentRenderRequest(
       paneContentID: paneID,
       displayIndex: 1,
@@ -257,6 +315,25 @@ final class ChangesPaneHostedAppTests: XCTestCase {
         try await webView.evaluateJavaScript(
           "document.querySelectorAll('.diff-host diffs-container').length") as? Int
       if rendered == count { return }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    throw HostedChangesRepositoryError.timedOut(label)
+  }
+
+  private func waitForRailRows(
+    _ count: Int,
+    in webView: WKWebView,
+    label: String
+  ) async throws {
+    for _ in 0..<250 {
+      let rows =
+        try await webView.evaluateJavaScript(
+          """
+          document.querySelector('file-tree-container')?.shadowRoot
+            ?.querySelectorAll('[data-item-path]').length ?? 0
+          """
+        ) as? Int
+      if rows == count { return }
       try await Task.sleep(for: .milliseconds(20))
     }
     throw HostedChangesRepositoryError.timedOut(label)
@@ -341,9 +418,39 @@ private struct HostedChangesRepository {
         "commit", "-qm", "initial",
       ])
     try Data("let value = 2\n".utf8).write(to: root.appendingPathComponent("Value.swift"))
+    try run("git", ["stash", "push", "-qm", "captured"])
+    try run("git", ["stash", "apply", "-q", "stash@{0}"])
   }
 
   func remove() { try? FileManager.default.removeItem(at: root) }
+
+  func headObjectID() throws -> GitObjectID {
+    try objectID(for: "HEAD")
+  }
+
+  func stashObjectID() throws -> GitObjectID {
+    try objectID(for: "stash@{0}")
+  }
+
+  private func objectID(for revision: String) throws -> GitObjectID {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    process.arguments = ["git", "rev-parse", revision]
+    process.currentDirectoryURL = root
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    process.standardError = FileHandle.nullDevice
+    try process.run()
+    process.waitUntilExit()
+    guard process.terminationStatus == 0 else {
+      throw HostedChangesRepositoryError.commandFailed
+    }
+    let raw = String(
+      data: pipe.fileHandleForReading.readDataToEndOfFile(),
+      encoding: .utf8
+    )?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return try GitObjectID(raw)
+  }
 
   private func run(_ executable: String, _ arguments: [String]) throws {
     let process = Process()

@@ -172,10 +172,35 @@ struct GitRepositoryResolverSwiftPMTests {
     #expect(invocations.first?.environment["GIT_CEILING_DIRECTORIES"] == nil)
     #expect(invocations.first?.environment["SECRET_TOKEN"] == "secret-token-value")
     #expect(result.exitCode == 42)
+    #expect(result.didStart)
     #expect(result.stdoutTruncated)
     #expect(result.stderrTruncated)
     #expect(result.commandSummary.contains("secret-token-value") == false)
     #expect(result.stderrPreview.contains("secret-token-value") == false)
+  }
+
+  @Test
+  func commandRunnerPreservesPrelaunchBoundary() async {
+    let executor = RecordingGitProcessExecutor(
+      result: GitProcessExecutionResult(
+        stdout: Data(),
+        stderr: Data("unavailable".utf8),
+        exitCode: 127,
+        timedOut: false,
+        didStart: false
+      ))
+    let runner = GitProcessCommandRunner(processExecutor: executor)
+
+    let result = await runner.run(
+      GitCommandRequest(
+        repoRoot: "/repo",
+        arguments: ["status"],
+        timeout: 2,
+        requestID: GitRequestID("prelaunch")
+      ))
+
+    #expect(!result.didStart)
+    #expect(result.exitCode == 127)
   }
 
   @Test

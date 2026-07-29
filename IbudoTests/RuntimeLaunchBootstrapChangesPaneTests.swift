@@ -626,11 +626,14 @@ final class ChangesPaneRuntimeHarness {
   private(set) var acquiredModes: [GitChangesDiffSourceMode] = []
   private(set) var mutatedRepoRoots: [String] = []
   private(set) var acquisitionRequests: [GitChangesDiffRequest] = []
+  let capturedAcquisitionProbe = CapturedDiffAcquisitionProbe()
+  var capturedAcquisitionRequests: [GitCapturedDiffRequest] { capturedAcquisitionProbe.requests }
   private(set) var fileAcquisitionRequests: [(GitChangesDiffRequest, RepositoryRelativePath)] = []
   private(set) var copiedText: [String] = []
   private(set) var fileActionFailureCount = 0
   private(set) var acquisitionFailureCount = 0
   private(set) var diagnostics: [ChangesPaneRuntimeDiagnostic] = []
+  private(set) var capturedReadOutcomes: [CapturedChangesUserReadOutcome] = []
   private(set) var mutationOperationIDs: [GitOperationID] = []
   private(set) var submittedRefreshEffects: [GitRepositoryRefreshEffect] = []
   private(set) var sharedMutationPreparationCount = 0
@@ -645,7 +648,16 @@ final class ChangesPaneRuntimeHarness {
     repoRoot: String,
     selectedFile: String? = nil,
     stagedPaths: Set<String> = [],
+    capturedSource: CapturedDiffSource = .workingTree(.workingTree),
+    initialUserReadIntent: CapturedChangesUserReadIntent? = nil,
     sharedRefresh: Bool = false,
+    validateCapturedContext: @escaping ChangesPaneRuntimeDependencies.CapturedContextValidation = {
+      _ in true
+    },
+    resolveCurrentStashEntry:
+      @escaping ChangesPaneRuntimeDependencies.CurrentStashEntryResolution = { _, objectID, _ in
+        GitStashEntry(ref: "stash@{0}", index: 0, objectID: objectID, subject: "captured")
+      },
     submitSharedRefresh: ChangesPaneRuntimeDependencies.SubmitSharedRefresh? = nil
   ) -> ChangesPaneRuntimeModel {
     let handle = DiffRendererRuntimeHandle(
@@ -655,7 +667,8 @@ final class ChangesPaneRuntimeHarness {
       sourceWorkspaceID: "workspace",
       sourceWorkspaceTabID: "tab",
       sourcePaneContentID: "terminal",
-      selectedFile: selectedFile)
+      selectedFile: selectedFile,
+      capturedSource: capturedSource)
     let bridge: ChangesPaneSharedRefreshBridge?
     if sharedRefresh {
       let runtime = ChangesPaneSharedRefreshRuntimeProbe(
@@ -674,6 +687,7 @@ final class ChangesPaneRuntimeHarness {
       paneContentID: "changes-pane",
       capturedContext: context,
       handle: handle,
+      initialUserReadIntent: initialUserReadIntent,
       dependencies: ChangesPaneRuntimeDependencies(
         refreshStatus: { [weak self] repoRoot, _ in
           await MainActor.run { self?.refreshedRepoRoots.append(repoRoot) }
@@ -692,6 +706,9 @@ final class ChangesPaneRuntimeHarness {
             }
           }
         },
+        acquireCapturedDiff: capturedAcquisitionProbe.acquire,
+        validateCapturedContext: validateCapturedContext,
+        resolveCurrentStashEntry: resolveCurrentStashEntry,
         acquireFileDiff: { [weak self] request, path in
           await MainActor.run { self?.fileAcquisitionRequests.append((request, path)) }
           return try await withCheckedThrowingContinuation { continuation in
@@ -724,6 +741,9 @@ final class ChangesPaneRuntimeHarness {
         },
         recordAcquisitionFailure: { [weak self] in
           Task { @MainActor in self?.acquisitionFailureCount += 1 }
+        },
+        recordCapturedUserRead: { [weak self] outcome in
+          Task { @MainActor in self?.capturedReadOutcomes.append(outcome) }
         },
         recordDiagnostic: { [weak self] diagnostic in
           Task { @MainActor in self?.diagnostics.append(diagnostic) }
@@ -919,6 +939,7 @@ final class ChangesPaneRuntimeHarness {
       fileAcquisitionContinuations[index]?.resume(throwing: CancellationError())
       fileAcquisitionContinuations[index] = nil
     }
+    capturedAcquisitionProbe.cancelAll()
     for index in mutationContinuations.indices {
       mutationContinuations[index]?.resume(throwing: CancellationError())
       mutationContinuations[index] = nil
@@ -931,10 +952,6 @@ final class ChangesPaneRuntimeHarness {
 
   func waitForMutationCount(_ count: Int) async {
     while mutationContinuations.count < count { await Task.yield() }
-  }
-
-  func waitUntil(_ predicate: @escaping @MainActor () -> Bool) async {
-    while !predicate() { await Task.yield() }
   }
 
   nonisolated private static func repositorySnapshot(

@@ -173,6 +173,51 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     XCTAssertFalse(lines.joined.contains(repoPath))
   }
 
+  func testGitHistoryAndStashActionDispatchSpansOmitAbsoluteRepositoryPath() throws {
+    let commandRouting = try Self.commandRoutingWithUnavailableCopyAction()
+    let lines = TraceTestLineSink()
+    let repoPath = "/Users/example/private-history-stash-repository"
+    let actionIDs: [ActionID] = [
+      "git.open_commit_diff",
+      "git.open_stash_diff",
+      "git.create_stash",
+      "git.apply_stash",
+      "git.pop_stash",
+      "git.drop_stash",
+    ]
+    let context = ActionContextSnapshot(repo: RepoActionContext(root: repoPath))
+    let tracing = ActionDispatchTraceContext(
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
+      recorder: InMemoryLifecycleRecorder()
+    )
+
+    for actionID in actionIDs {
+      _ = RuntimeLaunchBootstrap.dispatchWithTrace(
+        ActionRequest(id: actionID),
+        context: context,
+        runtime: commandRouting,
+        source: "git_panel",
+        tracing: tracing,
+        perform: {
+          .unavailable(
+            ActionUnavailable(reason: "Unavailable", diagnosticCode: "test_unavailable"))
+        }
+      )
+    }
+
+    let records = try lines.lines.compactMap { line -> [String: Any]? in
+      let object = try XCTUnwrap(
+        JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+      return object["name"] as? String == "action.dispatch" ? object : nil
+    }
+    XCTAssertEqual(records.count, actionIDs.count)
+    for record in records {
+      let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
+      XCTAssertNil(attributes["context.repo_path"])
+    }
+    XCTAssertFalse(lines.joined.contains(repoPath))
+  }
+
   func testDispatchWithTraceAppendFailureRecordsActivityEventAppendFailed() throws {
     let commandRouting = try Self.commandRoutingWithUnavailableCopyAction()
     let lines = TraceTestLineSink()

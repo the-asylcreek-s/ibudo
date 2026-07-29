@@ -161,6 +161,46 @@ struct GitOperationQueueSwiftPMTests {
   }
 
   @Test
+  func cancellingCallerWhileQueuedNeverInvokesOperationAndReleasesOwnership() async throws {
+    let enqueueObserved = OperationReadiness()
+    let queue = GitOperationQueue(
+      clock: TestClock(
+        Date(timeIntervalSince1970: 25),
+        onRead: { Task { await enqueueObserved.signal() } }
+      ).now
+    )
+    let gate = AsyncGate()
+    let readiness = OperationReadiness()
+    let attempts = AttemptCounter()
+
+    async let first = queue.enqueue(Self.request(id: "cancel-blocker", repoRoot: "/repo")) { _ in
+      await readiness.signal()
+      await gate.wait()
+      return GitOperationCompletion()
+    }
+    try await readiness.waitForCount(1)
+    let queued = Task {
+      try await queue.enqueue(Self.request(id: "cancel-queued", repoRoot: "/repo")) { _ in
+        await attempts.increment()
+        return GitOperationCompletion()
+      }
+    }
+    try await enqueueObserved.waitForCount(2)
+    queued.cancel()
+    await gate.open()
+    _ = try await first
+
+    do {
+      _ = try await queued.value
+      Issue.record("Expected queued cancellation")
+    } catch let error as GitContractError {
+      #expect(error.code == .cancelled)
+    }
+    #expect(await attempts.value == 0)
+    #expect(await queue.pendingOperations(repoRoot: "/repo").isEmpty)
+  }
+
+  @Test
   func pendingOperationAppearsBeforeCompletionAndClearsAfterSuccess() async throws {
     let clock = TestClock(Date(timeIntervalSince1970: 30))
     let queue = GitOperationQueue(clock: clock.now)
@@ -370,6 +410,34 @@ struct GitOperationQueueSwiftPMTests {
   }
 
   @Test
+  func commandStartedFailureCanCompleteWithRefreshObligationsAndReleaseOwnership() async throws {
+    let queue = GitOperationQueue()
+    let error = GitErrorClassifier.commandFailed(
+      repoRoot: "/repo",
+      operationFamily: .stash,
+      message: "stash conflicted",
+      redactedCommandSummary: "git stash pop repo=repo"
+    )
+
+    let completion = try await queue.enqueue(
+      GitOperationRequest(
+        operationID: GitOperationID("stash-conflict"),
+        family: .stash,
+        repoRoot: "/repo"
+      )
+    ) { _ in
+      GitOperationCompletion(
+        refreshDomains: [.branch, .status, .stash],
+        commandStartedDisposition: .failed(error)
+      )
+    }
+
+    #expect(completion.commandStartedDisposition == .failed(error))
+    #expect(completion.refreshDomains == [.branch, .status, .stash])
+    #expect(await queue.pendingOperations(repoRoot: "/repo").isEmpty)
+  }
+
+  @Test
   func failureDoesNotAutoRetryAndPreservesStructuredScope() async throws {
     let queue = GitOperationQueue(clock: TestClock(Date(timeIntervalSince1970: 60)).now)
     let attempts = AttemptCounter()
@@ -423,6 +491,72 @@ struct GitOperationQueueSwiftPMTests {
       #expect(error.redactedCommandSummary == "git operation stash raw-failure raw-request")
     }
 
+    #expect(await queue.pendingOperations(repoRoot: "/repo").isEmpty)
+  }
+
+  @Test
+  func preCancelledEnqueueDoesNotCreatePendingStateOrStartOperation() async throws {
+    let queue = GitOperationQueue(clock: TestClock(Date(timeIntervalSince1970: 75)).now)
+    let callGate = AsyncGate()
+    let attempts = AttemptCounter()
+    let request = Self.request(id: "pre-cancelled", repoRoot: "/repo")
+    let task = Task {
+      await callGate.wait()
+      return try await queue.enqueue(request) { _ in
+        await attempts.increment()
+        return GitOperationCompletion(refreshDomains: [.status])
+      }
+    }
+
+    task.cancel()
+    await callGate.open()
+
+    do {
+      _ = try await task.value
+      Issue.record("Expected operation to be cancelled")
+    } catch let error as GitContractError {
+      #expect(error.code == .cancelled)
+      #expect(error.operationFamily == .commit)
+      #expect(error.repoRoot == "/repo")
+    }
+
+    #expect(await attempts.value == 0)
+    #expect(await queue.pendingOperations(repoRoot: "/repo").isEmpty)
+  }
+
+  @Test
+  func cancellationWhileOpeningStartGateDoesNotStartOperation() async throws {
+    let gate = AsyncGate()
+    let readiness = OperationReadiness()
+    let attempts = AttemptCounter()
+    let queue = GitOperationQueue(
+      clock: TestClock(Date(timeIntervalSince1970: 77)).now,
+      beforeStartGateOpen: {
+        await readiness.signal()
+        await gate.wait()
+      })
+    let request = Self.request(id: "gate-cancelled", repoRoot: "/repo")
+    let task = Task {
+      try await queue.enqueue(request) { _ in
+        await attempts.increment()
+        return GitOperationCompletion(refreshDomains: [.status])
+      }
+    }
+
+    try await readiness.waitForCount(1)
+    task.cancel()
+    await gate.open()
+
+    do {
+      _ = try await task.value
+      Issue.record("Expected operation to be cancelled")
+    } catch let error as GitContractError {
+      #expect(error.code == .cancelled)
+      #expect(error.operationFamily == .commit)
+      #expect(error.repoRoot == "/repo")
+    }
+
+    #expect(await attempts.value == 0)
     #expect(await queue.pendingOperations(repoRoot: "/repo").isEmpty)
   }
 

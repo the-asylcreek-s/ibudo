@@ -6,6 +6,95 @@ import Testing
 @MainActor
 struct GitActionSwiftPMTests {
   @Test
+  func nativeHistoryAndStashActionsDispatchValidatedTypedPayloadsAsync() async throws {
+    var calls: [String] = []
+    let actions = GitActionHandlers(
+      openChanges: { _, _, _ in .succeeded },
+      openCommitDiff: { _, targetID, _ in
+        calls.append("commit:\(targetID)")
+        return .succeeded
+      },
+      openStashDiff: { _, targetID, _ in
+        calls.append("stash:\(targetID)")
+        return .succeeded
+      },
+      createStash: { _, target, message, _ in
+        calls.append("create:\(target.rawValue):\(message ?? "none")")
+        return .succeeded
+      },
+      stashAction: { action, _, targetID, _, confirmation in
+        calls.append("\(action.rawValue):\(targetID):\(confirmation)")
+        return .succeeded(ActionDispatchReceipt(actionID: action.actionID))
+      }
+    )
+    let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns(gitActions: actions))
+    let context = ActionContextSnapshot(repo: RepoActionContext(root: "/tmp/repo", branch: "main"))
+
+    let requests = [
+      ActionRequest(id: "git.open_commit_diff", payload: ["target_id": .string("opaque-commit")]),
+      ActionRequest(id: "git.open_stash_diff", payload: ["target_id": .string("opaque-stash")]),
+      ActionRequest(
+        id: "git.create_stash",
+        payload: [
+          "target": .string("include_untracked"),
+          "message": .string("  local work  "),
+        ]),
+      ActionRequest(id: "git.apply_stash", payload: ["target_id": .string("opaque-stash")]),
+      ActionRequest(id: "git.pop_stash", payload: ["target_id": .string("opaque-stash")]),
+      ActionRequest(id: "git.drop_stash", payload: ["target_id": .string("opaque-stash")]),
+    ]
+    for request in requests {
+      let result = try await dispatcher.dispatchAsync(request, context: context)
+      expectEqual(result, .succeeded(ActionDispatchReceipt(actionID: request.id)))
+    }
+
+    expectEqual(
+      calls,
+      [
+        "commit:opaque-commit",
+        "stash:opaque-stash",
+        "create:include_untracked:local work",
+        "apply:opaque-stash:none",
+        "pop:opaque-stash:none",
+        "drop:opaque-stash:none",
+      ])
+  }
+
+  @Test
+  func nativeHistoryAndStashActionsRejectNonOpaqueAndUnknownPayloads() async throws {
+    var callCount = 0
+    let actions = GitActionHandlers(
+      openChanges: { _, _, _ in .succeeded },
+      openCommitDiff: { _, _, _ in callCount += 1; return .succeeded },
+      openStashDiff: { _, _, _ in callCount += 1; return .succeeded },
+      createStash: { _, _, _, _ in callCount += 1; return .succeeded },
+      stashAction: { _, _, _, _, _ in
+        callCount += 1
+        return .succeeded(ActionDispatchReceipt(actionID: "git.apply_stash"))
+      }
+    )
+    let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns(gitActions: actions))
+    let context = ActionContextSnapshot(repo: RepoActionContext(root: "/tmp/repo"))
+    let requests = [
+      ActionRequest(id: "git.open_commit_diff", payload: ["object_id": .string("abc")]),
+      ActionRequest(id: "git.open_stash_diff", payload: ["ref": .string("stash@{0}")]),
+      ActionRequest(id: "git.apply_stash", payload: ["target_id": .string("")]),
+      ActionRequest(id: "git.create_stash", payload: ["target": .string("all")]),
+    ]
+
+    for request in requests {
+      let result = try await dispatcher.dispatchAsync(request, context: context)
+      switch result {
+      case .failed, .unavailable:
+        break
+      default:
+        Issue.record("Expected \(request.id) to reject its payload")
+      }
+    }
+    expectEqual(callCount, 0)
+  }
+
+  @Test
   func bulkGitActionsDispatchOnlyWhenTheirSnapshotStateIsAvailable() throws {
     var calls: [ActionID] = []
     let dispatcher = ActionDispatcher(

@@ -4,6 +4,17 @@ import IbudoDiffRuntime
 import IbudoServices
 
 extension ChangesPaneRuntimeModel {
+  func ownsPresentation(identity: DiffRendererIdentity) -> Bool {
+    if isWorkingTreeSource {
+      return owns(identity: identity)
+    }
+    return !isClosed
+      && identity == presentedCapturedProjectionIdentity
+      && identity.requestID == requestID?.rawValue
+      && presentedCapturedAcquisitionGeneration == generation
+      && context.capturedSource.acquisitionIdentity == presentedCapturedSourceIdentity
+  }
+
   func owns(generation: Int, requestID: GitRequestID) -> Bool {
     !isClosed && self.generation == generation && self.requestID == requestID
   }
@@ -49,19 +60,57 @@ extension ChangesPaneRuntimeModel {
   func publishProjection(includeFileRail: Bool = false) {
     guard !isClosed, let requestID else { return }
     let document = lastSafeDocument ?? placeholderDocument()
+    let projectionGeneration = generation
+    let capturedSourceIdentity =
+      isWorkingTreeSource ? nil : context.capturedSource.acquisitionIdentity
     let restoreIntent: DiffRendererRestoreIntent =
       lastSafeDocument == nil ? .native(nil) : .preserveSession
     pendingProjectionTask?.cancel()
     pendingProjectionTask = Task { @MainActor [weak self] in
       guard let self else { return }
       let projected = projectedDocument(document, includeFileRail: includeFileRail)
-      if presentedRequestID == nil {
-        try? await handle.render(
-          projected, requestID: requestID.rawValue, restoreIntent: restoreIntent)
-      } else {
-        try? await handle.updateChangesPane(projected)
+      let identity = DiffRendererIdentity(
+        requestID: requestID.rawValue,
+        paneID: paneContentID.rawValue,
+        documentID: projected.documentID,
+        generation: projected.generation
+      )
+      do {
+        if capturedSourceIdentity != nil {
+          if presentedCapturedProjectionIdentity == identity {
+            try await handle.updateChangesPane(projected)
+          } else {
+            try await handle.render(
+              projected, requestID: requestID.rawValue, restoreIntent: restoreIntent)
+          }
+        } else if presentedRequestID == nil {
+          try await handle.render(
+            projected, requestID: requestID.rawValue, restoreIntent: restoreIntent)
+        } else {
+          try await handle.updateChangesPane(projected)
+        }
+      } catch {
+        return
       }
+      guard !Task.isCancelled,
+        !isClosed,
+        self.requestID == requestID,
+        generation == projectionGeneration,
+        let capturedSourceIdentity,
+        context.capturedSource.acquisitionIdentity == capturedSourceIdentity
+      else {
+        return
+      }
+      presentedCapturedProjectionIdentity = identity
+      presentedCapturedSourceIdentity = capturedSourceIdentity
+      presentedCapturedAcquisitionGeneration = projectionGeneration
     }
+  }
+
+  func invalidateCapturedProjectionOwnership() {
+    presentedCapturedProjectionIdentity = nil
+    presentedCapturedSourceIdentity = nil
+    presentedCapturedAcquisitionGeneration = nil
   }
 
   func projectedDocument(

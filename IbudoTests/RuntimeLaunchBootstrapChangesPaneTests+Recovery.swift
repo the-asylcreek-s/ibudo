@@ -158,6 +158,10 @@ final class ChangesPaneRuntimeSession: DiffRendererRuntimeSession {
     renderContinuation?.resume(throwing: error)
     renderContinuation = nil
   }
+  func resumeSuspendedRender() {
+    renderContinuation?.resume()
+    renderContinuation = nil
+  }
   func suspendNextChangesPaneUpdate() { shouldSuspendChangesPaneUpdate = true }
   func waitUntilChangesPaneUpdateSuspends() async {
     while changesPaneUpdateContinuation == nil { await Task.yield() }

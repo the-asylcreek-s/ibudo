@@ -61,7 +61,9 @@ public struct GitPanelTransientState: Sendable, Equatable {
   public let pendingRowOperations: [String: GitPanelPendingRowOperation]
   public let isBulkOperationPending: Bool
   public let inlineFailure: GitPanelInlineFailure?
+  public let stashInlineNotification: GitPanelInlineFailure?
   public let repositoryKey: String?
+  public let stashPickerOwnerID: String?
   public let selectedTab: GitPanelTab
   public let selectedPath: String?
   public let expandedNodeIDs: Set<String>?
@@ -70,13 +72,20 @@ public struct GitPanelTransientState: Sendable, Equatable {
   public let workingTreeRefreshPhase: GitPanelRefreshPhase
   public let historyRefreshPhase: GitPanelRefreshPhase
   public let stashRefreshPhase: GitPanelRefreshPhase
+  public let historyTargetIDs: [String]
+  public let stashTargetIDs: [String]
+  public let stashCreateTargetAvailability:
+    [GitStashCreateTarget: GitStashCreateTargetAvailability]
+  public let isStashOperationPending: Bool
 
   public init(
     commitDraft: String = "",
     pendingRowOperations: [String: GitPanelPendingRowOperation] = [:],
     isBulkOperationPending: Bool = false,
     inlineFailure: GitPanelInlineFailure? = nil,
+    stashInlineNotification: GitPanelInlineFailure? = nil,
     repositoryKey: String? = nil,
+    stashPickerOwnerID: String? = nil,
     selectedTab: GitPanelTab = .changes,
     selectedPath: String? = nil,
     expandedNodeIDs: Set<String>? = nil,
@@ -84,13 +93,20 @@ public struct GitPanelTransientState: Sendable, Equatable {
     isRetargeting: Bool = false,
     workingTreeRefreshPhase: GitPanelRefreshPhase = .idle,
     historyRefreshPhase: GitPanelRefreshPhase = .idle,
-    stashRefreshPhase: GitPanelRefreshPhase = .idle
+    stashRefreshPhase: GitPanelRefreshPhase = .idle,
+    historyTargetIDs: [String] = [],
+    stashTargetIDs: [String] = [],
+    stashCreateTargetAvailability:
+      [GitStashCreateTarget: GitStashCreateTargetAvailability] = [:],
+    isStashOperationPending: Bool = false
   ) {
     self.commitDraft = commitDraft
     self.pendingRowOperations = pendingRowOperations
     self.isBulkOperationPending = isBulkOperationPending
     self.inlineFailure = inlineFailure
+    self.stashInlineNotification = stashInlineNotification
     self.repositoryKey = repositoryKey
+    self.stashPickerOwnerID = stashPickerOwnerID
     self.selectedTab = selectedTab
     self.selectedPath = selectedPath
     self.expandedNodeIDs = expandedNodeIDs
@@ -99,5 +115,9 @@ public struct GitPanelTransientState: Sendable, Equatable {
     self.workingTreeRefreshPhase = workingTreeRefreshPhase
     self.historyRefreshPhase = historyRefreshPhase
     self.stashRefreshPhase = stashRefreshPhase
+    self.historyTargetIDs = historyTargetIDs
+    self.stashTargetIDs = stashTargetIDs
+    self.stashCreateTargetAvailability = stashCreateTargetAvailability
+    self.isStashOperationPending = isStashOperationPending
   }
 }

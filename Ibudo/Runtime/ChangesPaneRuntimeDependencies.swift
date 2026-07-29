@@ -1,6 +1,58 @@
 import AppKit
+import IbudoCommands
 import IbudoCore
 import IbudoServices
+
+struct CapturedChangesUserReadIntent: Sendable, Equatable {
+  let actionID: ActionID
+  let sourceKind: String
+  let opaqueSourceFingerprint: String
+  let repositoryIdentity: String
+  let surfaceReceipt: String
+  let contextGeneration: Int
+  let workspaceID: WorkspaceID?
+  let workspaceTabID: WorkspaceTabID?
+  let sourcePaneContentID: PaneContentID?
+  let startedAt: ContinuousClock.Instant
+
+  init(
+    actionID: ActionID,
+    sourceKind: String,
+    opaqueSourceFingerprint: String,
+    repositoryIdentity: String,
+    surfaceReceipt: String,
+    contextGeneration: Int,
+    workspaceID: WorkspaceID? = nil,
+    workspaceTabID: WorkspaceTabID? = nil,
+    sourcePaneContentID: PaneContentID? = nil,
+    startedAt: ContinuousClock.Instant = .now
+  ) {
+    self.actionID = actionID
+    self.sourceKind = sourceKind
+    self.opaqueSourceFingerprint = opaqueSourceFingerprint
+    self.repositoryIdentity = repositoryIdentity
+    self.surfaceReceipt = surfaceReceipt
+    self.contextGeneration = contextGeneration
+    self.workspaceID = workspaceID
+    self.workspaceTabID = workspaceTabID
+    self.sourcePaneContentID = sourcePaneContentID
+    self.startedAt = startedAt
+  }
+}
+
+enum CapturedChangesUserReadResult: String, Sendable, Equatable {
+  case succeeded
+  case failed
+  case cancelled
+}
+
+struct CapturedChangesUserReadOutcome: Sendable, Equatable {
+  let intent: CapturedChangesUserReadIntent
+  let requestID: GitRequestID
+  let result: CapturedChangesUserReadResult
+  let diagnosticCode: String?
+  let durationMilliseconds: Double
+}
 
 @MainActor
 protocol ChangesPaneSharedRefreshRuntime: AnyObject {
@@ -47,6 +99,12 @@ struct ChangesPaneRuntimeDependencies: Sendable {
     @Sendable (String, GitOperationID?) async throws -> GitRepositorySnapshot
   typealias DiffAcquisition =
     @Sendable (GitChangesDiffRequest) async throws -> GitChangesDiffSnapshot
+  typealias CapturedDiffAcquisition =
+    @Sendable (GitCapturedDiffRequest) async throws -> GitCapturedDiffSnapshot
+  typealias CapturedContextValidation =
+    @MainActor @Sendable (ChangesPaneContext) async -> Bool
+  typealias CurrentStashEntryResolution =
+    @Sendable (String, GitObjectID, GitRequestID) async throws -> GitStashEntry?
   typealias FileDiffAcquisition =
     @Sendable (GitChangesDiffRequest, RepositoryRelativePath) async throws -> DiffFile
   typealias FileMutation =
@@ -61,10 +119,14 @@ struct ChangesPaneRuntimeDependencies: Sendable {
   typealias CopyText = @Sendable (String) -> Bool
   typealias RecordFileActionFailure = @Sendable () -> Void
   typealias RecordAcquisitionFailure = @Sendable () -> Void
+  typealias RecordCapturedUserRead = @Sendable (CapturedChangesUserReadOutcome) -> Void
   typealias RecordDiagnostic = @Sendable (ChangesPaneRuntimeDiagnostic) -> Void
 
   let refreshStatus: StatusRefresh
   let acquireDiff: DiffAcquisition
+  let acquireCapturedDiff: CapturedDiffAcquisition
+  let validateCapturedContext: CapturedContextValidation
+  let resolveCurrentStashEntry: CurrentStashEntryResolution
   let acquireFileDiff: FileDiffAcquisition
   let mutateFile: FileMutation
   let sharedRefreshBridge: ChangesPaneSharedRefreshBridge?
@@ -73,11 +135,17 @@ struct ChangesPaneRuntimeDependencies: Sendable {
   let copyText: CopyText
   let recordFileActionFailure: RecordFileActionFailure
   let recordAcquisitionFailure: RecordAcquisitionFailure
+  let recordCapturedUserRead: RecordCapturedUserRead
   let recordDiagnostic: RecordDiagnostic
 
   init(
     refreshStatus: @escaping StatusRefresh,
     acquireDiff: @escaping DiffAcquisition,
+    acquireCapturedDiff: @escaping CapturedDiffAcquisition = { _ in
+      throw GitCapturedDiffError.objectUnavailable
+    },
+    validateCapturedContext: @escaping CapturedContextValidation = { _ in true },
+    resolveCurrentStashEntry: @escaping CurrentStashEntryResolution = { _, _, _ in nil },
     acquireFileDiff: @escaping FileDiffAcquisition = { _, _ in
       throw GitChangesDiffError.commandFailed
     },
@@ -91,10 +159,14 @@ struct ChangesPaneRuntimeDependencies: Sendable {
     },
     recordFileActionFailure: @escaping RecordFileActionFailure = {},
     recordAcquisitionFailure: @escaping RecordAcquisitionFailure = {},
+    recordCapturedUserRead: @escaping RecordCapturedUserRead = { _ in },
     recordDiagnostic: @escaping RecordDiagnostic = { _ in }
   ) {
     self.refreshStatus = refreshStatus
     self.acquireDiff = acquireDiff
+    self.acquireCapturedDiff = acquireCapturedDiff
+    self.validateCapturedContext = validateCapturedContext
+    self.resolveCurrentStashEntry = resolveCurrentStashEntry
     self.acquireFileDiff = acquireFileDiff
     self.mutateFile = mutateFile
     self.sharedRefreshBridge = sharedRefreshBridge
@@ -103,6 +175,7 @@ struct ChangesPaneRuntimeDependencies: Sendable {
     self.copyText = copyText
     self.recordFileActionFailure = recordFileActionFailure
     self.recordAcquisitionFailure = recordAcquisitionFailure
+    self.recordCapturedUserRead = recordCapturedUserRead
     self.recordDiagnostic = recordDiagnostic
   }
 }

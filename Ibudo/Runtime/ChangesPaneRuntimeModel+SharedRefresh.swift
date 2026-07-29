@@ -16,11 +16,20 @@ extension ChangesPaneRuntimeModel {
   func load() {
     guard !hasLoaded else { return }
     hasLoaded = true
+    guard isWorkingTreeSource else {
+      startCapturedRefresh(trigger: .automaticRestore)
+      return
+    }
     guard dependencies.sharedRefreshBridge == nil else { return }
     startRefresh(operationID: nil, trigger: .automaticRestore)
   }
 
   func refresh() {
+    guard isWorkingTreeSource else {
+      pendingCapturedUserReadIntent = manualCapturedUserReadIntent()
+      startCapturedRefresh(trigger: .userAction)
+      return
+    }
     if let bridge = dependencies.sharedRefreshBridge {
       bridge.requestRefresh(for: paneContentID, trigger: .manual)
       return
@@ -33,6 +42,7 @@ extension ChangesPaneRuntimeModel {
   }
 
   func selectMode(_ mode: ChangesPaneDiffMode) {
+    guard isWorkingTreeSource else { return }
     guard context.diffMode != mode else { return }
     updateContext(context.replacingDiffMode(mode))
     if let bridge = dependencies.sharedRefreshBridge {
@@ -43,7 +53,7 @@ extension ChangesPaneRuntimeModel {
   }
 
   func setSharedVisibility(_ isVisible: Bool) {
-    guard !isClosed, dependencies.sharedRefreshBridge != nil else { return }
+    guard isWorkingTreeSource, !isClosed, dependencies.sharedRefreshBridge != nil else { return }
     self.isVisible = isVisible
     if isVisible {
       prepareSharedAcquisition()
@@ -78,7 +88,7 @@ extension ChangesPaneRuntimeModel {
   }
 
   var sharedRefreshDemand: GitRepositoryDemand? {
-    guard !isClosed, isVisible else { return nil }
+    guard isWorkingTreeSource, !isClosed, isVisible else { return nil }
     let receipt = GitChangesPaneRefreshReceipt(
       paneContentID: paneContentID,
       capturedRepositoryID: capturedRepositoryID,
@@ -176,6 +186,19 @@ extension ChangesPaneRuntimeModel {
     publishProjection()
     if trigger == .manual || trigger == .mutation {
       dependencies.recordAcquisitionFailure()
+    }
+  }
+}
+
+enum ChangesPaneRefreshTrigger {
+  case automaticRestore
+  case userAction
+  case mutation
+
+  var recordsFailureActivity: Bool {
+    switch self {
+    case .automaticRestore: false
+    case .userAction, .mutation: true
     }
   }
 }

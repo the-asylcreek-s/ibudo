@@ -140,6 +140,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
   private var changesModels: [PaneContentID: ChangesPaneRuntimeModel] = [:]
   private var visibleChangesPaneIDs: Set<PaneContentID> = []
   private var pendingChangesFileActivations: [PaneContentID: [String]] = [:]
+  private var pendingCapturedUserReadIntents: [PaneContentID: CapturedChangesUserReadIntent] = [:]
   private var isTerminating = false
 
   init(
@@ -216,6 +217,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     visibleChangesPaneIDs.remove(paneID)
     scheduleChangesDemandReconcile()
     pendingChangesFileActivations.removeValue(forKey: paneID)
+    pendingCapturedUserReadIntents.removeValue(forKey: paneID)
     Task { @MainActor in await runtimeStore.releaseHandle(for: paneID.rawValue) }
   }
 
@@ -296,6 +298,14 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     changesModels[paneID]?.context
   }
   func refreshChangesPane(for paneID: PaneContentID) { changesModels[paneID]?.refresh() }
+
+  func registerCapturedUserReadIntent(
+    _ intent: CapturedChangesUserReadIntent,
+    for paneID: PaneContentID
+  ) {
+    guard changesModels[paneID] == nil else { return }
+    pendingCapturedUserReadIntents[paneID] = intent
+  }
   func selectChangesPaneMode(_ mode: ChangesPaneDiffMode, for paneID: PaneContentID) {
     changesModels[paneID]?.selectMode(mode)
   }
@@ -412,6 +422,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
       paneContentID: paneID,
       capturedContext: context,
       handle: handle,
+      initialUserReadIntent: pendingCapturedUserReadIntents.removeValue(forKey: paneID),
       dependencies: changesRuntimeDependencies,
       contextDidChange: { [weak self] context in
         self?.persist(context: context, for: paneID)
@@ -489,6 +500,19 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     _ result: GitCoalescedRefreshResult,
     receipts: Set<GitRefreshConsumerReceipt>
   ) {
+    if result.request.requestedSlices.contains(.stash),
+      let outcome = result.outcome,
+      outcome.error == nil,
+      let snapshot = outcome.snapshot,
+      snapshot.availability.state == .available
+    {
+      for model in changesModels.values {
+        model.acceptCapturedRepositoryRefresh(
+          snapshot,
+          slices: result.request.requestedSlices
+        )
+      }
+    }
     guard result.request.requestedSlices.contains(.workingTree) else { return }
     let trigger =
       result.request.effect.triggers.contains(.mutation)
@@ -536,6 +560,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
       changesModels.removeValue(forKey: paneID)?.cancel()
       visibleChangesPaneIDs.remove(paneID)
       pendingChangesFileActivations.removeValue(forKey: paneID)
+      pendingCapturedUserReadIntents.removeValue(forKey: paneID)
     }
     await reconcileChangesDemands()
     await runtimeStore.reconcile(livePaneIDs: Set(livePaneIDs.map(\.rawValue)))

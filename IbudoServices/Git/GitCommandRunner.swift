@@ -1,6 +1,6 @@
+import Darwin
 import Foundation
 import IbudoCore
-import Darwin
 
 public struct GitCommandRequest: Sendable, Equatable {
   public let repoRoot: String
@@ -41,6 +41,7 @@ public struct GitCommandResult: Sendable, Equatable {
   public let stderrTruncated: Bool
   public let timedOut: Bool
   public let cancelled: Bool
+  public let didStart: Bool
   public let stdoutPreview: String
   public let stderrPreview: String
 
@@ -57,6 +58,7 @@ public struct GitCommandResult: Sendable, Equatable {
     stderrTruncated: Bool = false,
     timedOut: Bool = false,
     cancelled: Bool = false,
+    didStart: Bool = true,
     stdoutPreview: String = "",
     stderrPreview: String = ""
   ) {
@@ -68,6 +70,7 @@ public struct GitCommandResult: Sendable, Equatable {
     self.stderrTruncated = stderrTruncated
     self.timedOut = timedOut
     self.cancelled = cancelled
+    self.didStart = didStart
     self.stdoutPreview = stdoutPreview
     self.stderrPreview = stderrPreview
   }
@@ -151,6 +154,7 @@ public struct GitProcessExecutionResult: Sendable, Equatable {
   public let exitCode: Int32
   public let timedOut: Bool
   public let cancelled: Bool
+  public let didStart: Bool
   public let stdoutTruncated: Bool
   public let stderrTruncated: Bool
 
@@ -160,6 +164,7 @@ public struct GitProcessExecutionResult: Sendable, Equatable {
     exitCode: Int32,
     timedOut: Bool,
     cancelled: Bool = false,
+    didStart: Bool = true,
     stdoutTruncated: Bool = false,
     stderrTruncated: Bool = false
   ) {
@@ -168,6 +173,7 @@ public struct GitProcessExecutionResult: Sendable, Equatable {
     self.exitCode = exitCode
     self.timedOut = timedOut
     self.cancelled = cancelled
+    self.didStart = didStart
     self.stdoutTruncated = stdoutTruncated
     self.stderrTruncated = stderrTruncated
   }
@@ -215,14 +221,17 @@ public final class GitProcessCommandRunner: GitCommandRunning, @unchecked Sendab
       stderrTruncated: processResult.stderrTruncated || boundedStderr.truncated,
       timedOut: processResult.timedOut,
       cancelled: processResult.cancelled,
+      didStart: processResult.didStart,
       stdoutPreview: Self.preview(boundedStdout.data, secrets: secrets),
       stderrPreview: Self.preview(boundedStderr.data, secrets: secrets)
     )
   }
 
   private static func machineReadableArguments(for request: GitCommandRequest) -> [String] {
-    ["-C", request.repoRoot, "-c", "color.ui=false", "-c", "core.pager=cat", "-c",
-      "diff.external="] + request.arguments
+    [
+      "-C", request.repoRoot, "-c", "color.ui=false", "-c", "core.pager=cat", "-c",
+      "diff.external=",
+    ] + request.arguments
   }
 
   private static func machineReadableEnvironment(overrides: [String: String]) -> [String: String] {
@@ -291,7 +300,8 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
         stdout: Data(),
         stderr: Data("git executable is unavailable".utf8),
         exitCode: 127,
-        timedOut: false
+        timedOut: false,
+        didStart: false
       )
     }
 
@@ -321,7 +331,8 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
         stdout: Data(),
         stderr: Data("git process failed to start".utf8),
         exitCode: 127,
-        timedOut: false
+        timedOut: false,
+        didStart: false
       )
     }
 

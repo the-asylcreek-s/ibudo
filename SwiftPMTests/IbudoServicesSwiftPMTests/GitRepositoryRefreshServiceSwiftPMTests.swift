@@ -308,6 +308,98 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
   }
 
   @Test
+  func stashRefreshPreservesNewestFirstOrderAndPopulatesRecognizedMetadata() async throws {
+    let repo = try RefreshTemporaryGitRepository()
+    defer { try? repo.remove() }
+    try repo.write("tracked.txt", "older\n")
+    try repo.git(["stash", "push", "-m", "older"])
+    try repo.write("tracked.txt", "newer\n")
+    try repo.git(["stash", "push", "-m", "newer"])
+    let service = GitRepositoryRefreshService(repositoryStore: GitRepositoryStore())
+
+    let outcome = await service.refresh(repoRoot: repo.root.path, slices: [.stash])
+    let stashes = try #require(outcome.snapshot?.stashes)
+
+    #expect(stashes.map(\.ref) == ["stash@{0}", "stash@{1}"])
+    #expect(stashes.map(\.index) == [0, 1])
+    #expect(stashes[0].subject.contains("newer"))
+    #expect(stashes[1].subject.contains("older"))
+    #expect(stashes.allSatisfy { $0.branchName == "main" })
+    #expect(stashes.allSatisfy { $0.createdAt != nil })
+  }
+
+  @Test
+  func historyAndStashRefreshKeepConfiguredBounds() async throws {
+    let repo = try RefreshTemporaryGitRepository()
+    defer { try? repo.remove() }
+    try repo.write("tracked.txt", "second\n")
+    try repo.git(["commit", "-am", "second"])
+    try repo.write("tracked.txt", "older stash\n")
+    try repo.git(["stash", "push", "-m", "older"])
+    try repo.write("tracked.txt", "newer stash\n")
+    try repo.git(["stash", "push", "-m", "newer"])
+    let service = GitRepositoryRefreshService(
+      repositoryStore: GitRepositoryStore(),
+      maxHistoryCount: 1,
+      maxStashCount: 1
+    )
+
+    let outcome = await service.refresh(
+      repoRoot: repo.root.path,
+      slices: [.history, .stash]
+    )
+
+    #expect(outcome.error == nil)
+    #expect(outcome.snapshot?.recentHistory.count == 1)
+    #expect(outcome.snapshot?.stashes.count == 1)
+    #expect(outcome.snapshot?.stashes.first?.ref == "stash@{0}")
+  }
+
+  @Test(arguments: [
+    (
+      GitRepositoryRefreshSlice.history,
+      [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "", "Ada", "",
+        "2026-07-06T10:11:12Z", "subject",
+      ],
+      "git_history_output_truncated"
+    ),
+    (
+      GitRepositoryRefreshSlice.stash,
+      ["stash@{0}", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "subject", ""],
+      "git_stash_output_truncated"
+    ),
+  ])
+  func truncatedMetadataReadRejectsParseablePrefix(
+    slice: GitRepositoryRefreshSlice,
+    fields: [String],
+    diagnosticCode: String
+  ) async {
+    let output = Data((fields.joined(separator: "\0") + "\0").utf8)
+    let runner = FixedGitCommandRunner(
+      result: GitCommandResult(
+        stdout: output,
+        stderr: Data(),
+        exitCode: 0,
+        commandSummary: "git",
+        stdoutTruncated: true
+      )
+    )
+    let store = GitRepositoryStore()
+    let service = GitRepositoryRefreshService(
+      repositoryStore: store,
+      commandRunner: runner
+    )
+
+    let outcome = await service.refresh(repoRoot: "/repo", slices: [slice])
+
+    #expect(outcome.error?.code == .parseFailed)
+    #expect(outcome.error?.diagnosticCode == diagnosticCode)
+    #expect(await store.model(for: "/repo")?.currentSnapshot.recentHistory.isEmpty == true)
+    #expect(await store.model(for: "/repo")?.currentSnapshot.stashes.isEmpty == true)
+  }
+
+  @Test
   func refreshReadsInitializedRepositoryWithNoCommitsAsAvailableEmptyHistory() async throws {
     let repo = try RefreshTemporaryGitRepository(commitInitial: false)
     defer { try? repo.remove() }

@@ -19,6 +19,8 @@ func makeRuntime(
   gitRepositoryCacheLookup: GitFocusedRepoRuntimeCacheLookup? = nil,
   gitRepositoryRefresh: GitFocusedRepoRuntimeRefresher? = nil,
   gitCoordinatedRepositoryRefresh: GitCoordinatedRepositoryRefresher? = nil,
+  gitCapturedDiffAcquisition:
+    ChangesPaneRuntimeDependencies.CapturedDiffAcquisition? = nil,
   gitWatchLayoutResolver:
     (@Sendable (GitRepositoryID, GitRequestID) async throws -> GitRepositoryWatchLayout)? = nil,
   gitWatchStarter:
@@ -29,7 +31,8 @@ func makeRuntime(
   gitUnstageFiles: GitFocusedRepoRuntimeFileBatchMutation? = nil,
   gitStageAll: GitFocusedRepoRuntimeBulkMutation? = nil,
   gitUnstageAll: GitFocusedRepoRuntimeBulkMutation? = nil,
-  gitCommit: GitFocusedRepoRuntimeCommitMutation? = nil
+  gitCommit: GitFocusedRepoRuntimeCommitMutation? = nil,
+  gitStashMutationService: GitStashMutationService? = nil
 ) throws -> IbudoRuntime {
   try RuntimeLaunchBootstrap.runtime(
     configuration: nil,
@@ -42,6 +45,7 @@ func makeRuntime(
     gitRepositoryCacheLookup: gitRepositoryCacheLookup,
     gitRepositoryRefresh: gitRepositoryRefresh,
     gitCoordinatedRepositoryRefresh: gitCoordinatedRepositoryRefresh,
+    gitCapturedDiffAcquisition: gitCapturedDiffAcquisition,
     gitWatchLayoutResolver: gitWatchLayoutResolver,
     gitWatchStarter: gitWatchStarter,
     gitStageFile: gitStageFile,
@@ -50,7 +54,8 @@ func makeRuntime(
     gitUnstageFiles: gitUnstageFiles,
     gitStageAll: gitStageAll,
     gitUnstageAll: gitUnstageAll,
-    gitCommit: gitCommit
+    gitCommit: gitCommit,
+    gitStashMutationService: gitStashMutationService
   )
 }
 

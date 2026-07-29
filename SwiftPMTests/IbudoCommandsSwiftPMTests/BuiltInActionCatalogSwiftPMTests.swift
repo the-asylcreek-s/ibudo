@@ -47,6 +47,12 @@ struct BuiltInActionCatalogSwiftPMTests {
     expectTrue(registeredActionIDs.contains("git.stage_folder"))
     expectTrue(registeredActionIDs.contains("git.unstage_folder"))
     expectTrue(registeredActionIDs.contains("git.commit"))
+    expectTrue(registeredActionIDs.contains("git.open_commit_diff"))
+    expectTrue(registeredActionIDs.contains("git.open_stash_diff"))
+    expectTrue(registeredActionIDs.contains("git.create_stash"))
+    expectTrue(registeredActionIDs.contains("git.apply_stash"))
+    expectTrue(registeredActionIDs.contains("git.pop_stash"))
+    expectTrue(registeredActionIDs.contains("git.drop_stash"))
     for actionID in [
       "git.changes.refresh",
       "git.changes.select_file",
@@ -64,6 +70,43 @@ struct BuiltInActionCatalogSwiftPMTests {
     }
     expectTrue(registeredActionIDs.allSatisfy { !$0.rawValue.contains("hunk_stage") })
     expectTrue(registeredActionIDs.allSatisfy { !$0.rawValue.contains("hunk_unstage") })
+  }
+
+  @Test
+  func nativeHistoryAndStashActionsHaveTypedPayloadsAndEffects() throws {
+    let registry = try ActionRegistry.builtIns()
+    let openCommit = try #require(registry.descriptor(for: "git.open_commit_diff"))
+    let openStash = try #require(registry.descriptor(for: "git.open_stash_diff"))
+    let create = try #require(registry.descriptor(for: "git.create_stash"))
+    let apply = try #require(registry.descriptor(for: "git.apply_stash"))
+    let pop = try #require(registry.descriptor(for: "git.pop_stash"))
+    let drop = try #require(registry.descriptor(for: "git.drop_stash"))
+
+    for descriptor in [openCommit, openStash] {
+      expectEqual(descriptor.context, .gitPanel)
+      expectEqual(descriptor.payloadSchema.fields, ["target_id": ActionPayloadField(.string)])
+      expectEqual(descriptor.sideEffects, [.mutatesSession])
+      expectTrue(descriptor.recordsActivity)
+      expectTrue(descriptor.asyncHandler != nil)
+    }
+
+    expectEqual(
+      create.payloadSchema.fields,
+      [
+        "target": ActionPayloadField(.string),
+        "message": ActionPayloadField(.string, required: false),
+      ])
+    for descriptor in [create, apply, pop, drop] {
+      expectEqual(descriptor.context, .gitPanel)
+      expectEqual(descriptor.sideEffects, [.mutatesExternalState])
+      expectTrue(descriptor.recordsActivity)
+      expectTrue(descriptor.asyncHandler != nil)
+      expectFalse(descriptor.requiresConfirmation)
+      expectEqual(descriptor.confirmationPrompt, nil)
+    }
+    for descriptor in [apply, pop, drop] {
+      expectEqual(descriptor.payloadSchema.fields, ["target_id": ActionPayloadField(.string)])
+    }
   }
 
   @Test

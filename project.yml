@@ -486,6 +486,8 @@ targets:
           - DiffRendererTreesWebKitTests.swift
           - RuntimeLaunchBootstrapGitChangesIdentityTests.swift
           - RuntimeLaunchBootstrapGitSSHPrivacyTests.swift
+          - RuntimeLaunchBootstrapCapturedChangesPaneTests.swift
+          - RuntimeLaunchBootstrapChangesPaneTestSupport.swift
           - RuntimeLaunchBootstrapChangesPaneTests.swift
           - RuntimeLaunchBootstrapChangesPaneTests+Diagnostics.swift
           - RuntimeLaunchBootstrapChangesPaneTests+Loading.swift
@@ -528,6 +530,7 @@ targets:
           - LocalControlEndpointTests+TmuxLifecycle.swift
           - LocalPortScannerEnvironmentTests.swift
           - GitPanelViewTests.swift
+          - GitPanelViewTests+HistoryStash.swift
           - NativeShortcutBridgeTests.swift
           - PaneRuntime/WorkspaceTabActionContextTests.swift
           - RuntimeLaunchBootstrapTests.swift
@@ -550,6 +553,12 @@ targets:
           - RuntimeLaunchBootstrapGitContextTests.swift
           - RuntimeLaunchBootstrapGitContextTests+MutationsAndCommit.swift
           - RuntimeLaunchBootstrapGitContextTests+RefreshAndPanel.swift
+          - RuntimeLaunchBootstrapGitContextTests+CapturedChanges.swift
+          - RuntimeLaunchBootstrapGitContextTests+StashProjection.swift
+          - RuntimeLaunchBootstrapGitContextTests+CapturedReadEvidence.swift
+          - RuntimeLaunchBootstrapGitContextTests+StashOwnership.swift
+          - RuntimeLaunchBootstrapGitContextTests+ConfirmationRefresh.swift
+          - RuntimeLaunchBootstrapGitContextTests+StashNotificationRace.swift
           - RuntimeLaunchBootstrapGitContextTests+StaleResultsAndFailures.swift
           - RuntimeLaunchBootstrapGitContextTests+Support.swift
           - RuntimeLaunchBootstrapGitRefreshRuntimeTests.swift
@@ -721,6 +730,7 @@ targets:
       - IbudoTests/FileTreePanelViewTests.swift
       - IbudoTests/FileTreePanelViewTests+Search.swift
       - IbudoTests/GitPanelViewTests.swift
+      - IbudoTests/GitPanelViewTests+HistoryStash.swift
       - IbudoTests/GitFoundationProcessExecutorEnvironmentTests.swift
       - IbudoTests/LocalControlEndpointTests.swift
       - IbudoTests/LocalControlEndpointTests+ActionRouting.swift
@@ -755,12 +765,20 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitSSHPrivacyTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+MutationsAndCommit.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+RefreshAndPanel.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitContextTests+CapturedChanges.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitContextTests+StashProjection.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitContextTests+CapturedReadEvidence.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitContextTests+StashOwnership.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitContextTests+ConfirmationRefresh.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitContextTests+StashNotificationRace.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+StaleResultsAndFailures.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+Support.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRefreshRuntimeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRefreshRuntimeTests+Diagnostics.swift
       - IbudoTests/RuntimeLaunchBootstrapGitMutationLifetimeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitChangesIdentityTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapCapturedChangesPaneTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapChangesPaneTestSupport.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Diagnostics.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Loading.swift

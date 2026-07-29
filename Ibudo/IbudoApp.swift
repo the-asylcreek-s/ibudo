@@ -470,6 +470,15 @@ struct IbudoApp: App {
             )
           }
           let context = currentActionContext()
+          if let result = dispatchGitPanelActionIfAsync(
+            request,
+            context: context,
+            runtime: runtime,
+            tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
+            refresh: { workspaceTabActionContextProjection?.refresh() }
+          ) {
+            return result
+          }
           let result = runtime.commandRoutingRuntime
             .dispatchSuppressingActionMediatedObservations(request) {
               RuntimeLaunchBootstrap.dispatchWithTrace(

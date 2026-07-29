@@ -97,6 +97,70 @@ extension WorkspaceTabStoreSwiftPMTests {
     )
   }
 
+  @Test func reusesOnlyExactCapturedSourceIdentity() throws {
+    let store = WorkspaceTabStore(
+      idGenerator: .deterministic(prefix: "tab"),
+      paneContentIDGenerator: .deterministic(prefix: "pane"),
+      defaultTerminalCWD: "/workspace"
+    )
+    func context(_ source: CapturedDiffSource) -> ChangesPaneContext {
+      ChangesPaneContext(
+        repoRoot: "/workspace/project",
+        sourceWorkspaceID: "workspace-1",
+        sourceWorkspaceTabID: "tab-1",
+        sourcePaneContentID: "pane-1",
+        capturedSource: source
+      )
+    }
+    let objectID = try GitObjectID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    guard case .created(let commitPane) = store.createOrFocusChangesPane(
+      context: context(.commit(objectID: objectID))
+    ) else {
+      Issue.record("Expected commit pane")
+      return
+    }
+
+    #expect(
+      store.createOrFocusChangesPane(context: context(.commit(objectID: objectID)))
+        == .focusedExisting(commitPane)
+    )
+    guard case .created(let stashPane) = store.createOrFocusChangesPane(
+      context: context(.stash(ref: "stash@{0}", objectID: objectID))
+    ) else {
+      Issue.record("Expected distinct stash pane")
+      return
+    }
+    #expect(stashPane != commitPane)
+    #expect(
+      store.createOrFocusChangesPane(
+        context: context(.stash(ref: "stash@{8}", objectID: objectID))
+      ) == .focusedExisting(stashPane)
+    )
+    #expect(
+      store.selectedTab?.paneContents.first { $0.id == stashPane }?
+        .changesContext?.capturedSource
+        == .stash(ref: "stash@{8}", objectID: objectID)
+    )
+    guard case .created(let otherCommitPane) = store.createOrFocusChangesPane(
+      context: context(
+        .commit(
+          objectID: try GitObjectID("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+        )
+      )
+    ) else {
+      Issue.record("Expected distinct commit pane")
+      return
+    }
+    #expect(otherCommitPane != commitPane)
+    guard case .created(let workingTreePane) = store.createOrFocusChangesPane(
+      context: context(.workingTree(.workingTree))
+    ) else {
+      Issue.record("Expected distinct working-tree pane")
+      return
+    }
+    #expect(workingTreePane != commitPane)
+  }
+
   @Test func refusesChangesPaneCreationWithoutResolvedRepoContext() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
 

@@ -177,6 +177,26 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     XCTAssertNil(runtime.currentActionContext().repo)
     let paths = await resolver.paths()
     XCTAssertEqual(paths, [])
+    for request in [
+      ActionRequest(id: "git.open_commit_diff", payload: ["target_id": .string("opaque")]),
+      ActionRequest(id: "git.open_stash_diff", payload: ["target_id": .string("opaque")]),
+      ActionRequest(
+        id: "git.create_stash",
+        payload: ["target": .string(GitStashCreateTarget.tracked.rawValue)]
+      ),
+      ActionRequest(id: "git.apply_stash", payload: ["target_id": .string("opaque")]),
+      ActionRequest(id: "git.pop_stash", payload: ["target_id": .string("opaque")]),
+      ActionRequest(id: "git.drop_stash", payload: ["target_id": .string("opaque")]),
+    ] {
+      let result = try await runtime.actionDispatcher.dispatchAsync(
+        request,
+        context: runtime.currentActionContext()
+      )
+      XCTAssertEqual(
+        result,
+        .unavailable(GitActionHandlers.missingResolvedRepo())
+      )
+    }
   }
 
   func testOpenChangesActionCreatesCapturedChangesPaneFromResolvedRepo() async throws {

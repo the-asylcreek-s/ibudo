@@ -26,7 +26,7 @@ struct ChangesPaneInlineFailure: Equatable {
 final class ChangesPaneRuntimeModel: ObservableObject {
   @Published private(set) var context: ChangesPaneContext
   @Published var presentationState: ChangesPanePresentationState = .loading
-  @Published private(set) var lastSafeDocument: DiffDocument?
+  @Published var lastSafeDocument: DiffDocument?
   @Published var inlineFailure: ChangesPaneInlineFailure?
   @Published private(set) var hostView: NSView?
   @Published var generation = 0
@@ -39,7 +39,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   let capturedRepositoryID: GitRepositoryID
   let dependencies: ChangesPaneRuntimeDependencies
   private let contextDidChange: @MainActor (ChangesPaneContext) -> Void
-  private var currentSnapshot: GitChangesDiffSnapshot?
+  var currentSnapshot: GitChangesDiffSnapshot?
   var baseSnapshot: GitChangesDiffSnapshot?
   var refreshTask: Task<Void, Never>?
   var fileActivationTask: Task<Void, Never>?
@@ -53,6 +53,9 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   var pendingFileUpdateTasks: [String: Task<Void, Never>] = [:]
   var requestID: GitRequestID?
   var presentedRequestID: GitRequestID?
+  var presentedCapturedProjectionIdentity: DiffRendererIdentity?
+  var presentedCapturedSourceIdentity: CapturedDiffSourceIdentity?
+  var presentedCapturedAcquisitionGeneration: Int?
   private var stateObservation: DiffRendererRuntimeStateObservation?
   var hasLoaded = false
   var isClosed = false
@@ -62,12 +65,19 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   private var latestFilterRevision = 0
   private var latestSourceModeRevision = 0
   private var latestVisibilityRevision = 0
+  var pendingCapturedUserReadIntent: CapturedChangesUserReadIntent?
   let opaqueRepositoryID: String
+
+  var isWorkingTreeSource: Bool {
+    if case .workingTree = context.capturedSource { return true }
+    return false
+  }
 
   init(
     paneContentID: PaneContentID,
     capturedContext: ChangesPaneContext,
     handle: DiffRendererRuntimeHandle,
+    initialUserReadIntent: CapturedChangesUserReadIntent? = nil,
     dependencies: ChangesPaneRuntimeDependencies,
     contextDidChange: @escaping @MainActor (ChangesPaneContext) -> Void = { _ in }
   ) {
@@ -78,6 +88,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     opaqueRepositoryID = ChangesPaneProjectionBuilder.opaqueRepositoryID(
       for: capturedContext.repoRoot)
     self.handle = handle
+    pendingCapturedUserReadIntent = initialUserReadIntent
     self.dependencies = dependencies
     self.contextDidChange = contextDidChange
     hostView = handle.hostView
@@ -92,14 +103,15 @@ final class ChangesPaneRuntimeModel: ObservableObject {
 
   func applyPersistedIntent(_ updated: ChangesPaneContext) {
     guard updated.repoRoot == capturedRepoRoot,
-      updated.repositoryID == capturedRepositoryID
+      updated.repositoryID == capturedRepositoryID,
+      updated.capturedSource.hasSameStableIdentity(as: context.capturedSource)
     else { return }
     if updated.diffMode != context.diffMode {
       selectMode(updated.diffMode)
       return
     }
     let fileRailChanged = updated.fileRailState != context.fileRailState
-    var next = context
+    var next = contextWithUpdatedCapturedDescriptor(from: updated)
     if updated.selectedFile != context.selectedFile {
       next = next.replacingSelectedFile(updated.selectedFile)
       if let selectedFile = updated.selectedFile,
@@ -151,7 +163,8 @@ final class ChangesPaneRuntimeModel: ObservableObject {
 
   @discardableResult
   func invokeFileAction(_ actionID: DiffOpaqueActionID) -> Bool {
-    guard let action = currentSnapshot?.fileActionsByID[actionID],
+    guard isWorkingTreeSource,
+      let action = currentSnapshot?.fileActionsByID[actionID],
       action.repoRoot == capturedRepoRoot,
       action.paneContentID == paneContentID,
       action.documentID == lastSafeDocument?.documentID,
@@ -338,9 +351,10 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   func isActionAvailable(_ kind: ChangesPaneActionKind) -> Bool {
     guard !isClosed else { return false }
     switch kind {
-    case .refresh, .selectUnstagedMode, .selectStagedMode,
-      .toggleFileRail:
+    case .refresh, .toggleFileRail:
       return true
+    case .selectUnstagedMode, .selectStagedMode:
+      return isWorkingTreeSource
     case .selectFile:
       return currentSnapshot?.document.fileRail?.rows.isEmpty == false
     case .stageSelectedFile:
@@ -375,6 +389,9 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     baseSnapshot = nil
     requestID = nil
     presentedRequestID = nil
+    presentedCapturedProjectionIdentity = nil
+    presentedCapturedSourceIdentity = nil
+    presentedCapturedAcquisitionGeneration = nil
     handle.cancelDocumentRequest()
     stateObservation?.cancel()
     stateObservation = nil
@@ -611,16 +628,8 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     }
   }
 
-  private func owns(identity: DiffRendererIdentity) -> Bool {
-    !isClosed
-      && identity.paneID == paneContentID.rawValue
-      && identity.requestID == presentedRequestID?.rawValue
-      && identity.documentID == lastSafeDocument?.documentID
-      && identity.generation == lastSafeDocument?.generation
-  }
-
-  private func ownsPresentation(identity: DiffRendererIdentity) -> Bool {
-    !isClosed
+  func owns(identity: DiffRendererIdentity) -> Bool {
+    return !isClosed
       && identity.paneID == paneContentID.rawValue
       && identity.requestID == presentedRequestID?.rawValue
       && identity.documentID == lastSafeDocument?.documentID
@@ -761,7 +770,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     }
   }
 
-  private func reconcileSelection(oldPaths: [String], newPaths: [String]) {
+  func reconcileSelection(oldPaths: [String], newPaths: [String]) {
     guard let selection = context.selectedFile, !newPaths.contains(selection) else { return }
     guard let oldIndex = oldPaths.firstIndex(of: selection) else {
       updateContext(context.replacingSelectedFile(nil))
@@ -779,7 +788,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     contextDidChange(context)
   }
 
-  private func deliverPendingFileActivation() {
+  func deliverPendingFileActivation() {
     guard fileActivationTask == nil,
       let path = pendingFileActivations.first,
       let document = lastSafeDocument,
@@ -806,7 +815,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     }
   }
 
-  private func restoreHints(for document: DiffDocument) -> DiffRestoreHints? {
+  func restoreHints(for document: DiffDocument) -> DiffRestoreHints? {
     DiffRestoreHintValidator.hints(from: context.rendererRestoreState, in: document)
   }
 
@@ -899,8 +908,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     projectPendingFileOperations(render: render)
   }
 
-  private func applyingPaneRailState(to snapshot: GitChangesDiffSnapshot) -> GitChangesDiffSnapshot
-  {
+  func applyingPaneRailState(to snapshot: GitChangesDiffSnapshot) -> GitChangesDiffSnapshot {
     guard let rail = snapshot.document.fileRail,
       let updatedRail = try? DiffFileRailSnapshot(
         rows: rail.rows,
@@ -984,17 +992,4 @@ final class ChangesPaneRuntimeModel: ObservableObject {
 
 private enum ChangesPaneRuntimeError: Error {
   case unavailableRepository
-}
-
-enum ChangesPaneRefreshTrigger {
-  case automaticRestore
-  case userAction
-  case mutation
-
-  var recordsFailureActivity: Bool {
-    switch self {
-    case .automaticRestore: false
-    case .userAction, .mutation: true
-    }
-  }
 }

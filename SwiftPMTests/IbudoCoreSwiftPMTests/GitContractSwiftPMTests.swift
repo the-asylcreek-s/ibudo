@@ -54,7 +54,7 @@ struct GitContractSwiftPMTests {
   }
 
   @Test
-  func repositorySnapshotModelsBranchWorkingTreeHistoryStashCacheAndPendingOperations() {
+  func repositorySnapshotModelsBranchWorkingTreeHistoryStashCacheAndPendingOperations() throws {
     let updatedAt = Date(timeIntervalSince1970: 1_780_000_000)
     let changedFile = GitChangedFile(
       path: "Sources/App.swift",
@@ -83,7 +83,7 @@ struct GitContractSwiftPMTests {
       ),
       recentHistory: [
         GitHistoryEntry(
-          hash: "abcdef123456",
+          objectID: try GitObjectID("abcdef123456abcdef123456abcdef123456abcd"),
           parents: ["123456abcdef"],
           shortHash: "abcdef1",
           authorName: "A",
@@ -96,7 +96,7 @@ struct GitContractSwiftPMTests {
         GitStashEntry(
           ref: "stash@{0}",
           index: 0,
-          hash: "fedcba654321",
+          objectID: try GitObjectID("fedcba654321fedcba654321fedcba654321fedc"),
           subject: "WIP on main",
           branchName: "main",
           createdAt: updatedAt
@@ -130,7 +130,7 @@ struct GitContractSwiftPMTests {
     #expect(changedFile.bucket == .partiallyStaged)
     #expect(changedFile.partiallyStaged)
     #expect(changedFile.conflict?.kind == .bothModified)
-    #expect(snapshot.recentHistory.first?.hash == "abcdef123456")
+    #expect(snapshot.recentHistory.first?.hash == "abcdef123456abcdef123456abcdef123456abcd")
     #expect(snapshot.recentHistory.first?.parents == ["123456abcdef"])
     #expect(snapshot.recentHistory.first?.shortHash == "abcdef1")
     #expect(snapshot.recentHistory.first?.authorName == "A")
@@ -139,7 +139,7 @@ struct GitContractSwiftPMTests {
     #expect(snapshot.recentHistory.first?.subject == "Add core git contracts")
     #expect(snapshot.stashes.first?.ref == "stash@{0}")
     #expect(snapshot.stashes.first?.index == 0)
-    #expect(snapshot.stashes.first?.hash == "fedcba654321")
+    #expect(snapshot.stashes.first?.hash == "fedcba654321fedcba654321fedcba654321fedc")
     #expect(snapshot.stashes.first?.subject == "WIP on main")
     #expect(snapshot.availability.state == .available)
     #expect(snapshot.cacheFreshness?.isStale(at: updatedAt.addingTimeInterval(31)) == true)

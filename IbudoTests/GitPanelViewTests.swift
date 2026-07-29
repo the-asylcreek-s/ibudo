@@ -329,25 +329,41 @@ final class GitPanelViewTests: XCTestCase {
             ],
             recentHistory: [
               GitHistoryEntry(
-                hash: "abc123def456",
+                objectID: try GitObjectID(
+                  "abc123def456abc123def456abc123def456abcd"
+                ),
                 shortHash: "abc123d",
                 authorName: "A",
                 subject: "Tighten Git context"
               ),
               GitHistoryEntry(
-                hash: "def456abc123",
+                objectID: try GitObjectID(
+                  "def456abc123def456abc123def456abc123def4"
+                ),
                 shortHash: "def456a",
                 authorName: "B",
                 subject: "Add sidebar"
               ),
             ],
             stashes: [
-              GitStashEntry(ref: "stash@{0}", index: 0, subject: "WIP panel", branchName: "main")
+              GitStashEntry(
+                ref: "stash@{0}",
+                index: 0,
+                objectID: try GitObjectID(
+                  "fedcba654321fedcba654321fedcba654321fedc"
+                ),
+                subject: "WIP panel",
+                branchName: "main"
+              )
             ]
           )
         )
       ),
-      transient: GitPanelTransientState(commitDraft: "  Commit sidebar  ")
+      transient: GitPanelTransientState(
+        commitDraft: "  Commit sidebar  ",
+        historyTargetIDs: ["commit-1", "commit-2"],
+        stashTargetIDs: ["stash-1"]
+      )
     )
 
     XCTAssertEqual(model.title, "ibudo")
@@ -369,7 +385,7 @@ final class GitPanelViewTests: XCTestCase {
     XCTAssertTrue(model.isCommitEnabled)
     XCTAssertTrue(model.visibleText.contains("Tighten Git context"))
     XCTAssertTrue(model.visibleText.contains("abc123d"))
-    XCTAssertTrue(model.visibleText.contains("1 stash"))
+    XCTAssertTrue(model.visibleText.contains("stash@{0}"))
     XCTAssertTrue(model.visibleText.contains("WIP panel"))
     XCTAssertTrue(model.visibleText.contains("Create PR"))
     XCTAssertTrue(model.visibleText.contains("Unavailable"))
@@ -592,10 +608,23 @@ final class GitPanelViewTests: XCTestCase {
               )
             ],
             recentHistory: [
-              GitHistoryEntry(hash: "abc123", authorName: "A", subject: "Cached commit")
+              GitHistoryEntry(
+                objectID: try GitObjectID(
+                  "abc123abc123abc123abc123abc123abc123abc1"
+                ),
+                authorName: "A",
+                subject: "Cached commit"
+              )
             ],
             stashes: [
-              GitStashEntry(ref: "stash@{0}", index: 0, subject: "Cached stash")
+              GitStashEntry(
+                ref: "stash@{0}",
+                index: 0,
+                objectID: try GitObjectID(
+                  "fedcbaabcdefedcbaabcdefedcbaabcdefedcbaa"
+                ),
+                subject: "Cached stash"
+              )
             ]
           )
         )
@@ -609,7 +638,9 @@ final class GitPanelViewTests: XCTestCase {
         isRetargeting: true,
         workingTreeRefreshPhase: .revalidating,
         historyRefreshPhase: .failed,
-        stashRefreshPhase: .revalidating
+        stashRefreshPhase: .revalidating,
+        historyTargetIDs: ["commit-1"],
+        stashTargetIDs: ["stash-1"]
       )
     )
 
