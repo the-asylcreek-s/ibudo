@@ -562,7 +562,7 @@ public final class FocusTransitionCoordinator {
     windowHasModalSurface: Bool
   ) -> ShortcutRouteContext {
     var actionContext =
-      event.window.flatMap(AppShellRouteContextProvider.actionContextForWindow)
+      event.window.flatMap(AppShellRouteContextProvider.actionContext(for:))
       ?? currentActionContext()
     actionContext.focusedWindowID = focusedWindowID
     let firstResponderIsNativeTextInput = FocusResponderAdapter.isNativeTextInput(firstResponder)

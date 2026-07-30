@@ -127,7 +127,13 @@ final class GitRefreshCoordinator {
       let updatedDemands = Dictionary(
         uniqueKeysWithValues: repositoryDemands.map { ($0.id, $0) }
       )
-      let updatedPresentedSlices = presentedSlices[repositoryID] ?? [.workingTree]
+      let followsSidebar = repositoryDemands.contains {
+        if case .sidebar = $0.source { return true }
+        return false
+      }
+      let updatedPresentedSlices = (presentedSlices[repositoryID] ?? [.workingTree]).union(
+        followsSidebar ? [.branch, .workingTree] : []
+      )
       let previousReceipts = Self.receipts(in: runtime.demands.values)
       let updatedReceipts = Self.receipts(in: updatedDemands.values)
       invalidatedReceipts[repositoryID, default: []].formUnion(
@@ -672,11 +678,16 @@ final class GitRefreshCoordinator {
     _ effect: GitRepositoryRefreshEffect,
     repositoryID: GitRepositoryID
   ) -> GitRepositoryRefreshEffect {
-    let presented = repositories[repositoryID]?.presentedSlices ?? []
+    let runtime = repositories[repositoryID]
+    var repositorySlices = effect.repositorySlices
+    if allowsWatcherBranchAcquisition(repositoryID) == false {
+      repositorySlices.remove(.branch)
+    }
+    repositorySlices.formUnion(
+      effect.materializedSliceCandidates.intersection(runtime?.presentedSlices ?? [])
+    )
     return GitRepositoryRefreshEffect(
-      repositorySlices: effect.repositorySlices.union(
-        effect.materializedSliceCandidates.intersection(presented)
-      ),
+      repositorySlices: repositorySlices,
       invalidatedSlices: effect.invalidatedSlices,
       invalidatesActiveDiffs: effect.invalidatesActiveDiffs,
       operationIDs: effect.operationIDs,
@@ -684,6 +695,13 @@ final class GitRefreshCoordinator {
       eventCount: effect.eventCount,
       requestCount: effect.requestCount
     )
+  }
+
+  func allowsWatcherBranchAcquisition(_ repositoryID: GitRepositoryID) -> Bool {
+    repositories[GitRepositoryID(root: repositoryID.root)]?.demands.values.contains {
+      if case .sidebar = $0.source { return true }
+      return false
+    } ?? false
   }
 }
 

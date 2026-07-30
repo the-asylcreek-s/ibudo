@@ -46,6 +46,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       RepoActionContext(
         root: canonicalPath(repo),
         branch: "main",
+        contextGeneration: context.contextGeneration,
         hasStagedChanges: true
       )
     )
@@ -175,6 +176,197 @@ extension RuntimeLaunchBootstrapGitContextTests {
       "Sources/App.swift")
     let refreshRequests = await refresher.requests()
     XCTAssertEqual(refreshRequests.count, 2)
+  }
+
+  func testFollowedGitPanelManualRefreshRequestsAndPublishesBranchAndWorkingTree() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let traceLines = InMemoryTraceLineSink()
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repo.path,
+      lineSink: traceLines.enqueue
+    )
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "workspace_tab.toggle_git_sidebar"),
+        context: runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.toggle_git_sidebar"))
+    )
+    let initialRefreshPublished = await waitUntilGitContext {
+      runtime.gitFocusedRepoRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?
+        .repositoryModel?.branchRefresh.hasSuccessfulValue == true
+    }
+    XCTAssertTrue(initialRefreshPublished)
+    let model = try focusedGitModel(in: runtime)
+    let initialBranchGeneration = try XCTUnwrap(
+      model.repositoryModel?.branchRefresh.refreshGeneration
+    )
+    let traceStart = traceLines.lines.count
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "git.refresh"),
+        context: runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "git.refresh"))
+    )
+
+    let manualRefreshPublished = await waitUntilGitContext {
+      let manualLines = traceLines.lines.dropFirst(traceStart)
+      return model.repositoryModel?.branchRefresh.refreshGeneration ?? -1
+        > initialBranchGeneration
+        && manualLines.contains {
+          $0.contains("\"name\":\"git.refresh.completed\"")
+            && $0.contains("\"refresh.slices\":\"branch,working_tree\"")
+        }
+    }
+    XCTAssertTrue(manualRefreshPublished)
+    let manualLines = traceLines.lines.dropFirst(traceStart)
+    for traceName in [
+      "git.sidebar.slice_refresh_started",
+      "git.refresh.requested",
+      "git.refresh.started",
+      "git.refresh.completed",
+    ] {
+      XCTAssertTrue(
+        manualLines.contains {
+          $0.contains("\"name\":\"\(traceName)\"")
+            && $0.contains("\"refresh.slices\":\"branch,working_tree\"")
+        },
+        "Missing \(traceName) with Branch and Working Tree"
+      )
+    }
+    XCTAssertEqual(model.activeRefreshSlices, [])
+  }
+
+  func testFreshChangesTabManualFullRefreshAcceptsOnlyAcquiredSlices() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let harness = RuntimeGitRefreshHarness()
+    let runtime = try makeCoordinatedRuntime(repositoryURL: repo, harness: harness)
+
+    await runtime.reconcileGitFocusedRepoRuntime()
+    dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
+    let initialRefreshCompleted = await harness.waitForAcquisitionCount(2)
+    XCTAssertTrue(initialRefreshCompleted)
+    let model = try focusedGitModel(in: runtime)
+
+    let acceptance = await model.requestCoordinatedRefresh(
+      effect: GitRefreshRoutingPolicy.manualFullRefreshEffect()
+    )
+    let requestedSlices = await harness.requestedSlices().last
+
+    XCTAssertEqual(requestedSlices, [.branch, .workingTree])
+    XCTAssertTrue(acceptance.accepted)
+    XCTAssertNil(acceptance.diagnosticCode)
+  }
+
+  func testMaterializedManualFullRefreshUsesOneSliceSetAcrossModelAndAcquisition() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let harness = RuntimeGitRefreshHarness()
+    let traceLines = InMemoryTraceLineSink()
+    let runtime = try makeCoordinatedRuntime(
+      repositoryURL: repo,
+      harness: harness,
+      lineSink: traceLines.enqueue
+    )
+
+    await runtime.reconcileGitFocusedRepoRuntime()
+    dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
+    let initialRefreshCompleted = await harness.waitForAcquisitionCount(2)
+    XCTAssertTrue(initialRefreshCompleted)
+    let historyStartCount = await harness.acquisitionCount()
+    runtime.selectGitPanelTab(.history, context: runtime.currentActionContext())
+    let historyRefreshCompleted = await harness.waitForAcquisitionCount(historyStartCount + 1)
+    XCTAssertTrue(historyRefreshCompleted)
+    runtime.selectGitPanelTab(.changes, context: runtime.currentActionContext())
+    let model = try focusedGitModel(in: runtime)
+
+    let acceptance = await model.requestCoordinatedRefresh(
+      effect: GitRefreshRoutingPolicy.manualFullRefreshEffect()
+    )
+    let requestedMaterializedSlices = await harness.requestedSlices().last
+    XCTAssertTrue(acceptance.accepted)
+    XCTAssertEqual(requestedMaterializedSlices, Set(GitRepositoryRefreshSlice.allCases))
+
+    await harness.holdNextAcquisition()
+    let traceStart = traceLines.lines.count
+    let manualStartCount = await harness.acquisitionCount()
+    model.refreshFromUserAction()
+    let manualRefreshStarted = await harness.waitForAcquisitionCount(manualStartCount + 1)
+    XCTAssertTrue(manualRefreshStarted)
+
+    let expectedSlices = Set(GitRepositoryRefreshSlice.allCases)
+    let requestedManualSlices = await harness.requestedSlices().last
+    XCTAssertEqual(model.activeRefreshSlices, expectedSlices)
+    XCTAssertEqual(requestedManualSlices, expectedSlices)
+    XCTAssertTrue(
+      traceLines.lines.dropFirst(traceStart).contains {
+        $0.contains("\"name\":\"git.sidebar.slice_refresh_started\"")
+          && $0.contains("\"refresh.slices\":\"branch,history,stash,working_tree\"")
+      }
+    )
+
+    await harness.releaseHeldAcquisition()
+    let heldAcquisitionFinished = await harness.waitForNoHeldAcquisition()
+    XCTAssertTrue(heldAcquisitionFinished)
+    let refreshFinished = await waitUntilGitContext {
+      model.activeRefreshSlices.isEmpty
+    }
+    XCTAssertTrue(refreshFinished)
+  }
+
+  func testRetargetDuringSliceResolutionRejectsStaleSidebarRefreshState() async throws {
+    let gate = DeferredGitRefreshResolution()
+    let traceLines = InMemoryTraceLineSink()
+    let traceRecorder = RuntimeTraceRecorder(lineSink: traceLines.enqueue)
+    let completion = GitOperationCompletion(refreshDomains: [])
+    let model = GitFocusedRepoRuntimeModel(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      resolver: { path, _ in
+        .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
+      },
+      cacheLookup: { _ in nil },
+      refresher: { _ in
+        fatalError("Legacy refresher should not run")
+      },
+      coordinatedRefresh: { _, effect, _, onResolvedSlices in
+        await gate.suspend()
+        onResolvedSlices(effect.requestedSlices(materializedSlices: []))
+        await gate.markCompleted()
+        return GitFocusedRepoRefreshAcceptance(accepted: true, diagnosticCode: nil)
+      },
+      stageFile: { _ in completion },
+      unstageFile: { _ in completion },
+      stageFiles: { _ in completion },
+      unstageFiles: { _ in completion },
+      stageAll: { _ in completion },
+      unstageAll: { _ in completion },
+      commit: { _ in completion },
+      traceRecorder: traceRecorder,
+      recordActivity: nil
+    )
+
+    _ = await model.retargetAndResolve(gitTarget(localCWD: "/repo-one"))
+    let traceStart = traceLines.lines.count
+    model.refreshFromUserAction()
+    await gate.waitUntilSuspended()
+
+    _ = await model.retargetAndResolve(gitTarget(localCWD: "/repo-two"))
+    await gate.resume()
+    await gate.waitUntilCompleted()
+
+    XCTAssertEqual(model.state.resolvedContext?.repoRoot, "/repo-two")
+    XCTAssertEqual(model.activeRefreshSlices, [])
+    XCTAssertFalse(
+      traceLines.lines.dropFirst(traceStart).contains {
+        $0.contains("\"name\":\"git.sidebar.slice_refresh_started\"")
+      }
+    )
   }
 
   func testHistorySelectionAndManualRefreshRequestOnlyRequiredSlices() async throws {
@@ -443,6 +635,49 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let unstageRequests = await mutations.unstageRequests()
     XCTAssertEqual(stageRequests.map(\.file.path), ["README.md"])
     XCTAssertEqual(unstageRequests, [])
+  }
+
+  private func gitTarget(localCWD: String) -> GitFocusedRepoTarget {
+    GitFocusedRepoTarget(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      sourcePaneContentID: "pane-1",
+      sourcePaneTitle: "Terminal",
+      sourcePaneIndex: 0,
+      localCWD: localCWD,
+      cwdSource: .shellReported,
+      terminalProviderGeneration: 1
+    )
+  }
+}
+
+private actor DeferredGitRefreshResolution {
+  private var continuation: CheckedContinuation<Void, Never>?
+  private var completed = false
+
+  func suspend() async {
+    await withCheckedContinuation { continuation = $0 }
+  }
+
+  func waitUntilSuspended() async {
+    while continuation == nil {
+      await Task.yield()
+    }
+  }
+
+  func resume() {
+    continuation?.resume()
+    continuation = nil
+  }
+
+  func markCompleted() {
+    completed = true
+  }
+
+  func waitUntilCompleted() async {
+    while !completed {
+      await Task.yield()
+    }
   }
 }
 

@@ -6,6 +6,8 @@ public enum GitParseFormat {
   public static let recordSeparator = "\u{1E}"
   public static let historyPrettyFormat = "%H%x00%P%x00%an%x00%ae%x00%aI%x00%s"
   public static let stashPrettyFormat = "%gd%x00%H%x00%gs%x00%aI"
+  public static let branchForEachRefFormat =
+    "%(refname)%00%(objectname)%00%(upstream)%00%(HEAD)%00%(symref)%00%(worktreepath)%00"
 }
 
 public enum GitStatusParser {
@@ -38,29 +40,36 @@ public enum GitHistoryParser {
     maximumCount: Int = 50
   ) -> Result<[GitHistoryEntry], GitContractError> {
     guard let fields = nulFields(data, fieldsPerRecord: 6) else {
-      return .failure(parseFailure(repoRoot: repoRoot, message: "History output is not valid UTF-8."))
+      return .failure(
+        parseFailure(repoRoot: repoRoot, message: "History output is not valid UTF-8."))
     }
     guard !fields.isEmpty else {
       return .success([])
     }
     guard fields.count / 6 <= maximumCount else {
-      return .failure(parseFailure(repoRoot: repoRoot, message: "History output exceeds its bound."))
+      return .failure(
+        parseFailure(repoRoot: repoRoot, message: "History output exceeds its bound."))
     }
 
     var entries: [GitHistoryEntry] = []
     for offset in stride(from: 0, to: fields.count, by: 6) {
       let record = Array(fields[offset..<(offset + 6)])
       guard record[0].isEmpty == false, record[2].isEmpty == false else {
-        return .failure(parseFailure(repoRoot: repoRoot, message: "History record is missing required fields."))
+        return .failure(
+          parseFailure(repoRoot: repoRoot, message: "History record is missing required fields."))
       }
       guard !containsReservedSeparator(record) else {
-        return .failure(parseFailure(repoRoot: repoRoot, message: "History subject contains a reserved separator."))
+        return .failure(
+          parseFailure(
+            repoRoot: repoRoot, message: "History subject contains a reserved separator."))
       }
       guard let authoredAt = parseAuthoredAt(record[4]) else {
-        return .failure(parseFailure(repoRoot: repoRoot, message: "History authored timestamp is malformed."))
+        return .failure(
+          parseFailure(repoRoot: repoRoot, message: "History authored timestamp is malformed."))
       }
       guard let objectID = try? GitObjectID(record[0]) else {
-        return .failure(parseFailure(repoRoot: repoRoot, message: "History object ID is malformed."))
+        return .failure(
+          parseFailure(repoRoot: repoRoot, message: "History object ID is malformed."))
       }
 
       entries.append(
@@ -115,7 +124,8 @@ public enum GitStashParser {
     for offset in stride(from: 0, to: fields.count, by: 4) {
       let record = Array(fields[offset..<(offset + 4)])
       guard !containsReservedSeparator(record) else {
-        return .failure(parseFailure(repoRoot: repoRoot, message: "Stash subject contains a reserved separator."))
+        return .failure(
+          parseFailure(repoRoot: repoRoot, message: "Stash subject contains a reserved separator."))
       }
       guard let index = stashIndex(from: record[0]) else {
         return .failure(parseFailure(repoRoot: repoRoot, message: "Stash ref is malformed."))
@@ -180,6 +190,146 @@ public enum GitStashParser {
   }
 }
 
+public enum GitBranchParser {
+  public static func parseBranches(
+    _ data: Data,
+    repoRoot: String?,
+    configuredRemoteNames: [String] = [],
+    maximumCount: Int = 10_000
+  ) -> Result<[GitBranchEntry], GitContractError> {
+    guard data.isEmpty == false else {
+      return .success([])
+    }
+    guard let records = records(from: data) else {
+      return .failure(parseFailure(repoRoot: repoRoot, message: "Branch output is malformed."))
+    }
+    guard records.count <= maximumCount else {
+      return .failure(parseFailure(repoRoot: repoRoot, message: "Branch output exceeds its bound."))
+    }
+
+    var entries: [GitBranchEntry] = []
+    for record in records {
+      guard let identity = identity(
+        for: record[0],
+        configuredRemoteNames: configuredRemoteNames
+      ),
+        let objectID = try? GitObjectID(record[1]),
+        record[3] == "*" || record[3] == " "
+      else {
+        return .failure(parseFailure(repoRoot: repoRoot, message: "Branch record is malformed."))
+      }
+      if identity.kind == .remoteTracking, record[4].isEmpty == false {
+        continue
+      }
+      entries.append(
+        GitBranchEntry(
+          fullRefName: record[0],
+          displayName: identity.displayName,
+          kind: identity.kind,
+          objectID: objectID,
+          remoteName: identity.remoteName,
+          upstreamFullRefName: record[2].nilIfEmpty,
+          upstreamDisplayName: displayName(for: record[2]),
+          isCurrent: record[3] == "*",
+          checkedOutWorktreePath: record[5].nilIfEmpty
+        )
+      )
+    }
+    return .success(entries)
+  }
+
+  private static func records(from data: Data) -> [[String]]? {
+    var records: [[String]] = []
+    var cursor = data.startIndex
+    while cursor < data.endIndex {
+      var fields: [String] = []
+      for _ in 0..<6 {
+        guard let separator = data[cursor...].firstIndex(of: 0),
+          let field = String(data: data[cursor..<separator], encoding: .utf8)
+        else {
+          return nil
+        }
+        fields.append(field)
+        cursor = data.index(after: separator)
+      }
+      guard cursor < data.endIndex, data[cursor] == 0x0A else {
+        return nil
+      }
+      cursor = data.index(after: cursor)
+      records.append(fields)
+    }
+    return records
+  }
+
+  private static func identity(
+    for fullRefName: String,
+    configuredRemoteNames: [String]
+  ) -> (displayName: String, kind: GitBranchKind, remoteName: String?)? {
+    let localPrefix = "refs/heads/"
+    if fullRefName.hasPrefix(localPrefix) {
+      let name = String(fullRefName.dropFirst(localPrefix.count))
+      return name.isEmpty ? nil : (name, .local, nil)
+    }
+    let remotePrefix = "refs/remotes/"
+    guard fullRefName.hasPrefix(remotePrefix) else {
+      return nil
+    }
+    let name = String(fullRefName.dropFirst(remotePrefix.count))
+    guard let remoteIdentity = remoteIdentity(
+      for: fullRefName,
+      configuredRemoteNames: configuredRemoteNames
+    ) else {
+      return nil
+    }
+    return (name, .remoteTracking, remoteIdentity.remoteName)
+  }
+
+  public static func remoteIdentity(
+    for fullRefName: String,
+    configuredRemoteNames: [String]
+  ) -> (remoteName: String, localName: String)? {
+    let prefix = "refs/remotes/"
+    guard fullRefName.hasPrefix(prefix) else {
+      return nil
+    }
+    let name = String(fullRefName.dropFirst(prefix.count))
+    let matches = Set(configuredRemoteNames).compactMap { remoteName -> String? in
+      let remotePrefix = "\(remoteName)/"
+      guard !remoteName.isEmpty, name.hasPrefix(remotePrefix) else {
+        return nil
+      }
+      let localName = String(name.dropFirst(remotePrefix.count))
+      return localName.isEmpty ? nil : remoteName
+    }
+    guard matches.count == 1, let remoteName = matches.first else {
+      return nil
+    }
+    return (
+      remoteName: remoteName,
+      localName: String(name.dropFirst(remoteName.count + 1))
+    )
+  }
+
+  private static func displayName(for fullRefName: String) -> String? {
+    guard fullRefName.isEmpty == false else {
+      return nil
+    }
+    for prefix in ["refs/heads/", "refs/remotes/"] where fullRefName.hasPrefix(prefix) {
+      return String(fullRefName.dropFirst(prefix.count))
+    }
+    return fullRefName
+  }
+
+  private static func parseFailure(repoRoot: String?, message: String) -> GitContractError {
+    GitErrorClassifier.parseFailure(
+      repoRoot: repoRoot,
+      operationFamily: .branch,
+      diagnosticCode: "git_branch_parse_failed",
+      message: message
+    )
+  }
+}
+
 private func nulFields(_ data: Data, fieldsPerRecord: Int) -> [String]? {
   guard !data.isEmpty else { return [] }
   guard data.last == 0, let string = String(data: data, encoding: .utf8) else {
@@ -191,6 +341,12 @@ private func nulFields(_ data: Data, fieldsPerRecord: Int) -> [String]? {
   fields.removeLast()
   guard fields.count.isMultiple(of: fieldsPerRecord) else { return nil }
   return fields
+}
+
+extension String {
+  fileprivate var nilIfEmpty: String? {
+    isEmpty ? nil : self
+  }
 }
 
 private func containsReservedSeparator(_ fields: [String]) -> Bool {
@@ -297,7 +453,8 @@ private struct GitStatusParseState {
   private func merge(_ left: GitChangedFile, _ right: GitChangedFile) -> GitChangedFile {
     let staged = left.stagedState == .none ? right.stagedState : left.stagedState
     let unstaged = left.unstagedState == .none ? right.unstagedState : left.unstagedState
-    let bucket = staged != .none && unstaged != .none ? GitStatusBucket.partiallyStaged : right.bucket
+    let bucket =
+      staged != .none && unstaged != .none ? GitStatusBucket.partiallyStaged : right.bucket
     return GitChangedFile(
       path: left.path,
       oldPath: left.oldPath ?? right.oldPath,
@@ -312,7 +469,8 @@ private struct GitStatusParseState {
   }
 
   private func ordinaryFile(_ record: String) throws -> GitChangedFile {
-    let fields = record.split(separator: " ", maxSplits: 8, omittingEmptySubsequences: false).map(String.init)
+    let fields = record.split(separator: " ", maxSplits: 8, omittingEmptySubsequences: false).map(
+      String.init)
     guard fields.count == 9, fields[0] == "1", fields[1].count == 2 else {
       throw GitStatusParseError("Ordinary status record is malformed.")
     }
@@ -325,7 +483,8 @@ private struct GitStatusParseState {
   }
 
   private func renamedFile(_ record: String, oldPath: String) throws -> GitChangedFile {
-    let fields = record.split(separator: " ", maxSplits: 9, omittingEmptySubsequences: false).map(String.init)
+    let fields = record.split(separator: " ", maxSplits: 9, omittingEmptySubsequences: false).map(
+      String.init)
     guard fields.count == 10, fields[0] == "2", fields[1].count == 2 else {
       throw GitStatusParseError("Rename status record is malformed.")
     }
@@ -336,7 +495,8 @@ private struct GitStatusParseState {
   }
 
   private func unmergedFile(_ record: String) throws -> GitChangedFile {
-    let fields = record.split(separator: " ", maxSplits: 10, omittingEmptySubsequences: false).map(String.init)
+    let fields = record.split(separator: " ", maxSplits: 10, omittingEmptySubsequences: false).map(
+      String.init)
     guard fields.count == 11, fields[0] == "u", fields[1].count == 2 else {
       throw GitStatusParseError("Unmerged status record is malformed.")
     }
@@ -360,7 +520,8 @@ private struct GitStatusParseState {
     guard record.count > 2 else {
       throw GitStatusParseError("Path-only status record is malformed.")
     }
-    return GitChangedFile(path: String(record.dropFirst(2)), status: status, unstagedState: state, bucket: bucket)
+    return GitChangedFile(
+      path: String(record.dropFirst(2)), status: status, unstagedState: state, bucket: bucket)
   }
 
   private func changedFile(

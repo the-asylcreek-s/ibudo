@@ -64,14 +64,14 @@ public enum GitRefreshRoutingPolicy {
       watcherEffect(repositorySlices: [.workingTree], invalidatesActiveDiffs: true)
     case .headReplacement, .refsChanged:
       watcherEffect(
-        repositorySlices: [.workingTree],
+        repositorySlices: [.branch, .workingTree],
         materializedSliceCandidates: [.history],
         invalidatedSlices: [.history],
         invalidatesActiveDiffs: true
       )
     case .packedRefsChanged:
       watcherEffect(
-        repositorySlices: [.workingTree],
+        repositorySlices: [.branch, .workingTree],
         materializedSliceCandidates: [.history, .stash],
         invalidatedSlices: [.history, .stash],
         invalidatesActiveDiffs: true
@@ -83,7 +83,7 @@ public enum GitRefreshRoutingPolicy {
       )
     case .rootChanged, .droppedDetail, .unknown, .unclassifiable:
       watcherEffect(
-        repositorySlices: [.workingTree],
+        repositorySlices: [.branch, .workingTree],
         materializedSliceCandidates: [.history, .stash],
         invalidatedSlices: [.history, .stash],
         invalidatesActiveDiffs: true
@@ -107,6 +107,11 @@ public enum GitRefreshRoutingPolicy {
       repositorySlices.insert(.workingTree)
       invalidatesActiveDiffs = true
     }
+    if domains.contains(.branch) || domains.contains(.cache) {
+      repositorySlices.insert(.branch)
+      materializedSliceCandidates.insert(.history)
+      invalidatedSlices.insert(.history)
+    }
     if domains.contains(.history) || domains.contains(.cache) {
       materializedSliceCandidates.insert(.history)
       invalidatedSlices.insert(.history)
@@ -124,6 +129,17 @@ public enum GitRefreshRoutingPolicy {
       operationIDs: [operationID],
       operationFamilies: operationFamily.map { [$0] } ?? [],
       triggers: [.mutation],
+      requestCount: 1
+    )
+  }
+
+  public static func manualFullRefreshEffect() -> GitRepositoryRefreshEffect {
+    GitRepositoryRefreshEffect(
+      repositorySlices: [.branch, .workingTree],
+      materializedSliceCandidates: [.history, .stash],
+      invalidatedSlices: [.history, .stash],
+      invalidatesActiveDiffs: true,
+      triggers: [.manual],
       requestCount: 1
     )
   }

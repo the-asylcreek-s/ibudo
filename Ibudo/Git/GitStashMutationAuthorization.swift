@@ -163,8 +163,12 @@ extension GitFocusedRepoRuntimeModel {
   ) async -> GitFocusedRepoRefreshAcceptance {
     if usesCoordinatedRefresh {
       return await requestCoordinatedRefresh(
-        trigger: trigger,
-        slices: slices,
+        effect: GitRepositoryRefreshEffect(
+          repositorySlices: slices,
+          invalidatesActiveDiffs: slices.contains(.workingTree),
+          triggers: [trigger],
+          requestCount: 1
+        ),
         originatingPresentationGeneration: originatingPresentationGeneration,
         originatingReceipt: originatingReceipt
       )

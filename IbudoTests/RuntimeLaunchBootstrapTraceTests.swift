@@ -173,7 +173,7 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     XCTAssertFalse(lines.joined.contains(repoPath))
   }
 
-  func testGitHistoryAndStashActionDispatchSpansOmitAbsoluteRepositoryPath() throws {
+  func testPrivateGitActionDispatchSpansOmitAbsoluteRepositoryPath() throws {
     let commandRouting = try Self.commandRoutingWithUnavailableCopyAction()
     let lines = TraceTestLineSink()
     let repoPath = "/Users/example/private-history-stash-repository"
@@ -184,6 +184,13 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
       "git.apply_stash",
       "git.pop_stash",
       "git.drop_stash",
+      "git.create_branch",
+      "git.open_rename_current_branch_modal",
+      "git.rename_current_branch",
+      "git.open_checkout_remote_branch_modal",
+      "git.checkout_remote_branch",
+      "git.switch_branch",
+      "git.delete_branch",
     ]
     let context = ActionContextSnapshot(repo: RepoActionContext(root: repoPath))
     let tracing = ActionDispatchTraceContext(
@@ -191,18 +198,20 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
       recorder: InMemoryLifecycleRecorder()
     )
 
-    for actionID in actionIDs {
-      _ = RuntimeLaunchBootstrap.dispatchWithTrace(
-        ActionRequest(id: actionID),
-        context: context,
-        runtime: commandRouting,
-        source: "git_panel",
-        tracing: tracing,
-        perform: {
-          .unavailable(
-            ActionUnavailable(reason: "Unavailable", diagnosticCode: "test_unavailable"))
-        }
-      )
+    for source in ["git_panel", "command_palette"] {
+      for actionID in actionIDs {
+        _ = RuntimeLaunchBootstrap.dispatchWithTrace(
+          ActionRequest(id: actionID),
+          context: context,
+          runtime: commandRouting,
+          source: source,
+          tracing: tracing,
+          perform: {
+            .unavailable(
+              ActionUnavailable(reason: "Unavailable", diagnosticCode: "test_unavailable"))
+          }
+        )
+      }
     }
 
     let records = try lines.lines.compactMap { line -> [String: Any]? in
@@ -210,7 +219,7 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
         JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
       return object["name"] as? String == "action.dispatch" ? object : nil
     }
-    XCTAssertEqual(records.count, actionIDs.count)
+    XCTAssertEqual(records.count, actionIDs.count * 2)
     for record in records {
       let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
       XCTAssertNil(attributes["context.repo_path"])

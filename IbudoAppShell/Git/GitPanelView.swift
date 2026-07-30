@@ -1,28 +1,65 @@
+import AppKit
 import IbudoCommands
 import IbudoCore
 import SwiftUI
 
+private final class GitPanelWindowReference {
+  weak var window: NSWindow?
+
+  init(_ window: NSWindow) {
+    self.window = window
+  }
+}
+
+private final class GitPanelBranchButtonReference {
+  weak var button: GitBranchButtonView?
+
+  init(_ button: GitBranchButtonView) {
+    self.button = button
+  }
+}
+
 struct GitPanelView: View {
   let model: GitPanelModel
   let dispatch: (ActionRequest) -> ActionDispatchResult
+  let currentActionContext: () -> ActionContextSnapshot
+  let dispatchBranchAction: GitBranchPickerDispatch
   let updateCommitDraft: (String) -> Void
   let updateInteraction: (GitPanelInteraction) -> Void
 
   init(
     model: GitPanelModel,
     dispatch: @escaping (ActionRequest) -> ActionDispatchResult,
+    currentActionContext: @escaping () -> ActionContextSnapshot = { ActionContextSnapshot() },
+    dispatchBranchAction: @escaping GitBranchPickerDispatch = { _, _, _, completion in
+      completion(
+        .unavailable(
+          ActionUnavailable(
+            reason: "Action dispatch unavailable",
+            diagnosticCode: "dispatch_unavailable"
+          )
+        )
+      )
+    },
     updateCommitDraft: @escaping (String) -> Void = { _ in },
     updateInteraction: @escaping (GitPanelInteraction) -> Void = { _ in }
   ) {
     self.model = model
     self.dispatch = dispatch
+    self.currentActionContext = currentActionContext
+    self.dispatchBranchAction = dispatchBranchAction
     self.updateCommitDraft = updateCommitDraft
     self.updateInteraction = updateInteraction
   }
 
   var body: some View {
     VStack(spacing: 0) {
-      GitPanelHeader(model: model, dispatch: dispatch)
+      GitPanelHeader(
+        model: model,
+        dispatch: dispatch,
+        currentActionContext: currentActionContext,
+        dispatchBranchAction: dispatchBranchAction
+      )
 
       if model.showsCommitControls {
         GitPanelTabs(selectedTab: model.selectedTab) { tab in
@@ -99,6 +136,12 @@ struct GitPanelView: View {
 private struct GitPanelHeader: View {
   let model: GitPanelModel
   let dispatch: (ActionRequest) -> ActionDispatchResult
+  let currentActionContext: () -> ActionContextSnapshot
+  let dispatchBranchAction: GitBranchPickerDispatch
+  @State private var isBranchPickerPresented = false
+  @State private var branchPickerSession: GitBranchPickerSession?
+  @State private var resolvedWindow: GitPanelWindowReference?
+  @State private var branchButton: GitPanelBranchButtonReference?
 
   var body: some View {
     VStack(spacing: 8) {
@@ -155,12 +198,81 @@ private struct GitPanelHeader: View {
       }
 
       HStack(spacing: 8) {
-        HStack(spacing: 7) {
-          if let branchTitle = model.branchTitle {
-            Text(branchTitle)
-              .lineLimit(1)
-              .truncationMode(.middle)
+        GitBranchButton(
+          title: model.branchTitle ?? "Branches",
+          isEnabled: model.branchPicker.repositoryID != nil,
+          resolve: { button in
+            if branchButton?.button !== button {
+              branchButton = GitPanelBranchButtonReference(button)
+            }
+            if let window = button.window, resolvedWindow?.window !== window {
+              resolvedWindow = GitPanelWindowReference(window)
+            }
           }
+        ) {
+          if isBranchPickerPresented {
+            isBranchPickerPresented = false
+            branchPickerSession = nil
+          } else if let identity = model.branchPicker.identity {
+            let context = currentActionContext()
+            guard identity.matches(context) else { return }
+            let focusOrigin: GitPanelFocusOrigin?
+            if let window = resolvedWindow?.window, let button = branchButton?.button {
+              _ = window.makeFirstResponder(button)
+              focusOrigin = GitPanelFocusOrigin(
+                window: window,
+                responder: button
+              )
+            } else {
+              focusOrigin = nil
+            }
+            branchPickerSession = GitBranchPickerSession(
+              identity: identity,
+              context: context,
+              focusOrigin: focusOrigin
+            )
+            isBranchPickerPresented = true
+          }
+        }
+        .fixedSize()
+        .popover(isPresented: $isBranchPickerPresented, arrowEdge: .bottom) {
+          if let branchPickerSession {
+            GitBranchPicker(
+              model: model.branchPicker,
+              session: branchPickerSession,
+              dispatch: dispatchBranchAction,
+              close: {
+                isBranchPickerPresented = false
+                self.branchPickerSession = nil
+              }
+            )
+            .id(branchPickerSession.identity)
+          }
+        }
+        .onChange(of: isBranchPickerPresented) { _, presented in
+          if !presented {
+            branchPickerSession = nil
+          }
+        }
+        .onChange(of: model.branchPicker.identity) { _, identity in
+          if let branchPickerSession,
+            identity != nil,
+            identity != branchPickerSession.identity
+          {
+            isBranchPickerPresented = false
+            self.branchPickerSession = nil
+          } else if identity == nil && !retainsUnavailableBranchPicker {
+            isBranchPickerPresented = false
+            self.branchPickerSession = nil
+          }
+        }
+        .onChange(of: model.branchPicker.state) { _, _ in
+          if model.branchPicker.identity == nil && !retainsUnavailableBranchPicker {
+            isBranchPickerPresented = false
+            branchPickerSession = nil
+          }
+        }
+        HStack(spacing: 7) {
           if model.behindCount > 0 {
             Text("\(model.behindCount)↓")
           }
@@ -187,6 +299,76 @@ private struct GitPanelHeader: View {
       }
     }
     .padding(AppChromeStyle.innerPadding)
+    .background(
+      WindowAccessor { window in
+        resolvedWindow = GitPanelWindowReference(window)
+      }
+    )
+  }
+
+  private var retainsUnavailableBranchPicker: Bool {
+    model.branchPicker.state == .repositoryUnavailable
+      || model.branchPicker.state == .remoteUnavailable
+  }
+}
+
+private struct GitBranchButton: NSViewRepresentable {
+  let title: String
+  let isEnabled: Bool
+  let resolve: (GitBranchButtonView) -> Void
+  let activate: () -> Void
+
+  func makeNSView(context: Context) -> GitBranchButtonView {
+    let button = GitBranchButtonView()
+    configure(button)
+    DispatchQueue.main.async { resolve(button) }
+    return button
+  }
+
+  func updateNSView(_ button: GitBranchButtonView, context: Context) {
+    configure(button)
+  }
+
+  private func configure(_ button: GitBranchButtonView) {
+    button.title = title
+    button.image = NSImage(
+      systemSymbolName: "arrow.trianglehead.branch",
+      accessibilityDescription: nil
+    )
+    button.imagePosition = .imageLeading
+    button.isBordered = false
+    button.isEnabled = isEnabled
+    button.setAccessibilityLabel("Choose Git branch")
+    button.activate = activate
+  }
+}
+
+final class GitBranchButtonView: NSButton {
+  var activate: () -> Void = {}
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    target = self
+    action = #selector(runAction)
+    setButtonType(.momentaryPushIn)
+  }
+
+  required init?(coder: NSCoder) {
+    nil
+  }
+
+  override func keyDown(with event: NSEvent) {
+    if event.charactersIgnoringModifiers == " "
+      || event.charactersIgnoringModifiers == "\r"
+    {
+      performClick(nil)
+      return
+    }
+    super.keyDown(with: event)
+  }
+
+  @objc private func runAction() {
+    activate()
   }
 }
 

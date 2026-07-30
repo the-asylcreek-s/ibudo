@@ -139,12 +139,14 @@ public actor GitRefreshCoalescer {
   public typealias Invalidate =
     @Sendable (Set<GitRepositoryRefreshSlice>, GitRepositoryID) async -> Void
   public typealias BeforeAcquisition = @Sendable (GitRepositoryID) async -> Void
+  public typealias AllowsWatcherBranch = @Sendable (GitRepositoryID) async -> Bool
   public typealias Lifecycle = @Sendable (GitRefreshDiagnostic) async -> Void
   public typealias ClassifyTerminal =
     @Sendable (GitCoalescedRefreshResult) async -> GitRefreshTerminalReceiptPartition
 
   private struct RepositoryState {
     var pendingEffect = GitRepositoryRefreshEffect.none
+    var pendingBranchRequiredWithoutSidebar = false
     var pendingReady = false
     var consumerReceipts: Set<GitRefreshConsumerReceipt> = []
     var createdAt: Date?
@@ -177,6 +179,7 @@ public actor GitRefreshCoalescer {
   private let materializedSlices: MaterializedSlices
   private let invalidate: Invalidate
   private let beforeAcquisition: BeforeAcquisition
+  private let allowsWatcherBranch: AllowsWatcherBranch
   private let acquire: Acquisition
   private let didComplete: Completion
   private let lifecycle: Lifecycle
@@ -190,6 +193,7 @@ public actor GitRefreshCoalescer {
     materializedSlices: MaterializedSlices? = nil,
     invalidate: Invalidate? = nil,
     beforeAcquisition: @escaping BeforeAcquisition = { _ in },
+    allowsWatcherBranch: @escaping AllowsWatcherBranch = { _ in true },
     acquire: @escaping Acquisition,
     didComplete: @escaping Completion = { _ in },
     lifecycle: @escaping Lifecycle = { _ in },
@@ -203,13 +207,16 @@ public actor GitRefreshCoalescer {
     self.repositoryStore = repositoryStore
     self.watcherDelay = watcherDelay
     self.scheduler = scheduler
-    self.materializedSlices = materializedSlices ?? { repositoryID in
-      await repositoryStore.materializedSlices(for: repositoryID.root)
-    }
-    self.invalidate = invalidate ?? { slices, repositoryID in
-      await repositoryStore.invalidate(slices: slices, repoRoot: repositoryID.root)
-    }
+    self.materializedSlices =
+      materializedSlices ?? { repositoryID in
+        await repositoryStore.materializedSlices(for: repositoryID.root)
+      }
+    self.invalidate =
+      invalidate ?? { slices, repositoryID in
+        await repositoryStore.invalidate(slices: slices, repoRoot: repositoryID.root)
+      }
     self.beforeAcquisition = beforeAcquisition
+    self.allowsWatcherBranch = allowsWatcherBranch
     self.acquire = acquire
     self.didComplete = didComplete
     self.lifecycle = lifecycle
@@ -235,7 +242,8 @@ public actor GitRefreshCoalescer {
     request: GitCoordinatedRefreshRequest,
     routedEffect: GitRepositoryRefreshEffect
   ) async {
-    let operationIDs = request.operationID.map { routedEffect.operationIDs.union([$0]) }
+    let operationIDs =
+      request.operationID.map { routedEffect.operationIDs.union([$0]) }
       ?? routedEffect.operationIDs
     let effect = GitRepositoryRefreshEffect(
       repositorySlices: routedEffect.repositorySlices.union(request.requestedSlices),
@@ -292,6 +300,7 @@ public actor GitRefreshCoalescer {
       state.scheduled = false
       state.activePublishes = false
       state.pendingEffect = .none
+      state.pendingBranchRequiredWithoutSidebar = false
       state.pendingReady = false
       state.consumerReceipts = []
       state.createdAt = nil
@@ -299,6 +308,11 @@ public actor GitRefreshCoalescer {
       hadSurvivingQueuedWork = false
     }
     state.pendingEffect = state.pendingEffect.union(effect)
+    if effect.repositorySlices.contains(.branch),
+      effect.triggers.contains(.watcher) == false || effect.triggers.contains(.mutation)
+    {
+      state.pendingBranchRequiredWithoutSidebar = true
+    }
     state.consumerReceipts.formUnion(consumerReceipts)
     state.createdAt = min(state.createdAt ?? createdAt, createdAt)
     state.pendingReady = false
@@ -369,6 +383,7 @@ public actor GitRefreshCoalescer {
     state.activePublishes = false
     state.removed = true
     state.pendingEffect = .none
+    state.pendingBranchRequiredWithoutSidebar = false
     state.pendingReady = false
     state.consumerReceipts = []
     state.createdAt = nil
@@ -430,9 +445,11 @@ public actor GitRefreshCoalescer {
     else { return }
 
     let effect = state.pendingEffect
+    let branchRequiredWithoutSidebar = state.pendingBranchRequiredWithoutSidebar
     let receipts = state.consumerReceipts
     let createdAt = state.createdAt ?? Date()
     state.pendingEffect = .none
+    state.pendingBranchRequiredWithoutSidebar = false
     state.pendingReady = false
     state.consumerReceipts = []
     state.createdAt = nil
@@ -453,6 +470,7 @@ public actor GitRefreshCoalescer {
     )
     let materializedSlices = materializedSlices
     let beforeAcquisition = beforeAcquisition
+    let allowsWatcherBranch = allowsWatcherBranch
     let acquire = acquire
     state.activeTask = Task { [weak self] in
       let slices = await materializedSlices(repositoryID)
@@ -472,21 +490,30 @@ public actor GitRefreshCoalescer {
         await self?.finish(repositoryID, activeID: activeID, result: nil)
         return
       }
+      var requestedSlices = effect.requestedSlices(materializedSlices: slices)
+      if effect.triggers.contains(.watcher),
+        branchRequiredWithoutSidebar == false,
+        await allowsWatcherBranch(repositoryID) == false
+      {
+        requestedSlices.remove(.branch)
+      }
       let request = GitCoalescedRefreshRequest(
         acquisition: acquisition,
-        requestedSlices: effect.requestedSlices(materializedSlices: slices),
+        requestedSlices: requestedSlices,
         effect: effect,
         consumerReceipts: receipts,
         createdAt: createdAt,
         ownershipLease: ownershipLease,
         hasSafeCachedState: slices.isEmpty == false
       )
-      guard await self?.setActiveRequestedSlices(
-        request.requestedSlices,
-        repositoryID: repositoryID,
-        activeID: activeID,
-        ownershipLease: ownershipLease
-      ) == true else {
+      guard
+        await self?.setActiveRequestedSlices(
+          request.requestedSlices,
+          repositoryID: repositoryID,
+          activeID: activeID,
+          ownershipLease: ownershipLease
+        ) == true
+      else {
         await self?.finish(repositoryID, activeID: activeID, result: nil)
         return
       }

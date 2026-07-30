@@ -466,6 +466,7 @@ public struct GitRepositorySnapshot: Sendable, Codable, Equatable {
   public let repositoryID: GitRepositoryID
   public let displayName: String
   public let branch: GitBranchSnapshot
+  public let branches: [GitBranchEntry]
   public let workingTree: GitWorkingTreeSnapshot
   public let recentHistory: [GitHistoryEntry]
   public let stashes: [GitStashEntry]
@@ -477,6 +478,7 @@ public struct GitRepositorySnapshot: Sendable, Codable, Equatable {
     repositoryID: GitRepositoryID,
     displayName: String,
     branch: GitBranchSnapshot = GitBranchSnapshot(),
+    branches: [GitBranchEntry] = [],
     workingTree: GitWorkingTreeSnapshot = GitWorkingTreeSnapshot(),
     recentHistory: [GitHistoryEntry] = [],
     stashes: [GitStashEntry] = [],
@@ -487,6 +489,7 @@ public struct GitRepositorySnapshot: Sendable, Codable, Equatable {
     self.repositoryID = repositoryID
     self.displayName = displayName
     self.branch = branch
+    self.branches = branches
     self.workingTree = workingTree
     self.recentHistory = recentHistory
     self.stashes = stashes

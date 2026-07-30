@@ -71,7 +71,8 @@ public struct GitRepositorySliceRefreshState: Sendable, Codable, Equatable {
     )
   }
 
-  func recordingFailure(_ error: GitContractError, at date: Date) -> GitRepositorySliceRefreshState {
+  func recordingFailure(_ error: GitContractError, at date: Date) -> GitRepositorySliceRefreshState
+  {
     GitRepositorySliceRefreshState(
       state: .failed,
       refreshGeneration: refreshGeneration,
@@ -163,6 +164,7 @@ public struct GitRepositoryStoreModel: Sendable, Codable, Equatable {
   public let pendingRefreshes: [GitRepositoryPendingRefresh]
   public let pendingOperations: [GitPendingOperation]
   public let lastError: GitContractError?
+  public let branchRefresh: GitRepositorySliceRefreshState
   public let workingTreeRefresh: GitRepositorySliceRefreshState
   public let historyRefresh: GitRepositorySliceRefreshState
   public let stashRefresh: GitRepositorySliceRefreshState
@@ -177,6 +179,7 @@ public struct GitRepositoryStoreModel: Sendable, Codable, Equatable {
     pendingRefreshes: [GitRepositoryPendingRefresh] = [],
     pendingOperations: [GitPendingOperation] = [],
     lastError: GitContractError? = nil,
+    branchRefresh: GitRepositorySliceRefreshState = GitRepositorySliceRefreshState(),
     workingTreeRefresh: GitRepositorySliceRefreshState = GitRepositorySliceRefreshState(),
     historyRefresh: GitRepositorySliceRefreshState = GitRepositorySliceRefreshState(),
     stashRefresh: GitRepositorySliceRefreshState = GitRepositorySliceRefreshState(),
@@ -190,6 +193,7 @@ public struct GitRepositoryStoreModel: Sendable, Codable, Equatable {
     self.pendingRefreshes = pendingRefreshes
     self.pendingOperations = pendingOperations
     self.lastError = lastError
+    self.branchRefresh = branchRefresh
     self.workingTreeRefresh = workingTreeRefresh
     self.historyRefresh = historyRefresh
     self.stashRefresh = stashRefresh
@@ -198,6 +202,7 @@ public struct GitRepositoryStoreModel: Sendable, Codable, Equatable {
 
   public func refreshState(for slice: GitRepositoryRefreshSlice) -> GitRepositorySliceRefreshState {
     switch slice {
+    case .branch: branchRefresh
     case .workingTree: workingTreeRefresh
     case .history: historyRefresh
     case .stash: stashRefresh
@@ -230,8 +235,12 @@ public actor GitRepositoryStore {
 
   private var modelsByRoot: [String: GitRepositoryStoreModel] = [:]
   private var successfulSnapshotWaitersByRoot:
-    [String: [(afterGeneration: Int, continuation: CheckedContinuation<GitRepositorySnapshot?, Never>)]] = [:]
-  private var successfulRefreshGenerationByRoot: [String: Int] = [:]
+    [String: [(
+      slice: GitRepositoryRefreshSlice,
+      afterGeneration: Int,
+      continuation: CheckedContinuation<GitRepositorySnapshot?, Never>
+    )]] = [:]
+  private var successfulRefreshGenerationByRoot: [String: [GitRepositoryRefreshSlice: Int]] = [:]
   private let traceRecorder: AsyncServiceTraceRecorder?
   private let clock: Clock
   private let requestIDGenerator: RequestIDGenerator
@@ -264,21 +273,29 @@ public actor GitRepositoryStore {
     let existing = modelsByRoot[normalizedRoot] ?? Self.initialModel(repoRoot: normalizedRoot)
     let generation = existing.refreshGeneration + 1
     let requestID = requestIDGenerator()
-    let workingTreeRefresh = slices.contains(.workingTree)
+    let branchRefresh =
+      slices.contains(.branch)
+      ? existing.branchRefresh.recordingStart(at: now) : existing.branchRefresh
+    let workingTreeRefresh =
+      slices.contains(.workingTree)
       ? existing.workingTreeRefresh.recordingStart(at: now) : existing.workingTreeRefresh
-    let historyRefresh = slices.contains(.history)
+    let historyRefresh =
+      slices.contains(.history)
       ? existing.historyRefresh.recordingStart(at: now) : existing.historyRefresh
-    let stashRefresh = slices.contains(.stash)
+    let stashRefresh =
+      slices.contains(.stash)
       ? existing.stashRefresh.recordingStart(at: now) : existing.stashRefresh
-    let sliceGenerations = Dictionary(uniqueKeysWithValues: slices.map { slice in
-      let refreshState: GitRepositorySliceRefreshState
-      switch slice {
-      case .workingTree: refreshState = workingTreeRefresh
-      case .history: refreshState = historyRefresh
-      case .stash: refreshState = stashRefresh
-      }
-      return (slice, refreshState.refreshGeneration)
-    })
+    let sliceGenerations = Dictionary(
+      uniqueKeysWithValues: slices.map { slice in
+        let refreshState: GitRepositorySliceRefreshState
+        switch slice {
+        case .branch: refreshState = branchRefresh
+        case .workingTree: refreshState = workingTreeRefresh
+        case .history: refreshState = historyRefresh
+        case .stash: refreshState = stashRefresh
+        }
+        return (slice, refreshState.refreshGeneration)
+      })
     let pendingRefresh = GitRepositoryPendingRefresh(
       requestID: requestID,
       refreshGeneration: generation,
@@ -286,16 +303,17 @@ public actor GitRepositoryStore {
       slices: slices,
       sliceGenerations: sliceGenerations
     )
-    let pendingOperations = operationID.map {
-      GitPendingOperation(
-        id: $0,
-        family: .refresh,
-        requestID: requestID,
-        repoRoot: normalizedRoot,
-        startedAt: now,
-        retrySuitability: .retryable
-      )
-    }.map { [$0] } ?? []
+    let pendingOperations =
+      operationID.map {
+        GitPendingOperation(
+          id: $0,
+          family: .refresh,
+          requestID: requestID,
+          repoRoot: normalizedRoot,
+          startedAt: now,
+          retrySuitability: .retryable
+        )
+      }.map { [$0] } ?? []
     modelsByRoot[normalizedRoot] = GitRepositoryStoreModel(
       repoRoot: normalizedRoot,
       currentSnapshot: existing.currentSnapshot,
@@ -305,6 +323,7 @@ public actor GitRepositoryStore {
       pendingRefreshes: existing.pendingRefreshes + [pendingRefresh],
       pendingOperations: existing.pendingOperations + pendingOperations,
       lastError: existing.lastError,
+      branchRefresh: branchRefresh,
       workingTreeRefresh: workingTreeRefresh,
       historyRefresh: historyRefresh,
       stashRefresh: stashRefresh,
@@ -335,11 +354,12 @@ public actor GitRepositoryStore {
     }
     return ownershipLease.withValidAccess {
       completeRefreshAccepted(request: request, result: result, slices: slices)
-    } ?? completeRefreshAccepted(
-      request: request,
-      result: .failure(Self.cancelledError(repoRoot: request.repoRoot)),
-      slices: slices
-    )
+    }
+      ?? completeRefreshAccepted(
+        request: request,
+        result: .failure(Self.cancelledError(repoRoot: request.repoRoot)),
+        slices: slices
+      )
   }
 
   private func completeRefreshAccepted(
@@ -351,9 +371,11 @@ public actor GitRepositoryStore {
     guard var model = modelsByRoot[normalizedRoot] else {
       return staleOutcome(request: request, model: nil, reason: "repo_mismatch")
     }
-    guard let pendingRefresh = model.pendingRefreshes.first(where: {
-      $0.requestID == request.requestID && $0.refreshGeneration == request.refreshGeneration
-    }) else {
+    guard
+      let pendingRefresh = model.pendingRefreshes.first(where: {
+        $0.requestID == request.requestID && $0.refreshGeneration == request.refreshGeneration
+      })
+    else {
       return staleOutcome(request: request, model: model, reason: "refresh_not_pending")
     }
     guard pendingRefresh.slices == slices else {
@@ -361,9 +383,11 @@ public actor GitRepositoryStore {
       modelsByRoot[normalizedRoot] = next
       return staleOutcome(request: request, model: next, reason: "slice_mismatch")
     }
-    guard slices.allSatisfy({ slice in
-      model.refreshState(for: slice).refreshGeneration == pendingRefresh.sliceGenerations[slice]
-    }) else {
+    guard
+      slices.allSatisfy({ slice in
+        model.refreshState(for: slice).refreshGeneration == pendingRefresh.sliceGenerations[slice]
+      })
+    else {
       let next = modelRecordingStaleDiscard(model, request: request)
       modelsByRoot[normalizedRoot] = next
       return staleOutcome(request: request, model: next, reason: "generation_mismatch")
@@ -398,6 +422,8 @@ public actor GitRepositoryStore {
         pendingRefreshes: model.pendingRefreshes.removingRequest(request.requestID),
         pendingOperations: freshSnapshot.pendingOperations,
         lastError: nil,
+        branchRefresh: slices.contains(.branch)
+          ? model.branchRefresh.recordingSuccess(at: now) : model.branchRefresh,
         workingTreeRefresh: slices.contains(.workingTree)
           ? model.workingTreeRefresh.recordingSuccess(at: now) : model.workingTreeRefresh,
         historyRefresh: slices.contains(.history)
@@ -407,16 +433,22 @@ public actor GitRepositoryStore {
         invalidatedSlices: model.invalidatedSlices.subtracting(slices)
       )
       modelsByRoot[normalizedRoot] = model
-      successfulRefreshGenerationByRoot[normalizedRoot] = max(
-        successfulRefreshGenerationByRoot[normalizedRoot] ?? 0,
-        request.refreshGeneration
-      )
+      var successfulGenerations = successfulRefreshGenerationByRoot[normalizedRoot] ?? [:]
+      for slice in slices {
+        successfulGenerations[slice] = max(
+          successfulGenerations[slice] ?? 0,
+          request.refreshGeneration
+        )
+      }
+      successfulRefreshGenerationByRoot[normalizedRoot] = successfulGenerations
       resumeSuccessfulSnapshotWaiters(for: normalizedRoot)
-      return GitRepositoryRefreshOutcome(request: request, snapshot: freshSnapshot, model: model, error: nil)
+      return GitRepositoryRefreshOutcome(
+        request: request, snapshot: freshSnapshot, model: model, error: nil)
     case .failure(let error):
       let now = clock()
       let pendingOperations = model.pendingOperations.removingRequest(request.requestID)
-      let currentSnapshot = slices.contains(.workingTree) && Self.confirmedUnavailable(error)
+      let currentSnapshot =
+        slices.contains(.workingTree) && Self.confirmedUnavailable(error)
         ? Self.unavailableSnapshot(
           repoRoot: normalizedRoot,
           error: error,
@@ -438,6 +470,8 @@ public actor GitRepositoryStore {
         pendingRefreshes: model.pendingRefreshes.removingRequest(request.requestID),
         pendingOperations: pendingOperations,
         lastError: error,
+        branchRefresh: slices.contains(.branch)
+          ? model.branchRefresh.recordingFailure(error, at: now) : model.branchRefresh,
         workingTreeRefresh: slices.contains(.workingTree)
           ? model.workingTreeRefresh.recordingFailure(error, at: now) : model.workingTreeRefresh,
         historyRefresh: slices.contains(.history)
@@ -448,7 +482,8 @@ public actor GitRepositoryStore {
       )
       modelsByRoot[normalizedRoot] = model
       resumeSuccessfulSnapshotWaiters(for: normalizedRoot)
-      return GitRepositoryRefreshOutcome(request: request, snapshot: currentSnapshot, model: model, error: error)
+      return GitRepositoryRefreshOutcome(
+        request: request, snapshot: currentSnapshot, model: model, error: error)
     }
   }
 
@@ -477,24 +512,29 @@ public actor GitRepositoryStore {
     for repoRoot: String
   ) -> Set<GitRepositoryRefreshSlice> {
     guard let model = modelsByRoot[Self.normalizedRepoRoot(repoRoot)] else { return [] }
-    return Set(GitRepositoryRefreshSlice.allCases.filter {
-      model.refreshState(for: $0).hasSuccessfulValue
-    })
+    return Set(
+      GitRepositoryRefreshSlice.allCases.filter {
+        model.refreshState(for: $0).hasSuccessfulValue
+      })
   }
 
   func successfulSnapshotAfterSupersededRefresh(
     repoRoot: String,
+    slice: GitRepositoryRefreshSlice,
     afterGeneration: Int
   ) async -> GitRepositorySnapshot? {
     let normalizedRoot = Self.normalizedRepoRoot(repoRoot)
     guard let model = modelsByRoot[normalizedRoot] else { return nil }
-    if model.pendingRefreshes.contains(where: { $0.refreshGeneration > afterGeneration }) {
+    if model.pendingRefreshes.contains(where: {
+      $0.refreshGeneration > afterGeneration && $0.slices.contains(slice)
+    }) {
       return await withCheckedContinuation { continuation in
         successfulSnapshotWaitersByRoot[normalizedRoot, default: []].append(
-          (afterGeneration: afterGeneration, continuation: continuation))
+          (slice: slice, afterGeneration: afterGeneration, continuation: continuation))
       }
     }
-    if successfulRefreshGenerationByRoot[normalizedRoot, default: 0] > afterGeneration,
+    if successfulRefreshGenerationByRoot[normalizedRoot]?[slice, default: 0] ?? 0
+      > afterGeneration,
       model.lastKnownGoodSnapshot != nil,
       model.currentSnapshot.availability.state == .available
     {
@@ -524,6 +564,7 @@ public actor GitRepositoryStore {
       pendingRefreshes: existing.pendingRefreshes,
       pendingOperations: pendingOperations,
       lastError: existing.lastError,
+      branchRefresh: existing.branchRefresh,
       workingTreeRefresh: existing.workingTreeRefresh,
       historyRefresh: existing.historyRefresh,
       stashRefresh: existing.stashRefresh,
@@ -552,6 +593,7 @@ public actor GitRepositoryStore {
       pendingRefreshes: existing.pendingRefreshes,
       pendingOperations: pendingOperations,
       lastError: existing.lastError,
+      branchRefresh: existing.branchRefresh,
       workingTreeRefresh: existing.workingTreeRefresh,
       historyRefresh: existing.historyRefresh,
       stashRefresh: existing.stashRefresh,
@@ -573,6 +615,7 @@ public actor GitRepositoryStore {
       pendingRefreshes: model.pendingRefreshes.removingRequest(request.requestID),
       pendingOperations: model.pendingOperations.removingRequest(request.requestID),
       lastError: model.lastError,
+      branchRefresh: model.branchRefresh,
       workingTreeRefresh: model.workingTreeRefresh,
       historyRefresh: model.historyRefresh,
       stashRefresh: model.stashRefresh,
@@ -599,20 +642,27 @@ public actor GitRepositoryStore {
       traceRecorder.recordStaleResultDiscarded(span: span, reason: reason)
       span.finish(status: .cancelled)
     }
-    return GitRepositoryRefreshOutcome(request: request, snapshot: model?.currentSnapshot, model: model, error: error)
+    return GitRepositoryRefreshOutcome(
+      request: request, snapshot: model?.currentSnapshot, model: model, error: error)
   }
 
   private func resumeSuccessfulSnapshotWaiters(for repoRoot: String) {
     guard let waiters = successfulSnapshotWaitersByRoot[repoRoot],
       let model = modelsByRoot[repoRoot]
     else { return }
-    var retained: [(Int, CheckedContinuation<GitRepositorySnapshot?, Never>)] = []
+    var retained:
+      [(
+        slice: GitRepositoryRefreshSlice,
+        afterGeneration: Int,
+        continuation: CheckedContinuation<GitRepositorySnapshot?, Never>
+      )] = []
     for waiter in waiters {
       if model.pendingRefreshes.contains(where: {
-        $0.refreshGeneration > waiter.afterGeneration
+        $0.refreshGeneration > waiter.afterGeneration && $0.slices.contains(waiter.slice)
       }) {
         retained.append(waiter)
-      } else if successfulRefreshGenerationByRoot[repoRoot, default: 0] > waiter.afterGeneration,
+      } else if successfulRefreshGenerationByRoot[repoRoot]?[waiter.slice, default: 0] ?? 0
+        > waiter.afterGeneration,
         model.lastKnownGoodSnapshot != nil,
         model.currentSnapshot.availability.state == .available
       {
@@ -646,6 +696,7 @@ public actor GitRepositoryStore {
       pendingRefreshes: model.pendingRefreshes,
       pendingOperations: model.pendingOperations,
       lastError: model.lastError,
+      branchRefresh: model.branchRefresh,
       workingTreeRefresh: model.workingTreeRefresh,
       historyRefresh: model.historyRefresh,
       stashRefresh: model.stashRefresh,
@@ -671,6 +722,7 @@ public actor GitRepositoryStore {
       repositoryID: GitRepositoryID(root: repoRoot),
       displayName: snapshot.displayName,
       branch: snapshot.branch,
+      branches: snapshot.branches,
       workingTree: snapshot.workingTree,
       recentHistory: snapshot.recentHistory,
       stashes: snapshot.stashes,
@@ -689,6 +741,7 @@ public actor GitRepositoryStore {
       repositoryID: refreshed.repositoryID,
       displayName: refreshed.displayName,
       branch: slices.contains(.workingTree) ? refreshed.branch : cached.branch,
+      branches: slices.contains(.branch) ? refreshed.branches : cached.branches,
       workingTree: slices.contains(.workingTree) ? refreshed.workingTree : cached.workingTree,
       recentHistory: slices.contains(.history) ? refreshed.recentHistory : cached.recentHistory,
       stashes: slices.contains(.stash) ? refreshed.stashes : cached.stashes,
@@ -707,6 +760,7 @@ public actor GitRepositoryStore {
     GitRepositorySnapshot(
       repositoryID: GitRepositoryID(root: repoRoot),
       displayName: displayName(for: repoRoot),
+      branches: [],
       availability: GitRepositoryAvailability(
         state: .unavailable,
         reason: GitErrorClassifier.availabilityReason(for: error)
@@ -718,7 +772,8 @@ public actor GitRepositoryStore {
 
   private static func confirmedUnavailable(_ error: GitContractError) -> Bool {
     switch error.code {
-    case .gitUnavailable, .pathNotAbsolute, .pathMissing, .notARepository, .repoUnavailable, .remoteGitUnavailable:
+    case .gitUnavailable, .pathNotAbsolute, .pathMissing, .notARepository, .repoUnavailable,
+      .remoteGitUnavailable:
       return true
     case .commandFailed, .parseFailed, .timeout, .cancelled, .staleResult, .operationBusy:
       return false
@@ -737,32 +792,34 @@ public actor GitRepositoryStore {
   }
 }
 
-private extension Array where Element == GitRepositoryPendingRefresh {
-  func removingRequest(_ requestID: GitRequestID) -> [GitRepositoryPendingRefresh] {
+extension Array where Element == GitRepositoryPendingRefresh {
+  fileprivate func removingRequest(_ requestID: GitRequestID) -> [GitRepositoryPendingRefresh] {
     filter { $0.requestID != requestID }
   }
 }
 
-private extension Array where Element == GitPendingOperation {
-  func removingRequest(_ requestID: GitRequestID) -> [GitPendingOperation] {
+extension Array where Element == GitPendingOperation {
+  fileprivate func removingRequest(_ requestID: GitRequestID) -> [GitPendingOperation] {
     filter { $0.requestID != requestID }
   }
 
-  func removingOperation(_ operationID: GitOperationID) -> [GitPendingOperation] {
+  fileprivate func removingOperation(_ operationID: GitOperationID) -> [GitPendingOperation] {
     filter { $0.id != operationID }
   }
 
-  func removingPendingOperation(_ operation: GitPendingOperation) -> [GitPendingOperation] {
+  fileprivate func removingPendingOperation(_ operation: GitPendingOperation)
+    -> [GitPendingOperation]
+  {
     filter { $0 != operation }
   }
 
-  func replacing(_ operation: GitPendingOperation) -> [GitPendingOperation] {
+  fileprivate func replacing(_ operation: GitPendingOperation) -> [GitPendingOperation] {
     removingOperation(operation.id) + [operation]
   }
 }
 
-private extension GitPendingOperation {
-  func normalized(repoRoot: String) -> GitPendingOperation {
+extension GitPendingOperation {
+  fileprivate func normalized(repoRoot: String) -> GitPendingOperation {
     GitPendingOperation(
       id: id,
       family: family,

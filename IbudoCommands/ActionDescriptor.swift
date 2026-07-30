@@ -154,6 +154,7 @@ public struct ActionDescriptor: Sendable {
   public let requiresConfirmation: Bool
   public let confirmationPrompt: ActionConfirmationPrompt?
   public let recordsActivity: Bool
+  public let handlesUnavailableAsyncDispatch: Bool
   public let availability: ActionAvailabilityEvaluator
   public let asyncHandler: AsyncActionHandler?
   public let handler: ActionHandler
@@ -168,6 +169,7 @@ public struct ActionDescriptor: Sendable {
     requiresConfirmation: Bool,
     confirmationPrompt: ActionConfirmationPrompt? = nil,
     recordsActivity: Bool,
+    handlesUnavailableAsyncDispatch: Bool = false,
     availability: @escaping ActionAvailabilityEvaluator,
     asyncHandler: AsyncActionHandler? = nil,
     handler: @escaping ActionHandler
@@ -181,6 +183,7 @@ public struct ActionDescriptor: Sendable {
     self.requiresConfirmation = requiresConfirmation
     self.confirmationPrompt = confirmationPrompt
     self.recordsActivity = recordsActivity
+    self.handlesUnavailableAsyncDispatch = handlesUnavailableAsyncDispatch
     self.availability = availability
     self.asyncHandler = asyncHandler
     self.handler = handler

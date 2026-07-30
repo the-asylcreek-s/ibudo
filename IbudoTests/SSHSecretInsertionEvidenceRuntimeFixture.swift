@@ -130,6 +130,7 @@ final class SSHSecretInsertionEvidenceRuntimeFixture {
       to: window.contentView?.bounds.size ?? CGSize(width: 800, height: 500),
       scale: 2)
     for _ in 0..<200 {
+      window.makeKey()
       let context = runtime.currentActionContext(focusedWindowID: "main-window")
       _ = runtime.focusPaneKeyboardOwner(
         paneID,
@@ -140,6 +141,7 @@ final class SSHSecretInsertionEvidenceRuntimeFixture {
         runtime.terminalRuntimeRegistry.isFocusRealized(paneID, in: window),
         runtime.terminalRuntimeRegistry.sshProcessSnapshot(for: paneID)?.state == .running
       {
+        await waitForRemoteCapabilityStartup(paneID: paneID)
         let actionContext = runtime.currentActionContext(focusedWindowID: "main-window")
         AppShellRouteContextProvider.actionContextForWindow = { candidate in
           candidate === window
@@ -153,6 +155,17 @@ final class SSHSecretInsertionEvidenceRuntimeFixture {
       try await Task.sleep(for: .milliseconds(10))
     }
     throw SSHSecretInsertionEvidenceRuntimeFailure.focusSetupFailed
+  }
+
+  private func waitForRemoteCapabilityStartup(paneID: PaneContentID) async {
+    for _ in 0..<200 {
+      switch runtime.terminalRuntimeRegistry.sshRemoteCapabilitySnapshot(for: paneID)?.state {
+      case .ready, .degraded, .unavailable:
+        return
+      default:
+        try? await Task.sleep(for: .milliseconds(10))
+      }
+    }
   }
 
   func close(retaining window: NSWindow) async {

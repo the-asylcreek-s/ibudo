@@ -13,11 +13,11 @@ final class GitFocusedRepoRuntimeStore {
   var stashMutationOwnership = GitStashMutationOwnership()
   var stashMutationModelOwners: [GitOperationID: Set<WorkspaceTabID>] = [:]
   var issuedStashConfirmations: [String: GitFocusedRepoIssuedStashConfirmation] = [:]
-  private var followedWorkspaceTabID: WorkspaceTabID?
+  var followedWorkspaceTabID: WorkspaceTabID?
   @ObservationIgnored private let resolver: GitFocusedRepoRuntimeResolver
   @ObservationIgnored private let cacheLookup: GitFocusedRepoRuntimeCacheLookup
   @ObservationIgnored private let refresher: GitFocusedRepoRuntimeRefresher
-  @ObservationIgnored private let coordinatedRefresh: GitFocusedRepoCoordinatedRefresh?
+  @ObservationIgnored let coordinatedRefresh: GitFocusedRepoCoordinatedRefresh?
   @ObservationIgnored private let stageFile: GitFocusedRepoRuntimeFileMutation
   @ObservationIgnored private let unstageFile: GitFocusedRepoRuntimeFileMutation
   @ObservationIgnored private let stageFiles: GitFocusedRepoRuntimeFileBatchMutation
@@ -26,8 +26,14 @@ final class GitFocusedRepoRuntimeStore {
   @ObservationIgnored private let unstageAll: GitFocusedRepoRuntimeBulkMutation
   @ObservationIgnored private let commit: GitFocusedRepoRuntimeCommitMutation
   @ObservationIgnored private let stashMutationService: GitStashMutationService?
+  @ObservationIgnored let branchWorkflowCoordinator: GitBranchWorkflowCoordinator?
   @ObservationIgnored let traceRecorder: RuntimeTraceRecorder?
   @ObservationIgnored let recordActivity: GitFocusedRepoRuntimeActivityRecorder?
+  @ObservationIgnored var branchPresentationHandler:
+    (@MainActor (GitFocusedRepoBranchPresentation) -> Void)?
+  @ObservationIgnored var branchOperationLifetimes:
+    [GitOperationID: GitFocusedRepoBranchOperationLifetime] = [:]
+  @ObservationIgnored var branchRuntimeIsTerminating = false
 
   var usesCoordinatedRefresh: Bool {
     coordinatedRefresh != nil
@@ -114,6 +120,9 @@ final class GitFocusedRepoRuntimeStore {
       )
     }
     self.stashMutationService = stashMutationService
+    self.branchWorkflowCoordinator = GitBranchWorkflowCoordinator(
+      mutationService: repositoryMutationService
+    )
     self.traceRecorder = traceRecorder
     self.recordActivity = nil
   }
@@ -130,6 +139,7 @@ final class GitFocusedRepoRuntimeStore {
     unstageAll: @escaping GitFocusedRepoRuntimeBulkMutation,
     commit: @escaping GitFocusedRepoRuntimeCommitMutation,
     stashMutationService: GitStashMutationService? = nil,
+    branchMutationService: GitRepositoryMutationService? = nil,
     traceRecorder: RuntimeTraceRecorder?,
     recordActivity: GitFocusedRepoRuntimeActivityRecorder? = nil,
     coordinatedRefresh: GitFocusedRepoCoordinatedRefresh? = nil
@@ -146,6 +156,7 @@ final class GitFocusedRepoRuntimeStore {
     self.unstageAll = unstageAll
     self.commit = commit
     self.stashMutationService = stashMutationService
+    self.branchWorkflowCoordinator = branchMutationService.map(GitBranchWorkflowCoordinator.init)
     self.traceRecorder = traceRecorder
     self.recordActivity = recordActivity
   }
@@ -636,7 +647,7 @@ final class GitFocusedRepoRuntimeStore {
     return .succeeded
   }
 
-  private func currentActionModel(
+  func currentActionModel(
     context: ActionContextSnapshot
   ) -> GitFocusedRepoRuntimeModel? {
     guard let tabID = context.workspaceTab?.id,
@@ -835,8 +846,10 @@ final class GitFocusedRepoRuntimeStore {
     }
 
     if followedWorkspaceTabID != workspaceTabID {
-      followedWorkspaceTabID.flatMap { models[$0] }?
-        .invalidateStashOperationPresentationOwnership()
+      if let previousModel = followedWorkspaceTabID.flatMap({ models[$0] }) {
+        previousModel.invalidateStashOperationPresentationOwnership()
+        previousModel.invalidateBranchActionContextEpoch()
+      }
       followedWorkspaceTabID = workspaceTabID
     }
     let model = model(workspaceID: workspaceID, workspaceTabID: workspaceTabID)
@@ -858,6 +871,12 @@ final class GitFocusedRepoRuntimeStore {
     {
       model.beginStashOperation(operationID)
       stashMutationModelOwners[operationID, default: []].insert(workspaceTabID)
+    }
+    if !model.isRetargeting,
+      let repositoryID = model.state.resolvedContext?.repositoryID,
+      let operationID = branchWorkflowCoordinator?.operationID(for: repositoryID)
+    {
+      model.beginBranchOperation(operationID)
     }
     return accepted
   }
@@ -953,43 +972,4 @@ final class GitFocusedRepoRuntimeStore {
     return .noTerminalContext
   }
 
-  private func actionContext(
-    _ actionContext: ActionContextSnapshot,
-    matches model: GitFocusedRepoRuntimeModel
-  ) -> Bool {
-    guard
-      let repo = actionContext.repo,
-      sourceActionContext(actionContext, matches: model),
-      let context = model.state.resolvedContext,
-      GitRepositoryPath.canonicalRoot(repo.root) == context.repoRoot
-    else {
-      return false
-    }
-    return true
-  }
-
-  private func sourceActionContext(
-    _ actionContext: ActionContextSnapshot,
-    matches model: GitFocusedRepoRuntimeModel
-  ) -> Bool {
-    guard
-      let context = model.state.resolvedContext,
-      actionContext.workspace?.id == context.workspaceID,
-      actionContext.workspaceTab?.id == context.workspaceTabID,
-      let pane = actionContext.lastTerminalLikePane,
-      pane.id == context.sourcePaneContentID,
-      let resolved = pane.resolvedTerminalContext,
-      resolved.workspaceID == context.workspaceID,
-      resolved.workspaceTabID == context.workspaceTabID,
-      resolved.paneContentID == context.sourcePaneContentID,
-      resolved.paneKind != .sshTerminal,
-      resolved.remoteCWD == nil,
-      resolved.localCWD == context.localCWD,
-      resolved.cwdSource == context.cwdSource,
-      resolved.providerGeneration == context.terminalProviderGeneration
-    else {
-      return false
-    }
-    return true
-  }
 }

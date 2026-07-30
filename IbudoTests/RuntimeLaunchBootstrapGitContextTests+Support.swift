@@ -32,7 +32,8 @@ func makeRuntime(
   gitStageAll: GitFocusedRepoRuntimeBulkMutation? = nil,
   gitUnstageAll: GitFocusedRepoRuntimeBulkMutation? = nil,
   gitCommit: GitFocusedRepoRuntimeCommitMutation? = nil,
-  gitStashMutationService: GitStashMutationService? = nil
+  gitStashMutationService: GitStashMutationService? = nil,
+  gitRepositoryMutationService: GitRepositoryMutationService? = nil
 ) throws -> IbudoRuntime {
   try RuntimeLaunchBootstrap.runtime(
     configuration: nil,
@@ -55,7 +56,8 @@ func makeRuntime(
     gitStageAll: gitStageAll,
     gitUnstageAll: gitUnstageAll,
     gitCommit: gitCommit,
-    gitStashMutationService: gitStashMutationService
+    gitStashMutationService: gitStashMutationService,
+    gitRepositoryMutationService: gitRepositoryMutationService
   )
 }
 

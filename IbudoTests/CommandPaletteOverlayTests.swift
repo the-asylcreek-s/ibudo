@@ -68,6 +68,43 @@ final class CommandPaletteOverlayTests: XCTestCase {
     XCTAssertEqual(model.flatRows.first?.typeLabel, "Command")
   }
 
+  func testUnavailableBranchRowStillExposesTypedSecondaryActionAffordance() {
+    let row = RootSearchRow(
+      id: "git-branch:refs/heads/main",
+      kind: .gitBranch,
+      title: "main",
+      subtitle: "origin/main",
+      category: "Git",
+      typeLabel: RootSearchResultKind.gitBranch.typeLabel,
+      actionID: nil,
+      context: .gitPanel,
+      shortcutLabel: nil,
+      primaryAction: RootSearchAction(
+        title: "Unavailable",
+        actionID: nil,
+        enabled: false
+      ),
+      secondaryActions: [
+        RootSearchAction(
+          title: "Open Rename Current Branch Modal",
+          actionID: "git.open_rename_current_branch_modal",
+          enabled: true
+        )
+      ]
+    )
+
+    let model = CommandPaletteRenderModel(
+      sections: [RootSearchSection(title: "Git", rows: [row])],
+      selectedIndex: 0,
+      feedback: nil
+    )
+
+    XCTAssertEqual(model.flatRows.first?.kind, .gitBranch)
+    XCTAssertEqual(model.flatRows.first?.typeLabel, "Branch")
+    XCTAssertEqual(model.bottomPrimaryActionTitle, "Unavailable")
+    XCTAssertTrue(model.showsActionsAffordance)
+  }
+
   func testIndexedRowsExposeStableFlatIndexes() {
     let first = row(id: "action:first", title: "First")
     let second = row(id: "action:second", title: "Second")

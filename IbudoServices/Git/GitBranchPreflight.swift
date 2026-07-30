@@ -1,0 +1,888 @@
+import Foundation
+import IbudoCore
+
+public enum GitBranchMutationResult: Sendable, Equatable {
+  case refused(GitContractError)
+  case commandStarted(
+    GitCommandStartedDisposition,
+    refreshDomains: Set<GitOperationRefreshDomain>
+  )
+
+  public var commandStarted: Bool {
+    if case .commandStarted = self { return true }
+    return false
+  }
+
+  public var refreshDomains: Set<GitOperationRefreshDomain> {
+    switch self {
+    case .refused:
+      []
+    case .commandStarted(_, let refreshDomains):
+      refreshDomains
+    }
+  }
+}
+
+extension GitRepositoryMutationService {
+  public func switchBranch(
+    repoRoot: String,
+    target: GitLocalBranchTarget,
+    operationID: GitOperationID,
+    requestID: GitRequestID? = nil,
+    authorization: @escaping @Sendable () async -> Bool = { true }
+  ) async -> GitBranchMutationResult {
+    await performBranchMutation(
+      repoRoot: repoRoot,
+      repositoryID: target.repositoryID,
+      intent: .switchLocal(target.fullRefName),
+      operationID: operationID,
+      requestID: requestID,
+      authorization: authorization
+    )
+  }
+
+  public func createBranch(
+    repoRoot: String,
+    target: GitCreateBranchTarget,
+    operationID: GitOperationID,
+    requestID: GitRequestID? = nil,
+    authorization: @escaping @Sendable () async -> Bool = { true }
+  ) async -> GitBranchMutationResult {
+    await performBranchMutation(
+      repoRoot: repoRoot,
+      repositoryID: target.repositoryID,
+      intent: .create(target.name),
+      operationID: operationID,
+      requestID: requestID,
+      authorization: authorization
+    )
+  }
+
+  public func checkoutRemoteBranch(
+    repoRoot: String,
+    target: GitRemoteBranchCheckoutTarget,
+    operationID: GitOperationID,
+    requestID: GitRequestID? = nil,
+    authorization: @escaping @Sendable () async -> Bool = { true }
+  ) async -> GitBranchMutationResult {
+    await performBranchMutation(
+      repoRoot: repoRoot,
+      repositoryID: target.repositoryID,
+      intent: .checkoutRemote(
+        fullRefName: target.remoteFullRefName,
+        localName: target.localName
+      ),
+      operationID: operationID,
+      requestID: requestID,
+      authorization: authorization
+    )
+  }
+
+  public func renameCurrentBranch(
+    repoRoot: String,
+    target: GitRenameCurrentBranchTarget,
+    operationID: GitOperationID,
+    requestID: GitRequestID? = nil,
+    authorization: @escaping @Sendable () async -> Bool = { true }
+  ) async -> GitBranchMutationResult {
+    await performBranchMutation(
+      repoRoot: repoRoot,
+      repositoryID: target.repositoryID,
+      intent: .renameCurrent(
+        currentFullRefName: target.currentFullRefName,
+        newName: target.newName
+      ),
+      operationID: operationID,
+      requestID: requestID,
+      authorization: authorization
+    )
+  }
+
+  public func deleteBranch(
+    repoRoot: String,
+    target: GitLocalBranchDeleteTarget,
+    operationID: GitOperationID,
+    requestID: GitRequestID? = nil,
+    authorization: @escaping @Sendable () async -> Bool = { true }
+  ) async -> GitBranchMutationResult {
+    await performBranchMutation(
+      repoRoot: repoRoot,
+      repositoryID: target.repositoryID,
+      intent: .delete(
+        fullRefName: target.fullRefName,
+        confirmedObjectID: target.objectID
+      ),
+      operationID: operationID,
+      requestID: requestID,
+      authorization: authorization
+    )
+  }
+
+  private func performBranchMutation(
+    repoRoot: String,
+    repositoryID: GitRepositoryID,
+    intent: GitBranchMutationIntent,
+    operationID: GitOperationID,
+    requestID: GitRequestID?,
+    authorization: @escaping @Sendable () async -> Bool
+  ) async -> GitBranchMutationResult {
+    let canonicalRoot: String
+    do {
+      canonicalRoot = try GitBranchLivePreflight.validatedRoot(repoRoot)
+    } catch let error as GitContractError {
+      return .refused(error)
+    } catch {
+      return .refused(GitBranchLivePreflight.invalidRootError)
+    }
+    let requestID = requestID ?? GitRequestID(operationID.rawValue)
+    let operationRequest = GitOperationRequest(
+      operationID: operationID,
+      family: .branch,
+      repoRoot: canonicalRoot,
+      requestID: requestID,
+      retrySuitability: .notRetryable
+    )
+
+    do {
+      let completion = try await operationQueue.enqueue(operationRequest) {
+        [commandRunner, diagnostics, timeout] context in
+        guard await authorization() else {
+          throw GitBranchLivePreflight.refusal(
+            repoRoot: context.request.repoRoot,
+            code: "git_branch_authorization_stale",
+            message: "The authorized repository changed before Git could start."
+          )
+        }
+        let preflight = GitBranchLivePreflight(
+          commandRunner: commandRunner,
+          repoRoot: context.request.repoRoot,
+          requestID: requestID,
+          timeout: timeout
+        )
+        let arguments = try await preflight.arguments(
+          repositoryID: repositoryID,
+          intent: intent
+        )
+        guard await authorization() else {
+          throw GitBranchLivePreflight.refusal(
+            repoRoot: context.request.repoRoot,
+            code: "git_branch_authorization_stale",
+            message: "The authorized repository changed before Git could start."
+          )
+        }
+        let result = await commandRunner.run(
+          GitBranchCommandRequest.make(
+            repoRoot: context.request.repoRoot,
+            arguments: arguments,
+            timeout: timeout,
+            requestID: requestID
+          ))
+        return try Self.branchCompletion(
+          result: result,
+          intent: intent,
+          repoRoot: context.request.repoRoot,
+          diagnostics: diagnostics
+        )
+      }
+      guard let disposition = completion.commandStartedDisposition else {
+        return .refused(
+          GitBranchLivePreflight.refusal(
+            repoRoot: canonicalRoot,
+            code: "git_branch_command_not_started",
+            message: "The branch command did not start."
+          ))
+      }
+      return .commandStarted(disposition, refreshDomains: completion.refreshDomains)
+    } catch let error as GitContractError {
+      return .refused(error)
+    } catch {
+      return .refused(
+        GitBranchLivePreflight.refusal(
+          repoRoot: canonicalRoot,
+          code: "git_branch_preflight_failed",
+          message: "Branch mutation preflight failed."
+        ))
+    }
+  }
+
+  private static func branchCompletion(
+    result: GitCommandResult,
+    intent: GitBranchMutationIntent,
+    repoRoot: String,
+    diagnostics: GitDiagnostics?
+  ) throws -> GitOperationCompletion {
+    guard result.didStart else {
+      let error = GitBranchLivePreflight.commandError(
+        result,
+        intent: intent,
+        repoRoot: repoRoot
+      )
+      diagnostics?.recordCommandFailure(error)
+      throw error
+    }
+    let disposition: GitCommandStartedDisposition
+    if result.succeeded {
+      disposition = .succeeded
+    } else {
+      let error = GitBranchLivePreflight.commandError(
+        result,
+        intent: intent,
+        repoRoot: repoRoot
+      )
+      diagnostics?.recordCommandFailure(error)
+      disposition = .failed(error)
+    }
+    return GitOperationCompletion(
+      refreshDomains: [.branch, .status, .history],
+      commandStartedDisposition: disposition
+    )
+  }
+}
+
+private enum GitBranchMutationIntent: Sendable {
+  case switchLocal(String)
+  case create(String)
+  case checkoutRemote(fullRefName: String, localName: String)
+  case renameCurrent(currentFullRefName: String, newName: String)
+  case delete(fullRefName: String, confirmedObjectID: GitObjectID)
+
+  var actionCode: String {
+    switch self {
+    case .switchLocal:
+      "switch"
+    case .create:
+      "create"
+    case .checkoutRemote:
+      "checkout_remote"
+    case .renameCurrent:
+      "rename"
+    case .delete:
+      "delete"
+    }
+  }
+}
+
+private enum GitBranchCommandRequest {
+  static func make(
+    repoRoot: String,
+    arguments: [String],
+    timeout: TimeInterval,
+    requestID: GitRequestID
+  ) -> GitCommandRequest {
+    GitCommandRequest(
+      repoRoot: repoRoot,
+      arguments: arguments,
+      environmentOverrides: [
+        "GIT_NO_LAZY_FETCH": "1",
+        "LC_ALL": "C",
+      ],
+      timeout: timeout,
+      requestID: requestID
+    )
+  }
+}
+
+private struct GitBranchLivePreflight: Sendable {
+  static let invalidRootError = refusal(
+    repoRoot: nil,
+    code: "git_repo_root_invalid",
+    message: "Git branch mutation requires an absolute repository root."
+  )
+
+  let commandRunner: any GitCommandRunning
+  let repoRoot: String
+  let requestID: GitRequestID
+  let timeout: TimeInterval
+
+  static func validatedRoot(_ root: String) throws -> String {
+    guard !root.isEmpty, (root as NSString).isAbsolutePath else {
+      throw invalidRootError
+    }
+    return GitRepositoryPath.canonicalRoot(root)
+  }
+
+  func arguments(
+    repositoryID: GitRepositoryID,
+    intent: GitBranchMutationIntent
+  ) async throws -> [String] {
+    try await validateRepository(repositoryID)
+    switch intent {
+    case .switchLocal(let fullRefName):
+      return try await switchArguments(fullRefName: fullRefName)
+    case .create(let name):
+      return ["switch", "-c", try await validateFreeName(name)]
+    case .checkoutRemote(let fullRefName, let localName):
+      return try await remoteArguments(fullRefName: fullRefName, localName: localName)
+    case .renameCurrent(let currentFullRefName, let newName):
+      return try await renameArguments(
+        currentFullRefName: currentFullRefName,
+        newName: newName
+      )
+    case .delete(let fullRefName, let confirmedObjectID):
+      return try await deleteArguments(
+        fullRefName: fullRefName,
+        confirmedObjectID: confirmedObjectID
+      )
+    }
+  }
+
+  private func validateRepository(_ repositoryID: GitRepositoryID) async throws {
+    guard repositoryID.root == repoRoot else {
+      throw Self.refusal(
+        repoRoot: repoRoot,
+        code: "git_branch_repository_mismatch",
+        message: "The selected branch belongs to a different repository."
+      )
+    }
+    let result = await run(["rev-parse", "--show-toplevel"])
+    guard result.succeeded else {
+      throw Self.readError(
+        result,
+        repoRoot: repoRoot,
+        fallbackCode: "git_branch_repository_unavailable",
+        fallbackMessage: "The selected repository is no longer available."
+      )
+    }
+    let liveRoot = Self.lineTerminatedString(result.stdout)
+    guard Self.comparableRoot(liveRoot) == Self.comparableRoot(repoRoot) else {
+      throw Self.refusal(
+        repoRoot: repoRoot,
+        code: "git_branch_repository_changed",
+        message: "The selected repository identity changed before Git could start."
+      )
+    }
+  }
+
+  private func switchArguments(fullRefName: String) async throws -> [String] {
+    let localName = try localName(fullRefName)
+    _ = try await objectID(fullRefName)
+    guard try await currentFullRefName() != fullRefName else {
+      throw Self.refusal(
+        repoRoot: repoRoot,
+        code: "git_branch_already_current",
+        message: "The selected branch is already current."
+      )
+    }
+    try await validateNotInOtherWorktree(fullRefName)
+    return ["switch", "--no-guess", "--", localName]
+  }
+
+  private func renameArguments(
+    currentFullRefName: String,
+    newName: String
+  ) async throws -> [String] {
+    _ = try localName(currentFullRefName)
+    guard try await self.currentFullRefName() == currentFullRefName else {
+      throw Self.refusal(
+        repoRoot: repoRoot,
+        code: "git_branch_current_changed",
+        message: "The current branch changed before rename could start."
+      )
+    }
+    _ = try await objectID(currentFullRefName)
+    return ["branch", "--move", try await validateFreeName(newName)]
+  }
+
+  private func deleteArguments(
+    fullRefName: String,
+    confirmedObjectID: GitObjectID
+  ) async throws -> [String] {
+    let name = try localName(fullRefName)
+    let liveObjectID = try await objectID(fullRefName)
+    guard liveObjectID == confirmedObjectID.rawValue else {
+      throw Self.refusal(
+        repoRoot: repoRoot,
+        code: "git_branch_delete_target_changed",
+        message: "The confirmed branch changed before deletion could start."
+      )
+    }
+    guard try await currentFullRefName() != fullRefName else {
+      throw Self.refusal(
+        repoRoot: repoRoot,
+        code: "git_branch_delete_current",
+        message: "The current branch cannot be deleted."
+      )
+    }
+    try await validateNotInOtherWorktree(fullRefName)
+    return ["branch", "-d", "--", name]
+  }
+
+  private func remoteArguments(fullRefName: String, localName: String) async throws -> [String] {
+    let derivedName = try await remoteLocalName(fullRefName)
+    _ = try await objectID(fullRefName)
+    try await validateRemoteRefIsNotSymbolic(fullRefName)
+
+    let localFullRefName = "refs/heads/\(localName)"
+    if try await refExists(localFullRefName) {
+      if localName == derivedName,
+        try await upstreamFullRefName(localFullRefName) == fullRefName
+      {
+        return try await switchArguments(fullRefName: localFullRefName)
+      }
+      throw Self.nameError(
+        repoRoot: repoRoot,
+        code: "git_branch_name_collision",
+        message: "A local branch with the submitted name already exists."
+      )
+    }
+    let validatedName = try await validateFreeName(localName)
+    return ["switch", "-c", validatedName, "--track=direct", fullRefName]
+  }
+
+  private func validateRemoteRefIsNotSymbolic(_ fullRefName: String) async throws {
+    let result = await run(["symbolic-ref", "-q", fullRefName])
+    if result.succeeded {
+      throw Self.refusal(
+        repoRoot: repoRoot,
+        code: "git_branch_remote_symbolic",
+        message: "A symbolic remote branch cannot be checked out."
+      )
+    }
+    guard result.exitCode == 1, !result.timedOut, !result.cancelled else {
+      throw Self.readError(
+        result,
+        repoRoot: repoRoot,
+        fallbackCode: "git_branch_ref_validation_failed",
+        fallbackMessage: "The selected remote branch could not be validated."
+      )
+    }
+  }
+
+  private func validateFreeName(_ name: String) async throws -> String {
+    let validatedName = try await validateName(name)
+    guard !(try await destinationCollisionExists(validatedName)) else {
+      throw Self.nameError(
+        repoRoot: repoRoot,
+        code: "git_branch_name_collision",
+        message: "A local branch with the submitted name already exists."
+      )
+    }
+    return validatedName
+  }
+
+  private func validateName(_ name: String) async throws -> String {
+    if name.isEmpty {
+      throw Self.nameError(
+        repoRoot: repoRoot,
+        code: "git_branch_name_empty",
+        message: "A branch name is required."
+      )
+    }
+    if name.first?.isWhitespace == true {
+      throw Self.nameError(
+        repoRoot: repoRoot,
+        code: "git_branch_name_leading_whitespace",
+        message: "A branch name cannot begin with whitespace."
+      )
+    }
+    if name.last?.isWhitespace == true {
+      throw Self.nameError(
+        repoRoot: repoRoot,
+        code: "git_branch_name_trailing_whitespace",
+        message: "A branch name cannot end with whitespace."
+      )
+    }
+    let result = await run(["check-ref-format", "--branch", name])
+    if !result.succeeded,
+      result.cancelled || result.timedOut || result.exitCode == 127
+        || Self.repositoryUnavailable(result)
+    {
+      throw Self.readError(
+        result,
+        repoRoot: repoRoot,
+        fallbackCode: "git_branch_name_validation_failed",
+        fallbackMessage: "The submitted branch name could not be validated."
+      )
+    }
+    let authoritativeResult: GitBranchNameCheckResult
+    if result.succeeded {
+      authoritativeResult = .accepted(
+        emittedName: Self.lineTerminatedString(result.stdout)
+      )
+    } else if result.didStart, result.exitCode != 127, !result.timedOut, !result.cancelled {
+      authoritativeResult = .rejected
+    } else {
+      authoritativeResult = .failed
+    }
+    switch GitBranchPolicy.validateExplicitLocalName(
+      name,
+      authoritativeResult: authoritativeResult,
+      existingFullRefs: []
+    ) {
+    case .valid(let validated):
+      return validated
+    case .empty:
+      throw Self.nameError(
+        repoRoot: repoRoot,
+        code: "git_branch_name_empty",
+        message: "A branch name is required."
+      )
+    case .leadingWhitespace:
+      throw Self.nameError(
+        repoRoot: repoRoot,
+        code: "git_branch_name_leading_whitespace",
+        message: "A branch name cannot begin with whitespace."
+      )
+    case .trailingWhitespace:
+      throw Self.nameError(
+        repoRoot: repoRoot,
+        code: "git_branch_name_trailing_whitespace",
+        message: "A branch name cannot end with whitespace."
+      )
+    case .shorthand:
+      throw Self.nameError(
+        repoRoot: repoRoot,
+        code: "git_branch_name_shorthand",
+        message: "Previous-checkout shorthand is not an explicit branch name."
+      )
+    case .invalidGitName:
+      throw Self.nameError(
+        repoRoot: repoRoot,
+        code: "git_branch_name_invalid",
+        message: "Git rejected the submitted branch name."
+      )
+    case .collision:
+      throw Self.nameError(
+        repoRoot: repoRoot,
+        code: "git_branch_name_collision",
+        message: "A local branch with the submitted name already exists."
+      )
+    case .validationFailed:
+      throw Self.nameError(
+        repoRoot: repoRoot,
+        code: "git_branch_name_validation_failed",
+        message: "The submitted branch name could not be validated."
+      )
+    }
+  }
+
+  private func objectID(_ fullRefName: String) async throws -> String {
+    let result = await run(["show-ref", "--verify", "--hash", fullRefName])
+    guard result.succeeded else {
+      if Self.isMissingRef(result) {
+        throw Self.refusal(
+          repoRoot: repoRoot,
+          code: "git_branch_ref_missing",
+          message: "The selected branch no longer exists."
+        )
+      }
+      throw Self.readError(
+        result,
+        repoRoot: repoRoot,
+        fallbackCode: "git_branch_ref_validation_failed",
+        fallbackMessage: "The selected branch could not be validated."
+      )
+    }
+    return Self.lineTerminatedString(result.stdout)
+  }
+
+  private func refExists(_ fullRefName: String) async throws -> Bool {
+    let result = await run(["show-ref", "--verify", "--hash", fullRefName])
+    if result.succeeded { return true }
+    if Self.isMissingRef(result) { return false }
+    throw Self.readError(
+      result,
+      repoRoot: repoRoot,
+      fallbackCode: "git_branch_ref_validation_failed",
+      fallbackMessage: "Branch collision state could not be validated."
+    )
+  }
+
+  private func destinationCollisionExists(_ name: String) async throws -> Bool {
+    let fullRefName = "refs/heads/\(name)"
+    if try await refExists(fullRefName) {
+      return true
+    }
+    let components = name.split(separator: "/", omittingEmptySubsequences: false)
+    if components.count > 1 {
+      for boundary in 1..<components.count {
+        let parentName = components.prefix(boundary).joined(separator: "/")
+        if try await refExists("refs/heads/\(parentName)") {
+          return true
+        }
+      }
+    }
+    return try await branchEntries(matching: fullRefName).contains {
+      $0.fullRefName.hasPrefix("\(fullRefName)/")
+    }
+  }
+
+  private func currentFullRefName() async throws -> String? {
+    let result = await run(["symbolic-ref", "-q", "HEAD"])
+    if result.succeeded {
+      return Self.lineTerminatedString(result.stdout)
+    }
+    if result.exitCode == 1, !result.timedOut, !result.cancelled {
+      return nil
+    }
+    throw Self.readError(
+      result,
+      repoRoot: repoRoot,
+      fallbackCode: "git_branch_head_validation_failed",
+      fallbackMessage: "Current branch state could not be validated."
+    )
+  }
+
+  private func validateNotInOtherWorktree(_ fullRefName: String) async throws {
+    let branch = try await branchEntry(fullRefName)
+    guard let worktreePath = branch.checkedOutWorktreePath else {
+      return
+    }
+    guard GitRepositoryPath.canonicalRoot(worktreePath) == repoRoot else {
+      throw Self.refusal(
+        repoRoot: repoRoot,
+        code: "git_branch_other_worktree",
+        message: "The selected branch is checked out in another worktree."
+      )
+    }
+  }
+
+  private func upstreamFullRefName(_ fullRefName: String) async throws -> String {
+    try await branchEntry(fullRefName).upstreamFullRefName ?? ""
+  }
+
+  private func branchEntry(_ fullRefName: String) async throws -> GitBranchEntry {
+    let entries = try await branchEntries(matching: fullRefName)
+    guard let entry = entries.first(where: { $0.fullRefName == fullRefName }) else {
+      throw Self.refusal(
+        repoRoot: repoRoot,
+        code: "git_branch_ref_missing",
+        message: "The selected branch no longer exists."
+      )
+    }
+    return entry
+  }
+
+  private func branchEntries(matching refPattern: String) async throws -> [GitBranchEntry] {
+    let result = await run([
+      "for-each-ref", "--format=\(GitParseFormat.branchForEachRefFormat)", refPattern,
+    ])
+    guard result.succeeded else {
+      throw Self.readError(
+        result,
+        repoRoot: repoRoot,
+        fallbackCode: "git_branch_ref_validation_failed",
+        fallbackMessage: "The selected branch could not be validated."
+      )
+    }
+    let entries: [GitBranchEntry]
+    switch GitBranchParser.parseBranches(result.stdout, repoRoot: repoRoot) {
+    case .success(let parsed):
+      entries = parsed
+    case .failure(let error):
+      throw error
+    }
+    return entries
+  }
+
+  private func localName(_ fullRefName: String) throws -> String {
+    let prefix = "refs/heads/"
+    guard fullRefName.hasPrefix(prefix), fullRefName.count > prefix.count else {
+      throw Self.refusal(
+        repoRoot: repoRoot,
+        code: "git_branch_ref_wrong_kind",
+        message: "The selected ref is not a local branch."
+      )
+    }
+    return String(fullRefName.dropFirst(prefix.count))
+  }
+
+  private func remoteLocalName(_ fullRefName: String) async throws -> String {
+    let result = await run(["remote"])
+    guard result.succeeded else {
+      throw Self.readError(
+        result,
+        repoRoot: repoRoot,
+        fallbackCode: "git_branch_remote_identity_failed",
+        fallbackMessage: "Configured remote identity could not be validated."
+      )
+    }
+    guard let output = String(data: result.stdout, encoding: .utf8) else {
+      throw Self.refusal(
+        repoRoot: repoRoot,
+        code: "git_branch_remote_identity_failed",
+        message: "Configured remote identity could not be validated."
+      )
+    }
+    let configuredRemoteNames = output.split(whereSeparator: \.isNewline).map(String.init)
+    guard let identity = GitBranchParser.remoteIdentity(
+      for: fullRefName,
+      configuredRemoteNames: configuredRemoteNames
+    ) else {
+      throw Self.refusal(
+        repoRoot: repoRoot,
+        code: "git_branch_remote_identity_ambiguous",
+        message: "The selected remote-tracking branch has no exact configured remote identity."
+      )
+    }
+    return identity.localName
+  }
+
+  private func run(_ arguments: [String]) async -> GitCommandResult {
+    await commandRunner.run(
+      GitBranchCommandRequest.make(
+        repoRoot: repoRoot,
+        arguments: arguments,
+        timeout: timeout,
+        requestID: requestID
+      ))
+  }
+
+  static func commandError(
+    _ result: GitCommandResult,
+    intent: GitBranchMutationIntent,
+    repoRoot: String
+  ) -> GitContractError {
+    let stderr = result.stderrPreview.lowercased()
+    let classification: (GitErrorCode, String, String)
+    if result.cancelled {
+      classification = (.cancelled, "git_branch_cancelled", "Branch mutation was cancelled.")
+    } else if result.timedOut {
+      classification = (.timeout, "git_branch_timeout", "Branch mutation timed out.")
+    } else if result.exitCode == 127 {
+      classification = (.gitUnavailable, "git_unavailable", "Local Git is unavailable.")
+    } else if stderr.contains("would be overwritten by checkout")
+      || stderr.contains("would be overwritten by switch")
+    {
+      classification = (
+        .commandFailed,
+        "git_branch_switch_dirty",
+        "Local changes prevent switching to the selected branch."
+      )
+    } else if stderr.contains("not fully merged") {
+      classification = (
+        .commandFailed,
+        "git_branch_delete_unmerged",
+        "The selected branch is not fully merged."
+      )
+    } else if stderr.contains("already exists") {
+      classification = (
+        .commandFailed,
+        "git_branch_name_collision",
+        "A local branch with the submitted name already exists."
+      )
+    } else if stderr.contains("cannot lock ref") || stderr.contains("index.lock")
+      || stderr.contains("another git process")
+    {
+      classification = (
+        .commandFailed,
+        "git_branch_lock",
+        "Git could not acquire the repository lock."
+      )
+    } else if stderr.contains("not a git repository") || stderr.contains("cannot change to") {
+      classification = (
+        .repoUnavailable,
+        "git_branch_repository_unavailable",
+        "The selected repository is no longer available."
+      )
+    } else {
+      classification = (
+        .commandFailed,
+        "git_branch_\(intent.actionCode)_failed",
+        "Git could not complete the branch mutation."
+      )
+    }
+    return GitContractError(
+      code: classification.0,
+      repoRoot: repoRoot,
+      operationFamily: .branch,
+      diagnosticCode: classification.1,
+      retrySuitability: .notRetryable,
+      message: classification.2,
+      redactedCommandSummary: result.commandSummary
+    )
+  }
+
+  static func readError(
+    _ result: GitCommandResult,
+    repoRoot: String,
+    fallbackCode: String,
+    fallbackMessage: String
+  ) -> GitContractError {
+    if result.cancelled {
+      return refusal(
+        repoRoot: repoRoot,
+        errorCode: .cancelled,
+        code: "git_branch_preflight_cancelled",
+        message: "Branch mutation preflight was cancelled."
+      )
+    }
+    if result.timedOut {
+      return refusal(
+        repoRoot: repoRoot,
+        errorCode: .timeout,
+        code: "git_branch_preflight_timeout",
+        message: "Branch mutation preflight timed out."
+      )
+    }
+    if result.exitCode == 127 {
+      return refusal(
+        repoRoot: repoRoot,
+        errorCode: .gitUnavailable,
+        code: "git_unavailable",
+        message: "Local Git is unavailable."
+      )
+    }
+    if repositoryUnavailable(result) {
+      return refusal(
+        repoRoot: repoRoot,
+        errorCode: .repoUnavailable,
+        code: "git_branch_repository_unavailable",
+        message: "The selected repository is no longer available."
+      )
+    }
+    return refusal(repoRoot: repoRoot, code: fallbackCode, message: fallbackMessage)
+  }
+
+  static func nameError(repoRoot: String, code: String, message: String) -> GitContractError {
+    refusal(repoRoot: repoRoot, code: code, message: message)
+  }
+
+  static func refusal(
+    repoRoot: String?,
+    errorCode: GitErrorCode = .commandFailed,
+    code: String,
+    message: String
+  ) -> GitContractError {
+    GitContractError(
+      code: errorCode,
+      repoRoot: repoRoot,
+      operationFamily: .branch,
+      diagnosticCode: code,
+      retrySuitability: .notRetryable,
+      message: GitDiagnosticText.domainMessage(message),
+      redactedCommandSummary: nil
+    )
+  }
+
+  private static func lineTerminatedString(_ data: Data) -> String {
+    var value = String(decoding: data, as: UTF8.self)
+    if value.hasSuffix("\n") {
+      value.removeLast()
+      if value.hasSuffix("\r") {
+        value.removeLast()
+      }
+    }
+    return value
+  }
+
+  private static func comparableRoot(_ root: String) -> String {
+    let standardizedRoot = URL(fileURLWithPath: root).standardizedFileURL.path
+    if standardizedRoot == "/private/var" || standardizedRoot.hasPrefix("/private/var/") {
+      return String(standardizedRoot.dropFirst("/private".count))
+    }
+    return standardizedRoot
+  }
+
+  private static func isMissingRef(_ result: GitCommandResult) -> Bool {
+    guard result.didStart, !result.timedOut, !result.cancelled else { return false }
+    return result.exitCode == 1
+      || (result.exitCode == 128
+        && result.stderrPreview.lowercased().contains("not a valid ref"))
+  }
+
+  private static func repositoryUnavailable(_ result: GitCommandResult) -> Bool {
+    let stderr = result.stderrPreview.lowercased()
+    return stderr.contains("not a git repository") || stderr.contains("cannot change to")
+  }
+}

@@ -47,7 +47,7 @@ struct GitRefreshCoalescerSwiftPMTests {
     await acquisitions.waitForCount(1)
     let request = try #require(await acquisitions.request(at: 0))
 
-    #expect(request.requestedSlices == [.workingTree, .history])
+    #expect(request.requestedSlices == [.branch, .workingTree, .history])
     #expect(request.effect.invalidatedSlices == [.history])
     #expect(request.effect.invalidatesActiveDiffs)
     #expect(request.effect.eventCount == 2)
@@ -573,9 +573,10 @@ struct GitRefreshCoalescerSwiftPMTests {
     await acquisitions.complete(at: 0)
     await coalescer.drain(repositoryID: repositoryID)
 
-    #expect(await lifecycle.phases(for: repositoryID) == [
-      .requested, .requested, .coalesced, .started, .completed,
-    ])
+    #expect(
+      await lifecycle.phases(for: repositoryID) == [
+        .requested, .requested, .coalesced, .started, .completed,
+      ])
     #expect(await lifecycle.coalescedCounts(for: repositoryID) == [2])
   }
 
@@ -708,9 +709,10 @@ struct GitRefreshCoalescerSwiftPMTests {
     await acquisitions.complete(at: 0)
     await coalescer.drain(repositoryID: repositoryID)
 
-    #expect(await lifecycle.phases(for: repositoryID) == [
-      .requested, .cancelled, .requested, .started, .completed,
-    ])
+    #expect(
+      await lifecycle.phases(for: repositoryID) == [
+        .requested, .cancelled, .requested, .started, .completed,
+      ])
     #expect(await lifecycle.coalescedCounts(for: repositoryID).isEmpty)
   }
 
@@ -743,9 +745,10 @@ struct GitRefreshCoalescerSwiftPMTests {
     await acquisitions.complete(at: 1)
     await coalescer.drain(repositoryID: repositoryID)
 
-    #expect(await lifecycle.phases(for: repositoryID) == [
-      .requested, .started, .cancelled, .requested, .started, .completed,
-    ])
+    #expect(
+      await lifecycle.phases(for: repositoryID) == [
+        .requested, .started, .cancelled, .requested, .started, .completed,
+      ])
     #expect(await lifecycle.coalescedCounts(for: repositoryID).isEmpty)
   }
 
@@ -915,8 +918,7 @@ private actor GitRefreshDrainProbe {
 }
 
 private actor ControlledGitMaterializedSlices {
-  private var continuations:
-    [CheckedContinuation<Set<GitRepositoryRefreshSlice>, Never>?] = []
+  private var continuations: [CheckedContinuation<Set<GitRepositoryRefreshSlice>, Never>?] = []
 
   func load(_ repositoryID: GitRepositoryID) async -> Set<GitRepositoryRefreshSlice> {
     await withCheckedContinuation { continuation in

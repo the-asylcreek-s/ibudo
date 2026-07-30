@@ -1,0 +1,271 @@
+import IbudoCore
+import Testing
+
+@testable import IbudoCommands
+
+@MainActor
+struct GitBranchActionSwiftPMTests {
+  @Test
+  func descriptorsDeclareExactSchemasEffectsAndActivityPolicy() throws {
+    let registry = try ActionRegistry.builtIns(
+      gitActions: .unavailable,
+      gitBranchActions: .unavailable
+    )
+
+    let expected: [ActionID: ([String], ActionSideEffects, Bool)] = [
+      "git.create_branch": (
+        ["name", "repository_id"], [.mutatesExternalState], true
+      ),
+      "git.open_rename_current_branch_modal": (
+        ["current_full_ref_name", "repository_id"], [.mutatesSession], false
+      ),
+      "git.rename_current_branch": (
+        ["current_full_ref_name", "new_name", "repository_id"], [.mutatesExternalState], true
+      ),
+      "git.open_checkout_remote_branch_modal": (
+        ["proposed_local_name", "remote_full_ref_name", "repository_id"], [.mutatesSession], false
+      ),
+      "git.checkout_remote_branch": (
+        ["local_name", "remote_full_ref_name", "repository_id"], [.mutatesExternalState], true
+      ),
+      "git.switch_branch": (
+        ["full_ref_name", "repository_id"], [.mutatesExternalState], true
+      ),
+      "git.delete_branch": (
+        ["full_ref_name", "object_id", "repository_id"], [.mutatesExternalState], true
+      ),
+    ]
+
+    for (actionID, contract) in expected {
+      let descriptor = try #require(registry.descriptor(for: actionID))
+      #expect(descriptor.payloadSchema.fields.keys.sorted() == contract.0)
+      #expect(descriptor.payloadSchema.fields.values.allSatisfy { $0.isRequired })
+      #expect(descriptor.sideEffects == contract.1)
+      #expect(descriptor.recordsActivity == contract.2)
+      #expect(descriptor.context == ActionContext.gitPanel)
+      #expect((descriptor.asyncHandler != nil) == contract.2)
+      #expect(!descriptor.requiresConfirmation)
+    }
+  }
+
+  @Test
+  func handlersDispatchTypedTargetsWithCapturedContext() async throws {
+    var calls: [String] = []
+    let actions = GitBranchActionHandlers(
+      openRenameCurrentBranchModal: { target, context in
+        calls.append(
+          "open-rename:\(target.repositoryID.root):\(target.fullRefName):\(context.repo?.contextGeneration ?? -1)"
+        )
+        return .succeeded
+      },
+      openCheckoutRemoteBranchModal: { target, context in
+        calls.append(
+          "open-checkout:\(target.repositoryID.root):\(target.fullRefName):\(target.proposedLocalName):\(context.repo?.contextGeneration ?? -1)"
+        )
+        return .succeeded
+      },
+      createBranch: { target, context in
+        calls.append(
+          "create:\(target.repositoryID.root):\(target.name):\(context.repo?.contextGeneration ?? -1)"
+        )
+        return .succeeded
+      },
+      renameCurrentBranch: { target, context in
+        calls.append(
+          "rename:\(target.currentFullRefName):\(target.newName):\(context.repo?.contextGeneration ?? -1)"
+        )
+        return .succeeded
+      },
+      checkoutRemoteBranch: { target, context in
+        calls.append(
+          "checkout:\(target.remoteFullRefName):\(target.localName):\(context.repo?.contextGeneration ?? -1)"
+        )
+        return .succeeded
+      },
+      switchBranch: { target, context in
+        calls.append("switch:\(target.fullRefName):\(context.repo?.contextGeneration ?? -1)")
+        return .succeeded
+      },
+      deleteBranch: { target, context, confirmation in
+        calls.append(
+          "delete:\(target.fullRefName):\(target.objectID.rawValue):\(context.repo?.contextGeneration ?? -1):\(confirmation)"
+        )
+        return .succeeded(ActionDispatchReceipt(actionID: "git.delete_branch"))
+      }
+    )
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry.builtIns(
+        gitActions: .unavailable,
+        gitBranchActions: actions
+      ))
+    let context = ActionContextSnapshot(
+      repo: RepoActionContext(root: "/repo", branch: "main", contextGeneration: 41)
+    )
+    let requests = [
+      ActionRequest(
+        id: "git.open_rename_current_branch_modal",
+        payload: [
+          "repository_id": .string("/repo"),
+          "current_full_ref_name": .string("refs/heads/main"),
+        ]),
+      ActionRequest(
+        id: "git.open_checkout_remote_branch_modal",
+        payload: [
+          "repository_id": .string("/repo"),
+          "remote_full_ref_name": .string("refs/remotes/origin/topic"),
+          "proposed_local_name": .string("topic"),
+        ]),
+      ActionRequest(
+        id: "git.create_branch",
+        payload: ["repository_id": .string("/repo"), "name": .string("topic")]),
+      ActionRequest(
+        id: "git.rename_current_branch",
+        payload: [
+          "repository_id": .string("/repo"),
+          "current_full_ref_name": .string("refs/heads/main"),
+          "new_name": .string("trunk"),
+        ]),
+      ActionRequest(
+        id: "git.checkout_remote_branch",
+        payload: [
+          "repository_id": .string("/repo"),
+          "remote_full_ref_name": .string("refs/remotes/origin/topic"),
+          "local_name": .string("topic"),
+        ]),
+      ActionRequest(
+        id: "git.switch_branch",
+        payload: [
+          "repository_id": .string("/repo"),
+          "full_ref_name": .string("refs/heads/topic"),
+        ]),
+      ActionRequest(
+        id: "git.delete_branch",
+        payload: [
+          "repository_id": .string("/repo"),
+          "full_ref_name": .string("refs/heads/old"),
+          "object_id": .string("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"),
+        ]),
+    ]
+
+    for request in requests {
+      let result = try await dispatcher.dispatchAsync(request, context: context)
+      #expect(result == .succeeded(ActionDispatchReceipt(actionID: request.id)))
+    }
+
+    #expect(
+      calls == [
+        "open-rename:/repo:refs/heads/main:41",
+        "open-checkout:/repo:refs/remotes/origin/topic:topic:41",
+        "create:/repo:topic:41",
+        "rename:refs/heads/main:trunk:41",
+        "checkout:refs/remotes/origin/topic:topic:41",
+        "switch:refs/heads/topic:41",
+        "delete:refs/heads/old:deadbeefdeadbeefdeadbeefdeadbeefdeadbeef:41:none",
+      ])
+  }
+
+  @Test
+  func availabilityRejectsMissingRepositoryStaleIdentityAndMissingTarget() throws {
+    let registry = try ActionRegistry.builtIns(
+      gitActions: .unavailable,
+      gitBranchActions: .unavailable
+    )
+    let descriptor = try #require(registry.descriptor(for: "git.switch_branch"))
+    let validPayload: [String: ActionPayload] = [
+      "repository_id": .string("/repo"),
+      "full_ref_name": .string("refs/heads/topic"),
+    ]
+
+    #expect(
+      descriptor.availability(
+        ActionRequest(id: descriptor.id, payload: validPayload),
+        ActionContextSnapshot()
+      ) == .unavailable(GitBranchActionHandlers.missingResolvedRepo())
+    )
+    #expect(
+      descriptor.availability(
+        ActionRequest(id: descriptor.id, payload: validPayload),
+        ActionContextSnapshot(repo: RepoActionContext(root: "/repo", branch: "main"))
+      ) == .unavailable(GitBranchActionHandlers.staleContext())
+    )
+    #expect(
+      descriptor.availability(
+        ActionRequest(id: descriptor.id, payload: validPayload),
+        ActionContextSnapshot(
+          repo: RepoActionContext(root: "/other", branch: "main", contextGeneration: 2)
+        )
+      ) == .unavailable(GitBranchActionHandlers.repositoryMismatch())
+    )
+    #expect(
+      descriptor.availability(
+        ActionRequest(
+          id: descriptor.id,
+          payload: ["repository_id": .string("/repo")]
+        ),
+        ActionContextSnapshot(
+          repo: RepoActionContext(root: "/repo", branch: "main", contextGeneration: 2)
+        )
+      ) == .unavailable(GitBranchActionHandlers.missingTarget())
+    )
+
+    let remoteContext = ActionContextSnapshot(
+      lastTerminalLikePane: TerminalLikeActionContext(
+        id: "ssh-pane",
+        remoteCWD: "/srv/repo"
+      )
+    )
+    #expect(
+      descriptor.availability(
+        ActionRequest(id: descriptor.id, payload: validPayload),
+        remoteContext
+      ) == .unavailable(GitBranchActionHandlers.remoteGitUnavailable())
+    )
+    #expect(
+      descriptor.availability(
+        ActionRequest(
+          id: descriptor.id,
+          payload: [
+            "repository_id": .string("/repo"),
+            "full_ref_name": .string("refs/remotes/origin/topic"),
+          ]
+        ),
+        ActionContextSnapshot(
+          repo: RepoActionContext(root: "/repo", branch: "main", contextGeneration: 2)
+        )
+      ) == .unavailable(GitBranchActionHandlers.wrongRefKind())
+    )
+
+    let create = try #require(registry.descriptor(for: "git.create_branch"))
+    let localContext = ActionContextSnapshot(
+      repo: RepoActionContext(root: "/repo", branch: "main", contextGeneration: 2)
+    )
+    for invalidName in [" topic", "topic..next", "topic name", "topic.lock", "-topic"] {
+      #expect(
+        create.availability(
+          ActionRequest(
+            id: create.id,
+            payload: [
+              "repository_id": .string("/repo"),
+              "name": .string(invalidName),
+            ]
+          ),
+          localContext
+        ) == .unavailable(GitBranchActionHandlers.invalidExplicitName())
+      )
+    }
+    for validName in ["topic+next", "release-1.0", "feature/@home", "føø", "topic\u{00a0}next"] {
+      #expect(
+        create.availability(
+          ActionRequest(
+            id: create.id,
+            payload: [
+              "repository_id": .string("/repo"),
+              "name": .string(validName),
+            ]
+          ),
+          localContext
+        ) == .unavailable(GitBranchActionHandlers.unavailableRuntime())
+      )
+    }
+  }
+}

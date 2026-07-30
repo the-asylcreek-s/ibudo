@@ -12,6 +12,93 @@ import XCTest
 
 @MainActor
 extension RuntimeLaunchBootstrapGitContextTests {
+  func testCreateBranchUsesCapturedRepositoryAndRefreshesAcceptedHeader() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let traceLines = InMemoryTraceLineSink()
+    let runtime = try makeRuntime(defaultTerminalCWD: repo.path, lineSink: traceLines.enqueue)
+
+    await runtime.reconcileGitFocusedRepoRuntime()
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.toggle_git_sidebar"),
+      context: runtime.currentActionContext()
+    )
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let context = runtime.currentActionContext()
+    let repoRoot = canonicalPath(repo)
+
+    let result = try await runtime.actionDispatcher.dispatchAsync(
+      ActionRequest(
+        id: "git.create_branch",
+        payload: [
+          "repository_id": .string(repoRoot),
+          "name": .string("topic"),
+        ]
+      ),
+      context: context
+    )
+
+    XCTAssertEqual(
+      result,
+      .succeeded(ActionDispatchReceipt(actionID: "git.create_branch"))
+    )
+    XCTAssertEqual(runtime.currentActionContext().repo?.branch, "topic")
+    XCTAssertFalse(
+      try focusedGitModel(in: runtime).isBranchMutationPending
+    )
+    XCTAssertNil(try focusedGitModel(in: runtime).branchSubmission)
+    XCTAssertNil(try focusedGitModel(in: runtime).branchPresentation)
+    XCTAssertTrue(
+      traceLines.lines.contains {
+        $0.contains("\"name\":\"git.branch.operation\"")
+          && $0.contains("\"result\":\"succeeded\"")
+          && $0.contains("\"refresh.slices\":\"branch,history,working_tree\"")
+      }
+    )
+  }
+
+  func testCreateBranchRejectsCapturedContextAfterSameRepositoryReturns() async throws {
+    let firstRepo = try makeGitRepository()
+    let secondRepo = try makeGitRepository()
+    defer {
+      try? FileManager.default.removeItem(at: firstRepo)
+      try? FileManager.default.removeItem(at: secondRepo)
+    }
+    let runtime = try makeRuntime(defaultTerminalCWD: firstRepo.path)
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let staleContext = runtime.currentActionContext()
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID
+    )
+
+    runtime.recordNvimTerminalContextProvider(
+      localProvider(workingDirectory: secondRepo.path),
+      for: paneID
+    )
+    await runtime.reconcileGitFocusedRepoRuntime()
+    runtime.recordNvimTerminalContextProvider(
+      localProvider(workingDirectory: firstRepo.path),
+      for: paneID
+    )
+    await runtime.reconcileGitFocusedRepoRuntime()
+
+    let result = try await runtime.actionDispatcher.dispatchAsync(
+      ActionRequest(
+        id: "git.create_branch",
+        payload: [
+          "repository_id": .string(canonicalPath(firstRepo)),
+          "name": .string("stale-topic"),
+        ]
+      ),
+      context: staleContext
+    )
+
+    XCTAssertEqual(
+      result,
+      .unavailable(GitBranchActionHandlers.staleContext())
+    )
+  }
+
   func testFolderMutationBatchesEligibleDescendantsAndRefreshesOnce() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
@@ -410,7 +497,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       [
         [.workingTree],
         [.history, .stash],
-        [.workingTree, .history],
+        [.branch, .workingTree, .history],
       ])
   }
 

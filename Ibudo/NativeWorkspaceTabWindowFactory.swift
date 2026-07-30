@@ -166,10 +166,23 @@ func nativeWorkspaceTabGitPanelTransientState(
       isActive: model.activeRefreshSlices.contains(.stash),
       hasSnapshot: model.state.resolvedContext?.snapshot != nil
     ),
+    branchRefreshPhase: gitPanelRefreshPhase(
+      repositoryModel?.branchRefresh,
+      isActive: model.activeRefreshSlices.contains(.branch),
+      hasSnapshot: repositoryModel?.branchRefresh.hasSuccessfulValue == true
+    ),
     historyTargetIDs: model.nativeHistoryTargets.map(\.id),
     stashTargetIDs: model.nativeStashTargets.map(\.id),
     stashCreateTargetAvailability: stashCreateTargetAvailability,
-    isStashOperationPending: model.isStashMutationPending
+    isStashOperationPending: model.isStashMutationPending,
+    isBranchMutationPending: model.isBranchMutationPending,
+    branchInlineNotification: model.branchInlineNotification.map {
+      GitPanelInlineFailure(
+        actionID: $0.actionID,
+        message: $0.message,
+        recovery: $0.recovery
+      )
+    }
   )
 }
 
@@ -200,6 +213,14 @@ func nativeWorkspaceTabActionContext(
   tabRuntimeContext()
     ?? projection?.actionContext(tabID: tabID, focusedWindowID: focusedWindowID)
     ?? fallbackContext()
+}
+
+@MainActor
+func installNativeWorkspaceTabActionContextRouting(
+  window: NSWindow,
+  context: @escaping @MainActor () -> ActionContextSnapshot
+) {
+  AppShellRouteContextProvider.registerActionContext(for: window, context: context)
 }
 
 @MainActor
@@ -240,8 +261,11 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
     defer: false
   )
   request.nativeWindowCoordinator.register(child, tabID: request.workspaceTabID)
-  let currentActionContext = {
-    nativeWorkspaceTabActionContext(
+  let currentActionContext: @MainActor @Sendable () -> ActionContextSnapshot = { [weak child] in
+    guard let child else {
+      return request.runtime.currentActionContext(focusedWindowID: nil)
+    }
+    return nativeWorkspaceTabActionContext(
       tabID: request.workspaceTabID,
       focusedWindowID: String(child.windowNumber),
       projection: request.workspaceTabActionContextProjection,
@@ -256,6 +280,10 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
       }
     )
   }
+  installNativeWorkspaceTabActionContextRouting(
+    window: child,
+    context: currentActionContext
+  )
   let workspaceTabStripModel: @MainActor @Sendable () -> WorkspaceTabStripModel = {
     request.workspaceTabActionContextProjection?.model
       ?? request.runtime.selectedWorkspaceTabStore.workspaceTabStripModel()
@@ -276,7 +304,15 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
     )
   }
   let dispatchWorkspaceTabAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult = {
-    actionRequest in
+    [weak child] actionRequest in
+    guard let child else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Detached workspace window is no longer available.",
+          diagnosticCode: "detached_window_unavailable"
+        )
+      )
+    }
     let focusedWindowID = String(child.windowNumber)
     let actionContext =
       nativeWorkspaceTabActionContext(
@@ -322,6 +358,24 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
       }
     request.runtime.postDispatchObserver?(actionRequest, result)
     return result
+  }
+  let dispatchGitBranchAction: GitBranchPickerDispatch = {
+    actionRequest, actionContext, focusOrigin, completion in
+    registerGitBranchPanelFocusOrigin(
+      focusOrigin,
+      context: actionContext,
+      request: actionRequest
+    )
+    dispatchCapturedGitPanelAction(
+      actionRequest,
+      context: actionContext,
+      runtime: request.runtime,
+      tracing: ActionDispatchTraceContext(
+        runtimeTraceRecorder: request.runtime.runtimeTraceRecorder
+      ),
+      refresh: { request.workspaceTabActionContextProjection?.refresh() },
+      completion: completion
+    )
   }
   let dispatchComposerAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult = {
     actionRequest in
@@ -422,6 +476,7 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
         request.runtime.updateFileTreePanelSearchQuery(query, expectedIdentity: identity)
       },
       dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
+      dispatchGitBranchAction: dispatchGitBranchAction,
       focusTransitionCoordinator: request.runtime.focusTransitionCoordinator,
       onWindowResolved: { window in
         request.nativeWindowCoordinator.register(window, tabID: request.workspaceTabID)

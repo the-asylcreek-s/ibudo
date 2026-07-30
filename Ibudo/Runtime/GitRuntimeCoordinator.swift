@@ -99,6 +99,7 @@ final class GitRuntimeCoordinator {
     return RepoActionContext(
       root: context.repoRoot,
       branch: context.snapshot?.branch.currentName,
+      contextGeneration: context.contextGeneration,
       hasStagedChanges: context.snapshot?.workingTree.hasStagedChanges ?? false,
       hasUnstagedChanges: context.snapshot?.workingTree.hasUnstagedChanges ?? false,
       selectedTarget: nil
@@ -175,6 +176,15 @@ final class GitRuntimeCoordinator {
 
   func stopRefreshRuntime() async {
     await refreshCoordinator.stop()
+  }
+
+  func beginTermination() {
+    gitFocusedRepoRuntimeStore.shutdownBranchRuntime()
+  }
+
+  func finishTermination() async {
+    await gitFocusedRepoRuntimeStore.waitForBranchRuntimeTermination()
+    await stopRefreshRuntime()
   }
 
   #if DEBUG

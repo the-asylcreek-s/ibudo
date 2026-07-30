@@ -52,8 +52,9 @@ final class SessionLifecycleRuntimeCoordinator {
     localControlEndpoint?.stop()
     fileWatchRefreshCoordinator.stop()
     fileSearchRuntimeStore.stop()
+    gitRuntimeCoordinator.beginTermination()
     let gitTermination = Task { @MainActor in
-      await gitRuntimeCoordinator.stopRefreshRuntime()
+      await gitRuntimeCoordinator.finishTermination()
     }
     let diffTermination = diffTerminationSequence.run()
     return Task {

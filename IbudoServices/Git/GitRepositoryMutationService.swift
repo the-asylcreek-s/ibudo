@@ -2,10 +2,10 @@ import Foundation
 import IbudoCore
 
 public final class GitRepositoryMutationService: @unchecked Sendable {
-  private let commandRunner: GitCommandRunning
-  private let operationQueue: GitOperationQueue
-  private let diagnostics: GitDiagnostics?
-  private let timeout: TimeInterval
+  let commandRunner: GitCommandRunning
+  let operationQueue: GitOperationQueue
+  let diagnostics: GitDiagnostics?
+  let timeout: TimeInterval
 
   public init(
     commandRunner: GitCommandRunning = GitProcessCommandRunner(),

@@ -23,7 +23,8 @@ enum GitRuntimeComposition {
     )
     let operationQueue = GitOperationQueue(repositoryStore: repositoryStore)
     let refreshService = GitRepositoryRefreshService(repositoryStore: repositoryStore)
-    let mutationService = GitRepositoryMutationService(operationQueue: operationQueue)
+    let mutationService =
+      inputs.mutationService ?? GitRepositoryMutationService(operationQueue: operationQueue)
     let stashMutationService =
       inputs.stashMutationService
       ?? GitStashMutationService(
@@ -46,21 +47,33 @@ enum GitRuntimeComposition {
     let changesRefreshBridge = ChangesPaneSharedRefreshBridge()
     let coordinatedRefresh: GitFocusedRepoCoordinatedRefresh?
     if inputs.repositoryRefresh == nil {
-      coordinatedRefresh = { repositoryID, effect, originatingReceipt in
+      coordinatedRefresh = { repositoryID, effect, originatingReceipt, onResolvedSlices in
         guard let coordinator = coordinatorReference.coordinator else { return .unavailable }
-        let slices = effect.requestedSlices(materializedSlices: [.history, .stash])
+        let materializedSlices = await repositoryStore.materializedSlices(for: repositoryID.root)
+        let slices = effect.requestedSlices(materializedSlices: materializedSlices)
+        let resolvedEffect = GitRepositoryRefreshEffect(
+          repositorySlices: slices,
+          invalidatedSlices: effect.invalidatedSlices,
+          invalidatesActiveDiffs: effect.invalidatesActiveDiffs,
+          operationIDs: effect.operationIDs,
+          operationFamilies: effect.operationFamilies,
+          triggers: effect.triggers,
+          eventCount: effect.eventCount,
+          requestCount: effect.requestCount
+        )
+        onResolvedSlices(slices)
         let before = await repositoryStore.model(for: repositoryID.root)
-        if effect.triggers.contains(.mutation),
-          effect.repositorySlices.contains(.workingTree)
+        if resolvedEffect.triggers.contains(.mutation),
+          resolvedEffect.repositorySlices.contains(.workingTree)
         {
           await changesRefreshBridge.prepareForMutation(
             repositoryID: repositoryID,
-            effect: effect
+            effect: resolvedEffect
           )
         }
         await coordinator.submitImmediate(
           repositoryID: repositoryID,
-          effect: effect,
+          effect: resolvedEffect,
           originatingReceipt: originatingReceipt
         )
         if let originatingReceipt,
@@ -352,6 +365,7 @@ enum GitRuntimeComposition {
           )
         },
       stashMutationService: stashMutationService,
+      branchMutationService: mutationService,
       traceRecorder: foundation.traceRecorder,
       recordActivity: { draft in
         _ = try? foundation.activityEventStore.append(draft)
@@ -360,6 +374,11 @@ enum GitRuntimeComposition {
     )
     let coalescer = GitRefreshCoalescer(
       repositoryStore: repositoryStore,
+      allowsWatcherBranch: { repositoryID in
+        await MainActor.run {
+          coordinatorReference.coordinator?.allowsWatcherBranchAcquisition(repositoryID) ?? false
+        }
+      },
       acquire: { request in
         if let coordinatedRefresh = inputs.coordinatedRepositoryRefresh {
           return await coordinatedRefresh(request, repositoryStore)

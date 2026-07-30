@@ -112,6 +112,27 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     XCTAssertEqual(effects.map(\.repositorySlices), [Set(GitRepositoryRefreshSlice.allCases)])
   }
 
+  func testFollowedSidebarDemandIncludesBranchAlongsideWorkingTree() async throws {
+    let refreshes = GitRefreshCoordinatorRefreshRecorder()
+    let repositoryID = GitRepositoryID(root: "/tmp/project")
+    let coordinator = GitRefreshCoordinator(
+      resolveLayout: { repositoryID, _ in try Self.layout(repositoryID) },
+      startWatching: { _ in GitRefreshCoordinatorTestWatch() },
+      submit: { _, effect, receipts in
+        await refreshes.append(effect: effect, receipts: receipts)
+      },
+      removeAllDemand: { _ in }
+    )
+
+    await coordinator.reconcileSidebarDemands(
+      [try sidebarDemand(repositoryID)],
+      presentedSlices: [repositoryID: [.workingTree]]
+    )
+
+    let effects = await refreshes.effects()
+    XCTAssertEqual(effects.map(\.repositorySlices), [[.branch, .workingTree]])
+  }
+
   func testFinalDemandRemovalStopsWatchAndInvalidatesCoalescerOwnership() async throws {
     let events = GitRefreshCoordinatorEventRecorder()
     let watch = GitRefreshCoordinatorTestWatch(onStop: {
@@ -240,7 +261,7 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     let startCount = await starts.value()
     XCTAssertEqual(startCount, 2)
     let effects = await events.effects()
-    XCTAssertEqual(effects[1].repositorySlices, [.workingTree, .history])
+    XCTAssertEqual(effects[1].repositorySlices, [.branch, .workingTree, .history])
     XCTAssertEqual(effects[1].invalidatedSlices, [.history, .stash])
     XCTAssertTrue(effects[1].invalidatesActiveDiffs)
   }
@@ -271,6 +292,40 @@ final class GitRefreshCoordinatorTests: XCTestCase {
     XCTAssertEqual(effects[1].invalidatedSlices, [.history])
     XCTAssertEqual(effects[2].repositorySlices, [])
     XCTAssertEqual(effects[2].invalidatedSlices, [.stash])
+  }
+
+  func testBranchWatchRefreshStopsAfterSidebarDemandIsRemoved() async throws {
+    let events = GitRefreshCoordinatorRefreshRecorder()
+    let watch = GitRefreshCoordinatorTestWatch()
+    let repositoryID = GitRepositoryID(root: "/tmp/project")
+    let sidebar = try sidebarDemand(repositoryID)
+    let changes = try changesDemand(repositoryID)
+    let coordinator = GitRefreshCoordinator(
+      resolveLayout: { repositoryID, _ in try Self.layout(repositoryID) },
+      startWatching: { _ in watch },
+      submit: { _, effect, receipts in
+        await events.append(effect: effect, receipts: receipts)
+      },
+      removeAllDemand: { _ in }
+    )
+
+    await coordinator.reconcile(
+      demands: [sidebar, changes],
+      presentedSlices: [repositoryID: [.branch, .workingTree]]
+    )
+    watch.emit(.signal(.headReplacement))
+    await events.waitForCount(2)
+
+    await coordinator.reconcile(
+      demands: [changes],
+      presentedSlices: [repositoryID: [.workingTree]]
+    )
+    watch.emit(.signal(.headReplacement))
+    await events.waitForCount(3)
+
+    let effects = await events.effects()
+    XCTAssertEqual(effects[1].repositorySlices, [.branch, .workingTree])
+    XCTAssertEqual(effects[2].repositorySlices, [.workingTree])
   }
 
   func testFinalRemovalWaitsForOwnershipAndWatchCleanup() async throws {

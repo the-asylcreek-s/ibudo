@@ -48,8 +48,11 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     }
 
     XCTAssertTrue(resolved)
+    let contextGeneration = try resolvedContext(in: runtime).contextGeneration
     XCTAssertEqual(
-      runtime.currentActionContext().repo, RepoActionContext(root: canonicalPath(repo)))
+      runtime.currentActionContext().repo,
+      RepoActionContext(root: canonicalPath(repo), contextGeneration: contextGeneration)
+    )
   }
 
   func testLocalTerminalCWDInsideRepoResolvesCanonicalRepoRoot() async throws {
@@ -67,7 +70,11 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     XCTAssertEqual(context.localCWD, subdirectory.path)
     XCTAssertEqual(
       runtime.currentActionContext().repo,
-      RepoActionContext(root: canonicalPath(repo), branch: "main")
+      RepoActionContext(
+        root: canonicalPath(repo),
+        branch: "main",
+        contextGeneration: context.contextGeneration
+      )
     )
   }
 
@@ -373,7 +380,11 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
 
     XCTAssertEqual(
       runtime.currentActionContext().repo,
-      RepoActionContext(root: canonicalPath(repo), branch: "main"))
+      RepoActionContext(
+        root: canonicalPath(repo),
+        branch: "main",
+        contextGeneration: context.contextGeneration
+      ))
   }
 
   func testOpenChangesActionCreatesPaneFromRefreshFailedRepoContext() async throws {

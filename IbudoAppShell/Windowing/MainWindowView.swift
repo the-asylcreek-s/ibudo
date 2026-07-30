@@ -37,6 +37,7 @@ public struct MainWindowView: View {
   private let sshProfilesInvalidationState: SSHProfilesRuntimeInvalidationState
   private let sshProfilesPanelState: SSHProfilesPanelState
   private let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
+  private let dispatchGitBranchAction: GitBranchPickerDispatch
   private let dispatchSnippetAction:
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
   private let dispatchSSHAction:
@@ -117,6 +118,16 @@ public struct MainWindowView: View {
         ActionUnavailable(
           reason: "Action dispatch unavailable",
           diagnosticCode: "dispatch_unavailable"
+        )
+      )
+    },
+    dispatchGitBranchAction: @escaping GitBranchPickerDispatch = { _, _, _, completion in
+      completion(
+        .unavailable(
+          ActionUnavailable(
+            reason: "Action dispatch unavailable",
+            diagnosticCode: "dispatch_unavailable"
+          )
         )
       )
     },
@@ -211,6 +222,7 @@ public struct MainWindowView: View {
     self.sshProfilesInvalidationState = sshProfilesInvalidationState
     self.sshProfilesPanelState = sshProfilesPanelState
     self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
+    self.dispatchGitBranchAction = dispatchGitBranchAction
     self.dispatchSnippetAction = dispatchSnippetAction
     self.dispatchSSHAction = dispatchSSHAction
     self.dispatchAsyncSSHAction = dispatchAsyncSSHAction
@@ -261,6 +273,7 @@ public struct MainWindowView: View {
           sshProfilesInvalidationState: sshProfilesInvalidationState,
           sshProfilesPanelState: sshProfilesPanelState,
           dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
+          dispatchGitBranchAction: dispatchGitBranchAction,
           dispatchSnippetAction: dispatchSnippetAction,
           dispatchSSHAction: dispatchSSHAction,
           dispatchAsyncSSHAction: dispatchAsyncSSHAction,

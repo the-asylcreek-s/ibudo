@@ -264,6 +264,40 @@ struct RootSearchEngineSwiftPMTests {
   }
 
   @Test
+  func unavailableTypedBranchRowsRemainVisibleAndRespectResultLimits() {
+    let rows = (0..<3).map { index in
+      RootSearchRow(
+        id: "git-branch:refs/heads/topic-\(index)",
+        kind: .gitBranch,
+        title: "topic-\(index)",
+        subtitle: "Local branch",
+        category: "Git",
+        typeLabel: RootSearchResultKind.gitBranch.typeLabel,
+        actionID: nil,
+        context: .gitPanel,
+        shortcutLabel: nil,
+        primaryAction: RootSearchAction(
+          title: "Unavailable",
+          actionID: nil,
+          enabled: false
+        ),
+        secondaryActions: []
+      )
+    }
+
+    let result = RootSearchEngine().search(
+      "topic",
+      rows: rows,
+      usage: [:],
+      context: .empty,
+      limit: 2
+    )
+
+    expectEqual(result.sections.flatMap(\.rows).count, 2)
+    expectTrue(result.sections.flatMap(\.rows).allSatisfy { $0.kind == .gitBranch })
+  }
+
+  @Test
   func ranksCombinedActionAndSnippetRows() throws {
     let rows = [
       Self.row(

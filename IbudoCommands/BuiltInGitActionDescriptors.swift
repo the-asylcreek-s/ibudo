@@ -2,7 +2,10 @@ import Foundation
 import IbudoCore
 
 extension BuiltInActions {
-  static func gitDescriptors(actions: GitActionHandlers) -> [ActionDescriptor] {
+  static func gitDescriptors(
+    actions: GitActionHandlers,
+    branchActions: GitBranchActionHandlers
+  ) -> [ActionDescriptor] {
     [
       descriptor(
         id: "git.open_changes",
@@ -175,7 +178,110 @@ extension BuiltInActions {
         recordsActivity: true,
         availability: gitDiscardAvailability
       ),
+    ] + gitBranchDescriptors(actions: branchActions)
+  }
+
+  private static func gitBranchDescriptors(
+    actions: GitBranchActionHandlers
+  ) -> [ActionDescriptor] {
+    [
+      branchMutationDescriptor(
+        id: .init(GitBranchActionID.createBranch.rawValue),
+        title: "Create Branch",
+        fields: ["repository_id", "name"],
+        actions: actions,
+        handler: actions.createBranch
+      ),
+      branchPresentationDescriptor(
+        id: .init(GitBranchActionID.openRenameCurrentBranchModal.rawValue),
+        title: "Rename Current Branch",
+        fields: ["repository_id", "current_full_ref_name"],
+        actions: actions,
+        handler: actions.openRenameCurrentBranchModal
+      ),
+      branchMutationDescriptor(
+        id: .init(GitBranchActionID.renameCurrentBranch.rawValue),
+        title: "Rename Current Branch",
+        fields: ["repository_id", "current_full_ref_name", "new_name"],
+        actions: actions,
+        handler: actions.renameCurrentBranch
+      ),
+      branchPresentationDescriptor(
+        id: .init(GitBranchActionID.openCheckoutRemoteBranchModal.rawValue),
+        title: "Checkout Remote Branch As",
+        fields: ["repository_id", "remote_full_ref_name", "proposed_local_name"],
+        actions: actions,
+        handler: actions.openCheckoutRemoteBranchModal
+      ),
+      branchMutationDescriptor(
+        id: .init(GitBranchActionID.checkoutRemoteBranch.rawValue),
+        title: "Checkout Remote Branch",
+        fields: ["repository_id", "remote_full_ref_name", "local_name"],
+        actions: actions,
+        handler: actions.checkoutRemoteBranch
+      ),
+      branchMutationDescriptor(
+        id: .init(GitBranchActionID.switchBranch.rawValue),
+        title: "Switch Branch",
+        fields: ["repository_id", "full_ref_name"],
+        actions: actions,
+        handler: actions.switchBranch
+      ),
+      branchMutationDescriptor(
+        id: .init(GitBranchActionID.deleteBranch.rawValue),
+        title: "Delete Branch",
+        fields: ["repository_id", "full_ref_name", "object_id"],
+        actions: actions,
+        handler: actions.deleteBranch
+      ),
     ]
+  }
+
+  private static func branchPresentationDescriptor(
+    id: ActionID,
+    title: String,
+    fields: [String],
+    actions: GitBranchActionHandlers,
+    handler: @escaping ActionHandler
+  ) -> ActionDescriptor {
+    descriptor(
+      id: id,
+      title: title,
+      category: .git,
+      context: .gitPanel,
+      payloadSchema: branchPayloadSchema(fields),
+      sideEffects: [.mutatesSession],
+      availability: actions.availability,
+      handler: handler
+    )
+  }
+
+  private static func branchMutationDescriptor(
+    id: ActionID,
+    title: String,
+    fields: [String],
+    actions: GitBranchActionHandlers,
+    handler: @escaping AsyncActionHandler
+  ) -> ActionDescriptor {
+    descriptor(
+      id: id,
+      title: title,
+      category: .git,
+      context: .gitPanel,
+      payloadSchema: branchPayloadSchema(fields),
+      sideEffects: [.mutatesExternalState],
+      recordsActivity: true,
+      handlesUnavailableAsyncDispatch: true,
+      availability: actions.availability,
+      asyncHandler: handler
+    )
+  }
+
+  private static func branchPayloadSchema(_ fields: [String]) -> ActionPayloadSchema {
+    ActionPayloadSchema(
+      fields: Dictionary(
+        uniqueKeysWithValues: fields.map { ($0, ActionPayloadField(.string)) }
+      ))
   }
 
   private static let nativeTargetSchema = ActionPayloadSchema(fields: [

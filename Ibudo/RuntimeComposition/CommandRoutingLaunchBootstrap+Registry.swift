@@ -84,6 +84,7 @@ extension CommandRoutingLaunchBootstrap {
         nvimActions: dependencies.lateHandlers.nvimActions,
         tmuxActions: makeTmuxActions(),
         gitActions: makeGitActions(),
+        gitBranchActions: makeGitBranchActions(),
         changesPaneActions: makeChangesPaneActions(),
         sessionRestoreDiagnosticActions: makeSessionRestoreDiagnosticActions(),
         snippetActions: dependencies.earlyHandlers.snippetActions
@@ -499,6 +500,98 @@ extension CommandRoutingLaunchBootstrap {
           return await runtime.gitFocusedRepoRuntimeStore.performStashAction(
             action,
             targetID: targetID,
+            context: context,
+            confirmation: confirmation
+          )
+        }
+      )
+    }
+
+    private func makeGitBranchActions() -> GitBranchActionHandlers {
+      let runtimeReference = foundation.runtimeReference
+      return GitBranchActionHandlers(
+        availability: { request, context in
+          guard Thread.isMainThread else {
+            return .unavailable(GitBranchActionHandlers.unavailableRuntime())
+          }
+          return MainActor.assumeIsolated {
+            guard let runtime = runtimeReference.runtime else {
+              return .unavailable(GitBranchActionHandlers.unavailableRuntime())
+            }
+            return runtime.gitFocusedRepoRuntimeStore.branchActionAvailability(
+              request: request,
+              context: context
+            )
+          }
+        },
+        mutationUnavailable: { request, context, unavailable in
+          runtimeReference.runtime?.gitFocusedRepoRuntimeStore
+            .recoverUnavailableBranchMutation(
+              request: request,
+              context: context,
+              unavailable: unavailable
+            )
+        },
+        openRenameCurrentBranchModal: { target, context in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitBranchActionHandlers.unavailableRuntime())
+          }
+          return runtime.gitFocusedRepoRuntimeStore.openRenameCurrentBranchModal(
+            target: target,
+            context: context
+          )
+        },
+        openCheckoutRemoteBranchModal: { target, context in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitBranchActionHandlers.unavailableRuntime())
+          }
+          return runtime.gitFocusedRepoRuntimeStore.openCheckoutRemoteBranchModal(
+            target: target,
+            context: context
+          )
+        },
+        createBranch: { target, context in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitBranchActionHandlers.unavailableRuntime())
+          }
+          return await runtime.gitFocusedRepoRuntimeStore.createBranch(
+            target: target,
+            context: context
+          )
+        },
+        renameCurrentBranch: { target, context in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitBranchActionHandlers.unavailableRuntime())
+          }
+          return await runtime.gitFocusedRepoRuntimeStore.renameCurrentBranch(
+            target: target,
+            context: context
+          )
+        },
+        checkoutRemoteBranch: { target, context in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitBranchActionHandlers.unavailableRuntime())
+          }
+          return await runtime.gitFocusedRepoRuntimeStore.checkoutRemoteBranch(
+            target: target,
+            context: context
+          )
+        },
+        switchBranch: { target, context in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitBranchActionHandlers.unavailableRuntime())
+          }
+          return await runtime.gitFocusedRepoRuntimeStore.switchBranch(
+            target: target,
+            context: context
+          )
+        },
+        deleteBranch: { target, context, confirmation in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitBranchActionHandlers.unavailableRuntime())
+          }
+          return await runtime.gitFocusedRepoRuntimeStore.deleteBranch(
+            target: target,
             context: context,
             confirmation: confirmation
           )

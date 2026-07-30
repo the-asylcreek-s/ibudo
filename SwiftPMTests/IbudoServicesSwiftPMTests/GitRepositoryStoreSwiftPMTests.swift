@@ -64,6 +64,75 @@ struct GitRepositoryStoreSwiftPMTests {
   }
 
   @Test
+  func branchSliceHasIndependentLifecycleAndMaterializesEmptySuccess() async throws {
+    let store = GitRepositoryStore(
+      requestIDGenerator: TestRequestIDs(["working-tree", "branch"]).next
+    )
+    let workingTree = await store.beginRefresh(repoRoot: "/repo", slices: [.workingTree])
+    _ = await store.completeRefresh(
+      request: workingTree,
+      result: .success(Self.snapshot(root: "/repo", branch: "main")),
+      slices: [.workingTree]
+    )
+    let branch = await store.beginRefresh(repoRoot: "/repo", slices: [.branch])
+
+    #expect(await store.model(for: "/repo")?.refreshState(for: .branch).state == .loading)
+
+    _ = await store.completeRefresh(
+      request: branch,
+      result: .success(Self.snapshot(root: "/repo", branch: "ignored")),
+      slices: [.branch]
+    )
+
+    let model = try #require(await store.model(for: "/repo"))
+    #expect(model.refreshState(for: .branch).state == .idle)
+    #expect(model.refreshState(for: .branch).hasSuccessfulValue)
+    #expect(model.currentSnapshot.branch.currentName == "main")
+    #expect(await store.materializedSlices(for: "/repo").contains(.branch))
+  }
+
+  @Test
+  func branchFailureRetainsRowsWithoutChangingAcceptedWorkingTreeTruth() async throws {
+    let store = GitRepositoryStore(
+      requestIDGenerator: TestRequestIDs(["working-tree", "branch", "failure"]).next
+    )
+    let workingTree = await store.beginRefresh(repoRoot: "/repo", slices: [.workingTree])
+    _ = await store.completeRefresh(
+      request: workingTree,
+      result: .success(Self.snapshot(root: "/repo", branch: "main")),
+      slices: [.workingTree]
+    )
+    let branch = await store.beginRefresh(repoRoot: "/repo", slices: [.branch])
+    _ = await store.completeRefresh(
+      request: branch,
+      result: .success(
+        Self.snapshot(root: "/repo", branch: "ignored", branches: [Self.branchEntry()])),
+      slices: [.branch]
+    )
+    let failure = await store.beginRefresh(repoRoot: "/repo", slices: [.branch])
+
+    _ = await store.completeRefresh(
+      request: failure,
+      result: .failure(
+        GitErrorClassifier.parseFailure(
+          repoRoot: "/repo",
+          operationFamily: .branch,
+          diagnosticCode: "git_branch_parse_failed",
+          message: "failed"
+        )
+      ),
+      slices: [.branch]
+    )
+
+    let model = try #require(await store.model(for: "/repo"))
+    #expect(model.currentSnapshot.branches == [Self.branchEntry()])
+    #expect(model.currentSnapshot.branch.currentName == "main")
+    #expect(model.refreshState(for: .branch).state == .failed)
+    #expect(model.refreshState(for: .branch).refreshGeneration == 2)
+    #expect(model.workingTreeRefresh.state == .idle)
+  }
+
+  @Test
   func sliceStateDistinguishesColdLoadFromRevalidationWithoutChangingOtherSlices() async throws {
     let clock = TestClock(Date(timeIntervalSince1970: 1))
     let store = GitRepositoryStore(
@@ -124,7 +193,8 @@ struct GitRepositoryStoreSwiftPMTests {
   @Test
   func refreshStartCreatesOneModelPerCanonicalRepoRootAndIncrementsGeneration() async throws {
     let clock = TestClock(Date(timeIntervalSince1970: 10))
-    let store = GitRepositoryStore(clock: clock.now, requestIDGenerator: TestRequestIDs(["req-1", "req-2"]).next)
+    let store = GitRepositoryStore(
+      clock: clock.now, requestIDGenerator: TestRequestIDs(["req-1", "req-2"]).next)
 
     let first = await store.beginRefresh(repoRoot: "/repo/project")
     let second = await store.beginRefresh(repoRoot: "/repo/project/")
@@ -137,7 +207,10 @@ struct GitRepositoryStoreSwiftPMTests {
     let models = await store.models()
     #expect(models.count == 1)
     #expect(models.first?.refreshGeneration == 2)
-    #expect(models.first?.pendingRefreshes.map(\.requestID) == [GitRequestID("req-1"), GitRequestID("req-2")])
+    #expect(
+      models.first?.pendingRefreshes.map(\.requestID) == [
+        GitRequestID("req-1"), GitRequestID("req-2"),
+      ])
     #expect(models.first?.freshness.refreshStartedAt == clock.now())
   }
 
@@ -185,7 +258,8 @@ struct GitRepositoryStoreSwiftPMTests {
     let sink = InMemoryTraceLineSink()
     let clock = TestClock(Date(timeIntervalSince1970: 20))
     let store = GitRepositoryStore(
-      traceRecorder: AsyncServiceTraceRecorder(traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)),
+      traceRecorder: AsyncServiceTraceRecorder(
+        traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)),
       clock: clock.now,
       requestIDGenerator: TestRequestIDs(["old", "new"]).next
     )
@@ -195,7 +269,8 @@ struct GitRepositoryStoreSwiftPMTests {
     _ = await store.completeRefresh(request: newRequest, result: .success(newSnapshot))
 
     clock.advance(to: Date(timeIntervalSince1970: 30))
-    let outcome = await store.completeRefresh(request: oldRequest, result: .success(Self.snapshot(root: "/repo", branch: "old")))
+    let outcome = await store.completeRefresh(
+      request: oldRequest, result: .success(Self.snapshot(root: "/repo", branch: "old")))
 
     #expect(outcome.error?.code == .staleResult)
     #expect(outcome.request == oldRequest)
@@ -209,12 +284,14 @@ struct GitRepositoryStoreSwiftPMTests {
     let sink = InMemoryTraceLineSink()
     let clock = TestClock(Date(timeIntervalSince1970: 40))
     let store = GitRepositoryStore(
-      traceRecorder: AsyncServiceTraceRecorder(traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)),
+      traceRecorder: AsyncServiceTraceRecorder(
+        traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)),
       clock: clock.now,
       requestIDGenerator: TestRequestIDs(["initial", "mismatch"]).next
     )
     let initialRequest = await store.beginRefresh(repoRoot: "/repo-a")
-    _ = await store.completeRefresh(request: initialRequest, result: .success(Self.snapshot(root: "/repo-a", branch: "main")))
+    _ = await store.completeRefresh(
+      request: initialRequest, result: .success(Self.snapshot(root: "/repo-a", branch: "main")))
     let mismatchRequest = await store.beginRefresh(
       repoRoot: "/repo-a",
       operationID: GitOperationID("refresh-mismatch")
@@ -241,12 +318,14 @@ struct GitRepositoryStoreSwiftPMTests {
     let sink = InMemoryTraceLineSink()
     let clock = TestClock(Date(timeIntervalSince1970: 45))
     let store = GitRepositoryStore(
-      traceRecorder: AsyncServiceTraceRecorder(traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)),
+      traceRecorder: AsyncServiceTraceRecorder(
+        traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)),
       clock: clock.now,
       requestIDGenerator: TestRequestIDs(["request"]).next
     )
     let request = await store.beginRefresh(repoRoot: "/repo")
-    _ = await store.completeRefresh(request: request, result: .success(Self.snapshot(root: "/repo", branch: "main")))
+    _ = await store.completeRefresh(
+      request: request, result: .success(Self.snapshot(root: "/repo", branch: "main")))
 
     clock.advance(to: Date(timeIntervalSince1970: 46))
     let outcome = await store.completeRefresh(
@@ -266,14 +345,16 @@ struct GitRepositoryStoreSwiftPMTests {
   @Test
   func commandFailurePreservesLastKnownGoodSnapshotAndRecordsFailureFreshness() async throws {
     let clock = TestClock(Date(timeIntervalSince1970: 50))
-    let store = GitRepositoryStore(clock: clock.now, requestIDGenerator: TestRequestIDs(["good", "fail"]).next)
+    let store = GitRepositoryStore(
+      clock: clock.now, requestIDGenerator: TestRequestIDs(["good", "fail"]).next)
     let goodRequest = await store.beginRefresh(repoRoot: "/repo")
     let goodSnapshot = Self.snapshot(root: "/repo", branch: "main")
     _ = await store.completeRefresh(request: goodRequest, result: .success(goodSnapshot))
 
     clock.advance(to: Date(timeIntervalSince1970: 65))
     let failingRequest = await store.beginRefresh(repoRoot: "/repo")
-    let failure = GitErrorClassifier.commandFailed(repoRoot: "/repo", operationFamily: .refresh, message: "status failed")
+    let failure = GitErrorClassifier.commandFailed(
+      repoRoot: "/repo", operationFamily: .refresh, message: "status failed")
     let outcome = await store.completeRefresh(request: failingRequest, result: .failure(failure))
 
     let model = try #require(await store.model(for: "/repo"))
@@ -290,7 +371,8 @@ struct GitRepositoryStoreSwiftPMTests {
   @Test
   func confirmedUnavailableErrorReplacesCurrentSnapshotWithoutLosingLastKnownGood() async throws {
     let clock = TestClock(Date(timeIntervalSince1970: 80))
-    let store = GitRepositoryStore(clock: clock.now, requestIDGenerator: TestRequestIDs(["good", "missing"]).next)
+    let store = GitRepositoryStore(
+      clock: clock.now, requestIDGenerator: TestRequestIDs(["good", "missing"]).next)
     let goodRequest = await store.beginRefresh(repoRoot: "/repo")
     let goodSnapshot = Self.snapshot(root: "/repo", branch: "main")
     _ = await store.completeRefresh(request: goodRequest, result: .success(goodSnapshot))
@@ -301,22 +383,31 @@ struct GitRepositoryStoreSwiftPMTests {
     let outcome = await store.completeRefresh(request: missingRequest, result: .failure(missing))
 
     let model = try #require(await store.model(for: "/repo"))
-    #expect(outcome.snapshot?.availability == GitRepositoryAvailability(state: .unavailable, reason: .pathMissing))
-    #expect(model.currentSnapshot.availability == GitRepositoryAvailability(state: .unavailable, reason: .pathMissing))
+    #expect(
+      outcome.snapshot?.availability
+        == GitRepositoryAvailability(state: .unavailable, reason: .pathMissing))
+    #expect(
+      model.currentSnapshot.availability
+        == GitRepositoryAvailability(state: .unavailable, reason: .pathMissing))
     #expect(model.currentSnapshot.branch.currentName == nil)
     #expect(model.lastKnownGoodSnapshot?.branch.currentName == goodSnapshot.branch.currentName)
-    #expect(model.lastKnownGoodSnapshot?.cacheFreshness?.updatedAt == Date(timeIntervalSince1970: 80))
+    #expect(
+      model.lastKnownGoodSnapshot?.cacheFreshness?.updatedAt == Date(timeIntervalSince1970: 80))
     #expect(model.freshness.refreshFailedAt == clock.now())
   }
 
   @Test
   func confirmedUnavailableSnapshotKeepsRemainingPendingOperationsAlignedWithModel() async throws {
     let clock = TestClock(Date(timeIntervalSince1970: 95))
-    let store = GitRepositoryStore(clock: clock.now, requestIDGenerator: TestRequestIDs(["good", "one", "two"]).next)
+    let store = GitRepositoryStore(
+      clock: clock.now, requestIDGenerator: TestRequestIDs(["good", "one", "two"]).next)
     let goodRequest = await store.beginRefresh(repoRoot: "/repo")
-    _ = await store.completeRefresh(request: goodRequest, result: .success(Self.snapshot(root: "/repo", branch: "main")))
-    let firstPending = await store.beginRefresh(repoRoot: "/repo", operationID: GitOperationID("operation-one"))
-    let secondPending = await store.beginRefresh(repoRoot: "/repo", operationID: GitOperationID("operation-two"))
+    _ = await store.completeRefresh(
+      request: goodRequest, result: .success(Self.snapshot(root: "/repo", branch: "main")))
+    let firstPending = await store.beginRefresh(
+      repoRoot: "/repo", operationID: GitOperationID("operation-one"))
+    let secondPending = await store.beginRefresh(
+      repoRoot: "/repo", operationID: GitOperationID("operation-two"))
 
     _ = await store.completeRefresh(
       request: secondPending,
@@ -361,25 +452,37 @@ struct GitRepositoryStoreSwiftPMTests {
   @Test
   func cacheFreshnessRecordsStartSuccessFailureStaleDiscardAndLastKnownGoodAge() async throws {
     let clock = TestClock(Date(timeIntervalSince1970: 100))
-    let store = GitRepositoryStore(clock: clock.now, requestIDGenerator: TestRequestIDs(["success", "stale", "fail"]).next)
+    let store = GitRepositoryStore(
+      clock: clock.now, requestIDGenerator: TestRequestIDs(["success", "stale", "fail"]).next)
 
     let successRequest = await store.beginRefresh(repoRoot: "/repo")
-    #expect(await store.model(for: "/repo")?.freshness.refreshStartedAt == Date(timeIntervalSince1970: 100))
+    #expect(
+      await store.model(for: "/repo")?.freshness.refreshStartedAt
+        == Date(timeIntervalSince1970: 100))
 
     clock.advance(to: Date(timeIntervalSince1970: 105))
-    _ = await store.completeRefresh(request: successRequest, result: .success(Self.snapshot(root: "/repo", branch: "main")))
-    #expect(await store.model(for: "/repo")?.freshness.refreshSucceededAt == Date(timeIntervalSince1970: 105))
-    #expect(await store.model(for: "/repo")?.lastKnownGoodSnapshot?.cacheFreshness?.updatedAt == Date(timeIntervalSince1970: 105))
+    _ = await store.completeRefresh(
+      request: successRequest, result: .success(Self.snapshot(root: "/repo", branch: "main")))
+    #expect(
+      await store.model(for: "/repo")?.freshness.refreshSucceededAt
+        == Date(timeIntervalSince1970: 105))
+    #expect(
+      await store.model(for: "/repo")?.lastKnownGoodSnapshot?.cacheFreshness?.updatedAt
+        == Date(timeIntervalSince1970: 105))
 
     let staleRequest = await store.beginRefresh(repoRoot: "/repo")
     let laterRequest = await store.beginRefresh(repoRoot: "/repo")
 
     clock.advance(to: Date(timeIntervalSince1970: 112))
-    _ = await store.completeRefresh(request: staleRequest, result: .success(Self.snapshot(root: "/repo", branch: "stale")))
-    #expect(await store.model(for: "/repo")?.freshness.staleResultDiscardedAt == Date(timeIntervalSince1970: 112))
+    _ = await store.completeRefresh(
+      request: staleRequest, result: .success(Self.snapshot(root: "/repo", branch: "stale")))
+    #expect(
+      await store.model(for: "/repo")?.freshness.staleResultDiscardedAt
+        == Date(timeIntervalSince1970: 112))
 
     clock.advance(to: Date(timeIntervalSince1970: 120))
-    let failure = GitErrorClassifier.commandFailed(repoRoot: "/repo", operationFamily: .refresh, message: "failed")
+    let failure = GitErrorClassifier.commandFailed(
+      repoRoot: "/repo", operationFamily: .refresh, message: "failed")
     _ = await store.completeRefresh(request: laterRequest, result: .failure(failure))
 
     let freshness = try #require(await store.model(for: "/repo")?.freshness)
@@ -388,18 +491,34 @@ struct GitRepositoryStoreSwiftPMTests {
     #expect(freshness.lastKnownGoodAge == 15)
   }
 
-  private static func snapshot(root: String, branch: String) -> GitRepositorySnapshot {
+  private static func snapshot(
+    root: String,
+    branch: String,
+    branches: [GitBranchEntry] = []
+  ) -> GitRepositorySnapshot {
     GitRepositorySnapshot(
       repositoryID: GitRepositoryID(root: root),
       displayName: URL(fileURLWithPath: root).lastPathComponent,
       branch: GitBranchSnapshot(currentName: branch),
+      branches: branches,
       availability: GitRepositoryAvailability(state: .available)
+    )
+  }
+
+  private static func branchEntry() -> GitBranchEntry {
+    GitBranchEntry(
+      fullRefName: "refs/heads/main",
+      displayName: "main",
+      kind: .local,
+      objectID: try! GitObjectID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+      isCurrent: true
     )
   }
 
   private static func traceEventNames(in sink: InMemoryTraceLineSink) throws -> [String] {
     try sink.lines.flatMap { line -> [String] in
-      let object = try #require(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+      let object = try #require(
+        JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
       let events = try #require(object["events"] as? [[String: Any]])
       return events.compactMap { $0["name"] as? String }
     }

@@ -72,10 +72,13 @@ public struct GitPanelTransientState: Sendable, Equatable {
   public let workingTreeRefreshPhase: GitPanelRefreshPhase
   public let historyRefreshPhase: GitPanelRefreshPhase
   public let stashRefreshPhase: GitPanelRefreshPhase
+  public let branchRefreshPhase: GitPanelRefreshPhase
   public let historyTargetIDs: [String]
   public let stashTargetIDs: [String]
   public let stashCreateTargetAvailability: [GitStashCreateTarget: GitStashCreateTargetAvailability]
   public let isStashOperationPending: Bool
+  public let isBranchMutationPending: Bool
+  public let branchInlineNotification: GitPanelInlineFailure?
 
   public init(
     commitDraft: String = "",
@@ -93,11 +96,14 @@ public struct GitPanelTransientState: Sendable, Equatable {
     workingTreeRefreshPhase: GitPanelRefreshPhase = .idle,
     historyRefreshPhase: GitPanelRefreshPhase = .idle,
     stashRefreshPhase: GitPanelRefreshPhase = .idle,
+    branchRefreshPhase: GitPanelRefreshPhase = .idle,
     historyTargetIDs: [String] = [],
     stashTargetIDs: [String] = [],
     stashCreateTargetAvailability:
       [GitStashCreateTarget: GitStashCreateTargetAvailability] = [:],
-    isStashOperationPending: Bool = false
+    isStashOperationPending: Bool = false,
+    isBranchMutationPending: Bool = false,
+    branchInlineNotification: GitPanelInlineFailure? = nil
   ) {
     self.commitDraft = commitDraft
     self.pendingRowOperations = pendingRowOperations
@@ -114,9 +120,12 @@ public struct GitPanelTransientState: Sendable, Equatable {
     self.workingTreeRefreshPhase = workingTreeRefreshPhase
     self.historyRefreshPhase = historyRefreshPhase
     self.stashRefreshPhase = stashRefreshPhase
+    self.branchRefreshPhase = branchRefreshPhase
     self.historyTargetIDs = historyTargetIDs
     self.stashTargetIDs = stashTargetIDs
     self.stashCreateTargetAvailability = stashCreateTargetAvailability
     self.isStashOperationPending = isStashOperationPending
+    self.isBranchMutationPending = isBranchMutationPending
+    self.branchInlineNotification = branchInlineNotification
   }
 }

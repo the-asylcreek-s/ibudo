@@ -99,6 +99,7 @@ struct RuntimeLaunchInputs {
     let unstageAll: GitFocusedRepoRuntimeBulkMutation?
     let commit: GitFocusedRepoRuntimeCommitMutation?
     let stashMutationService: GitStashMutationService?
+    let mutationService: GitRepositoryMutationService?
 
     init(
       focusedRepoResolver: GitFocusedRepoRuntimeResolver?,
@@ -117,7 +118,8 @@ struct RuntimeLaunchInputs {
       stageAll: GitFocusedRepoRuntimeBulkMutation?,
       unstageAll: GitFocusedRepoRuntimeBulkMutation?,
       commit: GitFocusedRepoRuntimeCommitMutation?,
-      stashMutationService: GitStashMutationService? = nil
+      stashMutationService: GitStashMutationService? = nil,
+      mutationService: GitRepositoryMutationService? = nil
     ) {
       self.focusedRepoResolver = focusedRepoResolver
       self.repositoryCacheLookup = repositoryCacheLookup
@@ -134,6 +136,7 @@ struct RuntimeLaunchInputs {
       self.unstageAll = unstageAll
       self.commit = commit
       self.stashMutationService = stashMutationService
+      self.mutationService = mutationService
     }
   }
 

@@ -11,11 +11,14 @@ typealias GitFocusedRepoRuntimeRefresher =
   @Sendable (GitFocusedRepoRuntimeRefreshRequest) async -> GitRepositoryRefreshOutcome
 typealias GitFocusedRepoRuntimeCacheLookup =
   @Sendable (String) async -> GitRepositoryStoreModel?
+typealias GitFocusedRepoRefreshResolution =
+  @MainActor @Sendable (Set<GitRepositoryRefreshSlice>) -> Void
 typealias GitFocusedRepoCoordinatedRefresh =
   @MainActor @Sendable (
     GitRepositoryID,
     GitRepositoryRefreshEffect,
-    GitSidebarRefreshReceipt?
+    GitSidebarRefreshReceipt?,
+    GitFocusedRepoRefreshResolution
   ) async -> GitFocusedRepoRefreshAcceptance
 
 struct GitFocusedRepoRefreshAcceptance: Sendable, Equatable {
@@ -31,6 +34,11 @@ struct GitFocusedRepoRefreshAcceptance: Sendable, Equatable {
     accepted: false,
     diagnosticCode: "git_stash_action_superseded"
   )
+}
+
+@MainActor
+private final class GitFocusedRepoRefreshResolutionState {
+  var slices: Set<GitRepositoryRefreshSlice> = []
 }
 
 enum GitFocusedRepoPanelTab: String, Sendable, Codable, Equatable {
@@ -56,14 +64,17 @@ final class GitFocusedRepoRuntimeModel {
   private(set) var workspaceTabID: WorkspaceTabID
   private(set) var state: GitFocusedRepoState = .unavailable(
     GitFocusedRepoUnavailableState(reason: .noTerminalContext)
-  )
+  ) { didSet { reconcileBranchPaletteRevision() } }
   private(set) var commitDraft = ""
   private(set) var lastInlineFailure: GitFocusedRepoInlineFailure?
   private(set) var isClosed = false
   private(set) var isRetargeting = false
-  private(set) var repositoryModel: GitRepositoryStoreModel?
+  private(set) var repositoryModel: GitRepositoryStoreModel? {
+    didSet { reconcileBranchPaletteRevision() }
+  }
   private(set) var activeRefreshSlices: Set<GitRepositoryRefreshSlice> = []
-  private(set) var panelPresentationRevision = 0
+  var panelPresentationRevision = 0
+  var branchPaletteRevision = 0
   var nativeHistoryTargets: [GitFocusedRepoHistoryActionTarget] = []
   var nativeStashTargets: [GitFocusedRepoStashActionTarget] = []
 
@@ -86,6 +97,8 @@ final class GitFocusedRepoRuntimeModel {
   @ObservationIgnored private var activeRefreshSliceCounts: [GitRepositoryRefreshSlice: Int] = [:]
   @ObservationIgnored var nativePresentation = GitFocusedRepoNativePresentation()
   @ObservationIgnored let stashOperationState = GitFocusedRepoStashOperationState()
+  @ObservationIgnored let branchOperationState = GitFocusedRepoBranchOperationState()
+  @ObservationIgnored var branchPaletteValue = GitBranchPaletteValue()
 
   init(
     workspaceID: WorkspaceID,
@@ -140,6 +153,7 @@ final class GitFocusedRepoRuntimeModel {
     activeRefreshSlices = []
     activeRefreshSliceCounts = [:]
     stashOperationState.reset()
+    detachBranchProjection()
     resetNativePresentation()
     state = .unavailable(GitFocusedRepoUnavailableState(reason: reason))
     traceState(.unavailable(reason), target: nil, requestID: nil, repoRoot: nil)
@@ -163,6 +177,7 @@ final class GitFocusedRepoRuntimeModel {
     activeRefreshSlices = []
     activeRefreshSliceCounts = [:]
     stashOperationState.reset()
+    detachBranchProjection()
     resetNativePresentation()
     state = .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
   }
@@ -195,10 +210,6 @@ final class GitFocusedRepoRuntimeModel {
   var isStashMutationPending: Bool {
     _ = panelPresentationRevision
     return mutationCoordinator.isStashMutationPending
-  }
-
-  func invalidatePanelPresentation() {
-    panelPresentationRevision += 1
   }
 
   var selectedPanelPath: String? {
@@ -302,6 +313,7 @@ final class GitFocusedRepoRuntimeModel {
     let previousRepoRoot = state.resolvedContext?.repoRoot
     self.target = target
     contextGeneration += 1
+    detachBranchProjection()
     mutationCoordinator.reset()
     lastInlineFailure = nil
     activeRefreshSlices = []
@@ -337,27 +349,42 @@ final class GitFocusedRepoRuntimeModel {
     return resolved
   }
 
+  func invalidateBranchActionContextEpoch() {
+    contextGeneration += 1
+    target = nil
+    currentRequestID = nil
+    isRetargeting = false
+    detachBranchProjection()
+  }
+
   func refreshFromUserAction() {
     Task { @MainActor in
-      let slices: Set<GitRepositoryRefreshSlice> =
-        selectedPanelTab == .history
-        ? Set(GitRepositoryRefreshSlice.allCases)
-        : [.workingTree]
       if coordinatedRefresh != nil {
+        let effect = GitRefreshRoutingPolicy.manualFullRefreshEffect()
         guard let generation = state.resolvedContext?.contextGeneration else { return }
         traceAction("git.sidebar.refresh_requested", actionID: "git.refresh", rowPath: nil)
-        traceAction(
-          "git.sidebar.slice_refresh_started",
-          actionID: "git.refresh",
-          rowPath: nil,
-          refreshSlices: slices
+        let resolution = GitFocusedRepoRefreshResolutionState()
+        _ = await requestCoordinatedRefresh(
+          effect: effect,
+          onResolvedSlices: { [weak self] slices in
+            resolution.slices = slices
+            self?.traceAction(
+              "git.sidebar.slice_refresh_started",
+              actionID: "git.refresh",
+              rowPath: nil,
+              refreshSlices: slices
+            )
+            self?.beginActiveRefresh(slices)
+          }
         )
-        beginActiveRefresh(slices)
-        _ = await requestCoordinatedRefresh(trigger: .manual, slices: slices)
         if state.resolvedContext?.contextGeneration == generation {
-          endActiveRefresh(slices)
+          endActiveRefresh(resolution.slices)
         }
       } else {
+        let slices: Set<GitRepositoryRefreshSlice> =
+          selectedPanelTab == .history
+          ? Set(GitRepositoryRefreshSlice.allCases)
+          : [.workingTree]
         await refreshSnapshot(kind: .manual, operationID: nil, slices: slices)
       }
     }
@@ -660,7 +687,7 @@ final class GitFocusedRepoRuntimeModel {
         repositoryID: mutation.context.repositoryID,
         repoRoot: mutation.context.repoRoot
       )
-      _ = await coordinatedRefresh(mutation.context.repositoryID, effect, receipt)
+      _ = await coordinatedRefresh(mutation.context.repositoryID, effect, receipt, { _ in })
       return
     }
     let materializedSlices: Set<GitRepositoryRefreshSlice> =
@@ -709,10 +736,10 @@ final class GitFocusedRepoRuntimeModel {
   }
 
   func requestCoordinatedRefresh(
-    trigger: GitRepositoryRefreshTrigger,
-    slices: Set<GitRepositoryRefreshSlice>,
+    effect: GitRepositoryRefreshEffect,
     originatingPresentationGeneration: Int? = nil,
-    originatingReceipt: GitSidebarRefreshReceipt? = nil
+    originatingReceipt: GitSidebarRefreshReceipt? = nil,
+    onResolvedSlices: @escaping GitFocusedRepoRefreshResolution = { _ in }
   ) async -> GitFocusedRepoRefreshAcceptance {
     guard let coordinatedRefresh else {
       return .unavailable
@@ -738,14 +765,15 @@ final class GitFocusedRepoRuntimeModel {
     let originatingPresentationWasCurrent =
       originatingPresentationGeneration.map { nativePresentation.generation == $0 } ?? true
     let originatingReceiptWasCurrent = matches(receipt)
+    let resolveSlicesIfCurrent: GitFocusedRepoRefreshResolution = { [weak self] slices in
+      guard self?.matches(receipt) == true else { return }
+      onResolvedSlices(slices)
+    }
     let acceptance = await coordinatedRefresh(
       receipt.repositoryID,
-      GitRepositoryRefreshEffect(
-        repositorySlices: slices,
-        invalidatesActiveDiffs: slices.contains(.workingTree),
-        triggers: [trigger],
-        requestCount: 1),
-      receipt
+      effect,
+      receipt,
+      resolveSlicesIfCurrent
     )
     guard originatingPresentationWasCurrent, originatingReceiptWasCurrent else {
       return .superseded
@@ -968,29 +996,5 @@ extension GitFocusedRepoContext {
       requestID: requestID,
       contextGeneration: contextGeneration
     )
-  }
-}
-
-extension GitFocusedRepoTarget {
-  fileprivate func hasSameRetargetIdentity(as other: GitFocusedRepoTarget) -> Bool {
-    workspaceID == other.workspaceID
-      && workspaceTabID == other.workspaceTabID
-      && sourcePaneContentID == other.sourcePaneContentID
-      && localCWD == other.localCWD
-      && cwdSource == other.cwdSource
-      && terminalProviderGeneration == other.terminalProviderGeneration
-  }
-}
-
-extension GitFocusedRepoPathKind {
-  fileprivate init(_ pathKind: GitRepositoryResolvedPathKind) {
-    switch pathKind {
-    case .repositoryRoot:
-      self = .repositoryRoot
-    case .directory:
-      self = .directory
-    case .file:
-      self = .file
-    }
   }
 }

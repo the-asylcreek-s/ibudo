@@ -7,6 +7,271 @@ import XCTest
 @testable import IbudoAppShell
 
 extension CommandPaletteControllerTests {
+  func testAsyncConfirmationRetryDoesNotFallBackToSynchronousDispatch() async {
+    var asyncDispatchCount = 0
+    var synchronousConfirmations: [ActionDispatchConfirmation] = []
+    let controller = CommandPaletteController(
+      searchRows: { _ in
+        [RootSearchSection(title: "Branches", rows: [Self.row(actionID: "git.delete_branch")])]
+      },
+      dispatchWithConfirmation: { _, _, confirmation in
+        synchronousConfirmations.append(confirmation)
+        return .unavailable(
+          ActionUnavailable(
+            reason: "The action has no synchronous handler.",
+            diagnosticCode: "missing_handler"
+          ))
+      },
+      needsDispatchContextPreflight: { _, _ in true },
+      dispatchAfterPreflightWithConfirmation: { _, _, confirmation in
+        asyncDispatchCount += 1
+        if case .confirmed("delete-branch-1") = confirmation {
+          return .succeeded(ActionDispatchReceipt(actionID: "git.delete_branch"))
+        }
+        return .requiresConfirmation(
+          ActionConfirmationPrompt(
+            id: "delete-branch-1",
+            title: "Delete topic?",
+            message: "Delete branch topic?",
+            destructive: true
+          ))
+      },
+      confirmAction: { _, _, _ in true },
+      recordUsage: { _ in }
+    )
+
+    controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
+    controller.runSelected()
+    await controller.waitForPendingDispatchForTesting()
+
+    XCTAssertEqual(asyncDispatchCount, 2)
+    XCTAssertTrue(synchronousConfirmations.isEmpty)
+  }
+
+  func testDismissedAsyncConfirmationRevokesDynamicAuthority() async {
+    var cancelledPromptIDs: [ActionConfirmationID] = []
+    var asyncConfirmations: [ActionDispatchConfirmation] = []
+    let controller = CommandPaletteController(
+      searchRows: { _ in
+        [RootSearchSection(title: "Branches", rows: [Self.row(actionID: "git.delete_branch")])]
+      },
+      dispatchWithConfirmation: { _, _, _ in
+        XCTFail("Async action must not fall back to synchronous dispatch.")
+        return .unavailable(ActionUnavailable(reason: "Unexpected.", diagnosticCode: "unexpected"))
+      },
+      needsDispatchContextPreflight: { _, _ in true },
+      dispatchAfterPreflightWithConfirmation: { _, _, confirmation in
+        asyncConfirmations.append(confirmation)
+        return .requiresConfirmation(
+          ActionConfirmationPrompt(
+            id: "delete-branch-1",
+            title: "Delete topic?",
+            message: "Delete branch topic?",
+            destructive: true
+          ))
+      },
+      confirmAction: { _, _, _ in false },
+      cancelDynamicConfirmation: { prompt, request, context in
+        XCTAssertEqual(request.id, "git.delete_branch")
+        XCTAssertEqual(context.focusedWindowID, "window-1")
+        cancelledPromptIDs.append(prompt.id)
+      },
+      recordUsage: { _ in }
+    )
+
+    controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
+    controller.runSelected()
+    await controller.waitForPendingDispatchForTesting()
+
+    XCTAssertEqual(asyncConfirmations, [.none])
+    XCTAssertEqual(cancelledPromptIDs, ["delete-branch-1"])
+  }
+
+  func testSupersededQueuedAsyncConfirmationRevokesDynamicAuthorityOnce() async {
+    var controller: CommandPaletteController!
+    var authorityIsActive = false
+    var cancellationCount = 0
+    var confirmedDispatchCount = 0
+    controller = CommandPaletteController(
+      searchRows: { _ in
+        [RootSearchSection(title: "Branches", rows: [Self.row(actionID: "git.delete_branch")])]
+      },
+      dispatchWithConfirmation: { _, _, _ in
+        XCTFail("Async action must not fall back to synchronous dispatch.")
+        return .unavailable(ActionUnavailable(reason: "Unexpected.", diagnosticCode: "unexpected"))
+      },
+      needsDispatchContextPreflight: { _, _ in true },
+      dispatchAfterPreflightWithConfirmation: { _, _, confirmation in
+        switch confirmation {
+        case .none:
+          authorityIsActive = true
+          return .requiresConfirmation(Self.deleteConfirmationPrompt)
+        case .confirmed:
+          confirmedDispatchCount += 1
+          guard authorityIsActive else {
+            return .unavailable(
+              ActionUnavailable(
+                reason: "Confirmation expired.",
+                diagnosticCode: "confirmation_expired"
+              ))
+          }
+          authorityIsActive = false
+          return .succeeded(ActionDispatchReceipt(actionID: "git.delete_branch"))
+        }
+      },
+      confirmAction: { _, _, _ in
+        Task { @MainActor in
+          controller.open(context: ActionContextSnapshot(focusedWindowID: "window-2"))
+        }
+        return true
+      },
+      cancelDynamicConfirmation: { _, _, _ in
+        cancellationCount += 1
+        authorityIsActive = false
+      },
+      recordUsage: { _ in }
+    )
+
+    controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
+    controller.runSelected()
+    await controller.waitForPendingDispatchForTesting()
+
+    XCTAssertEqual(controller.openedContext?.focusedWindowID, "window-2")
+    XCTAssertEqual(confirmedDispatchCount, 0)
+    XCTAssertEqual(cancellationCount, 1)
+    XCTAssertFalse(authorityIsActive)
+  }
+
+  func testConfirmedAsyncDeleteFailureReopensPaletteWithFeedback() async {
+    var confirmations: [ActionDispatchConfirmation] = []
+    let controller = CommandPaletteController(
+      searchRows: { _ in
+        [RootSearchSection(title: "Branches", rows: [Self.row(actionID: "git.delete_branch")])]
+      },
+      dispatchWithConfirmation: { _, _, _ in
+        XCTFail("Async action must not fall back to synchronous dispatch.")
+        return .unavailable(ActionUnavailable(reason: "Unexpected.", diagnosticCode: "unexpected"))
+      },
+      needsDispatchContextPreflight: { _, _ in true },
+      dispatchAfterPreflightWithConfirmation: { _, _, confirmation in
+        confirmations.append(confirmation)
+        if case .confirmed = confirmation {
+          return .failed(
+            ActionDispatchFailure(
+              message: "Delete failed.",
+              diagnostic: ActionDispatchDiagnostic(
+                actionID: "git.delete_branch",
+                domain: .git,
+                severity: .error,
+                recovery: .retryable,
+                message: "Delete failed.",
+                diagnosticCode: "git_branch_delete_failed"
+              )
+            ))
+        }
+        return .requiresConfirmation(
+          ActionConfirmationPrompt(
+            id: "delete-branch-1",
+            title: "Delete topic?",
+            message: "Delete branch topic?",
+            destructive: true
+          ))
+      },
+      confirmAction: { _, _, _ in true },
+      recordUsage: { _ in }
+    )
+
+    controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
+    controller.query = "topic"
+    controller.runSelected()
+    await controller.waitForPendingDispatchForTesting()
+
+    XCTAssertEqual(confirmations, [.none, .confirmed("delete-branch-1")])
+    XCTAssertTrue(controller.isOpen)
+    XCTAssertEqual(controller.query, "topic")
+    XCTAssertEqual(controller.feedback, "Delete failed.")
+  }
+
+  func testSuspendedAsyncConfirmationCannotMutateNewPaletteSession() async {
+    let suspendedConfirmation = SuspendedPaletteConfirmation()
+    let controller = CommandPaletteController(
+      searchRows: { _ in
+        [RootSearchSection(title: "Branches", rows: [Self.row(actionID: "git.delete_branch")])]
+      },
+      dispatchWithConfirmation: { _, _, _ in
+        XCTFail("Async action must not fall back to synchronous dispatch.")
+        return .unavailable(ActionUnavailable(reason: "Unexpected.", diagnosticCode: "unexpected"))
+      },
+      needsDispatchContextPreflight: { _, _ in true },
+      dispatchAfterPreflightWithConfirmation: { _, _, confirmation in
+        if case .confirmed = confirmation {
+          return await suspendedConfirmation.suspend()
+        }
+        return .requiresConfirmation(Self.deleteConfirmationPrompt)
+      },
+      confirmAction: { _, _, _ in true },
+      recordUsage: { _ in }
+    )
+
+    controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
+    controller.query = "old"
+    controller.runSelected()
+    await suspendedConfirmation.waitUntilSuspended()
+
+    controller.open(context: ActionContextSnapshot(focusedWindowID: "window-2"))
+    controller.query = "new"
+    suspendedConfirmation.resume(Self.deleteFailure)
+    await controller.waitForPendingDispatchForTesting()
+
+    XCTAssertTrue(controller.isOpen)
+    XCTAssertEqual(controller.openedContext?.focusedWindowID, "window-2")
+    XCTAssertEqual(controller.query, "new")
+    XCTAssertNil(controller.feedback)
+  }
+
+  func testSuspendedAsyncConfirmationCannotOverwriteLaterDispatch() async {
+    let suspendedConfirmation = SuspendedPaletteConfirmation()
+    var unconfirmedDispatchCount = 0
+    var recordedActionIDs: [ActionID] = []
+    let controller = CommandPaletteController(
+      searchRows: { _ in
+        [RootSearchSection(title: "Branches", rows: [Self.row(actionID: "git.delete_branch")])]
+      },
+      dispatchWithConfirmation: { _, _, _ in
+        XCTFail("Async action must not fall back to synchronous dispatch.")
+        return .unavailable(ActionUnavailable(reason: "Unexpected.", diagnosticCode: "unexpected"))
+      },
+      needsDispatchContextPreflight: { _, _ in true },
+      dispatchAfterPreflightWithConfirmation: { _, _, confirmation in
+        if case .confirmed = confirmation {
+          return await suspendedConfirmation.suspend()
+        }
+        unconfirmedDispatchCount += 1
+        if unconfirmedDispatchCount == 1 {
+          return .requiresConfirmation(Self.deleteConfirmationPrompt)
+        }
+        return .succeeded(ActionDispatchReceipt(actionID: "git.delete_branch"))
+      },
+      confirmAction: { _, _, _ in true },
+      recordUsage: { recordedActionIDs.append($0) }
+    )
+
+    controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
+    controller.query = "old"
+    controller.runSelected()
+    await suspendedConfirmation.waitUntilSuspended()
+
+    controller.open(context: ActionContextSnapshot(focusedWindowID: "window-2"))
+    controller.query = "new"
+    controller.runSelected()
+    suspendedConfirmation.resume(Self.deleteFailure)
+    await controller.waitForPendingDispatchForTesting()
+
+    XCTAssertFalse(controller.isOpen)
+    XCTAssertEqual(recordedActionIDs, ["git.delete_branch"])
+    XCTAssertNil(controller.feedback)
+  }
+
   func testOpenCapturesContextAndResetsQuery() {
     let controller = CommandPaletteController(
       searchRows: { _ in [] },
@@ -534,6 +799,26 @@ extension CommandPaletteControllerTests {
     )
   }
 
+  private static let deleteConfirmationPrompt = ActionConfirmationPrompt(
+    id: "delete-branch-1",
+    title: "Delete topic?",
+    message: "Delete branch topic?",
+    destructive: true
+  )
+
+  private static let deleteFailure = ActionDispatchResult.failed(
+    ActionDispatchFailure(
+      message: "Old delete failed.",
+      diagnostic: ActionDispatchDiagnostic(
+        actionID: "git.delete_branch",
+        domain: .git,
+        severity: .error,
+        recovery: .retryable,
+        message: "Old delete failed.",
+        diagnosticCode: "old_delete_failed"
+      )
+    ))
+
   private final class CommandPaletteTraceLineSink: @unchecked Sendable {
     private(set) var lines: [String] = []
 
@@ -554,4 +839,24 @@ extension CommandPaletteControllerTests {
     }
   }
 
+}
+
+@MainActor
+private final class SuspendedPaletteConfirmation {
+  private var continuation: CheckedContinuation<ActionDispatchResult, Never>?
+
+  func suspend() async -> ActionDispatchResult {
+    await withCheckedContinuation { continuation = $0 }
+  }
+
+  func waitUntilSuspended() async {
+    while continuation == nil {
+      await Task.yield()
+    }
+  }
+
+  func resume(_ result: ActionDispatchResult) {
+    continuation?.resume(returning: result)
+    continuation = nil
+  }
 }

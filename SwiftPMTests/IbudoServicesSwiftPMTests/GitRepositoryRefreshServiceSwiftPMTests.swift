@@ -152,9 +152,10 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
     let seed = await store.beginRefresh(repoRoot: repo.root.path, slices: [.workingTree])
     _ = await store.completeRefresh(
       request: seed,
-      result: .success(GitRepositorySnapshot(
-        repositoryID: GitRepositoryID(root: seed.repoRoot), displayName: "seed",
-        availability: GitRepositoryAvailability(state: .available))),
+      result: .success(
+        GitRepositorySnapshot(
+          repositoryID: GitRepositoryID(root: seed.repoRoot), displayName: "seed",
+          availability: GitRepositoryAvailability(state: .available))),
       slices: [.workingTree])
     let runner = ControlledRefreshRunner()
     let service = GitRepositoryRefreshService(repositoryStore: store, commandRunner: runner)
@@ -187,9 +188,10 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
     let seed = await store.beginRefresh(repoRoot: repo.root.path, slices: [.workingTree])
     _ = await store.completeRefresh(
       request: seed,
-      result: .success(GitRepositorySnapshot(
-        repositoryID: GitRepositoryID(root: seed.repoRoot), displayName: "seed",
-        availability: GitRepositoryAvailability(state: .available))),
+      result: .success(
+        GitRepositorySnapshot(
+          repositoryID: GitRepositoryID(root: seed.repoRoot), displayName: "seed",
+          availability: GitRepositoryAvailability(state: .available))),
       slices: [.workingTree])
     let runner = ControlledRefreshRunner()
     let service = GitRepositoryRefreshService(repositoryStore: store, commandRunner: runner)
@@ -248,6 +250,129 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
   }
 
   @Test
+  func branchRefreshUsesForEachRefWithoutFetchingAndPublishesCachedRefs() async throws {
+    let repo = try RefreshTemporaryGitRepository()
+    defer { try? repo.remove() }
+    try repo.git(["branch", "feature/nested"])
+    try repo.git(["remote", "add", "origin", "https://example.invalid/repo.git"])
+    try repo.git(["update-ref", "refs/remotes/origin/feature/nested", "HEAD"])
+    let runner = RecordingGitCommandRunner()
+    let service = GitRepositoryRefreshService(
+      repositoryStore: GitRepositoryStore(),
+      commandRunner: runner
+    )
+
+    let outcome = await service.refresh(repoRoot: repo.root.path, slices: [.branch])
+
+    let branches = try #require(outcome.snapshot?.branches)
+    let requests = await runner.requests
+    let request = try #require(requests.first { $0.arguments.first == "for-each-ref" })
+    #expect(requests.first?.arguments == ["remote"])
+    #expect(request.arguments.first == "for-each-ref")
+    #expect(request.arguments.contains("--format=\(GitParseFormat.branchForEachRefFormat)"))
+    #expect(request.arguments.suffix(2) == ["refs/heads", "refs/remotes"])
+    #expect(requests.flatMap(\.arguments).allSatisfy { $0.contains("fetch") == false })
+    #expect(branches.map(\.fullRefName).contains("refs/heads/feature/nested"))
+    #expect(branches.map(\.fullRefName).contains("refs/remotes/origin/feature/nested"))
+    #expect(branches.first { $0.fullRefName == "refs/heads/main" }?.isCurrent == true)
+  }
+
+  @Test
+  func branchRefreshResolvesSlashContainingConfiguredRemoteIdentity() async throws {
+    let repo = try RefreshTemporaryGitRepository()
+    defer { try? repo.remove() }
+    try repo.git(["remote", "add", "team/origin", "https://example.invalid/repo.git"])
+    try repo.git(["update-ref", "refs/remotes/team/origin/feature", "HEAD"])
+    let service = GitRepositoryRefreshService(repositoryStore: GitRepositoryStore())
+
+    let outcome = await service.refresh(repoRoot: repo.root.path, slices: [.branch])
+
+    let branch = try #require(
+      outcome.snapshot?.branches.first {
+        $0.fullRefName == "refs/remotes/team/origin/feature"
+      })
+    #expect(branch.remoteName == "team/origin")
+    #expect(branch.localName == "feature")
+  }
+
+  @Test
+  func branchRefreshPreservesControlCharactersInWorktreePath() async throws {
+    let path =
+      "/worktrees/control\(GitParseFormat.fieldSeparator)"
+      + "\(GitParseFormat.recordSeparator)\nrefs/heads/not-a-record"
+    let fields = [
+      "refs/heads/main", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "", "*", "", path,
+    ]
+    let runner = FixedGitCommandRunner(
+      result: .succeeded(
+        stdout: Data((fields.joined(separator: "\0") + "\0\n").utf8),
+        stderr: Data()
+      )
+    )
+    let service = GitRepositoryRefreshService(
+      repositoryStore: GitRepositoryStore(),
+      commandRunner: runner
+    )
+
+    let outcome = await service.refresh(repoRoot: "/repo", slices: [.branch])
+
+    #expect(outcome.error == nil)
+    #expect(outcome.snapshot?.branches.count == 1)
+    #expect(outcome.snapshot?.branches[0].checkedOutWorktreePath == path)
+  }
+
+  @Test
+  func branchFailureRetainsAcceptedRowsWhileWorkingTreeStillSucceeds() async throws {
+    let repo = try RefreshTemporaryGitRepository()
+    defer { try? repo.remove() }
+    try repo.git(["branch", "retained"])
+    let store = GitRepositoryStore()
+    let initialService = GitRepositoryRefreshService(repositoryStore: store)
+    let initial = await initialService.refresh(repoRoot: repo.root.path, slices: [.branch])
+    let retainedBranches = try #require(initial.snapshot?.branches)
+    try repo.write("tracked.txt", "modified\n")
+    let failingService = GitRepositoryRefreshService(
+      repositoryStore: store,
+      commandRunner: SelectiveFailureGitCommandRunner(failingCommand: "for-each-ref")
+    )
+
+    let outcome = await failingService.refresh(
+      repoRoot: repo.root.path,
+      slices: [.branch, .workingTree]
+    )
+
+    let model = try #require(await store.model(for: repo.root.path))
+    #expect(outcome.error?.operationFamily == .branch)
+    #expect(model.currentSnapshot.branches == retainedBranches)
+    #expect(model.currentSnapshot.workingTree.hasUnstagedChanges)
+    #expect(model.refreshState(for: .branch).state == .failed)
+    #expect(model.workingTreeRefresh.state == .idle)
+  }
+
+  @Test
+  func statusFailureDoesNotFabricateCurrentBranchFromAcceptedBranchRows() async throws {
+    let repo = try RefreshTemporaryGitRepository()
+    defer { try? repo.remove() }
+    let store = GitRepositoryStore()
+    let service = GitRepositoryRefreshService(
+      repositoryStore: store,
+      commandRunner: MalformedStatusGitCommandRunner()
+    )
+
+    let outcome = await service.refresh(
+      repoRoot: repo.root.path,
+      slices: [.branch, .workingTree]
+    )
+
+    let model = try #require(await store.model(for: repo.root.path))
+    #expect(outcome.error?.operationFamily == .status)
+    #expect(model.currentSnapshot.branches.contains { $0.isCurrent })
+    #expect(model.currentSnapshot.branch.currentName == nil)
+    #expect(model.refreshState(for: .branch).hasSuccessfulValue)
+    #expect(model.workingTreeRefresh.hasSuccessfulValue == false)
+  }
+
+  @Test
   func historyFailureKeepsPublishedWorkingTreeSuccess() async throws {
     let repo = try RefreshTemporaryGitRepository()
     defer { try? repo.remove() }
@@ -292,8 +417,14 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
     #expect(snapshot.branch.currentName == "main")
     #expect(snapshot.workingTree.hasUnstagedChanges)
     #expect(snapshot.workingTree.hasUntrackedChanges)
-    #expect(snapshot.workingTree.changedFiles.contains { $0.path == "tracked.txt" && $0.bucket == .unstaged })
-    #expect(snapshot.workingTree.changedFiles.contains { $0.path == "untracked.txt" && $0.bucket == .untracked })
+    #expect(
+      snapshot.workingTree.changedFiles.contains {
+        $0.path == "tracked.txt" && $0.bucket == .unstaged
+      })
+    #expect(
+      snapshot.workingTree.changedFiles.contains {
+        $0.path == "untracked.txt" && $0.bucket == .untracked
+      })
     #expect(snapshot.recentHistory.count == 1)
     #expect(snapshot.recentHistory.first?.subject == "Initial commit")
     #expect(snapshot.stashes.count == 1)
@@ -369,6 +500,13 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
       ["stash@{0}", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "subject", ""],
       "git_stash_output_truncated"
     ),
+    (
+      GitRepositoryRefreshSlice.branch,
+      [
+        "refs/heads/main", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "", "*", "", "",
+      ],
+      "git_branch_output_truncated"
+    ),
   ])
   func truncatedMetadataReadRejectsParseablePrefix(
     slice: GitRepositoryRefreshSlice,
@@ -397,6 +535,7 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
     #expect(outcome.error?.diagnosticCode == diagnosticCode)
     #expect(await store.model(for: "/repo")?.currentSnapshot.recentHistory.isEmpty == true)
     #expect(await store.model(for: "/repo")?.currentSnapshot.stashes.isEmpty == true)
+    #expect(await store.model(for: "/repo")?.currentSnapshot.branches.isEmpty == true)
   }
 
   @Test
@@ -417,6 +556,7 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
     #expect(snapshot.repositoryID.root == repo.canonicalRoot)
     #expect(snapshot.availability == GitRepositoryAvailability(state: .available))
     #expect(snapshot.branch.currentName == "main")
+    #expect(snapshot.branches.isEmpty)
     #expect(snapshot.workingTree == GitWorkingTreeSnapshot())
     #expect(snapshot.recentHistory.isEmpty)
     #expect(snapshot.stashes.isEmpty)
@@ -424,10 +564,14 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
     #expect(model.currentSnapshot == snapshot)
     #expect(model.lastKnownGoodSnapshot == snapshot)
     #expect(model.lastError == nil)
+    #expect(model.refreshState(for: .branch).hasSuccessfulValue)
   }
 
   @Test
-  func refreshAfterRepositoryPathDisappearsMarksCurrentSnapshotUnavailableAndPreservesLastKnownGood() async throws {
+  func
+    refreshAfterRepositoryPathDisappearsMarksCurrentSnapshotUnavailableAndPreservesLastKnownGood()
+    async throws
+  {
     let repo = try RefreshTemporaryGitRepository()
     let store = GitRepositoryStore()
     let service = GitRepositoryRefreshService(repositoryStore: store)
@@ -439,14 +583,18 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
 
     let model = try #require(await store.model(for: repo.root.path))
     #expect(missingOutcome.error?.code == .pathMissing)
-    #expect(model.currentSnapshot.availability == GitRepositoryAvailability(state: .unavailable, reason: .pathMissing))
+    #expect(
+      model.currentSnapshot.availability
+        == GitRepositoryAvailability(state: .unavailable, reason: .pathMissing))
     #expect(model.lastKnownGoodSnapshot == goodSnapshot)
     #expect(model.currentSnapshot != goodSnapshot)
     #expect(model.lastError == missingOutcome.error)
   }
 
   @Test
-  func refreshAfterGitDirectoryIsRemovedMarksCurrentSnapshotUnavailableAndPreservesLastKnownGood() async throws {
+  func refreshAfterGitDirectoryIsRemovedMarksCurrentSnapshotUnavailableAndPreservesLastKnownGood()
+    async throws
+  {
     let repo = try RefreshTemporaryGitRepository()
     defer { try? repo.remove() }
     let store = GitRepositoryStore()
@@ -459,7 +607,9 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
 
     let model = try #require(await store.model(for: repo.root.path))
     #expect(nonRepoOutcome.error?.code == .notARepository)
-    #expect(model.currentSnapshot.availability == GitRepositoryAvailability(state: .unavailable, reason: .notARepository))
+    #expect(
+      model.currentSnapshot.availability
+        == GitRepositoryAvailability(state: .unavailable, reason: .notARepository))
     #expect(model.lastKnownGoodSnapshot == goodSnapshot)
     #expect(model.currentSnapshot != goodSnapshot)
     #expect(model.lastError == nonRepoOutcome.error)
@@ -469,7 +619,8 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
   func failingRefreshCommandRecordsGitExternalOperationTrace() async throws {
     let sink = RefreshTraceLineSink()
     let repoRoot = "/Users/example/projects/private-token/repo"
-    let commandSummary = "git -C \(repoRoot) status -- Authorization: Bearer command-secret api_token=command-token"
+    let commandSummary =
+      "git -C \(repoRoot) status -- Authorization: Bearer command-secret api_token=command-token"
     let runner = FixedGitCommandRunner(
       result: GitCommandResult(
         stdout: Data(),
@@ -486,7 +637,7 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
       diagnostics: GitDiagnostics(traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue))
     )
 
-    _ = await service.refresh(repoRoot: repoRoot)
+    _ = await service.refresh(repoRoot: repoRoot, slices: [.workingTree])
 
     let attributes = try Self.attributes(from: sink)
     let message = try #require(attributes["failure.message"] as? String)
@@ -517,8 +668,11 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
     #expect(outcome.error?.code == .notARepository)
     #expect(outcome.error?.repoRoot == directory.canonicalPath)
     #expect(outcome.error?.operationFamily == .status)
-    #expect(outcome.error?.redactedCommandSummary == "git status repo=\(directory.url.lastPathComponent)")
-    #expect(model.currentSnapshot.availability == GitRepositoryAvailability(state: .unavailable, reason: .notARepository))
+    #expect(
+      outcome.error?.redactedCommandSummary == "git status repo=\(directory.url.lastPathComponent)")
+    #expect(
+      model.currentSnapshot.availability
+        == GitRepositoryAvailability(state: .unavailable, reason: .notARepository))
     #expect(model.lastKnownGoodSnapshot == nil)
     #expect(model.lastError == outcome.error)
     #expect(model.pendingRefreshes.isEmpty)
@@ -573,7 +727,7 @@ private struct RefreshTemporaryDirectory {
   }
 }
 
-private struct RefreshTemporaryGitRepository {
+struct RefreshTemporaryGitRepository {
   let root: URL
   let canonicalRoot: String
 
@@ -617,7 +771,8 @@ private struct RefreshTemporaryGitRepository {
     try process.run()
     process.waitUntilExit()
     if process.terminationStatus != 0 {
-      let message = String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+      let message =
+        String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
       throw RefreshGitTestFailure(description: message)
     }
   }
@@ -682,7 +837,16 @@ private actor SelectiveFailureGitCommandRunner: GitCommandRunning {
   }
 }
 
-private actor ControlledRefreshRunner: GitCommandRunning {
+private actor MalformedStatusGitCommandRunner: GitCommandRunning {
+  func run(_ request: GitCommandRequest) async -> GitCommandResult {
+    guard request.arguments.first == "status" else {
+      return await SynchronousGitCommandRunner().run(request)
+    }
+    return .succeeded(stdout: Data("malformed".utf8), stderr: Data())
+  }
+}
+
+actor ControlledRefreshRunner: GitCommandRunning {
   private var continuations: [CheckedContinuation<GitCommandResult, Never>?] = []
 
   func run(_: GitCommandRequest) async -> GitCommandResult {

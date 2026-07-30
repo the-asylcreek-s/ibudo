@@ -502,6 +502,7 @@ targets:
           - FileWatchProductionSmokeTests.swift
           - GitRepositoryWatchProductionSmokeTests.swift
           - GitRefreshCoordinatorTests.swift
+          - GitRefreshCoordinatorTests+QueuedBranch.swift
           - GitRefreshCoordinatorTests+WatchLifecycle.swift
           - FileWatchRefreshCoordinatorTests.swift
           - FileWatchRefreshCoordinatorTests+LifecycleDiagnostics.swift
@@ -530,6 +531,11 @@ targets:
           - LocalControlEndpointTests+TmuxLifecycle.swift
           - LocalPortScannerEnvironmentTests.swift
           - GitPanelViewTests.swift
+          - GitPanelBranchPickerTests.swift
+          - GitBranchInputHostedAppTests.swift
+          - GitBranchModalSessionHostedAppTests.swift
+          - GitBranchPickerDeferredPresentationHostedAppTests.swift
+          - GitBranchInputShutdownHostedAppTests.swift
           - GitPanelViewTests+HistoryStash.swift
           - NativeShortcutBridgeTests.swift
           - PaneRuntime/WorkspaceTabActionContextTests.swift
@@ -560,6 +566,9 @@ targets:
           - RuntimeLaunchBootstrapGitContextTests+ConfirmationRefresh.swift
           - RuntimeLaunchBootstrapGitContextTests+StashNotificationRace.swift
           - RuntimeLaunchBootstrapGitContextTests+StaleResultsAndFailures.swift
+          - RuntimeLaunchBootstrapGitContextTests+BranchAvailability.swift
+          - RuntimeLaunchBootstrapGitContextTests+BranchRuntime.swift
+          - RuntimeLaunchBootstrapGitContextTests+BranchLifecycle.swift
           - RuntimeLaunchBootstrapGitContextTests+Support.swift
           - RuntimeLaunchBootstrapGitRefreshRuntimeTests.swift
           - RuntimeLaunchBootstrapGitRefreshRuntimeTests+Diagnostics.swift
@@ -584,6 +593,7 @@ targets:
           - RuntimeLaunchBootstrapTmuxTests+SelectionRouting.swift
           - RuntimeLaunchBootstrapTmuxTests+Support.swift
           - RuntimeLaunchBootstrapTests+CommandPalette.swift
+          - RuntimeLaunchBootstrapTests+CommandPaletteBranches.swift
           - RuntimeLaunchBootstrapSnippetsTests.swift
           - RuntimeLaunchBootstrapTests+NewTerminalPane.swift
           - RuntimeLaunchBootstrapTests+PaneActions.swift
@@ -730,6 +740,7 @@ targets:
       - IbudoTests/FileTreePanelViewTests.swift
       - IbudoTests/FileTreePanelViewTests+Search.swift
       - IbudoTests/GitPanelViewTests.swift
+      - IbudoTests/GitPanelBranchPickerTests.swift
       - IbudoTests/GitPanelViewTests+HistoryStash.swift
       - IbudoTests/GitFoundationProcessExecutorEnvironmentTests.swift
       - IbudoTests/LocalControlEndpointTests.swift
@@ -772,6 +783,9 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+ConfirmationRefresh.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+StashNotificationRace.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+StaleResultsAndFailures.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitContextTests+BranchAvailability.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitContextTests+BranchRuntime.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitContextTests+BranchLifecycle.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+Support.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRefreshRuntimeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRefreshRuntimeTests+Diagnostics.swift
@@ -805,6 +819,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapTmuxTests+SelectionRouting.swift
       - IbudoTests/RuntimeLaunchBootstrapTmuxTests+Support.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+CommandPalette.swift
+      - IbudoTests/RuntimeLaunchBootstrapTests+CommandPaletteBranches.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+NewTerminalPane.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+PaneActions.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+PaneOperations.swift
@@ -862,6 +877,7 @@ targets:
       - IbudoTests/DiffRendererTreesWebKitTests.swift
       - IbudoTests/GitRepositoryWatchProductionSmokeTests.swift
       - IbudoTests/GitRefreshCoordinatorTests.swift
+      - IbudoTests/GitRefreshCoordinatorTests+QueuedBranch.swift
       - IbudoTests/GitRefreshCoordinatorTests+WatchLifecycle.swift
       - path: IbudoWebAssets/DiffRenderer/web/build
         name: DiffRenderer
@@ -1011,6 +1027,10 @@ targets:
       - IbudoTests/AppBundleExportTests.swift
       - IbudoTests/DiffRendererHostedAppTests.swift
       - IbudoTests/ChangesPaneHostedAppTests.swift
+      - IbudoTests/GitBranchInputHostedAppTests.swift
+      - IbudoTests/GitBranchModalSessionHostedAppTests.swift
+      - IbudoTests/GitBranchPickerDeferredPresentationHostedAppTests.swift
+      - IbudoTests/GitBranchInputShutdownHostedAppTests.swift
       - IbudoTests/FilePreviewPaneViewTests.swift
       - IbudoTests/WindowAppearancePlanTests.swift
       - IbudoTests/PaneRuntime/WorkspaceTabActionContextTests.swift

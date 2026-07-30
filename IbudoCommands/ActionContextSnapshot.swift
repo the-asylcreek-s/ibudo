@@ -155,6 +155,7 @@ public struct TerminalLikeActionContext: Equatable, Sendable {
 public struct RepoActionContext: Equatable, Sendable {
   public let root: String
   public let branch: String?
+  public let contextGeneration: Int?
   public let hasStagedChanges: Bool
   public let hasUnstagedChanges: Bool
   public let selectedTarget: String?
@@ -162,12 +163,14 @@ public struct RepoActionContext: Equatable, Sendable {
   public init(
     root: String,
     branch: String? = nil,
+    contextGeneration: Int? = nil,
     hasStagedChanges: Bool = false,
     hasUnstagedChanges: Bool = false,
     selectedTarget: String? = nil
   ) {
     self.root = root
     self.branch = branch
+    self.contextGeneration = contextGeneration
     self.hasStagedChanges = hasStagedChanges
     self.hasUnstagedChanges = hasUnstagedChanges
     self.selectedTarget = selectedTarget

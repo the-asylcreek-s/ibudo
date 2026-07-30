@@ -168,7 +168,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       XCTAssertEqual(commandCount, 1)
       let recordedRefresh = await setup.refreshProbe.lastRequest()
       let lastRefresh = try XCTUnwrap(recordedRefresh)
-      XCTAssertEqual(lastRefresh.slices, [.workingTree, .stash])
+      XCTAssertEqual(lastRefresh.slices, [.branch, .workingTree, .stash])
     }
   }
 

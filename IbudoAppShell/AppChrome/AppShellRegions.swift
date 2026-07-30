@@ -514,6 +514,7 @@ struct RightSidebarView: View {
   @Binding var snippetsState: SnippetsPanelState
   let dispatchFileTreeAction: (ActionRequest) -> ActionDispatchResult
   let dispatchGitAction: (ActionRequest) -> ActionDispatchResult
+  let dispatchGitBranchAction: GitBranchPickerDispatch
   let updateGitCommitDraft: (String) -> Void
   let updateGitPanelInteraction: (GitPanelInteraction) -> Void
   let dispatchSnippetAction: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
@@ -538,6 +539,8 @@ struct RightSidebarView: View {
         GitPanelView(
           model: gitPanelSectionCache.model(state: gitState, transient: gitTransient),
           dispatch: dispatchGitAction,
+          currentActionContext: currentActionContext,
+          dispatchBranchAction: dispatchGitBranchAction,
           updateCommitDraft: updateGitCommitDraft,
           updateInteraction: updateGitPanelInteraction
         )

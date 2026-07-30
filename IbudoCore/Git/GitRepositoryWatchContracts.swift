@@ -2,6 +2,7 @@ import Foundation
 
 public enum GitRepositoryRefreshSlice: String, Sendable, Codable, Equatable, Hashable, CaseIterable
 {
+  case branch
   case workingTree = "working_tree"
   case history
   case stash

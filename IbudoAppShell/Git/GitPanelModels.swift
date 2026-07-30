@@ -56,6 +56,7 @@ struct GitPanelModel: Equatable, Sendable {
   let workingTreeRefreshPhase: GitPanelRefreshPhase
   let historyRefreshPhase: GitPanelRefreshPhase
   let stashRefreshPhase: GitPanelRefreshPhase
+  let branchPicker: GitBranchPickerModel
 
   static func == (lhs: GitPanelModel, rhs: GitPanelModel) -> Bool {
     lhs.repositoryKey == rhs.repositoryKey
@@ -68,6 +69,7 @@ struct GitPanelModel: Equatable, Sendable {
       && lhs.workingTreeRefreshPhase == rhs.workingTreeRefreshPhase
       && lhs.historyRefreshPhase == rhs.historyRefreshPhase
       && lhs.stashRefreshPhase == rhs.stashRefreshPhase
+      && lhs.branchPicker == rhs.branchPicker
       && lhs.commitDraft == rhs.commitDraft
       && lhs.inlineFailure == rhs.inlineFailure
       && lhs.stashInlineNotification == rhs.stashInlineNotification
@@ -121,6 +123,7 @@ struct GitPanelModel: Equatable, Sendable {
     historyRefreshPhase = transient.historyRefreshPhase
     stashRefreshPhase = transient.stashRefreshPhase
     isStashOperationPending = transient.isStashOperationPending
+    branchPicker = GitBranchPickerModel(state: state, transient: transient)
     var headerBranchTitle: String?
     var headerAheadCount = 0
     var headerBehindCount = 0

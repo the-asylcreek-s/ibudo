@@ -330,6 +330,145 @@ final class CommandPaletteControllerTests: XCTestCase {
     XCTAssertEqual(controller.results.sections.first?.rows.map(\.id), [controllerRow.id])
   }
 
+  func testBranchModalSecondaryActionDismissesBeforeDispatchWithCapturedContext() {
+    let capturedContext = ActionContextSnapshot(
+      focusedWindowID: "window-branch",
+      repo: RepoActionContext(root: "/repo", branch: "main", contextGeneration: 7)
+    )
+    let row = RootSearchRow(
+      id: "git-branch:refs/heads/main",
+      kind: .gitBranch,
+      title: "main",
+      subtitle: "origin/main",
+      category: "Git",
+      typeLabel: "Branch",
+      actionID: nil,
+      context: .gitPanel,
+      shortcutLabel: nil,
+      primaryAction: RootSearchAction(
+        title: "Unavailable",
+        actionID: nil,
+        enabled: false
+      ),
+      secondaryActions: [
+        RootSearchAction(
+          title: "Open Rename Current Branch Modal",
+          actionID: "git.open_rename_current_branch_modal",
+          payload: [
+            "repository_id": .string("/repo"),
+            "current_full_ref_name": .string("refs/heads/main"),
+          ],
+          enabled: true
+        )
+      ]
+    )
+    var controller: CommandPaletteController!
+    var dispatchedContext: ActionContextSnapshot?
+    controller = CommandPaletteController(
+      searchRows: { _ in [RootSearchSection(title: "Git", rows: [row])] },
+      dispatch: { request, context in
+        XCTAssertFalse(controller.isOpen)
+        XCTAssertFalse(controller.isActionListOpen)
+        XCTAssertEqual(
+          request.payload["current_full_ref_name"],
+          .string("refs/heads/main")
+        )
+        dispatchedContext = context
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      },
+      recordUsage: { _ in }
+    )
+
+    controller.open(context: capturedContext)
+    controller.openActionList()
+    controller.runActionListSelected()
+
+    XCTAssertEqual(dispatchedContext, capturedContext)
+  }
+
+  func testAvailableBranchPrimaryDispatchesExactPayloadWithCapturedContext() {
+    let capturedContext = ActionContextSnapshot(
+      focusedWindowID: "window-branch",
+      repo: RepoActionContext(root: "/repo", branch: "main", contextGeneration: 7)
+    )
+    let row = RootSearchRow(
+      id: "git-branch:refs/heads/topic",
+      kind: .gitBranch,
+      title: "topic",
+      subtitle: "Local branch",
+      category: "Git",
+      typeLabel: "Branch",
+      actionID: nil,
+      context: .gitPanel,
+      shortcutLabel: nil,
+      primaryAction: RootSearchAction(
+        title: "Switch Branch",
+        actionID: "git.switch_branch",
+        payload: [
+          "repository_id": .string("/repo"),
+          "full_ref_name": .string("refs/heads/topic"),
+        ],
+        enabled: true
+      ),
+      secondaryActions: []
+    )
+    var dispatchedRequest: ActionRequest?
+    var dispatchedContext: ActionContextSnapshot?
+    let controller = CommandPaletteController(
+      searchRows: { _ in [RootSearchSection(title: "Git", rows: [row])] },
+      dispatch: { request, context in
+        dispatchedRequest = request
+        dispatchedContext = context
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      },
+      recordUsage: { _ in }
+    )
+
+    controller.open(context: capturedContext)
+    controller.runSelected()
+
+    XCTAssertEqual(dispatchedRequest?.id, "git.switch_branch")
+    XCTAssertEqual(dispatchedRequest?.payload, row.primaryAction.payload)
+    XCTAssertEqual(dispatchedContext, capturedContext)
+  }
+
+  func testUnavailableBranchPrimaryDoesNotDispatch() {
+    let row = RootSearchRow(
+      id: "git-branch:refs/heads/main",
+      kind: .gitBranch,
+      title: "main",
+      subtitle: "Local branch",
+      category: "Git",
+      typeLabel: "Branch",
+      actionID: nil,
+      context: .gitPanel,
+      shortcutLabel: nil,
+      primaryAction: RootSearchAction(
+        title: "Unavailable",
+        actionID: nil,
+        enabled: false
+      ),
+      secondaryActions: []
+    )
+    let controller = CommandPaletteController(
+      searchRows: { _ in [RootSearchSection(title: "Git", rows: [row])] },
+      dispatch: { _, _ in
+        XCTFail("Unavailable branch rows must not dispatch.")
+        return .unavailable(
+          ActionUnavailable(
+            reason: "Unexpected dispatch.",
+            diagnosticCode: "unexpected_dispatch"
+          ))
+      },
+      recordUsage: { _ in }
+    )
+
+    controller.open(context: ActionContextSnapshot())
+    controller.runSelected()
+
+    XCTAssertTrue(controller.isOpen)
+  }
+
   func testMoveSelectionDoesNotChangeMainSelectionWhileActionListIsOpen() {
     let first = Self.snippetLikeRow()
     let second = Self.row(actionID: "diagnostics.copy_action_context")

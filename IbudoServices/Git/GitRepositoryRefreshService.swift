@@ -38,7 +38,8 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     guard request.ownershipLease.claimAcquisitionStart() else {
       return await rejectedOutcome(for: request)
     }
-    let operationID = request.effect.operationIDs.count == 1
+    let operationID =
+      request.effect.operationIDs.count == 1
       ? request.effect.operationIDs.first : nil
     return await refresh(
       repoRoot: request.acquisition.repositoryID.root,
@@ -90,7 +91,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
         slices: sliceSet,
         ownershipLease: ownershipLease
       )
-      let outcome = await resolvingSupersededRefresh(completedOutcome)
+      let outcome = await resolvingSupersededRefresh(completedOutcome, slice: slice)
       latestOutcome = outcome
       if outcome.error != nil, firstFailure == nil {
         firstFailure = outcome
@@ -127,11 +128,13 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
   }
 
   private func resolvingSupersededRefresh(
-    _ outcome: GitRepositoryRefreshOutcome
+    _ outcome: GitRepositoryRefreshOutcome,
+    slice: GitRepositoryRefreshSlice
   ) async -> GitRepositoryRefreshOutcome {
     guard outcome.error?.code == .staleResult else { return outcome }
     let snapshot = await repositoryStore.successfulSnapshotAfterSupersededRefresh(
       repoRoot: outcome.request.repoRoot,
+      slice: slice,
       afterGeneration: outcome.request.refreshGeneration)
     guard let snapshot,
       let model = await repositoryStore.model(for: outcome.request.repoRoot)
@@ -149,9 +152,19 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     slices: Set<GitRepositoryRefreshSlice>
   ) async -> Result<GitRepositorySnapshot, GitContractError> {
     var branch = GitBranchSnapshot()
+    var branches: [GitBranchEntry] = []
     var workingTree = GitWorkingTreeSnapshot()
     var recentHistory: [GitHistoryEntry] = []
     var stashes: [GitStashEntry] = []
+
+    if slices.contains(.branch) {
+      switch await readBranches(repoRoot: repoRoot, requestID: requestID) {
+      case .success(let entries):
+        branches = entries
+      case .failure(let error):
+        return .failure(error)
+      }
+    }
 
     if slices.contains(.workingTree) {
       switch await readWorkingTree(repoRoot: repoRoot, requestID: requestID) {
@@ -186,6 +199,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
         repositoryID: GitRepositoryID(root: repoRoot),
         displayName: URL(fileURLWithPath: repoRoot).lastPathComponent,
         branch: branch,
+        branches: branches,
         workingTree: workingTree,
         recentHistory: recentHistory,
         stashes: stashes,
@@ -194,10 +208,73 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     )
   }
 
+  private func readBranches(
+    repoRoot: String,
+    requestID: GitRequestID
+  ) async -> Result<[GitBranchEntry], GitContractError> {
+    let configuredRemoteNames: [String]
+    switch await readConfiguredRemoteNames(repoRoot: repoRoot, requestID: requestID) {
+    case .success(let names):
+      configuredRemoteNames = names
+    case .failure(let error):
+      return .failure(error)
+    }
+    let result = await runRead(
+      repoRoot: repoRoot,
+      requestID: requestID,
+      family: .branch,
+      arguments: [
+        "for-each-ref",
+        "--format=\(GitParseFormat.branchForEachRefFormat)",
+        "refs/heads",
+        "refs/remotes",
+      ]
+    )
+    switch result {
+    case .success(let output):
+      return GitBranchParser.parseBranches(
+        output,
+        repoRoot: repoRoot,
+        configuredRemoteNames: configuredRemoteNames
+      )
+    case .failure(let error):
+      return .failure(error)
+    }
+  }
+
+  private func readConfiguredRemoteNames(
+    repoRoot: String,
+    requestID: GitRequestID
+  ) async -> Result<[String], GitContractError> {
+    switch await runRead(
+      repoRoot: repoRoot,
+      requestID: requestID,
+      family: .branch,
+      arguments: ["remote"]
+    ) {
+    case .success(let output):
+      guard let value = String(data: output, encoding: .utf8) else {
+        return .failure(
+          GitErrorClassifier.parseFailure(
+            repoRoot: repoRoot,
+            operationFamily: .branch,
+            diagnosticCode: "git_branch_parse_failed",
+            message: "Configured remote output is malformed."
+          )
+        )
+      }
+      return .success(value.split(whereSeparator: \.isNewline).map(String.init))
+    case .failure(let error):
+      return .failure(error)
+    }
+  }
+
   private func readWorkingTree(
     repoRoot: String,
     requestID: GitRequestID
-  ) async -> Result<(branch: GitBranchSnapshot, workingTree: GitWorkingTreeSnapshot), GitContractError> {
+  ) async -> Result<
+    (branch: GitBranchSnapshot, workingTree: GitWorkingTreeSnapshot), GitContractError
+  > {
     let result = await runRead(
       repoRoot: repoRoot,
       requestID: requestID,
@@ -292,7 +369,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
       diagnostics?.recordCommandFailure(error)
       return .failure(error)
     }
-    if result.stdoutTruncated, family == .history || family == .stash {
+    if result.stdoutTruncated, family == .branch || family == .history || family == .stash {
       return .failure(
         GitErrorClassifier.parseFailure(
           repoRoot: repoRoot,

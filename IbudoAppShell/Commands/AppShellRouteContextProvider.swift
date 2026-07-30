@@ -4,6 +4,23 @@ import IbudoCore
 import IbudoDiagnostics
 
 public enum AppShellRouteContextProvider {
+  @MainActor
+  private final class WindowActionContextRegistration {
+    weak var window: NSWindow?
+    let context: @MainActor () -> ActionContextSnapshot
+    var closeObserver: NSObjectProtocol?
+
+    init(
+      window: NSWindow,
+      context: @escaping @MainActor () -> ActionContextSnapshot
+    ) {
+      self.window = window
+      self.context = context
+    }
+  }
+
+  @MainActor private static var windowActionContextRegistrations:
+    [ObjectIdentifier: WindowActionContextRegistration] = [:]
   @MainActor public static var isCommandPaletteOpen: () -> Bool = { false }
   @MainActor public static var isComposerFocused: () -> Bool = { false }
   @MainActor public static var recordRouteContextDiagnostics:
@@ -15,6 +32,53 @@ public enum AppShellRouteContextProvider {
     nil
   }
   @MainActor public static var focusTransitionCoordinator: FocusTransitionCoordinator?
+
+  @MainActor
+  public static func registerActionContext(
+    for window: NSWindow,
+    context: @escaping @MainActor () -> ActionContextSnapshot
+  ) {
+    let identifier = ObjectIdentifier(window)
+    unregisterActionContext(identifier: identifier)
+    windowActionContextRegistrations = windowActionContextRegistrations.filter {
+      $0.value.window != nil
+    }
+    let registration = WindowActionContextRegistration(window: window, context: context)
+    registration.closeObserver = NotificationCenter.default.addObserver(
+      forName: NSWindow.willCloseNotification,
+      object: window,
+      queue: .main
+    ) { _ in
+      MainActor.assumeIsolated {
+        unregisterActionContext(identifier: identifier)
+      }
+    }
+    windowActionContextRegistrations[identifier] = registration
+  }
+
+  @MainActor
+  public static func actionContext(for window: NSWindow) -> ActionContextSnapshot? {
+    let identifier = ObjectIdentifier(window)
+    if let registration = windowActionContextRegistrations[identifier] {
+      guard registration.window === window else {
+        unregisterActionContext(identifier: identifier)
+        return actionContextForWindow(window)
+      }
+      return registration.context()
+    }
+    return actionContextForWindow(window)
+  }
+
+  @MainActor
+  private static func unregisterActionContext(identifier: ObjectIdentifier) {
+    guard let registration = windowActionContextRegistrations.removeValue(forKey: identifier)
+    else {
+      return
+    }
+    if let closeObserver = registration.closeObserver {
+      NotificationCenter.default.removeObserver(closeObserver)
+    }
+  }
 
   @MainActor
   public static func routeContext(for event: NSEvent) -> ShortcutRouteContext {
@@ -50,7 +114,7 @@ public enum AppShellRouteContextProvider {
     focusedWindowID: String?,
     windowHasModalSurface: Bool = false
   ) -> ShortcutRouteContext {
-    var actionContext = event.window.flatMap(actionContextForWindow) ?? currentActionContext()
+    var actionContext = event.window.flatMap(actionContext(for:)) ?? currentActionContext()
     actionContext.focusedWindowID = focusedWindowID
     let firstResponderIsNativeTextInput = isNativeTextInput(firstResponder)
     let firstResponderIsComposer = isComposerTextInput(firstResponder)

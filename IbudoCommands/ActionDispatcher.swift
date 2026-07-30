@@ -26,7 +26,12 @@ public struct ActionDispatcher: Sendable {
     context: ActionContextSnapshot,
     confirmation: ActionDispatchConfirmation = .none
   ) -> ActionDispatchResult {
-    switch prepare(request, context: context, confirmation: confirmation) {
+    switch prepare(
+      request,
+      context: context,
+      confirmation: confirmation,
+      isAsyncDispatch: false
+    ) {
     case .completed(let result):
       return result
     case .ready(let descriptor, let canonicalRequest):
@@ -41,7 +46,12 @@ public struct ActionDispatcher: Sendable {
     confirmation: ActionDispatchConfirmation = .none,
     execute: @escaping ActionDispatchExecutor = { operation in operation() }
   ) async throws -> ActionDispatchResult {
-    switch prepare(request, context: context, confirmation: confirmation) {
+    switch prepare(
+      request,
+      context: context,
+      confirmation: confirmation,
+      isAsyncDispatch: true
+    ) {
     case .completed(let result):
       return result
     case .ready(let descriptor, let canonicalRequest):
@@ -62,7 +72,8 @@ public struct ActionDispatcher: Sendable {
   private func prepare(
     _ request: ActionRequest,
     context: ActionContextSnapshot,
-    confirmation: ActionDispatchConfirmation
+    confirmation: ActionDispatchConfirmation,
+    isAsyncDispatch: Bool
   ) -> DispatchPreparation {
     switch registry.validate(request) {
     case .valid(let success):
@@ -72,7 +83,8 @@ public struct ActionDispatcher: Sendable {
         descriptor: descriptor,
         canonicalRequest: canonicalRequest,
         context: context,
-        confirmation: confirmation
+        confirmation: confirmation,
+        isAsyncDispatch: isAsyncDispatch
       )
     case .invalid(.unknownActionID(let actionID)):
       return .completed(
@@ -92,12 +104,16 @@ public struct ActionDispatcher: Sendable {
     descriptor: ActionDescriptor,
     canonicalRequest: ActionRequest,
     context: ActionContextSnapshot,
-    confirmation: ActionDispatchConfirmation
+    confirmation: ActionDispatchConfirmation,
+    isAsyncDispatch: Bool
   ) -> DispatchPreparation {
     switch descriptor.availability(canonicalRequest, context) {
     case .available:
       break
     case .unavailable(let unavailable), .hidden(let unavailable):
+      if isAsyncDispatch && descriptor.handlesUnavailableAsyncDispatch {
+        break
+      }
       availabilityRejectionObserver?(canonicalRequest, context, unavailable)
       return .completed(.unavailable(unavailable))
     }

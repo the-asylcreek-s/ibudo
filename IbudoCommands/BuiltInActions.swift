@@ -18,6 +18,7 @@ public enum BuiltInActions {
     nvimActions: .unavailable,
     tmuxActions: .unavailable,
     gitActions: .unavailable,
+    gitBranchActions: .unavailable,
     snippetActions: .unavailable
   )
 
@@ -37,6 +38,7 @@ public enum BuiltInActions {
     nvimActions: NvimActionHandlers = .unavailable,
     tmuxActions: TmuxActionHandlers = .unavailable,
     gitActions: GitActionHandlers = .unavailable,
+    gitBranchActions: GitBranchActionHandlers = .unavailable,
     changesPaneActions: ChangesPaneActionHandlers = .unavailable,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable,
     snippetActions: SnippetActionHandlers = .unavailable
@@ -57,6 +59,7 @@ public enum BuiltInActions {
       nvimActions: nvimActions,
       tmuxActions: tmuxActions,
       gitActions: gitActions,
+      gitBranchActions: gitBranchActions,
       changesPaneActions: changesPaneActions,
       sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions,
       snippetActions: snippetActions
@@ -90,6 +93,7 @@ public enum BuiltInActions {
     nvimActions: NvimActionHandlers,
     tmuxActions: TmuxActionHandlers,
     gitActions: GitActionHandlers,
+    gitBranchActions: GitBranchActionHandlers,
     changesPaneActions: ChangesPaneActionHandlers,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers,
     snippetActions: SnippetActionHandlers
@@ -113,7 +117,7 @@ public enum BuiltInActions {
       + TmuxActionHandlers.descriptors(actions: tmuxActions)
       + sessionRestoreDiagnosticDescriptors(actions: sessionRestoreDiagnosticActions)
       + snippetDescriptors(actions: snippetActions)
-      + gitDescriptors(actions: gitActions)
+      + gitDescriptors(actions: gitActions, branchActions: gitBranchActions)
       + changesPaneDescriptors(actions: changesPaneActions)
   }
 
@@ -127,6 +131,7 @@ public enum BuiltInActions {
     requiresConfirmation: Bool = false,
     confirmationPrompt: ActionConfirmationPrompt? = nil,
     recordsActivity: Bool = false,
+    handlesUnavailableAsyncDispatch: Bool = false,
     availability: @escaping ActionAvailabilityEvaluator,
     asyncHandler: AsyncActionHandler? = nil,
     handler: ActionHandler? = nil
@@ -141,6 +146,7 @@ public enum BuiltInActions {
       requiresConfirmation: requiresConfirmation,
       confirmationPrompt: confirmationPrompt,
       recordsActivity: recordsActivity,
+      handlesUnavailableAsyncDispatch: handlesUnavailableAsyncDispatch,
       availability: availability,
       asyncHandler: asyncHandler,
       handler: handler ?? { request, _, _ in

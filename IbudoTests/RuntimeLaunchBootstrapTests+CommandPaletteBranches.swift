@@ -1,0 +1,420 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoServices
+import XCTest
+
+@testable import IbudoAppShell
+
+extension RuntimeLaunchBootstrapTests {
+  func testCommandPaletteBranchModalTransfersCapturedFocusUntilModalCancellation() async throws {
+    let repository = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repository) }
+    let repoRoot = canonicalPath(repository)
+    let model = try paletteBranchModel(repoRoot: repoRoot, branchName: "topic")
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repoRoot,
+      gitRepositoryCacheLookup: { root in
+        root == repoRoot ? model : nil
+      },
+      gitRepositoryRefresh: { request in
+        paletteBranchOutcome(request: request, model: model)
+      }
+    )
+
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let capturedContext = runtime.currentActionContext()
+    runtime.commandPaletteController.open(context: capturedContext)
+    runtime.commandPaletteController.updateQuery("main")
+    XCTAssertEqual(
+      runtime.commandPaletteController.flatRows.first?.kind,
+      .gitBranch
+    )
+    XCTAssertEqual(
+      runtime.focusTransitionCoordinator.activeRestorationCountForTesting,
+      1
+    )
+
+    runtime.commandPaletteController.openActionList()
+    runtime.commandPaletteController.runActionListSelected()
+
+    XCTAssertFalse(runtime.commandPaletteController.isOpen)
+    XCTAssertEqual(
+      try XCTUnwrap(focusedGitModel(in: runtime).branchPresentation).capturedContext,
+      capturedContext
+    )
+    XCTAssertEqual(
+      runtime.focusTransitionCoordinator.activeRestorationCountForTesting,
+      1
+    )
+
+    let claim = try XCTUnwrap(
+      runtime.commandPaletteController.claimTransferredFocus()
+    )
+    try focusedGitModel(in: runtime).cancelBranchPresentation()
+    XCTAssertTrue(
+      runtime.commandPaletteController.finishTransferredFocus(claim)
+    )
+    XCTAssertEqual(
+      runtime.focusTransitionCoordinator.activeRestorationCountForTesting,
+      0
+    )
+    XCTAssertFalse(
+      runtime.commandPaletteController.finishTransferredFocus(claim)
+    )
+  }
+
+  func testCommandPaletteUsesOnlyCapturedRepositoryCachedBranchSlice() async throws {
+    let repository = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repository) }
+    let repoRoot = canonicalPath(repository)
+    let cachedSnapshot = GitRepositorySnapshot(
+      repositoryID: GitRepositoryID(root: repoRoot),
+      displayName: repository.lastPathComponent,
+      branch: GitBranchSnapshot(currentName: "main"),
+      branches: [
+        GitBranchEntry(
+          fullRefName: "refs/heads/main",
+          displayName: "main",
+          kind: .local,
+          objectID: try GitObjectID(String(repeating: "a", count: 40)),
+          isCurrent: true
+        ),
+        GitBranchEntry(
+          fullRefName: "refs/heads/topic",
+          displayName: "topic",
+          kind: .local,
+          objectID: try GitObjectID(String(repeating: "b", count: 40))
+        ),
+      ],
+      availability: GitRepositoryAvailability(state: .available)
+    )
+    let cachedModel = GitRepositoryStoreModel(
+      repoRoot: repoRoot,
+      currentSnapshot: cachedSnapshot,
+      lastKnownGoodSnapshot: cachedSnapshot,
+      branchRefresh: GitRepositorySliceRefreshState(
+        freshness: GitRepositoryStoreFreshness(
+          lastKnownGoodUpdatedAt: Date(timeIntervalSince1970: 1)
+        )
+      )
+    )
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repoRoot,
+      gitRepositoryCacheLookup: { root in
+        root == repoRoot ? cachedModel : nil
+      },
+      gitRepositoryRefresh: { request in
+        GitRepositoryRefreshOutcome(
+          request: GitRefreshRequest(
+            repoRoot: request.repoRoot,
+            requestID: GitRequestID("palette-branch-refresh"),
+            refreshGeneration: 1,
+            operationID: request.operationID,
+            workspaceID: request.workspaceID,
+            workspaceTabID: request.workspaceTabID,
+            paneContentID: request.sourcePaneContentID,
+            panelMode: request.panelMode.rawValue,
+            diffSource: request.diffSource
+          ),
+          snapshot: cachedSnapshot,
+          model: cachedModel,
+          error: nil
+        )
+      }
+    )
+
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let context = runtime.currentActionContext()
+    runtime.commandPaletteController.open(context: context)
+    runtime.commandPaletteController.updateQuery("topic")
+
+    let rows = runtime.commandPaletteController.flatRows
+    XCTAssertEqual(rows.filter { $0.kind == .gitBranch }.map(\.title), ["topic"])
+    XCTAssertEqual(
+      rows.first { $0.kind == .gitBranch }?.primaryAction.actionID,
+      "git.switch_branch"
+    )
+    XCTAssertFalse(
+      rows.contains {
+        $0.kind == .action
+          && [
+            "git.create_branch",
+            "git.switch_branch",
+            "git.open_rename_current_branch_modal",
+            "git.open_checkout_remote_branch_modal",
+          ].contains($0.primaryAction.actionID?.rawValue)
+      }
+    )
+
+    let model = try focusedGitModel(in: runtime)
+    let operationID = GitOperationID("palette-pending")
+    let coordinator = try XCTUnwrap(
+      runtime.gitFocusedRepoRuntimeStore.branchWorkflowCoordinator
+    )
+    XCTAssertTrue(
+      coordinator.claim(
+        GitRepositoryID(root: repoRoot),
+        operationID: operationID
+      )
+    )
+    model.beginBranchOperation(operationID)
+    let pendingBecameUnavailable = await waitUntilGitContext {
+      runtime.commandPaletteController.flatRows
+        .first { $0.kind == .gitBranch }?
+        .primaryAction.actionID == nil
+    }
+    XCTAssertTrue(pendingBecameUnavailable)
+
+    coordinator.release(
+      GitRepositoryID(root: repoRoot),
+      operationID: operationID
+    )
+    model.finishBranchOperation(operationID)
+    let availableAfterPending = await waitUntilGitContext {
+      runtime.commandPaletteController.flatRows
+        .first { $0.kind == .gitBranch }?
+        .primaryAction.actionID == "git.switch_branch"
+    }
+    XCTAssertTrue(availableAfterPending)
+  }
+
+  func testCommandPaletteBranchActionListIgnoresUnrelatedAcceptedRefresh() async throws {
+    let repository = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repository) }
+    let repoRoot = canonicalPath(repository)
+    let initialModel = try paletteBranchModel(repoRoot: repoRoot, branchName: "topic")
+    let unrelatedModel = try paletteBranchModel(
+      repoRoot: repoRoot,
+      branchName: "topic",
+      workingTree: GitWorkingTreeSnapshot(statusBuckets: [.unstaged])
+    )
+    let changedBranchModel = try paletteBranchModel(
+      repoRoot: repoRoot,
+      branchName: "renamed-topic"
+    )
+    let refreshModel = PaletteBranchRefreshModelBox(initialModel)
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repoRoot,
+      gitRepositoryCacheLookup: { root in
+        root == repoRoot ? initialModel : nil
+      },
+      gitRepositoryRefresh: { request in
+        paletteBranchOutcome(request: request, model: refreshModel.current())
+      }
+    )
+
+    await runtime.reconcileGitFocusedRepoRuntime()
+    runtime.commandPaletteController.open(context: runtime.currentActionContext())
+    runtime.commandPaletteController.updateQuery("topic")
+    await Task.yield()
+    await Task.yield()
+    runtime.commandPaletteController.openActionList()
+    XCTAssertTrue(runtime.commandPaletteController.isActionListOpen)
+    let branchPaletteRevision = try focusedGitModel(in: runtime).branchPaletteRevision
+
+    refreshModel.replace(with: unrelatedModel)
+    try await focusedGitModel(in: runtime).refreshSnapshot(
+      kind: .automatic,
+      operationID: nil,
+      slices: [.workingTree, .history, .stash]
+    )
+    await Task.yield()
+    await Task.yield()
+
+    XCTAssertEqual(
+      try focusedGitModel(in: runtime).branchPaletteRevision,
+      branchPaletteRevision
+    )
+    XCTAssertTrue(runtime.commandPaletteController.isActionListOpen)
+    XCTAssertEqual(runtime.commandPaletteController.actionListRow?.title, "topic")
+
+    refreshModel.replace(with: changedBranchModel)
+    try await focusedGitModel(in: runtime).refreshSnapshot(
+      kind: .automatic,
+      operationID: nil,
+      slices: [.branch]
+    )
+    let branchRowsRefreshed = await waitUntilGitContext {
+      !runtime.commandPaletteController.isActionListOpen
+        && runtime.commandPaletteController.flatRows
+          .filter { $0.kind == .gitBranch }
+          .map(\.title) == ["renamed-topic"]
+    }
+    XCTAssertTrue(branchRowsRefreshed)
+  }
+
+  func testCommandPaletteRejectsCapturedBranchRowsAfterSameRepoGenerationReturns() async throws {
+    let firstRepository = try makeGitRepository()
+    let secondRepository = try makeGitRepository()
+    defer {
+      try? FileManager.default.removeItem(at: firstRepository)
+      try? FileManager.default.removeItem(at: secondRepository)
+    }
+    let firstRoot = canonicalPath(firstRepository)
+    let secondRoot = canonicalPath(secondRepository)
+    let models = [
+      firstRoot: try paletteBranchModel(repoRoot: firstRoot, branchName: "first-topic"),
+      secondRoot: try paletteBranchModel(repoRoot: secondRoot, branchName: "second-topic"),
+    ]
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: firstRoot,
+      gitRepositoryCacheLookup: { models[$0] },
+      gitRepositoryRefresh: { request in
+        paletteBranchOutcome(
+          request: request,
+          model: models[GitRepositoryPath.canonicalRoot(request.repoRoot)]
+        )
+      }
+    )
+
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let firstContext = runtime.currentActionContext()
+    let firstGeneration = try XCTUnwrap(firstContext.repo?.contextGeneration)
+    runtime.commandPaletteController.open(context: firstContext)
+    runtime.commandPaletteController.updateQuery("topic")
+    XCTAssertEqual(
+      runtime.commandPaletteController.flatRows.filter { $0.kind == .gitBranch }.map(\.title),
+      ["first-topic"]
+    )
+
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID
+    )
+    runtime.recordNvimTerminalContextProvider(
+      localProvider(workingDirectory: secondRoot),
+      for: paneID
+    )
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let removedAfterSecondRepo = await waitForPaletteBranchRows(
+      runtime,
+      expectedTitles: []
+    )
+    XCTAssertTrue(removedAfterSecondRepo)
+
+    runtime.recordNvimTerminalContextProvider(
+      localProvider(workingDirectory: firstRoot),
+      for: paneID
+    )
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let returnedToFirst = await waitUntilGitContext {
+      guard
+        let resolved = runtime.gitFocusedRepoRuntimeStore
+          .model(for: runtime.workspaceTabStore.selectedTabID)?
+          .state.resolvedContext
+      else {
+        return false
+      }
+      return resolved.repoRoot == firstRoot
+        && resolved.contextGeneration != firstGeneration
+    }
+    XCTAssertTrue(returnedToFirst)
+    let remainedInvalidAfterReturn = await waitForPaletteBranchRows(
+      runtime,
+      expectedTitles: []
+    )
+    XCTAssertTrue(remainedInvalidAfterReturn)
+
+    runtime.commandPaletteController.close()
+    runtime.commandPaletteController.open(context: runtime.currentActionContext())
+    runtime.commandPaletteController.updateQuery("topic")
+    XCTAssertEqual(
+      runtime.commandPaletteController.flatRows.filter { $0.kind == .gitBranch }.map(\.title),
+      ["first-topic"]
+    )
+  }
+}
+
+private func paletteBranchModel(
+  repoRoot: String,
+  branchName: String,
+  workingTree: GitWorkingTreeSnapshot = GitWorkingTreeSnapshot()
+) throws -> GitRepositoryStoreModel {
+  let snapshot = GitRepositorySnapshot(
+    repositoryID: GitRepositoryID(root: repoRoot),
+    displayName: URL(fileURLWithPath: repoRoot).lastPathComponent,
+    branch: GitBranchSnapshot(currentName: "main"),
+    branches: [
+      GitBranchEntry(
+        fullRefName: "refs/heads/main",
+        displayName: "main",
+        kind: .local,
+        objectID: try GitObjectID(String(repeating: "a", count: 40)),
+        isCurrent: true
+      ),
+      GitBranchEntry(
+        fullRefName: "refs/heads/\(branchName)",
+        displayName: branchName,
+        kind: .local,
+        objectID: try GitObjectID(String(repeating: "b", count: 40))
+      ),
+    ],
+    workingTree: workingTree,
+    availability: GitRepositoryAvailability(state: .available)
+  )
+  return GitRepositoryStoreModel(
+    repoRoot: repoRoot,
+    currentSnapshot: snapshot,
+    lastKnownGoodSnapshot: snapshot,
+    branchRefresh: GitRepositorySliceRefreshState(
+      freshness: GitRepositoryStoreFreshness(
+        lastKnownGoodUpdatedAt: Date(timeIntervalSince1970: 1)
+      )
+    )
+  )
+}
+
+private func paletteBranchOutcome(
+  request: GitFocusedRepoRuntimeRefreshRequest,
+  model: GitRepositoryStoreModel?
+) -> GitRepositoryRefreshOutcome {
+  GitRepositoryRefreshOutcome(
+    request: GitRefreshRequest(
+      repoRoot: request.repoRoot,
+      requestID: GitRequestID(UUID().uuidString),
+      refreshGeneration: 1,
+      operationID: request.operationID,
+      workspaceID: request.workspaceID,
+      workspaceTabID: request.workspaceTabID,
+      paneContentID: request.sourcePaneContentID,
+      panelMode: request.panelMode.rawValue,
+      diffSource: request.diffSource
+    ),
+    snapshot: model?.currentSnapshot,
+    model: model,
+    error: nil
+  )
+}
+
+private final class PaletteBranchRefreshModelBox: @unchecked Sendable {
+  private let lock = NSLock()
+  private var model: GitRepositoryStoreModel
+
+  init(_ model: GitRepositoryStoreModel) {
+    self.model = model
+  }
+
+  func current() -> GitRepositoryStoreModel {
+    lock.lock()
+    defer { lock.unlock() }
+    return model
+  }
+
+  func replace(with model: GitRepositoryStoreModel) {
+    lock.lock()
+    self.model = model
+    lock.unlock()
+  }
+}
+
+@MainActor
+private func waitForPaletteBranchRows(
+  _ runtime: IbudoRuntime,
+  expectedTitles: [String]
+) async -> Bool {
+  await waitUntilGitContext {
+    runtime.commandPaletteController.flatRows
+      .filter { $0.kind == .gitBranch }
+      .map(\.title) == expectedTitles
+  }
+}

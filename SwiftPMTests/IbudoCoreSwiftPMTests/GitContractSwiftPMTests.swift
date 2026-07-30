@@ -6,26 +6,32 @@ import Testing
 struct GitContractSwiftPMTests {
   @Test
   func statusBucketsAndOperationFamiliesUseStableRawValues() {
-    #expect(GitStatusBucket.allCases.map(\.rawValue) == [
-      "staged", "unstaged", "untracked", "conflicted", "renamed", "deleted", "ignored",
-      "partially_staged",
-    ])
-    #expect(GitOperationFamily.allCases.map(\.rawValue) == [
-      "refresh", "status", "diff", "stage", "unstage", "discard", "commit", "branch", "history",
-      "stash", "remote",
-    ])
-    #expect(GitAvailabilityReason.allCases.map(\.rawValue) == [
-      "git_unavailable", "path_not_absolute", "path_missing", "not_a_repository",
-      "repo_unavailable", "remote_git_unavailable", "operation_busy",
-    ])
-    #expect(GitRetrySuitability.allCases.map(\.rawValue) == [
-      "retryable", "not_retryable", "retry_after_user_action",
-    ])
-    #expect(GitErrorCode.allCases.map(\.rawValue) == [
-      "git_unavailable", "path_not_absolute", "path_missing", "not_a_repository",
-      "repo_unavailable", "command_failed", "parse_failed", "timeout", "cancelled", "stale_result",
-      "remote_git_unavailable", "operation_busy",
-    ])
+    #expect(
+      GitStatusBucket.allCases.map(\.rawValue) == [
+        "staged", "unstaged", "untracked", "conflicted", "renamed", "deleted", "ignored",
+        "partially_staged",
+      ])
+    #expect(
+      GitOperationFamily.allCases.map(\.rawValue) == [
+        "refresh", "status", "diff", "stage", "unstage", "discard", "commit", "branch", "history",
+        "stash", "remote",
+      ])
+    #expect(
+      GitAvailabilityReason.allCases.map(\.rawValue) == [
+        "git_unavailable", "path_not_absolute", "path_missing", "not_a_repository",
+        "repo_unavailable", "remote_git_unavailable", "operation_busy",
+      ])
+    #expect(
+      GitRetrySuitability.allCases.map(\.rawValue) == [
+        "retryable", "not_retryable", "retry_after_user_action",
+      ])
+    #expect(
+      GitErrorCode.allCases.map(\.rawValue) == [
+        "git_unavailable", "path_not_absolute", "path_missing", "not_a_repository",
+        "repo_unavailable", "command_failed", "parse_failed", "timeout", "cancelled",
+        "stale_result",
+        "remote_git_unavailable", "operation_busy",
+      ])
   }
 
   @Test
@@ -63,7 +69,8 @@ struct GitContractSwiftPMTests {
       stagedState: .renamed,
       unstagedState: .modified,
       bucket: .partiallyStaged,
-      conflict: GitFileConflict(kind: .bothModified, oursPath: "Sources/App.swift", theirsPath: nil),
+      conflict: GitFileConflict(
+        kind: .bothModified, oursPath: "Sources/App.swift", theirsPath: nil),
       additions: 12,
       deletions: 4
     )
@@ -77,6 +84,17 @@ struct GitContractSwiftPMTests {
         behindCount: 2,
         isDetached: false
       ),
+      branches: [
+        GitBranchEntry(
+          fullRefName: "refs/heads/main",
+          displayName: "main",
+          kind: .local,
+          objectID: try GitObjectID("abcdef123456abcdef123456abcdef123456abcd"),
+          upstreamFullRefName: "refs/remotes/origin/main",
+          upstreamDisplayName: "origin/main",
+          isCurrent: true
+        )
+      ],
       workingTree: GitWorkingTreeSnapshot(
         statusBuckets: [.staged, .unstaged, .untracked, .conflicted, .renamed, .partiallyStaged],
         changedFiles: [changedFile]
@@ -118,6 +136,7 @@ struct GitContractSwiftPMTests {
     #expect(snapshot.repositoryID.root == "/Users/asyl/project")
     #expect(snapshot.displayName == "project")
     #expect(snapshot.branch.currentName == "main")
+    #expect(snapshot.branches.first?.fullRefName == "refs/heads/main")
     #expect(snapshot.workingTree.hasChanges)
     #expect(snapshot.workingTree.hasStagedChanges)
     #expect(snapshot.workingTree.hasUnstagedChanges)
@@ -144,6 +163,33 @@ struct GitContractSwiftPMTests {
     #expect(snapshot.availability.state == .available)
     #expect(snapshot.cacheFreshness?.isStale(at: updatedAt.addingTimeInterval(31)) == true)
     #expect(snapshot.pendingOperations.first?.family == .refresh)
+  }
+
+  @Test
+  func repositorySnapshotDecodesMissingBranchListAsEmptyRebuildableState() throws {
+    let data = Data(
+      """
+      {
+        "repositoryID": {"root": "/tmp/project"},
+        "displayName": "project",
+        "branch": {
+          "aheadCount": 0,
+          "behindCount": 0,
+          "isDetached": true
+        },
+        "workingTree": {"statusBuckets": [], "changedFiles": []},
+        "recentHistory": [],
+        "stashes": [],
+        "availability": {"state": "available"},
+        "pendingOperations": []
+      }
+      """.utf8
+    )
+
+    let snapshot = try JSONDecoder().decode(GitRepositorySnapshot.self, from: data)
+
+    #expect(snapshot.branches.isEmpty)
+    #expect(snapshot.branch.isDetached)
   }
 
   @Test

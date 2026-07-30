@@ -38,6 +38,7 @@ struct IbudoApp: App {
     SSHCredentialSaveAuthorizationBridge<SSHProfileEditorCredentialSaveRequest>?
   @MainActor let sshCredentialStartupRepairTask: Task<SSHCredentialCoordinationResult, Never>?
   @MainActor let runtime: IbudoRuntime?
+  @MainActor let gitBranchInputModalCoordinator: GitBranchInputModalCoordinator?
   @MainActor let lifecycleRecorder: DiagnosticLifecycleRecorder
   @State var workspaceTabActionContextProjection: WorkspaceTabActionContextProjection?
 
@@ -352,6 +353,11 @@ struct IbudoApp: App {
         }
       )
       runtime = initializedRuntime
+      let gitBranchInputModalCoordinator = installGitBranchInputModal(
+        runtime: initializedRuntime,
+        recorder: lifecycleRecorder
+      )
+      self.gitBranchInputModalCoordinator = gitBranchInputModalCoordinator
       self.sshImportCoordinator = sshImportCoordinator
       self.sshProfileSearchRuntime = sshProfileSearchRuntime
       self.sshProfileRuntimeViewObservation = sshProfileRuntimeViewObservation
@@ -365,6 +371,7 @@ struct IbudoApp: App {
       Self.sshSecretInsertionProductionRuntime = initializedRuntime.commandRoutingRuntime
       appDelegate.onApplicationShouldTerminate = {
         sshProfileRuntimeViewObservation.cancel()
+        gitBranchInputModalCoordinator.shutdown()
         return initializedRuntime.applicationWillTerminate()
       }
       appDelegate.onMainWindowMetadataChanged = { window in
@@ -381,6 +388,7 @@ struct IbudoApp: App {
           "runtime.bootstrap.failed \(LaunchFailureDetail.format(error))"
         ))
       runtime = nil
+      gitBranchInputModalCoordinator = nil
       sshImportCoordinator = nil
       sshProfileSearchRuntime = nil
       sshProfileRuntimeViewObservation = nil
@@ -492,6 +500,33 @@ struct IbudoApp: App {
           observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
           return result
         }
+      let dispatchGitBranchAction: GitBranchPickerDispatch = {
+        request, context, focusOrigin, completion in
+        guard let runtime else {
+          completion(
+            .unavailable(
+              ActionUnavailable(
+                reason: "Workspace tab runtime is not available.",
+                diagnosticCode: "missing_workspace_tab_runtime"
+              )
+            )
+          )
+          return
+        }
+        registerGitBranchPanelFocusOrigin(
+          focusOrigin,
+          context: context,
+          request: request
+        )
+        dispatchCapturedGitPanelAction(
+          request,
+          context: context,
+          runtime: runtime,
+          tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
+          refresh: { workspaceTabActionContextProjection?.refresh() },
+          completion: completion
+        )
+      }
       let updateComposerDraft: @MainActor @Sendable (String) -> Void = { bodyText in
         guard let runtime else {
           return
@@ -800,6 +835,7 @@ struct IbudoApp: App {
         sshProfilesInvalidationState: sshProfilesInvalidationState,
         sshProfilesPanelState: sshProfilesPanelState,
         dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
+        dispatchGitBranchAction: dispatchGitBranchAction,
         dispatchSnippetAction: dispatchSnippetAction,
         dispatchSSHAction: dispatchSSHAction,
         dispatchAsyncSSHAction: dispatchAsyncSSHAction,

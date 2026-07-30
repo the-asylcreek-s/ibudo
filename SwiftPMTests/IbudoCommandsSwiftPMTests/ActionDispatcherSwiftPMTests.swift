@@ -52,6 +52,43 @@ struct ActionDispatcherSwiftPMTests {
     expectEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
   }
 
+  @Test @MainActor
+  func unavailableAsyncActionDoesNotBypassAvailabilityByDefault() async throws {
+    let executed = ExecutionProbe()
+    let unavailable = ActionUnavailable(
+      reason: "No focused pane is available.",
+      diagnosticCode: "missing_focused_pane"
+    )
+    let descriptor = ActionDescriptor(
+      id: "test.async",
+      title: "Async",
+      category: .system,
+      context: .workspace,
+      payloadSchema: .empty,
+      sideEffects: [],
+      requiresConfirmation: false,
+      recordsActivity: false,
+      availability: { _, _ in .unavailable(unavailable) },
+      asyncHandler: { request, _, _, _ in
+        executed.markExecuted()
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      },
+      handler: { _, _, _ in
+        Issue.record("Unavailable action must not execute its synchronous handler.")
+        return .succeeded(ActionDispatchReceipt(actionID: "test.async"))
+      }
+    )
+    let dispatcher = ActionDispatcher(registry: try ActionRegistry(descriptors: [descriptor]))
+
+    let result = try await dispatcher.dispatchAsync(
+      ActionRequest(id: descriptor.id),
+      context: ActionContextSnapshot()
+    )
+
+    expectFalse(executed.didExecute)
+    expectEqual(result, ActionDispatchResult.unavailable(unavailable))
+  }
+
   @Test
   func unknownActionReturnsFailure() throws {
     let dispatcher = ActionDispatcher(registry: try ActionRegistry(descriptors: []))

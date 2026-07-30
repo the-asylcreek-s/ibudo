@@ -402,7 +402,7 @@ extension SSHSecretInsertionRuntimeComposition {
     else {
       return nil
     }
-    guard let context = AppShellRouteContextProvider.actionContextForWindow(window),
+    guard let context = AppShellRouteContextProvider.actionContext(for: window),
       context.modalState == nil,
       let workspaceID = context.workspace?.id,
       let tabID = context.workspaceTab?.id,
@@ -431,7 +431,7 @@ extension SSHSecretInsertionRuntimeComposition {
       controller?.openedContext == context,
       controller?.openedCapturedOwner == .terminal || controller?.openedCapturedOwner == .pane,
       context.modalState == nil,
-      let liveContext = AppShellRouteContextProvider.actionContextForWindow(window),
+      let liveContext = AppShellRouteContextProvider.actionContext(for: window),
       liveContext.modalState == nil,
       let workspaceID = context.workspace?.id,
       liveContext.workspace?.id == workspaceID,

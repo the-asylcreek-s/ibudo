@@ -263,6 +263,7 @@ enum RuntimeLaunchBootstrap {
     gitUnstageAll: GitFocusedRepoRuntimeBulkMutation? = nil,
     gitCommit: GitFocusedRepoRuntimeCommitMutation? = nil,
     gitStashMutationService: GitStashMutationService? = nil,
+    gitRepositoryMutationService: GitRepositoryMutationService? = nil,
     localFileWatchStarter: LocalFileWatchStarter? = nil,
     snippetLoader: SnippetRuntimeLoader? = nil,
     fileTreeRevealInFinder: @escaping @MainActor @Sendable (URL) -> Bool = { url in
@@ -394,7 +395,8 @@ enum RuntimeLaunchBootstrap {
         stageAll: gitStageAll,
         unstageAll: gitUnstageAll,
         commit: gitCommit,
-        stashMutationService: gitStashMutationService
+        stashMutationService: gitStashMutationService,
+        mutationService: gitRepositoryMutationService
       ),
       browser: RuntimeLaunchInputs.Browser(
         webViewFactory: browserWebViewFactory,
@@ -988,7 +990,6 @@ private func fileTreePanelCompactFailure(
     return false
   }()
   guard treeFailed || searchFailed else { return nil }
-
   let detail =
     treeFailed
     ? (searchFailed

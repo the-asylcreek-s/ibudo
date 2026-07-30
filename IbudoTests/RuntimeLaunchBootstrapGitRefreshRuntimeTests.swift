@@ -149,7 +149,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertTrue(refreshed)
     let completedRequest = await harness.request(operationID: mutationRequest.operationID)
     let request = try XCTUnwrap(completedRequest)
-    XCTAssertEqual(request.requestedSlices, [.workingTree, .history])
+    XCTAssertEqual(request.requestedSlices, [.branch, .workingTree, .history])
     XCTAssertEqual(request.effect.operationIDs, [mutationRequest.operationID])
     XCTAssertEqual(request.effect.operationFamilies, [.commit])
     XCTAssertEqual(request.effect.triggers, [.mutation])
@@ -162,7 +162,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       trace.lines.contains {
         $0.contains("\"name\":\"git.refresh.completed\"")
           && $0.contains("\"operation.family\":\"commit\"")
-          && $0.contains("\"refresh.slices\":\"history,working_tree\"")
+          && $0.contains("\"refresh.slices\":\"branch,history,working_tree\"")
       })
   }
 
@@ -214,7 +214,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let hiddenEventSlices = await harness.requestedSlices().last
     let hiddenInvalidations = await harness.storeModel(repoRoot: repoRoot)?.invalidatedSlices
     XCTAssertTrue(completedHiddenEvent)
-    XCTAssertEqual(hiddenEventSlices, [.workingTree])
+    XCTAssertEqual(hiddenEventSlices, [.branch, .workingTree])
     XCTAssertEqual(hiddenInvalidations, [.history, .stash])
 
     let historyRevisitStartCount = await harness.acquisitionCount()
@@ -551,7 +551,10 @@ extension RuntimeLaunchBootstrapGitContextTests {
     dispatch("git.refresh", in: runtime)
     let manualRefreshStarted = await harness.waitForAcquisitionCount(acquisitionCount + 1)
     XCTAssertTrue(manualRefreshStarted)
-    XCTAssertEqual(try focusedGitModel(in: runtime).activeRefreshSlices, [.workingTree])
+    XCTAssertEqual(
+      try focusedGitModel(in: runtime).activeRefreshSlices,
+      [.branch, .workingTree]
+    )
     XCTAssertEqual(try resolvedContext(in: runtime).snapshot?.branch.currentName, safeBranch)
     await harness.releaseHeldAcquisition()
     let manualRefreshCompleted = await harness.waitForNoHeldAcquisition()

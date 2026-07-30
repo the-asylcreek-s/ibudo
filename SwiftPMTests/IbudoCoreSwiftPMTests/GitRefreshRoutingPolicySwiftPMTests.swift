@@ -26,14 +26,14 @@ struct GitRefreshRoutingPolicySwiftPMTests {
       (.worktreeContent(.removed), [.workingTree], [], true),
       (.worktreeContent(.renamed), [.workingTree], [], true),
       (.indexReplacement, [.workingTree], [], true),
-      (.headReplacement, [.workingTree], [.history], true),
-      (.refsChanged, [.workingTree], [.history], true),
-      (.packedRefsChanged, [.workingTree], [.history, .stash], true),
+      (.headReplacement, [.branch, .workingTree], [.history], true),
+      (.refsChanged, [.branch, .workingTree], [.history], true),
+      (.packedRefsChanged, [.branch, .workingTree], [.history, .stash], true),
       (.stashRefChanged, [], [.stash], false),
-      (.rootChanged, [.workingTree], [.history, .stash], true),
-      (.droppedDetail, [.workingTree], [.history, .stash], true),
-      (.unknown, [.workingTree], [.history, .stash], true),
-      (.unclassifiable, [.workingTree], [.history, .stash], true),
+      (.rootChanged, [.branch, .workingTree], [.history, .stash], true),
+      (.droppedDetail, [.branch, .workingTree], [.history, .stash], true),
+      (.unknown, [.branch, .workingTree], [.history, .stash], true),
+      (.unclassifiable, [.branch, .workingTree], [.history, .stash], true),
     ]
 
     for (signal, eager, materialized, activeDiffs) in rows {
@@ -61,12 +61,13 @@ struct GitRefreshRoutingPolicySwiftPMTests {
     let packedRefs = GitRefreshRoutingPolicy.effect(for: .packedRefsChanged)
     let stash = GitRefreshRoutingPolicy.effect(for: .stashRefChanged)
 
-    #expect(head.requestedSlices(materializedSlices: []) == [.workingTree])
-    #expect(head.requestedSlices(materializedSlices: [.history]) == [.workingTree, .history])
-    #expect(packedRefs.requestedSlices(materializedSlices: []) == [.workingTree])
+    #expect(head.requestedSlices(materializedSlices: []) == [.branch, .workingTree])
+    #expect(
+      head.requestedSlices(materializedSlices: [.history]) == [.branch, .workingTree, .history])
+    #expect(packedRefs.requestedSlices(materializedSlices: []) == [.branch, .workingTree])
     #expect(
       packedRefs.requestedSlices(materializedSlices: [.history, .stash])
-        == [.workingTree, .history, .stash]
+        == [.branch, .workingTree, .history, .stash]
     )
     #expect(stash.requestedSlices(materializedSlices: []) == [])
     #expect(stash.requestedSlices(materializedSlices: [.stash]) == [.stash])
@@ -85,7 +86,7 @@ struct GitRefreshRoutingPolicySwiftPMTests {
       )
       .union(GitRefreshRoutingPolicy.effect(for: .droppedDetail))
 
-    #expect(combined.repositorySlices == [.workingTree])
+    #expect(combined.repositorySlices == [.branch, .workingTree])
     #expect(combined.materializedSliceCandidates == [.history, .stash])
     #expect(combined.invalidatedSlices == [.history, .stash])
     #expect(combined.invalidatesActiveDiffs)
@@ -100,11 +101,14 @@ struct GitRefreshRoutingPolicySwiftPMTests {
     let operation = GitOperationID("operation")
     let rows: [MutationRow] = [
       ([.status], [.workingTree], [], true),
-      ([.branch], [.workingTree], [], true),
-      ([.cache], [.workingTree], [.history, .stash], true),
+      ([.branch], [.branch, .workingTree], [.history], true),
+      ([.cache], [.branch, .workingTree], [.history, .stash], true),
       ([.history], [], [.history], false),
       ([.stash], [], [.stash], false),
-      ([.branch, .status, .history, .stash, .cache], [.workingTree], [.history, .stash], true),
+      (
+        [.branch, .status, .history, .stash, .cache], [.branch, .workingTree],
+        [.history, .stash], true
+      ),
     ]
 
     for (domains, eager, materialized, activeDiffs) in rows {
@@ -116,6 +120,18 @@ struct GitRefreshRoutingPolicySwiftPMTests {
       #expect(effect.requestCount == 1)
       #expect(effect.eventCount == 0)
     }
+  }
+
+  @Test
+  func manualFullRefreshIncludesBranchAndAllDependentEffects() {
+    let effect = GitRefreshRoutingPolicy.manualFullRefreshEffect()
+
+    #expect(effect.repositorySlices == [.branch, .workingTree])
+    #expect(effect.materializedSliceCandidates == [.history, .stash])
+    #expect(effect.invalidatedSlices == [.history, .stash])
+    #expect(effect.invalidatesActiveDiffs)
+    #expect(effect.triggers == [.manual])
+    #expect(effect.requestCount == 1)
   }
 
   @Test

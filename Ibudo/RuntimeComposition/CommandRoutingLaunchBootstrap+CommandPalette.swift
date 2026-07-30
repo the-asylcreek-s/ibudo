@@ -6,6 +6,7 @@ import IbudoCore
 import IbudoDiagnostics
 import IbudoServices
 import IbudoStorage
+import Observation
 
 @MainActor
 struct RuntimeLaunchCommandPaletteDependencies {
@@ -68,6 +69,10 @@ extension CommandRoutingLaunchBootstrap {
       dependencies.inputs.ssh.observeProfileChanges([.databaseSnapshot]) { [weak controller] in
         controller?.refreshResultsIfOpen()
       }
+    GitBranchPaletteObservation(
+      controller: controller,
+      runtimeReference: runtimeReference
+    ).start()
     return controller
   }
 
@@ -255,7 +260,7 @@ extension CommandRoutingLaunchBootstrap {
           }
           return await runtime.contextForCwdSensitiveAction(from: context)
         },
-        dispatchAfterPreflight: dispatchAfterPreflight,
+        dispatchAfterPreflightWithConfirmation: dispatchAfterPreflight,
         restoreFocusBeforeAsyncDispatch: { request, _, handle in
           guard SSHSecretInsertionActionID.contains(request.id) else {
             return .notRequired
@@ -276,6 +281,21 @@ extension CommandRoutingLaunchBootstrap {
         },
         confirmAction: { prompt, _, _ in
           RuntimeLaunchBootstrap.confirmAction(prompt)
+        },
+        cancelDynamicConfirmation: { prompt, request, _ in
+          guard let runtime = inputs.runtimeReference.runtime else { return }
+          if request.id.rawValue == GitBranchActionID.deleteBranch.rawValue {
+            runtime.gitFocusedRepoRuntimeStore.cancelBranchDeleteConfirmation(prompt.id)
+          } else {
+            Task {
+              await runtime.gitFocusedRepoRuntimeStore.cancelStashConfirmation(prompt.id)
+            }
+          }
+        },
+        transfersFocusAfterSuccessfulDispatch: { request in
+          request.id.rawValue == GitBranchActionID.openRenameCurrentBranchModal.rawValue
+            || request.id.rawValue
+              == GitBranchActionID.openCheckoutRemoteBranchModal.rawValue
         },
         focusCoordinator: inputs.focusTransitionCoordinator,
         currentFocusWindow: { NSApplication.shared.keyWindow ?? NSApplication.shared.mainWindow },
@@ -307,6 +327,7 @@ extension CommandRoutingLaunchBootstrap {
         + tmuxSource.rows(context: context)
         + SnippetRootSearchSource(snippets: snippets()).rows(context: context)
         + SSHProfileRootSearchSource(profiles: inputs.sshProfilesProvider()).rows(context: context)
+        + branchRows(capturedContext: capturedContext, searchContext: context)
         + fileRows(query: query, capturedContext: capturedContext, searchContext: context)
       let sections = searchEngine.search(
         query,
@@ -332,6 +353,35 @@ extension CommandRoutingLaunchBootstrap {
 
     private func snippets() -> [Snippet] {
       inputs.snippetsProvider()
+    }
+
+    private func branchRows(
+      capturedContext: ActionContextSnapshot,
+      searchContext: RootSearchContext
+    ) -> [RootSearchRow] {
+      guard let runtime = inputs.runtimeReference.runtime,
+        let model = runtime.gitFocusedRepoRuntimeStore.currentActionModel(
+          context: capturedContext
+        ),
+        let resolved = model.state.resolvedContext,
+        let repositoryModel = model.repositoryModel,
+        repositoryModel.repoRoot == resolved.repoRoot,
+        repositoryModel.branchRefresh.hasSuccessfulValue
+      else {
+        return []
+      }
+      let snapshot = repositoryModel.currentSnapshot
+      return GitBranchRootSearchSource(
+        repositoryID: resolved.repositoryID,
+        branches: snapshot.branches,
+        status: snapshot.branch,
+        availability: { request, context in
+          trace.commandRoutingRuntime.dispatcher.availability(
+            request,
+            context: context
+          )
+        }
+      ).rows(context: searchContext)
     }
 
     private func fileRows(
@@ -408,7 +458,8 @@ extension CommandRoutingLaunchBootstrap {
 
     private func dispatchAfterPreflight(
       _ request: ActionRequest,
-      context: ActionContextSnapshot
+      context: ActionContextSnapshot,
+      confirmation: ActionDispatchConfirmation
     ) async throws -> ActionDispatchResult? {
       guard trace.commandRoutingRuntime.dispatcher.requiresAsyncDispatch(request) else {
         return nil
@@ -435,6 +486,7 @@ extension CommandRoutingLaunchBootstrap {
           context: context,
           runtime: trace.commandRoutingRuntime,
           source: "command_palette",
+          confirmation: confirmation,
           tracing: traceContext
         )
         if !isSecretInsertion {
@@ -478,6 +530,91 @@ extension CommandRoutingLaunchBootstrap {
         ShortcutDisplayLabel.actionLabel(for: request, from: map) { $0.normalized }
       }
     }
+  }
+}
+
+@MainActor
+private final class GitBranchPaletteObservation {
+  private struct Value: Equatable {
+    let isOpen: Bool
+    let capturedTabID: WorkspaceTabID?
+    let capturedRepoRoot: String?
+    let capturedContextGeneration: Int?
+    let followedTabID: WorkspaceTabID?
+    let modelID: ObjectIdentifier?
+    let revision: Int?
+
+    func branchInputsDiffer(from other: Value) -> Bool {
+      capturedTabID != other.capturedTabID
+        || capturedRepoRoot != other.capturedRepoRoot
+        || capturedContextGeneration != other.capturedContextGeneration
+        || followedTabID != other.followedTabID
+        || modelID != other.modelID
+        || revision != other.revision
+    }
+  }
+
+  private weak var controller: CommandPaletteController?
+  private let runtimeReference: RuntimeReference
+
+  init(
+    controller: CommandPaletteController,
+    runtimeReference: RuntimeReference
+  ) {
+    self.controller = controller
+    self.runtimeReference = runtimeReference
+  }
+
+  func start() {
+    trackChanges()
+  }
+
+  private func trackChanges() {
+    let trackedModel = currentModel()
+    let trackedValue = value(model: trackedModel)
+    withObservationTracking {
+      guard let controller else { return }
+      _ = controller.isOpen
+      _ = controller.openedContext
+      guard let runtime = runtimeReference.runtime else { return }
+      _ = runtime.gitFocusedRepoRuntimeStore.followedWorkspaceTabID
+      _ = trackedModel?.branchPaletteRevision
+    } onChange: {
+      Task { @MainActor [self] in
+        let currentValue = value(model: currentModel())
+        if trackedValue.isOpen,
+          currentValue.isOpen,
+          trackedValue.branchInputsDiffer(from: currentValue)
+        {
+          controller?.refreshResultsIfOpen()
+        }
+        trackChanges()
+      }
+    }
+  }
+
+  private func currentModel() -> GitFocusedRepoRuntimeModel? {
+    guard let controller,
+      let context = controller.openedContext,
+      let runtime = runtimeReference.runtime
+    else {
+      return nil
+    }
+    return runtime.gitFocusedRepoRuntimeStore.currentActionModel(context: context)
+  }
+
+  private func value(model: GitFocusedRepoRuntimeModel?) -> Value {
+    let context = controller?.openedContext
+    return Value(
+      isOpen: controller?.isOpen == true,
+      capturedTabID: context?.workspaceTab?.id,
+      capturedRepoRoot: context?.repo?.root,
+      capturedContextGeneration: context?.repo?.contextGeneration,
+      followedTabID: runtimeReference.runtime?
+        .gitFocusedRepoRuntimeStore.followedWorkspaceTabID,
+      modelID: model.map(ObjectIdentifier.init),
+      revision: model?.branchPaletteRevision
+    )
   }
 }
 
