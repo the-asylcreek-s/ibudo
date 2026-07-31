@@ -39,6 +39,26 @@ final class GitPanelBranchPickerTests: XCTestCase {
     XCTAssertEqual(model.rows.flatMap(\.trailingLabels), [])
   }
 
+  func testPrimaryActivationClosesCurrentRowAndDispatchesOtherRows() throws {
+    let model = GitBranchPickerModel(
+      state: .resolved(
+        pickerContext(
+          branch: GitBranchSnapshot(currentName: "main"),
+          branches: [
+            try pickerBranch("refs/heads/main", "main", .local, current: true),
+            try pickerBranch("refs/heads/topic", "topic", .local),
+          ]
+        )
+      )
+    )
+
+    XCTAssertEqual(model.rows[0].primaryActivation, .closePicker)
+    guard case .dispatch(let request) = model.rows[1].primaryActivation else {
+      return XCTFail("Expected the non-current row to dispatch")
+    }
+    XCTAssertEqual(request.id, "git.switch_branch")
+  }
+
   func testAuthoritativeStatusOverridesRetainedCurrentMetadata() throws {
     let attached = GitBranchPickerModel(
       state: .resolved(

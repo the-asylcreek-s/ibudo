@@ -69,6 +69,12 @@ struct GitBranchPickerSession {
   let focusOrigin: GitPanelFocusOrigin?
 }
 
+enum GitBranchPickerRowPrimaryActivation: Sendable, Equatable {
+  case closePicker
+  case dispatch(ActionRequest)
+  case unavailable
+}
+
 struct GitBranchPickerRow: Identifiable, Sendable, Equatable {
   let branch: GitBranchEntry
   let title: String
@@ -81,6 +87,11 @@ struct GitBranchPickerRow: Identifiable, Sendable, Equatable {
   var id: String { branch.fullRefName }
   var trailingLabels: [String] { [] }
   var accessibilityLabel: String { "\(title), \(accessibilityKind)" }
+  var primaryActivation: GitBranchPickerRowPrimaryActivation {
+    if isCurrent { return .closePicker }
+    guard let primaryRequest else { return .unavailable }
+    return .dispatch(primaryRequest)
+  }
 
   private var accessibilityKind: String {
     if isCurrent { return "current branch" }
@@ -666,7 +677,7 @@ struct GitBranchPicker: View {
           }
           ForEach(model.filteredRows(query: query)) { row in
             GitBranchPickerRowView(row: row, selected: keyboardSelection.selectedID == row.id) {
-              run(row.primaryRequest)
+              activate(row)
             } activateSecondary: {
               run(row.secondaryRequest)
             }
@@ -742,9 +753,20 @@ struct GitBranchPicker: View {
     if let selectedID = keyboardSelection.selectedID,
       let row = rows.first(where: { $0.id == selectedID })
     {
-      run(row.primaryRequest)
+      activate(row)
     } else {
       run(model.createRequest(query: query))
+    }
+  }
+
+  private func activate(_ row: GitBranchPickerRow) {
+    switch row.primaryActivation {
+    case .closePicker:
+      close()
+    case .dispatch(let request):
+      run(request)
+    case .unavailable:
+      break
     }
   }
 
