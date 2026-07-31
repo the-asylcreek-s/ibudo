@@ -352,6 +352,8 @@ final class GitBranchButtonView: NSButton {
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
+    font = IbudoTheme.uiFont(size: 12)
+    contentTintColor = IbudoTheme.nsForeground.withAlphaComponent(0.62)
     target = self
     action = #selector(runAction)
     setButtonType(.momentaryPushIn)
