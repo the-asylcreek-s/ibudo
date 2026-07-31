@@ -594,6 +594,7 @@ targets:
           - RuntimeLaunchBootstrapTmuxTests+Support.swift
           - RuntimeLaunchBootstrapTests+CommandPalette.swift
           - RuntimeLaunchBootstrapTests+CommandPaletteBranches.swift
+          - RuntimeLaunchBootstrapTests+CommandPaletteRelease.swift
           - RuntimeLaunchBootstrapSnippetsTests.swift
           - RuntimeLaunchBootstrapTests+NewTerminalPane.swift
           - RuntimeLaunchBootstrapTests+PaneActions.swift
@@ -820,6 +821,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapTmuxTests+Support.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+CommandPalette.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+CommandPaletteBranches.swift
+      - IbudoTests/RuntimeLaunchBootstrapTests+CommandPaletteRelease.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+NewTerminalPane.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+PaneActions.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+PaneOperations.swift

@@ -467,8 +467,7 @@ private struct CommandPalettePanel: View {
       Divider()
 
       CommandPaletteRows(model: controller.renderModel) { indexedRow in
-        controller.moveSelection(indexedRow.index - controller.selectedIndex)
-        controller.runSelected()
+        controller.runRow(at: indexedRow.index, renderedRowID: indexedRow.id)
       }
 
       Divider()

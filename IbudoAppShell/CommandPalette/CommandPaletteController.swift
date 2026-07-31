@@ -59,7 +59,7 @@ public final class CommandPaletteController {
     didSet { syncRenderModel() }
   }
   public private(set) var openedContext: ActionContextSnapshot?
-  public private(set) var results = RootSearchResult(sections: []) {
+  public internal(set) var results = RootSearchResult(sections: []) {
     didSet {
       indexedResults = CommandPaletteIndexedResults(sections: results.sections)
       syncRenderModel()
@@ -81,7 +81,8 @@ public final class CommandPaletteController {
     feedback: nil
   )
 
-  @ObservationIgnored private let searchRows: @MainActor (RootSearchQuery) -> [RootSearchSection]
+  @ObservationIgnored let searchRows: @MainActor (RootSearchQuery) -> [RootSearchSection]
+  @ObservationIgnored let searchState: CommandPaletteSearchState
   @ObservationIgnored private let dispatch:
     @MainActor (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) ->
       ActionDispatchResult
@@ -112,7 +113,7 @@ public final class CommandPaletteController {
   @ObservationIgnored private let focusTraceRecorder: FocusTransitionTraceRecorder?
   @ObservationIgnored private let recordUsage: @MainActor (ActionID) -> Void
   @ObservationIgnored private let presentSuccessfulResult: @MainActor (ActionDispatchResult) -> Void
-  @ObservationIgnored private var indexedResults = CommandPaletteIndexedResults(sections: [])
+  @ObservationIgnored var indexedResults = CommandPaletteIndexedResults(sections: [])
   @ObservationIgnored private var openedFocusRestorationHandle: FocusRestorationHandle?
   @ObservationIgnored private var selectionScrollMotion = CommandPaletteSelectionScrollMotion()
   @ObservationIgnored var pendingDispatchTask: Task<Void, Never>?
@@ -127,6 +128,7 @@ public final class CommandPaletteController {
 
   public init(
     searchRows: @escaping @MainActor (RootSearchQuery) -> [RootSearchSection],
+    searchRowsAsync: CommandPaletteAsyncSearch? = nil,
     dispatch: @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult,
     needsDispatchContextPreflight:
       @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> Bool = { _, _ in false },
@@ -152,6 +154,7 @@ public final class CommandPaletteController {
     recordUsage: @escaping @MainActor (ActionID) -> Void
   ) {
     self.searchRows = searchRows
+    searchState = CommandPaletteSearchState(searchRowsAsync: searchRowsAsync)
     self.dispatch = { request, context, _ in
       dispatch(request, context)
     }
@@ -175,6 +178,7 @@ public final class CommandPaletteController {
 
   public init(
     searchRows: @escaping @MainActor (RootSearchQuery) -> [RootSearchSection],
+    searchRowsAsync: CommandPaletteAsyncSearch? = nil,
     dispatchWithConfirmation:
       @escaping @MainActor (
         ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation
@@ -217,6 +221,7 @@ public final class CommandPaletteController {
     recordUsage: @escaping @MainActor (ActionID) -> Void
   ) {
     self.searchRows = searchRows
+    searchState = CommandPaletteSearchState(searchRowsAsync: searchRowsAsync)
     self.dispatch = dispatchWithConfirmation
     self.needsDispatchContextPreflight = needsDispatchContextPreflight
     self.dispatchContextPreflight = dispatchContextPreflight
@@ -271,7 +276,7 @@ public final class CommandPaletteController {
     query = ""
     selectedIndex = 0
     feedback = nil
-    refresh()
+    refresh(trigger: .open)
   }
 
   public func close() {
@@ -281,6 +286,7 @@ public final class CommandPaletteController {
   private func close(restoringFocus: Bool) {
     let context = openedContext
     let focusRestorationHandle = openedFocusRestorationHandle
+    cancelPendingSearch()
     closeActionList()
     isOpen = false
     query = ""
@@ -303,7 +309,7 @@ public final class CommandPaletteController {
       return
     }
     closeActionList()
-    refresh()
+    refresh(trigger: .sourceRefresh)
   }
 
   public func refreshResultsIfOpen(replacingContext context: ActionContextSnapshot) {
@@ -312,7 +318,7 @@ public final class CommandPaletteController {
     }
     openedContext = context
     closeActionList()
-    refresh()
+    refresh(trigger: .sourceRefresh)
   }
 
   public func updateQuery(_ value: String) {
@@ -320,7 +326,7 @@ public final class CommandPaletteController {
     selectedIndex = 0
     feedback = nil
     closeActionList()
-    refresh()
+    refresh(trigger: .input)
   }
 
   public func moveSelection(_ delta: Int) {
@@ -371,6 +377,9 @@ public final class CommandPaletteController {
       return
     }
     guard let context = openedContext else {
+      return
+    }
+    guard !queuePrimaryActivationForPendingSearch() else {
       return
     }
     guard let action = selectedRow?.primaryAction else {
@@ -697,6 +706,9 @@ public final class CommandPaletteController {
     guard !isActionListOpen else {
       return
     }
+    guard !hasPendingSearch else {
+      return
+    }
 
     guard let selectedRow else {
       closeActionList()
@@ -900,18 +912,6 @@ public final class CommandPaletteController {
       selectedIndex: actionListSelectedIndex,
       selectionScrollMotion: actionListSelectionScrollMotion
     )
-  }
-
-  public var flatRows: [RootSearchRow] {
-    indexedResults.flatRows
-  }
-
-  public var selectedRow: RootSearchRow? {
-    renderModel.selectedRow
-  }
-
-  private func refresh() {
-    results = RootSearchResult(sections: searchRows(RootSearchQuery(query)))
   }
 
   private static func executableActions(for row: RootSearchRow) -> [RootSearchAction] {

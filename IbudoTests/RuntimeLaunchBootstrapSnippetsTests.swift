@@ -1,6 +1,5 @@
 import AppKit
 import GRDB
-import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
@@ -8,6 +7,7 @@ import IbudoServices
 import IbudoTerminalRuntime
 import XCTest
 
+@testable import IbudoAppShell
 @testable import IbudoDebug
 @testable import IbudoStorage
 
@@ -68,7 +68,7 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     XCTAssertTrue(loadedSnippets)
   }
 
-  func testPaletteFindsSnippetsByTitleAndBodyAfterRuntimeLoad() throws {
+  func testPaletteFindsSnippetsByTitleAndBodyAfterRuntimeLoad() async throws {
     let database = try Self.migratedSnippetsDatabase()
     let store = SnippetStore(database: database)
     _ = try store.create(
@@ -81,13 +81,15 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
 
     runtime.commandPaletteController.updateQuery("Deploy")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertEqual(runtime.commandPaletteController.flatRows.map(\.id), ["snippet:deploy"])
 
     runtime.commandPaletteController.updateQuery("kubectl")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertEqual(runtime.commandPaletteController.flatRows.map(\.id), ["snippet:deploy"])
   }
 
-  func testSnippetLoadFailureReachesPanelAndLeavesActionRowsSearchable() throws {
+  func testSnippetLoadFailureReachesPanelAndLeavesActionRowsSearchable() async throws {
     let database = try Self.migratedSnippetsDatabase()
     try Self.insertSnippetWithInvalidTimestamp(database)
 
@@ -101,6 +103,7 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
 
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("Copy Action Context")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
 
     XCTAssertTrue(
       runtime.commandPaletteController.flatRows.contains {
@@ -109,7 +112,7 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     )
   }
 
-  func testCreateUpdateDeletePersistAndRefreshSnapshotAndPalette() throws {
+  func testCreateUpdateDeletePersistAndRefreshSnapshotAndPalette() async throws {
     let database = try Self.migratedSnippetsDatabase()
     let runtime = try Self.runtime(database: database)
 
@@ -126,6 +129,7 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
 
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("kubectl")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertEqual(
       runtime.commandPaletteController.flatRows.map(\.id),
       [
@@ -336,7 +340,7 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     )
   }
 
-  func testPaletteSelectedSnippetDispatchesPasteWithOnlySnippetID() throws {
+  func testPaletteSelectedSnippetDispatchesPasteWithOnlySnippetID() async throws {
     let database = try Self.migratedSnippetsDatabase()
     let store = SnippetStore(database: database)
     _ = try store.create(
@@ -352,6 +356,7 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
 
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("Deploy")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.runSelected()
 
     XCTAssertEqual(
@@ -362,7 +367,7 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
       ))
   }
 
-  func testSnippetActionListRunsPasteCopyAndEditWithSnippetIDPayloads() throws {
+  func testSnippetActionListRunsPasteCopyAndEditWithSnippetIDPayloads() async throws {
     let database = try Self.migratedSnippetsDatabase()
     let store = SnippetStore(database: database)
     _ = try store.create(
@@ -382,7 +387,7 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
       openSnippetEditor: editorIntent.open
     )
 
-    openDeployActionList(in: runtime)
+    await openDeployActionList(in: runtime)
     XCTAssertEqual(
       runtime.commandPaletteController.actionListActions.map(\.actionID),
       ["snippet.paste", "snippet.copy", "snippet.edit"]
@@ -392,11 +397,11 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     runtime.commandPaletteController.selectActionListRow(0)
     runtime.commandPaletteController.runActionListSelected()
 
-    openDeployActionList(in: runtime)
+    await openDeployActionList(in: runtime)
     runtime.commandPaletteController.selectActionListRow(1)
     runtime.commandPaletteController.runActionListSelected()
 
-    openDeployActionList(in: runtime)
+    await openDeployActionList(in: runtime)
     runtime.commandPaletteController.selectActionListRow(2)
     runtime.commandPaletteController.runActionListSelected()
 
@@ -550,9 +555,10 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     }
   }
 
-  private func openDeployActionList(in runtime: IbudoRuntime) {
+  private func openDeployActionList(in runtime: IbudoRuntime) async {
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("Deploy")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.openActionList()
   }
 }

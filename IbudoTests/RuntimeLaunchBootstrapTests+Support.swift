@@ -458,3 +458,64 @@ final class RuntimeLaunchBootstrapHostManagedSSHDebugAdapter: TerminalRuntimeAda
     return TerminalRuntimeDebugSnapshot(paneContentID: paneContentID, state: state)
   }
 }
+
+actor PendingFileSnapshotPaletteSearch {
+  private struct Request {
+    let trigger: CommandPaletteSearchTrigger
+    let continuation: CheckedContinuation<[RootSearchSection], Never>
+  }
+
+  private var requests: [String: [Request]] = [:]
+
+  func sections(
+    for query: String,
+    trigger: CommandPaletteSearchTrigger
+  ) async -> [RootSearchSection] {
+    await withCheckedContinuation { continuation in
+      requests[query, default: []].append(
+        Request(trigger: trigger, continuation: continuation)
+      )
+    }
+  }
+
+  func waitUntilRequested(_ query: String, count: Int) async -> Bool {
+    for _ in 0..<100 {
+      if requests[query, default: []].count >= count {
+        return true
+      }
+      try? await Task.sleep(for: .milliseconds(10))
+    }
+    return requests[query, default: []].count >= count
+  }
+
+  func resolveNext(_ query: String, rows: [RootSearchRow]) {
+    guard var pending = requests[query], !pending.isEmpty else {
+      return
+    }
+    let request = pending.removeFirst()
+    requests[query] = pending
+    request.continuation.resume(
+      returning: [RootSearchSection(title: "Results", rows: rows)]
+    )
+  }
+
+  func triggers(for query: String) -> [CommandPaletteSearchTrigger] {
+    requests[query, default: []].map(\.trigger)
+  }
+}
+
+@MainActor
+func waitForCommandPaletteFileSearchSnapshot(
+  runtime: IbudoRuntime,
+  tabID: WorkspaceTabID
+) async -> FileSearchRuntimeSnapshot? {
+  for _ in 0..<100 {
+    if let snapshot = runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID),
+      snapshot.records.contains(where: { $0.basename == "NeedleFile.swift" })
+    {
+      return snapshot
+    }
+    try? await Task.sleep(nanoseconds: 20_000_000)
+  }
+  return runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID)
+}

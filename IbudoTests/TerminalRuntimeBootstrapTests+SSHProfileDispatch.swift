@@ -35,6 +35,7 @@ extension TerminalRuntimeBootstrapTests {
     runtime.commandPaletteController.open(
       context: runtime.currentActionContext(focusedWindowID: "window-1"))
     runtime.commandPaletteController.updateQuery("Production")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.runSelected()
     await runtime.commandPaletteController.waitForPendingDispatchForTesting()
 
@@ -103,11 +104,13 @@ extension TerminalRuntimeBootstrapTests {
 
     runtime.commandPaletteController.open(context: context)
     runtime.commandPaletteController.updateQuery("Production")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.runSelected()
     await reader.waitForCallCount(1)
 
     runtime.commandPaletteController.open(context: context)
     runtime.commandPaletteController.updateQuery("Production")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.runSelected()
     await reader.waitForCallCount(2)
 

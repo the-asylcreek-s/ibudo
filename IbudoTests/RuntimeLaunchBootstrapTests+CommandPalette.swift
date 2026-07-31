@@ -36,6 +36,7 @@ extension RuntimeLaunchBootstrapTests {
     runtime.commandPaletteController.updateQuery("prod")
     runtime.commandPaletteController.updateQuery("deploy")
     runtime.commandPaletteController.updateQuery("22")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
 
     XCTAssertEqual(loader.callCount, 1)
     XCTAssertTrue(
@@ -277,11 +278,12 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-1"])
   }
 
-  func testReloadTerminalConfigActionIsAvailableFromRuntimePalette() throws {
+  func testReloadTerminalConfigActionIsAvailableFromRuntimePalette() async throws {
     let runtime = try Self.runtime()
 
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("reload terminal config")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
 
     XCTAssertEqual(
       runtime.commandPaletteController.flatRows.first?.primaryAction.actionID,
@@ -296,11 +298,12 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "terminal.reload_config")))
   }
 
-  func testCommandPaletteIncludesOpenLocalFilePreview() throws {
+  func testCommandPaletteIncludesOpenLocalFilePreview() async throws {
     let runtime = try Self.runtime()
 
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("open local file preview")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
 
     XCTAssertEqual(
       runtime.commandPaletteController.flatRows.first?.primaryAction.actionID,
@@ -345,6 +348,7 @@ extension RuntimeLaunchBootstrapTests {
 
     runtime.commandPaletteController.open(context: context)
     runtime.commandPaletteController.updateQuery("NeedleFile")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     let row = try XCTUnwrap(runtime.commandPaletteController.flatRows.first)
 
     XCTAssertEqual(row.kind, .file)
@@ -390,6 +394,9 @@ extension RuntimeLaunchBootstrapTests {
 
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("NeedleFile")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
+    _ = await waitForCommandPaletteFileSearchSnapshot(runtime: runtime, tabID: workspaceTabID)
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     let nvimRow = try XCTUnwrap(runtime.commandPaletteController.flatRows.first)
 
     XCTAssertEqual(nvimRow.primaryAction.actionID, "tool.nvim.open_file")
@@ -401,6 +408,7 @@ extension RuntimeLaunchBootstrapTests {
 
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("copy_action_context")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.runSelected()
     await runtime.waitForPendingCommandUsageWrites()
 
@@ -471,11 +479,83 @@ extension RuntimeLaunchBootstrapTests {
 
     runtime.commandPaletteController.open(context: context)
     runtime.commandPaletteController.updateQuery("PaletteBoundary")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
 
     XCTAssertEqual(
       runtime.commandPaletteController.flatRows.filter { $0.kind == .file }.map(\.title),
       ["PaletteBoundaryVisible.swift"]
     )
+  }
+
+  func testFileSnapshotChangeSupersedesPendingPaletteGenerationAndRefreshesResults() async throws {
+    let rootURL = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: rootURL) }
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in }
+    )
+    let context = runtime.currentActionContext()
+    let workspaceID = try XCTUnwrap(context.workspace?.id)
+    let workspaceTabID = try XCTUnwrap(context.workspaceTab?.id)
+    let sourcePaneID = try XCTUnwrap(context.lastTerminalLikePane?.id ?? context.selectedPane?.id)
+    let rootContext = try FileTreeRootContext(
+      workspaceID: workspaceID,
+      workspaceTabID: workspaceTabID,
+      rootPath: rootURL.path,
+      sourcePaneContentID: sourcePaneID
+    )
+    await runtime.fileSearchRuntimeStore.reconcileSelectedTab(
+      context: context,
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: [workspaceTabID]
+    )
+    let maybeSnapshot = await waitForCommandPaletteFileSearchSnapshot(
+      runtime: runtime,
+      tabID: workspaceTabID
+    )
+    let snapshot = try XCTUnwrap(maybeSnapshot)
+    let model = try XCTUnwrap(runtime.fileSearchRuntimeStore.model(for: workspaceTabID))
+    let search = PendingFileSnapshotPaletteSearch()
+    let old = RootSearchRowFixture.action(actionID: "test.old")
+    let current = RootSearchRowFixture.action(actionID: "test.current")
+    let controller = CommandPaletteController(
+      searchRows: { _ in [] },
+      searchRowsAsync: { query, trigger in
+        await search.sections(for: query.rawValue, trigger: trigger)
+      },
+      dispatch: { request, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) },
+      recordUsage: { _ in }
+    )
+    FileSearchPaletteObservation(
+      controller: controller,
+      fileSearchRuntimeStore: runtime.fileSearchRuntimeStore
+    ).start()
+
+    controller.open(context: context)
+    controller.updateQuery("same")
+    let inputStarted = await search.waitUntilRequested("same", count: 1)
+    XCTAssertTrue(inputStarted)
+
+    let addedRecord = try FileSearchRecord(
+      rootPath: rootURL.path,
+      absolutePath: rootURL.appendingPathComponent("Added.swift").path,
+      kind: .file
+    )
+    model.publishStored(root: snapshot.root, status: snapshot.status, records: [addedRecord])
+    let refreshStarted = await search.waitUntilRequested("same", count: 2)
+    XCTAssertTrue(refreshStarted)
+    let triggers = await search.triggers(for: "same")
+    XCTAssertEqual(triggers, [.input, .sourceRefresh])
+
+    await search.resolveNext("same", rows: [old])
+    await Task.yield()
+    XCTAssertNotEqual(controller.selectedRow?.id, old.id)
+
+    await search.resolveNext("same", rows: [current])
+    await controller.waitForPendingSearchForTesting()
+    XCTAssertEqual(controller.selectedRow?.id, current.id)
   }
 
   func testPaletteRootSearchUsesComposerSurfaceWithoutDroppingTerminalTarget() throws {
@@ -540,7 +620,7 @@ extension RuntimeLaunchBootstrapTests {
     )
   }
 
-  func testPaletteDispatchUnavailableActionRecordsActivityEvent() throws {
+  func testPaletteDispatchUnavailableActionRecordsActivityEvent() async throws {
     let database = try Self.migratedDatabase()
     let shellActions = ShellActionHandlers(
       openCommandPalette: { _ in
@@ -564,11 +644,13 @@ extension RuntimeLaunchBootstrapTests {
 
     runtime.commandPaletteController.open(context: ActionContextSnapshot())
     runtime.commandPaletteController.updateQuery("copy_action_context")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertEqual(
       runtime.commandPaletteController.flatRows.first?.primaryAction.actionID,
       "diagnostics.copy_action_context"
     )
     runtime.commandPaletteController.runSelected()
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
 
     let events = try runtime.activityEventStore.recent(limit: 10)
     XCTAssertEqual(events.count, 1)
@@ -606,7 +688,7 @@ extension RuntimeLaunchBootstrapTests {
     await runtime.waitForPendingCommandUsageLoad()
   }
 
-  func testCommandPaletteRowsUseLeaderOnlySymbolicShortcutLabel() throws {
+  func testCommandPaletteRowsUseLeaderOnlySymbolicShortcutLabel() async throws {
     let database = try Self.migratedDatabase()
     let configuration = Self.configuration(
       keymap: IbudoKeymap(bindingEntries: [
@@ -627,6 +709,7 @@ extension RuntimeLaunchBootstrapTests {
 
     runtime.commandPaletteController.open(context: ActionContextSnapshot())
     runtime.commandPaletteController.updateQuery("copy action context")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
 
     XCTAssertEqual(runtime.commandPaletteController.flatRows.first?.shortcutLabel, "<leader> c")
   }
@@ -689,6 +772,7 @@ extension RuntimeLaunchBootstrapTests {
     runtime.commandPaletteController.open(context: ActionContextSnapshot())
     await fulfillment(of: [loadStarted], timeout: 10)
     runtime.commandPaletteController.updateQuery("copy")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.runSelected()
     await runtime.waitForPendingCommandUsageWrites()
 
@@ -706,7 +790,7 @@ extension RuntimeLaunchBootstrapTests {
     )
   }
 
-  func testPaletteDispatchUnavailableActionCarriesTraceContextToActivityEvent() throws {
+  func testPaletteDispatchUnavailableActionCarriesTraceContextToActivityEvent() async throws {
     let database = try Self.migratedDatabase()
     let lines = InMemoryTraceLineSink()
     let activityEventStore = ActivityEventStore(database: database)
@@ -733,6 +817,7 @@ extension RuntimeLaunchBootstrapTests {
 
     runtime.commandPaletteController.open(context: ActionContextSnapshot())
     runtime.commandPaletteController.updateQuery("copy_action_context")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.runSelected()
 
     let events = try runtime.activityEventStore.recent(limit: 10)
@@ -864,22 +949,6 @@ private final class ControlledUsageScoreLoader: @unchecked Sendable {
       condition.broadcast()
     }
   }
-}
-
-@MainActor
-private func waitForCommandPaletteFileSearchSnapshot(
-  runtime: IbudoRuntime,
-  tabID: WorkspaceTabID
-) async -> FileSearchRuntimeSnapshot? {
-  for _ in 0..<100 {
-    if let snapshot = runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID),
-      snapshot.records.contains(where: { $0.basename == "NeedleFile.swift" })
-    {
-      return snapshot
-    }
-    try? await Task.sleep(nanoseconds: 20_000_000)
-  }
-  return runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID)
 }
 
 @MainActor

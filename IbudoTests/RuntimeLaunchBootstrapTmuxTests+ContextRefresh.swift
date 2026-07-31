@@ -115,6 +115,7 @@ extension RuntimeLaunchBootstrapTmuxTests {
     await runtime.waitForPendingTmuxWork()
     XCTAssertTrue(runtime.commandPaletteController.isOpen)
     runtime.commandPaletteController.updateQuery("logs")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertTrue(Self.paletteRowIDs(runtime).contains("tmux-window:@5:\(paneID.rawValue)"))
     XCTAssertEqual(
       runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).activePaneCWD,

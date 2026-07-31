@@ -168,6 +168,7 @@ final class SSHSecretInsertionPrivacyAcceptanceTests: XCTestCase {
           context: insertionContext),
         .available)
       fixture.runtime.commandPaletteController.updateQuery("Insert SSH")
+      await fixture.runtime.commandPaletteController.waitForPendingSearchForTesting()
       let matchingIndexes = fixture.runtime.commandPaletteController.flatRows.indices.filter {
         fixture.runtime.commandPaletteController.flatRows[$0].primaryAction.actionID == actionID
       }

@@ -424,7 +424,7 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
     }
   }
 
-  func testCommandPaletteWorkspaceTabCreateRefreshesProjectionModel() throws {
+  func testCommandPaletteWorkspaceTabCreateRefreshesProjectionModel() async throws {
     let database = try StorageTestFixture.migratedDatabase()
     var projection: WorkspaceTabActionContextProjection?
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -445,6 +445,7 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
     runtime.commandPaletteController.open(
       context: ActionContextSnapshot(focusedWindowID: "window-1"))
     runtime.commandPaletteController.updateQuery("workspace_tab.create")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
 
     guard
       let createIndex = runtime.commandPaletteController.flatRows.firstIndex(

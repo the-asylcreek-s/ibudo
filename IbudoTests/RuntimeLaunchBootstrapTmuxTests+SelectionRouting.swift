@@ -519,6 +519,7 @@ extension RuntimeLaunchBootstrapTmuxTests {
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("logs")
     await runtime.waitForPendingTmuxWork()
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     let targetRowID = "tmux-window:@5:\(paneID.rawValue)"
     let rows = runtime.commandPaletteController.results.sections.flatMap(\.rows)
     let targetIndex = try XCTUnwrap(rows.firstIndex { $0.id == targetRowID })
@@ -560,6 +561,7 @@ extension RuntimeLaunchBootstrapTmuxTests {
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("logs")
     await runtime.waitForPendingTmuxWork()
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     let targetRowID = "tmux-window:@5:\(paneID.rawValue)"
     let rows = runtime.commandPaletteController.results.sections.flatMap(\.rows)
     let targetIndex = try XCTUnwrap(rows.firstIndex { $0.id == targetRowID })
@@ -601,12 +603,15 @@ extension RuntimeLaunchBootstrapTmuxTests {
 
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("main")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertTrue(Self.paletteRowIDs(runtime).contains("tmux-session:$1:\(paneID.rawValue)"))
 
     runtime.commandPaletteController.updateQuery("logs")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertTrue(Self.paletteRowIDs(runtime).contains("tmux-window:@5:\(paneID.rawValue)"))
 
     runtime.commandPaletteController.updateQuery("%3")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertTrue(Self.paletteRowIDs(runtime).contains("tmux-pane:%3:\(paneID.rawValue)"))
   }
 
@@ -676,6 +681,7 @@ extension RuntimeLaunchBootstrapTmuxTests {
       runtime.recordTmuxTerminalContextProvider(provider, for: paneID)
       runtime.commandPaletteController.open(context: runtime.currentActionContext())
       runtime.commandPaletteController.updateQuery(testCase.query)
+      await runtime.commandPaletteController.waitForPendingSearchForTesting()
       XCTAssertEqual(
         Self.selectedPaletteRowID(runtime), testCase.rowID(paneID), testCase.commandName)
       clock.advance(by: 1)
@@ -726,6 +732,7 @@ extension RuntimeLaunchBootstrapTmuxTests {
     runtime.recordTmuxTerminalContextProvider(Self.availableProvider(), for: paneID)
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("logs")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertEqual(Self.selectedPaletteRowID(runtime), "tmux-window:@5:\(paneID.rawValue)")
 
     XCTAssertTrue(
@@ -742,6 +749,7 @@ extension RuntimeLaunchBootstrapTmuxTests {
       )
     )
     await runtime.waitForPendingTmuxWork()
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     await runner.resetCommands()
     XCTAssertFalse(Self.paletteRowIDs(runtime).contains("tmux-window:@5:\(paneID.rawValue)"))
 
@@ -784,6 +792,7 @@ extension RuntimeLaunchBootstrapTmuxTests {
     runtime.recordTmuxTerminalContextProvider(provider, for: paneID)
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("logs")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertEqual(Self.selectedPaletteRowID(runtime), "tmux-window:@5:\(paneID.rawValue)")
     clock.advance(by: 1)
     XCTAssertTrue(

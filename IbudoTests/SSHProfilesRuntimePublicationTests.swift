@@ -131,19 +131,21 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
         ?? ActionContextSnapshot()
     )
     await runtime?.waitForPendingCommandUsageLoad()
-    let baselineSearches = try traceLines.records(named: "palette.search").count
+    let baselineSearches = try traceLines.records(named: "palette.search.initial").count
 
     profileRuntime.publishPaneProjection([
       .profile(profileID: profile.id, processState: .running)
     ])
     XCTAssertEqual(
-      try traceLines.records(named: "palette.search").count,
+      try traceLines.records(named: "palette.search.initial").count,
       baselineSearches
     )
     profileRuntime.refresh()
     await profileRuntime.waitForPendingLoadForTesting()
+    await Task.yield()
+    await runtime?.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertEqual(
-      try traceLines.records(named: "palette.search").count,
+      try traceLines.records(named: "palette.search.initial").count,
       baselineSearches + 1
     )
 
@@ -151,8 +153,9 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
     XCTAssertNil(releasedController)
     profileRuntime.refresh()
     await profileRuntime.waitForPendingLoadForTesting()
+    await Task.yield()
     XCTAssertEqual(
-      try traceLines.records(named: "palette.search").count,
+      try traceLines.records(named: "palette.search.initial").count,
       baselineSearches + 1
     )
   }
@@ -334,6 +337,7 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
     runtime.commandPaletteController.open(
       context: runtime.currentActionContext(focusedWindowID: "window-1"))
     runtime.commandPaletteController.updateQuery("Existing")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     await runtime.waitForPendingCommandUsageLoad()
     let baselineSearches = try traceLines.records(named: "palette.search").count
     let context = runtime.currentActionContext(focusedWindowID: "main-window")
@@ -391,6 +395,8 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
       .succeeded(ActionDispatchReceipt(actionID: "ssh.create_profile"))
     )
     await profileRuntime.waitForPendingLoadForTesting()
+    await Task.yield()
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
 
     XCTAssertEqual(presentations.requests.count, 2)
     XCTAssertEqual(loader.callCount, baselineLoads + 1)
@@ -445,12 +451,12 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
     runtime.commandPaletteController.open(
       context: runtime.currentActionContext(focusedWindowID: "window-1"))
     await runtime.waitForPendingCommandUsageLoad()
-    let baselineSearches = try traceLines.records(named: "palette.search").count
+    let baselineSearches = try traceLines.records(named: "palette.search.initial").count
 
     adapter.startHostManagedSSH(for: request.paneContentID)
     XCTAssertEqual(panePublications, 2)
     XCTAssertEqual(
-      try traceLines.records(named: "palette.search").count,
+      try traceLines.records(named: "palette.search.initial").count,
       baselineSearches
     )
     adapter.simulateSSHExit(
@@ -458,13 +464,14 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
       report: .statusOnly(.exited(code: 255))
     )
     await Task.yield()
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
 
     XCTAssertEqual(panePublications, 4)
     XCTAssertEqual(databasePublications, 0)
     XCTAssertEqual(loader.callCount, baselineLoads)
     XCTAssertEqual(scheduler.pendingCount, 1)
     XCTAssertEqual(
-      try traceLines.records(named: "palette.search").count,
+      try traceLines.records(named: "palette.search.initial").count,
       baselineSearches + 1
     )
     withExtendedLifetime([databaseObservation, paneObservation]) {}

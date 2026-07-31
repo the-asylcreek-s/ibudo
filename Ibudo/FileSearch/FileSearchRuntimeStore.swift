@@ -143,6 +143,15 @@ final class FileSearchRuntimeStore {
     return (root, model.rootSearchCandidateRecords(matching: rawQuery, limit: limit))
   }
 
+  func currentRootSearchSnapshot(
+    for tabID: WorkspaceTabID
+  ) -> (root: FileSearchRootIdentity, records: [FileSearchRecord])? {
+    guard let model = models[tabID], let root = model.rootIdentity else {
+      return nil
+    }
+    return (root, model.rootSearchCandidateRecordSnapshot())
+  }
+
   func reconcileSelectedTab(
     context: ActionContextSnapshot,
     fileTreePanelState: FileTreePanelState?,

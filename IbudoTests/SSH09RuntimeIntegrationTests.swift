@@ -27,6 +27,7 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     runtime.commandPaletteController.open(
       context: runtime.currentActionContext(focusedWindowID: "window-1"))
     runtime.commandPaletteController.updateQuery("ssh")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     var rows = Self.paletteRows(runtime)
 
     XCTAssertEqual(loader.callCount, 1)
@@ -37,6 +38,7 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     for query in ["prod", "deploy", "22"] {
       runtime.commandPaletteController.updateQuery(query)
     }
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertEqual(loader.callCount, 1)
 
     let succeeded = SSHImportCoordinator(
@@ -53,6 +55,7 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     XCTAssertEqual(succeededResult, .succeeded(importedCount: 1))
     await profileRuntime.waitForPendingLoadForTesting()
     runtime.commandPaletteController.updateQuery("Imported")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     rows = Self.paletteRows(runtime)
 
     XCTAssertEqual(loader.callCount, 2)
@@ -96,17 +99,20 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     runtime.commandPaletteController.open(
       context: runtime.currentActionContext(focusedWindowID: "window-1"))
     runtime.commandPaletteController.updateQuery("Production")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.runSelected()
     await runtime.commandPaletteController.waitForPendingDispatchForTesting()
     XCTAssertTrue(adapter.sshPrepareRequests.isEmpty)
 
     reader.result = .invalid(
       try SSHProfileInvalidResult(profileID: profileID, reasonCodes: [.emptyAddress]))
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.runSelected()
     await runtime.commandPaletteController.waitForPendingDispatchForTesting()
     XCTAssertTrue(adapter.sshPrepareRequests.isEmpty)
 
     reader.result = .valid(edited)
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.runSelected()
     await runtime.commandPaletteController.waitForPendingDispatchForTesting()
     reader.result = .valid(later)
@@ -153,6 +159,7 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     runtime.commandPaletteController.open(
       context: runtime.currentActionContext(focusedWindowID: "window-1"))
     runtime.commandPaletteController.updateQuery("PRIVATE_DISPLAY")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.runSelected()
     await runtime.commandPaletteController.waitForPendingDispatchForTesting()
 
@@ -242,6 +249,7 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     runtime.commandPaletteController.open(
       context: runtime.currentActionContext(focusedWindowID: "window-1"))
     runtime.commandPaletteController.updateQuery("Production")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.runSelected()
     await runtime.commandPaletteController.waitForPendingDispatchForTesting()
 

@@ -54,7 +54,7 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     XCTAssertEqual(events[0].draft.actionID, "diagnostics.copy_action_context")
   }
 
-  func testPaletteDispatchRecordsLifecycleWarningAndActivityEvent() throws {
+  func testPaletteDispatchRecordsLifecycleWarningAndActivityEvent() async throws {
     let database = try StorageTestFixture.migratedDatabase()
     let recorder = InMemoryLifecycleRecorder()
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -68,6 +68,7 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
 
     runtime.commandPaletteController.open(context: ActionContextSnapshot())
     runtime.commandPaletteController.updateQuery("copy_action_context")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.runSelected()
 
     let events = try runtime.activityEventStore.recent(limit: 10)
@@ -266,13 +267,44 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
       context: ActionContextSnapshot(focusedWindowID: "window-1")
     )
     runtime.commandPaletteController.updateQuery("copy")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.runSelected()
-
     await runtime.waitForPendingCommandUsageWrites()
 
     XCTAssertEqual(openResult, .succeeded(ActionDispatchReceipt(actionID: "command_palette.open")))
     _ = try Self.parseTraceObject(from: lines.lines, named: "palette.open")
-    _ = try Self.parseTraceObject(from: lines.lines, named: "palette.search")
+    let initialSearch = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "palette.search.initial"
+    )
+    let initialAttributes = try XCTUnwrap(initialSearch["attributes"] as? [String: Any])
+    XCTAssertEqual(
+      Set(initialAttributes.keys),
+      ["query.length", "palette.section_count", "palette.row_count"]
+    )
+    let search = try Self.parseTraceObject(from: lines.lines, named: "palette.search")
+    let searchAttributes = try XCTUnwrap(search["attributes"] as? [String: Any])
+    XCTAssertEqual(
+      Set(searchAttributes.keys),
+      [
+        "query.length",
+        "search.trigger",
+        "search.result",
+        "search.snapshot_ms",
+        "search.file_ms",
+        "search.rank_ms",
+        "search.file_record_count",
+        "search.result_count",
+      ]
+    )
+    XCTAssertEqual(searchAttributes["query.length"] as? Double, 4)
+    XCTAssertEqual(searchAttributes["search.trigger"] as? String, "input")
+    XCTAssertNotNil(searchAttributes["search.file_ms"] as? Double)
+    let searchData = try JSONSerialization.data(withJSONObject: search, options: [.sortedKeys])
+    let serializedSearch = try XCTUnwrap(String(data: searchData, encoding: .utf8))
+    XCTAssertFalse(serializedSearch.contains("\"copy\""))
+    XCTAssertFalse(serializedSearch.contains("diagnostics.copy_action_context"))
+    XCTAssertFalse(serializedSearch.contains("Copy Action Context"))
     _ = try Self.parseTraceObject(from: lines.lines, named: "palette.dispatch_selected")
     _ = try Self.parseTraceObject(from: lines.lines, named: "storage.command_usage.record_use")
   }

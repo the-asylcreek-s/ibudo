@@ -1,11 +1,12 @@
 import AppKit
-import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoStorage
 import XCTest
+
+@testable import IbudoAppShell
 
 @MainActor
 final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
@@ -103,12 +104,13 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
     XCTAssertEqual(try SessionStore(database: database).currentSessionRows().workspaceTabs.count, 1)
   }
 
-  func testCommandPaletteDurableDispatchWritesExactlyOnce() throws {
+  func testCommandPaletteDurableDispatchWritesExactlyOnce() async throws {
     let harness = try Self.runtimeHarness()
 
     harness.runtime.commandPaletteController.open(
       context: ActionContextSnapshot(focusedWindowID: "window-1"))
     harness.runtime.commandPaletteController.updateQuery("workspace_tab.create")
+    await harness.runtime.commandPaletteController.waitForPendingSearchForTesting()
     let createIndex = try XCTUnwrap(
       harness.runtime.commandPaletteController.flatRows.firstIndex {
         $0.primaryAction.actionID == "workspace_tab.create"

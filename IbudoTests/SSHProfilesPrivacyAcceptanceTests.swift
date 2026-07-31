@@ -777,6 +777,7 @@ private final class SSHProfilesDisposableAcceptanceHarness {
 
     runtime.commandPaletteController.open(context: context)
     runtime.commandPaletteController.updateQuery(SSHProfilesPrivacySentinels.profile.displayName)
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.runSelected()
     await runtime.commandPaletteController.waitForPendingDispatchForTesting()
 

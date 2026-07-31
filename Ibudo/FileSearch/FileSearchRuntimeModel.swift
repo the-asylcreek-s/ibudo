@@ -78,6 +78,10 @@ final class FileSearchRuntimeModel {
     return Array(rootSearchCandidateRecordCache.prefix(limit))
   }
 
+  func rootSearchCandidateRecordSnapshot() -> [FileSearchRecord] {
+    rootSearchCandidateRecordCache
+  }
+
   func rootSearchCandidateRecords(
     matching rawQuery: String,
     limit: Int = FileSearchPolicy.defaultQueryLimit

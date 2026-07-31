@@ -411,6 +411,7 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
     runtime.commandPaletteController.open(
       context: runtime.currentActionContext(focusedWindowID: "window-1"))
     runtime.commandPaletteController.updateQuery("Created Runtime")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertFalse(Self.paletteRows(runtime).contains { $0.title == "Created Runtime" })
 
     let createdDraft = try SSHProfileEditableDraft(
@@ -430,6 +431,8 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
       .succeeded(ActionDispatchReceipt(actionID: "ssh.create_profile"))
     )
     await profileRuntime.waitForPendingLoadForTesting()
+    await Task.yield()
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertTrue(
       profileRuntime.panelProjection?.validRows.contains {
         $0.profile.displayName == "Created Runtime"
@@ -442,6 +445,7 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
 
     let imported = try Self.profile(name: "Imported Runtime")
     runtime.commandPaletteController.updateQuery("Imported Runtime")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertFalse(Self.paletteRows(runtime).contains { $0.title == "Imported Runtime" })
     let coordinator = SSHImportCoordinator(
       state: SSHImportPreviewState(),
@@ -454,6 +458,8 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
     let importResult = await coordinator.confirm([imported])
     XCTAssertEqual(importResult, .succeeded(importedCount: 1))
     await profileRuntime.waitForPendingLoadForTesting()
+    await Task.yield()
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertTrue(
       profileRuntime.panelProjection?.validRows.contains {
         $0.profile.displayName == "Imported Runtime"
@@ -732,6 +738,7 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
     runtime.commandPaletteController.open(
       context: runtime.currentActionContext(focusedWindowID: "window-1"))
     runtime.commandPaletteController.updateQuery(profile.displayName)
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.runSelected()
     await runtime.commandPaletteController.waitForPendingDispatchForTesting()
   }

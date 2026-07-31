@@ -73,6 +73,10 @@ extension CommandRoutingLaunchBootstrap {
       controller: controller,
       runtimeReference: runtimeReference
     ).start()
+    FileSearchPaletteObservation(
+      controller: controller,
+      fileSearchRuntimeStore: dependencies.filesRuntime.searchStore
+    ).start()
     return controller
   }
 
@@ -245,6 +249,7 @@ extension CommandRoutingLaunchBootstrap {
     func makeController() -> CommandPaletteController {
       CommandPaletteController(
         searchRows: searchRows,
+        searchRowsAsync: searchRowsAsync,
         dispatchWithConfirmation: dispatchWithConfirmation,
         needsDispatchContextPreflight: { request, context in
           trace.commandRoutingRuntime.dispatcher.requiresAsyncDispatch(request)
@@ -313,7 +318,9 @@ extension CommandRoutingLaunchBootstrap {
 
     private func searchRows(_ query: RootSearchQuery) -> [RootSearchSection] {
       let span = trace.runtimeTraceRecorder.startSpan(
-        name: "palette.search",
+        name: query.rawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+          ? "palette.search.initial"
+          : "palette.search.preliminary",
         category: .action,
         attributes: ["query.length": .number(Double(query.rawValue.count))]
       )
@@ -322,13 +329,7 @@ extension CommandRoutingLaunchBootstrap {
         ?? ActionContextSnapshot()
       let context = rootSearchContext(capturedContext)
       inputs.usageScoreCache.warmIfNeeded()
-      let rows =
-        actionSource.rows(context: context)
-        + tmuxSource.rows(context: context)
-        + SnippetRootSearchSource(snippets: snippets()).rows(context: context)
-        + SSHProfileRootSearchSource(profiles: inputs.sshProfilesProvider()).rows(context: context)
-        + branchRows(capturedContext: capturedContext, searchContext: context)
-        + fileRows(query: query, capturedContext: capturedContext, searchContext: context)
+      let rows = nonFileRows(capturedContext: capturedContext, searchContext: context)
       let sections = searchEngine.search(
         query,
         rows: rows,
@@ -338,6 +339,82 @@ extension CommandRoutingLaunchBootstrap {
       ).sections
       finishSearchSpan(span, sections: sections)
       return sections
+    }
+
+    private func searchRowsAsync(
+      _ query: RootSearchQuery,
+      trigger: CommandPaletteSearchTrigger
+    ) async -> [RootSearchSection] {
+      let span = trace.runtimeTraceRecorder.startSpan(
+        name: "palette.search",
+        category: .action,
+        attributes: [
+          "query.length": .number(Double(query.rawValue.count)),
+          "search.trigger": .string(trigger.rawValue),
+        ]
+      )
+      let clock = ContinuousClock()
+      let snapshotStart = clock.now
+      let capturedContext =
+        inputs.controllerReference.controller?.openedContext
+        ?? ActionContextSnapshot()
+      let context = rootSearchContext(capturedContext)
+      inputs.usageScoreCache.warmIfNeeded()
+      let nonFileRows = nonFileRows(capturedContext: capturedContext, searchContext: context)
+      let fileSnapshot = capturedContext.workspaceTab.flatMap {
+        inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: $0.id)
+      }
+      let snapshotMilliseconds = milliseconds(from: snapshotStart, to: clock.now)
+
+      do {
+        let evaluation = try await CommandPaletteRootSearchEvaluator().evaluate(
+          CommandPaletteRootSearchSnapshot(
+            query: query,
+            context: context,
+            nonFileRows: nonFileRows,
+            usage: inputs.usageScoreCache.scores,
+            fileRoot: fileSnapshot?.root,
+            fileRecords: fileSnapshot?.records ?? []
+          ))
+        finishSearchSpan(
+          span,
+          sections: evaluation.sections,
+          result: "evaluated",
+          snapshotMilliseconds: snapshotMilliseconds,
+          evaluation: evaluation
+        )
+        return evaluation.sections
+      } catch is CancellationError {
+        finishSearchSpan(
+          span,
+          sections: [],
+          result: "cancelled",
+          snapshotMilliseconds: snapshotMilliseconds,
+          evaluation: nil
+        )
+        return []
+      } catch {
+        finishSearchSpan(
+          span,
+          sections: [],
+          result: "failed",
+          snapshotMilliseconds: snapshotMilliseconds,
+          evaluation: nil
+        )
+        return []
+      }
+    }
+
+    private func nonFileRows(
+      capturedContext: ActionContextSnapshot,
+      searchContext: RootSearchContext
+    ) -> [RootSearchRow] {
+      actionSource.rows(context: searchContext)
+        + tmuxSource.rows(context: searchContext)
+        + SnippetRootSearchSource(snippets: snippets()).rows(context: searchContext)
+        + SSHProfileRootSearchSource(profiles: inputs.sshProfilesProvider()).rows(
+          context: searchContext)
+        + branchRows(capturedContext: capturedContext, searchContext: searchContext)
     }
 
     private func rootSearchContext(_ capturedContext: ActionContextSnapshot) -> RootSearchContext {
@@ -384,24 +461,6 @@ extension CommandRoutingLaunchBootstrap {
       ).rows(context: searchContext)
     }
 
-    private func fileRows(
-      query: RootSearchQuery,
-      capturedContext: ActionContextSnapshot,
-      searchContext: RootSearchContext
-    ) -> [RootSearchRow] {
-      guard !query.rawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-        let tabID = capturedContext.workspaceTab?.id,
-        let candidates = inputs.fileSearchRuntimeStore.currentRootSearchCandidates(
-          for: tabID,
-          matching: query.rawValue
-        )
-      else {
-        return []
-      }
-      return FileSearchRootSearchSource(root: candidates.root, records: candidates.records)
-        .rows(context: searchContext)
-    }
-
     private func finishSearchSpan(
       _ span: RuntimeTraceSpan,
       sections: [RootSearchSection]
@@ -416,6 +475,36 @@ extension CommandRoutingLaunchBootstrap {
           "palette.row_count": .number(Double(rowCount)),
         ]
       )
+    }
+
+    private func finishSearchSpan(
+      _ span: RuntimeTraceSpan,
+      sections: [RootSearchSection],
+      result: String,
+      snapshotMilliseconds: Double,
+      evaluation: CommandPaletteRootSearchEvaluation?
+    ) {
+      let rowCount = sections.reduce(0) { $0 + $1.rows.count }
+      span.finish(
+        status: result == "failed" ? .failed : .succeeded,
+        attributes: [
+          "search.result": .string(result),
+          "search.snapshot_ms": .number(snapshotMilliseconds),
+          "search.file_ms": .number(evaluation?.fileMilliseconds ?? 0),
+          "search.rank_ms": .number(evaluation?.rankMilliseconds ?? 0),
+          "search.file_record_count": .number(Double(evaluation?.fileRecordCount ?? 0)),
+          "search.result_count": .number(Double(rowCount)),
+        ]
+      )
+    }
+
+    private func milliseconds(
+      from start: ContinuousClock.Instant,
+      to end: ContinuousClock.Instant
+    ) -> Double {
+      let components = start.duration(to: end).components
+      return Double(components.seconds) * 1_000
+        + Double(components.attoseconds) / 1_000_000_000_000_000
     }
 
     private func dispatchWithConfirmation(
@@ -614,6 +703,81 @@ private final class GitBranchPaletteObservation {
         .gitFocusedRepoRuntimeStore.followedWorkspaceTabID,
       modelID: model.map(ObjectIdentifier.init),
       revision: model?.branchPaletteRevision
+    )
+  }
+}
+
+@MainActor
+final class FileSearchPaletteObservation {
+  private struct Value: Equatable {
+    let isOpen: Bool
+    let capturedTabID: WorkspaceTabID?
+    let modelID: ObjectIdentifier?
+    let root: FileSearchRootIdentity?
+    let records: [FileSearchRecord]
+
+    func snapshotInputsDiffer(from other: Value) -> Bool {
+      capturedTabID != other.capturedTabID
+        || modelID != other.modelID
+        || root != other.root
+        || records != other.records
+    }
+  }
+
+  private weak var controller: CommandPaletteController?
+  private weak var fileSearchRuntimeStore: FileSearchRuntimeStore?
+
+  init(
+    controller: CommandPaletteController,
+    fileSearchRuntimeStore: FileSearchRuntimeStore
+  ) {
+    self.controller = controller
+    self.fileSearchRuntimeStore = fileSearchRuntimeStore
+  }
+
+  func start() {
+    trackChanges()
+  }
+
+  private func trackChanges() {
+    let trackedModel = currentModel()
+    let trackedValue = value(model: trackedModel)
+    withObservationTracking {
+      guard let controller else { return }
+      _ = controller.isOpen
+      _ = controller.openedContext
+      _ = trackedModel?.rootIdentity
+      _ = trackedModel?.rootSearchCandidateRecordCache
+    } onChange: {
+      Task { @MainActor [self] in
+        let currentValue = value(model: currentModel())
+        if trackedValue.isOpen,
+          currentValue.isOpen,
+          trackedValue.snapshotInputsDiffer(from: currentValue)
+        {
+          controller?.refreshResultsIfOpen()
+        }
+        trackChanges()
+      }
+    }
+  }
+
+  private func currentModel() -> FileSearchRuntimeModel? {
+    guard let fileSearchRuntimeStore,
+      let tabID = controller?.openedContext?.workspaceTab?.id
+    else {
+      return nil
+    }
+    return fileSearchRuntimeStore.model(for: tabID)
+  }
+
+  private func value(model: FileSearchRuntimeModel?) -> Value {
+    Value(
+      isOpen: controller?.isOpen == true,
+      capturedTabID: controller?.openedContext?.workspaceTab?.id,
+      modelID: model.map(ObjectIdentifier.init),
+      root: model?.rootIdentity,
+      records: model?.rootSearchCandidateRecordCache ?? []
     )
   }
 }

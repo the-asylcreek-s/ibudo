@@ -26,6 +26,7 @@ extension RuntimeLaunchBootstrapTests {
     let capturedContext = runtime.currentActionContext()
     runtime.commandPaletteController.open(context: capturedContext)
     runtime.commandPaletteController.updateQuery("main")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertEqual(
       runtime.commandPaletteController.flatRows.first?.kind,
       .gitBranch
@@ -35,6 +36,7 @@ extension RuntimeLaunchBootstrapTests {
       1
     )
 
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.openActionList()
     runtime.commandPaletteController.runActionListSelected()
 
@@ -128,6 +130,7 @@ extension RuntimeLaunchBootstrapTests {
     let context = runtime.currentActionContext()
     runtime.commandPaletteController.open(context: context)
     runtime.commandPaletteController.updateQuery("topic")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
 
     let rows = runtime.commandPaletteController.flatRows
     XCTAssertEqual(rows.filter { $0.kind == .gitBranch }.map(\.title), ["topic"])
@@ -207,8 +210,7 @@ extension RuntimeLaunchBootstrapTests {
     await runtime.reconcileGitFocusedRepoRuntime()
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("topic")
-    await Task.yield()
-    await Task.yield()
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.openActionList()
     XCTAssertTrue(runtime.commandPaletteController.isActionListOpen)
     let branchPaletteRevision = try focusedGitModel(in: runtime).branchPaletteRevision
@@ -273,6 +275,7 @@ extension RuntimeLaunchBootstrapTests {
     let firstGeneration = try XCTUnwrap(firstContext.repo?.contextGeneration)
     runtime.commandPaletteController.open(context: firstContext)
     runtime.commandPaletteController.updateQuery("topic")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertEqual(
       runtime.commandPaletteController.flatRows.filter { $0.kind == .gitBranch }.map(\.title),
       ["first-topic"]
@@ -318,6 +321,7 @@ extension RuntimeLaunchBootstrapTests {
     runtime.commandPaletteController.close()
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("topic")
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertEqual(
       runtime.commandPaletteController.flatRows.filter { $0.kind == .gitBranch }.map(\.title),
       ["first-topic"]
