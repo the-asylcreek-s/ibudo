@@ -493,12 +493,15 @@ already-open flow. If that captured context is no longer current when a
 mutation is requested, close or invalidate the flow and require a new one.
 
 Search query, selection, and pending delete confirmation reset when the picker
-closes or changes repository. Escape closes the picker. Dispatching a branch
-input presentation action captures the target identity, closes the picker, and
-opens the corresponding modal. Successful direct switching, creation, or
-remote checkout closes the picker after the operation succeeds; a failure
-keeps it open with actionable feedback. Successful deletion keeps the picker
-open on refreshed rows.
+closes or changes repository. Escape closes the picker. Dispatching an exact
+local-branch switch or direct remote-tracking checkout closes the picker
+immediately after the request is accepted for dispatch; later command or
+reconciliation failure appears in the Git panel.
+Dispatching a branch input presentation action captures the target identity,
+closes the picker, and opens the corresponding modal. Successful creation or
+Checkout As closes its modal after the operation succeeds; a failure keeps the
+active picker or modal open with actionable feedback. Successful deletion keeps
+the picker open on refreshed rows.
 
 While a branch mutation is pending for the repository, conflicting branch
 mutations are unavailable across panels and palette flows. Search and
@@ -760,7 +763,9 @@ identity and do not retarget to the new branch.
 Failure policy:
 
 - keep last-known-good branch rows during read failure;
-- keep the picker open after a recoverable direct row-mutation failure;
+- after local-switch or direct remote-checkout failure, report in the Git panel
+  because its picker has already dismissed; keep the picker open after other
+  recoverable direct row-mutation failures;
 - keep a branch input modal open after its recoverable validation, preflight,
   or mutation failure;
 - show concise inline feedback in the picker, branch input modal, or Git panel;
@@ -922,7 +927,9 @@ Use component coverage for:
 - Root Search Branch rows use direct primary actions and the existing
   secondary-action list without opening the Git-panel popover, and
   name-requiring secondary actions dismiss the palette before their modal;
-- failure keeps the applicable picker or branch input modal usable;
+- direct local-switch or remote-checkout failure appears in the Git panel after
+  immediate picker dismissal; other recoverable failures keep the applicable
+  picker or branch input modal usable;
 - success close/retain behavior;
 - accessibility labels and focus return.
 

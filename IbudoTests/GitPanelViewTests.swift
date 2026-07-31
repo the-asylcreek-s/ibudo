@@ -274,6 +274,22 @@ final class GitPanelViewTests: XCTestCase {
     XCTAssertEqual(model.request(for: "git.unstage_all"), ActionRequest(id: "git.unstage_all"))
   }
 
+  func testHeaderTruncatesLongBranchTitleWithEllipsis() {
+    let longName = String(repeating: "a", count: 41)
+    let model = GitPanelModel(
+      state: .resolved(
+        context(
+          snapshot: snapshot(
+            branch: GitBranchSnapshot(currentName: longName)
+          )
+        )
+      )
+    )
+
+    XCTAssertEqual(model.branchTitle, "\(String(repeating: "a", count: 39))…")
+    XCTAssertEqual(model.branchTitle?.count, 40)
+  }
+
   func testResolvedRepoExposesCompactGitSidebarContent() throws {
     let model = GitPanelModel(
       state: .resolved(
@@ -670,6 +686,22 @@ final class GitPanelViewTests: XCTestCase {
     XCTAssertTrue(model.visibleText.contains("Refresh Git status and retry."))
     XCTAssertTrue(model.visibleText.contains("Create PR"))
     XCTAssertNil(model.request(for: "github.open_pr"))
+  }
+
+  func testBranchFailureRemainsVisibleAfterPickerDismissal() {
+    let failure = GitPanelInlineFailure(
+      actionID: "git.switch_branch",
+      message: "The branch could not be switched.",
+      recovery: "Review the current changes and try again."
+    )
+    let model = GitPanelModel(
+      state: .resolved(context(snapshot: snapshot())),
+      transient: GitPanelTransientState(branchInlineNotification: failure)
+    )
+
+    XCTAssertEqual(model.branchInlineNotification, failure)
+    XCTAssertTrue(model.visibleText.contains(failure.message))
+    XCTAssertTrue(model.visibleText.contains(failure.recovery))
   }
 
   func testAllowedStatesExposeExpectedBaseContent() throws {

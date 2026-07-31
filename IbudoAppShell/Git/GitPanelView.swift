@@ -87,6 +87,10 @@ struct GitPanelView: View {
                   GitPanelInlineFailureView(failure: inlineFailure)
                 }
 
+                if let branchInlineNotification = model.branchInlineNotification {
+                  GitPanelInlineFailureView(failure: branchInlineNotification)
+                }
+
                 GitPanelHistory(
                   model: model,
                   sectionListMaxHeight: geometry.size.height * 0.33,

@@ -146,7 +146,7 @@ The final automated matrix produced this evidence:
   reported 53 warning-level findings and 0 serious violations, and exited
   successfully
 - `git diff --check`: passed with no output
-- the approved design SHA-256 matched
+- at original completion, the then-approved design SHA-256 matched
   `41384aefc92222374cc3e9cf0281159ef70c53f1e9c1e591871cb1ea473d3cb2`
 - the task-catalog diff was empty
 
@@ -161,6 +161,34 @@ rerun was also attempted, but it was interrupted after an unrelated existing
 SSH credential privacy source-enumeration test stalled while scanning the
 filesystem; the last completed full integration run remains the green
 219-pass, 2-skip result recorded above.
+
+## Post-Completion Branch-Switch Correction — 2026-07-30
+
+The user approved an amended local-switch contract: selecting an exact local
+branch dismisses the picker immediately, while command and reconciliation
+failures publish in the Git panel. Mutation reconciliation now retries only
+unreconciled slices once through the repository-scoped `GitRefreshCoordinator`,
+preserving the operation identity and consumer fan-out.
+The amended design SHA-256 is
+`27ff3c4c66acdc5f606639a19d819b0fb28b111b2cbe775afe472a9dcecf6625`.
+
+Current verification:
+
+- `GitPanelBranchPickerTests`: 12 tests passed
+- `GitPanelViewTests`: 29 tests passed
+- `RuntimeLaunchBootstrapGitContextTests`: 120 tests passed
+- `GitRefreshCoordinatorTests`: 30 tests passed
+- `RuntimeLaunchBootstrapTraceTests`: 18 tests passed
+- `GitRepositoryStoreSwiftPMTests`: 17 tests passed
+- `GitBranchMutationServiceSwiftPMTests`: 24 tests passed
+- `just build-debug-app`: `** BUILD SUCCEEDED **`
+- `swiftlint lint --no-cache --only-rule file_length`: scanned 1,051 files,
+  reported 55 warning-level findings and 0 serious violations, and exited
+  successfully
+- `git diff --check`: passed with no output
+
+Manual verification of immediate dismissal and failure presentation remains
+user-owned against the rebuilt signed `IbudoDebug.app`.
 
 ## Manual UI Acceptance
 
@@ -182,6 +210,21 @@ button was constrained with `fixedSize`.
 
 Subjective picker density, keyboard and search feel, focus quality, long-name
 readability, feedback clarity, and confirmation wording remain user-owned.
+
+## Post-Completion Remote-Checkout Correction — 2026-07-31
+
+The direct `git.checkout_remote_branch` path now dismisses the picker as soon
+as dispatch begins, matching exact local switching while checkout and
+reconciliation continue asynchronously. Later failure remains visible in the
+Git panel. The separate Checkout As modal still waits for its operation result.
+
+The amended design SHA-256 is
+`7d4bc02898bd9efa949dbda73bfb8a182d50ce9e11b90e2b620a7cd2f1fe0958`.
+
+Focused verification:
+
+- `GitPanelBranchPickerTests`: 12 tests passed
+- `GitPanelViewTests`: 30 tests passed
 
 ## Tracker Scope
 

@@ -33,7 +33,7 @@ struct GitBranchRootSearchSourceSwiftPMTests {
     #expect(currentRow.subtitle == "origin/main")
     #expect(currentRow.primaryAction.actionID == nil)
     #expect(currentRow.primaryAction.enabled == false)
-    #expect(currentRow.secondaryActions.map(\.title) == ["Open Rename Current Branch Modal"])
+    #expect(currentRow.secondaryActions.map(\.title) == ["Rename Branch"])
     #expect(
       currentRow.secondaryActions.first?.payload == [
         "repository_id": .string("/repo"),
@@ -66,7 +66,7 @@ struct GitBranchRootSearchSourceSwiftPMTests {
         "remote_full_ref_name": .string("refs/remotes/origin/release/nested"),
         "local_name": .string("release/nested"),
       ])
-    #expect(remoteRow.secondaryActions.map(\.title) == ["Open Checkout Remote Branch Modal"])
+    #expect(remoteRow.secondaryActions.map(\.title) == ["Checkout Branch As"])
     #expect(
       remoteRow.secondaryActions.first?.payload == [
         "repository_id": .string("/repo"),

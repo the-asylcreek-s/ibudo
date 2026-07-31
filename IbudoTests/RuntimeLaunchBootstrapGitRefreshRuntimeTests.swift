@@ -672,6 +672,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
 actor RuntimeGitRefreshHarness {
   private var requests: [GitCoalescedRefreshRequest] = []
   private var repositoryStores: [String: GitRepositoryStore] = [:]
+  private var snapshot: GitRepositorySnapshot?
   private var watches: [RuntimeGitWatch] = []
   private var holdNext = false
   private var failNext = false
@@ -680,8 +681,12 @@ actor RuntimeGitRefreshHarness {
   private var heldContinuation: CheckedContinuation<Void, Never>?
   private let files: [GitChangedFile]
 
-  init(files: [GitChangedFile] = []) {
+  init(
+    files: [GitChangedFile] = [],
+    snapshot: GitRepositorySnapshot? = nil
+  ) {
     self.files = files
+    self.snapshot = snapshot
   }
 
   func acquire(
@@ -725,18 +730,20 @@ actor RuntimeGitRefreshHarness {
         ownershipLease: request.ownershipLease
       )
     }
-    let snapshot = GitRepositorySnapshot(
-      repositoryID: request.acquisition.repositoryID,
-      displayName: "project",
-      branch: GitBranchSnapshot(currentName: "refresh-\(requests.count)"),
-      workingTree: GitWorkingTreeSnapshot(
-        statusBuckets: Array(Set(files.map(\.bucket))).sorted {
-          $0.rawValue < $1.rawValue
-        },
-        changedFiles: files
-      ),
-      availability: GitRepositoryAvailability(state: .available)
-    )
+    let snapshot =
+      snapshot
+      ?? GitRepositorySnapshot(
+        repositoryID: request.acquisition.repositoryID,
+        displayName: "project",
+        branch: GitBranchSnapshot(currentName: "refresh-\(requests.count)"),
+        workingTree: GitWorkingTreeSnapshot(
+          statusBuckets: Array(Set(files.map(\.bucket))).sorted {
+            $0.rawValue < $1.rawValue
+          },
+          changedFiles: files
+        ),
+        availability: GitRepositoryAvailability(state: .available)
+      )
     return await store.completeRefresh(
       request: storeRequest,
       result: .success(snapshot),
@@ -757,6 +764,10 @@ actor RuntimeGitRefreshHarness {
 
   func failNextAcquisition() {
     failNext = true
+  }
+
+  func setSnapshot(_ snapshot: GitRepositorySnapshot) {
+    self.snapshot = snapshot
   }
 
   func staleNextAcquisition() {

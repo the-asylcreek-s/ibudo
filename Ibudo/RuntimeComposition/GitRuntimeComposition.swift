@@ -84,19 +84,50 @@ enum GitRuntimeComposition {
         {
           return .superseded
         }
-        guard let after = await repositoryStore.model(for: repositoryID.root) else {
-          return .unavailable
-        }
-        let accepted = slices.allSatisfy { slice in
-          let previousGeneration = before?.refreshState(for: slice).refreshGeneration ?? -1
-          let current = after.refreshState(for: slice)
-          return current.refreshGeneration > previousGeneration
-            && current.lastError == nil
-            && !after.invalidatedSlices.contains(slice)
+        var after = await repositoryStore.model(for: repositoryID.root)
+        var remainingSlices = unreconciledSlices(
+          slices,
+          before: before,
+          after: after
+        )
+        if resolvedEffect.triggers.contains(.mutation),
+          resolvedEffect.operationIDs.isEmpty == false,
+          remainingSlices.isEmpty == false
+        {
+          await coordinator.submitImmediate(
+            repositoryID: repositoryID,
+            effect: GitRepositoryRefreshEffect(
+              repositorySlices: remainingSlices,
+              invalidatedSlices: resolvedEffect.invalidatedSlices.intersection(
+                remainingSlices
+              ),
+              invalidatesActiveDiffs: resolvedEffect.invalidatesActiveDiffs
+                && remainingSlices.contains(.workingTree),
+              operationIDs: resolvedEffect.operationIDs,
+              operationFamilies: resolvedEffect.operationFamilies,
+              triggers: resolvedEffect.triggers,
+              requestCount: 1
+            ),
+            originatingReceipt: originatingReceipt
+          )
+          if let originatingReceipt,
+            coordinator.publishableReceipts(
+              [.sidebar(originatingReceipt)],
+              repositoryID: repositoryID
+            ).isEmpty
+          {
+            return .superseded
+          }
+          after = await repositoryStore.model(for: repositoryID.root)
+          remainingSlices = unreconciledSlices(
+            slices,
+            before: before,
+            after: after
+          )
         }
         return GitFocusedRepoRefreshAcceptance(
-          accepted: accepted,
-          diagnosticCode: accepted ? nil : "git_refresh_not_accepted"
+          accepted: remainingSlices.isEmpty,
+          diagnosticCode: remainingSlices.isEmpty ? nil : "git_refresh_not_accepted"
         )
       }
     } else {
@@ -475,6 +506,23 @@ enum GitRuntimeComposition {
       runtimeStore: runtimeStore,
       refreshCoordinator: refreshCoordinator,
       changesRuntimeDependencies: changesRuntimeDependencies
+    )
+  }
+
+  private static func unreconciledSlices(
+    _ slices: Set<GitRepositoryRefreshSlice>,
+    before: GitRepositoryStoreModel?,
+    after: GitRepositoryStoreModel?
+  ) -> Set<GitRepositoryRefreshSlice> {
+    guard let after else { return slices }
+    return Set(
+      slices.filter { slice in
+        let previousGeneration = before?.refreshState(for: slice).refreshGeneration ?? -1
+        let current = after.refreshState(for: slice)
+        return current.refreshGeneration <= previousGeneration
+          || current.lastError != nil
+          || after.invalidatedSlices.contains(slice)
+      }
     )
   }
 

@@ -38,6 +38,7 @@ struct GitPanelModel: Equatable, Sendable {
   let prStateTitle: String?
   let inlineFailure: GitPanelInlineFailure?
   let stashInlineNotification: GitPanelInlineFailure?
+  let branchInlineNotification: GitPanelInlineFailure?
   let showsCommitControls: Bool
   let branchTitle: String?
   let aheadCount: Int
@@ -73,6 +74,7 @@ struct GitPanelModel: Equatable, Sendable {
       && lhs.commitDraft == rhs.commitDraft
       && lhs.inlineFailure == rhs.inlineFailure
       && lhs.stashInlineNotification == rhs.stashInlineNotification
+      && lhs.branchInlineNotification == rhs.branchInlineNotification
       && lhs.title == rhs.title
       && lhs.statusTitle == rhs.statusTitle
       && lhs.statusDetail == rhs.statusDetail
@@ -112,6 +114,7 @@ struct GitPanelModel: Equatable, Sendable {
     commitDraft = transient.commitDraft
     inlineFailure = transient.inlineFailure
     stashInlineNotification = transient.stashInlineNotification
+    branchInlineNotification = transient.branchInlineNotification
     repositoryKey = transient.repositoryKey
     stashPickerOwnerID = transient.stashPickerOwnerID
     selectedTab = transient.selectedTab
@@ -296,6 +299,10 @@ struct GitPanelModel: Equatable, Sendable {
     if let stashInlineNotification {
       text.append(stashInlineNotification.message)
       text.append(stashInlineNotification.recovery)
+    }
+    if let branchInlineNotification {
+      text.append(branchInlineNotification.message)
+      text.append(branchInlineNotification.recovery)
     }
     return text
   }
@@ -760,7 +767,11 @@ struct GitPanelModel: Equatable, Sendable {
       return nil
     }
     if let currentName = branch.currentName, !currentName.isEmpty {
-      return currentName
+      let maximumLength = 40
+      guard currentName.count > maximumLength else {
+        return currentName
+      }
+      return "\(currentName.prefix(maximumLength - 1))…"
     }
     if branch.isDetached, let oid = branch.detachedHeadOID, !oid.isEmpty {
       return "Detached \(String(oid.prefix(7)))"

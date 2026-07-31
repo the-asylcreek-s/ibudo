@@ -10,7 +10,7 @@
 
 **Source Spec:** `docs/specs/2026-07-29-ibudo-git-changes-08-design.md`
 
-**Approved Spec SHA-256:** `41384aefc92222374cc3e9cf0281159ef70c53f1e9c1e591871cb1ea473d3cb2`
+**Approved Spec SHA-256:** `7d4bc02898bd9efa949dbda73bfb8a182d50ce9e11b90e2b620a7cd2f1fe0958`
 
 ---
 
@@ -137,7 +137,7 @@ Preferred new file and test-suite names may adapt to current module naming if ow
 - Final queued preflight protects against stale Ibudo state but cannot lock out external Git. If an external process changes refs after preflight, Git's result is authoritative; do not retry, and refresh repository truth.
 - A command-started success, timeout, cancellation, lock failure, safety refusal, or other failure creates the required branch/status/materialized-History/active-working-tree-diff refresh obligation. A preflight refusal refreshes only the stale slice needed to recover.
 - No branch row is optimistically switched, renamed, inserted, or removed before accepted refresh.
-- Branch-list read failure retains the last-known-good Branch slice. Recoverable direct-row failure keeps the picker open; recoverable modal validation/preflight/mutation failure keeps the modal open with the submitted name.
+- Branch-list read failure retains the last-known-good Branch slice. Local-switch or direct remote-checkout selection closes the picker immediately after dispatch acceptance, with later failure shown in the Git panel. Other recoverable direct-row failures keep the picker open; recoverable modal validation/preflight/mutation failure keeps the modal open with the submitted name.
 - Traces contain bounded action/result codes, ref kind, counts, operation IDs, and refresh domains only. Do not record full command output, repository content, paths, or unbounded branch names.
 
 ## Task 1: Typed Branch Contracts, Refresh Slice, And Action Policy
@@ -511,7 +511,7 @@ just focused-test IbudoComponentTests IbudoComponentTests/RuntimeLaunchBootstrap
 - Apply the exact panel row-action matrix from Task 1. Current selection is a no-op; unavailable rows do not dispatch; secondary actions use a native ellipsis/equivalent row menu.
 - Show New Branch only for a non-empty unmatched exact query. Dispatch `git.create_branch` directly with that submitted string and captured repository/context; do not open a create modal.
 - Reset query, selection, and pending delete confirmation when the picker closes or repository identity changes. Escape closes it and restores Git-panel focus.
-- Keep the picker open after recoverable switch/create/remote-checkout/delete failure. Close after successful switch/create/remote checkout. Keep it open on refreshed rows after successful delete.
+- Close the picker immediately after an exact local-switch or direct remote-checkout request is accepted for dispatch and publish later failure in the Git panel. Keep the picker or Checkout As modal open after recoverable create/Checkout As/delete failure. Close after successful create or Checkout As. Keep the picker open on refreshed rows after successful delete.
 - Implement Rename Current Branch and Checkout As as separate native AppKit modal workflows triggered only by their presentation actions.
 - Capture repository, context generation, exact target ref, origin surface/focus target, and proposed name before closing the picker or palette.
 - Prefill Rename with current local name. Prefill Checkout As with the derived local name and show the exact remote-tracking ref.
@@ -616,7 +616,7 @@ Scope and artifact checks:
 ```sh
 rg -n "fetch|pull|push|publish|gh |GitHub|force|discard-changes|switch --merge|worktree (add|move|remove|prune)|remote delete" \
   Ibudo IbudoAppShell IbudoCommands IbudoCore IbudoServices IbudoTests SwiftPMTests project.yml
-test "$(shasum -a 256 docs/specs/2026-07-29-ibudo-git-changes-08-design.md | awk '{print $1}')" = "41384aefc92222374cc3e9cf0281159ef70c53f1e9c1e591871cb1ea473d3cb2"
+test "$(shasum -a 256 docs/specs/2026-07-29-ibudo-git-changes-08-design.md | awk '{print $1}')" = "7d4bc02898bd9efa949dbda73bfb8a182d50ce9e11b90e2b620a7cd2f1fe0958"
 git diff -- docs/specs/2026-06-02-ibudo-task-catalog.md
 test -z "$(git diff --no-index --check /dev/null docs/plans/2026-07-29-ibudo-git-changes-08.md 2>&1)"
 test -z "$(git diff --no-index --check /dev/null docs/specs/2026-07-29-ibudo-git-changes-08-completion.md 2>&1)"

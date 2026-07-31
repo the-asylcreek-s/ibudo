@@ -25,6 +25,11 @@ struct GitPanelChangesList: View {
               .gitPanelListRow(spacingAfter: true)
           }
 
+          if let branchInlineNotification = model.branchInlineNotification {
+            GitPanelInlineFailureView(failure: branchInlineNotification)
+              .gitPanelListRow(spacingAfter: true)
+          }
+
           if let message = model.workingTreeRefreshMessage {
             GitPanelSectionRefreshMessage(message: message)
               .gitPanelListRow(spacingAfter: true)

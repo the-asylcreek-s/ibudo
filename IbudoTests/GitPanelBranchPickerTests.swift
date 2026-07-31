@@ -371,6 +371,34 @@ final class GitPanelBranchPickerTests: XCTestCase {
     )
   }
 
+  func testDirectBranchSwitchesClosePickerImmediatelyAfterDispatch() {
+    XCTAssertTrue(
+      GitBranchPickerCompletionResolution.closesImmediately(
+        ActionRequest(id: "git.switch_branch")
+      )
+    )
+    XCTAssertFalse(
+      GitBranchPickerCompletionResolution.closesImmediately(
+        ActionRequest(id: "git.create_branch")
+      )
+    )
+    XCTAssertTrue(
+      GitBranchPickerCompletionResolution.closesImmediately(
+        ActionRequest(id: "git.checkout_remote_branch")
+      )
+    )
+    XCTAssertFalse(
+      GitBranchPickerCompletionResolution.closesImmediately(
+        ActionRequest(id: "git.open_checkout_remote_branch_modal")
+      )
+    )
+    XCTAssertFalse(
+      GitBranchPickerCompletionResolution.closesImmediately(
+        ActionRequest(id: "git.delete_branch")
+      )
+    )
+  }
+
   func testPickerIdentityCapturesRepositoryWorkspaceTabPaneAndGeneration() throws {
     let model = GitBranchPickerModel(
       state: .resolved(

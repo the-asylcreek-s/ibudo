@@ -140,7 +140,7 @@ public struct GitBranchRootSearchSource: Sendable {
     case .openRenameCurrentBranchModal(let target):
       [
         secondaryAction(
-          title: "Open Rename Current Branch Modal",
+          title: "Rename Branch",
           actionID: .openRenameCurrentBranchModal,
           payload: [
             "repository_id": .string(target.repositoryID.root),
@@ -152,7 +152,7 @@ public struct GitBranchRootSearchSource: Sendable {
     case .openCheckoutRemoteBranchModal(let target):
       [
         secondaryAction(
-          title: "Open Checkout Remote Branch Modal",
+          title: "Checkout Branch As",
           actionID: .openCheckoutRemoteBranchModal,
           payload: [
             "repository_id": .string(target.repositoryID.root),

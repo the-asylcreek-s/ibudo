@@ -328,6 +328,16 @@ struct GitBranchPickerCompletionResolution: Equatable {
   let closesPicker: Bool
   let feedback: String?
 
+  static func closesImmediately(_ request: ActionRequest) -> Bool {
+    switch request.id.rawValue {
+    case GitBranchActionID.switchBranch.rawValue,
+      GitBranchActionID.checkoutRemoteBranch.rawValue:
+      true
+    default:
+      false
+    }
+  }
+
   static func resolve(
     request: ActionRequest,
     result: ActionDispatchResult
@@ -723,8 +733,10 @@ struct GitBranchPicker: View {
       return
     }
     pendingActionID = request.id
+    let closesImmediately = GitBranchPickerCompletionResolution.closesImmediately(request)
     dispatch(request, session.context, session.focusOrigin) { result in
       pendingActionID = nil
+      guard !closesImmediately else { return }
       guard model.identity == session.identity else {
         close()
         return
@@ -737,6 +749,9 @@ struct GitBranchPicker: View {
       if resolution.closesPicker {
         close()
       }
+    }
+    if closesImmediately {
+      close()
     }
   }
 
