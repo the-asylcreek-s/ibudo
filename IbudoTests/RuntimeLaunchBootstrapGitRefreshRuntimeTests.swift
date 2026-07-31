@@ -51,6 +51,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
       } else {
         await mutations.waitForUnstageCount(1)
       }
+      let acquisitionCount = await harness.acquisitionCount()
+      await harness.emit(.indexReplacement)
+      try await Task.sleep(for: .milliseconds(350))
+      let acquisitionCountWhileSuspended = await harness.acquisitionCount()
+      XCTAssertEqual(acquisitionCountWhileSuspended, acquisitionCount)
       let mutationRequest: GitFocusedRepoRuntimeFileMutationRequest
       if isStage {
         let requests = await mutations.stageRequests()
@@ -79,7 +84,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       XCTAssertEqual(request.requestedSlices, [.workingTree])
       XCTAssertEqual(request.effect.operationIDs, [mutationRequest.operationID])
       XCTAssertEqual(request.effect.operationFamilies, [isStage ? .stage : .unstage])
-      XCTAssertEqual(request.effect.triggers, [.mutation])
+      XCTAssertEqual(request.effect.triggers, [.mutation, .watcher])
       XCTAssertTrue(request.hasSidebarReceipt)
       XCTAssertTrue(request.hasChangesReceipt)
       XCTAssertGreaterThan(
@@ -87,7 +92,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
         initialGeneration ?? 0
       )
       let emittedSignalCount = await harness.emittedSignalCount()
-      XCTAssertEqual(emittedSignalCount, 0)
+      XCTAssertEqual(emittedSignalCount, 1)
       XCTAssertTrue(
         trace.lines.contains {
           $0.contains("\"name\":\"git.refresh.completed\"")
