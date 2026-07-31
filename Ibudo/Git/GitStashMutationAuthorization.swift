@@ -158,17 +158,19 @@ extension GitFocusedRepoRuntimeModel {
   func revalidateNativeSlices(
     _ slices: Set<GitRepositoryRefreshSlice>,
     trigger: GitRepositoryRefreshTrigger = .context,
+    effect: GitRepositoryRefreshEffect? = nil,
     originatingPresentationGeneration: Int? = nil,
     originatingReceipt: GitSidebarRefreshReceipt? = nil
   ) async -> GitFocusedRepoRefreshAcceptance {
     if usesCoordinatedRefresh {
       return await requestCoordinatedRefresh(
-        effect: GitRepositoryRefreshEffect(
-          repositorySlices: slices,
-          invalidatesActiveDiffs: slices.contains(.workingTree),
-          triggers: [trigger],
-          requestCount: 1
-        ),
+        effect: effect
+          ?? GitRepositoryRefreshEffect(
+            repositorySlices: slices,
+            invalidatesActiveDiffs: slices.contains(.workingTree),
+            triggers: [trigger],
+            requestCount: 1
+          ),
         originatingPresentationGeneration: originatingPresentationGeneration,
         originatingReceipt: originatingReceipt
       )

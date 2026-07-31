@@ -389,49 +389,52 @@ final class GitFocusedRepoRuntimeStore {
       return .unavailable(GitActionHandlers.missingResolvedRepo())
     }
     let operationID = GitOperationID(UUID().uuidString)
-    guard beginStashMutation(operationID, model: model, repositoryID: resolved.repositoryID) else {
-      return .unavailable(stashOperationPending())
-    }
-    defer { finishStashMutation(operationID, model: model, repositoryID: resolved.repositoryID) }
-    let request = GitStashCreateRequest(
-      repoRoot: resolved.repoRoot,
-      target: target,
-      message: message,
-      operationID: operationID,
-      requestID: GitRequestID(UUID().uuidString)
-    )
-    guard let originatingReceipt = stashOriginReceipt(resolved) else {
-      return .unavailable(GitActionHandlers.missingResolvedRepo())
-    }
-    let evidence = GitStashMutationEvidence(
-      requestID: request.requestID,
-      sourceFingerprint: ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: UUID().uuidString),
-      presentationGeneration: nil,
-      originatingReceipt: originatingReceipt,
-      startedAt: .now
-    )
-    recordStashTrace(
-      actionID: "git.create_stash",
-      operationID: operationID,
-      evidence: evidence,
-      context: resolved,
-      confirmationPhase: "not_required",
-      refreshSlices: [],
-      result: "started",
-      diagnosticCode: nil
-    )
-    let result = await stashMutationService.create(
-      request,
-      authorization: stashMutationAuthorization(for: originatingReceipt)
-    )
-    return await finishStashMutation(
-      result,
-      actionID: "git.create_stash",
-      operationID: operationID,
+    return await withStashMutation(
+      operationID,
       model: model,
-      resolved: resolved,
-      evidence: evidence
-    )
+      repositoryID: resolved.repositoryID,
+      unavailable: GitActionResult.unavailable(stashOperationPending())
+    ) {
+      let request = GitStashCreateRequest(
+        repoRoot: resolved.repoRoot,
+        target: target,
+        message: message,
+        operationID: operationID,
+        requestID: GitRequestID(UUID().uuidString)
+      )
+      guard let originatingReceipt = stashOriginReceipt(resolved) else {
+        return .unavailable(GitActionHandlers.missingResolvedRepo())
+      }
+      let evidence = GitStashMutationEvidence(
+        requestID: request.requestID,
+        sourceFingerprint: ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: UUID().uuidString),
+        presentationGeneration: nil,
+        originatingReceipt: originatingReceipt,
+        startedAt: .now
+      )
+      recordStashTrace(
+        actionID: "git.create_stash",
+        operationID: operationID,
+        evidence: evidence,
+        context: resolved,
+        confirmationPhase: "not_required",
+        refreshSlices: [],
+        result: "started",
+        diagnosticCode: nil
+      )
+      let result = await stashMutationService.create(
+        request,
+        authorization: stashMutationAuthorization(for: originatingReceipt)
+      )
+      return await finishStashMutation(
+        result,
+        actionID: "git.create_stash",
+        operationID: operationID,
+        model: model,
+        resolved: resolved,
+        evidence: evidence
+      )
+    }
   }
 
   func performStashAction(
@@ -468,60 +471,113 @@ final class GitFocusedRepoRuntimeStore {
       return .unavailable(nativeTargetStale())
     }
     let operationID = GitOperationID(UUID().uuidString)
-    guard beginStashMutation(operationID, model: model, repositoryID: resolved.repositoryID) else {
-      return .unavailable(stashOperationPending())
-    }
-    defer { finishStashMutation(operationID, model: model, repositoryID: resolved.repositoryID) }
-    let request = GitStashActionRequest(
-      repoRoot: resolved.repoRoot,
-      action: action,
-      selector: target.entry.ref,
-      objectID: target.entry.objectID,
-      operationID: operationID,
-      requestID: GitRequestID(UUID().uuidString)
-    )
-    guard let originatingReceipt = stashOriginReceipt(resolved) else {
-      return .unavailable(GitActionHandlers.missingResolvedRepo())
-    }
-    let evidence = GitStashMutationEvidence(
-      requestID: request.requestID,
-      sourceFingerprint: ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: target.id),
-      presentationGeneration: target.presentationGeneration,
-      originatingReceipt: originatingReceipt,
-      startedAt: .now
-    )
-    let confirmationPhase: String
-    switch confirmation {
-    case .none: confirmationPhase = "preflight"
-    case .confirmed: confirmationPhase = "confirmed"
-    }
-    recordStashTrace(
-      actionID: action.actionID,
-      operationID: operationID,
-      evidence: evidence,
-      context: resolved,
-      confirmationPhase: confirmationPhase,
-      refreshSlices: [],
-      result: "started",
-      diagnosticCode: nil
-    )
-    switch confirmation {
-    case .none:
-      return await prepareOrPerformStashAction(
-        request,
-        target: target,
-        service: stashMutationService,
-        model: model,
-        resolved: resolved,
-        evidence: evidence
+    return await withStashMutation(
+      operationID,
+      model: model,
+      repositoryID: resolved.repositoryID,
+      unavailable: ActionDispatchResult.unavailable(stashOperationPending())
+    ) {
+      let request = GitStashActionRequest(
+        repoRoot: resolved.repoRoot,
+        action: action,
+        selector: target.entry.ref,
+        objectID: target.entry.objectID,
+        operationID: operationID,
+        requestID: GitRequestID(UUID().uuidString)
       )
-    case .confirmed(let id):
-      guard matchesCurrentFollowedReceipt(originatingReceipt) else {
-        _ = await stashMutationService.cancelConfirmation(
-          GitStashConfirmationID(rawValue: id)
+      guard let originatingReceipt = stashOriginReceipt(resolved) else {
+        return .unavailable(GitActionHandlers.missingResolvedRepo())
+      }
+      let evidence = GitStashMutationEvidence(
+        requestID: request.requestID,
+        sourceFingerprint: ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: target.id),
+        presentationGeneration: target.presentationGeneration,
+        originatingReceipt: originatingReceipt,
+        startedAt: .now
+      )
+      let confirmationPhase: String
+      switch confirmation {
+      case .none: confirmationPhase = "preflight"
+      case .confirmed: confirmationPhase = "confirmed"
+      }
+      recordStashTrace(
+        actionID: action.actionID,
+        operationID: operationID,
+        evidence: evidence,
+        context: resolved,
+        confirmationPhase: confirmationPhase,
+        refreshSlices: [],
+        result: "started",
+        diagnosticCode: nil
+      )
+      switch confirmation {
+      case .none:
+        return await prepareOrPerformStashAction(
+          request,
+          target: target,
+          service: stashMutationService,
+          model: model,
+          resolved: resolved,
+          evidence: evidence
         )
+      case .confirmed(let id):
+        guard matchesCurrentFollowedReceipt(originatingReceipt) else {
+          _ = await stashMutationService.cancelConfirmation(
+            GitStashConfirmationID(rawValue: id)
+          )
+          return await finishStashMutationDispatch(
+            .refused(stashAuthorizationStale(repoRoot: resolved.repoRoot)),
+            actionID: action.actionID,
+            operationID: operationID,
+            model: model,
+            resolved: resolved,
+            evidence: evidence,
+            originatingPresentationGeneration: target.presentationGeneration
+          )
+        }
+        let result = await stashMutationService.perform(
+          request,
+          confirmationID: GitStashConfirmationID(rawValue: id),
+          authorization: stashMutationAuthorization(for: originatingReceipt)
+        )
+        if case .refused(let error) = result,
+          stashFinalPreflightChanged(error)
+        {
+          recordStashTrace(
+            actionID: action.actionID,
+            operationID: operationID,
+            evidence: evidence,
+            context: resolved,
+            confirmationPhase: "final_preflight_refused",
+            refreshSlices: [],
+            result: "failed",
+            diagnosticCode: error.diagnosticCode
+          )
+          recordStashActivity(
+            actionID: action.actionID,
+            operationID: operationID,
+            evidence: evidence,
+            succeeded: false,
+            error: error,
+            context: resolved
+          )
+          model.publishStashNotification(
+            operationID: operationID,
+            actionID: action.actionID,
+            diagnosticCode: error.diagnosticCode,
+            title: stashRefusalTitle(action),
+            message:
+              "The repository changed before Git could start. Review the current changes and try again."
+          )
+          _ = await model.revalidateNativeSlices(
+            [.workingTree, .stash],
+            trigger: .mutation,
+            originatingReceipt: evidence.originatingReceipt
+          )
+          return .failed(stashFailure(actionID: action.actionID, error: error))
+        }
         return await finishStashMutationDispatch(
-          .refused(stashAuthorizationStale(repoRoot: resolved.repoRoot)),
+          result,
           actionID: action.actionID,
           operationID: operationID,
           model: model,
@@ -530,56 +586,6 @@ final class GitFocusedRepoRuntimeStore {
           originatingPresentationGeneration: target.presentationGeneration
         )
       }
-      let result = await stashMutationService.perform(
-        request,
-        confirmationID: GitStashConfirmationID(rawValue: id),
-        authorization: stashMutationAuthorization(for: originatingReceipt)
-      )
-      if case .refused(let error) = result,
-        stashFinalPreflightChanged(error)
-      {
-        recordStashTrace(
-          actionID: action.actionID,
-          operationID: operationID,
-          evidence: evidence,
-          context: resolved,
-          confirmationPhase: "final_preflight_refused",
-          refreshSlices: [],
-          result: "failed",
-          diagnosticCode: error.diagnosticCode
-        )
-        recordStashActivity(
-          actionID: action.actionID,
-          operationID: operationID,
-          evidence: evidence,
-          succeeded: false,
-          error: error,
-          context: resolved
-        )
-        model.publishStashNotification(
-          operationID: operationID,
-          actionID: action.actionID,
-          diagnosticCode: error.diagnosticCode,
-          title: stashRefusalTitle(action),
-          message:
-            "The repository changed before Git could start. Review the current changes and try again."
-        )
-        _ = await model.revalidateNativeSlices(
-          [.workingTree, .stash],
-          trigger: .mutation,
-          originatingReceipt: evidence.originatingReceipt
-        )
-        return .failed(stashFailure(actionID: action.actionID, error: error))
-      }
-      return await finishStashMutationDispatch(
-        result,
-        actionID: action.actionID,
-        operationID: operationID,
-        model: model,
-        resolved: resolved,
-        evidence: evidence,
-        originatingPresentationGeneration: target.presentationGeneration
-      )
     }
   }
 
@@ -762,13 +768,15 @@ final class GitFocusedRepoRuntimeStore {
       }
       return .failed(stashFailure(actionID: actionID, error: error))
     case .commandStarted(let disposition, let refreshDomains):
+      let effect = GitRefreshRoutingPolicy.effect(
+        for: refreshDomains,
+        operationID: operationID,
+        operationFamily: .stash
+      )
       let refreshAcceptance = await model.revalidateNativeSlices(
-        GitRefreshRoutingPolicy.effect(
-          for: refreshDomains,
-          operationID: operationID,
-          operationFamily: .stash
-        ).requestedSlices(materializedSlices: [.stash]),
+        effect.requestedSlices(materializedSlices: [.stash]),
         trigger: .mutation,
+        effect: effect,
         originatingPresentationGeneration: originatingPresentationGeneration,
         originatingReceipt: evidence.originatingReceipt
       )

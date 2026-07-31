@@ -9,6 +9,86 @@ import XCTest
 
 @MainActor
 extension RuntimeLaunchBootstrapGitContextTests {
+  func testStashMutationHoldsWatcherRefreshUntilAuthoritativeReconciliation() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let repoRoot = canonicalPath(repo)
+    let objectID = try GitObjectID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    let snapshot = GitRepositorySnapshot(
+      repositoryID: GitRepositoryID(root: repoRoot),
+      displayName: "captured",
+      stashes: [
+        GitStashEntry(
+          ref: "stash@{0}",
+          index: 0,
+          objectID: objectID,
+          subject: "captured"
+        )
+      ],
+      availability: GitRepositoryAvailability(state: .available)
+    )
+    let harness = RuntimeGitRefreshHarness(snapshot: snapshot)
+    let runner = FirstStashCommandSuspender()
+    let service = GitStashMutationService(
+      commandRunner: runner,
+      operationQueue: GitOperationQueue(repositoryStore: GitRepositoryStore()),
+      preflightObserver: OwnershipCleanStashPreflightObserver(),
+      objectResolver: OwnershipStashObjectResolver(objectID: objectID)
+    )
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repo.path,
+      gitCoordinatedRepositoryRefresh: { request, store in
+        await harness.acquire(request, store: store)
+      },
+      gitWatchLayoutResolver: { repositoryID, _ in
+        try RuntimeGitRefreshHarness.layout(repositoryID)
+      },
+      gitWatchStarter: { _ in await harness.startWatching() },
+      gitStashMutationService: service
+    )
+    await runtime.reconcileGitFocusedRepoRuntime()
+    dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
+    let sidebarReady = await harness.waitForAcquisitionCount(1)
+    XCTAssertTrue(sidebarReady)
+    XCTAssertEqual(
+      runtime.gitFocusedRepoRuntimeStore.selectPanelTab(
+        .history,
+        context: runtime.currentActionContext()
+      ),
+      .succeeded
+    )
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let stashPresented = await waitForPresentedStash(in: runtime)
+    XCTAssertTrue(stashPresented)
+    let target = try XCTUnwrap(try focusedGitModel(in: runtime).nativeStashTargets.first)
+
+    await runner.suspendNextCommand()
+    let action = Task { @MainActor in
+      try await runtime.actionDispatcher.dispatchAsync(
+        ActionRequest(id: "git.apply_stash", payload: ["target_id": .string(target.id)]),
+        context: runtime.currentActionContext()
+      )
+    }
+    try await runner.waitUntilSuspended()
+    let acquisitionCount = await harness.acquisitionCount()
+
+    await harness.emit(.stashRefChanged)
+    try await Task.sleep(for: .milliseconds(350))
+    let acquisitionCountWhileSuspended = await harness.acquisitionCount()
+    XCTAssertEqual(acquisitionCountWhileSuspended, acquisitionCount)
+
+    await runner.releaseSuspendedCommand()
+    guard case .succeeded = try await action.value else {
+      return XCTFail("Expected stash apply to succeed")
+    }
+    let mutationRefreshCompleted = await harness.waitForAcquisitionCount(acquisitionCount + 1)
+    XCTAssertTrue(mutationRefreshCompleted)
+    let recordedRequests = await harness.recordedRequests()
+    let refresh = try XCTUnwrap(recordedRequests.last)
+    XCTAssertEqual(refresh.effect.triggers, [.mutation, .watcher])
+    XCTAssertEqual(refresh.effect.operationFamilies, [.stash])
+  }
+
   func testSuccessfulPopAcceptsRefreshThatRemovesOriginatingStash() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }

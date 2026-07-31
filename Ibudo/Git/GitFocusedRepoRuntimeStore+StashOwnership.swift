@@ -54,4 +54,21 @@ extension GitFocusedRepoRuntimeStore {
       models[tabID]?.finishStashOperation(operationID)
     }
   }
+
+  func withStashMutation<Result>(
+    _ operationID: GitOperationID,
+    model: GitFocusedRepoRuntimeModel,
+    repositoryID: GitRepositoryID,
+    unavailable: @autoclosure () -> Result,
+    operation: () async -> Result
+  ) async -> Result {
+    guard beginStashMutation(operationID, model: model, repositoryID: repositoryID) else {
+      return unavailable()
+    }
+    await beginCoordinatedMutation?(repositoryID, operationID)
+    let result = await operation()
+    await endCoordinatedMutation?(repositoryID, operationID)
+    finishStashMutation(operationID, model: model, repositoryID: repositoryID)
+    return result
+  }
 }
