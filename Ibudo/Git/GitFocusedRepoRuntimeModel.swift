@@ -5,56 +5,9 @@ import IbudoDiagnostics
 import IbudoServices
 import Observation
 
-typealias GitFocusedRepoRuntimeResolver =
-  @Sendable (String, GitRequestID) async -> GitRepositoryResolution
-typealias GitFocusedRepoRuntimeRefresher =
-  @Sendable (GitFocusedRepoRuntimeRefreshRequest) async -> GitRepositoryRefreshOutcome
-typealias GitFocusedRepoRuntimeCacheLookup =
-  @Sendable (String) async -> GitRepositoryStoreModel?
-typealias GitFocusedRepoRefreshResolution =
-  @MainActor @Sendable (Set<GitRepositoryRefreshSlice>) -> Void
-typealias GitFocusedRepoCoordinatedRefresh =
-  @MainActor @Sendable (
-    GitRepositoryID,
-    GitRepositoryRefreshEffect,
-    GitSidebarRefreshReceipt?,
-    GitFocusedRepoRefreshResolution
-  ) async -> GitFocusedRepoRefreshAcceptance
-
-struct GitFocusedRepoRefreshAcceptance: Sendable, Equatable {
-  let accepted: Bool
-  let diagnosticCode: String?
-
-  static let unavailable = GitFocusedRepoRefreshAcceptance(
-    accepted: false,
-    diagnosticCode: "git_refresh_not_accepted"
-  )
-
-  static let superseded = GitFocusedRepoRefreshAcceptance(
-    accepted: false,
-    diagnosticCode: "git_stash_action_superseded"
-  )
-}
-
 @MainActor
 private final class GitFocusedRepoRefreshResolutionState {
   var slices: Set<GitRepositoryRefreshSlice> = []
-}
-
-enum GitFocusedRepoPanelTab: String, Sendable, Codable, Equatable {
-  case changes
-  case history
-}
-
-struct GitFocusedRepoRuntimeRefreshRequest: Sendable, Equatable {
-  let repoRoot: String
-  let slices: Set<GitRepositoryRefreshSlice>
-  let operationID: GitOperationID?
-  let workspaceID: WorkspaceID
-  let workspaceTabID: WorkspaceTabID
-  let sourcePaneContentID: PaneContentID
-  let panelMode: PanelModeID
-  let diffSource: String?
 }
 
 @MainActor
@@ -64,7 +17,8 @@ final class GitFocusedRepoRuntimeModel {
   private(set) var workspaceTabID: WorkspaceTabID
   private(set) var state: GitFocusedRepoState = .unavailable(
     GitFocusedRepoUnavailableState(reason: .noTerminalContext)
-  ) { didSet { reconcileBranchPaletteRevision() } }
+  )
+  { didSet { reconcileBranchPaletteRevision() } }
   private(set) var commitDraft = ""
   private(set) var lastInlineFailure: GitFocusedRepoInlineFailure?
   private(set) var isClosed = false
@@ -82,6 +36,8 @@ final class GitFocusedRepoRuntimeModel {
   @ObservationIgnored private let cacheLookup: GitFocusedRepoRuntimeCacheLookup
   @ObservationIgnored private let refresher: GitFocusedRepoRuntimeRefresher
   @ObservationIgnored private let coordinatedRefresh: GitFocusedRepoCoordinatedRefresh?
+  @ObservationIgnored let beginCoordinatedMutation: GitFocusedRepoCoordinatedMutationBoundary?
+  @ObservationIgnored let endCoordinatedMutation: GitFocusedRepoCoordinatedMutationBoundary?
   @ObservationIgnored let mutationCoordinator: GitFocusedRepoMutationCoordinator
   @ObservationIgnored private let traceRecorder: RuntimeTraceRecorder?
   @ObservationIgnored private let recordActivity: GitFocusedRepoRuntimeActivityRecorder?
@@ -107,6 +63,8 @@ final class GitFocusedRepoRuntimeModel {
     cacheLookup: @escaping GitFocusedRepoRuntimeCacheLookup,
     refresher: @escaping GitFocusedRepoRuntimeRefresher,
     coordinatedRefresh: GitFocusedRepoCoordinatedRefresh? = nil,
+    beginCoordinatedMutation: GitFocusedRepoCoordinatedMutationBoundary? = nil,
+    endCoordinatedMutation: GitFocusedRepoCoordinatedMutationBoundary? = nil,
     stageFile: @escaping GitFocusedRepoRuntimeFileMutation,
     unstageFile: @escaping GitFocusedRepoRuntimeFileMutation,
     stageFiles: @escaping GitFocusedRepoRuntimeFileBatchMutation,
@@ -123,6 +81,8 @@ final class GitFocusedRepoRuntimeModel {
     self.cacheLookup = cacheLookup
     self.refresher = refresher
     self.coordinatedRefresh = coordinatedRefresh
+    self.beginCoordinatedMutation = beginCoordinatedMutation
+    self.endCoordinatedMutation = endCoordinatedMutation
     self.mutationCoordinator = GitFocusedRepoMutationCoordinator(
       stageFile: stageFile,
       unstageFile: unstageFile,

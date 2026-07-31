@@ -12,6 +12,69 @@ import XCTest
 
 @MainActor
 extension RuntimeLaunchBootstrapGitContextTests {
+  func testCommitHoldsWatcherRefreshUntilAuthoritativeReconciliation() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let repoRoot = canonicalPath(repo)
+    let snapshot = GitRepositorySnapshot(
+      repositoryID: GitRepositoryID(root: repoRoot),
+      displayName: "captured",
+      workingTree: GitWorkingTreeSnapshot(
+        statusBuckets: [.staged],
+        changedFiles: [
+          GitChangedFile(path: "README.md", stagedState: .modified, bucket: .staged)
+        ]
+      ),
+      availability: GitRepositoryAvailability(state: .available)
+    )
+    let harness = RuntimeGitRefreshHarness(snapshot: snapshot)
+    let mutations = DeferredGitMutationService()
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repo.path,
+      gitCoordinatedRepositoryRefresh: { request, store in
+        await harness.acquire(request, store: store)
+      },
+      gitWatchLayoutResolver: { repositoryID, _ in
+        try RuntimeGitRefreshHarness.layout(repositoryID)
+      },
+      gitWatchStarter: { _ in await harness.startWatching() },
+      gitCommit: { request in try await mutations.commit(request) }
+    )
+    await runtime.reconcileGitFocusedRepoRuntime()
+    dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
+    let sidebarReady = await harness.waitForAcquisitionCount(1)
+    XCTAssertTrue(sidebarReady)
+    await runtime.reconcileGitFocusedRepoRuntime()
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "git.commit", payload: ["message": .string("ship it")]),
+        context: runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "git.commit"))
+    )
+    await mutations.waitForCommitCount(1)
+    let acquisitionCount = await harness.acquisitionCount()
+
+    await harness.emit(.refsChanged)
+    try await Task.sleep(for: .milliseconds(350))
+    let acquisitionCountWhileSuspended = await harness.acquisitionCount()
+    XCTAssertEqual(acquisitionCountWhileSuspended, acquisitionCount)
+
+    await mutations.completeCommit(
+      at: 0,
+      with: .success(
+        GitOperationCompletion(refreshDomains: [.branch, .status, .history])
+      )
+    )
+    let mutationRefreshCompleted = await harness.waitForAcquisitionCount(acquisitionCount + 1)
+    XCTAssertTrue(mutationRefreshCompleted)
+    let recordedRequests = await harness.recordedRequests()
+    let refresh = try XCTUnwrap(recordedRequests.last)
+    XCTAssertEqual(refresh.effect.triggers, [.mutation, .watcher])
+    XCTAssertEqual(refresh.effect.operationFamilies, [.commit])
+  }
+
   func testCreateBranchUsesCapturedRepositoryAndRefreshesAcceptedHeader() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }

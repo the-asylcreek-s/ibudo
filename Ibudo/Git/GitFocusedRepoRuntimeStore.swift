@@ -914,6 +914,8 @@ final class GitFocusedRepoRuntimeStore {
       cacheLookup: cacheLookup,
       refresher: refresher,
       coordinatedRefresh: coordinatedRefresh,
+      beginCoordinatedMutation: beginCoordinatedMutation,
+      endCoordinatedMutation: endCoordinatedMutation,
       stageFile: stageFile,
       unstageFile: unstageFile,
       stageFiles: stageFiles,

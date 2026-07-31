@@ -780,6 +780,10 @@ extension GitFocusedRepoRuntimeModel {
       publishStaleMutation(mutation)
       return
     }
+    let coordinatesRefresh = mutation.operationFamily == .commit
+    if coordinatesRefresh {
+      await beginCoordinatedMutation?(mutation.context.repositoryID, mutation.operationID)
+    }
     let execution = await mutationCoordinator.execute(mutation)
     switch execution {
     case .succeeded(let completion):
@@ -789,8 +793,14 @@ extension GitFocusedRepoRuntimeModel {
         publishStaleMutation(mutation)
       }
       await refreshAfterMutation(mutation, completion: completion)
+      if coordinatesRefresh {
+        await endCoordinatedMutation?(mutation.context.repositoryID, mutation.operationID)
+      }
       mutationCoordinator.finish(mutation)
     case .failed(let error):
+      if coordinatesRefresh {
+        await endCoordinatedMutation?(mutation.context.repositoryID, mutation.operationID)
+      }
       mutationCoordinator.finish(mutation)
       if mutationIsCurrent(mutation) {
         publishFailedMutation(mutation, error: error)
