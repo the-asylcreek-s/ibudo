@@ -1,17 +1,42 @@
 import AppKit
 import SwiftUI
 
+@MainActor
+final class AppShellRightSidebarSplitController {
+  fileprivate weak var container: (any AppShellRightSidebarCollapsing)?
+
+  @discardableResult
+  func collapseSidebar() -> Bool {
+    guard let container else { return false }
+    return container.collapseSidebar()
+  }
+
+  @discardableResult
+  func restoreSidebar() -> Bool {
+    guard let container else { return false }
+    return container.restoreSidebar()
+  }
+}
+
+@MainActor
+private protocol AppShellRightSidebarCollapsing: AnyObject {
+  func collapseSidebar() -> Bool
+  func restoreSidebar() -> Bool
+}
+
 struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepresentable {
   private let leading: Leading
   private let sidebar: Sidebar
   private let minimumSidebarWidth: CGFloat
   private let idealSidebarWidth: CGFloat
   private let maximumSidebarWidth: CGFloat
+  private let controller: AppShellRightSidebarSplitController
 
   init(
     minimumSidebarWidth: CGFloat,
     idealSidebarWidth: CGFloat,
     maximumSidebarWidth: CGFloat,
+    controller: AppShellRightSidebarSplitController,
     @ViewBuilder leading: () -> Leading,
     @ViewBuilder sidebar: () -> Sidebar
   ) {
@@ -20,10 +45,11 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
     self.minimumSidebarWidth = minimumSidebarWidth
     self.idealSidebarWidth = idealSidebarWidth
     self.maximumSidebarWidth = maximumSidebarWidth
+    self.controller = controller
   }
 
   func makeCoordinator() -> Coordinator {
-    Coordinator()
+    Coordinator(controller: controller)
   }
 
   func makeNSView(context: Context) -> SplitContainerView {
@@ -37,6 +63,7 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
       idealSidebarWidth: idealSidebarWidth,
       maximumSidebarWidth: maximumSidebarWidth
     )
+    controller.container = view
     return view
   }
 
@@ -50,17 +77,29 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
       idealSidebarWidth: idealSidebarWidth,
       maximumSidebarWidth: maximumSidebarWidth
     )
+    controller.container = nsView
+  }
+
+  static func dismantleNSView(_ nsView: SplitContainerView, coordinator: Coordinator) {
+    if coordinator.controller.container === nsView {
+      coordinator.controller.container = nil
+    }
   }
 
   final class Coordinator: NSObject, NSSplitViewDelegate {
     weak var container: SplitContainerView?
+    let controller: AppShellRightSidebarSplitController
+
+    init(controller: AppShellRightSidebarSplitController) {
+      self.controller = controller
+    }
 
     func splitView(
       _ splitView: NSSplitView,
       constrainMinCoordinate proposedMinimumPosition: CGFloat,
       ofSubviewAt dividerIndex: Int
     ) -> CGFloat {
-      guard dividerIndex == 0, let container else {
+      guard dividerIndex == 0, let container, !container.isImmediatelyCollapsed else {
         return proposedMinimumPosition
       }
 
@@ -74,7 +113,7 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
       constrainMaxCoordinate proposedMaximumPosition: CGFloat,
       ofSubviewAt dividerIndex: Int
     ) -> CGFloat {
-      guard dividerIndex == 0, let container else {
+      guard dividerIndex == 0, let container, !container.isImmediatelyCollapsed else {
         return proposedMaximumPosition
       }
 
@@ -88,11 +127,12 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
     }
   }
 
-  final class SplitContainerView: NSView {
+  final class SplitContainerView: NSView, AppShellRightSidebarCollapsing {
     let splitView = NSSplitView()
     private let leadingHost: NSHostingView<Leading>
     private let sidebarHost: NSHostingView<Sidebar>
     private var didApplyInitialDivider = false
+    private(set) var isImmediatelyCollapsed = false
     var minimumSidebarWidth: CGFloat = 0
     var idealSidebarWidth: CGFloat = 0
     var maximumSidebarWidth: CGFloat = 0
@@ -140,6 +180,27 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
       applyInitialDividerIfPossible()
     }
 
+    func collapseSidebar() -> Bool {
+      guard !isImmediatelyCollapsed, bounds.width > 0 else { return false }
+      isImmediatelyCollapsed = true
+      splitView.setPosition(bounds.width, ofDividerAt: 0)
+      splitView.layoutSubtreeIfNeeded()
+      splitView.needsDisplay = true
+      splitView.displayIfNeeded()
+      return true
+    }
+
+    func restoreSidebar() -> Bool {
+      guard isImmediatelyCollapsed, bounds.width > 0 else { return false }
+      isImmediatelyCollapsed = false
+      didApplyInitialDivider = false
+      applyInitialDividerIfPossible()
+      splitView.layoutSubtreeIfNeeded()
+      splitView.needsDisplay = true
+      splitView.displayIfNeeded()
+      return true
+    }
+
     override func layout() {
       super.layout()
       applyInitialDividerIfPossible()
@@ -153,7 +214,7 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
     }
 
     private func applyInitialDividerIfPossible() {
-      guard !didApplyInitialDivider, bounds.width > 0 else {
+      guard !didApplyInitialDivider, !isImmediatelyCollapsed, bounds.width > 0 else {
         return
       }
 

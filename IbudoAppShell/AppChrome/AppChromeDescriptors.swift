@@ -37,6 +37,15 @@ struct RightSidebarModeDescriptor: Equatable, Identifiable {
   let defaultWidth: CGFloat
   let maximumWidth: CGFloat
 
+  var closesWhenReselected: Bool {
+    switch id {
+    case .files, .git, .snippets, .ssh:
+      true
+    case .ports, .activity:
+      false
+    }
+  }
+
   static let defaultModes: [RightSidebarModeDescriptor] = [
     RightSidebarModeDescriptor(
       id: .files,

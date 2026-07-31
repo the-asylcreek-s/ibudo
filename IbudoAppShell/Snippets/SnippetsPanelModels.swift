@@ -85,6 +85,17 @@ public struct RightSidebarPresentationState: Equatable, Sendable {
     )
   }
 
+  public func filesSelectionTransition(
+    localMode: PanelModeID,
+    localInspectorPresented: Bool
+  ) -> RightSidebarRuntimeModeSelectionTransition {
+    runtimeModeSelectionTransition(
+      for: .files,
+      localMode: localMode,
+      localInspectorPresented: localInspectorPresented
+    )
+  }
+
   public func runtimeModeSelectionTransition(
     for mode: PanelModeID,
     localMode: PanelModeID,

@@ -56,6 +56,15 @@ final class AppChromeDescriptorTests: XCTestCase {
     XCTAssertEqual(strategies[.ssh], .appGlobal)
   }
 
+  func testOnlyToggleBackedSidebarModesCloseWhenReselected() {
+    let modes = RightSidebarModeDescriptor.defaultModes
+
+    XCTAssertEqual(
+      modes.filter(\.closesWhenReselected).map(\.id),
+      [.files, .git, .snippets, .ssh]
+    )
+  }
+
   func testRightSidebarWidthBoundsAreDesktopSized() {
     let files = RightSidebarModeDescriptor.defaultMode
 

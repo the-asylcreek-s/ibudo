@@ -72,6 +72,7 @@ struct AppShellView: View {
   @State private var sidebarPresentationRevision = 0
   @State private var rightSidebarWasPresented = false
   @State private var rightSidebarOpenedContext: ActionContextSnapshot?
+  @State private var rightSidebarSplitController = AppShellRightSidebarSplitController()
   private let commandPaletteController: CommandPaletteController?
 
   init(commandPaletteController: CommandPaletteController? = nil) {
@@ -430,7 +431,8 @@ struct AppShellView: View {
         AppShellRightSidebarSplitView(
           minimumSidebarWidth: rightSidebarSizing.minimumWidth,
           idealSidebarWidth: rightSidebarSizing.idealWidth,
-          maximumSidebarWidth: rightSidebarSizing.maximumWidth
+          maximumSidebarWidth: rightSidebarSizing.maximumWidth,
+          controller: rightSidebarSplitController
         ) {
           leadingShellContent
         } sidebar: {
@@ -804,10 +806,32 @@ struct AppShellView: View {
   }
 
   private func selectSidebarMode(_ mode: RightSidebarModeDescriptor) {
+    let closesSidebar = statusBarActiveMode?.id == mode.id && mode.closesWhenReselected
+    if !closesSidebar {
+      rightSidebarSplitController.restoreSidebar()
+    }
+    let collapsed = closesSidebar && rightSidebarSplitController.collapseSidebar()
+    performSidebarModeSelection(mode)
+    let presentationSucceeded =
+      closesSidebar
+      ? statusBarActiveMode == nil
+      : statusBarActiveMode?.id == mode.id
+    if collapsed && !presentationSucceeded {
+      rightSidebarSplitController.restoreSidebar()
+    }
+  }
+
+  private func performSidebarModeSelection(_ mode: RightSidebarModeDescriptor) {
     if mode.id == .files {
-      FilesSidebarEntrypoint().toggle(dispatch: dispatchWorkspaceTabAction)
-      activeSidebarMode = mode
-      inspectorPresented = false
+      let transition = rightSidebarState().filesSelectionTransition(
+        localMode: activeSidebarMode.id,
+        localInspectorPresented: inspectorPresented
+      )
+      if transition.dispatchesRuntimeToggle {
+        FilesSidebarEntrypoint().toggle(dispatch: dispatchWorkspaceTabAction)
+      }
+      activeSidebarMode = sidebarModes.first(where: { $0.id == transition.localMode }) ?? mode
+      inspectorPresented = transition.localInspectorPresented
       sidebarPresentationRevision += 1
       recordRightSidebarPresentation(isRightSidebarPresented)
       return

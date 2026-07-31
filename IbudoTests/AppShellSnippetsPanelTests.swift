@@ -426,6 +426,15 @@ final class AppShellSnippetsPanelTests: XCTestCase {
       )
     )
 
+    let maskedFiles = RightSidebarPresentationState(activeMode: .files, isVisible: true)
+      .filesSelectionTransition(
+        localMode: .ports,
+        localInspectorPresented: true
+      )
+    XCTAssertFalse(maskedFiles.dispatchesRuntimeToggle)
+    XCTAssertEqual(maskedFiles.localMode, .files)
+    XCTAssertFalse(maskedFiles.localInspectorPresented)
+
     let presentedSnippets = runtimeSnippets.snippetsSelectionTransition(
       localMode: .snippets,
       localInspectorPresented: false
