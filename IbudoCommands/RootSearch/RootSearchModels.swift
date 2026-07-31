@@ -34,7 +34,7 @@ public struct RootSearchQuery: Equatable, Sendable, ExpressibleByStringLiteral {
     rawValue = value
   }
 
-  var normalized: String {
+  public var normalized: String {
     rawValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
   }
 }

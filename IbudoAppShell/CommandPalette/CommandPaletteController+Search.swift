@@ -14,7 +14,7 @@ public typealias CommandPaletteAsyncSearch =
 @MainActor
 private struct CommandPalettePendingPrimaryActivation {
   var generation: Int
-  let query: String
+  let searchIdentity: String
   let sessionGeneration: Int
   let context: ActionContextSnapshot?
 }
@@ -61,7 +61,7 @@ extension CommandPaletteController {
     let generation = searchState.generation
     if trigger == .sourceRefresh,
       var pendingActivation,
-      pendingActivation.query == query.rawValue,
+      pendingActivation.searchIdentity == query.normalized,
       pendingActivation.sessionGeneration == sessionGeneration,
       pendingActivation.context == context
     {
@@ -84,7 +84,7 @@ extension CommandPaletteController {
         isOpen,
         searchState.generation == generation,
         paletteSessionGeneration == sessionGeneration,
-        self.query == query.rawValue,
+        RootSearchQuery(self.query).normalized == query.normalized,
         openedContext == context
       else {
         return
@@ -108,13 +108,17 @@ extension CommandPaletteController {
     searchState.pendingPrimaryActivation = nil
   }
 
+  func cancelPendingPrimaryActivation() {
+    searchState.pendingPrimaryActivation = nil
+  }
+
   func queuePrimaryActivationForPendingSearch() -> Bool {
     guard hasPendingSearch else {
       return false
     }
     searchState.pendingPrimaryActivation = CommandPalettePendingPrimaryActivation(
       generation: searchState.generation,
-      query: query,
+      searchIdentity: RootSearchQuery(query).normalized,
       sessionGeneration: paletteSessionGeneration,
       context: openedContext
     )

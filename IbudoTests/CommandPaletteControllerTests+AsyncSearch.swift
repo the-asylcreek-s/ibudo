@@ -69,6 +69,166 @@ extension CommandPaletteControllerTests {
     XCTAssertTrue(secondPublished)
   }
 
+  func testEquivalentQueryReusesAcceptedSearchResults() async {
+    let search = PendingCommandPaletteSearch()
+    let result = Self.row(actionID: "test.result")
+    let redundant = Self.row(actionID: "test.redundant")
+    let controller = CommandPaletteController(
+      searchRows: { _ in [] },
+      searchRowsAsync: { query, _ in await search.sections(for: query.rawValue) },
+      dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "test.dispatch")) },
+      recordUsage: { _ in }
+    )
+
+    controller.open(context: ActionContextSnapshot())
+    controller.updateQuery("connect")
+    let searchStarted = await search.waitUntilRequested("connect")
+    XCTAssertTrue(searchStarted)
+    await search.resolve("connect", rows: [result])
+    let resultPublished = await waitUntil { controller.selectedRow?.id == result.id }
+    XCTAssertTrue(resultPublished)
+
+    controller.updateQuery("connect ")
+    await Task.yield()
+
+    XCTAssertEqual(controller.query, "connect ")
+    XCTAssertEqual(controller.selectedRow?.id, result.id)
+    XCTAssertFalse(controller.hasPendingSearch)
+    let redundantRequestCount = await search.requestCount(for: "connect ")
+    XCTAssertEqual(redundantRequestCount, 0)
+
+    await search.resolve("connect ", rows: [redundant])
+  }
+
+  func testEquivalentQueryClearsFeedbackWithoutChangingResultsOrSelection() async {
+    let search = PendingCommandPaletteSearch()
+    let first = Self.row(actionID: "test.first")
+    let second = Self.row(actionID: "test.second")
+    let controller = CommandPaletteController(
+      searchRows: { _ in [] },
+      searchRowsAsync: { query, _ in await search.sections(for: query.rawValue) },
+      dispatch: { _, _ in
+        .unavailable(
+          ActionUnavailable(reason: "Action unavailable.", diagnosticCode: "action_unavailable"))
+      },
+      recordUsage: { _ in }
+    )
+
+    controller.open(context: ActionContextSnapshot())
+    controller.updateQuery("connect")
+    let searchStarted = await search.waitUntilRequested("connect")
+    XCTAssertTrue(searchStarted)
+    await search.resolve("connect", rows: [first, second])
+    let resultsPublished = await waitUntil { controller.flatRows.count == 2 }
+    XCTAssertTrue(resultsPublished)
+    controller.moveSelection(1)
+    controller.runSelected()
+    XCTAssertEqual(controller.feedback, "Action unavailable.")
+
+    controller.updateQuery("connect ")
+
+    XCTAssertNil(controller.feedback)
+    XCTAssertEqual(controller.flatRows.map(\.id), [first.id, second.id])
+    XCTAssertEqual(controller.selectedRow?.id, second.id)
+    let redundantRequestCount = await search.requestCount(for: "connect ")
+    XCTAssertEqual(redundantRequestCount, 0)
+  }
+
+  func testEquivalentQueryAllowsPendingSearchToPublish() async {
+    let search = PendingCommandPaletteSearch()
+    let result = Self.row(actionID: "test.result")
+    let redundant = Self.row(actionID: "test.redundant")
+    let controller = CommandPaletteController(
+      searchRows: { _ in [] },
+      searchRowsAsync: { query, _ in await search.sections(for: query.rawValue) },
+      dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "test.dispatch")) },
+      recordUsage: { _ in }
+    )
+
+    controller.open(context: ActionContextSnapshot())
+    controller.updateQuery("connect")
+    let searchStarted = await search.waitUntilRequested("connect")
+    XCTAssertTrue(searchStarted)
+
+    controller.updateQuery("connect ")
+    await Task.yield()
+
+    let redundantRequestCount = await search.requestCount(for: "connect ")
+    XCTAssertEqual(redundantRequestCount, 0)
+
+    await search.resolve("connect", rows: [result])
+    await search.resolve("connect ", rows: [redundant])
+    let resultPublished = await waitUntil {
+      controller.selectedRow?.id == result.id || controller.selectedRow?.id == redundant.id
+    }
+
+    XCTAssertTrue(resultPublished)
+    XCTAssertEqual(controller.query, "connect ")
+    XCTAssertEqual(controller.selectedRow?.id, result.id)
+  }
+
+  func testEquivalentQueryRevokesQueuedReturnWhilePendingResultStillPublishes() async {
+    let search = PendingCommandPaletteSearch()
+    let result = Self.row(actionID: "test.result")
+    var dispatchedActionID: ActionID?
+    let controller = CommandPaletteController(
+      searchRows: { _ in [] },
+      searchRowsAsync: { query, _ in await search.sections(for: query.rawValue) },
+      dispatch: { request, _ in
+        dispatchedActionID = request.id
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      },
+      recordUsage: { _ in }
+    )
+
+    controller.open(context: ActionContextSnapshot())
+    controller.updateQuery("connect")
+    let searchStarted = await search.waitUntilRequested("connect")
+    XCTAssertTrue(searchStarted)
+    controller.runSelected()
+
+    controller.updateQuery("connect ")
+    await search.resolve("connect", rows: [result])
+    let resultPublished = await waitUntil { controller.selectedRow?.id == result.id }
+
+    XCTAssertTrue(resultPublished)
+    XCTAssertNil(dispatchedActionID)
+    XCTAssertTrue(controller.isOpen)
+  }
+
+  func testDifferentQueryRevokesQueuedReturn() async {
+    let search = PendingCommandPaletteSearch()
+    let stale = Self.row(actionID: "test.stale")
+    let current = Self.row(actionID: "test.current")
+    var dispatchedActionID: ActionID?
+    let controller = CommandPaletteController(
+      searchRows: { _ in [] },
+      searchRowsAsync: { query, _ in await search.sections(for: query.rawValue) },
+      dispatch: { request, _ in
+        dispatchedActionID = request.id
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      },
+      recordUsage: { _ in }
+    )
+
+    controller.open(context: ActionContextSnapshot())
+    controller.updateQuery("stale")
+    let staleSearchStarted = await search.waitUntilRequested("stale")
+    XCTAssertTrue(staleSearchStarted)
+    controller.runSelected()
+
+    controller.updateQuery("current")
+    let currentSearchStarted = await search.waitUntilRequested("current")
+    XCTAssertTrue(currentSearchStarted)
+    await search.resolve("stale", rows: [stale])
+    await search.resolve("current", rows: [current])
+    let currentPublished = await waitUntil { controller.selectedRow?.id == current.id }
+
+    XCTAssertTrue(currentPublished)
+    XCTAssertNil(dispatchedActionID)
+    XCTAssertTrue(controller.isOpen)
+  }
+
   func testReturnDuringAsyncSearchDispatchesAcceptedCurrentResult() async {
     let search = PendingCommandPaletteSearch()
     let result = Self.row(actionID: "test.current")
@@ -277,5 +437,9 @@ private actor PendingCommandPaletteSearch {
 
   func triggers(for query: String) -> [CommandPaletteSearchTrigger] {
     requests[query, default: []].map(\.trigger)
+  }
+
+  func requestCount(for query: String) -> Int {
+    requests[query, default: []].count
   }
 }

@@ -322,9 +322,14 @@ public final class CommandPaletteController {
   }
 
   public func updateQuery(_ value: String) {
+    let previousSearchIdentity = RootSearchQuery(query).normalized
     query = value
-    selectedIndex = 0
+    cancelPendingPrimaryActivation()
     feedback = nil
+    guard RootSearchQuery(value).normalized != previousSearchIdentity else {
+      return
+    }
+    selectedIndex = 0
     closeActionList()
     refresh(trigger: .input)
   }
