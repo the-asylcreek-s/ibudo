@@ -15,6 +15,8 @@ final class GitRefreshCoordinator {
       Set<GitRefreshConsumerReceipt>
     ) async -> Void
   typealias RemoveAllDemand = @Sendable (GitRepositoryID) async -> Void
+  typealias MutationBoundary =
+    @Sendable (GitRepositoryID, GitOperationID) async -> Void
 
   private struct RepositoryRuntime {
     var demands: [GitRepositoryDemandID: GitRepositoryDemand] = [:]
@@ -32,6 +34,8 @@ final class GitRefreshCoordinator {
   private let startWatching: StartWatching
   private let submit: Submit
   private let removeAllDemand: RemoveAllDemand
+  private let beginMutationGate: MutationBoundary
+  private let endMutationGate: MutationBoundary
   private let diagnostics: GitRefreshDiagnostics
   private var repositories: [GitRepositoryID: RepositoryRuntime] = [:]
   private var sidebarDemands: Set<GitRepositoryDemand> = []
@@ -53,13 +57,26 @@ final class GitRefreshCoordinator {
     startWatching: @escaping StartWatching,
     submit: @escaping Submit,
     removeAllDemand: @escaping RemoveAllDemand,
+    beginMutationGate: @escaping MutationBoundary = { _, _ in },
+    endMutationGate: @escaping MutationBoundary = { _, _ in },
     diagnostics: GitRefreshDiagnostics = GitRefreshDiagnostics()
   ) {
     self.resolveLayout = resolveLayout
     self.startWatching = startWatching
     self.submit = submit
     self.removeAllDemand = removeAllDemand
+    self.beginMutationGate = beginMutationGate
+    self.endMutationGate = endMutationGate
     self.diagnostics = diagnostics
+  }
+
+  func beginMutation(repositoryID: GitRepositoryID, operationID: GitOperationID) async {
+    guard isStopped == false else { return }
+    await beginMutationGate(GitRepositoryID(root: repositoryID.root), operationID)
+  }
+
+  func endMutation(repositoryID: GitRepositoryID, operationID: GitOperationID) async {
+    await endMutationGate(GitRepositoryID(root: repositoryID.root), operationID)
   }
 
   func reconcile(

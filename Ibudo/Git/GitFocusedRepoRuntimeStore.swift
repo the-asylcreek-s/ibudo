@@ -6,6 +6,9 @@ import IbudoPaneRuntime
 import IbudoServices
 import Observation
 
+typealias GitFocusedRepoCoordinatedMutationBoundary =
+  @MainActor @Sendable (GitRepositoryID, GitOperationID) async -> Void
+
 @MainActor
 @Observable
 final class GitFocusedRepoRuntimeStore {
@@ -18,6 +21,8 @@ final class GitFocusedRepoRuntimeStore {
   @ObservationIgnored private let cacheLookup: GitFocusedRepoRuntimeCacheLookup
   @ObservationIgnored private let refresher: GitFocusedRepoRuntimeRefresher
   @ObservationIgnored let coordinatedRefresh: GitFocusedRepoCoordinatedRefresh?
+  @ObservationIgnored let beginCoordinatedMutation: GitFocusedRepoCoordinatedMutationBoundary?
+  @ObservationIgnored let endCoordinatedMutation: GitFocusedRepoCoordinatedMutationBoundary?
   @ObservationIgnored private let stageFile: GitFocusedRepoRuntimeFileMutation
   @ObservationIgnored private let unstageFile: GitFocusedRepoRuntimeFileMutation
   @ObservationIgnored private let stageFiles: GitFocusedRepoRuntimeFileBatchMutation
@@ -65,6 +70,8 @@ final class GitFocusedRepoRuntimeStore {
       )
     }
     self.coordinatedRefresh = nil
+    self.beginCoordinatedMutation = nil
+    self.endCoordinatedMutation = nil
     self.stageFile = { request in
       try await repositoryMutationService.stageFile(
         repoRoot: request.repoRoot,
@@ -142,12 +149,16 @@ final class GitFocusedRepoRuntimeStore {
     branchMutationService: GitRepositoryMutationService? = nil,
     traceRecorder: RuntimeTraceRecorder?,
     recordActivity: GitFocusedRepoRuntimeActivityRecorder? = nil,
-    coordinatedRefresh: GitFocusedRepoCoordinatedRefresh? = nil
+    coordinatedRefresh: GitFocusedRepoCoordinatedRefresh? = nil,
+    beginCoordinatedMutation: GitFocusedRepoCoordinatedMutationBoundary? = nil,
+    endCoordinatedMutation: GitFocusedRepoCoordinatedMutationBoundary? = nil
   ) {
     self.resolver = resolver
     self.cacheLookup = cacheLookup
     self.refresher = refresher
     self.coordinatedRefresh = coordinatedRefresh
+    self.beginCoordinatedMutation = beginCoordinatedMutation
+    self.endCoordinatedMutation = endCoordinatedMutation
     self.stageFile = stageFile
     self.unstageFile = unstageFile
     self.stageFiles = stageFiles

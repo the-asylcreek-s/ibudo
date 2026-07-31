@@ -257,6 +257,7 @@ extension GitFocusedRepoRuntimeStore {
     branchOperationLifetimes[operationID] = lifetime
     model.prepareBranchSubmission(target: target, capturedContext: context)
     projectBranchOperation(operationID, repositoryID: resolved.repositoryID)
+    await beginCoordinatedMutation?(resolved.repositoryID, operationID)
     defer {
       coordinator.release(resolved.repositoryID, operationID: operationID)
       finishBranchOperation(operationID)
@@ -274,13 +275,15 @@ extension GitFocusedRepoRuntimeStore {
         contextGeneration: resolved.contextGeneration
       )
     )
-    return await finishBranchResult(
+    let actionResult = await finishBranchResult(
       result,
       actionID: actionID,
       operationID: operationID,
       model: model,
       resolved: resolved
     )
+    await endCoordinatedMutation?(resolved.repositoryID, operationID)
+    return actionResult
   }
 
   private func finishBranchResult(

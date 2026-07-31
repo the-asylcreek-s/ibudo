@@ -166,10 +166,19 @@ public actor GitRefreshCoalescer {
     var removed = false
     var completing = false
     var submissionRevision = 0
+    var activeMutationIDs: Set<GitOperationID> = []
+    var postMutationQuiet = false
+    var postMutationQuietToken = 0
     var drainWaiters: [CheckedContinuation<Void, Never>] = []
 
-    var isIdle: Bool {
-      scheduled == false && activeID == nil && pendingEffect == .none && completing == false
+    var isDrained: Bool {
+      let pendingWatcherIsHeld =
+        (activeMutationIDs.isEmpty == false || postMutationQuiet)
+        && pendingEffect.triggers == [.watcher]
+      return scheduled == false
+        && activeID == nil
+        && completing == false
+        && (pendingEffect == .none || pendingWatcherIsHeld)
     }
   }
 
@@ -236,6 +245,37 @@ public actor GitRefreshCoalescer {
       consumerReceipts: consumerReceipts,
       createdAt: createdAt
     )
+  }
+
+  public func beginMutation(
+    repositoryID: GitRepositoryID,
+    operationID: GitOperationID
+  ) {
+    let repositoryID = GitRepositoryID(root: repositoryID.root)
+    var state = states[repositoryID] ?? RepositoryState()
+    state.activeMutationIDs.insert(operationID)
+    state.postMutationQuiet = false
+    state.postMutationQuietToken += 1
+    if state.scheduled {
+      state.scheduledToken += 1
+      state.scheduled = false
+    }
+    states[repositoryID] = state
+    resumeDrainWaitersIfDrained(repositoryID)
+  }
+
+  public func endMutation(
+    repositoryID: GitRepositoryID,
+    operationID: GitOperationID
+  ) async {
+    let repositoryID = GitRepositoryID(root: repositoryID.root)
+    guard var state = states[repositoryID] else { return }
+    state.activeMutationIDs.remove(operationID)
+    states[repositoryID] = state
+    if state.activeMutationIDs.isEmpty {
+      await restartPostMutationQuiet(repositoryID)
+    }
+    resumeDrainWaitersIfDrained(repositoryID)
   }
 
   public func submit(
@@ -316,6 +356,9 @@ public actor GitRefreshCoalescer {
     state.consumerReceipts.formUnion(consumerReceipts)
     state.createdAt = min(state.createdAt ?? createdAt, createdAt)
     state.pendingReady = false
+    if effect.triggers == [.watcher], state.postMutationQuiet {
+      state.postMutationQuietToken += 1
+    }
     state.submissionRevision += 1
     let revision = state.submissionRevision
     states[repositoryID] = state
@@ -357,15 +400,7 @@ public actor GitRefreshCoalescer {
     else { return }
     current.pendingReady = true
     states[repositoryID] = current
-
-    guard current.activeID == nil, current.completing == false else { return }
-    if current.pendingEffect.triggers == [.watcher] {
-      if current.scheduled == false {
-        await schedule(repositoryID)
-      }
-    } else {
-      await promoteOrRun(repositoryID)
-    }
+    await dispatchPending(repositoryID)
   }
 
   public func removeAllDemand(repositoryID: GitRepositoryID) async {
@@ -387,6 +422,9 @@ public actor GitRefreshCoalescer {
     state.pendingReady = false
     state.consumerReceipts = []
     state.createdAt = nil
+    state.activeMutationIDs = []
+    state.postMutationQuiet = false
+    state.postMutationQuietToken += 1
     if state.activeID == nil, state.completing == false {
       states.removeValue(forKey: repositoryID)
       state.drainWaiters.forEach { $0.resume() }
@@ -399,11 +437,67 @@ public actor GitRefreshCoalescer {
   }
 
   public func drain(repositoryID: GitRepositoryID) async {
-    while let state = states[repositoryID], state.isIdle == false {
+    while let state = states[repositoryID], state.isDrained == false {
       await withCheckedContinuation { continuation in
         states[repositoryID, default: RepositoryState()].drainWaiters.append(continuation)
       }
     }
+  }
+
+  private func dispatchPending(_ repositoryID: GitRepositoryID) async {
+    guard let state = states[repositoryID],
+      state.activeID == nil,
+      state.completing == false,
+      state.pendingEffect != .none,
+      state.pendingReady
+    else { return }
+    if state.pendingEffect.triggers == [.watcher] {
+      guard state.activeMutationIDs.isEmpty, state.postMutationQuiet == false else { return }
+      if state.scheduled == false {
+        await schedule(repositoryID)
+      }
+    } else {
+      await promoteOrRun(repositoryID)
+    }
+  }
+
+  private func restartPostMutationQuiet(_ repositoryID: GitRepositoryID) async {
+    guard var state = states[repositoryID], state.activeMutationIDs.isEmpty else { return }
+    state.postMutationQuiet = true
+    state.postMutationQuietToken += 1
+    let token = state.postMutationQuietToken
+    states[repositoryID] = state
+    await schedulePostMutationQuiet(repositoryID, token: token)
+  }
+
+  private func schedulePostMutationQuiet(_ repositoryID: GitRepositoryID, token: Int) async {
+    let scheduler = scheduler
+    let delay = watcherDelay
+    await scheduler.schedule(after: delay) { [weak self] in
+      await self?.finishPostMutationQuiet(repositoryID, token: token)
+    }
+  }
+
+  private func finishPostMutationQuiet(_ repositoryID: GitRepositoryID, token: Int) async {
+    guard var state = states[repositoryID], state.postMutationQuiet,
+      state.activeMutationIDs.isEmpty
+    else { return }
+    guard state.postMutationQuietToken == token else {
+      await schedulePostMutationQuiet(repositoryID, token: state.postMutationQuietToken)
+      return
+    }
+    state.postMutationQuiet = false
+    states[repositoryID] = state
+    if state.activeID == nil,
+      state.completing == false,
+      state.pendingEffect.triggers == [.watcher],
+      state.pendingReady
+    {
+      await promoteOrRun(repositoryID)
+    } else {
+      await dispatchPending(repositoryID)
+    }
+    resumeDrainWaitersIfDrained(repositoryID)
   }
 
   private func schedule(_ repositoryID: GitRepositoryID) async {
@@ -441,7 +535,9 @@ public actor GitRefreshCoalescer {
     guard var state = states[repositoryID],
       state.activeID == nil,
       state.pendingEffect != .none,
-      state.pendingReady
+      state.pendingReady,
+      state.pendingEffect.triggers != [.watcher]
+        || (state.activeMutationIDs.isEmpty && state.postMutationQuiet == false)
     else { return }
 
     let effect = state.pendingEffect
@@ -628,16 +724,13 @@ public actor GitRefreshCoalescer {
       states[repositoryID] = state
     }
 
-    guard let current = states[repositoryID] else { return }
-    if current.pendingEffect != .none, current.pendingReady {
-      await fire(repositoryID)
-    } else if current.pendingEffect == .none {
-      resumeDrainWaitersIfIdle(repositoryID)
-    }
+    guard states[repositoryID] != nil else { return }
+    await dispatchPending(repositoryID)
+    resumeDrainWaitersIfDrained(repositoryID)
   }
 
-  private func resumeDrainWaitersIfIdle(_ repositoryID: GitRepositoryID) {
-    guard var state = states[repositoryID], state.isIdle else { return }
+  private func resumeDrainWaitersIfDrained(_ repositoryID: GitRepositoryID) {
+    guard var state = states[repositoryID], state.isDrained else { return }
     let waiters = state.drainWaiters
     state.drainWaiters.removeAll()
     states[repositoryID] = state

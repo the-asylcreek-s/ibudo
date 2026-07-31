@@ -133,6 +133,25 @@ enum GitRuntimeComposition {
     } else {
       coordinatedRefresh = nil
     }
+    let beginCoordinatedMutation: GitFocusedRepoCoordinatedMutationBoundary?
+    let endCoordinatedMutation: GitFocusedRepoCoordinatedMutationBoundary?
+    if coordinatedRefresh != nil {
+      beginCoordinatedMutation = { repositoryID, operationID in
+        await coordinatorReference.coordinator?.beginMutation(
+          repositoryID: repositoryID,
+          operationID: operationID
+        )
+      }
+      endCoordinatedMutation = { repositoryID, operationID in
+        await coordinatorReference.coordinator?.endMutation(
+          repositoryID: repositoryID,
+          operationID: operationID
+        )
+      }
+    } else {
+      beginCoordinatedMutation = nil
+      endCoordinatedMutation = nil
+    }
 
     let changesRuntimeDependencies = ChangesPaneRuntimeDependencies(
       refreshStatus: { repoRoot, operationID in
@@ -401,7 +420,9 @@ enum GitRuntimeComposition {
       recordActivity: { draft in
         _ = try? foundation.activityEventStore.append(draft)
       },
-      coordinatedRefresh: coordinatedRefresh
+      coordinatedRefresh: coordinatedRefresh,
+      beginCoordinatedMutation: beginCoordinatedMutation,
+      endCoordinatedMutation: endCoordinatedMutation
     )
     let coalescer = GitRefreshCoalescer(
       repositoryStore: repositoryStore,
@@ -497,6 +518,18 @@ enum GitRuntimeComposition {
       removeAllDemand: { repositoryID in
         await coalescer.removeAllDemand(repositoryID: repositoryID)
         await coalescer.drain(repositoryID: repositoryID)
+      },
+      beginMutationGate: { repositoryID, operationID in
+        await coalescer.beginMutation(
+          repositoryID: repositoryID,
+          operationID: operationID
+        )
+      },
+      endMutationGate: { repositoryID, operationID in
+        await coalescer.endMutation(
+          repositoryID: repositoryID,
+          operationID: operationID
+        )
       },
       diagnostics: refreshDiagnostics
     )

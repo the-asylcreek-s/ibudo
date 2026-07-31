@@ -801,7 +801,7 @@ struct GitRefreshCoalescerSwiftPMTests {
   }
 }
 
-private actor ControlledGitRefreshAcquisitions {
+actor ControlledGitRefreshAcquisitions {
   private var requests: [GitCoalescedRefreshRequest] = []
   private var continuations: [CheckedContinuation<GitRepositoryRefreshOutcome?, Never>?] = []
   private var activeCount = 0
