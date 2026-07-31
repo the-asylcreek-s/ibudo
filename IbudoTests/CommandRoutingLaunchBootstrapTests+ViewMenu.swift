@@ -104,6 +104,25 @@ extension CommandRoutingLaunchBootstrapTests {
         item, runtime: runtime.commandRoutingRuntime, context: browserContext))
   }
 
+  func testViewMenuAvailabilitySnapshotResolvesActionContextOnce() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: .defaults)
+    )
+    var contextRequestCount = 0
+
+    let availability = IbudoApp.viewMenuAvailabilitySnapshot(
+      items: AppShellViewMenuDescriptor.paneOperations,
+      runtime: runtime,
+      currentActionContext: {
+        contextRequestCount += 1
+        return ActionContextSnapshot()
+      }
+    )
+
+    XCTAssertEqual(contextRequestCount, 1)
+    XCTAssertEqual(availability.count, AppShellViewMenuDescriptor.paneOperations.count)
+  }
+
   func testBrowserViewMenuDispatchUsesTracedMenuRouteAndExactKeyboardOwner() throws {
     let copied = BrowserMenuCopiedURLs()
     let lines = InMemoryTraceLineSink()

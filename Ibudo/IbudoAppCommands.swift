@@ -200,6 +200,12 @@ import SwiftUI
 
     @ViewBuilder
     fileprivate func viewMenuCommands(availabilityRevision: Int) -> some View {
+      let availability = Self.viewMenuAvailabilitySnapshot(
+        items: AppShellViewMenuDescriptor.paneOperations,
+        runtime: runtime?.commandRoutingRuntime,
+        currentActionContext: AppShellRouteContextProvider.currentActionContext
+      )
+      let _ = availabilityRevision
       ForEach(
         Array(AppShellViewMenuDescriptor.sections.enumerated()),
         id: \.element.title
@@ -208,7 +214,7 @@ import SwiftUI
           Divider()
         }
         ForEach(section.items) { item in
-          viewMenuCommandButton(item, availabilityRevision: availabilityRevision)
+          viewMenuCommandButton(item, isAvailable: availability[item.id] == true)
         }
       }
     }
@@ -216,7 +222,7 @@ import SwiftUI
     @ViewBuilder
     fileprivate func viewMenuCommandButton(
       _ item: AppShellViewMenuDescriptor.Item,
-      availabilityRevision: Int
+      isAvailable: Bool
     ) -> some View {
       let descriptor = Self.nativeMenuShortcutDescriptor(
         for: item.request,
@@ -229,12 +235,7 @@ import SwiftUI
         })
       let buttonWithShortcut = Self.applyNativeMenuShortcut(button, descriptor: descriptor)
 
-      buttonWithShortcut.disabled(
-        !isViewMenuActionAvailable(
-          item,
-          availabilityRevision: availabilityRevision
-        )
-      )
+      buttonWithShortcut.disabled(!isAvailable)
     }
 
     fileprivate func dispatchCommandPaletteMenuAction() {
@@ -449,19 +450,22 @@ import SwiftUI
       }
     }
 
-    fileprivate func isViewMenuActionAvailable(
-      _ item: AppShellViewMenuDescriptor.Item,
-      availabilityRevision: Int
-    ) -> Bool {
-      _ = availabilityRevision
+    static func viewMenuAvailabilitySnapshot(
+      items: [AppShellViewMenuDescriptor.Item],
+      runtime: CommandRoutingRuntime?,
+      currentActionContext: () -> ActionContextSnapshot
+    ) -> [String: Bool] {
       guard let runtime else {
-        return false
+        return Dictionary(uniqueKeysWithValues: items.map { ($0.id, false) })
       }
-      let context = AppShellRouteContextProvider.currentActionContext()
-      return Self.isViewMenuActionAvailable(
-        item,
-        runtime: runtime.commandRoutingRuntime,
-        context: context
+      let context = currentActionContext()
+      return Dictionary(
+        uniqueKeysWithValues: items.map { item in
+          (
+            item.id,
+            isViewMenuActionAvailable(item, runtime: runtime, context: context)
+          )
+        }
       )
     }
 
