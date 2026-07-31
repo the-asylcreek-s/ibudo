@@ -230,6 +230,51 @@ final class GitPanelViewTests: XCTestCase {
     )
   }
 
+  func testPendingTreeCheckboxesKeepSnapshotStateWithoutRequests() throws {
+    let stagedPath = "Sources/Staged.swift"
+    let unstagedPath = "Sources/Unstaged.swift"
+    let model = GitPanelModel(
+      state: .resolved(
+        context(
+          snapshot: snapshot(
+            changedFiles: [
+              GitChangedFile(
+                path: stagedPath,
+                stagedState: .modified,
+                unstagedState: .none,
+                bucket: .staged
+              ),
+              GitChangedFile(
+                path: unstagedPath,
+                unstagedState: .modified,
+                bucket: .unstaged
+              ),
+            ]
+          )
+        )
+      ),
+      transient: GitPanelTransientState(
+        pendingRowOperations: [
+          stagedPath: .unstage,
+          unstagedPath: .stage,
+        ]
+      )
+    )
+
+    let tracked = try XCTUnwrap(model.sections.first { $0.id == "tracked" })
+    let sources = try XCTUnwrap(tracked.tree.first)
+    XCTAssertEqual(sources.checkboxState, .mixed)
+    XCTAssertNil(model.checkboxRequest(for: sources, sectionID: tracked.id))
+
+    let files = Dictionary(uniqueKeysWithValues: sources.children.map { ($0.id, $0) })
+    let staged = try XCTUnwrap(files[stagedPath])
+    XCTAssertEqual(staged.checkboxState, .checked)
+    XCTAssertNil(model.checkboxRequest(for: staged, sectionID: tracked.id))
+    let unstaged = try XCTUnwrap(files[unstagedPath])
+    XCTAssertEqual(unstaged.checkboxState, .unchecked)
+    XCTAssertNil(model.checkboxRequest(for: unstaged, sectionID: tracked.id))
+  }
+
   func testHeaderSummaryAndBulkActionsUseLatestSafeSnapshot() throws {
     let model = GitPanelModel(
       state: .resolved(

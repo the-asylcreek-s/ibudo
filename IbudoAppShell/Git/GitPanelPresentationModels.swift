@@ -19,6 +19,7 @@ struct GitPanelChangeRow: Equatable, Identifiable, Sendable {
   let status: GitFileStatus
   let statusTitle: String
   let pendingTitle: String?
+  let checkboxState: GitPanelCheckboxState
   let actionIDs: [ActionID]
   let canStage: Bool
   let canUnstage: Bool
@@ -57,6 +58,12 @@ struct GitPanelTreeNode: Equatable, Identifiable, Sendable {
     row == nil
   }
 
+  var hasPendingRows: Bool {
+    if let row {
+      return row.isPending
+    }
+    return children.contains(where: \.hasPendingRows)
+  }
 }
 
 struct GitPanelSection: Equatable, Identifiable, Sendable {

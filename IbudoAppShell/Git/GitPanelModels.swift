@@ -390,6 +390,9 @@ struct GitPanelModel: Equatable, Sendable {
   }
 
   func checkboxRequest(for node: GitPanelTreeNode, sectionID: String) -> ActionRequest? {
+    guard !node.hasPendingRows else {
+      return nil
+    }
     let fileActionID: ActionID =
       node.checkboxState == .checked
       ? "git.unstage_file"
@@ -530,7 +533,7 @@ struct GitPanelModel: Equatable, Sendable {
           title: component,
           row: row,
           children: [],
-          checkboxState: checkboxState(for: row)
+          checkboxState: row.checkboxState
         )
       }
 
@@ -555,14 +558,17 @@ struct GitPanelModel: Equatable, Sendable {
     }
   }
 
-  private static func checkboxState(for row: GitPanelChangeRow) -> GitPanelCheckboxState {
-    if row.canStage && row.canUnstage {
+  private static func checkboxState(
+    supportsStage: Bool,
+    supportsUnstage: Bool
+  ) -> GitPanelCheckboxState {
+    if supportsStage && supportsUnstage {
       return .mixed
     }
-    if row.canUnstage {
+    if supportsUnstage {
       return .checked
     }
-    if row.canStage {
+    if supportsStage {
       return .unchecked
     }
     return .unavailable
@@ -590,8 +596,10 @@ struct GitPanelModel: Equatable, Sendable {
     pending: GitPanelPendingRowOperation?
   ) -> GitPanelChangeRow {
     let pendingTitle = pending.map { $0 == .stage ? "Staging" : "Unstaging" }
-    let canStage = pending == nil && !isUnresolvedConflict(file) && stageable(file)
-    let canUnstage = pending == nil && !isUnresolvedConflict(file) && unstageable(file)
+    let supportsStage = !isUnresolvedConflict(file) && stageable(file)
+    let supportsUnstage = !isUnresolvedConflict(file) && unstageable(file)
+    let canStage = pending == nil && supportsStage
+    let canUnstage = pending == nil && supportsUnstage
     var actions: [ActionID] = []
     if canUnstage {
       actions.append("git.unstage_file")
@@ -607,6 +615,10 @@ struct GitPanelModel: Equatable, Sendable {
       status: file.status,
       statusTitle: statusTitle(for: file),
       pendingTitle: pendingTitle,
+      checkboxState: checkboxState(
+        supportsStage: supportsStage,
+        supportsUnstage: supportsUnstage
+      ),
       actionIDs: actions,
       canStage: canStage,
       canUnstage: canUnstage

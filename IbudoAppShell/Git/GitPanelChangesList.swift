@@ -300,6 +300,7 @@ private struct GitPanelCheckbox: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .disabled(request == nil)
     .accessibilityLabel(state == .checked ? "Unstage \(title)" : "Stage \(title)")
     .pointingHandCursor()
   }

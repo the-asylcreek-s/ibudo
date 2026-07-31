@@ -222,6 +222,7 @@ final class GitPanelVisibleTreeProjectionTests: XCTestCase {
       status: .modified,
       statusTitle: "Unstaged",
       pendingTitle: nil,
+      checkboxState: .unchecked,
       actionIDs: ["git.stage_file"],
       canStage: true,
       canUnstage: false
