@@ -116,6 +116,7 @@ struct GitBranchPickerModel: Sendable, Equatable {
   let state: GitBranchPickerProjectionState
   let failure: GitPanelInlineFailure?
   let mutationsEnabled: Bool
+  let isRefreshing: Bool
 
   init(
     state panelState: GitFocusedRepoPanelState,
@@ -142,6 +143,9 @@ struct GitBranchPickerModel: Sendable, Equatable {
     status = snapshot?.branch ?? GitBranchSnapshot()
     failure = transient.branchInlineNotification
     mutationsEnabled = context != nil && !transient.isBranchMutationPending
+    isRefreshing =
+      transient.branchRefreshPhase == .loading
+      || transient.branchRefreshPhase == .revalidating
     let branches = snapshot?.branches ?? []
     rows = Self.projectRows(
       branches,
@@ -155,6 +159,32 @@ struct GitBranchPickerModel: Sendable, Equatable {
       branches: branches,
       transient: transient
     )
+  }
+
+  var refreshRequest: ActionRequest? {
+    guard identity != nil, mutationsEnabled, !isRefreshing else { return nil }
+    return ActionRequest(id: "git.refresh")
+  }
+
+  var listMessage: String? {
+    switch state {
+    case .firstLoad:
+      "Loading branches…"
+    case .noLocalBranches:
+      "No local branches"
+    case .noRemoteBranches:
+      "No remote branches"
+    case .detached:
+      "Detached HEAD"
+    case .repositoryUnavailable:
+      "Repository unavailable"
+    case .remoteUnavailable:
+      "Remote branches unavailable"
+    case .retainedFailure:
+      failure == nil ? "Could not refresh branches." : nil
+    case .revalidating, .pendingMutation, .ready:
+      nil
+    }
   }
 
   func filteredRows(query: String) -> [GitBranchPickerRow] {
@@ -594,15 +624,31 @@ struct GitBranchPicker: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      Text("Branches")
-        .font(AppChromeStyle.titleFont(size: 12))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(AppChromeStyle.innerPadding)
+      HStack(spacing: 8) {
+        Text("Branches")
+          .font(AppChromeStyle.titleFont(size: 12))
+
+        Spacer(minLength: 0)
+
+        Button(action: refreshBranches) {
+          Image(systemName: "arrow.clockwise")
+            .symbolEffect(.rotate, isActive: model.isRefreshing)
+            .frame(width: 20, height: 20)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(AppChromeStyle.secondaryText)
+        .disabled(model.refreshRequest == nil)
+        .help("Refresh branches")
+        .accessibilityLabel("Refresh branches")
+        .pointingHandCursor()
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(AppChromeStyle.innerPadding)
 
       ScrollView {
         LazyVStack(spacing: 2) {
-          if let stateMessage {
-            Text(stateMessage)
+          if let listMessage = model.listMessage {
+            Text(listMessage)
               .font(AppChromeStyle.bodyFont(size: 11))
               .foregroundStyle(AppChromeStyle.secondaryText)
               .frame(maxWidth: .infinity, alignment: .leading)
@@ -702,6 +748,27 @@ struct GitBranchPicker: View {
     }
   }
 
+  private func refreshBranches() {
+    guard
+      let request = model.refreshRequest,
+      model.identity == session.identity
+    else {
+      return
+    }
+    feedback = nil
+    dispatch(request, session.context, session.focusOrigin) { result in
+      guard model.identity == session.identity else {
+        close()
+        return
+      }
+      feedback =
+        GitBranchPickerCompletionResolution.resolve(
+          request: request,
+          result: result
+        ).feedback
+    }
+  }
+
   private func moveSelection(by offset: Int) {
     keyboardSelection.move(by: offset, rows: model.filteredRows(query: query))
   }
@@ -765,30 +832,6 @@ struct GitBranchPicker: View {
     return model.state == .repositoryUnavailable || model.state == .remoteUnavailable
   }
 
-  private var stateMessage: String? {
-    switch model.state {
-    case .firstLoad:
-      "Loading branches…"
-    case .noLocalBranches:
-      "No local branches"
-    case .noRemoteBranches:
-      "No remote branches"
-    case .detached:
-      "Detached HEAD"
-    case .revalidating:
-      "Refreshing branches…"
-    case .pendingMutation:
-      "Updating branch…"
-    case .repositoryUnavailable:
-      "Repository unavailable"
-    case .remoteUnavailable:
-      "Remote branches unavailable"
-    case .retainedFailure:
-      model.failure == nil ? "Could not refresh branches." : nil
-    case .ready:
-      nil
-    }
-  }
 }
 
 private struct GitBranchPickerRowView: View {

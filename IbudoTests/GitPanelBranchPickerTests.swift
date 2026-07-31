@@ -335,6 +335,64 @@ final class GitPanelBranchPickerTests: XCTestCase {
     XCTAssertEqual(GitBranchPickerLayout.maximumListHeight(availableHeight: 300), 180)
   }
 
+  func testRefreshControlTracksBranchRefreshAndMutationAvailability() throws {
+    let context = pickerContext(
+      branch: GitBranchSnapshot(currentName: "main"),
+      branches: [try pickerBranch("refs/heads/main", "main", .local, current: true)]
+    )
+    let ready = GitBranchPickerModel(state: .resolved(context))
+    XCTAssertFalse(ready.isRefreshing)
+    XCTAssertEqual(ready.refreshRequest, ActionRequest(id: "git.refresh"))
+
+    let revalidating = GitBranchPickerModel(
+      state: .resolved(context),
+      transient: GitPanelTransientState(branchRefreshPhase: .revalidating)
+    )
+    XCTAssertTrue(revalidating.isRefreshing)
+    XCTAssertNil(revalidating.refreshRequest)
+
+    let pendingMutation = GitBranchPickerModel(
+      state: .resolved(context),
+      transient: GitPanelTransientState(isBranchMutationPending: true)
+    )
+    XCTAssertFalse(pendingMutation.isRefreshing)
+    XCTAssertNil(pendingMutation.refreshRequest)
+
+    let workingTreeRevalidating = GitBranchPickerModel(
+      state: .resolved(context),
+      transient: GitPanelTransientState(workingTreeRefreshPhase: .revalidating)
+    )
+    XCTAssertFalse(workingTreeRevalidating.isRefreshing)
+    XCTAssertEqual(
+      workingTreeRevalidating.refreshRequest,
+      ActionRequest(id: "git.refresh")
+    )
+  }
+
+  func testMutationAndRevalidationStatesDoNotAddListMessages() throws {
+    let context = pickerContext(
+      branch: GitBranchSnapshot(currentName: "main"),
+      branches: [try pickerBranch("refs/heads/main", "main", .local, current: true)]
+    )
+    let pendingMutation = GitBranchPickerModel(
+      state: .resolved(context),
+      transient: GitPanelTransientState(isBranchMutationPending: true)
+    )
+    XCTAssertNil(pendingMutation.listMessage)
+
+    let revalidating = GitBranchPickerModel(
+      state: .resolved(context),
+      transient: GitPanelTransientState(branchRefreshPhase: .revalidating)
+    )
+    XCTAssertNil(revalidating.listMessage)
+
+    let firstLoad = GitBranchPickerModel(
+      state: .resolved(pickerContext(branch: GitBranchSnapshot(), branches: [])),
+      transient: GitPanelTransientState(branchRefreshPhase: .loading)
+    )
+    XCTAssertEqual(firstLoad.listMessage, "Loading branches…")
+  }
+
   func testCompletionResolutionWaitsForActualOutcomeAndRetainsDeleteOrFailure() {
     let switchRequest = ActionRequest(id: "git.switch_branch")
     XCTAssertEqual(
