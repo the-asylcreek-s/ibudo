@@ -82,6 +82,8 @@ struct RuntimeLaunchInputs {
   }
 
   struct Git {
+    let githubPersistence: GitHubPersistenceAdapter
+    let githubCommandRunner: any GitHubCommandRunning
     let focusedRepoResolver: GitFocusedRepoRuntimeResolver?
     let repositoryCacheLookup: GitFocusedRepoRuntimeCacheLookup?
     let repositoryRefresh: GitFocusedRepoRuntimeRefresher?
@@ -102,6 +104,8 @@ struct RuntimeLaunchInputs {
     let mutationService: GitRepositoryMutationService?
 
     init(
+      _ configuration: ConfigurationBootstrapResult?, _ database: AppDatabase,
+      githubCommandRunner: any GitHubCommandRunning = GitHubProcessCommandRunner(),
       focusedRepoResolver: GitFocusedRepoRuntimeResolver?,
       repositoryCacheLookup: GitFocusedRepoRuntimeCacheLookup?,
       repositoryRefresh: GitFocusedRepoRuntimeRefresher?,
@@ -121,6 +125,8 @@ struct RuntimeLaunchInputs {
       stashMutationService: GitStashMutationService? = nil,
       mutationService: GitRepositoryMutationService? = nil
     ) {
+      self.githubPersistence = GitHubRuntimePersistenceComposition.make(configuration, database)
+      self.githubCommandRunner = githubCommandRunner
       self.focusedRepoResolver = focusedRepoResolver
       self.repositoryCacheLookup = repositoryCacheLookup
       self.repositoryRefresh = repositoryRefresh

@@ -1,0 +1,320 @@
+import IbudoCommands
+import IbudoCore
+
+public enum GitPanelPullRequestAccess: Equatable, Sendable {
+  case loading
+  case ready
+  case executableMissing
+  case repositoryUnresolved
+  case repositoryAmbiguous
+  case authenticationRequired
+  case remoteUnavailable
+}
+
+public enum GitPanelPullRequestSlice<Value: Equatable & Sendable>: Equatable, Sendable {
+  case loading(Value?)
+  case accepted(Value)
+  case stale(Value)
+  case failed
+  case failedRetaining(Value)
+
+  var value: Value? {
+    switch self {
+    case .loading(let value): value
+    case .accepted(let value): value
+    case .stale(let value): value
+    case .failed: nil
+    case .failedRetaining(let value): value
+    }
+  }
+}
+
+public struct GitPanelPullRequestsProjection: Equatable, Sendable {
+  public let access: GitPanelPullRequestAccess
+  public let repositoryTargetID: String?
+  public let currentTargetID: String?
+  public let rowTargetIDs: [GitHubPullRequestID: String]
+  public let defaultBaseRefName: String?
+  public let selectedFilter: GitHubPullRequestFilter
+  public let current: GitPanelPullRequestSlice<GitHubPullRequestSummary?>
+  public let list: GitPanelPullRequestSlice<[GitHubPullRequestSummary]>
+  public let checks: [GitHubPullRequestID: GitHubCheckSummary]
+  public let staleCheckIDs: Set<GitHubPullRequestID>
+  public let failedCheckIDs: Set<GitHubPullRequestID>
+  public let mutationEligibleIDs: Set<GitHubPullRequestID>
+  public let mergeEligibleIDs: Set<GitHubPullRequestID>
+  public let createEligible: Bool
+  public let requiresRemoteSelection: Bool
+  public let operationOwnership: GitHubOperationOwnership?
+
+  public init(
+    access: GitPanelPullRequestAccess,
+    repositoryTargetID: String? = nil,
+    currentTargetID: String? = nil,
+    rowTargetIDs: [GitHubPullRequestID: String] = [:],
+    defaultBaseRefName: String? = nil,
+    selectedFilter: GitHubPullRequestFilter = .initial,
+    current: GitPanelPullRequestSlice<GitHubPullRequestSummary?> = .loading(nil),
+    list: GitPanelPullRequestSlice<[GitHubPullRequestSummary]> = .loading(nil),
+    checks: [GitHubPullRequestID: GitHubCheckSummary] = [:],
+    staleCheckIDs: Set<GitHubPullRequestID> = [],
+    failedCheckIDs: Set<GitHubPullRequestID> = [],
+    mutationEligibleIDs: Set<GitHubPullRequestID>? = nil,
+    mergeEligibleIDs: Set<GitHubPullRequestID>? = nil,
+    createEligible: Bool? = nil,
+    requiresRemoteSelection: Bool = false,
+    operationOwnership: GitHubOperationOwnership? = nil
+  ) {
+    self.access = access
+    self.repositoryTargetID = repositoryTargetID
+    self.currentTargetID = currentTargetID
+    self.rowTargetIDs = rowTargetIDs
+    self.defaultBaseRefName = defaultBaseRefName
+    self.selectedFilter = selectedFilter
+    self.current = current
+    self.list = list
+    self.checks = checks
+    self.staleCheckIDs = staleCheckIDs
+    self.failedCheckIDs = failedCheckIDs
+    let rowIDs = Set(rowTargetIDs.keys).union(
+      current.value.flatMap { $0 }.map { [$0.id] } ?? [])
+    self.mutationEligibleIDs = mutationEligibleIDs ?? rowIDs
+    self.mergeEligibleIDs = mergeEligibleIDs ?? rowIDs
+    self.createEligible = createEligible ?? current.isAcceptedNoCurrent
+    self.requiresRemoteSelection = requiresRemoteSelection
+    self.operationOwnership = operationOwnership
+  }
+}
+
+struct GitPanelPullRequestRow: Equatable, Identifiable, Sendable {
+  let summary: GitHubPullRequestSummary
+  let targetID: String?
+  let checks: GitHubCheckSummary?
+  let isCurrent: Bool
+  let checksAreStale: Bool
+  let checksFailed: Bool
+  let mutationsAllowed: Bool
+  let mergeAllowed: Bool
+
+  var id: GitHubPullRequestID { summary.id }
+  var numberTitle: String { "#\(summary.id.number)" }
+  var title: String { summary.title }
+  var stateTitle: String {
+    if summary.isDraft { return "Draft" }
+    return summary.state.rawValue.capitalized
+  }
+  var baseTitle: String { summary.baseRefName }
+  var headTitle: String {
+    let repository = summary.headRepositoryID?.nameWithOwner ?? "deleted fork"
+    return "\(repository):\(summary.headRefName)"
+  }
+  var mergeabilityTitle: String { summary.mergeability.rawValue.capitalized }
+  var checkStatus: GitHubCheckOverallStatus {
+    checksAreStale || checksFailed ? .unknown : checks?.overallStatus ?? .unknown
+  }
+  var checkStatusTitle: String {
+    if checksFailed { return "Checks unavailable" }
+    if checksAreStale { return "Checks stale" }
+    return switch checkStatus {
+    case .noChecks: "No checks"
+    case .failing: "Failing"
+    case .pending: "Pending"
+    case .unknown: "Unknown"
+    case .cancelled: "Cancelled"
+    case .skipping: "Skipping"
+    case .passing: "Passing"
+    }
+  }
+  var checkCountsTitle: String? {
+    guard let counts = checks?.counts else { return nil }
+    let parts = [
+      (counts.pass, "passed"),
+      (counts.fail, "failed"),
+      (counts.pending, "pending"),
+      (counts.skipping, "skipped"),
+      (counts.cancelled, "cancelled"),
+      (counts.unknown, "unknown"),
+    ].compactMap { count, label in count == 0 ? nil : "\(count) \(label)" }
+    return parts.isEmpty ? nil : parts.joined(separator: " · ")
+  }
+  var unavailableReason: String? {
+    summary.headRepositoryID == nil
+      ? "The head repository is no longer available."
+      : nil
+  }
+  var actionIDs: [ActionID] {
+    guard targetID != nil else { return [] }
+    return ["github.open_pull_request"] + contextActionIDs
+  }
+
+  var contextActionIDs: [ActionID] {
+    guard targetID != nil, summary.state == .open, mutationsAllowed else { return [] }
+    var ids: [ActionID] = []
+    if !isCurrent, summary.headRepositoryID != nil {
+      ids.append("github.checkout_pull_request")
+    }
+    ids.append("github.close_pull_request")
+    if !summary.isDraft, summary.headRepositoryID != nil, mergeAllowed {
+      ids.append("github.open_merge_pull_request_modal")
+    }
+    return ids
+  }
+
+  func accessibilityIdentifier(for actionID: ActionID) -> String {
+    let prefix =
+      isCurrent
+      ? "github-current-pull-request"
+      : "github-pull-request-row-\(id.number)"
+    let action =
+      switch actionID.rawValue {
+      case "github.checkout_pull_request": "checkout"
+      case "github.close_pull_request": "close"
+      case "github.open_merge_pull_request_modal": "merge"
+      default: "open"
+      }
+    return "\(prefix)-\(action)"
+  }
+}
+
+struct GitPanelPullRequestModel: Equatable, Sendable {
+  let access: GitPanelPullRequestAccess
+  let repositoryTargetID: String?
+  let selectedFilter: GitHubPullRequestFilter
+  let current: GitPanelPullRequestRow?
+  let rows: [GitPanelPullRequestRow]
+  let statusMessage: String?
+  let currentMessage: String?
+  let listMessage: String?
+  let operationMessage: String?
+  let operationOwnership: GitHubOperationOwnership?
+  let showsCreate: Bool
+  let createButtonTitle: String
+
+  init(projection: GitPanelPullRequestsProjection, isAttached: Bool) {
+    access = projection.access
+    repositoryTargetID = projection.repositoryTargetID
+    selectedFilter = projection.selectedFilter
+    current = projection.current.value.flatMap { $0 }.map {
+      GitPanelPullRequestRow(
+        summary: $0, targetID: projection.currentTargetID,
+        checks: projection.checks[$0.id], isCurrent: true,
+        checksAreStale: projection.staleCheckIDs.contains($0.id),
+        checksFailed: projection.failedCheckIDs.contains($0.id),
+        mutationsAllowed: projection.mutationEligibleIDs.contains($0.id),
+        mergeAllowed: projection.mergeEligibleIDs.contains($0.id))
+    }
+    let currentID = projection.current.value.flatMap { $0 }?.id
+    rows = Array((projection.list.value ?? []).prefix(30)).map {
+      GitPanelPullRequestRow(
+        summary: $0, targetID: projection.rowTargetIDs[$0.id],
+        checks: projection.checks[$0.id], isCurrent: $0.id == currentID,
+        checksAreStale: projection.staleCheckIDs.contains($0.id),
+        checksFailed: projection.failedCheckIDs.contains($0.id),
+        mutationsAllowed: projection.mutationEligibleIDs.contains($0.id),
+        mergeAllowed: projection.mergeEligibleIDs.contains($0.id))
+    }
+    statusMessage = Self.status(access: projection.access)
+    currentMessage = Self.currentMessage(
+      slice: projection.current, current: current, isAttached: isAttached,
+      requiresRemoteSelection: projection.requiresRemoteSelection)
+    listMessage = Self.listMessage(projection.list)
+    operationMessage = projection.operationOwnership.map {
+      switch $0.state {
+      case .active: "GitHub operation in progress…"
+      case .persistingUnresolved, .deletingUnresolved: "Saving GitHub operation recovery…"
+      case .unresolved: "GitHub operation outcome is unresolved. Sync to recover."
+      case .applied: "GitHub operation applied."
+      case .notApplied: "GitHub operation was not applied."
+      }
+    }
+    operationOwnership = projection.operationOwnership
+    showsCreate =
+      isAttached && projection.access == .ready
+      && projection.repositoryTargetID != nil
+      && (projection.createEligible || projection.requiresRemoteSelection)
+      && projection.operationOwnership?.excludesMutations != true
+    createButtonTitle = projection.requiresRemoteSelection ? "Select Remote" : "Create PR"
+  }
+
+  var createRequest: ActionRequest? {
+    guard showsCreate, let repositoryTargetID else { return nil }
+    return ActionRequest(
+      id: "github.open_create_pull_request_modal",
+      payload: ["target_id": .string(repositoryTargetID)])
+  }
+
+  var syncRequest: ActionRequest? {
+    guard let repositoryTargetID,
+      operationOwnership.map({ $0.state == .unresolved }) ?? true
+    else { return nil }
+    return ActionRequest(
+      id: "github.refresh_pull_requests",
+      payload: ["target_id": .string(repositoryTargetID)])
+  }
+
+  func filterRequest(_ filter: GitHubPullRequestFilter) -> ActionRequest? {
+    guard let repositoryTargetID else { return nil }
+    return ActionRequest(
+      id: "github.refresh_pull_requests",
+      payload: [
+        "target_id": .string(repositoryTargetID),
+        "filter": .string(filter.rawValue),
+      ])
+  }
+
+  func request(for row: GitPanelPullRequestRow, actionID: ActionID) -> ActionRequest? {
+    guard row.actionIDs.contains(actionID), let targetID = row.targetID else { return nil }
+    return ActionRequest(id: actionID, payload: ["target_id": .string(targetID)])
+  }
+
+  private static func status(access: GitPanelPullRequestAccess) -> String? {
+    switch access {
+    case .loading: "Loading pull requests…"
+    case .ready: nil
+    case .executableMissing: "GitHub CLI is not installed."
+    case .repositoryUnresolved: "GitHub repository could not be resolved."
+    case .repositoryAmbiguous: "Choose a default repository with gh repo set-default."
+    case .authenticationRequired: "GitHub authentication is required."
+    case .remoteUnavailable: "Pull requests are unavailable for remote Git contexts."
+    }
+  }
+
+  private static func currentMessage(
+    slice: GitPanelPullRequestSlice<GitHubPullRequestSummary?>,
+    current: GitPanelPullRequestRow?, isAttached: Bool,
+    requiresRemoteSelection: Bool
+  ) -> String? {
+    guard isAttached else { return "Detached HEAD. Create Pull Request is unavailable." }
+    if requiresRemoteSelection {
+      return "Select a remote to check the current branch for a pull request."
+    }
+    switch slice {
+    case .loading:
+      return current == nil ? "Loading current pull request…" : "Refreshing current pull request…"
+    case .accepted: return current == nil ? "No pull request for the current branch." : nil
+    case .stale: return "Showing cached current pull request data."
+    case .failed: return "Current pull request refresh failed."
+    case .failedRetaining: return "Current pull request refresh failed. Showing retained data."
+    }
+  }
+
+  private static func listMessage(
+    _ slice: GitPanelPullRequestSlice<[GitHubPullRequestSummary]>
+  ) -> String? {
+    switch slice {
+    case .loading(let rows):
+      return rows?.isEmpty == false ? "Refreshing pull requests…" : "Loading pull requests…"
+    case .accepted(let rows): return rows.isEmpty ? "No pull requests." : nil
+    case .stale: return "Showing cached pull request data."
+    case .failed: return "Pull request refresh failed."
+    case .failedRetaining: return "Pull request refresh failed. Showing retained data."
+    }
+  }
+}
+
+extension GitPanelPullRequestSlice where Value == GitHubPullRequestSummary? {
+  fileprivate var isAcceptedNoCurrent: Bool {
+    guard case .accepted(let value) = self else { return false }
+    return value == nil
+  }
+}

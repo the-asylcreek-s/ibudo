@@ -85,6 +85,7 @@ extension CommandRoutingLaunchBootstrap {
         tmuxActions: makeTmuxActions(),
         gitActions: makeGitActions(),
         gitBranchActions: makeGitBranchActions(),
+        gitHubActions: makeGitHubActions(),
         changesPaneActions: makeChangesPaneActions(),
         sessionRestoreDiagnosticActions: makeSessionRestoreDiagnosticActions(),
         snippetActions: dependencies.earlyHandlers.snippetActions
@@ -597,6 +598,72 @@ extension CommandRoutingLaunchBootstrap {
           )
         }
       )
+    }
+
+    private func makeGitHubActions() -> GitHubActionHandlers {
+      let runtimeReference = foundation.runtimeReference
+      return GitHubActionHandlers(
+        availability: { request, context in
+          guard Thread.isMainThread else {
+            return .unavailable(GitHubActionHandlers.unavailableRuntime())
+          }
+          return MainActor.assumeIsolated {
+            runtimeReference.runtime?.gitHubWorkflowCoordinator.availability(
+              request, context: context)
+              ?? .unavailable(GitHubActionHandlers.unavailableRuntime())
+          }
+        },
+        refreshPullRequests: { targetID, filter, _ in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitHubActionHandlers.unavailableRuntime())
+          }
+          return await runtime.gitHubWorkflowCoordinator.refresh(
+            targetID: targetID, filter: filter)
+        },
+        openCreatePullRequestModal: { targetID, context in
+          runtimeReference.runtime?.gitHubWorkflowCoordinator.openCreatePullRequest(
+            targetID: targetID, context: context)
+            ?? .unavailable(GitHubActionHandlers.unavailableRuntime())
+        },
+        createPullRequest: { targetID, formID, _ in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitHubActionHandlers.unavailableRuntime())
+          }
+          return await runtime.gitHubWorkflowCoordinator.createPullRequest(
+            targetID: targetID, formID: formID)
+        },
+        openPullRequest: { targetID, _ in
+          runtimeReference.runtime?.gitHubWorkflowCoordinator.openPullRequest(
+            targetID: targetID)
+            ?? .unavailable(GitHubActionHandlers.unavailableRuntime())
+        },
+        checkoutPullRequest: { targetID, confirmation, context in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitHubActionHandlers.unavailableRuntime())
+          }
+          return await runtime.gitHubWorkflowCoordinator.checkoutPullRequest(
+            targetID: targetID, confirmation: confirmation, context: context)
+        },
+        closePullRequest: { targetID, confirmation, context in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitHubActionHandlers.unavailableRuntime())
+          }
+          return await runtime.gitHubWorkflowCoordinator.closePullRequest(
+            targetID: targetID, confirmation: confirmation, context: context)
+        },
+        openMergePullRequestModal: { targetID, context in
+          runtimeReference.runtime?.gitHubWorkflowCoordinator.openMergePullRequest(
+            targetID: targetID, context: context)
+            ?? .unavailable(GitHubActionHandlers.unavailableRuntime())
+        },
+        mergePullRequest: { targetID, formID, confirmation, context in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitHubActionHandlers.unavailableRuntime())
+          }
+          return await runtime.gitHubWorkflowCoordinator.mergePullRequest(
+            targetID: targetID, formID: formID, confirmation: confirmation,
+            context: context)
+        })
     }
 
     private func makeChangesPaneActions() -> ChangesPaneActionHandlers {

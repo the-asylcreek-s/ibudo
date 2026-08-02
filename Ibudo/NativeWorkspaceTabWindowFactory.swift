@@ -112,6 +112,7 @@ func nativeWorkspaceTabGitPanelTransientState(
     return GitPanelTransientState()
   }
   let repositoryModel = model.repositoryModel
+  let pullRequestsProjection = nativeGitHubPullRequestsProjection(model)
   let workingTree = model.state.resolvedContext?.snapshot?.workingTree
   let stashCreateTargetAvailability = Dictionary(
     uniqueKeysWithValues: GitStashCreateTarget.allCases.map { target in
@@ -182,8 +183,134 @@ func nativeWorkspaceTabGitPanelTransientState(
         message: $0.message,
         recovery: $0.recovery
       )
-    }
+    },
+    pullRequestsProjection: pullRequestsProjection
   )
+}
+
+@MainActor
+func nativeGitHubPullRequestsProjection(
+  _ model: GitFocusedRepoRuntimeModel
+) -> GitPanelPullRequestsProjection {
+  let projection = model.gitHubProjection
+  let repository = projection.repository
+  let access: GitPanelPullRequestAccess
+  if case .unavailable(let unavailable) = model.state,
+    unavailable.reason == .remoteGitUnavailable
+  {
+    access = .remoteUnavailable
+  } else if let failure = projection.accessFailure ?? repository?.metadata.lastError {
+    access = gitHubPullRequestAccess(failure)
+  } else {
+    access = repository == nil ? .loading : .ready
+  }
+  let selectedFilter = repository?.selectedFilter ?? .initial
+  let current = repository.map { gitHubCurrentSlice($0.current) } ?? .loading(nil)
+  let list =
+    repository.flatMap { $0.lists[selectedFilter] }.map(gitHubListSlice)
+    ?? .loading(nil)
+  let checks = Dictionary(
+    uniqueKeysWithValues: (repository?.checks ?? [:]).compactMap {
+      id, projection in projection.value.map { (id, $0) }
+    })
+  let staleCheckIDs = Set(
+    (repository?.checks ?? [:]).compactMap { id, value in
+      value.freshness == .stale || value.source != .runtime ? id : nil
+    })
+  let failedCheckIDs = Set(
+    (repository?.checks ?? [:]).compactMap { id, value in
+      value.lastError != nil || value.refreshState == .failedRetainingData ? id : nil
+    })
+  var authority: [GitHubPullRequestID: Bool] = [:]
+  if let repository {
+    let currentAccepted = gitHubRuntimeAuthorityIsFresh(repository.current)
+    if let id = repository.current.value.flatMap({ $0 })?.id {
+      authority[id] = currentAccepted
+    }
+    let list = repository.lists[selectedFilter]
+    let listAccepted = list.map(gitHubRuntimeAuthorityIsFresh) ?? false
+    for summary in list?.value ?? [] {
+      authority[summary.id] = (authority[summary.id] ?? false) || listAccepted
+    }
+  }
+  let mutationsBlocked = projection.operationOwnership?.excludesMutations == true
+  let mutationEligibleIDs = Set(
+    authority.compactMap { id, accepted in
+      accepted && !mutationsBlocked ? id : nil
+    })
+  let mergeEligibleIDs = Set(
+    mutationEligibleIDs.filter { id in
+      guard let value = repository?.checks[id] else { return false }
+      return gitHubRuntimeAuthorityIsFresh(value)
+    })
+  let createEligible =
+    repository.map {
+      gitHubRuntimeAuthorityIsFresh($0.metadata)
+        && gitHubRuntimeAuthorityIsFresh($0.current)
+        && $0.current.value != nil && $0.current.value! == nil
+        && !mutationsBlocked
+    } ?? false
+  return GitPanelPullRequestsProjection(
+    access: access, repositoryTargetID: projection.repositoryTargetID,
+    currentTargetID: projection.currentPullRequestTargetID,
+    rowTargetIDs: projection.pullRequestTargetIDs,
+    defaultBaseRefName: repository?.metadata.value?.defaultBranch,
+    selectedFilter: selectedFilter, current: current, list: list,
+    checks: checks, staleCheckIDs: staleCheckIDs, failedCheckIDs: failedCheckIDs,
+    mutationEligibleIDs: mutationEligibleIDs, mergeEligibleIDs: mergeEligibleIDs,
+    createEligible: createEligible,
+    requiresRemoteSelection: projection.requiresRemoteSelection,
+    operationOwnership: projection.operationOwnership)
+}
+
+private func gitHubPullRequestAccess(_ failure: GitHubFailureClass)
+  -> GitPanelPullRequestAccess
+{
+  switch failure {
+  case .executableMissing: .executableMissing
+  case .repositoryAmbiguous: .repositoryAmbiguous
+  case .authenticationRequired: .authenticationRequired
+  default: .repositoryUnresolved
+  }
+}
+
+private func gitHubCurrentSlice(
+  _ projection: GitHubProjection<GitHubPullRequestSummary?>
+) -> GitPanelPullRequestSlice<GitHubPullRequestSummary?> {
+  switch projection.refreshState {
+  case .accepted:
+    projection.freshness == .stale
+      ? .stale(projection.value ?? nil) : .accepted(projection.value ?? nil)
+  case .failedRetainingData:
+    if let value = projection.value, let summary = value {
+      .failedRetaining(.some(summary))
+    } else {
+      .failed
+    }
+  case .pending: .loading(projection.value ?? nil)
+  case .idle: .loading(projection.value ?? nil)
+  }
+}
+
+private func gitHubListSlice(
+  _ projection: GitHubProjection<[GitHubPullRequestSummary]>
+) -> GitPanelPullRequestSlice<[GitHubPullRequestSummary]> {
+  switch projection.refreshState {
+  case .accepted:
+    projection.freshness == .stale
+      ? .stale(projection.value ?? []) : .accepted(projection.value ?? [])
+  case .failedRetainingData:
+    if let value = projection.value { .failedRetaining(value) } else { .failed }
+  case .pending: .loading(projection.value)
+  case .idle: .loading(projection.value)
+  }
+}
+
+func gitHubRuntimeAuthorityIsFresh<Value>(
+  _ projection: GitHubProjection<Value>
+) -> Bool {
+  projection.refreshState == .accepted && projection.lastError == nil
+    && projection.freshness == .fresh && projection.source == .runtime
 }
 
 func gitPanelRefreshPhase(
@@ -466,6 +593,18 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
             anchor,
             context: context
           )
+        case .selectPullRequestFilter(let filter):
+          guard
+            let targetID = request.runtime.gitFocusedRepoRuntimeStore
+              .currentActionGitHubProjection(context: context)?.repositoryTargetID
+          else { break }
+          _ = dispatchWorkspaceTabAction(
+            ActionRequest(
+              id: "github.refresh_pull_requests",
+              payload: [
+                "target_id": .string(targetID),
+                "filter": .string(filter.rawValue),
+              ]))
         }
         request.workspaceTabActionContextProjection?.refresh()
       },

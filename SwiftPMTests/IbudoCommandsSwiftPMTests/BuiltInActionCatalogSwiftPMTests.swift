@@ -54,6 +54,18 @@ struct BuiltInActionCatalogSwiftPMTests {
     expectTrue(registeredActionIDs.contains("git.pop_stash"))
     expectTrue(registeredActionIDs.contains("git.drop_stash"))
     for actionID in [
+      "github.refresh_pull_requests",
+      "github.open_create_pull_request_modal",
+      "github.create_pull_request",
+      "github.open_pull_request",
+      "github.checkout_pull_request",
+      "github.close_pull_request",
+      "github.open_merge_pull_request_modal",
+      "github.merge_pull_request",
+    ] {
+      expectTrue(registeredActionIDs.contains(ActionID(actionID)))
+    }
+    for actionID in [
       "git.changes.refresh",
       "git.changes.select_file",
       "git.changes.mode_unstaged",

@@ -1,0 +1,171 @@
+import Foundation
+import IbudoCore
+import IbudoServices
+import Testing
+
+@Suite("GitHubMergePullRequestSwiftPMTests")
+struct GitHubMergePullRequestSwiftPMTests {
+  @Test
+  func confirmationBindsPresentationChecksAuthorityConsequenceAndCleanup() async throws {
+    let fixture = try GitHubMutationFixture()
+    let binding = try fixture.mergeBinding()
+    let authority = GitHubMutationConfirmationAuthority()
+    let token = await authority.issue(.merge(binding))
+
+    #expect(await authority.consume(token, matching: .merge(binding)) == .authorized)
+    #expect(await authority.consume(token, matching: .merge(binding)) == .replayed)
+  }
+
+  @Test
+  func ordinaryRequestUsesExactlyOneStrategyAndMatchHeadWithoutAdmin() throws {
+    let fixture = try GitHubMutationFixture()
+    let service = GitHubService(commandRunner: RecordingGitHubRunner([]))
+    let request = service.mergeRequest(
+      repository: fixture.repository, number: 7, headObjectID: fixture.headOID,
+      authorization: .ordinary(.squash), currentDirectory: "/repo")
+
+    #expect(request.arguments == [
+      "pr", "merge", "7", "--repo", "acme/widgets",
+      "--match-head-commit", fixture.headOID.rawValue, "--squash",
+    ])
+    #expect(!request.arguments.contains("--admin"))
+  }
+
+  @Test(arguments: [
+    GitHubCheckOverallStatus.failing, .pending, .unknown, .cancelled, .skipping,
+  ])
+  func ordinaryImmediatePolicyRejectsNonconclusiveChecks(_ status: GitHubCheckOverallStatus)
+    throws
+  {
+    let fixture = try GitHubMutationFixture()
+    let detail = try fixture.detail(checkStatus: status)
+    let authority = try fixture.ordinaryAuthority()
+    #expect(GitHubPullRequestMergePolicy.authorize(
+      detail: detail, authority: authority, selectedMethod: .squash,
+      consequence: .immediate) == nil)
+  }
+
+  @Test
+  func ordinaryImmediatePolicyRequiresOpenNondraftMergeableCleanTruth() throws {
+    let fixture = try GitHubMutationFixture()
+    let authority = try fixture.ordinaryAuthority()
+    #expect(GitHubPullRequestMergePolicy.authorize(
+      detail: try fixture.detail(), authority: authority, selectedMethod: .squash,
+      consequence: .immediate) != nil)
+    #expect(GitHubPullRequestMergePolicy.authorize(
+      detail: try fixture.detail(mergeState: .behind), authority: authority,
+      selectedMethod: .squash, consequence: .immediate) == nil)
+    #expect(GitHubPullRequestMergePolicy.authorize(
+      detail: try fixture.detail(mergeability: .conflicting), authority: authority,
+      selectedMethod: .squash, consequence: .immediate) == nil)
+    #expect(GitHubPullRequestMergePolicy.authorize(
+      detail: try fixture.detail(draft: true), authority: authority,
+      selectedMethod: .squash, consequence: .immediate) == nil)
+  }
+
+  @Test(arguments: [
+    GitHubCommandResult.success(),
+    .failure(exitCode: 1),
+    .failure(exitCode: 1, timedOut: true),
+    .failure(exitCode: 1, cancelled: true),
+    .failure(exitCode: -1),
+  ])
+  func everyStartedMergeResultUsesMergedReadback(_ commandResult: GitHubCommandResult)
+    async throws
+  {
+    let fixture = try GitHubMutationFixture()
+    let binding = try fixture.mergeBinding()
+    let open = try fixture.detail(checkStatus: .noChecks)
+    let merged = try fixture.detail(state: .merged, checkStatus: .noChecks)
+    let details = GitHubDetailSequence([open, merged])
+    let runner = RecordingGitHubRunner([commandResult])
+    let coordinator = GitHubOperationCoordinator(
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    try await coordinator.restoreUnresolved()
+    let service = GitHubPullRequestMutationService(
+      runner: runner, coordinator: coordinator,
+      readPresentation: { _ in binding.presentation },
+      readDetail: { try await details.next($0) },
+      readAuthority: { _ in binding.authorization.authority })
+    let token = await service.confirmMerge(binding)
+    let result = await service.merge(
+      binding, confirmationID: token, localRepositoryRoot: "/repo",
+      operationID: UUID().uuidString)
+    #expect(result.outcome == .applied)
+    #expect(result.appliedKind == .immediate)
+  }
+}
+
+struct GitHubMutationFixture {
+  let repository: GitHubRepositoryID
+  let headRepository: GitHubRepositoryID
+  let headOID: GitObjectID
+  let localOID: GitObjectID
+
+  init() throws {
+    repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "acme/widgets")
+    headRepository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "fork/widgets")
+    headOID = try GitObjectID("0123456789012345678901234567890123456789")
+    localOID = try GitObjectID("abcdefabcdefabcdefabcdefabcdefabcdefabcd")
+  }
+
+  func summary(state: GitHubPullRequestState = .open, draft: Bool = false)
+    throws -> GitHubPullRequestSummary
+  {
+    try GitHubPullRequestSummary(
+      id: GitHubPullRequestID(repositoryID: repository, number: 7), title: "Exact title",
+      state: state, isDraft: draft, baseRefName: "main", headRefName: "feature",
+      headObjectID: headOID, headRepositoryID: headRepository, crossRepository: .yes,
+      mergeability: .mergeable, mergeState: .clean,
+      url: URL(string: "https://github.com/acme/widgets/pull/7")!,
+      updatedAt: Date(timeIntervalSince1970: 1))
+  }
+
+  func presentation() throws -> GitHubPullRequestPresentationIdentity {
+    try GitHubPullRequestPresentationIdentity(
+      summary: summary(), acceptedTargetID: "accepted-7", contextGeneration: 4)
+  }
+
+  func mergeBinding() throws -> GitHubMergeConfirmationBinding {
+    let authority = try ordinaryAuthority()
+    return try GitHubMergeConfirmationBinding(
+      presentation: presentation(), checks: GitHubCheckSummary(counts: GitHubCheckCounts()),
+      authorization: GitHubMergeAuthorizationBinding(
+        authority: authority, selectedMethod: .squash), consequence: .immediate,
+      cleanup: GitHubMergeCleanupProgress(requested: [], completed: []),
+      cleanupBindings: nil)
+  }
+
+  func ordinaryAuthority() throws -> GitHubPullRequestMergeAuthority {
+    try GitHubPullRequestMergeAuthority(
+      repositoryID: repository, pullRequestNumber: 7, baseRefName: "main",
+      mode: .ordinary(allowedMethods: [.mergeCommit, .squash], defaultMethod: .squash))
+  }
+
+  func detail(
+    state: GitHubPullRequestState = .open, draft: Bool = false,
+    mergeability: GitHubPullRequestMergeability = .mergeable,
+    mergeState: GitHubPullRequestMergeState = .clean,
+    checkStatus: GitHubCheckOverallStatus = .passing
+  ) throws -> GitHubPullRequestDetail {
+    let counts: GitHubCheckCounts
+    switch checkStatus {
+    case .noChecks: counts = try GitHubCheckCounts()
+    case .passing: counts = try GitHubCheckCounts(pass: 1)
+    case .failing: counts = try GitHubCheckCounts(fail: 1)
+    case .pending: counts = try GitHubCheckCounts(pending: 1)
+    case .unknown: counts = try GitHubCheckCounts(unknown: 1)
+    case .cancelled: counts = try GitHubCheckCounts(cancelled: 1)
+    case .skipping: counts = try GitHubCheckCounts(skipping: 1)
+    }
+    let value = try summary(state: state, draft: draft)
+    let adjusted = try GitHubPullRequestSummary(
+      id: value.id, title: value.title, state: value.state, isDraft: value.isDraft,
+      baseRefName: value.baseRefName, headRefName: value.headRefName,
+      headObjectID: value.headObjectID, headRepositoryID: value.headRepositoryID,
+      crossRepository: value.crossRepository, mergeability: mergeability,
+      mergeState: mergeState, url: value.url, updatedAt: value.updatedAt)
+    return GitHubPullRequestDetail(
+      summary: adjusted, checks: GitHubCheckSummary(counts: counts))
+  }
+}

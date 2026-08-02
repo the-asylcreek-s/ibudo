@@ -568,8 +568,7 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
   }
 
   @Test
-  func
-    refreshAfterRepositoryPathDisappearsMarksCurrentSnapshotUnavailableAndPreservesLastKnownGood()
+  func refreshAfterRepositoryPathDisappearsMarksCurrentSnapshotUnavailableAndPreservesLastKnownGood()
     async throws
   {
     let repo = try RefreshTemporaryGitRepository()

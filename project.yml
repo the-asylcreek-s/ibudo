@@ -485,6 +485,7 @@ targets:
           - DiffRendererNativeHostTests.swift
           - DiffRendererTreesWebKitTests.swift
           - RuntimeLaunchBootstrapGitChangesIdentityTests.swift
+          - GitHubRuntimePersistenceCompositionTests.swift
           - RuntimeLaunchBootstrapGitSSHPrivacyTests.swift
           - RuntimeLaunchBootstrapCapturedChangesPaneTests.swift
           - RuntimeLaunchBootstrapChangesPaneTestSupport.swift
@@ -536,13 +537,18 @@ targets:
           - GitBranchModalSessionHostedAppTests.swift
           - GitBranchPickerDeferredPresentationHostedAppTests.swift
           - GitBranchInputShutdownHostedAppTests.swift
+          - GitHubPullRequestModalHostedAppTests.swift
+          - GitHubPullRequestModalShutdownHostedAppTests.swift
+          - GitHubPullRequestModalStressHostedAppTests.swift
           - GitPanelViewTests+HistoryStash.swift
+          - GitPanelViewTests+GitHub.swift
           - NativeShortcutBridgeTests.swift
           - PaneRuntime/WorkspaceTabActionContextTests.swift
           - RuntimeLaunchBootstrapTests.swift
           - RuntimeLaunchBootstrapBrowserTests.swift
           - RuntimeLaunchBootstrapBrowserTests+Actions.swift
           - RuntimeLaunchBootstrapBrowserTests+ExternalHandoff.swift
+          - RuntimeLaunchBootstrapBrowserTests+GitHub.swift
           - RuntimeLaunchBootstrapBrowserTests+Renderer.swift
           - RuntimeLaunchBootstrapBrowserTests+Tracing.swift
           - RuntimeLaunchBootstrapFilePreviewTests.swift
@@ -557,6 +563,12 @@ targets:
           - RuntimeLaunchBootstrapFileTreeTests+Search.swift
           - RuntimeLaunchBootstrapFileTreeTests+Support.swift
           - RuntimeLaunchBootstrapGitContextTests.swift
+          - RuntimeLaunchBootstrapGitHubTests.swift
+          - RuntimeLaunchBootstrapGitHubTests+Fixtures.swift
+          - RuntimeLaunchBootstrapGitHubTests+Lifecycle.swift
+          - RuntimeLaunchBootstrapGitHubTests+Restoration.swift
+          - RuntimeLaunchBootstrapGitHubTests+TerminationPersistence.swift
+          - RuntimeLaunchBootstrapGitHubTests+Support.swift
           - RuntimeLaunchBootstrapGitContextTests+MutationsAndCommit.swift
           - RuntimeLaunchBootstrapGitContextTests+RefreshAndPanel.swift
           - RuntimeLaunchBootstrapGitContextTests+CapturedChanges.swift
@@ -743,6 +755,7 @@ targets:
       - IbudoTests/GitPanelViewTests.swift
       - IbudoTests/GitPanelBranchPickerTests.swift
       - IbudoTests/GitPanelViewTests+HistoryStash.swift
+      - IbudoTests/GitPanelViewTests+GitHub.swift
       - IbudoTests/GitFoundationProcessExecutorEnvironmentTests.swift
       - IbudoTests/LocalControlEndpointTests.swift
       - IbudoTests/LocalControlEndpointTests+ActionRouting.swift
@@ -759,6 +772,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapBrowserTests.swift
       - IbudoTests/RuntimeLaunchBootstrapBrowserTests+Actions.swift
       - IbudoTests/RuntimeLaunchBootstrapBrowserTests+ExternalHandoff.swift
+      - IbudoTests/RuntimeLaunchBootstrapBrowserTests+GitHub.swift
       - IbudoTests/RuntimeLaunchBootstrapBrowserTests+Renderer.swift
       - IbudoTests/RuntimeLaunchBootstrapBrowserTests+Tracing.swift
       - IbudoTests/RuntimeLaunchBootstrapTests.swift
@@ -775,6 +789,12 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapFilePreviewTests+Watching.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitSSHPrivacyTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitHubTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitHubTests+Fixtures.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitHubTests+Lifecycle.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitHubTests+TerminationPersistence.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitHubTests+Restoration.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitHubTests+Support.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+MutationsAndCommit.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+RefreshAndPanel.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+CapturedChanges.swift
@@ -792,6 +812,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitRefreshRuntimeTests+Diagnostics.swift
       - IbudoTests/RuntimeLaunchBootstrapGitMutationLifetimeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitChangesIdentityTests.swift
+      - IbudoTests/GitHubRuntimePersistenceCompositionTests.swift
       - IbudoTests/RuntimeLaunchBootstrapCapturedChangesPaneTests.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTestSupport.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests.swift
@@ -1033,6 +1054,9 @@ targets:
       - IbudoTests/GitBranchModalSessionHostedAppTests.swift
       - IbudoTests/GitBranchPickerDeferredPresentationHostedAppTests.swift
       - IbudoTests/GitBranchInputShutdownHostedAppTests.swift
+      - IbudoTests/GitHubPullRequestModalHostedAppTests.swift
+      - IbudoTests/GitHubPullRequestModalShutdownHostedAppTests.swift
+      - IbudoTests/GitHubPullRequestModalStressHostedAppTests.swift
       - IbudoTests/FilePreviewPaneViewTests.swift
       - IbudoTests/WindowAppearancePlanTests.swift
       - IbudoTests/PaneRuntime/WorkspaceTabActionContextTests.swift

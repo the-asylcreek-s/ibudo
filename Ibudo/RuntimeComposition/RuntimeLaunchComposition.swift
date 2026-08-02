@@ -116,6 +116,14 @@ enum RuntimeLaunchComposition {
       fileTreeRuntimeStore: filesRuntime.previewTree.treeStore,
       fileSearchRuntimeStore: filesRuntime.searchStore,
       gitFocusedRepoRuntimeStore: git.runtimeStore,
+      gitHubRepositoryStore: git.github.repositoryStore,
+      gitHubOperationCoordinator: git.github.operationCoordinator,
+      gitHubRunCleanup: git.github.runCleanup,
+      gitOperationQueue: git.operationQueue,
+      gitHubCommandRunner: git.githubCommandRunner,
+      gitCommandRunner: git.gitCommandRunner,
+      gitHubRestoration: git.github.restoration,
+      gitHubReconcileUnresolved: git.github.reconcileUnresolved,
       gitRefreshCoordinator: git.refreshCoordinator,
       fileWatchRefreshCoordinator: filesRuntime.watchCoordinator,
       browserRuntimeStore: browser.runtimeStore,
@@ -156,6 +164,7 @@ enum RuntimeLaunchComposition {
       }
     )
     foundation.runtimeReference.runtime = runtime
+    runtime.installProductionGitHubWorkflowHooks()
     scheduleInitialRuntimeWork(runtime, persistence: persistence, coordinator: coordinator)
     return runtime
   }

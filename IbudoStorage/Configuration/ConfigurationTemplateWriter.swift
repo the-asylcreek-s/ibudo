@@ -95,6 +95,7 @@ public struct ConfigurationTemplateWriter {
 
     [browser]
     default_search_engine = \(tomlString(config.browser.defaultSearchEngine.rawValue))
+    pull_request_open_destination = \(tomlString(config.browser.pullRequestOpenDestination.rawValue))
 
     [ghostty]
     config_path = \(tomlString(config.ghostty.configPath))

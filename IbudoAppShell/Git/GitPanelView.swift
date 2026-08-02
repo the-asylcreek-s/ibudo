@@ -94,7 +94,10 @@ struct GitPanelView: View {
                 GitPanelHistory(
                   model: model,
                   sectionListMaxHeight: geometry.size.height * 0.33,
-                  dispatch: dispatch
+                  dispatch: dispatch,
+                  selectPullRequestFilter: {
+                    updateInteraction(.selectPullRequestFilter($0))
+                  }
                 )
               }
               .padding(AppChromeStyle.innerPadding)

@@ -196,14 +196,6 @@ final class GitRuntimeCoordinator {
     }
   #endif
 
-  func scheduleFocusedRepoRuntimeReconcile(
-    currentActionContext: @escaping @MainActor () -> ActionContextSnapshot
-  ) {
-    Task { @MainActor in
-      await reconcileFocusedRepoRuntime(context: currentActionContext())
-    }
-  }
-
   func openChangesPaneFromFocusedContext(
     actionContext: ActionContextSnapshot,
     selectedFile: String?,

@@ -1,0 +1,296 @@
+import IbudoCore
+import Testing
+
+@testable import IbudoCommands
+
+struct GitHubActionSwiftPMTests {
+  private static let actionIDs: [ActionID] = [
+    "github.refresh_pull_requests",
+    "github.open_create_pull_request_modal",
+    "github.create_pull_request",
+    "github.open_pull_request",
+    "github.checkout_pull_request",
+    "github.close_pull_request",
+    "github.open_merge_pull_request_modal",
+    "github.merge_pull_request",
+  ]
+
+  @Test
+  func catalogRegistersExactlyTheStableGitHubActionFamily() throws {
+    let registry = try ActionRegistry.builtIns()
+
+    expectEqual(
+      registry.allDescriptors().map(\.id).filter { $0.rawValue.hasPrefix("github.") },
+      Self.actionIDs
+    )
+  }
+
+  @Test
+  func payloadSchemasExposeOnlyOpaqueRuntimeAndSessionIdentifiers() throws {
+    let registry = try ActionRegistry.builtIns()
+    let fields = Dictionary(
+      uniqueKeysWithValues: try Self.actionIDs.map { actionID in
+        let descriptor = try #require(registry.descriptor(for: actionID))
+        return (actionID, Set(descriptor.payloadSchema.fields.keys))
+      })
+
+    expectEqual(fields["github.refresh_pull_requests"], ["target_id", "filter"])
+    let refresh = try #require(registry.descriptor(for: "github.refresh_pull_requests"))
+    expectFalse(try #require(refresh.payloadSchema.fields["filter"]).isRequired)
+    expectEqual(fields["github.open_create_pull_request_modal"], ["target_id"])
+    expectEqual(fields["github.create_pull_request"], ["target_id", "form_id"])
+    expectEqual(fields["github.open_pull_request"], ["target_id"])
+    expectEqual(fields["github.checkout_pull_request"], ["target_id"])
+    expectEqual(fields["github.close_pull_request"], ["target_id"])
+    expectEqual(fields["github.open_merge_pull_request_modal"], ["target_id"])
+    expectEqual(fields["github.merge_pull_request"], ["target_id", "form_id"])
+
+    let forbidden = [
+      "repository_id", "repository", "repo", "repo_path", "owner", "name", "pr_number",
+      "pull_request_number", "head_ref", "head_oid", "url", "title", "body",
+    ]
+    for descriptor in registry.allDescriptors().filter({ $0.id.rawValue.hasPrefix("github.") }) {
+      expectTrue(Set(descriptor.payloadSchema.fields.keys).isDisjoint(with: forbidden))
+    }
+  }
+
+  @Test
+  func presentationActionsDoNotRecordMutationActivityOrMutateExternalState() throws {
+    let registry = try ActionRegistry.builtIns()
+
+    for actionID in [
+      "github.open_create_pull_request_modal",
+      "github.open_pull_request",
+      "github.open_merge_pull_request_modal",
+    ] as [ActionID] {
+      let descriptor = try #require(registry.descriptor(for: actionID))
+      expectFalse(descriptor.recordsActivity)
+      expectFalse(descriptor.sideEffects.contains(.mutatesExternalState))
+    }
+
+    for actionID in [
+      "github.refresh_pull_requests",
+      "github.create_pull_request",
+      "github.checkout_pull_request",
+      "github.close_pull_request",
+      "github.merge_pull_request",
+    ] as [ActionID] {
+      let descriptor = try #require(registry.descriptor(for: actionID))
+      expectTrue(descriptor.recordsActivity)
+      expectTrue(descriptor.asyncHandler != nil)
+    }
+  }
+
+  @Test
+  @MainActor
+  func handlerRecomputesAvailabilityBeforeDispatch() async throws {
+    let state = AvailabilityState()
+    let probe = GitHubActionProbe()
+    let handlers = GitHubActionHandlers(
+      availability: { _, _ in state.available ? .available : .unavailable(Self.stale()) },
+      refreshPullRequests: { _, _, _ in
+        probe.calls += 1
+        return .succeeded
+      }
+    )
+    let registry = try ActionRegistry.builtIns(gitHubActions: handlers)
+    let descriptor = try #require(registry.descriptor(for: "github.refresh_pull_requests"))
+    let request = ActionRequest(
+      id: descriptor.id, payload: ["target_id": .string("opaque-target")])
+
+    expectEqual(descriptor.availability(request, ActionContextSnapshot()), .available)
+    state.available = false
+    let result = try await descriptor.asyncHandler?(
+      request, ActionContextSnapshot(), .none, { $0() })
+
+    expectEqual(result, .unavailable(Self.stale()))
+    expectEqual(probe.calls, 0)
+  }
+
+  @Test
+  @MainActor
+  func refreshRoutesTypedOptionalFilterThroughRegisteredAction() async throws {
+    let probe = GitHubActionProbe()
+    var receivedFilter: GitHubPullRequestFilter?
+    let handlers = GitHubActionHandlers(
+      availability: { _, _ in .available },
+      refreshPullRequests: { _, filter, _ in
+        probe.calls += 1
+        receivedFilter = filter
+        return .succeeded
+      })
+    let registry = try ActionRegistry.builtIns(gitHubActions: handlers)
+    let descriptor = try #require(registry.descriptor(for: "github.refresh_pull_requests"))
+    let request = ActionRequest(
+      id: descriptor.id,
+      payload: ["target_id": .string("opaque-target"), "filter": .string("closed")])
+
+    _ = try await descriptor.asyncHandler?(
+      request, ActionContextSnapshot(), .none, { $0() })
+
+    expectEqual(receivedFilter, .closed)
+    expectEqual(probe.calls, 1)
+  }
+
+  @Test
+  @MainActor
+  func presentationDispatchDoesNotInvokeMutationHandler() throws {
+    let probe = GitHubActionProbe()
+    let handlers = GitHubActionHandlers(
+      availability: { _, _ in .available },
+      openCreatePullRequestModal: { targetID, _ in
+        probe.presentationTarget = targetID
+        return .succeeded
+      },
+      createPullRequest: { _, _, _ in
+        probe.calls += 1
+        return .succeeded
+      }
+    )
+    let registry = try ActionRegistry.builtIns(gitHubActions: handlers)
+    let descriptor = try #require(
+      registry.descriptor(for: "github.open_create_pull_request_modal"))
+    let result = descriptor.handler(
+      ActionRequest(id: descriptor.id, payload: ["target_id": .string("opaque-target")]),
+      ActionContextSnapshot(), .none)
+
+    expectEqual(result, .succeeded(ActionDispatchReceipt(actionID: descriptor.id)))
+    expectEqual(probe.presentationTarget, "opaque-target")
+    expectEqual(probe.calls, 0)
+  }
+
+  @Test
+  @MainActor
+  func remoteContextStartsNoGitHubOperationForAnyAction() async throws {
+    let probe = GitHubActionProbe()
+    let handlers = GitHubActionHandlers(
+      availability: { _, _ in .available },
+      refreshPullRequests: { _, _, _ in
+        probe.mark()
+        return .succeeded
+      },
+      openCreatePullRequestModal: { _, _ in
+        probe.mark()
+        return .succeeded
+      },
+      createPullRequest: { _, _, _ in
+        probe.mark()
+        return .succeeded
+      },
+      openPullRequest: { _, _ in
+        probe.mark()
+        return .succeeded
+      },
+      checkoutPullRequest: { _, _, _ in
+        probe.mark()
+        return .succeeded(ActionDispatchReceipt(actionID: "github.checkout_pull_request"))
+      },
+      closePullRequest: { _, _, _ in
+        probe.mark()
+        return .succeeded(ActionDispatchReceipt(actionID: "github.close_pull_request"))
+      },
+      openMergePullRequestModal: { _, _ in
+        probe.mark()
+        return .succeeded
+      },
+      mergePullRequest: { _, _, _, _ in
+        probe.mark()
+        return .succeeded(
+          ActionDispatchReceipt(actionID: "github.merge_pull_request"))
+      })
+    let registry = try ActionRegistry.builtIns(gitHubActions: handlers)
+    let remotePane = PaneActionContext(
+      id: "remote", index: 0, kind: .sshTerminal, title: "Remote", remoteCWD: "/repo")
+    let context = ActionContextSnapshot(selectedPane: remotePane)
+
+    for actionID in Self.actionIDs {
+      let descriptor = try #require(registry.descriptor(for: actionID))
+      let request = ActionRequest(
+        id: actionID,
+        payload: Dictionary(
+          uniqueKeysWithValues: descriptor.payloadSchema.fields.keys.map {
+            ($0, .string("opaque-\($0)"))
+          }))
+      if let handler = descriptor.asyncHandler {
+        _ = try await handler(request, context, .none, { $0() })
+      } else {
+        _ = descriptor.handler(request, context, .none)
+      }
+    }
+
+    expectEqual(probe.calls, 0)
+  }
+
+  @Test
+  func paletteExposesRepositoryAndCapturedCurrentPullRequestCommands() throws {
+    let context = RootSearchContext(
+      capturedActionContext: ActionContextSnapshot(), activeContexts: [.gitPanel],
+      paletteOpen: true)
+    let rows = GitHubActionRootSearchSource(
+      repositoryTargetID: "repository-target",
+      currentPullRequestTargetID: "pull-request-target"
+    ).rows(context: context)
+
+    expectEqual(
+      rows.map(\.title),
+      [
+        "Sync Pull Requests",
+        "Create Pull Request",
+        "Open Current Pull Request",
+        "Checkout Current Pull Request",
+        "Close Current Pull Request",
+        "Merge Current Pull Request",
+      ])
+    expectEqual(rows.map(\.kind), Array(repeating: .action, count: 6))
+    expectEqual(
+      rows.map(\.primaryAction.payload),
+      [
+        ["target_id": .string("repository-target")],
+        ["target_id": .string("repository-target")],
+        ["target_id": .string("pull-request-target")],
+        ["target_id": .string("pull-request-target")],
+        ["target_id": .string("pull-request-target")],
+        ["target_id": .string("pull-request-target")],
+      ])
+
+    let noCurrentRows = GitHubActionRootSearchSource(
+      repositoryTargetID: "repository-target", currentPullRequestTargetID: nil
+    ).rows(context: context)
+    expectEqual(noCurrentRows.map(\.title), ["Sync Pull Requests", "Create Pull Request"])
+
+    let stateValidRows = GitHubActionRootSearchSource(
+      repositoryTargetID: "repository-target",
+      currentPullRequestTargetID: "pull-request-target",
+      availability: { request, _ in
+        request.id == "github.checkout_pull_request"
+          || request.id == "github.open_merge_pull_request_modal"
+          ? .unavailable(Self.stale()) : .available
+      }
+    ).rows(context: context)
+    expectEqual(
+      stateValidRows.map(\.title),
+      [
+        "Sync Pull Requests", "Create Pull Request", "Open Current Pull Request",
+        "Close Current Pull Request",
+      ])
+  }
+
+  private static func stale() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "The captured GitHub target is stale.", diagnosticCode: "stale_github_target")
+  }
+}
+
+private final class AvailabilityState: @unchecked Sendable {
+  var available = true
+}
+
+@MainActor
+private final class GitHubActionProbe {
+  var calls = 0
+  var presentationTarget: String?
+
+  func mark() {
+    calls += 1
+  }
+}

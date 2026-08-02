@@ -57,7 +57,9 @@ func dispatchGitPanelActionIfAsync(
   refresh: @escaping @MainActor () -> Void = {},
   completion: @escaping @MainActor @Sendable (ActionDispatchResult?) -> Void = { _ in }
 ) -> ActionDispatchResult? {
-  guard request.id.rawValue.hasPrefix("git."),
+  let isGitAction = request.id.rawValue.hasPrefix("git.")
+  let isGitHubAction = request.id.rawValue.hasPrefix("github.")
+  guard isGitAction || isGitHubAction,
     runtime.actionDispatcher.requiresAsyncDispatch(request)
   else {
     return nil
@@ -72,7 +74,7 @@ func dispatchGitPanelActionIfAsync(
       tracing: tracing
     )
     let result: ActionDispatchResult?
-    if case .requiresConfirmation(let prompt) = initialResult {
+    if isGitAction, case .requiresConfirmation(let prompt) = initialResult {
       if confirmAction(prompt) {
         result = try? await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
           request,

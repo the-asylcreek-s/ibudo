@@ -106,7 +106,6 @@ extension GitFocusedRepoRuntimeModel {
     invalidatePanelPresentation()
   }
 
-
   func beginBranchOperation(_ operationID: GitOperationID) {
     branchOperationState.activeOperationID = operationID
     branchOperationState.notification = nil
@@ -127,7 +126,8 @@ extension GitFocusedRepoRuntimeModel {
     target: GitBranchWorkflowTarget,
     capturedContext: ActionContextSnapshot
   ) {
-    let origin = branchOperationState.presentation.map(GitFocusedRepoBranchOrigin.modal)
+    let origin =
+      branchOperationState.presentation.map(GitFocusedRepoBranchOrigin.modal)
       ?? .picker
     branchOperationState.submission = GitFocusedRepoBranchSubmission(
       origin: origin,
@@ -201,8 +201,8 @@ extension GitFocusedRepoRuntimeModel {
   }
 }
 
-private extension GitBranchWorkflowTarget {
-  var submittedName: String? {
+extension GitBranchWorkflowTarget {
+  fileprivate var submittedName: String? {
     switch self {
     case .create(let target):
       target.name

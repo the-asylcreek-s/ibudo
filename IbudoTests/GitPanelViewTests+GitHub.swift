@@ -1,0 +1,279 @@
+import IbudoCommands
+import IbudoCore
+import IbudoServices
+import XCTest
+
+@testable import IbudoAppShell
+
+extension GitPanelViewTests {
+  func testPullRequestSyncIsUnavailableOnlyDuringActiveOwnership() throws {
+    let repository = try GitHubRepositoryID(
+      host: "github.com", nameWithOwner: "owner/repository")
+    func model(_ state: GitHubOperationState?) throws -> GitPanelPullRequestModel {
+      let ownership = try state.map {
+        try GitHubOperationOwnership(
+          repositoryID: repository, operationID: "operation", kind: .close, state: $0)
+      }
+      return GitPanelPullRequestModel(
+        projection: GitPanelPullRequestsProjection(
+          access: .ready, repositoryTargetID: "repo",
+          operationOwnership: ownership),
+        isAttached: true)
+    }
+
+    XCTAssertNotNil(try model(nil).syncRequest)
+    XCTAssertNil(try model(.active).syncRequest)
+    XCTAssertNil(try model(.persistingUnresolved).syncRequest)
+    XCTAssertNotNil(try model(.unresolved).syncRequest)
+  }
+
+  func testPullRequestProjectionKeepsCurrentAndFilteredRowsDistinctAndOpaque() throws {
+    let current = try gitHubSummary(number: 7, title: "Current feature")
+    let other = try gitHubSummary(number: 8, title: "Another change", checks: .failing)
+    let projection = GitPanelPullRequestsProjection(
+      access: .ready,
+      repositoryTargetID: "repository-target",
+      currentTargetID: "current-target",
+      rowTargetIDs: [other.id: "row-target"],
+      defaultBaseRefName: "main",
+      selectedFilter: .open,
+      current: .accepted(current),
+      list: .accepted([current, other]),
+      checks: [
+        current.id: try GitHubCheckSummary(counts: GitHubCheckCounts()),
+        other.id: try GitHubCheckSummary(counts: GitHubCheckCounts(pass: 1, fail: 2)),
+      ]
+    )
+    let model = GitPanelPullRequestModel(projection: projection, isAttached: true)
+
+    XCTAssertEqual(model.current?.title, "Current feature")
+    XCTAssertEqual(model.rows.map(\.title), ["Current feature", "Another change"])
+    XCTAssertEqual(model.rows.last?.checkStatus, .failing)
+    XCTAssertEqual(model.rows.last?.checkCountsTitle, "1 passed · 2 failed")
+    XCTAssertEqual(
+      model.request(for: try XCTUnwrap(model.current), actionID: "github.open_pull_request"),
+      ActionRequest(
+        id: "github.open_pull_request",
+        payload: ["target_id": .string("current-target")]
+      )
+    )
+    XCTAssertEqual(
+      model.request(for: try XCTUnwrap(model.rows.last), actionID: "github.close_pull_request"),
+      ActionRequest(
+        id: "github.close_pull_request",
+        payload: ["target_id": .string("row-target")]
+      )
+    )
+    XCTAssertEqual(
+      model.filterRequest(.closed),
+      ActionRequest(
+        id: "github.refresh_pull_requests",
+        payload: [
+          "target_id": .string("repository-target"),
+          "filter": .string("closed"),
+        ]))
+  }
+
+  func testPullRequestProjectionDistinguishesEveryCheckStateAndCapsRowsAtThirty() throws {
+    let states: [GitHubCheckOverallStatus] = [
+      .noChecks, .unknown, .cancelled, .skipping, .pending, .failing, .passing,
+    ]
+    let rows = try (1...35).map { index in
+      try gitHubSummary(number: index, title: "PR \(index)", checks: states[(index - 1) % 7])
+    }
+    var checks: [GitHubPullRequestID: GitHubCheckSummary] = [:]
+    for (row, state) in zip(rows, (0..<35).map({ states[$0 % 7] })) {
+      checks[row.id] = try gitHubChecks(state)
+    }
+    let model = GitPanelPullRequestModel(
+      projection: GitPanelPullRequestsProjection(
+        access: .ready, repositoryTargetID: "repo", currentTargetID: nil,
+        rowTargetIDs: Dictionary(
+          uniqueKeysWithValues: rows.map { ($0.id, "target-\($0.id.number)") }),
+        defaultBaseRefName: "main", selectedFilter: .open,
+        current: .accepted(nil), list: .accepted(rows), checks: checks),
+      isAttached: true)
+
+    XCTAssertEqual(model.rows.count, 30)
+    XCTAssertEqual(Array(model.rows.prefix(7)).map(\.checkStatus), states)
+    XCTAssertTrue(model.showsCreate)
+    XCTAssertEqual(
+      model.createRequest,
+      ActionRequest(
+        id: "github.open_create_pull_request_modal",
+        payload: ["target_id": .string("repo")]))
+  }
+
+  func testDeletedForkRowsRemainVisibleButHeadDependentActionsAreDisabled() throws {
+    let deleted = try gitHubSummary(
+      number: 9, title: "Merged fork", state: .merged, headRepositoryAvailable: false)
+    let model = GitPanelPullRequestModel(
+      projection: GitPanelPullRequestsProjection(
+        access: .ready, repositoryTargetID: "repo", currentTargetID: nil,
+        rowTargetIDs: [deleted.id: "deleted-target"], defaultBaseRefName: "main",
+        selectedFilter: .merged, current: .accepted(nil), list: .accepted([deleted])),
+      isAttached: true)
+    let row = try XCTUnwrap(model.rows.first)
+
+    XCTAssertEqual(row.headTitle, "deleted fork:feature")
+    XCTAssertEqual(row.actionIDs, ["github.open_pull_request"])
+    XCTAssertEqual(row.unavailableReason, "The head repository is no longer available.")
+  }
+
+  func testPullRequestContextMenusExposeOnlyStateValidActionsAndStableIdentifiers() throws {
+    let current = try gitHubSummary(number: 1, title: "Current")
+    let open = try gitHubSummary(number: 2, title: "Open")
+    let draft = try gitHubSummary(number: 3, title: "Draft", draft: true)
+    let closed = try gitHubSummary(number: 4, title: "Closed", state: .closed)
+    let merged = try gitHubSummary(number: 5, title: "Merged", state: .merged)
+    let deleted = try gitHubSummary(
+      number: 6, title: "Deleted fork", headRepositoryAvailable: false)
+    let rows = [current, open, draft, closed, merged, deleted]
+    let model = GitPanelPullRequestModel(
+      projection: GitPanelPullRequestsProjection(
+        access: .ready, repositoryTargetID: "repo", currentTargetID: "current",
+        rowTargetIDs: Dictionary(
+          uniqueKeysWithValues: rows.map {
+            ($0.id, "row-\($0.id.number)")
+          }), current: .accepted(current), list: .accepted(rows)),
+      isAttached: true)
+
+    let currentRow = try XCTUnwrap(model.current)
+    XCTAssertEqual(
+      currentRow.contextActionIDs,
+      ["github.close_pull_request", "github.open_merge_pull_request_modal"])
+    XCTAssertEqual(
+      currentRow.accessibilityIdentifier(for: "github.close_pull_request"),
+      "github-current-pull-request-close")
+    XCTAssertEqual(
+      currentRow.accessibilityIdentifier(for: "github.open_pull_request"),
+      "github-current-pull-request-open")
+
+    let projected = Dictionary(uniqueKeysWithValues: model.rows.map { ($0.id.number, $0) })
+    XCTAssertEqual(
+      projected[1]?.contextActionIDs,
+      ["github.close_pull_request", "github.open_merge_pull_request_modal"])
+    XCTAssertEqual(
+      projected[2]?.contextActionIDs,
+      [
+        "github.checkout_pull_request", "github.close_pull_request",
+        "github.open_merge_pull_request_modal",
+      ])
+    XCTAssertEqual(
+      projected[3]?.contextActionIDs,
+      ["github.checkout_pull_request", "github.close_pull_request"])
+    XCTAssertEqual(projected[4]?.contextActionIDs, [])
+    XCTAssertEqual(projected[5]?.contextActionIDs, [])
+    XCTAssertEqual(projected[6]?.contextActionIDs, ["github.close_pull_request"])
+    XCTAssertEqual(
+      projected[2]?.accessibilityIdentifier(for: "github.checkout_pull_request"),
+      "github-pull-request-row-2-checkout")
+  }
+
+  func testPullRequestStatesDoNotCollapseFailuresIntoEmptyResults() {
+    let cases: [(GitPanelPullRequestAccess, String)] = [
+      (.loading, "Loading pull requests…"),
+      (.executableMissing, "GitHub CLI is not installed."),
+      (.repositoryUnresolved, "GitHub repository could not be resolved."),
+      (.repositoryAmbiguous, "Choose a default repository with gh repo set-default."),
+      (.authenticationRequired, "GitHub authentication is required."),
+      (.remoteUnavailable, "Pull requests are unavailable for remote Git contexts."),
+    ]
+    for (access, expected) in cases {
+      let model = GitPanelPullRequestModel(
+        projection: GitPanelPullRequestsProjection(access: access), isAttached: true)
+      XCTAssertEqual(model.statusMessage, expected)
+      XCTAssertFalse(model.showsCreate)
+    }
+    let failed = GitPanelPullRequestModel(
+      projection: GitPanelPullRequestsProjection(
+        access: .ready, selectedFilter: .open, current: .failed,
+        list: .failed), isAttached: true)
+    XCTAssertEqual(failed.currentMessage, "Current pull request refresh failed.")
+    XCTAssertEqual(failed.listMessage, "Pull request refresh failed.")
+
+  }
+
+  func testStaleAuthorityAndFailedChecksNeverExposePassingOrMutations() throws {
+    let summary = try gitHubSummary(number: 12, title: "Retained", checks: .passing)
+    let checks = try gitHubChecks(.passing)
+    let model = GitPanelPullRequestModel(
+      projection: GitPanelPullRequestsProjection(
+        access: .ready, repositoryTargetID: "repo", currentTargetID: "current",
+        rowTargetIDs: [summary.id: "row"], selectedFilter: .open,
+        current: .stale(summary), list: .failedRetaining([summary]),
+        checks: [summary.id: checks], staleCheckIDs: [summary.id],
+        mutationEligibleIDs: [], mergeEligibleIDs: []),
+      isAttached: true)
+
+    XCTAssertEqual(model.currentMessage, "Showing cached current pull request data.")
+    XCTAssertEqual(model.listMessage, "Pull request refresh failed. Showing retained data.")
+    XCTAssertEqual(model.current?.checkStatus, .unknown)
+    XCTAssertEqual(model.current?.checkStatusTitle, "Checks stale")
+    XCTAssertEqual(model.current?.actionIDs, ["github.open_pull_request"])
+    XCTAssertEqual(model.rows.first?.actionIDs, ["github.open_pull_request"])
+  }
+
+  func testDetachedBranchNeverOffersCreate() {
+    let model = GitPanelPullRequestModel(
+      projection: GitPanelPullRequestsProjection(
+        access: .ready, repositoryTargetID: "repo", selectedFilter: .open,
+        current: .accepted(nil), list: .accepted([])), isAttached: false)
+
+    XCTAssertEqual(model.currentMessage, "Detached HEAD. Create Pull Request is unavailable.")
+    XCTAssertFalse(model.showsCreate)
+  }
+
+  func testPersistedCacheCannotOfferCreateWithoutRuntimeAuthority() {
+    let model = GitPanelPullRequestModel(
+      projection: GitPanelPullRequestsProjection(
+        access: .ready, repositoryTargetID: "repo", selectedFilter: .open,
+        current: .accepted(nil), list: .accepted([]), createEligible: false),
+      isAttached: true)
+
+    XCTAssertFalse(model.showsCreate)
+    XCTAssertNil(model.createRequest)
+
+    let cached = GitHubProjection<GitHubPullRequestSummary?>(
+      value: .some(nil), freshness: .fresh, refreshState: .accepted,
+      source: .cache(.fresh))
+    let runtime = GitHubProjection<GitHubPullRequestSummary?>(
+      value: .some(nil), freshness: .fresh, refreshState: .accepted,
+      source: .runtime)
+    XCTAssertFalse(gitHubRuntimeAuthorityIsFresh(cached))
+    XCTAssertTrue(gitHubRuntimeAuthorityIsFresh(runtime))
+  }
+}
+
+extension GitPanelViewTests {
+  fileprivate func gitHubSummary(
+    number: Int, title: String, state: GitHubPullRequestState = .open,
+    checks: GitHubCheckOverallStatus = .noChecks,
+    headRepositoryAvailable: Bool = true, draft: Bool = false
+  ) throws -> GitHubPullRequestSummary {
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "acme/widgets")
+    return try GitHubPullRequestSummary(
+      id: GitHubPullRequestID(repositoryID: repository, number: number), title: title,
+      state: state, isDraft: draft, baseRefName: "main", headRefName: "feature",
+      headObjectID: GitObjectID("0123456789012345678901234567890123456789"),
+      headRepositoryID: headRepositoryAvailable ? repository : nil,
+      crossRepository: headRepositoryAvailable ? .no : .unknown,
+      mergeability: .mergeable, mergeState: .clean,
+      url: URL(string: "https://github.com/acme/widgets/pull/\(number)")!,
+      updatedAt: Date(timeIntervalSince1970: TimeInterval(number)))
+  }
+
+  fileprivate func gitHubChecks(_ state: GitHubCheckOverallStatus) throws -> GitHubCheckSummary {
+    let counts: GitHubCheckCounts
+    switch state {
+    case .noChecks: counts = try GitHubCheckCounts()
+    case .passing: counts = try GitHubCheckCounts(pass: 1)
+    case .failing: counts = try GitHubCheckCounts(fail: 1)
+    case .pending: counts = try GitHubCheckCounts(pending: 1)
+    case .unknown: counts = try GitHubCheckCounts(unknown: 1)
+    case .cancelled: counts = try GitHubCheckCounts(cancelled: 1)
+    case .skipping: counts = try GitHubCheckCounts(skipping: 1)
+    }
+    return GitHubCheckSummary(counts: counts)
+  }
+}

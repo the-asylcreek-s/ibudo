@@ -1,8 +1,33 @@
 import Foundation
+import IbudoStorage
 import Testing
 
 @Suite("ConfigurationBoundary")
 struct ConfigurationBoundarySwiftPMTests {
+  @Test
+  func pullRequestOpenDestinationDefaultsParsesAndRejectsInvalidValues() throws {
+    #expect(IbudoConfig.defaults.browser.pullRequestOpenDestination == .systemBrowser)
+
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-browser-config-tests-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let url = directory.appendingPathComponent("config.toml")
+    try "[browser]\npull_request_open_destination = \"embedded_browser\"".write(
+      to: url, atomically: true, encoding: .utf8)
+    let parsed = IbudoConfigLoader().loadConfig(from: url)
+    #expect(parsed.config.browser.pullRequestOpenDestination == .embeddedBrowser)
+    #expect(parsed.diagnostics.isEmpty)
+
+    try "[browser]\npull_request_open_destination = \"internal\"".write(
+      to: url, atomically: true, encoding: .utf8)
+    let invalid = IbudoConfigLoader().loadConfig(from: url)
+    #expect(invalid.config.browser.pullRequestOpenDestination == .systemBrowser)
+    #expect(invalid.state == .defaulted)
+    #expect(invalid.diagnostics.count == 1)
+    #expect(invalid.diagnostics.first?.domain == .config)
+    #expect(invalid.diagnostics.first?.location == "browser.pull_request_open_destination")
+  }
+
   @Test
   func ibudoStorageConfigurationFilesDoNotImportUIFrameworks() throws {
     let testsRoot = URL(fileURLWithPath: #filePath)

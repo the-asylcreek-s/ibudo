@@ -15,6 +15,14 @@ enum GitHistoryStashTracePrivacy {
     "git.checkout_remote_branch",
     "git.switch_branch",
     "git.delete_branch",
+    "github.refresh_pull_requests",
+    "github.open_create_pull_request_modal",
+    "github.create_pull_request",
+    "github.open_pull_request",
+    "github.checkout_pull_request",
+    "github.close_pull_request",
+    "github.open_merge_pull_request_modal",
+    "github.merge_pull_request",
   ]
 
   static func includesRepositoryPath(for actionID: ActionID) -> Bool {

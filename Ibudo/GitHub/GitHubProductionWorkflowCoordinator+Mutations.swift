@@ -1,0 +1,563 @@
+import Foundation
+import IbudoAppShell
+import IbudoCommands
+import IbudoCore
+import IbudoServices
+
+extension GitHubProductionWorkflowCoordinator {
+  func prepareCheckout(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+  ) async -> GitHubCheckoutAuthorization? {
+    guard let live = checkoutContext(invocation) else { return nil }
+    let checkout = GitHubCheckoutPullRequestService(
+      runner: commandRunner, queue: operationQueue,
+      coordinator: operationCoordinator,
+      observe: { [weak self] in
+        guard let self else { throw CancellationError() }
+        return try await self.observeCheckout(invocation, captured: live)
+      },
+      refreshLocal: { [weak self] domains in
+        await self?.refreshLocal(
+          invocation.authority, domains: domains,
+          operationID: "github-checkout-\(invocation.targetID)")
+      },
+      refreshCurrentPullRequest: { [weak self] in
+        guard let workspaceTabID = invocation.authority.workspaceTabID else { return }
+        await self?.runtimeProvider()?.gitHubWorkflowCoordinator
+          .refreshCurrentAfterLocalMutation(workspaceTabID: workspaceTabID)
+      })
+    guard let authorization = try? await checkout.prepare(live) else { return nil }
+    checkoutServices[invocation.targetID] = checkout
+    return authorization
+  }
+
+  func checkout(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    guard case .checkout(let authorization) = invocation.authorization,
+      let checkout = checkoutServices.removeValue(forKey: invocation.targetID)
+    else { return Self.unavailableMutation() }
+    await invocation.publishOperationState()
+    let taskID = UUID()
+    let task = Task {
+      await checkout.checkout(authorization, operationID: invocation.operationID)
+    }
+    activeCheckoutTasks[taskID] = task
+    if let submissionID = Self.currentModalSubmissionID {
+      checkoutModalSubmissionIDs.insert(submissionID)
+    }
+    let result = await task.value
+    activeCheckoutTasks.removeValue(forKey: taskID)
+    switch result {
+    case .succeeded:
+      return .init(dispatchResult: .succeeded, outcome: .applied)
+    default:
+      return mutationUnavailable(
+        reason: "The pull request was not checked out.",
+        code: "github_checkout_not_applied")
+    }
+  }
+
+  func prepareClose(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowCloseAuthorization? {
+    guard let presentation = presentationIdentity(invocation) else { return nil }
+    let binding = GitHubCloseConfirmationBinding(presentation: presentation)
+    let mutation = pullRequestMutationService(
+      presentation: presentation, authority: invocation.authority)
+    let confirmationID = await mutation.confirmClose(binding)
+    closeSessions[invocation.targetID] = CloseSession(
+      service: mutation, binding: binding)
+    return .init(binding: binding, confirmationID: confirmationID)
+  }
+
+  func close(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    guard case .close(let authorization) = invocation.authorization,
+      let session = closeSessions.removeValue(forKey: invocation.targetID),
+      session.binding == authorization.binding
+    else { return Self.unavailableMutation() }
+    registerModalMutationOperation(invocation.operationID)
+    defer { unregisterModalMutationOperation(invocation.operationID) }
+    await beforeModalMutationStart()
+    await invocation.publishOperationState()
+    let result = await session.service.close(
+      session.binding, confirmationID: authorization.confirmationID,
+      localRepositoryRoot: invocation.authority.binding.localRepositoryID.root,
+      operationID: invocation.operationID)
+    return mapMutationResult(result, action: "close")
+  }
+
+  func presentConfirmation(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowConfirmationInvocation
+  ) {
+    guard let context = invocation.context else { return }
+    let origin = origin(for: context)
+    schedule { [weak self] in
+      guard let self else { return }
+      _ = await self.modalCoordinator.presentConfirmation(
+        GitHubConfirmationModalRequest(
+          actionID: invocation.consequence == .checkout
+            ? "github.checkout_pull_request" : "github.close_pull_request",
+          targetID: invocation.targetID, context: context,
+          prompt: invocation.prompt),
+        origin: origin)
+    }
+  }
+
+  func openMerge(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+  ) -> GitActionResult {
+    guard let context = invocation.context,
+      let presentation = presentationIdentity(invocation),
+      let summary = invocation.authority.pullRequest,
+      let mergeAuthority = invocation.authority.mergeAuthority
+    else { return Self.unavailable() }
+    let formID = UUID().uuidString
+    let origin = origin(for: context)
+    schedule { [weak self] in
+      guard let self else { return }
+      await self.beforeMergePresentation()
+      guard !Task.isCancelled, self.contextIsCurrent(context) else { return }
+      let cleanup = self.mergeCleanupContext(
+        summary: summary, invocation: invocation)
+      let mutation = self.pullRequestMutationService(
+        presentation: presentation, authority: invocation.authority)
+      self.mergeSessions[formID] = MergeSession(
+        service: mutation, presentation: presentation,
+        authority: mergeAuthority, cleanup: cleanup)
+      _ = await self.modalCoordinator.presentMerge(
+        GitHubMergeModalRequest(
+          targetID: invocation.targetID, formID: formID,
+          context: context,
+          presentation: Self.mergePresentation(
+            summary: summary, authority: mergeAuthority, cleanup: cleanup)),
+        origin: origin)
+      if self.modalCoordinator.mergeFormValue(formID) == nil {
+        self.mergeSessions.removeValue(forKey: formID)
+      }
+    }
+    return .succeeded
+  }
+
+  func prepareMerge(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMergePreparationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMergeAuthorization? {
+    guard let session = mergeSessions[invocation.formID],
+      let summary = invocation.authority.pullRequest,
+      session.presentation.pullRequestID == summary.id
+    else { return nil }
+    do {
+      async let detail = service.pullRequestDetail(summary.id)
+      async let resolved = service.resolveRepository(summary.id.repositoryID)
+      let (liveDetail, repository) = try await (detail, resolved)
+      let liveAuthority = try await service.mergeAuthority(
+        repository: repository, number: summary.id.number)
+      guard liveDetail.summary == summary,
+        let binding = mergeBinding(
+          formID: invocation.formID, authority: invocation.authority,
+          checks: liveDetail.checks, mergeAuthority: liveAuthority)
+      else { return nil }
+      let confirmationID = await session.service.confirmMerge(binding)
+      return .init(binding: binding, confirmationID: confirmationID)
+    } catch {
+      return nil
+    }
+  }
+
+  func merge(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    guard case .merge(let authorization) = invocation.authorization,
+      let formID = invocation.formID,
+      let session = mergeSessions[formID],
+      mergeBinding(
+        formID: formID, authority: invocation.authority,
+        checks: authorization.binding.checks,
+        mergeAuthority: authorization.binding.authorization.authority)
+        == authorization.binding
+    else { return Self.unavailableMutation() }
+    registerModalMutationOperation(invocation.operationID)
+    defer { unregisterModalMutationOperation(invocation.operationID) }
+    await beforeModalMutationStart()
+    await invocation.publishOperationState()
+    let result = await session.service.merge(
+      authorization.binding, confirmationID: authorization.confirmationID,
+      localRepositoryRoot: invocation.authority.binding.localRepositoryID.root,
+      operationID: invocation.operationID)
+    let mapped = mapMutationResult(result, action: "merge")
+    if case .succeeded = mapped.dispatchResult {
+      mergeSessions.removeValue(forKey: formID)
+    }
+    return mapped
+  }
+
+  private func mergeBinding(
+    formID: String, authority: GitHubWorkflowCoordinator.WorkflowAuthority,
+    checks: GitHubCheckSummary, mergeAuthority: GitHubPullRequestMergeAuthority
+  ) -> GitHubMergeConfirmationBinding? {
+    guard let form = modalCoordinator.mergeFormValue(formID),
+      let session = mergeSessions[formID],
+      session.presentation.pullRequestID == authority.pullRequest?.id,
+      let authorization = try? GitHubMergeAuthorizationBinding(
+        authority: mergeAuthority, selectedMethod: form.method),
+      let cleanup = Self.mergeCleanupProgress(form: form, context: session.cleanup)
+    else { return nil }
+    let cleanupBindings = Self.mergeCleanupBindings(
+      form: form, progress: cleanup, context: session.cleanup)
+    guard cleanup.requested.isEmpty || cleanupBindings != nil else { return nil }
+    return try? GitHubMergeConfirmationBinding(
+      presentation: session.presentation, checks: checks,
+      authorization: authorization,
+      consequence: mergeConsequence(mergeAuthority),
+      cleanup: cleanup, cleanupBindings: cleanupBindings)
+  }
+
+  private func checkoutContext(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+  ) -> GitHubCheckoutLiveContext? {
+    let authority = invocation.authority
+    guard let presentation = presentationIdentity(invocation),
+      let objectID = authority.localHeadObjectID
+    else { return nil }
+    return GitHubCheckoutLiveContext(
+      presentation: presentation,
+      localRepositoryID: authority.binding.localRepositoryID,
+      localFullRef: authority.localFullRef, localHeadObjectID: objectID,
+      workingTreeDirty: authority.workingTreeDirty)
+  }
+
+  private func observeCheckout(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation,
+    captured: GitHubCheckoutLiveContext
+  ) async throws -> GitHubCheckoutLiveContext {
+    guard let workspaceTabID = invocation.authority.workspaceTabID,
+      let context = focusedRepoStore.model(for: workspaceTabID)?.state.resolvedContext,
+      context.repositoryID == captured.localRepositoryID,
+      context.contextGeneration == captured.presentation.contextGeneration
+    else { throw CancellationError() }
+    let resolved = try await service.resolveRepository(
+      at: captured.localRepositoryID.root,
+      candidateHost: captured.presentation.pullRequestID.repositoryID.host)
+    guard resolved.id == captured.presentation.pullRequestID.repositoryID else {
+      throw CancellationError()
+    }
+    let summary = try await service.pullRequest(captured.presentation.pullRequestID)
+    let presentation = try GitHubPullRequestPresentationIdentity(
+      summary: summary, acceptedTargetID: captured.presentation.acceptedTargetID,
+      contextGeneration: context.contextGeneration)
+    let observedRoot = try await checkoutGitOutput(
+      ["rev-parse", "--show-toplevel"], root: captured.localRepositoryID.root)
+    guard GitRepositoryPath.canonicalRoot(observedRoot) == captured.localRepositoryID.root else {
+      throw CancellationError()
+    }
+    let fullRef = try await checkoutGitOptionalOutput(
+      ["symbolic-ref", "--quiet", "HEAD"], root: captured.localRepositoryID.root)
+    let objectID = try GitObjectID(
+      try await checkoutGitOutput(
+        ["rev-parse", "HEAD"], root: captured.localRepositoryID.root))
+    let status = try await checkoutGitData(
+      ["status", "--porcelain=v1", "-z"], root: captured.localRepositoryID.root)
+    return GitHubCheckoutLiveContext(
+      presentation: presentation, localRepositoryID: context.repositoryID,
+      localFullRef: fullRef, localHeadObjectID: objectID,
+      workingTreeDirty: !status.isEmpty)
+  }
+
+  private func checkoutGitOutput(_ arguments: [String], root: String) async throws -> String {
+    let data = try await checkoutGitData(arguments, root: root)
+    guard let output = String(data: data, encoding: .utf8) else { throw CancellationError() }
+    return output.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  private func checkoutGitOptionalOutput(
+    _ arguments: [String], root: String
+  ) async throws -> String? {
+    let result = await gitRunner.run(
+      GitCommandRequest(
+        repoRoot: root, arguments: arguments, timeout: 5,
+        requestID: GitRequestID(UUID().uuidString)))
+    guard result.didStart, !result.timedOut, !result.cancelled,
+      !result.stdoutTruncated
+    else { throw CancellationError() }
+    guard result.exitCode == 0 else { return nil }
+    guard let output = String(data: result.stdout, encoding: .utf8) else {
+      throw CancellationError()
+    }
+    return output.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  private func checkoutGitData(_ arguments: [String], root: String) async throws -> Data {
+    let result = await gitRunner.run(
+      GitCommandRequest(
+        repoRoot: root, arguments: arguments, timeout: 5,
+        requestID: GitRequestID(UUID().uuidString)))
+    guard result.didStart, result.exitCode == 0, !result.timedOut,
+      !result.cancelled, !result.stdoutTruncated
+    else { throw CancellationError() }
+    return result.stdout
+  }
+
+  private func presentationIdentity(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+  ) -> GitHubPullRequestPresentationIdentity? {
+    guard let summary = invocation.authority.pullRequest else { return nil }
+    return try? GitHubPullRequestPresentationIdentity(
+      summary: summary, acceptedTargetID: invocation.targetID,
+      contextGeneration: invocation.authority.binding.contextGeneration)
+  }
+
+  private func pullRequestMutationService(
+    presentation: GitHubPullRequestPresentationIdentity,
+    authority: GitHubWorkflowCoordinator.WorkflowAuthority
+  ) -> GitHubPullRequestMutationService {
+    GitHubPullRequestMutationService(
+      runner: commandRunner, coordinator: operationCoordinator,
+      readPresentation: { [service] id in
+        let summary = try await service.pullRequest(id)
+        return try GitHubPullRequestPresentationIdentity(
+          summary: summary, acceptedTargetID: presentation.acceptedTargetID,
+          contextGeneration: presentation.contextGeneration)
+      },
+      readDetail: { [service] in try await service.pullRequestDetail($0) },
+      readAuthority: { [service] id in
+        let repository = try await service.resolveRepository(id.repositoryID)
+        return try await service.mergeAuthority(
+          repository: repository, number: id.number)
+      },
+      refresh: { [weak self] _ in
+        await self?.runtimeProvider()?.gitHubWorkflowCoordinator
+          .refreshMutationProjections(authority)
+      }, runCleanup: runCleanup)
+  }
+
+  static func mergePresentation(
+    summary: GitHubPullRequestSummary,
+    authority: GitHubPullRequestMergeAuthority,
+    cleanup: MergeCleanupContext
+  ) -> GitHubMergePullRequestFormPresentation {
+    let methods: [GitHubMergeMethod]
+    let selected: GitHubMergeMethod?
+    let queueTitle: String?
+    let isSubmissionEnabled: Bool
+    switch authority.mode {
+    case .ordinary(let allowed, let defaultMethod):
+      methods = GitHubMergeMethod.allCases.filter(allowed.contains)
+      selected = defaultMethod ?? methods.first
+      queueTitle = nil
+      isSubmissionEnabled = selected != nil
+    case .queueRequired(let method, let capability, let entry, _):
+      methods = []
+      selected = nil
+      queueTitle =
+        "\(mergeMethodTitle(method)) · \(mergeQueueTitle(capability: capability, entry: entry))"
+      isSubmissionEnabled = authority.authorization(selectedMethod: nil) != nil
+    }
+    let headRepository = summary.headRepositoryID?.nameWithOwner ?? "deleted fork"
+    let cleanupAllowed: Bool
+    if case .ordinary = authority.mode { cleanupAllowed = true } else { cleanupAllowed = false }
+    let switchTargets = cleanupAllowed ? cleanup.switchTargets.keys.sorted() : []
+    let selectedSwitchTarget =
+      switchTargets.contains(summary.baseRefName)
+      ? summary.baseRefName : switchTargets.first
+    return GitHubMergePullRequestFormPresentation(
+      targetTitle: "#\(summary.id.number) \(summary.title)",
+      baseTitle: summary.baseRefName,
+      headTitle: "\(headRepository):\(summary.headRefName) @ \(summary.headObjectID.rawValue)",
+      allowedMethods: methods, selectedMethod: selected,
+      queueStatusTitle: queueTitle, isSubmissionEnabled: isSubmissionEnabled,
+      canDeleteLocalHead: cleanupAllowed && cleanup.pullRequestLocalHead != nil
+        && (!cleanup.pullRequestLocalHeadIsCurrent || !cleanup.switchTargets.isEmpty),
+      canDeleteRemoteHead: cleanupAllowed && cleanup.remoteHead != nil,
+      requiresSwitchForLocalDeletion: cleanupAllowed
+        && cleanup.pullRequestLocalHead != nil
+        && cleanup.pullRequestLocalHeadIsCurrent,
+      switchTargets: switchTargets, selectedSwitchTarget: selectedSwitchTarget)
+  }
+
+  private static func mergeMethodTitle(_ method: GitHubMergeMethod) -> String {
+    switch method {
+    case .mergeCommit: "Merge commit"
+    case .squash: "Squash"
+    case .rebase: "Rebase"
+    }
+  }
+
+  private func mergeCleanupContext(
+    summary: GitHubPullRequestSummary,
+    invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+  ) -> MergeCleanupContext {
+    let localRepositoryID = invocation.authority.binding.localRepositoryID
+    let bindingLocalHead: GitHubLocalRefIdentity?
+    if let fullRef = invocation.authority.localFullRef,
+      let objectID = invocation.authority.localHeadObjectID
+    {
+      bindingLocalHead = try? GitHubLocalRefIdentity(
+        fullRef: fullRef, objectID: objectID)
+    } else {
+      bindingLocalHead = nil
+    }
+    let snapshot: GitRepositorySnapshot?
+    if let tabID = invocation.authority.workspaceTabID {
+      snapshot = focusedRepoStore.model(for: tabID)?.state.resolvedContext?.snapshot
+    } else {
+      snapshot = nil
+    }
+    let branches: [GitBranchEntry] = snapshot?.branches ?? []
+    let pullRequestFullRef = "refs/heads/\(summary.headRefName)"
+    let branch = branches.first {
+      $0.kind == .local && $0.fullRefName == pullRequestFullRef
+        && $0.objectID == summary.headObjectID
+    }
+    let pullRequestLocalHead = branch.flatMap {
+      try? GitHubLocalRefIdentity(fullRef: $0.fullRefName, objectID: $0.objectID)
+    }
+    let switchTargetPairs: [(String, GitHubLocalRefIdentity)] = branches.compactMap { branch in
+      guard branch.kind == .local, branch.fullRefName != pullRequestFullRef,
+        branch.checkedOutWorktreePath == nil,
+        let identity = try? GitHubLocalRefIdentity(
+          fullRef: branch.fullRefName, objectID: branch.objectID)
+      else { return nil }
+      return (branch.displayName, identity)
+    }
+    let switchTargets = Dictionary(uniqueKeysWithValues: switchTargetPairs)
+    let remoteHead = Self.remoteCleanupHead(summary: summary)
+    return MergeCleanupContext(
+      localRepositoryID: localRepositoryID, bindingLocalHead: bindingLocalHead,
+      pullRequestLocalHead: pullRequestLocalHead,
+      pullRequestLocalHeadIsCurrent: branch?.isCurrent == true,
+      switchTargets: switchTargets, remoteHead: remoteHead)
+  }
+
+  static func mergeCleanupProgress(
+    form: GitHubMergePullRequestFormValue, context: MergeCleanupContext
+  ) -> GitHubMergeCleanupProgress? {
+    if form.deleteLocalHead && context.pullRequestLocalHead == nil { return nil }
+    if form.deleteRemoteHead && context.remoteHead == nil { return nil }
+    if let switchTarget = form.switchTarget {
+      guard context.switchTargets[switchTarget] != nil
+      else { return nil }
+    }
+    if form.deleteLocalHead && context.pullRequestLocalHeadIsCurrent
+      && form.switchTarget == nil
+    {
+      return nil
+    }
+    var requested: [GitHubCleanupStep] = []
+    if form.switchTarget != nil { requested.append(.switchBranch) }
+    if form.deleteLocalHead { requested.append(.deleteLocalHead) }
+    if form.deleteRemoteHead { requested.append(.deleteRemoteHead) }
+    return try? GitHubMergeCleanupProgress(requested: requested, completed: [])
+  }
+
+  static func remoteCleanupHead(
+    summary: GitHubPullRequestSummary
+  ) -> GitHubHeadRefIdentity? {
+    guard let repositoryID = summary.headRepositoryID else { return nil }
+    switch summary.crossRepository {
+    case .no:
+      guard repositoryID == summary.id.repositoryID else { return nil }
+    case .yes:
+      guard repositoryID != summary.id.repositoryID else { return nil }
+    case .unknown:
+      return nil
+    }
+    return try? GitHubHeadRefIdentity(
+      repositoryID: repositoryID,
+      fullRef: "refs/heads/\(summary.headRefName)",
+      objectID: summary.headObjectID)
+  }
+
+  static func mergeCleanupBindings(
+    form: GitHubMergePullRequestFormValue, progress: GitHubMergeCleanupProgress,
+    context: MergeCleanupContext
+  ) -> GitHubMergeCleanupBindings? {
+    guard !progress.requested.isEmpty else { return nil }
+    let localHead = form.deleteLocalHead ? context.pullRequestLocalHead : nil
+    let switchTarget = form.switchTarget.flatMap { context.switchTargets[$0] }
+    let remoteHead = form.deleteRemoteHead ? context.remoteHead : nil
+    return try? GitHubMergeCleanupBindings(
+      progress: progress, localRepositoryID: context.localRepositoryID,
+      localHead: localHead, switchTarget: switchTarget, remoteHead: remoteHead)
+  }
+
+  private static func mergeQueueTitle(
+    capability: GitHubMergeQueueCapability, entry: GitHubMergeQueueEntry?
+  ) -> String {
+    if let entry {
+      return "Merge queue: \(entry.status.rawValue.replacingOccurrences(of: "_", with: " "))"
+    }
+    switch capability {
+    case .canEnqueue: return "Add to merge queue"
+    case .alreadyQueued: return "Already in merge queue"
+    case .unavailable: return "Merge queue unavailable"
+    case .unknown: return "Merge queue status unknown"
+    }
+  }
+
+  private func mergeConsequence(
+    _ authority: GitHubPullRequestMergeAuthority
+  ) -> GitHubMergeConsequence {
+    switch authority.mode {
+    case .ordinary: .immediate
+    case .queueRequired: .deferred
+    }
+  }
+
+  private func mapMutationResult(
+    _ result: GitHubPullRequestMutationResult, action: String
+  ) -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    Self.mutationDispatchResult(
+      outcome: result.outcome, failurePresent: result.failure != nil,
+      cleanup: result.cleanup, action: action,
+      terminationBlocked: result.terminationBlocked)
+  }
+
+  static func mutationDispatchResult(
+    outcome: GitHubMutationOutcome?, failurePresent: Bool,
+    cleanup: GitHubMergeCleanupProgress?, action: String,
+    terminationBlocked: Bool = false
+  ) -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    let classified = outcome ?? (terminationBlocked ? .unresolved : .notApplied)
+    if action == "merge", outcome == .applied,
+      let cleanup, !cleanup.remaining.isEmpty
+    {
+      let code = "github_merge_cleanup_incomplete"
+      let reason =
+        "Pull request merged, but \(cleanup.completed.count) of "
+        + "\(cleanup.requested.count) cleanup steps completed."
+      return .init(
+        dispatchResult: .unavailable(
+          ActionUnavailable(
+            reason: reason, diagnosticCode: code)),
+        outcome: classified, diagnosticCode: code)
+    }
+    guard !failurePresent, classified == .applied else {
+      let code =
+        classified == .unresolved
+        ? "github_\(action)_unresolved" : "github_\(action)_not_applied"
+      let reason =
+        classified == .unresolved
+        ? "The pull request \(action) outcome is unresolved."
+        : "The pull request \(action) was not applied."
+      return .init(
+        dispatchResult: .unavailable(
+          ActionUnavailable(
+            reason: reason, diagnosticCode: code)),
+        outcome: classified, diagnosticCode: code)
+    }
+    return .init(dispatchResult: .succeeded, outcome: classified)
+  }
+
+  private func mutationUnavailable(
+    reason: String, code: String,
+    outcome: GitHubMutationOutcome = .notApplied
+  ) -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    .init(
+      dispatchResult: .unavailable(
+        ActionUnavailable(
+          reason: reason, diagnosticCode: code)),
+      outcome: outcome, diagnosticCode: code)
+  }
+}

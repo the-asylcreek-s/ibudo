@@ -91,8 +91,14 @@ final class SessionLifecycleRuntimeCoordinator {
 }
 
 extension IbudoRuntime {
-  func applicationWillTerminate() -> Task<Void, Never> {
-    sessionLifecycleRuntimeCoordinator.applicationWillTerminate()
+  func applicationWillTerminate() -> Task<Bool, Never> {
+    let gitHubTermination = gitHubWorkflowCoordinator.applicationWillTerminate()
+    return Task { @MainActor in
+      guard await gitHubTermination.value else { return false }
+      let sessionTermination = sessionLifecycleRuntimeCoordinator.applicationWillTerminate()
+      await sessionTermination.value
+      return true
+    }
   }
 
   func recordObservedSessionLayoutMutation(reason: String) {

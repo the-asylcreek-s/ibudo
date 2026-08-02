@@ -9,6 +9,10 @@ struct GitRuntimeAssembly {
   let runtimeStore: GitFocusedRepoRuntimeStore
   let refreshCoordinator: GitRefreshCoordinator
   let changesRuntimeDependencies: ChangesPaneRuntimeDependencies
+  let github: GitHubRuntimePersistenceAssembly
+  let operationQueue: GitOperationQueue
+  let githubCommandRunner: any GitHubCommandRunning
+  let gitCommandRunner: any GitCommandRunning
 }
 
 @MainActor
@@ -25,6 +29,14 @@ enum GitRuntimeComposition {
     let refreshService = GitRepositoryRefreshService(repositoryStore: repositoryStore)
     let mutationService =
       inputs.mutationService ?? GitRepositoryMutationService(operationQueue: operationQueue)
+    let cleanupLocalAdapter = GitHubMergeCleanupLocalAdapter(
+      mutationService: mutationService,
+      validate: { binding in
+        await validateCleanupBinding(binding, refreshService: refreshService)
+      })
+    let github = GitHubRuntimePersistenceComposition.makeAssembly(
+      inputs.githubPersistence, commandRunner: inputs.githubCommandRunner,
+      cleanupLocalAdapter: cleanupLocalAdapter)
     let stashMutationService =
       inputs.stashMutationService
       ?? GitStashMutationService(
@@ -538,7 +550,10 @@ enum GitRuntimeComposition {
     return GitRuntimeAssembly(
       runtimeStore: runtimeStore,
       refreshCoordinator: refreshCoordinator,
-      changesRuntimeDependencies: changesRuntimeDependencies
+      changesRuntimeDependencies: changesRuntimeDependencies,
+      github: github, operationQueue: operationQueue,
+      githubCommandRunner: inputs.githubCommandRunner,
+      gitCommandRunner: GitProcessCommandRunner()
     )
   }
 
@@ -557,6 +572,31 @@ enum GitRuntimeComposition {
           || after.invalidatedSlices.contains(slice)
       }
     )
+  }
+
+  private static func validateCleanupBinding(
+    _ binding: GitHubMergeCleanupStepBinding,
+    refreshService: GitRepositoryRefreshService
+  ) async -> Bool {
+    let repositoryID: GitRepositoryID
+    let target: GitHubLocalRefIdentity
+    switch binding {
+    case .switchBranch(let repository, let switchTarget):
+      repositoryID = repository
+      target = switchTarget
+    case .deleteLocalHead(let repository, let head):
+      repositoryID = repository
+      target = head
+    case .deleteRemoteHead:
+      return false
+    }
+    let outcome = await refreshService.refresh(
+      repoRoot: repositoryID.root, slices: [.branch])
+    guard outcome.error == nil, let snapshot = outcome.snapshot else { return false }
+    return snapshot.branches.contains {
+      $0.kind == .local && $0.fullRefName == target.fullRef
+        && $0.objectID == target.objectID
+    }
   }
 
   nonisolated private static func activityDraft(

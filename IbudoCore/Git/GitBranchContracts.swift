@@ -119,9 +119,11 @@ public enum GitBranchPolicy {
     }) {
       return .conflicting(localFullRefName: hierarchyCollision.fullRefName)
     }
-    guard let local = branches.first(where: {
-      $0.kind == .local && $0.localName == remote.localName
-    }) else {
+    guard
+      let local = branches.first(where: {
+        $0.kind == .local && $0.localName == remote.localName
+      })
+    else {
       return .free
     }
     if directlyTracks(local, remote: remote) {

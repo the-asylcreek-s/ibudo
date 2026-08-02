@@ -9,8 +9,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
   private let replyToApplicationShouldTerminate: @MainActor (Bool) -> Void
   private var mainWindowObservationTokens: [NSObjectProtocol] = []
   private var terminationWaitTask: Task<Void, Never>?
-  private var didReplyToTermination = false
-  public var onApplicationShouldTerminate: (() -> Task<Void, Never>)?
+  public var onApplicationShouldTerminate: (() -> Task<Bool, Never>)?
   public var onMainWindowMetadataChanged: ((NSWindow) -> Void)?
 
   public override convenience init() {
@@ -54,10 +53,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     guard terminationWaitTask == nil else { return .terminateLater }
     let operation = onApplicationShouldTerminate()
     terminationWaitTask = Task { @MainActor [weak self] in
-      await operation.value
-      guard let self, !didReplyToTermination else { return }
-      didReplyToTermination = true
-      replyToApplicationShouldTerminate(true)
+      let shouldTerminate = await operation.value
+      guard let self else { return }
+      replyToApplicationShouldTerminate(shouldTerminate)
+      if !shouldTerminate {
+        terminationWaitTask = nil
+      }
     }
     return .terminateLater
   }

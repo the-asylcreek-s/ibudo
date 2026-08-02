@@ -26,12 +26,15 @@ struct BranchMutationRepository {
     GitRepositoryID(root: root.resolvingSymlinksInPath().standardizedFileURL.path)
   }
 
-  init(commandRunner: any GitCommandRunning = GitProcessCommandRunner()) throws {
+  init(
+    commandRunner: any GitCommandRunning = GitProcessCommandRunner(),
+    operationQueue: GitOperationQueue = GitOperationQueue()
+  ) throws {
     root = FileManager.default.temporaryDirectory
       .appendingPathComponent("ibudo-branch-mutation-\(UUID().uuidString)")
     service = GitRepositoryMutationService(
       commandRunner: commandRunner,
-      operationQueue: GitOperationQueue()
+      operationQueue: operationQueue
     )
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     do {

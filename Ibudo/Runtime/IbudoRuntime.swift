@@ -29,6 +29,67 @@ final class IbudoRuntime {
   let fileTreeRuntimeStore: FileTreeRuntimeStore
   let fileSearchRuntimeStore: FileSearchRuntimeStore
   let gitFocusedRepoRuntimeStore: GitFocusedRepoRuntimeStore
+  let gitHubRepositoryStore: GitHubRepositoryStore
+  let gitHubOperationCoordinator: GitHubOperationCoordinator
+  let gitHubRunCleanup: GitHubPullRequestMutationService.RunCleanup
+  let gitOperationQueue: GitOperationQueue
+  let gitHubCommandRunner: any GitHubCommandRunning
+  let gitCommandRunner: any GitCommandRunning
+  let gitHubRestoration: Task<Void, Error>
+  private let gitHubReconcileUnresolved: GitHubWorkflowCoordinator.ReconcileUnresolved
+  lazy var gitHubWorkflowCoordinator = GitHubWorkflowCoordinator(
+    repositoryStore: gitHubRepositoryStore,
+    focusedRepoStore: gitFocusedRepoRuntimeStore,
+    operationCoordinator: gitHubOperationCoordinator,
+    restoration: gitHubRestoration,
+    activityEventStore: activityEventStore,
+    traceRecorder: runtimeTraceRecorder,
+    resolveRepository: { [gitHubCommandRunner] root in
+      try await GitHubService(commandRunner: gitHubCommandRunner).resolveRepository(at: root)
+    },
+    resolvePublishedHead: { [gitHubCommandRunner, gitCommandRunner] localRepositoryID, upstream in
+      try await GitHubPublishedHeadResolver(
+        gitRunner: gitCommandRunner,
+        gitHubService: GitHubService(commandRunner: gitHubCommandRunner)
+      ).resolve(localRepositoryID: localRepositoryID, upstream: upstream)
+    },
+    observeCreateHead: { [gitHubCommandRunner] selection in
+      try await GitHubService(commandRunner: gitHubCommandRunner).createHeadObservation(
+        repository: selection.remote.repositoryID, fullRef: selection.headFullRef)
+    },
+    resolveCreateRemotes: { [gitCommandRunner] repositoryID, headFullRef, host in
+      try await GitHubCreateRemoteResolver(runner: gitCommandRunner).resolve(
+        localRepositoryID: repositoryID, headFullRef: headFullRef, host: host)
+    },
+    resolveMergeAuthority: { [gitHubCommandRunner] repository, number in
+      try await GitHubService(commandRunner: gitHubCommandRunner).mergeAuthority(
+        repository: repository, number: number)
+    },
+    reconcileUnresolved: gitHubReconcileUnresolved,
+    browserHandoff: { [unowned self] in
+      GitHubBrowserHandoff(
+        destination: self.configuration?.config.browser.pullRequestOpenDestination
+          ?? .systemBrowser,
+        externalOpen: self.browserExternalURLOpener.open,
+        embeddedOpen: { [unowned self] url, workspaceTabID in
+          self.actionDispatcher.dispatch(
+            ActionRequest(
+              id: "browser.open_url",
+              payload: [
+                "url": .string(url.absoluteString),
+                "workspace_tab_id": .string(workspaceTabID.rawValue),
+              ]),
+            context: self.currentActionContextSnapshot())
+            == .succeeded(ActionDispatchReceipt(actionID: "browser.open_url"))
+        })
+    })
+  lazy var gitHubProductionWorkflowCoordinator = GitHubProductionWorkflowCoordinator(
+    commandRunner: gitHubCommandRunner, gitRunner: gitCommandRunner,
+    operationQueue: gitOperationQueue,
+    operationCoordinator: gitHubOperationCoordinator,
+    runCleanup: gitHubRunCleanup,
+    focusedRepoStore: gitFocusedRepoRuntimeStore,
+    runtimeProvider: { [weak self] in self })
   let fileWatchRefreshCoordinator: FileWatchRefreshCoordinator
   let browserRuntimeStore: BrowserRuntimeStore
   let browserExternalURLOpener: BrowserExternalURLOpener
@@ -78,6 +139,14 @@ final class IbudoRuntime {
     fileTreeRuntimeStore: FileTreeRuntimeStore,
     fileSearchRuntimeStore: FileSearchRuntimeStore,
     gitFocusedRepoRuntimeStore: GitFocusedRepoRuntimeStore,
+    gitHubRepositoryStore: GitHubRepositoryStore,
+    gitHubOperationCoordinator: GitHubOperationCoordinator,
+    gitHubRunCleanup: @escaping GitHubPullRequestMutationService.RunCleanup,
+    gitOperationQueue: GitOperationQueue,
+    gitHubCommandRunner: any GitHubCommandRunning,
+    gitCommandRunner: any GitCommandRunning,
+    gitHubRestoration: Task<Void, Error>,
+    gitHubReconcileUnresolved: @escaping GitHubWorkflowCoordinator.ReconcileUnresolved,
     gitRefreshCoordinator: GitRefreshCoordinator,
     fileWatchRefreshCoordinator: FileWatchRefreshCoordinator,
     browserRuntimeStore: BrowserRuntimeStore,
@@ -133,6 +202,14 @@ final class IbudoRuntime {
     self.fileTreeRuntimeStore = fileTreeRuntimeStore
     self.fileSearchRuntimeStore = fileSearchRuntimeStore
     self.gitFocusedRepoRuntimeStore = gitFocusedRepoRuntimeStore
+    self.gitHubRepositoryStore = gitHubRepositoryStore
+    self.gitHubOperationCoordinator = gitHubOperationCoordinator
+    self.gitHubRunCleanup = gitHubRunCleanup
+    self.gitOperationQueue = gitOperationQueue
+    self.gitHubCommandRunner = gitHubCommandRunner
+    self.gitCommandRunner = gitCommandRunner
+    self.gitHubRestoration = gitHubRestoration
+    self.gitHubReconcileUnresolved = gitHubReconcileUnresolved
     self.fileWatchRefreshCoordinator = fileWatchRefreshCoordinator
     self.browserRuntimeStore = browserRuntimeStore
     self.browserExternalURLOpener = browserExternalURLOpener
@@ -163,6 +240,7 @@ final class IbudoRuntime {
       paneKeyboardFocusState: paneKeyboardFocusState,
       workspaceProjectionInvalidationObserver: workspaceProjectionInvalidationObserver
     )
+
     self.filesRuntimeCoordinator = FilesRuntimeCoordinator(
       workspaceStore: workspaceStore, filePreviewRuntimeStore: filePreviewRuntimeStore,
       fileTreeRuntimeStore: fileTreeRuntimeStore, fileSearchRuntimeStore: fileSearchRuntimeStore,
@@ -220,6 +298,14 @@ final class IbudoRuntime {
 }
 
 extension IbudoRuntime {
+  func installProductionGitHubWorkflowHooks() {
+    installGitHubWorkflowHooks(gitHubProductionWorkflowCoordinator.hooks())
+  }
+
+  func installGitHubWorkflowHooks(_ hooks: GitHubWorkflowCoordinator.WorkflowHooks) {
+    gitHubWorkflowCoordinator.installWorkflowHooks(hooks)
+  }
+
   func refreshSSHProfiles() {
     refreshSSHProfileSnapshot()
   }
@@ -354,11 +440,16 @@ extension IbudoRuntime {
     await gitRuntimeCoordinator.reconcileFocusedRepoRuntime(
       context: currentActionContextSnapshot()
     )
+    if let tabID = currentActionContextSnapshot().workspaceTab?.id,
+      let context = gitFocusedRepoRuntimeStore.model(for: tabID)?.state.resolvedContext
+    {
+      _ = gitHubWorkflowCoordinator.captureLocalContext(context)
+    }
   }
 
   func scheduleGitFocusedRepoRuntimeReconcile() {
-    gitRuntimeCoordinator.scheduleFocusedRepoRuntimeReconcile {
-      self.currentActionContextSnapshot()
+    Task { @MainActor in
+      await reconcileGitFocusedRepoRuntime()
     }
   }
 

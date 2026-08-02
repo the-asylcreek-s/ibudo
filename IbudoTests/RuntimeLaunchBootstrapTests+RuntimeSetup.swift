@@ -47,7 +47,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(observedRequestID, "workspace_tab.next")
   }
 
-  func testRuntimeAppTerminationStopsLocalControlEndpointAndFlushesSession() throws {
+  func testRuntimeAppTerminationStopsLocalControlEndpointAndFlushesSession() async throws {
     let endpoint = StubRuntimeSetupLocalControlEndpoint(socketPath: "/tmp/ibudo-control.sock")
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -57,7 +57,7 @@ extension RuntimeLaunchBootstrapTests {
       localControlEndpointFactory: { _, _, _, _, _, _, _, _ in endpoint }
     )
 
-    runtime.applicationWillTerminate()
+    await runtime.applicationWillTerminate().value
 
     XCTAssertTrue(endpoint.didStop)
   }
