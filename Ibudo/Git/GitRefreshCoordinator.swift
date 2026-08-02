@@ -175,12 +175,12 @@ final class GitRefreshCoordinator {
       } else if alreadyWatching == false {
         await installWatchIfNeeded(
           repositoryID,
-          reconcileEpoch: epoch,
-          catchUpEffect: GitRepositoryRefreshEffect(
-            repositorySlices: updatedPresentedSlices,
-            triggers: [.context],
-            requestCount: 1
-          )
+          reconcileEpoch: epoch
+        )
+        await submitCatchUp(
+          repositoryID,
+          slices: updatedPresentedSlices,
+          reconcileEpoch: epoch
         )
       }
     }
@@ -281,8 +281,7 @@ final class GitRefreshCoordinator {
 
   private func installWatchIfNeeded(
     _ repositoryID: GitRepositoryID,
-    reconcileEpoch: Int? = nil,
-    catchUpEffect: GitRepositoryRefreshEffect? = nil
+    reconcileEpoch: Int? = nil
   ) async {
     guard reconcileEpoch.map(isCurrentReconcile) ?? (isStopped == false) else { return }
     guard var runtime = repositories[repositoryID],
@@ -369,18 +368,6 @@ final class GitRefreshCoordinator {
       await self?.watchStreamEnded(repositoryID: repositoryID, generation: generation)
     }
     repositories[repositoryID] = runtime
-
-    let effect =
-      catchUpEffect
-      ?? GitRepositoryRefreshEffect(
-        repositorySlices: [.workingTree],
-        triggers: [.context],
-        requestCount: 1
-      )
-    await submit(
-      repositoryID, routed(effect, repositoryID: repositoryID),
-      receipts(
-        for: repositoryID))
   }
 
   private func consume(
@@ -430,10 +417,15 @@ final class GitRefreshCoordinator {
         reason: "root_changed",
         cancelConsumer: false
       )
-      await installWatchIfNeeded(
+      await installWatchIfNeeded(repositoryID)
+      guard isStopped == false, repositories[repositoryID]?.demands.isEmpty == false else {
+        return
+      }
+      let effect = GitRefreshRoutingPolicy.effect(for: .rootChanged)
+      await submit(
         repositoryID,
-        reconcileEpoch: nil,
-        catchUpEffect: GitRefreshRoutingPolicy.effect(for: .rootChanged)
+        routed(effect, repositoryID: repositoryID),
+        receipts(for: repositoryID)
       )
     case .streamFinished:
       await recordWatchFailure(

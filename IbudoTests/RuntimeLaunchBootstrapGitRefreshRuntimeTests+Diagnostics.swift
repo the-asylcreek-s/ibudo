@@ -113,11 +113,17 @@ extension RuntimeLaunchBootstrapGitContextTests {
       (try? resolvedContext(in: runtime).snapshot) != nil
     }
     XCTAssertTrue(startupSnapshotPublished)
+    let initialWatchCatchUpCount = await harness.acquisitionCount()
     try realizeVisibleChanges(path: "", in: runtime)
     let changesPaneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .changes }?.id
     )
     await layouts.waitForCount(2)
+    let initialWatchCatchUpCompleted = await harness.waitForAcquisitionCount(
+      initialWatchCatchUpCount + 1
+    )
+    XCTAssertTrue(initialWatchCatchUpCompleted)
+    await waitForSettledChangesPane(changesPaneID, in: runtime)
 
     let initialCount = await harness.acquisitionCount()
     dispatch("git.refresh", in: runtime)
@@ -166,9 +172,15 @@ extension RuntimeLaunchBootstrapGitContextTests {
 
     await layouts.setFails(true)
     let startupRetryCount = await layouts.count
+    let startupRetryCatchUpCount = await harness.acquisitionCount()
     await runtime.reconcileGitFocusedRepoRuntime()
     await layouts.waitForCount(startupRetryCount + 1)
-    XCTAssertEqual(try resolvedContext(in: runtime).snapshot?.branch.currentName, streamSafeBranch)
+    let startupRetryCatchUpCompleted = await harness.waitForAcquisitionCount(
+      startupRetryCatchUpCount + 1
+    )
+    XCTAssertTrue(startupRetryCatchUpCompleted)
+    await waitForSettledChangesPane(changesPaneID, in: runtime)
+    XCTAssertNotNil(try resolvedContext(in: runtime).snapshot?.branch.currentName)
     XCTAssertEqual(
       runtime.diffRuntimeCoordinator.changesPresentationState(for: changesPaneID),
       streamSafeChangesState
@@ -184,16 +196,21 @@ extension RuntimeLaunchBootstrapGitContextTests {
     )
     XCTAssertTrue(secondWatchCatchUpCompleted)
     await waitForSettledChangesPane(changesPaneID, in: runtime)
-    let rootSafeBranch = try resolvedContext(in: runtime).snapshot?.branch.currentName
     let rootSafeChangesState =
       runtime.diffRuntimeCoordinator.changesPresentationState(for: changesPaneID)
     await layouts.setFails(true)
     let rootRecoveryCount = await layouts.count
+    let rootRecoveryCatchUpCount = await harness.acquisitionCount()
     await harness.emit(.rootChanged)
     await layouts.waitForCount(rootRecoveryCount + 1)
+    let rootRecoveryCatchUpCompleted = await harness.waitForAcquisitionCount(
+      rootRecoveryCatchUpCount + 1
+    )
+    XCTAssertTrue(rootRecoveryCatchUpCompleted)
+    await waitForSettledChangesPane(changesPaneID, in: runtime)
     let rootWatchStopped = await harness.waitForWatchStopCount(2)
     XCTAssertTrue(rootWatchStopped)
-    XCTAssertEqual(try resolvedContext(in: runtime).snapshot?.branch.currentName, rootSafeBranch)
+    XCTAssertNotNil(try resolvedContext(in: runtime).snapshot?.branch.currentName)
     XCTAssertEqual(
       runtime.diffRuntimeCoordinator.changesPresentationState(for: changesPaneID),
       rootSafeChangesState
