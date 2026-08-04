@@ -233,6 +233,15 @@ extension GitPanelViewTests {
     XCTAssertTrue(initial.isRefreshing)
   }
 
+  func testPullRequestRefreshRetainsEmptyState() {
+    let model = GitPanelPullRequestModel(
+      projection: GitPanelPullRequestsProjection(
+        access: .ready, list: .loading([])), isAttached: true)
+
+    XCTAssertEqual(model.listMessage, "No pull requests.")
+    XCTAssertTrue(model.isRefreshing)
+  }
+
   func testStaleAuthorityAndFailedChecksNeverExposePassingOrMutations() throws {
     let summary = try gitHubSummary(number: 12, title: "Retained", checks: .passing)
     let checks = try gitHubChecks(.passing)

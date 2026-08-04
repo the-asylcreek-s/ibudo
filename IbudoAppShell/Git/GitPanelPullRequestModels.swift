@@ -324,7 +324,8 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
   ) -> String? {
     switch slice {
     case .loading(let rows):
-      return rows == nil ? "Loading pull requests…" : nil
+      guard let rows else { return "Loading pull requests…" }
+      return rows.isEmpty ? "No pull requests." : nil
     case .accepted(let rows): return rows.isEmpty ? "No pull requests." : nil
     case .stale: return nil
     case .failed: return "Pull request refresh failed."
