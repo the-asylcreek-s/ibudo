@@ -142,11 +142,16 @@ struct GitPanelPullRequests: View {
           Text(row.stateTitle)
         }
         .foregroundStyle(AppChromeStyle.primaryText)
-        Text("\(row.baseTitle) ← \(row.headTitle) · \(row.mergeabilityTitle)")
-          .lineLimit(1)
         HStack(spacing: 5) {
-          Text(row.checkStatusTitle)
-          if let counts = row.checkCountsTitle { Text("· \(counts)") }
+          Text("\(row.baseTitle) ← \(row.headTitle)")
+          if let mergeability = row.mergeabilityTitle { Text("· \(mergeability)") }
+        }
+        .lineLimit(1)
+        if let checkStatus = row.checkStatusTitle {
+          HStack(spacing: 5) {
+            Text(checkStatus)
+            if let counts = row.checkCountsTitle { Text("· \(counts)") }
+          }
         }
       }
       .font(AppChromeStyle.bodyFont(size: 10))

@@ -390,8 +390,8 @@ public actor GitHubRepositoryStore {
       binding: binding, query: acquisition.listQuery, token: acquisition.listToken,
       forceRuntime: true, projectCache: false)
     guard metadata && current && list else { return false }
-    let currentID = acceptedState(binding)?.model.current.value.flatMap { $0 }?.id
-    return await acquireChecks(binding: binding, ids: currentID.map { [$0] } ?? [])
+    _ = await acquireChecks(binding: binding, ids: openPullRequestIDs(binding: binding))
+    return true
   }
 
   public func syncCurrentAndList(
@@ -425,8 +425,8 @@ public actor GitHubRepositoryStore {
       list = false
     }
     guard current && list else { return false }
-    let currentID = acceptedState(binding)?.model.current.value.flatMap { $0 }?.id
-    return await acquireChecks(binding: binding, ids: currentID.map { [$0] } ?? [])
+    _ = await acquireChecks(binding: binding, ids: openPullRequestIDs(binding: binding))
+    return true
   }
 
   public func refreshAfterAppliedCreate(
@@ -476,8 +476,10 @@ public actor GitHubRepositoryStore {
     guard let token = beginCurrentRead(binding: binding, query: query) else { return false }
     let accepted = await acquireCurrent(binding: binding, query: query, token: token)
     guard accepted else { return false }
-    let id = acceptedState(binding)?.model.current.value.flatMap { $0 }?.id
-    return await acquireChecks(binding: binding, ids: id.map { [$0] } ?? [])
+    let current = acceptedState(binding)?.model.current.value.flatMap { $0 }
+    let ids = current?.state == .open ? current.map { [$0.id] } ?? [] : []
+    _ = await acquireChecks(binding: binding, ids: ids)
+    return true
   }
 
   public func refreshCurrent(
@@ -580,6 +582,19 @@ public actor GitHubRepositoryStore {
     return await acquireList(
       binding: binding, query: query, token: token,
       forceRuntime: true, projectCache: false)
+  }
+
+  public func refreshOpenChecks(
+    binding: GitHubRepositoryBinding, selection: GitHubPullRequestListSelection
+  ) async -> Bool {
+    guard let state = acceptedState(binding), state.model.selectedList == selection else {
+      return false
+    }
+    let ids =
+      state.model.lists[selection]?.value?
+      .filter { $0.state == .open }
+      .map(\.id) ?? []
+    return await acquireChecks(binding: binding, ids: ids)
   }
 
   private func markListPending(for token: GitHubRepositoryReadToken) -> Bool {
@@ -840,7 +855,13 @@ public actor GitHubRepositoryStore {
     guard let model = acceptedState(binding)?.model else { return [] }
     var values = model.current.value.flatMap { $0 }.map { [$0] } ?? []
     values.append(contentsOf: model.lists[model.selectedList]?.value ?? [])
-    return Array(Dictionary(uniqueKeysWithValues: values.map { ($0.id, $0) }).values)
+    return Array(values.reduce(into: [:]) { $0[$1.id] = $1 }.values)
+  }
+
+  private func openPullRequestIDs(binding: GitHubRepositoryBinding) -> [GitHubPullRequestID] {
+    acceptedSummaries(binding: binding)
+      .filter { $0.state == .open }
+      .map(\.id)
   }
 
   private func acquireChecks(

@@ -496,7 +496,7 @@ struct GitHubRepositoryStoreSwiftPMTests {
   }
 
   @Test
-  func syncChecksOnlyCurrentPullRequestAndAcceptsUnrelatedListRows() async throws {
+  func syncChecksEveryOpenPullRequestWithoutFailingTheList() async throws {
     let binding = try binding(generation: 1)
     let query = try currentQuery(repository: binding.repositoryID, generation: 1)
     let current = try summary(1, repository: binding.repositoryID)
@@ -507,7 +507,8 @@ struct GitHubRepositoryStoreSwiftPMTests {
       url: URL(string: "https://github.com/base/repo")!, defaultBranch: "main")
     let store = GitHubRepositoryStore(
       readers: GitHubRepositoryReaders(
-        metadata: { _ in metadata }, current: { _ in current }, list: { _ in [unrelated] },
+        metadata: { _ in metadata }, current: { _ in current },
+        list: { _ in [current, unrelated] },
         checks: { try await checked.read($0) }))
     await store.bind(binding)
 
@@ -515,8 +516,12 @@ struct GitHubRepositoryStoreSwiftPMTests {
 
     let model = await store.model(for: binding.localRepositoryID)
     #expect(model?.current.value == current)
-    #expect(model?.lists[GitHubPullRequestListSelection(filter: .open)]?.value == [unrelated])
-    #expect(await checked.ids == [current.id])
+    #expect(
+      model?.lists[GitHubPullRequestListSelection(filter: .open)]?.value
+        == [current, unrelated])
+    #expect(await Set(checked.ids) == [current.id, unrelated.id])
+    #expect(model?.checks[current.id]?.refreshState == .accepted)
+    #expect(model?.checks[unrelated.id]?.refreshState == .failedRetainingData)
   }
 
   @Test
@@ -613,10 +618,10 @@ private actor ReaderCounter {
 }
 
 private actor PullRequestCheckRecorder {
-  let failingID: GitHubPullRequestID
+  let failingID: GitHubPullRequestID?
   private(set) var ids: [GitHubPullRequestID] = []
 
-  init(failingID: GitHubPullRequestID) { self.failingID = failingID }
+  init(failingID: GitHubPullRequestID? = nil) { self.failingID = failingID }
 
   func read(_ id: GitHubPullRequestID) throws -> GitHubCheckSummary {
     ids.append(id)

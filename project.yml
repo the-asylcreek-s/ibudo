@@ -566,6 +566,7 @@ targets:
           - RuntimeLaunchBootstrapGitHubTests.swift
           - RuntimeLaunchBootstrapGitHubTests+Fixtures.swift
           - RuntimeLaunchBootstrapGitHubTests+Lifecycle.swift
+          - RuntimeLaunchBootstrapGitHubTests+PullRequestLists.swift
           - RuntimeLaunchBootstrapGitHubTests+Restoration.swift
           - RuntimeLaunchBootstrapGitHubTests+TerminationPersistence.swift
           - RuntimeLaunchBootstrapGitHubTests+Support.swift
@@ -792,6 +793,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests+Fixtures.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests+Lifecycle.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitHubTests+PullRequestLists.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests+TerminationPersistence.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests+Restoration.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests+Support.swift

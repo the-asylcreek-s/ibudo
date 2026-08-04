@@ -422,6 +422,11 @@ final class GitHubWorkflowCoordinator {
         refreshPullRequestListInBackground(
           targetID: targetID, binding: binding, query: query,
           replacingPendingRead: true)
+      } else if let selection = await repositoryStore.model(
+        for: target.localRepositoryID)?.selectedList
+      {
+        refreshPullRequestChecksInBackground(
+          targetID: targetID, binding: binding, selection: selection)
       }
     }
   }

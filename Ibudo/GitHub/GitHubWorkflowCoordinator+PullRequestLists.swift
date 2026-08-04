@@ -50,6 +50,11 @@ extension GitHubWorkflowCoordinator {
           outcome: .notApplied, diagnosticCode: "github_refresh_failed")
         return .unavailable(Self.readUnavailable())
       }
+      _ = try? await trackedRead {
+        await self.repositoryStore.refreshOpenChecks(
+          binding: binding, selection: selection)
+      }
+      await reproject(targetID: targetID)
       guard isCurrentRepositoryTarget(targetID, target: preparedTarget) else {
         finishActivity(
           operationID: activityOperationID, actionID: "github.refresh_pull_requests",
@@ -97,7 +102,11 @@ extension GitHubWorkflowCoordinator {
     let cache = await repositoryStore.projectListCache(binding: binding, query: query)
     await reproject(targetID: targetID)
     switch cache {
-    case .fresh, .inFlight:
+    case .fresh:
+      refreshPullRequestChecksInBackground(
+        targetID: targetID, binding: binding, selection: selection)
+      return .succeeded
+    case .inFlight:
       return .succeeded
     case .rejected:
       return .unavailable(Self.readUnavailable())
@@ -130,9 +139,29 @@ extension GitHubWorkflowCoordinator {
         }
       }
       await self.reproject(targetID: targetID)
-      _ = try? await self.trackedRead {
+      let accepted = try? await self.trackedRead {
         await self.repositoryStore.refreshList(
           binding: binding, query: query, token: refreshToken)
+      }
+      await self.reproject(targetID: targetID)
+      guard accepted == true else { return }
+      _ = try? await self.trackedRead {
+        await self.repositoryStore.refreshOpenChecks(
+          binding: binding, selection: query.selection)
+      }
+      await self.reproject(targetID: targetID)
+    }
+  }
+
+  func refreshPullRequestChecksInBackground(
+    targetID: String, binding: GitHubRepositoryBinding,
+    selection: GitHubPullRequestListSelection
+  ) {
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      _ = try? await self.trackedRead {
+        await self.repositoryStore.refreshOpenChecks(
+          binding: binding, selection: selection)
       }
       await self.reproject(targetID: targetID)
     }

@@ -14,7 +14,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
   }
 
   static func pullRequest(
-    repositoryID: GitHubRepositoryID, state: GitHubPullRequestState = .open,
+    repositoryID: GitHubRepositoryID, number: Int = 12,
+    state: GitHubPullRequestState = .open,
     includeHeadRepository: Bool = true,
     headRepositoryID: GitHubRepositoryID? = nil,
     headObjectID: GitObjectID? = nil
@@ -23,14 +24,14 @@ extension RuntimeLaunchBootstrapGitHubTests {
       includeHeadRepository ? (headRepositoryID ?? repositoryID) : nil
     let resolvedHeadObjectID = try headObjectID ?? GitObjectID(String(repeating: "a", count: 40))
     return try GitHubPullRequestSummary(
-      id: GitHubPullRequestID(repositoryID: repositoryID, number: 12),
+      id: GitHubPullRequestID(repositoryID: repositoryID, number: number),
       title: "Pull request", state: state, isDraft: false,
       baseRefName: "main", headRefName: "feature",
       headObjectID: resolvedHeadObjectID,
       headRepositoryID: resolvedHeadRepositoryID,
       crossRepository: resolvedHeadRepositoryID == repositoryID ? .no : .yes,
       mergeability: .mergeable, mergeState: .clean,
-      url: URL(string: "https://github.com/owner/repository/pull/12")!,
+      url: URL(string: "https://github.com/owner/repository/pull/\(number)")!,
       updatedAt: Date())
   }
 

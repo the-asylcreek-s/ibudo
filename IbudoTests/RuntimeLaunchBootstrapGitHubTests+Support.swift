@@ -122,6 +122,17 @@ actor GitHubListQueryProbe {
   }
 }
 
+actor GitHubCheckReadProbe {
+  private var ids: [GitHubPullRequestID] = []
+
+  func read(_ id: GitHubPullRequestID) throws -> GitHubCheckSummary {
+    ids.append(id)
+    return try GitHubCheckSummary(counts: GitHubCheckCounts(pass: 1))
+  }
+
+  func snapshot() -> [GitHubPullRequestID] { ids }
+}
+
 actor GitHubCancellableReadProbe {
   private var started = false
   private var cancelled = false

@@ -19,6 +19,9 @@ extension GitHubWorkflowCoordinator {
         generation: binding.contextGeneration)
     {
       _ = await repositoryStore.acquireList(binding: binding, query: query)
+      await reprojectRepository(binding.repositoryID)
+      _ = await repositoryStore.refreshOpenChecks(
+        binding: binding, selection: query.selection)
     }
     await reprojectRepository(binding.repositoryID)
   }

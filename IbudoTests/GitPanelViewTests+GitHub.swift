@@ -121,6 +121,27 @@ extension GitPanelViewTests {
         payload: ["target_id": .string("repo")]))
   }
 
+  func testPullRequestRowsOnlyShowAvailableOpenMetadata() throws {
+    let available = try gitHubSummary(number: 1, title: "Available")
+    let unavailable = try gitHubSummary(
+      number: 2, title: "Unavailable", mergeability: .unknown)
+    let merged = try gitHubSummary(number: 3, title: "Merged", state: .merged)
+    let checks = try gitHubChecks(.passing)
+    let model = GitPanelPullRequestModel(
+      projection: GitPanelPullRequestsProjection(
+        access: .ready, list: .accepted([available, unavailable, merged]),
+        checks: [available.id: checks, merged.id: checks]),
+      isAttached: true)
+    let rows = Dictionary(uniqueKeysWithValues: model.rows.map { ($0.id.number, $0) })
+
+    XCTAssertEqual(rows[1]?.mergeabilityTitle, "Mergeable")
+    XCTAssertEqual(rows[1]?.checkStatusTitle, "Passing")
+    XCTAssertNil(rows[2]?.mergeabilityTitle)
+    XCTAssertNil(rows[2]?.checkStatusTitle)
+    XCTAssertNil(rows[3]?.mergeabilityTitle)
+    XCTAssertNil(rows[3]?.checkStatusTitle)
+  }
+
   func testDeletedForkRowsRemainVisibleButHeadDependentActionsAreDisabled() throws {
     let deleted = try gitHubSummary(
       number: 9, title: "Merged fork", state: .merged, headRepositoryAvailable: false)
@@ -257,7 +278,7 @@ extension GitPanelViewTests {
     XCTAssertEqual(model.currentMessage, "Showing cached current pull request data.")
     XCTAssertEqual(model.listMessage, "Pull request refresh failed. Showing retained data.")
     XCTAssertEqual(model.current?.checkStatus, .unknown)
-    XCTAssertEqual(model.current?.checkStatusTitle, "Checks stale")
+    XCTAssertNil(model.current?.checkStatusTitle)
     XCTAssertEqual(model.current?.actionIDs, ["github.open_pull_request"])
     XCTAssertEqual(model.rows.first?.actionIDs, ["github.open_pull_request"])
   }
@@ -297,7 +318,8 @@ extension GitPanelViewTests {
   fileprivate func gitHubSummary(
     number: Int, title: String, state: GitHubPullRequestState = .open,
     checks: GitHubCheckOverallStatus = .noChecks,
-    headRepositoryAvailable: Bool = true, draft: Bool = false
+    headRepositoryAvailable: Bool = true, draft: Bool = false,
+    mergeability: GitHubPullRequestMergeability = .mergeable
   ) throws -> GitHubPullRequestSummary {
     let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "acme/widgets")
     return try GitHubPullRequestSummary(
@@ -306,7 +328,7 @@ extension GitPanelViewTests {
       headObjectID: GitObjectID("0123456789012345678901234567890123456789"),
       headRepositoryID: headRepositoryAvailable ? repository : nil,
       crossRepository: headRepositoryAvailable ? .no : .unknown,
-      mergeability: .mergeable, mergeState: .clean,
+      mergeability: mergeability, mergeState: .clean,
       url: URL(string: "https://github.com/acme/widgets/pull/\(number)")!,
       updatedAt: Date(timeIntervalSince1970: TimeInterval(number)))
   }

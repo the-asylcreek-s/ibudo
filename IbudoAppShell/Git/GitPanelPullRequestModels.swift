@@ -119,25 +119,29 @@ struct GitPanelPullRequestRow: Equatable, Identifiable, Sendable {
     let repository = summary.headRepositoryID?.nameWithOwner ?? "deleted fork"
     return "\(repository):\(summary.headRefName)"
   }
-  var mergeabilityTitle: String { summary.mergeability.rawValue.capitalized }
+  var mergeabilityTitle: String? {
+    guard summary.state == .open, summary.mergeability != .unknown else { return nil }
+    return summary.mergeability.rawValue.capitalized
+  }
   var checkStatus: GitHubCheckOverallStatus {
     checksAreStale || checksFailed ? .unknown : checks?.overallStatus ?? .unknown
   }
-  var checkStatusTitle: String {
-    if checksFailed { return "Checks unavailable" }
-    if checksAreStale { return "Checks stale" }
+  var checkStatusTitle: String? {
+    guard summary.state == .open, checks != nil, !checksFailed, !checksAreStale else {
+      return nil
+    }
     return switch checkStatus {
     case .noChecks: "No checks"
     case .failing: "Failing"
     case .pending: "Pending"
-    case .unknown: "Unknown"
+    case .unknown: nil
     case .cancelled: "Cancelled"
     case .skipping: "Skipping"
     case .passing: "Passing"
     }
   }
   var checkCountsTitle: String? {
-    guard let counts = checks?.counts else { return nil }
+    guard checkStatusTitle != nil, let counts = checks?.counts else { return nil }
     let parts = [
       (counts.pass, "passed"),
       (counts.fail, "failed"),
