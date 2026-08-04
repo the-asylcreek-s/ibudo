@@ -141,13 +141,48 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertTrue(fixture.production.modalMutationOperationIDs.isEmpty)
   }
 
+  func testTerminationReevaluatesCheckoutSubmissionClassificationBeforeCancellation()
+    async throws
+  {
+    let fixture = try await productionCheckoutTerminationFixture(workingTreeDirty: true)
+    defer { try? FileManager.default.removeItem(at: fixture.directory) }
+    let presentation = GitHubWorkflowCoordinator.WorkflowPresentationInvocation(
+      targetID: fixture.targetID, authority: fixture.authority)
+    let preparedCheckout = await fixture.production.prepareCheckout(presentation)
+    let authorization = try XCTUnwrap(preparedCheckout)
+    let gate = GitHubModalMutationStartGate()
+    fixture.production.scheduleModalSubmission {
+      _ = await fixture.production.checkout(
+        GitHubWorkflowCoordinator.WorkflowMutationInvocation(
+          targetID: fixture.targetID, authority: fixture.authority,
+          formID: nil, confirmationID: nil,
+          authorization: .checkout(authorization), operationID: "dirty-checkout-race",
+          publishOperationState: { await gate.enterAndWait() }))
+    }
+    await gate.waitUntilEntered()
+
+    let termination = fixture.runtime.applicationWillTerminate()
+    await Task.yield()
+    await gate.open()
+
+    let terminated = await termination.value
+    if !terminated {
+      fixture.production.cancelActiveMutations()
+    }
+    let checkoutCancelled = await fixture.runner.checkoutWasCancelled()
+    XCTAssertTrue(terminated)
+    XCTAssertTrue(checkoutCancelled)
+  }
+
   func testProductionMergePresentationCannotReopenAfterTermination() async throws {
     _ = NSApplication.shared
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let runner = GitHubProductionModalTerminationRunner()
+    let gate = GitHubModalMutationStartGate()
     let runtime = try makeProductionReconciliationRuntime(
-      database: StorageTestFixture.migratedDatabase(), directory: directory, runner: runner)
+      database: StorageTestFixture.migratedDatabase(), directory: directory, runner: runner,
+      lifecycleTestSeam: .init(beforeMergePresentation: { await gate.enterAndWait() }))
     await runtime.reconcileGitFocusedRepoRuntime()
     let context = try resolvedContext(in: runtime)
     let repositoryID = try GitHubRepositoryID(
@@ -174,10 +209,6 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let targetID = try XCTUnwrap(
       runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
         .gitHubProjection.currentPullRequestTargetID)
-    let gate = GitHubModalMutationStartGate()
-    runtime.gitHubProductionWorkflowCoordinator.beforeMergePresentation = {
-      await gate.enterAndWait()
-    }
 
     XCTAssertEqual(
       runtime.gitHubWorkflowCoordinator.openMergePullRequest(
@@ -204,8 +235,10 @@ extension RuntimeLaunchBootstrapGitHubTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let database = try StorageTestFixture.migratedDatabase()
     let runner = GitHubProductionModalTerminationRunner()
+    let gate = GitHubModalMutationStartGate()
     let first = try makeProductionReconciliationRuntime(
-      database: database, directory: directory, runner: runner)
+      database: database, directory: directory, runner: runner,
+      lifecycleTestSeam: .init(beforeModalMutationStart: { await gate.enterAndWait() }))
     await first.reconcileGitFocusedRepoRuntime()
     let context = try resolvedContext(in: first)
     let repositoryID = try GitHubRepositoryID(
@@ -216,10 +249,6 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let targetID = try XCTUnwrap(
       first.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
         .gitHubProjection.currentPullRequestTargetID)
-    let gate = GitHubModalMutationStartGate()
-    first.gitHubProductionWorkflowCoordinator.beforeModalMutationStart = {
-      await gate.enterAndWait()
-    }
     await runner.observeCancellation {
       await first.gitHubOperationCoordinator.syncDisposition(for: repositoryID)
     }
@@ -290,7 +319,6 @@ extension RuntimeLaunchBootstrapGitHubTests {
     }
     first.gitHubProductionWorkflowCoordinator.modalCoordinator.submitForTesting()
     await runner.waitUntilCloseStarted()
-
     let termination = first.applicationWillTerminate()
     for _ in 0..<100 {
       if await first.gitHubOperationCoordinator.ownership(for: repositoryID)?.state
@@ -354,6 +382,16 @@ extension RuntimeLaunchBootstrapGitHubTests {
     }
     first.gitHubProductionWorkflowCoordinator.modalCoordinator.submitForTesting()
     await runner.waitUntilCloseStarted()
+    let checkoutCancellation = GitHubCheckoutCancellationProbe()
+    let checkoutTask = Task<GitHubCheckoutResult, Never> {
+      do {
+        try await Task.sleep(for: .seconds(3_600))
+      } catch {
+        await checkoutCancellation.record()
+      }
+      return .commandFailed
+    }
+    first.gitHubProductionWorkflowCoordinator.activeCheckoutTasks[UUID()] = checkoutTask
 
     let replies = GitHubTerminationReplyRecorder()
     let appDelegate = AppDelegate(
@@ -368,6 +406,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
       try await Task.sleep(for: .milliseconds(10))
     }
     XCTAssertEqual(replies.values, [false])
+    let checkoutWasCancelled = await checkoutCancellation.wasCancelled()
+    XCTAssertFalse(checkoutWasCancelled)
     let blockedDisposition =
       await first.gitHubOperationCoordinator.syncDisposition(for: repositoryID)
     XCTAssertEqual(blockedDisposition, .refusedActiveMutation)
@@ -458,8 +498,10 @@ extension RuntimeLaunchBootstrapGitHubTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let database = try StorageTestFixture.migratedDatabase()
     let runner = GitHubProductionReconciliationRunner()
+    let hook = GitHubDurableTerminationHookProbe()
     let first = try makeProductionReconciliationRuntime(
-      database: database, directory: directory, runner: runner)
+      database: database, directory: directory, runner: runner,
+      executorFactory: { _, _ in hook })
     await first.reconcileGitFocusedRepoRuntime()
     let context = try resolvedContext(in: first)
     let repositoryID = try GitHubRepositoryID(
@@ -476,10 +518,9 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let close = GitHubWorkflowCoordinator.WorkflowCloseAuthorization(
       binding: GitHubCloseConfirmationBinding(presentation: presentation),
       confirmationID: GitHubConfirmationID())
-    let hook = GitHubDurableTerminationHookProbe(
+    hook.configure(
       operationCoordinator: first.gitHubOperationCoordinator,
       authorization: close, pullRequestID: summary.id)
-    first.installGitHubWorkflowHooks(hook.hooks)
 
     let promptResult = await first.gitHubWorkflowCoordinator.closePullRequest(
       targetID: targetID, confirmation: .none)
@@ -546,7 +587,9 @@ extension RuntimeLaunchBootstrapGitHubTests {
   }
 
   private func makeProductionReconciliationRuntime(
-    database: AppDatabase, directory: URL, runner: any GitHubCommandRunning
+    database: AppDatabase, directory: URL, runner: any GitHubCommandRunning,
+    executorFactory: GitHubWorkflowExecutorFactory? = nil,
+    lifecycleTestSeam: GitHubProductionWorkflowCoordinator.LifecycleTestSeam = .init()
   ) throws -> IbudoRuntime {
     try RuntimeLaunchBootstrap.runtime(
       configuration: nil, database: database,
@@ -554,7 +597,9 @@ extension RuntimeLaunchBootstrapGitHubTests {
       copyToPasteboard: { _ in }, defaultTerminalCWD: directory.path,
       gitFocusedRepoResolver: { path, _ in
         .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
-      }, githubCommandRunner: runner)
+      }, githubCommandRunner: runner,
+      githubWorkflowExecutorFactory: executorFactory,
+      githubWorkflowLifecycleTestSeam: lifecycleTestSeam)
   }
 
   private func failUnresolvedWrites(in database: AppDatabase) throws {
@@ -587,9 +632,26 @@ extension RuntimeLaunchBootstrapGitHubTests {
   ) {
     let directory = try runtimeTemporaryDirectory()
     let runner = GitHubProductionModalTerminationRunner()
+    var injectedProduction: GitHubProductionWorkflowCoordinator?
     let runtime = try makeProductionReconciliationRuntime(
       database: StorageTestFixture.migratedDatabase(), directory: directory,
-      runner: runner)
+      runner: runner,
+      executorFactory: { runtime, _ in
+        let production = GitHubProductionWorkflowCoordinator(
+          commandRunner: runner,
+          gitRunner: GitHubCheckoutObservationGitRunner(
+            root: directory.path,
+            fullRef: "refs/heads/main",
+            objectID: try! GitObjectID(String(repeating: "b", count: 40)),
+            workingTreeDirty: workingTreeDirty),
+          operationQueue: runtime.gitOperationQueue,
+          operationCoordinator: runtime.gitHubOperationCoordinator,
+          runCleanup: runtime.gitHubRunCleanup,
+          focusedRepoStore: runtime.gitFocusedRepoRuntimeStore,
+          runtimeProvider: { runtime })
+        injectedProduction = production
+        return production
+      })
     await runtime.reconcileGitFocusedRepoRuntime()
     let context = try resolvedContext(in: runtime)
     let repositoryID = try GitHubRepositoryID(
@@ -601,18 +663,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let targetID = try XCTUnwrap(
       runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
         .gitHubProjection.currentPullRequestTargetID)
-    let production = GitHubProductionWorkflowCoordinator(
-      commandRunner: runner,
-      gitRunner: GitHubCheckoutObservationGitRunner(
-        root: context.repositoryID.root, fullRef: prepared.query.localFullRef,
-        objectID: prepared.query.localHeadObjectID,
-        workingTreeDirty: workingTreeDirty),
-      operationQueue: runtime.gitOperationQueue,
-      operationCoordinator: runtime.gitHubOperationCoordinator,
-      runCleanup: runtime.gitHubRunCleanup,
-      focusedRepoStore: runtime.gitFocusedRepoRuntimeStore,
-      runtimeProvider: { runtime })
-    runtime.installGitHubWorkflowHooks(production.hooks())
+    let production = try XCTUnwrap(injectedProduction)
     let authority = GitHubWorkflowCoordinator.WorkflowAuthority(
       binding: prepared.binding, currentQuery: prepared.query,
       pullRequest: summary, createCapability: nil,
@@ -622,6 +673,13 @@ extension RuntimeLaunchBootstrapGitHubTests {
       workingTreeDirty: workingTreeDirty)
     return (runtime, production, runner, prepared.context, targetID, directory, authority)
   }
+}
+
+private actor GitHubCheckoutCancellationProbe {
+  private var cancelled = false
+
+  func record() { cancelled = true }
+  func wasCancelled() -> Bool { cancelled }
 }
 
 private actor GitHubProductionModalTerminationRunner: GitHubCommandRunning {

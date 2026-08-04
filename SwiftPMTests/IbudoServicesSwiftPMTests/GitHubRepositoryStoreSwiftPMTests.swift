@@ -100,8 +100,8 @@ struct GitHubRepositoryStoreSwiftPMTests {
   }
 
   @Test
-  func localHeadInvalidationClearsOnlyCurrentAndRuntimeTargets() async throws {
-    let store = GitHubRepositoryStore(targetIDGenerator: { "target-1" })
+  func localHeadInvalidationClearsOnlyCurrent() async throws {
+    let store = GitHubRepositoryStore()
     let binding = try binding(generation: 1)
     await store.bind(binding)
     try await acceptRuntimeMetadata(store: store, binding: binding)
@@ -119,30 +119,11 @@ struct GitHubRepositoryStoreSwiftPMTests {
     #expect(
       try await store.acceptCurrent(
         summary(1, repository: binding.repositoryID), for: current, source: .runtime))
-    let target = try #require(await store.targetIDs(for: binding.localRepositoryID).first)
-
     await store.invalidateCurrent(localRepositoryID: binding.localRepositoryID)
 
     let model = await store.model(for: binding.localRepositoryID)
     #expect(model?.current.value == nil)
     #expect(model?.lists[.open]?.value?.count == 1)
-    #expect(await store.pullRequest(forTargetID: target) == nil)
-  }
-
-  @Test
-  func cacheProjectionNeverCreatesMutationAuthority() async throws {
-    let store = GitHubRepositoryStore(targetIDGenerator: { "target-cache" })
-    let binding = try binding(generation: 1)
-    await store.bind(binding)
-    let read = try #require(
-      await store.beginListRead(
-        binding: binding,
-        query: try GitHubPullRequestListQuery(
-          repositoryID: binding.repositoryID, filter: .open, generation: 1)))
-    #expect(
-      try await store.acceptList(
-        [summary(1, repository: binding.repositoryID)], for: read, source: .cache(.fresh)))
-    #expect(await store.targetIDs(for: binding.localRepositoryID).isEmpty)
   }
 
   @Test
@@ -176,38 +157,8 @@ struct GitHubRepositoryStoreSwiftPMTests {
   }
 
   @Test
-  func acceptedRuntimeTargetsAreReplacedAndInvalidatedWithBinding() async throws {
-    let ids = TargetIDSequence()
-    let store = GitHubRepositoryStore(targetIDGenerator: ids.next)
-    let binding = try binding(generation: 1)
-    await store.bind(binding)
-    try await acceptRuntimeMetadata(store: store, binding: binding)
-    let first = try #require(
-      await store.beginListRead(
-        binding: binding,
-        query: try GitHubPullRequestListQuery(
-          repositoryID: binding.repositoryID, filter: .open, generation: 1)))
-    #expect(
-      try await store.acceptList(
-        [summary(1, repository: binding.repositoryID)], for: first, source: .runtime))
-    let oldTarget = try #require(await store.targetIDs(for: binding.localRepositoryID).first)
-    let replacement = try #require(
-      await store.beginListRead(
-        binding: binding,
-        query: try GitHubPullRequestListQuery(
-          repositoryID: binding.repositoryID, filter: .open, generation: 2)))
-    #expect(
-      try await store.acceptList(
-        [summary(2, repository: binding.repositoryID)], for: replacement, source: .runtime))
-    #expect(await store.pullRequest(forTargetID: oldTarget) == nil)
-    let newTarget = try #require(await store.targetIDs(for: binding.localRepositoryID).first)
-    await store.detach(localRepositoryID: binding.localRepositoryID)
-    #expect(await store.pullRequest(forTargetID: newTarget) == nil)
-  }
-
-  @Test
-  func pendingAndFailedCurrentReadRetainsValueButRevokesOldTarget() async throws {
-    let store = GitHubRepositoryStore(targetIDGenerator: { "current-target" })
+  func pendingAndFailedCurrentReadRetainsValue() async throws {
+    let store = GitHubRepositoryStore()
     let binding = try binding(generation: 1)
     await store.bind(binding)
     try await acceptRuntimeMetadata(store: store, binding: binding)
@@ -217,22 +168,18 @@ struct GitHubRepositoryStoreSwiftPMTests {
         query: try currentQuery(repository: binding.repositoryID, generation: 1)))
     let summary = try summary(1, repository: binding.repositoryID)
     #expect(await store.acceptCurrent(summary, for: accepted, source: .runtime))
-    let target = try #require(await store.targetIDs(for: binding.localRepositoryID).first)
-
     let pending = try #require(
       await store.beginCurrentRead(
         binding: binding,
         query: try currentQuery(repository: binding.repositoryID, generation: 2)))
-    #expect(await store.pullRequest(forTargetID: target) == nil)
     #expect(await store.model(for: binding.localRepositoryID)?.current.value == summary)
     await store.failCurrent(.timeout, for: pending)
-    #expect(await store.pullRequest(forTargetID: target) == nil)
     #expect(await store.model(for: binding.localRepositoryID)?.current.value == summary)
   }
 
   @Test
-  func selectedFilterChangeRetainsListButRevokesItsOldTarget() async throws {
-    let store = GitHubRepositoryStore(targetIDGenerator: { "list-target" })
+  func selectedFilterChangeRetainsList() async throws {
+    let store = GitHubRepositoryStore()
     let binding = try binding(generation: 1)
     await store.bind(binding)
     try await acceptRuntimeMetadata(store: store, binding: binding)
@@ -243,46 +190,9 @@ struct GitHubRepositoryStoreSwiftPMTests {
           repositoryID: binding.repositoryID, filter: .open, generation: 1)))
     let summary = try summary(1, repository: binding.repositoryID)
     #expect(await store.acceptList([summary], for: read, source: .runtime))
-    let target = try #require(await store.targetIDs(for: binding.localRepositoryID).first)
-
     await store.selectFilter(.closed, for: binding.localRepositoryID)
 
-    #expect(await store.pullRequest(forTargetID: target) == nil)
     #expect(await store.model(for: binding.localRepositoryID)?.lists[.open]?.value == [summary])
-  }
-
-  @Test
-  func panelObservationDoesNotReadUntilExplicitAcquisition() async throws {
-    let reads = ReaderCounter()
-    let store = GitHubRepositoryStore(
-      readers: GitHubRepositoryReaders(
-        metadata: { binding in
-          await reads.record()
-          return try GitHubRepositoryMetadata(
-            repositoryID: binding.repositoryID,
-            url: URL(string: "https://github.com/base/repo")!, defaultBranch: "main")
-        },
-        current: { _ in
-          await reads.record()
-          return nil
-        },
-        list: { _ in
-          await reads.record()
-          return []
-        }))
-    let binding = try binding(generation: 1)
-    await store.observePanel(.opened, binding: binding)
-    await store.observePanel(.focused, binding: binding)
-    await store.observePanel(.retargeted, binding: binding)
-    #expect(await reads.count == 0)
-
-    let query = try GitHubPullRequestListQuery(
-      repositoryID: binding.repositoryID, filter: .open, generation: 1)
-    #expect(await store.acquireList(binding: binding, query: query))
-    #expect(await reads.count == 1)
-    await store.selectFilter(.closed, for: binding.localRepositoryID)
-    #expect(await store.acquireList(binding: binding, query: query) == false)
-    #expect(await reads.count == 1)
   }
 
   @Test
@@ -316,7 +226,6 @@ struct GitHubRepositoryStoreSwiftPMTests {
     #expect(model?.current.freshness == .fresh)
     #expect(model?.lists[.closed]?.value == runtimeList)
     #expect(model?.lists[.closed]?.freshness == .fresh)
-    #expect(await store.targetIDs(for: binding.localRepositoryID).count == 2)
     #expect(
       await calls.events == [
         "load-metadata:/tmp/local-repo:base/repo",
@@ -337,8 +246,7 @@ struct GitHubRepositoryStoreSwiftPMTests {
     let currentQuery = try currentQuery(repository: binding.repositoryID, generation: 8)
     let recorder = try MetadataFailureRecorder(repository: binding.repositoryID)
     let store = GitHubRepositoryStore(
-      targetIDGenerator: { "forbidden-target" }, readers: recorder.readers(),
-      persistence: recorder.persistence())
+      readers: recorder.readers(), persistence: recorder.persistence())
     await store.bind(binding)
 
     #expect(await store.sync(binding: binding, currentQuery: currentQuery) == false)
@@ -350,36 +258,6 @@ struct GitHubRepositoryStoreSwiftPMTests {
     #expect(model?.lists[.open]?.value?.first?.id.number == 11)
     #expect(await recorder.reads == ["metadata"])
     #expect(await recorder.saves.isEmpty)
-    #expect(await store.targetIDs(for: binding.localRepositoryID).isEmpty)
-    #expect(await store.pullRequest(forTargetID: "forbidden-target") == nil)
-  }
-
-  @Test
-  func metadataRevalidationRevokesPreviouslyAcceptedTarget() async throws {
-    let store = GitHubRepositoryStore(targetIDGenerator: { "target" })
-    let binding = try binding(generation: 1)
-    await store.bind(binding)
-    let metadataRead = try #require(await store.beginMetadataRead(binding: binding))
-    #expect(
-      try await store.acceptMetadata(
-        GitHubRepositoryMetadata(
-          repositoryID: binding.repositoryID,
-          url: URL(string: "https://github.com/base/repo")!, defaultBranch: "main"),
-        for: metadataRead, source: .runtime))
-    let current = try #require(
-      await store.beginCurrentRead(
-        binding: binding,
-        query: try currentQuery(repository: binding.repositoryID, generation: 1)))
-    #expect(
-      try await store.acceptCurrent(
-        summary(1, repository: binding.repositoryID), for: current, source: .runtime))
-    #expect(await store.pullRequest(forTargetID: "target") != nil)
-
-    let revalidation = try #require(await store.beginMetadataRead(binding: binding))
-    #expect(await store.pullRequest(forTargetID: "target") == nil)
-    await store.failMetadata(.authenticationRequired, for: revalidation)
-    #expect(await store.pullRequest(forTargetID: "target") == nil)
-    #expect(await store.model(for: binding.localRepositoryID)?.current.value??.id.number == 1)
   }
 
   @Test
@@ -519,9 +397,10 @@ struct GitHubRepositoryStoreSwiftPMTests {
     let metadata = try GitHubRepositoryMetadata(
       repositoryID: binding.repositoryID,
       url: URL(string: "https://github.com/base/repo")!, defaultBranch: "main")
-    let store = GitHubRepositoryStore(readers: GitHubRepositoryReaders(
-      metadata: { _ in metadata }, current: { _ in current }, list: { _ in [unrelated] },
-      checks: { try await checked.read($0) }))
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in metadata }, current: { _ in current }, list: { _ in [unrelated] },
+        checks: { try await checked.read($0) }))
     await store.bind(binding)
 
     #expect(await store.sync(binding: binding, currentQuery: query))
@@ -894,16 +773,5 @@ private actor MetadataFailureRecorder {
       headRepositoryID: repository, crossRepository: .no, mergeability: .mergeable,
       mergeState: .clean,
       url: URL(string: "https://github.com/base/repo/pull/\(number)")!, updatedAt: Date())
-  }
-}
-
-private final class TargetIDSequence: @unchecked Sendable {
-  private let lock = NSLock()
-  private var value = 0
-  func next() -> String {
-    lock.lock()
-    defer { lock.unlock() }
-    value += 1
-    return "target-\(value)"
   }
 }

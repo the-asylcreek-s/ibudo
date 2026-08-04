@@ -15,6 +15,8 @@ import IbudoWebAssets
 typealias GitCoordinatedRepositoryRefresher =
   @Sendable (GitCoalescedRefreshRequest, GitRepositoryStore) async
   -> GitRepositoryRefreshOutcome?
+typealias GitHubWorkflowExecutorFactory =
+  @MainActor (IbudoRuntime, GitHubProductionWorkflowCoordinator) -> any GitHubWorkflowExecuting
 
 struct RuntimeLaunchInputs {
   let core: Core
@@ -84,6 +86,8 @@ struct RuntimeLaunchInputs {
   struct Git {
     let githubPersistence: GitHubPersistenceAdapter
     let githubCommandRunner: any GitHubCommandRunning
+    let githubWorkflowExecutorFactory: GitHubWorkflowExecutorFactory?
+    let githubWorkflowLifecycleTestSeam: GitHubProductionWorkflowCoordinator.LifecycleTestSeam
     let focusedRepoResolver: GitFocusedRepoRuntimeResolver?
     let repositoryCacheLookup: GitFocusedRepoRuntimeCacheLookup?
     let repositoryRefresh: GitFocusedRepoRuntimeRefresher?
@@ -106,6 +110,9 @@ struct RuntimeLaunchInputs {
     init(
       _ configuration: ConfigurationBootstrapResult?, _ database: AppDatabase,
       githubCommandRunner: any GitHubCommandRunning = GitHubProcessCommandRunner(),
+      githubWorkflowExecutorFactory: GitHubWorkflowExecutorFactory? = nil,
+      githubWorkflowLifecycleTestSeam:
+        GitHubProductionWorkflowCoordinator.LifecycleTestSeam = .init(),
       focusedRepoResolver: GitFocusedRepoRuntimeResolver?,
       repositoryCacheLookup: GitFocusedRepoRuntimeCacheLookup?,
       repositoryRefresh: GitFocusedRepoRuntimeRefresher?,
@@ -127,6 +134,8 @@ struct RuntimeLaunchInputs {
     ) {
       self.githubPersistence = GitHubRuntimePersistenceComposition.make(configuration, database)
       self.githubCommandRunner = githubCommandRunner
+      self.githubWorkflowExecutorFactory = githubWorkflowExecutorFactory
+      self.githubWorkflowLifecycleTestSeam = githubWorkflowLifecycleTestSeam
       self.focusedRepoResolver = focusedRepoResolver
       self.repositoryCacheLookup = repositoryCacheLookup
       self.repositoryRefresh = repositoryRefresh

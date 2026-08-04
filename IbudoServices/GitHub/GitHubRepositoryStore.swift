@@ -13,12 +13,6 @@ public enum GitHubProjectionSource: Equatable, Sendable {
   }
 }
 
-public enum GitHubPanelObservation: Sendable {
-  case opened
-  case focused
-  case retargeted
-}
-
 public struct GitHubRepositoryReaders: Sendable {
   public let metadata: @Sendable (GitHubRepositoryBinding) async throws -> GitHubRepositoryMetadata
   public let current:
@@ -138,16 +132,9 @@ public struct GitHubRepositoryReadToken: Equatable, Sendable {
 }
 
 public actor GitHubRepositoryStore {
-  public typealias TargetIDGenerator = @Sendable () -> String
-
   private struct State {
     var model: GitHubRepositoryModel
     var bindingEpoch: Int
-  }
-
-  private enum TargetSlice: Equatable {
-    case current
-    case list(GitHubPullRequestFilter)
   }
 
   private enum CacheDecision: Equatable {
@@ -163,28 +150,16 @@ public actor GitHubRepositoryStore {
     let listToken: GitHubRepositoryReadToken
   }
 
-  private struct Target {
-    let token: GitHubRepositoryReadToken
-    let slice: TargetSlice
-    let pullRequest: GitHubPullRequestSummary
-
-    var localRepositoryID: GitRepositoryID { token.binding.localRepositoryID }
-  }
-
   private var states: [GitRepositoryID: State] = [:]
-  private var targets: [String: Target] = [:]
   private var nextBindingEpoch = 0
   private var persistenceTail: Task<Void, Never>?
-  private let targetIDGenerator: TargetIDGenerator
   private let readers: GitHubRepositoryReaders?
   private let persistence: GitHubPersistenceAdapter?
 
   public init(
-    targetIDGenerator: @escaping TargetIDGenerator = { UUID().uuidString },
     readers: GitHubRepositoryReaders? = nil,
     persistence: GitHubPersistenceAdapter? = nil
   ) {
-    self.targetIDGenerator = targetIDGenerator
     self.readers = readers
     self.persistence = persistence
   }
@@ -226,7 +201,6 @@ public actor GitHubRepositoryStore {
   public func bind(_ binding: GitHubRepositoryBinding) {
     if let state = states[binding.localRepositoryID], state.model.binding == binding { return }
     nextBindingEpoch += 1
-    removeTargets(localRepositoryID: binding.localRepositoryID)
     states[binding.localRepositoryID] = State(
       model: GitHubRepositoryModel(
         binding: binding, selectedFilter: .initial, metadata: GitHubProjection(),
@@ -234,25 +208,17 @@ public actor GitHubRepositoryStore {
       bindingEpoch: nextBindingEpoch)
   }
 
-  public func observePanel(_ observation: GitHubPanelObservation, binding: GitHubRepositoryBinding)
-  {
-    _ = observation
-    bind(binding)
-  }
-
   public func selectFilter(
     _ filter: GitHubPullRequestFilter, for localRepositoryID: GitRepositoryID
   ) {
     guard var state = states[localRepositoryID] else { return }
     guard state.model.selectedFilter != filter else { return }
-    removeListTargets(localRepositoryID: localRepositoryID)
     state.model = model(state.model, selectedFilter: filter)
     states[localRepositoryID] = state
   }
 
   public func detach(localRepositoryID: GitRepositoryID) {
     states.removeValue(forKey: localRepositoryID)
-    removeTargets(localRepositoryID: localRepositoryID)
   }
 
   public func model(for localRepositoryID: GitRepositoryID) -> GitHubRepositoryModel? {
@@ -261,7 +227,6 @@ public actor GitHubRepositoryStore {
 
   public func beginMetadataRead(binding: GitHubRepositoryBinding) -> GitHubRepositoryReadToken? {
     guard var state = acceptedState(binding) else { return nil }
-    removeTargets(localRepositoryID: binding.localRepositoryID)
     let projection = state.model.metadata.beginning()
     state.model = model(state.model, metadata: projection)
     states[binding.localRepositoryID] = state
@@ -274,7 +239,6 @@ public actor GitHubRepositoryStore {
     guard query.repositoryID == binding.repositoryID,
       var state = acceptedState(binding)
     else { return nil }
-    removeTargets(localRepositoryID: binding.localRepositoryID, slice: .current)
     let projection = state.model.current.beginning()
     state.model = model(state.model, current: projection)
     states[binding.localRepositoryID] = state
@@ -287,8 +251,6 @@ public actor GitHubRepositoryStore {
     guard query.repositoryID == binding.repositoryID,
       var state = acceptedState(binding)
     else { return nil }
-    removeTargets(
-      localRepositoryID: binding.localRepositoryID, slice: .list(query.filter))
     var lists = state.model.lists
     let projection = (lists[query.filter] ?? GitHubProjection()).beginning()
     lists[query.filter] = projection
@@ -309,7 +271,6 @@ public actor GitHubRepositoryStore {
       state.model,
       metadata: state.model.metadata.accepting(metadata, source: source))
     states[token.binding.localRepositoryID] = state
-    if source != .runtime { removeTargets(localRepositoryID: token.binding.localRepositoryID) }
     return true
   }
 
@@ -326,13 +287,6 @@ public actor GitHubRepositoryStore {
       state.model,
       current: state.model.current.accepting(value, source: source))
     states[token.binding.localRepositoryID] = state
-    if source == .runtime {
-      replaceTargets(
-        value.map { [$0] } ?? [], localRepositoryID: token.binding.localRepositoryID,
-        token: token, slice: .current)
-    } else {
-      removeTargets(localRepositoryID: token.binding.localRepositoryID, slice: .current)
-    }
     return true
   }
 
@@ -350,14 +304,6 @@ public actor GitHubRepositoryStore {
     lists[query.filter] = lists[query.filter]?.accepting(value, source: source)
     state.model = model(state.model, lists: lists)
     states[token.binding.localRepositoryID] = state
-    if source == .runtime {
-      replaceTargets(
-        value, localRepositoryID: token.binding.localRepositoryID,
-        token: token, slice: .list(query.filter))
-    } else {
-      removeTargets(
-        localRepositoryID: token.binding.localRepositoryID, slice: .list(query.filter))
-    }
     return true
   }
 
@@ -576,7 +522,6 @@ public actor GitHubRepositoryStore {
     guard case .current = token.query, var state = matchingState(token, query: token.query),
       state.model.current.generation == token.projectionGeneration
     else { return }
-    removeTargets(localRepositoryID: token.binding.localRepositoryID, slice: .current)
     state.model = model(state.model, current: state.model.current.failing(error))
     states[token.binding.localRepositoryID] = state
   }
@@ -585,7 +530,6 @@ public actor GitHubRepositoryStore {
     guard var state = matchingState(token, query: .metadata),
       state.model.metadata.generation == token.projectionGeneration
     else { return }
-    removeTargets(localRepositoryID: token.binding.localRepositoryID)
     state.model = model(state.model, metadata: state.model.metadata.failing(error))
     states[token.binding.localRepositoryID] = state
   }
@@ -595,8 +539,6 @@ public actor GitHubRepositoryStore {
       var state = matchingState(token, query: token.query),
       state.model.lists[query.filter]?.generation == token.projectionGeneration
     else { return }
-    removeTargets(
-      localRepositoryID: token.binding.localRepositoryID, slice: .list(query.filter))
     var lists = state.model.lists
     lists[query.filter] = lists[query.filter]?.failing(error)
     state.model = model(state.model, lists: lists)
@@ -609,30 +551,16 @@ public actor GitHubRepositoryStore {
       state.model,
       current: GitHubProjection(generation: state.model.current.generation + 1))
     states[localRepositoryID] = state
-    removeTargets(localRepositoryID: localRepositoryID, slice: .current)
   }
 
   public func acceptNoCurrent(binding: GitHubRepositoryBinding) {
     guard var state = acceptedState(binding) else { return }
-    removeTargets(localRepositoryID: binding.localRepositoryID, slice: .current)
     state.model = model(
       state.model,
       current: GitHubProjection<GitHubPullRequestSummary?>(
         value: .some(nil), generation: state.model.current.generation + 1,
         freshness: .fresh, refreshState: .accepted, source: .runtime))
     states[binding.localRepositoryID] = state
-  }
-
-  public func targetIDs(for localRepositoryID: GitRepositoryID) -> [String] {
-    targets.compactMap {
-      $0.value.localRepositoryID == localRepositoryID && isAcceptedRuntimeToken($0.value.token)
-        ? $0.key : nil
-    }.sorted()
-  }
-
-  public func pullRequest(forTargetID id: String) -> GitHubPullRequestSummary? {
-    guard let target = targets[id], isAcceptedRuntimeToken(target.token) else { return nil }
-    return target.pullRequest
   }
 
   private func acceptedState(_ binding: GitHubRepositoryBinding) -> State? {
@@ -782,31 +710,6 @@ public actor GitHubRepositoryStore {
         && state.model.lists[query.filter]?.freshness == .fresh
         && state.model.lists[query.filter]?.refreshState == .accepted
         && state.model.lists[query.filter]?.source == .runtime
-    }
-  }
-
-  private func replaceTargets(
-    _ values: [GitHubPullRequestSummary], localRepositoryID: GitRepositoryID,
-    token: GitHubRepositoryReadToken, slice: TargetSlice
-  ) {
-    removeTargets(localRepositoryID: localRepositoryID, slice: slice)
-    for value in values {
-      targets[targetIDGenerator()] = Target(
-        token: token, slice: slice, pullRequest: value)
-    }
-  }
-
-  private func removeTargets(localRepositoryID: GitRepositoryID, slice: TargetSlice? = nil) {
-    targets = targets.filter {
-      $0.value.localRepositoryID != localRepositoryID || (slice != nil && $0.value.slice != slice)
-    }
-  }
-
-  private func removeListTargets(localRepositoryID: GitRepositoryID) {
-    targets = targets.filter {
-      guard $0.value.localRepositoryID == localRepositoryID else { return true }
-      if case .list = $0.value.slice { return false }
-      return true
     }
   }
 

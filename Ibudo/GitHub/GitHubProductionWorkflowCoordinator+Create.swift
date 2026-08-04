@@ -80,7 +80,7 @@ extension GitHubProductionWorkflowCoordinator {
     else { return Self.unavailableMutation() }
     registerModalMutationOperation(invocation.operationID)
     defer { unregisterModalMutationOperation(invocation.operationID) }
-    await beforeModalMutationStart()
+    await lifecycleTestSeam.beforeModalMutationStart()
     let observer = createObserver(
       root: validation.capture.repositoryID.root, remotes: session.remotes)
     let create = GitHubCreateService(

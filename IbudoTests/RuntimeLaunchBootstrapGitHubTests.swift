@@ -33,15 +33,30 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
       ])
   }
 
-  func testRuntimeInstallsEveryProductionGitHubWorkflowHook() throws {
+  func testRuntimePublishesWithBoundProductionGitHubWorkflowExecutor() throws {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil, database: try StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       copyToPasteboard: { _ in })
 
-    XCTAssertEqual(
-      runtime.gitHubWorkflowCoordinator.installedWorkflowRoutesForTesting,
-      Set(GitHubWorkflowCoordinator.WorkflowHooks.Route.allCases))
+    XCTAssertTrue(
+      runtime.gitHubWorkflowExecutorReference.executor
+        === runtime.gitHubProductionWorkflowCoordinator)
+  }
+
+  func testGitHubWorkflowExecutorReferenceRejectsMissingAndDuplicateBinding() throws {
+    let reference = GitHubWorkflowExecutorReference()
+
+    XCTAssertThrowsError(try reference.requireBound()) { error in
+      XCTAssertEqual(error as? GitHubWorkflowExecutorBindingError, .unbound)
+    }
+
+    let executor = GitHubWorkflowExecutorTestDouble()
+    try reference.bind(executor)
+
+    XCTAssertThrowsError(try reference.bind(executor)) { error in
+      XCTAssertEqual(error as? GitHubWorkflowExecutorBindingError, .alreadyBound)
+    }
   }
 
   func testRemoteContextRejectsEveryGitHubActionBeforeRuntimeDispatch() throws {
@@ -85,14 +100,16 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     XCTAssertFalse(traceLines.text.contains(sentinel))
   }
 
-  func testProductionRegistryRoutesWorkflowActionsThroughCoordinatorHooks() async throws {
+  func testProductionRegistryRoutesWorkflowActionsThroughInjectedExecutor() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
+    let probe = GitHubWorkflowHookProbe()
     let runtime = try makeRuntime(
       defaultTerminalCWD: directory.path,
       gitFocusedRepoResolver: { path, _ in
         .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
-      })
+      },
+      githubWorkflowExecutorFactory: { _, _ in probe })
     await runtime.reconcileGitFocusedRepoRuntime()
     let focusedContext = try resolvedContext(in: runtime)
     let repositoryID = try GitHubRepositoryID(
@@ -101,8 +118,6 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
       runtime: runtime, context: focusedContext, repositoryID: repositoryID,
       current: nil)
     let summary = try Self.pullRequest(repositoryID: repositoryID)
-    let probe = GitHubWorkflowHookProbe()
-    runtime.installGitHubWorkflowHooks(probe.hooks)
     let createRequests: [ActionRequest] = [
       ActionRequest(
         id: "github.open_create_pull_request_modal",
@@ -264,19 +279,19 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
   func testUnresolvedMutationReclassifiesTheSameActivityRow() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
+    let probe = GitHubWorkflowHookProbe(mutationOutcome: .unresolved)
     let runtime = try makeRuntime(
       defaultTerminalCWD: directory.path,
       gitFocusedRepoResolver: { path, _ in
         .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
-      })
+      },
+      githubWorkflowExecutorFactory: { _, _ in probe })
     await runtime.reconcileGitFocusedRepoRuntime()
     let context = try resolvedContext(in: runtime)
     let repositoryID = try GitHubRepositoryID(
       host: "github.com", nameWithOwner: "owner/repository")
     let prepared = try await prepareAuthority(
       runtime: runtime, context: context, repositoryID: repositoryID, current: nil)
-    let probe = GitHubWorkflowHookProbe(mutationOutcome: .unresolved)
-    runtime.installGitHubWorkflowHooks(probe.hooks)
     let request = ActionRequest(
       id: "github.create_pull_request",
       payload: ["target_id": .string(prepared.targetID), "form_id": .string("form")])
@@ -417,6 +432,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
           repositoryID: headRepositoryID, fullRef: "refs/heads/main",
           objectID: upstream.remoteTrackingObjectID)
       },
+      executorReference: try boundGitHubExecutorReference(),
       browserHandoff: {
         GitHubBrowserHandoff(
           destination: .systemBrowser, externalOpen: { _ in .accepted },
@@ -462,6 +478,26 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     let repositoryID = try GitHubRepositoryID(
       host: "github.com", nameWithOwner: "owner/repository")
     let listSummary = try Self.pullRequest(repositoryID: repositoryID)
+    let equalObjectID = try GitObjectID(String(repeating: "b", count: 40))
+    let differentObjectID = try GitObjectID(String(repeating: "c", count: 40))
+    let selectedRemotes = [
+      GitHubWorkflowCoordinator.WorkflowCreateRemoteSelection(
+        remote: GitHubCreateRemoteObservation(
+          remoteName: "absent", repositoryID: repositoryID,
+          remoteTrackingFullRef: "refs/remotes/absent/main", objectID: nil),
+        headFullRef: "refs/heads/main"),
+      GitHubWorkflowCoordinator.WorkflowCreateRemoteSelection(
+        remote: GitHubCreateRemoteObservation(
+          remoteName: "equal", repositoryID: repositoryID,
+          remoteTrackingFullRef: "refs/remotes/equal/main", objectID: equalObjectID),
+        headFullRef: "refs/heads/main"),
+      GitHubWorkflowCoordinator.WorkflowCreateRemoteSelection(
+        remote: GitHubCreateRemoteObservation(
+          remoteName: "different", repositoryID: repositoryID,
+          remoteTrackingFullRef: "refs/remotes/different/main", objectID: nil),
+        headFullRef: "refs/heads/main"),
+    ]
+    let executor = GitHubCreateSelectionProbe(selections: selectedRemotes)
     let prohibitedReads = GitHubNetworkReadProbe()
     let selectedQuery = GitHubCurrentQueryProbe()
     let persistence = GitHubPersistenceAdapter(
@@ -514,6 +550,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
           repositoryID: repositoryID, fullRef: selected.headFullRef,
           objectID: objectID, ownerKind: .user, ownerLogin: "owner")
       },
+      executorReference: try boundGitHubExecutorReference(executor),
       browserHandoff: {
         GitHubBrowserHandoff(
           destination: .systemBrowser, externalOpen: { _ in .accepted },
@@ -540,15 +577,13 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     let listTargetID = try XCTUnwrap(
       runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
         .gitHubProjection.pullRequestTargetIDs[listSummary.id])
-    let checkoutProbe = GitHubWorkflowHookProbe()
-    coordinator.installWorkflowHooks(checkoutProbe.hooks)
     let checkoutResult = await coordinator.checkoutPullRequest(
       targetID: listTargetID, confirmation: .none,
       context: Self.actionContext(attached))
     XCTAssertEqual(
       checkoutResult,
       .succeeded(ActionDispatchReceipt(actionID: "github.checkout_pull_request")))
-    let checkoutAuthority = try XCTUnwrap(checkoutProbe.authorities.last)
+    let checkoutAuthority = try XCTUnwrap(executor.authorities.last)
     XCTAssertNil(checkoutAuthority.currentQuery)
     XCTAssertEqual(checkoutAuthority.localFullRef, "refs/heads/main")
     XCTAssertEqual(
@@ -563,44 +598,6 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
         context: Self.actionContext(attached)),
       .available)
 
-    let equalObjectID = try GitObjectID(String(repeating: "b", count: 40))
-    let differentObjectID = try GitObjectID(String(repeating: "c", count: 40))
-    let selectedRemotes = [
-      GitHubWorkflowCoordinator.WorkflowCreateRemoteSelection(
-        remote: GitHubCreateRemoteObservation(
-          remoteName: "absent", repositoryID: repositoryID,
-          remoteTrackingFullRef: "refs/remotes/absent/main", objectID: nil),
-        headFullRef: "refs/heads/main"),
-      GitHubWorkflowCoordinator.WorkflowCreateRemoteSelection(
-        remote: GitHubCreateRemoteObservation(
-          remoteName: "equal", repositoryID: repositoryID,
-          remoteTrackingFullRef: "refs/remotes/equal/main", objectID: equalObjectID),
-        headFullRef: "refs/heads/main"),
-      GitHubWorkflowCoordinator.WorkflowCreateRemoteSelection(
-        remote: GitHubCreateRemoteObservation(
-          remoteName: "different", repositoryID: repositoryID,
-          remoteTrackingFullRef: "refs/remotes/different/main", objectID: nil),
-        headFullRef: "refs/heads/main"),
-    ]
-    var selectionIndex = 0
-    var submittedAuthorities: [GitHubWorkflowCoordinator.WorkflowAuthority] = []
-    var submitCount = 0
-    var invalidatedForms: [String] = []
-    coordinator.installWorkflowHooks(
-      GitHubWorkflowCoordinator.WorkflowHooks(
-        resolveCreateSubmission: { invocation in
-          XCTAssertEqual(invocation.formID, "form")
-          let selection = selectedRemotes[min(selectionIndex, selectedRemotes.count - 1)]
-          selectionIndex += 1
-          return selection
-        },
-        invalidateCreateSubmission: { invalidatedForms.append($0) },
-        submitCreate: { invocation in
-          submitCount += 1
-          submittedAuthorities.append(invocation.authority)
-          return GitHubWorkflowCoordinator.WorkflowMutationResult(
-            dispatchResult: .succeeded, outcome: .applied)
-        }))
     var createTargetID = targetID
     var createResults: [GitActionResult] = []
     for index in selectedRemotes.indices {
@@ -626,11 +623,11 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     let capturedQuery = await selectedQuery.query()
     XCTAssertEqual(capturedQuery?.head.objectID, differentObjectID)
     let expectedLiveObjectIDs: [GitObjectID?] = [nil, equalObjectID, differentObjectID]
-    XCTAssertEqual(submittedAuthorities.count, 2)
-    for index in submittedAuthorities.indices {
+    XCTAssertEqual(executor.submittedAuthorities.count, 2)
+    for index in executor.submittedAuthorities.indices {
       guard
         case .confirmedNoCurrent(let query, let selectedRemote, let liveHead)? =
-          submittedAuthorities[index].createCapability
+          executor.submittedAuthorities[index].createCapability
       else {
         XCTFail("Expected exact no-current create authority")
         continue
@@ -651,8 +648,8 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     let rejectedCreate = await coordinator.createPullRequest(
       targetID: createTargetID, formID: "form")
     XCTAssertNotEqual(rejectedCreate, .succeeded)
-    XCTAssertEqual(submitCount, 2)
-    XCTAssertEqual(invalidatedForms, ["form"])
+    XCTAssertEqual(executor.submitCount, 2)
+    XCTAssertEqual(executor.invalidatedForms, ["form"])
     let existingProjection = try XCTUnwrap(
       runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
         .gitHubProjection)
@@ -731,6 +728,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
         await prohibitedReads.record()
         throw GitHubRuntimeTestError.unexpectedRead
       },
+      executorReference: try boundGitHubExecutorReference(),
       browserHandoff: {
         GitHubBrowserHandoff(
           destination: .systemBrowser, externalOpen: { _ in .accepted },
@@ -860,6 +858,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
           restoredRecord, outcome: .notApplied)
         return .notApplied
       },
+      executorReference: try boundGitHubExecutorReference(),
       browserHandoff: {
         GitHubBrowserHandoff(
           destination: .systemBrowser, externalOpen: { _ in .accepted },

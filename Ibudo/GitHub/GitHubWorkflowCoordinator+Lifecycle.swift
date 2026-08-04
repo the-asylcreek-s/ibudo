@@ -77,7 +77,7 @@ extension GitHubWorkflowCoordinator {
     if let terminationTask { return terminationTask }
     isTerminating = true
     let task = Task { @MainActor in
-      guard await workflowHooks.terminatePresentations() else {
+      guard await executorReference.executor.terminatePresentations() else {
         isTerminating = false
         terminationTask = nil
         return false
@@ -90,7 +90,7 @@ extension GitHubWorkflowCoordinator {
       readyTargetIDs.removeAll()
       let reads = Array(activeReads.values)
       reads.forEach { $0.cancel() }
-      workflowHooks.cancelActiveMutations()
+      executorReference.executor.cancelActiveMutations()
       for restoration in restorations { await restoration.value }
       for read in reads { await read.wait() }
       await waitForActiveMutations()

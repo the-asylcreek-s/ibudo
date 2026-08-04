@@ -27,7 +27,7 @@ final class GitHubWorkflowCoordinator {
   var readyTargetIDs: Set<String> = []
   var restorationCompleted = false
   private var restorationFailed = false
-  var workflowHooks = WorkflowHooks()
+  let executorReference: GitHubWorkflowExecutorReference
   var pendingConfirmations: [ActionConfirmationID: PendingConfirmation] = [:]
   var isTerminating = false
   var activeMutationCount = 0
@@ -43,7 +43,6 @@ final class GitHubWorkflowCoordinator {
     let cancel: @MainActor () -> Void
     let wait: @MainActor () async -> Void
   }
-
   struct PendingConfirmation: Sendable {
     let targetID: String
     let consequence: ConfirmationConsequence
@@ -51,7 +50,6 @@ final class GitHubWorkflowCoordinator {
     let authorization: WorkflowMutationAuthorization
     let context: ActionContextSnapshot?
   }
-
   init(
     repositoryStore: GitHubRepositoryStore,
     focusedRepoStore: GitFocusedRepoRuntimeStore,
@@ -75,6 +73,7 @@ final class GitHubWorkflowCoordinator {
       throw GitHubServiceError.mergeQueueAuthorityUnavailable
     },
     reconcileUnresolved: ReconcileUnresolved? = nil,
+    executorReference: GitHubWorkflowExecutorReference,
     browserHandoff: @escaping @MainActor () -> GitHubBrowserHandoff
   ) {
     self.repositoryStore = repositoryStore
@@ -89,6 +88,7 @@ final class GitHubWorkflowCoordinator {
     self.resolveCreateRemotes = resolveCreateRemotes
     self.resolveMergeAuthority = resolveMergeAuthority
     self.reconcileUnresolved = reconcileUnresolved
+    self.executorReference = executorReference
     self.browserHandoff = browserHandoff
     Task {
       await operationCoordinator.setOwnershipObserver { [weak self] repositoryID in
@@ -328,7 +328,7 @@ final class GitHubWorkflowCoordinator {
       let authority = validatedAuthority(
         for: "github.open_create_pull_request_modal", target: target)
     else { return .unavailable(GitHubActionHandlers.missingTarget()) }
-    return workflowHooks.openCreate(
+    return executorReference.executor.openCreate(
       WorkflowPresentationInvocation(
         targetID: targetID, authority: authority, context: context))
   }
@@ -339,7 +339,8 @@ final class GitHubWorkflowCoordinator {
     else { return .unavailable(Self.staleAuthorityReason()) }
     let result = await runMutation(
       actionID: "github.create_pull_request", targetID: targetID, formID: formID,
-      confirmationID: nil, authority: authority, hook: workflowHooks.submitCreate)
+      confirmationID: nil, authority: authority,
+      hook: { [executorReference] in await executorReference.executor.submitCreate($0) })
     await reprojectMatchingTargets(for: targetID)
     return result.dispatchResult
   }
@@ -367,7 +368,7 @@ final class GitHubWorkflowCoordinator {
     case .none:
       guard
         let checkout = try? await trackedRead({
-          await self.workflowHooks.checkoutPreflight(
+          await self.executorReference.executor.prepareCheckout(
             WorkflowPresentationInvocation(targetID: targetID, authority: authority))
         }),
         checkout.context
@@ -400,7 +401,8 @@ final class GitHubWorkflowCoordinator {
     let result = await runMutation(
       actionID: "github.checkout_pull_request", targetID: targetID, formID: nil,
       confirmationID: nil, authorization: authorization,
-      authority: authority, hook: workflowHooks.checkout)
+      authority: authority,
+      hook: { [executorReference] in await executorReference.executor.checkout($0) })
     await reprojectMatchingTargets(for: targetID)
     return Self.dispatch("github.checkout_pull_request", result.dispatchResult)
   }
@@ -428,7 +430,7 @@ final class GitHubWorkflowCoordinator {
     case .none:
       guard
         let close = try? await trackedRead({
-          await self.workflowHooks.prepareClose(
+          await self.executorReference.executor.prepareClose(
             WorkflowPresentationInvocation(targetID: targetID, authority: authority))
         }),
         close.binding
@@ -451,7 +453,8 @@ final class GitHubWorkflowCoordinator {
     let result = await runMutation(
       actionID: "github.close_pull_request", targetID: targetID, formID: nil,
       confirmationID: nil, authorization: authorization,
-      authority: authority, hook: workflowHooks.close)
+      authority: authority,
+      hook: { [executorReference] in await executorReference.executor.close($0) })
     await reprojectMatchingTargets(for: targetID)
     return Self.dispatch("github.close_pull_request", result.dispatchResult)
   }
@@ -464,7 +467,7 @@ final class GitHubWorkflowCoordinator {
       let authority = validatedAuthority(
         for: "github.open_merge_pull_request_modal", target: target)
     else { return .unavailable(GitHubActionHandlers.missingTarget()) }
-    return workflowHooks.openMerge(
+    return executorReference.executor.openMerge(
       WorkflowPresentationInvocation(
         targetID: targetID, authority: authority, context: context))
   }
@@ -492,7 +495,7 @@ final class GitHubWorkflowCoordinator {
     case .none:
       guard
         let merge = try? await trackedRead({
-          await self.workflowHooks.prepareMerge(
+          await self.executorReference.executor.prepareMerge(
             WorkflowMergePreparationInvocation(
               targetID: targetID, formID: formID, authority: authority))
         })
@@ -510,7 +513,8 @@ final class GitHubWorkflowCoordinator {
     let result = await runMutation(
       actionID: "github.merge_pull_request", targetID: targetID, formID: formID,
       confirmationID: nil, authorization: authorization,
-      authority: authority, hook: workflowHooks.merge)
+      authority: authority,
+      hook: { [executorReference] in await executorReference.executor.merge($0) })
     await reprojectMatchingTargets(for: targetID)
     return Self.dispatch("github.merge_pull_request", result.dispatchResult)
   }
@@ -707,7 +711,7 @@ final class GitHubWorkflowCoordinator {
       return authority
     }
     guard
-      let selection = workflowHooks.resolveCreateSubmission(
+      let selection = executorReference.executor.resolveCreateSubmission(
         WorkflowCreateSubmissionInvocation(
           targetID: targetID, formID: formID, authority: authority))
     else { return nil }
@@ -746,7 +750,7 @@ final class GitHubWorkflowCoordinator {
         Self.accepted(repository.current, runtimeRequired: true)
       else { return nil }
       if repository.current.value.flatMap({ $0 }) != nil {
-        workflowHooks.invalidateCreateSubmission(formID)
+        executorReference.executor.invalidateCreateSubmission(formID)
         return nil
       }
       guard repository.current.value != nil, let metadata = repository.metadata.value
@@ -962,7 +966,7 @@ final class GitHubWorkflowCoordinator {
       targetID: targetID, consequence: consequence, authority: authority,
       authorization: authorization, context: context)
     if consequence != .merge {
-      workflowHooks.presentConfirmation(
+      executorReference.executor.presentConfirmation(
         WorkflowConfirmationInvocation(
           targetID: targetID, authority: authority, consequence: consequence,
           prompt: prompt, context: context))
@@ -993,5 +997,4 @@ final class GitHubWorkflowCoordinator {
       operationID: operationID, actionID: actionID, outcome: outcome,
       diagnosticCode: diagnosticCode)
   }
-
 }

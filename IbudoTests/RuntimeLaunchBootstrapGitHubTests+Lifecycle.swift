@@ -140,11 +140,12 @@ extension RuntimeLaunchBootstrapGitHubTests {
   func testCheckoutAndCloseUseTargetBoundOneUseConfirmations() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
+    let probe = GitHubConfirmationHookProbe()
     let runtime = try makeRuntime(
       defaultTerminalCWD: directory.path,
       gitFocusedRepoResolver: { path, _ in
         .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
-      })
+      }, githubWorkflowExecutorFactory: { _, _ in probe })
     await runtime.reconcileGitFocusedRepoRuntime()
     let context = try resolvedContext(in: runtime)
     let repositoryID = try GitHubRepositoryID(
@@ -179,10 +180,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let closeAuthorization = GitHubWorkflowCoordinator.WorkflowCloseAuthorization(
       binding: GitHubCloseConfirmationBinding(presentation: presentation),
       confirmationID: GitHubConfirmationID())
-    let probe = GitHubConfirmationHookProbe(
-      checkoutAuthorization: dirtyCheckout,
-      closeAuthorization: closeAuthorization)
-    runtime.installGitHubWorkflowHooks(probe.hooks)
+    probe.checkoutAuthorization = dirtyCheckout
+    probe.closeAuthorization = closeAuthorization
 
     let checkoutPresentation = await runtime.gitHubWorkflowCoordinator.checkoutPullRequest(
       targetID: targetID, confirmation: .none)
@@ -262,11 +261,12 @@ extension RuntimeLaunchBootstrapGitHubTests {
   func testTerminationRejectsNewDispatchAndAwaitsActiveMutationClassification() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
+    let gate = GitHubTerminationHookProbe()
     let runtime = try makeRuntime(
       defaultTerminalCWD: directory.path,
       gitFocusedRepoResolver: { path, _ in
         .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
-      })
+      }, githubWorkflowExecutorFactory: { _, _ in gate })
     await runtime.reconcileGitFocusedRepoRuntime()
     let context = try resolvedContext(in: runtime)
     let repositoryID = try GitHubRepositoryID(
@@ -277,8 +277,6 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let targetID = try XCTUnwrap(
       runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
         .gitHubProjection.currentPullRequestTargetID)
-    let gate = GitHubTerminationHookProbe()
-    runtime.installGitHubWorkflowHooks(gate.hooks)
 
     let mutation = Task { @MainActor in
       await runtime.gitHubWorkflowCoordinator.checkoutPullRequest(
@@ -341,6 +339,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       activityEventStore: runtime.activityEventStore,
       traceRecorder: runtime.runtimeTraceRecorder,
       resolveRepository: { _ in try await gate.block() },
+      executorReference: try boundGitHubExecutorReference(),
       browserHandoff: {
         GitHubBrowserHandoff(
           destination: .systemBrowser, externalOpen: { _ in .accepted },

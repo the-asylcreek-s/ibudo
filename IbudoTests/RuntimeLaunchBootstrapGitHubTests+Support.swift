@@ -107,7 +107,78 @@ actor GitHubCancellableReadProbe {
 }
 
 @MainActor
-final class GitHubWorkflowHookProbe {
+class GitHubWorkflowExecutorTestDouble: GitHubWorkflowExecuting {
+  func openCreate(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+  ) -> GitActionResult {
+    .unavailable(GitHubActionHandlers.unavailableRuntime())
+  }
+
+  func resolveCreateSubmission(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowCreateSubmissionInvocation
+  ) -> GitHubWorkflowCoordinator.WorkflowCreateRemoteSelection? { nil }
+
+  func invalidateCreateSubmission(_ formID: String) {}
+
+  func submitCreate(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult { unavailableMutation() }
+
+  func prepareCheckout(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+  ) async -> GitHubCheckoutAuthorization? { nil }
+
+  func prepareClose(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowCloseAuthorization? { nil }
+
+  func prepareMerge(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMergePreparationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMergeAuthorization? { nil }
+
+  func presentConfirmation(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowConfirmationInvocation
+  ) {}
+
+  func checkout(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult { unavailableMutation() }
+
+  func close(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult { unavailableMutation() }
+
+  func openMerge(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+  ) -> GitActionResult {
+    .unavailable(GitHubActionHandlers.unavailableRuntime())
+  }
+
+  func merge(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult { unavailableMutation() }
+
+  func cancelActiveMutations() {}
+  func terminatePresentations() async -> Bool { true }
+
+  private func unavailableMutation() -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    GitHubWorkflowCoordinator.WorkflowMutationResult(
+      dispatchResult: .unavailable(GitHubActionHandlers.unavailableRuntime()),
+      outcome: .notApplied, diagnosticCode: "missing_github_test_executor")
+  }
+}
+
+@MainActor
+func boundGitHubExecutorReference(
+  _ executor: any GitHubWorkflowExecuting = GitHubWorkflowExecutorTestDouble()
+) throws -> GitHubWorkflowExecutorReference {
+  let reference = GitHubWorkflowExecutorReference()
+  try reference.bind(executor)
+  return reference
+}
+
+@MainActor
+class GitHubWorkflowHookProbe: GitHubWorkflowExecutorTestDouble {
   private(set) var actionIDs: [ActionID] = []
   private(set) var authorities: [GitHubWorkflowCoordinator.WorkflowAuthority] = []
   private(set) var mutationInvocations: [GitHubWorkflowCoordinator.WorkflowMutationInvocation] = []
@@ -117,21 +188,56 @@ final class GitHubWorkflowHookProbe {
     self.mutationOutcome = mutationOutcome
   }
 
-  var hooks: GitHubWorkflowCoordinator.WorkflowHooks {
-    GitHubWorkflowCoordinator.WorkflowHooks(
-      openCreate: { [unowned self] invocation in
-        record("github.open_create_pull_request_modal", invocation.authority)
-      },
-      submitCreate: { [unowned self] in mutation("github.create_pull_request", $0) },
-      checkoutPreflight: { Self.cleanCheckout($0) },
-      prepareClose: { Self.closeAuthorization($0) },
-      prepareMerge: { Self.mergeAuthorization($0) },
-      checkout: { [unowned self] in mutation("github.checkout_pull_request", $0) },
-      close: { [unowned self] in mutation("github.close_pull_request", $0) },
-      openMerge: { [unowned self] invocation in
-        record("github.open_merge_pull_request_modal", invocation.authority)
-      },
-      merge: { [unowned self] in mutation("github.merge_pull_request", $0) })
+  override func openCreate(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+  ) -> GitActionResult {
+    record("github.open_create_pull_request_modal", invocation.authority)
+  }
+
+  override func submitCreate(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    mutation("github.create_pull_request", invocation)
+  }
+
+  override func prepareCheckout(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+  ) async -> GitHubCheckoutAuthorization? { Self.cleanCheckout(invocation) }
+
+  override func prepareClose(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowCloseAuthorization? {
+    Self.closeAuthorization(invocation)
+  }
+
+  override func prepareMerge(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMergePreparationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMergeAuthorization? {
+    Self.mergeAuthorization(invocation)
+  }
+
+  override func checkout(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    mutation("github.checkout_pull_request", invocation)
+  }
+
+  override func close(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    mutation("github.close_pull_request", invocation)
+  }
+
+  override func openMerge(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+  ) -> GitActionResult {
+    record("github.open_merge_pull_request_modal", invocation.authority)
+  }
+
+  override func merge(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    mutation("github.merge_pull_request", invocation)
   }
 
   private func record(
@@ -211,7 +317,41 @@ final class GitHubWorkflowHookProbe {
 }
 
 @MainActor
-final class GitHubConfirmationHookProbe {
+final class GitHubCreateSelectionProbe: GitHubWorkflowHookProbe {
+  private let selections: [GitHubWorkflowCoordinator.WorkflowCreateRemoteSelection]
+  private var selectionIndex = 0
+  private(set) var submittedAuthorities: [GitHubWorkflowCoordinator.WorkflowAuthority] = []
+  private(set) var submitCount = 0
+  private(set) var invalidatedForms: [String] = []
+
+  init(selections: [GitHubWorkflowCoordinator.WorkflowCreateRemoteSelection]) {
+    self.selections = selections
+  }
+
+  override func resolveCreateSubmission(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowCreateSubmissionInvocation
+  ) -> GitHubWorkflowCoordinator.WorkflowCreateRemoteSelection? {
+    let selection = selections[min(selectionIndex, selections.count - 1)]
+    selectionIndex += 1
+    return selection
+  }
+
+  override func invalidateCreateSubmission(_ formID: String) {
+    invalidatedForms.append(formID)
+  }
+
+  override func submitCreate(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    submitCount += 1
+    submittedAuthorities.append(invocation.authority)
+    return GitHubWorkflowCoordinator.WorkflowMutationResult(
+      dispatchResult: .succeeded, outcome: .applied)
+  }
+}
+
+@MainActor
+final class GitHubConfirmationHookProbe: GitHubWorkflowExecutorTestDouble {
   var checkoutAuthorization: GitHubCheckoutAuthorization?
   var closeAuthorization: GitHubWorkflowCoordinator.WorkflowCloseAuthorization?
   private(set) var presentations: [GitHubWorkflowCoordinator.WorkflowConfirmationInvocation] = []
@@ -220,24 +360,37 @@ final class GitHubConfirmationHookProbe {
     [GitHubWorkflowCoordinator.WorkflowMutationAuthorization?] = []
 
   init(
-    checkoutAuthorization: GitHubCheckoutAuthorization,
-    closeAuthorization: GitHubWorkflowCoordinator.WorkflowCloseAuthorization
+    checkoutAuthorization: GitHubCheckoutAuthorization? = nil,
+    closeAuthorization: GitHubWorkflowCoordinator.WorkflowCloseAuthorization? = nil
   ) {
     self.checkoutAuthorization = checkoutAuthorization
     self.closeAuthorization = closeAuthorization
   }
 
-  var hooks: GitHubWorkflowCoordinator.WorkflowHooks {
-    GitHubWorkflowCoordinator.WorkflowHooks(
-      checkoutPreflight: { [unowned self] _ in checkoutAuthorization },
-      prepareClose: { [unowned self] _ in closeAuthorization },
-      presentConfirmation: { [unowned self] in presentations.append($0) },
-      checkout: { [unowned self] invocation in
-        mutation("github.checkout_pull_request", invocation)
-      },
-      close: { [unowned self] invocation in
-        mutation("github.close_pull_request", invocation)
-      })
+  override func prepareCheckout(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+  ) async -> GitHubCheckoutAuthorization? { checkoutAuthorization }
+
+  override func prepareClose(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowCloseAuthorization? { closeAuthorization }
+
+  override func presentConfirmation(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowConfirmationInvocation
+  ) {
+    presentations.append(invocation)
+  }
+
+  override func checkout(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    mutation("github.checkout_pull_request", invocation)
+  }
+
+  override func close(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    mutation("github.close_pull_request", invocation)
   }
 
   private func mutation(
@@ -252,50 +405,54 @@ final class GitHubConfirmationHookProbe {
 }
 
 @MainActor
-final class GitHubTerminationHookProbe {
+final class GitHubTerminationHookProbe: GitHubWorkflowExecutorTestDouble {
   private var mutationStarts = 0
   private var mutationTask: Task<Void, Error>?
   private var presentationTerminations = 0
 
-  var hooks: GitHubWorkflowCoordinator.WorkflowHooks {
-    GitHubWorkflowCoordinator.WorkflowHooks(
-      checkoutPreflight: { invocation in
-        guard let summary = invocation.authority.pullRequest,
-          let query = invocation.authority.currentQuery,
-          let presentation = try? GitHubPullRequestPresentationIdentity(
-            summary: summary, acceptedTargetID: invocation.targetID,
-            contextGeneration: invocation.authority.binding.contextGeneration)
-        else { return nil }
-        return GitHubCheckoutAuthorization(
-          context: GitHubCheckoutLiveContext(
-            presentation: presentation,
-            localRepositoryID: invocation.authority.binding.localRepositoryID,
-            localFullRef: query.localFullRef,
-            localHeadObjectID: query.localHeadObjectID,
-            workingTreeDirty: false),
-          confirmationID: nil)
-      },
-      checkout: { [unowned self] _ in
-        mutationStarts += 1
-        let task = Task { try await Task.sleep(for: .seconds(3_600)) }
-        mutationTask = task
-        do {
-          try await task.value
-        } catch {
-          return GitHubWorkflowCoordinator.WorkflowMutationResult(
-            dispatchResult: .unavailable(GitHubActionHandlers.unavailableRuntime()),
-            outcome: .unresolved, diagnosticCode: "github_mutation_cancelled")
-        }
-        return GitHubWorkflowCoordinator.WorkflowMutationResult(
-          dispatchResult: .succeeded, outcome: .applied)
-      },
-      cancelActiveMutations: { [unowned self] in
-        mutationTask?.cancel()
-      },
-      terminatePresentations: { [unowned self] in
-        presentationTerminations += 1
-        return true
-      })
+  override func prepareCheckout(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+  ) async -> GitHubCheckoutAuthorization? {
+    guard let summary = invocation.authority.pullRequest,
+      let query = invocation.authority.currentQuery,
+      let presentation = try? GitHubPullRequestPresentationIdentity(
+        summary: summary, acceptedTargetID: invocation.targetID,
+        contextGeneration: invocation.authority.binding.contextGeneration)
+    else { return nil }
+    return GitHubCheckoutAuthorization(
+      context: GitHubCheckoutLiveContext(
+        presentation: presentation,
+        localRepositoryID: invocation.authority.binding.localRepositoryID,
+        localFullRef: query.localFullRef,
+        localHeadObjectID: query.localHeadObjectID,
+        workingTreeDirty: false),
+      confirmationID: nil)
+  }
+
+  override func checkout(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    mutationStarts += 1
+    let task = Task { try await Task.sleep(for: .seconds(3_600)) }
+    mutationTask = task
+    do {
+      try await task.value
+    } catch {
+      return GitHubWorkflowCoordinator.WorkflowMutationResult(
+        dispatchResult: .unavailable(GitHubActionHandlers.unavailableRuntime()),
+        outcome: .unresolved, diagnosticCode: "github_mutation_cancelled")
+    }
+    return GitHubWorkflowCoordinator.WorkflowMutationResult(
+      dispatchResult: .succeeded, outcome: .applied)
+  }
+
+  override func cancelActiveMutations() {
+    mutationTask?.cancel()
+  }
+
+  override func terminatePresentations() async -> Bool {
+    presentationTerminations += 1
+    return true
   }
 
   func waitUntilMutationStarted() async {
@@ -312,16 +469,16 @@ final class GitHubTerminationHookProbe {
 }
 
 @MainActor
-final class GitHubDurableTerminationHookProbe {
-  private let operationCoordinator: GitHubOperationCoordinator
-  private let authorization: GitHubWorkflowCoordinator.WorkflowCloseAuthorization
-  private let pullRequestID: GitHubPullRequestID
+final class GitHubDurableTerminationHookProbe: GitHubWorkflowExecutorTestDouble {
+  private var operationCoordinator: GitHubOperationCoordinator?
+  private var authorization: GitHubWorkflowCoordinator.WorkflowCloseAuthorization?
+  private var pullRequestID: GitHubPullRequestID?
   private var process: Task<Void, Error>?
   private var persistence: Task<Void, Never>?
   private(set) var record: GitHubDurableUnresolvedMutation?
   private(set) var events: [String] = []
 
-  init(
+  func configure(
     operationCoordinator: GitHubOperationCoordinator,
     authorization: GitHubWorkflowCoordinator.WorkflowCloseAuthorization,
     pullRequestID: GitHubPullRequestID
@@ -331,39 +488,42 @@ final class GitHubDurableTerminationHookProbe {
     self.pullRequestID = pullRequestID
   }
 
-  var hooks: GitHubWorkflowCoordinator.WorkflowHooks {
-    GitHubWorkflowCoordinator.WorkflowHooks(
-      prepareClose: { [unowned self] _ in authorization },
-      close: { [unowned self] invocation in
-        guard
-          let record = try? GitHubDurableUnresolvedMutation(
-            operationID: invocation.operationID, kind: .close,
-            target: .pullRequest(pullRequestID), intendedConsequence: .close),
-          await operationCoordinator.begin(record) == .admitted
-        else {
-          return GitHubWorkflowCoordinator.WorkflowMutationResult(
-            dispatchResult: .unavailable(GitHubActionHandlers.unavailableRuntime()),
-            outcome: .notApplied)
-        }
-        self.record = record
-        let process = Task { try await Task.sleep(for: .seconds(3_600)) }
-        self.process = process
-        events.append("process-started")
-        _ = try? await process.value
-        await persistence?.value
-        events.append("process-cancelled")
-        return GitHubWorkflowCoordinator.WorkflowMutationResult(
-          dispatchResult: .unavailable(GitHubActionHandlers.unavailableRuntime()),
-          outcome: .unresolved, diagnosticCode: "github_mutation_cancelled")
-      },
-      cancelActiveMutations: { [unowned self] in
-        guard let record else { return }
-        persistence = Task { @MainActor in
-          try? await operationCoordinator.terminateStartedMutation(record)
-          events.append("persisted")
-          process?.cancel()
-        }
-      })
+  override func prepareClose(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowCloseAuthorization? { authorization }
+
+  override func close(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    guard let operationCoordinator, let pullRequestID,
+      let record = try? GitHubDurableUnresolvedMutation(
+        operationID: invocation.operationID, kind: .close,
+        target: .pullRequest(pullRequestID), intendedConsequence: .close),
+      await operationCoordinator.begin(record) == .admitted
+    else {
+      return GitHubWorkflowCoordinator.WorkflowMutationResult(
+        dispatchResult: .unavailable(GitHubActionHandlers.unavailableRuntime()),
+        outcome: .notApplied)
+    }
+    self.record = record
+    let process = Task { try await Task.sleep(for: .seconds(3_600)) }
+    self.process = process
+    events.append("process-started")
+    _ = try? await process.value
+    await persistence?.value
+    events.append("process-cancelled")
+    return GitHubWorkflowCoordinator.WorkflowMutationResult(
+      dispatchResult: .unavailable(GitHubActionHandlers.unavailableRuntime()),
+      outcome: .unresolved, diagnosticCode: "github_mutation_cancelled")
+  }
+
+  override func cancelActiveMutations() {
+    guard let record, let operationCoordinator else { return }
+    persistence = Task { @MainActor in
+      try? await operationCoordinator.terminateStartedMutation(record)
+      events.append("persisted")
+      process?.cancel()
+    }
   }
 
   func waitUntilProcessStarted() async {

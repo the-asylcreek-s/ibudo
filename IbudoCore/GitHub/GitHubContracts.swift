@@ -350,15 +350,6 @@ public enum GitHubPullRequestOpenDestination: String, Codable, CaseIterable, Sen
   case embeddedBrowser = "embedded_browser"
 }
 
-public enum GitHubRepositoryAccessState: String, Codable, CaseIterable, Sendable {
-  case executableMissing = "executable_missing"
-  case repositoryUnresolved = "repository_unresolved"
-  case repositoryAmbiguous = "repository_ambiguous"
-  case authenticationRequired = "authentication_required"
-  case ready
-  case readFailedRetainingData = "read_failed_retaining_data"
-}
-
 public enum GitHubRefreshState: String, Codable, CaseIterable, Sendable {
   case idle
   case pending

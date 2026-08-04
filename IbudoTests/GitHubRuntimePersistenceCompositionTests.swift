@@ -53,14 +53,6 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     XCTAssertEqual(initialGitHubReads, 0)
     XCTAssertEqual(configuredCacheTTL, 120)
     XCTAssertEqual(restoredDisposition, .reconcile(record))
-    let binding = try GitHubRepositoryBinding(
-      localRepositoryID: GitRepositoryID(root: "/repo"), repositoryID: repository,
-      contextGeneration: 1)
-    await assembly.repositoryStore.observePanel(.opened, binding: binding)
-    await assembly.repositoryStore.observePanel(.focused, binding: binding)
-    await assembly.repositoryStore.observePanel(.retargeted, binding: binding)
-    let observedGitHubReads = await calls.githubReads
-    XCTAssertEqual(observedGitHubReads, 0)
   }
 
   func testExplicitSyncProjectsCacheThenForcesEveryAuthoritativeReader() async throws {
@@ -89,13 +81,11 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     let model = await assembly.repositoryStore.model(for: binding.localRepositoryID)
     let reads = await calls.reads
     let saves = await calls.saves
-    let targets = await assembly.repositoryStore.targetIDs(for: binding.localRepositoryID)
     XCTAssertEqual(model?.metadata.value, metadata)
     XCTAssertEqual(model?.current.value, runtimeCurrent)
     XCTAssertEqual(model?.lists[.closed]?.value, [])
     XCTAssertEqual(reads, ["metadata", "current", "list"])
     XCTAssertEqual(saves, ["metadata", "current:2", "list"])
-    XCTAssertEqual(targets.count, 1)
   }
 
   func testTerminationPersistsBeforeCancellationAndRelaunchRestoresWithoutNetwork()

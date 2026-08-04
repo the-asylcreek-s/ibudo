@@ -8,16 +8,20 @@ import XCTest
 @testable import IbudoAppShell
 
 extension RuntimeLaunchBootstrapGitHubTests {
-  func testScheduledGitReconcilePublishesReadySyncRequestToPanel() async throws {
+  func testPanelReadsAndGitHubRetargetDoNotRunGitHubCommands() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
+    let runner = GitHubProductionReconciliationRunner()
     let runtime = try makeRuntime(
       defaultTerminalCWD: directory.path,
       gitFocusedRepoResolver: { path, _ in
         .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
-      })
+      },
+      githubCommandRunner: runner)
 
-    runtime.scheduleGitFocusedRepoRuntimeReconcile()
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let context = try resolvedContext(in: runtime)
+    _ = runtime.gitHubWorkflowCoordinator.captureLocalContext(context)
 
     let projected = await waitUntilGitContext {
       let panel = GitPanelModel(
@@ -39,6 +43,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
       runtime.gitHubWorkflowCoordinator.availability(
         syncRequest, context: runtime.currentActionContextSnapshot()),
       .available)
+    let commandKinds = await runner.snapshot()
+    XCTAssertEqual(commandKinds, [])
   }
 
   func testGitHubSyncUsesTracedGitPanelAsyncDispatchAndRefreshes() async throws {
@@ -150,11 +156,12 @@ extension RuntimeLaunchBootstrapGitHubTests {
   func testGitHubConfirmationRemainsOwnedByModalDispatch() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
+    let hooks = GitHubWorkflowHookProbe()
     let runtime = try makeRuntime(
       defaultTerminalCWD: directory.path,
       gitFocusedRepoResolver: { path, _ in
         .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
-      })
+      }, githubWorkflowExecutorFactory: { _, _ in hooks })
     await runtime.reconcileGitFocusedRepoRuntime()
     let context = try resolvedContext(in: runtime)
     let repositoryID = try GitHubRepositoryID(
@@ -163,8 +170,6 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let prepared = try await prepareAuthority(
       runtime: runtime, context: context, repositoryID: repositoryID,
       current: summary)
-    let hooks = GitHubWorkflowHookProbe()
-    runtime.installGitHubWorkflowHooks(hooks.hooks)
     let targetID = try XCTUnwrap(
       runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
         .gitHubProjection.currentPullRequestTargetID)
@@ -266,6 +271,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
         await network.record()
         throw GitHubRestorationTestError.unexpectedRead
       },
+      executorReference: try boundGitHubExecutorReference(),
       browserHandoff: {
         GitHubBrowserHandoff(
           destination: .systemBrowser, externalOpen: { _ in .accepted },
@@ -396,6 +402,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
         await network.record()
         throw GitHubRestorationTestError.unexpectedRead
       },
+      executorReference: try boundGitHubExecutorReference(),
       browserHandoff: {
         GitHubBrowserHandoff(
           destination: .systemBrowser, externalOpen: { _ in .accepted },

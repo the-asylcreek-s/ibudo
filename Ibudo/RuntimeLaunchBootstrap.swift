@@ -265,6 +265,9 @@ enum RuntimeLaunchBootstrap {
     gitStashMutationService: GitStashMutationService? = nil,
     gitRepositoryMutationService: GitRepositoryMutationService? = nil,
     githubCommandRunner: any GitHubCommandRunning = GitHubProcessCommandRunner(),
+    githubWorkflowExecutorFactory: GitHubWorkflowExecutorFactory? = nil,
+    githubWorkflowLifecycleTestSeam:
+      GitHubProductionWorkflowCoordinator.LifecycleTestSeam = .init(),
     localFileWatchStarter: LocalFileWatchStarter? = nil,
     snippetLoader: SnippetRuntimeLoader? = nil,
     fileTreeRevealInFinder: @escaping @MainActor @Sendable (URL) -> Bool = { url in
@@ -384,6 +387,8 @@ enum RuntimeLaunchBootstrap {
       git: RuntimeLaunchInputs.Git(
         configuration, database,
         githubCommandRunner: githubCommandRunner,
+        githubWorkflowExecutorFactory: githubWorkflowExecutorFactory,
+        githubWorkflowLifecycleTestSeam: githubWorkflowLifecycleTestSeam,
         focusedRepoResolver: gitFocusedRepoResolver,
         repositoryCacheLookup: gitRepositoryCacheLookup,
         repositoryRefresh: gitRepositoryRefresh,

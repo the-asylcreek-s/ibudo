@@ -80,7 +80,7 @@ extension GitHubProductionWorkflowCoordinator {
     else { return Self.unavailableMutation() }
     registerModalMutationOperation(invocation.operationID)
     defer { unregisterModalMutationOperation(invocation.operationID) }
-    await beforeModalMutationStart()
+    await lifecycleTestSeam.beforeModalMutationStart()
     await invocation.publishOperationState()
     let result = await session.service.close(
       session.binding, confirmationID: authorization.confirmationID,
@@ -118,7 +118,7 @@ extension GitHubProductionWorkflowCoordinator {
     let origin = origin(for: context)
     schedule { [weak self] in
       guard let self else { return }
-      await self.beforeMergePresentation()
+      await self.lifecycleTestSeam.beforeMergePresentation()
       guard !Task.isCancelled, self.contextIsCurrent(context) else { return }
       let cleanup = self.mergeCleanupContext(
         summary: summary, invocation: invocation)
@@ -180,7 +180,7 @@ extension GitHubProductionWorkflowCoordinator {
     else { return Self.unavailableMutation() }
     registerModalMutationOperation(invocation.operationID)
     defer { unregisterModalMutationOperation(invocation.operationID) }
-    await beforeModalMutationStart()
+    await lifecycleTestSeam.beforeModalMutationStart()
     await invocation.publishOperationState()
     let result = await session.service.merge(
       authorization.binding, confirmationID: authorization.confirmationID,

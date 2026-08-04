@@ -160,10 +160,8 @@ struct GitHubMutationContractSwiftPMTests {
   }
 
   @Test
-  func confirmationBindingsRejectInvalidGenerationQueueAuthorityAndCleanup() throws {
+  func mergeAuthorizationAndCleanupRejectInvalidState() throws {
     let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "base/project")
-    let pullRequestID = try GitHubPullRequestID(repositoryID: repository, number: 3)
-    let head = try GitObjectID(String(repeating: "f", count: 40))
     let unknownEntry = try GitHubMergeQueueEntry(id: "MQE_123", status: .unknown)
     let missingEntryAuthority = try GitHubPullRequestMergeAuthority(
       repositoryID: repository, pullRequestNumber: 3, baseRefName: "main",
@@ -177,10 +175,6 @@ struct GitHubMutationContractSwiftPMTests {
         autoMergeRequest: nil))
 
     #expect(throws: GitHubContractValidationError.self) {
-      try GitHubConfirmationBinding.close(
-        pullRequestID: pullRequestID, headObjectID: head, contextGeneration: -1)
-    }
-    #expect(throws: GitHubContractValidationError.self) {
       try GitHubMergeAuthorizationBinding(
         authority: missingEntryAuthority, selectedMethod: nil)
     }
@@ -192,129 +186,6 @@ struct GitHubMutationContractSwiftPMTests {
       try GitHubMergeCleanupProgress(
         requested: [.deleteLocalHead, .deleteLocalHead], completed: [])
     }
-  }
-
-  @Test
-  func mergeConfirmationBindsExactAuthorityAndCanonicalCleanup() throws {
-    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "base/project")
-    let pullRequestID = try GitHubPullRequestID(repositoryID: repository, number: 3)
-    let head = try GitObjectID(String(repeating: "a", count: 40))
-    let authority = try GitHubPullRequestMergeAuthority(
-      repositoryID: repository, pullRequestNumber: 3, baseRefName: "main",
-      mode: .ordinary(allowedMethods: [.squash], defaultMethod: .squash))
-    let authorization = try GitHubMergeAuthorizationBinding(
-      authority: authority, selectedMethod: .squash)
-    let cleanup = try GitHubMergeCleanupProgress(
-      requested: [.deleteLocalHead, .deleteRemoteHead], completed: [])
-    let binding = try GitHubConfirmationBinding.merge(
-      pullRequestID: pullRequestID, headObjectID: head, authorization: authorization,
-      consequence: .immediate, cleanup: cleanup, contextGeneration: 8)
-
-    let decoded = try JSONDecoder().decode(
-      GitHubConfirmationBinding.self, from: JSONEncoder().encode(binding))
-    #expect(decoded == binding)
-    let otherPullRequestID = try GitHubPullRequestID(repositoryID: repository, number: 4)
-    #expect(throws: GitHubContractValidationError.self) {
-      try GitHubConfirmationBinding.merge(
-        pullRequestID: otherPullRequestID, headObjectID: head, authorization: authorization,
-        consequence: .immediate, cleanup: cleanup, contextGeneration: 8)
-    }
-  }
-
-  @Test
-  func queueConfirmationRequiresDeferredConsequenceWithoutCleanup() throws {
-    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "base/project")
-    let pullRequestID = try GitHubPullRequestID(repositoryID: repository, number: 3)
-    let head = try GitObjectID(String(repeating: "b", count: 40))
-    let authority = try GitHubPullRequestMergeAuthority(
-      repositoryID: repository, pullRequestNumber: 3, baseRefName: "main",
-      mode: .queueRequired(
-        method: .squash, capability: .canEnqueue, entry: nil,
-        autoMergeRequest: nil))
-    let authorization = try GitHubMergeAuthorizationBinding(
-      authority: authority, selectedMethod: nil)
-    let noCleanup = try GitHubMergeCleanupProgress(requested: [], completed: [])
-    let cleanup = try GitHubMergeCleanupProgress(
-      requested: [.deleteLocalHead], completed: [])
-
-    #expect(throws: GitHubContractValidationError.self) {
-      try GitHubConfirmationBinding.merge(
-        pullRequestID: pullRequestID, headObjectID: head, authorization: authorization,
-        consequence: .immediate, cleanup: noCleanup, contextGeneration: 1)
-    }
-    #expect(throws: GitHubContractValidationError.self) {
-      try GitHubConfirmationBinding.merge(
-        pullRequestID: pullRequestID, headObjectID: head, authorization: authorization,
-        consequence: .deferred, cleanup: cleanup, contextGeneration: 1)
-    }
-  }
-
-  @Test
-  func decodedConfirmationCannotBypassSemanticValidation() {
-    let invalid = Data(
-      #"{"kind":"close","pullRequestID":{"repositoryID":{"host":"github.com","nameWithOwner":"base/project"},"number":3},"headObjectID":"ffffffffffffffffffffffffffffffffffffffff","contextGeneration":-1}"#
-        .utf8)
-
-    #expect(throws: (any Error).self) {
-      try JSONDecoder().decode(GitHubConfirmationBinding.self, from: invalid)
-    }
-    let unexpectedCleanup = Data(
-      #"{"kind":"close","pullRequestID":{"repositoryID":{"host":"github.com","nameWithOwner":"base/project"},"number":3},"headObjectID":"ffffffffffffffffffffffffffffffffffffffff","contextGeneration":1,"cleanup":{"requested":[],"completed":[]}}"#
-        .utf8)
-    #expect(throws: (any Error).self) {
-      try JSONDecoder().decode(GitHubConfirmationBinding.self, from: unexpectedCleanup)
-    }
-  }
-
-  @Test
-  func decodedConfirmationRejectsForbiddenKeysEvenWhenNull() throws {
-    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "base/project")
-    let pullRequestID = try GitHubPullRequestID(repositoryID: repository, number: 3)
-    let head = try GitObjectID(String(repeating: "c", count: 40))
-    let close = try GitHubConfirmationBinding.close(
-      pullRequestID: pullRequestID, headObjectID: head, contextGeneration: 1)
-    let authority = try GitHubPullRequestMergeAuthority(
-      repositoryID: repository, pullRequestNumber: 3, baseRefName: "main",
-      mode: .ordinary(allowedMethods: [.squash], defaultMethod: .squash))
-    let authorization = try GitHubMergeAuthorizationBinding(
-      authority: authority, selectedMethod: .squash)
-    let merge = try GitHubConfirmationBinding.merge(
-      pullRequestID: pullRequestID, headObjectID: head, authorization: authorization,
-      consequence: .immediate,
-      cleanup: GitHubMergeCleanupProgress(requested: [], completed: []), contextGeneration: 1)
-
-    #expect(throws: (any Error).self) {
-      try JSONDecoder().decode(
-        GitHubConfirmationBinding.self,
-        from: addingNullField("cleanup", to: JSONEncoder().encode(close)))
-    }
-    #expect(throws: (any Error).self) {
-      try JSONDecoder().decode(
-        GitHubConfirmationBinding.self,
-        from: addingNullField("dirtyWorkingTree", to: JSONEncoder().encode(merge)))
-    }
-  }
-
-  private func addingNullField(_ key: String, to data: Data) throws -> Data {
-    var object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-    object[key] = NSNull()
-    return try JSONSerialization.data(withJSONObject: object)
-  }
-
-  @Test
-  func confirmationsAreOneUseEvenWhenTheBindingIsMismatched() throws {
-    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "base/project")
-    let pullRequestID = try GitHubPullRequestID(repositoryID: repository, number: 3)
-    let head = try GitObjectID(String(repeating: "e", count: 40))
-    let binding = try GitHubConfirmationBinding.close(
-      pullRequestID: pullRequestID, headObjectID: head, contextGeneration: 4)
-    let mismatched = try GitHubConfirmationBinding.close(
-      pullRequestID: pullRequestID, headObjectID: head, contextGeneration: 5)
-    var authority = GitHubConfirmationAuthority()
-    let id = authority.issue(binding)
-
-    #expect(authority.consume(id, matching: mismatched) == .mismatched)
-    #expect(authority.consume(id, matching: binding) == .replayed)
   }
 
   @Test

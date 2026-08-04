@@ -5,10 +5,23 @@ import IbudoCore
 import IbudoServices
 
 @MainActor
-final class GitHubProductionWorkflowCoordinator {
+final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
   @TaskLocal static var currentModalSubmissionID: UUID?
 
   typealias RuntimeProvider = @MainActor () -> IbudoRuntime?
+
+  struct LifecycleTestSeam {
+    let beforeModalMutationStart: @MainActor @Sendable () async -> Void
+    let beforeMergePresentation: @MainActor @Sendable () async -> Void
+
+    init(
+      beforeModalMutationStart: @escaping @MainActor @Sendable () async -> Void = {},
+      beforeMergePresentation: @escaping @MainActor @Sendable () async -> Void = {}
+    ) {
+      self.beforeModalMutationStart = beforeModalMutationStart
+      self.beforeMergePresentation = beforeMergePresentation
+    }
+  }
 
   let commandRunner: any GitHubCommandRunning
   let gitRunner: any GitCommandRunning
@@ -49,8 +62,7 @@ final class GitHubProductionWorkflowCoordinator {
   var retainedModalMutationOperationIDs: Set<String> = []
   var activeCheckoutTasks: [UUID: Task<GitHubCheckoutResult, Never>] = [:]
   var checkoutModalSubmissionIDs: Set<UUID> = []
-  var beforeModalMutationStart: @MainActor @Sendable () async -> Void = {}
-  var beforeMergePresentation: @MainActor @Sendable () async -> Void = {}
+  let lifecycleTestSeam: LifecycleTestSeam
 
   struct CreateSession {
     let targetID: String
@@ -93,6 +105,7 @@ final class GitHubProductionWorkflowCoordinator {
     operationCoordinator: GitHubOperationCoordinator,
     runCleanup: @escaping GitHubPullRequestMutationService.RunCleanup,
     focusedRepoStore: GitFocusedRepoRuntimeStore,
+    lifecycleTestSeam: LifecycleTestSeam = LifecycleTestSeam(),
     runtimeProvider: @escaping RuntimeProvider
   ) {
     self.commandRunner = commandRunner
@@ -101,45 +114,23 @@ final class GitHubProductionWorkflowCoordinator {
     self.operationCoordinator = operationCoordinator
     self.runCleanup = runCleanup
     self.focusedRepoStore = focusedRepoStore
+    self.lifecycleTestSeam = lifecycleTestSeam
     self.runtimeProvider = runtimeProvider
     service = GitHubService(commandRunner: commandRunner)
   }
 
-  func hooks() -> GitHubWorkflowCoordinator.WorkflowHooks {
-    GitHubWorkflowCoordinator.WorkflowHooks(
-      openCreate: { [weak self] in self?.openCreate($0) ?? Self.unavailable() },
-      resolveCreateSubmission: { [weak self] in self?.resolveCreateSubmission($0) },
-      invalidateCreateSubmission: { [weak self] formID in
-        self?.createSessions.removeValue(forKey: formID)
-        self?.modalCoordinator.invalidateCreate(formID: formID)
-      },
-      submitCreate: { [weak self] in
-        guard let self else { return Self.unavailableMutation() }
-        return await self.submitCreate($0)
-      },
-      checkoutPreflight: { [weak self] in await self?.prepareCheckout($0) },
-      prepareClose: { [weak self] in await self?.prepareClose($0) },
-      prepareMerge: { [weak self] in await self?.prepareMerge($0) },
-      presentConfirmation: { [weak self] in self?.presentConfirmation($0) },
-      checkout: { [weak self] in
-        guard let self else { return Self.unavailableMutation() }
-        return await self.checkout($0)
-      },
-      close: { [weak self] in
-        guard let self else { return Self.unavailableMutation() }
-        return await self.close($0)
-      },
-      openMerge: { [weak self] in self?.openMerge($0) ?? Self.unavailable() },
-      merge: { [weak self] in
-        guard let self else { return Self.unavailableMutation() }
-        return await self.merge($0)
-      },
-      cancelActiveMutations: { [weak self] in self?.cancelActiveCheckoutExecutions() },
-      terminatePresentations: { [weak self] in
-        guard let self else { return true }
-        return await self.terminatePresentations()
-      },
-      installedRoutes: Set(GitHubWorkflowCoordinator.WorkflowHooks.Route.allCases))
+  func invalidateCreateSubmission(_ formID: String) {
+    createSessions.removeValue(forKey: formID)
+    modalCoordinator.invalidateCreate(formID: formID)
+  }
+
+  func cancelActiveMutations() {
+    cancelActiveCheckoutExecutions()
+    modalSubmissionTasks.values.forEach { $0.cancel() }
+    modalSubmissionTasks.removeAll()
+    modalSubmissionOperationIDs.removeAll()
+    checkoutModalSubmissionIDs.removeAll()
+    activeCheckoutTasks.removeAll()
   }
 
   func contextIsCurrent(_ context: ActionContextSnapshot) -> Bool {
@@ -219,12 +210,11 @@ final class GitHubProductionWorkflowCoordinator {
   }
 
   func terminatePresentations() async -> Bool {
-    cancelActiveCheckoutExecutions()
-    checkoutModalSubmissionIDs.forEach { modalSubmissionTasks[$0]?.cancel() }
-    let submissionIDs = Set(modalSubmissionTasks.keys).subtracting(checkoutModalSubmissionIDs)
     var durableOperationIDs: Set<String> = []
     for attempt in 0..<5 {
       do {
+        let submissionIDs = Set(modalSubmissionTasks.keys).subtracting(
+          checkoutModalSubmissionIDs)
         let mappedOperationIDs = Set(modalSubmissionOperationIDs.values)
         for operationID in modalMutationOperationIDs {
           if let record = try await operationCoordinator.terminateStartedMutation(
@@ -273,11 +263,6 @@ final class GitHubProductionWorkflowCoordinator {
   }
 
   private func completePresentationTermination() {
-    modalSubmissionTasks.values.forEach { $0.cancel() }
-    modalSubmissionTasks.removeAll()
-    modalSubmissionOperationIDs.removeAll()
-    checkoutModalSubmissionIDs.removeAll()
-    activeCheckoutTasks.removeAll()
     cancelPresentationTasks()
     createSessions.removeAll()
     checkoutServices.removeAll()

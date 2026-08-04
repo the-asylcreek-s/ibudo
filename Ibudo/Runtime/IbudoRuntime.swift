@@ -36,6 +36,8 @@ final class IbudoRuntime {
   let gitHubCommandRunner: any GitHubCommandRunning
   let gitCommandRunner: any GitCommandRunning
   let gitHubRestoration: Task<Void, Error>
+  let gitHubWorkflowExecutorReference: GitHubWorkflowExecutorReference
+  private let gitHubWorkflowLifecycleTestSeam: GitHubProductionWorkflowCoordinator.LifecycleTestSeam
   private let gitHubReconcileUnresolved: GitHubWorkflowCoordinator.ReconcileUnresolved
   lazy var gitHubWorkflowCoordinator = GitHubWorkflowCoordinator(
     repositoryStore: gitHubRepositoryStore,
@@ -66,6 +68,7 @@ final class IbudoRuntime {
         repository: repository, number: number)
     },
     reconcileUnresolved: gitHubReconcileUnresolved,
+    executorReference: gitHubWorkflowExecutorReference,
     browserHandoff: { [unowned self] in
       GitHubBrowserHandoff(
         destination: self.configuration?.config.browser.pullRequestOpenDestination
@@ -89,6 +92,7 @@ final class IbudoRuntime {
     operationCoordinator: gitHubOperationCoordinator,
     runCleanup: gitHubRunCleanup,
     focusedRepoStore: gitFocusedRepoRuntimeStore,
+    lifecycleTestSeam: gitHubWorkflowLifecycleTestSeam,
     runtimeProvider: { [weak self] in self })
   let fileWatchRefreshCoordinator: FileWatchRefreshCoordinator
   let browserRuntimeStore: BrowserRuntimeStore
@@ -146,6 +150,9 @@ final class IbudoRuntime {
     gitHubCommandRunner: any GitHubCommandRunning,
     gitCommandRunner: any GitCommandRunning,
     gitHubRestoration: Task<Void, Error>,
+    gitHubWorkflowExecutorReference: GitHubWorkflowExecutorReference,
+    gitHubWorkflowLifecycleTestSeam:
+      GitHubProductionWorkflowCoordinator.LifecycleTestSeam,
     gitHubReconcileUnresolved: @escaping GitHubWorkflowCoordinator.ReconcileUnresolved,
     gitRefreshCoordinator: GitRefreshCoordinator,
     fileWatchRefreshCoordinator: FileWatchRefreshCoordinator,
@@ -209,6 +216,8 @@ final class IbudoRuntime {
     self.gitHubCommandRunner = gitHubCommandRunner
     self.gitCommandRunner = gitCommandRunner
     self.gitHubRestoration = gitHubRestoration
+    self.gitHubWorkflowExecutorReference = gitHubWorkflowExecutorReference
+    self.gitHubWorkflowLifecycleTestSeam = gitHubWorkflowLifecycleTestSeam
     self.gitHubReconcileUnresolved = gitHubReconcileUnresolved
     self.fileWatchRefreshCoordinator = fileWatchRefreshCoordinator
     self.browserRuntimeStore = browserRuntimeStore
@@ -298,14 +307,6 @@ final class IbudoRuntime {
 }
 
 extension IbudoRuntime {
-  func installProductionGitHubWorkflowHooks() {
-    installGitHubWorkflowHooks(gitHubProductionWorkflowCoordinator.hooks())
-  }
-
-  func installGitHubWorkflowHooks(_ hooks: GitHubWorkflowCoordinator.WorkflowHooks) {
-    gitHubWorkflowCoordinator.installWorkflowHooks(hooks)
-  }
-
   func refreshSSHProfiles() {
     refreshSSHProfileSnapshot()
   }

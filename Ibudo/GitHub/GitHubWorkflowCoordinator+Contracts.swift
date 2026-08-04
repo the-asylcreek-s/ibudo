@@ -2,14 +2,76 @@ import IbudoCommands
 import IbudoCore
 import IbudoServices
 
-extension GitHubWorkflowCoordinator {
-  func installWorkflowHooks(_ hooks: WorkflowHooks) {
-    workflowHooks = hooks
+@MainActor
+protocol GitHubWorkflowExecuting: AnyObject {
+  func openCreate(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+  ) -> GitActionResult
+  func resolveCreateSubmission(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowCreateSubmissionInvocation
+  ) -> GitHubWorkflowCoordinator.WorkflowCreateRemoteSelection?
+  func invalidateCreateSubmission(_ formID: String)
+  func submitCreate(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult
+  func prepareCheckout(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+  ) async -> GitHubCheckoutAuthorization?
+  func prepareClose(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowCloseAuthorization?
+  func prepareMerge(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMergePreparationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMergeAuthorization?
+  func presentConfirmation(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowConfirmationInvocation)
+  func checkout(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult
+  func close(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult
+  func openMerge(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+  ) -> GitActionResult
+  func merge(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult
+  func cancelActiveMutations()
+  func terminatePresentations() async -> Bool
+}
+
+enum GitHubWorkflowExecutorBindingError: Error, Equatable {
+  case unbound
+  case alreadyBound
+}
+
+@MainActor
+final class GitHubWorkflowExecutorReference {
+  private var boundExecutor: (any GitHubWorkflowExecuting)?
+
+  var isBound: Bool { boundExecutor != nil }
+
+  var executor: any GitHubWorkflowExecuting {
+    guard let boundExecutor else {
+      preconditionFailure("GitHub workflow executor used before binding")
+    }
+    return boundExecutor
   }
 
-  var installedWorkflowRoutesForTesting: Set<WorkflowHooks.Route> {
-    workflowHooks.installedRoutes
+  func bind(_ executor: any GitHubWorkflowExecuting) throws {
+    guard boundExecutor == nil else {
+      throw GitHubWorkflowExecutorBindingError.alreadyBound
+    }
+    boundExecutor = executor
   }
+
+  func requireBound() throws {
+    guard isBound else { throw GitHubWorkflowExecutorBindingError.unbound }
+  }
+}
+
+extension GitHubWorkflowCoordinator {
 
   static let mutationActionIDs: Set<ActionID> = [
     "github.open_create_pull_request_modal",
@@ -177,67 +239,6 @@ extension GitHubWorkflowCoordinator {
       self.dispatchResult = dispatchResult
       self.outcome = outcome
       self.diagnosticCode = diagnosticCode
-    }
-  }
-
-  struct WorkflowHooks {
-    enum Route: CaseIterable, Hashable {
-      case openCreate
-      case resolveCreateSubmission
-      case submitCreate
-      case checkoutPreflight
-      case prepareClose
-      case prepareMerge
-      case presentConfirmation
-      case checkout
-      case close
-      case openMerge
-      case merge
-      case cancelActiveMutations
-      case terminatePresentations
-    }
-
-    var openCreate: @MainActor (WorkflowPresentationInvocation) -> GitActionResult = {
-      _ in .unavailable(GitHubActionHandlers.unavailableRuntime())
-    }
-    var resolveCreateSubmission:
-      @MainActor (WorkflowCreateSubmissionInvocation) -> WorkflowCreateRemoteSelection? = { _ in nil
-      }
-    var invalidateCreateSubmission: @MainActor (String) -> Void = { _ in }
-    var submitCreate: @MainActor (WorkflowMutationInvocation) async -> WorkflowMutationResult = {
-      _ in Self.unavailableMutation()
-    }
-    var checkoutPreflight:
-      @MainActor (WorkflowPresentationInvocation) async -> GitHubCheckoutAuthorization? = { _ in nil
-      }
-    var prepareClose:
-      @MainActor (WorkflowPresentationInvocation) async -> WorkflowCloseAuthorization? = { _ in nil
-      }
-    var prepareMerge:
-      @MainActor (WorkflowMergePreparationInvocation) async -> WorkflowMergeAuthorization? = {
-        _ in nil
-      }
-    var presentConfirmation: @MainActor (WorkflowConfirmationInvocation) -> Void = { _ in }
-    var checkout: @MainActor (WorkflowMutationInvocation) async -> WorkflowMutationResult = {
-      _ in Self.unavailableMutation()
-    }
-    var close: @MainActor (WorkflowMutationInvocation) async -> WorkflowMutationResult = {
-      _ in Self.unavailableMutation()
-    }
-    var openMerge: @MainActor (WorkflowPresentationInvocation) -> GitActionResult = {
-      _ in .unavailable(GitHubActionHandlers.unavailableRuntime())
-    }
-    var merge: @MainActor (WorkflowMutationInvocation) async -> WorkflowMutationResult = {
-      _ in Self.unavailableMutation()
-    }
-    var cancelActiveMutations: @MainActor () -> Void = {}
-    var terminatePresentations: @MainActor () async -> Bool = { true }
-    var installedRoutes: Set<Route> = []
-
-    private static func unavailableMutation() -> WorkflowMutationResult {
-      WorkflowMutationResult(
-        dispatchResult: .unavailable(GitHubActionHandlers.unavailableRuntime()),
-        outcome: .notApplied, diagnosticCode: "missing_github_runtime")
     }
   }
 
