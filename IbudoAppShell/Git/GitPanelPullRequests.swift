@@ -6,7 +6,7 @@ struct GitPanelPullRequests: View {
   let model: GitPanelPullRequestModel
   let maxHeight: CGFloat
   let dispatch: (ActionRequest) -> ActionDispatchResult
-  @State private var showsCurrentBranch = true
+  @State private var showsCurrentBranch = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 7) {

@@ -288,7 +288,7 @@ private func gitHubCurrentSlice(
       .failed
     }
   case .pending: .loading(projection.value ?? nil)
-  case .idle: .loading(projection.value ?? nil)
+  case .idle: .accepted(projection.value ?? nil)
   }
 }
 
@@ -302,7 +302,7 @@ private func gitHubListSlice(
   case .failedRetainingData:
     if let value = projection.value { .failedRetaining(value) } else { .failed }
   case .pending: .loading(projection.value)
-  case .idle: .loading(projection.value)
+  case .idle: .accepted(projection.value ?? [])
   }
 }
 
