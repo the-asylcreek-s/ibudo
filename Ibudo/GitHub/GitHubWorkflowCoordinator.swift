@@ -749,6 +749,7 @@ final class GitHubWorkflowCoordinator {
       pullRequestTargetIDs: pullRequestTargetIDs,
       operationOwnership: ownership,
       requiresRemoteSelection: target.publishedUpstream == nil && currentQuery == nil,
+      supportsCurrentBranchFilter: target.supportsCurrentBranchFilter,
       accessFailure: accessFailures[target.localRepositoryID])
   }
 

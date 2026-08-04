@@ -73,10 +73,15 @@ extension GitHubWorkflowCoordinator {
     targetID: String, filter: GitHubPullRequestFilter, showsCurrentBranch: Bool
   ) async -> GitActionResult {
     guard !isTerminating, readyTargetIDs.contains(targetID), let target = targets[targetID],
-      let binding = target.binding,
+      let binding = target.binding
+    else { return .unavailable(Self.staleAuthorityReason()) }
+    guard !showsCurrentBranch || target.supportsCurrentBranchFilter else {
+      return .unavailable(Self.currentBranchUnavailableReason())
+    }
+    guard
       let selection = try? pullRequestListSelection(
         target: target, filter: filter, showsCurrentBranch: showsCurrentBranch)
-    else { return .unavailable(Self.staleAuthorityReason()) }
+    else { return .unavailable(Self.readUnavailable()) }
     guard await repositoryStore.selectList(selection, for: target.localRepositoryID) else {
       return .succeeded
     }

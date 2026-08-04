@@ -251,6 +251,7 @@ func nativeGitHubPullRequestsProjection(
     rowTargetIDs: projection.pullRequestTargetIDs,
     defaultBaseRefName: repository?.metadata.value?.defaultBranch,
     selectedFilter: selectedFilter, showsCurrentBranch: selectedList.showsCurrentBranch,
+    supportsCurrentBranchFilter: projection.supportsCurrentBranchFilter,
     current: current, list: list,
     checks: checks, staleCheckIDs: staleCheckIDs, failedCheckIDs: failedCheckIDs,
     mutationEligibleIDs: mutationEligibleIDs, mergeEligibleIDs: mergeEligibleIDs,

@@ -558,6 +558,17 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     XCTAssertTrue(
       runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
         .gitHubProjection.requiresRemoteSelection == true)
+    XCTAssertFalse(
+      runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
+        .gitHubProjection.supportsCurrentBranchFilter == true)
+    let currentBranchSelection = await coordinator.selectPullRequestList(
+      targetID: targetID, filter: .open, showsCurrentBranch: true)
+    XCTAssertEqual(
+      currentBranchSelection,
+      .unavailable(
+        ActionUnavailable(
+          reason: "The current branch has no published upstream.",
+          diagnosticCode: "github_current_branch_unavailable")))
     let listTargetID = try XCTUnwrap(
       runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
         .gitHubProjection.pullRequestTargetIDs[listSummary.id])

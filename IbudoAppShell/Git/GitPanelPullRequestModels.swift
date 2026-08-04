@@ -42,6 +42,7 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
   public let defaultBaseRefName: String?
   public let selectedFilter: GitHubPullRequestFilter
   public let showsCurrentBranch: Bool
+  public let supportsCurrentBranchFilter: Bool
   public let current: GitPanelPullRequestSlice<GitHubPullRequestSummary?>
   public let list: GitPanelPullRequestSlice<[GitHubPullRequestSummary]>
   public let checks: [GitHubPullRequestID: GitHubCheckSummary]
@@ -61,6 +62,7 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
     defaultBaseRefName: String? = nil,
     selectedFilter: GitHubPullRequestFilter = .initial,
     showsCurrentBranch: Bool = false,
+    supportsCurrentBranchFilter: Bool = false,
     current: GitPanelPullRequestSlice<GitHubPullRequestSummary?> = .loading(nil),
     list: GitPanelPullRequestSlice<[GitHubPullRequestSummary]> = .loading(nil),
     checks: [GitHubPullRequestID: GitHubCheckSummary] = [:],
@@ -79,6 +81,7 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
     self.defaultBaseRefName = defaultBaseRefName
     self.selectedFilter = selectedFilter
     self.showsCurrentBranch = showsCurrentBranch
+    self.supportsCurrentBranchFilter = supportsCurrentBranchFilter
     self.current = current
     self.list = list
     self.checks = checks
@@ -189,6 +192,7 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
   let repositoryTargetID: String?
   let selectedFilter: GitHubPullRequestFilter
   let showsCurrentBranch: Bool
+  let showsCurrentBranchFilter: Bool
   let current: GitPanelPullRequestRow?
   let rows: [GitPanelPullRequestRow]
   let statusMessage: String?
@@ -205,6 +209,7 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
     repositoryTargetID = projection.repositoryTargetID
     selectedFilter = projection.selectedFilter
     showsCurrentBranch = projection.showsCurrentBranch
+    showsCurrentBranchFilter = projection.supportsCurrentBranchFilter
     current = projection.current.value.flatMap { $0 }.map {
       GitPanelPullRequestRow(
         summary: $0, targetID: projection.currentTargetID,

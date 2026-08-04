@@ -69,15 +69,17 @@ struct GitPanelPullRequests: View {
 
   private var filterBar: some View {
     HStack(spacing: 7) {
-      filterButton("current branch", selected: model.showsCurrentBranch) {
-        if let request = model.filterRequest(
-          model.selectedFilter, showsCurrentBranch: !model.showsCurrentBranch)
-        {
-          _ = dispatch(request)
+      if model.showsCurrentBranchFilter {
+        filterButton("current branch", selected: model.showsCurrentBranch) {
+          if let request = model.filterRequest(
+            model.selectedFilter, showsCurrentBranch: !model.showsCurrentBranch)
+          {
+            _ = dispatch(request)
+          }
         }
+        .padding(.trailing, 7)
+        .overlay(alignment: .trailing) { SeparatorLine(axis: .vertical) }
       }
-      .padding(.trailing, 7)
-      .overlay(alignment: .trailing) { SeparatorLine(axis: .vertical) }
 
       ScrollView(.horizontal) {
         HStack(spacing: 6) {

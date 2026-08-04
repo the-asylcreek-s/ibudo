@@ -6,6 +6,22 @@ import XCTest
 @testable import IbudoAppShell
 
 extension GitPanelViewTests {
+  func testCurrentBranchFilterVisibilityFollowsPublishedBranchAvailability() {
+    let unavailable = GitPanelPullRequestModel(
+      projection: GitPanelPullRequestsProjection(
+        access: .ready, repositoryTargetID: "repo",
+        supportsCurrentBranchFilter: false),
+      isAttached: true)
+    let available = GitPanelPullRequestModel(
+      projection: GitPanelPullRequestsProjection(
+        access: .ready, repositoryTargetID: "repo",
+        supportsCurrentBranchFilter: true),
+      isAttached: true)
+
+    XCTAssertFalse(unavailable.showsCurrentBranchFilter)
+    XCTAssertTrue(available.showsCurrentBranchFilter)
+  }
+
   func testPullRequestSyncIsUnavailableOnlyDuringActiveOwnership() throws {
     let repository = try GitHubRepositoryID(
       host: "github.com", nameWithOwner: "owner/repository")

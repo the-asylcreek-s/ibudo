@@ -261,6 +261,10 @@ extension GitHubWorkflowCoordinator {
     let workingTreeDirty: Bool
     let publishedUpstream: GitHubPublishedUpstream?
     let slice: TargetSlice
+
+    var supportsCurrentBranchFilter: Bool {
+      localFullRef != nil && localHeadObjectID != nil && publishedUpstream != nil
+    }
   }
 
   typealias ResolveRepository =
@@ -396,6 +400,12 @@ extension GitHubWorkflowCoordinator {
     ActionUnavailable(
       reason: "The captured GitHub authority is stale.",
       diagnosticCode: "stale_github_authority")
+  }
+
+  static func currentBranchUnavailableReason() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "The current branch has no published upstream.",
+      diagnosticCode: "github_current_branch_unavailable")
   }
 
   static func terminationUnavailable() -> ActionUnavailable {
