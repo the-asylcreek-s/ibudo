@@ -6,53 +6,73 @@ struct GitPanelPullRequests: View {
   let model: GitPanelPullRequestModel
   let maxHeight: CGFloat
   let dispatch: (ActionRequest) -> ActionDispatchResult
+  @State private var showsCurrentBranch = true
 
   var body: some View {
     VStack(alignment: .leading, spacing: 7) {
-      HStack {
-        heading("Pull Requests")
-        Spacer(minLength: 0)
-        Button("Sync") {
-          if let request = model.syncRequest { _ = dispatch(request) }
+      VStack(alignment: .leading, spacing: 7) {
+        HStack(spacing: 7) {
+          heading("Pull Requests")
+          Spacer(minLength: 0)
+          Button {
+            if let request = model.syncRequest { _ = dispatch(request) }
+          } label: {
+            Image(systemName: "arrow.clockwise")
+              .frame(width: 20, height: 20)
+          }
+          .buttonStyle(.plain)
+          .foregroundStyle(AppChromeStyle.secondaryText)
+          .disabled(model.syncRequest == nil)
+          .help("Refresh pull requests")
+          .accessibilityLabel("Refresh pull requests")
+          .accessibilityIdentifier("github-pull-requests-sync")
+
+          Button {
+            if let request = model.createRequest { _ = dispatch(request) }
+          } label: {
+            Image(systemName: "plus")
+              .frame(width: 20, height: 20)
+          }
+          .buttonStyle(.plain)
+          .foregroundStyle(AppChromeStyle.secondaryText)
+          .disabled(model.createRequest == nil)
+          .help(model.createButtonTitle)
+          .accessibilityLabel(model.createButtonTitle)
+          .accessibilityIdentifier("github-create-pull-request")
         }
-        .buttonStyle(.plain)
-        .disabled(model.syncRequest == nil)
-        .accessibilityIdentifier("github-pull-requests-sync")
+        filterBar
       }
+      .padding(.bottom, 7)
+      .overlay(alignment: .bottom) { SeparatorLine(axis: .horizontal) }
+
       if let message = model.statusMessage {
         messageView(message, id: "github-pull-requests-access-state")
       }
-      currentBranch
-      filterBar
       if let message = model.operationMessage {
         messageView(message, id: "github-pull-requests-operation-state")
       }
-      if let message = model.listMessage {
-        messageView(message, id: "github-pull-requests-list-state")
-      }
-      if !model.rows.isEmpty {
-        ScrollView(.vertical) {
-          VStack(alignment: .leading, spacing: 7) {
-            ForEach(model.rows) { row in rowView(row) }
-          }
+
+      if showsCurrentBranch {
+        currentBranch
+      } else {
+        if let message = model.listMessage {
+          messageView(message, id: "github-pull-requests-list-state")
         }
-        .frame(maxHeight: maxHeight, alignment: .top)
+        if !model.rows.isEmpty {
+          ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 7) {
+              ForEach(model.rows) { row in rowView(row) }
+            }
+          }
+          .frame(maxHeight: maxHeight, alignment: .top)
+        }
       }
     }
     .accessibilityIdentifier("github-pull-requests-section")
   }
 
   private var currentBranch: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      HStack {
-        heading("Current Branch")
-        Spacer(minLength: 0)
-        if let request = model.createRequest {
-          Button(model.createButtonTitle) { _ = dispatch(request) }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("github-create-pull-request")
-        }
-      }
+    Group {
       if let current = model.current {
         rowView(current)
       } else if let message = model.currentMessage {
@@ -62,20 +82,56 @@ struct GitPanelPullRequests: View {
   }
 
   private var filterBar: some View {
-    Picker(
-      "Pull request filter",
-      selection: Binding(
-        get: { model.selectedFilter },
-        set: { filter in
-          if let request = model.filterRequest(filter) { _ = dispatch(request) }
-        })
-    ) {
-      ForEach(GitHubPullRequestFilter.allCases, id: \.self) { filter in
-        Text(filter.rawValue.capitalized).tag(filter)
+    HStack(spacing: 7) {
+      filterButton("current branch", selected: showsCurrentBranch) {
+        showsCurrentBranch.toggle()
       }
+      .padding(.trailing, 7)
+      .overlay(alignment: .trailing) { SeparatorLine(axis: .vertical) }
+
+      ScrollView(.horizontal) {
+        HStack(spacing: 6) {
+          ForEach(pullRequestFilters, id: \.self) { filter in
+            filterButton(
+              filter.rawValue,
+              selected: model.selectedFilter == filter
+            ) {
+              if let request = model.filterRequest(filter) { _ = dispatch(request) }
+            }
+          }
+        }
+      }
+      .scrollIndicators(.hidden)
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
-    .pickerStyle(.segmented)
+    .font(AppChromeStyle.bodyFont(size: 11))
     .accessibilityIdentifier("github-pull-request-filter")
+  }
+
+  private var pullRequestFilters: [GitHubPullRequestFilter] {
+    [.all, .open, .merged, .closed]
+  }
+
+  private func filterButton(
+    _ title: String,
+    selected: Bool,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      Text(title.capitalized)
+        .lineLimit(1)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .foregroundStyle(
+          selected ? AppChromeStyle.selectedText : AppChromeStyle.secondaryText
+        )
+        .background(
+          selected ? AppChromeStyle.selectedTabFill : AppChromeStyle.disabledControlFill
+        )
+        .clipShape(Capsule())
+    }
+    .buttonStyle(.plain)
+    .accessibilityValue(selected ? "Selected" : "Not selected")
   }
 
   private func rowView(_ row: GitPanelPullRequestRow) -> some View {
