@@ -153,6 +153,21 @@ extension GitHubWorkflowCoordinator {
     }
   }
 
+  func refreshRepositoryMetadataInBackground(
+    targetID: String, binding: GitHubRepositoryBinding
+  ) {
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      guard await self.allowsBackgroundMetadataRefresh(for: binding.repositoryID) else {
+        return
+      }
+      _ = try? await self.trackedRead {
+        await self.repositoryStore.refreshMetadata(binding: binding)
+      }
+      await self.reproject(targetID: targetID)
+    }
+  }
+
   func refreshPullRequestChecksInBackground(
     targetID: String, binding: GitHubRepositoryBinding,
     selection: GitHubPullRequestListSelection

@@ -598,6 +598,8 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
         remoteTrackingObjectID: GitObjectID(String(repeating: "c", count: 40))))
     let cachedSummary = try Self.pullRequest(repositoryID: repositoryID)
     let prohibitedReads = GitHubNetworkReadProbe()
+    let runtimeMetadataSaved = expectation(
+      description: "Restored GitHub metadata revalidated from the runtime")
     let persistence = GitHubPersistenceAdapter(
       cacheTTL: 300,
       loadRepository: { _, _ in
@@ -607,7 +609,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
             url: URL(string: "https://github.com/owner/repository")!,
             defaultBranch: "main"),
           freshness: .fresh)
-      }, saveRepository: { _, _ in },
+      }, saveRepository: { _, _ in runtimeMetadataSaved.fulfill() },
       loadCurrent: { _, _ in
         await prohibitedReads.record()
         throw GitHubRuntimeTestError.unexpectedRead
@@ -619,7 +621,23 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
       loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in },
       loadBinding: { _ in repositoryID }, saveBinding: { _, _ in },
       loadCurrentQuery: { _ in persistedCurrent }, saveCurrentQuery: { _, _ in })
-    let store = GitHubRepositoryStore(persistence: persistence)
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { binding in
+          try GitHubRepositoryMetadata(
+            repositoryID: binding.repositoryID,
+            url: URL(string: "https://github.com/owner/repository")!,
+            defaultBranch: "main")
+        },
+        current: { _ in
+          await prohibitedReads.record()
+          throw GitHubRuntimeTestError.unexpectedRead
+        },
+        list: { _ in
+          await prohibitedReads.record()
+          throw GitHubRuntimeTestError.unexpectedRead
+        }),
+      persistence: persistence)
     let operations = GitHubOperationCoordinator(
       loadUnresolved: persistence.loadUnresolved,
       saveUnresolved: persistence.saveUnresolved,
@@ -649,11 +667,12 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     let targetID = coordinator.captureLocalContext(attached)
     let targetReady = await coordinator.waitUntilTargetReady(targetID)
     XCTAssertTrue(targetReady)
+    await fulfillment(of: [runtimeMetadataSaved], timeout: 1)
     let prohibitedReadCount = await prohibitedReads.readCount()
     XCTAssertEqual(prohibitedReadCount, 0)
     let restoredModel = await coordinator.model(for: context.repositoryID)
     let model = try XCTUnwrap(restoredModel)
-    XCTAssertEqual(model.metadata.source, .cache(.fresh))
+    XCTAssertEqual(model.metadata.source, .runtime)
     let open = GitHubPullRequestListSelection(filter: .open)
     XCTAssertEqual(model.lists[open]?.source, .cache(.fresh))
     XCTAssertEqual(model.lists[open]?.value?.map(\.id), [cachedSummary.id])

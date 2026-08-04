@@ -413,6 +413,7 @@ final class GitHubWorkflowCoordinator {
       targets[targetID] = target
       _ = await repositoryStore.projectCache(
         binding: restoredBinding, currentQuery: target.currentQuery)
+      refreshRepositoryMetadataInBackground(targetID: targetID, binding: binding)
     } else {
       do {
         (target, binding) = try await preparePullRequestListTarget(
@@ -440,6 +441,10 @@ final class GitHubWorkflowCoordinator {
       refreshPullRequestChecksInBackground(
         targetID: targetID, binding: binding, selection: model.selectedList)
     }
+  }
+
+  func allowsBackgroundMetadataRefresh(for repositoryID: GitHubRepositoryID) async -> Bool {
+    await operationCoordinator.ownership(for: repositoryID)?.excludesMutations != true
   }
 
   private func captureTarget(

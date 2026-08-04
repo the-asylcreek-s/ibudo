@@ -440,6 +440,13 @@ public actor GitHubRepositoryStore {
     return await acquireMetadata(binding: binding, token: token)
   }
 
+  public func refreshMetadata(binding: GitHubRepositoryBinding) async -> Bool {
+    guard let token = beginMetadataRead(binding: binding) else { return false }
+    return await acquireMetadata(
+      binding: binding, token: token,
+      forceRuntime: true, projectCache: false)
+  }
+
   private func acquireMetadata(
     binding: GitHubRepositoryBinding, token: GitHubRepositoryReadToken,
     forceRuntime: Bool = false, projectCache: Bool = true
