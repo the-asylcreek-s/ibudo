@@ -5,8 +5,13 @@ extension BuiltInActions {
     [
       mutationDescriptor(
         id: "github.refresh_pull_requests", title: "Sync Pull Requests",
-        fields: ["target_id"], optionalFields: ["filter"], external: false, actions: actions,
+        fields: ["target_id"], external: false, actions: actions,
         handler: actions.refreshPullRequests),
+      mutationDescriptor(
+        id: "github.select_pull_request_list", title: "Select Pull Request List",
+        fields: ["target_id", "filter", "current_branch"], external: false,
+        recordsActivity: false,
+        actions: actions, handler: actions.selectPullRequestList),
       presentationDescriptor(
         id: "github.open_create_pull_request_modal", title: "Create Pull Request",
         actions: actions, handler: actions.openCreatePullRequestModal),
@@ -47,13 +52,13 @@ extension BuiltInActions {
 
   private static func mutationDescriptor(
     id: ActionID, title: String, fields: [String], optionalFields: [String] = [],
-    external: Bool = true,
+    external: Bool = true, recordsActivity: Bool = true,
     actions: GitHubActionHandlers, handler: @escaping AsyncActionHandler
   ) -> ActionDescriptor {
     descriptor(
       id: id, title: title, category: .git, context: .gitPanel,
       payloadSchema: githubPayloadSchema(fields, optionalFields: optionalFields),
-      sideEffects: external ? [.mutatesExternalState] : [], recordsActivity: true,
+      sideEffects: external ? [.mutatesExternalState] : [], recordsActivity: recordsActivity,
       handlesUnavailableAsyncDispatch: true,
       availability: actions.availability, asyncHandler: handler)
   }

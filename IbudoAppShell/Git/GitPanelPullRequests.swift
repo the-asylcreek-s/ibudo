@@ -6,7 +6,6 @@ struct GitPanelPullRequests: View {
   let model: GitPanelPullRequestModel
   let maxHeight: CGFloat
   let dispatch: (ActionRequest) -> ActionDispatchResult
-  @State private var showsCurrentBranch = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 7) {
@@ -18,6 +17,7 @@ struct GitPanelPullRequests: View {
             if let request = model.syncRequest { _ = dispatch(request) }
           } label: {
             Image(systemName: "arrow.clockwise")
+              .symbolEffect(.rotate, isActive: model.isRefreshing)
               .frame(width: 20, height: 20)
           }
           .buttonStyle(.plain)
@@ -52,39 +52,29 @@ struct GitPanelPullRequests: View {
         messageView(message, id: "github-pull-requests-operation-state")
       }
 
-      if showsCurrentBranch {
-        currentBranch
-      } else {
-        if let message = model.listMessage {
-          messageView(message, id: "github-pull-requests-list-state")
-        }
-        if !model.rows.isEmpty {
-          ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 7) {
-              ForEach(model.rows) { row in rowView(row) }
-            }
+      if let message = model.listMessage {
+        messageView(message, id: "github-pull-requests-list-state")
+      }
+      if !model.rows.isEmpty {
+        ScrollView(.vertical) {
+          VStack(alignment: .leading, spacing: 7) {
+            ForEach(model.rows) { row in rowView(row) }
           }
-          .frame(maxHeight: maxHeight, alignment: .top)
         }
+        .frame(maxHeight: maxHeight, alignment: .top)
       }
     }
     .accessibilityIdentifier("github-pull-requests-section")
   }
 
-  private var currentBranch: some View {
-    Group {
-      if let current = model.current {
-        rowView(current)
-      } else if let message = model.currentMessage {
-        messageView(message, id: "github-current-pull-request-state")
-      }
-    }
-  }
-
   private var filterBar: some View {
     HStack(spacing: 7) {
-      filterButton("current branch", selected: showsCurrentBranch) {
-        showsCurrentBranch.toggle()
+      filterButton("current branch", selected: model.showsCurrentBranch) {
+        if let request = model.filterRequest(
+          model.selectedFilter, showsCurrentBranch: !model.showsCurrentBranch)
+        {
+          _ = dispatch(request)
+        }
       }
       .padding(.trailing, 7)
       .overlay(alignment: .trailing) { SeparatorLine(axis: .vertical) }

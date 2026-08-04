@@ -5,8 +5,10 @@ public struct GitHubActionHandlers: Sendable {
   public typealias Presentation =
     @MainActor @Sendable (String, ActionContextSnapshot) -> GitActionResult
   public typealias Refresh =
+    @MainActor @Sendable (String, ActionContextSnapshot) async -> GitActionResult
+  public typealias SelectList =
     @MainActor @Sendable (
-      String, GitHubPullRequestFilter?, ActionContextSnapshot
+      String, GitHubPullRequestFilter, Bool, ActionContextSnapshot
     ) async -> GitActionResult
   public typealias FormMutation =
     @MainActor @Sendable (String, String, ActionContextSnapshot) async -> GitActionResult
@@ -21,6 +23,7 @@ public struct GitHubActionHandlers: Sendable {
 
   public let availability: ActionAvailabilityEvaluator
   public let refreshPullRequests: AsyncActionHandler
+  public let selectPullRequestList: AsyncActionHandler
   public let openCreatePullRequestModal: ActionHandler
   public let createPullRequest: AsyncActionHandler
   public let openPullRequest: ActionHandler
@@ -31,7 +34,10 @@ public struct GitHubActionHandlers: Sendable {
 
   public init(
     availability: @escaping ActionAvailabilityEvaluator = Self.baseAvailability,
-    refreshPullRequests: @escaping Refresh = { _, _, _ in .unavailable(unavailableRuntime()) },
+    refreshPullRequests: @escaping Refresh = { _, _ in .unavailable(unavailableRuntime()) },
+    selectPullRequestList: @escaping SelectList = {
+      _, _, _, _ in .unavailable(unavailableRuntime())
+    },
     openCreatePullRequestModal: @escaping Presentation = {
       _, _ in .unavailable(unavailableRuntime())
     },
@@ -55,6 +61,8 @@ public struct GitHubActionHandlers: Sendable {
     let resolvedAvailability = Self.combinedAvailability(availability)
     self.availability = resolvedAvailability
     self.refreshPullRequests = Self.refreshAction(resolvedAvailability, refreshPullRequests)
+    self.selectPullRequestList = Self.selectListAction(
+      resolvedAvailability, selectPullRequestList)
     self.openCreatePullRequestModal = Self.presentationAction(
       resolvedAvailability, openCreatePullRequestModal)
     self.createPullRequest = Self.formAction(resolvedAvailability, createPullRequest)
@@ -156,8 +164,23 @@ public struct GitHubActionHandlers: Sendable {
       guard let targetID = stringPayload("target_id", request) else {
         return .unavailable(missingTarget())
       }
-      let filter = stringPayload("filter", request).flatMap(GitHubPullRequestFilter.init(rawValue:))
-      return dispatch(request.id, await operation(targetID, filter, context))
+      return dispatch(request.id, await operation(targetID, context))
+    }
+  }
+
+  private static func selectListAction(
+    _ availability: @escaping ActionAvailabilityEvaluator,
+    _ operation: @escaping SelectList
+  ) -> AsyncActionHandler {
+    { request, context, _, _ in
+      if let result = unavailableResult(availability(request, context)) { return result }
+      guard let targetID = stringPayload("target_id", request),
+        let filter = stringPayload("filter", request).flatMap(GitHubPullRequestFilter.init),
+        let currentBranch = stringPayload("current_branch", request).flatMap(Bool.init)
+      else { return .unavailable(missingTarget()) }
+      return dispatch(
+        request.id,
+        await operation(targetID, filter, currentBranch, context))
     }
   }
 

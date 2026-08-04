@@ -15,7 +15,7 @@ extension GitHubWorkflowCoordinator {
     }
     if let model = await repositoryStore.model(for: binding.localRepositoryID),
       let query = try? GitHubPullRequestListQuery(
-        repositoryID: binding.repositoryID, filter: model.selectedFilter,
+        repositoryID: binding.repositoryID, selection: model.selectedList,
         generation: binding.contextGeneration)
     {
       _ = await repositoryStore.acquireList(binding: binding, query: query)

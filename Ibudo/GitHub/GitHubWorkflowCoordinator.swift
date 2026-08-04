@@ -12,7 +12,7 @@ final class GitHubWorkflowCoordinator {
   let focusedRepoStore: GitFocusedRepoRuntimeStore
   private let operationCoordinator: GitHubOperationCoordinator
   private let restoration: Task<Void, Error>
-  private let resolveRepository: ResolveRepository
+  let resolveRepository: ResolveRepository
   let resolvePublishedHead: ResolvePublishedHead
   let observeCreateHead: ObserveCreateHead
   let resolveCreateRemotes: ResolveCreateRemotes
@@ -34,7 +34,7 @@ final class GitHubWorkflowCoordinator {
   var activeReads: [UUID: ActiveRead] = [:]
   var mutationCompletionWaiters: [CheckedContinuation<Void, Never>] = []
   var terminationTask: Task<Bool, Never>?
-  private var accessFailures: [GitRepositoryID: GitHubFailureClass] = [:]
+  var accessFailures: [GitRepositoryID: GitHubFailureClass] = [:]
   var createPresentationOptions: [GitRepositoryID: [String: CreatePresentationOption]] = [:]
   var mergeAuthorities: [GitHubPullRequestID: GitHubPullRequestMergeAuthority] = [:]
   var branchDivergence: [WorkspaceTabID: (ahead: Int, behind: Int)] = [:]
@@ -127,7 +127,9 @@ final class GitHubWorkflowCoordinator {
     guard Self.actionCompatible(request.id, target: target) else {
       return .unavailable(Self.staleAuthorityReason())
     }
-    if request.id == "github.refresh_pull_requests" {
+    if request.id == "github.refresh_pull_requests"
+      || request.id == "github.select_pull_request_list"
+    {
       return .available
     }
     if Self.mutationActionIDs.contains(request.id),
@@ -143,168 +145,6 @@ final class GitHubWorkflowCoordinator {
       return .unavailable(Self.staleAuthorityReason())
     }
     return .available
-  }
-
-  func refresh(
-    targetID: String, filter: GitHubPullRequestFilter? = nil
-  ) async -> GitActionResult {
-    guard !isTerminating else { return .unavailable(Self.terminationUnavailable()) }
-    guard targets[targetID] != nil else {
-      return .unavailable(GitHubActionHandlers.missingTarget())
-    }
-    await awaitRestoration()
-    guard restorationCompleted else { return .unavailable(Self.restorationUnavailable()) }
-    guard readyTargetIDs.contains(targetID), let target = targets[targetID] else {
-      return .unavailable(Self.staleAuthorityReason())
-    }
-    let activityOperationID = beginActivity(actionID: "github.refresh_pull_requests")
-    do {
-      let restoredRepositoryID = target.binding?.repositoryID
-      if let restoredRepositoryID {
-        guard
-          try await trackedRead({
-            await self.prepareForSync(repositoryID: restoredRepositoryID)
-          })
-        else {
-          finishActivity(
-            operationID: activityOperationID, actionID: "github.refresh_pull_requests",
-            outcome: .notApplied, diagnosticCode: "github_sync_excluded")
-          return .unavailable(Self.syncUnavailable())
-        }
-      }
-      let resolvedRepository = try await trackedRead {
-        try await self.resolveRepository(target.localRepositoryID.root)
-      }
-      let repositoryID = resolvedRepository.id
-      let binding = try GitHubRepositoryBinding(
-        localRepositoryID: target.localRepositoryID, repositoryID: repositoryID,
-        contextGeneration: target.contextGeneration)
-      guard isCurrentRepositoryTarget(targetID, target: target) else {
-        finishActivity(
-          operationID: activityOperationID, actionID: "github.refresh_pull_requests",
-          outcome: .notApplied, diagnosticCode: "stale_github_target")
-        return .unavailable(GitHubActionHandlers.missingTarget())
-      }
-      if restoredRepositoryID != repositoryID {
-        guard
-          try await trackedRead({
-            await self.prepareForSync(repositoryID: repositoryID)
-          })
-        else {
-          finishActivity(
-            operationID: activityOperationID, actionID: "github.refresh_pull_requests",
-            outcome: .notApplied, diagnosticCode: "github_sync_excluded")
-          return .unavailable(Self.syncUnavailable())
-        }
-      }
-      if target.binding?.repositoryID != repositoryID {
-        await repositoryStore.detach(localRepositoryID: target.localRepositoryID)
-      }
-      await repositoryStore.bind(binding)
-      guard let metadataToken = await repositoryStore.beginMetadataRead(binding: binding),
-        await repositoryStore.acceptMetadata(
-          try GitHubRepositoryMetadata(
-            repositoryID: repositoryID, url: resolvedRepository.url,
-            defaultBranch: resolvedRepository.defaultBranch),
-          for: metadataToken, source: .runtime)
-      else {
-        throw GitHubServiceError.malformedOutput
-      }
-      if let filter {
-        await repositoryStore.selectFilter(filter, for: target.localRepositoryID)
-      }
-      accessFailures.removeValue(forKey: target.localRepositoryID)
-      await repositoryStore.persistBinding(binding)
-      let selectedFilter =
-        await repositoryStore.model(for: target.localRepositoryID)?
-        .selectedFilter ?? .initial
-      let listQuery = try GitHubPullRequestListQuery(
-        repositoryID: repositoryID, filter: selectedFilter,
-        generation: target.contextGeneration)
-      let refreshedQuery: GitHubCurrentBranchQueryIdentity?
-      if let upstream = target.publishedUpstream {
-        do {
-          let head = try await trackedRead {
-            try await self.resolvePublishedHead(target.localRepositoryID, upstream)
-          }
-          refreshedQuery = try currentQuery(
-            for: target, repositoryID: repositoryID, head: head)
-        } catch {
-          await repositoryStore.invalidateCurrent(
-            localRepositoryID: target.localRepositoryID)
-          _ = try await trackedRead {
-            await self.repositoryStore.acquireList(binding: binding, query: listQuery)
-          }
-          targets[targetID] = Target(
-            id: target.id, localRepositoryID: target.localRepositoryID,
-            contextGeneration: target.contextGeneration,
-            workspaceTabID: target.workspaceTabID, binding: binding,
-            currentQuery: nil, pullRequest: target.pullRequest,
-            localFullRef: target.localFullRef,
-            localHeadObjectID: target.localHeadObjectID,
-            workingTreeDirty: target.workingTreeDirty,
-            publishedUpstream: target.publishedUpstream, slice: target.slice)
-          throw error
-        }
-      } else {
-        await repositoryStore.invalidateCurrent(
-          localRepositoryID: target.localRepositoryID)
-        refreshedQuery = nil
-      }
-      let accepted: Bool
-      if let refreshedQuery {
-        accepted = try await trackedRead {
-          await self.repositoryStore.syncCurrentAndList(
-            binding: binding, currentQuery: refreshedQuery)
-        }
-      } else {
-        accepted = try await trackedRead {
-          return await self.repositoryStore.acquireList(binding: binding, query: listQuery)
-        }
-      }
-      guard accepted else {
-        await reproject(targetID: targetID)
-        finishActivity(
-          operationID: activityOperationID, actionID: "github.refresh_pull_requests",
-          outcome: .notApplied, diagnosticCode: "github_refresh_failed")
-        return .unavailable(Self.readUnavailable())
-      }
-      guard isCurrentRepositoryTarget(targetID, target: target) else {
-        finishActivity(
-          operationID: activityOperationID, actionID: "github.refresh_pull_requests",
-          outcome: .notApplied, diagnosticCode: "stale_github_target")
-        return .unavailable(GitHubActionHandlers.missingTarget())
-      }
-      if let refreshedQuery, let upstream = target.publishedUpstream {
-        await repositoryStore.persistCurrentQuery(
-          GitHubPersistedCurrentQuery(query: refreshedQuery, upstream: upstream),
-          localRepositoryID: target.localRepositoryID)
-      }
-      targets[targetID] = Target(
-        id: target.id, localRepositoryID: target.localRepositoryID,
-        contextGeneration: target.contextGeneration, workspaceTabID: target.workspaceTabID,
-        binding: binding, currentQuery: refreshedQuery,
-        pullRequest: target.pullRequest, localFullRef: target.localFullRef,
-        localHeadObjectID: target.localHeadObjectID,
-        workingTreeDirty: target.workingTreeDirty,
-        publishedUpstream: target.publishedUpstream, slice: target.slice)
-      await capturePresentationState(
-        targetID: targetID, target: targets[targetID]!, repository: resolvedRepository)
-      finishActivity(
-        operationID: activityOperationID, actionID: "github.refresh_pull_requests",
-        outcome: .applied)
-      await reproject(targetID: targetID)
-      return .succeeded
-    } catch {
-      if let target = targets[targetID] {
-        accessFailures[target.localRepositoryID] = Self.failureClass(error)
-        await reproject(targetID: targetID)
-      }
-      finishActivity(
-        operationID: activityOperationID, actionID: "github.refresh_pull_requests",
-        outcome: .notApplied, diagnosticCode: "github_refresh_failed")
-      return .unavailable(Self.readUnavailable())
-    }
   }
 
   func openPullRequest(targetID: String) -> GitActionResult {
@@ -572,6 +412,17 @@ final class GitHubWorkflowCoordinator {
       targets[targetID] = target
       _ = await repositoryStore.projectCache(
         binding: binding, currentQuery: target.currentQuery)
+      if let model = await repositoryStore.model(for: target.localRepositoryID),
+        let query = try? GitHubPullRequestListQuery(
+          repositoryID: binding.repositoryID, selection: model.selectedList,
+          generation: target.contextGeneration),
+        model.lists[model.selectedList]?.freshness != .fresh
+          || model.lists[model.selectedList]?.refreshState != .accepted
+      {
+        refreshPullRequestListInBackground(
+          targetID: targetID, binding: binding, query: query,
+          replacingPendingRead: true)
+      }
     }
   }
 
@@ -625,7 +476,7 @@ final class GitHubWorkflowCoordinator {
       && query.head.objectID != nil
   }
 
-  private func isCurrentRepositoryTarget(_ targetID: String, target: Target) -> Bool {
+  func isCurrentRepositoryTarget(_ targetID: String, target: Target) -> Bool {
     guard localTargets[target.workspaceTabID] == targetID,
       let current = targets[targetID]
     else { return false }
@@ -707,9 +558,24 @@ final class GitHubWorkflowCoordinator {
     guard let target = targets[targetID],
       let authority = validatedAuthority(for: "github.create_pull_request", target: target)
     else { return nil }
-    guard case .requiresPublishedHeadSelection = authority.createCapability else {
+    if case .confirmedNoCurrent(let query, _, _) = authority.createCapability {
+      let currentAccepted = try? await trackedRead {
+        await self.repositoryStore.refreshCurrent(binding: authority.binding, query: query)
+      }
+      guard currentAccepted == true,
+        isCurrentRepositoryTarget(targetID, target: target),
+        let repository = await repositoryStore.model(for: target.localRepositoryID),
+        Self.accepted(repository.current, runtimeRequired: true)
+      else { return nil }
+      await reproject(targetID: targetID)
+      if repository.current.value.flatMap({ $0 }) != nil {
+        executorReference.executor.invalidateCreateSubmission(formID)
+        return nil
+      }
+      guard repository.current.value != nil else { return nil }
       return authority
     }
+    guard case .requiresPublishedHeadSelection = authority.createCapability else { return nil }
     guard
       let selection = executorReference.executor.resolveCreateSubmission(
         WorkflowCreateSubmissionInvocation(
@@ -852,27 +718,12 @@ final class GitHubWorkflowCoordinator {
         workingTreeDirty: target.workingTreeDirty,
         publishedUpstream: target.publishedUpstream, slice: target.slice)
     }
-    let current = repository?.current.value ?? nil
-    let currentIsFresh =
-      repository.map { Self.accepted($0.current, runtimeRequired: true) } ?? false
-    let listProjection = repository?.lists[repository?.selectedFilter ?? .initial]
+    let selectedList = repository?.selectedList ?? .initial
+    let listProjection = repository?.lists[selectedList]
     let list = listProjection?.value ?? []
     let listIsFresh = listProjection.map { Self.accepted($0, runtimeRequired: true) } ?? false
     var pullRequestTargetIDs: [GitHubPullRequestID: String] = [:]
-    var currentTargetID: String?
-    if currentIsFresh, let summary = current, let binding,
-      let localHeadObjectID = target.localHeadObjectID
-    {
-      let id = captureTarget(
-        binding: binding, currentQuery: currentQuery, pullRequest: summary,
-        workspaceTabID: target.workspaceTabID,
-        localFullRef: target.localFullRef, localHeadObjectID: localHeadObjectID,
-        workingTreeDirty: target.workingTreeDirty,
-        publishedUpstream: target.publishedUpstream, slice: .current)
-      pullRequestTargetIDs[summary.id] = id
-      currentTargetID = id
-    }
-    for summary in list where listIsFresh && (!currentIsFresh || summary.id != current?.id) {
+    for summary in list where listIsFresh {
       guard let binding, let localHeadObjectID = target.localHeadObjectID else { continue }
       let id = captureTarget(
         binding: binding, currentQuery: currentQuery, pullRequest: summary,
@@ -880,7 +731,7 @@ final class GitHubWorkflowCoordinator {
         localFullRef: target.localFullRef, localHeadObjectID: localHeadObjectID,
         workingTreeDirty: target.workingTreeDirty,
         publishedUpstream: target.publishedUpstream,
-        slice: .list(repository?.selectedFilter ?? .initial))
+        slice: .list(selectedList))
       pullRequestTargetIDs[summary.id] = id
     }
     let ownership: GitHubOperationOwnership?
@@ -894,7 +745,7 @@ final class GitHubWorkflowCoordinator {
       localRepositoryID: target.localRepositoryID,
       contextGeneration: target.contextGeneration,
       repository: repository, repositoryTargetID: targetID,
-      currentPullRequestTargetID: currentTargetID,
+      currentPullRequestTargetID: nil,
       pullRequestTargetIDs: pullRequestTargetIDs,
       operationOwnership: ownership,
       requiresRemoteSelection: target.publishedUpstream == nil && currentQuery == nil,
@@ -985,11 +836,11 @@ final class GitHubWorkflowCoordinator {
     return pending
   }
 
-  private func beginActivity(actionID: ActionID) -> String {
+  func beginActivity(actionID: ActionID) -> String {
     activityRecorder.begin(actionID: actionID)
   }
 
-  private func finishActivity(
+  func finishActivity(
     operationID: String, actionID: ActionID, outcome: GitHubMutationOutcome,
     diagnosticCode: String? = nil
   ) {

@@ -67,10 +67,11 @@ extension GitPanelViewTests {
     XCTAssertEqual(
       model.filterRequest(.closed),
       ActionRequest(
-        id: "github.refresh_pull_requests",
+        id: "github.select_pull_request_list",
         payload: [
           "target_id": .string("repository-target"),
           "filter": .string("closed"),
+          "current_branch": .string("false"),
         ]))
   }
 
@@ -192,6 +193,28 @@ extension GitPanelViewTests {
     XCTAssertEqual(failed.currentMessage, "Current pull request refresh failed.")
     XCTAssertEqual(failed.listMessage, "Pull request refresh failed.")
 
+  }
+
+  func testPullRequestRefreshUsesTheIconInsteadOfAStaleOrRefreshingMessage() throws {
+    let summary = try gitHubSummary(number: 12, title: "Retained")
+
+    let refreshing = GitPanelPullRequestModel(
+      projection: GitPanelPullRequestsProjection(
+        access: .ready, list: .loading([summary])), isAttached: true)
+    XCTAssertNil(refreshing.listMessage)
+    XCTAssertTrue(refreshing.isRefreshing)
+
+    let stale = GitPanelPullRequestModel(
+      projection: GitPanelPullRequestsProjection(
+        access: .ready, list: .stale([summary])), isAttached: true)
+    XCTAssertNil(stale.listMessage)
+    XCTAssertFalse(stale.isRefreshing)
+
+    let initial = GitPanelPullRequestModel(
+      projection: GitPanelPullRequestsProjection(
+        access: .ready, list: .loading(nil)), isAttached: true)
+    XCTAssertEqual(initial.listMessage, "Loading pull requests…")
+    XCTAssertTrue(initial.isRefreshing)
   }
 
   func testStaleAuthorityAndFailedChecksNeverExposePassingOrMutations() throws {

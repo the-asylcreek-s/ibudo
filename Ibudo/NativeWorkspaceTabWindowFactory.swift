@@ -204,11 +204,12 @@ func nativeGitHubPullRequestsProjection(
   } else {
     access = repository == nil ? .loading : .ready
   }
-  let selectedFilter = repository?.selectedFilter ?? .initial
-  let current = repository.map { gitHubCurrentSlice($0.current) } ?? .loading(nil)
+  let selectedList = repository?.selectedList ?? .initial
+  let selectedFilter = selectedList.filter
+  let current = GitPanelPullRequestSlice<GitHubPullRequestSummary?>.accepted(nil)
   let list =
-    repository.flatMap { $0.lists[selectedFilter] }.map(gitHubListSlice)
-    ?? .loading(nil)
+    repository.flatMap { $0.lists[selectedList] }.map(gitHubListSlice)
+    ?? (repository == nil ? .loading(nil) : .accepted([]))
   let checks = Dictionary(
     uniqueKeysWithValues: (repository?.checks ?? [:]).compactMap {
       id, projection in projection.value.map { (id, $0) }
@@ -223,11 +224,7 @@ func nativeGitHubPullRequestsProjection(
     })
   var authority: [GitHubPullRequestID: Bool] = [:]
   if let repository {
-    let currentAccepted = gitHubRuntimeAuthorityIsFresh(repository.current)
-    if let id = repository.current.value.flatMap({ $0 })?.id {
-      authority[id] = currentAccepted
-    }
-    let list = repository.lists[selectedFilter]
+    let list = repository.lists[selectedList]
     let listAccepted = list.map(gitHubRuntimeAuthorityIsFresh) ?? false
     for summary in list?.value ?? [] {
       authority[summary.id] = (authority[summary.id] ?? false) || listAccepted
@@ -246,16 +243,15 @@ func nativeGitHubPullRequestsProjection(
   let createEligible =
     repository.map {
       gitHubRuntimeAuthorityIsFresh($0.metadata)
-        && gitHubRuntimeAuthorityIsFresh($0.current)
-        && $0.current.value != nil && $0.current.value! == nil
         && !mutationsBlocked
     } ?? false
   return GitPanelPullRequestsProjection(
     access: access, repositoryTargetID: projection.repositoryTargetID,
-    currentTargetID: projection.currentPullRequestTargetID,
+    currentTargetID: nil,
     rowTargetIDs: projection.pullRequestTargetIDs,
     defaultBaseRefName: repository?.metadata.value?.defaultBranch,
-    selectedFilter: selectedFilter, current: current, list: list,
+    selectedFilter: selectedFilter, showsCurrentBranch: selectedList.showsCurrentBranch,
+    current: current, list: list,
     checks: checks, staleCheckIDs: staleCheckIDs, failedCheckIDs: failedCheckIDs,
     mutationEligibleIDs: mutationEligibleIDs, mergeEligibleIDs: mergeEligibleIDs,
     createEligible: createEligible,
@@ -600,10 +596,15 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
           else { break }
           _ = dispatchWorkspaceTabAction(
             ActionRequest(
-              id: "github.refresh_pull_requests",
+              id: "github.select_pull_request_list",
               payload: [
                 "target_id": .string(targetID),
                 "filter": .string(filter.rawValue),
+                "current_branch": .string(
+                  String(
+                    request.runtime.gitFocusedRepoRuntimeStore
+                      .currentActionGitHubProjection(context: context)?
+                      .repository?.selectedList.showsCurrentBranch ?? false)),
               ]))
         }
         request.workspaceTabActionContextProjection?.refresh()

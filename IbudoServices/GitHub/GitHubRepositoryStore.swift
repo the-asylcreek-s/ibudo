@@ -96,6 +96,12 @@ public struct GitHubProjection<Value: Sendable>: Sendable {
       refreshState: .pending, lastError: lastError, source: source)
   }
 
+  fileprivate func pending() -> Self {
+    Self(
+      value: value, generation: generation, freshness: freshness,
+      refreshState: .pending, lastError: lastError, source: source)
+  }
+
   fileprivate func accepting(_ value: Value, source: GitHubProjectionSource) -> Self {
     Self(
       value: value, generation: generation, freshness: source.freshness,
@@ -111,11 +117,13 @@ public struct GitHubProjection<Value: Sendable>: Sendable {
 
 public struct GitHubRepositoryModel: Sendable {
   public let binding: GitHubRepositoryBinding
-  public let selectedFilter: GitHubPullRequestFilter
+  public let selectedList: GitHubPullRequestListSelection
   public let metadata: GitHubProjection<GitHubRepositoryMetadata>
   public let current: GitHubProjection<GitHubPullRequestSummary?>
-  public let lists: [GitHubPullRequestFilter: GitHubProjection<[GitHubPullRequestSummary]>]
+  public let lists: [GitHubPullRequestListSelection: GitHubProjection<[GitHubPullRequestSummary]>]
   public let checks: [GitHubPullRequestID: GitHubProjection<GitHubCheckSummary>]
+
+  public var selectedFilter: GitHubPullRequestFilter { selectedList.filter }
 }
 
 public struct GitHubRepositoryReadToken: Equatable, Sendable {
@@ -129,6 +137,19 @@ public struct GitHubRepositoryReadToken: Equatable, Sendable {
   fileprivate let bindingEpoch: Int
   fileprivate let projectionGeneration: Int
   fileprivate let query: Query
+}
+
+public enum GitHubListCacheDecision: Equatable, Sendable {
+  case fresh
+  case inFlight
+  case refresh(GitHubRepositoryReadToken)
+  case rejected
+}
+
+public enum GitHubListRefreshStart: Equatable, Sendable {
+  case started(GitHubRepositoryReadToken)
+  case inFlight
+  case rejected
 }
 
 public actor GitHubRepositoryStore {
@@ -203,7 +224,7 @@ public actor GitHubRepositoryStore {
     nextBindingEpoch += 1
     states[binding.localRepositoryID] = State(
       model: GitHubRepositoryModel(
-        binding: binding, selectedFilter: .initial, metadata: GitHubProjection(),
+        binding: binding, selectedList: .initial, metadata: GitHubProjection(),
         current: GitHubProjection(), lists: [:], checks: [:]),
       bindingEpoch: nextBindingEpoch)
   }
@@ -211,10 +232,22 @@ public actor GitHubRepositoryStore {
   public func selectFilter(
     _ filter: GitHubPullRequestFilter, for localRepositoryID: GitRepositoryID
   ) {
-    guard var state = states[localRepositoryID] else { return }
-    guard state.model.selectedFilter != filter else { return }
-    state.model = model(state.model, selectedFilter: filter)
+    guard let selectedList = states[localRepositoryID]?.model.selectedList else { return }
+    _ = selectList(
+      GitHubPullRequestListSelection(
+        filter: filter, currentBranch: selectedList.currentBranch),
+      for: localRepositoryID)
+  }
+
+  @discardableResult
+  public func selectList(
+    _ selection: GitHubPullRequestListSelection, for localRepositoryID: GitRepositoryID
+  ) -> Bool {
+    guard var state = states[localRepositoryID] else { return false }
+    guard state.model.selectedList != selection else { return false }
+    state.model = model(state.model, selectedList: selection)
     states[localRepositoryID] = state
+    return true
   }
 
   public func detach(localRepositoryID: GitRepositoryID) {
@@ -252,8 +285,8 @@ public actor GitHubRepositoryStore {
       var state = acceptedState(binding)
     else { return nil }
     var lists = state.model.lists
-    let projection = (lists[query.filter] ?? GitHubProjection()).beginning()
-    lists[query.filter] = projection
+    let projection = (lists[query.selection] ?? GitHubProjection()).beginning()
+    lists[query.selection] = projection
     state.model = model(state.model, lists: lists)
     states[binding.localRepositoryID] = state
     return token(state, projection.generation, .list(query))
@@ -295,13 +328,12 @@ public actor GitHubRepositoryStore {
     source: GitHubProjectionSource
   ) -> Bool {
     guard case .list(let query) = token.query,
-      states[token.binding.localRepositoryID]?.model.selectedFilter == query.filter,
       value.allSatisfy({ $0.id.repositoryID == query.repositoryID }),
       var state = matchingState(token, query: token.query),
-      state.model.lists[query.filter]?.generation == token.projectionGeneration
+      state.model.lists[query.selection]?.generation == token.projectionGeneration
     else { return false }
     var lists = state.model.lists
-    lists[query.filter] = lists[query.filter]?.accepting(value, source: source)
+    lists[query.selection] = lists[query.selection]?.accepting(value, source: source)
     state.model = model(state.model, lists: lists)
     states[token.binding.localRepositoryID] = state
     return true
@@ -310,9 +342,9 @@ public actor GitHubRepositoryStore {
   public func projectCache(
     binding: GitHubRepositoryBinding, currentQuery: GitHubCurrentBranchQueryIdentity?
   ) async -> Bool {
-    guard let filter = acceptedState(binding)?.model.selectedFilter,
+    guard let selection = acceptedState(binding)?.model.selectedList,
       let listQuery = try? GitHubPullRequestListQuery(
-        repositoryID: binding.repositoryID, filter: filter,
+        repositoryID: binding.repositoryID, selection: selection,
         generation: currentQuery?.generation ?? binding.contextGeneration),
       let metadataToken = beginMetadataRead(binding: binding),
       let listToken = beginListRead(binding: binding, query: listQuery)
@@ -365,9 +397,9 @@ public actor GitHubRepositoryStore {
   public func syncCurrentAndList(
     binding: GitHubRepositoryBinding, currentQuery: GitHubCurrentBranchQueryIdentity
   ) async -> Bool {
-    guard let filter = acceptedState(binding)?.model.selectedFilter,
+    guard let selection = acceptedState(binding)?.model.selectedList,
       let listQuery = try? GitHubPullRequestListQuery(
-        repositoryID: binding.repositoryID, filter: filter,
+        repositoryID: binding.repositoryID, selection: selection,
         generation: currentQuery.generation),
       let currentToken = beginCurrentRead(binding: binding, query: currentQuery),
       let listToken = beginListRead(binding: binding, query: listQuery)
@@ -448,6 +480,15 @@ public actor GitHubRepositoryStore {
     return await acquireChecks(binding: binding, ids: id.map { [$0] } ?? [])
   }
 
+  public func refreshCurrent(
+    binding: GitHubRepositoryBinding, query: GitHubCurrentBranchQueryIdentity
+  ) async -> Bool {
+    guard let token = beginCurrentRead(binding: binding, query: query) else { return false }
+    return await acquireCurrent(
+      binding: binding, query: query, token: token,
+      forceRuntime: true, projectCache: false)
+  }
+
   private func acquireCurrent(
     binding: GitHubRepositoryBinding, query: GitHubCurrentBranchQueryIdentity,
     token: GitHubRepositoryReadToken, forceRuntime: Bool = false,
@@ -482,9 +523,76 @@ public actor GitHubRepositoryStore {
   public func acquireList(
     binding: GitHubRepositoryBinding, query: GitHubPullRequestListQuery
   ) async -> Bool {
-    guard acceptedState(binding)?.model.selectedFilter == query.filter else { return false }
     guard let token = beginListRead(binding: binding, query: query) else { return false }
     return await acquireList(binding: binding, query: query, token: token)
+  }
+
+  public func projectListCache(
+    binding: GitHubRepositoryBinding, query: GitHubPullRequestListQuery
+  ) async -> GitHubListCacheDecision {
+    if acceptedState(binding)?.model.lists[query.selection]?.refreshState == .pending {
+      return .inFlight
+    }
+    guard let token = beginListRead(binding: binding, query: query) else { return .rejected }
+    switch await projectCachedList(binding: binding, query: query, token: token) {
+    case .fresh: return .fresh
+    case .refresh:
+      guard markListPending(for: token) else { return .rejected }
+      return .refresh(token)
+    case .rejected: return .rejected
+    }
+  }
+
+  public func beginListRefresh(
+    binding: GitHubRepositoryBinding, query: GitHubPullRequestListQuery
+  ) -> GitHubListRefreshStart {
+    guard let state = acceptedState(binding), query.repositoryID == binding.repositoryID else {
+      return .rejected
+    }
+    if state.model.lists[query.selection]?.refreshState == .pending {
+      return .inFlight
+    }
+    guard let token = beginListRead(binding: binding, query: query) else { return .rejected }
+    return .started(token)
+  }
+
+  public func refreshList(
+    binding: GitHubRepositoryBinding, query: GitHubPullRequestListQuery
+  ) async -> Bool {
+    switch beginListRefresh(binding: binding, query: query) {
+    case .started(let token):
+      return await refreshList(binding: binding, query: query, token: token)
+    case .inFlight:
+      return true
+    case .rejected:
+      return false
+    }
+  }
+
+  public func refreshList(
+    binding: GitHubRepositoryBinding, query: GitHubPullRequestListQuery,
+    token: GitHubRepositoryReadToken
+  ) async -> Bool {
+    guard case .list(let tokenQuery) = token.query, tokenQuery == query,
+      matchingState(token, query: token.query)?.model.lists[query.selection]?.generation
+        == token.projectionGeneration
+    else { return false }
+    return await acquireList(
+      binding: binding, query: query, token: token,
+      forceRuntime: true, projectCache: false)
+  }
+
+  private func markListPending(for token: GitHubRepositoryReadToken) -> Bool {
+    guard case .list(let query) = token.query,
+      var state = matchingState(token, query: token.query),
+      let projection = state.model.lists[query.selection],
+      projection.generation == token.projectionGeneration
+    else { return false }
+    var lists = state.model.lists
+    lists[query.selection] = projection.pending()
+    state.model = model(state.model, lists: lists)
+    states[token.binding.localRepositoryID] = state
+    return true
   }
 
   private func acquireList(
@@ -537,10 +645,10 @@ public actor GitHubRepositoryStore {
   public func failList(_ error: GitHubFailureClass, for token: GitHubRepositoryReadToken) {
     guard case .list(let query) = token.query,
       var state = matchingState(token, query: token.query),
-      state.model.lists[query.filter]?.generation == token.projectionGeneration
+      state.model.lists[query.selection]?.generation == token.projectionGeneration
     else { return }
     var lists = state.model.lists
-    lists[query.filter] = lists[query.filter]?.failing(error)
+    lists[query.selection] = lists[query.selection]?.failing(error)
     state.model = model(state.model, lists: lists)
     states[token.binding.localRepositoryID] = state
   }
@@ -591,9 +699,9 @@ public actor GitHubRepositoryStore {
     binding: GitHubRepositoryBinding, currentQuery: GitHubCurrentBranchQueryIdentity
   ) -> Acquisition? {
     guard currentQuery.repositoryID == binding.repositoryID,
-      let filter = acceptedState(binding)?.model.selectedFilter,
+      let selection = acceptedState(binding)?.model.selectedList,
       let listQuery = try? GitHubPullRequestListQuery(
-        repositoryID: binding.repositoryID, filter: filter,
+        repositoryID: binding.repositoryID, selection: selection,
         generation: currentQuery.generation),
       let metadataToken = beginMetadataRead(binding: binding),
       let currentToken = beginCurrentRead(binding: binding, query: currentQuery),
@@ -705,24 +813,24 @@ public actor GitHubRepositoryStore {
         && state.model.current.refreshState == .accepted
         && state.model.current.source == .runtime
     case .list(let query):
-      return state.model.selectedFilter == query.filter
-        && state.model.lists[query.filter]?.generation == token.projectionGeneration
-        && state.model.lists[query.filter]?.freshness == .fresh
-        && state.model.lists[query.filter]?.refreshState == .accepted
-        && state.model.lists[query.filter]?.source == .runtime
+      return state.model.lists[query.selection]?.generation == token.projectionGeneration
+        && state.model.lists[query.selection]?.freshness == .fresh
+        && state.model.lists[query.selection]?.refreshState == .accepted
+        && state.model.lists[query.selection]?.source == .runtime
     }
   }
 
   private func model(
     _ existing: GitHubRepositoryModel,
-    selectedFilter: GitHubPullRequestFilter? = nil,
+    selectedList: GitHubPullRequestListSelection? = nil,
     metadata: GitHubProjection<GitHubRepositoryMetadata>? = nil,
     current: GitHubProjection<GitHubPullRequestSummary?>? = nil,
-    lists: [GitHubPullRequestFilter: GitHubProjection<[GitHubPullRequestSummary]>]? = nil,
+    lists:
+      [GitHubPullRequestListSelection: GitHubProjection<[GitHubPullRequestSummary]>]? = nil,
     checks: [GitHubPullRequestID: GitHubProjection<GitHubCheckSummary>]? = nil
   ) -> GitHubRepositoryModel {
     GitHubRepositoryModel(
-      binding: existing.binding, selectedFilter: selectedFilter ?? existing.selectedFilter,
+      binding: existing.binding, selectedList: selectedList ?? existing.selectedList,
       metadata: metadata ?? existing.metadata,
       current: current ?? existing.current, lists: lists ?? existing.lists,
       checks: checks ?? existing.checks)
@@ -731,7 +839,7 @@ public actor GitHubRepositoryStore {
   private func acceptedSummaries(binding: GitHubRepositoryBinding) -> [GitHubPullRequestSummary] {
     guard let model = acceptedState(binding)?.model else { return [] }
     var values = model.current.value.flatMap { $0 }.map { [$0] } ?? []
-    values.append(contentsOf: model.lists[model.selectedFilter]?.value ?? [])
+    values.append(contentsOf: model.lists[model.selectedList]?.value ?? [])
     return Array(Dictionary(uniqueKeysWithValues: values.map { ($0.id, $0) }).values)
   }
 

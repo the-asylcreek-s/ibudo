@@ -83,7 +83,8 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     let saves = await calls.saves
     XCTAssertEqual(model?.metadata.value, metadata)
     XCTAssertEqual(model?.current.value, runtimeCurrent)
-    XCTAssertEqual(model?.lists[.closed]?.value, [])
+    XCTAssertEqual(
+      model?.lists[GitHubPullRequestListSelection(filter: .closed)]?.value, [])
     XCTAssertEqual(reads, ["metadata", "current", "list"])
     XCTAssertEqual(saves, ["metadata", "current:2", "list"])
   }

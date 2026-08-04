@@ -36,25 +36,40 @@ struct GitHubCacheStoreSwiftPMTests {
 
     try store.saveQuery(
       Payload(value: "open"),
-      for: .list(localRepositoryRoot: "/repo", repositoryID: first, filter: .open))
+      for: .list(
+        localRepositoryRoot: "/repo", repositoryID: first,
+        selection: GitHubPullRequestListSelection(filter: .open)))
     try store.saveQuery(
       Payload(value: "closed"),
-      for: .list(localRepositoryRoot: "/repo", repositoryID: first, filter: .closed))
+      for: .list(
+        localRepositoryRoot: "/repo", repositoryID: first,
+        selection: GitHubPullRequestListSelection(filter: .closed)))
     try store.saveQuery(
       Payload(value: "other"),
-      for: .list(localRepositoryRoot: "/repo", repositoryID: second, filter: .open))
+      for: .list(
+        localRepositoryRoot: "/repo", repositoryID: second,
+        selection: GitHubPullRequestListSelection(filter: .open)))
 
     #expect(
       try store.loadQuery(
-        Payload.self, for: .list(localRepositoryRoot: "/repo", repositoryID: first, filter: .open))?
+        Payload.self,
+        for: .list(
+          localRepositoryRoot: "/repo", repositoryID: first,
+          selection: GitHubPullRequestListSelection(filter: .open)))?
         .value == Payload(value: "open"))
     #expect(
       try store.loadQuery(
-        Payload.self, for: .list(localRepositoryRoot: "/repo", repositoryID: first, filter: .closed)
+        Payload.self,
+        for: .list(
+          localRepositoryRoot: "/repo", repositoryID: first,
+          selection: GitHubPullRequestListSelection(filter: .closed))
       )?.value == Payload(value: "closed"))
     #expect(
       try store.loadQuery(
-        Payload.self, for: .list(localRepositoryRoot: "/repo", repositoryID: second, filter: .open))?
+        Payload.self,
+        for: .list(
+          localRepositoryRoot: "/repo", repositoryID: second,
+          selection: GitHubPullRequestListSelection(filter: .open)))?
         .value == Payload(value: "other"))
   }
 

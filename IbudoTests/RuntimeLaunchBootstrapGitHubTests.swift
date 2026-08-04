@@ -360,7 +360,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
       .available)
   }
 
-  func testRefreshUsesProductionAttachedHeadQueryForCurrentSync() async throws {
+  func testRefreshUsesOnlyTheSelectedPullRequestListQuery() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let runtime = try makeRuntime(
@@ -375,22 +375,18 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
       generation: context.contextGeneration,
       localObjectID: String(repeating: "b", count: 40),
       remoteObjectID: String(repeating: "a", count: 40))
-    let restoredRepositoryID = try GitHubRepositoryID(
-      host: "github.com", nameWithOwner: "owner/previous")
     let repositoryID = try GitHubRepositoryID(
       host: "github.com", nameWithOwner: "owner/repository")
-    let headRepositoryID = try GitHubRepositoryID(
-      host: "github.com", nameWithOwner: "fork/repository")
-    let summary = try Self.pullRequest(
-      repositoryID: repositoryID, headRepositoryID: headRepositoryID)
-    let probe = GitHubCurrentQueryProbe()
+    let summary = try Self.pullRequest(repositoryID: repositoryID)
+    let probe = GitHubListQueryProbe(result: [summary], suspends: true)
     let persistence = GitHubPersistenceAdapter(
       cacheTTL: 300,
       loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
       loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
-      loadList: { _, _ in nil }, saveList: { _, _, _ in },
+      loadList: { _, _ in GitHubCachedProjection(value: [], freshness: .fresh) },
+      saveList: { _, _, _ in },
       loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in },
-      loadBinding: { _ in restoredRepositoryID }, saveBinding: { _, _ in })
+      loadBinding: { _ in repositoryID }, saveBinding: { _, _ in })
     let store = GitHubRepositoryStore(
       readers: GitHubRepositoryReaders(
         metadata: { binding in
@@ -399,11 +395,8 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
             url: URL(string: "https://github.com/owner/repository")!,
             defaultBranch: "main")
         },
-        current: { query in
-          await probe.record(query)
-          return summary
-        },
-        list: { _ in [] }),
+        current: { _ in throw GitHubRuntimeTestError.unexpectedRead },
+        list: { query in await probe.read(query) }),
       persistence: persistence)
     let operations = GitHubOperationCoordinator(
       loadUnresolved: persistence.loadUnresolved,
@@ -415,23 +408,8 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
       operationCoordinator: operations, restoration: restoration,
       activityEventStore: runtime.activityEventStore,
       traceRecorder: runtime.runtimeTraceRecorder,
-      resolveRepository: { _ in
-        try GitHubResolvedRepository(
-          id: repositoryID,
-          url: URL(string: "https://github.com/owner/repository")!,
-          defaultBranch: "main", allowedMergeMethods: [.mergeCommit],
-          defaultMergeMethod: .mergeCommit)
-      },
-      resolvePublishedHead: { localRepositoryID, upstream in
-        XCTAssertEqual(localRepositoryID, context.repositoryID)
-        XCTAssertEqual(upstream.remoteName, "team")
-        XCTAssertEqual(upstream.remoteTrackingFullRef, "refs/remotes/team/main")
-        XCTAssertEqual(
-          upstream.remoteTrackingObjectID.rawValue, String(repeating: "a", count: 40))
-        return try GitHubHeadRefIdentity(
-          repositoryID: headRepositoryID, fullRef: "refs/heads/main",
-          objectID: upstream.remoteTrackingObjectID)
-      },
+      resolveRepository: { _ in throw GitHubRuntimeTestError.unexpectedRead },
+      resolvePublishedHead: { _, _ in throw GitHubRuntimeTestError.unexpectedRead },
       executorReference: try boundGitHubExecutorReference(),
       browserHandoff: {
         GitHubBrowserHandoff(
@@ -444,7 +422,16 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     let targetReady = await coordinator.waitUntilTargetReady(targetID)
     XCTAssertTrue(targetReady)
 
-    let refreshResult = await coordinator.refresh(targetID: targetID)
+    let refresh = Task { @MainActor in await coordinator.refresh(targetID: targetID) }
+    await probe.waitUntilStarted()
+    let pending = await store.model(for: context.repositoryID)
+    XCTAssertEqual(pending?.lists[.initial]?.refreshState, .pending)
+    let coalescedRefresh = await coordinator.refresh(targetID: targetID)
+    let readCount = await probe.readCount()
+    XCTAssertEqual(coalescedRefresh, .succeeded)
+    XCTAssertEqual(readCount, 1)
+    await probe.release()
+    let refreshResult = await refresh.value
     XCTAssertEqual(refreshResult, .succeeded)
     let reboundRepositoryID = await store.model(
       for: context.repositoryID)?.binding.repositoryID
@@ -452,13 +439,10 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     let capturedQuery = await probe.query()
     let query = try XCTUnwrap(capturedQuery)
     XCTAssertEqual(query.repositoryID, repositoryID)
-    XCTAssertEqual(query.localFullRef, "refs/heads/main")
-    XCTAssertEqual(query.localHeadObjectID.rawValue, String(repeating: "b", count: 40))
-    XCTAssertEqual(query.head.repositoryID, headRepositoryID)
-    XCTAssertEqual(query.head.fullRef, "refs/heads/main")
-    XCTAssertEqual(query.head.objectID?.rawValue, String(repeating: "a", count: 40))
-    XCTAssertNotEqual(query.head.objectID, query.localHeadObjectID)
+    XCTAssertEqual(query.selection, .initial)
     XCTAssertEqual(query.generation, context.contextGeneration)
+    let model = await store.model(for: context.repositoryID)
+    XCTAssertEqual(model?.lists[.initial]?.value, [summary])
   }
 
   func testRefreshWithoutUpstreamNeverResolvesOrReadsCurrentPullRequest() async throws {
@@ -654,7 +638,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
       runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
         .gitHubProjection)
     XCTAssertEqual(existingProjection.repository?.current.value.flatMap { $0 }?.id.number, 12)
-    XCTAssertNotNil(existingProjection.currentPullRequestTargetID)
+    XCTAssertNil(existingProjection.currentPullRequestTargetID)
     XCTAssertFalse(existingProjection.requiresRemoteSelection)
   }
 
@@ -744,8 +728,9 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     let restoredModel = await coordinator.model(for: context.repositoryID)
     let model = try XCTUnwrap(restoredModel)
     XCTAssertEqual(model.metadata.source, .cache(.fresh))
-    XCTAssertEqual(model.lists[.open]?.source, .cache(.fresh))
-    XCTAssertEqual(model.lists[.open]?.value?.map(\.id), [cachedSummary.id])
+    let open = GitHubPullRequestListSelection(filter: .open)
+    XCTAssertEqual(model.lists[open]?.source, .cache(.fresh))
+    XCTAssertEqual(model.lists[open]?.value?.map(\.id), [cachedSummary.id])
     XCTAssertNil(model.current.source)
     XCTAssertNil(model.current.value ?? nil)
   }

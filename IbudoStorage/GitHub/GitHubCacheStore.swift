@@ -13,7 +13,7 @@ public enum GitHubCacheQueryKey: Equatable, Hashable, Sendable {
   case current(localRepositoryRoot: String, identity: GitHubCurrentBranchQueryIdentity)
   case list(
     localRepositoryRoot: String, repositoryID: GitHubRepositoryID,
-    filter: GitHubPullRequestFilter)
+    selection: GitHubPullRequestListSelection)
 
   public var storageKey: String {
     switch self {
@@ -32,10 +32,19 @@ public enum GitHubCacheQueryKey: Equatable, Hashable, Sendable {
         identity.localFullRef, identity.localHeadObjectID.rawValue, identity.head.repositoryID.host,
         identity.head.repositoryID.nameWithOwner, identity.head.fullRef,
         identity.head.objectID?.rawValue ?? "missing")
-    case .list(let root, let repositoryID, let filter):
-      return Self.join(
-        "list", GitRepositoryPath.canonicalRoot(root), repositoryID.host,
-        repositoryID.nameWithOwner, filter.rawValue)
+    case .list(let root, let repositoryID, let selection):
+      var components = [
+        GitRepositoryPath.canonicalRoot(root), repositoryID.host,
+        repositoryID.nameWithOwner, selection.filter.rawValue,
+      ]
+      if let currentBranch = selection.currentBranch {
+        components += [
+          "current-branch", currentBranch.localFullRef,
+          currentBranch.localHeadObjectID.rawValue, currentBranch.headFullRef,
+          currentBranch.headObjectID.rawValue,
+        ]
+      }
+      return Self.join("list", components)
     }
   }
 
@@ -43,6 +52,11 @@ public enum GitHubCacheQueryKey: Equatable, Hashable, Sendable {
     let encoded = components.map {
       Data($0.utf8).base64EncodedString()
     }
+    return (["github", "query", "v1", namespace] + encoded).joined(separator: ":")
+  }
+
+  private static func join(_ namespace: String, _ components: [String]) -> String {
+    let encoded = components.map { Data($0.utf8).base64EncodedString() }
     return (["github", "query", "v1", namespace] + encoded).joined(separator: ":")
   }
 }

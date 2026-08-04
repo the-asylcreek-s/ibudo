@@ -137,7 +137,9 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let repository = await runtime.gitHubRepositoryStore.model(for: context.repositoryID)
     XCTAssertEqual(repository?.metadata.refreshState, .accepted)
     XCTAssertEqual(repository?.current.refreshState, .idle)
-    XCTAssertEqual(repository?.lists[.open]?.refreshState, .failedRetainingData)
+    XCTAssertEqual(
+      repository?.lists[GitHubPullRequestListSelection(filter: .open)]?.refreshState,
+      .failedRetainingData)
 
     let failedPanel = GitPanelModel(
       state: nativeWorkspaceTabGitPanelState(
@@ -297,7 +299,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
           coordinator.availability(request, context: context)
         }
       },
-      refreshPullRequests: { targetID, _, _ in
+      refreshPullRequests: { targetID, _ in
         await coordinator.refresh(targetID: targetID)
       })
     let registry = try ActionRegistry.builtIns(gitHubActions: handlers)

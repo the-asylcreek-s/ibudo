@@ -52,7 +52,7 @@ enum GitHubRuntimePersistenceComposition {
           [GitHubPullRequestSummary].self,
           for: .list(
             localRepositoryRoot: localRepositoryID.root, repositoryID: query.repositoryID,
-            filter: query.filter)
+            selection: query.selection)
         ).map { GitHubCachedProjection(value: $0.value, freshness: $0.freshness) }
       },
       saveList: { localRepositoryID, query, summaries in
@@ -60,7 +60,7 @@ enum GitHubRuntimePersistenceComposition {
           summaries,
           for: .list(
             localRepositoryRoot: localRepositoryID.root, repositoryID: query.repositoryID,
-            filter: query.filter))
+            selection: query.selection))
       },
       loadUnresolved: { try cache.loadUnresolved() },
       saveUnresolved: { try cache.saveUnresolved($0) },

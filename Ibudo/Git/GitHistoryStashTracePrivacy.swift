@@ -16,6 +16,7 @@ enum GitHistoryStashTracePrivacy {
     "git.switch_branch",
     "git.delete_branch",
     "github.refresh_pull_requests",
+    "github.select_pull_request_list",
     "github.open_create_pull_request_modal",
     "github.create_pull_request",
     "github.open_pull_request",

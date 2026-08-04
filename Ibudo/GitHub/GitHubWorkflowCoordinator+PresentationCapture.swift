@@ -29,7 +29,7 @@ extension GitHubWorkflowCoordinator {
     if let model {
       let summaries =
         ([model.current.value.flatMap { $0 }].compactMap { $0 }
-          + (model.lists[model.selectedFilter]?.value ?? []))
+          + (model.lists[model.selectedList]?.value ?? []))
       for summary in summaries where summary.state == .open && !summary.isDraft {
         if let authority = try? await trackedRead({
           try await self.resolveMergeAuthority(repository, summary.id.number)

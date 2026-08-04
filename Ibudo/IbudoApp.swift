@@ -833,10 +833,15 @@ struct IbudoApp: App {
             else { break }
             _ = dispatchWorkspaceTabAction(
               ActionRequest(
-                id: "github.refresh_pull_requests",
+                id: "github.select_pull_request_list",
                 payload: [
                   "target_id": .string(targetID),
                   "filter": .string(filter.rawValue),
+                  "current_branch": .string(
+                    String(
+                      runtime.gitFocusedRepoRuntimeStore
+                        .currentActionGitHubProjection(context: context)?
+                        .repository?.selectedList.showsCurrentBranch ?? false)),
                 ]))
           }
         },

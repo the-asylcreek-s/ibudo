@@ -31,8 +31,8 @@ struct GitHubRepositoryStoreSwiftPMTests {
     let model = await store.model(for: binding.localRepositoryID)
     #expect(model?.metadata.value?.defaultBranch == "main")
     #expect(model?.current.value??.id.number == 1)
-    #expect(model?.lists[.closed]?.value == [])
-    #expect(model?.lists[.open] == nil)
+    #expect(model?.lists[GitHubPullRequestListSelection(filter: .closed)]?.value == [])
+    #expect(model?.lists[GitHubPullRequestListSelection(filter: .open)] == nil)
   }
 
   @Test
@@ -52,14 +52,18 @@ struct GitHubRepositoryStoreSwiftPMTests {
         query: try GitHubPullRequestListQuery(
           repositoryID: binding.repositoryID, filter: .open, generation: 2)))
     await store.failList(.timeout, for: failed)
-    #expect(await store.model(for: binding.localRepositoryID)?.lists[.open]?.value?.count == 1)
+    #expect(
+      await store.model(for: binding.localRepositoryID)?
+        .lists[GitHubPullRequestListSelection(filter: .open)]?.value?.count == 1)
     let empty = try #require(
       await store.beginListRead(
         binding: binding,
         query: try GitHubPullRequestListQuery(
           repositoryID: binding.repositoryID, filter: .open, generation: 3)))
     #expect(await store.acceptList([], for: empty, source: .runtime))
-    #expect(await store.model(for: binding.localRepositoryID)?.lists[.open]?.value == [])
+    #expect(
+      await store.model(for: binding.localRepositoryID)?
+        .lists[GitHubPullRequestListSelection(filter: .open)]?.value == [])
   }
 
   @Test
@@ -123,11 +127,12 @@ struct GitHubRepositoryStoreSwiftPMTests {
 
     let model = await store.model(for: binding.localRepositoryID)
     #expect(model?.current.value == nil)
-    #expect(model?.lists[.open]?.value?.count == 1)
+    #expect(
+      model?.lists[GitHubPullRequestListSelection(filter: .open)]?.value?.count == 1)
   }
 
   @Test
-  func branchHeadABAAndFilterMismatchRejectLateResultsWithoutRepoRebinding() async throws {
+  func branchHeadABARejectsOldCurrentWhileListResultsReturnToTheirOriginBucket() async throws {
     let store = GitHubRepositoryStore()
     let binding = try binding(generation: 1)
     await store.bind(binding)
@@ -153,7 +158,10 @@ struct GitHubRepositoryStoreSwiftPMTests {
         query: try GitHubPullRequestListQuery(
           repositoryID: binding.repositoryID, filter: .open, generation: 1)))
     await store.selectFilter(.closed, for: binding.localRepositoryID)
-    #expect(await store.acceptList([], for: open, source: .runtime) == false)
+    #expect(await store.acceptList([], for: open, source: .runtime))
+    let model = await store.model(for: binding.localRepositoryID)
+    #expect(model?.selectedFilter == .closed)
+    #expect(model?.lists[GitHubPullRequestListSelection(filter: .open)]?.value == [])
   }
 
   @Test
@@ -192,7 +200,102 @@ struct GitHubRepositoryStoreSwiftPMTests {
     #expect(await store.acceptList([summary], for: read, source: .runtime))
     await store.selectFilter(.closed, for: binding.localRepositoryID)
 
-    #expect(await store.model(for: binding.localRepositoryID)?.lists[.open]?.value == [summary])
+    #expect(
+      await store.model(for: binding.localRepositoryID)?
+        .lists[GitHubPullRequestListSelection(filter: .open)]?.value == [summary])
+  }
+
+  @Test
+  func branchScopeAndStateCombinationsKeepIndependentBuckets() async throws {
+    let store = GitHubRepositoryStore()
+    let binding = try binding(generation: 1)
+    await store.bind(binding)
+    let objectID = try GitObjectID(String(repeating: "a", count: 40))
+    let allBranches = GitHubPullRequestListSelection(filter: .open)
+    let currentBranch = GitHubPullRequestListSelection(
+      filter: .open,
+      currentBranch: try GitHubPullRequestCurrentBranchScope(
+        localFullRef: "refs/heads/topic", localHeadObjectID: objectID,
+        headFullRef: "refs/heads/topic", headObjectID: objectID))
+    let allQuery = try GitHubPullRequestListQuery(
+      repositoryID: binding.repositoryID, selection: allBranches, generation: 1)
+    let currentQuery = try GitHubPullRequestListQuery(
+      repositoryID: binding.repositoryID, selection: currentBranch, generation: 1)
+    let allRead = try #require(
+      await store.beginListRead(binding: binding, query: allQuery))
+    let allSummary = try summary(1, repository: binding.repositoryID)
+    #expect(await store.acceptList([allSummary], for: allRead, source: .runtime))
+    let currentRead = try #require(
+      await store.beginListRead(binding: binding, query: currentQuery))
+    let currentSummary = try summary(2, repository: binding.repositoryID)
+    #expect(await store.acceptList([currentSummary], for: currentRead, source: .runtime))
+    #expect(await store.selectList(currentBranch, for: binding.localRepositoryID))
+
+    let model = await store.model(for: binding.localRepositoryID)
+    #expect(model?.lists[allBranches]?.value == [allSummary])
+    #expect(model?.lists[currentBranch]?.value == [currentSummary])
+    #expect(model?.selectedList == currentBranch)
+  }
+
+  @Test
+  func repeatedRefreshesCoalesceOnlyWithinTheSameBucket() async throws {
+    let store = GitHubRepositoryStore()
+    let binding = try binding(generation: 1)
+    await store.bind(binding)
+    let open = try GitHubPullRequestListQuery(
+      repositoryID: binding.repositoryID, filter: .open, generation: 1)
+    let closed = try GitHubPullRequestListQuery(
+      repositoryID: binding.repositoryID, filter: .closed, generation: 1)
+
+    guard case .started = await store.beginListRefresh(binding: binding, query: open) else {
+      Issue.record("Expected the first refresh to start")
+      return
+    }
+    #expect(await store.beginListRefresh(binding: binding, query: open) == .inFlight)
+    guard case .started = await store.beginListRefresh(binding: binding, query: closed) else {
+      Issue.record("Expected another bucket to refresh independently")
+      return
+    }
+  }
+
+  @Test
+  func staleListRemainsVisibleAndPendingUntilItsRefreshCompletes() async throws {
+    let binding = try binding(generation: 1)
+    let cached = try summary(1, repository: binding.repositoryID)
+    let runtime = try summary(2, repository: binding.repositoryID)
+    let persistence = GitHubPersistenceAdapter(
+      cacheTTL: 60,
+      loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
+      loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
+      loadList: { _, _ in GitHubCachedProjection(value: [cached], freshness: .stale) },
+      saveList: { _, _, _ in }, loadUnresolved: { [] }, saveUnresolved: { _ in },
+      deleteUnresolved: { _ in })
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in throw GitHubServiceError.timeout },
+        current: { _ in throw GitHubServiceError.timeout },
+        list: { _ in [runtime] }),
+      persistence: persistence)
+    await store.bind(binding)
+    let query = try GitHubPullRequestListQuery(
+      repositoryID: binding.repositoryID, filter: .open, generation: 1)
+
+    guard
+      case .refresh(let token) = await store.projectListCache(
+        binding: binding, query: query)
+    else {
+      Issue.record("Expected stale cache to require a refresh")
+      return
+    }
+    let pending = await store.model(for: binding.localRepositoryID)?.lists[query.selection]
+    #expect(pending?.value == [cached])
+    #expect(pending?.refreshState == .pending)
+    #expect(await store.beginListRefresh(binding: binding, query: query) == .inFlight)
+
+    #expect(await store.refreshList(binding: binding, query: query, token: token))
+    let accepted = await store.model(for: binding.localRepositoryID)?.lists[query.selection]
+    #expect(accepted?.value == [runtime])
+    #expect(accepted?.refreshState == .accepted)
   }
 
   @Test
@@ -224,8 +327,8 @@ struct GitHubRepositoryStoreSwiftPMTests {
     #expect(model?.metadata.freshness == .fresh)
     #expect(model?.current.value == runtimeCurrent)
     #expect(model?.current.freshness == .fresh)
-    #expect(model?.lists[.closed]?.value == runtimeList)
-    #expect(model?.lists[.closed]?.freshness == .fresh)
+    #expect(model?.lists[GitHubPullRequestListSelection(filter: .closed)]?.value == runtimeList)
+    #expect(model?.lists[GitHubPullRequestListSelection(filter: .closed)]?.freshness == .fresh)
     #expect(
       await calls.events == [
         "load-metadata:/tmp/local-repo:base/repo",
@@ -255,7 +358,8 @@ struct GitHubRepositoryStoreSwiftPMTests {
     #expect(model?.metadata.value == recorder.metadata)
     #expect(model?.metadata.lastError == .authenticationRequired)
     #expect(model?.current.value??.id.number == 10)
-    #expect(model?.lists[.open]?.value?.first?.id.number == 11)
+    #expect(
+      model?.lists[GitHubPullRequestListSelection(filter: .open)]?.value?.first?.id.number == 11)
     #expect(await recorder.reads == ["metadata"])
     #expect(await recorder.saves.isEmpty)
   }
@@ -304,8 +408,9 @@ struct GitHubRepositoryStoreSwiftPMTests {
     #expect(model?.current.value == cachedCurrent)
     #expect(model?.current.refreshState == .failedRetainingData)
     #expect(model?.current.lastError == .timeout)
-    #expect(model?.lists[.open]?.value == [])
-    #expect(model?.lists[.open]?.refreshState == .accepted)
+    #expect(model?.lists[GitHubPullRequestListSelection(filter: .open)]?.value == [])
+    #expect(
+      model?.lists[GitHubPullRequestListSelection(filter: .open)]?.refreshState == .accepted)
   }
 
   @Test
@@ -355,8 +460,10 @@ struct GitHubRepositoryStoreSwiftPMTests {
     #expect(await oldSync.value == false)
 
     let model = await store.model(for: binding.localRepositoryID)
-    #expect(model?.lists[.open]?.value?.first?.id.number == 3)
-    #expect(model?.lists[.closed]?.value?.first?.id.number == 2)
+    #expect(
+      model?.lists[GitHubPullRequestListSelection(filter: .open)]?.value?.first?.id.number == 3)
+    #expect(
+      model?.lists[GitHubPullRequestListSelection(filter: .closed)]?.value?.first?.id.number == 2)
     #expect(await cache.readerEvents.isEmpty)
     #expect(await cache.saveEvents.isEmpty)
   }
@@ -382,9 +489,10 @@ struct GitHubRepositoryStoreSwiftPMTests {
 
     let model = await store.model(for: binding.localRepositoryID)
     #expect(model?.current.refreshState == .failedRetainingData)
-    #expect(model?.lists[.open]?.refreshState == .accepted)
-    #expect(model?.lists[.open]?.source == .runtime)
-    #expect(model?.lists[.open]?.value == [summary])
+    #expect(
+      model?.lists[GitHubPullRequestListSelection(filter: .open)]?.refreshState == .accepted)
+    #expect(model?.lists[GitHubPullRequestListSelection(filter: .open)]?.source == .runtime)
+    #expect(model?.lists[GitHubPullRequestListSelection(filter: .open)]?.value == [summary])
   }
 
   @Test
@@ -407,7 +515,7 @@ struct GitHubRepositoryStoreSwiftPMTests {
 
     let model = await store.model(for: binding.localRepositoryID)
     #expect(model?.current.value == current)
-    #expect(model?.lists[.open]?.value == [unrelated])
+    #expect(model?.lists[GitHubPullRequestListSelection(filter: .open)]?.value == [unrelated])
     #expect(await checked.ids == [current.id])
   }
 

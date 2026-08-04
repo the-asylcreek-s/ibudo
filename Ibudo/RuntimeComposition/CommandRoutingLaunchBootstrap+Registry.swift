@@ -613,12 +613,18 @@ extension CommandRoutingLaunchBootstrap {
               ?? .unavailable(GitHubActionHandlers.unavailableRuntime())
           }
         },
-        refreshPullRequests: { targetID, filter, _ in
+        refreshPullRequests: { targetID, _ in
           guard let runtime = runtimeReference.runtime else {
             return .unavailable(GitHubActionHandlers.unavailableRuntime())
           }
-          return await runtime.gitHubWorkflowCoordinator.refresh(
-            targetID: targetID, filter: filter)
+          return await runtime.gitHubWorkflowCoordinator.refresh(targetID: targetID)
+        },
+        selectPullRequestList: { targetID, filter, currentBranch, _ in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitHubActionHandlers.unavailableRuntime())
+          }
+          return await runtime.gitHubWorkflowCoordinator.selectPullRequestList(
+            targetID: targetID, filter: filter, showsCurrentBranch: currentBranch)
         },
         openCreatePullRequestModal: { targetID, context in
           runtimeReference.runtime?.gitHubWorkflowCoordinator.openCreatePullRequest(

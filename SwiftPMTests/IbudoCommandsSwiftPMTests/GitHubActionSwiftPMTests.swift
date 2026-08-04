@@ -6,6 +6,7 @@ import Testing
 struct GitHubActionSwiftPMTests {
   private static let actionIDs: [ActionID] = [
     "github.refresh_pull_requests",
+    "github.select_pull_request_list",
     "github.open_create_pull_request_modal",
     "github.create_pull_request",
     "github.open_pull_request",
@@ -34,9 +35,9 @@ struct GitHubActionSwiftPMTests {
         return (actionID, Set(descriptor.payloadSchema.fields.keys))
       })
 
-    expectEqual(fields["github.refresh_pull_requests"], ["target_id", "filter"])
-    let refresh = try #require(registry.descriptor(for: "github.refresh_pull_requests"))
-    expectFalse(try #require(refresh.payloadSchema.fields["filter"]).isRequired)
+    expectEqual(fields["github.refresh_pull_requests"], ["target_id"])
+    expectEqual(
+      fields["github.select_pull_request_list"], ["target_id", "filter", "current_branch"])
     expectEqual(fields["github.open_create_pull_request_modal"], ["target_id"])
     expectEqual(fields["github.create_pull_request"], ["target_id", "form_id"])
     expectEqual(fields["github.open_pull_request"], ["target_id"])
@@ -79,6 +80,10 @@ struct GitHubActionSwiftPMTests {
       expectTrue(descriptor.recordsActivity)
       expectTrue(descriptor.asyncHandler != nil)
     }
+    let selection = try #require(
+      registry.descriptor(for: "github.select_pull_request_list"))
+    expectFalse(selection.recordsActivity)
+    expectFalse(selection.sideEffects.contains(.mutatesExternalState))
   }
 
   @Test
@@ -88,7 +93,7 @@ struct GitHubActionSwiftPMTests {
     let probe = GitHubActionProbe()
     let handlers = GitHubActionHandlers(
       availability: { _, _ in state.available ? .available : .unavailable(Self.stale()) },
-      refreshPullRequests: { _, _, _ in
+      refreshPullRequests: { _, _ in
         probe.calls += 1
         return .succeeded
       }
@@ -109,26 +114,22 @@ struct GitHubActionSwiftPMTests {
 
   @Test
   @MainActor
-  func refreshRoutesTypedOptionalFilterThroughRegisteredAction() async throws {
+  func refreshRoutesSelectedListRequestThroughRegisteredAction() async throws {
     let probe = GitHubActionProbe()
-    var receivedFilter: GitHubPullRequestFilter?
     let handlers = GitHubActionHandlers(
       availability: { _, _ in .available },
-      refreshPullRequests: { _, filter, _ in
+      refreshPullRequests: { _, _ in
         probe.calls += 1
-        receivedFilter = filter
         return .succeeded
       })
     let registry = try ActionRegistry.builtIns(gitHubActions: handlers)
     let descriptor = try #require(registry.descriptor(for: "github.refresh_pull_requests"))
     let request = ActionRequest(
-      id: descriptor.id,
-      payload: ["target_id": .string("opaque-target"), "filter": .string("closed")])
+      id: descriptor.id, payload: ["target_id": .string("opaque-target")])
 
     _ = try await descriptor.asyncHandler?(
       request, ActionContextSnapshot(), .none, { $0() })
 
-    expectEqual(receivedFilter, .closed)
     expectEqual(probe.calls, 1)
   }
 
@@ -165,7 +166,7 @@ struct GitHubActionSwiftPMTests {
     let probe = GitHubActionProbe()
     let handlers = GitHubActionHandlers(
       availability: { _, _ in .available },
-      refreshPullRequests: { _, _, _ in
+      refreshPullRequests: { _, _ in
         probe.mark()
         return .succeeded
       },

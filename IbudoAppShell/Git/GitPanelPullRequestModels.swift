@@ -27,6 +27,11 @@ public enum GitPanelPullRequestSlice<Value: Equatable & Sendable>: Equatable, Se
     case .failedRetaining(let value): value
     }
   }
+
+  var isLoading: Bool {
+    if case .loading = self { return true }
+    return false
+  }
 }
 
 public struct GitPanelPullRequestsProjection: Equatable, Sendable {
@@ -36,6 +41,7 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
   public let rowTargetIDs: [GitHubPullRequestID: String]
   public let defaultBaseRefName: String?
   public let selectedFilter: GitHubPullRequestFilter
+  public let showsCurrentBranch: Bool
   public let current: GitPanelPullRequestSlice<GitHubPullRequestSummary?>
   public let list: GitPanelPullRequestSlice<[GitHubPullRequestSummary]>
   public let checks: [GitHubPullRequestID: GitHubCheckSummary]
@@ -54,6 +60,7 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
     rowTargetIDs: [GitHubPullRequestID: String] = [:],
     defaultBaseRefName: String? = nil,
     selectedFilter: GitHubPullRequestFilter = .initial,
+    showsCurrentBranch: Bool = false,
     current: GitPanelPullRequestSlice<GitHubPullRequestSummary?> = .loading(nil),
     list: GitPanelPullRequestSlice<[GitHubPullRequestSummary]> = .loading(nil),
     checks: [GitHubPullRequestID: GitHubCheckSummary] = [:],
@@ -71,6 +78,7 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
     self.rowTargetIDs = rowTargetIDs
     self.defaultBaseRefName = defaultBaseRefName
     self.selectedFilter = selectedFilter
+    self.showsCurrentBranch = showsCurrentBranch
     self.current = current
     self.list = list
     self.checks = checks
@@ -180,11 +188,13 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
   let access: GitPanelPullRequestAccess
   let repositoryTargetID: String?
   let selectedFilter: GitHubPullRequestFilter
+  let showsCurrentBranch: Bool
   let current: GitPanelPullRequestRow?
   let rows: [GitPanelPullRequestRow]
   let statusMessage: String?
   let currentMessage: String?
   let listMessage: String?
+  let isRefreshing: Bool
   let operationMessage: String?
   let operationOwnership: GitHubOperationOwnership?
   let showsCreate: Bool
@@ -194,6 +204,7 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
     access = projection.access
     repositoryTargetID = projection.repositoryTargetID
     selectedFilter = projection.selectedFilter
+    showsCurrentBranch = projection.showsCurrentBranch
     current = projection.current.value.flatMap { $0 }.map {
       GitPanelPullRequestRow(
         summary: $0, targetID: projection.currentTargetID,
@@ -218,6 +229,7 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
       slice: projection.current, current: current, isAttached: isAttached,
       requiresRemoteSelection: projection.requiresRemoteSelection)
     listMessage = Self.listMessage(projection.list)
+    isRefreshing = projection.list.isLoading
     operationMessage = projection.operationOwnership.map {
       switch $0.state {
       case .active: "GitHub operation in progress…"
@@ -252,13 +264,17 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
       payload: ["target_id": .string(repositoryTargetID)])
   }
 
-  func filterRequest(_ filter: GitHubPullRequestFilter) -> ActionRequest? {
+  func filterRequest(
+    _ filter: GitHubPullRequestFilter, showsCurrentBranch: Bool? = nil
+  ) -> ActionRequest? {
     guard let repositoryTargetID else { return nil }
     return ActionRequest(
-      id: "github.refresh_pull_requests",
+      id: "github.select_pull_request_list",
       payload: [
         "target_id": .string(repositoryTargetID),
         "filter": .string(filter.rawValue),
+        "current_branch": .string(
+          String(showsCurrentBranch ?? self.showsCurrentBranch)),
       ])
   }
 
@@ -303,9 +319,9 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
   ) -> String? {
     switch slice {
     case .loading(let rows):
-      return rows?.isEmpty == false ? "Refreshing pull requests…" : "Loading pull requests…"
+      return rows == nil ? "Loading pull requests…" : nil
     case .accepted(let rows): return rows.isEmpty ? "No pull requests." : nil
-    case .stale: return "Showing cached pull request data."
+    case .stale: return nil
     case .failed: return "Pull request refresh failed."
     case .failedRetaining: return "Pull request refresh failed. Showing retained data."
     }

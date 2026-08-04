@@ -79,6 +79,49 @@ actor GitHubCurrentQueryProbe {
   }
 }
 
+actor GitHubListQueryProbe {
+  private var captured: GitHubPullRequestListQuery?
+  private let result: [GitHubPullRequestSummary]
+  private let suspends: Bool
+  private var reads = 0
+  private var startWaiters: [CheckedContinuation<Void, Never>] = []
+  private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+
+  init(result: [GitHubPullRequestSummary], suspends: Bool = false) {
+    self.result = result
+    self.suspends = suspends
+  }
+
+  func read(_ query: GitHubPullRequestListQuery) async -> [GitHubPullRequestSummary] {
+    captured = query
+    reads += 1
+    for waiter in startWaiters { waiter.resume() }
+    startWaiters.removeAll()
+    if suspends {
+      await withCheckedContinuation { releaseWaiters.append($0) }
+    }
+    return result
+  }
+
+  func query() -> GitHubPullRequestListQuery? {
+    captured
+  }
+
+  func waitUntilStarted() async {
+    guard reads == 0 else { return }
+    await withCheckedContinuation { startWaiters.append($0) }
+  }
+
+  func readCount() -> Int {
+    reads
+  }
+
+  func release() {
+    for waiter in releaseWaiters { waiter.resume() }
+    releaseWaiters.removeAll()
+  }
+}
+
 actor GitHubCancellableReadProbe {
   private var started = false
   private var cancelled = false
@@ -616,7 +659,7 @@ actor GitHubCheckoutQueueGate {
 
   func pause() async {
     paused = true
-    pauseWaiters.forEach { $0.resume() }
+    for waiter in pauseWaiters { waiter.resume() }
     pauseWaiters.removeAll()
     guard !isOpen else { return }
     await withCheckedContinuation { openWaiters.append($0) }
@@ -629,7 +672,7 @@ actor GitHubCheckoutQueueGate {
 
   func open() {
     isOpen = true
-    openWaiters.forEach { $0.resume() }
+    for waiter in openWaiters { waiter.resume() }
     openWaiters.removeAll()
   }
 }

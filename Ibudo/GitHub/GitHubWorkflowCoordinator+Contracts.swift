@@ -245,7 +245,7 @@ extension GitHubWorkflowCoordinator {
   enum TargetSlice: Sendable {
     case repository
     case current
-    case list(GitHubPullRequestFilter)
+    case list(GitHubPullRequestListSelection)
   }
 
   struct Target: Sendable {
@@ -366,9 +366,9 @@ extension GitHubWorkflowCoordinator {
     case .current:
       guard accepted(repository.current, runtimeRequired: runtimeRequired) else { return nil }
       return repository.current.value ?? nil
-    case .list(let filter):
-      guard repository.selectedFilter == filter,
-        let projection = repository.lists[filter],
+    case .list(let selection):
+      guard repository.selectedList == selection,
+        let projection = repository.lists[selection],
         accepted(projection, runtimeRequired: runtimeRequired)
       else { return nil }
       return projection.value?.first(where: { $0.id == target.pullRequest?.id })
@@ -466,7 +466,7 @@ extension GitHubWorkflowCoordinator {
 
   static func actionCompatible(_ actionID: ActionID, target: Target) -> Bool {
     switch actionID.rawValue {
-    case "github.refresh_pull_requests":
+    case "github.refresh_pull_requests", "github.select_pull_request_list":
       if case .repository = target.slice { return target.pullRequest == nil }
     case "github.open_create_pull_request_modal", "github.create_pull_request":
       if case .repository = target.slice { return target.pullRequest == nil }

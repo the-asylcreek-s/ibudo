@@ -412,27 +412,100 @@ public struct GitHubCurrentBranchQueryIdentity: Codable, Equatable, Hashable, Se
   }
 }
 
-public struct GitHubPullRequestListQuery: Codable, Equatable, Hashable, Sendable {
-  public static let maximumCount = 30
-  public let repositoryID: GitHubRepositoryID
-  public let filter: GitHubPullRequestFilter
-  public let generation: Int
+public struct GitHubPullRequestCurrentBranchScope: Codable, Equatable, Hashable, Sendable {
+  public let localFullRef: String
+  public let localHeadObjectID: GitObjectID
+  public let headFullRef: String
+  public let headObjectID: GitObjectID
 
-  public init(repositoryID: GitHubRepositoryID, filter: GitHubPullRequestFilter, generation: Int)
-    throws
-  {
-    guard generation >= 0 else { throw GitHubContractValidationError.outOfRange("generation") }
-    self.repositoryID = repositoryID
-    self.filter = filter
-    self.generation = generation
+  public init(
+    localFullRef: String, localHeadObjectID: GitObjectID, headFullRef: String,
+    headObjectID: GitObjectID
+  ) throws {
+    self.localFullRef = try GitHubContractBounds.ref(localFullRef, field: "localFullRef")
+    self.localHeadObjectID = localHeadObjectID
+    self.headFullRef = try GitHubContractBounds.ref(headFullRef, field: "headFullRef")
+    self.headObjectID = headObjectID
   }
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     try self.init(
+      localFullRef: container.decode(String.self, forKey: .localFullRef),
+      localHeadObjectID: container.decode(GitObjectID.self, forKey: .localHeadObjectID),
+      headFullRef: container.decode(String.self, forKey: .headFullRef),
+      headObjectID: container.decode(GitObjectID.self, forKey: .headObjectID))
+  }
+}
+
+public struct GitHubPullRequestListSelection: Codable, Equatable, Hashable, Sendable {
+  public static let initial = GitHubPullRequestListSelection(filter: .initial)
+
+  public let filter: GitHubPullRequestFilter
+  public let currentBranch: GitHubPullRequestCurrentBranchScope?
+
+  public init(
+    filter: GitHubPullRequestFilter,
+    currentBranch: GitHubPullRequestCurrentBranchScope? = nil
+  ) {
+    self.filter = filter
+    self.currentBranch = currentBranch
+  }
+
+  public var showsCurrentBranch: Bool { currentBranch != nil }
+}
+
+public struct GitHubPullRequestListQuery: Codable, Equatable, Hashable, Sendable {
+  public static let maximumCount = 30
+  public let repositoryID: GitHubRepositoryID
+  public let selection: GitHubPullRequestListSelection
+  public let generation: Int
+
+  public init(
+    repositoryID: GitHubRepositoryID, selection: GitHubPullRequestListSelection,
+    generation: Int
+  ) throws {
+    guard generation >= 0 else { throw GitHubContractValidationError.outOfRange("generation") }
+    self.repositoryID = repositoryID
+    self.selection = selection
+    self.generation = generation
+  }
+
+  public init(repositoryID: GitHubRepositoryID, filter: GitHubPullRequestFilter, generation: Int)
+    throws
+  {
+    try self.init(
+      repositoryID: repositoryID, selection: GitHubPullRequestListSelection(filter: filter),
+      generation: generation)
+  }
+
+  public var filter: GitHubPullRequestFilter { selection.filter }
+  public var currentBranch: GitHubPullRequestCurrentBranchScope? { selection.currentBranch }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    let selection =
+      try container.decodeIfPresent(GitHubPullRequestListSelection.self, forKey: .selection)
+      ?? GitHubPullRequestListSelection(
+        filter: container.decode(GitHubPullRequestFilter.self, forKey: .filter))
+    try self.init(
       repositoryID: container.decode(GitHubRepositoryID.self, forKey: .repositoryID),
-      filter: container.decode(GitHubPullRequestFilter.self, forKey: .filter),
+      selection: selection,
       generation: container.decode(Int.self, forKey: .generation))
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(repositoryID, forKey: .repositoryID)
+    try container.encode(selection, forKey: .selection)
+    try container.encode(generation, forKey: .generation)
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case repositoryID
+    case selection
+    case filter
+    case generation
   }
 }
 

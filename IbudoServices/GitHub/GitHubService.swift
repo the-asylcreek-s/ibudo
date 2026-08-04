@@ -117,13 +117,17 @@ public struct GitHubService: Sendable {
   public func pullRequests(
     _ query: GitHubPullRequestListQuery
   ) async throws -> [GitHubPullRequestSummary] {
+    var arguments = [
+      "pr", "list", "--repo", query.repositoryID.repositorySelector,
+      "--state", query.filter.rawValue, "--limit", "30", "--json", Self.pullRequestFields,
+    ]
+    if let currentBranch = query.currentBranch {
+      arguments += ["--head", try shortHeadRef(currentBranch.headFullRef)]
+    }
     let result = await commandRunner.run(
       GitHubCommandRequest(
         currentDirectory: "/",
-        arguments: [
-          "pr", "list", "--repo", query.repositoryID.repositorySelector,
-          "--state", query.filter.rawValue, "--limit", "30", "--json", Self.pullRequestFields,
-        ], timeout: timeout))
+        arguments: arguments, timeout: timeout))
     try validateCommand(result)
     return try parsePullRequests(result.stdout, repository: query.repositoryID)
   }
