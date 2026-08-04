@@ -183,7 +183,7 @@ extension GitHubWorkflowCoordinator {
         headObjectID: upstream.remoteTrackingObjectID))
   }
 
-  private func preparePullRequestListTarget(
+  func preparePullRequestListTarget(
     targetID: String, target: Target
   ) async throws -> (Target, GitHubRepositoryBinding) {
     if let binding = target.binding,
@@ -193,6 +193,9 @@ extension GitHubWorkflowCoordinator {
     }
     let repository = try await trackedRead {
       try await self.resolveRepository(target.localRepositoryID.root)
+    }
+    guard isCurrentRepositoryTarget(targetID, target: target) else {
+      throw GitHubServiceError.cancelled
     }
     let binding = try GitHubRepositoryBinding(
       localRepositoryID: target.localRepositoryID, repositoryID: repository.id,

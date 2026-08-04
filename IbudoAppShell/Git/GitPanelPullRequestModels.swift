@@ -237,7 +237,7 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
     currentMessage = Self.currentMessage(
       slice: projection.current, current: current, isAttached: isAttached,
       requiresRemoteSelection: projection.requiresRemoteSelection)
-    listMessage = Self.listMessage(projection.list)
+    listMessage = projection.access == .ready ? Self.listMessage(projection.list) : nil
     isRefreshing = projection.list.isLoading
     operationMessage = projection.operationOwnership.map {
       switch $0.state {

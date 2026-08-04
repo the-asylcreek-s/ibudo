@@ -18,8 +18,6 @@ extension GitHubWorkflowCoordinator {
       existing.workingTreeDirty == localIdentity?.workingTreeDirty,
       existing.publishedUpstream == localIdentity?.upstream
     {
-      let pendingRestoration = targetRestorations[existingID]
-      scheduleReadiness(targetID: existingID, after: pendingRestoration) {}
       return existingID
     }
     if let oldID = localTargets[context.workspaceTabID], let oldTarget = targets[oldID] {

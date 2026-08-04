@@ -221,6 +221,7 @@ extension GitPanelViewTests {
       let model = GitPanelPullRequestModel(
         projection: GitPanelPullRequestsProjection(access: access), isAttached: true)
       XCTAssertEqual(model.statusMessage, expected)
+      XCTAssertNil(model.listMessage)
       XCTAssertFalse(model.showsCreate)
     }
     let failed = GitPanelPullRequestModel(

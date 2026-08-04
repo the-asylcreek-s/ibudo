@@ -388,11 +388,12 @@ final class GitHubWorkflowCoordinator {
   func restoreTarget(targetID: String) async {
     await awaitRestoration()
     guard restorationCompleted, var target = targets[targetID] else { return }
-    if target.binding == nil,
-      let binding = await repositoryStore.restoreBinding(
-        localRepositoryID: target.localRepositoryID,
-        contextGeneration: target.contextGeneration)
+    let binding: GitHubRepositoryBinding
+    if let restoredBinding = await repositoryStore.restoreBinding(
+      localRepositoryID: target.localRepositoryID,
+      contextGeneration: target.contextGeneration)
     {
+      binding = restoredBinding
       guard isCurrentRepositoryTarget(targetID, target: target) else { return }
       let restoredCurrent = await repositoryStore.restoreCurrentQuery(
         localRepositoryID: target.localRepositoryID)
@@ -404,30 +405,40 @@ final class GitHubWorkflowCoordinator {
       target = Target(
         id: target.id, localRepositoryID: target.localRepositoryID,
         contextGeneration: target.contextGeneration, workspaceTabID: target.workspaceTabID,
-        binding: binding, currentQuery: query ?? nil, pullRequest: nil,
+        binding: restoredBinding, currentQuery: query ?? nil, pullRequest: nil,
         localFullRef: target.localFullRef, localHeadObjectID: target.localHeadObjectID,
         workingTreeDirty: target.workingTreeDirty,
         publishedUpstream: target.publishedUpstream,
         slice: .repository)
       targets[targetID] = target
       _ = await repositoryStore.projectCache(
-        binding: binding, currentQuery: target.currentQuery)
-      if let model = await repositoryStore.model(for: target.localRepositoryID),
-        let query = try? GitHubPullRequestListQuery(
-          repositoryID: binding.repositoryID, selection: model.selectedList,
-          generation: target.contextGeneration),
-        model.lists[model.selectedList]?.freshness != .fresh
-          || model.lists[model.selectedList]?.refreshState != .accepted
-      {
-        refreshPullRequestListInBackground(
-          targetID: targetID, binding: binding, query: query,
-          replacingPendingRead: true)
-      } else if let selection = await repositoryStore.model(
-        for: target.localRepositoryID)?.selectedList
-      {
-        refreshPullRequestChecksInBackground(
-          targetID: targetID, binding: binding, selection: selection)
+        binding: restoredBinding, currentQuery: target.currentQuery)
+    } else {
+      do {
+        (target, binding) = try await preparePullRequestListTarget(
+          targetID: targetID, target: target)
+      } catch {
+        guard isCurrentRepositoryTarget(targetID, target: target) else { return }
+        accessFailures[target.localRepositoryID] = Self.failureClass(error)
+        await reproject(targetID: targetID)
+        return
       }
+    }
+    guard isCurrentRepositoryTarget(targetID, target: target),
+      let model = await repositoryStore.model(for: target.localRepositoryID),
+      let query = try? GitHubPullRequestListQuery(
+        repositoryID: binding.repositoryID, selection: model.selectedList,
+        generation: target.contextGeneration)
+    else { return }
+    if model.lists[model.selectedList]?.freshness != .fresh
+      || model.lists[model.selectedList]?.refreshState != .accepted
+    {
+      refreshPullRequestListInBackground(
+        targetID: targetID, binding: binding, query: query,
+        replacingPendingRead: true)
+    } else {
+      refreshPullRequestChecksInBackground(
+        targetID: targetID, binding: binding, selection: model.selectedList)
     }
   }
 
