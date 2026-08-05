@@ -239,11 +239,9 @@ extension GitHubProductionWorkflowCoordinator {
   private func createHeadTitle(
     _ authority: GitHubWorkflowCoordinator.WorkflowAuthority
   ) -> String {
-    let ref =
-      authority.localFullRef.map { String($0.dropFirst("refs/heads/".count)) }
-      ?? "detached"
-    let oid = authority.localHeadObjectID?.rawValue.prefix(7) ?? "unknown"
-    return "\(ref) @ \(oid)"
+    authority.localFullRef.map {
+      String($0.dropFirst("refs/heads/".count))
+    } ?? "detached"
   }
 
   private func mapCreateResult(

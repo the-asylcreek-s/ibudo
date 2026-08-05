@@ -96,6 +96,18 @@ public final class GitPanelFocusOrigin {
   var windowForPresentation: NSWindow? {
     window
   }
+
+  @discardableResult
+  public func centerForPresentation(_ presentedWindow: NSWindow) -> Bool {
+    guard let window, window.isVisible else { return false }
+    presentedWindow.setFrameOrigin(
+      NSPoint(
+        x: window.frame.midX - presentedWindow.frame.width / 2,
+        y: window.frame.midY - presentedWindow.frame.height / 2
+      )
+    )
+    return true
+  }
 }
 
 struct GitBranchPickerSession {

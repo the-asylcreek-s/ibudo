@@ -1,4 +1,6 @@
 import IbudoCore
+import Observation
+import SwiftUI
 
 public struct GitHubMergePullRequestFormPresentation: Equatable, Sendable {
   public let targetTitle: String
@@ -52,5 +54,215 @@ public struct GitHubMergePullRequestFormValue: Equatable, Sendable {
     self.deleteLocalHead = deleteLocalHead
     self.deleteRemoteHead = deleteRemoteHead
     self.switchTarget = switchTarget
+  }
+}
+
+@MainActor
+@Observable
+public final class GitHubMergePullRequestFormState {
+  public let presentation: GitHubMergePullRequestFormPresentation
+  public var selectedMethod: GitHubMergeMethod?
+  public var deleteLocalHead = false
+  public var deleteRemoteHead = false
+  public var switchesBranch = false
+  public var switchTarget: String?
+  public var feedback: String?
+  public var isPending = false
+  public var isTerminal = false
+  public var locksOptions = false
+  public var submitTitle: String
+
+  public init(presentation: GitHubMergePullRequestFormPresentation) {
+    self.presentation = presentation
+    selectedMethod = presentation.selectedMethod
+    switchTarget = presentation.selectedSwitchTarget
+    submitTitle = presentation.queueStatusTitle == nil ? "Merge" : "Queue Merge"
+  }
+
+  public var value: GitHubMergePullRequestFormValue {
+    GitHubMergePullRequestFormValue(
+      method: selectedMethod,
+      deleteLocalHead: deleteLocalHead,
+      deleteRemoteHead: deleteRemoteHead,
+      switchTarget: switchesBranch ? switchTarget : nil)
+  }
+
+  public var canDeleteLocalHead: Bool {
+    presentation.canDeleteLocalHead
+      && (!presentation.requiresSwitchForLocalDeletion || validSwitchTarget != nil)
+  }
+
+  public var canSubmit: Bool {
+    guard presentation.isSubmissionEnabled else { return false }
+    if deleteLocalHead && !canDeleteLocalHead { return false }
+    if deleteRemoteHead && !presentation.canDeleteRemoteHead { return false }
+    if switchesBranch && validSwitchTarget == nil { return false }
+    return true
+  }
+
+  public func reconcile() {
+    if !canDeleteLocalHead {
+      deleteLocalHead = false
+    }
+    if !presentation.canDeleteRemoteHead {
+      deleteRemoteHead = false
+    }
+    if presentation.switchTargets.isEmpty {
+      switchesBranch = false
+    }
+  }
+
+  private var validSwitchTarget: String? {
+    guard switchesBranch, let switchTarget,
+      presentation.switchTargets.contains(switchTarget)
+    else { return nil }
+    return switchTarget
+  }
+}
+
+public struct GitHubMergePullRequestFormView: View {
+  @Bindable private var state: GitHubMergePullRequestFormState
+  private let changed: @MainActor () -> Void
+  private let submit: @MainActor () -> Void
+  private let cancel: @MainActor () -> Void
+
+  public init(
+    state: GitHubMergePullRequestFormState,
+    changed: @escaping @MainActor () -> Void,
+    submit: @escaping @MainActor () -> Void,
+    cancel: @escaping @MainActor () -> Void
+  ) {
+    self.state = state
+    self.changed = changed
+    self.submit = submit
+    self.cancel = cancel
+  }
+
+  public var body: some View {
+    VStack(spacing: 0) {
+      header
+      SeparatorLine(axis: .horizontal)
+      form
+      SeparatorLine(axis: .horizontal)
+      footer
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background {
+      WindowGlassBackground()
+        .ignoresSafeArea()
+    }
+    .onChange(of: state.selectedMethod) { _, _ in changed() }
+    .onChange(of: state.deleteLocalHead) { _, _ in changed() }
+    .onChange(of: state.deleteRemoteHead) { _, _ in changed() }
+    .onChange(of: state.switchesBranch) { _, _ in changed() }
+    .onChange(of: state.switchTarget) { _, _ in changed() }
+  }
+
+  private var header: some View {
+    HStack {
+      VStack(alignment: .leading, spacing: 4) {
+        Text("Merge Pull Request")
+          .font(AppChromeStyle.titleFont(size: 14))
+        Text(state.presentation.targetTitle)
+          .font(AppChromeStyle.bodyFont(size: 11))
+          .foregroundStyle(AppChromeStyle.secondaryText)
+      }
+      Spacer(minLength: 0)
+      Text("\(state.presentation.baseTitle) ← \(state.presentation.headTitle)")
+        .font(AppChromeStyle.bodyFont(size: 11))
+        .foregroundStyle(AppChromeStyle.secondaryText)
+    }
+    .padding(AppChromeStyle.innerPadding)
+    .accessibilityIdentifier("github-merge-context")
+  }
+
+  private var form: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      if state.presentation.allowedMethods.isEmpty {
+        Text(state.presentation.queueStatusTitle ?? "Merge queue method is fixed.")
+          .font(AppChromeStyle.bodyFont(size: 12))
+          .foregroundStyle(AppChromeStyle.secondaryText)
+          .accessibilityIdentifier("github-merge-queue-status")
+      } else {
+        Picker("Merge method", selection: $state.selectedMethod) {
+          ForEach(state.presentation.allowedMethods, id: \.self) { method in
+            Text(method.displayTitle).tag(Optional(method))
+          }
+        }
+        .accessibilityIdentifier("github-merge-method")
+      }
+
+      Toggle("Delete local head", isOn: $state.deleteLocalHead)
+        .disabled(state.isPending || state.locksOptions || !state.canDeleteLocalHead)
+        .accessibilityIdentifier("github-merge-delete-local")
+
+      Toggle("Delete remote head", isOn: $state.deleteRemoteHead)
+        .disabled(
+          state.isPending || state.locksOptions || !state.presentation.canDeleteRemoteHead
+        )
+        .accessibilityIdentifier("github-merge-delete-remote")
+
+      HStack {
+        Toggle("Switch branch", isOn: $state.switchesBranch)
+          .disabled(
+            state.isPending || state.locksOptions
+              || state.presentation.switchTargets.isEmpty
+          )
+          .accessibilityIdentifier("github-merge-switch")
+
+        if !state.presentation.switchTargets.isEmpty {
+          Picker("Switch target", selection: $state.switchTarget) {
+            ForEach(state.presentation.switchTargets, id: \.self) { target in
+              Text(target).tag(Optional(target))
+            }
+          }
+          .labelsHidden()
+          .frame(width: 220)
+          .disabled(state.isPending || state.locksOptions || !state.switchesBranch)
+          .accessibilityIdentifier("github-merge-switch-target")
+        }
+      }
+
+      Spacer(minLength: 0)
+    }
+    .toggleStyle(.checkbox)
+    .padding(AppChromeStyle.innerPadding)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+  }
+
+  private var footer: some View {
+    HStack(spacing: 10) {
+      if let feedback = state.feedback {
+        Text(feedback)
+          .font(AppChromeStyle.bodyFont(size: 11))
+          .foregroundStyle(.red)
+          .lineLimit(2)
+          .accessibilityIdentifier("github-merge-feedback")
+      }
+
+      Spacer(minLength: 0)
+
+      Button("Cancel", action: cancel)
+        .keyboardShortcut(.cancelAction)
+        .disabled(state.isPending)
+        .accessibilityIdentifier("github-modal-cancel")
+
+      Button(state.submitTitle, action: submit)
+        .buttonStyle(.borderedProminent)
+        .keyboardShortcut(.defaultAction)
+        .disabled(state.isPending || state.isTerminal || !state.canSubmit)
+        .accessibilityIdentifier("github-merge-submit")
+    }
+    .padding(AppChromeStyle.innerPadding)
+  }
+}
+
+extension GitHubMergeMethod {
+  fileprivate var displayTitle: String {
+    switch self {
+    case .mergeCommit: "Merge commit"
+    case .squash: "Squash"
+    case .rebase: "Rebase"
+    }
   }
 }

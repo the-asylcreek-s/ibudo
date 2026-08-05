@@ -27,21 +27,23 @@ final class GitHubPullRequestModalHostedAppTests: XCTestCase {
           }))
     }
     try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
-    XCTAssertEqual(coordinator.remoteForTesting?.indexOfSelectedItem, 0)
+    XCTAssertNil(coordinator.createStateForTesting?.remoteName)
     XCTAssertNil(coordinator.createValue().remoteName)
-    coordinator.titleForTesting?.stringValue = "Exact"
-    coordinator.createFormDidChange()
-    try await waitForGitHubModal { coordinator.submitButtonForTesting?.title == "Select Remote" }
-    XCTAssertFalse(coordinator.submitButtonForTesting?.isEnabled == true)
-
-    coordinator.remoteForTesting?.selectItem(withTitle: "origin")
+    coordinator.createStateForTesting?.title = "Exact"
     coordinator.createFormDidChange()
     try await waitForGitHubModal {
-      coordinator.submitButtonForTesting?.title == "Publish & Create PR"
-        && coordinator.submitButtonForTesting?.isEnabled == true
+      coordinator.createStateForTesting?.submitTitle == "Select Remote"
+    }
+    XCTAssertFalse(coordinator.createStateForTesting?.canSubmit == true)
+
+    coordinator.createStateForTesting?.remoteName = "origin"
+    coordinator.createFormDidChange()
+    try await waitForGitHubModal {
+      coordinator.createStateForTesting?.submitTitle == "Publish & Create PR"
+        && coordinator.createStateForTesting?.canSubmit == true
     }
     XCTAssertEqual(coordinator.createValue().remoteName, "origin")
-    coordinator.cancelButtonForTesting?.performClick(nil)
+    coordinator.cancelForTesting()
     let outcome = await task.value
     XCTAssertEqual(outcome, .cancelled)
 
@@ -67,12 +69,15 @@ final class GitHubPullRequestModalHostedAppTests: XCTestCase {
     }
     try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
     XCTAssertEqual(NSApp.modalWindow, coordinator.windowForTesting)
-    coordinator.titleForTesting?.stringValue = "  Exact title  "
-    coordinator.bodyForTesting?.string = "Body"
-    coordinator.draftForTesting?.performClick(nil)
+    let panel = try XCTUnwrap(coordinator.windowForTesting)
+    XCTAssertEqual(panel.frame.width, 760, accuracy: 0.5)
+    XCTAssertEqual(panel.frame.height, 460, accuracy: 0.5)
+    coordinator.createStateForTesting?.title = "  Exact title  "
+    coordinator.createStateForTesting?.body = "Body"
+    coordinator.createStateForTesting?.draft = true
     coordinator.createFormDidChange()
-    try await waitForGitHubModal { coordinator.submitButtonForTesting?.isEnabled == true }
-    coordinator.submitButtonForTesting?.performClick(nil)
+    try await waitForGitHubModal { coordinator.createStateForTesting?.canSubmit == true }
+    coordinator.submitForTesting()
     let outcome = await task.value
     XCTAssertEqual(outcome, .succeeded)
     XCTAssertEqual(
@@ -189,20 +194,20 @@ final class GitHubPullRequestModalRetentionHostedAppTests: XCTestCase {
             repositoryTitle: "acme/widgets", headTitle: "topic", defaultBaseRefName: "main")))
     }
     try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
-    coordinator.titleForTesting?.stringValue = "Keep me"
-    coordinator.bodyForTesting?.string = "Keep body"
+    coordinator.createStateForTesting?.title = "Keep me"
+    coordinator.createStateForTesting?.body = "Keep body"
     coordinator.createFormDidChange()
-    try await waitForGitHubModal { coordinator.submitButtonForTesting?.isEnabled == true }
-    coordinator.submitButtonForTesting?.performClick(nil)
-    try await waitForGitHubModal { coordinator.feedbackForTesting?.isHidden == false }
-    XCTAssertEqual(coordinator.titleForTesting?.stringValue, "Keep me")
-    XCTAssertEqual(coordinator.bodyForTesting?.string, "Keep body")
-    XCTAssertTrue(coordinator.submitButtonForTesting?.isEnabled == true)
-    coordinator.cancelButtonForTesting?.performClick(nil)
+    try await waitForGitHubModal { coordinator.createStateForTesting?.canSubmit == true }
+    coordinator.submitForTesting()
+    try await waitForGitHubModal { coordinator.createStateForTesting?.feedback != nil }
+    XCTAssertEqual(coordinator.createStateForTesting?.title, "Keep me")
+    XCTAssertEqual(coordinator.createStateForTesting?.body, "Keep body")
+    XCTAssertTrue(coordinator.createStateForTesting?.canSubmit == true)
+    coordinator.cancelForTesting()
     let outcome = await task.value
     XCTAssertEqual(outcome, .cancelled)
-    XCTAssertEqual(coordinator.titleForTesting?.stringValue, "")
-    XCTAssertEqual(coordinator.bodyForTesting?.string, "")
+    XCTAssertEqual(coordinator.createStateForTesting?.title, "")
+    XCTAssertEqual(coordinator.createStateForTesting?.body, "")
     coordinator.shutdown()
     HostedAppKitFixtureLifetimePool.retain(coordinator)
   }
@@ -230,34 +235,34 @@ final class GitHubPullRequestModalRetentionHostedAppTests: XCTestCase {
           }))
     }
     try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
-    coordinator.titleForTesting?.stringValue = "Keep me"
-    coordinator.bodyForTesting?.string = "Keep body"
+    coordinator.createStateForTesting?.title = "Keep me"
+    coordinator.createStateForTesting?.body = "Keep body"
     coordinator.createFormDidChange()
-    try await waitForGitHubModal { coordinator.submitButtonForTesting?.isEnabled == true }
+    try await waitForGitHubModal { coordinator.createStateForTesting?.canSubmit == true }
     let revalidationCountBeforeSubmit = revalidationCount
-    coordinator.submitButtonForTesting?.performClick(nil)
-    try await waitForGitHubModal { coordinator.feedbackForTesting?.isHidden == false }
+    coordinator.submitForTesting()
+    try await waitForGitHubModal { coordinator.createStateForTesting?.feedback != nil }
 
-    XCTAssertEqual(coordinator.titleForTesting?.stringValue, "Keep me")
-    XCTAssertEqual(coordinator.bodyForTesting?.string, "Keep body")
+    XCTAssertEqual(coordinator.createStateForTesting?.title, "Keep me")
+    XCTAssertEqual(coordinator.createStateForTesting?.body, "Keep body")
     XCTAssertEqual(
-      coordinator.feedbackForTesting?.stringValue,
+      coordinator.createStateForTesting?.feedback,
       "The branch was pushed, but pull request creation is unresolved. "
         + "Close this dialog, Sync, and reopen the action before trying again.")
-    XCTAssertFalse(coordinator.submitButtonForTesting?.isEnabled == true)
+    XCTAssertFalse(coordinator.createStateForTesting?.canSubmit == true)
     XCTAssertEqual(dispatchCount, 1)
     XCTAssertEqual(revalidationCount, revalidationCountBeforeSubmit)
 
-    coordinator.titleForTesting?.stringValue = "Still retained"
+    coordinator.createStateForTesting?.title = "Still retained"
     coordinator.createFormDidChange()
     await Task.yield()
     XCTAssertEqual(revalidationCount, revalidationCountBeforeSubmit)
-    XCTAssertFalse(coordinator.submitButtonForTesting?.isEnabled == true)
-    coordinator.submitButtonForTesting?.performClick(nil)
+    XCTAssertFalse(coordinator.createStateForTesting?.canSubmit == true)
+    coordinator.submitForTesting()
     await Task.yield()
     XCTAssertEqual(dispatchCount, 1)
 
-    coordinator.cancelButtonForTesting?.performClick(nil)
+    coordinator.cancelForTesting()
     let outcome = await task.value
     XCTAssertEqual(outcome, .cancelled)
 
@@ -270,10 +275,10 @@ final class GitHubPullRequestModalRetentionHostedAppTests: XCTestCase {
     }
     try await waitForGitHubModal {
       coordinator.windowForTesting?.isVisible == true
-        && coordinator.titleForTesting?.stringValue == "Still retained"
+        && coordinator.createStateForTesting?.title == "Still retained"
     }
-    XCTAssertEqual(coordinator.bodyForTesting?.string, "Keep body")
-    coordinator.cancelButtonForTesting?.performClick(nil)
+    XCTAssertEqual(coordinator.createStateForTesting?.body, "Keep body")
+    coordinator.cancelForTesting()
     let retryOutcome = await retry.value
     XCTAssertEqual(retryOutcome, .cancelled)
 
@@ -285,9 +290,9 @@ final class GitHubPullRequestModalRetentionHostedAppTests: XCTestCase {
             repositoryTitle: "acme/widgets", headTitle: "topic", defaultBaseRefName: "main")))
     }
     try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
-    XCTAssertEqual(coordinator.titleForTesting?.stringValue, "")
-    XCTAssertEqual(coordinator.bodyForTesting?.string, "")
-    coordinator.cancelButtonForTesting?.performClick(nil)
+    XCTAssertEqual(coordinator.createStateForTesting?.title, "")
+    XCTAssertEqual(coordinator.createStateForTesting?.body, "")
+    coordinator.cancelForTesting()
     let ordinaryOutcome = await ordinary.value
     XCTAssertEqual(ordinaryOutcome, .cancelled)
     coordinator.shutdown()
@@ -314,19 +319,19 @@ final class GitHubPullRequestModalRetentionHostedAppTests: XCTestCase {
             selectedMethod: .squash, isSubmissionEnabled: true)))
     }
     try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
-    coordinator.submitButtonForTesting?.performClick(nil)
-    try await waitForGitHubModal { coordinator.feedbackForTesting?.isHidden == false }
+    coordinator.submitForTesting()
+    try await waitForGitHubModal { coordinator.mergeStateForTesting?.feedback != nil }
     XCTAssertTrue(coordinator.windowForTesting?.isVisible == true)
     XCTAssertEqual(
-      coordinator.feedbackForTesting?.stringValue,
+      coordinator.mergeStateForTesting?.feedback,
       "Pull request merged, but 1 of 3 cleanup steps completed. "
         + "Close this dialog and Sync before trying again.")
-    XCTAssertFalse(coordinator.submitButtonForTesting?.isEnabled == true)
-    coordinator.submitButtonForTesting?.performClick(nil)
+    XCTAssertTrue(coordinator.mergeStateForTesting?.isTerminal == true)
+    coordinator.submitForTesting()
     await Task.yield()
     XCTAssertEqual(dispatchCount, 1)
     XCTAssertNotNil(coordinator.mergeFormValue("form"))
-    coordinator.cancelButtonForTesting?.performClick(nil)
+    coordinator.cancelForTesting()
     let outcome = await task.value
     XCTAssertEqual(outcome, .cancelled)
     coordinator.shutdown()
@@ -591,25 +596,25 @@ final class GitHubPullRequestModalMergeHostedAppTests: XCTestCase {
             switchTargets: ["aaa", "main", "release"], selectedSwitchTarget: "main")))
     }
     try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
-    XCTAssertEqual(coordinator.methodForTesting?.titleOfSelectedItem, "Squash")
-    XCTAssertEqual(coordinator.switchTargetForTesting?.titleOfSelectedItem, "main")
-    XCTAssertFalse(coordinator.deleteLocalForTesting?.isEnabled == true)
-    coordinator.deleteLocalForTesting?.state = .on
-    coordinator.submitButtonForTesting?.performClick(nil)
+    XCTAssertEqual(coordinator.mergeStateForTesting?.selectedMethod, .squash)
+    XCTAssertEqual(coordinator.mergeStateForTesting?.switchTarget, "main")
+    XCTAssertFalse(coordinator.mergeStateForTesting?.canDeleteLocalHead == true)
+    coordinator.mergeStateForTesting?.deleteLocalHead = true
+    coordinator.submitForTesting()
     XCTAssertTrue(requests.isEmpty)
-    XCTAssertFalse(coordinator.feedbackForTesting?.isHidden == true)
-    coordinator.deleteLocalForTesting?.state = .off
-    coordinator.deleteRemoteForTesting?.performClick(nil)
-    coordinator.switchForTesting?.performClick(nil)
-    XCTAssertTrue(coordinator.deleteLocalForTesting?.isEnabled == true)
-    coordinator.switchTargetForTesting?.selectItem(withTitle: "release")
+    XCTAssertNotNil(coordinator.mergeStateForTesting?.feedback)
+    coordinator.mergeStateForTesting?.deleteLocalHead = false
+    coordinator.mergeStateForTesting?.deleteRemoteHead = true
+    coordinator.mergeStateForTesting?.switchesBranch = true
+    XCTAssertTrue(coordinator.mergeStateForTesting?.canDeleteLocalHead == true)
+    coordinator.mergeStateForTesting?.switchTarget = "release"
     coordinator.mergeFormDidChange()
-    coordinator.deleteLocalForTesting?.performClick(nil)
-    coordinator.submitButtonForTesting?.performClick(nil)
+    coordinator.mergeStateForTesting?.deleteLocalHead = true
+    coordinator.submitForTesting()
     try await waitForGitHubModal {
-      coordinator.submitButtonForTesting?.title == "Confirm Merge"
+      coordinator.mergeStateForTesting?.submitTitle == "Confirm Merge"
     }
-    coordinator.submitButtonForTesting?.performClick(nil)
+    coordinator.submitForTesting()
     let outcome = await task.value
     XCTAssertEqual(outcome, .succeeded)
     XCTAssertEqual(
@@ -649,6 +654,28 @@ final class GitHubPullRequestModalMergeHostedAppTests: XCTestCase {
 
 @MainActor
 final class GitHubPullRequestModalConfirmationHostedAppTests: XCTestCase {
+  func testFocusOriginCentersPresentationOverOriginWindow() {
+    let originWindow = NSWindow(
+      contentRect: NSRect(x: 300, y: 200, width: 800, height: 600),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    let responder = NSView(frame: .zero)
+    originWindow.contentView?.addSubview(responder)
+    originWindow.makeKeyAndOrderFront(nil)
+    let origin = GitPanelFocusOrigin(window: originWindow, responder: responder)
+    let panel = NSPanel(
+      contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+      styleMask: [.titled], backing: .buffered, defer: false)
+
+    XCTAssertTrue(origin.centerForPresentation(panel))
+    XCTAssertEqual(panel.frame.midX, originWindow.frame.midX, accuracy: 0.5)
+    XCTAssertEqual(panel.frame.midY, originWindow.frame.midY, accuracy: 0.5)
+
+    panel.close()
+    originWindow.close()
+    HostedAppKitFixtureLifetimePool.retain(panel)
+    HostedAppKitFixtureLifetimePool.retain(originWindow)
+  }
+
   func testCloseNotAppliedRetainsConfirmationAndShowsFeedback() async throws {
     var dispatchCount = 0
     let coordinator = GitHubModalCoordinator(dispatch: { _, _, _ in
@@ -668,18 +695,18 @@ final class GitHubPullRequestModalConfirmationHostedAppTests: XCTestCase {
             destructive: true)))
     }
     try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
-    coordinator.submitButtonForTesting?.performClick(nil)
-    try await waitForGitHubModal { coordinator.feedbackForTesting?.isHidden == false }
+    coordinator.submitForTesting()
+    try await waitForGitHubModal { coordinator.confirmationStateForTesting?.feedback != nil }
     XCTAssertTrue(coordinator.windowForTesting?.isVisible == true)
     XCTAssertEqual(
-      coordinator.feedbackForTesting?.stringValue,
+      coordinator.confirmationStateForTesting?.feedback,
       "The pull request close was not applied. "
         + "Close this dialog and reopen the action before trying again.")
-    XCTAssertFalse(coordinator.submitButtonForTesting?.isEnabled == true)
-    coordinator.submitButtonForTesting?.performClick(nil)
+    XCTAssertTrue(coordinator.confirmationStateForTesting?.isTerminal == true)
+    coordinator.submitForTesting()
     await Task.yield()
     XCTAssertEqual(dispatchCount, 1)
-    coordinator.cancelButtonForTesting?.performClick(nil)
+    coordinator.cancelForTesting()
     let outcome = await task.value
     XCTAssertEqual(outcome, .cancelled)
     coordinator.shutdown()
@@ -748,7 +775,7 @@ final class GitHubPullRequestModalConfirmationHostedAppTests: XCTestCase {
         origin: GitPanelFocusOrigin(window: originWindow, responder: responder))
     }
     try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
-    coordinator.submitButtonForTesting?.performClick(nil)
+    coordinator.submitForTesting()
     let outcome = await task.value
     XCTAssertEqual(outcome, .succeeded)
     XCTAssertEqual(confirmations, [.confirmed("one-use")])

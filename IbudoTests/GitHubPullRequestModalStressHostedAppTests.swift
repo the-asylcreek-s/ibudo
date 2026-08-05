@@ -19,7 +19,7 @@ final class GitHubPullRequestModalStressHostedAppTests: XCTestCase {
         await coordinator.presentCreate(createRequest("cancel-\(index)"))
       }
       try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
-      coordinator.cancelButtonForTesting?.performClick(nil)
+      coordinator.cancelForTesting()
       let cancelled = await createCancel.value
       XCTAssertEqual(cancelled, .cancelled)
 
@@ -27,10 +27,10 @@ final class GitHubPullRequestModalStressHostedAppTests: XCTestCase {
         await coordinator.presentCreate(createRequest("submit-\(index)"))
       }
       try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
-      coordinator.titleForTesting?.stringValue = "PR \(index)"
+      coordinator.createStateForTesting?.title = "PR \(index)"
       coordinator.createFormDidChange()
-      try await waitForGitHubModal { coordinator.submitButtonForTesting?.isEnabled == true }
-      coordinator.submitButtonForTesting?.performClick(nil)
+      try await waitForGitHubModal { coordinator.createStateForTesting?.canSubmit == true }
+      coordinator.submitForTesting()
       let created = await createSubmit.value
       XCTAssertEqual(created, .succeeded)
 
@@ -38,7 +38,7 @@ final class GitHubPullRequestModalStressHostedAppTests: XCTestCase {
         await coordinator.presentMerge(mergeRequest(index))
       }
       try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
-      coordinator.cancelButtonForTesting?.performClick(nil)
+      coordinator.cancelForTesting()
       let mergeCancelled = await mergeCancel.value
       XCTAssertEqual(mergeCancelled, .cancelled)
 
@@ -46,7 +46,7 @@ final class GitHubPullRequestModalStressHostedAppTests: XCTestCase {
         await coordinator.presentConfirmation(confirmationRequest(index))
       }
       try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
-      coordinator.submitButtonForTesting?.performClick(nil)
+      coordinator.submitForTesting()
       let confirmed = await confirmation.value
       XCTAssertEqual(confirmed, .succeeded)
     }

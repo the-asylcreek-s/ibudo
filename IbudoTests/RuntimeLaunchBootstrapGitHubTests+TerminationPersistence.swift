@@ -79,8 +79,11 @@ extension RuntimeLaunchBootstrapGitHubTests {
           context: Self.actionContext(prepared.context))),
       .succeeded)
     while production.modalCoordinator.windowForTesting == nil { await Task.yield() }
-    production.modalCoordinator.titleForTesting?.stringValue = "Exact title"
-    production.modalCoordinator.baseForTesting?.stringValue = "release"
+    production.modalCoordinator.createStateForTesting?.title = "Exact title"
+    production.modalCoordinator.createStateForTesting?.apply(
+      GitHubCreatePullRequestFormValue(
+        title: "Exact title", body: "", baseRefName: "release", draft: false,
+        remoteName: nil))
     production.modalCoordinator.createFormDidChange()
     for _ in 0..<20 { await Task.yield() }
 
@@ -412,7 +415,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       await first.gitHubOperationCoordinator.syncDisposition(for: repositoryID)
     XCTAssertEqual(blockedDisposition, .refusedActiveMutation)
     XCTAssertEqual(
-      first.gitHubProductionWorkflowCoordinator.modalCoordinator.feedbackForTesting?.stringValue,
+      first.gitHubProductionWorkflowCoordinator.modalCoordinator.createStateForTesting?.feedback,
       "Quit was cancelled because the GitHub operation could not be saved. Retry Quit after storage recovers."
     )
 

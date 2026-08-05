@@ -89,20 +89,9 @@ final class GitHubModalCoordinator: NSObject {
   private var mergeConfirmationPrompt: ActionConfirmationPrompt?
 
   var windowForTesting: NSPanel?
-  var titleForTesting: NSTextField?
-  var bodyForTesting: NSTextView?
-  var baseForTesting: NSTextField?
-  var draftForTesting: NSButton?
-  var remoteForTesting: NSPopUpButton?
-  var methodForTesting: NSPopUpButton?
-  var deleteLocalForTesting: NSButton?
-  var deleteRemoteForTesting: NSButton?
-  var switchForTesting: NSButton?
-  var switchTargetForTesting: NSPopUpButton?
-  var detailForTesting: NSTextField?
-  var feedbackForTesting: NSTextField?
-  var submitButtonForTesting: NSButton?
-  var cancelButtonForTesting: NSButton?
+  var createStateForTesting: GitHubCreatePullRequestFormState?
+  var mergeStateForTesting: GitHubMergePullRequestFormState?
+  var confirmationStateForTesting: GitHubPullRequestConfirmationFormState?
   var createFormValues: [String: GitHubCreatePullRequestFormValue] = [:]
   var retainedCreateValues: [String: GitHubCreatePullRequestFormValue] = [:]
   var mergeFormValues: [String: GitHubMergePullRequestFormValue] = [:]
@@ -211,10 +200,18 @@ final class GitHubModalCoordinator: NSObject {
   private func present(_ panel: NSPanel) async -> GitHubModalOutcome {
     windowForTesting = panel
     lifecycleEventsForTesting.append("begin")
-    panel.center()
+    let centeredOverOrigin =
+      if let origin, let context, origin.isValid(for: context) {
+        origin.centerForPresentation(panel)
+      } else {
+        false
+      }
+    if !centeredOverOrigin {
+      panel.center()
+    }
     panel.makeKeyAndOrderFront(nil)
     modalSession = NSApp.beginModalSession(for: panel)
-    panel.makeFirstResponder(titleForTesting ?? submitButtonForTesting)
+    createStateForTesting?.requestTitleFocus()
     applicationUpdateObserver = NotificationCenter.default.addObserver(
       forName: NSApplication.didUpdateNotification, object: NSApp, queue: .main
     ) { [weak self] _ in
@@ -303,12 +300,8 @@ final class GitHubModalCoordinator: NSObject {
         if self.mode == .merge {
           self.mergeConfirmationPrompt = prompt
           self.showFailure(prompt.message, retryAllowed: true)
-          self.submitButtonForTesting?.title = "Confirm Merge"
-          self.methodForTesting?.isEnabled = false
-          self.deleteLocalForTesting?.isEnabled = false
-          self.deleteRemoteForTesting?.isEnabled = false
-          self.switchForTesting?.isEnabled = false
-          self.switchTargetForTesting?.isEnabled = false
+          self.mergeStateForTesting?.submitTitle = "Confirm Merge"
+          self.mergeStateForTesting?.locksOptions = true
         } else {
           self.showFailure(prompt.message)
         }
@@ -399,26 +392,14 @@ final class GitHubModalCoordinator: NSObject {
   private func clearPresentationReferences() {
     clearSession()
     windowForTesting = nil
-    titleForTesting = nil
-    bodyForTesting = nil
-    baseForTesting = nil
-    draftForTesting = nil
-    remoteForTesting = nil
-    methodForTesting = nil
-    deleteLocalForTesting = nil
-    deleteRemoteForTesting = nil
-    switchForTesting = nil
-    switchTargetForTesting = nil
-    detailForTesting = nil
-    feedbackForTesting = nil
-    submitButtonForTesting = nil
-    cancelButtonForTesting = nil
+    createStateForTesting = nil
+    mergeStateForTesting = nil
+    confirmationStateForTesting = nil
   }
 
   private func clearCreateForm() {
     if let formID = createRequest?.formID { createFormValues.removeValue(forKey: formID) }
-    titleForTesting?.stringValue = ""
-    bodyForTesting?.string = ""
+    createStateForTesting?.clear()
   }
 
   private func clearRetainedCreateValue() {
@@ -432,7 +413,7 @@ final class GitHubModalCoordinator: NSObject {
     let generation = createValidationGeneration
     let value = createValue()
     createCanSubmit = false
-    submitButtonForTesting?.isEnabled = false
+    createStateForTesting?.canSubmit = false
     createValidationTask = Task { @MainActor [weak self] in
       let validation = await request.revalidate(value)
       guard let self, !Task.isCancelled,
@@ -440,60 +421,37 @@ final class GitHubModalCoordinator: NSObject {
         self.createRequest?.formID == request.formID
       else { return }
       self.createCanSubmit = validation.canSubmit
-      self.submitButtonForTesting?.title = validation.consequenceTitle
-      self.submitButtonForTesting?.isEnabled = validation.canSubmit
+      self.createStateForTesting?.submitTitle = validation.consequenceTitle
+      self.createStateForTesting?.canSubmit = validation.canSubmit
     }
   }
 
   @objc func mergeFormDidChange() {
-    guard let presentation = mergeRequest?.presentation else { return }
-    let switchSelected =
-      switchForTesting?.state == .on
-      && presentation.switchTargets.contains(
-        switchTargetForTesting?.titleOfSelectedItem ?? "")
-    switchTargetForTesting?.isEnabled = switchSelected
-    let localEnabled =
-      presentation.canDeleteLocalHead
-      && (!presentation.requiresSwitchForLocalDeletion || switchSelected)
-    deleteLocalForTesting?.isEnabled = localEnabled
-    if !localEnabled { deleteLocalForTesting?.state = .off }
-    submitButtonForTesting?.isEnabled =
-      !submissionIsTerminal
-      && presentation.isSubmissionEnabled
-      && mergeFormIsValid
+    mergeStateForTesting?.reconcile()
   }
 
   private var mergeFormIsValid: Bool {
-    guard let presentation = mergeRequest?.presentation else { return false }
-    let value = mergeValue()
-    if value.deleteLocalHead {
-      guard presentation.canDeleteLocalHead else { return false }
-      if presentation.requiresSwitchForLocalDeletion {
-        guard let target = value.switchTarget,
-          presentation.switchTargets.contains(target)
-        else { return false }
-      }
-    }
-    if value.deleteRemoteHead && !presentation.canDeleteRemoteHead { return false }
-    if let target = value.switchTarget,
-      !presentation.switchTargets.contains(target)
-    {
-      return false
-    }
-    return true
+    mergeStateForTesting?.canSubmit == true
   }
 
   private func showFailure(_ message: String, retryAllowed: Bool = true) {
-    feedbackForTesting?.stringValue = message
-    feedbackForTesting?.isHidden = false
+    switch mode {
+    case .create: createStateForTesting?.feedback = message
+    case .merge: mergeStateForTesting?.feedback = message
+    case .confirmation: confirmationStateForTesting?.feedback = message
+    case nil: break
+    }
     if !retryAllowed {
       submissionIsTerminal = true
       createValidationTask?.cancel()
       createValidationGeneration += 1
       createCanSubmit = false
+      createStateForTesting?.canSubmit = false
+      mergeStateForTesting?.isTerminal = true
+      confirmationStateForTesting?.isTerminal = true
     }
     setPending(false)
-    windowForTesting?.makeFirstResponder(titleForTesting ?? submitButtonForTesting)
+    createStateForTesting?.requestTitleFocus()
   }
 
   private func retryAllowed(for unavailable: ActionUnavailable) -> Bool {
@@ -515,34 +473,10 @@ final class GitHubModalCoordinator: NSObject {
   }
 
   private func setPending(_ pending: Bool) {
-    [titleForTesting, baseForTesting].forEach { $0?.isEnabled = !pending }
-    bodyForTesting?.isEditable = !pending
-    [draftForTesting, cancelButtonForTesting].forEach { $0?.isEnabled = !pending }
-    let modeAllowsSubmission =
-      switch mode {
-      case .create: createCanSubmit
-      case .merge: mergeRequest?.presentation.isSubmissionEnabled == true
-      case .confirmation: true
-      case nil: false
-      }
-    let submissionAllowed = !submissionIsTerminal && modeAllowsSubmission
-    submitButtonForTesting?.isEnabled = !pending && submissionAllowed
-    remoteForTesting?.isEnabled = !pending
-    methodForTesting?.isEnabled = !pending
-    if case .merge = mode {
-      deleteRemoteForTesting?.isEnabled =
-        !pending
-        && mergeRequest?.presentation.canDeleteRemoteHead == true
-      switchForTesting?.isEnabled =
-        !pending
-        && mergeRequest?.presentation.switchTargets.isEmpty == false
-      if pending {
-        deleteLocalForTesting?.isEnabled = false
-        switchTargetForTesting?.isEnabled = false
-      } else {
-        mergeFormDidChange()
-      }
-    }
+    createStateForTesting?.isPending = pending
+    mergeStateForTesting?.isPending = pending
+    confirmationStateForTesting?.isPending = pending
+    if !pending { mergeFormDidChange() }
   }
 
   func createFormValue(_ formID: String) -> GitHubCreatePullRequestFormValue? {
@@ -552,7 +486,7 @@ final class GitHubModalCoordinator: NSObject {
   func invalidateCreateValidation(formID: String) {
     guard createRequest?.formID == formID else { return }
     createCanSubmit = false
-    submitButtonForTesting?.isEnabled = false
+    createStateForTesting?.canSubmit = false
     createFormDidChange()
   }
 
