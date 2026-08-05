@@ -14,7 +14,8 @@ extension GitHubProductionWorkflowCoordinator {
     else { return Self.unavailable() }
     let formID = UUID().uuidString
     let origin = origin(for: context)
-    let remotes = createPresentationRemotes(invocation.authority)
+    let options = invocation.authority.createPresentationOptions
+    let remotes = createPresentationRemotes(options)
     let remoteNames: [String]
     if case .requiresPublishedHeadSelection = invocation.authority.createCapability {
       remoteNames = remotes.keys.sorted()
@@ -26,7 +27,7 @@ extension GitHubProductionWorkflowCoordinator {
       guard !Task.isCancelled, self.contextIsCurrent(context) else { return }
       self.createSessions[formID] = CreateSession(
         targetID: invocation.targetID, authority: invocation.authority,
-        remotes: remotes, validation: nil)
+        options: options, remotes: remotes, validation: nil)
       _ = await self.modalCoordinator.presentCreate(
         GitHubCreateModalRequest(
           targetID: invocation.targetID, formID: formID, context: context,
@@ -36,6 +37,13 @@ extension GitHubProductionWorkflowCoordinator {
             defaultBaseRefName: metadata.defaultBranch,
             remoteNames: remoteNames, selectedRemoteName: nil,
             consequenceTitle: remoteNames.isEmpty ? "Create PR" : "Select Remote"),
+          didPresent: { [weak self] in
+            self?.schedule { [weak self] in
+              await self?.refreshCreatePresentation(
+                formID: formID, targetID: invocation.targetID,
+                authority: invocation.authority, context: context)
+            }
+          },
           revalidate: { [weak self] form in
             guard let self else {
               return GitHubCreatePullRequestFormValidation(
@@ -43,7 +51,7 @@ extension GitHubProductionWorkflowCoordinator {
             }
             return await self.createValidation(
               formID: formID, targetID: invocation.targetID,
-              authority: invocation.authority, form: form, remotes: remotes)
+              authority: invocation.authority, form: form)
           }),
         origin: origin)
       if self.modalCoordinator.createFormValue(formID) == nil {
@@ -154,9 +162,9 @@ extension GitHubProductionWorkflowCoordinator {
   }
 
   private func createPresentationRemotes(
-    _ authority: GitHubWorkflowCoordinator.WorkflowAuthority
+    _ options: [String: GitHubWorkflowCoordinator.CreatePresentationOption]
   ) -> [String: GitHubCreateRemoteObservation] {
-    authority.createPresentationOptions.reduce(into: [:]) { result, element in
+    options.reduce(into: [:]) { result, element in
       let option = element.value
       if let remote = option.input.selectedRemote {
         result[element.key] = remote
@@ -169,6 +177,57 @@ extension GitHubProductionWorkflowCoordinator {
     }
   }
 
+  private func refreshCreatePresentationOptions(
+    _ authority: GitHubWorkflowCoordinator.WorkflowAuthority
+  ) async -> [String: GitHubWorkflowCoordinator.CreatePresentationOption] {
+    let capturedOptions = authority.createPresentationOptions
+    let remotes = createPresentationRemotes(capturedOptions)
+    let observer = createObserver(
+      root: authority.binding.localRepositoryID.root, remotes: remotes)
+    var refreshed: [String: GitHubWorkflowCoordinator.CreatePresentationOption] = [:]
+    for remoteName in capturedOptions.keys.sorted() {
+      guard let captured = capturedOptions[remoteName] else { continue }
+      let capture = GitHubCreateLocalCapture(
+        repositoryID: authority.binding.localRepositoryID,
+        contextGeneration: authority.binding.contextGeneration,
+        baseRepositoryID: authority.binding.repositoryID,
+        baseRefName: captured.input.baseRefName,
+        headRepositoryID: captured.input.headRepositoryID,
+        headFullRef: captured.input.headFullRef,
+        existingPullRequest: false,
+        selectedRemoteName: remoteName)
+      guard let input = try? await observer.observe(capture),
+        input.localFullRef == authority.localFullRef,
+        input.localHeadObjectID == authority.localHeadObjectID,
+        input.baseRepositoryID == authority.binding.repositoryID,
+        input.headRepositoryID == captured.input.headRepositoryID,
+        input.headFullRef == captured.input.headFullRef,
+        let liveHead = try? await service.createHeadObservation(
+          repository: input.headRepositoryID, fullRef: input.headFullRef),
+        case .authorized = GitHubCreatePolicy.authorize(input, liveHead: liveHead)
+      else { continue }
+      refreshed[remoteName] = .init(input: input, liveHead: liveHead)
+    }
+    return refreshed
+  }
+
+  private func refreshCreatePresentation(
+    formID: String, targetID: String,
+    authority: GitHubWorkflowCoordinator.WorkflowAuthority,
+    context: ActionContextSnapshot
+  ) async {
+    let options = await refreshCreatePresentationOptions(authority)
+    guard !Task.isCancelled, contextIsCurrent(context),
+      var session = createSessions[formID], session.targetID == targetID,
+      session.authority == authority
+    else { return }
+    session.options = options
+    session.remotes = createPresentationRemotes(options)
+    session.validation = nil
+    createSessions[formID] = session
+    modalCoordinator.revalidateCreate(formID: formID)
+  }
+
   private func remoteRepositoryID(name: String, root: String) async throws
     -> GitHubRepositoryID?
   {
@@ -179,26 +238,27 @@ extension GitHubProductionWorkflowCoordinator {
   private func createValidation(
     formID: String, targetID: String,
     authority: GitHubWorkflowCoordinator.WorkflowAuthority,
-    form: GitHubCreatePullRequestFormValue,
-    remotes: [String: GitHubCreateRemoteObservation]
+    form: GitHubCreatePullRequestFormValue
   ) async -> GitHubCreatePullRequestFormValidation {
     guard var session = createSessions[formID], session.targetID == targetID,
       session.authority == authority
     else { return .init(consequenceTitle: "Create PR", canSubmit: false) }
     session.validation = nil
     createSessions[formID] = session
-    guard let capture = createCapture(authority: authority, form: form, remotes: remotes)
+    guard
+      let capture = createCapture(
+        authority: authority, form: form, remotes: session.remotes)
     else {
       return .init(
-        consequenceTitle: remotes.isEmpty ? "Create PR" : "Select Remote",
+        consequenceTitle: session.remotes.isEmpty ? "Create PR" : "Select Remote",
         canSubmit: false)
     }
     do {
       let option: GitHubWorkflowCoordinator.CreatePresentationOption?
       if let remoteName = form.remoteName {
-        option = authority.createPresentationOptions[remoteName]
+        option = session.options[remoteName]
       } else if let remoteName = authority.publishedUpstream?.remoteName {
-        option = authority.createPresentationOptions[remoteName]
+        option = session.options[remoteName]
       } else {
         option = nil
       }

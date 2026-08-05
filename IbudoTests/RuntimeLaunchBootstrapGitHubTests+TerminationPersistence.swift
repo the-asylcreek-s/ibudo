@@ -11,7 +11,7 @@ import XCTest
 @testable import IbudoStorage
 
 extension RuntimeLaunchBootstrapGitHubTests {
-  func testProductionCreatePresentationAndTypingRunNoProcesses() async throws {
+  func testProductionCreatePresentationOpensBeforeRefreshingPublishedState() async throws {
     _ = NSApplication.shared
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -55,7 +55,9 @@ extension RuntimeLaunchBootstrapGitHubTests {
       createPresentationOptions: [
         "team": .init(input: input, liveHead: liveHead)
       ])
-    let gitRunner = GitHubPresentationCountingGitRunner()
+    let gitRunner = GitHubPresentationRefreshGitRunner(
+      fullRef: prepared.query.localFullRef,
+      objectID: prepared.query.localHeadObjectID)
     let production = GitHubProductionWorkflowCoordinator(
       commandRunner: runner, gitRunner: gitRunner,
       operationQueue: runtime.gitOperationQueue,
@@ -71,23 +73,35 @@ extension RuntimeLaunchBootstrapGitHubTests {
           targetID: prepared.targetID, authority: authority,
           context: Self.actionContext(prepared.context))),
       .succeeded)
-    while production.modalCoordinator.windowForTesting == nil { await Task.yield() }
-    production.modalCoordinator.createStateForTesting?.title = "Exact title"
+    while await gitRunner.requestCount() == 0 { await Task.yield() }
+    XCTAssertNotNil(production.modalCoordinator.windowForTesting)
     production.modalCoordinator.createStateForTesting?.apply(
       GitHubCreatePullRequestFormValue(
         title: "Exact title", body: "", baseRefName: "release", draft: false,
         remoteName: "team"))
     production.modalCoordinator.createFormDidChange()
-    for _ in 0..<20 { await Task.yield() }
+    while production.modalCoordinator.createStateForTesting?.submitTitle
+      != "Publish & Create PR"
+    {
+      await Task.yield()
+    }
+    await gitRunner.resumeRefresh()
+    while production.modalCoordinator.createStateForTesting?.submitTitle != "Create PR" {
+      await Task.yield()
+    }
 
     XCTAssertTrue(production.modalCoordinator.createStateForTesting?.canSubmit == true)
-    XCTAssertEqual(
-      production.modalCoordinator.createStateForTesting?.submitTitle,
-      "Publish & Create PR")
-    let githubRequests = await runner.requestCount()
-    let gitRequests = await gitRunner.requestCount()
-    XCTAssertEqual(githubRequests, githubBaseline)
-    XCTAssertEqual(gitRequests, 0)
+    let githubAfterRefresh = await runner.requestCount()
+    let gitAfterRefresh = await gitRunner.requestCount()
+    XCTAssertGreaterThan(githubAfterRefresh, githubBaseline)
+    XCTAssertGreaterThan(gitAfterRefresh, 1)
+    production.modalCoordinator.createStateForTesting?.title = "Updated title"
+    production.modalCoordinator.createFormDidChange()
+    for _ in 0..<20 { await Task.yield() }
+    let githubAfterTyping = await runner.requestCount()
+    let gitAfterTyping = await gitRunner.requestCount()
+    XCTAssertEqual(githubAfterTyping, githubAfterRefresh)
+    XCTAssertEqual(gitAfterTyping, gitAfterRefresh)
     production.modalCoordinator.cancelForTesting()
     while !production.presentationTasks.isEmpty { await Task.yield() }
   }
@@ -769,6 +783,15 @@ private actor GitHubProductionModalTerminationRunner: GitHubCommandRunning {
       return GitHubCommandResult(stdout: Data(output.utf8), stderr: Data(), exitCode: 0)
     }
     if request.arguments.starts(with: ["api", "graphql"]) {
+      if let input = request.standardInput.flatMap({ String(data: $0, encoding: .utf8) }),
+        input.contains("qualifiedName")
+      {
+        let output = """
+          {"data":{"repository":{"owner":{"__typename":"User","login":"owner"},
+          "ref":{"target":{"oid":"\(String(repeating: "b", count: 40))"}}}}}
+          """
+        return GitHubCommandResult(stdout: Data(output.utf8), stderr: Data(), exitCode: 0)
+      }
       let output = """
         {"data":{"repository":{"pullRequest":{"baseRefName":"main",
         "viewerCanEnableAutoMerge":true,"mergeQueue":null,
@@ -790,16 +813,45 @@ private actor GitHubProductionModalTerminationRunner: GitHubCommandRunning {
   }
 }
 
-private actor GitHubPresentationCountingGitRunner: GitCommandRunning {
+private actor GitHubPresentationRefreshGitRunner: GitCommandRunning {
+  let fullRef: String
+  let objectID: GitObjectID
   private var requests = 0
+  private var refreshContinuation: CheckedContinuation<Void, Never>?
+  private var refreshIsPaused = true
+
+  init(fullRef: String, objectID: GitObjectID) {
+    self.fullRef = fullRef
+    self.objectID = objectID
+  }
 
   func requestCount() -> Int { requests }
 
+  func resumeRefresh() {
+    refreshIsPaused = false
+    refreshContinuation?.resume()
+    refreshContinuation = nil
+  }
+
   func run(_ request: GitCommandRequest) async -> GitCommandResult {
     requests += 1
-    return GitCommandResult(
-      stdout: Data(), stderr: Data("unexpected \(request.arguments)".utf8),
-      exitCode: 1, commandSummary: "unexpected", didStart: true)
+    if refreshIsPaused {
+      await withCheckedContinuation { refreshContinuation = $0 }
+    }
+    switch request.arguments {
+    case ["symbolic-ref", "--quiet", "HEAD"]:
+      return .succeeded(stdout: Data(fullRef.utf8), stderr: Data())
+    case ["rev-parse", "--verify", "HEAD"]:
+      return .succeeded(stdout: Data(objectID.rawValue.utf8), stderr: Data())
+    case ["rev-parse", "--symbolic-full-name", "@{upstream}"]:
+      return .failed(exitCode: 128, stdout: Data(), stderr: Data())
+    case ["rev-parse", "--verify", "refs/remotes/team/main"]:
+      return .succeeded(stdout: Data(objectID.rawValue.utf8), stderr: Data())
+    default:
+      return .failed(
+        exitCode: 1, stdout: Data(),
+        stderr: Data("unexpected \(request.arguments)".utf8))
+    }
   }
 }
 

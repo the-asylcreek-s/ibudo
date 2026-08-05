@@ -14,6 +14,7 @@ struct GitHubCreateModalRequest: Sendable {
   let formID: String
   let context: ActionContextSnapshot
   let presentation: GitHubCreatePullRequestFormPresentation
+  let didPresent: @MainActor @Sendable () -> Void
   let revalidate:
     @MainActor @Sendable (
       GitHubCreatePullRequestFormValue
@@ -22,6 +23,7 @@ struct GitHubCreateModalRequest: Sendable {
   init(
     targetID: String, formID: String, context: ActionContextSnapshot,
     presentation: GitHubCreatePullRequestFormPresentation,
+    didPresent: @escaping @MainActor @Sendable () -> Void = {},
     revalidate:
       @escaping @MainActor @Sendable (
         GitHubCreatePullRequestFormValue
@@ -34,6 +36,7 @@ struct GitHubCreateModalRequest: Sendable {
     self.formID = formID
     self.context = context
     self.presentation = presentation
+    self.didPresent = didPresent
     self.revalidate = revalidate
   }
 }
@@ -122,6 +125,7 @@ final class GitHubModalCoordinator: NSObject {
       applyCreateValue(retained)
       createFormDidChange()
     }
+    Task { @MainActor in request.didPresent() }
     return await present(panel)
   }
 
@@ -161,6 +165,11 @@ final class GitHubModalCoordinator: NSObject {
     clearRetainedCreateValue()
     clearCreateForm()
     finish(.invalidated)
+  }
+
+  func revalidateCreate(formID: String) {
+    guard createRequest?.formID == formID else { return }
+    createFormDidChange()
   }
 
   func invalidateIfNeeded() {
