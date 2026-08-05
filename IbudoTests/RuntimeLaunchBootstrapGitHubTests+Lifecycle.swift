@@ -137,6 +137,82 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertTrue(panel.mutationEligibleIDs.contains(summary.id))
   }
 
+  func testConfirmationPromptFormatsCloseAndOptionalCheckoutNotice() throws {
+    let localRepositoryID = GitRepositoryID(root: "/repo")
+    let repositoryID = try GitHubRepositoryID(
+      host: "github.com", nameWithOwner: "owner/repository")
+    let headRepositoryID = try GitHubRepositoryID(
+      host: "github.com", nameWithOwner: "fork/repository")
+    let summary = try GitHubPullRequestSummary(
+      id: GitHubPullRequestID(repositoryID: repositoryID, number: 12),
+      title: "Structured confirmation", state: .open, isDraft: false,
+      baseRefName: "release", headRefName: "topic",
+      headObjectID: try GitObjectID(String(repeating: "d", count: 40)),
+      headRepositoryID: headRepositoryID, crossRepository: .yes,
+      mergeability: .mergeable, mergeState: .clean,
+      url: URL(string: "https://github.com/owner/repository/pull/12")!,
+      updatedAt: Date())
+    let presentation = try GitHubPullRequestPresentationIdentity(
+      summary: summary, acceptedTargetID: "target", contextGeneration: 1)
+    let authority = GitHubWorkflowCoordinator.WorkflowAuthority(
+      binding: try GitHubRepositoryBinding(
+        localRepositoryID: localRepositoryID, repositoryID: repositoryID,
+        contextGeneration: 1),
+      currentQuery: nil, pullRequest: summary, createCapability: nil)
+    let checkoutContext = GitHubCheckoutLiveContext(
+      presentation: presentation, localRepositoryID: localRepositoryID,
+      localFullRef: "refs/heads/main",
+      localHeadObjectID: try GitObjectID(String(repeating: "b", count: 40)),
+      workingTreeDirty: true)
+    let dirtyCheckout = GitHubWorkflowCoordinator.confirmationPrompt(
+      id: "dirty", authority: authority, consequence: .checkout,
+      authorization: .checkout(
+        GitHubCheckoutAuthorization(
+          context: checkoutContext, confirmationID: GitHubConfirmationID())))
+    XCTAssertEqual(
+      dirtyCheckout.message,
+      """
+      Repo: github.com/owner/repository
+      Number: #12
+      Title: Structured confirmation
+      Notice: Git may refuse because the working tree has local changes.
+      """)
+
+    let cleanCheckout = GitHubWorkflowCoordinator.confirmationPrompt(
+      id: "clean", authority: authority, consequence: .checkout,
+      authorization: .checkout(
+        GitHubCheckoutAuthorization(
+          context: GitHubCheckoutLiveContext(
+            presentation: presentation, localRepositoryID: localRepositoryID,
+            localFullRef: "refs/heads/main",
+            localHeadObjectID: checkoutContext.localHeadObjectID,
+            workingTreeDirty: false),
+          confirmationID: GitHubConfirmationID())))
+    XCTAssertEqual(
+      cleanCheckout.message,
+      """
+      Repo: github.com/owner/repository
+      Number: #12
+      Title: Structured confirmation
+      """)
+
+    let close = GitHubWorkflowCoordinator.confirmationPrompt(
+      id: "close", authority: authority, consequence: .close,
+      authorization: .close(
+        GitHubWorkflowCoordinator.WorkflowCloseAuthorization(
+          binding: GitHubCloseConfirmationBinding(presentation: presentation),
+          confirmationID: GitHubConfirmationID())))
+    XCTAssertEqual(
+      close.message,
+      """
+      Repo: github.com/owner/repository
+      Number: #12
+      Title: Structured confirmation
+      Base: release
+      Head: github.com/fork/repository:topic
+      """)
+  }
+
   func testCheckoutAndCloseUseTargetBoundOneUseConfirmations() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -186,9 +262,14 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let checkoutPresentation = await runtime.gitHubWorkflowCoordinator.checkoutPullRequest(
       targetID: targetID, confirmation: .none)
     let checkoutPrompt = try Self.confirmationPrompt(checkoutPresentation)
-    XCTAssertTrue(checkoutPrompt.message.contains("Close-bound title"))
-    XCTAssertTrue(checkoutPrompt.message.contains("#12"))
-    XCTAssertTrue(checkoutPrompt.message.contains("refs/heads/main"))
+    XCTAssertEqual(
+      checkoutPrompt.message,
+      """
+      Repo: github.com/owner/repository
+      Number: #12
+      Title: Close-bound title
+      Notice: Git may refuse because the working tree has local changes.
+      """)
     XCTAssertEqual(probe.presentations.map(\.consequence), [.checkout])
     XCTAssertEqual(probe.mutationActionIDs, [])
     XCTAssertEqual(
@@ -216,8 +297,13 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let closePrompt = try Self.confirmationPrompt(closePresentation)
     XCTAssertEqual(
       closePrompt.message,
-      "Close github.com/owner/repository pull request #12 \"Close-bound title\". Base: release. Head: github.com/fork/repository:topic @ \(headObjectID.rawValue). Consequence: Close this pull request."
-    )
+      """
+      Repo: github.com/owner/repository
+      Number: #12
+      Title: Close-bound title
+      Base: release
+      Head: github.com/fork/repository:topic
+      """)
 
     let deletedHeadObjectID = try GitObjectID(String(repeating: "e", count: 40))
     let deletedSummary = try GitHubPullRequestSummary(
@@ -240,8 +326,13 @@ extension RuntimeLaunchBootstrapGitHubTests {
           confirmationID: GitHubConfirmationID())))
     XCTAssertEqual(
       deletedPrompt.message,
-      "Close github.com/owner/repository pull request #12 \"Deleted-fork title\". Base: release. Head: deleted fork:orphan @ \(deletedHeadObjectID.rawValue). Consequence: Close this pull request."
-    )
+      """
+      Repo: github.com/owner/repository
+      Number: #12
+      Title: Deleted-fork title
+      Base: release
+      Head: deleted fork:orphan
+      """)
     let confirmedClose = await runtime.gitHubWorkflowCoordinator.closePullRequest(
       targetID: targetID, confirmation: .confirmed(closePrompt.id))
     XCTAssertEqual(

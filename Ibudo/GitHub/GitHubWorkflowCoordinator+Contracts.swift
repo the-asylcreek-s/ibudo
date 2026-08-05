@@ -313,18 +313,24 @@ extension GitHubWorkflowCoordinator {
     id: String, authority: WorkflowAuthority, consequence: ConfirmationConsequence,
     authorization: WorkflowMutationAuthorization
   ) -> ActionConfirmationPrompt {
-    let summary = authority.pullRequest
-    let localRef: String?
-    if case .checkout(let checkout) = authorization {
-      localRef = checkout.context.localFullRef
-    } else {
-      localRef = nil
-    }
     if consequence == .checkout {
+      guard case .checkout(let checkout) = authorization else {
+        preconditionFailure("Unexpected checkout confirmation")
+      }
+      let presentation = checkout.context.presentation
+      let repository =
+        "\(presentation.pullRequestID.repositoryID.host)/\(presentation.pullRequestID.repositoryID.nameWithOwner)"
+      var lines = [
+        "Repo: \(repository)",
+        "Number: #\(presentation.pullRequestID.number)",
+        "Title: \(presentation.title)",
+      ]
+      if checkout.context.workingTreeDirty {
+        lines.append("Notice: Git may refuse because the working tree has local changes.")
+      }
       return ActionConfirmationPrompt(
         id: id, title: "Checkout Pull Request",
-        message:
-          "Checkout #\(summary?.id.number ?? 0) \(summary?.title ?? "") from \(localRef ?? "the current branch"). Git may refuse because the working tree has local changes.",
+        message: lines.joined(separator: "\n"),
         destructive: true)
     }
     let presentation: GitHubPullRequestPresentationIdentity
@@ -334,9 +340,22 @@ extension GitHubWorkflowCoordinator {
     switch authorization {
     case .close(let close):
       presentation = close.binding.presentation
-      title = "Close Pull Request"
-      messageLead = "Close"
-      consequenceDescription = "Close this pull request."
+      let repository =
+        "\(presentation.pullRequestID.repositoryID.host)/\(presentation.pullRequestID.repositoryID.nameWithOwner)"
+      let headRepository =
+        presentation.headRepositoryID.map {
+          "\($0.host)/\($0.nameWithOwner)"
+        } ?? "deleted fork"
+      return ActionConfirmationPrompt(
+        id: id, title: "Close Pull Request",
+        message: [
+          "Repo: \(repository)",
+          "Number: #\(presentation.pullRequestID.number)",
+          "Title: \(presentation.title)",
+          "Base: \(presentation.baseRefName)",
+          "Head: \(headRepository):\(presentation.headRefName)",
+        ].joined(separator: "\n"),
+        destructive: true)
     case .merge(let merge):
       presentation = merge.binding.presentation
       title = "Confirm Merge"
