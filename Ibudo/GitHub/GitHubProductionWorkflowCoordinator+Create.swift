@@ -17,10 +17,19 @@ extension GitHubProductionWorkflowCoordinator {
     let options = invocation.authority.createPresentationOptions
     let remotes = createPresentationRemotes(options)
     let remoteNames: [String]
+    let selectedRemoteName: String?
     if case .requiresPublishedHeadSelection = invocation.authority.createCapability {
-      remoteNames = remotes.keys.sorted()
+      let availableRemoteNames = remotes.keys.sorted()
+      if availableRemoteNames.count == 1 {
+        remoteNames = []
+        selectedRemoteName = availableRemoteNames[0]
+      } else {
+        remoteNames = availableRemoteNames
+        selectedRemoteName = nil
+      }
     } else {
       remoteNames = []
+      selectedRemoteName = nil
     }
     schedule { [weak self] in
       guard let self else { return }
@@ -35,8 +44,10 @@ extension GitHubProductionWorkflowCoordinator {
             repositoryTitle: metadata.repositoryID.nameWithOwner,
             headTitle: self.createHeadTitle(invocation.authority),
             defaultBaseRefName: metadata.defaultBranch,
-            remoteNames: remoteNames, selectedRemoteName: nil,
-            consequenceTitle: remoteNames.isEmpty ? "Create PR" : "Select Remote"),
+            remoteNames: remoteNames, selectedRemoteName: selectedRemoteName,
+            consequenceTitle: selectedRemoteName == nil
+              ? (remoteNames.isEmpty ? "Create PR" : "Select Remote")
+              : "Publish & Create PR"),
           didPresent: { [weak self] in
             self?.schedule { [weak self] in
               await self?.refreshCreatePresentation(

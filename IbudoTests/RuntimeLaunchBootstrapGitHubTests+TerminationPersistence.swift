@@ -11,7 +11,7 @@ import XCTest
 @testable import IbudoStorage
 
 extension RuntimeLaunchBootstrapGitHubTests {
-  func testProductionCreatePresentationOpensBeforeRefreshingPublishedState() async throws {
+  func testProductionCreatePresentationOpensBeforeRefreshAndSelectsOnlyRemote() async throws {
     _ = NSApplication.shared
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -75,10 +75,13 @@ extension RuntimeLaunchBootstrapGitHubTests {
       .succeeded)
     while await gitRunner.requestCount() == 0 { await Task.yield() }
     XCTAssertNotNil(production.modalCoordinator.windowForTesting)
-    production.modalCoordinator.createStateForTesting?.apply(
-      GitHubCreatePullRequestFormValue(
-        title: "Exact title", body: "", baseRefName: "release", draft: false,
-        remoteName: "team"))
+    XCTAssertEqual(production.modalCoordinator.createStateForTesting?.remoteName, "team")
+    XCTAssertEqual(
+      production.modalCoordinator.createStateForTesting?.presentation.remoteNames, [])
+    production.modalCoordinator.createStateForTesting?.title = "Exact title"
+    if production.modalCoordinator.createStateForTesting?.remoteName == nil {
+      production.modalCoordinator.createStateForTesting?.remoteName = "team"
+    }
     production.modalCoordinator.createFormDidChange()
     while production.modalCoordinator.createStateForTesting?.submitTitle
       != "Publish & Create PR"
