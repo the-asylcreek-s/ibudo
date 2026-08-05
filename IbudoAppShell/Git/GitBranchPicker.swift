@@ -93,7 +93,7 @@ public final class GitPanelFocusOrigin {
     return context.focusedWindowID == String(window.windowNumber)
   }
 
-  var windowForPresentation: NSWindow? {
+  public var windowForPresentation: NSWindow? {
     window
   }
 

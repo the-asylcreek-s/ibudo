@@ -20,6 +20,16 @@ extension RuntimeLaunchBootstrapGitHubTests {
       database: StorageTestFixture.migratedDatabase(), directory: directory, runner: runner)
     await runtime.reconcileGitFocusedRepoRuntime()
     let context = try resolvedContext(in: runtime)
+    let actionContext = Self.actionContext(context)
+    let originWindow = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    let originResponder = NSView(frame: .zero)
+    originWindow.contentView?.addSubview(originResponder)
+    originWindow.makeKeyAndOrderFront(nil)
+    _ = originWindow.makeFirstResponder(originResponder)
+    AppShellRouteContextProvider.registerActionContext(for: originWindow) { actionContext }
+    defer { originWindow.close() }
     let repositoryID = try GitHubRepositoryID(
       host: "github.com", nameWithOwner: "owner/repository")
     let prepared = try await prepareAuthority(
@@ -71,7 +81,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       production.openCreate(
         .init(
           targetID: prepared.targetID, authority: authority,
-          context: Self.actionContext(prepared.context))),
+          context: actionContext)),
       .succeeded)
     while await gitRunner.requestCount() == 0 { await Task.yield() }
     XCTAssertNotNil(production.modalCoordinator.windowForTesting)

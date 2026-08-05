@@ -79,6 +79,7 @@ final class GitHubModalCoordinator: NSObject {
   private var pendingOutcome: GitHubModalOutcome?
   private var isRunningModalSession = false
   private var modalSessionTimer: Timer?
+  private weak var sheetParentWindow: NSWindow?
   private var clearsPresentationReferencesOnCompletion = false
   private var origin: GitPanelFocusOrigin?
   private var applicationUpdateObserver: NSObjectProtocol?
@@ -115,6 +116,10 @@ final class GitHubModalCoordinator: NSObject {
   func presentCreate(
     _ request: GitHubCreateModalRequest, origin: GitPanelFocusOrigin? = nil
   ) async -> GitHubModalOutcome {
+    guard
+      let parentWindow = origin?.windowForPresentation ?? NSApp.keyWindow ?? NSApp.mainWindow
+        ?? NSApp.windows.first(where: \.isVisible)
+    else { return .cancelled }
     guard begin(targetID: request.targetID, context: request.context, origin: origin) else {
       return .cancelled
     }
@@ -125,8 +130,7 @@ final class GitHubModalCoordinator: NSObject {
       applyCreateValue(retained)
       createFormDidChange()
     }
-    Task { @MainActor in request.didPresent() }
-    return await present(panel)
+    return await presentCreateSheet(panel, parentWindow: parentWindow, request: request)
   }
 
   func presentMerge(
@@ -234,6 +238,25 @@ final class GitHubModalCoordinator: NSObject {
       self.modalSessionTimer = timer
       RunLoop.main.add(timer, forMode: .common)
       self.driveModalSession()
+    }
+  }
+
+  private func presentCreateSheet(
+    _ panel: NSPanel, parentWindow: NSWindow, request: GitHubCreateModalRequest
+  ) async -> GitHubModalOutcome {
+    windowForTesting = panel
+    sheetParentWindow = parentWindow
+    lifecycleEventsForTesting.append("begin")
+    createStateForTesting?.requestTitleFocus()
+    applicationUpdateObserver = NotificationCenter.default.addObserver(
+      forName: NSApplication.didUpdateNotification, object: NSApp, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.invalidateIfNeeded() }
+    }
+    return await withCheckedContinuation { continuation in
+      self.continuation = continuation
+      parentWindow.beginSheet(panel)
+      Task { @MainActor in request.didPresent() }
     }
   }
 
@@ -368,6 +391,11 @@ final class GitHubModalCoordinator: NSObject {
       lifecycleEventsForTesting.append("end")
       NSApp.endModalSession(modalSession)
       self.modalSession = nil
+    }
+    if let sheetParentWindow, let windowForTesting {
+      lifecycleEventsForTesting.append("end")
+      sheetParentWindow.endSheet(windowForTesting)
+      self.sheetParentWindow = nil
     }
     if let windowForTesting {
       lifecycleEventsForTesting.append("orderOut")
