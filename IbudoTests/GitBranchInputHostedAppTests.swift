@@ -10,7 +10,7 @@ import XCTest
 
 @MainActor
 final class GitBranchInputHostedAppTests: XCTestCase {
-  func testRenameModalOwnsKeyWindowFocusPrefillAndExactSubmission() async throws {
+  func testRenameSheetOwnsFocusPrefillAndExactSubmission() async throws {
     _ = NSApplication.shared
     var requests: [(ActionRequest, ActionContextSnapshot)] = []
     var restored: [ActionContextSnapshot] = []
@@ -37,7 +37,8 @@ final class GitBranchInputHostedAppTests: XCTestCase {
     }
 
     try await waitUntil { coordinator.windowForTesting?.isVisible == true }
-    XCTAssertEqual(NSApp.modalWindow, coordinator.windowForTesting)
+    XCTAssertNotNil(coordinator.windowForTesting?.sheetParent)
+    XCTAssertNil(NSApp.modalWindow)
     XCTAssertEqual(coordinator.inputForTesting?.stringValue, "main")
     XCTAssertTrue(
       coordinator.windowForTesting?.firstResponder === coordinator.inputForTesting?.currentEditor()

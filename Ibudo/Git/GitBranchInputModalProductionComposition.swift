@@ -1,3 +1,4 @@
+import AppKit
 import IbudoAppShell
 import IbudoCommands
 import IbudoDiagnostics
@@ -16,22 +17,27 @@ func scheduleGitBranchInputModalPresentation(
       presentation: presentation,
       origin: claim == nil ? .panel : .palette
     )
+    let parentWindow: NSWindow?
     let focusCompletion: (@MainActor () -> Void)?
     if let claim {
+      parentWindow = NSApp.keyWindow ?? NSApp.mainWindow
       focusCompletion = {
         _ = commandPaletteController.finishTransferredFocus(claim)
       }
     } else if let origin = takeGitBranchPanelFocusOrigin(
       context: presentation.capturedContext
     ) {
+      parentWindow = origin.windowForPresentation
       focusCompletion = {
         _ = origin.restore()
       }
     } else {
+      parentWindow = nil
       focusCompletion = nil
     }
     let outcome = await coordinator.present(
       request,
+      parentWindow: parentWindow,
       focusCompletion: focusCompletion
     )
     if outcome != .succeeded {

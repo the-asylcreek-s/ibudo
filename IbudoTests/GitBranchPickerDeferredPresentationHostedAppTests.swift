@@ -63,11 +63,12 @@ final class GitBranchPickerDeferredPresentationHostedAppTests: XCTestCase {
     XCTAssertEqual(dispatchCount, 1)
     XCTAssertEqual(coordinator.requestForTesting?.context.focusedWindowID, "main-window")
     coordinator.cancelForTesting()
+    try await waitUntil { coordinator.windowForTesting?.sheetParent == nil }
     HostedAppKitFixtureLifetimePool.retain(coordinator)
     HostedAppKitFixtureLifetimePool.retain(originWindow)
     HostedAppKitFixtureLifetimePool.retain(pickerWindow)
-    pickerWindow.close()
-    originWindow.close()
+    pickerWindow.orderOut(nil)
+    originWindow.orderOut(nil)
   }
 
   func testMainWindowPresentationCancelsWhenOriginIsReplaced() async throws {

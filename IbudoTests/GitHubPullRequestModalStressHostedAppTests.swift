@@ -8,7 +8,7 @@ import XCTest
 
 @MainActor
 final class GitHubPullRequestModalStressHostedAppTests: XCTestCase {
-  func testRepeatedSequentialModalSessionsEndBeforeRetiringPanels() async throws {
+  func testRepeatedSequentialSheetsEndBeforeRetiringPanels() async throws {
     _ = NSApplication.shared
     let coordinator = GitHubModalCoordinator(dispatch: { request, _, _ in
       .succeeded(ActionDispatchReceipt(actionID: request.id))

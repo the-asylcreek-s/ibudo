@@ -104,9 +104,8 @@ final class GitBranchInputModalCoordinator: NSObject {
   private let isValid: @MainActor (GitBranchInputModalRequest) -> Bool
   private var request: GitBranchInputModalRequest?
   private var continuation: CheckedContinuation<GitBranchInputModalOutcome, Never>?
-  private var modalSession: NSApplication.ModalSession?
   private var pendingOutcome: GitBranchInputModalOutcome?
-  private var isRunningModalSession = false
+  private weak var sheetParentWindow: NSWindow?
   private var clearsPresentationReferencesOnCompletion = false
   private var focusCompletion: (@MainActor () -> Void)?
   private var applicationUpdateObserver: NSObjectProtocol?
@@ -130,6 +129,7 @@ final class GitBranchInputModalCoordinator: NSObject {
 
   func present(
     _ request: GitBranchInputModalRequest,
+    parentWindow: NSWindow? = nil,
     focusCompletion: (@MainActor () -> Void)? = nil
   ) async -> GitBranchInputModalOutcome {
     guard continuation == nil else {
@@ -140,15 +140,19 @@ final class GitBranchInputModalCoordinator: NSObject {
       focusCompletion?()
       return .invalidated
     }
+    guard
+      let parentWindow = parentWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
+        ?? NSApp.windows.first(where: \.isVisible)
+    else {
+      focusCompletion?()
+      return .cancelled
+    }
     self.request = request
     requestForTesting = request
     self.focusCompletion = focusCompletion
     let panel = makePanel(request)
     windowForTesting = panel
-    panel.center()
-    panel.makeKeyAndOrderFront(nil)
-    modalSession = NSApp.beginModalSession(for: panel)
-    panel.makeFirstResponder(inputForTesting)
+    sheetParentWindow = parentWindow
     applicationUpdateObserver = NotificationCenter.default.addObserver(
       forName: NSApplication.didUpdateNotification,
       object: NSApp,
@@ -160,9 +164,12 @@ final class GitBranchInputModalCoordinator: NSObject {
     }
     return await withCheckedContinuation { continuation in
       self.continuation = continuation
-      Task { @MainActor [weak self] in
-        self?.driveModalSession()
+      parentWindow.beginSheet(panel) { [weak self] _ in
+        MainActor.assumeIsolated {
+          self?.sheetDidEnd()
+        }
       }
+      panel.makeFirstResponder(inputForTesting)
     }
   }
 
@@ -225,33 +232,17 @@ final class GitBranchInputModalCoordinator: NSObject {
   private func finish(_ outcome: GitBranchInputModalOutcome) {
     guard continuation != nil, request != nil, pendingOutcome == nil else { return }
     pendingOutcome = outcome
-    if isRunningModalSession {
-      NSApp.stopModal(withCode: .stop)
+    if let sheetParentWindow, let windowForTesting {
+      sheetParentWindow.endSheet(windowForTesting)
     } else {
+      windowForTesting?.orderOut(nil)
       complete(outcome)
     }
   }
 
-  private func driveModalSession() {
-    guard
-      continuation != nil,
-      pendingOutcome == nil,
-      let modalSession
-    else {
-      return
-    }
-    isRunningModalSession = true
-    let response = NSApp.runModalSession(modalSession)
-    isRunningModalSession = false
-    if let pendingOutcome {
-      complete(pendingOutcome)
-    } else if response == .continue {
-      Task { @MainActor [weak self] in
-        self?.driveModalSession()
-      }
-    } else {
-      complete(.cancelled)
-    }
+  private func sheetDidEnd() {
+    sheetParentWindow = nil
+    complete(pendingOutcome ?? .cancelled)
   }
 
   private func complete(_ outcome: GitBranchInputModalOutcome) {
@@ -263,11 +254,6 @@ final class GitBranchInputModalCoordinator: NSObject {
       NotificationCenter.default.removeObserver(applicationUpdateObserver)
       self.applicationUpdateObserver = nil
     }
-    if let modalSession {
-      NSApp.endModalSession(modalSession)
-      self.modalSession = nil
-    }
-    windowForTesting?.orderOut(nil)
     if let focusCompletion {
       self.focusCompletion = nil
       focusCompletion()
@@ -326,6 +312,7 @@ final class GitBranchInputModalCoordinator: NSObject {
     input.frame = NSRect(x: 24, y: 105, width: 372, height: 26)
     input.target = self
     input.action = #selector(submit)
+    input.cell?.sendsActionOnEndEditing = false
     input.setAccessibilityLabel("Branch name")
     content.addSubview(input)
     inputForTesting = input

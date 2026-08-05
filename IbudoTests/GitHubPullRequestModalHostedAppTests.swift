@@ -70,6 +70,71 @@ final class GitHubPullRequestModalHostedAppTests: XCTestCase {
     HostedAppKitFixtureLifetimePool.retain(originWindow)
   }
 
+  func testMergeAndConfirmationUseSheetsAndConfirmationAcceptsSeparatedCancelClick()
+    async throws
+  {
+    _ = NSApplication.shared
+    let originWindow = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    let originResponder = NSView(frame: .zero)
+    originWindow.contentView?.addSubview(originResponder)
+    originWindow.makeKeyAndOrderFront(nil)
+    _ = originWindow.makeFirstResponder(originResponder)
+    let origin = GitPanelFocusOrigin(window: originWindow, responder: originResponder)
+    let coordinator = GitHubModalCoordinator(dispatch: { request, _, _ in
+      .succeeded(ActionDispatchReceipt(actionID: request.id))
+    })
+
+    let merge = Task {
+      await coordinator.presentMerge(
+        GitHubMergeModalRequest(
+          targetID: "merge", formID: "merge-form", context: githubModalContext(),
+          presentation: GitHubMergePullRequestFormPresentation(
+            targetTitle: "#7 Exact title", baseTitle: "main", headTitle: "topic",
+            allowedMethods: [.squash], selectedMethod: .squash)),
+        origin: origin)
+    }
+    try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
+    let mergeSheet = try XCTUnwrap(coordinator.windowForTesting)
+    XCTAssertTrue(originWindow.attachedSheet === mergeSheet)
+    XCTAssertNil(NSApp.modalWindow)
+    coordinator.cancelForTesting()
+    let mergeOutcome = await merge.value
+    XCTAssertEqual(mergeOutcome, .cancelled)
+
+    originWindow.makeKeyAndOrderFront(nil)
+    let confirmation = Task {
+      await coordinator.presentConfirmation(
+        GitHubConfirmationModalRequest(
+          actionID: "github.close_pull_request", targetID: "close",
+          context: githubModalContext(),
+          prompt: ActionConfirmationPrompt(
+            id: "close", title: "Close Pull Request", message: "Close #7.",
+            destructive: true)),
+        origin: origin)
+    }
+    try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
+    let confirmationSheet = try XCTUnwrap(coordinator.windowForTesting)
+    XCTAssertTrue(originWindow.attachedSheet === confirmationSheet)
+    XCTAssertNil(NSApp.modalWindow)
+    var confirmationTimedOut = false
+    postSeparatedGitHubModalClick(at: NSPoint(x: 395, y: 20), in: confirmationSheet)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+      guard confirmationSheet.isVisible else { return }
+      confirmationTimedOut = true
+      coordinator.cancelForTesting()
+    }
+    let confirmationOutcome = await confirmation.value
+    XCTAssertEqual(confirmationOutcome, .cancelled)
+    XCTAssertFalse(confirmationTimedOut)
+
+    coordinator.shutdown()
+    originWindow.close()
+    HostedAppKitFixtureLifetimePool.retain(coordinator)
+    HostedAppKitFixtureLifetimePool.retain(originWindow)
+  }
+
   func testCreateRequiresExplicitRemoteSelectionAndRevalidatesLabel() async throws {
     let coordinator = GitHubModalCoordinator(dispatch: { request, _, _ in
       .succeeded(ActionDispatchReceipt(actionID: request.id))
@@ -878,4 +943,14 @@ private func postGitHubModalMouseEvent(
       eventNumber: 1, clickCount: 1, pressure: 1)
   else { return }
   NSApp.postEvent(event, atStart: false)
+}
+
+@MainActor
+private func postSeparatedGitHubModalClick(at location: NSPoint, in window: NSWindow) {
+  DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+    postGitHubModalMouseEvent(.leftMouseDown, at: location, in: window)
+  }
+  DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+    postGitHubModalMouseEvent(.leftMouseUp, at: location, in: window)
+  }
 }

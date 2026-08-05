@@ -75,10 +75,6 @@ final class GitHubModalCoordinator: NSObject {
   private var targetID: String?
   private var context: ActionContextSnapshot?
   private var continuation: CheckedContinuation<GitHubModalOutcome, Never>?
-  private var modalSession: NSApplication.ModalSession?
-  private var pendingOutcome: GitHubModalOutcome?
-  private var isRunningModalSession = false
-  private var modalSessionTimer: Timer?
   private weak var sheetParentWindow: NSWindow?
   private var clearsPresentationReferencesOnCompletion = false
   private var origin: GitPanelFocusOrigin?
@@ -116,10 +112,7 @@ final class GitHubModalCoordinator: NSObject {
   func presentCreate(
     _ request: GitHubCreateModalRequest, origin: GitPanelFocusOrigin? = nil
   ) async -> GitHubModalOutcome {
-    guard
-      let parentWindow = origin?.windowForPresentation ?? NSApp.keyWindow ?? NSApp.mainWindow
-        ?? NSApp.windows.first(where: \.isVisible)
-    else { return .cancelled }
+    guard let parentWindow = presentationWindow(origin: origin) else { return .cancelled }
     guard begin(targetID: request.targetID, context: request.context, origin: origin) else {
       return .cancelled
     }
@@ -130,29 +123,33 @@ final class GitHubModalCoordinator: NSObject {
       applyCreateValue(retained)
       createFormDidChange()
     }
-    return await presentCreateSheet(panel, parentWindow: parentWindow, request: request)
+    return await presentSheet(panel, parentWindow: parentWindow) {
+      request.didPresent()
+    }
   }
 
   func presentMerge(
     _ request: GitHubMergeModalRequest, origin: GitPanelFocusOrigin? = nil
   ) async -> GitHubModalOutcome {
+    guard let parentWindow = presentationWindow(origin: origin) else { return .cancelled }
     guard begin(targetID: request.targetID, context: request.context, origin: origin) else {
       return .cancelled
     }
     mode = .merge
     mergeRequest = request
-    return await present(makeMergePanel(request))
+    return await presentSheet(makeMergePanel(request), parentWindow: parentWindow)
   }
 
   func presentConfirmation(
     _ request: GitHubConfirmationModalRequest, origin: GitPanelFocusOrigin? = nil
   ) async -> GitHubModalOutcome {
+    guard let parentWindow = presentationWindow(origin: origin) else { return .cancelled }
     guard begin(targetID: request.targetID, context: request.context, origin: origin) else {
       return .cancelled
     }
     mode = .confirmation
     confirmationRequest = request
-    return await present(makeConfirmationPanel(request))
+    return await presentSheet(makeConfirmationPanel(request), parentWindow: parentWindow)
   }
 
   func submitForTesting() { submit() }
@@ -210,39 +207,15 @@ final class GitHubModalCoordinator: NSObject {
     return true
   }
 
-  private func present(_ panel: NSPanel) async -> GitHubModalOutcome {
-    windowForTesting = panel
-    lifecycleEventsForTesting.append("begin")
-    let centeredOverOrigin =
-      if let origin, let context, origin.isValid(for: context) {
-        origin.centerForPresentation(panel)
-      } else {
-        false
-      }
-    if !centeredOverOrigin {
-      panel.center()
-    }
-    panel.makeKeyAndOrderFront(nil)
-    modalSession = NSApp.beginModalSession(for: panel)
-    createStateForTesting?.requestTitleFocus()
-    applicationUpdateObserver = NotificationCenter.default.addObserver(
-      forName: NSApplication.didUpdateNotification, object: NSApp, queue: .main
-    ) { [weak self] _ in
-      MainActor.assumeIsolated { self?.invalidateIfNeeded() }
-    }
-    return await withCheckedContinuation { continuation in
-      self.continuation = continuation
-      let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-        MainActor.assumeIsolated { self?.driveModalSession() }
-      }
-      self.modalSessionTimer = timer
-      RunLoop.main.add(timer, forMode: .common)
-      self.driveModalSession()
-    }
+  private func presentationWindow(origin: GitPanelFocusOrigin?) -> NSWindow? {
+    origin?.windowForPresentation ?? NSApp.keyWindow ?? NSApp.mainWindow
+      ?? NSApp.windows.first(where: \.isVisible)
   }
 
-  private func presentCreateSheet(
-    _ panel: NSPanel, parentWindow: NSWindow, request: GitHubCreateModalRequest
+  private func presentSheet(
+    _ panel: NSPanel,
+    parentWindow: NSWindow,
+    didPresent: (@MainActor () -> Void)? = nil
   ) async -> GitHubModalOutcome {
     windowForTesting = panel
     sheetParentWindow = parentWindow
@@ -256,7 +229,9 @@ final class GitHubModalCoordinator: NSObject {
     return await withCheckedContinuation { continuation in
       self.continuation = continuation
       parentWindow.beginSheet(panel)
-      Task { @MainActor in request.didPresent() }
+      if let didPresent {
+        Task { @MainActor in didPresent() }
+      }
     }
   }
 
@@ -355,42 +330,16 @@ final class GitHubModalCoordinator: NSObject {
   }
 
   private func finish(_ outcome: GitHubModalOutcome) {
-    guard continuation != nil, pendingOutcome == nil else { return }
-    pendingOutcome = outcome
-    if isRunningModalSession {
-      lifecycleEventsForTesting.append("stop")
-      NSApp.stopModal(withCode: .stop)
-    } else {
-      complete(outcome)
-    }
-  }
-
-  private func driveModalSession() {
-    guard continuation != nil, pendingOutcome == nil, let modalSession else { return }
-    isRunningModalSession = true
-    let response = NSApp.runModalSession(modalSession)
-    isRunningModalSession = false
-    if let pendingOutcome {
-      complete(pendingOutcome)
-    } else if response != .continue {
-      complete(.cancelled)
-    }
+    guard continuation != nil else { return }
+    complete(outcome)
   }
 
   private func complete(_ outcome: GitHubModalOutcome) {
     guard let continuation, let context else { return }
     self.continuation = nil
-    pendingOutcome = nil
-    modalSessionTimer?.invalidate()
-    modalSessionTimer = nil
     if let applicationUpdateObserver {
       NotificationCenter.default.removeObserver(applicationUpdateObserver)
       self.applicationUpdateObserver = nil
-    }
-    if let modalSession {
-      lifecycleEventsForTesting.append("end")
-      NSApp.endModalSession(modalSession)
-      self.modalSession = nil
     }
     if let sheetParentWindow, let windowForTesting {
       lifecycleEventsForTesting.append("end")
