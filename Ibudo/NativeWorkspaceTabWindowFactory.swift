@@ -243,6 +243,7 @@ func nativeGitHubPullRequestsProjection(
   let createEligible =
     repository.map {
       gitHubRuntimeAuthorityIsFresh($0.metadata)
+        && gitHubRuntimeAuthorityIsFresh($0.current)
         && !mutationsBlocked
     } ?? false
   return GitPanelPullRequestsProjection(

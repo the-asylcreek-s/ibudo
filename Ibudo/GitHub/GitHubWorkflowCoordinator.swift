@@ -431,6 +431,9 @@ final class GitHubWorkflowCoordinator {
         repositoryID: binding.repositoryID, selection: model.selectedList,
         generation: target.contextGeneration)
     else { return }
+    await captureCreatePresentationState(
+      targetID: targetID, target: target,
+      repositoryID: binding.repositoryID)
     if model.lists[model.selectedList]?.freshness != .fresh
       || model.lists[model.selectedList]?.refreshState != .accepted
     {
@@ -526,13 +529,19 @@ final class GitHubWorkflowCoordinator {
       guard Self.accepted(repository.metadata, runtimeRequired: true) else { return nil }
       if let query = target.currentQuery {
         guard Self.accepted(repository.current, runtimeRequired: true),
-          repository.current.value != nil, repository.current.value! == nil
+          repository.current.value != nil
         else { return nil }
+        let createCapability: CreateCapability =
+          if repository.current.value.flatMap({ $0 }) == nil {
+            .confirmedNoCurrent(
+              query, selectedRemote: nil, liveHead: nil)
+          } else {
+            .requiresSelectedBaseValidation(query)
+          }
         return workflowAuthority(
           target: target, repository: repository, binding: binding,
           currentQuery: query, pullRequest: nil,
-          createCapability: .confirmedNoCurrent(
-            query, selectedRemote: nil, liveHead: nil))
+          createCapability: createCapability)
       }
       guard target.publishedUpstream == nil,
         let localFullRef = target.localFullRef,
@@ -594,6 +603,9 @@ final class GitHubWorkflowCoordinator {
         return nil
       }
       guard repository.current.value != nil else { return nil }
+      return authority
+    }
+    if case .requiresSelectedBaseValidation = authority.createCapability {
       return authority
     }
     guard case .requiresPublishedHeadSelection = authority.createCapability else { return nil }

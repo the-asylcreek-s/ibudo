@@ -54,6 +54,9 @@ extension GitHubWorkflowCoordinator {
         await self.repositoryStore.refreshOpenChecks(
           binding: binding, selection: selection)
       }
+      await captureCreatePresentationState(
+        targetID: targetID, target: preparedTarget,
+        repositoryID: binding.repositoryID)
       await reproject(targetID: targetID)
       guard isCurrentRepositoryTarget(targetID, target: preparedTarget) else {
         finishActivity(

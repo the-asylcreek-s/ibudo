@@ -60,6 +60,7 @@ actor GitHubSyncOrderProbe {
 actor GitHubCurrentQueryProbe {
   private var captured: GitHubCurrentBranchQueryIdentity?
   private var result: GitHubPullRequestSummary?
+  private var reads = 0
 
   func record(_ query: GitHubCurrentBranchQueryIdentity) {
     captured = query
@@ -71,11 +72,16 @@ actor GitHubCurrentQueryProbe {
 
   func read(_ query: GitHubCurrentBranchQueryIdentity) -> GitHubPullRequestSummary? {
     captured = query
+    reads += 1
     return result
   }
 
   func setResult(_ result: GitHubPullRequestSummary?) {
     self.result = result
+  }
+
+  func readCount() -> Int {
+    reads
   }
 }
 

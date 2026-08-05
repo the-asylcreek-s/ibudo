@@ -96,9 +96,19 @@ extension GitHubProductionWorkflowCoordinator {
           invocation.authority, domains: [.branch, .status, .history],
           operationID: "github-create-\(invocation.targetID)")
       },
-      refreshApplied: { [weak self] _ in
-        await self?.runtimeProvider()?.gitHubWorkflowCoordinator
-          .refreshMutationProjections(invocation.authority)
+      refreshApplied: { [weak self] authorization in
+        guard let self else { return }
+        if authorization.publishPlan.requiresPush {
+          await self.refreshLocal(
+            invocation.authority, domains: [.branch, .status, .history],
+            operationID: "github-create-applied-\(invocation.targetID)")
+        }
+        let head = switch authorization.publishPlan {
+        case .none(let head), .push(_, let head), .publish(_, let head): head
+        }
+        await self.runtimeProvider()?.gitHubWorkflowCoordinator
+          .refreshMutationProjections(
+            invocation.authority, appliedCreateHead: head)
       })
     await invocation.publishOperationState()
     let result = await create.submit(
@@ -219,7 +229,7 @@ extension GitHubProductionWorkflowCoordinator {
       else { return .init(consequenceTitle: "Create PR", canSubmit: false) }
       guard var session = createSessions[formID], session.targetID == targetID,
         session.authority == authority,
-        modalCoordinator.createFormValue(formID) == form
+        modalCoordinator.activeCreateFormValue(formID) == form
       else { return .init(consequenceTitle: "Create PR", canSubmit: false) }
       session.validation = CreateValidation(
         form: form, capture: capture, authorization: authorization)

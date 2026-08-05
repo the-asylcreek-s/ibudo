@@ -483,6 +483,11 @@ final class GitHubModalCoordinator: NSObject {
     createFormValues[formID]
   }
 
+  func activeCreateFormValue(_ formID: String) -> GitHubCreatePullRequestFormValue? {
+    guard createRequest?.formID == formID else { return nil }
+    return createValue()
+  }
+
   func invalidateCreateValidation(formID: String) {
     guard createRequest?.formID == formID else { return }
     createCanSubmit = false

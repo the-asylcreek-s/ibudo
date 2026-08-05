@@ -22,7 +22,7 @@ extension GitHubWorkflowCoordinator {
   }
 
   func capturePresentationState(
-    targetID _: String, target: Target, repository: GitHubResolvedRepository
+    targetID: String, target: Target, repository: GitHubResolvedRepository
   ) async {
     mergeAuthorities = mergeAuthorities.filter { $0.key.repositoryID != repository.id }
     let model = await repositoryStore.model(for: target.localRepositoryID)
@@ -38,9 +38,17 @@ extension GitHubWorkflowCoordinator {
         }
       }
     }
-    guard let model, let fullRef = target.localFullRef,
-      let localHead = target.localHeadObjectID, let metadata = model.metadata.value,
-      let currentResult = model.current.value, currentResult == nil
+    await captureCreatePresentationState(
+      targetID: targetID, target: target, repositoryID: repository.id)
+  }
+
+  func captureCreatePresentationState(
+    targetID: String, target: Target, repositoryID: GitHubRepositoryID
+  ) async {
+    guard isCurrentRepositoryTarget(targetID, target: target),
+      let model = await repositoryStore.model(for: target.localRepositoryID),
+      let fullRef = target.localFullRef,
+      let localHead = target.localHeadObjectID, let metadata = model.metadata.value
     else {
       createPresentationOptions[target.localRepositoryID] = [:]
       return
@@ -48,7 +56,7 @@ extension GitHubWorkflowCoordinator {
     let remotes =
       (try? await trackedRead {
         try await self.resolveCreateRemotes(
-          target.localRepositoryID, fullRef, repository.id.host)
+          target.localRepositoryID, fullRef, repositoryID.host)
       }) ?? [:]
     let divergence = branchDivergence[target.workspaceTabID] ?? (0, 0)
     var options: [String: CreatePresentationOption] = [:]
@@ -75,7 +83,7 @@ extension GitHubWorkflowCoordinator {
         let input = try? GitHubCreatePolicyInput(
           localRepositoryID: target.localRepositoryID,
           contextGeneration: target.contextGeneration, localFullRef: fullRef,
-          localHeadObjectID: localHead, baseRepositoryID: repository.id,
+          localHeadObjectID: localHead, baseRepositoryID: repositoryID,
           baseRefName: metadata.defaultBranch, headRepositoryID: remote.repositoryID,
           headFullRef: fullRef, existingPullRequest: false, upstream: upstream,
           selectedRemote: upstream == nil ? remote : nil)

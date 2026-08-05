@@ -24,14 +24,9 @@ extension RuntimeLaunchBootstrapGitHubTests {
       host: "github.com", nameWithOwner: "owner/repository")
     let prepared = try await prepareAuthority(
       runtime: runtime, context: context, repositoryID: repositoryID, current: nil)
-    let remoteObjectID = try XCTUnwrap(prepared.query.head.objectID)
     let remote = GitHubCreateRemoteObservation(
       remoteName: "team", repositoryID: repositoryID,
-      remoteTrackingFullRef: "refs/remotes/team/main", objectID: remoteObjectID)
-    let upstream = GitHubCreateUpstreamObservation(
-      remoteName: remote.remoteName, repositoryID: repositoryID,
-      remoteTrackingFullRef: remote.remoteTrackingFullRef,
-      objectID: remoteObjectID, ahead: 1, behind: 0)
+      remoteTrackingFullRef: "refs/remotes/team/main", objectID: nil)
     let input = try GitHubCreatePolicyInput(
       localRepositoryID: prepared.binding.localRepositoryID,
       contextGeneration: prepared.binding.contextGeneration,
@@ -39,15 +34,16 @@ extension RuntimeLaunchBootstrapGitHubTests {
       localHeadObjectID: prepared.query.localHeadObjectID,
       baseRepositoryID: repositoryID, baseRefName: "main",
       headRepositoryID: repositoryID, headFullRef: prepared.query.head.fullRef,
-      existingPullRequest: false, upstream: upstream, selectedRemote: nil)
+      existingPullRequest: false, upstream: nil, selectedRemote: remote)
     let liveHead = try GitHubCreateHeadObservation(
       repositoryID: repositoryID, fullRef: prepared.query.head.fullRef,
-      objectID: remoteObjectID, ownerKind: .user, ownerLogin: "owner")
+      objectID: nil, ownerKind: .user, ownerLogin: "owner")
     let authority = GitHubWorkflowCoordinator.WorkflowAuthority(
-      binding: prepared.binding, currentQuery: prepared.query,
+      binding: prepared.binding, currentQuery: nil,
       pullRequest: nil,
-      createCapability: .confirmedNoCurrent(
-        prepared.query, selectedRemote: nil, liveHead: nil),
+      createCapability: .requiresPublishedHeadSelection(
+        localFullRef: prepared.query.localFullRef,
+        localHeadObjectID: prepared.query.localHeadObjectID),
       metadata: try GitHubRepositoryMetadata(
         repositoryID: repositoryID,
         url: URL(string: "https://github.com/owner/repository")!,
@@ -55,10 +51,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       workspaceTabID: prepared.context.workspaceTabID,
       localFullRef: prepared.query.localFullRef,
       localHeadObjectID: prepared.query.localHeadObjectID,
-      publishedUpstream: try GitHubPublishedUpstream(
-        remoteName: "team", remoteTrackingFullRef: "refs/remotes/team/main",
-        headFullRef: prepared.query.head.fullRef,
-        remoteTrackingObjectID: remoteObjectID),
+      publishedUpstream: nil,
       createPresentationOptions: [
         "team": .init(input: input, liveHead: liveHead)
       ])
@@ -83,10 +76,14 @@ extension RuntimeLaunchBootstrapGitHubTests {
     production.modalCoordinator.createStateForTesting?.apply(
       GitHubCreatePullRequestFormValue(
         title: "Exact title", body: "", baseRefName: "release", draft: false,
-        remoteName: nil))
+        remoteName: "team"))
     production.modalCoordinator.createFormDidChange()
     for _ in 0..<20 { await Task.yield() }
 
+    XCTAssertTrue(production.modalCoordinator.createStateForTesting?.canSubmit == true)
+    XCTAssertEqual(
+      production.modalCoordinator.createStateForTesting?.submitTitle,
+      "Publish & Create PR")
     let githubRequests = await runner.requestCount()
     let gitRequests = await gitRunner.requestCount()
     XCTAssertEqual(githubRequests, githubBaseline)

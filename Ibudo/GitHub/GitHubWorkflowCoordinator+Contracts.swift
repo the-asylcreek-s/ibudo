@@ -89,6 +89,7 @@ extension GitHubWorkflowCoordinator {
       GitHubCurrentBranchQueryIdentity,
       selectedRemote: GitHubCreateRemoteObservation?,
       liveHead: GitHubCreateHeadObservation?)
+    case requiresSelectedBaseValidation(GitHubCurrentBranchQueryIdentity)
   }
 
   struct WorkflowAuthority: Equatable, Sendable {
