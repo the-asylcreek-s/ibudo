@@ -264,7 +264,7 @@ extension GitPanelViewTests {
     XCTAssertTrue(model.isRefreshing)
   }
 
-  func testStaleAuthorityAndFailedChecksNeverExposePassingOrMutations() throws {
+  func testStaleAuthorityKeepsStateValidRowActionsWithoutShowingPassingChecks() throws {
     let summary = try gitHubSummary(number: 12, title: "Retained", checks: .passing)
     let checks = try gitHubChecks(.passing)
     let model = GitPanelPullRequestModel(
@@ -272,16 +272,25 @@ extension GitPanelViewTests {
         access: .ready, repositoryTargetID: "repo", currentTargetID: "current",
         rowTargetIDs: [summary.id: "row"], selectedFilter: .open,
         current: .stale(summary), list: .failedRetaining([summary]),
-        checks: [summary.id: checks], staleCheckIDs: [summary.id],
-        mutationEligibleIDs: [], mergeEligibleIDs: []),
+        checks: [summary.id: checks], staleCheckIDs: [summary.id]),
       isAttached: true)
 
     XCTAssertEqual(model.currentMessage, "Showing cached current pull request data.")
     XCTAssertEqual(model.listMessage, "Pull request refresh failed. Showing retained data.")
     XCTAssertEqual(model.current?.checkStatus, .unknown)
     XCTAssertNil(model.current?.checkStatusTitle)
-    XCTAssertEqual(model.current?.actionIDs, ["github.open_pull_request"])
-    XCTAssertEqual(model.rows.first?.actionIDs, ["github.open_pull_request"])
+    XCTAssertEqual(
+      model.current?.actionIDs,
+      [
+        "github.open_pull_request", "github.close_pull_request",
+        "github.open_merge_pull_request_modal",
+      ])
+    XCTAssertEqual(
+      model.rows.first?.actionIDs,
+      [
+        "github.open_pull_request", "github.close_pull_request",
+        "github.open_merge_pull_request_modal",
+      ])
   }
 
   func testDetachedBranchNeverOffersCreate() {

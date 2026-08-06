@@ -23,6 +23,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
       },
       [
         "github.refresh_pull_requests",
+        "github.select_pull_request_list",
         "github.open_create_pull_request_modal",
         "github.create_pull_request",
         "github.open_pull_request",
@@ -104,11 +105,13 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let probe = GitHubWorkflowHookProbe()
+    let runner = GitHubProductionReconciliationRunner()
     let runtime = try makeRuntime(
       defaultTerminalCWD: directory.path,
       gitFocusedRepoResolver: { path, _ in
         .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
       },
+      githubCommandRunner: runner,
       githubWorkflowExecutorFactory: { _, _ in probe })
     await runtime.reconcileGitFocusedRepoRuntime()
     let focusedContext = try resolvedContext(in: runtime)
@@ -121,25 +124,21 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     let createRequests: [ActionRequest] = [
       ActionRequest(
         id: "github.open_create_pull_request_modal",
-        payload: ["target_id": .string(prepared.targetID)]),
-      ActionRequest(
-        id: "github.create_pull_request",
-        payload: ["target_id": .string(prepared.targetID), "form_id": .string("form")]),
+        payload: ["target_id": .string(prepared.targetID)])
     ]
     for request in createRequests {
       try await dispatch(request, context: Self.actionContext(prepared.context), runtime: runtime)
     }
 
-    try await acceptCurrent(summary, prepared: prepared, runtime: runtime)
-    _ = runtime.gitHubWorkflowCoordinator.captureLocalContext(prepared.context)
+    try await acceptCurrentAndVisibleList(summary, prepared: prepared, runtime: runtime)
+    await runtime.gitHubWorkflowCoordinator.reproject(targetID: prepared.targetID)
     let projected = await waitUntilGitContext {
       runtime.gitFocusedRepoRuntimeStore.model(for: prepared.context.workspaceTabID)?
-        .gitHubProjection.currentPullRequestTargetID != nil
+        .gitHubProjection.pullRequestTargetIDs[summary.id] != nil
     }
     XCTAssertTrue(projected)
-    let pullRequestTargetID = try XCTUnwrap(
-      runtime.gitFocusedRepoRuntimeStore.model(for: prepared.context.workspaceTabID)?
-        .gitHubProjection.currentPullRequestTargetID)
+    let pullRequestTargetID = try projectedPullRequestTargetID(
+      summary, runtime: runtime, tabID: prepared.context.workspaceTabID)
     let pullRequestRequests: [ActionRequest] = [
       ActionRequest(
         id: "github.checkout_pull_request",
@@ -183,12 +182,11 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
       probe.authorities.prefix(2).map(\.publishedUpstream?.remoteName), ["team", "team"])
     let activity = try runtime.activityEventStore.recent(
       limit: 10, filter: ActivityEventFilter(category: .github))
-    XCTAssertEqual(activity.count, 4)
+    XCTAssertEqual(activity.count, 3)
     XCTAssertEqual(
       Set(activity.map(\.draft.actionID)),
       Set(
         [
-          "github.create_pull_request",
           "github.checkout_pull_request",
           "github.close_pull_request",
           "github.merge_pull_request",
@@ -200,16 +198,15 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
       })
 
     let closed = try Self.pullRequest(repositoryID: repositoryID, state: .closed)
-    try await acceptCurrent(closed, prepared: prepared, runtime: runtime)
-    _ = runtime.gitHubWorkflowCoordinator.captureLocalContext(prepared.context)
+    try await acceptCurrentAndVisibleList(closed, prepared: prepared, runtime: runtime)
+    await runtime.gitHubWorkflowCoordinator.reproject(targetID: prepared.targetID)
     let closedProjected = await waitUntilGitContext {
       runtime.gitFocusedRepoRuntimeStore.model(for: prepared.context.workspaceTabID)?
         .gitHubProjection.repository?.current.value??.state == .closed
     }
     XCTAssertTrue(closedProjected)
-    let closedTargetID = try XCTUnwrap(
-      runtime.gitFocusedRepoRuntimeStore.model(for: prepared.context.workspaceTabID)?
-        .gitHubProjection.currentPullRequestTargetID)
+    let closedTargetID = try projectedPullRequestTargetID(
+      closed, runtime: runtime, tabID: prepared.context.workspaceTabID)
     XCTAssertEqual(
       runtime.gitHubWorkflowCoordinator.availability(
         ActionRequest(
@@ -235,8 +232,8 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
 
     let deletedFork = try Self.pullRequest(
       repositoryID: repositoryID, includeHeadRepository: false)
-    try await acceptCurrent(deletedFork, prepared: prepared, runtime: runtime)
-    _ = runtime.gitHubWorkflowCoordinator.captureLocalContext(prepared.context)
+    try await acceptCurrentAndVisibleList(deletedFork, prepared: prepared, runtime: runtime)
+    await runtime.gitHubWorkflowCoordinator.reproject(targetID: prepared.targetID)
     let deletedForkProjected = await waitUntilGitContext {
       guard
         let projection = runtime.gitFocusedRepoRuntimeStore.model(
@@ -244,12 +241,11 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
       else { return false }
       return projection.repository?.current.value??.state == .open
         && projection.repository?.current.value??.headRepositoryID == nil
-        && projection.currentPullRequestTargetID != closedTargetID
+        && projection.pullRequestTargetIDs[deletedFork.id] != closedTargetID
     }
     XCTAssertTrue(deletedForkProjected)
-    let deletedForkTargetID = try XCTUnwrap(
-      runtime.gitFocusedRepoRuntimeStore.model(for: prepared.context.workspaceTabID)?
-        .gitHubProjection.currentPullRequestTargetID)
+    let deletedForkTargetID = try projectedPullRequestTargetID(
+      deletedFork, runtime: runtime, tabID: prepared.context.workspaceTabID)
     XCTAssertEqual(
       runtime.gitHubWorkflowCoordinator.availability(
         ActionRequest(
@@ -827,9 +823,9 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
       return XCTFail("Expected injected repository resolution failure")
     }
     let order = await syncOrder.snapshot()
-    let releasedOwnership = await operationCoordinator.ownership(for: repositoryID)
-    XCTAssertEqual(order, ["reconcile", "resolve"])
-    XCTAssertNil(releasedOwnership)
+    let retainedOwnership = await operationCoordinator.ownership(for: repositoryID)
+    XCTAssertEqual(order, [])
+    XCTAssertEqual(retainedOwnership?.state, .unresolved)
   }
 
   func prepareAuthority(
@@ -880,15 +876,12 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
         defaultBranch: "main"),
       for: metadataToken, source: .runtime)
     XCTAssertTrue(metadataAccepted)
-    try await acceptCurrent(current, prepared: prepared, runtime: runtime)
-    let projectedTargetID = runtime.gitHubWorkflowCoordinator.captureLocalContext(attached)
-    let projected = await runtime.gitHubWorkflowCoordinator.waitUntilTargetReady(
-      projectedTargetID)
-    XCTAssertTrue(projected)
+    try await acceptCurrentAndVisibleList(current, prepared: prepared, runtime: runtime)
+    await runtime.gitHubWorkflowCoordinator.reproject(targetID: prepared.targetID)
     return prepared
   }
 
-  private func acceptCurrent(
+  private func acceptCurrentAndVisibleList(
     _ current: GitHubPullRequestSummary?, prepared: GitHubPreparedAuthority,
     runtime: IbudoRuntime
   ) async throws {
@@ -898,6 +891,23 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     let accepted = await runtime.gitHubRepositoryStore.acceptCurrent(
       current, for: token, source: .runtime)
     XCTAssertTrue(accepted)
+    let listQuery = try GitHubPullRequestListQuery(
+      repositoryID: prepared.binding.repositoryID, filter: .open,
+      generation: prepared.context.contextGeneration)
+    let capturedListToken = await runtime.gitHubRepositoryStore.beginListRead(
+      binding: prepared.binding, query: listQuery)
+    let listToken = try XCTUnwrap(capturedListToken)
+    let listAccepted = await runtime.gitHubRepositoryStore.acceptList(
+      current.map { [$0] } ?? [], for: listToken, source: .runtime)
+    XCTAssertTrue(listAccepted)
+  }
+
+  func projectedPullRequestTargetID(
+    _ summary: GitHubPullRequestSummary, runtime: IbudoRuntime, tabID: WorkspaceTabID
+  ) throws -> String {
+    try XCTUnwrap(
+      runtime.gitFocusedRepoRuntimeStore.model(for: tabID)?
+        .gitHubProjection.pullRequestTargetIDs[summary.id])
   }
 
   private func dispatch(

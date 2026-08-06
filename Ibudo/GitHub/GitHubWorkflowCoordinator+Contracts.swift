@@ -388,19 +388,17 @@ extension GitHubWorkflowCoordinator {
       destructive: true)
   }
 
-  static func acceptedPullRequest(
-    target: Target, repository: GitHubRepositoryModel, runtimeRequired: Bool
+  static func projectedPullRequest(
+    target: Target, repository: GitHubRepositoryModel
   ) -> GitHubPullRequestSummary? {
     switch target.slice {
     case .repository:
       return nil
     case .current:
-      guard accepted(repository.current, runtimeRequired: runtimeRequired) else { return nil }
       return repository.current.value ?? nil
     case .list(let selection):
       guard repository.selectedList == selection,
-        let projection = repository.lists[selection],
-        accepted(projection, runtimeRequired: runtimeRequired)
+        let projection = repository.lists[selection]
       else { return nil }
       return projection.value?.first(where: { $0.id == target.pullRequest?.id })
     }

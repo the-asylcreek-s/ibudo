@@ -48,8 +48,6 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
   public let checks: [GitHubPullRequestID: GitHubCheckSummary]
   public let staleCheckIDs: Set<GitHubPullRequestID>
   public let failedCheckIDs: Set<GitHubPullRequestID>
-  public let mutationEligibleIDs: Set<GitHubPullRequestID>
-  public let mergeEligibleIDs: Set<GitHubPullRequestID>
   public let createEligible: Bool
   public let requiresRemoteSelection: Bool
   public let operationOwnership: GitHubOperationOwnership?
@@ -68,8 +66,6 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
     checks: [GitHubPullRequestID: GitHubCheckSummary] = [:],
     staleCheckIDs: Set<GitHubPullRequestID> = [],
     failedCheckIDs: Set<GitHubPullRequestID> = [],
-    mutationEligibleIDs: Set<GitHubPullRequestID>? = nil,
-    mergeEligibleIDs: Set<GitHubPullRequestID>? = nil,
     createEligible: Bool? = nil,
     requiresRemoteSelection: Bool = false,
     operationOwnership: GitHubOperationOwnership? = nil
@@ -87,10 +83,6 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
     self.checks = checks
     self.staleCheckIDs = staleCheckIDs
     self.failedCheckIDs = failedCheckIDs
-    let rowIDs = Set(rowTargetIDs.keys).union(
-      current.value.flatMap { $0 }.map { [$0.id] } ?? [])
-    self.mutationEligibleIDs = mutationEligibleIDs ?? rowIDs
-    self.mergeEligibleIDs = mergeEligibleIDs ?? rowIDs
     self.createEligible = createEligible ?? current.isAcceptedNoCurrent
     self.requiresRemoteSelection = requiresRemoteSelection
     self.operationOwnership = operationOwnership
@@ -104,8 +96,6 @@ struct GitPanelPullRequestRow: Equatable, Identifiable, Sendable {
   let isCurrent: Bool
   let checksAreStale: Bool
   let checksFailed: Bool
-  let mutationsAllowed: Bool
-  let mergeAllowed: Bool
 
   var id: GitHubPullRequestID { summary.id }
   var numberTitle: String { "#\(summary.id.number)" }
@@ -163,13 +153,13 @@ struct GitPanelPullRequestRow: Equatable, Identifiable, Sendable {
   }
 
   var contextActionIDs: [ActionID] {
-    guard targetID != nil, summary.state == .open, mutationsAllowed else { return [] }
+    guard targetID != nil, summary.state == .open else { return [] }
     var ids: [ActionID] = []
     if !isCurrent, summary.headRepositoryID != nil {
       ids.append("github.checkout_pull_request")
     }
     ids.append("github.close_pull_request")
-    if !summary.isDraft, summary.headRepositoryID != nil, mergeAllowed {
+    if !summary.isDraft, summary.headRepositoryID != nil {
       ids.append("github.open_merge_pull_request_modal")
     }
     return ids
@@ -219,9 +209,7 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
         summary: $0, targetID: projection.currentTargetID,
         checks: projection.checks[$0.id], isCurrent: true,
         checksAreStale: projection.staleCheckIDs.contains($0.id),
-        checksFailed: projection.failedCheckIDs.contains($0.id),
-        mutationsAllowed: projection.mutationEligibleIDs.contains($0.id),
-        mergeAllowed: projection.mergeEligibleIDs.contains($0.id))
+        checksFailed: projection.failedCheckIDs.contains($0.id))
     }
     let currentID = projection.current.value.flatMap { $0 }?.id
     rows = Array((projection.list.value ?? []).prefix(30)).map {
@@ -229,9 +217,7 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
         summary: $0, targetID: projection.rowTargetIDs[$0.id],
         checks: projection.checks[$0.id], isCurrent: $0.id == currentID,
         checksAreStale: projection.staleCheckIDs.contains($0.id),
-        checksFailed: projection.failedCheckIDs.contains($0.id),
-        mutationsAllowed: projection.mutationEligibleIDs.contains($0.id),
-        mergeAllowed: projection.mergeEligibleIDs.contains($0.id))
+        checksFailed: projection.failedCheckIDs.contains($0.id))
     }
     statusMessage = Self.status(access: projection.access)
     currentMessage = Self.currentMessage(

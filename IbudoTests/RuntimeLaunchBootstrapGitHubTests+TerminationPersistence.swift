@@ -363,9 +363,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let summary = try Self.pullRequest(repositoryID: repositoryID)
     _ = try await prepareAuthority(
       runtime: first, context: context, repositoryID: repositoryID, current: summary)
-    let targetID = try XCTUnwrap(
-      first.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
-        .gitHubProjection.currentPullRequestTargetID)
+    let targetID = try projectedPullRequestTargetID(
+      summary, runtime: first, tabID: context.workspaceTabID)
     await runner.observeCancellation {
       await first.gitHubOperationCoordinator.syncDisposition(for: repositoryID)
     }
@@ -419,9 +418,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let summary = try Self.pullRequest(repositoryID: repositoryID)
     _ = try await prepareAuthority(
       runtime: first, context: context, repositoryID: repositoryID, current: summary)
-    let targetID = try XCTUnwrap(
-      first.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
-        .gitHubProjection.currentPullRequestTargetID)
+    let targetID = try projectedPullRequestTargetID(
+      summary, runtime: first, tabID: context.workspaceTabID)
     await runner.observeCancellation {
       await first.gitHubOperationCoordinator.syncDisposition(for: repositoryID)
     }
@@ -485,9 +483,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let summary = try Self.pullRequest(repositoryID: repositoryID)
     _ = try await prepareAuthority(
       runtime: first, context: context, repositoryID: repositoryID, current: summary)
-    let targetID = try XCTUnwrap(
-      first.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
-        .gitHubProjection.currentPullRequestTargetID)
+    let targetID = try projectedPullRequestTargetID(
+      summary, runtime: first, tabID: context.workspaceTabID)
     try failUnresolvedWrites(in: database)
     defer { try? allowUnresolvedWrites(in: database) }
 
@@ -571,9 +568,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let summary = try Self.pullRequest(repositoryID: repositoryID)
     _ = try await prepareAuthority(
       runtime: first, context: context, repositoryID: repositoryID, current: summary)
-    let targetID = try XCTUnwrap(
-      first.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
-        .gitHubProjection.currentPullRequestTargetID)
+    let targetID = try projectedPullRequestTargetID(
+      summary, runtime: first, tabID: context.workspaceTabID)
     await runner.observeCancellation {
       await first.gitHubOperationCoordinator.syncDisposition(for: repositoryID)
     }
@@ -626,9 +622,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let summary = try Self.pullRequest(repositoryID: repositoryID)
     _ = try await prepareAuthority(
       runtime: first, context: context, repositoryID: repositoryID, current: summary)
-    let targetID = try XCTUnwrap(
-      first.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
-        .gitHubProjection.currentPullRequestTargetID)
+    let targetID = try projectedPullRequestTargetID(
+      summary, runtime: first, tabID: context.workspaceTabID)
     let presentation = try GitHubPullRequestPresentationIdentity(
       summary: summary, acceptedTargetID: targetID,
       contextGeneration: context.contextGeneration)
@@ -777,9 +772,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let prepared = try await prepareAuthority(
       runtime: runtime, context: context, repositoryID: repositoryID,
       current: summary, workingTreeDirty: workingTreeDirty)
-    let targetID = try XCTUnwrap(
-      runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
-        .gitHubProjection.currentPullRequestTargetID)
+    let targetID = try projectedPullRequestTargetID(
+      summary, runtime: runtime, tabID: context.workspaceTabID)
     let production = try XCTUnwrap(injectedProduction)
     let authority = GitHubWorkflowCoordinator.WorkflowAuthority(
       binding: prepared.binding, currentQuery: prepared.query,

@@ -222,24 +222,7 @@ func nativeGitHubPullRequestsProjection(
     (repository?.checks ?? [:]).compactMap { id, value in
       value.lastError != nil || value.refreshState == .failedRetainingData ? id : nil
     })
-  var authority: [GitHubPullRequestID: Bool] = [:]
-  if let repository {
-    let list = repository.lists[selectedList]
-    let listAccepted = list.map(gitHubRuntimeAuthorityIsFresh) ?? false
-    for summary in list?.value ?? [] {
-      authority[summary.id] = (authority[summary.id] ?? false) || listAccepted
-    }
-  }
   let mutationsBlocked = projection.operationOwnership?.excludesMutations == true
-  let mutationEligibleIDs = Set(
-    authority.compactMap { id, accepted in
-      accepted && !mutationsBlocked ? id : nil
-    })
-  let mergeEligibleIDs = Set(
-    mutationEligibleIDs.filter { id in
-      guard let value = repository?.checks[id] else { return false }
-      return gitHubRuntimeAuthorityIsFresh(value)
-    })
   let createEligible =
     repository.map {
       gitHubRuntimeAuthorityIsFresh($0.metadata)
@@ -255,7 +238,6 @@ func nativeGitHubPullRequestsProjection(
     supportsCurrentBranchFilter: projection.supportsCurrentBranchFilter,
     current: current, list: list,
     checks: checks, staleCheckIDs: staleCheckIDs, failedCheckIDs: failedCheckIDs,
-    mutationEligibleIDs: mutationEligibleIDs, mergeEligibleIDs: mergeEligibleIDs,
     createEligible: createEligible,
     requiresRemoteSelection: projection.requiresRemoteSelection,
     operationOwnership: projection.operationOwnership)

@@ -596,9 +596,7 @@ final class GitHubWorkflowCoordinator {
     }
 
     guard let captured = target.pullRequest,
-      let live = Self.acceptedPullRequest(
-        target: target, repository: repository,
-        runtimeRequired: actionID != "github.open_pull_request"),
+      let live = Self.projectedPullRequest(target: target, repository: repository),
       live == captured
     else { return nil }
     if actionID == "github.open_pull_request" {
@@ -607,9 +605,7 @@ final class GitHubWorkflowCoordinator {
         currentQuery: target.currentQuery, pullRequest: live,
         createCapability: nil)
     }
-    guard Self.accepted(repository.metadata, runtimeRequired: true), live.state == .open else {
-      return nil
-    }
+    guard live.state == .open else { return nil }
     if actionID == "github.checkout_pull_request"
       || actionID == "github.open_merge_pull_request_modal"
       || actionID == "github.merge_pull_request"
@@ -794,9 +790,8 @@ final class GitHubWorkflowCoordinator {
     let selectedList = repository?.selectedList ?? .initial
     let listProjection = repository?.lists[selectedList]
     let list = listProjection?.value ?? []
-    let listIsFresh = listProjection.map { Self.accepted($0, runtimeRequired: true) } ?? false
     var pullRequestTargetIDs: [GitHubPullRequestID: String] = [:]
-    for summary in list where listIsFresh {
+    for summary in list {
       guard let binding, let localHeadObjectID = target.localHeadObjectID else { continue }
       let id = captureTarget(
         binding: binding, currentQuery: currentQuery, pullRequest: summary,

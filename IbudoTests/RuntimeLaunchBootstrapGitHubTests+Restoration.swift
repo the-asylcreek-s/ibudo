@@ -95,7 +95,12 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let commandKinds = await runner.snapshot()
     XCTAssertEqual(completed, .succeeded(ActionDispatchReceipt(actionID: request.id)))
     XCTAssertEqual(refreshCount, 1)
-    XCTAssertEqual(commandKinds, [.repository, .authentication, .list])
+    XCTAssertEqual(
+      commandKinds,
+      [
+        .repository, .authentication, .list,
+        .repository, .authentication, .list,
+      ])
     XCTAssertTrue(trace.text.contains("\"action.id\":\"github.refresh_pull_requests\""))
     XCTAssertTrue(trace.text.contains("\"action.source\":\"git_panel\""))
     XCTAssertTrue(trace.text.contains("\"action.result\":\"succeeded\""))
@@ -113,20 +118,12 @@ extension RuntimeLaunchBootstrapGitHubTests {
       githubCommandRunner: runner)
     await runtime.reconcileGitFocusedRepoRuntime()
     let context = try resolvedContext(in: runtime)
-    let repositoryID = try GitHubRepositoryID(
-      host: "github.com", nameWithOwner: "owner/repository")
-    await runtime.gitHubRepositoryStore.bind(
-      try GitHubRepositoryBinding(
-        localRepositoryID: context.repositoryID, repositoryID: repositoryID,
-        contextGeneration: context.contextGeneration))
-    let targetID = runtime.gitHubWorkflowCoordinator.captureLocalContext(context)
-    let targetReady = await runtime.gitHubWorkflowCoordinator.waitUntilTargetReady(targetID)
-    XCTAssertTrue(targetReady)
-
-    let refresh = await runtime.gitHubWorkflowCoordinator.refresh(targetID: targetID)
-    guard case .unavailable = refresh else {
-      return XCTFail("Expected injected list failure: \(refresh)")
+    let failed = await waitUntilGitContext {
+      runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
+        .gitHubProjection.repository?.lists[.initial]?.refreshState
+        == .failedRetainingData
     }
+    XCTAssertTrue(failed)
     let repository = await runtime.gitHubRepositoryStore.model(for: context.repositoryID)
     XCTAssertEqual(repository?.metadata.refreshState, .accepted)
     XCTAssertEqual(repository?.current.refreshState, .idle)
@@ -165,9 +162,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let prepared = try await prepareAuthority(
       runtime: runtime, context: context, repositoryID: repositoryID,
       current: summary)
-    let targetID = try XCTUnwrap(
-      runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
-        .gitHubProjection.currentPullRequestTargetID)
+    let targetID = try projectedPullRequestTargetID(
+      summary, runtime: runtime, tabID: context.workspaceTabID)
     let request = ActionRequest(
       id: "github.close_pull_request",
       payload: ["target_id": .string(targetID)])

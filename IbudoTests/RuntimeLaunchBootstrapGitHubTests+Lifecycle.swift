@@ -131,10 +131,70 @@ extension RuntimeLaunchBootstrapGitHubTests {
           payload: ["target_id": .string(listTargetID)]),
         context: Self.actionContext(prepared.context)),
       .available)
-    let panel = nativeGitHubPullRequestsProjection(
-      try XCTUnwrap(
-        runtime.gitFocusedRepoRuntimeStore.model(for: prepared.context.workspaceTabID)))
-    XCTAssertTrue(panel.mutationEligibleIDs.contains(summary.id))
+  }
+
+  func testFailedListRetainsTargetsForVisiblePullRequestRows() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let probe = GitHubWorkflowHookProbe()
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: directory.path,
+      gitFocusedRepoResolver: { path, _ in
+        .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
+      }, githubWorkflowExecutorFactory: { _, _ in probe })
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let context = try resolvedContext(in: runtime)
+    let repositoryID = try GitHubRepositoryID(
+      host: "github.com", nameWithOwner: "owner/repository")
+    let summary = try Self.pullRequest(repositoryID: repositoryID)
+    let prepared = try await prepareAuthority(
+      runtime: runtime, context: context, repositoryID: repositoryID,
+      current: summary)
+    let listQuery = try GitHubPullRequestListQuery(
+      repositoryID: repositoryID, filter: .open,
+      generation: prepared.context.contextGeneration)
+    let capturedAcceptedToken = await runtime.gitHubRepositoryStore.beginListRead(
+      binding: prepared.binding, query: listQuery)
+    let acceptedToken = try XCTUnwrap(capturedAcceptedToken)
+    let listAccepted = await runtime.gitHubRepositoryStore.acceptList(
+      [summary], for: acceptedToken, source: .runtime)
+    XCTAssertTrue(listAccepted)
+    let capturedFailedToken = await runtime.gitHubRepositoryStore.beginListRead(
+      binding: prepared.binding, query: listQuery)
+    let failedToken = try XCTUnwrap(capturedFailedToken)
+    await runtime.gitHubRepositoryStore.failList(.timeout, for: failedToken)
+
+    await runtime.gitHubWorkflowCoordinator.reproject(targetID: prepared.targetID)
+
+    let projection = try XCTUnwrap(
+      runtime.gitFocusedRepoRuntimeStore.model(for: prepared.context.workspaceTabID)?
+        .gitHubProjection)
+    XCTAssertEqual(
+      projection.repository?.lists[.initial]?.refreshState,
+      .failedRetainingData)
+    let targetID = try XCTUnwrap(projection.pullRequestTargetIDs[summary.id])
+
+    XCTAssertEqual(
+      runtime.gitHubWorkflowCoordinator.availability(
+        ActionRequest(
+          id: "github.close_pull_request",
+          payload: ["target_id": .string(targetID)]),
+        context: Self.actionContext(prepared.context)),
+      .available)
+    XCTAssertEqual(
+      runtime.gitHubWorkflowCoordinator.availability(
+        ActionRequest(
+          id: "github.open_merge_pull_request_modal",
+          payload: ["target_id": .string(targetID)]),
+        context: Self.actionContext(prepared.context)),
+      .available)
+    let closePresentation = await runtime.gitHubWorkflowCoordinator.closePullRequest(
+      targetID: targetID, confirmation: .none)
+    XCTAssertNoThrow(try Self.confirmationPrompt(closePresentation))
+    let mergePresentation = await runtime.gitHubWorkflowCoordinator.openMergePullRequest(
+      targetID: targetID)
+    XCTAssertEqual(mergePresentation, .succeeded)
+    XCTAssertEqual(probe.actionIDs, ["github.open_merge_pull_request_modal"])
   }
 
   func testConfirmationPromptFormatsCloseAndOptionalCheckoutNotice() throws {
@@ -240,9 +300,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let prepared = try await prepareAuthority(
       runtime: runtime, context: context, repositoryID: repositoryID, current: summary,
       workingTreeDirty: true)
-    let targetID = try XCTUnwrap(
-      runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
-        .gitHubProjection.currentPullRequestTargetID)
+    let targetID = try projectedPullRequestTargetID(
+      summary, runtime: runtime, tabID: context.workspaceTabID)
     let presentation = try GitHubPullRequestPresentationIdentity(
       summary: summary, acceptedTargetID: targetID,
       contextGeneration: context.contextGeneration)
@@ -365,9 +424,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let summary = try Self.pullRequest(repositoryID: repositoryID)
     _ = try await prepareAuthority(
       runtime: runtime, context: context, repositoryID: repositoryID, current: summary)
-    let targetID = try XCTUnwrap(
-      runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
-        .gitHubProjection.currentPullRequestTargetID)
+    let targetID = try projectedPullRequestTargetID(
+      summary, runtime: runtime, tabID: context.workspaceTabID)
 
     let mutation = Task { @MainActor in
       await runtime.gitHubWorkflowCoordinator.checkoutPullRequest(
