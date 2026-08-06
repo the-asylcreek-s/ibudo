@@ -237,6 +237,37 @@ struct GitHubCreateServiceSwiftPMTests {
     #expect(request?.arguments.contains("--set-upstream") == false)
   }
 
+  @Test func publishAcceptsSelectedRemoteBecomingMatchingUpstreamAfterPush() async throws {
+    let oid = Self.objectID("a")
+    let fixture = try CreateFixture(localOID: oid)
+    let before = try fixture.live(nil)
+    let initial = try fixture.publishInput(selectedObjectID: nil)
+    let published = try fixture.input(trackingOID: oid, ahead: 0)
+    let local = CreateInputSequence([initial, initial, published])
+    let heads = CreateHeadSequence([before, before, try fixture.live(oid)])
+    let git = RecordingGitCommandRunner([.succeeded(stdout: Data(), stderr: Data())])
+    let gh = RecordingGitHubRunner([.success("{}")])
+    let coordinator = GitHubOperationCoordinator(
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    try await coordinator.restoreUnresolved()
+    let consequences = CreateConsequenceSequence([false, false, false, true])
+    let service = GitHubCreateService(
+      commandRunner: gh, gitRunner: git, operationQueue: GitOperationQueue(),
+      operationCoordinator: coordinator, observeLocal: { try await local.next() },
+      observeHead: { _, _ in try await heads.next() },
+      readConsequence: { _ in try await consequences.next() },
+      refreshLocalTruth: { _ in }, refreshApplied: { _ in })
+    let authorization = try #require(service.authorize(initial, liveHead: before).authorization)
+
+    let result = await service.submit(
+      authorization, title: "Title", body: Data(), draft: false,
+      operationID: "publish-transition")
+
+    #expect(result.outcome == .applied)
+    #expect(result.pushSucceeded)
+    #expect(await gh.requests.count == 1)
+  }
+
   @Test func pushPreservesDifferentlyNamedLocalAndPublishedFullRefs() async throws {
     let localOID = Self.objectID("a")
     let trackingOID = Self.objectID("b")

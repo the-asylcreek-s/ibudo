@@ -303,12 +303,20 @@ public final class GitHubCreateService: @unchecked Sendable {
         && fresh.objectID == value.localHeadObjectID
         && fresh.ahead == 0 && fresh.behind == 0
     case .publish(let remoteName, _):
-      guard authorization.input.upstream == nil, value.upstream == nil,
+      guard authorization.input.upstream == nil,
         let captured = authorization.input.selectedRemote,
-        let fresh = value.selectedRemote
+        captured.remoteName == remoteName
       else { return false }
-      return captured.remoteName == remoteName
-        && fresh.remoteName == captured.remoteName
+      if let fresh = value.upstream {
+        return value.selectedRemote == nil
+          && fresh.remoteName == captured.remoteName
+          && fresh.repositoryID == captured.repositoryID
+          && fresh.remoteTrackingFullRef == captured.remoteTrackingFullRef
+          && fresh.objectID == value.localHeadObjectID
+          && fresh.ahead == 0 && fresh.behind == 0
+      }
+      guard let fresh = value.selectedRemote else { return false }
+      return fresh.remoteName == captured.remoteName
         && fresh.repositoryID == captured.repositoryID
         && fresh.remoteTrackingFullRef == captured.remoteTrackingFullRef
         && fresh.objectID == value.localHeadObjectID
