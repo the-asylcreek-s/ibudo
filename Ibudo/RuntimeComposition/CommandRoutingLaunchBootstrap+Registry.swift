@@ -658,9 +658,11 @@ extension CommandRoutingLaunchBootstrap {
             targetID: targetID, confirmation: confirmation, context: context)
         },
         openMergePullRequestModal: { targetID, context in
-          runtimeReference.runtime?.gitHubWorkflowCoordinator.openMergePullRequest(
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitHubActionHandlers.unavailableRuntime())
+          }
+          return await runtime.gitHubWorkflowCoordinator.openMergePullRequest(
             targetID: targetID, context: context)
-            ?? .unavailable(GitHubActionHandlers.unavailableRuntime())
         },
         mergePullRequest: { targetID, formID, confirmation, context in
           guard let runtime = runtimeReference.runtime else {

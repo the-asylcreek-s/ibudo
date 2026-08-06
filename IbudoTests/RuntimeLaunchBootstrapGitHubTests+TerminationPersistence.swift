@@ -223,8 +223,21 @@ extension RuntimeLaunchBootstrapGitHubTests {
       mergeability: .mergeable, mergeState: .clean,
       url: URL(string: "https://github.com/owner/repository/pull/12")!,
       updatedAt: ISO8601DateFormatter().date(from: "2026-08-01T00:00:00Z")!)
-    _ = try await prepareAuthority(
+    let prepared = try await prepareAuthority(
       runtime: runtime, context: context, repositoryID: repositoryID, current: summary)
+    let repository = await runtime.gitHubRepositoryStore.model(
+      for: prepared.context.repositoryID)
+    let selectedList = try XCTUnwrap(repository?.selectedList)
+    let listQuery = try GitHubPullRequestListQuery(
+      repositoryID: repositoryID, selection: selectedList,
+      generation: prepared.context.contextGeneration)
+    let capturedListToken = await runtime.gitHubRepositoryStore.beginListRead(
+      binding: prepared.binding, query: listQuery)
+    let listToken = try XCTUnwrap(capturedListToken)
+    let listAccepted = await runtime.gitHubRepositoryStore.acceptList(
+      [summary], for: listToken, source: .runtime)
+    XCTAssertTrue(listAccepted)
+    await runtime.gitHubWorkflowCoordinator.reproject(targetID: prepared.targetID)
     runtime.gitHubWorkflowCoordinator.mergeAuthorities[summary.id] =
       try GitHubPullRequestMergeAuthority(
         repositoryID: repositoryID, pullRequestNumber: summary.id.number,
@@ -235,12 +248,11 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let presentationRequestBaseline = await runner.requestCount()
     let targetID = try XCTUnwrap(
       runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
-        .gitHubProjection.currentPullRequestTargetID)
+        .gitHubProjection.pullRequestTargetIDs[summary.id])
 
-    XCTAssertEqual(
-      runtime.gitHubWorkflowCoordinator.openMergePullRequest(
-        targetID: targetID, context: Self.actionContext(context)),
-      .succeeded)
+    let result = await runtime.gitHubWorkflowCoordinator.openMergePullRequest(
+      targetID: targetID, context: Self.actionContext(context))
+    XCTAssertEqual(result, .succeeded)
     await gate.waitUntilEntered()
     let presentationRequestCount = await runner.requestCount()
     XCTAssertEqual(presentationRequestCount, presentationRequestBaseline)
@@ -254,6 +266,84 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
     XCTAssertTrue(runtime.gitHubProductionWorkflowCoordinator.mergeSessions.isEmpty)
     XCTAssertNil(runtime.gitHubProductionWorkflowCoordinator.modalCoordinator.windowForTesting)
+  }
+
+  func testProductionMergePresentationResolvesAuthorityOnDemand() async throws {
+    _ = NSApplication.shared
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let gate = GitHubModalMutationStartGate()
+    let runner = GitHubProductionModalTerminationRunner(mergeAuthorityGate: gate)
+    let runtime = try makeProductionReconciliationRuntime(
+      database: StorageTestFixture.migratedDatabase(), directory: directory, runner: runner)
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let context = try resolvedContext(in: runtime)
+    let actionContext = Self.actionContext(context)
+    let originWindow = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    let originResponder = NSView(frame: .zero)
+    originWindow.contentView?.addSubview(originResponder)
+    originWindow.makeKeyAndOrderFront(nil)
+    _ = originWindow.makeFirstResponder(originResponder)
+    AppShellRouteContextProvider.registerActionContext(for: originWindow) { actionContext }
+    defer { originWindow.close() }
+    let repositoryID = try GitHubRepositoryID(
+      host: "github.com", nameWithOwner: "owner/repository")
+    let summary = try Self.pullRequest(repositoryID: repositoryID)
+    let prepared = try await prepareAuthority(
+      runtime: runtime, context: context, repositoryID: repositoryID, current: summary)
+    let repository = await runtime.gitHubRepositoryStore.model(
+      for: prepared.context.repositoryID)
+    let selectedList = try XCTUnwrap(repository?.selectedList)
+    let listQuery = try GitHubPullRequestListQuery(
+      repositoryID: repositoryID, selection: selectedList,
+      generation: prepared.context.contextGeneration)
+    let capturedListToken = await runtime.gitHubRepositoryStore.beginListRead(
+      binding: prepared.binding, query: listQuery)
+    let listToken = try XCTUnwrap(capturedListToken)
+    let listAccepted = await runtime.gitHubRepositoryStore.acceptList(
+      [summary], for: listToken, source: .runtime)
+    XCTAssertTrue(listAccepted)
+    await runtime.gitHubWorkflowCoordinator.reproject(targetID: prepared.targetID)
+    let targetID = try XCTUnwrap(
+      runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
+        .gitHubProjection.pullRequestTargetIDs[summary.id])
+    let request = ActionRequest(
+      id: "github.open_merge_pull_request_modal", payload: ["target_id": .string(targetID)])
+    let requestBaseline = await runner.requestCount()
+    XCTAssertTrue(runtime.actionDispatcher.requiresAsyncDispatch(request))
+    let dispatch = Task { @MainActor in
+      try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
+        request, context: actionContext,
+        runtime: runtime.commandRoutingRuntime, source: "test",
+        tracing: appActionTraceContext(
+          runtime: runtime, recorder: InMemoryLifecycleRecorder()))
+    }
+    await gate.waitUntilEntered()
+    let production = runtime.gitHubProductionWorkflowCoordinator
+    XCTAssertTrue(production.modalCoordinator.windowForTesting?.isVisible == true)
+    XCTAssertFalse(production.modalCoordinator.mergeStateForTesting?.canSubmit == true)
+    XCTAssertTrue(production.mergeSessions.isEmpty)
+    await gate.open()
+    let result = try await dispatch.value
+    XCTAssertEqual(
+      result, .succeeded(ActionDispatchReceipt(actionID: "github.open_merge_pull_request_modal")))
+    guard case .succeeded = result else { return }
+
+    let requestCount = await runner.requestCount()
+    XCTAssertGreaterThan(requestCount, requestBaseline)
+    for _ in 0..<200 {
+      if !runtime.gitHubProductionWorkflowCoordinator.mergeSessions.isEmpty { break }
+      try? await Task.sleep(for: .milliseconds(5))
+    }
+    XCTAssertFalse(production.mergeSessions.isEmpty)
+    XCTAssertTrue(production.modalCoordinator.mergeStateForTesting?.canSubmit == true)
+    let shouldTerminate = await runtime.applicationWillTerminate().value
+    XCTAssertTrue(shouldTerminate)
+    if let presentationTask = production.presentationTasks.values.first {
+      await presentationTask.value
+    }
   }
 
   func testProductionModalTerminationWaitsForCoordinatorBeginBeforeCancellation() async throws {
@@ -720,9 +810,14 @@ private actor GitHubProductionModalTerminationRunner: GitHubCommandRunning {
   private var checkoutStarted = false
   private var checkoutCancelled = false
   private var requests = 0
+  private let mergeAuthorityGate: GitHubModalMutationStartGate?
 
-  init(closeDuration: Duration = .seconds(2)) {
+  init(
+    closeDuration: Duration = .seconds(2),
+    mergeAuthorityGate: GitHubModalMutationStartGate? = nil
+  ) {
     self.closeDuration = closeDuration
+    self.mergeAuthorityGate = mergeAuthorityGate
   }
 
   func observeCancellation(_ observation: @escaping CancellationObservation) {
@@ -805,6 +900,7 @@ private actor GitHubProductionModalTerminationRunner: GitHubCommandRunning {
           """
         return GitHubCommandResult(stdout: Data(output.utf8), stderr: Data(), exitCode: 0)
       }
+      await mergeAuthorityGate?.enterAndWait()
       let output = """
         {"data":{"repository":{"pullRequest":{"baseRefName":"main",
         "viewerCanEnableAutoMerge":true,"mergeQueue":null,

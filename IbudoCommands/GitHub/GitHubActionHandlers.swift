@@ -4,6 +4,8 @@ import IbudoCore
 public struct GitHubActionHandlers: Sendable {
   public typealias Presentation =
     @MainActor @Sendable (String, ActionContextSnapshot) -> GitActionResult
+  public typealias AsyncPresentation =
+    @MainActor @Sendable (String, ActionContextSnapshot) async -> GitActionResult
   public typealias Refresh =
     @MainActor @Sendable (String, ActionContextSnapshot) async -> GitActionResult
   public typealias SelectList =
@@ -29,7 +31,7 @@ public struct GitHubActionHandlers: Sendable {
   public let openPullRequest: ActionHandler
   public let checkoutPullRequest: AsyncActionHandler
   public let closePullRequest: AsyncActionHandler
-  public let openMergePullRequestModal: ActionHandler
+  public let openMergePullRequestModal: AsyncActionHandler
   public let mergePullRequest: AsyncActionHandler
 
   public init(
@@ -51,7 +53,7 @@ public struct GitHubActionHandlers: Sendable {
     closePullRequest: @escaping ConfirmedMutation = {
       _, _, _ in .unavailable(unavailableRuntime())
     },
-    openMergePullRequestModal: @escaping Presentation = {
+    openMergePullRequestModal: @escaping AsyncPresentation = {
       _, _ in .unavailable(unavailableRuntime())
     },
     mergePullRequest: @escaping MergeMutation = {
@@ -69,7 +71,7 @@ public struct GitHubActionHandlers: Sendable {
     self.openPullRequest = Self.presentationAction(resolvedAvailability, openPullRequest)
     self.checkoutPullRequest = Self.confirmedAction(resolvedAvailability, checkoutPullRequest)
     self.closePullRequest = Self.confirmedAction(resolvedAvailability, closePullRequest)
-    self.openMergePullRequestModal = Self.presentationAction(
+    self.openMergePullRequestModal = Self.asyncPresentationAction(
       resolvedAvailability, openMergePullRequestModal)
     self.mergePullRequest = Self.mergeAction(resolvedAvailability, mergePullRequest)
   }
@@ -158,6 +160,19 @@ public struct GitHubActionHandlers: Sendable {
   private static func refreshAction(
     _ availability: @escaping ActionAvailabilityEvaluator,
     _ operation: @escaping Refresh
+  ) -> AsyncActionHandler {
+    { request, context, _, _ in
+      if let result = unavailableResult(availability(request, context)) { return result }
+      guard let targetID = stringPayload("target_id", request) else {
+        return .unavailable(missingTarget())
+      }
+      return dispatch(request.id, await operation(targetID, context))
+    }
+  }
+
+  private static func asyncPresentationAction(
+    _ availability: @escaping ActionAvailabilityEvaluator,
+    _ operation: @escaping AsyncPresentation
   ) -> AsyncActionHandler {
     { request, context, _, _ in
       if let result = unavailableResult(availability(request, context)) { return result }

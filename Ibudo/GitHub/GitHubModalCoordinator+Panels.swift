@@ -16,7 +16,8 @@ extension GitHubModalCoordinator {
   }
 
   func makeMergePanel(_ request: GitHubMergeModalRequest) -> NSPanel {
-    let state = GitHubMergePullRequestFormState(presentation: request.presentation)
+    let state = GitHubMergePullRequestFormState(
+      presentation: request.presentation, isLoading: request.isLoading)
     mergeStateForTesting = state
     let view = GitHubMergePullRequestFormView(
       state: state,

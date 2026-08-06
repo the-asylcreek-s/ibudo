@@ -60,7 +60,7 @@ public struct GitHubMergePullRequestFormValue: Equatable, Sendable {
 @MainActor
 @Observable
 public final class GitHubMergePullRequestFormState {
-  public let presentation: GitHubMergePullRequestFormPresentation
+  public private(set) var presentation: GitHubMergePullRequestFormPresentation
   public var selectedMethod: GitHubMergeMethod?
   public var deleteLocalHead = false
   public var deleteRemoteHead = false
@@ -69,11 +69,16 @@ public final class GitHubMergePullRequestFormState {
   public var feedback: String?
   public var isPending = false
   public var isTerminal = false
+  public private(set) var isLoading: Bool
   public var locksOptions = false
   public var submitTitle: String
 
-  public init(presentation: GitHubMergePullRequestFormPresentation) {
+  public init(
+    presentation: GitHubMergePullRequestFormPresentation,
+    isLoading: Bool = false
+  ) {
     self.presentation = presentation
+    self.isLoading = isLoading
     selectedMethod = presentation.selectedMethod
     switchTarget = presentation.selectedSwitchTarget
     submitTitle = presentation.queueStatusTitle == nil ? "Merge" : "Queue Merge"
@@ -93,7 +98,7 @@ public final class GitHubMergePullRequestFormState {
   }
 
   public var canSubmit: Bool {
-    guard presentation.isSubmissionEnabled else { return false }
+    guard !isLoading, presentation.isSubmissionEnabled else { return false }
     if deleteLocalHead && !canDeleteLocalHead { return false }
     if deleteRemoteHead && !presentation.canDeleteRemoteHead { return false }
     if switchesBranch && validSwitchTarget == nil { return false }
@@ -110,6 +115,22 @@ public final class GitHubMergePullRequestFormState {
     if presentation.switchTargets.isEmpty {
       switchesBranch = false
     }
+  }
+
+  public func apply(_ presentation: GitHubMergePullRequestFormPresentation) {
+    self.presentation = presentation
+    selectedMethod = presentation.selectedMethod
+    switchTarget = presentation.selectedSwitchTarget
+    submitTitle = presentation.queueStatusTitle == nil ? "Merge" : "Queue Merge"
+    isLoading = false
+    feedback = nil
+    reconcile()
+  }
+
+  public func failLoading(_ message: String) {
+    isLoading = false
+    isTerminal = true
+    feedback = message
   }
 
   private var validSwitchTarget: String? {
@@ -178,7 +199,16 @@ public struct GitHubMergePullRequestFormView: View {
 
   private var form: some View {
     VStack(alignment: .leading, spacing: 16) {
-      if state.presentation.allowedMethods.isEmpty {
+      if state.isLoading {
+        HStack(spacing: 8) {
+          ProgressView()
+            .controlSize(.small)
+          Text("Loading merge options…")
+            .font(AppChromeStyle.bodyFont(size: 12))
+            .foregroundStyle(AppChromeStyle.secondaryText)
+        }
+        .accessibilityIdentifier("github-merge-loading")
+      } else if state.presentation.allowedMethods.isEmpty {
         Text(state.presentation.queueStatusTitle ?? "Merge queue method is fixed.")
           .font(AppChromeStyle.bodyFont(size: 12))
           .foregroundStyle(AppChromeStyle.secondaryText)

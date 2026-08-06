@@ -301,15 +301,55 @@ final class GitHubWorkflowCoordinator {
 
   func openMergePullRequest(
     targetID: String, context: ActionContextSnapshot? = nil
-  ) -> GitActionResult {
+  ) async -> GitActionResult {
     guard !isTerminating else { return .unavailable(Self.terminationUnavailable()) }
     guard let target = targets[targetID],
       let authority = validatedAuthority(
-        for: "github.open_merge_pull_request_modal", target: target)
+        for: "github.open_merge_pull_request_modal", target: target),
+      let summary = authority.pullRequest
     else { return .unavailable(GitHubActionHandlers.missingTarget()) }
     return executorReference.executor.openMerge(
-      WorkflowPresentationInvocation(
-        targetID: targetID, authority: authority, context: context))
+      WorkflowMergePresentationInvocation(
+        targetID: targetID, authority: authority, context: context,
+        prepare: { [weak self] in
+          await self?.prepareMergePresentation(
+            targetID: targetID, target: target,
+            authority: authority, summary: summary)
+        }))
+  }
+
+  private func prepareMergePresentation(
+    targetID: String, target: Target, authority: WorkflowAuthority,
+    summary: GitHubPullRequestSummary
+  ) async -> WorkflowAuthority? {
+    do {
+      let repository = try await trackedRead {
+        try await self.resolveRepository(target.localRepositoryID.root)
+      }
+      guard repository.id == authority.binding.repositoryID else { return nil }
+      let mergeAuthority = try await trackedRead {
+        try await self.resolveMergeAuthority(repository, summary.id.number)
+      }
+      guard !isTerminating else { return nil }
+      guard mergeAuthority.repositoryID == summary.id.repositoryID,
+        mergeAuthority.pullRequestNumber == summary.id.number,
+        mergeAuthority.baseRefName == summary.baseRefName,
+        let currentTarget = targets[targetID],
+        let currentAuthority = validatedAuthority(
+          for: "github.open_merge_pull_request_modal", target: currentTarget),
+        currentAuthority.binding == authority.binding,
+        currentAuthority.pullRequest == summary
+      else { return nil }
+      mergeAuthorities[summary.id] = mergeAuthority
+      guard
+        let presentationAuthority = validatedAuthority(
+          for: "github.open_merge_pull_request_modal", target: currentTarget),
+        presentationAuthority.mergeAuthority == mergeAuthority
+      else { return nil }
+      return presentationAuthority
+    } catch {
+      return nil
+    }
   }
 
   func mergePullRequest(

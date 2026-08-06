@@ -107,12 +107,10 @@ extension GitHubProductionWorkflowCoordinator {
   }
 
   func openMerge(
-    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMergePresentationInvocation
   ) -> GitActionResult {
     guard let context = invocation.context,
-      let presentation = presentationIdentity(invocation),
-      let summary = invocation.authority.pullRequest,
-      let mergeAuthority = invocation.authority.mergeAuthority
+      let summary = invocation.authority.pullRequest
     else { return Self.unavailable() }
     let formID = UUID().uuidString
     let origin = origin(for: context)
@@ -120,25 +118,61 @@ extension GitHubProductionWorkflowCoordinator {
       guard let self else { return }
       await self.lifecycleTestSeam.beforeMergePresentation()
       guard !Task.isCancelled, self.contextIsCurrent(context) else { return }
-      let cleanup = self.mergeCleanupContext(
-        summary: summary, invocation: invocation)
-      let mutation = self.pullRequestMutationService(
-        presentation: presentation, authority: invocation.authority)
-      self.mergeSessions[formID] = MergeSession(
-        service: mutation, presentation: presentation,
-        authority: mergeAuthority, cleanup: cleanup)
       _ = await self.modalCoordinator.presentMerge(
         GitHubMergeModalRequest(
           targetID: invocation.targetID, formID: formID,
           context: context,
-          presentation: Self.mergePresentation(
-            summary: summary, authority: mergeAuthority, cleanup: cleanup)),
+          presentation: Self.loadingMergePresentation(summary: summary),
+          isLoading: true,
+          didPresent: { [weak self] in
+            self?.schedule { [weak self] in
+              await self?.refreshMergePresentation(
+                invocation, formID: formID, context: context)
+            }
+          }),
         origin: origin)
       if self.modalCoordinator.mergeFormValue(formID) == nil {
         self.mergeSessions.removeValue(forKey: formID)
       }
     }
     return .succeeded
+  }
+
+  private func refreshMergePresentation(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMergePresentationInvocation,
+    formID: String, context: ActionContextSnapshot
+  ) async {
+    guard let authority = await invocation.prepare() else {
+      guard !Task.isCancelled, contextIsCurrent(context) else { return }
+      modalCoordinator.failMergeLoading(
+        formID: formID,
+        message:
+          "GitHub merge options could not be loaded. Close this dialog and Sync before trying again."
+      )
+      return
+    }
+    let prepared = GitHubWorkflowCoordinator.WorkflowPresentationInvocation(
+      targetID: invocation.targetID, authority: authority, context: context)
+    guard !Task.isCancelled, contextIsCurrent(context),
+      let summary = authority.pullRequest,
+      let mergeAuthority = authority.mergeAuthority,
+      let presentation = presentationIdentity(prepared)
+    else { return }
+    let cleanup = mergeCleanupContext(summary: summary, invocation: prepared)
+    let mutation = pullRequestMutationService(
+      presentation: presentation, authority: authority)
+    mergeSessions[formID] = MergeSession(
+      service: mutation, presentation: presentation,
+      authority: mergeAuthority, cleanup: cleanup)
+    guard
+      modalCoordinator.updateMerge(
+        formID: formID,
+        presentation: Self.mergePresentation(
+          summary: summary, authority: mergeAuthority, cleanup: cleanup))
+    else {
+      mergeSessions.removeValue(forKey: formID)
+      return
+    }
   }
 
   func prepareMerge(
@@ -374,6 +408,18 @@ extension GitHubProductionWorkflowCoordinator {
         && cleanup.pullRequestLocalHead != nil
         && cleanup.pullRequestLocalHeadIsCurrent,
       switchTargets: switchTargets, selectedSwitchTarget: selectedSwitchTarget)
+  }
+
+  private static func loadingMergePresentation(
+    summary: GitHubPullRequestSummary
+  ) -> GitHubMergePullRequestFormPresentation {
+    let headRepository = summary.headRepositoryID?.nameWithOwner ?? "deleted fork"
+    return GitHubMergePullRequestFormPresentation(
+      targetTitle: "#\(summary.id.number) \(summary.title)",
+      baseTitle: summary.baseRefName,
+      headTitle: "\(headRepository):\(summary.headRefName) @ \(summary.headObjectID.rawValue)",
+      allowedMethods: [], selectedMethod: nil,
+      isSubmissionEnabled: false)
   }
 
   private static func mergeMethodTitle(_ method: GitHubMergeMethod) -> String {

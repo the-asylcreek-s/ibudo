@@ -32,7 +32,7 @@ protocol GitHubWorkflowExecuting: AnyObject {
     _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
   ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult
   func openMerge(
-    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMergePresentationInvocation
   ) -> GitActionResult
   func merge(
     _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
@@ -156,6 +156,13 @@ extension GitHubWorkflowCoordinator {
       self.authority = authority
       self.context = context
     }
+  }
+
+  struct WorkflowMergePresentationInvocation: Sendable {
+    let targetID: String
+    let authority: WorkflowAuthority
+    let context: ActionContextSnapshot?
+    let prepare: @MainActor @Sendable () async -> WorkflowAuthority?
   }
 
   struct WorkflowCreateSubmissionInvocation: Sendable {

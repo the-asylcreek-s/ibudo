@@ -30,7 +30,7 @@ extension BuiltInActions {
         id: "github.close_pull_request", title: "Close Pull Request",
         fields: ["target_id"], actions: actions,
         handler: actions.closePullRequest),
-      presentationDescriptor(
+      asyncPresentationDescriptor(
         id: "github.open_merge_pull_request_modal", title: "Merge Pull Request",
         actions: actions, handler: actions.openMergePullRequestModal),
       mutationDescriptor(
@@ -60,6 +60,17 @@ extension BuiltInActions {
       payloadSchema: githubPayloadSchema(fields, optionalFields: optionalFields),
       sideEffects: external ? [.mutatesExternalState] : [], recordsActivity: recordsActivity,
       handlesUnavailableAsyncDispatch: true,
+      availability: actions.availability, asyncHandler: handler)
+  }
+
+  private static func asyncPresentationDescriptor(
+    id: ActionID, title: String, actions: GitHubActionHandlers,
+    handler: @escaping AsyncActionHandler
+  ) -> ActionDescriptor {
+    descriptor(
+      id: id, title: title, category: .git, context: .gitPanel,
+      payloadSchema: githubPayloadSchema(["target_id"]),
+      sideEffects: [.mutatesSession], handlesUnavailableAsyncDispatch: true,
       availability: actions.availability, asyncHandler: handler)
   }
 

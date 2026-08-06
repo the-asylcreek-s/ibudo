@@ -209,7 +209,7 @@ class GitHubWorkflowExecutorTestDouble: GitHubWorkflowExecuting {
   ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult { unavailableMutation() }
 
   func openMerge(
-    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMergePresentationInvocation
   ) -> GitActionResult {
     .unavailable(GitHubActionHandlers.unavailableRuntime())
   }
@@ -289,7 +289,7 @@ class GitHubWorkflowHookProbe: GitHubWorkflowExecutorTestDouble {
   }
 
   override func openMerge(
-    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMergePresentationInvocation
   ) -> GitActionResult {
     record("github.open_merge_pull_request_modal", invocation.authority)
   }

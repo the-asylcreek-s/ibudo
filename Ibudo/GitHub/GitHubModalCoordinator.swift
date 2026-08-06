@@ -46,6 +46,22 @@ struct GitHubMergeModalRequest: Sendable {
   let formID: String
   let context: ActionContextSnapshot
   let presentation: GitHubMergePullRequestFormPresentation
+  let isLoading: Bool
+  let didPresent: @MainActor @Sendable () -> Void
+
+  init(
+    targetID: String, formID: String, context: ActionContextSnapshot,
+    presentation: GitHubMergePullRequestFormPresentation,
+    isLoading: Bool = false,
+    didPresent: @escaping @MainActor @Sendable () -> Void = {}
+  ) {
+    self.targetID = targetID
+    self.formID = formID
+    self.context = context
+    self.presentation = presentation
+    self.isLoading = isLoading
+    self.didPresent = didPresent
+  }
 }
 
 struct GitHubConfirmationModalRequest: Sendable {
@@ -137,7 +153,9 @@ final class GitHubModalCoordinator: NSObject {
     }
     mode = .merge
     mergeRequest = request
-    return await presentSheet(makeMergePanel(request), parentWindow: parentWindow)
+    return await presentSheet(makeMergePanel(request), parentWindow: parentWindow) {
+      request.didPresent()
+    }
   }
 
   func presentConfirmation(
@@ -171,6 +189,22 @@ final class GitHubModalCoordinator: NSObject {
   func revalidateCreate(formID: String) {
     guard createRequest?.formID == formID else { return }
     createFormDidChange()
+  }
+
+  func updateMerge(
+    formID: String, presentation: GitHubMergePullRequestFormPresentation
+  ) -> Bool {
+    guard mergeRequest?.formID == formID, continuation != nil,
+      let state = mergeStateForTesting
+    else { return false }
+    state.apply(presentation)
+    mergeFormDidChange()
+    return true
+  }
+
+  func failMergeLoading(formID: String, message: String) {
+    guard mergeRequest?.formID == formID, continuation != nil else { return }
+    mergeStateForTesting?.failLoading(message)
   }
 
   func invalidateIfNeeded() {
