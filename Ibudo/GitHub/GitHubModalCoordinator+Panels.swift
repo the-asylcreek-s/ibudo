@@ -9,9 +9,10 @@ extension GitHubModalCoordinator {
     let view = GitHubCreatePullRequestFormView(
       state: state,
       changed: { [weak self] in self?.createFormDidChange() },
+      selectionChanged: { [weak self] in self?.createSelectionDidChange() },
       submit: { [weak self] in self?.submitForTesting() },
       cancel: { [weak self] in self?.cancelForTesting() })
-    createFormDidChange()
+    createSelectionDidChange()
     return panel(title: "Create Pull Request", width: 760, height: 460, rootView: view)
   }
 

@@ -151,7 +151,7 @@ final class GitHubPullRequestModalHostedAppTests: XCTestCase {
           revalidate: { value in
             GitHubCreatePullRequestFormValidation(
               consequenceTitle: value.remoteName == nil ? "Select Remote" : "Publish & Create PR",
-              canSubmit: value.isValid && value.remoteName != nil)
+              selectionIsValid: value.remoteName != nil)
           }))
     }
     try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
@@ -165,7 +165,7 @@ final class GitHubPullRequestModalHostedAppTests: XCTestCase {
     XCTAssertFalse(coordinator.createStateForTesting?.canSubmit == true)
 
     coordinator.createStateForTesting?.remoteName = "origin"
-    coordinator.createFormDidChange()
+    coordinator.createSelectionDidChange()
     try await waitForGitHubModal {
       coordinator.createStateForTesting?.submitTitle == "Publish & Create PR"
         && coordinator.createStateForTesting?.canSubmit == true
@@ -380,10 +380,10 @@ final class GitHubPullRequestModalRetentionHostedAppTests: XCTestCase {
           targetID: "target", formID: "form", context: githubModalContext(),
           presentation: GitHubCreatePullRequestFormPresentation(
             repositoryTitle: "acme/widgets", headTitle: "topic", defaultBaseRefName: "main"),
-          revalidate: { value in
+          revalidate: { _ in
             revalidationCount += 1
             return GitHubCreatePullRequestFormValidation(
-              consequenceTitle: "Create Pull Request", canSubmit: value.isValid)
+              consequenceTitle: "Create Pull Request", selectionIsValid: true)
           }))
     }
     try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }

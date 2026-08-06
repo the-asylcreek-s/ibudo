@@ -7,6 +7,48 @@ import XCTest
 
 @MainActor
 final class GitHubPullRequestModalBranchSelectionHostedAppTests: XCTestCase {
+  func testPayloadChangesDoNotRevalidateBranchSelection() async throws {
+    var revalidationCount = 0
+    let coordinator = GitHubModalCoordinator(dispatch: { request, _, _ in
+      .succeeded(ActionDispatchReceipt(actionID: request.id))
+    })
+    let task = Task {
+      await coordinator.presentCreate(
+        GitHubCreateModalRequest(
+          targetID: "target", formID: "form", context: githubModalContext(),
+          presentation: GitHubCreatePullRequestFormPresentation(
+            repositoryTitle: "acme/widgets", headTitle: "topic",
+            defaultBaseRefName: "main"),
+          revalidate: { _ in
+            revalidationCount += 1
+            return GitHubCreatePullRequestFormValidation(
+              consequenceTitle: "Create PR", selectionIsValid: true)
+          }))
+    }
+    try await waitForGitHubModal {
+      coordinator.windowForTesting?.isVisible == true && revalidationCount == 1
+    }
+
+    coordinator.createStateForTesting?.title = "Exact title"
+    coordinator.createFormDidChange()
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertEqual(revalidationCount, 1)
+    XCTAssertTrue(coordinator.createStateForTesting?.canSubmit == true)
+
+    coordinator.createStateForTesting?.body = "Description"
+    coordinator.createFormDidChange()
+    coordinator.createStateForTesting?.draft = true
+    coordinator.createFormDidChange()
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertEqual(revalidationCount, 1)
+
+    coordinator.cancelForTesting()
+    let outcome = await task.value
+    XCTAssertEqual(outcome, .cancelled)
+    coordinator.shutdown()
+    HostedAppKitFixtureLifetimePool.retain(coordinator)
+  }
+
   func testRemotePickerOnlyAppearsForUnpublishedLocalHeadWithMultipleRemotes() throws {
     let unpublished = branchChoice(
       fullRef: "refs/heads/topic", refName: "topic", kind: .local, oid: "a")
@@ -76,7 +118,7 @@ final class GitHubPullRequestModalBranchSelectionHostedAppTests: XCTestCase {
           revalidate: { value in
             validatedValues.append(value)
             return GitHubCreatePullRequestFormValidation(
-              consequenceTitle: "Create PR", canSubmit: value.isValid,
+              consequenceTitle: "Create PR", selectionIsValid: true,
               feedback: "Selected branches can be compared.",
               feedbackKind: .info)
           }))
@@ -88,7 +130,7 @@ final class GitHubPullRequestModalBranchSelectionHostedAppTests: XCTestCase {
     coordinator.createStateForTesting?.title = "Exact"
     coordinator.createStateForTesting?.headFullRef = remoteHead.fullRefName
     coordinator.createStateForTesting?.baseFullRef = release.fullRefName
-    coordinator.createFormDidChange()
+    coordinator.createSelectionDidChange()
     try await waitForGitHubModal {
       validatedValues.last?.headBranch == remoteHead
         && validatedValues.last?.baseBranch == release

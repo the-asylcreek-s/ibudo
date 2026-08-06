@@ -49,7 +49,7 @@ extension GitHubProductionWorkflowCoordinator {
           revalidate: { [weak self] form in
             guard let self else {
               return GitHubCreatePullRequestFormValidation(
-                consequenceTitle: "Create PR", canSubmit: false)
+                consequenceTitle: "Create PR", selectionIsValid: false)
             }
             return await self.createValidation(
               formID: formID, targetID: invocation.targetID,
@@ -70,7 +70,7 @@ extension GitHubProductionWorkflowCoordinator {
       session.targetID == invocation.targetID,
       session.authority == invocation.authority,
       let value = modalCoordinator.createFormValue(invocation.formID),
-      session.validation?.form == value,
+      session.validation.map({ sameCreateSelection($0.form, value) }) == true,
       let head = value.headBranch,
       let name = value.remoteName,
       let repositoryID = session.remoteRepositories[name]
@@ -95,7 +95,7 @@ extension GitHubProductionWorkflowCoordinator {
       session.targetID == invocation.targetID,
       let form = modalCoordinator.createFormValue(formID), form.isValid,
       let validation = session.validation,
-      validation.form == form
+      sameCreateSelection(validation.form, form)
     else { return Self.unavailableMutation() }
     registerModalMutationOperation(invocation.operationID)
     defer { unregisterModalMutationOperation(invocation.operationID) }
@@ -197,12 +197,12 @@ extension GitHubProductionWorkflowCoordinator {
   ) async -> GitHubCreatePullRequestFormValidation {
     guard var session = createSessions[formID], session.targetID == targetID,
       session.authority == authority
-    else { return .init(consequenceTitle: "Create PR", canSubmit: false) }
+    else { return .init(consequenceTitle: "Create PR", selectionIsValid: false) }
     guard let head = form.headBranch, let base = form.baseBranch,
       session.choices.heads.contains(head), session.choices.bases.contains(base)
     else {
       return .init(
-        consequenceTitle: "Create PR", canSubmit: false,
+        consequenceTitle: "Create PR", selectionIsValid: false,
         feedback: "Select a valid Head and Base branch.",
         feedbackKind: .warning)
     }
@@ -214,7 +214,7 @@ extension GitHubProductionWorkflowCoordinator {
       createSessions[formID] = session
       return .init(
         consequenceTitle: createTitle(cached.authorization),
-        canSubmit: form.isValid)
+        selectionIsValid: true)
     }
     session.validation = nil
     createSessions[formID] = session
@@ -223,17 +223,17 @@ extension GitHubProductionWorkflowCoordinator {
     switch comparison {
     case .noCommitsAhead:
       return .init(
-        consequenceTitle: "Create PR", canSubmit: false,
+        consequenceTitle: "Create PR", selectionIsValid: false,
         feedback: "\(head.displayName) has no commits ahead of \(base.displayName).",
         feedbackKind: .warning)
     case .staleSelection:
       return .init(
-        consequenceTitle: "Create PR", canSubmit: false,
+        consequenceTitle: "Create PR", selectionIsValid: false,
         feedback: "The selected branch changed. Reopen the modal and try again.",
         feedbackKind: .warning)
     case .failed:
       return .init(
-        consequenceTitle: "Create PR", canSubmit: false,
+        consequenceTitle: "Create PR", selectionIsValid: false,
         feedback: "The selected branches could not be compared.")
     case .valid:
       break
@@ -246,7 +246,7 @@ extension GitHubProductionWorkflowCoordinator {
       return .init(
         consequenceTitle: session.remoteRepositories.isEmpty
           ? "Create PR" : "Select Remote",
-        canSubmit: false,
+        selectionIsValid: false,
         feedback: session.remoteRepositories.isEmpty
           ? "No GitHub remote is available for the selected Head branch." : nil)
     }
@@ -267,21 +267,23 @@ extension GitHubProductionWorkflowCoordinator {
           input, liveHead: liveHead)
       else {
         return .init(
-          consequenceTitle: "Create PR", canSubmit: false,
+          consequenceTitle: "Create PR", selectionIsValid: false,
           feedback: "The selected Head branch is not ready to create a pull request.")
       }
       guard var session = createSessions[formID], session.targetID == targetID,
         session.authority == authority,
-        modalCoordinator.activeCreateFormValue(formID) == form
-      else { return .init(consequenceTitle: "Create PR", canSubmit: false) }
+        modalCoordinator.activeCreateFormValue(formID).map({
+          sameCreateSelection($0, form)
+        }) == true
+      else { return .init(consequenceTitle: "Create PR", selectionIsValid: false) }
       session.validation = CreateValidation(
         form: form, capture: capture, authorization: authorization)
       createSessions[formID] = session
       return .init(
-        consequenceTitle: createTitle(authorization), canSubmit: form.isValid)
+        consequenceTitle: createTitle(authorization), selectionIsValid: true)
     } catch {
       return .init(
-        consequenceTitle: "Create PR", canSubmit: false,
+        consequenceTitle: "Create PR", selectionIsValid: false,
         feedback: "The selected Head branch could not be validated with GitHub.")
     }
   }

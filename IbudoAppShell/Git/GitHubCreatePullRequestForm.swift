@@ -38,16 +38,16 @@ public struct GitHubCreatePullRequestFormPresentation: Equatable, Sendable {
 
 public struct GitHubCreatePullRequestFormValidation: Equatable, Sendable {
   public let consequenceTitle: String
-  public let canSubmit: Bool
+  public let selectionIsValid: Bool
   public let feedback: String?
   public let feedbackKind: GitHubCreatePullRequestFormFeedbackKind
 
   public init(
-    consequenceTitle: String, canSubmit: Bool, feedback: String? = nil,
+    consequenceTitle: String, selectionIsValid: Bool, feedback: String? = nil,
     feedbackKind: GitHubCreatePullRequestFormFeedbackKind = .error
   ) {
     self.consequenceTitle = consequenceTitle
-    self.canSubmit = canSubmit
+    self.selectionIsValid = selectionIsValid
     self.feedback = feedback
     self.feedbackKind = feedbackKind
   }
@@ -256,17 +256,20 @@ public struct GitHubCreatePullRequestFormView: View {
   @Bindable private var state: GitHubCreatePullRequestFormState
   @FocusState private var focusedField: FocusField?
   private let changed: @MainActor () -> Void
+  private let selectionChanged: @MainActor () -> Void
   private let submit: @MainActor () -> Void
   private let cancel: @MainActor () -> Void
 
   public init(
     state: GitHubCreatePullRequestFormState,
     changed: @escaping @MainActor () -> Void,
+    selectionChanged: @escaping @MainActor () -> Void,
     submit: @escaping @MainActor () -> Void,
     cancel: @escaping @MainActor () -> Void
   ) {
     self.state = state
     self.changed = changed
+    self.selectionChanged = selectionChanged
     self.submit = submit
     self.cancel = cancel
   }
@@ -293,11 +296,11 @@ public struct GitHubCreatePullRequestFormView: View {
     .onChange(of: state.title) { _, _ in changed() }
     .onChange(of: state.body) { _, _ in changed() }
     .onChange(of: state.headFullRef) { _, _ in
-      changed()
+      selectionChanged()
     }
-    .onChange(of: state.baseFullRef) { _, _ in changed() }
+    .onChange(of: state.baseFullRef) { _, _ in selectionChanged() }
     .onChange(of: state.draft) { _, _ in changed() }
-    .onChange(of: state.remoteName) { _, _ in changed() }
+    .onChange(of: state.remoteName) { _, _ in selectionChanged() }
     .onKeyPress(.tab, phases: .down) { press in
       guard press.modifiers.isEmpty || press.modifiers == .shift else { return .ignored }
       moveFocus(backward: press.modifiers.contains(.shift))

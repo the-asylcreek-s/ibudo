@@ -27,9 +27,9 @@ struct GitHubCreateModalRequest: Sendable {
     revalidate:
       @escaping @MainActor @Sendable (
         GitHubCreatePullRequestFormValue
-      ) async -> GitHubCreatePullRequestFormValidation = { value in
+      ) async -> GitHubCreatePullRequestFormValidation = { _ in
         GitHubCreatePullRequestFormValidation(
-          consequenceTitle: "Create PR", canSubmit: value.isValid)
+          consequenceTitle: "Create PR", selectionIsValid: true)
       }
   ) {
     self.targetID = targetID
@@ -97,6 +97,7 @@ final class GitHubModalCoordinator: NSObject {
   private var applicationUpdateObserver: NSObjectProtocol?
   private var createValidationTask: Task<Void, Never>?
   private var createValidationGeneration = 0
+  private var createSelectionIsValid = false
   private var createCanSubmit = false
   private var submissionIsTerminal = false
   private var createRequest: GitHubCreateModalRequest?
@@ -136,7 +137,7 @@ final class GitHubModalCoordinator: NSObject {
     let panel = makeCreatePanel(request)
     if let retained = retainedCreateValues[request.targetID] {
       applyCreateValue(retained)
-      createFormDidChange()
+      createSelectionDidChange()
     }
     return await presentSheet(panel, parentWindow: parentWindow) {
       request.didPresent()
@@ -187,7 +188,7 @@ final class GitHubModalCoordinator: NSObject {
 
   func revalidateCreate(formID: String) {
     guard createRequest?.formID == formID else { return }
-    createFormDidChange()
+    createSelectionDidChange()
   }
 
   func updateMerge(
@@ -407,6 +408,8 @@ final class GitHubModalCoordinator: NSObject {
     createRequest = nil
     mergeRequest = nil
     confirmationRequest = nil
+    createSelectionIsValid = false
+    createCanSubmit = false
     submissionIsTerminal = false
   }
 
@@ -428,13 +431,18 @@ final class GitHubModalCoordinator: NSObject {
   }
 
   @objc func createFormDidChange() {
+    guard createRequest != nil, !submissionIsTerminal else { return }
+    updateCreateCanSubmit()
+  }
+
+  @objc func createSelectionDidChange() {
     guard let request = createRequest, !submissionIsTerminal else { return }
     createValidationTask?.cancel()
     createValidationGeneration += 1
     let generation = createValidationGeneration
     let value = createValue()
-    createCanSubmit = false
-    createStateForTesting?.canSubmit = false
+    createSelectionIsValid = false
+    updateCreateCanSubmit()
     createStateForTesting?.feedback = nil
     createValidationTask = Task { @MainActor [weak self] in
       let validation = await request.revalidate(value)
@@ -442,12 +450,18 @@ final class GitHubModalCoordinator: NSObject {
         generation == self.createValidationGeneration,
         self.createRequest?.formID == request.formID
       else { return }
-      self.createCanSubmit = validation.canSubmit
+      self.createSelectionIsValid = validation.selectionIsValid
       self.createStateForTesting?.submitTitle = validation.consequenceTitle
-      self.createStateForTesting?.canSubmit = validation.canSubmit
+      self.updateCreateCanSubmit()
       self.createStateForTesting?.feedback = validation.feedback
       self.createStateForTesting?.feedbackKind = validation.feedbackKind
     }
+  }
+
+  private func updateCreateCanSubmit() {
+    let canSubmit = createSelectionIsValid && createValue().isValid
+    createCanSubmit = canSubmit
+    createStateForTesting?.canSubmit = canSubmit
   }
 
   @objc func mergeFormDidChange() {
@@ -516,9 +530,10 @@ final class GitHubModalCoordinator: NSObject {
 
   func invalidateCreateValidation(formID: String) {
     guard createRequest?.formID == formID else { return }
+    createSelectionIsValid = false
     createCanSubmit = false
     createStateForTesting?.canSubmit = false
-    createFormDidChange()
+    createSelectionDidChange()
   }
 
   func mergeFormValue(_ formID: String) -> GitHubMergePullRequestFormValue? {
