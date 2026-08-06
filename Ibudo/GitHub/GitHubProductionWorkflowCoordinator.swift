@@ -67,8 +67,8 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
   struct CreateSession {
     let targetID: String
     let authority: GitHubWorkflowCoordinator.WorkflowAuthority
-    var options: [String: GitHubWorkflowCoordinator.CreatePresentationOption]
-    var remotes: [String: GitHubCreateRemoteObservation]
+    let choices: GitHubCreateBranchChoices
+    let remoteRepositories: [String: GitHubRepositoryID]
     var validation: CreateValidation?
   }
 

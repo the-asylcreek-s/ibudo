@@ -1,0 +1,67 @@
+import Foundation
+import IbudoCore
+import IbudoServices
+
+actor GitHubPresentationRefreshGitRunner: GitCommandRunning {
+  let fullRef: String
+  let objectID: GitObjectID
+  private var requests = 0
+  private var refreshContinuation: CheckedContinuation<Void, Never>?
+  private var refreshIsPaused = true
+
+  init(fullRef: String, objectID: GitObjectID) {
+    self.fullRef = fullRef
+    self.objectID = objectID
+  }
+
+  func requestCount() -> Int { requests }
+
+  func resumeRefresh() {
+    refreshIsPaused = false
+    refreshContinuation?.resume()
+    refreshContinuation = nil
+  }
+
+  func run(_ request: GitCommandRequest) async -> GitCommandResult {
+    requests += 1
+    if refreshIsPaused,
+      request.arguments == [
+        "rev-parse", "--verify", "refs/remotes/team/main^{commit}",
+      ]
+    {
+      await withCheckedContinuation { refreshContinuation = $0 }
+    }
+    switch request.arguments {
+    case ["remote"]:
+      return .succeeded(stdout: Data("team".utf8), stderr: Data())
+    case ["remote", "get-url", "--", "team"]:
+      return .succeeded(
+        stdout: Data("git@github.com:owner/repository.git".utf8), stderr: Data())
+    case ["rev-parse", "--verify", "refs/remotes/team/main^{commit}"]:
+      return .succeeded(
+        stdout: Data(String(repeating: "a", count: 40).utf8), stderr: Data())
+    case ["rev-parse", "--verify", "refs/heads/topic^{commit}"],
+      ["rev-parse", "--verify", "refs/heads/topic"]:
+      return .succeeded(stdout: Data(objectID.rawValue.utf8), stderr: Data())
+    case [
+      "rev-list", "--left-right", "--count",
+      "refs/remotes/team/main...refs/heads/topic",
+    ]:
+      return .succeeded(stdout: Data("0 1".utf8), stderr: Data())
+    case ["rev-parse", "--verify", "refs/remotes/team/topic"]:
+      return .failed(exitCode: 128, stdout: Data(), stderr: Data())
+    case ["symbolic-ref", "--quiet", "HEAD"]:
+      return .succeeded(stdout: Data(fullRef.utf8), stderr: Data())
+    case ["rev-parse", "--verify", "HEAD"]:
+      return .succeeded(stdout: Data(objectID.rawValue.utf8), stderr: Data())
+    case ["rev-parse", "--symbolic-full-name", "@{upstream}"]:
+      return .failed(exitCode: 128, stdout: Data(), stderr: Data())
+    case ["rev-parse", "--verify", "refs/remotes/team/main"]:
+      return .succeeded(stdout: Data(objectID.rawValue.utf8), stderr: Data())
+    default:
+      return .failed(
+        exitCode: 1, stdout: Data(),
+        stderr: Data("unexpected \(request.arguments)".utf8))
+    }
+  }
+}

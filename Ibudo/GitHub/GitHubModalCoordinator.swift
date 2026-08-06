@@ -435,6 +435,7 @@ final class GitHubModalCoordinator: NSObject {
     let value = createValue()
     createCanSubmit = false
     createStateForTesting?.canSubmit = false
+    createStateForTesting?.feedback = nil
     createValidationTask = Task { @MainActor [weak self] in
       let validation = await request.revalidate(value)
       guard let self, !Task.isCancelled,
@@ -444,6 +445,8 @@ final class GitHubModalCoordinator: NSObject {
       self.createCanSubmit = validation.canSubmit
       self.createStateForTesting?.submitTitle = validation.consequenceTitle
       self.createStateForTesting?.canSubmit = validation.canSubmit
+      self.createStateForTesting?.feedback = validation.feedback
+      self.createStateForTesting?.feedbackKind = validation.feedbackKind
     }
   }
 
@@ -457,7 +460,9 @@ final class GitHubModalCoordinator: NSObject {
 
   private func showFailure(_ message: String, retryAllowed: Bool = true) {
     switch mode {
-    case .create: createStateForTesting?.feedback = message
+    case .create:
+      createStateForTesting?.feedback = message
+      createStateForTesting?.feedbackKind = .error
     case .merge: mergeStateForTesting?.feedback = message
     case .confirmation: confirmationStateForTesting?.feedback = message
     case nil: break

@@ -75,6 +75,26 @@ extension RuntimeLaunchBootstrapGitHubTests {
       runCleanup: runtime.gitHubRunCleanup,
       focusedRepoStore: runtime.gitFocusedRepoRuntimeStore,
       runtimeProvider: { runtime })
+    let runtimeModel = try XCTUnwrap(
+      runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID))
+    runtimeModel.branchPaletteValue = GitBranchPaletteValue(
+      workspaceID: context.workspaceID,
+      workspaceTabID: context.workspaceTabID,
+      sourcePaneContentID: context.sourcePaneContentID,
+      repositoryID: context.repositoryID,
+      repoRoot: context.repositoryID.root,
+      contextGeneration: context.contextGeneration,
+      branches: [
+        GitBranchEntry(
+          fullRefName: "refs/heads/topic", displayName: "topic", kind: .local,
+          objectID: prepared.query.localHeadObjectID, isCurrent: true),
+        GitBranchEntry(
+          fullRefName: "refs/remotes/team/main", displayName: "main",
+          kind: .remoteTracking,
+          objectID: try GitObjectID(String(repeating: "a", count: 40)),
+          remoteName: "team"),
+      ],
+      acceptedBranchValueAt: Date())
     let githubBaseline = await runner.requestCount()
 
     XCTAssertEqual(
@@ -83,21 +103,19 @@ extension RuntimeLaunchBootstrapGitHubTests {
           targetID: prepared.targetID, authority: authority,
           context: actionContext)),
       .succeeded)
-    while await gitRunner.requestCount() == 0 { await Task.yield() }
-    XCTAssertNotNil(production.modalCoordinator.windowForTesting)
-    XCTAssertEqual(production.modalCoordinator.createStateForTesting?.remoteName, "team")
+    while production.modalCoordinator.windowForTesting == nil { await Task.yield() }
     XCTAssertEqual(
-      production.modalCoordinator.createStateForTesting?.presentation.remoteNames, [])
+      production.modalCoordinator.createStateForTesting?.headBranches.map(\.fullRefName),
+      ["refs/heads/topic", "refs/remotes/team/main"])
+    XCTAssertEqual(
+      production.modalCoordinator.createStateForTesting?.baseBranches.map(\.fullRefName),
+      ["refs/remotes/team/main"])
+    XCTAssertEqual(production.modalCoordinator.createStateForTesting?.remoteName, "team")
+    XCTAssertFalse(production.modalCoordinator.createStateForTesting?.showsRemotePicker == true)
+    XCTAssertEqual(
+      production.modalCoordinator.createStateForTesting?.presentation.remoteNames, ["team"])
     production.modalCoordinator.createStateForTesting?.title = "Exact title"
-    if production.modalCoordinator.createStateForTesting?.remoteName == nil {
-      production.modalCoordinator.createStateForTesting?.remoteName = "team"
-    }
     production.modalCoordinator.createFormDidChange()
-    while production.modalCoordinator.createStateForTesting?.submitTitle
-      != "Publish & Create PR"
-    {
-      await Task.yield()
-    }
     await gitRunner.resumeRefresh()
     while production.modalCoordinator.createStateForTesting?.submitTitle != "Create PR" {
       await Task.yield()
@@ -913,48 +931,6 @@ private actor GitHubProductionModalTerminationRunner: GitHubCommandRunning {
     }
     return GitHubCommandResult(
       stdout: Data(), stderr: Data("unexpected".utf8), exitCode: 1)
-  }
-}
-
-private actor GitHubPresentationRefreshGitRunner: GitCommandRunning {
-  let fullRef: String
-  let objectID: GitObjectID
-  private var requests = 0
-  private var refreshContinuation: CheckedContinuation<Void, Never>?
-  private var refreshIsPaused = true
-
-  init(fullRef: String, objectID: GitObjectID) {
-    self.fullRef = fullRef
-    self.objectID = objectID
-  }
-
-  func requestCount() -> Int { requests }
-
-  func resumeRefresh() {
-    refreshIsPaused = false
-    refreshContinuation?.resume()
-    refreshContinuation = nil
-  }
-
-  func run(_ request: GitCommandRequest) async -> GitCommandResult {
-    requests += 1
-    if refreshIsPaused {
-      await withCheckedContinuation { refreshContinuation = $0 }
-    }
-    switch request.arguments {
-    case ["symbolic-ref", "--quiet", "HEAD"]:
-      return .succeeded(stdout: Data(fullRef.utf8), stderr: Data())
-    case ["rev-parse", "--verify", "HEAD"]:
-      return .succeeded(stdout: Data(objectID.rawValue.utf8), stderr: Data())
-    case ["rev-parse", "--symbolic-full-name", "@{upstream}"]:
-      return .failed(exitCode: 128, stdout: Data(), stderr: Data())
-    case ["rev-parse", "--verify", "refs/remotes/team/main"]:
-      return .succeeded(stdout: Data(objectID.rawValue.utf8), stderr: Data())
-    default:
-      return .failed(
-        exitCode: 1, stdout: Data(),
-        stderr: Data("unexpected \(request.arguments)".utf8))
-    }
   }
 }
 

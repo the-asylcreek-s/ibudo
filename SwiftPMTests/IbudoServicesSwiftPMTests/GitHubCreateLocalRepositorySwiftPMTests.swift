@@ -35,19 +35,21 @@ struct GitHubCreateLocalRepositorySwiftPMTests {
     let head = try GitHubRepositoryID(host: "github.com", nameWithOwner: "alice/repo")
     let runner = GitProcessCommandRunner()
 
-    let result = await runner.run(GitCommandRequest(
-      repoRoot: repository.root.path,
-      arguments: ["push", "team", "refs/heads/topic:refs/heads/topic"],
-      timeout: 10, requestID: GitRequestID("create-exact-push")))
+    let result = await runner.run(
+      GitCommandRequest(
+        repoRoot: repository.root.path,
+        arguments: ["push", "team", "refs/heads/topic:refs/heads/topic"],
+        timeout: 10, requestID: GitRequestID("create-exact-push")))
 
     #expect(result.succeeded)
     #expect(repository.remoteHead() == repository.head())
     let observer = GitHubCreateLocalRepositoryObserver(
       remoteRepository: { name in name == "team" ? head : nil })
-    let value = try await observer.observe(GitHubCreateLocalCapture(
-      repositoryID: GitRepositoryID(root: repository.root.path), contextGeneration: 10,
-      baseRepositoryID: base, baseRefName: "main", headRepositoryID: head,
-      headFullRef: "refs/heads/topic", existingPullRequest: false))
+    let value = try await observer.observe(
+      GitHubCreateLocalCapture(
+        repositoryID: GitRepositoryID(root: repository.root.path), contextGeneration: 10,
+        baseRepositoryID: base, baseRefName: "main", headRepositoryID: head,
+        headFullRef: "refs/heads/topic", existingPullRequest: false))
     #expect(value.upstream?.objectID == value.localHeadObjectID)
     #expect(value.upstream?.ahead == 0)
     #expect(value.upstream?.behind == 0)
@@ -62,18 +64,44 @@ struct GitHubCreateLocalRepositorySwiftPMTests {
     let observer = GitHubCreateLocalRepositoryObserver(
       remoteRepository: { name in ["team", "origin"].contains(name) ? head : nil })
 
-    let value = try await observer.observe(GitHubCreateLocalCapture(
-      repositoryID: GitRepositoryID(root: repository.root.path), contextGeneration: 11,
-      baseRepositoryID: base, baseRefName: "main", headRepositoryID: head,
-      headFullRef: "refs/heads/topic", existingPullRequest: false,
-      selectedRemoteName: nil))
+    let value = try await observer.observe(
+      GitHubCreateLocalCapture(
+        repositoryID: GitRepositoryID(root: repository.root.path), contextGeneration: 11,
+        baseRepositoryID: base, baseRefName: "main", headRepositoryID: head,
+        headFullRef: "refs/heads/topic", existingPullRequest: false,
+        selectedRemoteName: nil))
 
     #expect(value.upstream == nil)
     #expect(value.selectedRemote == nil)
-    #expect(GitHubCreatePolicy.authorize(
-      value, liveHead: try GitHubCreateHeadObservation(
-        repositoryID: head, fullRef: "refs/heads/topic", objectID: nil,
-        ownerKind: .user, ownerLogin: "alice")) == .unavailable(.remoteSelectionRequired))
+    #expect(
+      GitHubCreatePolicy.authorize(
+        value,
+        liveHead: try GitHubCreateHeadObservation(
+          repositoryID: head, fullRef: "refs/heads/topic", objectID: nil,
+          ownerKind: .user, ownerLogin: "alice")) == .unavailable(.remoteSelectionRequired))
+  }
+
+  @Test func observesSelectedRemoteTrackingRefWithoutCheckingItOut() async throws {
+    let repository = try DisposableCreateRepository()
+    defer { repository.remove() }
+    let base = try GitHubRepositoryID(host: "github.com", nameWithOwner: "base/repo")
+    let head = try GitHubRepositoryID(host: "github.com", nameWithOwner: "alice/repo")
+    let observer = GitHubCreateLocalRepositoryObserver(
+      remoteRepository: { name in name == "team" ? head : nil })
+
+    let value = try await observer.observe(
+      GitHubCreateLocalCapture(
+        repositoryID: GitRepositoryID(root: repository.root.path), contextGeneration: 12,
+        baseRepositoryID: base, baseRefName: "main", headRepositoryID: head,
+        headFullRef: "refs/heads/topic", existingPullRequest: false,
+        selectedRemoteName: "team", sourceFullRef: "refs/remotes/team/topic",
+        sourceKind: .remoteTracking))
+
+    #expect(value.localFullRef == "refs/remotes/team/topic")
+    #expect(value.localHeadObjectID.rawValue == repository.remoteHead())
+    #expect(value.upstream == nil)
+    #expect(value.selectedRemote?.remoteTrackingFullRef == "refs/remotes/team/topic")
+    #expect(value.selectedRemote?.objectID == value.localHeadObjectID)
   }
 
   @Test func createWritesNoTitleBodyOrTemporaryFilesInLocalRepository() async throws {
@@ -145,9 +173,10 @@ private struct DisposableCreateRepository {
     (try? gitOutput(at: bare, ["rev-parse", "refs/heads/topic"])) ?? ""
   }
   func pushHead() async throws {
-    let result = await GitProcessCommandRunner().run(GitCommandRequest(
-      repoRoot: root.path, arguments: ["push", "team", "refs/heads/topic:refs/heads/topic"],
-      timeout: 10, requestID: GitRequestID("fixture-push")))
+    let result = await GitProcessCommandRunner().run(
+      GitCommandRequest(
+        repoRoot: root.path, arguments: ["push", "team", "refs/heads/topic:refs/heads/topic"],
+        timeout: 10, requestID: GitRequestID("fixture-push")))
     guard result.succeeded else { throw CreateRepositoryError.gitFailed }
   }
   func removeUpstreamAndAddOrigin() throws {

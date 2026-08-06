@@ -647,6 +647,15 @@ final class GitHubWorkflowCoordinator {
         WorkflowCreateSubmissionInvocation(
           targetID: targetID, formID: formID, authority: authority))
     else { return nil }
+    if let baseRefName = selection.baseRefName {
+      guard !baseRefName.isEmpty,
+        selection.headFullRef.hasPrefix("refs/heads/"),
+        selection.remote.repositoryID.host == authority.binding.repositoryID.host,
+        selection.remote.remoteTrackingFullRef
+          == "refs/remotes/\(selection.remote.remoteName)/\(selection.headFullRef.dropFirst("refs/heads/".count))"
+      else { return nil }
+      return authority
+    }
     do {
       guard
         selection.remote.remoteTrackingFullRef

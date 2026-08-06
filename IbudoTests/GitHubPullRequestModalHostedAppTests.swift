@@ -289,6 +289,16 @@ final class GitHubPullRequestModalRetentionHostedAppTests: XCTestCase {
   }
 
   func testCreateFailureReportsSuccessfulPushConsequence() {
+    let rejected = GitHubProductionWorkflowCoordinator.createDispatchResult(
+      outcome: .notApplied,
+      failure: .rejected("No commits between main and topic"),
+      formDisposition: .retain)
+    guard case .unavailable(let rejectedUnavailable) = rejected.dispatchResult else {
+      return XCTFail("Expected rejected Create failure")
+    }
+    XCTAssertEqual(rejectedUnavailable.diagnosticCode, "github_create_rejected")
+    XCTAssertEqual(rejectedUnavailable.reason, "No commits between main and topic")
+
     let result = GitHubProductionWorkflowCoordinator.createDispatchResult(
       outcome: .notApplied, failure: .createNotStarted, pushSucceeded: true,
       formDisposition: .retain)
@@ -341,6 +351,7 @@ final class GitHubPullRequestModalRetentionHostedAppTests: XCTestCase {
     try await waitForGitHubModal { coordinator.createStateForTesting?.canSubmit == true }
     coordinator.submitForTesting()
     try await waitForGitHubModal { coordinator.createStateForTesting?.feedback != nil }
+    XCTAssertEqual(coordinator.createStateForTesting?.feedbackKind, .error)
     XCTAssertEqual(coordinator.createStateForTesting?.title, "Keep me")
     XCTAssertEqual(coordinator.createStateForTesting?.body, "Keep body")
     XCTAssertTrue(coordinator.createStateForTesting?.canSubmit == true)

@@ -559,7 +559,11 @@ struct GitHubCreateServiceSwiftPMTests {
     try await coordinator.restoreUnresolved()
     let consequences = CreateConsequenceSequence([false, false, false])
     let service = GitHubCreateService(
-      commandRunner: RecordingGitHubRunner([.failure(exitCode: 1)]),
+      commandRunner: RecordingGitHubRunner([
+        GitHubCommandResult(
+          stdout: Data(), stderr: Data("No commits between main and topic".utf8),
+          exitCode: 1)
+      ]),
       gitRunner: RecordingGitCommandRunner([]), operationQueue: GitOperationQueue(),
       operationCoordinator: coordinator, observeLocal: { fixture.policyInput },
       observeHead: { _, _ in live },
@@ -572,6 +576,7 @@ struct GitHubCreateServiceSwiftPMTests {
       authorization, title: "Title", body: Data(), draft: false, operationID: "not-applied")
 
     #expect(result.outcome == .notApplied)
+    #expect(result.failure == .rejected("No commits between main and topic"))
     #expect(result.formDisposition == .retain)
     #expect(await coordinator.ownership(for: fixture.base) == nil)
     #expect(await coordinator.begin(try fixture.record("fresh")) == .admitted)

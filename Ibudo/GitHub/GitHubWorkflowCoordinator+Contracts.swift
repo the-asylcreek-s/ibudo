@@ -174,6 +174,16 @@ extension GitHubWorkflowCoordinator {
   struct WorkflowCreateRemoteSelection: Equatable, Sendable {
     let remote: GitHubCreateRemoteObservation
     let headFullRef: String
+    let baseRefName: String?
+
+    init(
+      remote: GitHubCreateRemoteObservation, headFullRef: String,
+      baseRefName: String? = nil
+    ) {
+      self.remote = remote
+      self.headFullRef = headFullRef
+      self.baseRefName = baseRefName
+    }
   }
 
   struct WorkflowCloseAuthorization: Equatable, Sendable {

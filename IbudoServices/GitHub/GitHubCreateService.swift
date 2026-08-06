@@ -27,6 +27,7 @@ public enum GitHubCreateExecutionFailure: Equatable, Sendable {
   case staleContext
   case pushFailed
   case createNotStarted
+  case rejected(String)
   case persistenceFailed
 }
 
@@ -98,8 +99,9 @@ public final class GitHubCreateService: @unchecked Sendable {
     let decision = GitHubCreatePolicy.authorize(input, liveHead: liveHead)
     switch decision {
     case .authorized(let plan):
-      return .authorized(GitHubCreateAuthorization(
-        input: input, liveHead: liveHead, publishPlan: plan))
+      return .authorized(
+        GitHubCreateAuthorization(
+          input: input, liveHead: liveHead, publishPlan: plan))
     case .unavailable(let reason):
       return .unavailable(reason)
     }
@@ -109,16 +111,17 @@ public final class GitHubCreateService: @unchecked Sendable {
     _ authorization: GitHubCreateAuthorization, title: String, body: Data, draft: Bool,
     operationID: String
   ) async -> GitHubCreateExecutionResult {
-    guard let durableHead = try? GitHubHeadRefIdentity(
-      repositoryID: authorization.input.headRepositoryID,
-      fullRef: authorization.input.headFullRef,
-      objectID: authorization.input.localHeadObjectID),
+    guard
+      let durableHead = try? GitHubHeadRefIdentity(
+        repositoryID: authorization.input.headRepositoryID,
+        fullRef: authorization.input.headFullRef,
+        objectID: authorization.input.localHeadObjectID),
       let record = try? GitHubDurableUnresolvedMutation(
-      operationID: operationID, kind: .create,
-      target: .create(
-        repositoryID: authorization.input.baseRepositoryID,
-        baseRefName: authorization.input.baseRefName, head: durableHead),
-      intendedConsequence: .create)
+        operationID: operationID, kind: .create,
+        target: .create(
+          repositoryID: authorization.input.baseRepositoryID,
+          baseRefName: authorization.input.baseRefName, head: durableHead),
+        intendedConsequence: .create)
     else { return GitHubCreateExecutionResult(failure: .staleContext) }
     guard await operationCoordinator.begin(record) == .admitted else {
       return GitHubCreateExecutionResult(failure: .operationExcluded)
@@ -132,7 +135,9 @@ public final class GitHubCreateService: @unchecked Sendable {
       }
       if authorization.publishPlan.requiresPush {
         let pushSucceeded: Bool
-        do { pushSucceeded = try await push(authorization, operationID: operationID) } catch { pushSucceeded = false }
+        do { pushSucceeded = try await push(authorization, operationID: operationID) } catch {
+          pushSucceeded = false
+        }
         guard pushSucceeded else {
           try await operationCoordinator.completeActive(record, outcome: .notApplied)
           return GitHubCreateExecutionResult(failure: .pushFailed)
@@ -165,8 +170,11 @@ public final class GitHubCreateService: @unchecked Sendable {
         return GitHubCreateExecutionResult(
           failure: .createNotStarted, pushSucceeded: pushed)
       }
+      let rejection = createRejection(commandResult)
       let outcome: GitHubMutationOutcome
-      do { outcome = try await consequenceExists(authorization) ? .applied : .notApplied } catch { outcome = .unresolved }
+      do { outcome = try await consequenceExists(authorization) ? .applied : .notApplied } catch {
+        outcome = .unresolved
+      }
       if outcome == .unresolved {
         do { try await operationCoordinator.markUnresolved(record) } catch {
           if pushed { await refreshLocalTruth(authorization) }
@@ -180,7 +188,10 @@ public final class GitHubCreateService: @unchecked Sendable {
       if outcome == .applied { await refreshApplied(authorization) }
       if pushed && outcome != .applied { await refreshLocalTruth(authorization) }
       return GitHubCreateExecutionResult(
-        outcome: outcome, pushSucceeded: pushed,
+        outcome: outcome,
+        failure: outcome == .notApplied
+          ? rejection.map(GitHubCreateExecutionFailure.rejected) : nil,
+        pushSucceeded: pushed,
         formDisposition: outcome == .applied ? .clear : .retain)
     } catch {
       try? await operationCoordinator.completeActive(record, outcome: .notApplied)
@@ -238,10 +249,11 @@ public final class GitHubCreateService: @unchecked Sendable {
       else {
         throw GitHubCreateQueueError.staleContext
       }
-      let result = await gitRunner.run(GitCommandRequest(
-        repoRoot: context.request.repoRoot,
-        arguments: ["push", remoteName, "\(localFullRef):\(input.headFullRef)"],
-        timeout: timeout, requestID: GitRequestID("github-create-push-\(operationID)")))
+      let result = await gitRunner.run(
+        GitCommandRequest(
+          repoRoot: context.request.repoRoot,
+          arguments: ["push", remoteName, "\(localFullRef):\(input.headFullRef)"],
+          timeout: timeout, requestID: GitRequestID("github-create-push-\(operationID)")))
       guard result.didStart, result.succeeded else { throw GitHubCreateQueueError.pushFailed }
       return GitOperationCompletion(commandStartedDisposition: .succeeded)
     }
@@ -306,6 +318,15 @@ public final class GitHubCreateService: @unchecked Sendable {
   private func createHeadSelector(_ authorization: GitHubCreateAuthorization) -> String {
     let ref = String(authorization.input.headFullRef.dropFirst("refs/heads/".count))
     return "\(authorization.liveHead.ownerLogin):\(ref)"
+  }
+
+  private func createRejection(_ result: GitHubCommandResult) -> String? {
+    guard result.exitCode != 0, !result.stderrTruncated,
+      let raw = String(data: result.stderr, encoding: .utf8)
+    else { return nil }
+    let message = raw.split(whereSeparator: \Character.isWhitespace).joined(separator: " ")
+    guard !message.isEmpty else { return nil }
+    return String(message.prefix(512))
   }
 }
 
