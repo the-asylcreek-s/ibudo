@@ -310,6 +310,7 @@ final class GitHubModalCoordinator: NSObject {
         payload: ["target_id": .string(confirmationRequest.targetID)])
       confirmation = .confirmed(confirmationRequest.prompt.id)
     }
+    if mode == .create { createStateForTesting?.feedback = nil }
     setPending(true)
     scheduleSubmission { [weak self] in
       guard let self else { return }
@@ -436,6 +437,10 @@ final class GitHubModalCoordinator: NSObject {
   }
 
   @objc func createSelectionDidChange() {
+    revalidateCreateSelection(preservingFeedback: false)
+  }
+
+  private func revalidateCreateSelection(preservingFeedback: Bool) {
     guard let request = createRequest, !submissionIsTerminal else { return }
     createValidationTask?.cancel()
     createValidationGeneration += 1
@@ -443,7 +448,7 @@ final class GitHubModalCoordinator: NSObject {
     let value = createValue()
     createSelectionIsValid = false
     updateCreateCanSubmit()
-    createStateForTesting?.feedback = nil
+    if !preservingFeedback { createStateForTesting?.feedback = nil }
     createValidationTask = Task { @MainActor [weak self] in
       let validation = await request.revalidate(value)
       guard let self, !Task.isCancelled,
@@ -453,8 +458,10 @@ final class GitHubModalCoordinator: NSObject {
       self.createSelectionIsValid = validation.selectionIsValid
       self.createStateForTesting?.submitTitle = validation.consequenceTitle
       self.updateCreateCanSubmit()
-      self.createStateForTesting?.feedback = validation.feedback
-      self.createStateForTesting?.feedbackKind = validation.feedbackKind
+      if !preservingFeedback {
+        self.createStateForTesting?.feedback = validation.feedback
+        self.createStateForTesting?.feedbackKind = validation.feedbackKind
+      }
     }
   }
 
@@ -533,7 +540,7 @@ final class GitHubModalCoordinator: NSObject {
     createSelectionIsValid = false
     createCanSubmit = false
     createStateForTesting?.canSubmit = false
-    createSelectionDidChange()
+    revalidateCreateSelection(preservingFeedback: true)
   }
 
   func mergeFormValue(_ formID: String) -> GitHubMergePullRequestFormValue? {

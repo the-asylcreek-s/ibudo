@@ -7,6 +7,96 @@ import XCTest
 
 @MainActor
 final class GitHubPullRequestModalBranchSelectionHostedAppTests: XCTestCase {
+  func testPostFailureRevalidationPreservesSubmissionFeedback() async throws {
+    let validationGate = GitHubCreateModalGate()
+    var revalidationCount = 0
+    var coordinator: GitHubModalCoordinator!
+    coordinator = GitHubModalCoordinator(dispatch: { _, _, _ in
+      coordinator.invalidateCreateValidation(formID: "form")
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Create was not applied.", diagnosticCode: "github_create_not_applied"))
+    })
+    let task = Task {
+      await coordinator.presentCreate(
+        GitHubCreateModalRequest(
+          targetID: "target", formID: "form", context: githubModalContext(),
+          presentation: GitHubCreatePullRequestFormPresentation(
+            repositoryTitle: "acme/widgets", headTitle: "topic",
+            defaultBaseRefName: "main"),
+          revalidate: { _ in
+            revalidationCount += 1
+            if revalidationCount > 1 { await validationGate.wait() }
+            return GitHubCreatePullRequestFormValidation(
+              consequenceTitle: "Create PR", selectionIsValid: true)
+          }))
+    }
+    try await waitForGitHubModal {
+      coordinator.windowForTesting?.isVisible == true && revalidationCount == 1
+    }
+    coordinator.createStateForTesting?.title = "Exact title"
+    coordinator.createFormDidChange()
+    try await waitForGitHubModal { coordinator.createStateForTesting?.canSubmit == true }
+
+    coordinator.submitForTesting()
+    try await waitForGitHubModal {
+      coordinator.createStateForTesting?.feedback == "Create was not applied."
+    }
+    await validationGate.open()
+    try await waitForGitHubModal {
+      revalidationCount == 2 && coordinator.createStateForTesting?.canSubmit == true
+    }
+
+    XCTAssertEqual(coordinator.createStateForTesting?.feedback, "Create was not applied.")
+    coordinator.cancelForTesting()
+    let outcome = await task.value
+    XCTAssertEqual(outcome, .cancelled)
+    coordinator.shutdown()
+    HostedAppKitFixtureLifetimePool.retain(coordinator)
+  }
+
+  func testRetryClearsPreviousSubmissionFeedbackWhilePending() async throws {
+    let dispatchGate = GitHubCreateModalGate()
+    var dispatchCount = 0
+    let coordinator = GitHubModalCoordinator(dispatch: { _, _, _ in
+      dispatchCount += 1
+      if dispatchCount > 1 { await dispatchGate.wait() }
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Create was not applied.", diagnosticCode: "github_create_not_applied"))
+    })
+    let task = Task {
+      await coordinator.presentCreate(
+        GitHubCreateModalRequest(
+          targetID: "target", formID: "form", context: githubModalContext(),
+          presentation: GitHubCreatePullRequestFormPresentation(
+            repositoryTitle: "acme/widgets", headTitle: "topic",
+            defaultBaseRefName: "main")))
+    }
+    try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
+    coordinator.createStateForTesting?.title = "Exact title"
+    coordinator.createFormDidChange()
+    try await waitForGitHubModal { coordinator.createStateForTesting?.canSubmit == true }
+    coordinator.submitForTesting()
+    try await waitForGitHubModal {
+      coordinator.createStateForTesting?.feedback == "Create was not applied."
+    }
+
+    coordinator.submitForTesting()
+    try await waitForGitHubModal {
+      dispatchCount == 2 && coordinator.createStateForTesting?.isPending == true
+    }
+
+    XCTAssertNil(coordinator.createStateForTesting?.feedback)
+    await dispatchGate.open()
+    try await waitForGitHubModal { coordinator.createStateForTesting?.isPending == false }
+    coordinator.cancelForTesting()
+    let outcome = await task.value
+    XCTAssertEqual(outcome, .cancelled)
+    coordinator.shutdown()
+    HostedAppKitFixtureLifetimePool.retain(coordinator)
+  }
+
   func testPayloadChangesDoNotRevalidateBranchSelection() async throws {
     var revalidationCount = 0
     let coordinator = GitHubModalCoordinator(dispatch: { request, _, _ in
@@ -172,5 +262,21 @@ final class GitHubPullRequestModalBranchSelectionHostedAppTests: XCTestCase {
       repositoryTitle: "acme/widgets", headTitle: selected.refName,
       defaultBaseRefName: "main", remoteNames: remotes,
       headBranches: heads, selectedHeadFullRef: selected.fullRefName)
+  }
+}
+
+private actor GitHubCreateModalGate {
+  private var isOpen = false
+  private var waiters: [CheckedContinuation<Void, Never>] = []
+
+  func wait() async {
+    guard !isOpen else { return }
+    await withCheckedContinuation { waiters.append($0) }
+  }
+
+  func open() {
+    isOpen = true
+    waiters.forEach { $0.resume() }
+    waiters.removeAll()
   }
 }
