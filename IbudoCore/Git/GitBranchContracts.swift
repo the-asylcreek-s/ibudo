@@ -204,6 +204,25 @@ public struct GitLocalBranchTarget: Sendable, Equatable {
   }
 }
 
+public struct GitLocalBranchFastForwardTarget: Sendable, Equatable {
+  public let repositoryID: GitRepositoryID
+  public let fullRefName: String
+  public let objectID: GitObjectID
+  public let remoteName: String?
+  public let remoteFullRefName: String?
+
+  public init(
+    repositoryID: GitRepositoryID, fullRefName: String, objectID: GitObjectID,
+    remoteName: String? = nil, remoteFullRefName: String? = nil
+  ) {
+    self.repositoryID = repositoryID
+    self.fullRefName = fullRefName
+    self.objectID = objectID
+    self.remoteName = remoteName
+    self.remoteFullRefName = remoteFullRefName
+  }
+}
+
 public struct GitRemoteBranchTarget: Sendable, Equatable {
   public let repositoryID: GitRepositoryID
   public let fullRefName: String

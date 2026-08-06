@@ -127,8 +127,10 @@ enum GitHubRuntimePersistenceComposition {
       runCleanup = { record in await cleanupService.run(record) }
     } else {
       runCleanup = { record in
-        record.cleanup
+        let progress =
+          record.cleanup
           ?? (try? GitHubMergeCleanupProgress(requested: [], completed: []))!
+        return GitHubMergeCleanupReport(progress: progress, steps: [])
       }
     }
     let pullRequestMutationService = GitHubPullRequestMutationService(

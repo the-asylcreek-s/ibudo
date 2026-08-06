@@ -2,11 +2,12 @@ import IbudoCore
 
 public protocol GitHubMergeCleanupLocalAdapting: Sendable {
   func switchBranch(
-    repositoryID: GitRepositoryID, target: GitHubLocalRefIdentity, operationID: String
-  ) async -> Bool
+    repositoryID: GitRepositoryID, target: GitHubLocalRefIdentity,
+    remote: GitHubMergeSwitchRemote?, operationID: String
+  ) async -> GitHubMergeCleanupStepResult
   func deleteBranch(
     repositoryID: GitRepositoryID, target: GitHubLocalRefIdentity, operationID: String
-  ) async -> Bool
+  ) async -> GitHubMergeCleanupStepResult
 }
 
 public final class GitHubMergeCleanupLocalAdapter: GitHubMergeCleanupLocalAdapting,
@@ -23,36 +24,48 @@ public final class GitHubMergeCleanupLocalAdapter: GitHubMergeCleanupLocalAdapti
   }
 
   public func switchBranch(
-    repositoryID: GitRepositoryID, target: GitHubLocalRefIdentity, operationID: String
-  ) async -> Bool {
+    repositoryID: GitRepositoryID, target: GitHubLocalRefIdentity,
+    remote: GitHubMergeSwitchRemote? = nil, operationID: String
+  ) async -> GitHubMergeCleanupStepResult {
     let binding = GitHubMergeCleanupStepBinding.switchBranch(
-      repositoryID: repositoryID, target: target)
-    let result = await mutationService.switchBranch(
+      repositoryID: repositoryID, target: target, remote: remote)
+    let result = await mutationService.switchAndFastForwardBranch(
       repoRoot: repositoryID.root,
-      target: GitLocalBranchTarget(
-        repositoryID: repositoryID, fullRefName: target.fullRef),
+      target: GitLocalBranchFastForwardTarget(
+        repositoryID: repositoryID, fullRefName: target.fullRef,
+        objectID: target.objectID, remoteName: remote?.remoteName,
+        remoteFullRefName: remote?.fullRef),
       operationID: GitOperationID(operationID),
       authorization: { [validate] in await validate(binding) })
-    return Self.succeeded(result)
+    return Self.result(for: .switchBranch, from: result)
   }
 
   public func deleteBranch(
     repositoryID: GitRepositoryID, target: GitHubLocalRefIdentity, operationID: String
-  ) async -> Bool {
+  ) async -> GitHubMergeCleanupStepResult {
     let binding = GitHubMergeCleanupStepBinding.deleteLocalHead(
       repositoryID: repositoryID, head: target)
-    let result = await mutationService.deleteBranch(
+    let result = await mutationService.deleteExactBranch(
       repoRoot: repositoryID.root,
       target: GitLocalBranchDeleteTarget(
         repositoryID: repositoryID, fullRefName: target.fullRef,
         objectID: target.objectID),
       operationID: GitOperationID(operationID),
       authorization: { [validate] in await validate(binding) })
-    return Self.succeeded(result)
+    return Self.result(for: .deleteLocalHead, from: result)
   }
 
-  private static func succeeded(_ result: GitBranchMutationResult) -> Bool {
-    guard case .commandStarted(.succeeded, _) = result else { return false }
-    return true
+  private static func result(
+    for step: GitHubCleanupStep,
+    from result: GitBranchMutationResult
+  ) -> GitHubMergeCleanupStepResult {
+    switch result {
+    case .commandStarted(.succeeded, _):
+      GitHubMergeCleanupStepResult(step: step, status: .completed)
+    case .commandStarted(.failed(let error), _), .refused(let error):
+      GitHubMergeCleanupStepResult(
+        step: step, status: .failed, message: error.message,
+        diagnosticCode: error.diagnosticCode)
+    }
   }
 }

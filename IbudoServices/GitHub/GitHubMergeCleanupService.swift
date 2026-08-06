@@ -29,46 +29,107 @@ public actor GitHubMergeCleanupService {
   }
 
   public func run(_ record: GitHubDurableUnresolvedMutation) async
-    -> GitHubMergeCleanupProgress
+    -> GitHubMergeCleanupReport
   {
     guard case .merge(.immediate) = record.intendedConsequence,
       var progress = record.cleanup, let bindings = record.cleanupBindings
-    else { return (try? GitHubMergeCleanupProgress(requested: [], completed: []))! }
+    else {
+      let empty = (try? GitHubMergeCleanupProgress(requested: [], completed: []))!
+      return GitHubMergeCleanupReport(progress: empty, steps: [])
+    }
     var currentRecord = record
+    var results = progress.completed.map {
+      GitHubMergeCleanupStepResult(step: $0, status: .completed)
+    }
     for step in progress.remaining {
-      let succeeded: Bool
+      let result: GitHubMergeCleanupStepResult
       switch step {
       case .switchBranch:
-        guard let target = bindings.switchTarget else { return progress }
-        succeeded = await localAdapter.switchBranch(
-          repositoryID: bindings.localRepositoryID, target: target,
-          operationID: "\(record.operationID)-cleanup-switch")
+        if let target = bindings.switchTarget {
+          result = await localAdapter.switchBranch(
+            repositoryID: bindings.localRepositoryID, target: target,
+            remote: bindings.switchRemote,
+            operationID: "\(record.operationID)-cleanup-switch")
+        } else {
+          result = Self.failed(
+            step, code: "github_cleanup_switch_target_missing",
+            message: "The selected switch target is no longer available.")
+        }
       case .deleteLocalHead:
-        guard let localHead = bindings.localHead else { return progress }
-        succeeded = await localAdapter.deleteBranch(
-          repositoryID: bindings.localRepositoryID, target: localHead,
-          operationID: "\(record.operationID)-cleanup-delete-local")
+        if !progress.requested.contains(.switchBranch)
+          || progress.completed.contains(.switchBranch),
+          let localHead = bindings.localHead
+        {
+          result = await localAdapter.deleteBranch(
+            repositoryID: bindings.localRepositoryID, target: localHead,
+            operationID: "\(record.operationID)-cleanup-delete-local")
+        } else if progress.requested.contains(.switchBranch)
+          && !progress.completed.contains(.switchBranch)
+        {
+          result = GitHubMergeCleanupStepResult(
+            step: step, status: .skipped,
+            message: "Local deletion was skipped because the branch switch failed.",
+            diagnosticCode: "github_cleanup_local_delete_skipped")
+        } else {
+          result = Self.failed(
+            step, code: "github_cleanup_local_head_missing",
+            message: "The local branch is no longer available.")
+        }
       case .deleteRemoteHead:
-        guard let head = bindings.remoteHead,
-          (try? await liveRemoteHead(head)) == head,
-          let request = try? githubService.deleteRemoteHeadRequest(
-            repository: head.repositoryID, fullRef: head.fullRef,
-            currentDirectory: bindings.localRepositoryID.root)
-        else { return progress }
-        let result = await runner.run(request)
-        succeeded = result.didStart && result.succeeded
+        guard let head = bindings.remoteHead else {
+          result = Self.failed(
+            step, code: "github_cleanup_remote_head_missing",
+            message: "The remote branch is no longer available.")
+          results.append(result)
+          continue
+        }
+        guard (try? await liveRemoteHead(head)) == head else {
+          result = Self.failed(
+            step, code: "github_cleanup_remote_head_changed",
+            message: "The remote branch changed before deletion.")
+          results.append(result)
+          continue
+        }
+        if let request = try? githubService.deleteRemoteHeadRequest(
+          repository: head.repositoryID, fullRef: head.fullRef,
+          currentDirectory: bindings.localRepositoryID.root)
+        {
+          let commandResult = await runner.run(request)
+          if commandResult.didStart && commandResult.succeeded {
+            result = GitHubMergeCleanupStepResult(step: step, status: .completed)
+          } else {
+            result = Self.failed(
+              step, code: "github_cleanup_remote_delete_failed",
+              message: "GitHub did not delete the remote branch.")
+          }
+        } else {
+          result = Self.failed(
+            step, code: "github_cleanup_remote_request_invalid",
+            message: "The remote delete request could not be created.")
+        }
       }
-      guard succeeded,
+      results.append(result)
+      guard result.status == .completed else { continue }
+      guard
         let advanced = try? GitHubMergeCleanupProgress(
           requested: progress.requested, completed: progress.completed + [step]),
         let updatedRecord = try? currentRecord.updatingCleanup(advanced)
-      else { return progress }
+      else { return GitHubMergeCleanupReport(progress: progress, steps: results) }
       let priorRecord = currentRecord
       progress = advanced
       currentRecord = updatedRecord
-      guard await persistProgress(priorRecord, updatedRecord) else { return progress }
+      guard await persistProgress(priorRecord, updatedRecord) else {
+        return GitHubMergeCleanupReport(progress: progress, steps: results)
+      }
     }
-    return progress
+    return GitHubMergeCleanupReport(progress: progress, steps: results)
+  }
+
+  private static func failed(
+    _ step: GitHubCleanupStep, code: String, message: String
+  ) -> GitHubMergeCleanupStepResult {
+    GitHubMergeCleanupStepResult(
+      step: step, status: .failed, message: message, diagnosticCode: code)
   }
 
 }

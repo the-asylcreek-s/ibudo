@@ -2,6 +2,7 @@ import AppKit
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
+import IbudoServices
 import XCTest
 
 @testable import IbudoDebug
@@ -256,13 +257,25 @@ final class GitHubPullRequestModalRetentionHostedAppTests: XCTestCase {
       requested: [.switchBranch, .deleteLocalHead, .deleteRemoteHead],
       completed: [.switchBranch])
     let result = GitHubProductionWorkflowCoordinator.mutationDispatchResult(
-      outcome: .applied, failurePresent: false, cleanup: partial, action: "merge")
+      outcome: .applied, failurePresent: false, cleanup: partial,
+      cleanupSteps: [
+        GitHubMergeCleanupStepResult(step: .switchBranch, status: .completed),
+        GitHubMergeCleanupStepResult(
+          step: .deleteLocalHead, status: .failed,
+          message: "The branch changed before deletion."),
+        GitHubMergeCleanupStepResult(step: .deleteRemoteHead, status: .completed),
+      ], action: "merge")
     guard case .unavailable(let unavailable) = result.dispatchResult else {
       return XCTFail("Expected partial cleanup to remain in the modal")
     }
     XCTAssertEqual(result.outcome, .applied)
     XCTAssertEqual(unavailable.diagnosticCode, "github_merge_cleanup_incomplete")
-    XCTAssertTrue(unavailable.reason.contains("1 of 3 cleanup steps completed"))
+    XCTAssertTrue(
+      unavailable.reason.contains("Completed: Switch branch and fast-forward"))
+    XCTAssertTrue(
+      unavailable.reason.contains(
+        "Failed: Delete local branch — The branch changed before deletion."))
+    XCTAssertTrue(unavailable.reason.contains("Completed: Delete remote branch"))
 
     let persistenceFailure = GitHubProductionWorkflowCoordinator.mutationDispatchResult(
       outcome: nil, failurePresent: true, cleanup: nil, action: "close",
@@ -448,12 +461,15 @@ final class GitHubPullRequestModalRetentionHostedAppTests: XCTestCase {
     }
     try await waitForGitHubModal { coordinator.windowForTesting?.isVisible == true }
     coordinator.submitForTesting()
-    try await waitForGitHubModal { coordinator.mergeStateForTesting?.feedback != nil }
+    try await waitForGitHubModal { coordinator.mergeStateForTesting?.resultDetails != nil }
     XCTAssertTrue(coordinator.windowForTesting?.isVisible == true)
     XCTAssertEqual(
-      coordinator.mergeStateForTesting?.feedback,
-      "Pull request merged, but 1 of 3 cleanup steps completed. "
-        + "Close this dialog and Sync before trying again.")
+      coordinator.mergeStateForTesting?.resultDetails,
+      "Pull request merged, but 1 of 3 cleanup steps completed.")
+    XCTAssertEqual(
+      coordinator.mergeStateForTesting?.resultTitle,
+      "Merge completed with cleanup issues")
+    XCTAssertNil(coordinator.mergeStateForTesting?.feedback)
     XCTAssertTrue(coordinator.mergeStateForTesting?.isTerminal == true)
     coordinator.submitForTesting()
     await Task.yield()
@@ -470,6 +486,30 @@ final class GitHubPullRequestModalRetentionHostedAppTests: XCTestCase {
 
 @MainActor
 final class GitHubPullRequestModalMergeHostedAppTests: XCTestCase {
+  func testBaseSwitchResolvesExactRepositoryRemoteWithoutConfiguredUpstream() throws {
+    let base = try GitHubRepositoryID(host: "github.com", nameWithOwner: "acme/widgets")
+    let fork = try GitHubRepositoryID(host: "github.com", nameWithOwner: "fork/widgets")
+    let oid = try GitObjectID(String(repeating: "a", count: 40))
+    let summary = try mergeSummary(base: base, head: fork, oid: oid)
+    let branch = GitBranchEntry(
+      fullRefName: "refs/heads/main", displayName: "main", kind: .local,
+      objectID: oid)
+    let observations = [
+      "origin": GitHubCreateRemoteObservation(
+        remoteName: "origin", repositoryID: base,
+        remoteTrackingFullRef: "refs/remotes/origin/main", objectID: nil),
+      "fork": GitHubCreateRemoteObservation(
+        remoteName: "fork", repositoryID: fork,
+        remoteTrackingFullRef: "refs/remotes/fork/main", objectID: nil),
+    ]
+
+    XCTAssertEqual(
+      GitHubProductionWorkflowCoordinator.mergeSwitchRemote(
+        branch: branch, summary: summary, observations: observations),
+      try GitHubMergeSwitchRemote(
+        remoteName: "origin", fullRef: "refs/heads/main"))
+  }
+
   func testMergePresentationBindsOrdinaryQueueAndCleanupAuthority() throws {
     let base = try GitHubRepositoryID(host: "github.com", nameWithOwner: "acme/widgets")
     let fork = try GitHubRepositoryID(host: "github.com", nameWithOwner: "fork/widgets")
@@ -596,12 +636,15 @@ final class GitHubPullRequestModalMergeHostedAppTests: XCTestCase {
       fullRef: "refs/heads/topic", objectID: oid)
     let switchTarget = try GitHubLocalRefIdentity(
       fullRef: "refs/heads/main", objectID: oid)
+    let switchRemote = try GitHubMergeSwitchRemote(
+      remoteName: "origin", fullRef: "refs/heads/main")
     let remoteHead = try GitHubHeadRefIdentity(
       repositoryID: fork, fullRef: "refs/heads/topic", objectID: oid)
     let cleanup = GitHubProductionWorkflowCoordinator.MergeCleanupContext(
       localRepositoryID: GitRepositoryID(root: "/repo"),
       bindingLocalHead: localHead, pullRequestLocalHead: localHead,
       pullRequestLocalHeadIsCurrent: true, switchTargets: ["main": switchTarget],
+      switchRemotes: ["main": switchRemote],
       remoteHead: remoteHead)
     let form = GitHubMergePullRequestFormValue(
       method: .squash, deleteLocalHead: true, deleteRemoteHead: true,
@@ -617,6 +660,7 @@ final class GitHubPullRequestModalMergeHostedAppTests: XCTestCase {
       progress.requested, [.switchBranch, .deleteLocalHead, .deleteRemoteHead])
     XCTAssertEqual(bindings.localHead, localHead)
     XCTAssertEqual(bindings.switchTarget, switchTarget)
+    XCTAssertEqual(bindings.switchRemote, switchRemote)
     XCTAssertEqual(bindings.remoteHead, remoteHead)
 
     XCTAssertNil(
@@ -703,12 +747,6 @@ final class GitHubPullRequestModalMergeHostedAppTests: XCTestCase {
     let coordinator = GitHubModalCoordinator(dispatch: { request, _, confirmation in
       requests.append(request)
       confirmations.append(confirmation)
-      if confirmations.count == 1 {
-        return .requiresConfirmation(
-          ActionConfirmationPrompt(
-            id: "merge-confirm", title: "Confirm Merge",
-            message: "Confirm exact merge and cleanup choices.", destructive: true))
-      }
       return .succeeded(ActionDispatchReceipt(actionID: request.id))
     })
     let task = Task {
@@ -739,10 +777,6 @@ final class GitHubPullRequestModalMergeHostedAppTests: XCTestCase {
     coordinator.mergeFormDidChange()
     coordinator.mergeStateForTesting?.deleteLocalHead = true
     coordinator.submitForTesting()
-    try await waitForGitHubModal {
-      coordinator.mergeStateForTesting?.submitTitle == "Confirm Merge"
-    }
-    coordinator.submitForTesting()
     let outcome = await task.value
     XCTAssertEqual(outcome, .succeeded)
     XCTAssertEqual(
@@ -752,14 +786,9 @@ final class GitHubPullRequestModalMergeHostedAppTests: XCTestCase {
           id: "github.merge_pull_request",
           payload: [
             "target_id": .string("merge-target"), "form_id": .string("merge-form"),
-          ]),
-        ActionRequest(
-          id: "github.merge_pull_request",
-          payload: [
-            "target_id": .string("merge-target"), "form_id": .string("merge-form"),
-          ]),
+          ])
       ])
-    XCTAssertEqual(confirmations, [.none, .confirmed("merge-confirm")])
+    XCTAssertEqual(confirmations, [.none])
     coordinator.shutdown()
     HostedAppKitFixtureLifetimePool.retain(coordinator)
   }

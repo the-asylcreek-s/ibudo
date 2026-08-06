@@ -17,12 +17,13 @@ struct GitHubMergeCleanupSwiftPMTestsAdditional {
 
     let result = await service.run(record)
 
-    #expect(result.completed == [.switchBranch, .deleteLocalHead, .deleteRemoteHead])
-    #expect(result.remaining.isEmpty)
+    #expect(result.progress.completed == [.switchBranch, .deleteLocalHead, .deleteRemoteHead])
+    #expect(result.progress.remaining.isEmpty)
     #expect(await local.calls == [.switchBranch, .deleteLocalHead])
     #expect(await runner.requests.count == 1)
-    #expect(await runner.requests.first?.arguments.last
-      == "repos/fork/widgets/git/refs/heads/feature")
+    #expect(
+      await runner.requests.first?.arguments.last
+        == "repos/fork/widgets/git/refs/heads/feature")
   }
 
   @Test
@@ -37,7 +38,7 @@ struct GitHubMergeCleanupSwiftPMTestsAdditional {
     let adapter = GitHubMergeCleanupLocalAdapter(
       mutationService: queuedRepo.service,
       validate: { binding in
-        guard case .switchBranch(_, let target) = binding,
+        guard case .switchBranch(_, let target, _) = binding,
           let live = try? GitObjectID(repo.objectID(target.fullRef))
         else { return false }
         return live == target.objectID
@@ -55,7 +56,7 @@ struct GitHubMergeCleanupSwiftPMTestsAdditional {
     try repo.git(["branch", "-f", "main", "HEAD"])
     await gate.open()
 
-    #expect(await task.value == false)
+    #expect(await task.value.status == .failed)
     #expect(try repo.currentBranch() == "feature")
   }
 
@@ -81,7 +82,7 @@ struct GitHubMergeCleanupSwiftPMTestsAdditional {
     try repo.git(["branch", "-f", "feature", "HEAD"])
     await gate.open()
 
-    #expect(await task.value == false)
+    #expect(await task.value.status == .failed)
     #expect(try repo.refExists("refs/heads/feature"))
   }
 
@@ -97,9 +98,10 @@ struct GitHubMergeCleanupSwiftPMTestsAdditional {
     let adapter = GitHubMergeCleanupLocalAdapter(
       mutationService: repo.service, validate: { _ in true })
 
-    #expect(await adapter.deleteBranch(
-      repositoryID: repo.repositoryID, target: head,
-      operationID: "delete-current") == false)
+    #expect(
+      (await adapter.deleteBranch(
+        repositoryID: repo.repositoryID, target: head,
+        operationID: "delete-current")).status == .failed)
     #expect(try repo.refExists("refs/heads/feature"))
   }
 
@@ -121,9 +123,10 @@ struct GitHubMergeCleanupSwiftPMTestsAdditional {
     let adapter = GitHubMergeCleanupLocalAdapter(
       mutationService: repo.service, validate: { _ in true })
 
-    #expect(await adapter.deleteBranch(
-      repositoryID: repo.repositoryID, target: head,
-      operationID: "delete-other-worktree") == false)
+    #expect(
+      (await adapter.deleteBranch(
+        repositoryID: repo.repositoryID, target: head,
+        operationID: "delete-other-worktree")).status == .failed)
     #expect(try repo.refExists("refs/heads/feature"))
   }
 

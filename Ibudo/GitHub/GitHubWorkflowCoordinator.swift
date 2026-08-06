@@ -381,9 +381,6 @@ final class GitHubWorkflowCoordinator {
         })
       else { return .unavailable(Self.staleAuthorityReason()) }
       authorization = .merge(merge)
-      return requestConfirmation(
-        targetID: targetID, authority: authority, consequence: .merge,
-        authorization: authorization, context: context)
     case .confirmed:
       guard let confirmed, confirmed.authority == authority,
         case .merge = confirmed.authorization

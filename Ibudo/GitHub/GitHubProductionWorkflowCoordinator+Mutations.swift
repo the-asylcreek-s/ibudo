@@ -158,7 +158,7 @@ extension GitHubProductionWorkflowCoordinator {
       let mergeAuthority = authority.mergeAuthority,
       let presentation = presentationIdentity(prepared)
     else { return }
-    let cleanup = mergeCleanupContext(summary: summary, invocation: prepared)
+    let cleanup = await mergeCleanupContext(summary: summary, invocation: prepared)
     let mutation = pullRequestMutationService(
       presentation: presentation, authority: authority)
     mergeSessions[formID] = MergeSession(
@@ -433,7 +433,7 @@ extension GitHubProductionWorkflowCoordinator {
   private func mergeCleanupContext(
     summary: GitHubPullRequestSummary,
     invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
-  ) -> MergeCleanupContext {
+  ) async -> MergeCleanupContext {
     let localRepositoryID = invocation.authority.binding.localRepositoryID
     let bindingLocalHead: GitHubLocalRefIdentity?
     if let fullRef = invocation.authority.localFullRef,
@@ -459,21 +459,73 @@ extension GitHubProductionWorkflowCoordinator {
     let pullRequestLocalHead = branch.flatMap {
       try? GitHubLocalRefIdentity(fullRef: $0.fullRefName, objectID: $0.objectID)
     }
+    let remoteObservations =
+      (try? await GitHubCreateRemoteResolver(runner: gitRunner).resolve(
+        localRepositoryID: localRepositoryID,
+        headFullRef: "refs/heads/\(summary.baseRefName)",
+        host: summary.id.repositoryID.host)) ?? [:]
     let switchTargetPairs: [(String, GitHubLocalRefIdentity)] = branches.compactMap { branch in
       guard branch.kind == .local, branch.fullRefName != pullRequestFullRef,
         branch.checkedOutWorktreePath == nil,
+        Self.mergeSwitchRemote(
+          branch: branch, summary: summary, observations: remoteObservations) != nil,
         let identity = try? GitHubLocalRefIdentity(
           fullRef: branch.fullRefName, objectID: branch.objectID)
       else { return nil }
       return (branch.displayName, identity)
     }
     let switchTargets = Dictionary(uniqueKeysWithValues: switchTargetPairs)
+    let switchRemotePairs: [(String, GitHubMergeSwitchRemote)] = branches.compactMap { branch in
+      guard switchTargets[branch.displayName] != nil,
+        let remote = Self.mergeSwitchRemote(
+          branch: branch, summary: summary, observations: remoteObservations)
+      else { return nil }
+      return (branch.displayName, remote)
+    }
+    let switchRemotes = Dictionary(uniqueKeysWithValues: switchRemotePairs)
     let remoteHead = Self.remoteCleanupHead(summary: summary)
     return MergeCleanupContext(
       localRepositoryID: localRepositoryID, bindingLocalHead: bindingLocalHead,
       pullRequestLocalHead: pullRequestLocalHead,
       pullRequestLocalHeadIsCurrent: branch?.isCurrent == true,
-      switchTargets: switchTargets, remoteHead: remoteHead)
+      switchTargets: switchTargets, switchRemotes: switchRemotes,
+      remoteHead: remoteHead)
+  }
+
+  static func mergeSwitchRemote(
+    branch: GitBranchEntry,
+    summary: GitHubPullRequestSummary,
+    observations: [String: GitHubCreateRemoteObservation]
+  ) -> GitHubMergeSwitchRemote? {
+    let configuredIdentity = branch.upstreamFullRefName.flatMap {
+      GitBranchParser.remoteIdentity(
+        for: $0, configuredRemoteNames: Array(observations.keys))
+    }
+    if branch.fullRefName == "refs/heads/\(summary.baseRefName)" {
+      let matching = observations.values.filter {
+        $0.repositoryID == summary.id.repositoryID
+      }
+      let remoteName: String?
+      if let configuredIdentity,
+        observations[configuredIdentity.remoteName]?.repositoryID == summary.id.repositoryID
+      {
+        remoteName = configuredIdentity.remoteName
+      } else if matching.count == 1 {
+        remoteName = matching[0].remoteName
+      } else {
+        remoteName = nil
+      }
+      guard let remoteName else { return nil }
+      return try? GitHubMergeSwitchRemote(
+        remoteName: remoteName,
+        fullRef: "refs/heads/\(summary.baseRefName)")
+    }
+    guard let configuredIdentity,
+      observations[configuredIdentity.remoteName] != nil
+    else { return nil }
+    return try? GitHubMergeSwitchRemote(
+      remoteName: configuredIdentity.remoteName,
+      fullRef: "refs/heads/\(configuredIdentity.localName)")
   }
 
   static func mergeCleanupProgress(
@@ -522,10 +574,12 @@ extension GitHubProductionWorkflowCoordinator {
     guard !progress.requested.isEmpty else { return nil }
     let localHead = form.deleteLocalHead ? context.pullRequestLocalHead : nil
     let switchTarget = form.switchTarget.flatMap { context.switchTargets[$0] }
+    let switchRemote = form.switchTarget.flatMap { context.switchRemotes[$0] }
     let remoteHead = form.deleteRemoteHead ? context.remoteHead : nil
     return try? GitHubMergeCleanupBindings(
       progress: progress, localRepositoryID: context.localRepositoryID,
-      localHead: localHead, switchTarget: switchTarget, remoteHead: remoteHead)
+      localHead: localHead, switchTarget: switchTarget,
+      switchRemote: switchRemote, remoteHead: remoteHead)
   }
 
   private static func mergeQueueTitle(
@@ -556,13 +610,14 @@ extension GitHubProductionWorkflowCoordinator {
   ) -> GitHubWorkflowCoordinator.WorkflowMutationResult {
     Self.mutationDispatchResult(
       outcome: result.outcome, failurePresent: result.failure != nil,
-      cleanup: result.cleanup, action: action,
+      cleanup: result.cleanup, cleanupSteps: result.cleanupSteps, action: action,
       terminationBlocked: result.terminationBlocked)
   }
 
   static func mutationDispatchResult(
     outcome: GitHubMutationOutcome?, failurePresent: Bool,
-    cleanup: GitHubMergeCleanupProgress?, action: String,
+    cleanup: GitHubMergeCleanupProgress?,
+    cleanupSteps: [GitHubMergeCleanupStepResult] = [], action: String,
     terminationBlocked: Bool = false
   ) -> GitHubWorkflowCoordinator.WorkflowMutationResult {
     let classified = outcome ?? (terminationBlocked ? .unresolved : .notApplied)
@@ -570,9 +625,7 @@ extension GitHubProductionWorkflowCoordinator {
       let cleanup, !cleanup.remaining.isEmpty
     {
       let code = "github_merge_cleanup_incomplete"
-      let reason =
-        "Pull request merged, but \(cleanup.completed.count) of "
-        + "\(cleanup.requested.count) cleanup steps completed."
+      let reason = mergeCleanupResultReason(cleanup: cleanup, steps: cleanupSteps)
       return .init(
         dispatchResult: .unavailable(
           ActionUnavailable(
@@ -594,6 +647,26 @@ extension GitHubProductionWorkflowCoordinator {
         outcome: classified, diagnosticCode: code)
     }
     return .init(dispatchResult: .succeeded, outcome: classified)
+  }
+
+  private static func mergeCleanupResultReason(
+    cleanup: GitHubMergeCleanupProgress,
+    steps: [GitHubMergeCleanupStepResult]
+  ) -> String {
+    let indexed = Dictionary(uniqueKeysWithValues: steps.map { ($0.step, $0) })
+    let details = cleanup.requested.map { step in
+      let result = indexed[step]
+      let status = result?.status ?? (cleanup.completed.contains(step) ? .completed : .failed)
+      let label: String
+      switch step {
+      case .switchBranch: label = "Switch branch and fast-forward"
+      case .deleteLocalHead: label = "Delete local branch"
+      case .deleteRemoteHead: label = "Delete remote branch"
+      }
+      let reason = result?.message.map { " — \($0)" } ?? ""
+      return "\(status.rawValue.capitalized): \(label)\(reason)"
+    }
+    return (["Pull request merged."] + details).joined(separator: "\n")
   }
 
   private func mutationUnavailable(

@@ -96,7 +96,26 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
     let pullRequestLocalHead: GitHubLocalRefIdentity?
     let pullRequestLocalHeadIsCurrent: Bool
     let switchTargets: [String: GitHubLocalRefIdentity]
+    let switchRemotes: [String: GitHubMergeSwitchRemote]
     let remoteHead: GitHubHeadRefIdentity?
+
+    init(
+      localRepositoryID: GitRepositoryID,
+      bindingLocalHead: GitHubLocalRefIdentity?,
+      pullRequestLocalHead: GitHubLocalRefIdentity?,
+      pullRequestLocalHeadIsCurrent: Bool,
+      switchTargets: [String: GitHubLocalRefIdentity],
+      switchRemotes: [String: GitHubMergeSwitchRemote] = [:],
+      remoteHead: GitHubHeadRefIdentity?
+    ) {
+      self.localRepositoryID = localRepositoryID
+      self.bindingLocalHead = bindingLocalHead
+      self.pullRequestLocalHead = pullRequestLocalHead
+      self.pullRequestLocalHeadIsCurrent = pullRequestLocalHeadIsCurrent
+      self.switchTargets = switchTargets
+      self.switchRemotes = switchRemotes
+      self.remoteHead = remoteHead
+    }
   }
 
   init(

@@ -315,8 +315,9 @@ struct GitHubMutationReconciliationSwiftPMTestsAdditional {
       readAuthority: unavailableReconciliationAuthority,
       runCleanup: { cleanupRecord in
         await gate.wait()
-        return try! GitHubMergeCleanupProgress(
+        let progress = try! GitHubMergeCleanupProgress(
           requested: cleanupRecord.cleanup!.requested, completed: [])
+        return GitHubMergeCleanupReport(progress: progress, steps: [])
       })
     let reconciliation = Task { await service.reconcile(record) }
     await gate.waitUntilEntered()

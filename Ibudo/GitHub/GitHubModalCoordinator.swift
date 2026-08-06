@@ -102,7 +102,6 @@ final class GitHubModalCoordinator: NSObject {
   private var createRequest: GitHubCreateModalRequest?
   var mergeRequest: GitHubMergeModalRequest?
   private var confirmationRequest: GitHubConfirmationModalRequest?
-  private var mergeConfirmationPrompt: ActionConfirmationPrompt?
 
   var windowForTesting: NSPanel?
   var createStateForTesting: GitHubCreatePullRequestFormState?
@@ -301,7 +300,7 @@ final class GitHubModalCoordinator: NSObject {
           "target_id": .string(mergeRequest.targetID),
           "form_id": .string(mergeRequest.formID),
         ])
-      confirmation = mergeConfirmationPrompt.map { .confirmed($0.id) } ?? .none
+      confirmation = .none
       mergeFormValues[mergeRequest.formID] = mergeValue()
     case .confirmation:
       guard let confirmationRequest else { return }
@@ -328,6 +327,16 @@ final class GitHubModalCoordinator: NSObject {
         }
         self.finish(.succeeded)
       case .unavailable(let unavailable):
+        if self.mode == .merge,
+          unavailable.diagnosticCode == "github_merge_cleanup_incomplete"
+        {
+          self.submissionIsTerminal = true
+          self.mergeStateForTesting?.showResult(
+            title: "Merge completed with cleanup issues",
+            details: unavailable.reason)
+          self.setPending(false)
+          return
+        }
         let retryAllowed = self.retryAllowed(for: unavailable)
         if unavailable.diagnosticCode == "github_create_unresolved",
           let targetID = self.targetID
@@ -338,14 +347,7 @@ final class GitHubModalCoordinator: NSObject {
           self.retainedFailureMessage(unavailable.reason, retryAllowed: retryAllowed),
           retryAllowed: retryAllowed)
       case .requiresConfirmation(let prompt):
-        if self.mode == .merge {
-          self.mergeConfirmationPrompt = prompt
-          self.showFailure(prompt.message, retryAllowed: true)
-          self.mergeStateForTesting?.submitTitle = "Confirm Merge"
-          self.mergeStateForTesting?.locksOptions = true
-        } else {
-          self.showFailure(prompt.message)
-        }
+        self.showFailure(prompt.message, retryAllowed: self.mode != .merge)
       case .failed(let failure):
         self.showFailure(failure.message)
       }
@@ -405,7 +407,6 @@ final class GitHubModalCoordinator: NSObject {
     createRequest = nil
     mergeRequest = nil
     confirmationRequest = nil
-    mergeConfirmationPrompt = nil
     submissionIsTerminal = false
   }
 

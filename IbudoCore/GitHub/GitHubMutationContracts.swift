@@ -165,13 +165,52 @@ public enum GitHubCleanupStep: String, Codable, CaseIterable, Sendable {
   case deleteRemoteHead = "delete_remote_head"
 }
 
+public enum GitHubMergeCleanupStepStatus: String, Equatable, Sendable {
+  case completed
+  case failed
+  case skipped
+}
+
+public struct GitHubMergeCleanupStepResult: Equatable, Sendable {
+  public let step: GitHubCleanupStep
+  public let status: GitHubMergeCleanupStepStatus
+  public let message: String?
+  public let diagnosticCode: String?
+
+  public init(
+    step: GitHubCleanupStep,
+    status: GitHubMergeCleanupStepStatus,
+    message: String? = nil,
+    diagnosticCode: String? = nil
+  ) {
+    self.step = step
+    self.status = status
+    self.message = message
+    self.diagnosticCode = diagnosticCode
+  }
+}
+
+public struct GitHubMergeCleanupReport: Equatable, Sendable {
+  public let progress: GitHubMergeCleanupProgress
+  public let steps: [GitHubMergeCleanupStepResult]
+
+  public init(
+    progress: GitHubMergeCleanupProgress,
+    steps: [GitHubMergeCleanupStepResult]
+  ) {
+    self.progress = progress
+    self.steps = steps
+  }
+}
+
 public struct GitHubMergeCleanupProgress: Codable, Equatable, Hashable, Sendable {
   public let requested: [GitHubCleanupStep]
   public let completed: [GitHubCleanupStep]
 
   public init(requested: [GitHubCleanupStep], completed: [GitHubCleanupStep]) throws {
-    let canonical = GitHubCleanupStep.allCases.filter(requested.contains)
-    guard requested == canonical, completed == Array(requested.prefix(completed.count)) else {
+    let canonicalRequested = GitHubCleanupStep.allCases.filter(requested.contains)
+    let canonicalCompleted = requested.filter(completed.contains)
+    guard requested == canonicalRequested, completed == canonicalCompleted else {
       throw GitHubContractValidationError.malformed("mergeCleanupProgress")
     }
     self.requested = requested
@@ -186,7 +225,7 @@ public struct GitHubMergeCleanupProgress: Codable, Equatable, Hashable, Sendable
   }
 
   public var remaining: [GitHubCleanupStep] {
-    Array(requested.dropFirst(completed.count))
+    requested.filter { !completed.contains($0) }
   }
 
   public var nextStep: GitHubCleanupStep? { remaining.first }
@@ -213,8 +252,34 @@ public struct GitHubLocalRefIdentity: Codable, Equatable, Hashable, Sendable {
   }
 }
 
+public struct GitHubMergeSwitchRemote: Codable, Equatable, Hashable, Sendable {
+  public let remoteName: String
+  public let fullRef: String
+
+  public init(remoteName: String, fullRef: String) throws {
+    let remoteName = try GitHubContractBounds.opaqueID(
+      remoteName, field: "mergeSwitchRemoteName", maximum: 256)
+    let fullRef = try GitHubContractBounds.ref(fullRef, field: "mergeSwitchRemoteFullRef")
+    guard fullRef.hasPrefix("refs/heads/") else {
+      throw GitHubContractValidationError.malformed("mergeSwitchRemoteFullRef")
+    }
+    self.remoteName = remoteName
+    self.fullRef = fullRef
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    try self.init(
+      remoteName: container.decode(String.self, forKey: .remoteName),
+      fullRef: container.decode(String.self, forKey: .fullRef))
+  }
+}
+
 public enum GitHubMergeCleanupStepBinding: Equatable, Sendable {
-  case switchBranch(repositoryID: GitRepositoryID, target: GitHubLocalRefIdentity)
+  case switchBranch(
+    repositoryID: GitRepositoryID, target: GitHubLocalRefIdentity,
+    remote: GitHubMergeSwitchRemote?
+  )
   case deleteLocalHead(repositoryID: GitRepositoryID, head: GitHubLocalRefIdentity)
   case deleteRemoteHead(GitHubHeadRefIdentity)
 }
@@ -223,11 +288,13 @@ public struct GitHubMergeCleanupBindings: Codable, Equatable, Hashable, Sendable
   public let localRepositoryID: GitRepositoryID
   public let localHead: GitHubLocalRefIdentity?
   public let switchTarget: GitHubLocalRefIdentity?
+  public let switchRemote: GitHubMergeSwitchRemote?
   public let remoteHead: GitHubHeadRefIdentity?
 
   public init(
     progress: GitHubMergeCleanupProgress, localRepositoryID: GitRepositoryID,
     localHead: GitHubLocalRefIdentity?, switchTarget: GitHubLocalRefIdentity?,
+    switchRemote: GitHubMergeSwitchRemote? = nil,
     remoteHead: GitHubHeadRefIdentity?
   ) throws {
     guard !progress.requested.contains(.deleteLocalHead) || localHead != nil
@@ -235,11 +302,13 @@ public struct GitHubMergeCleanupBindings: Codable, Equatable, Hashable, Sendable
     try Self.validate(
       localHead: localHead, switchTarget: switchTarget, remoteHead: remoteHead)
     guard progress.requested.contains(.switchBranch) == (switchTarget != nil),
+      switchRemote == nil || switchTarget != nil,
       progress.requested.contains(.deleteRemoteHead) == (remoteHead != nil)
     else { throw GitHubContractValidationError.malformed("mergeCleanupBindings") }
     self.localRepositoryID = GitRepositoryID(root: localRepositoryID.root)
     self.localHead = localHead
     self.switchTarget = switchTarget
+    self.switchRemote = switchRemote
     self.remoteHead = remoteHead
   }
 
@@ -249,20 +318,29 @@ public struct GitHubMergeCleanupBindings: Codable, Equatable, Hashable, Sendable
       GitHubLocalRefIdentity.self, forKey: .localHead)
     let switchTarget = try container.decodeIfPresent(
       GitHubLocalRefIdentity.self, forKey: .switchTarget)
+    let switchRemote = try container.decodeIfPresent(
+      GitHubMergeSwitchRemote.self, forKey: .switchRemote)
     let remoteHead = try container.decodeIfPresent(GitHubHeadRefIdentity.self, forKey: .remoteHead)
     try Self.validate(
       localHead: localHead, switchTarget: switchTarget, remoteHead: remoteHead)
+    guard switchRemote == nil || switchTarget != nil else {
+      throw GitHubContractValidationError.malformed("mergeCleanupBindings")
+    }
     self.localRepositoryID = GitRepositoryID(
       root: try container.decode(GitRepositoryID.self, forKey: .localRepositoryID).root)
     self.localHead = localHead
     self.switchTarget = switchTarget
+    self.switchRemote = switchRemote
     self.remoteHead = remoteHead
   }
 
   fileprivate func binding(for step: GitHubCleanupStep) -> GitHubMergeCleanupStepBinding? {
     switch step {
     case .switchBranch:
-      switchTarget.map { .switchBranch(repositoryID: localRepositoryID, target: $0) }
+      switchTarget.map {
+        .switchBranch(
+          repositoryID: localRepositoryID, target: $0, remote: switchRemote)
+      }
     case .deleteLocalHead:
       localHead.map { .deleteLocalHead(repositoryID: localRepositoryID, head: $0) }
     case .deleteRemoteHead:

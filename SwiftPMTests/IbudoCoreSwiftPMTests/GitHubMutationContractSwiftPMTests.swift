@@ -104,6 +104,12 @@ struct GitHubMutationContractSwiftPMTests {
       completed: [.switchBranch])
     #expect(progress.nextStep == .deleteLocalHead)
     #expect(progress.remaining == [.deleteLocalHead, .deleteRemoteHead])
+
+    let independentProgress = try GitHubMergeCleanupProgress(
+      requested: [.switchBranch, .deleteLocalHead, .deleteRemoteHead],
+      completed: [.switchBranch, .deleteRemoteHead])
+    #expect(independentProgress.nextStep == .deleteLocalHead)
+    #expect(independentProgress.remaining == [.deleteLocalHead])
   }
 
   @Test

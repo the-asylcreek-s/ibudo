@@ -28,7 +28,10 @@ enum GitRuntimeComposition {
     let operationQueue = GitOperationQueue(repositoryStore: repositoryStore)
     let refreshService = GitRepositoryRefreshService(repositoryStore: repositoryStore)
     let mutationService =
-      inputs.mutationService ?? GitRepositoryMutationService(operationQueue: operationQueue)
+      inputs.mutationService
+      ?? GitRepositoryMutationService(
+        operationQueue: operationQueue,
+        diagnostics: GitDiagnostics(traceRecorder: foundation.traceRecorder))
     let cleanupLocalAdapter = GitHubMergeCleanupLocalAdapter(
       mutationService: mutationService,
       validate: { binding in
@@ -581,7 +584,7 @@ enum GitRuntimeComposition {
     let repositoryID: GitRepositoryID
     let target: GitHubLocalRefIdentity
     switch binding {
-    case .switchBranch(let repository, let switchTarget):
+    case .switchBranch(let repository, let switchTarget, _):
       repositoryID = repository
       target = switchTarget
     case .deleteLocalHead(let repository, let head):

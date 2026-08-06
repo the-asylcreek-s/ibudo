@@ -158,11 +158,13 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     for request in pullRequestRequests {
       let result = try await dispatchResult(
         request, context: Self.actionContext(prepared.context), runtime: runtime)
-      if ["github.close_pull_request", "github.merge_pull_request"].contains(request.id) {
+      if request.id == "github.close_pull_request" {
         let prompt = try Self.confirmationPrompt(result)
         _ = try await dispatchResult(
           request, context: Self.actionContext(prepared.context), runtime: runtime,
           confirmation: .confirmed(prompt.id))
+      } else if request.id == "github.merge_pull_request" {
+        XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: request.id)))
       }
     }
 

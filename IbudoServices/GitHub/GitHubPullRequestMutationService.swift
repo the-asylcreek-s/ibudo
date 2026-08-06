@@ -21,6 +21,7 @@ public struct GitHubPullRequestMutationResult: Equatable, Sendable {
   public let appliedKind: GitHubPullRequestMutationAppliedKind?
   public let failure: GitHubPullRequestMutationFailure?
   public let cleanup: GitHubMergeCleanupProgress?
+  public let cleanupSteps: [GitHubMergeCleanupStepResult]
   public let terminationBlocked: Bool
 
   init(
@@ -28,12 +29,14 @@ public struct GitHubPullRequestMutationResult: Equatable, Sendable {
     appliedKind: GitHubPullRequestMutationAppliedKind? = nil,
     failure: GitHubPullRequestMutationFailure? = nil,
     cleanup: GitHubMergeCleanupProgress? = nil,
+    cleanupSteps: [GitHubMergeCleanupStepResult] = [],
     terminationBlocked: Bool = false
   ) {
     self.outcome = outcome
     self.appliedKind = appliedKind
     self.failure = failure
     self.cleanup = cleanup
+    self.cleanupSteps = cleanupSteps
     self.terminationBlocked = terminationBlocked
   }
 }
@@ -47,7 +50,7 @@ public actor GitHubPullRequestMutationService {
     @Sendable (GitHubPullRequestID) async throws -> GitHubPullRequestMergeAuthority
   public typealias Refresh = @Sendable (GitHubPullRequestID) async -> Void
   public typealias RunCleanup =
-    @Sendable (GitHubDurableUnresolvedMutation) async -> GitHubMergeCleanupProgress
+    @Sendable (GitHubDurableUnresolvedMutation) async -> GitHubMergeCleanupReport
 
   private let runner: GitHubCommandRunning
   private let githubService: GitHubService
@@ -173,10 +176,16 @@ public actor GitHubPullRequestMutationService {
       return await finalize(record, outcome: .unresolved)
     }
     var cleanupProgress: GitHubMergeCleanupProgress?
+    var cleanupSteps: [GitHubMergeCleanupStepResult] = []
     if classification.outcome == .applied {
       await refresh(id)
       if classification.kind == .immediate, !binding.cleanup.requested.isEmpty {
-        cleanupProgress = await runCleanup?(record) ?? binding.cleanup
+        if let report = await runCleanup?(record) {
+          cleanupProgress = report.progress
+          cleanupSteps = report.steps
+        } else {
+          cleanupProgress = binding.cleanup
+        }
       }
     } else {
       await refresh(id)
@@ -192,7 +201,7 @@ public actor GitHubPullRequestMutationService {
     }
     return .init(
       outcome: classification.outcome, appliedKind: classification.kind,
-      cleanup: cleanupProgress)
+      cleanup: cleanupProgress, cleanupSteps: cleanupSteps)
   }
 
   public func reconcile(_ record: GitHubDurableUnresolvedMutation) async
@@ -233,10 +242,16 @@ public actor GitHubPullRequestMutationService {
       return .init(outcome: .unresolved, terminationBlocked: true)
     }
     var cleanupProgress: GitHubMergeCleanupProgress?
+    var cleanupSteps: [GitHubMergeCleanupStepResult] = []
     if classification.outcome == .applied, classification.kind == .immediate,
       record.cleanup?.remaining.isEmpty == false
     {
-      cleanupProgress = await runCleanup?(record) ?? record.cleanup
+      if let report = await runCleanup?(record) {
+        cleanupProgress = report.progress
+        cleanupSteps = report.steps
+      } else {
+        cleanupProgress = record.cleanup
+      }
     }
     let finalRecord = cleanupProgress.flatMap { try? record.updatingCleanup($0) } ?? record
     do {
@@ -251,7 +266,7 @@ public actor GitHubPullRequestMutationService {
     await refresh(id)
     return .init(
       outcome: classification.outcome, appliedKind: classification.kind,
-      cleanup: cleanupProgress)
+      cleanup: cleanupProgress, cleanupSteps: cleanupSteps)
   }
 
   private func finalMergeFactsMatch(_ binding: GitHubMergeConfirmationBinding) async -> Bool {

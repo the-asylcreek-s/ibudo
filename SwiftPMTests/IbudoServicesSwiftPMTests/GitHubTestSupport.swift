@@ -106,9 +106,9 @@ actor GitHubReadRecorder {
 actor GitHubCleanupRecorder {
   private(set) var records: [GitHubDurableUnresolvedMutation] = []
 
-  func run(_ record: GitHubDurableUnresolvedMutation) -> GitHubMergeCleanupProgress {
+  func run(_ record: GitHubDurableUnresolvedMutation) -> GitHubMergeCleanupReport {
     records.append(record)
-    return record.cleanup!
+    return GitHubMergeCleanupReport(progress: record.cleanup!, steps: [])
   }
 }
 
@@ -152,17 +152,26 @@ actor RecordingCleanupLocalAdapter: GitHubMergeCleanupLocalAdapting {
   init(results: [Bool]) { self.results = results }
   func switchBranch(
     repositoryID _: GitRepositoryID, target _: GitHubLocalRefIdentity,
+    remote _: GitHubMergeSwitchRemote?,
     operationID _: String
-  ) -> Bool {
+  ) -> GitHubMergeCleanupStepResult {
     calls.append(.switchBranch)
-    return results.isEmpty ? false : results.removeFirst()
+    return result(for: .switchBranch)
   }
   func deleteBranch(
     repositoryID _: GitRepositoryID, target _: GitHubLocalRefIdentity,
     operationID _: String
-  ) -> Bool {
+  ) -> GitHubMergeCleanupStepResult {
     calls.append(.deleteLocalHead)
-    return results.isEmpty ? false : results.removeFirst()
+    return result(for: .deleteLocalHead)
+  }
+
+  private func result(for step: GitHubCleanupStep) -> GitHubMergeCleanupStepResult {
+    let succeeded = results.isEmpty ? false : results.removeFirst()
+    return GitHubMergeCleanupStepResult(
+      step: step, status: succeeded ? .completed : .failed,
+      message: succeeded ? nil : "Test cleanup failure.",
+      diagnosticCode: succeeded ? nil : "test_cleanup_failed")
   }
 }
 

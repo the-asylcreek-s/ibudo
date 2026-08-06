@@ -158,8 +158,9 @@ struct GitHubMergePullRequestSwiftPMTestsAdditional {
       readAuthority: { _ in binding.authorization.authority },
       runCleanup: { record in
         await gate.wait()
-        return try! GitHubMergeCleanupProgress(
+        let progress = try! GitHubMergeCleanupProgress(
           requested: record.cleanup!.requested, completed: [])
+        return GitHubMergeCleanupReport(progress: progress, steps: [])
       })
     let token = await service.confirmMerge(binding)
     let merge = Task {

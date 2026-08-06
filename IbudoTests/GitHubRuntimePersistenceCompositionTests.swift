@@ -13,8 +13,9 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
       outcome: nil, failure: .persistenceFailed, terminationBlocked: true,
       formDisposition: .retain)
     let store = ActivityEventStore(database: try StorageTestFixture.migratedDatabase())
+    let traces = GitHubActivityTraceSink()
     let recorder = GitHubWorkflowActivityRecorder(
-      store: store, traceRecorder: RuntimeTraceRecorder(lineSink: { _ in }))
+      store: store, traceRecorder: RuntimeTraceRecorder(lineSink: traces.enqueue))
     let actionID: ActionID = "github.create_pull_request"
     let operationID = recorder.begin(actionID: actionID)
 
@@ -27,6 +28,11 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     XCTAssertEqual(mapped.outcome, .unresolved)
     XCTAssertEqual(activity.draft.status, .blocked)
     XCTAssertEqual(activity.draft.metadata["result"], .string("unresolved"))
+    XCTAssertTrue(
+      traces.lines.contains {
+        $0.contains(#""name":"github.action.unresolved""#)
+          && $0.contains(#""diagnostic.code":"github_create_unresolved""#)
+      })
   }
 
   func testStartupConsumesPersistenceRestoresExclusionAndMakesNoGitHubRead() async throws {
@@ -179,7 +185,7 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     let progress = await assembly.runCleanup(record)
     let events = await recorder.events
 
-    XCTAssertEqual(progress.completed, record.cleanup?.requested)
+    XCTAssertEqual(progress.progress.completed, record.cleanup?.requested)
     XCTAssertEqual(
       events,
       ["switch", "delete-local", "validate-remote", "delete-remote"])
@@ -254,10 +260,13 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     let events = await recorder.events
     let deletedCount = await persistence.deletedCount
     let savedRecords = await persistence.saved
-    XCTAssertEqual(events, ["switch", "delete-local"])
+    XCTAssertEqual(
+      events, ["switch", "delete-local", "validate-remote", "delete-remote"])
     XCTAssertEqual(deletedCount, 1)
-    XCTAssertEqual(savedRecords.count, 1)
-    XCTAssertEqual(savedRecords.first?.cleanup?.completed, [.switchBranch])
+    XCTAssertEqual(savedRecords.count, 2)
+    XCTAssertEqual(
+      savedRecords.last?.cleanup?.completed,
+      [.switchBranch, .deleteRemoteHead])
     let disposition = await assembly.operationCoordinator.syncDisposition(
       for: record.repositoryID)
     XCTAssertEqual(disposition, .ordinary)
@@ -447,6 +456,17 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
   }
 }
 
+private final class GitHubActivityTraceSink: @unchecked Sendable {
+  private let lock = NSLock()
+  private var storage: [String] = []
+
+  var lines: [String] { lock.withLock { storage } }
+
+  func enqueue(_ line: String) {
+    lock.withLock { storage.append(line) }
+  }
+}
+
 private actor GitHubProductionCleanupPersistence {
   private var record: GitHubDurableUnresolvedMutation?
   private(set) var saved: [GitHubDurableUnresolvedMutation] = []
@@ -492,17 +512,26 @@ private actor GitHubProductionCleanupRecorder: GitHubMergeCleanupLocalAdapting {
   func record(_ event: String) { events.append(event) }
   func switchBranch(
     repositoryID _: GitRepositoryID, target _: GitHubLocalRefIdentity,
+    remote _: GitHubMergeSwitchRemote?,
     operationID _: String
-  ) -> Bool {
+  ) -> GitHubMergeCleanupStepResult {
     events.append("switch")
-    return localResults.isEmpty ? false : localResults.removeFirst()
+    return result(for: .switchBranch)
   }
   func deleteBranch(
     repositoryID _: GitRepositoryID, target _: GitHubLocalRefIdentity,
     operationID _: String
-  ) -> Bool {
+  ) -> GitHubMergeCleanupStepResult {
     events.append("delete-local")
-    return localResults.isEmpty ? false : localResults.removeFirst()
+    return result(for: .deleteLocalHead)
+  }
+
+  private func result(for step: GitHubCleanupStep) -> GitHubMergeCleanupStepResult {
+    let succeeded = localResults.isEmpty ? false : localResults.removeFirst()
+    return GitHubMergeCleanupStepResult(
+      step: step, status: succeeded ? .completed : .failed,
+      message: succeeded ? nil : "Test cleanup failure.",
+      diagnosticCode: succeeded ? nil : "test_cleanup_failed")
   }
 }
 

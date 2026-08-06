@@ -36,12 +36,16 @@ struct GitHubWorkflowActivityRecorder {
           "operation_id": .string(operationID), "result": .string(outcome.rawValue),
         ]
       ))
+    var attributes: [String: RuntimeTraceAttributeValue] = [
+      "action.id": .string(actionID.rawValue), "operation.id": .string(operationID),
+      "result": .string(outcome.rawValue),
+    ]
+    if let diagnosticCode {
+      attributes["diagnostic.code"] = .string(diagnosticCode)
+    }
     let span = traceRecorder.startSpan(
       name: "github.action.\(outcome.rawValue)", category: .action,
-      attributes: [
-        "action.id": .string(actionID.rawValue), "operation.id": .string(operationID),
-        "result": .string(outcome.rawValue),
-      ])
+      attributes: attributes)
     switch outcome {
     case .applied: span.finish(status: .succeeded)
     case .notApplied: span.finish(status: .failed)
