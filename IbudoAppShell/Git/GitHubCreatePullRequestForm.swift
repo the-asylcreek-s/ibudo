@@ -98,6 +98,12 @@ public struct GitHubCreatePullRequestFormValue: Equatable, Sendable {
 @MainActor
 @Observable
 public final class GitHubCreatePullRequestFormState {
+  private enum DefaultLabelLoad {
+    case ready
+    case pending
+    case finished
+  }
+
   public let presentation: GitHubCreatePullRequestFormPresentation
   public var title = ""
   public var body = ""
@@ -115,8 +121,15 @@ public final class GitHubCreatePullRequestFormState {
   public var draft = false
   public var remoteName: String?
   public var selectedReviewers: [GitHubCreateMetadataOption] = []
-  public var selectedAssignees: [GitHubCreateMetadataOption] = []
-  public var selectedLabels: [GitHubCreateMetadataOption] = []
+  public var selectedAssignees = [
+    GitHubCreateMetadataOption(value: "@me", displayName: "@me")
+  ]
+  public var selectedLabels: [GitHubCreateMetadataOption] = [] {
+    didSet {
+      if selectedLabels != oldValue { defaultLabelLoad = .finished }
+    }
+  }
+  private var defaultLabelLoad = DefaultLabelLoad.ready
   public var feedback: String?
   public var feedbackKind: GitHubCreatePullRequestFormFeedbackKind = .error
   public var isPending = false
@@ -196,6 +209,7 @@ public final class GitHubCreatePullRequestFormState {
   }
 
   public func apply(_ value: GitHubCreatePullRequestFormValue) {
+    defaultLabelLoad = .finished
     title = value.title
     body = value.body
     if let head = value.headBranch,
@@ -216,6 +230,23 @@ public final class GitHubCreatePullRequestFormState {
     selectedAssignees = value.assigneeLogins.map(Self.retainedMetadataOption)
     selectedLabels = value.labelNames.map(Self.retainedMetadataOption)
     reconcileRemoteSelection()
+  }
+
+  func beginDefaultLabelLoad() -> Bool {
+    guard defaultLabelLoad == .ready else { return false }
+    defaultLabelLoad = .pending
+    return true
+  }
+
+  func finishDefaultLabelLoad(with options: [GitHubCreateMetadataOption]) {
+    guard defaultLabelLoad == .pending else { return }
+    defaultLabelLoad = .finished
+    guard
+      let label = options.first(where: {
+        $0.value.caseInsensitiveCompare("enhancement") == .orderedSame
+      })
+    else { return }
+    selectedLabels = [label]
   }
 
   public func clear() {
@@ -321,6 +352,7 @@ public struct GitHubCreatePullRequestFormView: View {
       requestTitleFocus()
       tabFocusMonitor.start()
     }
+    .task { await loadDefaultLabel() }
     .onChange(of: state.titleFocusRequest) { _, _ in requestTitleFocus() }
     .onChange(of: state.title) { _, _ in changed() }
     .onChange(of: state.body) { _, _ in changed() }
@@ -569,6 +601,12 @@ public struct GitHubCreatePullRequestFormView: View {
       await Task.yield()
       focusedField = .title
     }
+  }
+
+  private func loadDefaultLabel() async {
+    guard state.beginDefaultLabelLoad() else { return }
+    let options = (try? await searchMetadata(.label, "enhancement")) ?? []
+    state.finishDefaultLabelLoad(with: options)
   }
 
   private func moveFocus(backward: Bool) {

@@ -9,6 +9,138 @@ import XCTest
 final class ChipSearchFieldTests: XCTestCase {
   private static var retainedWindows: [NSWindow] = []
 
+  func testFreshCreateFormDefaultsToRemovableMeAssignee() {
+    let state = createPullRequestState()
+
+    XCTAssertEqual(
+      state.selectedAssignees,
+      [GitHubCreateMetadataOption(value: "@me", displayName: "@me")])
+    XCTAssertEqual(state.value.assigneeLogins, ["@me"])
+
+    state.selectedAssignees.removeAll()
+
+    XCTAssertTrue(state.value.assigneeLogins.isEmpty)
+  }
+
+  func testFreshCreateFormAddsExactEnhancementLabelFromMetadataSearch() async throws {
+    let state = createPullRequestState()
+    let searched = expectation(description: "Default label search")
+    let serverLabel = GitHubCreateMetadataOption(
+      value: "Enhancement", displayName: "Product enhancement")
+    let window = hostCreatePullRequestForm(state: state) { field, query in
+      XCTAssertEqual(field, .label)
+      XCTAssertEqual(query, "enhancement")
+      searched.fulfill()
+      return [serverLabel]
+    }
+    defer {
+      Self.retainedWindows.append(window)
+      window.close()
+    }
+
+    await fulfillment(of: [searched], timeout: 1)
+    try await waitForCreateForm { state.selectedLabels == [serverLabel] }
+  }
+
+  func testFreshCreateFormSkipsUnavailableAndFailedEnhancementDefaults() async throws {
+    let unavailable = createPullRequestState()
+    let unavailableSearch = expectation(description: "Unavailable default label search")
+    let unavailableWindow = hostCreatePullRequestForm(state: unavailable) { _, _ in
+      unavailableSearch.fulfill()
+      return [GitHubCreateMetadataOption(value: "enhancement-needed", displayName: "Nearby")]
+    }
+    defer {
+      Self.retainedWindows.append(unavailableWindow)
+      unavailableWindow.close()
+    }
+    await fulfillment(of: [unavailableSearch], timeout: 1)
+    try await Task.sleep(for: .milliseconds(20))
+    XCTAssertTrue(unavailable.selectedLabels.isEmpty)
+    XCTAssertNil(unavailable.feedback)
+
+    let failed = createPullRequestState()
+    let failedSearch = expectation(description: "Failed default label search")
+    let failedWindow = hostCreatePullRequestForm(state: failed) { _, _ in
+      failedSearch.fulfill()
+      throw GitHubCreateDefaultLabelTestError.failed
+    }
+    defer {
+      Self.retainedWindows.append(failedWindow)
+      failedWindow.close()
+    }
+    await fulfillment(of: [failedSearch], timeout: 1)
+    try await Task.sleep(for: .milliseconds(20))
+    XCTAssertTrue(failed.selectedLabels.isEmpty)
+    XCTAssertNil(failed.feedback)
+  }
+
+  func testPendingEnhancementDefaultDoesNotOverwriteUserLabels() async throws {
+    let state = createPullRequestState()
+    let search = GitHubCreateDefaultLabelPendingSearch()
+    let window = hostCreatePullRequestForm(state: state, search: search.results)
+    defer {
+      Self.retainedWindows.append(window)
+      window.close()
+    }
+    try await waitForCreateForm { search.didStart }
+
+    let selected = GitHubCreateMetadataOption(value: "bug", displayName: "Bug")
+    state.selectedLabels = [selected]
+    search.complete(
+      with: [GitHubCreateMetadataOption(value: "enhancement", displayName: "Enhancement")])
+    try await Task.sleep(for: .milliseconds(20))
+
+    XCTAssertEqual(state.selectedLabels, [selected])
+  }
+
+  func testRemovedEnhancementDefaultIsNotAddedAgain() async throws {
+    let state = createPullRequestState()
+    let serverLabel = GitHubCreateMetadataOption(value: "enhancement", displayName: "Enhancement")
+    var searchCount = 0
+    var window = hostCreatePullRequestForm(state: state) { _, _ in
+      searchCount += 1
+      return [serverLabel]
+    }
+    try await waitForCreateForm { state.selectedLabels == [serverLabel] }
+    state.selectedLabels = []
+    Self.retainedWindows.append(window)
+    window.close()
+
+    window = hostCreatePullRequestForm(state: state) { _, _ in
+      searchCount += 1
+      return [serverLabel]
+    }
+    defer {
+      Self.retainedWindows.append(window)
+      window.close()
+    }
+    try await Task.sleep(for: .milliseconds(50))
+
+    XCTAssertEqual(searchCount, 1)
+    XCTAssertTrue(state.selectedLabels.isEmpty)
+  }
+
+  func testRetainedCreateValueSuppressesPendingDefaults() async throws {
+    let state = createPullRequestState()
+    let search = GitHubCreateDefaultLabelPendingSearch()
+    let window = hostCreatePullRequestForm(state: state, search: search.results)
+    defer {
+      Self.retainedWindows.append(window)
+      window.close()
+    }
+    try await waitForCreateForm { search.didStart }
+    let retained = GitHubCreatePullRequestFormValue(
+      title: "Retained", body: "Body", baseRefName: "main", draft: false,
+      remoteName: nil, assigneeLogins: ["alice"], labelNames: ["bug"])
+
+    state.apply(retained)
+    search.complete(
+      with: [GitHubCreateMetadataOption(value: "enhancement", displayName: "Enhancement")])
+    try await Task.sleep(for: .milliseconds(20))
+
+    XCTAssertEqual(state.value, retained)
+  }
+
   func testCreatePullRequestFormUsesChipSearchForLabelsWithoutNSTokenField() {
     _ = NSApplication.shared
     let state = GitHubCreatePullRequestFormState(
@@ -429,6 +561,67 @@ final class ChipSearchFieldTests: XCTestCase {
 
     XCTAssertEqual(hostingView.fittingSize.height, 45, accuracy: 1)
   }
+}
+
+private enum GitHubCreateDefaultLabelTestError: Error {
+  case failed
+}
+
+@MainActor
+private final class GitHubCreateDefaultLabelPendingSearch {
+  private var continuation: CheckedContinuation<[GitHubCreateMetadataOption], Never>?
+  private(set) var didStart = false
+
+  func results(
+    _ field: GitHubCreateMetadataField, _ query: String
+  ) async -> [GitHubCreateMetadataOption] {
+    XCTAssertEqual(field, .label)
+    XCTAssertEqual(query, "enhancement")
+    didStart = true
+    return await withCheckedContinuation { continuation = $0 }
+  }
+
+  func complete(with results: [GitHubCreateMetadataOption]) {
+    continuation?.resume(returning: results)
+    continuation = nil
+  }
+}
+
+@MainActor
+private func createPullRequestState() -> GitHubCreatePullRequestFormState {
+  GitHubCreatePullRequestFormState(
+    presentation: GitHubCreatePullRequestFormPresentation(
+      repositoryTitle: "acme/widgets", headTitle: "topic", defaultBaseRefName: "main"))
+}
+
+@MainActor
+private func hostCreatePullRequestForm(
+  state: GitHubCreatePullRequestFormState,
+  search:
+    @escaping @MainActor @Sendable (GitHubCreateMetadataField, String) async throws
+    -> [GitHubCreateMetadataOption]
+) -> NSWindow {
+  let view = GitHubCreatePullRequestFormView(
+    state: state, changed: {}, selectionChanged: {}, searchMetadata: search,
+    submit: {}, cancel: {})
+  let window = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 760, height: 460),
+    styleMask: [.titled], backing: .buffered, defer: false)
+  window.contentView = NSHostingView(rootView: view)
+  window.makeKeyAndOrderFront(nil)
+  window.contentView?.layoutSubtreeIfNeeded()
+  return window
+}
+
+@MainActor
+private func waitForCreateForm(
+  _ predicate: @escaping @MainActor () -> Bool
+) async throws {
+  let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+  while !predicate(), ContinuousClock.now < deadline {
+    try await Task.sleep(for: .milliseconds(10))
+  }
+  XCTAssertTrue(predicate())
 }
 
 private struct ChipSearchFieldTestItem: Identifiable, Hashable, Sendable {
