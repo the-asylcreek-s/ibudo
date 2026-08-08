@@ -85,7 +85,7 @@ public struct GitHubCreateMetadataService: Sendable {
         query($owner:String!,$name:String!,$query:String) {
           repository(owner:$owner,name:$name) {
             suggestedActors(first:10,query:$query,capabilities:CAN_BE_ASSIGNED) {
-              nodes { __typename ... on User { login name } ... on Bot { login } }
+              nodes { __typename login ... on User { name } }
             }
           }
         }

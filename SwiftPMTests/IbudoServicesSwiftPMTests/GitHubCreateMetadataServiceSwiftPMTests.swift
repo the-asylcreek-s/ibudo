@@ -38,11 +38,11 @@ struct GitHubCreateMetadataServiceSwiftPMTests {
   }
 
   @Test
-  func searchesAssignableActors() async throws {
+  func searchesAssignableActorsAcrossActorTypes() async throws {
     let runner = RecordingGitHubRunner([
       .success(
         """
-        {"data":{"repository":{"suggestedActors":{"nodes":[{"__typename":"User","login":"alice","name":"Alice"},{"__typename":"Bot","login":"copilot-swe-agent","name":""}]}}}}
+        {"data":{"repository":{"suggestedActors":{"nodes":[{"__typename":"User","login":"alice","name":"Alice"},{"__typename":"Bot","login":"copilot-swe-agent","name":""},{"__typename":"Mannequin","login":"legacy-user"}]}}}}
         """)
     ])
     let service = GitHubCreateMetadataService(commandRunner: runner)
@@ -56,7 +56,14 @@ struct GitHubCreateMetadataServiceSwiftPMTests {
         GitHubCreateMetadataOption(value: "alice", displayName: "Alice"),
         GitHubCreateMetadataOption(
           value: "copilot-swe-agent", displayName: "copilot-swe-agent"),
+        GitHubCreateMetadataOption(value: "legacy-user", displayName: "legacy-user"),
       ])
+    let request = await runner.requests.first
+    let input = try #require(request?.standardInput)
+    let object = try #require(
+      JSONSerialization.jsonObject(with: input) as? [String: Any])
+    let graphQL = try #require(object["query"] as? String)
+    #expect(graphQL.contains("nodes { __typename login"))
   }
 
   @Test
