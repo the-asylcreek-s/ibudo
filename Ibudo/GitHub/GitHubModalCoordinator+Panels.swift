@@ -10,6 +10,7 @@ extension GitHubModalCoordinator {
       state: state,
       changed: { [weak self] in self?.createFormDidChange() },
       selectionChanged: { [weak self] in self?.createSelectionDidChange() },
+      searchMetadata: request.searchMetadata,
       submit: { [weak self] in self?.submitForTesting() },
       cancel: { [weak self] in self?.cancelForTesting() })
     createSelectionDidChange()

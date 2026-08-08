@@ -28,6 +28,7 @@ public enum GitHubCreateExecutionFailure: Equatable, Sendable {
   case pushFailed
   case createNotStarted
   case rejected(String)
+  case metadataUpdateFailed(String)
   case persistenceFailed
 }
 
@@ -109,6 +110,7 @@ public final class GitHubCreateService: @unchecked Sendable {
 
   public func submit(
     _ authorization: GitHubCreateAuthorization, title: String, body: Data, draft: Bool,
+    metadata: GitHubCreatePullRequestMetadata = .empty,
     operationID: String
   ) async -> GitHubCreateExecutionResult {
     guard
@@ -162,6 +164,7 @@ public final class GitHubCreateService: @unchecked Sendable {
         repository: authorization.input.baseRepositoryID,
         base: authorization.input.baseRefName,
         head: createHeadSelector(authorization), title: title, body: body, draft: draft,
+        metadata: metadata,
         currentDirectory: authorization.input.localRepositoryID.root)
       let commandResult = await commandRunner.run(request)
       guard commandResult.didStart, commandResult.startFailure == nil else {
@@ -189,8 +192,7 @@ public final class GitHubCreateService: @unchecked Sendable {
       if pushed && outcome != .applied { await refreshLocalTruth(authorization) }
       return GitHubCreateExecutionResult(
         outcome: outcome,
-        failure: outcome == .notApplied
-          ? rejection.map(GitHubCreateExecutionFailure.rejected) : nil,
+        failure: executionFailure(outcome: outcome, rejection: rejection, metadata: metadata),
         pushSucceeded: pushed,
         formDisposition: outcome == .applied ? .clear : .retain)
     } catch {
@@ -198,6 +200,15 @@ public final class GitHubCreateService: @unchecked Sendable {
       if pushed { await refreshLocalTruth(authorization) }
       return GitHubCreateExecutionResult(failure: .staleContext, pushSucceeded: pushed)
     }
+  }
+
+  private func executionFailure(
+    outcome: GitHubMutationOutcome, rejection: String?, metadata: GitHubCreatePullRequestMetadata
+  ) -> GitHubCreateExecutionFailure? {
+    guard let rejection else { return nil }
+    if outcome == .applied, metadata != .empty { return .metadataUpdateFailed(rejection) }
+    if outcome == .notApplied { return .rejected(rejection) }
+    return nil
   }
 
   private func revalidate(_ authorization: GitHubCreateAuthorization) async throws -> Bool {

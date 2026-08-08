@@ -159,7 +159,12 @@ struct GitHubServiceSwiftPMTests {
 
     let create = service.createRequest(
       repository: base, base: "main", head: "fork:topic", title: "private title",
-      body: body, draft: true, currentDirectory: "/repo")
+      body: body, draft: true,
+      metadata: GitHubCreatePullRequestMetadata(
+        reviewerHandles: ["alice", "acme/platform"],
+        assigneeLogins: ["bob", "@me"],
+        labelNames: ["enhancement", "help wanted"]),
+      currentDirectory: "/repo")
     let checkout = service.checkoutRequest(repository: base, number: 7, currentDirectory: "/repo")
     let close = service.closeRequest(repository: base, number: 7, currentDirectory: "/repo")
     let merge = service.mergeRequest(
@@ -175,6 +180,9 @@ struct GitHubServiceSwiftPMTests {
       create.arguments == [
         "pr", "create", "--repo", "base/repo", "--base", "main", "--head", "fork:topic",
         "--title", "private title", "--body-file", "-", "--draft",
+        "--reviewer", "alice", "--reviewer", "acme/platform",
+        "--assignee", "bob", "--assignee", "@me",
+        "--label", "enhancement", "--label", "help wanted",
       ])
     #expect(create.standardInput == body)
     #expect(checkout.arguments == ["pr", "checkout", "7", "--repo", "base/repo"])

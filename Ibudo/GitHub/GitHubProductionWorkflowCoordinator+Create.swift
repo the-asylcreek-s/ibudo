@@ -54,6 +54,13 @@ extension GitHubProductionWorkflowCoordinator {
             return await self.createValidation(
               formID: formID, targetID: invocation.targetID,
               authority: invocation.authority, form: form)
+          },
+          searchMetadata: { [weak self] field, query in
+            guard let self, self.contextIsCurrent(context) else {
+              throw GitHubServiceError.cancelled
+            }
+            return try await GitHubCreateMetadataService(commandRunner: self.commandRunner)
+              .search(repository: metadata.repositoryID, field: field, query: query)
           }),
         origin: origin)
       if self.modalCoordinator.createFormValue(formID) == nil {
@@ -135,6 +142,9 @@ extension GitHubProductionWorkflowCoordinator {
     let result = await create.submit(
       validation.authorization, title: form.title,
       body: Data(form.body.utf8), draft: form.draft,
+      metadata: GitHubCreatePullRequestMetadata(
+        reviewerHandles: form.reviewerHandles, assigneeLogins: form.assigneeLogins,
+        labelNames: form.labelNames),
       operationID: invocation.operationID)
     if result.formDisposition == .clear {
       createSessions.removeValue(forKey: formID)
@@ -352,6 +362,15 @@ extension GitHubProductionWorkflowCoordinator {
           ActionUnavailable(
             reason: reason, diagnosticCode: "github_create_rejected")),
         outcome: classified, diagnosticCode: "github_create_rejected")
+    }
+    if case .metadataUpdateFailed(let message) = failure, classified == .applied {
+      return .init(
+        dispatchResult: .unavailable(
+          ActionUnavailable(
+            reason:
+              "The pull request was created, but GitHub did not apply all metadata. \(message)",
+            diagnosticCode: "github_create_metadata_incomplete")),
+        outcome: classified, diagnosticCode: "github_create_metadata_incomplete")
     }
     let code =
       classified == .unresolved

@@ -1,3 +1,4 @@
+import AppKit
 import IbudoCore
 import Observation
 import SwiftUI
@@ -67,11 +68,15 @@ public struct GitHubCreatePullRequestFormValue: Equatable, Sendable {
   public let remoteName: String?
   public let headBranch: GitHubCreateBranchChoice?
   public let baseBranch: GitHubCreateBranchChoice?
+  public let reviewerHandles: [String]
+  public let assigneeLogins: [String]
+  public let labelNames: [String]
 
   public init(
     title: String, body: String, baseRefName: String, draft: Bool,
     remoteName: String?, headBranch: GitHubCreateBranchChoice? = nil,
-    baseBranch: GitHubCreateBranchChoice? = nil
+    baseBranch: GitHubCreateBranchChoice? = nil, reviewerHandles: [String] = [],
+    assigneeLogins: [String] = [], labelNames: [String] = []
   ) {
     self.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
     self.body = body
@@ -80,6 +85,9 @@ public struct GitHubCreatePullRequestFormValue: Equatable, Sendable {
     self.remoteName = remoteName?.trimmingCharacters(in: .whitespacesAndNewlines)
     self.headBranch = headBranch
     self.baseBranch = baseBranch
+    self.reviewerHandles = reviewerHandles
+    self.assigneeLogins = assigneeLogins
+    self.labelNames = labelNames
   }
 
   public var isValid: Bool {
@@ -106,9 +114,9 @@ public final class GitHubCreatePullRequestFormState {
   private var legacyBaseRefName: String
   public var draft = false
   public var remoteName: String?
-  public var reviewers = ""
-  public var assignees = ""
-  public var labels = ""
+  public var selectedReviewers: [GitHubCreateMetadataOption] = []
+  public var selectedAssignees: [GitHubCreateMetadataOption] = []
+  public var selectedLabels: [GitHubCreateMetadataOption] = []
   public var feedback: String?
   public var feedbackKind: GitHubCreatePullRequestFormFeedbackKind = .error
   public var isPending = false
@@ -181,7 +189,10 @@ public final class GitHubCreatePullRequestFormState {
       remoteName: selectedHead?.kind == .remoteTracking
         ? selectedHead?.remoteName : remoteName,
       headBranch: selectedHead,
-      baseBranch: selectedBase)
+      baseBranch: selectedBase,
+      reviewerHandles: selectedReviewers.map(\.value),
+      assigneeLogins: selectedAssignees.map(\.value),
+      labelNames: selectedLabels.map(\.value))
   }
 
   public func apply(_ value: GitHubCreatePullRequestFormValue) {
@@ -201,15 +212,18 @@ public final class GitHubCreatePullRequestFormState {
     }
     draft = value.draft
     remoteName = value.remoteName
+    selectedReviewers = value.reviewerHandles.map(Self.retainedMetadataOption)
+    selectedAssignees = value.assigneeLogins.map(Self.retainedMetadataOption)
+    selectedLabels = value.labelNames.map(Self.retainedMetadataOption)
     reconcileRemoteSelection()
   }
 
   public func clear() {
     title = ""
     body = ""
-    reviewers = ""
-    assignees = ""
-    labels = ""
+    selectedReviewers = []
+    selectedAssignees = []
+    selectedLabels = []
   }
 
   public func requestTitleFocus() {
@@ -239,6 +253,10 @@ public final class GitHubCreatePullRequestFormState {
       upstream.hasPrefix("refs/remotes/\($0)/")
     }
   }
+
+  private static func retainedMetadataOption(_ value: String) -> GitHubCreateMetadataOption {
+    GitHubCreateMetadataOption(value: value, displayName: value)
+  }
 }
 
 public struct GitHubCreatePullRequestFormView: View {
@@ -255,8 +273,12 @@ public struct GitHubCreatePullRequestFormView: View {
 
   @Bindable private var state: GitHubCreatePullRequestFormState
   @FocusState private var focusedField: FocusField?
+  @State private var tabFocusMonitor = GitHubCreatePullRequestTabFocusMonitor()
   private let changed: @MainActor () -> Void
   private let selectionChanged: @MainActor () -> Void
+  private let searchMetadata:
+    @MainActor @Sendable (GitHubCreateMetadataField, String) async throws
+      -> [GitHubCreateMetadataOption]
   private let submit: @MainActor () -> Void
   private let cancel: @MainActor () -> Void
 
@@ -264,12 +286,16 @@ public struct GitHubCreatePullRequestFormView: View {
     state: GitHubCreatePullRequestFormState,
     changed: @escaping @MainActor () -> Void,
     selectionChanged: @escaping @MainActor () -> Void,
+    searchMetadata:
+      @escaping @MainActor @Sendable (GitHubCreateMetadataField, String) async throws
+      -> [GitHubCreateMetadataOption] = { _, _ in [] },
     submit: @escaping @MainActor () -> Void,
     cancel: @escaping @MainActor () -> Void
   ) {
     self.state = state
     self.changed = changed
     self.selectionChanged = selectionChanged
+    self.searchMetadata = searchMetadata
     self.submit = submit
     self.cancel = cancel
   }
@@ -291,7 +317,10 @@ public struct GitHubCreatePullRequestFormView: View {
       WindowGlassBackground()
         .ignoresSafeArea()
     }
-    .onAppear { requestTitleFocus() }
+    .onAppear {
+      requestTitleFocus()
+      tabFocusMonitor.start()
+    }
     .onChange(of: state.titleFocusRequest) { _, _ in requestTitleFocus() }
     .onChange(of: state.title) { _, _ in changed() }
     .onChange(of: state.body) { _, _ in changed() }
@@ -301,6 +330,9 @@ public struct GitHubCreatePullRequestFormView: View {
     .onChange(of: state.baseFullRef) { _, _ in selectionChanged() }
     .onChange(of: state.draft) { _, _ in changed() }
     .onChange(of: state.remoteName) { _, _ in selectionChanged() }
+    .onDisappear {
+      tabFocusMonitor.stop()
+    }
     .onKeyPress(.tab, phases: .down) { press in
       guard press.modifiers.isEmpty || press.modifiers == .shift else { return .ignored }
       moveFocus(backward: press.modifiers.contains(.shift))
@@ -377,21 +409,12 @@ public struct GitHubCreatePullRequestFormView: View {
       SeparatorLine(axis: .vertical)
 
       VStack(alignment: .leading, spacing: 14) {
-        metadataField(
-          "Reviewers", placeholder: "Search reviewers…", text: $state.reviewers,
-          focus: .reviewers
-        )
-        .accessibilityIdentifier("github-create-reviewers")
-        metadataField(
-          "Assignees", placeholder: "Search assignees…", text: $state.assignees,
-          focus: .assignees
-        )
-        .accessibilityIdentifier("github-create-assignees")
-        metadataField(
-          "Labels", placeholder: "Search labels…", text: $state.labels,
-          focus: .labels
-        )
-        .accessibilityIdentifier("github-create-labels")
+        reviewerField
+          .accessibilityIdentifier("github-create-reviewers")
+        assigneeField
+          .accessibilityIdentifier("github-create-assignees")
+        labelField
+          .accessibilityIdentifier("github-create-labels")
         Spacer(minLength: 0)
       }
       .padding(AppChromeStyle.innerPadding)
@@ -466,14 +489,78 @@ public struct GitHubCreatePullRequestFormView: View {
       .foregroundStyle(AppChromeStyle.secondaryText)
   }
 
-  private func metadataField(
-    _ title: String, placeholder: String, text: Binding<String>, focus: FocusField
-  ) -> some View {
+  private var reviewerField: some View {
     VStack(alignment: .leading, spacing: 6) {
-      fieldLabel(title)
-      TextField(placeholder, text: text)
-        .textFieldStyle(.roundedBorder)
-        .focused($focusedField, equals: focus)
+      fieldLabel("Reviewers")
+      ChipSearchField(
+        selection: $state.selectedReviewers,
+        isFocused: Binding(
+          get: { focusedField == .reviewers },
+          set: { shouldFocus in
+            if shouldFocus {
+              focusedField = .reviewers
+            } else if focusedField == .reviewers {
+              focusedField = nil
+            }
+          }),
+        prompt: "Search reviewers…",
+        accessibilityLabel: "Reviewers",
+        displayName: \.displayName,
+        search: { query in
+          try await searchMetadata(.reviewer, query)
+        },
+        onSelectionChange: { _ in changed() },
+        onMoveFocus: moveFocus)
+    }
+  }
+
+  private var assigneeField: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      fieldLabel("Assignees")
+      ChipSearchField(
+        selection: $state.selectedAssignees,
+        isFocused: Binding(
+          get: { focusedField == .assignees },
+          set: { shouldFocus in
+            if shouldFocus {
+              focusedField = .assignees
+            } else if focusedField == .assignees {
+              focusedField = nil
+            }
+          }),
+        prompt: "Search assignees…",
+        accessibilityLabel: "Assignees",
+        displayName: \.displayName,
+        search: { query in
+          try await searchMetadata(.assignee, query)
+        },
+        onSelectionChange: { _ in changed() },
+        onMoveFocus: moveFocus)
+    }
+  }
+
+  private var labelField: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      fieldLabel("Labels")
+      ChipSearchField(
+        selection: $state.selectedLabels,
+        isFocused: Binding(
+          get: { focusedField == .labels },
+          set: { shouldFocus in
+            if shouldFocus {
+              focusedField = .labels
+            } else if focusedField == .labels {
+              focusedField = nil
+            }
+          }),
+        prompt: "Search labels…",
+        accessibilityLabel: "Labels",
+        displayName: \.displayName,
+        search: { query in
+          try await searchMetadata(.label, query)
+        },
+        onSelectionChange: { _ in changed() },
+        onMoveFocus: moveFocus)
     }
   }
 
@@ -503,6 +590,73 @@ public struct GitHubCreatePullRequestFormView: View {
     guard !state.isPending else { return false }
     return field != .submit || state.canSubmit
   }
+}
+
+@MainActor
+final class GitHubCreatePullRequestTabFocusMonitor {
+  private var monitor: Any?
+
+  func start() {
+    stop()
+    monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+      guard event.keyCode == 48 else { return event }
+      let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+      guard
+        let editor = event.window?.firstResponder as? NSTextView,
+        let field = editor.delegate as? NSTextField,
+        let contentView = event.window?.contentView
+      else {
+        return event
+      }
+
+      if modifiers.isEmpty, field.placeholderString == "Search assignees…" {
+        guard let window = event.window else { return event }
+        return self.focusLabels(in: window) ? nil : event
+      }
+      if field.placeholderString == "Search labels…" {
+        if modifiers == .shift {
+          return self.focus(self.assigneesField(in: contentView), for: event) ? nil : event
+        }
+      }
+      return event
+    }
+  }
+
+  func stop() {
+    guard let monitor else { return }
+    NSEvent.removeMonitor(monitor)
+    self.monitor = nil
+  }
+
+  private func labelsField(in view: NSView) -> NSTextField? {
+    if let field = view as? NSTextField, field.accessibilityLabel() == "Labels" {
+      return field
+    }
+    return view.subviews.lazy.compactMap(labelsField).first
+  }
+
+  func focusLabels(in window: NSWindow) -> Bool {
+    guard let contentView = window.contentView else { return false }
+    return focus(labelsField(in: contentView), in: window)
+  }
+
+  private func assigneesField(in view: NSView) -> NSTextField? {
+    if let field = view as? NSTextField, field.placeholderString == "Search assignees…" {
+      return field
+    }
+    return view.subviews.lazy.compactMap(assigneesField).first
+  }
+
+  private func focus(_ field: NSTextField?, for event: NSEvent) -> Bool {
+    guard let field else { return false }
+    return event.window?.makeFirstResponder(field) == true
+  }
+
+  private func focus(_ field: NSTextField?, in window: NSWindow) -> Bool {
+    guard let field else { return false }
+    return window.makeFirstResponder(field)
+  }
+
 }
 
 extension GitHubCreatePullRequestFormFeedbackKind {

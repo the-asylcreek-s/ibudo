@@ -19,6 +19,9 @@ struct GitHubCreateModalRequest: Sendable {
     @MainActor @Sendable (
       GitHubCreatePullRequestFormValue
     ) async -> GitHubCreatePullRequestFormValidation
+  let searchMetadata:
+    @MainActor @Sendable (GitHubCreateMetadataField, String) async throws
+      -> [GitHubCreateMetadataOption]
 
   init(
     targetID: String, formID: String, context: ActionContextSnapshot,
@@ -30,7 +33,10 @@ struct GitHubCreateModalRequest: Sendable {
       ) async -> GitHubCreatePullRequestFormValidation = { _ in
         GitHubCreatePullRequestFormValidation(
           consequenceTitle: "Create PR", selectionIsValid: true)
-      }
+      },
+    searchMetadata:
+      @escaping @MainActor @Sendable (GitHubCreateMetadataField, String) async throws
+      -> [GitHubCreateMetadataOption] = { _, _ in [] }
   ) {
     self.targetID = targetID
     self.formID = formID
@@ -38,6 +44,7 @@ struct GitHubCreateModalRequest: Sendable {
     self.presentation = presentation
     self.didPresent = didPresent
     self.revalidate = revalidate
+    self.searchMetadata = searchMetadata
   }
 }
 
@@ -100,6 +107,7 @@ final class GitHubModalCoordinator: NSObject {
   private var createSelectionIsValid = false
   private var createCanSubmit = false
   private var submissionIsTerminal = false
+  private var retainsCreateValueOnTerminalCancel = false
   private var createRequest: GitHubCreateModalRequest?
   var mergeRequest: GitHubMergeModalRequest?
   private var confirmationRequest: GitHubConfirmationModalRequest?
@@ -344,6 +352,11 @@ final class GitHubModalCoordinator: NSObject {
           let targetID = self.targetID
         {
           self.retainedCreateValues[targetID] = self.createValue()
+          self.retainsCreateValueOnTerminalCancel = true
+        }
+        if unavailable.diagnosticCode == "github_create_metadata_incomplete" {
+          self.clearRetainedCreateValue()
+          self.retainsCreateValueOnTerminalCancel = false
         }
         self.showFailure(
           self.retainedFailureMessage(unavailable.reason, retryAllowed: retryAllowed),
@@ -357,9 +370,7 @@ final class GitHubModalCoordinator: NSObject {
   }
 
   @objc private func cancel() {
-    if submissionIsTerminal, mode == .create, let targetID {
-      retainedCreateValues[targetID] = createValue()
-    } else {
+    if !submissionIsTerminal || !retainsCreateValueOnTerminalCancel {
       clearRetainedCreateValue()
     }
     clearCreateForm()
@@ -412,6 +423,7 @@ final class GitHubModalCoordinator: NSObject {
     createSelectionIsValid = false
     createCanSubmit = false
     submissionIsTerminal = false
+    retainsCreateValueOnTerminalCancel = false
   }
 
   private func clearPresentationReferences() {
@@ -502,7 +514,9 @@ final class GitHubModalCoordinator: NSObject {
   }
 
   private func retryAllowed(for unavailable: ActionUnavailable) -> Bool {
-    mode == .create && unavailable.diagnosticCode != "github_create_unresolved"
+    mode == .create
+      && unavailable.diagnosticCode != "github_create_unresolved"
+      && unavailable.diagnosticCode != "github_create_metadata_incomplete"
   }
 
   private func retainedFailureMessage(_ message: String, retryAllowed: Bool) -> String {

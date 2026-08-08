@@ -144,6 +144,8 @@ struct GitHubCreateServiceSwiftPMTests {
 
     let result = await service.submit(
       authorization, title: "Private title", body: Data("Private body".utf8), draft: true,
+      metadata: GitHubCreatePullRequestMetadata(
+        reviewerHandles: ["alice"], assigneeLogins: ["bob"], labelNames: ["enhancement"]),
       operationID: "create-1")
 
     #expect(result.outcome == .applied)
@@ -152,7 +154,8 @@ struct GitHubCreateServiceSwiftPMTests {
     #expect(
       request?.arguments == [
         "pr", "create", "--repo", "base/repo", "--base", "main", "--head", "alice:topic",
-        "--title", "Private title", "--body-file", "-", "--draft",
+        "--title", "Private title", "--body-file", "-", "--draft", "--reviewer", "alice",
+        "--assignee", "bob", "--label", "enhancement",
       ])
     #expect(request?.standardInput == Data("Private body".utf8))
     #expect(request?.arguments.contains("--web") == false)
@@ -181,6 +184,35 @@ struct GitHubCreateServiceSwiftPMTests {
       request?.arguments == ["api", "graphql", "--hostname", "git.example.test", "--input", "-"])
     #expect(request?.standardInput != nil)
     #expect(request?.arguments.contains("--repo") == false)
+  }
+
+  @Test func createdPullRequestReportsRejectedMetadataAsPartialSuccess() async throws {
+    let fixture = try CreateFixture()
+    let live = try fixture.live(fixture.localOID)
+    let runner = RecordingGitHubRunner([
+      .failure(exitCode: 1, stderr: "could not add requested reviewer")
+    ])
+    let coordinator = GitHubOperationCoordinator(
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    try await coordinator.restoreUnresolved()
+    let consequences = CreateConsequenceSequence([false, false, true])
+    let service = GitHubCreateService(
+      commandRunner: runner, gitRunner: GitProcessCommandRunner(),
+      operationQueue: GitOperationQueue(), operationCoordinator: coordinator,
+      observeLocal: { fixture.policyInput }, observeHead: { _, _ in live },
+      readConsequence: { _ in try await consequences.next() },
+      refreshLocalTruth: { _ in }, refreshApplied: { _ in })
+    let authorization = try #require(
+      service.authorize(fixture.policyInput, liveHead: live).authorization)
+
+    let result = await service.submit(
+      authorization, title: "Title", body: Data(), draft: false,
+      metadata: GitHubCreatePullRequestMetadata(reviewerHandles: ["alice"]),
+      operationID: "create-metadata-partial")
+
+    #expect(result.outcome == .applied)
+    #expect(result.failure == .metadataUpdateFailed("could not add requested reviewer"))
+    #expect(result.formDisposition == .clear)
   }
 
   @Test func absentRefIsAuthoritativeAndOrganizationIsPreserved() async throws {

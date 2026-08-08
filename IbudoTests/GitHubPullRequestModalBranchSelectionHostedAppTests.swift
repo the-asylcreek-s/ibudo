@@ -7,6 +7,22 @@ import XCTest
 
 @MainActor
 final class GitHubPullRequestModalBranchSelectionHostedAppTests: XCTestCase {
+  func testMetadataSelectionSerializes() {
+    let state = GitHubCreatePullRequestFormState(
+      presentation: GitHubCreatePullRequestFormPresentation(
+        repositoryTitle: "acme/widgets", headTitle: "topic", defaultBaseRefName: "main"))
+    let reviewer = GitHubCreateMetadataOption(value: "alice", displayName: "Alice")
+    let label = GitHubCreateMetadataOption(value: "enhancement", displayName: "enhancement")
+
+    state.selectedReviewers = [reviewer]
+    state.selectedLabels = [label]
+
+    XCTAssertEqual(state.value.reviewerHandles, ["alice"])
+    XCTAssertEqual(state.value.labelNames, ["enhancement"])
+    state.selectedReviewers = []
+    XCTAssertTrue(state.value.reviewerHandles.isEmpty)
+  }
+
   func testPostFailureRevalidationPreservesSubmissionFeedback() async throws {
     let validationGate = GitHubCreateModalGate()
     var revalidationCount = 0

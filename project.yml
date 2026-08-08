@@ -519,6 +519,7 @@ targets:
           - FilePreviewRuntimeModelTests.swift
           - FileTreePanelViewTests.swift
           - FileTreePanelViewTests+Search.swift
+          - ChipSearchFieldTests.swift
           - GitFoundationProcessExecutorEnvironmentTests.swift
           - LocalControlEndpointTests.swift
           - LocalControlEndpointTests+ActionRouting.swift
@@ -538,6 +539,7 @@ targets:
           - GitBranchPickerDeferredPresentationHostedAppTests.swift
           - GitBranchInputShutdownHostedAppTests.swift
           - GitHubPullRequestModalHostedAppTests.swift
+          - GitHubPullRequestModalConfirmationHostedAppTests.swift
           - GitHubPullRequestModalBranchSelectionHostedAppTests.swift
           - GitHubPullRequestModalShutdownHostedAppTests.swift
           - GitHubPullRequestModalStressHostedAppTests.swift
@@ -755,6 +757,7 @@ targets:
       - IbudoTests/FilePreviewRuntimeModelTests.swift
       - IbudoTests/FileTreePanelViewTests.swift
       - IbudoTests/FileTreePanelViewTests+Search.swift
+      - IbudoTests/ChipSearchFieldTests.swift
       - IbudoTests/GitPanelViewTests.swift
       - IbudoTests/GitPanelBranchPickerTests.swift
       - IbudoTests/GitPanelViewTests+HistoryStash.swift
@@ -1060,6 +1063,7 @@ targets:
       - IbudoTests/GitBranchPickerDeferredPresentationHostedAppTests.swift
       - IbudoTests/GitBranchInputShutdownHostedAppTests.swift
       - IbudoTests/GitHubPullRequestModalHostedAppTests.swift
+      - IbudoTests/GitHubPullRequestModalConfirmationHostedAppTests.swift
       - IbudoTests/GitHubPullRequestModalBranchSelectionHostedAppTests.swift
       - IbudoTests/GitHubPullRequestModalShutdownHostedAppTests.swift
       - IbudoTests/GitHubPullRequestModalStressHostedAppTests.swift

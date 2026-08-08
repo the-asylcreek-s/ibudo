@@ -306,13 +306,17 @@ public struct GitHubService: Sendable {
 
   public func createRequest(
     repository: GitHubRepositoryID, base: String, head: String, title: String, body: Data,
-    draft: Bool, currentDirectory: String
+    draft: Bool, metadata: GitHubCreatePullRequestMetadata = .empty,
+    currentDirectory: String
   ) -> GitHubCommandRequest {
     var arguments = [
       "pr", "create", "--repo", repository.repositorySelector, "--base", base,
       "--head", head, "--title", title, "--body-file", "-",
     ]
     if draft { arguments.append("--draft") }
+    for reviewer in metadata.reviewerHandles { arguments += ["--reviewer", reviewer] }
+    for assignee in metadata.assigneeLogins { arguments += ["--assignee", assignee] }
+    for label in metadata.labelNames { arguments += ["--label", label] }
     return GitHubCommandRequest(
       currentDirectory: currentDirectory, arguments: arguments, standardInput: body,
       timeout: timeout)
