@@ -578,13 +578,10 @@ targets:
           - DiffRendererHostedAppTests.swift
           - ChangesPaneHostedAppTests.swift
           - RuntimeLaunchBootstrapNvimTests.swift
-          - RuntimeLaunchBootstrapNvimTests+Navigation.swift
           - RuntimeLaunchBootstrapNvimTests+OpenFile.swift
           - RuntimeLaunchBootstrapNvimTests+OpenInIbudo.swift
-          - RuntimeLaunchBootstrapNavigationTests.swift
-          - RuntimeLaunchBootstrapNavigationTests+Failures.swift
-          - RuntimeLaunchBootstrapNavigationTests+NvimSource.swift
-          - RuntimeLaunchBootstrapNavigationTests+TmuxRouting.swift
+          - RuntimeLaunchBootstrapNvimTargetingTests.swift
+          - RuntimeLaunchBootstrapNvimTargetingTests+FileRouting.swift
           - RuntimeLaunchBootstrapPortsTests.swift
           - RuntimeLaunchBootstrapTmuxTests.swift
           - RuntimeLaunchBootstrapTmuxTests+ContextRefresh.swift
@@ -597,6 +594,7 @@ targets:
           - RuntimeLaunchBootstrapTests+CommandPaletteRelease.swift
           - RuntimeLaunchBootstrapSnippetsTests.swift
           - RuntimeLaunchBootstrapTests+NewTerminalPane.swift
+          - RuntimeLaunchBootstrapTests+PaneNavigationAcceptance.swift
           - RuntimeLaunchBootstrapTests+PaneActions.swift
           - RuntimeLaunchBootstrapTests+PaneOperations.swift
           - RuntimeLaunchBootstrapTests+PaneTracing.swift
@@ -805,13 +803,10 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapDiffRendererTests.swift
       - IbudoTests/RuntimeLaunchBootstrapDiffRendererTests+RestoreHints.swift
       - IbudoTests/RuntimeLaunchBootstrapNvimTests.swift
-      - IbudoTests/RuntimeLaunchBootstrapNvimTests+Navigation.swift
       - IbudoTests/RuntimeLaunchBootstrapNvimTests+OpenFile.swift
       - IbudoTests/RuntimeLaunchBootstrapNvimTests+OpenInIbudo.swift
-      - IbudoTests/RuntimeLaunchBootstrapNavigationTests.swift
-      - IbudoTests/RuntimeLaunchBootstrapNavigationTests+Failures.swift
-      - IbudoTests/RuntimeLaunchBootstrapNavigationTests+NvimSource.swift
-      - IbudoTests/RuntimeLaunchBootstrapNavigationTests+TmuxRouting.swift
+      - IbudoTests/RuntimeLaunchBootstrapNvimTargetingTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapNvimTargetingTests+FileRouting.swift
       - IbudoTests/RuntimeLaunchBootstrapPortsTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTmuxTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTmuxTests+ContextRefresh.swift
@@ -823,6 +818,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapTests+CommandPaletteBranches.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+CommandPaletteRelease.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+NewTerminalPane.swift
+      - IbudoTests/RuntimeLaunchBootstrapTests+PaneNavigationAcceptance.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+PaneActions.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+PaneOperations.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+PaneTracing.swift

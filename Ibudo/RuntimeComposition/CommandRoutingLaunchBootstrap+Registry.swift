@@ -187,9 +187,6 @@ extension CommandRoutingLaunchBootstrap {
           runtimeReference.runtime?.scheduleBrowserRuntimeReconcile()
           runtimeReference.runtime?.scheduleDiffRuntimeReconcile()
         },
-        navigationBroker: {
-          runtimeReference.runtime?.toolPaneNavigationBroker()
-        },
         claimPaneKeyboardFocus: { tabID, paneID, context, reason in
           guard let runtime = runtimeReference.runtime else {
             return .unavailable(

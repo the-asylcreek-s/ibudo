@@ -44,7 +44,6 @@ extension RuntimeLaunchBootstrapTmuxTests {
     "list-sessions",
     "list-windows",
     "list-panes",
-    "list-panes",
   ]
 
   static func containsTmuxRefreshCommandSequence(_ commandNames: [String?]) -> Bool {
@@ -95,28 +94,6 @@ extension RuntimeLaunchBootstrapTmuxTests {
       staleAfter: Date().addingTimeInterval(30).timeIntervalSince1970,
       tmuxCapabilities: [.selectSession, .selectWindow, .selectPane],
       capabilities: [.reportActivePane, .reportLocalCWD]
-    )
-  }
-
-  func assertNativeTmuxMovement(
-    _ command: RecordingTmuxCommand?,
-    sourceTarget: String,
-    directionFlag: String,
-    file: StaticString = #filePath,
-    line: UInt = #line
-  ) {
-    guard let command else {
-      XCTFail("Expected native tmux movement command", file: file, line: line)
-      return
-    }
-    XCTAssertTrue(command.argv.contains("if-shell"), file: file, line: line)
-    XCTAssertTrue(command.argv.contains(sourceTarget), file: file, line: line)
-    XCTAssertTrue(
-      command.argv.contains {
-        $0.contains("select-pane -t \(sourceTarget) \(directionFlag)")
-      },
-      file: file,
-      line: line
     )
   }
 
@@ -176,7 +153,6 @@ actor RecordingTmuxCommandRunner: TmuxCommandRunning {
 
   var outputs = RecordingTmuxOutputs.available(socketPath: "/private/tmp/tmux-501/default")
   var error: TmuxCommandExecutionError?
-  var selectPaneError: TmuxCommandExecutionError?
   private(set) var commands: [RecordingTmuxCommand] = []
   private var suspendAllCommands = false
   private var suspendedCommandNames: Set<String> = []
@@ -191,10 +167,6 @@ actor RecordingTmuxCommandRunner: TmuxCommandRunning {
 
   func setError(_ error: TmuxCommandExecutionError?) {
     self.error = error
-  }
-
-  func setSelectPaneError(_ error: TmuxCommandExecutionError?) {
-    selectPaneError = error
   }
 
   func suspendNextCommand(named commandName: String) {
@@ -290,25 +262,11 @@ actor RecordingTmuxCommandRunner: TmuxCommandRunning {
     if let error {
       return .failure(error)
     }
-    if request.argv.contains(where: { $0.contains("select-pane") }), let selectPaneError {
-      return .failure(selectPaneError)
-    }
     if request.argv.contains("select-window"), let target = target(in: request.argv) {
       outputs.clientWindowID = target
     }
-    if request.argv.contains("if-shell"), let directionFlag = directionFlag(in: request.argv) {
-      let activePaneID = outputs.clientPaneID
-      outputs.movePane(from: target(in: request.argv), directionFlag: directionFlag)
-      let outcome = outputs.clientPaneID == activePaneID ? "edge" : "moved"
-      return .success("\(outcome)|\(outputs.clientPaneID)\n")
-    }
-    if request.argv.contains("select-pane") {
-      let directionFlag = directionFlag(in: request.argv)
-      if let directionFlag {
-        outputs.movePane(from: target(in: request.argv), directionFlag: directionFlag)
-      } else if let target = target(in: request.argv) {
-        outputs.clientPaneID = target
-      }
+    if request.argv.contains("select-pane"), let target = target(in: request.argv) {
+      outputs.clientPaneID = target
     }
     return .success(outputs.output(for: request.argv))
   }
@@ -372,15 +330,6 @@ actor RecordingTmuxCommandRunner: TmuxCommandRunning {
     return argv[index + 1]
   }
 
-  private func directionFlag(in argv: [String]) -> String? {
-    if let index = argv.firstIndex(of: "select-pane") {
-      return argv.dropFirst(index + 1).first { ["-L", "-R", "-U", "-D"].contains($0) }
-    }
-    return argv.lazy
-      .filter { $0.contains("select-pane") }
-      .flatMap { $0.split(separator: " ").map(String.init) }
-      .first { ["-L", "-R", "-U", "-D"].contains($0) }
-  }
 }
 
 private enum DeterministicTmuxTestWaitError: Error {
@@ -435,8 +384,6 @@ struct RecordingTmuxOutputs {
   var proofValuesByPaneID: [String: String]?
   var activePaneCWD = "/repo"
   var listedPaneCWD = "/repo"
-  var staleDisplayPaneAfterMove = false
-  var isZoomed = false
   var parseFailure = false
 
   static func available(
@@ -451,9 +398,7 @@ struct RecordingTmuxOutputs {
     extraActiveWindowPaneID: String? = nil,
     proofValuesByPaneID: [String: String]? = nil,
     activePaneCWD: String = "/repo",
-    listedPaneCWD: String = "/repo",
-    staleDisplayPaneAfterMove: Bool = false,
-    isZoomed: Bool = false
+    listedPaneCWD: String = "/repo"
   ) -> RecordingTmuxOutputs {
     RecordingTmuxOutputs(
       socketPath: socketPath,
@@ -467,14 +412,8 @@ struct RecordingTmuxOutputs {
       extraActiveWindowPaneID: extraActiveWindowPaneID,
       proofValuesByPaneID: proofValuesByPaneID,
       activePaneCWD: activePaneCWD,
-      listedPaneCWD: listedPaneCWD,
-      staleDisplayPaneAfterMove: staleDisplayPaneAfterMove,
-      isZoomed: isZoomed
+      listedPaneCWD: listedPaneCWD
     )
-  }
-
-  private var displayPaneID: String {
-    staleDisplayPaneAfterMove ? "%3" : clientPaneID
   }
 
   static func parseFailure(socketPath: String) -> RecordingTmuxOutputs {
@@ -487,14 +426,14 @@ struct RecordingTmuxOutputs {
     }
     if argv.contains("display-message") {
       let target = target(in: argv)
-      if !staleDisplayPaneAfterMove, target == helperPaneID, helperPaneID != clientPaneID {
+      if target == helperPaneID, helperPaneID != clientPaneID {
         return paneRow(
           sessionID: "$9", windowID: "@9", paneID: helperPaneID, cwd: "/helper", isActive: true)
       }
       return paneRow(
         sessionID: clientSessionID,
         windowID: clientWindowID,
-        paneID: displayPaneID,
+        paneID: clientPaneID,
         cwd: activePaneCWD,
         isActive: true
       )
@@ -507,35 +446,6 @@ struct RecordingTmuxOutputs {
         "$1\u{1F}@2\u{1F}0\u{1F}editor\u{1F}1\n$1\u{1F}@5\u{1F}1\u{1F}logs\u{1F}0\n$2\u{1F}@9\u{1F}0\u{1F}other\u{1F}1\n"
     }
     if argv.contains("list-panes") {
-      if argv.contains(where: { $0.contains("#{pane_left}") }) {
-        var rows = [
-          activeWindowPaneRow(
-            windowID: clientWindowID,
-            paneID: "%3",
-            left: 0,
-            top: 0,
-            width: 80,
-            height: 24,
-            isActive: clientPaneID == "%3",
-            isZoomed: isZoomed
-          )
-        ]
-        if let extraActiveWindowPaneID, extraActiveWindowPaneID != "%3" {
-          rows.append(
-            activeWindowPaneRow(
-              windowID: clientWindowID,
-              paneID: extraActiveWindowPaneID,
-              left: 80,
-              top: 0,
-              width: 80,
-              height: 24,
-              isActive: clientPaneID == extraActiveWindowPaneID,
-              isZoomed: isZoomed
-            )
-          )
-        }
-        return rows.joined(separator: "\n") + "\n"
-      }
       var rows = [
         paneRow(
           sessionID: "$1",
@@ -582,25 +492,6 @@ struct RecordingTmuxOutputs {
     return ""
   }
 
-  mutating func movePane(from target: String?, directionFlag: String) {
-    guard let extraActiveWindowPaneID else {
-      return
-    }
-    let sourcePaneID = target?.hasPrefix("@") == true ? clientPaneID : target ?? clientPaneID
-    switch directionFlag {
-    case "-R" where sourcePaneID == helperPaneID:
-      clientPaneID = extraActiveWindowPaneID
-    case "-D" where sourcePaneID == helperPaneID:
-      clientPaneID = extraActiveWindowPaneID
-    case "-L" where sourcePaneID == extraActiveWindowPaneID:
-      clientPaneID = helperPaneID
-    case "-U" where sourcePaneID == extraActiveWindowPaneID:
-      clientPaneID = helperPaneID
-    default:
-      break
-    }
-  }
-
   private func target(in argv: [String]) -> String? {
     guard let index = argv.firstIndex(of: "-t"), argv.indices.contains(index + 1) else {
       return nil
@@ -616,18 +507,5 @@ struct RecordingTmuxOutputs {
     isActive: Bool
   ) -> String {
     "\(sessionID)\u{1F}\(windowID)\u{1F}\(paneID)\u{1F}0\u{1F}\(isActive ? "1" : "0")\u{1F}\(cwd)\u{1F}zsh\u{1F}4321\u{1F}editor"
-  }
-
-  private func activeWindowPaneRow(
-    windowID: String,
-    paneID: String,
-    left: Int,
-    top: Int,
-    width: Int,
-    height: Int,
-    isActive: Bool,
-    isZoomed: Bool
-  ) -> String {
-    "\(windowID)\u{1F}\(paneID)\u{1F}\(left)\u{1F}\(top)\u{1F}\(width)\u{1F}\(height)\u{1F}\(isActive ? "1" : "0")\u{1F}\(isZoomed ? "1" : "0")"
   }
 }

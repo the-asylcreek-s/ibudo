@@ -86,7 +86,7 @@ extension TerminalToolRuntimeCoordinator {
     }
     let provider =
       normalizeActivePaneFromGeometry
-      ? refreshedProvider.normalizedNavigationProvider() : refreshedProvider
+      ? refreshedProvider.normalizedActivePaneProvider() : refreshedProvider
     recordTmuxTerminalContextProvider(provider, for: paneID)
     switch provider.status {
     case .available:

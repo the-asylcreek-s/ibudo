@@ -580,17 +580,10 @@ final class TraceTestLineSink: @unchecked Sendable {
 
 final class TraceRecordingNvimRPCClient: NvimRPCClient, @unchecked Sendable {
   private(set) var requests: [NvimRPCOpenFileRequest] = []
-  private(set) var navigationRequests: [NvimRPCNavigationRequest] = []
 
   func openFile(_ request: NvimRPCOpenFileRequest) -> Result<Void, NvimRPCOpenFileFailure> {
     requests.append(request)
     return .success(())
   }
 
-  func navigate(_ request: NvimRPCNavigationRequest)
-    -> Result<NvimRPCNavigationOutcome, NvimRPCNavigationFailure>
-  {
-    navigationRequests.append(request)
-    return .success(.handled)
-  }
 }

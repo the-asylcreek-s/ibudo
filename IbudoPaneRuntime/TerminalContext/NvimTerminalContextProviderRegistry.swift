@@ -155,7 +155,9 @@ struct NvimTerminalContextProviderRegistry: Equatable, Sendable {
 extension TmuxTerminalContextProviderSnapshot {
   fileprivate var effectiveActivePaneID: String? {
     if clientIdentity == nil {
-      let activePaneIDs = activeWindowPanes.filter(\.isActive).map(\.id).filter { !$0.isEmpty }
+      let activePaneIDs = selectablePanes.filter { $0.isActive == true }.map(\.id).filter {
+        !$0.isEmpty
+      }
       if activePaneIDs.count == 1 {
         return activePaneIDs[0]
       }

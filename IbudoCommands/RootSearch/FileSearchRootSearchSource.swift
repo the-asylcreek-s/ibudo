@@ -148,8 +148,6 @@ public struct FileSearchRootSearchSource: Sendable {
         .verticalSplit
       case .openFileInHorizontalSplit:
         .horizontalSplit
-      case .tryMove, .focusEdge:
-        nil
       }
     }
   }

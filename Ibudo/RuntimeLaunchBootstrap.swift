@@ -294,7 +294,7 @@ enum RuntimeLaunchBootstrap {
     nvimRPCClient: any NvimRPCClient = NvimUnixRPCClient(),
     tmuxCommandRunner: any TmuxCommandRunning = TmuxProcessCommandRunner(),
     tmuxNow: @escaping @MainActor @Sendable () -> Date = { Date() },
-    tmuxNavigationWait: @escaping @Sendable (DispatchSemaphore, TimeInterval) -> Bool = {
+    tmuxProviderRefreshWait: @escaping @Sendable (DispatchSemaphore, TimeInterval) -> Bool = {
       semaphore, timeout in
       semaphore.wait(timeout: .now() + timeout) == .success
     },
@@ -423,7 +423,7 @@ enum RuntimeLaunchBootstrap {
         nvimRPCClient: nvimRPCClient,
         tmuxCommandRunner: tmuxCommandRunner,
         tmuxNow: tmuxNow,
-        tmuxNavigationWait: tmuxNavigationWait,
+        tmuxProviderRefreshWait: tmuxProviderRefreshWait,
         localControlEndpointFactory: localControlEndpointFactory
       ),
       ssh: RuntimeLaunchInputs.SSH(

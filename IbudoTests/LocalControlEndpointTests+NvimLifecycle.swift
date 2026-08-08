@@ -369,7 +369,9 @@ extension LocalControlEndpointTests {
           "current_file": "/workspace/project/Sources/App.swift",
           "buffers": ["/workspace/project/Sources/App.swift", "relative-secret"],
           "rpc_address": "/tmp/ibudo-nvim.sock",
-          "capabilities": ["open_file_current_window"],
+          "capabilities": [
+            "open_file_current_window"
+          ],
           "last_seen_at": "2001-01-01T00:16:40Z",
         ],
         requestID: "nvim-register"
@@ -386,6 +388,7 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(registered.currentFilePath, "/workspace/project/Sources/App.swift")
     XCTAssertEqual(registered.bufferFilePaths, ["/workspace/project/Sources/App.swift"])
     XCTAssertEqual(registered.rpcAddress, "/tmp/ibudo-nvim.sock")
+    XCTAssertEqual(registered.nvimCapabilities, [.openFileInCurrentWindow])
     XCTAssertEqual(registered.staleAfter, fixture.now.addingTimeInterval(15).timeIntervalSince1970)
 
     let contextAfterRegister = try await fixture.responseAsync(

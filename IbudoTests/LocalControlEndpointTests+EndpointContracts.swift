@@ -62,6 +62,15 @@ extension LocalControlEndpointTests {
         == true)
     XCTAssertTrue(
       capabilities.body?["action_ids"]?.arrayValue?.contains(.string("pane.focus")) == true)
+    for actionID in [
+      "pane.focus_left",
+      "pane.focus_right",
+      "pane.focus_up",
+      "pane.focus_down",
+    ] {
+      XCTAssertFalse(
+        capabilities.body?["action_ids"]?.arrayValue?.contains(.string(actionID)) == true)
+    }
     XCTAssertFalse(
       capabilities.body?["action_ids"]?.arrayValue?.contains(.string("action.run")) == true)
   }

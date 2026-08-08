@@ -332,8 +332,6 @@ extension TerminalToolRuntimeCoordinator {
       return .verticalSplit
     case .openFileInHorizontalSplit:
       return .horizontalSplit
-    case .tryMove, .focusEdge:
-      return nil
     }
   }
 

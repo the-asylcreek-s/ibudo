@@ -23,7 +23,7 @@ final class TerminalToolRuntimeCoordinator {
   let pendingTmuxWork: TmuxPendingWorkState
   let tmuxContextProvider: TmuxContextProvider
   let tmuxNow: @MainActor @Sendable () -> Date
-  let tmuxNavigationWait: @Sendable (DispatchSemaphore, TimeInterval) -> Bool
+  let tmuxProviderRefreshWait: @Sendable (DispatchSemaphore, TimeInterval) -> Bool
   private let focusPane:
     @MainActor (
       PaneContentID,
@@ -59,7 +59,7 @@ final class TerminalToolRuntimeCoordinator {
     tmuxIdentityRegistry: TmuxIdentityRegistry,
     tmuxContextProvider: TmuxContextProvider,
     tmuxNow: @escaping @MainActor @Sendable () -> Date,
-    tmuxNavigationWait: @escaping @Sendable (DispatchSemaphore, TimeInterval) -> Bool,
+    tmuxProviderRefreshWait: @escaping @Sendable (DispatchSemaphore, TimeInterval) -> Bool,
     focusPane:
       @escaping @MainActor (
         PaneContentID,
@@ -91,7 +91,7 @@ final class TerminalToolRuntimeCoordinator {
     self.pendingTmuxWork = TmuxPendingWorkState()
     self.tmuxContextProvider = tmuxContextProvider
     self.tmuxNow = tmuxNow
-    self.tmuxNavigationWait = tmuxNavigationWait
+    self.tmuxProviderRefreshWait = tmuxProviderRefreshWait
     self.focusPane = focusPane
     self.scheduleFileTreeReconcile = scheduleFileTreeReconcile
     self.scheduleGitFocusedRepoReconcile = scheduleGitFocusedRepoReconcile

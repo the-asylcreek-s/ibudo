@@ -177,9 +177,7 @@ extension PaneActionHandlers {
     direction: NavigationDirection,
     target: PaneActionTarget,
     context: ActionContextSnapshot,
-    store: WorkspaceTabStore,
-    terminalRuntimeRegistry: TerminalRuntimeRegistry?,
-    navigationBroker: ToolPaneNavigationBroker?,
+    claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> ActionDispatchResult {
     guard let tabID = target.tabID else {
@@ -195,25 +193,19 @@ extension PaneActionHandlers {
         reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
     }
 
-    if let navigationBroker {
-      return navigationBroker.focusAdjacent(
-        direction: direction,
-        tabID: tabID,
-        paneID: paneID,
-        context: context,
-        store: store,
-        surface: surface
+    guard let claimPaneKeyboardFocus else {
+      return paneUnavailable(
+        reason: "Pane focus runtime is unavailable.",
+        diagnosticCode: "missing_focus_transition_coordinator"
       )
     }
 
-    switch surface.performFocusAdjacent(direction: direction, from: paneID) {
-    case .succeeded:
-      focusCurrentRuntimeTerminalIfNeeded(
-        tabID: tabID,
-        store: store,
-        terminalRuntimeRegistry: terminalRuntimeRegistry
+    switch surface.focusAdjacentTarget(direction: direction, from: paneID) {
+    case .succeeded(let targetPaneID):
+      return remapSuccessfulPaneFocusClaim(
+        claimPaneKeyboardFocus(tabID, targetPaneID, context, .paneFocusAction),
+        actionID: adjacentActionID(for: "pane.focus", direction: direction)
       )
-      return succeeded(adjacentActionID(for: "pane.focus", direction: direction))
     case .rejected(let code):
       return paneUnavailable(reason: "Focus adjacent pane was rejected.", diagnosticCode: code)
     case .unavailable(let code):

@@ -193,7 +193,7 @@ struct NvimTerminalContextProviderRegistrySwiftPMTests {
     expectEqual(secondProvider.instanceID, "nvim-second-socket")
   }
 
-  @Test func testProjectionUsesSoleActiveWindowPaneWithoutClientIdentity() {
+  @Test func testProjectionUsesSoleActiveSelectablePaneWithoutClientIdentity() {
     var providers = TerminalContextProviderStore()
     providers.recordNvimRegistration(
       nvimProvider(instanceID: "nvim-3", workingDirectory: "/three", tmuxPaneID: "%3"),
@@ -206,7 +206,7 @@ struct NvimTerminalContextProviderRegistrySwiftPMTests {
     providers.recordTmuxProvider(
       tmuxProvider(
         activePaneID: "%3",
-        activeWindowPanes: [activeWindowPane(id: "%7", isActive: true)]
+        selectablePanes: [selectablePane(id: "%7", isActive: true)]
       ),
       for: "pane-1"
     )
@@ -214,7 +214,7 @@ struct NvimTerminalContextProviderRegistrySwiftPMTests {
     expectEqual(projectedNvimProvider(in: providers).instanceID, "nvim-7")
   }
 
-  @Test func testProjectionFallsBackToActivePaneForAmbiguousWindowSnapshot() {
+  @Test func testProjectionFallsBackToActivePaneForAmbiguousSelectablePanes() {
     var providers = TerminalContextProviderStore()
     providers.recordNvimRegistration(
       nvimProvider(instanceID: "nvim-3", workingDirectory: "/three", tmuxPaneID: "%3"),
@@ -227,9 +227,9 @@ struct NvimTerminalContextProviderRegistrySwiftPMTests {
     providers.recordTmuxProvider(
       tmuxProvider(
         activePaneID: "%3",
-        activeWindowPanes: [
-          activeWindowPane(id: "%3", isActive: true),
-          activeWindowPane(id: "%7", isActive: true),
+        selectablePanes: [
+          selectablePane(id: "%3", isActive: true),
+          selectablePane(id: "%7", isActive: true),
         ]
       ),
       for: "pane-1"
@@ -251,7 +251,7 @@ struct NvimTerminalContextProviderRegistrySwiftPMTests {
     providers.recordTmuxProvider(
       tmuxProvider(
         activePaneID: "%3",
-        activeWindowPanes: [activeWindowPane(id: "%7", isActive: true)],
+        selectablePanes: [selectablePane(id: "%7", isActive: true)],
         clientIdentity: TmuxClientSnapshot(clientTarget: "client-1")
       ),
       for: "pane-1"
@@ -516,7 +516,7 @@ struct NvimTerminalContextProviderRegistrySwiftPMTests {
     activePaneID: String,
     serverPID: Int = 123,
     socketPath: String = "/private/tmp/tmux/default",
-    activeWindowPanes: [TmuxActiveWindowPaneSnapshot] = [],
+    selectablePanes: [TmuxPaneSnapshot] = [],
     clientIdentity: TmuxClientSnapshot? = nil,
     lastSeenAt: Date? = nil,
     staleAfter: TimeInterval? = nil
@@ -526,7 +526,7 @@ struct NvimTerminalContextProviderRegistrySwiftPMTests {
       socketPath: socketPath,
       serverPID: serverPID,
       activePaneID: activePaneID,
-      activeWindowPanes: activeWindowPanes,
+      selectablePanes: selectablePanes,
       clientIdentity: clientIdentity,
       lastSeenAt: lastSeenAt ?? now,
       staleAfter: staleAfter ?? now.addingTimeInterval(15).timeIntervalSince1970
@@ -547,19 +547,15 @@ struct NvimTerminalContextProviderRegistrySwiftPMTests {
     )
   }
 
-  private func activeWindowPane(
+  private func selectablePane(
     id: String,
     isActive: Bool
-  ) -> TmuxActiveWindowPaneSnapshot {
-    TmuxActiveWindowPaneSnapshot(
+  ) -> TmuxPaneSnapshot {
+    TmuxPaneSnapshot(
+      sessionID: "$1",
       windowID: "@1",
       id: id,
-      left: 0,
-      top: 0,
-      width: 80,
-      height: 24,
-      isActive: isActive,
-      isZoomed: false
+      isActive: isActive
     )
   }
 }

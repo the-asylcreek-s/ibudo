@@ -160,6 +160,27 @@ struct LocalControlAllowlistSwiftPMTests {
   }
 
   @Test
+  func directionalPaneFocusActionsAreNotExposedToLocalControl() throws {
+    let actionIDs: [ActionID] = [
+      "pane.focus_left",
+      "pane.focus_right",
+      "pane.focus_up",
+      "pane.focus_down",
+    ]
+    let registry = try ActionRegistry(
+      descriptors: actionIDs.map { Self.descriptor(id: $0) }
+    )
+
+    for actionID in actionIDs {
+      expectFalse(LocalControlActionAllowlist.allowedActionIDs.contains(actionID))
+      expectEqual(
+        LocalControlActionAllowlist.decision(for: actionID, registry: registry),
+        .rejected(.notAllowlisted(canonicalID: actionID))
+      )
+    }
+  }
+
+  @Test
   func unknownActionMapsToUnknownActionEnvelope() throws {
     let response = LocalControlActionAllowlist.dispatch(
       ActionRequest(id: "missing.action"),
@@ -192,27 +213,27 @@ struct LocalControlAllowlistSwiftPMTests {
   @Test
   func aliasIsAcceptedOnlyWhenCanonicalActionIDIsAllowlisted() throws {
     let registry = try ActionRegistry(
-      descriptors: [Self.descriptor(id: "pane.focus_left")],
-      deprecatedAliases: ["pane.left": "pane.focus_left"]
+      descriptors: [Self.descriptor(id: "pane.focus")],
+      deprecatedAliases: ["pane.select": "pane.focus"]
     )
 
-    let decision = LocalControlActionAllowlist.decision(for: "pane.left", registry: registry)
+    let decision = LocalControlActionAllowlist.decision(for: "pane.select", registry: registry)
 
     guard case .allowed(let canonicalID) = decision else {
       Issue.record("Expected alias to resolve to allowlisted canonical action")
       return
     }
-    expectEqual(canonicalID, "pane.focus_left")
+    expectEqual(canonicalID, "pane.focus")
   }
 
   @Test
   func aliasIsRejectedWhenOnlyAliasSpellingLooksAllowlisted() throws {
     let registry = try ActionRegistry(
       descriptors: [Self.descriptor(id: "git.open")],
-      deprecatedAliases: ["pane.focus_left": "git.open"]
+      deprecatedAliases: ["pane.focus": "git.open"]
     )
 
-    let decision = LocalControlActionAllowlist.decision(for: "pane.focus_left", registry: registry)
+    let decision = LocalControlActionAllowlist.decision(for: "pane.focus", registry: registry)
 
     expectEqual(decision, .rejected(.notAllowlisted(canonicalID: "git.open")))
   }

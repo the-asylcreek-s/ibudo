@@ -7,6 +7,38 @@ import IbudoDiagnostics
 import XCTest
 
 extension LocalControlEndpointTests {
+  func testDirectionalFocusActionsAreRejectedBeforeDispatch() throws {
+    let fixture = LocalControlEndpointFixture()
+    var didDispatch = false
+    let endpoint = fixture.endpoint(
+      runAction: { request, _, _ in
+        didDispatch = true
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      }
+    )
+
+    for actionID in [
+      "pane.focus_left",
+      "pane.focus_right",
+      "pane.focus_up",
+      "pane.focus_down",
+    ] {
+      let response = try fixture.response(
+        from: endpoint,
+        request: Self.request(
+          address: fixture.validPaneAddress(),
+          intent: ["kind": "action.run", "action_id": actionID],
+          requestID: "directional-focus-not-exposed"
+        )
+      )
+
+      XCTAssertFalse(response.ok)
+      XCTAssertEqual(response.error?.code, .actionUnavailable)
+      XCTAssertEqual(response.error?.diagnosticCode, "action_not_allowlisted")
+      XCTAssertFalse(didDispatch)
+    }
+  }
+
   func testPaneTargetActionDefaultsOmittedPaneToFocusedPane() throws {
     let fixture = LocalControlEndpointFixture()
     let bridge = fixture.bridge()
@@ -30,148 +62,6 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(result.target.paneID, "pane-one-a-1")
     XCTAssertEqual(result.request.payload["workspace_tab_id"], .string("tab-one-a"))
     XCTAssertEqual(result.request.payload["pane_id"], .string("pane-one-a-1"))
-  }
-
-  func testDirectionalFocusAcceptsFocusedOrigin() {
-    let fixture = LocalControlEndpointFixture()
-    let bridge = fixture.bridge()
-
-    let result = bridge.normalizedAction(
-      requestID: "request-6",
-      address: fixture.address(
-        window: "window:main",
-        workspace: "workspace:base",
-        workspaceTab: "tab:tab-one-a",
-        pane: "pane:pane-one-a-1",
-        originWorkspace: "workspace:base",
-        originWorkspaceTab: "tab:tab-one-a",
-        originPane: "pane:pane-one-a-1",
-        appBootID: fixture.identity.appBootID,
-        contextGeneration: fixture.identity.contextGeneration
-      ),
-      kind: .run,
-      request: ActionRequest(id: "pane.focus_right")
-    )
-
-    XCTAssertNil(result.failure)
-    XCTAssertEqual(try? result.get().request.payload["pane_id"], .string("pane-one-a-1"))
-  }
-
-  func testDirectionalFocusRejectsExplicitUnfocusedOriginWithoutRecentObservation() {
-    let fixture = LocalControlEndpointFixture()
-    let bridge = fixture.bridge()
-
-    let result = bridge.normalizedAction(
-      requestID: "unfocused-origin-no-observation",
-      address: fixture.address(
-        window: "window:main",
-        workspace: "workspace:base",
-        workspaceTab: "tab:tab-one-b",
-        pane: "pane:pane-one-b-1",
-        originWorkspace: "workspace:base",
-        originWorkspaceTab: "tab:tab-one-b",
-        originPane: "pane:pane-one-b-1",
-        appBootID: fixture.identity.appBootID,
-        contextGeneration: fixture.identity.contextGeneration
-      ),
-      kind: .run,
-      request: ActionRequest(id: "pane.focus_right")
-    )
-
-    XCTAssertEqual(result.failure?.code, .staleRequest)
-    XCTAssertEqual(result.failure?.diagnosticCode, "origin_focus_mismatch")
-  }
-
-  func testDirectionalFocusAcceptsRecentMatchingOrigin() {
-    let fixture = LocalControlEndpointFixture()
-    fixture.identity.recordFocusObservation(
-      paneID: "pane-one-b-1",
-      workspaceTabID: "tab-one-b",
-      workspaceID: "base",
-      at: fixture.now.addingTimeInterval(-1)
-    )
-    let bridge = fixture.bridge()
-
-    let result = bridge.normalizedAction(
-      requestID: "request-7",
-      address: fixture.address(
-        window: "window:main",
-        workspace: "workspace:base",
-        workspaceTab: "tab:tab-one-b",
-        pane: "pane:pane-one-b-1",
-        originWorkspace: "workspace:base",
-        originWorkspaceTab: "tab:tab-one-b",
-        originPane: "pane:pane-one-b-1",
-        appBootID: fixture.identity.appBootID,
-        contextGeneration: fixture.identity.contextGeneration
-      ),
-      kind: .run,
-      request: ActionRequest(id: "pane.focus_right")
-    )
-
-    XCTAssertNil(result.failure)
-  }
-
-  func testDirectionalFocusRejectsOldOrigin() {
-    let fixture = LocalControlEndpointFixture()
-    fixture.identity.recordFocusObservation(
-      paneID: "pane-one-b-1",
-      workspaceTabID: "tab-one-b",
-      workspaceID: "base",
-      at: fixture.now.addingTimeInterval(-3)
-    )
-    let bridge = fixture.bridge()
-
-    let result = bridge.normalizedAction(
-      requestID: "request-8",
-      address: fixture.address(
-        window: "window:main",
-        workspace: "workspace:base",
-        workspaceTab: "tab:tab-one-b",
-        pane: "pane:pane-one-b-1",
-        originWorkspace: "workspace:base",
-        originWorkspaceTab: "tab:tab-one-b",
-        originPane: "pane:pane-one-b-1",
-        appBootID: fixture.identity.appBootID,
-        contextGeneration: fixture.identity.contextGeneration
-      ),
-      kind: .run,
-      request: ActionRequest(id: "pane.focus_right")
-    )
-
-    XCTAssertEqual(result.failure?.code, .staleRequest)
-    XCTAssertEqual(result.failure?.diagnosticCode, "origin_focus_stale")
-  }
-
-  func testDirectionalFocusRejectsMismatchedOrigin() {
-    let fixture = LocalControlEndpointFixture()
-    fixture.identity.recordFocusObservation(
-      paneID: "pane-two-a-1",
-      workspaceTabID: "tab-two-a",
-      workspaceID: "workspace-two",
-      at: fixture.now.addingTimeInterval(-1)
-    )
-    let bridge = fixture.bridge()
-
-    let result = bridge.normalizedAction(
-      requestID: "request-9",
-      address: fixture.address(
-        window: "window:main",
-        workspace: "workspace:base",
-        workspaceTab: "tab:tab-one-b",
-        pane: "pane:pane-one-b-1",
-        originWorkspace: "workspace:base",
-        originWorkspaceTab: "tab:tab-one-b",
-        originPane: "pane:pane-one-b-1",
-        appBootID: fixture.identity.appBootID,
-        contextGeneration: fixture.identity.contextGeneration
-      ),
-      kind: .run,
-      request: ActionRequest(id: "pane.focus_right")
-    )
-
-    XCTAssertEqual(result.failure?.code, .staleRequest)
-    XCTAssertEqual(result.failure?.diagnosticCode, "origin_focus_mismatch")
   }
 
   func testNonAllowlistedEdgeDelegationRejectsBeforeDispatch() {

@@ -29,7 +29,6 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
   let surfaceForTab: PaneActionSurfaceLookup
   let claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?
   let isPaneKeyboardFocused: PaneKeyboardFocusStatusChecker?
-  let navigationBroker: (@MainActor () -> ToolPaneNavigationBroker?)?
   let onPaneClosed: PaneClosedHandler?
   let onTabClosed: WorkspaceTabClosedHandler?
 
@@ -52,7 +51,6 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
       surfaceForTab: surfaceForTab,
       claimPaneKeyboardFocus: claimPaneKeyboardFocus,
       isPaneKeyboardFocused: isPaneKeyboardFocused,
-      navigationBroker: navigationBroker,
       onPaneClosed: onPaneClosed,
       onTabClosed: onTabClosed
     )
@@ -70,7 +68,6 @@ extension PaneActionHandlers {
     lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
     onPaneClosed: PaneClosedHandler? = nil,
     onTabClosed: WorkspaceTabClosedHandler? = nil,
-    navigationBroker: (@MainActor () -> ToolPaneNavigationBroker?)? = nil,
     claimPaneKeyboardFocus: PaneKeyboardFocusClaimer? = nil,
     isPaneKeyboardFocused: PaneKeyboardFocusStatusChecker? = nil,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
@@ -84,7 +81,6 @@ extension PaneActionHandlers {
       lastPaneExitPolicy: lastPaneExitPolicy,
       onPaneClosed: onPaneClosed,
       onTabClosed: onTabClosed,
-      navigationBroker: navigationBroker,
       claimPaneKeyboardFocus: claimPaneKeyboardFocus,
       isPaneKeyboardFocused: isPaneKeyboardFocused,
       surfaceForTab: surfaceForTab
@@ -101,7 +97,6 @@ extension PaneActionHandlers {
     lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
     onPaneClosed: PaneClosedHandler? = nil,
     onTabClosed: WorkspaceTabClosedHandler? = nil,
-    navigationBroker: (@MainActor () -> ToolPaneNavigationBroker?)? = nil,
     claimPaneKeyboardFocus: PaneKeyboardFocusClaimer? = nil,
     isPaneKeyboardFocused: PaneKeyboardFocusStatusChecker? = nil,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
@@ -117,7 +112,6 @@ extension PaneActionHandlers {
       surfaceForTab: surfaceForTab,
       claimPaneKeyboardFocus: claimPaneKeyboardFocus,
       isPaneKeyboardFocused: isPaneKeyboardFocused,
-      navigationBroker: navigationBroker,
       onPaneClosed: onPaneClosed,
       onTabClosed: onTabClosed
     )
@@ -389,38 +383,11 @@ extension PaneActionHandlers {
       spanName: "pane.operation.focus",
       direction: direction,
       operation: { direction, target, runtime, context in
-        if let claimPaneKeyboardFocus = runtime.claimPaneKeyboardFocus,
-          runtime.navigationBroker == nil,
-          let tabID = target.tabID,
-          let paneID = target.paneID,
-          let surface = runtime.surfaceForTab(tabID)
-        {
-          switch surface.focusAdjacentTarget(direction: direction, from: paneID) {
-          case .succeeded(let targetPaneID):
-            switch claimPaneKeyboardFocus(tabID, targetPaneID, context, .paneFocusAction) {
-            case .succeeded:
-              return succeeded(adjacentActionID(for: "pane.focus", direction: direction))
-            case .unavailable(let unavailable):
-              return .unavailable(unavailable)
-            case .requiresConfirmation(let prompt):
-              return .requiresConfirmation(prompt)
-            case .failed(let failure):
-              return .failed(failure)
-            }
-          case .rejected(let code):
-            return paneUnavailable(
-              reason: "Focus adjacent pane was rejected.", diagnosticCode: code)
-          case .unavailable(let code):
-            return paneUnavailable(reason: "No adjacent pane is available.", diagnosticCode: code)
-          }
-        }
         return dispatchFocusAdjacent(
           direction: direction,
           target: target,
           context: context,
-          store: runtime.store(),
-          terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
-          navigationBroker: runtime.navigationBroker?(),
+          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
           surfaceForTab: runtime.surfaceForTab
         )
       }

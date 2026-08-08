@@ -210,17 +210,10 @@ struct RuntimeNvimMutationState: Equatable {
 
 final class RecordingNvimRPCClient: NvimRPCClient, @unchecked Sendable {
   private let result: Result<Void, NvimRPCOpenFileFailure>
-  private let navigationResult: Result<NvimRPCNavigationOutcome, NvimRPCNavigationFailure>
   private(set) var requests: [NvimRPCOpenFileRequest] = []
-  private(set) var navigationRequests: [NvimRPCNavigationRequest] = []
 
-  init(
-    result: Result<Void, NvimRPCOpenFileFailure> = .success(()),
-    navigationResult: Result<NvimRPCNavigationOutcome, NvimRPCNavigationFailure> = .success(
-      .handled)
-  ) {
+  init(result: Result<Void, NvimRPCOpenFileFailure> = .success(())) {
     self.result = result
-    self.navigationResult = navigationResult
   }
 
   func openFile(_ request: NvimRPCOpenFileRequest) -> Result<Void, NvimRPCOpenFileFailure> {
@@ -228,10 +221,4 @@ final class RecordingNvimRPCClient: NvimRPCClient, @unchecked Sendable {
     return result
   }
 
-  func navigate(_ request: NvimRPCNavigationRequest)
-    -> Result<NvimRPCNavigationOutcome, NvimRPCNavigationFailure>
-  {
-    navigationRequests.append(request)
-    return navigationResult
-  }
 }

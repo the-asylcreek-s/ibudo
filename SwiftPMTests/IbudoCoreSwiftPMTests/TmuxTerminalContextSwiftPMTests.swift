@@ -106,27 +106,6 @@ struct TmuxTerminalContextSwiftPMTests {
     #expect(snapshot.clientIdentity?.proofValue?.count == TerminalContextProviderDetailLimits.maxStringLength)
     #expect(snapshot.tmuxCapabilities == [.selectSession, .selectWindow, .selectPane])
 
-    let geometry = TmuxTerminalContextProviderSnapshot(
-      status: .available,
-      activeWindowPanes: Array(
-        repeating: TmuxActiveWindowPaneSnapshot(
-          windowID: "@2",
-          id: "%3",
-          left: 1,
-          top: 2,
-          width: 80,
-          height: 24,
-          isActive: true,
-          isZoomed: false
-        ),
-        count: 40
-      )
-    )
-
-    #expect(geometry.activeWindowPanes.count == TerminalContextProviderDetailLimits.maxListCount)
-    #expect(geometry.activeWindowPanes.first?.windowID == "@2")
-    #expect(geometry.activeWindowPanes.first?.id == "%3")
-
     let invalidSnapshot = TmuxTerminalContextProviderSnapshot(
       status: .available,
       activePaneCWD: "relative/path",
@@ -171,18 +150,6 @@ struct TmuxTerminalContextSwiftPMTests {
             "isActive": true
           }
         ],
-        "activeWindowPanes": [
-          {
-            "windowID": "@2",
-            "id": "%3",
-            "left": 0,
-            "top": 1,
-            "width": 80,
-            "height": 24,
-            "isActive": true,
-            "isZoomed": false
-          }
-        ],
         "clientIdentity": {
           "socketPath": "\(longValue)",
           "socketName": "\(longValue)",
@@ -207,32 +174,9 @@ struct TmuxTerminalContextSwiftPMTests {
     )
     #expect(snapshot.selectablePanes.first?.cwd == "/\(longValue)")
     #expect(snapshot.selectablePanes.first?.title?.count == TerminalContextProviderDetailLimits.maxStringLength)
-    #expect(snapshot.activeWindowPanes.first?.windowID == "@2")
-    #expect(snapshot.activeWindowPanes.first?.id == "%3")
-    #expect(snapshot.activeWindowPanes.first?.left == 0)
-    #expect(snapshot.activeWindowPanes.first?.top == 1)
-    #expect(snapshot.activeWindowPanes.first?.width == 80)
-    #expect(snapshot.activeWindowPanes.first?.height == 24)
-    #expect(snapshot.activeWindowPanes.first?.isActive == true)
-    #expect(snapshot.activeWindowPanes.first?.isZoomed == false)
     #expect(snapshot.clientIdentity?.socketPath?.count == TerminalContextProviderDetailLimits.maxStringLength)
     #expect(snapshot.clientIdentity?.clientTarget?.count == TerminalContextProviderDetailLimits.maxStringLength)
     #expect(snapshot.clientIdentity?.proofValue?.count == TerminalContextProviderDetailLimits.maxStringLength)
-  }
-
-  @Test
-  func activeWindowPanesDecodeWithDefaultForLegacyPayloads() throws {
-    let data = """
-      {
-        "status": "available",
-        "activePaneID": "%3"
-      }
-      """.data(using: .utf8)!
-
-    let snapshot = try JSONDecoder().decode(TmuxTerminalContextProviderSnapshot.self, from: data)
-
-    #expect(snapshot.activePaneID == "%3")
-    #expect(snapshot.activeWindowPanes.isEmpty)
   }
 
   @Test
@@ -419,74 +363,4 @@ struct TmuxTerminalContextSwiftPMTests {
     #expect(panes.map(\.currentCommand) == ["nvim", "zsh", "zsh", "zsh", "zsh"])
   }
 
-  @Test
-  func parserAcceptsValidActiveWindowGeometryRows() throws {
-    let delimiter = TmuxFormatParser.fieldDelimiter
-    let panes = try TmuxFormatParser.parseActiveWindowPanes(
-      [
-        ["@2", "%3", "0", "0", "80", "24", "1", "0"],
-        ["@2", "%4", "80", "0", "80", "24", "0", "1"],
-      ].map { $0.joined(separator: delimiter) }.joined(separator: "\n")
-    )
-
-    #expect(panes.count == 2)
-    #expect(panes.first?.windowID == "@2")
-    #expect(panes.first?.id == "%3")
-    #expect(panes.first?.left == 0)
-    #expect(panes.first?.top == 0)
-    #expect(panes.first?.width == 80)
-    #expect(panes.first?.height == 24)
-    #expect(panes.first?.isActive == true)
-    #expect(panes.first?.isZoomed == false)
-    #expect(panes.last?.isActive == false)
-    #expect(panes.last?.isZoomed == true)
-  }
-
-  @Test
-  func parserRejectsMalformedActiveWindowGeometryRows() {
-    let delimiter = TmuxFormatParser.fieldDelimiter
-    let tooManyRows = Array(
-      repeating: ["@2", "%3", "0", "0", "80", "24", "1", "0"].joined(separator: delimiter),
-      count: TerminalContextProviderDetailLimits.maxListCount + 1
-    ).joined(separator: "\n")
-
-    #expect(throws: TmuxFormatParser.ParseError.self) {
-      try TmuxFormatParser.parseActiveWindowPanes(
-        ["@2", "%3", "0", "0", "80", "24", "1"].joined(separator: delimiter)
-      )
-    }
-    #expect(throws: TmuxFormatParser.ParseError.self) {
-      try TmuxFormatParser.parseActiveWindowPanes(
-        ["@2", "%3", "0", "0", "80", "24", "1", "0", "extra"].joined(separator: delimiter)
-      )
-    }
-    #expect(throws: TmuxFormatParser.ParseError.self) {
-      try TmuxFormatParser.parseActiveWindowPanes(
-        ["2", "%3", "0", "0", "80", "24", "1", "0"].joined(separator: delimiter)
-      )
-    }
-    #expect(throws: TmuxFormatParser.ParseError.self) {
-      try TmuxFormatParser.parseActiveWindowPanes(
-        ["@2", "%3", "-1", "0", "80", "24", "1", "0"].joined(separator: delimiter)
-      )
-    }
-    #expect(throws: TmuxFormatParser.ParseError.self) {
-      try TmuxFormatParser.parseActiveWindowPanes(
-        ["@2", "%3", "0", "bad", "80", "24", "1", "0"].joined(separator: delimiter)
-      )
-    }
-    #expect(throws: TmuxFormatParser.ParseError.self) {
-      try TmuxFormatParser.parseActiveWindowPanes(
-        ["@2", "%3", "0", "0", "80", "24", "2", "0"].joined(separator: delimiter)
-      )
-    }
-    #expect(throws: TmuxFormatParser.ParseError.self) {
-      try TmuxFormatParser.parseActiveWindowPanes(
-        ["@2", "%3", "0", "0", "80", "24", "1", "\u{0}"].joined(separator: delimiter)
-      )
-    }
-    #expect(throws: TmuxFormatParser.ParseError.self) {
-      try TmuxFormatParser.parseActiveWindowPanes(tooManyRows)
-    }
-  }
 }

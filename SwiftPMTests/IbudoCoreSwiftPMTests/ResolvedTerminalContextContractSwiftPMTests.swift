@@ -218,6 +218,30 @@ struct ResolvedTerminalContextContractSwiftPMTests {
   }
 
   @Test
+  func nvimMovementCapabilityRawValuesAreUnsupported() {
+    #expect(NvimTerminalContextCapability(rawValue: "tool.nvim.try_move") == nil)
+    #expect(NvimTerminalContextCapability(rawValue: "tool.nvim.focus_edge") == nil)
+  }
+
+  @Test
+  func nvimSnapshotRejectsMovementCapabilities() throws {
+    let data = """
+      {
+        "status": "available",
+        "nvimCapabilities": [
+          "open_file_current_window",
+          "tool.nvim.try_move",
+          "tool.nvim.focus_edge"
+        ]
+      }
+      """.data(using: .utf8)!
+
+    #expect(throws: DecodingError.self) {
+      try JSONDecoder().decode(NvimTerminalContextProviderSnapshot.self, from: data)
+    }
+  }
+
+  @Test
   func nvimSnapshotStoresBoundedProviderDetails() throws {
     let longValue = "/Users/asyl/" + Array(repeating: "long-path-component", count: 30)
       .joined(separator: "/")

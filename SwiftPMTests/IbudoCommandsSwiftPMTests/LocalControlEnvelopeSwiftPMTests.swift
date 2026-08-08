@@ -82,7 +82,10 @@ import Testing
             "current_file": "/repo/Sources/App.swift",
             "buffers": ["/repo/Sources/App.swift", "/repo/README.md"],
             "rpc_address": "/tmp/nvim.sock",
-            "capabilities": ["open_file_current_window", "open_file_vertical_split"],
+            "capabilities": [
+              "open_file_current_window",
+              "open_file_vertical_split"
+            ],
             "last_seen_at": "2026-07-03T09:00:00Z",
             "stale_after": 15
           }
@@ -101,7 +104,10 @@ import Testing
   expectEqual(registration.currentFile, "/repo/Sources/App.swift")
   expectEqual(registration.buffers, ["/repo/Sources/App.swift", "/repo/README.md"])
   expectEqual(registration.rpcAddress, "/tmp/nvim.sock")
-  expectEqual(registration.capabilities, [.openFileInCurrentWindow, .openFileInVerticalSplit])
+  expectEqual(
+    registration.capabilities,
+    [.openFileInCurrentWindow, .openFileInVerticalSplit]
+  )
   expectEqual(registration.lastSeenAt, ISO8601DateFormatter().date(from: "2026-07-03T09:00:00Z"))
   expectEqual(registration.staleAfter, 15)
   expectNil(registration.tmuxIdentity)
@@ -120,6 +126,24 @@ import Testing
     }
     """)
   expectEqual(nestedActionPayloadError.code, .invalidRequest)
+}
+
+@Test func localControlRejectsNvimMovementCapabilities() throws {
+  let error = try localControlDecodeError(
+    """
+    {
+      "protocol": "ibudo-control",
+      "schema_version": 1,
+      "request_id": "req_nvim_movement_capability",
+      "source": { "kind": "helper", "tool": "nvim", "version": "0.1.0", "instance_id": "nvim-1" },
+      "intent": {
+        "kind": "tool_context.nvim.register",
+        "payload": { "capabilities": ["tool.nvim.try_move"] }
+      }
+    }
+    """)
+
+  expectEqual(error.code, .invalidJSON)
 }
 
 @Test func localControlDecodesBoundedRecoveryTraceMetadataForLifecycleRegistration() throws {

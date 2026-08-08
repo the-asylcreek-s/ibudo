@@ -110,7 +110,7 @@ final class IbudoRuntime {
     tmuxIdentityRegistry: TmuxIdentityRegistry = TmuxIdentityRegistry(),
     tmuxContextProvider: TmuxContextProvider = TmuxContextProvider(),
     tmuxNow: @escaping @MainActor @Sendable () -> Date = { Date() },
-    tmuxNavigationWait: @escaping @Sendable (DispatchSemaphore, TimeInterval) -> Bool = {
+    tmuxProviderRefreshWait: @escaping @Sendable (DispatchSemaphore, TimeInterval) -> Bool = {
       semaphore, timeout in
       semaphore.wait(timeout: .now() + timeout) == .success
     },
@@ -208,7 +208,7 @@ final class IbudoRuntime {
       localControlRuntimeIdentity: localControlRuntimeIdentity, workspaceStore: workspaceStore,
       terminalContextProviderStore: terminalContextProviderStore,
       tmuxIdentityRegistry: tmuxIdentityRegistry, tmuxContextProvider: tmuxContextProvider,
-      tmuxNow: tmuxNow, tmuxNavigationWait: tmuxNavigationWait,
+      tmuxNow: tmuxNow, tmuxProviderRefreshWait: tmuxProviderRefreshWait,
       focusPane: terminalReference.focusPane,
       scheduleFileTreeReconcile: terminalReference.scheduleFileTreeReconcile,
       scheduleGitFocusedRepoReconcile: terminalReference.scheduleGitFocusedRepoReconcile,

@@ -149,7 +149,7 @@ enum RuntimeLaunchComposition {
       tmuxIdentityRegistry: terminal.tmuxIdentityRegistry,
       tmuxContextProvider: terminal.tmuxContextProvider,
       tmuxNow: inputs.tools.tmuxNow,
-      tmuxNavigationWait: inputs.tools.tmuxNavigationWait,
+      tmuxProviderRefreshWait: inputs.tools.tmuxProviderRefreshWait,
       refreshSSHProfileSnapshot: inputs.ssh.refreshProfiles,
       refreshSSHProfilePaneSnapshot: {
         inputs.ssh.publishPaneProjection(in: persistence.activeWorkspaceStore)

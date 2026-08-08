@@ -113,47 +113,6 @@ struct NvimRuntimeTraceTarget {
     )
   }
 
-  func recordNavigationHandled(
-    kind: NvimRPCNavigationKind,
-    direction: ToolPaneNavigationDirection
-  ) {
-    recorder.recordNavigationHandled(
-      workspaceID: workspaceID,
-      workspaceTabID: workspaceTabID,
-      paneID: paneID,
-      instanceID: instanceID,
-      requestID: kind.rawValue,
-      direction: direction
-    )
-  }
-
-  func recordNavigationEdge(
-    kind: NvimRPCNavigationKind,
-    direction: ToolPaneNavigationDirection
-  ) {
-    recorder.recordNavigationEdge(
-      workspaceID: workspaceID,
-      workspaceTabID: workspaceTabID,
-      paneID: paneID,
-      instanceID: instanceID,
-      requestID: kind.rawValue,
-      direction: direction
-    )
-  }
-
-  func recordNavigationFailed(
-    kind: NvimRPCNavigationKind,
-    direction: ToolPaneNavigationDirection
-  ) {
-    recorder.recordNavigationFailed(
-      workspaceID: workspaceID,
-      workspaceTabID: workspaceTabID,
-      paneID: paneID,
-      instanceID: instanceID,
-      requestID: kind.rawValue,
-      direction: direction
-    )
-  }
 }
 
 private struct NvimRuntimeTargetLocation {
@@ -277,7 +236,7 @@ extension TerminalToolRuntimeCoordinator {
     }
     let cachedProvider = currentTmuxProvider(for: paneID, now: tmuxNow())
     guard
-      let refreshedProvider = refreshTmuxProviderForNavigation(
+      let refreshedProvider = refreshTmuxProvider(
         paneID: paneID,
         paneKind: .terminal,
         previousProvider: cachedProvider,

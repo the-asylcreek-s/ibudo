@@ -566,7 +566,7 @@ extension RuntimeLaunchBootstrapTmuxTests {
     let commands = await runner.commandSnapshot()
     XCTAssertEqual(
       commands.map(\.commandName),
-      ["list-clients", "display-message", "list-windows", "list-panes", "list-panes"])
+      ["list-clients", "display-message", "list-windows", "list-panes"])
   }
 
   func testAmbiguousClientProofStillRecordsPaneBoundProviderWithoutSessionRows() async throws {

@@ -198,9 +198,6 @@ struct LocalControlDispatchBridge {
 
   private func freshnessRequirement(for actionID: ActionID) -> LocalControlFreshnessRequirement {
     switch dispatcher.registry.canonicalID(for: actionID).rawValue {
-    case "pane.focus_left", "pane.focus_right", "pane.focus_up", "pane.focus_down",
-      "pane.split_with_pane":
-      .originPane
     case "workspace_tab.create", "workspace_tab.select", "workspace_tab.rename",
       "workspace_tab.close", "workspace_tab.goto", "ssh.open_new_pane_modal", "ssh.new_pane",
       "diagnostics.copy_action_context":

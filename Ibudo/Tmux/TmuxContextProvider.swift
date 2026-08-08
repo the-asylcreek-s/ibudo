@@ -164,23 +164,14 @@ struct TmuxContextProvider {
       command: "list-panes",
       arguments: ["-t", activeWindowID, "-F", TmuxFormat.panes]
     )
-    let activeWindowPanesResult = await run(
-      executableURL: executableURL,
-      selector: selector,
-      command: "list-panes",
-      arguments: ["-t", activeWindowID, "-F", TmuxFormat.activeWindowPanes]
-    )
 
     guard case .success(let windowsOutput) = windowsResult,
-      case .success(let panesOutput) = panesResult,
-      case .success(let activeWindowPanesOutput) = activeWindowPanesResult
+      case .success(let panesOutput) = panesResult
     else {
       return staleFailure(
         diagnosticCode(
-          from: [
-            displayResult, sessionsResult, windowsResult, panesResult, activeWindowPanesResult,
-          ]
-          .compactMap { $0 }),
+          from: [displayResult, sessionsResult, windowsResult, panesResult]
+            .compactMap { $0 }),
         previous: request.previousProvider,
         selector: selector,
         serverPID: hint.serverPID,
@@ -190,9 +181,7 @@ struct TmuxContextProvider {
 
     guard
       let windows = try? TmuxFormatParser.parseWindows(windowsOutput),
-      let panes = try? TmuxFormatParser.parsePanes(panesOutput),
-      let activeWindowPanes = try? TmuxFormatParser.parseActiveWindowPanes(
-        activeWindowPanesOutput)
+      let panes = try? TmuxFormatParser.parsePanes(panesOutput)
     else {
       return staleFailure(
         .parseFailed,
@@ -243,7 +232,6 @@ struct TmuxContextProvider {
       selectablePanes: panes.filter {
         $0.sessionID == activeSessionID && $0.windowID == activeWindowID
       },
-      activeWindowPanes: activeWindowPanes.filter { $0.windowID == activeWindowID },
       clientIdentity: client,
       lastSeenAt: request.now,
       staleAfter: request.now.addingTimeInterval(staleAfter).timeIntervalSince1970,
@@ -476,8 +464,6 @@ private enum TmuxFormat {
   static let panes =
     "#{session_id}\(delimiter)#{window_id}\(delimiter)#{pane_id}\(delimiter)#{pane_index}\(delimiter)#{?pane_active,1,0}\(delimiter)#{pane_current_path}\(delimiter)#{pane_current_command}\(delimiter)#{pane_pid}\(delimiter)#{pane_title}"
   static let activePane = panes
-  static let activeWindowPanes =
-    "#{window_id}\(delimiter)#{pane_id}\(delimiter)#{pane_left}\(delimiter)#{pane_top}\(delimiter)#{pane_width}\(delimiter)#{pane_height}\(delimiter)#{?pane_active,1,0}\(delimiter)#{?window_zoomed_flag,1,0}"
 
   static func clients(proofSource: String?) -> String {
     "#{socket_path}\(delimiter)#{socket_name}\(delimiter)#{client_name}\(delimiter)#{session_id}\(delimiter)#{window_id}\(delimiter)#{pane_id}\(delimiter)\(proofSource ?? "")\(delimiter)\(clientProofValue(for: proofSource))"

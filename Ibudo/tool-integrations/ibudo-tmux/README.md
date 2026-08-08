@@ -52,15 +52,18 @@ the calling shell and stores a per-client tmux option mapping.
 
 ## Navigation Ownership
 
-Inside Ibudo, Ibudo keymaps are the expected default route for navigating across
-Neovim splits, tmux panes, and Ibudo panes. When Ibudo binds a chord in terminal
-context, that chord is handled by Ibudo and is not delivered to tmux or Neovim.
+Tmux and user configuration own movement between tmux panes. Neovim and user
+configuration own movement between Neovim splits. The same remains true for nested
+and SSH-hosted tools: Ibudo supplies no movement protocol or capability.
 
-Users who want raw terminal, tmux, or Neovim handling for a chord can unbind or
-remap the corresponding Ibudo `pane.focus_*` action.
+Tool-navigation keys must be unbound in applicable Ibudo terminal shortcut scopes so
+the terminal delivers them unchanged. Separate user-selected shortcuts may invoke
+Ibudo's `pane.focus_left`, `pane.focus_right`, `pane.focus_up`, and
+`pane.focus_down` actions; those actions move only between Ibudo panes.
 
-This helper does not install default keybindings. Copy-mode bindings and
-default helper keybinding snippets are out of scope for v1.
+Entering an Ibudo terminal pane preserves its active tmux pane and Neovim split. This
+helper does not install directional keybindings, select panes for directional
+movement, detect edges, delegate outward, or advertise movement capabilities.
 
 Options:
 
