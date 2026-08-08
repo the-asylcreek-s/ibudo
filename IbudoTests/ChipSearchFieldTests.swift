@@ -22,6 +22,27 @@ final class ChipSearchFieldTests: XCTestCase {
     XCTAssertTrue(state.value.assigneeLogins.isEmpty)
   }
 
+  func testCreatePullRequestHeaderStaysAtTopWithLongRepositoryAndBranches() throws {
+    let longName = String(repeating: "long-name-", count: 10)
+    let state = GitHubCreatePullRequestFormState(
+      presentation: GitHubCreatePullRequestFormPresentation(
+        repositoryTitle: "organization/\(longName)", headTitle: "feature/\(longName)",
+        defaultBaseRefName: "origin/\(longName)"))
+    let window = hostCreatePullRequestForm(state: state) { _, _ in [] }
+    defer {
+      Self.retainedWindows.append(window)
+      window.close()
+    }
+    let contentView = try XCTUnwrap(window.contentView)
+    let branchPickers = subviews(of: NSPopUpButton.self, in: contentView)
+
+    XCTAssertEqual(branchPickers.count, 2)
+    for picker in branchPickers {
+      let frame = picker.convert(picker.bounds, to: contentView)
+      XCTAssertLessThan(frame.midY, 50)
+    }
+  }
+
   func testFreshCreateFormAddsExactEnhancementLabelFromMetadataSearch() async throws {
     let state = createPullRequestState()
     let searched = expectation(description: "Default label search")

@@ -376,6 +376,8 @@ public struct GitHubCreatePullRequestFormView: View {
     HStack(spacing: 10) {
       Text("Create Pull Request")
         .font(AppChromeStyle.titleFont(size: 14))
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
 
       Spacer(minLength: 12)
 
@@ -383,6 +385,8 @@ public struct GitHubCreatePullRequestFormView: View {
         .font(AppChromeStyle.bodyFont(size: 11))
         .foregroundStyle(AppChromeStyle.secondaryText)
         .lineLimit(1)
+        .truncationMode(.middle)
+        .frame(maxWidth: 140)
 
       HStack(spacing: 6) {
         Picker("Head branch", selection: $state.headFullRef) {
@@ -395,7 +399,7 @@ public struct GitHubCreatePullRequestFormView: View {
           }
         }
         .labelsHidden()
-        .fixedSize(horizontal: true, vertical: false)
+        .frame(minWidth: 100, maxWidth: 160)
         .accessibilityIdentifier("github-create-head")
 
         Image(systemName: "arrow.right")
@@ -411,7 +415,7 @@ public struct GitHubCreatePullRequestFormView: View {
           }
         }
         .labelsHidden()
-        .fixedSize(horizontal: true, vertical: false)
+        .frame(minWidth: 100, maxWidth: 160)
         .accessibilityIdentifier("github-create-base")
       }
     }
