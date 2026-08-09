@@ -12,13 +12,14 @@ struct GitHubBrowserHandoff {
   let embeddedOpen: EmbeddedOpen
 
   func open(
-    url: URL, repositoryID: GitHubRepositoryID, workspaceTabID: WorkspaceTabID
+    url: URL, repositoryID: GitHubRepositoryID, workspaceTabID: WorkspaceTabID,
+    destination explicitDestination: GitHubPullRequestOpenDestination? = nil
   ) -> GitActionResult {
     guard Self.isValid(url, repositoryID: repositoryID) else {
       return .unavailable(Self.invalidURL())
     }
 
-    switch destination {
+    switch explicitDestination ?? destination {
     case .systemBrowser:
       let request = BrowserExternalOpenRequest(
         url: url, source: .action("github.open_pull_request"), disposition: .systemBrowser)
@@ -29,6 +30,19 @@ struct GitHubBrowserHandoff {
       guard embeddedOpen(url, workspaceTabID) else {
         return .failed(Self.openDeclined())
       }
+    }
+    return .succeeded
+  }
+
+  func copy(
+    url: URL, repositoryID: GitHubRepositoryID,
+    copyToPasteboard: @Sendable (String) -> Bool
+  ) -> GitActionResult {
+    guard Self.isValid(url, repositoryID: repositoryID) else {
+      return .unavailable(Self.invalidURL())
+    }
+    guard copyToPasteboard(url.absoluteString) else {
+      return .failed(Self.copyFailed())
     }
     return .succeeded
   }
@@ -55,6 +69,15 @@ struct GitHubBrowserHandoff {
         actionID: "github.open_pull_request", domain: .github, severity: .error,
         recovery: .retryable, message: "The pull request could not be opened.",
         diagnosticCode: "github_browser_open_declined"))
+  }
+
+  static func copyFailed() -> ActionDispatchFailure {
+    ActionDispatchFailure(
+      message: "The pull request URL could not be copied.",
+      diagnostic: ActionDispatchDiagnostic(
+        actionID: "github.copy_pull_request_url", domain: .github, severity: .error,
+        recovery: .retryable, message: "The pull request URL could not be copied.",
+        diagnosticCode: "github_pull_request_url_copy_failed"))
   }
 
   private static func isValid(_ url: URL, repositoryID: GitHubRepositoryID) -> Bool {

@@ -134,6 +134,7 @@ enum RuntimeLaunchComposition {
       fileWatchRefreshCoordinator: filesRuntime.watchCoordinator,
       browserRuntimeStore: browser.runtimeStore,
       browserExternalURLOpener: browser.externalURLOpener,
+      browserPasteboardCopyResult: browser.pasteboardCopyResult,
       browserSearchEngine: browser.searchEngine,
       diffRendererRuntimeStore: diff.runtimeStore,
       diffDocumentProviderFactory: diff.documentProviderFactory,

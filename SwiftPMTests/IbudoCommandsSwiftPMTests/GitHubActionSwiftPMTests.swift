@@ -10,6 +10,7 @@ struct GitHubActionSwiftPMTests {
     "github.open_create_pull_request_modal",
     "github.create_pull_request",
     "github.open_pull_request",
+    "github.copy_pull_request_url",
     "github.checkout_pull_request",
     "github.close_pull_request",
     "github.open_merge_pull_request_modal",
@@ -40,7 +41,8 @@ struct GitHubActionSwiftPMTests {
       fields["github.select_pull_request_list"], ["target_id", "filter", "current_branch"])
     expectEqual(fields["github.open_create_pull_request_modal"], ["target_id"])
     expectEqual(fields["github.create_pull_request"], ["target_id", "form_id"])
-    expectEqual(fields["github.open_pull_request"], ["target_id"])
+    expectEqual(fields["github.open_pull_request"], ["target_id", "destination"])
+    expectEqual(fields["github.copy_pull_request_url"], ["target_id"])
     expectEqual(fields["github.checkout_pull_request"], ["target_id"])
     expectEqual(fields["github.close_pull_request"], ["target_id"])
     expectEqual(fields["github.open_merge_pull_request_modal"], ["target_id"])
@@ -162,6 +164,71 @@ struct GitHubActionSwiftPMTests {
 
   @Test
   @MainActor
+  func pullRequestURLActionsRouteOpaqueTargetAndTypedDestination() throws {
+    let probe = GitHubActionProbe()
+    let handlers = GitHubActionHandlers(
+      availability: { _, _ in .available },
+      openPullRequest: { targetID, destination, _ in
+        probe.presentationTarget = targetID
+        probe.destination = destination
+        return .succeeded
+      },
+      copyPullRequestURL: { targetID, _ in
+        probe.copyTarget = targetID
+        return .succeeded
+      })
+    let registry = try ActionRegistry.builtIns(gitHubActions: handlers)
+    let open = try #require(registry.descriptor(for: "github.open_pull_request"))
+    let copy = try #require(registry.descriptor(for: "github.copy_pull_request_url"))
+
+    let openResult = open.handler(
+      ActionRequest(
+        id: open.id,
+        payload: [
+          "target_id": .string("opaque-open"),
+          "destination": .string("embedded_browser"),
+        ]),
+      ActionContextSnapshot(), .none)
+    let copyResult = copy.handler(
+      ActionRequest(id: copy.id, payload: ["target_id": .string("opaque-copy")]),
+      ActionContextSnapshot(), .none)
+
+    expectEqual(openResult, .succeeded(ActionDispatchReceipt(actionID: open.id)))
+    expectEqual(copyResult, .succeeded(ActionDispatchReceipt(actionID: copy.id)))
+    expectEqual(probe.presentationTarget, "opaque-open")
+    expectEqual(probe.destination, .embeddedBrowser)
+    expectEqual(probe.copyTarget, "opaque-copy")
+  }
+
+  @Test
+  @MainActor
+  func invalidPullRequestDestinationReturnsExplicitResultWithoutOpening() throws {
+    let probe = GitHubActionProbe()
+    let handlers = GitHubActionHandlers(
+      availability: { _, _ in .available },
+      openPullRequest: { _, _, _ in
+        probe.mark()
+        return .succeeded
+      })
+    let registry = try ActionRegistry.builtIns(gitHubActions: handlers)
+    let open = try #require(registry.descriptor(for: "github.open_pull_request"))
+
+    for destination in ["unsupported", ""] {
+      let result = open.handler(
+        ActionRequest(
+          id: open.id,
+          payload: [
+            "target_id": .string("opaque-open"),
+            "destination": .string(destination),
+          ]),
+        ActionContextSnapshot(), .none)
+      expectEqual(result, .unavailable(GitHubActionHandlers.invalidDestination()))
+    }
+    expectEqual(probe.calls, 0)
+  }
+
+  @Test
+  @MainActor
   func remoteContextStartsNoGitHubOperationForAnyAction() async throws {
     let probe = GitHubActionProbe()
     let handlers = GitHubActionHandlers(
@@ -178,7 +245,11 @@ struct GitHubActionSwiftPMTests {
         probe.mark()
         return .succeeded
       },
-      openPullRequest: { _, _ in
+      openPullRequest: { _, _, _ in
+        probe.mark()
+        return .succeeded
+      },
+      copyPullRequestURL: { _, _ in
         probe.mark()
         return .succeeded
       },
@@ -290,6 +361,8 @@ private final class AvailabilityState: @unchecked Sendable {
 private final class GitHubActionProbe {
   var calls = 0
   var presentationTarget: String?
+  var copyTarget: String?
+  var destination: GitHubPullRequestOpenDestination?
 
   func mark() {
     calls += 1

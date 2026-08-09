@@ -208,6 +208,77 @@ extension GitPanelViewTests {
       "github-pull-request-row-2-checkout")
   }
 
+  func testPullRequestContextMenuItemsKeepOperationsBeforeURLCommands() throws {
+    let open = try gitHubSummary(number: 7, title: "Open")
+    let closed = try gitHubSummary(number: 8, title: "Closed", state: .closed)
+    let merged = try gitHubSummary(number: 9, title: "Merged", state: .merged)
+    let model = GitPanelPullRequestModel(
+      projection: GitPanelPullRequestsProjection(
+        access: .ready,
+        rowTargetIDs: [
+          open.id: "open-target", closed.id: "closed-target", merged.id: "merged-target",
+        ],
+        list: .accepted([open, closed, merged])),
+      isAttached: true)
+    let rows = Dictionary(uniqueKeysWithValues: model.rows.map { ($0.id.number, $0) })
+
+    XCTAssertEqual(
+      rows[7]?.contextMenuItems.map(\.id),
+      [
+        .checkout, .close, .merge, .openInBrowserPane, .openInDefaultBrowser, .copyURL,
+      ])
+    XCTAssertEqual(
+      rows[8]?.contextMenuItems.map(\.id),
+      [.openInBrowserPane, .openInDefaultBrowser, .copyURL])
+    XCTAssertEqual(
+      rows[9]?.contextMenuItems.map(\.id),
+      [.openInBrowserPane, .openInDefaultBrowser, .copyURL])
+  }
+
+  func testPullRequestURLContextCommandsBuildRequestsAndDistinctIdentifiers() throws {
+    let closed = try gitHubSummary(number: 7, title: "Closed", state: .closed)
+    let model = GitPanelPullRequestModel(
+      projection: GitPanelPullRequestsProjection(
+        access: .ready, rowTargetIDs: [closed.id: "closed-target"],
+        list: .accepted([closed])),
+      isAttached: true)
+    let row = try XCTUnwrap(model.rows.first)
+
+    XCTAssertEqual(
+      model.request(for: row, menuItemID: .openInBrowserPane),
+      ActionRequest(
+        id: "github.open_pull_request",
+        payload: [
+          "target_id": .string("closed-target"),
+          "destination": .string("embedded_browser"),
+        ]))
+    XCTAssertEqual(
+      model.request(for: row, menuItemID: .openInDefaultBrowser),
+      ActionRequest(
+        id: "github.open_pull_request",
+        payload: [
+          "target_id": .string("closed-target"),
+          "destination": .string("system_browser"),
+        ]))
+    XCTAssertEqual(
+      model.request(for: row, menuItemID: .copyURL),
+      ActionRequest(
+        id: "github.copy_pull_request_url",
+        payload: ["target_id": .string("closed-target")]))
+    XCTAssertEqual(
+      model.request(for: row, actionID: "github.open_pull_request"),
+      ActionRequest(
+        id: "github.open_pull_request",
+        payload: ["target_id": .string("closed-target")]))
+    XCTAssertEqual(
+      row.contextMenuItems.map { row.accessibilityIdentifier(for: $0.id) },
+      [
+        "github-pull-request-row-7-open-browser-pane",
+        "github-pull-request-row-7-open-default-browser",
+        "github-pull-request-row-7-copy-url",
+      ])
+  }
+
   func testPullRequestStatesDoNotCollapseFailuresIntoEmptyResults() {
     let cases: [(GitPanelPullRequestAccess, String)] = [
       (.loading, "Loading pull requests…"),

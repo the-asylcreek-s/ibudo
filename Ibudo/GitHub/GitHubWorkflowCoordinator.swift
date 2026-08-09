@@ -20,6 +20,7 @@ final class GitHubWorkflowCoordinator {
   private let reconcileUnresolved: ReconcileUnresolved?
   private let activityRecorder: GitHubWorkflowActivityRecorder
   private let browserHandoff: @MainActor () -> GitHubBrowserHandoff
+  private let copyToPasteboard: @Sendable (String) -> Bool
   var targets: [String: Target] = [:]
   var localTargets: [WorkspaceTabID: String] = [:]
   var targetRestorations: [String: Task<Void, Never>] = [:]
@@ -74,7 +75,8 @@ final class GitHubWorkflowCoordinator {
     },
     reconcileUnresolved: ReconcileUnresolved? = nil,
     executorReference: GitHubWorkflowExecutorReference,
-    browserHandoff: @escaping @MainActor () -> GitHubBrowserHandoff
+    browserHandoff: @escaping @MainActor () -> GitHubBrowserHandoff,
+    copyToPasteboard: @escaping @Sendable (String) -> Bool = { _ in false }
   ) {
     self.repositoryStore = repositoryStore
     self.focusedRepoStore = focusedRepoStore
@@ -90,6 +92,7 @@ final class GitHubWorkflowCoordinator {
     self.reconcileUnresolved = reconcileUnresolved
     self.executorReference = executorReference
     self.browserHandoff = browserHandoff
+    self.copyToPasteboard = copyToPasteboard
     Task {
       await operationCoordinator.setOwnershipObserver { [weak self] repositoryID in
         await self?.reprojectRepository(repositoryID)
@@ -147,7 +150,9 @@ final class GitHubWorkflowCoordinator {
     return .available
   }
 
-  func openPullRequest(targetID: String) -> GitActionResult {
+  func openPullRequest(
+    targetID: String, destination: GitHubPullRequestOpenDestination? = nil
+  ) -> GitActionResult {
     guard !isTerminating else { return .unavailable(Self.terminationUnavailable()) }
     guard let target = targets[targetID],
       let authority = validatedAuthority(for: "github.open_pull_request", target: target),
@@ -157,7 +162,20 @@ final class GitHubWorkflowCoordinator {
     }
     return browserHandoff().open(
       url: summary.url, repositoryID: summary.id.repositoryID,
-      workspaceTabID: target.workspaceTabID)
+      workspaceTabID: target.workspaceTabID, destination: destination)
+  }
+
+  func copyPullRequestURL(targetID: String) -> GitActionResult {
+    guard !isTerminating else { return .unavailable(Self.terminationUnavailable()) }
+    guard let target = targets[targetID],
+      let authority = validatedAuthority(for: "github.copy_pull_request_url", target: target),
+      let summary = authority.pullRequest
+    else {
+      return .unavailable(GitHubActionHandlers.missingTarget())
+    }
+    return browserHandoff().copy(
+      url: summary.url, repositoryID: summary.id.repositoryID,
+      copyToPasteboard: copyToPasteboard)
   }
 
   func openCreatePullRequest(
@@ -601,7 +619,7 @@ final class GitHubWorkflowCoordinator {
       let live = Self.projectedPullRequest(target: target, repository: repository),
       live == captured
     else { return nil }
-    if actionID == "github.open_pull_request" {
+    if actionID == "github.open_pull_request" || actionID == "github.copy_pull_request_url" {
       return workflowAuthority(
         target: target, repository: repository, binding: binding,
         currentQuery: target.currentQuery, pullRequest: live,

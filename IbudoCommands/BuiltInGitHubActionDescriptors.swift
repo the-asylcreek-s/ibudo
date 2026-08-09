@@ -21,7 +21,11 @@ extension BuiltInActions {
         handler: actions.createPullRequest),
       presentationDescriptor(
         id: "github.open_pull_request", title: "Open Pull Request",
-        actions: actions, handler: actions.openPullRequest),
+        optionalFields: ["destination"], actions: actions, handler: actions.openPullRequest),
+      presentationDescriptor(
+        id: "github.copy_pull_request_url", title: "Copy Pull Request URL",
+        sideEffects: [.mutatesExternalState], actions: actions,
+        handler: actions.copyPullRequestURL),
       mutationDescriptor(
         id: "github.checkout_pull_request", title: "Checkout Pull Request",
         fields: ["target_id"], actions: actions,
@@ -41,13 +45,14 @@ extension BuiltInActions {
   }
 
   private static func presentationDescriptor(
-    id: ActionID, title: String, actions: GitHubActionHandlers,
+    id: ActionID, title: String, optionalFields: [String] = [],
+    sideEffects: ActionSideEffects = [.mutatesSession], actions: GitHubActionHandlers,
     handler: @escaping ActionHandler
   ) -> ActionDescriptor {
     descriptor(
       id: id, title: title, category: .git, context: .gitPanel,
-      payloadSchema: githubPayloadSchema(["target_id"]),
-      sideEffects: [.mutatesSession], availability: actions.availability, handler: handler)
+      payloadSchema: githubPayloadSchema(["target_id"], optionalFields: optionalFields),
+      sideEffects: sideEffects, availability: actions.availability, handler: handler)
   }
 
   private static func mutationDescriptor(

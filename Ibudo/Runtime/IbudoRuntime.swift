@@ -85,7 +85,8 @@ final class IbudoRuntime {
             context: self.currentActionContextSnapshot())
             == .succeeded(ActionDispatchReceipt(actionID: "browser.open_url"))
         })
-    })
+    },
+    copyToPasteboard: { [unowned self] in self.browserPasteboardCopyResult($0) })
   lazy var gitHubProductionWorkflowCoordinator = GitHubProductionWorkflowCoordinator(
     commandRunner: gitHubCommandRunner, gitRunner: gitCommandRunner,
     operationQueue: gitOperationQueue,
@@ -97,6 +98,7 @@ final class IbudoRuntime {
   let fileWatchRefreshCoordinator: FileWatchRefreshCoordinator
   let browserRuntimeStore: BrowserRuntimeStore
   let browserExternalURLOpener: BrowserExternalURLOpener
+  let browserPasteboardCopyResult: @Sendable (String) -> Bool
   let diffRendererRuntimeStore: DiffRendererRuntimeStore
   let snippetStore: SnippetStore
   let snippetLoader: SnippetRuntimeLoader
@@ -158,6 +160,7 @@ final class IbudoRuntime {
     fileWatchRefreshCoordinator: FileWatchRefreshCoordinator,
     browserRuntimeStore: BrowserRuntimeStore,
     browserExternalURLOpener: BrowserExternalURLOpener,
+    browserPasteboardCopyResult: @escaping @Sendable (String) -> Bool,
     browserSearchEngine: BrowserSearchEngine,
     diffRendererRuntimeStore: DiffRendererRuntimeStore,
     diffDocumentProviderFactory: DiffRuntimeCoordinator.DocumentProviderFactory?,
@@ -222,6 +225,7 @@ final class IbudoRuntime {
     self.fileWatchRefreshCoordinator = fileWatchRefreshCoordinator
     self.browserRuntimeStore = browserRuntimeStore
     self.browserExternalURLOpener = browserExternalURLOpener
+    self.browserPasteboardCopyResult = browserPasteboardCopyResult
     self.diffRendererRuntimeStore = diffRendererRuntimeStore
     self.snippetStore = snippetStore
     self.snippetLoader = snippetLoader

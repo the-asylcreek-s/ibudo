@@ -47,6 +47,66 @@ extension RuntimeLaunchBootstrapBrowserTests {
     XCTAssertEqual(opened.map(\.1), ["captured-tab"])
   }
 
+  func testGitHubExplicitDestinationOverridesConfiguredDestinationWithoutFallback() throws {
+    let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repo")
+    let url = try XCTUnwrap(URL(string: "https://github.com/owner/repo/pull/42"))
+    var externalOpens = 0
+    var embeddedOpens = 0
+    let handoff = GitHubBrowserHandoff(
+      destination: .systemBrowser,
+      externalOpen: { _ in
+        externalOpens += 1
+        return .accepted
+      },
+      embeddedOpen: { _, _ in
+        embeddedOpens += 1
+        return true
+      })
+
+    XCTAssertEqual(
+      handoff.open(
+        url: url, repositoryID: repositoryID, workspaceTabID: "tab-1",
+        destination: .embeddedBrowser),
+      .succeeded)
+    XCTAssertEqual(externalOpens, 0)
+    XCTAssertEqual(embeddedOpens, 1)
+  }
+
+  func testGitHubCopyWritesValidatedAbsoluteURLAndReportsPasteboardFailure() throws {
+    let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repo")
+    let url = try XCTUnwrap(URL(string: "https://github.com/owner/repo/pull/42?view=1#diff"))
+    let handoff = GitHubBrowserHandoff(
+      destination: .systemBrowser, externalOpen: { _ in .accepted },
+      embeddedOpen: { _, _ in true })
+    let pasteboard = GitHubPasteboardProbe(result: true)
+
+    XCTAssertEqual(
+      handoff.copy(
+        url: url, repositoryID: repositoryID,
+        copyToPasteboard: pasteboard.copy),
+      .succeeded)
+    XCTAssertEqual(pasteboard.values, [url.absoluteString])
+    XCTAssertEqual(
+      handoff.copy(url: url, repositoryID: repositoryID, copyToPasteboard: { _ in false }),
+      .failed(GitHubBrowserHandoff.copyFailed()))
+  }
+
+  func testGitHubCopyRejectsInvalidHostBeforePasteboardWrite() throws {
+    let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repo")
+    let url = try XCTUnwrap(URL(string: "https://github.com.evil.test/owner/repo/pull/42"))
+    let handoff = GitHubBrowserHandoff(
+      destination: .systemBrowser, externalOpen: { _ in .accepted },
+      embeddedOpen: { _, _ in true })
+    let pasteboard = GitHubPasteboardProbe(result: true)
+
+    XCTAssertEqual(
+      handoff.copy(
+        url: url, repositoryID: repositoryID,
+        copyToPasteboard: pasteboard.copy),
+      .unavailable(GitHubBrowserHandoff.invalidURL()))
+    XCTAssertTrue(pasteboard.values.isEmpty)
+  }
+
   func testGitHubBrowserHandoffRejectsWrongSchemeAndExactHost() throws {
     let repositoryID = try GitHubRepositoryID(host: "github.com", nameWithOwner: "owner/repo")
     var opens = 0
@@ -93,5 +153,19 @@ extension RuntimeLaunchBootstrapBrowserTests {
     XCTAssertEqual(
       handoff.open(url: url, repositoryID: repositoryID, workspaceTabID: "tab-1"),
       .failed(GitHubBrowserHandoff.openDeclined()))
+  }
+}
+
+private final class GitHubPasteboardProbe: @unchecked Sendable {
+  private let result: Bool
+  private(set) var values: [String] = []
+
+  init(result: Bool) {
+    self.result = result
+  }
+
+  func copy(_ value: String) -> Bool {
+    values.append(value)
+    return result
   }
 }

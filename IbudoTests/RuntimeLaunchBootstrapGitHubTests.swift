@@ -27,6 +27,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
         "github.open_create_pull_request_modal",
         "github.create_pull_request",
         "github.open_pull_request",
+        "github.copy_pull_request_url",
         "github.checkout_pull_request",
         "github.close_pull_request",
         "github.open_merge_pull_request_modal",
@@ -223,6 +224,12 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
       runtime.gitHubWorkflowCoordinator.availability(
         ActionRequest(
           id: "github.open_pull_request",
+          payload: ["target_id": .string(closedTargetID)]),
+        context: Self.actionContext(prepared.context)), .available)
+    XCTAssertEqual(
+      runtime.gitHubWorkflowCoordinator.availability(
+        ActionRequest(
+          id: "github.copy_pull_request_url",
           payload: ["target_id": .string(closedTargetID)]),
         context: Self.actionContext(prepared.context)), .available)
     XCTAssertNotEqual(

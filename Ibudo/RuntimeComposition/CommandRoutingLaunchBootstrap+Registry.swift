@@ -638,8 +638,13 @@ extension CommandRoutingLaunchBootstrap {
           return await runtime.gitHubWorkflowCoordinator.createPullRequest(
             targetID: targetID, formID: formID)
         },
-        openPullRequest: { targetID, _ in
+        openPullRequest: { targetID, destination, _ in
           runtimeReference.runtime?.gitHubWorkflowCoordinator.openPullRequest(
+            targetID: targetID, destination: destination)
+            ?? .unavailable(GitHubActionHandlers.unavailableRuntime())
+        },
+        copyPullRequestURL: { targetID, _ in
+          runtimeReference.runtime?.gitHubWorkflowCoordinator.copyPullRequestURL(
             targetID: targetID)
             ?? .unavailable(GitHubActionHandlers.unavailableRuntime())
         },

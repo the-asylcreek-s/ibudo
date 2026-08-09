@@ -4,6 +4,10 @@ import IbudoCore
 public struct GitHubActionHandlers: Sendable {
   public typealias Presentation =
     @MainActor @Sendable (String, ActionContextSnapshot) -> GitActionResult
+  public typealias OpenPullRequest =
+    @MainActor @Sendable (
+      String, GitHubPullRequestOpenDestination?, ActionContextSnapshot
+    ) -> GitActionResult
   public typealias AsyncPresentation =
     @MainActor @Sendable (String, ActionContextSnapshot) async -> GitActionResult
   public typealias Refresh =
@@ -29,6 +33,7 @@ public struct GitHubActionHandlers: Sendable {
   public let openCreatePullRequestModal: ActionHandler
   public let createPullRequest: AsyncActionHandler
   public let openPullRequest: ActionHandler
+  public let copyPullRequestURL: ActionHandler
   public let checkoutPullRequest: AsyncActionHandler
   public let closePullRequest: AsyncActionHandler
   public let openMergePullRequestModal: AsyncActionHandler
@@ -46,7 +51,12 @@ public struct GitHubActionHandlers: Sendable {
     createPullRequest: @escaping FormMutation = {
       _, _, _ in .unavailable(unavailableRuntime())
     },
-    openPullRequest: @escaping Presentation = { _, _ in .unavailable(unavailableRuntime()) },
+    openPullRequest: @escaping OpenPullRequest = {
+      _, _, _ in .unavailable(unavailableRuntime())
+    },
+    copyPullRequestURL: @escaping Presentation = {
+      _, _ in .unavailable(unavailableRuntime())
+    },
     checkoutPullRequest: @escaping ConfirmedMutation = {
       _, _, _ in .unavailable(unavailableRuntime())
     },
@@ -68,7 +78,9 @@ public struct GitHubActionHandlers: Sendable {
     self.openCreatePullRequestModal = Self.presentationAction(
       resolvedAvailability, openCreatePullRequestModal)
     self.createPullRequest = Self.formAction(resolvedAvailability, createPullRequest)
-    self.openPullRequest = Self.presentationAction(resolvedAvailability, openPullRequest)
+    self.openPullRequest = Self.openPullRequestAction(resolvedAvailability, openPullRequest)
+    self.copyPullRequestURL = Self.presentationAction(
+      resolvedAvailability, copyPullRequestURL)
     self.checkoutPullRequest = Self.confirmedAction(resolvedAvailability, checkoutPullRequest)
     self.closePullRequest = Self.confirmedAction(resolvedAvailability, closePullRequest)
     self.openMergePullRequestModal = Self.asyncPresentationAction(
@@ -129,6 +141,12 @@ public struct GitHubActionHandlers: Sendable {
       diagnosticCode: "missing_github_runtime")
   }
 
+  public static func invalidDestination() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "The pull request open destination is invalid.",
+      diagnosticCode: "github_pull_request_destination_invalid")
+  }
+
   private static func combinedAvailability(
     _ availability: @escaping ActionAvailabilityEvaluator
   ) -> ActionAvailabilityEvaluator {
@@ -154,6 +172,33 @@ public struct GitHubActionHandlers: Sendable {
       return dispatch(
         request.id,
         MainActor.assumeIsolated { operation(targetID, context) })
+    }
+  }
+
+  private static func openPullRequestAction(
+    _ availability: @escaping ActionAvailabilityEvaluator,
+    _ operation: @escaping OpenPullRequest
+  ) -> ActionHandler {
+    { request, context, _ in
+      if let result = unavailableResult(availability(request, context)) { return result }
+      guard let targetID = stringPayload("target_id", request) else {
+        return .unavailable(missingTarget())
+      }
+      let destination: GitHubPullRequestOpenDestination?
+      if let payload = request.payload["destination"] {
+        guard case .string(let value) = payload,
+          let parsed = GitHubPullRequestOpenDestination(rawValue: value)
+        else {
+          return .unavailable(invalidDestination())
+        }
+        destination = parsed
+      } else {
+        destination = nil
+      }
+      guard Thread.isMainThread else { return .failed(offMainThreadFailure(request.id)) }
+      return dispatch(
+        request.id,
+        MainActor.assumeIsolated { operation(targetID, destination, context) })
     }
   }
 

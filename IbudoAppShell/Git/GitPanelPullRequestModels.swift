@@ -89,6 +89,58 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
   }
 }
 
+struct GitPanelPullRequestContextMenuItem: Equatable, Identifiable, Sendable {
+  enum ID: Equatable, Hashable, Sendable {
+    case checkout
+    case close
+    case merge
+    case openInBrowserPane
+    case openInDefaultBrowser
+    case copyURL
+  }
+
+  let id: ID
+  let title: String
+  let actionID: ActionID
+  let destination: String?
+  let isDestructive: Bool
+
+  init?(actionID: ActionID) {
+    switch actionID.rawValue {
+    case "github.checkout_pull_request":
+      self.init(id: .checkout, title: "Checkout", actionID: actionID)
+    case "github.close_pull_request":
+      self.init(id: .close, title: "Close", actionID: actionID, isDestructive: true)
+    case "github.open_merge_pull_request_modal":
+      self.init(id: .merge, title: "Merge", actionID: actionID)
+    default:
+      return nil
+    }
+  }
+
+  private init(
+    id: ID, title: String, actionID: ActionID, destination: String? = nil,
+    isDestructive: Bool = false
+  ) {
+    self.id = id
+    self.title = title
+    self.actionID = actionID
+    self.destination = destination
+    self.isDestructive = isDestructive
+  }
+
+  static let urlItems = [
+    GitPanelPullRequestContextMenuItem(
+      id: .openInBrowserPane, title: "Open in Browser Pane",
+      actionID: "github.open_pull_request", destination: "embedded_browser"),
+    GitPanelPullRequestContextMenuItem(
+      id: .openInDefaultBrowser, title: "Open in Default Browser",
+      actionID: "github.open_pull_request", destination: "system_browser"),
+    GitPanelPullRequestContextMenuItem(
+      id: .copyURL, title: "Copy URL", actionID: "github.copy_pull_request_url"),
+  ]
+}
+
 struct GitPanelPullRequestRow: Equatable, Identifiable, Sendable {
   let summary: GitHubPullRequestSummary
   let targetID: String?
@@ -165,6 +217,12 @@ struct GitPanelPullRequestRow: Equatable, Identifiable, Sendable {
     return ids
   }
 
+  var contextMenuItems: [GitPanelPullRequestContextMenuItem] {
+    guard targetID != nil else { return [] }
+    return contextActionIDs.compactMap(GitPanelPullRequestContextMenuItem.init(actionID:))
+      + GitPanelPullRequestContextMenuItem.urlItems
+  }
+
   func accessibilityIdentifier(for actionID: ActionID) -> String {
     let prefix =
       isCurrent
@@ -176,6 +234,23 @@ struct GitPanelPullRequestRow: Equatable, Identifiable, Sendable {
       case "github.close_pull_request": "close"
       case "github.open_merge_pull_request_modal": "merge"
       default: "open"
+      }
+    return "\(prefix)-\(action)"
+  }
+
+  func accessibilityIdentifier(for menuItemID: GitPanelPullRequestContextMenuItem.ID) -> String {
+    let prefix =
+      isCurrent
+      ? "github-current-pull-request"
+      : "github-pull-request-row-\(id.number)"
+    let action =
+      switch menuItemID {
+      case .checkout: "checkout"
+      case .close: "close"
+      case .merge: "merge"
+      case .openInBrowserPane: "open-browser-pane"
+      case .openInDefaultBrowser: "open-default-browser"
+      case .copyURL: "copy-url"
       }
     return "\(prefix)-\(action)"
   }
@@ -276,6 +351,19 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
   func request(for row: GitPanelPullRequestRow, actionID: ActionID) -> ActionRequest? {
     guard row.actionIDs.contains(actionID), let targetID = row.targetID else { return nil }
     return ActionRequest(id: actionID, payload: ["target_id": .string(targetID)])
+  }
+
+  func request(
+    for row: GitPanelPullRequestRow, menuItemID: GitPanelPullRequestContextMenuItem.ID
+  ) -> ActionRequest? {
+    guard let targetID = row.targetID,
+      let item = row.contextMenuItems.first(where: { $0.id == menuItemID })
+    else { return nil }
+    var payload: [String: ActionPayload] = ["target_id": .string(targetID)]
+    if let destination = item.destination {
+      payload["destination"] = .string(destination)
+    }
+    return ActionRequest(id: item.actionID, payload: payload)
   }
 
   private static func status(access: GitPanelPullRequestAccess) -> String? {

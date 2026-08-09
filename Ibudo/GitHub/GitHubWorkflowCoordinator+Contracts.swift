@@ -515,7 +515,8 @@ extension GitHubWorkflowCoordinator {
       if case .repository = target.slice { return target.pullRequest == nil }
     case "github.open_create_pull_request_modal", "github.create_pull_request":
       if case .repository = target.slice { return target.pullRequest == nil }
-    case "github.open_pull_request", "github.checkout_pull_request",
+    case "github.open_pull_request", "github.copy_pull_request_url",
+      "github.checkout_pull_request",
       "github.close_pull_request", "github.open_merge_pull_request_modal",
       "github.merge_pull_request":
       return target.pullRequest != nil

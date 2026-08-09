@@ -164,34 +164,37 @@ struct GitPanelPullRequests: View {
       row.accessibilityIdentifier(for: "github.open_pull_request")
     )
     .contextMenu {
-      if row.contextActionIDs.contains("github.checkout_pull_request") {
-        action("Checkout", "github.checkout_pull_request", row)
-      }
-      if row.contextActionIDs.contains("github.close_pull_request") {
-        action("Close", "github.close_pull_request", row, role: .destructive)
-      }
-      if row.contextActionIDs.contains("github.open_merge_pull_request_modal") {
-        action("Merge", "github.open_merge_pull_request_modal", row)
-      }
-      if !row.contextActionIDs.isEmpty,
-        let reason = row.unavailableReason
-      {
-        Divider()
-        Text(reason)
+      ForEach(row.contextMenuItems) { item in
+        if item.id == .openInBrowserPane, !row.contextActionIDs.isEmpty {
+          Divider()
+          if let reason = row.unavailableReason {
+            Text(reason)
+            Divider()
+          }
+        }
+        menuAction(item, row)
       }
     }
   }
 
-  private func action(
-    _ title: String, _ actionID: ActionID, _ row: GitPanelPullRequestRow,
-    role: ButtonRole? = nil
+  private func menuAction(
+    _ item: GitPanelPullRequestContextMenuItem, _ row: GitPanelPullRequestRow
   ) -> some View {
-    Button(title, role: role) { dispatch(row, actionID: actionID) }
-      .accessibilityIdentifier(row.accessibilityIdentifier(for: actionID))
+    Button(item.title, role: item.isDestructive ? .destructive : nil) {
+      dispatch(row, menuItemID: item.id)
+    }
+    .accessibilityIdentifier(row.accessibilityIdentifier(for: item.id))
   }
 
   private func dispatch(_ row: GitPanelPullRequestRow, actionID: ActionID) {
     guard let request = model.request(for: row, actionID: actionID) else { return }
+    _ = dispatch(request)
+  }
+
+  private func dispatch(
+    _ row: GitPanelPullRequestRow, menuItemID: GitPanelPullRequestContextMenuItem.ID
+  ) {
+    guard let request = model.request(for: row, menuItemID: menuItemID) else { return }
     _ = dispatch(request)
   }
 
