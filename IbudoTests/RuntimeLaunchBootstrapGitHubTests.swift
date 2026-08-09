@@ -482,6 +482,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
         ActionUnavailable(
           reason: "The current branch has no published upstream.",
           diagnosticCode: "github_current_branch_unavailable")))
+    for _ in 0..<20 { await Task.yield() }
     let listTargetID = try XCTUnwrap(
       runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
         .gitHubProjection.pullRequestTargetIDs[listSummary.id])
@@ -566,7 +567,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     XCTAssertFalse(existingProjection.requiresRemoteSelection)
   }
 
-  func testRestoreRejectsPersistedCurrentQueryWhenTrackingHeadChanged() async throws {
+  func testRestoreRefreshesCurrentAuthorityWhenTrackingHeadChanged() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let runtime = try makeRuntime(
@@ -596,6 +597,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
         remoteTrackingObjectID: GitObjectID(String(repeating: "c", count: 40))))
     let cachedSummary = try Self.pullRequest(repositoryID: repositoryID)
     let prohibitedReads = GitHubNetworkReadProbe()
+    let currentProbe = GitHubCurrentQueryProbe()
     let runtimeMetadataSaved = expectation(
       description: "Restored GitHub metadata revalidated from the runtime")
     let persistence = GitHubPersistenceAdapter(
@@ -627,10 +629,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
             url: URL(string: "https://github.com/owner/repository")!,
             defaultBranch: "main")
         },
-        current: { _ in
-          await prohibitedReads.record()
-          throw GitHubRuntimeTestError.unexpectedRead
-        },
+        current: { query in await currentProbe.read(query) },
         list: { _ in
           await prohibitedReads.record()
           throw GitHubRuntimeTestError.unexpectedRead
@@ -650,9 +649,10 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
         await prohibitedReads.record()
         throw GitHubRuntimeTestError.unexpectedRead
       },
-      resolvePublishedHead: { _, _ in
-        await prohibitedReads.record()
-        throw GitHubRuntimeTestError.unexpectedRead
+      resolvePublishedHead: { _, upstream in
+        try GitHubHeadRefIdentity(
+          repositoryID: repositoryID, fullRef: upstream.headFullRef,
+          objectID: upstream.remoteTrackingObjectID)
       },
       executorReference: try boundGitHubExecutorReference(),
       browserHandoff: {
@@ -671,11 +671,16 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     let restoredModel = await coordinator.model(for: context.repositoryID)
     let model = try XCTUnwrap(restoredModel)
     XCTAssertEqual(model.metadata.source, .runtime)
+    XCTAssertEqual(model.current.source, .runtime)
+    XCTAssertEqual(model.current.refreshState, .accepted)
+    XCTAssertNil(model.current.value.flatMap { $0 })
+    let refreshedQuery = await currentProbe.query()
+    XCTAssertEqual(
+      refreshedQuery?.head.objectID?.rawValue,
+      String(repeating: "a", count: 40))
     let open = GitHubPullRequestListSelection(filter: .open)
     XCTAssertEqual(model.lists[open]?.source, .cache(.fresh))
     XCTAssertEqual(model.lists[open]?.value?.map(\.id), [cachedSummary.id])
-    XCTAssertNil(model.current.source)
-    XCTAssertNil(model.current.value ?? nil)
   }
 
   func testRestoredUnresolvedOwnershipReprojectsFromBoundCacheWithoutNetwork() async throws {

@@ -366,7 +366,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       ["origin"])
   }
 
-  func testRefreshUsesOnlyTheSelectedListAndChecksOpenRows() async throws {
+  func testRefreshUpdatesCurrentAuthoritySelectedListAndOpenChecks() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let runtime = try makeRuntime(
@@ -386,6 +386,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let summary = try Self.pullRequest(repositoryID: repositoryID)
     let merged = try Self.pullRequest(repositoryID: repositoryID, number: 13, state: .merged)
     let probe = GitHubListQueryProbe(result: [summary, merged], suspends: true)
+    let currentProbe = GitHubCurrentQueryProbe()
     let checkProbe = GitHubCheckReadProbe()
     let persistence = GitHubPersistenceAdapter(
       cacheTTL: 300,
@@ -403,7 +404,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
             url: URL(string: "https://github.com/owner/repository")!,
             defaultBranch: "main")
         },
-        current: { _ in throw GitHubRuntimeTestError.unexpectedRead },
+        current: { query in await currentProbe.read(query) },
         list: { query in await probe.read(query) },
         checks: { id in try await checkProbe.read(id) }),
       persistence: persistence)
@@ -418,7 +419,11 @@ extension RuntimeLaunchBootstrapGitHubTests {
       activityEventStore: runtime.activityEventStore,
       traceRecorder: runtime.runtimeTraceRecorder,
       resolveRepository: { _ in throw GitHubRuntimeTestError.unexpectedRead },
-      resolvePublishedHead: { _, _ in throw GitHubRuntimeTestError.unexpectedRead },
+      resolvePublishedHead: { _, upstream in
+        try GitHubHeadRefIdentity(
+          repositoryID: repositoryID, fullRef: upstream.headFullRef,
+          objectID: upstream.remoteTrackingObjectID)
+      },
       executorReference: try boundGitHubExecutorReference(),
       browserHandoff: {
         GitHubBrowserHandoff(
@@ -430,9 +435,13 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let targetID = coordinator.captureLocalContext(attached)
     let targetReady = await coordinator.waitUntilTargetReady(targetID)
     XCTAssertTrue(targetReady)
+    let restoredCurrentReadCount = await currentProbe.readCount()
+    XCTAssertEqual(restoredCurrentReadCount, 1)
 
     let refresh = Task { @MainActor in await coordinator.refresh(targetID: targetID) }
     await probe.waitUntilStarted()
+    let refreshedCurrentReadCount = await currentProbe.readCount()
+    XCTAssertEqual(refreshedCurrentReadCount, 2)
     let pending = await store.model(for: context.repositoryID)
     XCTAssertEqual(pending?.lists[.initial]?.refreshState, .pending)
     let coalescedRefresh = await coordinator.refresh(targetID: targetID)
@@ -451,6 +460,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertEqual(query.selection, .initial)
     XCTAssertEqual(query.generation, context.contextGeneration)
     let model = await store.model(for: context.repositoryID)
+    XCTAssertEqual(model?.current.source, .runtime)
     XCTAssertEqual(model?.lists[.initial]?.value, [summary, merged])
     let checkedIDs = await checkProbe.snapshot()
     XCTAssertEqual(checkedIDs, [summary.id])

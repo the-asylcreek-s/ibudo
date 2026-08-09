@@ -462,6 +462,11 @@ final class GitHubWorkflowCoordinator {
         return
       }
     }
+    if let refreshedTarget = await refreshCurrentAuthority(
+      targetID: targetID, target: target, binding: binding)
+    {
+      target = refreshedTarget
+    }
     guard isCurrentRepositoryTarget(targetID, target: target),
       let model = await repositoryStore.model(for: target.localRepositoryID),
       let query = try? GitHubPullRequestListQuery(
