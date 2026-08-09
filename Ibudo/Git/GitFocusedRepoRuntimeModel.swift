@@ -31,6 +31,7 @@ final class GitFocusedRepoRuntimeModel {
   var branchPaletteRevision = 0
   var nativeHistoryTargets: [GitFocusedRepoHistoryActionTarget] = []
   var nativeStashTargets: [GitFocusedRepoStashActionTarget] = []
+  var gitHubProjection = GitFocusedRepoGitHubProjection()
 
   @ObservationIgnored private let resolver: GitFocusedRepoRuntimeResolver
   @ObservationIgnored private let cacheLookup: GitFocusedRepoRuntimeCacheLookup
@@ -115,6 +116,7 @@ final class GitFocusedRepoRuntimeModel {
     stashOperationState.reset()
     detachBranchProjection()
     resetNativePresentation()
+    gitHubProjection = GitFocusedRepoGitHubProjection()
     state = .unavailable(GitFocusedRepoUnavailableState(reason: reason))
     traceState(.unavailable(reason), target: nil, requestID: nil, repoRoot: nil)
   }
@@ -139,6 +141,7 @@ final class GitFocusedRepoRuntimeModel {
     stashOperationState.reset()
     detachBranchProjection()
     resetNativePresentation()
+    gitHubProjection = GitFocusedRepoGitHubProjection()
     state = .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
   }
 

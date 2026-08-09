@@ -41,6 +41,28 @@ extension GitRepositoryMutationService {
     )
   }
 
+  public func switchAndFastForwardBranch(
+    repoRoot: String,
+    target: GitLocalBranchFastForwardTarget,
+    operationID: GitOperationID,
+    requestID: GitRequestID? = nil,
+    authorization: @escaping @Sendable () async -> Bool = { true }
+  ) async -> GitBranchMutationResult {
+    await performBranchMutation(
+      repoRoot: repoRoot,
+      repositoryID: target.repositoryID,
+      intent: .switchAndFastForward(
+        fullRefName: target.fullRefName,
+        confirmedObjectID: target.objectID,
+        remoteName: target.remoteName,
+        remoteFullRefName: target.remoteFullRefName
+      ),
+      operationID: operationID,
+      requestID: requestID,
+      authorization: authorization
+    )
+  }
+
   public func createBranch(
     repoRoot: String,
     target: GitCreateBranchTarget,
@@ -118,6 +140,26 @@ extension GitRepositoryMutationService {
     )
   }
 
+  public func deleteExactBranch(
+    repoRoot: String,
+    target: GitLocalBranchDeleteTarget,
+    operationID: GitOperationID,
+    requestID: GitRequestID? = nil,
+    authorization: @escaping @Sendable () async -> Bool = { true }
+  ) async -> GitBranchMutationResult {
+    await performBranchMutation(
+      repoRoot: repoRoot,
+      repositoryID: target.repositoryID,
+      intent: .deleteExact(
+        fullRefName: target.fullRefName,
+        confirmedObjectID: target.objectID
+      ),
+      operationID: operationID,
+      requestID: requestID,
+      authorization: authorization
+    )
+  }
+
   private func performBranchMutation(
     repoRoot: String,
     repositoryID: GitRepositoryID,
@@ -159,30 +201,40 @@ extension GitRepositoryMutationService {
           requestID: requestID,
           timeout: timeout
         )
-        let arguments = try await preflight.arguments(
+        let commands = try await preflight.commands(
           repositoryID: repositoryID,
           intent: intent
         )
-        guard await authorization() else {
-          throw GitBranchLivePreflight.refusal(
-            repoRoot: context.request.repoRoot,
-            code: "git_branch_authorization_stale",
-            message: "The authorized repository changed before Git could start."
-          )
-        }
-        let result = await commandRunner.run(
-          GitBranchCommandRequest.make(
-            repoRoot: context.request.repoRoot,
+        for arguments in commands {
+          guard await authorization() else {
+            throw GitBranchLivePreflight.refusal(
+              repoRoot: context.request.repoRoot,
+              code: "git_branch_authorization_stale",
+              message: "The authorized repository changed before Git could start."
+            )
+          }
+          let result = await commandRunner.run(
+            GitBranchCommandRequest.make(
+              repoRoot: context.request.repoRoot,
+              arguments: arguments,
+              timeout: timeout,
+              requestID: requestID
+            ))
+          if let error = try Self.branchCommandFailure(
+            result: result,
+            intent: intent,
             arguments: arguments,
-            timeout: timeout,
-            requestID: requestID
-          ))
-        return try Self.branchCompletion(
-          result: result,
-          intent: intent,
-          repoRoot: context.request.repoRoot,
-          diagnostics: diagnostics
-        )
+            repoRoot: context.request.repoRoot,
+            diagnostics: diagnostics
+          ) {
+            return GitOperationCompletion(
+              refreshDomains: [.branch, .status, .history],
+              commandStartedDisposition: .failed(error))
+          }
+        }
+        return GitOperationCompletion(
+          refreshDomains: [.branch, .status, .history],
+          commandStartedDisposition: .succeeded)
       }
       guard let disposition = completion.commandStartedDisposition else {
         return .refused(
@@ -205,58 +257,60 @@ extension GitRepositoryMutationService {
     }
   }
 
-  private static func branchCompletion(
+  private static func branchCommandFailure(
     result: GitCommandResult,
     intent: GitBranchMutationIntent,
+    arguments: [String],
     repoRoot: String,
     diagnostics: GitDiagnostics?
-  ) throws -> GitOperationCompletion {
+  ) throws -> GitContractError? {
     guard result.didStart else {
-      let error = GitBranchLivePreflight.commandError(
+      let error = GitBranchCommandErrorClassifier.error(
         result,
         intent: intent,
+        arguments: arguments,
         repoRoot: repoRoot
       )
       diagnostics?.recordCommandFailure(error)
       throw error
     }
-    let disposition: GitCommandStartedDisposition
-    if result.succeeded {
-      disposition = .succeeded
-    } else {
-      let error = GitBranchLivePreflight.commandError(
-        result,
-        intent: intent,
-        repoRoot: repoRoot
-      )
-      diagnostics?.recordCommandFailure(error)
-      disposition = .failed(error)
-    }
-    return GitOperationCompletion(
-      refreshDomains: [.branch, .status, .history],
-      commandStartedDisposition: disposition
+    guard !result.succeeded else { return nil }
+    let error = GitBranchCommandErrorClassifier.error(
+      result,
+      intent: intent,
+      arguments: arguments,
+      repoRoot: repoRoot
     )
+    diagnostics?.recordCommandFailure(error)
+    return error
   }
 }
 
-private enum GitBranchMutationIntent: Sendable {
+enum GitBranchMutationIntent: Sendable {
   case switchLocal(String)
+  case switchAndFastForward(
+    fullRefName: String, confirmedObjectID: GitObjectID,
+    remoteName: String?, remoteFullRefName: String?
+  )
   case create(String)
   case checkoutRemote(fullRefName: String, localName: String)
   case renameCurrent(currentFullRefName: String, newName: String)
   case delete(fullRefName: String, confirmedObjectID: GitObjectID)
+  case deleteExact(fullRefName: String, confirmedObjectID: GitObjectID)
 
   var actionCode: String {
     switch self {
     case .switchLocal:
       "switch"
+    case .switchAndFastForward:
+      "fast_forward"
     case .create:
       "create"
     case .checkoutRemote:
       "checkout_remote"
     case .renameCurrent:
       "rename"
-    case .delete:
+    case .delete, .deleteExact:
       "delete"
     }
   }
@@ -274,6 +328,7 @@ private enum GitBranchCommandRequest {
       arguments: arguments,
       environmentOverrides: [
         "GIT_NO_LAZY_FETCH": "1",
+        "GIT_TERMINAL_PROMPT": "0",
         "LC_ALL": "C",
       ],
       timeout: timeout,
@@ -301,28 +356,46 @@ private struct GitBranchLivePreflight: Sendable {
     return GitRepositoryPath.canonicalRoot(root)
   }
 
-  func arguments(
+  func commands(
     repositoryID: GitRepositoryID,
     intent: GitBranchMutationIntent
-  ) async throws -> [String] {
+  ) async throws -> [[String]] {
     try await validateRepository(repositoryID)
     switch intent {
     case .switchLocal(let fullRefName):
-      return try await switchArguments(fullRefName: fullRefName)
-    case .create(let name):
-      return ["switch", "-c", try await validateFreeName(name)]
-    case .checkoutRemote(let fullRefName, let localName):
-      return try await remoteArguments(fullRefName: fullRefName, localName: localName)
-    case .renameCurrent(let currentFullRefName, let newName):
-      return try await renameArguments(
-        currentFullRefName: currentFullRefName,
-        newName: newName
-      )
-    case .delete(let fullRefName, let confirmedObjectID):
-      return try await deleteArguments(
+      return [try await switchArguments(fullRefName: fullRefName)]
+    case .switchAndFastForward(
+      let fullRefName, let confirmedObjectID, let remoteName, let remoteFullRefName):
+      return try await switchAndFastForwardArguments(
         fullRefName: fullRefName,
-        confirmedObjectID: confirmedObjectID
-      )
+        confirmedObjectID: confirmedObjectID,
+        remoteName: remoteName,
+        remoteFullRefName: remoteFullRefName)
+    case .create(let name):
+      return [["switch", "-c", try await validateFreeName(name)]]
+    case .checkoutRemote(let fullRefName, let localName):
+      return [try await remoteArguments(fullRefName: fullRefName, localName: localName)]
+    case .renameCurrent(let currentFullRefName, let newName):
+      return [
+        try await renameArguments(
+          currentFullRefName: currentFullRefName,
+          newName: newName
+        )
+      ]
+    case .delete(let fullRefName, let confirmedObjectID):
+      return [
+        try await deleteArguments(
+          fullRefName: fullRefName,
+          confirmedObjectID: confirmedObjectID
+        )
+      ]
+    case .deleteExact(let fullRefName, let confirmedObjectID):
+      return [
+        try await deleteExactArguments(
+          fullRefName: fullRefName,
+          confirmedObjectID: confirmedObjectID
+        )
+      ]
     }
   }
 
@@ -367,6 +440,69 @@ private struct GitBranchLivePreflight: Sendable {
     return ["switch", "--no-guess", "--", localName]
   }
 
+  private func switchAndFastForwardArguments(
+    fullRefName: String,
+    confirmedObjectID: GitObjectID,
+    remoteName: String?,
+    remoteFullRefName: String?
+  ) async throws -> [[String]] {
+    let localName = try localName(fullRefName)
+    guard try await objectID(fullRefName) == confirmedObjectID.rawValue else {
+      throw Self.refusal(
+        repoRoot: repoRoot,
+        code: "git_branch_fast_forward_target_changed",
+        message: "The selected branch changed before it could be fast-forwarded."
+      )
+    }
+    let remote = try await fastForwardRemote(
+      localFullRefName: fullRefName,
+      remoteName: remoteName,
+      remoteFullRefName: remoteFullRefName)
+    let current = try await currentFullRefName()
+    if current != fullRefName {
+      try await validateNotInOtherWorktree(fullRefName)
+    }
+    var commands: [[String]] = []
+    if current != fullRefName {
+      commands.append(["switch", "--no-guess", "--", localName])
+    }
+    commands.append(["fetch", "--no-tags", "--", remote.name, remote.fullRef])
+    commands.append(["merge", "--ff-only", "FETCH_HEAD"])
+    return commands
+  }
+
+  private func fastForwardRemote(
+    localFullRefName: String,
+    remoteName: String?,
+    remoteFullRefName: String?
+  ) async throws -> (name: String, fullRef: String) {
+    if let remoteName, let remoteFullRefName {
+      _ = try localName(remoteFullRefName)
+      let configured = try await configuredRemoteNames()
+      guard configured.contains(remoteName) else {
+        throw Self.refusal(
+          repoRoot: repoRoot,
+          code: "git_branch_upstream_missing",
+          message: "The selected branch's remote is no longer configured."
+        )
+      }
+      return (remoteName, remoteFullRefName)
+    }
+    guard remoteName == nil, remoteFullRefName == nil,
+      let upstream = try await branchEntry(localFullRefName).upstreamFullRefName,
+      let identity = GitBranchParser.remoteIdentity(
+        for: upstream,
+        configuredRemoteNames: try await configuredRemoteNames())
+    else {
+      throw Self.refusal(
+        repoRoot: repoRoot,
+        code: "git_branch_upstream_missing",
+        message: "The selected branch has no exact upstream to fast-forward from."
+      )
+    }
+    return (identity.remoteName, "refs/heads/\(identity.localName)")
+  }
+
   private func renameArguments(
     currentFullRefName: String,
     newName: String
@@ -405,6 +541,17 @@ private struct GitBranchLivePreflight: Sendable {
     }
     try await validateNotInOtherWorktree(fullRefName)
     return ["branch", "-d", "--", name]
+  }
+
+  private func deleteExactArguments(
+    fullRefName: String,
+    confirmedObjectID: GitObjectID
+  ) async throws -> [String] {
+    _ = try await deleteArguments(
+      fullRefName: fullRefName,
+      confirmedObjectID: confirmedObjectID
+    )
+    return ["update-ref", "-d", fullRefName, confirmedObjectID.rawValue]
   }
 
   private func remoteArguments(fullRefName: String, localName: String) async throws -> [String] {
@@ -688,6 +835,22 @@ private struct GitBranchLivePreflight: Sendable {
   }
 
   private func remoteLocalName(_ fullRefName: String) async throws -> String {
+    guard
+      let identity = GitBranchParser.remoteIdentity(
+        for: fullRefName,
+        configuredRemoteNames: try await configuredRemoteNames()
+      )
+    else {
+      throw Self.refusal(
+        repoRoot: repoRoot,
+        code: "git_branch_remote_identity_ambiguous",
+        message: "The selected remote-tracking branch has no exact configured remote identity."
+      )
+    }
+    return identity.localName
+  }
+
+  private func configuredRemoteNames() async throws -> [String] {
     let result = await run(["remote"])
     guard result.succeeded else {
       throw Self.readError(
@@ -704,18 +867,7 @@ private struct GitBranchLivePreflight: Sendable {
         message: "Configured remote identity could not be validated."
       )
     }
-    let configuredRemoteNames = output.split(whereSeparator: \.isNewline).map(String.init)
-    guard let identity = GitBranchParser.remoteIdentity(
-      for: fullRefName,
-      configuredRemoteNames: configuredRemoteNames
-    ) else {
-      throw Self.refusal(
-        repoRoot: repoRoot,
-        code: "git_branch_remote_identity_ambiguous",
-        message: "The selected remote-tracking branch has no exact configured remote identity."
-      )
-    }
-    return identity.localName
+    return output.split(whereSeparator: \.isNewline).map(String.init)
   }
 
   private func run(_ arguments: [String]) async -> GitCommandResult {
@@ -726,71 +878,6 @@ private struct GitBranchLivePreflight: Sendable {
         timeout: timeout,
         requestID: requestID
       ))
-  }
-
-  static func commandError(
-    _ result: GitCommandResult,
-    intent: GitBranchMutationIntent,
-    repoRoot: String
-  ) -> GitContractError {
-    let stderr = result.stderrPreview.lowercased()
-    let classification: (GitErrorCode, String, String)
-    if result.cancelled {
-      classification = (.cancelled, "git_branch_cancelled", "Branch mutation was cancelled.")
-    } else if result.timedOut {
-      classification = (.timeout, "git_branch_timeout", "Branch mutation timed out.")
-    } else if result.exitCode == 127 {
-      classification = (.gitUnavailable, "git_unavailable", "Local Git is unavailable.")
-    } else if stderr.contains("would be overwritten by checkout")
-      || stderr.contains("would be overwritten by switch")
-    {
-      classification = (
-        .commandFailed,
-        "git_branch_switch_dirty",
-        "Local changes prevent switching to the selected branch."
-      )
-    } else if stderr.contains("not fully merged") {
-      classification = (
-        .commandFailed,
-        "git_branch_delete_unmerged",
-        "The selected branch is not fully merged."
-      )
-    } else if stderr.contains("already exists") {
-      classification = (
-        .commandFailed,
-        "git_branch_name_collision",
-        "A local branch with the submitted name already exists."
-      )
-    } else if stderr.contains("cannot lock ref") || stderr.contains("index.lock")
-      || stderr.contains("another git process")
-    {
-      classification = (
-        .commandFailed,
-        "git_branch_lock",
-        "Git could not acquire the repository lock."
-      )
-    } else if stderr.contains("not a git repository") || stderr.contains("cannot change to") {
-      classification = (
-        .repoUnavailable,
-        "git_branch_repository_unavailable",
-        "The selected repository is no longer available."
-      )
-    } else {
-      classification = (
-        .commandFailed,
-        "git_branch_\(intent.actionCode)_failed",
-        "Git could not complete the branch mutation."
-      )
-    }
-    return GitContractError(
-      code: classification.0,
-      repoRoot: repoRoot,
-      operationFamily: .branch,
-      diagnosticCode: classification.1,
-      retrySuitability: .notRetryable,
-      message: classification.2,
-      redactedCommandSummary: result.commandSummary
-    )
   }
 
   static func readError(

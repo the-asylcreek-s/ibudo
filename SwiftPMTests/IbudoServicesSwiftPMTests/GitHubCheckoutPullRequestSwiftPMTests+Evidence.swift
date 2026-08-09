@@ -1,0 +1,190 @@
+import Foundation
+import IbudoCore
+import IbudoServices
+import Testing
+
+@Suite("GitHubCheckoutPullRequestSwiftPMTests additional evidence", .serialized)
+struct GitHubCheckoutPullRequestSwiftPMTestsAdditional {
+  @Test
+  func dirtyConfirmationSucceedsOnceAndReplayRefusesBeforeQueue() async throws {
+    let fixture = try GitHubMutationFixture()
+    let context = try checkoutContext(fixture: fixture, root: "/repo", dirty: true)
+    let gate = GitHubAsyncGate()
+    let runner = RecordingGitHubRunner([.success()])
+    let service = try await checkoutService(
+      runner: runner, queue: GitOperationQueue(beforeStartGateOpen: { await gate.wait() }),
+      context: context)
+    let authorization = try await service.prepare(context)
+    let first = Task { await service.checkout(authorization, operationID: "dirty-first") }
+    await gate.waitUntilEntered()
+
+    #expect(
+      await service.checkout(authorization, operationID: "dirty-replay")
+        == .confirmationInvalid(.replayed))
+    #expect(await runner.requests.isEmpty)
+    await gate.open()
+    #expect(await first.value == .succeeded)
+    #expect(await runner.requests.count == 1)
+  }
+
+  @Test
+  func compatibleDirtyDisposableRepositoryCheckoutSucceeds() async throws {
+    let repo = try BranchMutationRepository()
+    defer { repo.remove() }
+    try repo.branch("feature")
+    try repo.write("untracked.txt", "kept\n")
+    let fixture = try GitHubMutationFixture()
+    let context = try checkoutContext(fixture: fixture, root: repo.repositoryID.root, dirty: true)
+    let runner = LocalCheckoutGitHubRunner(repository: repo, branch: "feature")
+    let service = try await checkoutService(runner: runner, context: context)
+    let authorization = try await service.prepare(context)
+
+    #expect(await service.checkout(authorization, operationID: "compatible-dirty") == .succeeded)
+    #expect(try repo.currentBranch() == "feature")
+    #expect(try repo.read("untracked.txt") == "kept\n")
+  }
+
+  @Test
+  func conflictingDirtyDisposableRepositoryCheckoutPassesThroughFailure() async throws {
+    let repo = try BranchMutationRepository()
+    defer { repo.remove() }
+    try repo.branch("feature")
+    try repo.switchTo("feature")
+    try repo.write("tracked.txt", "feature\n")
+    try repo.commitAll("feature change")
+    try repo.switchTo("main")
+    try repo.write("tracked.txt", "local conflict\n")
+    let fixture = try GitHubMutationFixture()
+    let context = try checkoutContext(fixture: fixture, root: repo.repositoryID.root, dirty: true)
+    let runner = LocalCheckoutGitHubRunner(repository: repo, branch: "feature")
+    let service = try await checkoutService(runner: runner, context: context)
+    let authorization = try await service.prepare(context)
+
+    #expect(
+      await service.checkout(authorization, operationID: "conflicting-dirty")
+        == .commandFailed)
+    #expect(try repo.currentBranch() == "main")
+    #expect(try repo.read("tracked.txt") == "local conflict\n")
+  }
+
+  @Test(arguments: ["head", "context", "dirt"])
+  func queueWaitRevalidatesLocalHeadContextAndDirt(_ drift: String) async throws {
+    let fixture = try GitHubMutationFixture()
+    let captured = try checkoutContext(fixture: fixture, root: "/repo", dirty: false)
+    let box = GitHubCheckoutContextBox(captured)
+    let gate = GitHubAsyncGate()
+    let runner = RecordingGitHubRunner([])
+    let service = try await checkoutService(
+      runner: runner, queue: GitOperationQueue(beforeStartGateOpen: { await gate.wait() }),
+      context: captured, observe: { await box.read() })
+    let authorization = try await service.prepare(captured)
+    let checkout = Task { await service.checkout(authorization, operationID: "drift-\(drift)") }
+    await gate.waitUntilEntered()
+    let changed: GitHubCheckoutLiveContext
+    switch drift {
+    case "head":
+      changed = GitHubCheckoutLiveContext(
+        presentation: captured.presentation, localRepositoryID: captured.localRepositoryID,
+        localFullRef: captured.localFullRef,
+        localHeadObjectID: try GitObjectID(String(repeating: "1", count: 40)),
+        workingTreeDirty: captured.workingTreeDirty)
+    case "context":
+      changed = GitHubCheckoutLiveContext(
+        presentation: try GitHubPullRequestPresentationIdentity(
+          summary: fixture.summary(), acceptedTargetID: "accepted-7", contextGeneration: 5),
+        localRepositoryID: captured.localRepositoryID, localFullRef: captured.localFullRef,
+        localHeadObjectID: captured.localHeadObjectID,
+        workingTreeDirty: captured.workingTreeDirty)
+    default:
+      changed = GitHubCheckoutLiveContext(
+        presentation: captured.presentation, localRepositoryID: captured.localRepositoryID,
+        localFullRef: captured.localFullRef,
+        localHeadObjectID: captured.localHeadObjectID, workingTreeDirty: true)
+    }
+    await box.set(changed)
+    await gate.open()
+
+    #expect(await checkout.value == .stalePresentation)
+    #expect(await runner.requests.isEmpty)
+  }
+
+  @Test
+  func ownershipAcquiredDuringObservationPreventsCheckoutCommandStart() async throws {
+    let fixture = try GitHubMutationFixture()
+    let captured = try checkoutContext(fixture: fixture, root: "/repo", dirty: false)
+    let gate = GitHubAsyncGate()
+    let runner = RecordingGitHubRunner([])
+    let coordinator = GitHubOperationCoordinator(
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    try await coordinator.restoreUnresolved()
+    let service = GitHubCheckoutPullRequestService(
+      runner: runner, queue: GitOperationQueue(), coordinator: coordinator,
+      observe: {
+        await gate.wait()
+        return captured
+      }, refreshLocal: { _ in }, refreshCurrentPullRequest: {})
+    let authorization = try await service.prepare(captured)
+    let checkout = Task {
+      await service.checkout(authorization, operationID: "ownership-race")
+    }
+    await gate.waitUntilEntered()
+    let owner = try GitHubDurableUnresolvedMutation(
+      operationID: "concurrent-owner", kind: .close,
+      target: .pullRequest(captured.presentation.pullRequestID),
+      intendedConsequence: .close)
+    #expect(await coordinator.begin(owner) == .admitted)
+    #expect(
+      await coordinator.ownership(for: captured.presentation.pullRequestID.repositoryID) != nil)
+    await gate.open()
+
+    let result = await checkout.value
+    #expect(result == .operationExcluded)
+    #expect(await runner.requests.isEmpty)
+  }
+
+  @Test
+  func localCollisionIsPassedThroughAndEveryStartedFailureRefreshesLocalDomains() async throws {
+    let fixture = try GitHubMutationFixture()
+    let context = try checkoutContext(fixture: fixture, root: "/repo", dirty: false)
+    let runner = RecordingGitHubRunner([
+      .failure(exitCode: 1, stderr: "a branch named feature already exists")
+    ])
+    let refresh = CheckoutRefreshRecorder()
+    let service = try await checkoutService(
+      runner: runner, context: context,
+      refresh: { await refresh.record($0) })
+    let authorization = try await service.prepare(context)
+
+    #expect(await service.checkout(authorization, operationID: "collision") == .commandFailed)
+    #expect(await refresh.domains == [[.branch, .status, .history]])
+  }
+
+  private func checkoutContext(
+    fixture: GitHubMutationFixture, root: String, dirty: Bool
+  ) throws -> GitHubCheckoutLiveContext {
+    GitHubCheckoutLiveContext(
+      presentation: try fixture.presentation(), localRepositoryID: GitRepositoryID(root: root),
+      localFullRef: "refs/heads/main", localHeadObjectID: fixture.localOID,
+      workingTreeDirty: dirty)
+  }
+
+  private func checkoutService(
+    runner: any GitHubCommandRunning, queue: GitOperationQueue = GitOperationQueue(),
+    context: GitHubCheckoutLiveContext,
+    observe: (@Sendable () async throws -> GitHubCheckoutLiveContext)? = nil,
+    refresh: @escaping @Sendable (Set<GitOperationRefreshDomain>) async -> Void = { _ in }
+  ) async throws -> GitHubCheckoutPullRequestService {
+    let coordinator = GitHubOperationCoordinator(
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    try await coordinator.restoreUnresolved()
+    return GitHubCheckoutPullRequestService(
+      runner: runner, queue: queue, coordinator: coordinator,
+      observe: observe ?? { context }, refreshLocal: refresh,
+      refreshCurrentPullRequest: {})
+  }
+}
+
+private actor CheckoutRefreshRecorder {
+  private(set) var domains: [Set<GitOperationRefreshDomain>] = []
+  func record(_ value: Set<GitOperationRefreshDomain>) { domains.append(value) }
+}

@@ -8,6 +8,48 @@ import Testing
 @Suite("ActivityEventStore")
 struct ActivityEventStoreSwiftPMTests {
   @Test
+  func reclassifyUpdatesTheExistingGitHubOperationWithoutAppending() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let store = ActivityEventStore(database: database)
+    _ = try store.append(
+      ActivityEventDraft(
+        id: "github-operation-1", category: .github,
+        eventType: "github.create_pull_request.started", severity: .info, status: .started,
+        summary: "Creating pull request.", actionID: "github.create_pull_request",
+        metadata: ["operation_id": .string("operation-1"), "result": .string("started")]))
+
+    let updated = try store.reclassify(
+      GitHubActivityEventReclassification(
+        eventID: "github-operation-1", eventType: "github.create_pull_request.applied",
+        severity: .success, status: .succeeded, summary: "Pull request created.",
+        diagnosticCode: "github_create_applied",
+        metadata: ["operation_id": .string("operation-1"), "result": .string("applied")]))
+
+    #expect(updated.draft.id == "github-operation-1")
+    #expect(updated.draft.status == .succeeded)
+    #expect(updated.draft.metadata["result"] == .string("applied"))
+    #expect(try store.count(filter: ActivityEventFilter(category: .github)) == 1)
+  }
+
+  @Test
+  func reclassifyRejectsNonGitHubEvents() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let store = ActivityEventStore(database: database)
+    _ = try store.append(
+      ActivityEventDraft(
+        id: "git-operation-1", category: .git, eventType: "git.started", severity: .info,
+        status: .started, summary: "Git started."))
+
+    #expect(throws: ActivityEventStoreReclassificationError.notGitHubEvent) {
+      try store.reclassify(
+        GitHubActivityEventReclassification(
+          eventID: "git-operation-1", eventType: "github.merge_pull_request.applied",
+          severity: .success, status: .succeeded, summary: "Merged."))
+    }
+    #expect(try store.count() == 1)
+  }
+
+  @Test
   func appendPersistsActivityEvent() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let store = ActivityEventStore(database: database)

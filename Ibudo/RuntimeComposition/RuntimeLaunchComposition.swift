@@ -68,14 +68,15 @@ enum RuntimeLaunchComposition {
           commandRoutingRuntime: commandRouting.runtime,
           postDispatchObserver: persistence.postDispatchObserver, focus: focus))
 
-      runtimeSpan.finish(status: .succeeded)
-      return makeRuntime(
+      let runtime = try makeRuntime(
         RuntimeLaunchFinalDependencies(
           inputs: inputs, foundation: foundation, terminal: terminal,
           filesRuntime: filesRuntime, git: git, browser: browser, diff: diff,
           persistence: persistence,
           commandRouting: commandRouting, localControlEndpoint: localControlEndpoint,
           focus: focus, controller: controller, coordinator: coordinator))
+      runtimeSpan.finish(status: .succeeded)
+      return runtime
     } catch let cancellation as CancellationError {
       runtimeSpan.cancel()
       throw cancellation
@@ -85,7 +86,9 @@ enum RuntimeLaunchComposition {
     }
   }
 
-  private static func makeRuntime(_ dependencies: RuntimeLaunchFinalDependencies) -> IbudoRuntime {
+  private static func makeRuntime(_ dependencies: RuntimeLaunchFinalDependencies) throws
+    -> IbudoRuntime
+  {
     let inputs = dependencies.inputs
     let foundation = dependencies.foundation
     let terminal = dependencies.terminal
@@ -98,6 +101,7 @@ enum RuntimeLaunchComposition {
     let focus = dependencies.focus
     let controller = dependencies.controller
     let coordinator = dependencies.coordinator
+    let gitHubWorkflowExecutorReference = GitHubWorkflowExecutorReference()
     let runtime = IbudoRuntime(
       configuration: inputs.core.configuration,
       database: inputs.core.database,
@@ -116,10 +120,21 @@ enum RuntimeLaunchComposition {
       fileTreeRuntimeStore: filesRuntime.previewTree.treeStore,
       fileSearchRuntimeStore: filesRuntime.searchStore,
       gitFocusedRepoRuntimeStore: git.runtimeStore,
+      gitHubRepositoryStore: git.github.repositoryStore,
+      gitHubOperationCoordinator: git.github.operationCoordinator,
+      gitHubRunCleanup: git.github.runCleanup,
+      gitOperationQueue: git.operationQueue,
+      gitHubCommandRunner: git.githubCommandRunner,
+      gitCommandRunner: git.gitCommandRunner,
+      gitHubRestoration: git.github.restoration,
+      gitHubWorkflowExecutorReference: gitHubWorkflowExecutorReference,
+      gitHubWorkflowLifecycleTestSeam: inputs.git.githubWorkflowLifecycleTestSeam,
+      gitHubReconcileUnresolved: git.github.reconcileUnresolved,
       gitRefreshCoordinator: git.refreshCoordinator,
       fileWatchRefreshCoordinator: filesRuntime.watchCoordinator,
       browserRuntimeStore: browser.runtimeStore,
       browserExternalURLOpener: browser.externalURLOpener,
+      browserPasteboardCopyResult: browser.pasteboardCopyResult,
       browserSearchEngine: browser.searchEngine,
       diffRendererRuntimeStore: diff.runtimeStore,
       diffDocumentProviderFactory: diff.documentProviderFactory,
@@ -155,6 +170,11 @@ enum RuntimeLaunchComposition {
         inputs.ssh.publishPaneProjection(in: persistence.activeWorkspaceStore)
       }
     )
+    let productionExecutor = runtime.gitHubProductionWorkflowCoordinator
+    let executor =
+      inputs.git.githubWorkflowExecutorFactory?(runtime, productionExecutor) ?? productionExecutor
+    try gitHubWorkflowExecutorReference.bind(executor)
+    try gitHubWorkflowExecutorReference.requireBound()
     foundation.runtimeReference.runtime = runtime
     scheduleInitialRuntimeWork(runtime, persistence: persistence, coordinator: coordinator)
     return runtime

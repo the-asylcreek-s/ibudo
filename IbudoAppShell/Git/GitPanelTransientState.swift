@@ -42,6 +42,7 @@ public enum GitPanelInteraction: Sendable, Equatable {
   case setExpandedNodeIDs(Set<String>)
   case toggleExpandedNodeID(String, defaultNodeIDs: Set<String>)
   case setScrollAnchor(String?)
+  case selectPullRequestFilter(GitHubPullRequestFilter)
 }
 
 public struct GitPanelInlineFailure: Sendable, Equatable {
@@ -79,6 +80,7 @@ public struct GitPanelTransientState: Sendable, Equatable {
   public let isStashOperationPending: Bool
   public let isBranchMutationPending: Bool
   public let branchInlineNotification: GitPanelInlineFailure?
+  public let pullRequestsProjection: GitPanelPullRequestsProjection?
 
   public init(
     commitDraft: String = "",
@@ -103,7 +105,8 @@ public struct GitPanelTransientState: Sendable, Equatable {
       [GitStashCreateTarget: GitStashCreateTargetAvailability] = [:],
     isStashOperationPending: Bool = false,
     isBranchMutationPending: Bool = false,
-    branchInlineNotification: GitPanelInlineFailure? = nil
+    branchInlineNotification: GitPanelInlineFailure? = nil,
+    pullRequestsProjection: GitPanelPullRequestsProjection? = nil
   ) {
     self.commitDraft = commitDraft
     self.pendingRowOperations = pendingRowOperations
@@ -127,5 +130,6 @@ public struct GitPanelTransientState: Sendable, Equatable {
     self.isStashOperationPending = isStashOperationPending
     self.isBranchMutationPending = isBranchMutationPending
     self.branchInlineNotification = branchInlineNotification
+    self.pullRequestsProjection = pullRequestsProjection
   }
 }

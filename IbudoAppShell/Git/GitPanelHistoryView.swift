@@ -22,7 +22,19 @@ struct GitPanelHistory: View {
   let model: GitPanelModel
   let sectionListMaxHeight: CGFloat
   let dispatch: (ActionRequest) -> ActionDispatchResult
+  let selectPullRequestFilter: (GitHubPullRequestFilter) -> Void
   @State private var presentsStashPicker = false
+
+  init(
+    model: GitPanelModel, sectionListMaxHeight: CGFloat,
+    dispatch: @escaping (ActionRequest) -> ActionDispatchResult,
+    selectPullRequestFilter: @escaping (GitHubPullRequestFilter) -> Void = { _ in }
+  ) {
+    self.model = model
+    self.sectionListMaxHeight = sectionListMaxHeight
+    self.dispatch = dispatch
+    self.selectPullRequestFilter = selectPullRequestFilter
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
@@ -157,10 +169,18 @@ struct GitPanelHistory: View {
   }
 
   private var prSection: some View {
-    VStack(alignment: .leading, spacing: 7) {
-      sectionHeading("PR")
-      boundedList {
-        GitPanelPREntry(title: model.prTitle, stateTitle: model.prStateTitle)
+    Group {
+      if let pullRequests = model.pullRequests {
+        GitPanelPullRequests(
+          model: pullRequests, maxHeight: sectionListMaxHeight,
+          dispatch: dispatch)
+      } else {
+        VStack(alignment: .leading, spacing: 7) {
+          sectionHeading("PR")
+          boundedList {
+            GitPanelPREntry(title: model.prTitle, stateTitle: model.prStateTitle)
+          }
+        }
       }
     }
   }

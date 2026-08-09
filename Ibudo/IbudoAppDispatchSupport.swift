@@ -55,7 +55,9 @@ func recordUserDispatchOutcome(
   traceContext: RuntimeTraceContext?,
   sinks: UserDispatchOutcomeSinks
 ) -> Error? {
-  guard !SSHSecretInsertionActionID.contains(request.id) else { return nil }
+  guard !SSHSecretInsertionActionID.contains(request.id),
+    !request.id.rawValue.hasPrefix("github.")
+  else { return nil }
   CommandRoutingLaunchBootstrap.recordDispatchLifecycleWarning(
     result,
     request: request,

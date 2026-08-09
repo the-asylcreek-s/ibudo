@@ -34,12 +34,41 @@ struct GitBranchPickerIdentity: Sendable, Hashable {
 
 @MainActor
 public final class GitPanelFocusOrigin {
+  private struct Identity {
+    let windowID: String?
+    let workspaceID: WorkspaceID?
+    let workspaceTabID: WorkspaceTabID?
+    let repositoryRoot: String?
+    let contextGeneration: Int?
+
+    init(_ context: ActionContextSnapshot) {
+      windowID = context.focusedWindowID
+      workspaceID = context.workspace?.id
+      workspaceTabID = context.workspaceTab?.id
+      repositoryRoot = context.repo.map { GitRepositoryPath.canonicalRoot($0.root) }
+      contextGeneration = context.repo?.contextGeneration
+    }
+
+    func matches(_ context: ActionContextSnapshot) -> Bool {
+      context.focusedWindowID == windowID
+        && context.workspace?.id == workspaceID
+        && context.workspaceTab?.id == workspaceTabID
+        && context.repo.map { GitRepositoryPath.canonicalRoot($0.root) } == repositoryRoot
+        && context.repo?.contextGeneration == contextGeneration
+    }
+  }
+
   private weak var window: NSWindow?
   private weak var responder: NSResponder?
+  private let identity: Identity?
 
-  public init(window: NSWindow, responder: NSResponder) {
+  public init(
+    window: NSWindow, responder: NSResponder,
+    context: ActionContextSnapshot? = nil
+  ) {
     self.window = window
     self.responder = responder
+    identity = context.map(Identity.init)
   }
 
   @discardableResult
@@ -49,8 +78,14 @@ public final class GitPanelFocusOrigin {
     return window.makeFirstResponder(responder)
   }
 
-  func isValid(for context: ActionContextSnapshot) -> Bool {
+  public func isValid(for context: ActionContextSnapshot) -> Bool {
     guard let window, responder != nil, window.isVisible else { return false }
+    if let identity {
+      guard identity.matches(context),
+        let live = AppShellRouteContextProvider.actionContext(for: window),
+        identity.matches(live)
+      else { return false }
+    }
     if context.focusedWindowID == "main-window" {
       return AppShellRouteContextProvider.actionContext(for: window)?.focusedWindowID
         == "main-window"
@@ -58,8 +93,20 @@ public final class GitPanelFocusOrigin {
     return context.focusedWindowID == String(window.windowNumber)
   }
 
-  var windowForPresentation: NSWindow? {
+  public var windowForPresentation: NSWindow? {
     window
+  }
+
+  @discardableResult
+  public func centerForPresentation(_ presentedWindow: NSWindow) -> Bool {
+    guard let window, window.isVisible else { return false }
+    presentedWindow.setFrameOrigin(
+      NSPoint(
+        x: window.frame.midX - presentedWindow.frame.width / 2,
+        y: window.frame.midY - presentedWindow.frame.height / 2
+      )
+    )
+    return true
   }
 }
 

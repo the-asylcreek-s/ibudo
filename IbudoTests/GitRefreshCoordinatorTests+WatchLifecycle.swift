@@ -6,7 +6,7 @@ import XCTest
 
 @MainActor
 extension GitRefreshCoordinatorTests {
-  func testFailedWatchStartDoesNotPublishCatchUpOrRecordFalseStart() async throws {
+  func testFailedWatchStartPublishesCatchUpAndRecordsFailureWithoutFalseStart() async throws {
     let trace = GitRefreshCoordinatorWatchTraceSink()
     let activities = GitRefreshCoordinatorWatchActivityRecorder()
     let diagnostics = GitRefreshDiagnostics(
@@ -31,7 +31,7 @@ extension GitRefreshCoordinatorTests {
 
     let recordedEffects = await refreshes.effects
     let activityCount = await activities.count
-    XCTAssertEqual(recordedEffects, [])
+    XCTAssertEqual(recordedEffects.map(\.triggers), [[.context]])
     XCTAssertEqual(activityCount, 1)
     XCTAssertTrue(
       trace.lines.contains {
@@ -41,6 +41,36 @@ extension GitRefreshCoordinatorTests {
     XCTAssertFalse(
       trace.lines.contains {
         $0.contains("\"name\":\"git.watch.subscription_started\"")
+      })
+  }
+
+  func testFailedWatchLayoutResolutionStillPublishesInitialCatchUp() async throws {
+    let trace = GitRefreshCoordinatorWatchTraceSink()
+    let refreshes = GitRefreshCoordinatorWatchRefreshRecorder()
+    let starts = GitRefreshCoordinatorLifecycleCounter()
+    let repositoryID = GitRepositoryID(root: "/tmp/project")
+    let coordinator = GitRefreshCoordinator(
+      resolveLayout: { _, _ in throw CancellationError() },
+      startWatching: { _ in
+        _ = await starts.increment()
+        return GitRefreshCoordinatorLifecycleWatch()
+      },
+      submit: { _, effect, _ in await refreshes.append(effect) },
+      removeAllDemand: { _ in },
+      diagnostics: GitRefreshDiagnostics(
+        traceRecorder: RuntimeTraceRecorder(lineSink: trace.enqueue))
+    )
+
+    await coordinator.reconcile(demands: [try watchSidebarDemand(repositoryID)])
+
+    let startCount = await starts.value
+    let effects = await refreshes.effects
+    XCTAssertEqual(startCount, 0)
+    XCTAssertEqual(effects.map(\.triggers), [[.context]])
+    XCTAssertTrue(
+      trace.lines.contains {
+        $0.contains("\"name\":\"git.watch.subscription_failed\"")
+          && $0.contains("git_watch_layout_resolution_failed")
       })
   }
 

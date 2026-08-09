@@ -1,0 +1,426 @@
+import Foundation
+import IbudoAppShell
+import IbudoCommands
+import IbudoCore
+import IbudoServices
+
+extension GitHubProductionWorkflowCoordinator {
+  func openCreate(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
+  ) -> GitActionResult {
+    guard let context = invocation.context,
+      let metadata = invocation.authority.metadata
+    else { return Self.unavailable() }
+    let formID = UUID().uuidString
+    let origin = origin(for: context)
+    schedule { [weak self] in
+      guard let self else { return }
+      guard !Task.isCancelled, self.contextIsCurrent(context) else { return }
+      guard let branchValue = self.createBranchValue(invocation.authority),
+        let repositories = try? await GitHubCreateRemoteResolver(runner: self.gitRunner)
+          .repositories(
+            localRepositoryID: invocation.authority.binding.localRepositoryID,
+            host: metadata.repositoryID.host)
+      else { return }
+      let choices = GitHubCreateBranchSelectionPolicy.choices(
+        branches: branchValue.branches, remoteRepositories: repositories,
+        baseRepositoryID: metadata.repositoryID,
+        defaultBaseRefName: metadata.defaultBranch,
+        currentLocalFullRef: branchValue.branches.first(where: { $0.isCurrent })?.fullRefName)
+      guard choices.selectedHeadFullRef != nil, choices.selectedBaseFullRef != nil else {
+        return
+      }
+      let remoteNames = repositories.keys.sorted()
+      self.createSessions[formID] = CreateSession(
+        targetID: invocation.targetID, authority: invocation.authority,
+        choices: choices, remoteRepositories: repositories, validation: nil)
+      _ = await self.modalCoordinator.presentCreate(
+        GitHubCreateModalRequest(
+          targetID: invocation.targetID, formID: formID, context: context,
+          presentation: GitHubCreatePullRequestFormPresentation(
+            repositoryTitle: metadata.repositoryID.nameWithOwner,
+            headTitle: self.createHeadTitle(invocation.authority),
+            defaultBaseRefName: metadata.defaultBranch,
+            remoteNames: remoteNames,
+            consequenceTitle: remoteNames.isEmpty ? "Create PR" : "Select Remote",
+            headBranches: choices.heads, baseBranches: choices.bases,
+            selectedHeadFullRef: choices.selectedHeadFullRef,
+            selectedBaseFullRef: choices.selectedBaseFullRef),
+          revalidate: { [weak self] form in
+            guard let self else {
+              return GitHubCreatePullRequestFormValidation(
+                consequenceTitle: "Create PR", selectionIsValid: false)
+            }
+            return await self.createValidation(
+              formID: formID, targetID: invocation.targetID,
+              authority: invocation.authority, form: form)
+          },
+          searchMetadata: { [weak self] field, query in
+            guard let self, self.contextIsCurrent(context) else {
+              throw GitHubServiceError.cancelled
+            }
+            return try await GitHubCreateMetadataService(commandRunner: self.commandRunner)
+              .search(repository: metadata.repositoryID, field: field, query: query)
+          }),
+        origin: origin)
+      if self.modalCoordinator.createFormValue(formID) == nil {
+        self.createSessions.removeValue(forKey: formID)
+      }
+    }
+    return .succeeded
+  }
+
+  func resolveCreateSubmission(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowCreateSubmissionInvocation
+  ) -> GitHubWorkflowCoordinator.WorkflowCreateRemoteSelection? {
+    guard let session = createSessions[invocation.formID],
+      session.targetID == invocation.targetID,
+      session.authority == invocation.authority,
+      let value = modalCoordinator.createFormValue(invocation.formID),
+      session.validation.map({ sameCreateSelection($0.form, value) }) == true,
+      let head = value.headBranch,
+      let name = value.remoteName,
+      let repositoryID = session.remoteRepositories[name]
+    else { return nil }
+    let trackingRef =
+      head.kind == .remoteTracking && head.remoteName == name
+      ? head.fullRefName : "refs/remotes/\(name)/\(head.refName)"
+    let remote = GitHubCreateRemoteObservation(
+      remoteName: name, repositoryID: repositoryID,
+      remoteTrackingFullRef: trackingRef,
+      objectID: session.choices.heads.first(where: { $0.fullRefName == trackingRef })?.objectID)
+    return .init(
+      remote: remote, headFullRef: "refs/heads/\(head.refName)",
+      baseRefName: value.baseBranch?.refName)
+  }
+
+  func submitCreate(
+    _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
+  ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    guard let formID = invocation.formID,
+      let session = createSessions[formID],
+      session.targetID == invocation.targetID,
+      let form = modalCoordinator.createFormValue(formID), form.isValid,
+      let validation = session.validation,
+      sameCreateSelection(validation.form, form)
+    else { return Self.unavailableMutation() }
+    registerModalMutationOperation(invocation.operationID)
+    defer { unregisterModalMutationOperation(invocation.operationID) }
+    await lifecycleTestSeam.beforeModalMutationStart()
+    let observer = createObserver(
+      root: validation.capture.repositoryID.root,
+      repositories: session.remoteRepositories)
+    let create = GitHubCreateService(
+      commandRunner: commandRunner, gitRunner: gitRunner,
+      operationQueue: operationQueue, operationCoordinator: operationCoordinator,
+      observeLocal: { try await observer.observe(validation.capture) },
+      observeHead: { [service] in
+        try await service.createHeadObservation(repository: $0, fullRef: $1)
+      },
+      readConsequence: { [service] in try await service.createConsequence($0) },
+      refreshLocalTruth: { [weak self] _ in
+        await self?.refreshLocal(
+          invocation.authority, domains: [.branch, .status, .history],
+          operationID: "github-create-\(invocation.targetID)")
+      },
+      refreshApplied: { [weak self] authorization in
+        guard let self else { return }
+        if authorization.publishPlan.requiresPush {
+          await self.refreshLocal(
+            invocation.authority, domains: [.branch, .status, .history],
+            operationID: "github-create-applied-\(invocation.targetID)")
+        }
+        let head =
+          switch authorization.publishPlan {
+          case .none(let head), .push(_, let head), .publish(_, let head): head
+          }
+        await self.runtimeProvider()?.gitHubWorkflowCoordinator
+          .refreshMutationProjections(
+            invocation.authority, appliedCreateHead: head)
+      })
+    await invocation.publishOperationState()
+    let result = await create.submit(
+      validation.authorization, title: form.title,
+      body: Data(form.body.utf8), draft: form.draft,
+      metadata: GitHubCreatePullRequestMetadata(
+        reviewerHandles: form.reviewerHandles, assigneeLogins: form.assigneeLogins,
+        labelNames: form.labelNames),
+      operationID: invocation.operationID)
+    if result.formDisposition == .clear {
+      createSessions.removeValue(forKey: formID)
+    } else {
+      invalidateCreateValidation(formID: formID)
+    }
+    return mapCreateResult(result)
+  }
+
+  private func createCapture(
+    authority: GitHubWorkflowCoordinator.WorkflowAuthority,
+    form: GitHubCreatePullRequestFormValue,
+    repositories: [String: GitHubRepositoryID]
+  ) -> GitHubCreateLocalCapture? {
+    guard let head = form.headBranch, let base = form.baseBranch,
+      base.repositoryID == authority.binding.repositoryID,
+      let remoteName = form.remoteName,
+      let headRepositoryID = repositories[remoteName]
+    else { return nil }
+    return GitHubCreateLocalCapture(
+      repositoryID: authority.binding.localRepositoryID,
+      contextGeneration: authority.binding.contextGeneration,
+      baseRepositoryID: authority.binding.repositoryID,
+      baseRefName: base.refName, headRepositoryID: headRepositoryID,
+      headFullRef: "refs/heads/\(head.refName)",
+      existingPullRequest: false,
+      selectedRemoteName: remoteName,
+      sourceFullRef: head.fullRefName, sourceKind: head.kind)
+  }
+
+  private func createObserver(
+    root: String,
+    repositories: [String: GitHubRepositoryID]
+  ) -> GitHubCreateLocalRepositoryObserver {
+    GitHubCreateLocalRepositoryObserver(commandRunner: gitRunner) { [weak self] name in
+      guard let expected = repositories[name],
+        let current = try await self?.remoteRepositoryID(name: name, root: root),
+        current == expected
+      else { return nil }
+      return current
+    }
+  }
+
+  private func createBranchValue(
+    _ authority: GitHubWorkflowCoordinator.WorkflowAuthority
+  ) -> GitBranchPaletteValue? {
+    guard let workspaceTabID = authority.workspaceTabID,
+      let value = focusedRepoStore.model(for: workspaceTabID)?.branchPaletteValue,
+      value.repositoryID == authority.binding.localRepositoryID,
+      value.contextGeneration == authority.binding.contextGeneration,
+      value.acceptedBranchValueAt != nil
+    else { return nil }
+    return value
+  }
+
+  private func createValidation(
+    formID: String, targetID: String,
+    authority: GitHubWorkflowCoordinator.WorkflowAuthority,
+    form: GitHubCreatePullRequestFormValue
+  ) async -> GitHubCreatePullRequestFormValidation {
+    guard var session = createSessions[formID], session.targetID == targetID,
+      session.authority == authority
+    else { return .init(consequenceTitle: "Create PR", selectionIsValid: false) }
+    guard let head = form.headBranch, let base = form.baseBranch,
+      session.choices.heads.contains(head), session.choices.bases.contains(base)
+    else {
+      return .init(
+        consequenceTitle: "Create PR", selectionIsValid: false,
+        feedback: "Select a valid Head and Base branch.",
+        feedbackKind: .warning)
+    }
+    if let cached = session.validation,
+      sameCreateSelection(cached.form, form)
+    {
+      session.validation = CreateValidation(
+        form: form, capture: cached.capture, authorization: cached.authorization)
+      createSessions[formID] = session
+      return .init(
+        consequenceTitle: createTitle(cached.authorization),
+        selectionIsValid: true)
+    }
+    session.validation = nil
+    createSessions[formID] = session
+    let comparison = await GitHubCreateBranchComparisonService(runner: gitRunner).compare(
+      repositoryID: authority.binding.localRepositoryID, base: base, head: head)
+    switch comparison {
+    case .noCommitsAhead:
+      return .init(
+        consequenceTitle: "Create PR", selectionIsValid: false,
+        feedback: "\(head.displayName) has no commits ahead of \(base.displayName).",
+        feedbackKind: .warning)
+    case .staleSelection:
+      return .init(
+        consequenceTitle: "Create PR", selectionIsValid: false,
+        feedback: "The selected branch changed. Reopen the modal and try again.",
+        feedbackKind: .warning)
+    case .failed:
+      return .init(
+        consequenceTitle: "Create PR", selectionIsValid: false,
+        feedback: "The selected branches could not be compared.")
+    case .valid:
+      break
+    }
+    guard
+      let capture = createCapture(
+        authority: authority, form: form,
+        repositories: session.remoteRepositories)
+    else {
+      return .init(
+        consequenceTitle: session.remoteRepositories.isEmpty
+          ? "Create PR" : "Select Remote",
+        selectionIsValid: false,
+        feedback: session.remoteRepositories.isEmpty
+          ? "No GitHub remote is available for the selected Head branch." : nil)
+    }
+    do {
+      let observer = createObserver(
+        root: authority.binding.localRepositoryID.root,
+        repositories: session.remoteRepositories)
+      let input = try await observer.observe(capture)
+      let liveHead = try await service.createHeadObservation(
+        repository: input.headRepositoryID, fullRef: input.headFullRef)
+      let create = GitHubCreateService(
+        commandRunner: commandRunner, gitRunner: gitRunner,
+        operationQueue: operationQueue, operationCoordinator: operationCoordinator,
+        observeLocal: { input }, observeHead: { _, _ in liveHead },
+        refreshLocalTruth: { _ in }, refreshApplied: { _ in })
+      guard
+        case .authorized(let authorization) = create.authorize(
+          input, liveHead: liveHead)
+      else {
+        return .init(
+          consequenceTitle: "Create PR", selectionIsValid: false,
+          feedback: "The selected Head branch is not ready to create a pull request.")
+      }
+      guard var session = createSessions[formID], session.targetID == targetID,
+        session.authority == authority,
+        modalCoordinator.activeCreateFormValue(formID).map({
+          sameCreateSelection($0, form)
+        }) == true
+      else { return .init(consequenceTitle: "Create PR", selectionIsValid: false) }
+      session.validation = CreateValidation(
+        form: form, capture: capture, authorization: authorization)
+      createSessions[formID] = session
+      return .init(
+        consequenceTitle: createTitle(authorization), selectionIsValid: true)
+    } catch {
+      return .init(
+        consequenceTitle: "Create PR", selectionIsValid: false,
+        feedback: "The selected Head branch could not be validated with GitHub.")
+    }
+  }
+
+  private func sameCreateSelection(
+    _ lhs: GitHubCreatePullRequestFormValue,
+    _ rhs: GitHubCreatePullRequestFormValue
+  ) -> Bool {
+    lhs.headBranch == rhs.headBranch
+      && lhs.baseBranch == rhs.baseBranch
+      && lhs.remoteName == rhs.remoteName
+  }
+
+  private func createTitle(_ authorization: GitHubCreateAuthorization) -> String {
+    switch authorization.publishPlan {
+    case .none: "Create PR"
+    case .push: "Push & Create PR"
+    case .publish: "Publish & Create PR"
+    }
+  }
+
+  private func remoteRepositoryID(
+    name: String, root: String
+  ) async throws -> GitHubRepositoryID? {
+    guard
+      let url = await gitOutput(
+        ["remote", "get-url", "--", name], root: root)
+    else { return nil }
+    return try GitHubPublishedHeadResolver.repositoryID(url)
+  }
+
+  private func createHeadTitle(
+    _ authority: GitHubWorkflowCoordinator.WorkflowAuthority
+  ) -> String {
+    authority.localFullRef.map {
+      String($0.dropFirst("refs/heads/".count))
+    } ?? "detached"
+  }
+
+  private func mapCreateResult(
+    _ result: GitHubCreateExecutionResult
+  ) -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    Self.createDispatchResult(
+      outcome: result.outcome, failure: result.failure,
+      pushSucceeded: result.pushSucceeded,
+      terminationBlocked: result.terminationBlocked,
+      formDisposition: result.formDisposition)
+  }
+
+  static func createDispatchResult(
+    outcome: GitHubMutationOutcome?, failure: GitHubCreateExecutionFailure?,
+    pushSucceeded: Bool = false,
+    terminationBlocked: Bool = false,
+    formDisposition: GitHubCreateFormDisposition
+  ) -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    let classified = outcome ?? (terminationBlocked ? .unresolved : .notApplied)
+    if failure == nil, !terminationBlocked, classified == .applied,
+      formDisposition == .clear
+    {
+      return .init(dispatchResult: .succeeded, outcome: classified)
+    }
+    if case .rejected(let message) = failure, classified == .notApplied {
+      let reason = pushSucceeded ? "The branch was pushed. \(message)" : message
+      return .init(
+        dispatchResult: .unavailable(
+          ActionUnavailable(
+            reason: reason, diagnosticCode: "github_create_rejected")),
+        outcome: classified, diagnosticCode: "github_create_rejected")
+    }
+    if case .metadataUpdateFailed(let message) = failure, classified == .applied {
+      return .init(
+        dispatchResult: .unavailable(
+          ActionUnavailable(
+            reason:
+              "The pull request was created, but GitHub did not apply all metadata. \(message)",
+            diagnosticCode: "github_create_metadata_incomplete")),
+        outcome: classified, diagnosticCode: "github_create_metadata_incomplete")
+    }
+    let code =
+      classified == .unresolved
+      ? "github_create_unresolved"
+      : pushSucceeded ? "github_create_pushed_not_created" : "github_create_not_applied"
+    let reason: String
+    if classified == .unresolved {
+      reason =
+        pushSucceeded
+        ? "The branch was pushed, but pull request creation is unresolved."
+        : "Pull request creation is unresolved."
+    } else {
+      reason =
+        pushSucceeded
+        ? "The branch was pushed, but the pull request was not created."
+        : "The pull request was not created."
+    }
+    return .init(
+      dispatchResult: .unavailable(
+        ActionUnavailable(
+          reason: reason, diagnosticCode: code)),
+      outcome: classified, diagnosticCode: code)
+  }
+
+  private func invalidateCreateValidation(formID: String) {
+    guard var session = createSessions[formID] else { return }
+    session.validation = nil
+    createSessions[formID] = session
+    modalCoordinator.invalidateCreateValidation(formID: formID)
+  }
+
+  private func createUnavailable(
+    _ code: String, outcome: GitHubMutationOutcome = .notApplied
+  ) -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    .init(
+      dispatchResult: .unavailable(
+        ActionUnavailable(
+          reason: "The pull request was not created.", diagnosticCode: code)),
+      outcome: outcome, diagnosticCode: code)
+  }
+
+  private func gitOutput(_ arguments: [String], root: String) async -> String? {
+    let result = await gitRunner.run(
+      GitCommandRequest(
+        repoRoot: root, arguments: arguments, timeout: 5,
+        requestID: GitRequestID(UUID().uuidString)))
+    guard result.didStart, result.exitCode == 0, !result.timedOut,
+      !result.cancelled, !result.stdoutTruncated,
+      let output = String(data: result.stdout, encoding: .utf8)
+    else { return nil }
+    return output.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+}

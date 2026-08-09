@@ -2,6 +2,35 @@ import Foundation
 import GRDB
 import IbudoCore
 
+public enum ActivityEventStoreReclassificationError: Error, Equatable, Sendable {
+  case missingEvent
+  case notGitHubEvent
+}
+
+public struct GitHubActivityEventReclassification: Equatable, Sendable {
+  public let eventID: String
+  public let eventType: String
+  public let severity: ActivityEventSeverity
+  public let status: ActivityEventStatus
+  public let summary: String
+  public let diagnosticCode: String?
+  public let metadata: [String: ActivityMetadataValue]
+
+  public init(
+    eventID: String, eventType: String, severity: ActivityEventSeverity,
+    status: ActivityEventStatus, summary: String, diagnosticCode: String? = nil,
+    metadata: [String: ActivityMetadataValue] = [:]
+  ) {
+    self.eventID = eventID
+    self.eventType = eventType
+    self.severity = severity
+    self.status = status
+    self.summary = summary
+    self.diagnosticCode = diagnosticCode
+    self.metadata = metadata
+  }
+}
+
 public struct ActivityEventStore: Sendable {
   private let database: AppDatabase
   private let redactor: ActivityEventRedactor
@@ -68,6 +97,45 @@ public struct ActivityEventStore: Sendable {
       _ = try Self.prune(now: now, policy: .default, in: db)
 
       return try fetchSurvivorRecords(for: resultIDs, in: db)
+    }
+  }
+
+  public func reclassify(_ update: GitHubActivityEventReclassification) throws
+    -> ActivityEventRecord
+  {
+    try database.queue.write { db in
+      guard
+        let row = try Row.fetchOne(
+          db, sql: "SELECT * FROM activity_events WHERE id = ?", arguments: [update.eventID])
+      else {
+        throw ActivityEventStoreReclassificationError.missingEvent
+      }
+      let existing = try Self.record(from: row).draft
+      guard existing.category == .github else {
+        throw ActivityEventStoreReclassificationError.notGitHubEvent
+      }
+      let draft = try redactor.sanitize(
+        ActivityEventDraft(
+          id: existing.id, occurredAt: existing.occurredAt, category: .github,
+          eventType: update.eventType, severity: update.severity, status: update.status,
+          summary: update.summary, message: existing.message, actionID: existing.actionID,
+          diagnosticCode: update.diagnosticCode, recovery: existing.recovery,
+          durationMS: existing.durationMS, attentionState: existing.attentionState,
+          context: existing.context, metadata: update.metadata, traceID: existing.traceID,
+          spanID: existing.spanID))
+      try db.execute(
+        sql: """
+          UPDATE activity_events
+          SET event_type = ?, severity = ?, status = ?, summary = ?, diagnostic_code = ?,
+              metadata = ?
+          WHERE id = ? AND category = ?
+          """,
+        arguments: [
+          draft.eventType, draft.severity.rawValue, draft.status.rawValue, draft.summary,
+          draft.diagnosticCode, serializeMetadata(draft.metadata), draft.id,
+          ActivityEventCategory.github.rawValue,
+        ])
+      return try Self.record(from: fetchRow(by: draft.id, in: db))
     }
   }
 

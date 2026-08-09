@@ -516,7 +516,13 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
       configureMainMenu: {},
       replyToApplicationShouldTerminate: { allowed in replies.record(allowed) }
     )
-    appDelegate.onApplicationShouldTerminate = { sequence.run() }
+    appDelegate.onApplicationShouldTerminate = {
+      let operation = sequence.run()
+      return Task {
+        await operation.value
+        return true
+      }
+    }
 
     XCTAssertEqual(
       appDelegate.applicationShouldTerminate(NSApplication.shared),
@@ -561,7 +567,13 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
       configureMainMenu: {},
       replyToApplicationShouldTerminate: { allowed in replies.record(allowed) }
     )
-    appDelegate.onApplicationShouldTerminate = { sequence.run() }
+    appDelegate.onApplicationShouldTerminate = {
+      let operation = sequence.run()
+      return Task {
+        await operation.value
+        return true
+      }
+    }
 
     XCTAssertEqual(
       appDelegate.applicationShouldTerminate(NSApplication.shared),

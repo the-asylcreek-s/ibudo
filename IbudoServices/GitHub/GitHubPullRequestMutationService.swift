@@ -1,0 +1,411 @@
+import Foundation
+import IbudoCore
+
+public enum GitHubPullRequestMutationFailure: Equatable, Sendable {
+  case unavailable
+  case confirmationRequired
+  case confirmationInvalid(GitHubConfirmationDecision)
+  case operationExcluded
+  case stalePresentation
+  case commandNotStarted
+  case persistenceFailed
+}
+
+public enum GitHubPullRequestMutationAppliedKind: Equatable, Sendable {
+  case immediate
+  case scheduled
+}
+
+public struct GitHubPullRequestMutationResult: Equatable, Sendable {
+  public let outcome: GitHubMutationOutcome?
+  public let appliedKind: GitHubPullRequestMutationAppliedKind?
+  public let failure: GitHubPullRequestMutationFailure?
+  public let cleanup: GitHubMergeCleanupProgress?
+  public let cleanupSteps: [GitHubMergeCleanupStepResult]
+  public let terminationBlocked: Bool
+
+  init(
+    outcome: GitHubMutationOutcome? = nil,
+    appliedKind: GitHubPullRequestMutationAppliedKind? = nil,
+    failure: GitHubPullRequestMutationFailure? = nil,
+    cleanup: GitHubMergeCleanupProgress? = nil,
+    cleanupSteps: [GitHubMergeCleanupStepResult] = [],
+    terminationBlocked: Bool = false
+  ) {
+    self.outcome = outcome
+    self.appliedKind = appliedKind
+    self.failure = failure
+    self.cleanup = cleanup
+    self.cleanupSteps = cleanupSteps
+    self.terminationBlocked = terminationBlocked
+  }
+}
+
+public actor GitHubPullRequestMutationService {
+  public typealias ReadPresentation =
+    @Sendable (GitHubPullRequestID) async throws -> GitHubPullRequestPresentationIdentity
+  public typealias ReadDetail =
+    @Sendable (GitHubPullRequestID) async throws -> GitHubPullRequestDetail
+  public typealias ReadAuthority =
+    @Sendable (GitHubPullRequestID) async throws -> GitHubPullRequestMergeAuthority
+  public typealias Refresh = @Sendable (GitHubPullRequestID) async -> Void
+  public typealias RunCleanup =
+    @Sendable (GitHubDurableUnresolvedMutation) async -> GitHubMergeCleanupReport
+
+  private let runner: GitHubCommandRunning
+  private let githubService: GitHubService
+  private let coordinator: GitHubOperationCoordinator
+  private let confirmations: GitHubMutationConfirmationAuthority
+  private let readPresentation: ReadPresentation
+  private let readDetail: ReadDetail
+  private let readAuthority: ReadAuthority
+  private let refresh: Refresh
+  private let runCleanup: RunCleanup?
+
+  public init(
+    runner: GitHubCommandRunning, coordinator: GitHubOperationCoordinator,
+    confirmations: GitHubMutationConfirmationAuthority = GitHubMutationConfirmationAuthority(),
+    readPresentation: @escaping ReadPresentation,
+    readDetail: @escaping ReadDetail,
+    readAuthority: @escaping ReadAuthority,
+    refresh: @escaping Refresh = { _ in },
+    runCleanup: RunCleanup? = nil, timeout: TimeInterval = 30
+  ) {
+    self.runner = runner
+    self.githubService = GitHubService(commandRunner: runner, timeout: timeout)
+    self.coordinator = coordinator
+    self.confirmations = confirmations
+    self.readPresentation = readPresentation
+    self.readDetail = readDetail
+    self.readAuthority = readAuthority
+    self.refresh = refresh
+    self.runCleanup = runCleanup
+  }
+
+  public func confirmClose(
+    _ binding: GitHubCloseConfirmationBinding
+  ) async -> GitHubConfirmationID {
+    await confirmations.issue(.close(binding))
+  }
+
+  public func confirmMerge(
+    _ binding: GitHubMergeConfirmationBinding
+  ) async -> GitHubConfirmationID {
+    await confirmations.issue(.merge(binding))
+  }
+
+  public func close(
+    _ binding: GitHubCloseConfirmationBinding, confirmationID: GitHubConfirmationID,
+    localRepositoryRoot: String, operationID: String
+  ) async -> GitHubPullRequestMutationResult {
+    let confirmation = await confirmations.consume(confirmationID, matching: .close(binding))
+    guard confirmation == .authorized else {
+      return .init(failure: .confirmationInvalid(confirmation))
+    }
+    let id = binding.presentation.pullRequestID
+    guard (try? await readPresentation(id)) == binding.presentation else {
+      return .init(failure: .stalePresentation)
+    }
+    guard let detail = try? await readDetail(id),
+      Self.matches(detail.summary, binding.presentation), detail.summary.state == .open
+    else {
+      return .init(failure: .unavailable)
+    }
+    guard
+      let record = try? GitHubDurableUnresolvedMutation(
+        operationID: operationID, kind: .close, target: .pullRequest(id),
+        intendedConsequence: .close), await coordinator.begin(record) == .admitted
+    else { return .init(failure: .operationExcluded) }
+
+    let result = await runner.run(
+      githubService.closeRequest(
+        repository: id.repositoryID, number: id.number,
+        currentDirectory: localRepositoryRoot))
+    guard result.didStart, result.startFailure == nil else {
+      try? await coordinator.completeActive(record, outcome: .notApplied)
+      return .init(failure: .commandNotStarted)
+    }
+    let outcome = await classifyClose(id)
+    let finalized = await finalize(record, outcome: outcome)
+    if outcome != .unresolved { await refresh(id) }
+    return finalized
+  }
+
+  public func merge(
+    _ binding: GitHubMergeConfirmationBinding, confirmationID: GitHubConfirmationID,
+    localRepositoryRoot: String, operationID: String
+  ) async -> GitHubPullRequestMutationResult {
+    let confirmation = await confirmations.consume(confirmationID, matching: .merge(binding))
+    guard confirmation == .authorized else {
+      return .init(failure: .confirmationInvalid(confirmation))
+    }
+    let id = binding.presentation.pullRequestID
+    guard await finalMergeFactsMatch(binding) else {
+      return .init(failure: .stalePresentation)
+    }
+    let hasCleanup = !binding.cleanup.requested.isEmpty
+    let cleanup = hasCleanup ? binding.cleanup : nil
+    let cleanupBindings = hasCleanup ? binding.cleanupBindings : nil
+    guard let head = Self.headIdentity(binding.presentation) else {
+      return .init(failure: .stalePresentation)
+    }
+    guard
+      let authorization = binding.authorization.authority.authorization(
+        selectedMethod: binding.authorization.selectedMethod),
+      let intent = Self.durableMergeIntent(
+        authorization: authorization, consequence: binding.consequence)
+    else { return .init(failure: .operationExcluded) }
+    guard
+      let record = try? GitHubDurableUnresolvedMutation(
+        operationID: operationID, kind: .merge, target: .merge(id, head: head),
+        intendedConsequence: .merge(intent), cleanup: cleanup,
+        cleanupBindings: cleanupBindings), await coordinator.begin(record) == .admitted
+    else { return .init(failure: .operationExcluded) }
+
+    let result = await runner.run(
+      githubService.mergeRequest(
+        repository: id.repositoryID, number: id.number,
+        headObjectID: binding.presentation.headObjectID, authorization: authorization,
+        currentDirectory: localRepositoryRoot))
+    guard result.didStart, result.startFailure == nil else {
+      try? await coordinator.completeActive(record, outcome: .notApplied)
+      return .init(failure: .commandNotStarted)
+    }
+    let classification = await classifyMerge(binding)
+    if classification.outcome == .unresolved {
+      return await finalize(record, outcome: .unresolved)
+    }
+    var cleanupProgress: GitHubMergeCleanupProgress?
+    var cleanupSteps: [GitHubMergeCleanupStepResult] = []
+    if classification.outcome == .applied {
+      await refresh(id)
+      if classification.kind == .immediate, !binding.cleanup.requested.isEmpty {
+        if let report = await runCleanup?(record) {
+          cleanupProgress = report.progress
+          cleanupSteps = report.steps
+        } else {
+          cleanupProgress = binding.cleanup
+        }
+      }
+    } else {
+      await refresh(id)
+    }
+    let finalRecord = cleanupProgress.flatMap { try? record.updatingCleanup($0) } ?? record
+    do {
+      if finalRecord != record {
+        try await coordinator.updateActive(record, as: finalRecord)
+      }
+      try await coordinator.completeActive(finalRecord, outcome: classification.outcome)
+    } catch {
+      return .init(failure: .persistenceFailed, terminationBlocked: true)
+    }
+    return .init(
+      outcome: classification.outcome, appliedKind: classification.kind,
+      cleanup: cleanupProgress, cleanupSteps: cleanupSteps)
+  }
+
+  public func reconcile(_ record: GitHubDurableUnresolvedMutation) async
+    -> GitHubPullRequestMutationResult
+  {
+    let id: GitHubPullRequestID
+    let durableHead: GitHubHeadRefIdentity?
+    switch (record.kind, record.target) {
+    case (.close, .pullRequest(let pullRequestID)):
+      id = pullRequestID
+      durableHead = nil
+    case (.merge, .merge(let pullRequestID, let head)):
+      id = pullRequestID
+      durableHead = head
+    default:
+      return .init(failure: .unavailable)
+    }
+    guard await coordinator.beginReconciliation(record) else {
+      return .init(failure: .operationExcluded, terminationBlocked: true)
+    }
+    let classification:
+      (outcome: GitHubMutationOutcome, kind: GitHubPullRequestMutationAppliedKind?)
+    switch record.intendedConsequence {
+    case .close:
+      classification = (await classifyClose(id), nil)
+    case .merge(let intent):
+      guard let durableHead else {
+        try? await coordinator.completeReconciliation(record, outcome: .unresolved)
+        return .init(outcome: .unresolved, terminationBlocked: true)
+      }
+      classification = await classifyPersistedMerge(
+        id, head: durableHead, intent: intent)
+    case .create:
+      return .init(failure: .unavailable)
+    }
+    guard classification.outcome != .unresolved else {
+      try? await coordinator.completeReconciliation(record, outcome: .unresolved)
+      return .init(outcome: .unresolved, terminationBlocked: true)
+    }
+    var cleanupProgress: GitHubMergeCleanupProgress?
+    var cleanupSteps: [GitHubMergeCleanupStepResult] = []
+    if classification.outcome == .applied, classification.kind == .immediate,
+      record.cleanup?.remaining.isEmpty == false
+    {
+      if let report = await runCleanup?(record) {
+        cleanupProgress = report.progress
+        cleanupSteps = report.steps
+      } else {
+        cleanupProgress = record.cleanup
+      }
+    }
+    let finalRecord = cleanupProgress.flatMap { try? record.updatingCleanup($0) } ?? record
+    do {
+      if finalRecord != record {
+        try await coordinator.updateActive(record, as: finalRecord)
+      }
+      try await coordinator.completeReconciliation(
+        finalRecord, outcome: classification.outcome)
+    } catch {
+      return .init(failure: .persistenceFailed, terminationBlocked: true)
+    }
+    await refresh(id)
+    return .init(
+      outcome: classification.outcome, appliedKind: classification.kind,
+      cleanup: cleanupProgress, cleanupSteps: cleanupSteps)
+  }
+
+  private func finalMergeFactsMatch(_ binding: GitHubMergeConfirmationBinding) async -> Bool {
+    let id = binding.presentation.pullRequestID
+    guard let presentation = try? await readPresentation(id), presentation == binding.presentation,
+      let detail = try? await readDetail(id),
+      Self.matches(detail.summary, binding.presentation), detail.checks == binding.checks,
+      let authority = try? await readAuthority(id), authority == binding.authorization.authority
+    else { return false }
+    return GitHubPullRequestMergePolicy.authorize(
+      detail: detail, authority: authority,
+      selectedMethod: binding.authorization.selectedMethod,
+      consequence: binding.consequence) == binding.authorization
+  }
+
+  private static func matches(
+    _ summary: GitHubPullRequestSummary,
+    _ presentation: GitHubPullRequestPresentationIdentity
+  ) -> Bool {
+    summary.id == presentation.pullRequestID && summary.title == presentation.title
+      && summary.baseRefName == presentation.baseRefName
+      && summary.headRefName == presentation.headRefName
+      && summary.headRepositoryID == presentation.headRepositoryID
+      && summary.headObjectID == presentation.headObjectID
+  }
+
+  private func classifyClose(_ id: GitHubPullRequestID) async -> GitHubMutationOutcome {
+    guard let detail = try? await readDetail(id) else { return .unresolved }
+    return detail.summary.state == .closed ? .applied : .notApplied
+  }
+
+  private func classifyMerge(_ binding: GitHubMergeConfirmationBinding) async
+    -> (outcome: GitHubMutationOutcome, kind: GitHubPullRequestMutationAppliedKind?)
+  {
+    let id = binding.presentation.pullRequestID
+    guard let detail = try? await readDetail(id) else { return (.unresolved, nil) }
+    guard Self.matchesHead(detail.summary, binding.presentation) else {
+      return (.notApplied, nil)
+    }
+    if detail.summary.state == .merged { return (.applied, .immediate) }
+    guard detail.summary.state == .open || detail.summary.state == .closed else {
+      return (.unresolved, nil)
+    }
+    guard binding.consequence == .deferred, detail.summary.state == .open else {
+      return (.notApplied, nil)
+    }
+    guard
+      case .queueRequired(let confirmedMethod, _, _, _) =
+        binding.authorization.authority.mode
+    else { return (.notApplied, nil) }
+    guard let authority = try? await readAuthority(id) else { return (.unresolved, nil) }
+    return Self.classifyScheduledMerge(authority, confirmedMethod: confirmedMethod)
+  }
+
+  private func classifyPersistedMerge(
+    _ id: GitHubPullRequestID, head: GitHubHeadRefIdentity,
+    intent: GitHubDurableMergeIntent
+  ) async -> (outcome: GitHubMutationOutcome, kind: GitHubPullRequestMutationAppliedKind?) {
+    guard let detail = try? await readDetail(id) else { return (.unresolved, nil) }
+    guard Self.matchesHead(detail.summary, head) else { return (.notApplied, nil) }
+    if detail.summary.state == .merged { return (.applied, .immediate) }
+    guard detail.summary.state == .open || detail.summary.state == .closed else {
+      return (.unresolved, nil)
+    }
+    guard case .deferred(let confirmedMethod) = intent, detail.summary.state == .open else {
+      return (.notApplied, nil)
+    }
+    guard let authority = try? await readAuthority(id) else { return (.unresolved, nil) }
+    return Self.classifyScheduledMerge(authority, confirmedMethod: confirmedMethod)
+  }
+
+  private static func durableMergeIntent(
+    authorization: GitHubMergeAuthorization, consequence: GitHubMergeConsequence
+  ) -> GitHubDurableMergeIntent? {
+    switch (authorization, consequence) {
+    case (.ordinary, .immediate): .immediate
+    case (.queueRequired(let method), .deferred): .deferred(method: method)
+    default: nil
+    }
+  }
+
+  private static func classifyScheduledMerge(
+    _ authority: GitHubPullRequestMergeAuthority, confirmedMethod: GitHubMergeMethod
+  ) -> (outcome: GitHubMutationOutcome, kind: GitHubPullRequestMutationAppliedKind?) {
+    guard
+      case .queueRequired(let method, let capability, let entry, let autoMerge) =
+        authority.mode
+    else { return (.notApplied, nil) }
+    guard method == confirmedMethod else { return (.notApplied, nil) }
+    switch capability {
+    case .alreadyQueued:
+      guard entry?.status != .unknown,
+        entry != nil || autoMerge?.method == confirmedMethod
+      else { return (.unresolved, nil) }
+      return (.applied, .scheduled)
+    case .canEnqueue:
+      return (.notApplied, nil)
+    case .unavailable, .unknown:
+      return (.unresolved, nil)
+    }
+  }
+
+  private static func headIdentity(
+    _ presentation: GitHubPullRequestPresentationIdentity
+  ) -> GitHubHeadRefIdentity? {
+    guard let repositoryID = presentation.headRepositoryID else { return nil }
+    return try? GitHubHeadRefIdentity(
+      repositoryID: repositoryID, fullRef: "refs/heads/\(presentation.headRefName)",
+      objectID: presentation.headObjectID)
+  }
+
+  private static func matchesHead(
+    _ summary: GitHubPullRequestSummary,
+    _ presentation: GitHubPullRequestPresentationIdentity
+  ) -> Bool {
+    guard let expected = headIdentity(presentation) else { return false }
+    return matchesHead(summary, expected)
+  }
+
+  private static func matchesHead(
+    _ summary: GitHubPullRequestSummary, _ expected: GitHubHeadRefIdentity
+  ) -> Bool {
+    summary.headRepositoryID == expected.repositoryID
+      && "refs/heads/\(summary.headRefName)" == expected.fullRef
+      && summary.headObjectID == expected.objectID
+  }
+
+  private func finalize(
+    _ record: GitHubDurableUnresolvedMutation, outcome: GitHubMutationOutcome
+  ) async -> GitHubPullRequestMutationResult {
+    do {
+      if outcome == .unresolved {
+        try await coordinator.markUnresolved(record)
+      } else {
+        try await coordinator.completeActive(record, outcome: outcome)
+      }
+      return .init(outcome: outcome, terminationBlocked: outcome == .unresolved)
+    } catch {
+      return .init(failure: .persistenceFailed, terminationBlocked: true)
+    }
+  }
+}

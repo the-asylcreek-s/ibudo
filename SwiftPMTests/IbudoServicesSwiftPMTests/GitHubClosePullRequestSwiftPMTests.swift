@@ -1,0 +1,105 @@
+import Foundation
+import IbudoCore
+import IbudoServices
+import Testing
+
+@Suite("GitHubClosePullRequestSwiftPMTests")
+struct GitHubClosePullRequestSwiftPMTests {
+  @Test
+  func closeRequestUsesExactTargetWithoutCommentOrDeleteFlags() throws {
+    let fixture = try GitHubMutationFixture()
+    let request = GitHubService(commandRunner: RecordingGitHubRunner([])).closeRequest(
+      repository: fixture.repository, number: 7, currentDirectory: "/repo")
+    #expect(request.arguments == ["pr", "close", "7", "--repo", "acme/widgets"])
+    #expect(!request.arguments.contains(where: { $0.contains("comment") || $0.contains("delete") }))
+  }
+
+  @Test
+  func startedCloseUsesAuthoritativeClosedReadback() async throws {
+    let fixture = try GitHubMutationFixture()
+    let open = GitHubPullRequestDetail(
+      summary: try fixture.summary(), checks: GitHubCheckSummary(counts: try GitHubCheckCounts()))
+    let closed = GitHubPullRequestDetail(
+      summary: try fixture.summary(state: .closed),
+      checks: GitHubCheckSummary(counts: try GitHubCheckCounts()))
+    let details = GitHubDetailSequence([open, closed])
+    let runner = RecordingGitHubRunner([.failure(exitCode: 1)])
+    let coordinator = GitHubOperationCoordinator(
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    try await coordinator.restoreUnresolved()
+    let presentation = try fixture.presentation()
+    let service = GitHubPullRequestMutationService(
+      runner: runner, coordinator: coordinator, readPresentation: { _ in presentation },
+      readDetail: { try await details.next($0) },
+      readAuthority: { _ in throw GitHubServiceError.mergeQueueAuthorityUnavailable })
+    let binding = GitHubCloseConfirmationBinding(presentation: presentation)
+    let confirmation = await service.confirmClose(binding)
+    let result = await service.close(
+      binding, confirmationID: confirmation, localRepositoryRoot: "/repo",
+      operationID: "close-7")
+
+    #expect(result.outcome == .applied)
+    #expect(await coordinator.ownership(for: fixture.repository) == nil)
+  }
+
+  @Test(arguments: [
+    GitHubCommandResult.success(),
+    .failure(exitCode: 1),
+    .failure(exitCode: 1, timedOut: true),
+    .failure(exitCode: 1, cancelled: true),
+    .failure(exitCode: -1),
+  ])
+  func everyStartedCloseResultUsesClosedReadback(_ commandResult: GitHubCommandResult)
+    async throws
+  {
+    let fixture = try GitHubMutationFixture()
+    let open = try fixture.detail(checkStatus: .noChecks)
+    let closed = try fixture.detail(state: .closed, checkStatus: .noChecks)
+    let details = GitHubDetailSequence([open, closed])
+    let runner = RecordingGitHubRunner([commandResult])
+    let coordinator = GitHubOperationCoordinator(
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    try await coordinator.restoreUnresolved()
+    let presentation = try fixture.presentation()
+    let service = GitHubPullRequestMutationService(
+      runner: runner, coordinator: coordinator, readPresentation: { _ in presentation },
+      readDetail: { try await details.next($0) },
+      readAuthority: { _ in throw GitHubServiceError.mergeQueueAuthorityUnavailable })
+    let binding = GitHubCloseConfirmationBinding(presentation: presentation)
+    let token = await service.confirmClose(binding)
+    #expect(await service.close(
+      binding, confirmationID: token, localRepositoryRoot: "/repo",
+      operationID: UUID().uuidString).outcome == .applied)
+  }
+
+  @Test
+  func closeRejectsCrossReadPresentationDriftAndConsumesConfirmation() async throws {
+    let fixture = try GitHubMutationFixture()
+    let presentation = try fixture.presentation()
+    let original = try fixture.summary()
+    let drifted = try GitHubPullRequestSummary(
+      id: original.id, title: "Changed title", state: original.state,
+      isDraft: original.isDraft, baseRefName: original.baseRefName,
+      headRefName: original.headRefName, headObjectID: original.headObjectID,
+      headRepositoryID: original.headRepositoryID, crossRepository: original.crossRepository,
+      mergeability: original.mergeability, mergeState: original.mergeState,
+      url: original.url, updatedAt: original.updatedAt)
+    let runner = RecordingGitHubRunner([])
+    let coordinator = GitHubOperationCoordinator(
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    try await coordinator.restoreUnresolved()
+    let service = GitHubPullRequestMutationService(
+      runner: runner, coordinator: coordinator, readPresentation: { _ in presentation },
+      readDetail: { _ in GitHubPullRequestDetail(
+        summary: drifted, checks: GitHubCheckSummary(counts: try GitHubCheckCounts())) },
+      readAuthority: { _ in throw GitHubServiceError.mergeQueueAuthorityUnavailable })
+    let binding = GitHubCloseConfirmationBinding(presentation: presentation)
+    let token = await service.confirmClose(binding)
+    #expect(await service.close(
+      binding, confirmationID: token, localRepositoryRoot: "/repo",
+      operationID: "close-drift").failure == .unavailable)
+    #expect(await service.close(
+      binding, confirmationID: token, localRepositoryRoot: "/repo",
+      operationID: "close-replay").failure == .confirmationInvalid(.replayed))
+  }
+}

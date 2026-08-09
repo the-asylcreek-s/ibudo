@@ -199,13 +199,12 @@ import SwiftUI
     }
 
     @ViewBuilder
-    fileprivate func viewMenuCommands(availabilityRevision: Int) -> some View {
+    fileprivate func viewMenuCommands(availabilityRevision _: Int) -> some View {
       let availability = Self.viewMenuAvailabilitySnapshot(
         items: AppShellViewMenuDescriptor.paneOperations,
         runtime: runtime?.commandRoutingRuntime,
         currentActionContext: AppShellRouteContextProvider.currentActionContext
       )
-      let _ = availabilityRevision
       ForEach(
         Array(AppShellViewMenuDescriptor.sections.enumerated()),
         id: \.element.title

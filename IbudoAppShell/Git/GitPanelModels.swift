@@ -36,6 +36,7 @@ struct GitPanelModel: Equatable, Sendable {
   let isStashOperationPending: Bool
   let prTitle: String?
   let prStateTitle: String?
+  let pullRequests: GitPanelPullRequestModel?
   let inlineFailure: GitPanelInlineFailure?
   let stashInlineNotification: GitPanelInlineFailure?
   let branchInlineNotification: GitPanelInlineFailure?
@@ -90,6 +91,7 @@ struct GitPanelModel: Equatable, Sendable {
       && lhs.isStashOperationPending == rhs.isStashOperationPending
       && lhs.prTitle == rhs.prTitle
       && lhs.prStateTitle == rhs.prStateTitle
+      && lhs.pullRequests == rhs.pullRequests
       && lhs.showsCommitControls == rhs.showsCommitControls
       && lhs.branchTitle == rhs.branchTitle
       && lhs.aheadCount == rhs.aheadCount
@@ -108,6 +110,7 @@ struct GitPanelModel: Equatable, Sendable {
       GitFocusedRepoUnavailableState(reason: .noTerminalContext)
     ),
     transient: GitPanelTransientState = GitPanelTransientState(),
+    pullRequestsProjection: GitPanelPullRequestsProjection? = nil,
     sectionCache: GitPanelSectionProjectionCache? = nil,
     now: Date = .now
   ) {
@@ -154,6 +157,7 @@ struct GitPanelModel: Equatable, Sendable {
       createStashOptions = []
       prTitle = nil
       prStateTitle = nil
+      pullRequests = nil
       showsCommitControls = false
     case .resolved(let context):
       let resolved = Self.resolvedContent(
@@ -179,6 +183,11 @@ struct GitPanelModel: Equatable, Sendable {
       createStashOptions = resolved.createStashOptions
       prTitle = "Create PR"
       prStateTitle = "Unavailable"
+      pullRequests = (pullRequestsProjection ?? transient.pullRequestsProjection).map {
+        GitPanelPullRequestModel(
+          projection: $0,
+          isAttached: context.snapshot?.branch.isDetached != true)
+      }
       showsCommitControls = resolved.showsCommitControls
       let snapshot = context.snapshot
       headerBranchTitle = Self.displayBranchTitle(snapshot?.branch)
@@ -219,6 +228,11 @@ struct GitPanelModel: Equatable, Sendable {
       createStashOptions = resolved.createStashOptions
       prTitle = "Create PR"
       prStateTitle = "Unavailable"
+      pullRequests = (pullRequestsProjection ?? transient.pullRequestsProjection).map {
+        GitPanelPullRequestModel(
+          projection: $0,
+          isAttached: context.snapshot?.branch.isDetached != true)
+      }
       showsCommitControls = resolved.showsCommitControls
       let snapshot = context.snapshot
       headerBranchTitle = Self.displayBranchTitle(snapshot?.branch)
@@ -254,6 +268,7 @@ struct GitPanelModel: Equatable, Sendable {
       createStashOptions = []
       prTitle = nil
       prStateTitle = nil
+      pullRequests = nil
       showsCommitControls = false
     }
     branchTitle = headerBranchTitle
@@ -292,6 +307,20 @@ struct GitPanelModel: Equatable, Sendable {
         [$0.selector, $0.subject, $0.branch, $0.relativeTime, $0.absoluteTime].compactMap { $0 }
       })
     text.append(contentsOf: [prTitle, prStateTitle].compactMap { $0 })
+    if let pullRequests {
+      text.append(
+        contentsOf: [
+          pullRequests.statusMessage, pullRequests.currentMessage,
+          pullRequests.listMessage, pullRequests.operationMessage,
+        ].compactMap { $0 })
+      text.append(
+        contentsOf: pullRequests.rows.flatMap {
+          [
+            $0.numberTitle, $0.title, $0.stateTitle, $0.baseTitle, $0.headTitle,
+            $0.mergeabilityTitle, $0.checkStatusTitle, $0.checkCountsTitle,
+          ].compactMap { $0 }
+        })
+    }
     if let inlineFailure {
       text.append(inlineFailure.message)
       text.append(inlineFailure.recovery)

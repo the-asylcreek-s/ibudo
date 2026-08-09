@@ -1,0 +1,34 @@
+import IbudoCore
+import IbudoServices
+
+struct GitFocusedRepoGitHubProjection {
+  var repository: GitHubRepositoryModel?
+  var repositoryTargetID: String?
+  var currentPullRequestTargetID: String?
+  var pullRequestTargetIDs: [GitHubPullRequestID: String] = [:]
+  var operationOwnership: GitHubOperationOwnership?
+  var requiresRemoteSelection = false
+  var supportsCurrentBranchFilter = false
+  var accessFailure: GitHubFailureClass?
+}
+
+extension GitFocusedRepoRuntimeModel {
+  func projectGitHub(
+    repository: GitHubRepositoryModel?, repositoryTargetID: String?,
+    currentPullRequestTargetID: String?,
+    pullRequestTargetIDs: [GitHubPullRequestID: String],
+    operationOwnership: GitHubOperationOwnership?, requiresRemoteSelection: Bool = false,
+    supportsCurrentBranchFilter: Bool = false,
+    accessFailure: GitHubFailureClass? = nil
+  ) {
+    gitHubProjection = GitFocusedRepoGitHubProjection(
+      repository: repository, repositoryTargetID: repositoryTargetID,
+      currentPullRequestTargetID: currentPullRequestTargetID,
+      pullRequestTargetIDs: pullRequestTargetIDs,
+      operationOwnership: operationOwnership,
+      requiresRemoteSelection: requiresRemoteSelection,
+      supportsCurrentBranchFilter: supportsCurrentBranchFilter,
+      accessFailure: accessFailure)
+    panelPresentationRevision += 1
+  }
+}

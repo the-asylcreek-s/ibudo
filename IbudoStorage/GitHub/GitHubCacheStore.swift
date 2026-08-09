@@ -1,0 +1,249 @@
+import Foundation
+import GRDB
+import IbudoCore
+
+public enum GitHubCacheStoreError: Error, Equatable, Sendable {
+  case corruptUnresolvedRecord(String)
+}
+
+public enum GitHubCacheQueryKey: Equatable, Hashable, Sendable {
+  case binding(localRepositoryRoot: String)
+  case currentBinding(localRepositoryRoot: String)
+  case repository(localRepositoryRoot: String, repositoryID: GitHubRepositoryID)
+  case current(localRepositoryRoot: String, identity: GitHubCurrentBranchQueryIdentity)
+  case list(
+    localRepositoryRoot: String, repositoryID: GitHubRepositoryID,
+    selection: GitHubPullRequestListSelection)
+
+  public var storageKey: String {
+    switch self {
+    case .binding(let root):
+      return Self.join("binding", GitRepositoryPath.canonicalRoot(root))
+    case .currentBinding(let root):
+      return Self.join("current-binding", GitRepositoryPath.canonicalRoot(root))
+    case .repository(let root, let repositoryID):
+      return Self.join(
+        "repository", GitRepositoryPath.canonicalRoot(root), repositoryID.host,
+        repositoryID.nameWithOwner)
+    case .current(let root, let identity):
+      return Self.join(
+        "current", GitRepositoryPath.canonicalRoot(root), identity.repositoryID.host,
+        identity.repositoryID.nameWithOwner,
+        identity.localFullRef, identity.localHeadObjectID.rawValue, identity.head.repositoryID.host,
+        identity.head.repositoryID.nameWithOwner, identity.head.fullRef,
+        identity.head.objectID?.rawValue ?? "missing")
+    case .list(let root, let repositoryID, let selection):
+      var components = [
+        GitRepositoryPath.canonicalRoot(root), repositoryID.host,
+        repositoryID.nameWithOwner, selection.filter.rawValue,
+      ]
+      if let currentBranch = selection.currentBranch {
+        components += [
+          "current-branch", currentBranch.localFullRef,
+          currentBranch.localHeadObjectID.rawValue, currentBranch.headFullRef,
+          currentBranch.headObjectID.rawValue,
+        ]
+      }
+      return Self.join("list", components)
+    }
+  }
+
+  private static func join(_ namespace: String, _ components: String...) -> String {
+    let encoded = components.map {
+      Data($0.utf8).base64EncodedString()
+    }
+    return (["github", "query", "v1", namespace] + encoded).joined(separator: ":")
+  }
+
+  private static func join(_ namespace: String, _ components: [String]) -> String {
+    let encoded = components.map { Data($0.utf8).base64EncodedString() }
+    return (["github", "query", "v1", namespace] + encoded).joined(separator: ":")
+  }
+}
+
+public struct GitHubCachedQuery<Value: Sendable>: Sendable {
+  public let value: Value
+  public let freshness: GitHubDataFreshness
+  public let updatedAt: Date
+  public let expiresAt: Date
+
+  public init(
+    value: Value, freshness: GitHubDataFreshness, updatedAt: Date, expiresAt: Date
+  ) {
+    self.value = value
+    self.freshness = freshness
+    self.updatedAt = updatedAt
+    self.expiresAt = expiresAt
+  }
+}
+
+public struct GitHubCacheStore: Sendable {
+  public typealias Clock = @Sendable () -> Date
+
+  private static let queryVersion = 1
+  private static let unresolvedVersion = 1
+  private static let unresolvedPrefix = "github:unresolved:v1:"
+  private static let unresolvedExpiration = "9999-12-31T23:59:59.000Z"
+
+  private let database: AppDatabase
+  private let ttl: TimeInterval
+  private let clock: Clock
+
+  public init(
+    database: AppDatabase, ttl: TimeInterval,
+    clock: @escaping Clock = { Date() }
+  ) {
+    self.database = database
+    self.ttl = max(0, ttl)
+    self.clock = clock
+  }
+
+  public func saveQuery<Value: Codable & Sendable>(
+    _ value: Value, for key: GitHubCacheQueryKey
+  ) throws {
+    let now = clock()
+    let payload = try Self.encoder().encode(Envelope(version: Self.queryVersion, payload: value))
+    try write(
+      key: key.storageKey, payload: payload,
+      expiresAt: Self.timestamp(now.addingTimeInterval(ttl)), updatedAt: Self.timestamp(now))
+  }
+
+  public func loadQuery<Value: Codable & Sendable>(
+    _ type: Value.Type, for key: GitHubCacheQueryKey
+  ) throws -> GitHubCachedQuery<Value>? {
+    guard let row = try row(key: key.storageKey) else { return nil }
+    do {
+      let envelope = try Self.decoder().decode(Envelope<Value>.self, from: row.payload)
+      guard envelope.version == Self.queryVersion else { throw InvalidEnvelope.version }
+      let expiresAt = try Self.date(row.expiresAt)
+      let updatedAt = try Self.date(row.updatedAt)
+      return GitHubCachedQuery(
+        value: envelope.payload, freshness: expiresAt <= clock() ? .stale : .fresh,
+        updatedAt: updatedAt, expiresAt: expiresAt)
+    } catch {
+      try delete(key: key.storageKey)
+      return nil
+    }
+  }
+
+  public func saveUnresolved(_ record: GitHubDurableUnresolvedMutation) throws {
+    let now = clock()
+    let payload = try Self.encoder().encode(
+      Envelope(version: Self.unresolvedVersion, payload: record))
+    try write(
+      key: Self.unresolvedKey(record.repositoryID), payload: payload,
+      expiresAt: Self.unresolvedExpiration, updatedAt: Self.timestamp(now))
+  }
+
+  public func loadUnresolved() throws -> [GitHubDurableUnresolvedMutation] {
+    let rows: [StoredRow] = try database.queue.read { db in
+      try Row.fetchAll(
+        db,
+        sql: """
+          SELECT cache_key, payload, expires_at, updated_at
+          FROM github_cache
+          WHERE cache_key LIKE ?
+          ORDER BY cache_key ASC
+          """,
+        arguments: ["\(Self.unresolvedPrefix)%"]
+      ).map(Self.storedRow)
+    }
+    return try rows.map { row in
+      do {
+        let envelope = try Self.decoder().decode(
+          Envelope<GitHubDurableUnresolvedMutation>.self, from: row.payload)
+        guard envelope.version == Self.unresolvedVersion,
+          row.cacheKey == Self.unresolvedKey(envelope.payload.repositoryID)
+        else { throw InvalidEnvelope.version }
+        return envelope.payload
+      } catch {
+        throw GitHubCacheStoreError.corruptUnresolvedRecord(row.cacheKey)
+      }
+    }
+  }
+
+  public func deleteUnresolved(repositoryID: GitHubRepositoryID) throws {
+    try delete(key: Self.unresolvedKey(repositoryID))
+  }
+
+  private func row(key: String) throws -> StoredRow? {
+    try database.queue.read { db in
+      try Row.fetchOne(
+        db,
+        sql: """
+          SELECT cache_key, payload, expires_at, updated_at
+          FROM github_cache WHERE cache_key = ?
+          """,
+        arguments: [key]
+      ).map(Self.storedRow)
+    }
+  }
+
+  private func write(key: String, payload: Data, expiresAt: String, updatedAt: String) throws {
+    guard let payload = String(data: payload, encoding: .utf8) else {
+      throw InvalidEnvelope.encoding
+    }
+    try database.queue.write { db in
+      try db.execute(
+        sql: """
+          INSERT INTO github_cache (cache_key, payload, expires_at, updated_at)
+          VALUES (?, ?, ?, ?)
+          ON CONFLICT(cache_key) DO UPDATE SET
+            payload = excluded.payload,
+            expires_at = excluded.expires_at,
+            updated_at = excluded.updated_at
+          """,
+        arguments: [key, payload, expiresAt, updatedAt])
+    }
+  }
+
+  private func delete(key: String) throws {
+    try database.queue.write { db in
+      try db.execute(sql: "DELETE FROM github_cache WHERE cache_key = ?", arguments: [key])
+    }
+  }
+
+  private static func unresolvedKey(_ repositoryID: GitHubRepositoryID) -> String {
+    "\(unresolvedPrefix)\(repositoryID.repositorySelector)"
+  }
+
+  private static func storedRow(_ row: Row) -> StoredRow {
+    StoredRow(
+      cacheKey: row["cache_key"], payload: Data((row["payload"] as String).utf8),
+      expiresAt: row["expires_at"], updatedAt: row["updated_at"])
+  }
+
+  private static func timestamp(_ date: Date) -> String { formatter().string(from: date) }
+
+  private static func date(_ value: String) throws -> Date {
+    guard let value = formatter().date(from: value) else { throw InvalidEnvelope.timestamp }
+    return value
+  }
+
+  private static func formatter() -> ISO8601DateFormatter {
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return formatter
+  }
+
+  private static func encoder() -> JSONEncoder { JSONEncoder() }
+  private static func decoder() -> JSONDecoder { JSONDecoder() }
+}
+
+private struct Envelope<Value: Codable>: Codable {
+  let version: Int
+  let payload: Value
+}
+
+private struct StoredRow {
+  let cacheKey: String
+  let payload: Data
+  let expiresAt: String
+  let updatedAt: String
+}
+
+private enum InvalidEnvelope: Error {
+  case version
+  case encoding
+  case timestamp
+}

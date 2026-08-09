@@ -120,10 +120,19 @@ public protocol GitCommandRunning: Sendable {
   func run(_ request: GitCommandRequest) async -> GitCommandResult
 }
 
+public enum GitProcessStandardInput: Sendable, Equatable {
+  case inherit
+  case closed
+  case data(Data)
+}
+
 public struct GitProcessInvocation: Sendable, Equatable {
   public let executableURL: URL
+  public let executableDisplayName: String
   public let arguments: [String]
   public let environment: [String: String]
+  public let currentDirectoryURL: URL?
+  public let standardInput: GitProcessStandardInput
   public let timeout: TimeInterval
   public let terminationGraceInterval: TimeInterval
   public let stdoutLimit: Int
@@ -131,16 +140,22 @@ public struct GitProcessInvocation: Sendable, Equatable {
 
   public init(
     executableURL: URL,
+    executableDisplayName: String = "git",
     arguments: [String],
     environment: [String: String],
+    currentDirectoryURL: URL? = nil,
+    standardInput: GitProcessStandardInput = .inherit,
     timeout: TimeInterval,
     terminationGraceInterval: TimeInterval = 0.5,
     stdoutLimit: Int,
     stderrLimit: Int
   ) {
     self.executableURL = executableURL
+    self.executableDisplayName = executableDisplayName
     self.arguments = arguments
     self.environment = environment
+    self.currentDirectoryURL = currentDirectoryURL
+    self.standardInput = standardInput
     self.timeout = timeout
     self.terminationGraceInterval = terminationGraceInterval
     self.stdoutLimit = stdoutLimit
@@ -298,7 +313,7 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
     guard FileManager.default.isExecutableFile(atPath: invocation.executableURL.path) else {
       return GitProcessExecutionResult(
         stdout: Data(),
-        stderr: Data("git executable is unavailable".utf8),
+        stderr: Data("\(invocation.executableDisplayName) executable is unavailable".utf8),
         exitCode: 127,
         timedOut: false,
         didStart: false
@@ -309,6 +324,22 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
     process.executableURL = invocation.executableURL
     process.arguments = invocation.arguments
     process.environment = invocation.environment
+    process.currentDirectoryURL = invocation.currentDirectoryURL
+    let inputPipe: Pipe?
+    let inputWriter: GitInputWriter?
+    switch invocation.standardInput {
+    case .inherit:
+      inputPipe = nil
+      inputWriter = nil
+    case .closed:
+      inputPipe = Pipe()
+      inputWriter = nil
+      process.standardInput = inputPipe
+    case .data(let input):
+      inputPipe = Pipe()
+      inputWriter = inputPipe.map { GitInputWriter(data: input, handle: $0.fileHandleForWriting) }
+      process.standardInput = inputPipe
+    }
     let stdoutPipe = Pipe()
     let stderrPipe = Pipe()
     process.standardOutput = stdoutPipe
@@ -326,10 +357,12 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
       try process.run()
       processBox.set(process)
       outputDrains.start()
+      inputWriter?.start()
+      if inputWriter == nil { inputPipe?.fileHandleForWriting.closeFile() }
     } catch {
       return GitProcessExecutionResult(
         stdout: Data(),
-        stderr: Data("git process failed to start".utf8),
+        stderr: Data("\(invocation.executableDisplayName) process failed to start".utf8),
         exitCode: 127,
         timedOut: false,
         didStart: false
@@ -343,6 +376,7 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
 
     if process.isRunning {
       terminate(process, graceInterval: invocation.terminationGraceInterval)
+      inputWriter?.finish()
       let output = outputDrains.finish()
       return GitProcessExecutionResult(
         stdout: output.stdout.data,
@@ -355,6 +389,7 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
       )
     }
 
+    inputWriter?.finish()
     let output = outputDrains.finish()
     return GitProcessExecutionResult(
       stdout: output.stdout.data,
@@ -380,6 +415,32 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
     while process.isRunning && Date() < deadline {
       Thread.sleep(forTimeInterval: 0.01)
     }
+  }
+}
+
+private final class GitInputWriter: @unchecked Sendable {
+  private let data: Data
+  private let handle: FileHandle
+  private let group = DispatchGroup()
+  private let queue = DispatchQueue(label: "ibudo.git.input-writer")
+
+  init(data: Data, handle: FileHandle) {
+    self.data = data
+    self.handle = handle
+    _ = fcntl(handle.fileDescriptor, F_SETNOSIGPIPE, 1)
+  }
+
+  func start() {
+    group.enter()
+    queue.async {
+      try? self.handle.write(contentsOf: self.data)
+      try? self.handle.close()
+      self.group.leave()
+    }
+  }
+
+  func finish() {
+    _ = group.wait(timeout: .now() + 1)
   }
 }
 

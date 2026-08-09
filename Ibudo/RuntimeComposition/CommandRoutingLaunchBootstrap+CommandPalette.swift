@@ -415,6 +415,7 @@ extension CommandRoutingLaunchBootstrap {
         + SSHProfileRootSearchSource(profiles: inputs.sshProfilesProvider()).rows(
           context: searchContext)
         + branchRows(capturedContext: capturedContext, searchContext: searchContext)
+        + githubRows(capturedContext: capturedContext, searchContext: searchContext)
     }
 
     private func rootSearchContext(_ capturedContext: ActionContextSnapshot) -> RootSearchContext {
@@ -457,6 +458,23 @@ extension CommandRoutingLaunchBootstrap {
             request,
             context: context
           )
+        }
+      ).rows(context: searchContext)
+    }
+
+    private func githubRows(
+      capturedContext: ActionContextSnapshot,
+      searchContext: RootSearchContext
+    ) -> [RootSearchRow] {
+      guard searchContext.activeContexts.contains(.gitPanel),
+        let projection = inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore
+          .currentActionGitHubProjection(context: capturedContext)
+      else { return [] }
+      return GitHubActionRootSearchSource(
+        repositoryTargetID: projection.repositoryTargetID,
+        currentPullRequestTargetID: projection.currentPullRequestTargetID,
+        availability: { request, context in
+          trace.commandRoutingRuntime.dispatcher.availability(request, context: context)
         }
       ).rows(context: searchContext)
     }
