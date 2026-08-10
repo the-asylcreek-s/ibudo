@@ -29,4 +29,4 @@ This index links to the individual architecture decision records agreed during t
 - [Leader Key Shortcut Sequences](architecture-decisions/25-leader-key-shortcut-sequences.md)
 - [User-Managed Workspaces](architecture-decisions/26-user-managed-workspaces.md)
 - [Terminal Tool Context And Capabilities](architecture-decisions/27-terminal-tool-context-and-capabilities.md)
-- [Tool Pane Navigation And Local Integration Endpoint](architecture-decisions/28-tool-pane-navigation-and-local-integration-endpoint.md)
+- [Tool-Owned Navigation And Local Integration Endpoint](architecture-decisions/28-tool-pane-navigation-and-local-integration-endpoint.md)

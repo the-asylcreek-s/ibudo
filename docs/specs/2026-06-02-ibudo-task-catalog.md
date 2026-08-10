@@ -398,15 +398,17 @@ Shortcut conflicts are detected before saving and explain the overlapping contex
 Rejected shortcut recordings keep capture active and preserve the previous keymap.
 Command palette rows and local hint surfaces display resolved user shortcuts.
 Tests cover conflict reporting, disable/restore behavior, recorder rejection, and resolved shortcut labels.
-Remote tool bridge shortcuts are available only for the owning live SSH connection and tool generation.
+Non-directional remote tool bridge shortcuts are available only for the owning live
+SSH connection and tool generation.
 ```
 
 Unblocks: settings-keymaps.04
 
 Reference notes: This task builds on command routing and palette metadata. Remote
 bridge action descriptors arrive with terminal-context.06 and remain unavailable
-outside their registered SSH generation. This task should not add file watchers,
-terminal config refresh, global hotkeys, key sequences, or base keymap presets.
+outside their registered SSH generation. They expose explicit context and tool
+actions, not directional movement. This task should not add file watchers, terminal
+config refresh, global hotkeys, key sequences, or base keymap presets.
 
 ### command-system.04: Ibudo CLI And Control Contract
 
@@ -1405,7 +1407,8 @@ Exit criteria / evidence:
 ```text
 The endpoint accepts local helper requests without requiring the public CLI command set.
 Requests can identify source tool, workspace/window/pane context, and optional tool instance identity.
-Focus and safe action requests route through the ActionRegistry and existing pane operation paths.
+Explicit `pane.focus` and safe action requests route through the ActionRegistry and existing pane operation paths.
+Directional `pane.focus_*` actions remain internal to Ibudo and absent from endpoint discovery and helper allowlists.
 Stale, unauthorized, malformed, and unavailable-app requests return stable error codes.
 Endpoint unavailability does not break normal terminal, tmux, or nvim behavior.
 ```
@@ -1448,7 +1451,8 @@ Size: L
 Technical risk: high
 UX risk: medium
 
-Purpose: Detect tmux in terminal-like panes, read active tmux session/window/pane context, and expose safe tmux navigation actions through Ibudo.
+Purpose: Detect tmux in terminal-like panes, read active tmux session/window/pane
+context, and expose explicit tmux session/window/pane selection actions through Ibudo.
 
 Explicit prerequisites: Resolved terminal context snapshot and command palette foundation.
 
@@ -1466,7 +1470,9 @@ tmux command failures and missing tmux state degrade explicitly without breaking
 
 Unblocks: terminal-context.05, terminal-context.06
 
-Reference notes: ADR 27 keeps baseline tmux context as direct tmux queries. ADR 28 leaves helper-based edge navigation to the later navigation task.
+Reference notes: ADR 27 keeps baseline tmux context as direct tmux queries. ADR 28
+keeps directional movement tool-owned; these are explicit palette selection actions,
+not pane-edge movement.
 
 ### terminal-context.04: nvim Trusted Context And File Routing
 
@@ -1497,14 +1503,16 @@ Unblocks: terminal-context.05, terminal-context.06, composer.04
 
 Reference notes: ADR 27 defines plugin-first nvim trust, nvim file-open modes, buffer reuse, and nvim-to-Ibudo file-pane requests.
 
-### terminal-context.05: Tool Pane Navigation And Helper Integration
+### terminal-context.05: Tool Movement Ownership And Helper Integration
 
 Track: Terminal Context
 Size: XL
 Technical risk: high
 UX risk: high
 
-Purpose: Add directional navigation across Ibudo panes, tmux panes, and nvim splits through the Ibudo navigation broker and helper integrations.
+Purpose: Separate Ibudo pane focus from terminal-tool movement while retaining the
+non-navigation context, file-routing, lifecycle, and explicit tool capabilities that
+Ibudo consumes.
 
 Explicit prerequisites: tmux context, nvim trusted context, local app control endpoint, pane operations.
 
@@ -1513,21 +1521,22 @@ Depends on: terminal-context.03, terminal-context.04, command-system.05, panes-l
 Exit criteria / evidence:
 
 ```text
-Ibudo can route directional focus intents through an app-owned navigation broker.
-Ibudo-bundled `ibudo.nvim` implements nvim split movement and reports edge/unhandled states to the Ibudo broker when nvim reaches a split edge.
-Ibudo-bundled `ibudo-tmux` implements tmux pane movement and reports edge/unhandled states to the Ibudo broker when tmux reaches a pane edge.
-Ibudo pane navigation across nvim, tmux, and Ibudo panes does not require third-party pane-navigation plugins such as smart-splits or vim-tmux-navigator.
-Ibudo can route into tmux by selecting the appropriate pane within the active tmux window/session when entering a tmux-backed terminal context.
-Ibudo can route into nvim when the target terminal context has a registered nvim instance and an incoming edge split can be selected.
-Broker-to-helper capability calls and any helper-originated requests are validated against focused, selected, or recently focused terminal context as appropriate.
-Helpers do not call, source, detect, or depend on each other for navigation.
-Stale, unavailable, or degraded helper states are visible enough to explain why navigation did or did not happen.
-Normal nvim, tmux, and terminal behavior still works when Ibudo or a helper is unavailable.
+Tool-navigation keys reach local terminal programs and SSH sessions unchanged.
+Neovim, tmux, and user configuration own movement within and between terminal tools.
+Separate `pane.focus_*` shortcuts move only between Ibudo panes.
+Focusing an Ibudo terminal pane preserves its active tmux pane and Neovim split.
+Directional app actions are absent from local-control discovery and helper allowlists.
+`ibudo.nvim` exposes only required context and file-routing capabilities.
+`ibudo-tmux` exposes only required lifecycle, identity, and context capabilities.
+Normal Neovim, tmux, SSH, and terminal behavior does not depend on an Ibudo movement
+protocol.
 ```
 
-Unblocks: terminal-context.06
+Unblocks: none
 
-Reference notes: ADR 28 defines helper-driven edge delegation and the local endpoint boundary. This task owns practical navigation diagnostics, not broad event-stream or public CLI polish.
+Reference notes: ADR 28 defines tool-owned movement, app-only pane focus, terminal
+passthrough, and the surviving non-navigation local endpoint boundary. Historical
+task artifacts remain evidence of the removed navigation-broker design.
 
 ### storage-restore.02: Structural Session Persistence
 
@@ -1872,8 +1881,8 @@ Dispatch captures pane and SSH connection generation; reconnect produces a stale
 Unblocks: composer.04, composer.06
 
 Reference notes: Ibudo docs call out composer and paste targeting as its own
-architecture concern. Remote tool context may refine cwd and navigation without
-changing the terminal-like composer delivery target.
+architecture concern. Remote tool context may refine cwd and explicit tool
+capabilities without changing the terminal-like composer delivery target.
 
 ### composer.04: File Preview Selection Chips
 
@@ -2165,22 +2174,21 @@ Reference notes: ADR 32 separates helper transport/bootstrap from remote cwd
 projection. This task supplies trusted remote shell cwd fallback; terminal-context.06
 layers remote tmux and nvim context above it.
 
-### terminal-context.06: Remote Tmux And Nvim Tool Bridge
+### terminal-context.06: Remote Tmux And Nvim Context Bridge
 
 Track: Terminal Context
 Size: XL
 Technical risk: high
 UX risk: high
 
-Purpose: Relay remote tmux/nvim registration, context, palette capabilities, and
-bidirectional edge navigation through `ibudo-remote` without exposing the local app
-socket.
+Purpose: Relay remote tmux/Neovim registration, context, and explicit palette
+capabilities through `ibudo-remote` without exposing the local app socket.
 
 Explicit prerequisites: Remote capability transport, trusted remote cwd, local tmux
-and nvim context providers, local tool navigation, and local control endpoint.
+and Neovim context providers, and local control endpoint.
 
 Depends on: ssh.12, ssh.03, terminal-context.03, terminal-context.04,
-terminal-context.05, command-system.05
+command-system.05
 
 Exit criteria / evidence:
 
@@ -2190,10 +2198,10 @@ Bridge messages are typed, allowlisted, bounded, and multiplexed over helper std
 Registrations bind capability session, pane, connection, tool instance, and tool generation.
 Resolved remote precedence is nvim, then tmux, then trusted remote shell, then requested cwd.
 Resolved/action context identity includes locality and remote provider generations, not cwd alone.
-Remote helper-originated edge delegation and Ibudo-to-remote target entry both work.
 Remote tmux/nvim identities never invoke local binaries or local RPC sockets.
 Reconnect, restore, connection-generation replacement, helper replacement, and pane close invalidate every registration.
 Bridge failure preserves native SSH, tmux, nvim, and terminal behavior.
+Directional movement has no bridge method or capability; terminal input reaches the remote tools unchanged.
 Arbitrary actions, commands, credentials, clipboard, settings, diagnostics, and local paths are rejected.
 ```
 
@@ -2201,7 +2209,7 @@ Unblocks: file-preview.06, terminal-context.07, activity-diagnostics.03, hardeni
 
 Reference notes: ADR 33 owns the remote bridge, typed remote context target, strict
 allowlists, deployment, and degradation behavior. Full tmux output streaming remains
-outside this context/navigation task.
+outside this context and capability task.
 
 ### activity-diagnostics.03: Diagnostics Panel
 
@@ -2530,7 +2538,8 @@ Primary workflows have manual verification notes.
 Screenshots cover common desktop sizes.
 No visible overlap in primary shell regions.
 Keyboard-heavy flows are usable without mouse dependence.
-Remote nvim/tmux edge navigation works in both directions and degrades to native behavior.
+Tool-navigation keys reach local and SSH terminal programs unchanged.
+Separate Ibudo pane-focus shortcuts never change tmux pane or Neovim split selection.
 Context-aware panels follow remote nvim, tmux, then shell precedence and recover after reconnect.
 User-reported awkwardness remains unresolved until revalidated.
 ```
@@ -2538,8 +2547,9 @@ User-reported awkwardness remains unresolved until revalidated.
 Unblocks: hardening.04
 
 Reference notes: Ibudo's operating principles require real behavior validation,
-especially for UX and interaction quality. Remote bridge wording, directionality,
-panel fallback, reconnect, and unavailable states require user-owned verification.
+especially for UX and interaction quality. Remote bridge wording, shortcut
+separation, tool-owned movement, panel fallback, reconnect, and unavailable states
+require user-owned verification.
 
 ### hardening.05: Terminal Mux Ownership And Scale
 
@@ -2568,8 +2578,9 @@ Unblocks: none
 
 Reference notes: `docs/spikes/2026-06-27-ibudo-tmux-substrate-findings.md`
 records why tmux attach, tmux-control text-view, and tmux-control Ghostty replay remain
-spikes. terminal-context.06 owns remote awareness and edge navigation only; it does not
-establish tmux transport, renderer, scrollback, or mux ownership. Ibudo-owned mux work
+spikes. terminal-context.06 owns remote tool context and explicit capabilities only;
+it does not establish tmux transport, renderer, scrollback, movement, or mux
+ownership. Ibudo-owned mux work
 should not proceed until the app needs this scale boundary more than the remaining
 core surfaces.
 

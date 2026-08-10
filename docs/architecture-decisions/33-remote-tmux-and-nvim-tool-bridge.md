@@ -1,9 +1,10 @@
-# Remote Tmux And Nvim Tool Bridge
+# Remote Tmux And Nvim Context Bridge
 
 > **Partially superseded:** ADR 34 supersedes trust mutation as an observable bridge
 > invalidation trigger. Connection generation, launch identity, helper session, pane,
 > registration, and tool generation remain the current invalidation boundaries. This
-> document is retained to show the original bridge lifecycle.
+> ADR excludes directional movement and edge delegation; terminal input and the
+> remote tools own that behavior.
 
 Status: agreed, with trust-state observation superseded by ADR 34.
 
@@ -15,13 +16,13 @@ Status: agreed, with trust-state observation superseded by ADR 34.
 - `ibudo-remote` multiplexes typed tool messages over its existing authenticated,
   pane-scoped stdio capability channel.
 - A dedicated local `RemoteToolBridge` broker translates remote-safe messages into
-  existing context providers and navigation services.
+  existing context providers and explicit non-directional tool actions.
 - The existing local Ibudo Unix socket remains local-only and is never exposed or
   forwarded to the remote host.
 - Remote nvim context outranks remote tmux context, which outranks trusted remote
   shell context.
-- Remote helper-originated edge delegation is included so navigation can escape from
-  remote nvim or tmux into an adjacent Ibudo pane.
+- Remote movement uses ordinary SSH terminal input and remains owned by remote tmux,
+  Neovim, and user configuration.
 - Remote nvim-to-Ibudo file routing is a separate downstream task.
 
 ## Transport
@@ -32,7 +33,7 @@ remote tmux/nvim adapter
   -> ibudo-remote
   -> authenticated helper stdio channel
   -> local RemoteToolBridge broker
-  -> context providers/navigation broker
+  -> context providers/tool action handlers
 ```
 
 The bridge does not use an SSH reverse forward to the local app socket. Raw forwarding
@@ -108,27 +109,23 @@ Remote to local:
 - `tool.context.update`
 - `tool.heartbeat`
 - `tool.unregister`
-- Directional edge delegation for left, right, up, and down
 - `context.current` limited to the owning SSH pane
 - Bounded status and capability negotiation
 
 Local to remote:
 
 - Select a registered tmux session, window, or pane
-- Ask tmux to move within its layout
-- Ask nvim to move within its splits
-- Enter a registered remote tool when navigation arrives from an Ibudo pane
 - Open or reveal a remote path in registered nvim when a trusted remote path source
   exists
 
 Identifiers are passed as typed opaque values and never interpolated into shell
-commands. App-owned focus still routes through the existing navigation broker and
-action dispatcher.
+commands. Explicit app actions still route through the action dispatcher.
 
 ## Explicitly Forbidden Methods
 
 - Generic `action.run` or raw local endpoint passthrough
-- Workspace, tab, or pane mutation beyond directional focus
+- Workspace, tab, or pane mutation
+- Directional tmux or Neovim movement and edge delegation
 - Shell or arbitrary command execution
 - Credential, clipboard, settings, diagnostics, or notification access
 - SSH connection creation
@@ -165,8 +162,9 @@ Remote paths are normalized and validated by the owning remote capability. They 
 enter local `FileManager`, local nvim path policy, local Git, or `file://` handling.
 Remote file reads route through the matching `ibudo-remote` filesystem generation.
 
-Remote nvim context and navigation do not require remote file-pane routing. Opening a
-remote nvim path in Ibudo belongs to a later task after remote Files is available.
+Remote Neovim context and explicit tool actions do not require remote file-pane
+routing. Opening a remote Neovim path in Ibudo belongs to a later task after remote
+Files is available.
 
 ## Lifecycle And Degradation
 
@@ -175,8 +173,9 @@ remote nvim path in Ibudo belongs to a later task after remote Files is availabl
   provider snapshots, RPC handles, heartbeats, and in-flight actions.
 - Restore recreates no live remote tool registrations.
 - Late responses must match session, connection, registration, and tool generation.
-- Bridge failure degrades tool awareness/navigation only; SSH, tmux, and nvim remain usable.
-- Helpers fall back to native navigation when the bridge declines or is unavailable.
+- Bridge failure degrades tool awareness and explicit Ibudo tool actions only; SSH,
+  tmux, and Neovim remain usable.
+- Native and user-configured tool navigation never depends on the bridge.
 
 ## Framing And Flow Control
 
@@ -198,15 +197,15 @@ pane/session identity, payload, and terminal content.
 Verification includes:
 
 - Registration, update, heartbeat, and unregister
-- nvim to tmux to Ibudo edge navigation and reverse target entry
+- Remote context precedence and explicit tmux/Neovim action dispatch
 - Cross-pane/session/generation and replay rejection
 - Reconnect, helper replacement, restore, trust mutation, and pane-close invalidation
 - No escalation into generic app actions or the raw local endpoint
 - No local tmux/nvim socket use for remote identities
 - Remote paths never reaching local filesystem services
 - Bounded malformed-frame, flood, slow-reader, and queue-exhaustion behavior
-- Native navigation fallback when unavailable
-- User-owned interaction verification for directionality and degraded states
+- Tool-navigation keys bypassing bridge methods locally and through SSH
+- User-owned interaction verification for context-aware actions and degraded states
 
 ## Explicit Deferrals
 
@@ -216,6 +215,7 @@ Verification includes:
 - Remote Git and remote ports
 - Remote nvim configuration synchronization
 - Automatic mutation of remote tmux or nvim configuration
+- Any directional movement, edge delegation, or Ibudo-to-tool target entry
 
 References:
 
