@@ -53,15 +53,17 @@ The task catalog exit criteria are satisfied:
    Checkout, Close, Merge, mutation-contract, reconciliation, cleanup, runtime,
    and hosted modal suites cover exact one-use authority, final preflight,
    queue/immediate merge behavior, and cleanup ordering.
-5. **PR review comments are not modeled.**
-   The action family, UI, stores, services, and safety scans contain no review,
-   comment, files, approval, or check-log workflow.
+5. **PR review conversations and approvals are not modeled.**
+   Create-time reviewer assignment is metadata only. The action family, UI,
+   stores, services, and safety scans contain no review conversation, comment,
+   files, approval, or check-log workflow.
 
 ## Boundary Held
 
 The implementation remains within the accepted `.09` boundary:
 
-- no review/comments/approvals, PR files, check details, or check reruns
+- no review conversations/comments/approval workflows, PR files, check details,
+  or check reruns
 - no general Git sync, polling, pagination, search, worktree management, or
   provider abstraction
 - no force/admin workflow, implicit fork/remote/upstream creation, or guessed
@@ -73,6 +75,9 @@ The implementation remains within the accepted `.09` boundary:
   in trace or Activity projection
 
 ## Task 1–7 Evidence
+
+The counts in this section capture the original completion snapshot. Later
+feature-branch verification is recorded under Post-completion Updates.
 
 | Plan task | Concrete evidence |
 | --- | --- |
@@ -119,7 +124,7 @@ handling, exclusive ownership, retry retention, classification, and deletion.
 | Immediate cleanup defaults off and runs Switch → local delete → remote delete | Merge cleanup, reconciliation, and persistence composition suites. |
 | Scheduled/queued/unresolved Merge performs no cleanup | Merge, reconciliation, cleanup, and persistence tests. |
 | Pending/unresolved/classified operations reproject beyond view lifetime | Repository-store, operation-coordinator, runtime lifecycle, and persistence tests. |
-| Eight opaque registry actions; presentation actions create no mutation Activity | Action, catalog, runtime, and Activity tests. |
+| Opaque registry actions; presentation actions create no mutation Activity | Action, catalog, runtime, and Activity tests. |
 | Palette has captured current actions; Root Search has no PR rows; Local Control rejects GitHub | Action/catalog/Local Control suites. |
 | One bounded `.github` Activity event owns each user-visible operation | Action, runtime, Activity-store, and reconciliation tests. |
 | Trace/Activity privacy omits private and raw fields | Runtime trace/privacy selectors and scoped scans. |
@@ -254,6 +259,48 @@ This is runtime evidence for composition, dispatch, read-only `gh` behavior,
 and modal presentation. Subjective density, wording, keyboard/pointer feel,
 long-content readability, failure copy quality, and real mutation/provider
 acceptance remain user-owned.
+
+## Post-completion Updates
+
+After the initial completion commit `9f561777`, 30 feature-branch commits through
+`7f2ef68c` extended and hardened the workflow before merge:
+
+- pull-request filters now default to Open, retain independent refresh buckets
+  and empty results, hide an unavailable current-branch filter, enrich row
+  presentation, initialize list state reliably, and revalidate restored
+  repository metadata
+- Create, Merge, and confirmation flows use SwiftUI forms with deterministic
+  sheet presentation, live form state, clearer target details, and reliable
+  workflow refresh after presentation and mutation
+- merge authority is revalidated against the live target, stale rows retain
+  target-bound actions for dispatch-time validation, and applied merge cleanup
+  reliably owns switch and local/remote branch deletion ordering
+- Create supports modal branch selection, sole-remote selection, published
+  remote recovery, retained validation errors, refreshed authority, and
+  searchable/default reviewer, assignee, and label metadata
+- PR row menus keep Checkout, Close, and Merge first, then expose Open in Browser
+  Pane, Open in Default Browser, and Copy URL after a divider. Explicit menu
+  destinations override the configured browser default; generic Open retains
+  the configured fallback when no destination is supplied
+
+Reviewer assignment remains create-time metadata. Review conversations,
+comments, approval workflows, PR files, and check reruns remain outside `.09`.
+
+### Follow-up Verification
+
+The final follow-up verification recorded:
+
+- `IbudoCommands` SwiftPM: 483 tests passed
+- `GitHubActionSwiftPMTests`: 10/10 passed
+- `RuntimeLaunchBootstrapBrowserTests`: 56/56 passed
+- `GitPanelViewTests`: 46/46 passed
+- production registry routing and closed-row target authority: 1/1 each passed
+- repository-wide file-length lint exited zero with warning-level findings only
+- `git diff --check` passed
+
+The broader GitHub component class still encountered the unrelated existing
+restoration timing failure and AppKit crash path documented during review. The
+changed focused selectors passed independently.
 
 ## Tracker Scope
 
