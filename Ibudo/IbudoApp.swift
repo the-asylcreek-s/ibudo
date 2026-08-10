@@ -47,6 +47,23 @@ struct IbudoApp: App {
     let runtimeTraceRecorder = diagnosticsRuntime.traceRecorder
     let lifecycleRecorder = DiagnosticLifecycleRecorder(traceRecorder: runtimeTraceRecorder)
     self.lifecycleRecorder = lifecycleRecorder
+    let integrationFailures = LocalToolIntegrationApplicationInstaller.install(
+      bundleIdentifier: Bundle.main.bundleIdentifier,
+      resourceURL: Bundle.main.resourceURL,
+      homeDirectoryURL: FileManager.default.homeDirectoryForCurrentUser,
+      isRunningUnderTests: AppDiagnosticsBootstrap.isRunningUnderXCTest(
+        environment: ProcessInfo.processInfo.environment
+      )
+    )
+    for failure in integrationFailures {
+      let channel = failure.channel == .debug ? "debug" : "release"
+      lifecycleRecorder.record(
+        .warning(
+          "tool_integrations.install.failed channel=\(channel) "
+            + "integration=\(failure.integration.rawValue) "
+            + "diagnostic_code=\(failure.diagnosticCode)"
+        ))
+    }
     let windowAppearanceController = WindowAppearanceController(
       recorder: lifecycleRecorder
     )
