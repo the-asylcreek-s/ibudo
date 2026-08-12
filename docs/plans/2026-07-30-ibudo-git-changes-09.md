@@ -354,7 +354,7 @@ swift test --filter MigrationRunnerSwiftPMTests
 **Contract Delta:**
 
 - Accept only attached captured branches with exact local repo/context generation/full ref/HEAD, exact base GitHub repository/default or selected base, exact supported head repository/owner/ref, and no existing open PR.
-- Reject unsupported `gh pr create --head` owner forms—including organization-owned head repositories—before push/publish. Do not add GraphQL/API fallback.
+- Use bare `--head <branch>` for a head in the base repository, including organization-owned repositories. Continue rejecting organization-owned heads in a different repository because `gh` does not support the required owner selector; do not add a GraphQL/API fallback.
 - Implement the exact publish matrix:
   - any `behind > 0`, including divergence, is unavailable;
   - configured upstream at captured HEAD and matching live server head permits Create without push;

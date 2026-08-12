@@ -166,7 +166,9 @@ public enum GitHubCreatePolicy {
       return .unavailable(.detachedHead)
     }
     guard !input.existingPullRequest else { return .unavailable(.existingPullRequest) }
-    guard liveHead.ownerKind == .user else { return .unavailable(.unsupportedHeadOwner) }
+    guard supportsHeadOwner(input, liveHead: liveHead) else {
+      return .unavailable(.unsupportedHeadOwner)
+    }
     let expectedOwner = input.headRepositoryID.nameWithOwner.split(separator: "/")[0]
     guard liveHead.repositoryID == input.headRepositoryID,
       liveHead.fullRef == input.headFullRef,
@@ -218,6 +220,14 @@ public enum GitHubCreatePolicy {
       return .unavailable(.liveTrackingMismatch)
     }
     return .authorized(.publish(remoteName: remote.remoteName, head: liveHead.identity))
+  }
+
+  static func supportsHeadOwner(
+    _ input: GitHubCreatePolicyInput, liveHead: GitHubCreateHeadObservation
+  ) -> Bool {
+    liveHead.ownerKind == .user
+      || (liveHead.ownerKind == .organization
+        && input.headRepositoryID == input.baseRepositoryID)
   }
 
   private static func validRemoteName(_ value: String) -> Bool {

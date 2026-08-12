@@ -77,6 +77,27 @@ struct GitHubCreatePolicySwiftPMTests {
         == .unavailable(.invalidUpstream))
   }
 
+  @Test func allowsOrganizationOwnerWhenHeadIsInBaseRepository() throws {
+    let repository = try GitHubRepositoryID(
+      host: "github.com", nameWithOwner: "deelaa-marketplace/eticketing-frontend")
+    let input = try GitHubCreatePolicyInput(
+      localRepositoryID: GitRepositoryID(root: "/repo"), contextGeneration: 7,
+      localFullRef: "refs/heads/topic", localHeadObjectID: oid,
+      baseRepositoryID: repository, baseRefName: "develop", headRepositoryID: repository,
+      headFullRef: "refs/heads/topic", existingPullRequest: false,
+      upstream: GitHubCreateUpstreamObservation(
+        remoteName: "origin", repositoryID: repository,
+        remoteTrackingFullRef: "refs/remotes/origin/topic",
+        objectID: oid, ahead: 0, behind: 0), selectedRemote: nil)
+    let live = try GitHubCreateHeadObservation(
+      repositoryID: repository, fullRef: "refs/heads/topic", objectID: oid,
+      ownerKind: .organization, ownerLogin: "deelaa-marketplace")
+
+    #expect(
+      GitHubCreatePolicy.authorize(input, liveHead: live).publishPlan
+        == .none(head: live.identity))
+  }
+
   @Test func differentlyNamedTrackedHeadPreservesLocalAndRemoteIdentity() throws {
     let input = try GitHubCreatePolicyInput(
       localRepositoryID: GitRepositoryID(root: "/repo"), contextGeneration: 7,

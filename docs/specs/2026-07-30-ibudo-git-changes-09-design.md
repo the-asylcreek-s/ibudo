@@ -557,10 +557,11 @@ direct creation, Ibudo re-resolves:
 - whether an open PR already exists for the current branch.
 
 Create is available only when the exact head repository can be represented by
-the supported non-interactive `gh pr create --head` form. Unsupported head-owner
-forms, including organization-owned head repositories, are detected before any
-push or publish and expose an actionable unavailable state. `.09` does not add
-an API or GraphQL fallback.
+the supported non-interactive `gh pr create --head` form. Organization-owned
+heads are supported only when the head and base are the same repository, using
+the bare branch form. Unsupported forms, including organization-owned heads in
+a different repository, are detected before any push or publish and expose an
+actionable unavailable state. `.09` does not add an API or GraphQL fallback.
 
 Publish policy:
 

@@ -228,7 +228,7 @@ public final class GitHubCreateService: @unchecked Sendable {
     let expectedOwner = authorization.input.headRepositoryID.nameWithOwner.split(separator: "/")[0]
     return immutableLocalMatches(local, authorization.input)
       && postPushLocalMatches(local, authorization)
-      && live.ownerKind == .user
+      && GitHubCreatePolicy.supportsHeadOwner(local, liveHead: live)
       && live.ownerLogin.lowercased() == authorization.liveHead.ownerLogin.lowercased()
       && live.ownerLogin.lowercased() == expectedOwner.lowercased()
       && live.repositoryID == authorization.input.headRepositoryID
@@ -336,6 +336,9 @@ public final class GitHubCreateService: @unchecked Sendable {
 
   private func createHeadSelector(_ authorization: GitHubCreateAuthorization) -> String {
     let ref = String(authorization.input.headFullRef.dropFirst("refs/heads/".count))
+    if authorization.input.headRepositoryID == authorization.input.baseRepositoryID {
+      return ref
+    }
     return "\(authorization.liveHead.ownerLogin):\(ref)"
   }
 
