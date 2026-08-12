@@ -59,6 +59,7 @@ struct GitPanelModel: Equatable, Sendable {
   let historyRefreshPhase: GitPanelRefreshPhase
   let stashRefreshPhase: GitPanelRefreshPhase
   let branchPicker: GitBranchPickerModel
+  let remoteSync: GitPanelRemoteSyncModel?
 
   static func == (lhs: GitPanelModel, rhs: GitPanelModel) -> Bool {
     lhs.repositoryKey == rhs.repositoryKey
@@ -72,6 +73,7 @@ struct GitPanelModel: Equatable, Sendable {
       && lhs.historyRefreshPhase == rhs.historyRefreshPhase
       && lhs.stashRefreshPhase == rhs.stashRefreshPhase
       && lhs.branchPicker == rhs.branchPicker
+      && lhs.remoteSync == rhs.remoteSync
       && lhs.commitDraft == rhs.commitDraft
       && lhs.inlineFailure == rhs.inlineFailure
       && lhs.stashInlineNotification == rhs.stashInlineNotification
@@ -137,6 +139,7 @@ struct GitPanelModel: Equatable, Sendable {
     var headerDeletions = 0
     var stageAllEnabled = false
     var unstageAllEnabled = false
+    var remoteSyncModel: GitPanelRemoteSyncModel? = nil
 
     switch state {
     case .resolving(let target):
@@ -160,6 +163,15 @@ struct GitPanelModel: Equatable, Sendable {
       pullRequests = nil
       showsCommitControls = false
     case .resolved(let context):
+      remoteSyncModel = transient.remoteSyncAvailability.flatMap { availability in
+        guard let hasTrackingAuthority = transient.remoteSyncHasTrackingAuthority else {
+          return nil
+        }
+        return GitPanelRemoteSyncModel(
+          context: context, availability: availability,
+          hasTrackingAuthority: hasTrackingAuthority,
+          projection: transient.remoteSyncProjection)
+      }
       let resolved = Self.resolvedContent(
         context: context,
         transient: transient,
@@ -205,6 +217,15 @@ struct GitPanelModel: Equatable, Sendable {
         && transient.pendingRowOperations.isEmpty
         && !transient.isBulkOperationPending
     case .refreshFailed(let context, _):
+      remoteSyncModel = transient.remoteSyncAvailability.flatMap { availability in
+        guard let hasTrackingAuthority = transient.remoteSyncHasTrackingAuthority else {
+          return nil
+        }
+        return GitPanelRemoteSyncModel(
+          context: context, availability: availability,
+          hasTrackingAuthority: hasTrackingAuthority,
+          projection: transient.remoteSyncProjection)
+      }
       let resolved = Self.resolvedContent(
         context: context,
         transient: transient,
@@ -278,6 +299,7 @@ struct GitPanelModel: Equatable, Sendable {
     deletions = headerDeletions
     isStageAllEnabled = stageAllEnabled
     isUnstageAllEnabled = unstageAllEnabled
+    remoteSync = remoteSyncModel
   }
 
   var visibleText: [String] {
@@ -333,6 +355,11 @@ struct GitPanelModel: Equatable, Sendable {
       text.append(branchInlineNotification.message)
       text.append(branchInlineNotification.recovery)
     }
+    if let remoteSync {
+      text.append(contentsOf: remoteSync.controls.map(\.title))
+      text.append(contentsOf: [remoteSync.pendingTitle, remoteSync.outcomeTitle].compactMap { $0 })
+      text.append(contentsOf: [remoteSync.outcomeDetail].compactMap { $0 })
+    }
     return text
   }
 
@@ -349,6 +376,9 @@ struct GitPanelModel: Equatable, Sendable {
     }
     if isUnstageAllEnabled {
       ids.append("git.unstage_all")
+    }
+    if let remoteSync {
+      ids.append(contentsOf: remoteSync.controls.filter(\.isEnabled).map(\.actionID))
     }
     for row in sections.flatMap(\.rows) {
       ids.append(contentsOf: row.actionIDs)
@@ -392,6 +422,8 @@ struct GitPanelModel: Equatable, Sendable {
         return nil
       }
       return ActionRequest(id: "git.commit", payload: ["message": .string(trimmedCommitDraft)])
+    case "git.fetch", "git.pull", "git.push", "git.publish":
+      return remoteSync?.controls.first { $0.actionID == actionID }?.request
     default:
       return nil
     }

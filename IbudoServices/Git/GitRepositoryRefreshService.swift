@@ -2,6 +2,15 @@ import Foundation
 import IbudoCore
 
 public final class GitRepositoryRefreshService: @unchecked Sendable {
+  private enum OptionalReadResult {
+    case success(Data)
+    case exitOne
+    case failure(GitContractError)
+  }
+  private struct BranchHeadObservation: Equatable {
+    let currentName: String?
+    let objectID: String?
+  }
   private let repositoryStore: GitRepositoryStore
   private let commandRunner: GitCommandRunning
   private let diagnostics: GitDiagnostics?
@@ -153,14 +162,17 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
   ) async -> Result<GitRepositorySnapshot, GitContractError> {
     var branch = GitBranchSnapshot()
     var branches: [GitBranchEntry] = []
+    var configuredRemoteNames: [GitRemoteName] = []
     var workingTree = GitWorkingTreeSnapshot()
     var recentHistory: [GitHistoryEntry] = []
     var stashes: [GitStashEntry] = []
 
     if slices.contains(.branch) {
       switch await readBranches(repoRoot: repoRoot, requestID: requestID) {
-      case .success(let entries):
-        branches = entries
+      case .success(let branchResult):
+        branch = branchResult.snapshot
+        branches = branchResult.entries
+        configuredRemoteNames = branchResult.configuredRemoteNames
       case .failure(let error):
         return .failure(error)
       }
@@ -169,7 +181,6 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     if slices.contains(.workingTree) {
       switch await readWorkingTree(repoRoot: repoRoot, requestID: requestID) {
       case .success(let snapshot):
-        branch = snapshot.branch
         workingTree = snapshot.workingTree
       case .failure(let error):
         return .failure(error)
@@ -200,6 +211,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
         displayName: URL(fileURLWithPath: repoRoot).lastPathComponent,
         branch: branch,
         branches: branches,
+        configuredRemoteNames: configuredRemoteNames,
         workingTree: workingTree,
         recentHistory: recentHistory,
         stashes: stashes,
@@ -211,11 +223,23 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
   private func readBranches(
     repoRoot: String,
     requestID: GitRequestID
-  ) async -> Result<[GitBranchEntry], GitContractError> {
-    let configuredRemoteNames: [String]
+  ) async -> Result<
+    (
+      snapshot: GitBranchSnapshot, entries: [GitBranchEntry], configuredRemoteNames: [GitRemoteName]
+    ),
+    GitContractError
+  > {
+    let configuredRemoteNames: [GitRemoteName]
     switch await readConfiguredRemoteNames(repoRoot: repoRoot, requestID: requestID) {
     case .success(let names):
       configuredRemoteNames = names
+    case .failure(let error):
+      return .failure(error)
+    }
+    let initialHead: BranchHeadObservation
+    switch await readBranchHeadObservation(repoRoot: repoRoot, requestID: requestID) {
+    case .success(let observation):
+      initialHead = observation
     case .failure(let error):
       return .failure(error)
     }
@@ -232,11 +256,41 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     )
     switch result {
     case .success(let output):
-      return GitBranchParser.parseBranches(
+      let entries: [GitBranchEntry]
+      switch GitBranchParser.parseBranches(
         output,
         repoRoot: repoRoot,
-        configuredRemoteNames: configuredRemoteNames
-      )
+        configuredRemoteNames: configuredRemoteNames.map(\.rawValue)
+      ) {
+      case .success(let parsed):
+        entries = parsed
+      case .failure(let error):
+        return .failure(error)
+      }
+      switch await readCurrentBranchSnapshot(
+        repoRoot: repoRoot, requestID: requestID, entries: entries, head: initialHead
+      ) {
+      case .success(let snapshot):
+        switch await readBranchHeadObservation(repoRoot: repoRoot, requestID: requestID) {
+        case .success(let finalHead) where finalHead == initialHead:
+          switch await readCurrentBranchName(repoRoot: repoRoot, requestID: requestID) {
+          case .success(let validatedFinalName) where validatedFinalName == finalHead.currentName:
+            return .success((snapshot, entries, configuredRemoteNames))
+          case .success:
+            return .failure(
+              branchParseFailure(repoRoot: repoRoot, "Current branch identity changed."))
+          case .failure(let error):
+            return .failure(error)
+          }
+        case .success:
+          return .failure(
+            branchParseFailure(repoRoot: repoRoot, "Current branch identity changed."))
+        case .failure(let error):
+          return .failure(error)
+        }
+      case .failure(let error):
+        return .failure(error)
+      }
     case .failure(let error):
       return .failure(error)
     }
@@ -245,7 +299,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
   private func readConfiguredRemoteNames(
     repoRoot: String,
     requestID: GitRequestID
-  ) async -> Result<[String], GitContractError> {
+  ) async -> Result<[GitRemoteName], GitContractError> {
     switch await runRead(
       repoRoot: repoRoot,
       requestID: requestID,
@@ -263,7 +317,200 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
           )
         )
       }
-      return .success(value.split(whereSeparator: \.isNewline).map(String.init))
+      guard output.count <= 65_536 else {
+        return .failure(
+          branchParseFailure(repoRoot: repoRoot, "Configured remote output exceeds its bound."))
+      }
+      let rawNames = value.split(whereSeparator: \.isNewline).map(String.init)
+      guard rawNames.count <= 1_000, rawNames.allSatisfy({ $0.utf8.count <= 256 }) else {
+        return .failure(
+          branchParseFailure(repoRoot: repoRoot, "Configured remote names exceed their bounds."))
+      }
+      return .success(Array(Set(rawNames)).sorted().compactMap { try? GitRemoteName($0) })
+    case .failure(let error):
+      return .failure(error)
+    }
+  }
+
+  private func readCurrentBranchSnapshot(
+    repoRoot: String,
+    requestID: GitRequestID,
+    entries: [GitBranchEntry],
+    head: BranchHeadObservation
+  ) async -> Result<GitBranchSnapshot, GitContractError> {
+    if let currentName = head.currentName {
+      let currentEntry = entries.first { $0.fullRefName == "refs/heads/\(currentName)" }
+      let upstream: GitRemoteSyncUpstream?
+      switch await readCurrentUpstream(
+        repoRoot: repoRoot, requestID: requestID, currentName: currentName,
+        expectedObjectID: head.objectID)
+      {
+      case .success(let value):
+        upstream = value
+      case .failure(let error):
+        return .failure(error)
+      }
+      let counts = await readAheadBehind(
+        repoRoot: repoRoot, requestID: requestID,
+        hasUpstream: upstream?.hasTrackingAuthority == true)
+      switch counts {
+      case .success(let value):
+        return .success(
+          GitBranchSnapshot(
+            currentName: currentName,
+            upstreamName: currentEntry?.upstreamDisplayName,
+            upstreamRemoteName: upstream?.remoteName,
+            upstreamRemoteFullRef: upstream?.remoteFullRef,
+            upstreamTrackingFullRef: upstream?.remoteTrackingFullRef,
+            upstreamTrackingObjectID: upstream?.remoteTrackingObjectID,
+            aheadCount: value.ahead,
+            behindCount: value.behind
+          ))
+      case .failure(let error):
+        return .failure(error)
+      }
+    }
+    guard let objectID = head.objectID else {
+      return .failure(branchParseFailure(repoRoot: repoRoot, "Detached HEAD output is malformed."))
+    }
+    return .success(GitBranchSnapshot(isDetached: true, detachedHeadOID: objectID))
+  }
+
+  private func readCurrentUpstream(
+    repoRoot: String,
+    requestID: GitRequestID,
+    currentName: String,
+    expectedObjectID: String?
+  ) async -> Result<GitRemoteSyncUpstream?, GitContractError> {
+    guard let localRef = try? GitFullRef("refs/heads/\(currentName)") else {
+      return .failure(
+        branchParseFailure(repoRoot: repoRoot, "Current branch identity is unavailable."))
+    }
+    guard let expectedObjectID else { return .success(nil) }
+    guard let objectID = try? GitObjectID(expectedObjectID) else {
+      return .failure(
+        branchParseFailure(repoRoot: repoRoot, "Current branch identity is unavailable."))
+    }
+    let format =
+      "%(refname)%00%(objectname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)%00"
+    switch await runRead(
+      repoRoot: repoRoot, requestID: requestID, family: .branch,
+      arguments: ["for-each-ref", "--format=\(format)", localRef.rawValue])
+    {
+    case .failure(let error):
+      return .failure(error)
+    case .success(let output):
+      guard let parsed = GitRemoteSyncParser.upstream(output),
+        parsed.localRef == localRef, parsed.localObjectID == objectID
+      else {
+        return .failure(
+          branchParseFailure(repoRoot: repoRoot, "Current upstream identity is unavailable."))
+      }
+      guard let remoteName = parsed.remoteName, let remoteRef = parsed.remoteRef,
+        let trackingRef = parsed.trackingRef
+      else { return .success(nil) }
+      switch await runReadAllowingExitOne(
+        repoRoot: repoRoot, requestID: requestID, family: .branch,
+        arguments: ["rev-parse", "--verify", "--quiet", trackingRef.rawValue])
+      {
+      case .success(let data):
+        let rawValue = String(data: data, encoding: .utf8)?
+          .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let rawValue, let trackingObjectID = try? GitObjectID(rawValue) else {
+          return .failure(
+            branchParseFailure(repoRoot: repoRoot, "Upstream tracking identity is malformed."))
+        }
+        return .success(
+          GitRemoteSyncUpstream(
+            remoteName: remoteName, remoteFullRef: remoteRef,
+            remoteTrackingFullRef: trackingRef,
+            remoteTrackingObjectID: trackingObjectID))
+      case .exitOne:
+        return .success(
+          GitRemoteSyncUpstream(
+            remoteName: remoteName, remoteFullRef: remoteRef,
+            remoteTrackingFullRef: trackingRef, remoteTrackingObjectID: nil))
+      case .failure(let error):
+        return .failure(error)
+      }
+    }
+  }
+
+  private func readBranchHeadObservation(
+    repoRoot: String,
+    requestID: GitRequestID
+  ) async -> Result<BranchHeadObservation, GitContractError> {
+    let currentName: String?
+    switch await readCurrentBranchName(repoRoot: repoRoot, requestID: requestID) {
+    case .success(let value):
+      currentName = value
+    case .failure(let error):
+      return .failure(error)
+    }
+    let objectResult = await runReadAllowingExitOne(
+      repoRoot: repoRoot, requestID: requestID, family: .branch,
+      arguments: ["rev-parse", "--verify", "--quiet", "HEAD"])
+    switch objectResult {
+    case .success(let output):
+      let objectID = String(data: output, encoding: .utf8)?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      guard let objectID, (try? GitObjectID(objectID)) != nil else {
+        return .failure(branchParseFailure(repoRoot: repoRoot, "HEAD output is malformed."))
+      }
+      return .success(BranchHeadObservation(currentName: currentName, objectID: objectID))
+    case .exitOne where currentName != nil:
+      return .success(BranchHeadObservation(currentName: currentName, objectID: nil))
+    case .exitOne:
+      return .failure(branchParseFailure(repoRoot: repoRoot, "Detached HEAD is unavailable."))
+    case .failure(let error):
+      return .failure(error)
+    }
+  }
+
+  private func readCurrentBranchName(
+    repoRoot: String,
+    requestID: GitRequestID
+  ) async -> Result<String?, GitContractError> {
+    let symbolic = await runReadAllowingExitOne(
+      repoRoot: repoRoot, requestID: requestID, family: .branch,
+      arguments: ["symbolic-ref", "--quiet", "--short", "HEAD"])
+    switch symbolic {
+    case .success(let output):
+      let currentName = String(data: output, encoding: .utf8)?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      guard let currentName, !currentName.isEmpty else {
+        return .failure(
+          branchParseFailure(repoRoot: repoRoot, "Current branch output is malformed."))
+      }
+      return .success(currentName)
+    case .exitOne:
+      return .success(nil)
+    case .failure(let error):
+      return .failure(error)
+    }
+  }
+
+  private func readAheadBehind(
+    repoRoot: String,
+    requestID: GitRequestID,
+    hasUpstream: Bool
+  ) async -> Result<(ahead: Int, behind: Int), GitContractError> {
+    guard hasUpstream else { return .success((0, 0)) }
+    switch await runRead(
+      repoRoot: repoRoot, requestID: requestID, family: .branch,
+      arguments: ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"]
+    ) {
+    case .success(let output):
+      guard let value = String(data: output, encoding: .utf8) else {
+        return .failure(branchParseFailure(repoRoot: repoRoot, "Ahead/behind output is malformed."))
+      }
+      let tokens = value.split(whereSeparator: \.isWhitespace)
+      guard tokens.count == 2, let ahead = Int(tokens[0]), let behind = Int(tokens[1]),
+        ahead >= 0, behind >= 0
+      else {
+        return .failure(branchParseFailure(repoRoot: repoRoot, "Ahead/behind output is malformed."))
+      }
+      return .success((ahead, behind))
     case .failure(let error):
       return .failure(error)
     }
@@ -381,6 +628,28 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
       )
     }
     return .success(result.stdout)
+  }
+
+  private func runReadAllowingExitOne(
+    repoRoot: String,
+    requestID: GitRequestID,
+    family: GitOperationFamily,
+    arguments: [String]
+  ) async -> OptionalReadResult {
+    let result = await commandRunner.run(
+      GitCommandRequest(
+        repoRoot: repoRoot, arguments: arguments, timeout: timeout, requestID: requestID))
+    if result.succeeded { return .success(result.stdout) }
+    if result.exitCode == 1, !result.timedOut, !result.cancelled { return .exitOne }
+    return .failure(commandError(result, repoRoot: repoRoot, family: family))
+  }
+
+  private func branchParseFailure(repoRoot: String, _ message: String) -> GitContractError {
+    GitErrorClassifier.parseFailure(
+      repoRoot: repoRoot,
+      operationFamily: .branch,
+      diagnosticCode: "git_branch_parse_failed",
+      message: message)
   }
 
   private func commandError(

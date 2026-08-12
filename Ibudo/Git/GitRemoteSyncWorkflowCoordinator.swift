@@ -1,0 +1,366 @@
+import Foundation
+import IbudoCore
+import IbudoServices
+
+struct GitRemoteSyncWorkflowRequest: Sendable {
+  let workspaceID: WorkspaceID
+  let workspaceTabID: WorkspaceTabID
+  let sourcePaneContentID: PaneContentID
+  let authority: GitRemoteSyncAuthority
+  let action: GitRemoteSyncAction
+
+  var executionContext: GitRemoteSyncExecutionContext {
+    GitRemoteSyncExecutionContext(
+      workspaceID: workspaceID, workspaceTabID: workspaceTabID,
+      sourcePaneContentID: sourcePaneContentID,
+      contextGeneration: authority.contextGeneration)
+  }
+}
+
+struct GitRemoteSyncWorkflowAdmission: Sendable, Equatable {
+  let accepted: Bool
+  let operationID: GitOperationID?
+  let outcome: GitRemoteSyncOutcome?
+
+  static func accepted(_ operationID: GitOperationID) -> Self {
+    Self(accepted: true, operationID: operationID, outcome: nil)
+  }
+
+  static func rejected(_ outcome: GitRemoteSyncOutcome) -> Self {
+    Self(accepted: false, operationID: nil, outcome: outcome)
+  }
+}
+
+struct GitRemoteSyncRefreshAcceptance: Sendable, Equatable {
+  let accepted: Bool
+  let localHeadChanged: Bool
+
+  static let acceptedUnchanged = Self(accepted: true, localHeadChanged: false)
+}
+
+@MainActor
+final class GitRemoteSyncWorkflowCoordinator {
+  typealias Execute =
+    @Sendable (
+      GitRemoteSyncAction, GitRemoteSyncAuthority, GitRemoteSyncExecutionContext,
+      GitOperationID, GitRequestID
+    ) async -> GitRemoteSyncServiceResult
+  typealias LegacyExecute =
+    @Sendable (
+      GitRemoteSyncAction, GitRemoteSyncAuthority, GitOperationID, GitRequestID
+    ) async -> GitRemoteSyncServiceResult
+  typealias CurrentGeneration = @MainActor (GitRepositoryID) -> Int?
+  typealias Refresh =
+    @MainActor (
+      GitRepositoryID, GitRemoteSyncLocalRefreshEffect
+    ) async -> GitRemoteSyncRefreshAcceptance
+  typealias GitHubRefresh =
+    @MainActor (
+      GitRepositoryID, GitRemoteSyncGitHubRefreshEffect
+    ) async -> Void
+  typealias ProjectionChanged =
+    @MainActor (
+      GitRepositoryID, GitRemoteSyncProjection
+    ) -> Void
+  typealias ClearProjections = @MainActor () -> Void
+
+  private let execute: Execute
+  private let currentGeneration: CurrentGeneration
+  private let refresh: Refresh
+  private let refreshGitHub: GitHubRefresh
+  private let projectionChanged: ProjectionChanged
+  private let activityRecorder: GitRemoteSyncActivityRecorder?
+  private let clearProjections: ClearProjections
+  private var projections: [GitRepositoryID: GitRemoteSyncProjection] = [:]
+  private var tasks: [GitRepositoryID: Task<Void, Never>] = [:]
+  private var isTerminating = false
+
+  init(
+    execute: @escaping Execute,
+    currentGeneration: @escaping CurrentGeneration,
+    refresh: @escaping Refresh,
+    refreshGitHub: @escaping GitHubRefresh = { _, _ in },
+    projectionChanged: @escaping ProjectionChanged = { _, _ in },
+    activityRecorder: GitRemoteSyncActivityRecorder? = nil,
+    clearProjections: @escaping ClearProjections = {}
+  ) {
+    self.execute = execute
+    self.currentGeneration = currentGeneration
+    self.refresh = refresh
+    self.refreshGitHub = refreshGitHub
+    self.projectionChanged = projectionChanged
+    self.activityRecorder = activityRecorder
+    self.clearProjections = clearProjections
+  }
+
+  convenience init(
+    execute: @escaping LegacyExecute,
+    currentGeneration: @escaping CurrentGeneration,
+    refresh: @escaping Refresh,
+    refreshGitHub: @escaping GitHubRefresh = { _, _ in },
+    projectionChanged: @escaping ProjectionChanged = { _, _ in },
+    activityRecorder: GitRemoteSyncActivityRecorder? = nil,
+    clearProjections: @escaping ClearProjections = {}
+  ) {
+    self.init(
+      execute: { action, authority, _, operationID, requestID in
+        await execute(action, authority, operationID, requestID)
+      }, currentGeneration: currentGeneration, refresh: refresh,
+      refreshGitHub: refreshGitHub, projectionChanged: projectionChanged,
+      activityRecorder: activityRecorder, clearProjections: clearProjections)
+  }
+
+  convenience init(
+    service: GitRemoteSyncService,
+    currentGeneration: @escaping CurrentGeneration,
+    refresh: @escaping Refresh,
+    refreshGitHub: @escaping GitHubRefresh = { _, _ in },
+    projectionChanged: @escaping ProjectionChanged = { _, _ in },
+    activityRecorder: GitRemoteSyncActivityRecorder? = nil,
+    clearProjections: @escaping ClearProjections = {}
+  ) {
+    self.init(
+      execute: { action, authority, executionContext, operationID, requestID in
+        await service.execute(
+          action: action, capturedAuthority: authority,
+          operationID: operationID, requestID: requestID,
+          executionContext: executionContext)
+      }, currentGeneration: currentGeneration, refresh: refresh,
+      refreshGitHub: refreshGitHub, projectionChanged: projectionChanged,
+      activityRecorder: activityRecorder, clearProjections: clearProjections)
+  }
+
+  func start(_ request: GitRemoteSyncWorkflowRequest) -> GitRemoteSyncWorkflowAdmission {
+    let repositoryID = GitRepositoryID(root: request.authority.repositoryID.root)
+    let operationID = GitOperationID(UUID().uuidString)
+    activityRecorder?.trace(
+      "git.remote.requested", operationID: operationID,
+      action: request.action, status: .succeeded)
+    guard !isTerminating else {
+      return reject(
+        .cancelled, request: request, operationID: operationID,
+        diagnosticCode: "git_remote_terminating")
+    }
+    guard currentGeneration(repositoryID) == request.authority.contextGeneration else {
+      return reject(
+        .stale, request: request, operationID: operationID,
+        diagnosticCode: "git_remote_stale")
+    }
+    guard tasks[repositoryID] == nil else {
+      return reject(
+        .notApplied(.rejected), request: request, operationID: operationID,
+        diagnosticCode: "git_remote_operation_active")
+    }
+    if projections[repositoryID]?.unresolvedBlock != nil,
+      Self.isBlockedByUnresolvedState(request.action)
+    {
+      return reject(
+        .unresolved, request: request, operationID: operationID,
+        diagnosticCode: "git_remote_unresolved")
+    }
+
+    let startedAt = activityRecorder?.begin(operationID: operationID, action: request.action)
+    let pending = GitRemoteSyncPendingOperation(operationID: operationID, action: request.action)
+    let previous = projections[repositoryID]
+    let projection = GitRemoteSyncProjection(
+      repositoryID: repositoryID, pending: pending,
+      lastInlineOutcome: previous?.lastInlineOutcome,
+      lastInlineAction: previous?.lastInlineAction,
+      lastInlineDiagnosticCode: previous?.lastInlineDiagnosticCode,
+      lastInlineDiagnosticMessage: previous?.lastInlineDiagnosticMessage,
+      unresolvedBlock: previous?.unresolvedBlock)
+    projections[repositoryID] = projection
+    notify(repositoryID, projection)
+    let requestID = GitRequestID(UUID().uuidString)
+    tasks[repositoryID] = Task { [weak self] in
+      guard let self else { return }
+      self.activityRecorder?.trace(
+        "git.remote.preflight_started", operationID: operationID,
+        action: request.action, status: .succeeded)
+      let result = await self.execute(
+        request.action, request.authority, request.executionContext,
+        operationID, requestID)
+      await self.complete(
+        request: request, operationID: operationID, result: result,
+        startedAt: startedAt)
+    }
+    return .accepted(operationID)
+  }
+
+  private func reject(
+    _ outcome: GitRemoteSyncOutcome,
+    request: GitRemoteSyncWorkflowRequest,
+    operationID: GitOperationID,
+    diagnosticCode: String
+  ) -> GitRemoteSyncWorkflowAdmission {
+    activityRecorder?.trace(
+      "git.remote.preflight_rejected", operationID: operationID,
+      action: request.action, status: .failed,
+      diagnosticCode: diagnosticCode)
+    return .rejected(outcome)
+  }
+
+  func projection(for repositoryID: GitRepositoryID) -> GitRemoteSyncProjection? {
+    projections[GitRepositoryID(root: repositoryID.root)]
+  }
+
+  func waitForIdle() async {
+    for task in Array(tasks.values) { await task.value }
+  }
+
+  func beginTermination() {
+    guard !isTerminating else { return }
+    isTerminating = true
+    for task in tasks.values { task.cancel() }
+  }
+
+  func terminate() async {
+    beginTermination()
+    let ownedTasks = Array(tasks.values)
+    for task in ownedTasks { await task.value }
+    tasks = [:]
+    projections = [:]
+    clearProjections()
+  }
+
+  private func complete(
+    request: GitRemoteSyncWorkflowRequest,
+    operationID: GitOperationID,
+    result: GitRemoteSyncServiceResult,
+    startedAt: Date?
+  ) async {
+    let repositoryID = GitRepositoryID(root: request.authority.repositoryID.root)
+    guard projections[repositoryID]?.pending?.operationID == operationID else { return }
+    let outcome = result.outcome
+    var presentationOutcome = outcome
+    var refreshAcceptance: GitRemoteSyncRefreshAcceptance?
+    var diagnosticCode = result.diagnosticCode
+    var diagnosticMessage = result.diagnosticMessage
+    recordExecutionTraces(result, operationID: operationID, action: request.action)
+    if result.commandStartDisposition == .started, let effect = result.localRefreshEffect {
+      activityRecorder?.trace(
+        "git.remote.refresh_requested", operationID: operationID,
+        action: request.action, status: .succeeded,
+        refreshSlices: effect.repositorySlices)
+      refreshAcceptance = await refresh(repositoryID, effect)
+      if refreshAcceptance?.accepted != true {
+        presentationOutcome = .needsUserAction
+        diagnosticCode = "git_remote_refresh_reconciliation_failed"
+        diagnosticMessage =
+          outcome == .succeeded
+          ? "Remote operation succeeded, but refreshed local truth was not accepted."
+          : "The remote outcome was recorded, but refreshed local truth was not accepted."
+      }
+    }
+    let gitHubEffect = GitRemoteSyncPolicy.gitHubRefreshEffect(
+      for: request.action, outcome: outcome,
+      localHeadChanged: refreshAcceptance?.localHeadChanged == true)
+    if refreshAcceptance?.accepted == true, gitHubEffect != .none {
+      await refreshGitHub(repositoryID, gitHubEffect)
+    }
+    guard !isTerminating else {
+      tasks[repositoryID] = nil
+      if let startedAt {
+        activityRecorder?.finish(
+          operationID: operationID, action: request.action, outcome: outcome,
+          diagnosticCode: diagnosticCode,
+          refreshReconciliationFailed: refreshAcceptance?.accepted == false,
+          commandStartDisposition: result.commandStartDisposition,
+          startedAt: startedAt)
+      }
+      return
+    }
+
+    var unresolvedBlock = projections[repositoryID]?.unresolvedBlock
+    if refreshAcceptance?.accepted == true, outcome == .succeeded,
+      case .fetch(let remoteName) = request.action
+    {
+      unresolvedBlock = GitRemoteSyncPolicy.unresolvedBlock(
+        afterAcceptedFetchOf: remoteName, repositoryID: repositoryID,
+        currentBlock: unresolvedBlock)
+    } else if outcome == .unresolved,
+      let remoteName = Self.remoteName(for: request.action, authority: request.authority),
+      let blockedAction = Self.blockedAction(for: request.action)
+    {
+      unresolvedBlock = GitRemoteSyncUnresolvedBlock(
+        repositoryID: repositoryID, remoteName: remoteName, action: blockedAction)
+    }
+    let projection = GitRemoteSyncProjection(
+      repositoryID: repositoryID, lastInlineOutcome: presentationOutcome,
+      lastInlineAction: request.action,
+      lastInlineDiagnosticCode: diagnosticCode,
+      lastInlineDiagnosticMessage: diagnosticMessage,
+      unresolvedBlock: unresolvedBlock)
+    projections[repositoryID] = projection
+    tasks[repositoryID] = nil
+    projectionChanged(repositoryID, projection)
+    if let startedAt {
+      activityRecorder?.finish(
+        operationID: operationID, action: request.action, outcome: outcome,
+        diagnosticCode: diagnosticCode,
+        refreshReconciliationFailed: refreshAcceptance?.accepted == false,
+        commandStartDisposition: result.commandStartDisposition,
+        startedAt: startedAt)
+    }
+  }
+
+  private func recordExecutionTraces(
+    _ result: GitRemoteSyncServiceResult, operationID: GitOperationID,
+    action: GitRemoteSyncAction
+  ) {
+    guard let activityRecorder else { return }
+    if result.commandStartDisposition == .notStarted {
+      activityRecorder.trace(
+        "git.remote.preflight_rejected", operationID: operationID, action: action,
+        status: .failed, diagnosticCode: result.diagnosticCode)
+      return
+    }
+    activityRecorder.trace(
+      "git.remote.command_started", operationID: operationID, action: action,
+      status: .succeeded)
+    activityRecorder.trace(
+      result.outcome == .succeeded
+        ? "git.remote.command_completed" : "git.remote.command_failed",
+      operationID: operationID, action: action,
+      status: result.outcome == .succeeded ? .succeeded : .failed,
+      diagnosticCode: result.diagnosticCode)
+    if result.reconciliationEvidence == .completed {
+      activityRecorder.trace(
+        "git.remote.reconciliation_started", operationID: operationID,
+        action: action, status: .succeeded)
+      activityRecorder.trace(
+        "git.remote.reconciliation_completed", operationID: operationID,
+        action: action, status: .succeeded, diagnosticCode: result.diagnosticCode)
+    }
+  }
+
+  private func notify(_ repositoryID: GitRepositoryID, _ projection: GitRemoteSyncProjection) {
+    projectionChanged(repositoryID, projection)
+  }
+
+  private static func isBlockedByUnresolvedState(_ action: GitRemoteSyncAction) -> Bool {
+    switch action {
+    case .push, .publish: true
+    case .fetch, .pull: false
+    }
+  }
+
+  private static func blockedAction(
+    for action: GitRemoteSyncAction
+  ) -> GitRemoteSyncBlockedAction? {
+    switch action {
+    case .push: .push
+    case .publish: .publish
+    case .fetch, .pull: nil
+    }
+  }
+
+  private static func remoteName(
+    for action: GitRemoteSyncAction, authority: GitRemoteSyncAuthority
+  ) -> GitRemoteName? {
+    switch action {
+    case .fetch(let remoteName), .publish(let remoteName): remoteName
+    case .push, .pull: authority.upstream?.remoteName
+    }
+  }
+}

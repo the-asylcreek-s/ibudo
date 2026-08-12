@@ -1,3 +1,4 @@
+import Foundation
 import IbudoCore
 import IbudoServices
 import Testing
@@ -44,9 +45,7 @@ extension GitRepositoryRefreshServiceSwiftPMTests {
     }
     await runner.waitForRequestCount(3)
 
-    await runner.complete(at: 0)
-    await runner.waitForRequestCount(4)
-    await runner.complete(at: 3)
+    await runner.fail(at: 0)
     await runner.complete(at: 2)
     let workingTreeOutcome = await workingTree.value
     await runner.fail(at: 1)

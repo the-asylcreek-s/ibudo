@@ -30,6 +30,13 @@ enum ActivityLaunchRecorder {
     )
   }
 
+  private static func isGitRemoteAction(_ actionID: ActionID) -> Bool {
+    switch actionID.rawValue {
+    case "git.fetch", "git.pull", "git.push", "git.publish": true
+    default: false
+    }
+  }
+
   static func draft(
     for failure: ActionDispatchFailure,
     context: ActionContextSnapshot,
@@ -64,7 +71,16 @@ enum ActivityLaunchRecorder {
     id: String = UUID().uuidString,
     occurredAt: Date = Date()
   ) -> ActivityEventDraft {
-    ActivityEventDraft(
+    if isGitRemoteAction(actionID) {
+      return ActivityEventDraft(
+        id: id, occurredAt: occurredAt, category: .git,
+        eventType: "git.remote.not_applied", severity: .warning, status: .blocked,
+        summary: reason, actionID: actionID, diagnosticCode: diagnosticCode,
+        recovery: .needsUserAction,
+        context: ActivityEventContext(scopeType: .action, scopeID: actionID.rawValue),
+        traceID: traceContext?.traceID, spanID: traceContext?.spanID)
+    }
+    return ActivityEventDraft(
       id: id,
       occurredAt: occurredAt,
       category: .system,

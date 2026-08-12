@@ -4,7 +4,7 @@ import IbudoDiagnostics
 import IbudoServices
 import Testing
 
-@Suite("GitRepositoryRefreshServiceSwiftPMTests")
+@Suite("GitRepositoryRefreshServiceSwiftPMTests", .serialized)
 struct GitRepositoryRefreshServiceSwiftPMTests {
   @Test
   func cancelledOwnershipBeforeServiceEntryDoesNotStartGitRead() async {
@@ -303,12 +303,8 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
     let fields = [
       "refs/heads/main", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "", "*", "", path,
     ]
-    let runner = FixedGitCommandRunner(
-      result: .succeeded(
-        stdout: Data((fields.joined(separator: "\0") + "\0\n").utf8),
-        stderr: Data()
-      )
-    )
+    let runner = BranchRefreshFixtureGitCommandRunner(
+      branchOutput: Data((fields.joined(separator: "\0") + "\0\n").utf8))
     let service = GitRepositoryRefreshService(
       repositoryStore: GitRepositoryStore(),
       commandRunner: runner
@@ -367,7 +363,7 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
     let model = try #require(await store.model(for: repo.root.path))
     #expect(outcome.error?.operationFamily == .status)
     #expect(model.currentSnapshot.branches.contains { $0.isCurrent })
-    #expect(model.currentSnapshot.branch.currentName == nil)
+    #expect(model.currentSnapshot.branch.currentName == "main")
     #expect(model.refreshState(for: .branch).hasSuccessfulValue)
     #expect(model.workingTreeRefresh.hasSuccessfulValue == false)
   }
@@ -568,7 +564,8 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
   }
 
   @Test
-  func refreshAfterRepositoryPathDisappearsMarksCurrentSnapshotUnavailableAndPreservesLastKnownGood()
+  func
+    refreshAfterRepositoryPathDisappearsMarksCurrentSnapshotUnavailableAndPreservesLastKnownGood()
     async throws
   {
     let repo = try RefreshTemporaryGitRepository()
@@ -859,8 +856,12 @@ actor ControlledRefreshRunner: GitCommandRunning {
   }
 
   func complete(at index: Int) {
+    complete(at: index, stdout: Data())
+  }
+
+  func complete(at index: Int, stdout: Data) {
     continuations[index]?.resume(
-      returning: .succeeded(stdout: Data(), stderr: Data()))
+      returning: .succeeded(stdout: stdout, stderr: Data()))
     continuations[index] = nil
   }
 

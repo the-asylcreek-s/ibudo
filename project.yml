@@ -468,6 +468,10 @@ targets:
           - Commands/WorkspaceTabActionTests.swift
           - ConfigurationLaunchBootstrapTests.swift
           - Diagnostics/DiagnosticLifecycleRecorderTests.swift
+          - RuntimeLaunchBootstrapGitRemoteSyncDispatchTests.swift
+          - RuntimeLaunchBootstrapGitRemoteSyncTests.swift
+          - RuntimeLaunchBootstrapGitRemoteSyncEffectsTests.swift
+          - RuntimeLaunchBootstrapGitRemoteSyncProductionTests.swift
           - SSHCredentialKeychainProtectedAddTests.swift
           - SSHCredentialPrivacyAcceptanceSentinels.swift
           - SSHCredentialPrivacyAcceptanceHarness.swift
@@ -757,6 +761,9 @@ targets:
       - IbudoTests/FileTreePanelViewTests+Search.swift
       - IbudoTests/ChipSearchFieldTests.swift
       - IbudoTests/GitPanelViewTests.swift
+      - IbudoTests/GitPanelRemoteSyncTests.swift
+      - IbudoTests/GitPanelRemotePickerStateTests.swift
+      - IbudoTests/GitPanelRemoteSyncHostedTests.swift
       - IbudoTests/GitPanelBranchPickerTests.swift
       - IbudoTests/GitPanelViewTests+HistoryStash.swift
       - IbudoTests/GitPanelViewTests+GitHub.swift
@@ -792,6 +799,10 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapFilePreviewTests+LoadLifecycle.swift
       - IbudoTests/RuntimeLaunchBootstrapFilePreviewTests+Watching.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncDispatchTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncEffectsTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncProductionTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitSSHPrivacyTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitHubTests+Fixtures.swift

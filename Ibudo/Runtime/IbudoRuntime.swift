@@ -149,6 +149,8 @@ final class IbudoRuntime {
     gitHubOperationCoordinator: GitHubOperationCoordinator,
     gitHubRunCleanup: @escaping GitHubPullRequestMutationService.RunCleanup,
     gitOperationQueue: GitOperationQueue,
+    gitRemoteSyncWorkflowCoordinator: GitRemoteSyncWorkflowCoordinator,
+    gitRemoteSyncAuthority: GitRemoteSyncAuthorityAcquiring,
     gitHubCommandRunner: any GitHubCommandRunning,
     gitCommandRunner: any GitCommandRunning,
     gitHubRestoration: Task<Void, Error>,
@@ -263,7 +265,9 @@ final class IbudoRuntime {
       workspaceStore: workspaceStore, gitFocusedRepoRuntimeStore: gitFocusedRepoRuntimeStore,
       refreshCoordinator: gitRefreshCoordinator,
       bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
-      runtimeTraceRecorder: runtimeTraceRecorder, activityEventStore: activityEventStore
+      runtimeTraceRecorder: runtimeTraceRecorder, activityEventStore: activityEventStore,
+      remoteSyncWorkflowCoordinator: gitRemoteSyncWorkflowCoordinator,
+      acquireRemoteSyncAuthority: gitRemoteSyncAuthority
     )
     self.browserRuntimeCoordinator = BrowserRuntimeCoordinator(
       workspaceStore: workspaceStore,

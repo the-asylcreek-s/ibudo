@@ -29,6 +29,7 @@ struct AppShellView: View {
   private let sshProfilesPanelState: SSHProfilesPanelState
   private let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
   private let dispatchGitBranchAction: GitBranchPickerDispatch
+  private let dispatchGitRemoteSyncAction: GitPanelRemoteSyncDispatch
   private let dispatchSnippetAction:
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
   private let dispatchSSHAction:
@@ -123,6 +124,13 @@ struct AppShellView: View {
           )
         )
       )
+    }
+    self.dispatchGitRemoteSyncAction = { _, _, completion in
+      completion(
+        .unavailable(
+          ActionUnavailable(
+            reason: "Action dispatch unavailable",
+            diagnosticCode: "dispatch_unavailable")))
     }
     self.dispatchSnippetAction = { _, _, _ in
       .unavailable(
@@ -224,6 +232,14 @@ struct AppShellView: View {
         )
       )
     },
+    dispatchGitRemoteSyncAction: @escaping GitPanelRemoteSyncDispatch = {
+      _, _, completion in
+      completion(
+        .unavailable(
+          ActionUnavailable(
+            reason: "Action dispatch unavailable",
+            diagnosticCode: "dispatch_unavailable")))
+    },
     dispatchSnippetAction:
       @escaping (
         ActionRequest,
@@ -316,6 +332,7 @@ struct AppShellView: View {
     self.sshProfilesPanelState = sshProfilesPanelState
     self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
     self.dispatchGitBranchAction = dispatchGitBranchAction
+    self.dispatchGitRemoteSyncAction = dispatchGitRemoteSyncAction
     self.dispatchSnippetAction = dispatchSnippetAction
     self.dispatchSSHAction = dispatchSSHAction
     self.dispatchAsyncSSHAction = dispatchAsyncSSHAction
@@ -530,6 +547,7 @@ struct AppShellView: View {
       dispatchFileTreeAction: dispatchWorkspaceTabAction,
       dispatchGitAction: dispatchWorkspaceTabAction,
       dispatchGitBranchAction: dispatchGitBranchAction,
+      dispatchGitRemoteSyncAction: dispatchGitRemoteSyncAction,
       updateGitCommitDraft: updateGitCommitDraft,
       updateGitPanelInteraction: updateGitPanelInteraction,
       dispatchSnippetAction: dispatchSnippetActionFromPanel,

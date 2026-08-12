@@ -515,6 +515,7 @@ struct RightSidebarView: View {
   let dispatchFileTreeAction: (ActionRequest) -> ActionDispatchResult
   let dispatchGitAction: (ActionRequest) -> ActionDispatchResult
   let dispatchGitBranchAction: GitBranchPickerDispatch
+  let dispatchGitRemoteSyncAction: GitPanelRemoteSyncDispatch
   let updateGitCommitDraft: (String) -> Void
   let updateGitPanelInteraction: (GitPanelInteraction) -> Void
   let dispatchSnippetAction: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
@@ -541,6 +542,7 @@ struct RightSidebarView: View {
           dispatch: dispatchGitAction,
           currentActionContext: currentActionContext,
           dispatchBranchAction: dispatchGitBranchAction,
+          dispatchRemoteSyncAction: dispatchGitRemoteSyncAction,
           updateCommitDraft: updateGitCommitDraft,
           updateInteraction: updateGitPanelInteraction
         )

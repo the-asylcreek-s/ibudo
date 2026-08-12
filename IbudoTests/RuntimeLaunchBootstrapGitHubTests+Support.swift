@@ -90,6 +90,7 @@ actor GitHubListQueryProbe {
   private let result: [GitHubPullRequestSummary]
   private let suspends: Bool
   private var reads = 0
+  private var cancelled = false
   private var startWaiters: [CheckedContinuation<Void, Never>] = []
   private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -104,7 +105,11 @@ actor GitHubListQueryProbe {
     for waiter in startWaiters { waiter.resume() }
     startWaiters.removeAll()
     if suspends {
-      await withCheckedContinuation { releaseWaiters.append($0) }
+      await withTaskCancellationHandler {
+        await withCheckedContinuation { releaseWaiters.append($0) }
+      } onCancel: {
+        Task { await self.recordCancellation() }
+      }
     }
     return result
   }
@@ -122,10 +127,14 @@ actor GitHubListQueryProbe {
     reads
   }
 
+  func wasCancelled() -> Bool { cancelled }
+
   func release() {
     for waiter in releaseWaiters { waiter.resume() }
     releaseWaiters.removeAll()
   }
+
+  private func recordCancellation() { cancelled = true }
 }
 
 actor GitHubCheckReadProbe {
@@ -163,6 +172,77 @@ actor GitHubCancellableReadProbe {
 
   private func recordCancellation() {
     cancelled = true
+  }
+}
+
+actor GitHubAsyncCompletionProbe {
+  private var completed = false
+
+  func recordCompletion() { completed = true }
+  func isCompleted() -> Bool { completed }
+}
+
+actor GitHubCancellationReturningHeadReadProbe {
+  private var armed = false
+  private var started = false
+  private var cancelled = false
+  private var releaseContinuation: CheckedContinuation<Void, Never>?
+
+  func arm() { armed = true }
+
+  func read(
+    repositoryID: GitHubRepositoryID, upstream: GitHubPublishedUpstream
+  ) async throws -> GitHubHeadRefIdentity {
+    guard armed else { return try identity(repositoryID: repositoryID, upstream: upstream) }
+    started = true
+    await withTaskCancellationHandler {
+      await withCheckedContinuation { releaseContinuation = $0 }
+    } onCancel: {
+      Task { await self.recordCancellation() }
+    }
+    return try identity(repositoryID: repositoryID, upstream: upstream)
+  }
+
+  func waitUntilStarted() async {
+    while !started { await Task.yield() }
+  }
+
+  func wasCancelled() -> Bool { cancelled }
+
+  func release() {
+    releaseContinuation?.resume()
+    releaseContinuation = nil
+  }
+
+  private func recordCancellation() { cancelled = true }
+
+  private func identity(
+    repositoryID: GitHubRepositoryID, upstream: GitHubPublishedUpstream
+  ) throws -> GitHubHeadRefIdentity {
+    try GitHubHeadRefIdentity(
+      repositoryID: repositoryID, fullRef: upstream.headFullRef,
+      objectID: upstream.remoteTrackingObjectID)
+  }
+}
+
+@MainActor
+final class GitHubTerminationPresentationGate: GitHubWorkflowExecutorTestDouble {
+  private var entered = false
+  private var continuation: CheckedContinuation<Void, Never>?
+
+  override func terminatePresentations() async -> Bool {
+    entered = true
+    await withCheckedContinuation { continuation = $0 }
+    return true
+  }
+
+  func waitUntilEntered() async {
+    while !entered { await Task.yield() }
+  }
+
+  func open() {
+    continuation?.resume()
+    continuation = nil
   }
 }
 

@@ -893,6 +893,7 @@ final class GitHubWorkflowCoordinator {
   func trackedRead<Value: Sendable>(
     _ operation: @escaping @MainActor @Sendable () async throws -> Value
   ) async throws -> Value {
+    guard !isTerminating else { throw CancellationError() }
     let id = UUID()
     let task = Task { @MainActor in try await operation() }
     activeReads[id] = ActiveRead(

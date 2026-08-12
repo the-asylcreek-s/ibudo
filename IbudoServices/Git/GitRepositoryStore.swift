@@ -451,6 +451,7 @@ public actor GitRepositoryStore {
         slices.contains(.workingTree) && Self.confirmedUnavailable(error)
         ? Self.unavailableSnapshot(
           repoRoot: normalizedRoot,
+          retainingBranchFrom: model.currentSnapshot,
           error: error,
           now: now,
           pendingOperations: pendingOperations
@@ -723,6 +724,7 @@ public actor GitRepositoryStore {
       displayName: snapshot.displayName,
       branch: snapshot.branch,
       branches: snapshot.branches,
+      configuredRemoteNames: snapshot.configuredRemoteNames,
       workingTree: snapshot.workingTree,
       recentHistory: snapshot.recentHistory,
       stashes: snapshot.stashes,
@@ -740,8 +742,10 @@ public actor GitRepositoryStore {
     GitRepositorySnapshot(
       repositoryID: refreshed.repositoryID,
       displayName: refreshed.displayName,
-      branch: slices.contains(.workingTree) ? refreshed.branch : cached.branch,
+      branch: slices.contains(.branch) ? refreshed.branch : cached.branch,
       branches: slices.contains(.branch) ? refreshed.branches : cached.branches,
+      configuredRemoteNames: slices.contains(.branch)
+        ? refreshed.configuredRemoteNames : cached.configuredRemoteNames,
       workingTree: slices.contains(.workingTree) ? refreshed.workingTree : cached.workingTree,
       recentHistory: slices.contains(.history) ? refreshed.recentHistory : cached.recentHistory,
       stashes: slices.contains(.stash) ? refreshed.stashes : cached.stashes,
@@ -753,6 +757,7 @@ public actor GitRepositoryStore {
 
   private static func unavailableSnapshot(
     repoRoot: String,
+    retainingBranchFrom cached: GitRepositorySnapshot?,
     error: GitContractError,
     now: Date,
     pendingOperations: [GitPendingOperation]
@@ -760,7 +765,9 @@ public actor GitRepositoryStore {
     GitRepositorySnapshot(
       repositoryID: GitRepositoryID(root: repoRoot),
       displayName: displayName(for: repoRoot),
-      branches: [],
+      branch: cached?.branch ?? GitBranchSnapshot(),
+      branches: cached?.branches ?? [],
+      configuredRemoteNames: cached?.configuredRemoteNames ?? [],
       availability: GitRepositoryAvailability(
         state: .unavailable,
         reason: GitErrorClassifier.availabilityReason(for: error)

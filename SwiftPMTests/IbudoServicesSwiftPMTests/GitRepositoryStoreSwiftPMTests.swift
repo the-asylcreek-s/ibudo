@@ -87,7 +87,7 @@ struct GitRepositoryStoreSwiftPMTests {
     let model = try #require(await store.model(for: "/repo"))
     #expect(model.refreshState(for: .branch).state == .idle)
     #expect(model.refreshState(for: .branch).hasSuccessfulValue)
-    #expect(model.currentSnapshot.branch.currentName == "main")
+    #expect(model.currentSnapshot.branch.currentName == "ignored")
     #expect(await store.materializedSlices(for: "/repo").contains(.branch))
   }
 
@@ -126,7 +126,7 @@ struct GitRepositoryStoreSwiftPMTests {
 
     let model = try #require(await store.model(for: "/repo"))
     #expect(model.currentSnapshot.branches == [Self.branchEntry()])
-    #expect(model.currentSnapshot.branch.currentName == "main")
+    #expect(model.currentSnapshot.branch.currentName == "ignored")
     #expect(model.refreshState(for: .branch).state == .failed)
     #expect(model.refreshState(for: .branch).refreshGeneration == 2)
     #expect(model.workingTreeRefresh.state == .idle)
@@ -185,7 +185,7 @@ struct GitRepositoryStoreSwiftPMTests {
     let model = try #require(await store.model(for: "/repo"))
     #expect(workingTreeOutcome.error == nil)
     #expect(historyOutcome.error == nil)
-    #expect(model.currentSnapshot.branch.currentName == "main")
+    #expect(model.currentSnapshot.branch.currentName == nil)
     #expect(model.workingTreeRefresh.hasSuccessfulValue)
     #expect(model.historyRefresh.hasSuccessfulValue)
   }
@@ -389,7 +389,7 @@ struct GitRepositoryStoreSwiftPMTests {
     #expect(
       model.currentSnapshot.availability
         == GitRepositoryAvailability(state: .unavailable, reason: .pathMissing))
-    #expect(model.currentSnapshot.branch.currentName == nil)
+    #expect(model.currentSnapshot.branch.currentName == "main")
     #expect(model.lastKnownGoodSnapshot?.branch.currentName == goodSnapshot.branch.currentName)
     #expect(
       model.lastKnownGoodSnapshot?.cacheFreshness?.updatedAt == Date(timeIntervalSince1970: 80))

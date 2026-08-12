@@ -5,6 +5,33 @@ import IbudoCore
 public enum ActivityEventStoreReclassificationError: Error, Equatable, Sendable {
   case missingEvent
   case notGitHubEvent
+  case categoryMismatch
+}
+
+public struct ActivityEventReclassification: Equatable, Sendable {
+  public let eventID: String
+  public let expectedCategory: ActivityEventCategory
+  public let eventType: String
+  public let severity: ActivityEventSeverity
+  public let status: ActivityEventStatus
+  public let summary: String
+  public let diagnosticCode: String?
+  public let metadata: [String: ActivityMetadataValue]
+
+  public init(
+    eventID: String, expectedCategory: ActivityEventCategory, eventType: String,
+    severity: ActivityEventSeverity, status: ActivityEventStatus, summary: String,
+    diagnosticCode: String? = nil, metadata: [String: ActivityMetadataValue] = [:]
+  ) {
+    self.eventID = eventID
+    self.expectedCategory = expectedCategory
+    self.eventType = eventType
+    self.severity = severity
+    self.status = status
+    self.summary = summary
+    self.diagnosticCode = diagnosticCode
+    self.metadata = metadata
+  }
 }
 
 public struct GitHubActivityEventReclassification: Equatable, Sendable {
@@ -103,6 +130,21 @@ public struct ActivityEventStore: Sendable {
   public func reclassify(_ update: GitHubActivityEventReclassification) throws
     -> ActivityEventRecord
   {
+    do {
+      return try reclassify(
+        ActivityEventReclassification(
+          eventID: update.eventID, expectedCategory: .github,
+          eventType: update.eventType, severity: update.severity, status: update.status,
+          summary: update.summary, diagnosticCode: update.diagnosticCode,
+          metadata: update.metadata))
+    } catch ActivityEventStoreReclassificationError.categoryMismatch {
+      throw ActivityEventStoreReclassificationError.notGitHubEvent
+    }
+  }
+
+  public func reclassify(_ update: ActivityEventReclassification) throws
+    -> ActivityEventRecord
+  {
     try database.queue.write { db in
       guard
         let row = try Row.fetchOne(
@@ -111,12 +153,13 @@ public struct ActivityEventStore: Sendable {
         throw ActivityEventStoreReclassificationError.missingEvent
       }
       let existing = try Self.record(from: row).draft
-      guard existing.category == .github else {
-        throw ActivityEventStoreReclassificationError.notGitHubEvent
+      guard existing.category == update.expectedCategory else {
+        throw ActivityEventStoreReclassificationError.categoryMismatch
       }
       let draft = try redactor.sanitize(
         ActivityEventDraft(
-          id: existing.id, occurredAt: existing.occurredAt, category: .github,
+          id: existing.id, occurredAt: existing.occurredAt,
+          category: update.expectedCategory,
           eventType: update.eventType, severity: update.severity, status: update.status,
           summary: update.summary, message: existing.message, actionID: existing.actionID,
           diagnosticCode: update.diagnosticCode, recovery: existing.recovery,
@@ -133,7 +176,7 @@ public struct ActivityEventStore: Sendable {
         arguments: [
           draft.eventType, draft.severity.rawValue, draft.status.rawValue, draft.summary,
           draft.diagnosticCode, serializeMetadata(draft.metadata), draft.id,
-          ActivityEventCategory.github.rawValue,
+          update.expectedCategory.rawValue,
         ])
       return try Self.record(from: fetchRow(by: draft.id, in: db))
     }

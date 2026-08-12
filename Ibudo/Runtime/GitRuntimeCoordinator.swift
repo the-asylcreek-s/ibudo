@@ -14,12 +14,14 @@ final class GitRuntimeCoordinator {
     @Sendable (String, String, GitRequestID) async throws -> GitObjectID
 
   private let workspaceStore: WorkspaceStore
-  private let gitFocusedRepoRuntimeStore: GitFocusedRepoRuntimeStore
+  let gitFocusedRepoRuntimeStore: GitFocusedRepoRuntimeStore
   private let refreshCoordinator: GitRefreshCoordinator
   private let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   private let runtimeTraceRecorder: RuntimeTraceRecorder
   private let activityEventStore: ActivityEventStore
   private let resolveStashObjectID: StashObjectIDResolver
+  let remoteSyncWorkflowCoordinator: GitRemoteSyncWorkflowCoordinator?
+  let acquireRemoteSyncAuthority: GitRemoteSyncAuthorityAcquiring?
 
   private struct CapturedChangesActivationReceipt: Equatable {
     let workspaceID: WorkspaceID
@@ -50,6 +52,8 @@ final class GitRuntimeCoordinator {
     bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
     runtimeTraceRecorder: RuntimeTraceRecorder,
     activityEventStore: ActivityEventStore,
+    remoteSyncWorkflowCoordinator: GitRemoteSyncWorkflowCoordinator? = nil,
+    acquireRemoteSyncAuthority: GitRemoteSyncAuthorityAcquiring? = nil,
     resolveStashObjectID: @escaping StashObjectIDResolver = { repoRoot, selector, requestID in
       try await GitCapturedDiffService().resolveStashObjectID(
         repoRoot: repoRoot,
@@ -64,6 +68,8 @@ final class GitRuntimeCoordinator {
     self.bonsplitWorkspaceTabSurfaceRegistry = bonsplitWorkspaceTabSurfaceRegistry
     self.runtimeTraceRecorder = runtimeTraceRecorder
     self.activityEventStore = activityEventStore
+    self.remoteSyncWorkflowCoordinator = remoteSyncWorkflowCoordinator
+    self.acquireRemoteSyncAuthority = acquireRemoteSyncAuthority
     self.resolveStashObjectID = resolveStashObjectID
   }
 
@@ -168,7 +174,7 @@ final class GitRuntimeCoordinator {
       await refreshCoordinator.submitImmediate(
         repositoryID: oneShot.repositoryID,
         trigger: .context,
-        slices: [.workingTree],
+        slices: [.branch, .workingTree],
         consumerReceipts: [.sidebar(receipt)]
       )
     }
@@ -179,10 +185,12 @@ final class GitRuntimeCoordinator {
   }
 
   func beginTermination() {
+    remoteSyncWorkflowCoordinator?.beginTermination()
     gitFocusedRepoRuntimeStore.shutdownBranchRuntime()
   }
 
   func finishTermination() async {
+    await remoteSyncWorkflowCoordinator?.terminate()
     await gitFocusedRepoRuntimeStore.waitForBranchRuntimeTermination()
     await stopRefreshRuntime()
   }

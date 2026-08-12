@@ -53,6 +53,9 @@ struct BuiltInActionCatalogSwiftPMTests {
     expectTrue(registeredActionIDs.contains("git.apply_stash"))
     expectTrue(registeredActionIDs.contains("git.pop_stash"))
     expectTrue(registeredActionIDs.contains("git.drop_stash"))
+    for actionID in ["git.fetch", "git.pull", "git.push", "git.publish"] as [ActionID] {
+      expectEqual(registry.allDescriptors().filter { $0.id == actionID }.count, 1)
+    }
     for actionID in [
       "github.refresh_pull_requests",
       "github.select_pull_request_list",
