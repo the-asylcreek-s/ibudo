@@ -7,6 +7,8 @@ public struct GitHubCreatePullRequestFormPresentation: Equatable, Sendable {
   public let repositoryTitle: String
   public let headTitle: String
   public let defaultBaseRefName: String
+  public let initialTitle: String
+  public let initialBody: String
   public let remoteNames: [String]
   public let selectedRemoteName: String?
   public let consequenceTitle: String
@@ -17,6 +19,7 @@ public struct GitHubCreatePullRequestFormPresentation: Equatable, Sendable {
 
   public init(
     repositoryTitle: String, headTitle: String, defaultBaseRefName: String,
+    initialTitle: String = "", initialBody: String = "",
     remoteNames: [String] = [], selectedRemoteName: String? = nil,
     consequenceTitle: String = "Create PR",
     headBranches: [GitHubCreateBranchChoice] = [],
@@ -27,6 +30,8 @@ public struct GitHubCreatePullRequestFormPresentation: Equatable, Sendable {
     self.repositoryTitle = repositoryTitle
     self.headTitle = headTitle
     self.defaultBaseRefName = defaultBaseRefName
+    self.initialTitle = initialTitle
+    self.initialBody = initialBody
     self.remoteNames = remoteNames
     self.selectedRemoteName = selectedRemoteName
     self.consequenceTitle = consequenceTitle
@@ -105,17 +110,35 @@ public final class GitHubCreatePullRequestFormState {
   }
 
   public let presentation: GitHubCreatePullRequestFormPresentation
-  public var title = ""
-  public var body = ""
+  public var title: String {
+    didSet {
+      if suggestedDescriptionIsActive, title != presentation.initialTitle {
+        suggestedDescriptionIsActive = false
+      }
+    }
+  }
+  public var body: String {
+    didSet {
+      if suggestedDescriptionIsActive, body != presentation.initialBody {
+        suggestedDescriptionIsActive = false
+      }
+    }
+  }
   public let headBranches: [GitHubCreateBranchChoice]
   public let baseBranches: [GitHubCreateBranchChoice]
   public var headFullRef: String {
     didSet {
       guard headFullRef != oldValue else { return }
+      clearSuggestedDescription()
       reconcileRemoteSelection(resetUnpublishedChoice: true)
     }
   }
-  public var baseFullRef: String
+  public var baseFullRef: String {
+    didSet {
+      guard baseFullRef != oldValue else { return }
+      clearSuggestedDescription()
+    }
+  }
   private var legacyHeadRefName: String
   private var legacyBaseRefName: String
   public var draft = false
@@ -130,6 +153,7 @@ public final class GitHubCreatePullRequestFormState {
     }
   }
   private var defaultLabelLoad = DefaultLabelLoad.ready
+  private var suggestedDescriptionIsActive = false
   public var feedback: String?
   public var feedbackKind: GitHubCreatePullRequestFormFeedbackKind = .error
   public var isPending = false
@@ -139,6 +163,8 @@ public final class GitHubCreatePullRequestFormState {
 
   public init(presentation: GitHubCreatePullRequestFormPresentation) {
     self.presentation = presentation
+    title = presentation.initialTitle
+    body = presentation.initialBody
     headBranches = presentation.headBranches
     baseBranches = presentation.baseBranches
     headFullRef =
@@ -149,6 +175,7 @@ public final class GitHubCreatePullRequestFormState {
     legacyBaseRefName = presentation.defaultBaseRefName
     remoteName = presentation.selectedRemoteName
     submitTitle = presentation.consequenceTitle
+    suggestedDescriptionIsActive = !presentation.initialTitle.isEmpty
     reconcileRemoteSelection()
   }
 
@@ -210,6 +237,7 @@ public final class GitHubCreatePullRequestFormState {
 
   public func apply(_ value: GitHubCreatePullRequestFormValue) {
     defaultLabelLoad = .finished
+    suggestedDescriptionIsActive = false
     title = value.title
     body = value.body
     if let head = value.headBranch,
@@ -230,6 +258,13 @@ public final class GitHubCreatePullRequestFormState {
     selectedAssignees = value.assigneeLogins.map(Self.retainedMetadataOption)
     selectedLabels = value.labelNames.map(Self.retainedMetadataOption)
     reconcileRemoteSelection()
+  }
+
+  private func clearSuggestedDescription() {
+    guard suggestedDescriptionIsActive else { return }
+    suggestedDescriptionIsActive = false
+    title = ""
+    body = ""
   }
 
   func beginDefaultLabelLoad() -> Bool {

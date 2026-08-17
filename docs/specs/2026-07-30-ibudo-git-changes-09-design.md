@@ -538,6 +538,13 @@ The native Create PR form captures:
 - required push/publish remote when applicable; and
 - a consequence summary and submit label.
 
+When the exact initially selected base-to-head comparison contains one commit,
+the form initially uses that commit's subject as the title and its body as the
+description. Zero or multiple comparison commits, a failed or truncated Git
+read, or a changed selection produce no suggested text. Ibudo does not choose a
+latest non-merge commit from a multi-commit comparison. A retained Create draft
+always overrides suggested text.
+
 Body and title remain transient. Cancel, an authoritatively applied creation,
 repository retarget, or app termination clears them. A not-applied or
 unresolved create retains the form values for correction or a later authorized

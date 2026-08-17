@@ -270,6 +270,38 @@ final class GitHubPullRequestModalBranchSelectionHostedAppTests: XCTestCase {
       upstreamFullRefName: upstream)
   }
 
+  func testSuggestedDescriptionDefaultsAndRetainedDraftOverride() {
+    let topic = branchChoice(
+      fullRef: "refs/heads/topic", refName: "topic", kind: .local, oid: "b")
+    let alternate = branchChoice(
+      fullRef: "refs/heads/alternate", refName: "alternate", kind: .local, oid: "c")
+    let main = branchChoice(
+      fullRef: "refs/remotes/origin/main", refName: "main", kind: .remoteTracking,
+      remote: "origin", oid: "a")
+    let presentation = GitHubCreatePullRequestFormPresentation(
+      repositoryTitle: "acme/widgets", headTitle: "topic",
+      defaultBaseRefName: "main", initialTitle: "Feature title",
+      initialBody: "Detailed body", headBranches: [topic, alternate], baseBranches: [main],
+      selectedHeadFullRef: topic.fullRefName, selectedBaseFullRef: main.fullRefName)
+    let state = GitHubCreatePullRequestFormState(presentation: presentation)
+
+    XCTAssertEqual(state.title, "Feature title")
+    XCTAssertEqual(state.body, "Detailed body")
+    state.headFullRef = alternate.fullRefName
+    XCTAssertEqual(state.title, "")
+    XCTAssertEqual(state.body, "")
+
+    let retainedState = GitHubCreatePullRequestFormState(presentation: presentation)
+    retainedState.apply(
+      GitHubCreatePullRequestFormValue(
+        title: "Retained title", body: "Retained body", baseRefName: "main",
+        draft: false, remoteName: nil))
+    retainedState.headFullRef = alternate.fullRefName
+
+    XCTAssertEqual(retainedState.title, "Retained title")
+    XCTAssertEqual(retainedState.body, "Retained body")
+  }
+
   private func branchPresentation(
     heads: [GitHubCreateBranchChoice], selected: GitHubCreateBranchChoice,
     remotes: [String]

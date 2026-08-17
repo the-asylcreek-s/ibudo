@@ -32,6 +32,12 @@ actor GitHubPresentationRefreshGitRunner: GitCommandRunning {
       await withCheckedContinuation { refreshContinuation = $0 }
     }
     switch request.arguments {
+    case [
+      "log", "-z", "--max-count=2", "--format=%s%x00%b",
+      "\(String(repeating: "a", count: 40))..\(objectID.rawValue)",
+    ]:
+      return .succeeded(
+        stdout: Data("Feature title\0Detailed body\0".utf8), stderr: Data())
     case ["remote"]:
       return .succeeded(stdout: Data("team".utf8), stderr: Data())
     case ["remote", "get-url", "--", "team"]:

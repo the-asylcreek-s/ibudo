@@ -354,6 +354,7 @@ swift test --filter MigrationRunnerSwiftPMTests
 **Contract Delta:**
 
 - Accept only attached captured branches with exact local repo/context generation/full ref/HEAD, exact base GitHub repository/default or selected base, exact supported head repository/owner/ref, and no existing open PR.
+- Before initially presenting the form, use an exact bounded `baseOID..headOID` Git read. Prefill title/body from the sole comparison commit's subject/body only when exactly one commit is returned; otherwise leave both blank. Do not select a latest non-merge commit from multiple commits, and never replace a retained draft with suggested text.
 - Use bare `--head <branch>` for a head in the base repository, including organization-owned repositories. Continue rejecting organization-owned heads in a different repository because `gh` does not support the required owner selector; do not add a GraphQL/API fallback.
 - Implement the exact publish matrix:
   - any `behind > 0`, including divergence, is unavailable;

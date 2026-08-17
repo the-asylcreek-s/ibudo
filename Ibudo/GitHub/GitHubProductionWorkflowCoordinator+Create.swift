@@ -27,9 +27,20 @@ extension GitHubProductionWorkflowCoordinator {
         baseRepositoryID: metadata.repositoryID,
         defaultBaseRefName: metadata.defaultBranch,
         currentLocalFullRef: branchValue.branches.first(where: { $0.isCurrent })?.fullRefName)
-      guard choices.selectedHeadFullRef != nil, choices.selectedBaseFullRef != nil else {
+      guard
+        let selectedHeadFullRef = choices.selectedHeadFullRef,
+        let selectedBaseFullRef = choices.selectedBaseFullRef,
+        let selectedHead = choices.heads.first(where: { $0.fullRefName == selectedHeadFullRef }),
+        let selectedBase = choices.bases.first(where: { $0.fullRefName == selectedBaseFullRef })
+      else {
         return
       }
+      let suggestion = await GitHubCreateBranchComparisonService(runner: self.gitRunner)
+        .suggestedDescription(
+          repositoryID: invocation.authority.binding.localRepositoryID,
+          base: selectedBase,
+          head: selectedHead)
+      guard !Task.isCancelled, self.contextIsCurrent(context) else { return }
       let remoteNames = repositories.keys.sorted()
       self.createSessions[formID] = CreateSession(
         targetID: invocation.targetID, authority: invocation.authority,
@@ -41,11 +52,13 @@ extension GitHubProductionWorkflowCoordinator {
             repositoryTitle: metadata.repositoryID.nameWithOwner,
             headTitle: self.createHeadTitle(invocation.authority),
             defaultBaseRefName: metadata.defaultBranch,
+            initialTitle: suggestion?.title ?? "",
+            initialBody: suggestion?.body ?? "",
             remoteNames: remoteNames,
             consequenceTitle: remoteNames.isEmpty ? "Create PR" : "Select Remote",
             headBranches: choices.heads, baseBranches: choices.bases,
-            selectedHeadFullRef: choices.selectedHeadFullRef,
-            selectedBaseFullRef: choices.selectedBaseFullRef),
+            selectedHeadFullRef: selectedHeadFullRef,
+            selectedBaseFullRef: selectedBaseFullRef),
           revalidate: { [weak self] form in
             guard let self else {
               return GitHubCreatePullRequestFormValidation(

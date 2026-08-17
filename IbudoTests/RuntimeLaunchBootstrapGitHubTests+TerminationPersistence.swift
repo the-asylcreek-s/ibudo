@@ -114,6 +114,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertFalse(production.modalCoordinator.createStateForTesting?.showsRemotePicker == true)
     XCTAssertEqual(
       production.modalCoordinator.createStateForTesting?.presentation.remoteNames, ["team"])
+    XCTAssertEqual(production.modalCoordinator.createStateForTesting?.title, "Feature title")
+    XCTAssertEqual(production.modalCoordinator.createStateForTesting?.body, "Detailed body")
     production.modalCoordinator.createStateForTesting?.title = "Exact title"
     production.modalCoordinator.createFormDidChange()
     await gitRunner.resumeRefresh()

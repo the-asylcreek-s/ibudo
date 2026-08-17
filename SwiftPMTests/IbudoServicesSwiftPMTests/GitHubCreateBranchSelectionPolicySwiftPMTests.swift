@@ -140,6 +140,53 @@ struct GitHubCreateBranchSelectionPolicySwiftPMTests {
       ])
   }
 
+  @Test func suggestedDescriptionRequiresExactlyOneComparisonCommit() async throws {
+    let repository = GitRepositoryID(root: "/repo")
+    let base = choice(
+      branch("refs/remotes/origin/main", kind: .remoteTracking, remote: "origin", oid: "a"))
+    let head = choice(branch("refs/heads/topic", kind: .local, oid: "b"))
+    let one = SuggestedDescriptionGitRunner([
+      .success(Data("Feature title\0Detailed body\0".utf8))
+    ])
+
+    let suggestion = await GitHubCreateBranchComparisonService(runner: one)
+      .suggestedDescription(repositoryID: repository, base: base, head: head)
+
+    #expect(suggestion?.title == "Feature title")
+    #expect(suggestion?.body == "Detailed body")
+    #expect(
+      await one.arguments == [
+        [
+          "log", "-z", "--max-count=2", "--format=%s%x00%b",
+          "\(base.objectID.rawValue)..\(head.objectID.rawValue)",
+        ]
+      ])
+
+    for output in [Data(), Data("First\0\0Second\0Body\0".utf8)] {
+      let runner = SuggestedDescriptionGitRunner([.success(output)])
+      #expect(
+        await GitHubCreateBranchComparisonService(runner: runner)
+          .suggestedDescription(repositoryID: repository, base: base, head: head) == nil)
+    }
+  }
+
+  @Test func suggestedDescriptionFailsClosedForInvalidOrTruncatedOutput() async throws {
+    let repository = GitRepositoryID(root: "/repo")
+    let base = choice(
+      branch("refs/remotes/origin/main", kind: .remoteTracking, remote: "origin", oid: "a"))
+    let head = choice(branch("refs/heads/topic", kind: .local, oid: "b"))
+    for response in [
+      SuggestedDescriptionGitRunner.Response.failure,
+      .truncated,
+      .success(Data("missing terminator".utf8)),
+    ] {
+      let runner = SuggestedDescriptionGitRunner([response])
+      #expect(
+        await GitHubCreateBranchComparisonService(runner: runner)
+          .suggestedDescription(repositoryID: repository, base: base, head: head) == nil)
+    }
+  }
+
   private func branch(
     _ fullRefName: String, kind: GitBranchKind, remote: String? = nil,
     current: Bool = false, oid: Character
@@ -165,6 +212,35 @@ struct GitHubCreateBranchSelectionPolicySwiftPMTests {
       objectID: branch.objectID, remoteName: branch.remoteName,
       repositoryID: branch.kind == .remoteTracking ? repositoryID : nil,
       upstreamFullRefName: branch.upstreamFullRefName)
+  }
+}
+
+private actor SuggestedDescriptionGitRunner: GitCommandRunning {
+  enum Response {
+    case success(Data)
+    case failure
+    case truncated
+  }
+
+  private var responses: [Response]
+  private(set) var arguments: [[String]] = []
+
+  init(_ responses: [Response]) { self.responses = responses }
+
+  func run(_ request: GitCommandRequest) -> GitCommandResult {
+    arguments.append(request.arguments)
+    switch responses.removeFirst() {
+    case .success(let output):
+      return GitCommandResult(
+        stdout: output, stderr: Data(), exitCode: 0, commandSummary: "git")
+    case .failure:
+      return GitCommandResult(
+        stdout: Data(), stderr: Data(), exitCode: 1, commandSummary: "git")
+    case .truncated:
+      return GitCommandResult(
+        stdout: Data("Title\0Body\0".utf8), stderr: Data(), exitCode: 0,
+        commandSummary: "git", stdoutTruncated: true)
+    }
   }
 }
 

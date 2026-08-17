@@ -8,6 +8,16 @@ public enum GitHubCreateBranchComparisonResult: Equatable, Sendable {
   case failed
 }
 
+public struct GitHubCreateSuggestedDescription: Equatable, Sendable {
+  public let title: String
+  public let body: String
+
+  public init(title: String, body: String) {
+    self.title = title
+    self.body = body
+  }
+}
+
 public struct GitHubCreateBranchComparisonService: Sendable {
   private let runner: any GitCommandRunning
   private let timeout: TimeInterval
@@ -53,6 +63,33 @@ public struct GitHubCreateBranchComparisonService: Sendable {
       ahead >= 0, behind >= 0
     else { return .failed }
     return ahead == 0 ? .noCommitsAhead : .valid(ahead: ahead, behind: behind)
+  }
+
+  public func suggestedDescription(
+    repositoryID: GitRepositoryID,
+    base: GitHubCreateBranchChoice,
+    head: GitHubCreateBranchChoice
+  ) async -> GitHubCreateSuggestedDescription? {
+    let result = await runner.run(
+      GitCommandRequest(
+        repoRoot: repositoryID.root,
+        arguments: [
+          "log", "-z", "--max-count=2", "--format=%s%x00%b",
+          "\(base.objectID.rawValue)..\(head.objectID.rawValue)",
+        ],
+        timeout: timeout, requestID: GitRequestID("github-create-suggested-description"),
+        stdoutLimit: 65_536, stderrLimit: 4_096))
+    guard result.didStart, result.succeeded,
+      !result.stdoutTruncated, !result.stderrTruncated,
+      result.stdout.last == 0
+    else { return nil }
+    let fields = result.stdout.dropLast().split(separator: 0, omittingEmptySubsequences: false)
+    guard fields.count == 2,
+      let title = String(data: Data(fields[0]), encoding: .utf8),
+      let body = String(data: Data(fields[1]), encoding: .utf8),
+      !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    else { return nil }
+    return GitHubCreateSuggestedDescription(title: title, body: body)
   }
 
   private func verify(
