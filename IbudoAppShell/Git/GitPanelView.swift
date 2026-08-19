@@ -290,22 +290,6 @@ private struct GitPanelHeader: View {
             branchPickerSession = nil
           }
         }
-        HStack(spacing: 7) {
-          if model.behindCount > 0 {
-            Text("\(model.behindCount)↓")
-          }
-          if model.aheadCount > 0 {
-            Text("\(model.aheadCount)↑")
-          }
-        }
-        .font(AppChromeStyle.bodyFont(size: 11))
-        .foregroundStyle(AppChromeStyle.secondaryText)
-        .help(model.remoteSync?.cachedCountsHelp ?? "Locally known branch counts")
-        .accessibilityLabel(
-          model.remoteSync?.cachedCountsHelp ?? "Locally known branch counts"
-        )
-        .accessibilityIdentifier("git.remote.cached-counts")
-
         Spacer(minLength: 0)
 
         HStack(spacing: 7) {

@@ -8,6 +8,17 @@ import XCTest
 
 @MainActor
 final class GitPanelRemoteSyncHostedTests: XCTestCase {
+  func testCustomButtonSizesFromCustomContentWithoutNativeCellContent() {
+    let button = GitPanelRemoteSyncButtonView()
+    button.configureContent(
+      title: "Cancel", systemImageName: nil, isAnimatingIcon: false)
+
+    XCTAssertEqual(button.title, "")
+    XCTAssertNil(button.image)
+    XCTAssertGreaterThan(button.intrinsicContentSize.width, 0)
+    XCTAssertGreaterThan(button.intrinsicContentSize.height, 0)
+  }
+
   func testHostedRowRendersAdaptiveAccessibleControlsAndUsesPointerAndKeyboardPaths()
     async throws
   {
@@ -16,6 +27,7 @@ final class GitPanelRemoteSyncHostedTests: XCTestCase {
     let fixture = host(
       model: model(
         remotes: [remote], hasTrackingAuthority: true,
+        aheadCount: 5, behindCount: 7,
         availability: GitRemoteSyncActionAvailability(
           fetch: .available(.fetch(remote)), pull: .available(.pull),
           push: .available(.push), publish: .unavailable(.upstreamAlreadyConfigured))),
@@ -27,14 +39,27 @@ final class GitPanelRemoteSyncHostedTests: XCTestCase {
     let push = try await button("git.remote.push", in: fixture.window)
     XCTAssertNil(findButton("git.remote.publish", in: fixture.window))
     XCTAssertEqual(fetch.accessibilityLabel(), "Fetch")
-    XCTAssertEqual(pull.accessibilityLabel(), "Pull")
-    XCTAssertEqual(push.accessibilityLabel(), "Push")
+    XCTAssertEqual(pull.accessibilityLabel(), "Pull 7")
+    XCTAssertEqual(push.accessibilityLabel(), "Push 5")
+    XCTAssertEqual(fetch.title, "")
+    XCTAssertEqual(pull.title, "")
+    XCTAssertEqual(push.title, "")
+    XCTAssertNil(fetch.image)
+    XCTAssertNil(pull.image)
+    XCTAssertNil(push.image)
     XCTAssertFalse(try XCTUnwrap(fetch.accessibilityHelp()).isEmpty)
     let fetchFrame = fetch.convert(fetch.bounds, to: fixture.host)
     let pullFrame = pull.convert(pull.bounds, to: fixture.host)
     let pushFrame = push.convert(push.bounds, to: fixture.host)
     XCTAssertLessThan(fetchFrame.minX, pullFrame.minX)
     XCTAssertLessThan(pullFrame.minX, pushFrame.minX)
+    XCTAssertEqual(fetchFrame.minX, fixture.host.bounds.minX, accuracy: 1)
+    XCTAssertEqual(pushFrame.maxX, fixture.host.bounds.maxX, accuracy: 1)
+    XCTAssertEqual(fetchFrame.maxX, pullFrame.minX, accuracy: 1)
+    XCTAssertEqual(pullFrame.maxX, pushFrame.minX, accuracy: 1)
+    XCTAssertEqual(fetchFrame.width, pullFrame.width, accuracy: 1)
+    XCTAssertEqual(pullFrame.width, pushFrame.width, accuracy: 1)
+    XCTAssertNil(findStaticText("Sync", in: fixture.host))
 
     postPointerClick(fetch, in: fixture.window)
     try await waitUntil { requests.count == 1 }
@@ -44,6 +69,49 @@ final class GitPanelRemoteSyncHostedTests: XCTestCase {
     push.keyDown(with: keyEvent(" ", keyCode: 49, in: fixture.window))
     try await waitUntil { requests.count == 2 }
     XCTAssertEqual(requests.last, ActionRequest(id: "git.push"))
+  }
+
+  func testHostedRowAnimatesOnlyPendingActionAndDoesNotRenderPendingMessage() async throws {
+    let remote = try GitRemoteName("team")
+    let repositoryID = GitRepositoryID(root: "/repo")
+    let fixture = host(
+      model: model(
+        remotes: [remote], hasTrackingAuthority: true,
+        availability: GitRemoteSyncActionAvailability(
+          fetch: .unavailable(.busy), pull: .unavailable(.busy),
+          push: .unavailable(.busy), publish: .unavailable(.busy)),
+        projection: GitPanelRemoteSyncProjection(
+          contextGeneration: 1,
+          projection: GitRemoteSyncProjection(
+            repositoryID: repositoryID,
+            pending: GitRemoteSyncPendingOperation(
+              operationID: GitOperationID("operation"), action: .fetch(remote))))),
+      dispatch: { _ in })
+    defer { fixture.window.close() }
+
+    let fetchButton = try await button("git.remote.fetch", in: fixture.window)
+    let pullButton = try await button("git.remote.pull", in: fixture.window)
+    let pushButton = try await button("git.remote.push", in: fixture.window)
+    let fetch = try XCTUnwrap(fetchButton as? GitPanelRemoteSyncButtonView)
+    let pull = try XCTUnwrap(pullButton as? GitPanelRemoteSyncButtonView)
+    let push = try XCTUnwrap(pushButton as? GitPanelRemoteSyncButtonView)
+    XCTAssertTrue(fetch.isAnimatingIcon)
+    XCTAssertFalse(pull.isAnimatingIcon)
+    XCTAssertFalse(push.isAnimatingIcon)
+    XCTAssertEqual(
+      fetch.hasActiveIconAnimation,
+      !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      XCTAssertEqual(fetch.activeIconAnimationKeyPath, "opacity")
+      let animation = fetch.activeIconAnimation
+      fetch.configureContent(
+        title: "Fetch", systemImageName: "arrow.triangle.2.circlepath",
+        isAnimatingIcon: true)
+      XCTAssertTrue(animation === fetch.activeIconAnimation)
+    }
+    XCTAssertFalse(pull.hasActiveIconAnimation)
+    XCTAssertFalse(push.hasActiveIconAnimation)
+    XCTAssertNil(findStaticText("Fetching…", in: fixture.host))
   }
 
   func testHostedPickerOpenCancelAndExactSelectionDispatchOnlyOnSelection() async throws {
@@ -216,7 +284,9 @@ final class GitPanelRemoteSyncHostedTests: XCTestCase {
   private func model(
     root: String = "/repo", generation: Int = 1,
     remotes: [GitRemoteName], hasTrackingAuthority: Bool,
-    availability: GitRemoteSyncActionAvailability
+    aheadCount: Int = 0, behindCount: Int = 0,
+    availability: GitRemoteSyncActionAvailability,
+    projection: GitPanelRemoteSyncProjection? = nil
   ) -> GitPanelRemoteSyncModel {
     let repositoryID = GitRepositoryID(root: root)
     return GitPanelRemoteSyncModel(
@@ -227,13 +297,14 @@ final class GitPanelRemoteSyncHostedTests: XCTestCase {
         pathKind: .directory,
         snapshot: GitRepositorySnapshot(
           repositoryID: repositoryID, displayName: "repo",
-          branch: GitBranchSnapshot(currentName: "main"),
+          branch: GitBranchSnapshot(
+            currentName: "main", aheadCount: aheadCount, behindCount: behindCount),
           configuredRemoteNames: remotes,
           availability: GitRepositoryAvailability(state: .available)),
         resolvedAt: .distantPast, requestID: GitRequestID("request"),
         contextGeneration: generation),
       availability: availability, hasTrackingAuthority: hasTrackingAuthority,
-      projection: nil)
+      projection: projection)
   }
 
   private func actionContext(root: String, generation: Int) -> ActionContextSnapshot {
@@ -292,6 +363,14 @@ final class GitPanelRemoteSyncHostedTests: XCTestCase {
       return button
     }
     return view.subviews.lazy.compactMap { self.findButton(identifier, in: $0) }.first
+  }
+
+  private func findStaticText(_ text: String, in view: NSView?) -> NSTextField? {
+    guard let view else { return nil }
+    if let field = view as? NSTextField, field.stringValue == text {
+      return field
+    }
+    return view.subviews.lazy.compactMap { self.findStaticText(text, in: $0) }.first
   }
 
   private func postPointerClick(_ button: NSButton, in window: NSWindow) {

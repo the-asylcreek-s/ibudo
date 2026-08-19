@@ -66,6 +66,7 @@ struct GitPanelRemoteSyncModel: Sendable, Equatable {
   let pull: GitPanelRemoteSyncControl
   let pushOrPublish: GitPanelRemoteSyncControl
   let pendingTitle: String?
+  let pendingActionID: ActionID?
   let outcomeTitle: String?
   let outcomeDetail: String?
   let cachedCountsHelp: String
@@ -93,17 +94,20 @@ struct GitPanelRemoteSyncModel: Sendable, Equatable {
     fetch = Self.control(
       title: "Fetch", actionID: "git.fetch", availability: policy.fetch)
     pull = Self.control(
-      title: "Pull", actionID: "git.pull", availability: policy.pull)
+      title: "Pull", count: snapshot?.branch.behindCount ?? 0,
+      actionID: "git.pull", availability: policy.pull)
     let showsPush = hasTrackingAuthority
     let outgoingAvailability = showsPush ? policy.push : policy.publish
     let outgoingID: ActionID = showsPush ? "git.push" : "git.publish"
     pushOrPublish = Self.control(
       title: showsPush ? "Push" : "Publish",
+      count: showsPush ? snapshot?.branch.aheadCount ?? 0 : 0,
       actionID: outgoingID,
       availability: outgoingAvailability)
     pendingTitle = acceptedProjection?.pending.map(Self.pendingTitle)
+    pendingActionID = acceptedProjection?.pending.map { Self.actionID($0.action) }
     let outcome = acceptedProjection?.lastInlineOutcome
-    outcomeTitle = outcome.map(Self.outcomeTitle)
+    outcomeTitle = outcome.flatMap(Self.outcomeTitle)
     outcomeDetail = acceptedProjection.flatMap(Self.outcomeDetail)
     cachedCountsHelp = Self.cachedCountsHelp(
       ahead: snapshot?.branch.aheadCount ?? 0,
@@ -140,20 +144,22 @@ struct GitPanelRemoteSyncModel: Sendable, Equatable {
 
   private static func control(
     title: String,
+    count: Int = 0,
     actionID: ActionID,
     availability: GitRemoteSyncAvailability
   ) -> GitPanelRemoteSyncControl {
+    let displayTitle = count > 0 ? "\(title) \(count)" : title
     switch availability {
     case .available:
       return GitPanelRemoteSyncControl(
-        actionID: actionID, title: title,
+        actionID: actionID, title: displayTitle,
         help: help(title: title, remote: availableRemote(availability)),
         accessibilityIdentifier: identifier(actionID),
         request: ActionRequest(id: actionID), pickerAction: nil,
         pickerOptions: [], unavailableReason: nil)
     case .requiresRemoteSelection(let action, let remotes):
       return GitPanelRemoteSyncControl(
-        actionID: actionID, title: title,
+        actionID: actionID, title: displayTitle,
         help: "Choose the exact configured remote for \(title.lowercased()).",
         accessibilityIdentifier: identifier(actionID), request: nil,
         pickerAction: action,
@@ -162,7 +168,7 @@ struct GitPanelRemoteSyncModel: Sendable, Equatable {
         }, unavailableReason: nil)
     case .unavailable(let reason):
       return GitPanelRemoteSyncControl(
-        actionID: actionID, title: title,
+        actionID: actionID, title: displayTitle,
         help: unavailableCopy(reason), accessibilityIdentifier: identifier(actionID),
         request: nil, pickerAction: nil, pickerOptions: [],
         unavailableReason: unavailableCopy(reason))
@@ -212,9 +218,18 @@ struct GitPanelRemoteSyncModel: Sendable, Equatable {
     }
   }
 
-  private static func outcomeTitle(_ outcome: GitRemoteSyncOutcome) -> String {
+  private static func actionID(_ action: GitRemoteSyncAction) -> ActionID {
+    switch action {
+    case .fetch: "git.fetch"
+    case .pull: "git.pull"
+    case .push: "git.push"
+    case .publish: "git.publish"
+    }
+  }
+
+  private static func outcomeTitle(_ outcome: GitRemoteSyncOutcome) -> String? {
     switch outcome {
-    case .succeeded: "Remote operation succeeded."
+    case .succeeded: nil
     case .notApplied: "Remote operation was rejected."
     case .authenticationRequired: "Authentication is required."
     case .needsUserAction: "The operation needs your attention."

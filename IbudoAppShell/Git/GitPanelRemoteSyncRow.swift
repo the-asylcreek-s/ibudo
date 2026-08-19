@@ -26,21 +26,25 @@ struct GitPanelRemoteSyncRow: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 5) {
-      HStack(spacing: 6) {
-        Text("Sync")
-          .font(AppChromeStyle.labelFont(size: 10, weight: .semibold))
-          .foregroundStyle(AppChromeStyle.secondaryText)
-          .accessibilityAddTraits(.isHeader)
-
-        Spacer(minLength: 0)
-
-        ForEach(model.controls, id: \.actionID) { control in
+      HStack(spacing: 0) {
+        ForEach(Array(model.controls.enumerated()), id: \.element.actionID) { index, control in
           controlButton(control)
+            .frame(maxWidth: .infinity)
+
+          if index < model.controls.count - 1 {
+            Rectangle()
+              .fill(AppChromeStyle.selectedTabStroke)
+              .frame(width: 1)
+          }
         }
       }
-
-      if let pending = model.pendingTitle {
-        inlineText(pending, identifier: "git.remote.pending")
+      .frame(maxWidth: .infinity)
+      .frame(height: AppChromeStyle.controlHeight)
+      .background(AppChromeStyle.selectedTabFill)
+      .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
+      .overlay {
+        RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius)
+          .stroke(AppChromeStyle.selectedTabStroke, lineWidth: 1)
       }
 
       if let outcome = model.outcomeTitle {
@@ -60,20 +64,15 @@ struct GitPanelRemoteSyncRow: View {
   private func controlButton(_ control: GitPanelRemoteSyncControl) -> some View {
     GitPanelRemoteSyncButton(
       title: control.title,
+      systemImageName: systemImageName(for: control),
       help: control.help,
       accessibilityIdentifier: control.accessibilityIdentifier,
       accessibilityLabel: control.title,
       isEnabled: control.isEnabled,
+      isAnimatingIcon: model.pendingActionID == control.actionID,
       action: { activate(control) }
     )
-    .padding(.horizontal, 7)
     .frame(height: AppChromeStyle.controlHeight)
-    .background(AppChromeStyle.selectedTabFill)
-    .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
-    .overlay {
-      RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius)
-        .stroke(AppChromeStyle.selectedTabStroke, lineWidth: 1)
-    }
     .popover(
       isPresented: pickerBinding(for: control),
       arrowEdge: .bottom
@@ -96,6 +95,14 @@ struct GitPanelRemoteSyncRow: View {
           },
           cancel: { picker.cancel() })
       }
+    }
+  }
+
+  private func systemImageName(for control: GitPanelRemoteSyncControl) -> String {
+    switch control.actionID.rawValue {
+    case "git.fetch": "arrow.triangle.2.circlepath"
+    case "git.pull": "arrow.down"
+    default: "arrow.up"
     }
   }
 

@@ -20,7 +20,8 @@ final class GitPanelRemoteSyncTests: XCTestCase {
     XCTAssertEqual(model.fetch.request, ActionRequest(id: "git.fetch"))
     XCTAssertEqual(model.pull.request, ActionRequest(id: "git.pull"))
     XCTAssertEqual(model.pushOrPublish.request, ActionRequest(id: "git.push"))
-    XCTAssertEqual(model.pushOrPublish.title, "Push")
+    XCTAssertEqual(model.pull.title, "Pull 3")
+    XCTAssertEqual(model.pushOrPublish.title, "Push 2")
     XCTAssertEqual(model.cachedCountsHelp, "Locally known: 3 behind, 2 ahead")
   }
 
@@ -129,6 +130,7 @@ final class GitPanelRemoteSyncTests: XCTestCase {
       projection: projection)
 
     XCTAssertEqual(model.pendingTitle, "Publishing…")
+    XCTAssertEqual(model.pendingActionID, "git.publish")
     XCTAssertTrue(model.controls.allSatisfy { !$0.isEnabled })
     XCTAssertEqual(model.cachedCountsHelp, "Locally known: 1 behind, 4 ahead")
   }
@@ -136,13 +138,13 @@ final class GitPanelRemoteSyncTests: XCTestCase {
   func testEveryPendingActionHasAnActiveLabel() throws {
     let remote = try GitRemoteName("team")
     let repositoryID = GitRepositoryID(root: "/repo")
-    let expectations: [(GitRemoteSyncAction, String)] = [
-      (.fetch(remote), "Fetching…"),
-      (.pull, "Pulling…"),
-      (.push, "Pushing…"),
-      (.publish(remote), "Publishing…"),
+    let expectations: [(GitRemoteSyncAction, String, ActionID)] = [
+      (.fetch(remote), "Fetching…", "git.fetch"),
+      (.pull, "Pulling…", "git.pull"),
+      (.push, "Pushing…", "git.push"),
+      (.publish(remote), "Publishing…", "git.publish"),
     ]
-    for (action, title) in expectations {
+    for (action, title, actionID) in expectations {
       let projection = GitPanelRemoteSyncProjection(
         contextGeneration: 1,
         projection: GitRemoteSyncProjection(
@@ -154,6 +156,7 @@ final class GitPanelRemoteSyncTests: XCTestCase {
           branches: try attachedBranches(remote: "team"), remotes: [remote]),
         projection: projection)
       XCTAssertEqual(model.pendingTitle, title)
+      XCTAssertEqual(model.pendingActionID, actionID)
     }
   }
 
@@ -255,9 +258,9 @@ final class GitPanelRemoteSyncTests: XCTestCase {
     XCTAssertEqual(model.outcomeTitle, "The remote result could not be confirmed.")
   }
 
-  func testEveryOutcomeHasConciseCopy() throws {
-    let outcomes: [(GitRemoteSyncOutcome, String)] = [
-      (.succeeded, "Remote operation succeeded."),
+  func testSuccessfulOutcomeIsSilentAndEveryFailureHasConciseCopy() throws {
+    let outcomes: [(GitRemoteSyncOutcome, String?)] = [
+      (.succeeded, nil),
       (.notApplied(.rejected), "Remote operation was rejected."),
       (.authenticationRequired, "Authentication is required."),
       (.needsUserAction, "The operation needs your attention."),
@@ -362,7 +365,7 @@ final class GitPanelRemoteSyncTests: XCTestCase {
     XCTAssertEqual(panel.branchTitle, "main")
     XCTAssertEqual(panel.aheadCount, 2)
     XCTAssertEqual(panel.behindCount, 1)
-    XCTAssertEqual(panel.remoteSync?.controls.map(\.title), ["Fetch", "Pull", "Push"])
+    XCTAssertEqual(panel.remoteSync?.controls.map(\.title), ["Fetch", "Pull 1", "Push 2"])
     XCTAssertTrue(panel.visibleActionIDs.contains("git.refresh"))
     XCTAssertTrue(panel.visibleActionIDs.contains("git.fetch"))
     XCTAssertTrue(panel.visibleActionIDs.contains("git.pull"))
