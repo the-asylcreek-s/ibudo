@@ -844,7 +844,7 @@ final class GitPanelViewTests: XCTestCase {
     XCTAssertTrue(model.visibleActionIDs.contains("git.refresh"))
   }
 
-  func testForbiddenRunnableGitActionsAreAbsent() throws {
+  func testUnplannedRunnableGitActionsAreAbsent() throws {
     let models = [
       GitPanelModel(state: .resolved(context(snapshotBranch: "main"))),
       GitPanelModel(
@@ -855,11 +855,11 @@ final class GitPanelViewTests: XCTestCase {
       ),
     ]
     let forbiddenLabels = [
-      "Discard", "Amend", "Pull", "Push", "GitHub", "diff", "checkout", "reset",
+      "Discard", "Amend", "GitHub", "diff", "checkout", "reset",
     ]
     let forbiddenActions: [ActionID] = [
       "git.stage", "git.unstage", "git.discard_selected", "git.amend", "git.stash",
-      "git.pull", "git.push", "github.open_pr", "git.checkout", "git.reset",
+      "github.open_pr", "git.checkout", "git.reset",
     ]
 
     for model in models {

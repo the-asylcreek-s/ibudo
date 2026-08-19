@@ -11,6 +11,8 @@ struct GitRuntimeAssembly {
   let changesRuntimeDependencies: ChangesPaneRuntimeDependencies
   let github: GitHubRuntimePersistenceAssembly
   let operationQueue: GitOperationQueue
+  let remoteSyncWorkflowCoordinator: GitRemoteSyncWorkflowCoordinator
+  let remoteSyncAuthority: GitRemoteSyncAuthorityAcquiring
   let githubCommandRunner: any GitHubCommandRunning
   let gitCommandRunner: any GitCommandRunning
 }
@@ -25,6 +27,7 @@ enum GitRuntimeComposition {
     let repositoryStore = GitRepositoryStore(
       traceRecorder: AsyncServiceTraceRecorder(traceRecorder: foundation.traceRecorder)
     )
+    let gitCommandRunner = GitProcessCommandRunner()
     let operationQueue = GitOperationQueue(repositoryStore: repositoryStore)
     let refreshService = GitRepositoryRefreshService(repositoryStore: repositoryStore)
     let mutationService =
@@ -550,14 +553,81 @@ enum GitRuntimeComposition {
     )
     coordinatorReference.coordinator = refreshCoordinator
 
+    let remoteSyncAuthority = GitRemoteSyncAuthorityService(
+      commandRunner: gitCommandRunner)
+    let remoteSyncService = GitRemoteSyncService(
+      commandRunner: gitCommandRunner,
+      operationQueue: operationQueue,
+      authorityAcquirer: remoteSyncAuthority,
+      contextGeneration: { repositoryID in
+        await MainActor.run {
+          runtimeStore.currentRemoteSyncContextGeneration(for: repositoryID)
+        }
+      },
+      executionContextMatches: { executionContext, repositoryID in
+        await MainActor.run {
+          runtimeStore.matchesRemoteSyncExecutionContext(
+            executionContext, repositoryID: repositoryID)
+        }
+      })
+    let remoteSyncWorkflowCoordinator = GitRemoteSyncWorkflowCoordinator(
+      service: remoteSyncService,
+      currentGeneration: { repositoryID in
+        runtimeStore.currentRemoteSyncContextGeneration(for: repositoryID)
+      },
+      refresh: { repositoryID, remoteEffect in
+        let before = await repositoryStore.model(for: repositoryID.root)
+        let effect = GitRepositoryRefreshEffect(
+          repositorySlices: remoteEffect.repositorySlices,
+          invalidatedSlices: remoteEffect.invalidatesActiveWorkingTreeDiffs
+            ? [.workingTree] : [],
+          invalidatesActiveDiffs: remoteEffect.invalidatesActiveWorkingTreeDiffs,
+          operationFamilies: [.remote],
+          triggers: [.mutation],
+          requestCount: 1)
+        await refreshCoordinator.submitImmediate(
+          repositoryID: repositoryID, effect: effect)
+        let after = await repositoryStore.model(for: repositoryID.root)
+        let remaining = unreconciledSlices(
+          remoteEffect.repositorySlices, before: before, after: after)
+        return GitRemoteSyncRefreshAcceptance(
+          accepted: remaining.isEmpty,
+          localHeadChanged: currentHeadObjectID(before) != currentHeadObjectID(after))
+      },
+      refreshGitHub: { repositoryID, effect in
+        await foundation.runtimeReference.runtime?.gitHubWorkflowCoordinator
+          .refreshAfterGitRemoteSync(
+            localRepositoryID: repositoryID, effect: effect)
+      },
+      projectionChanged: { repositoryID, projection in
+        runtimeStore.publishRemoteSync(
+          repositoryID: repositoryID, projection: projection)
+      },
+      activityRecorder: GitRemoteSyncActivityRecorder(
+        store: foundation.activityEventStore,
+        traceRecorder: foundation.traceRecorder),
+      clearProjections: {
+        runtimeStore.clearRemoteSyncProjections()
+      })
+
     return GitRuntimeAssembly(
       runtimeStore: runtimeStore,
       refreshCoordinator: refreshCoordinator,
       changesRuntimeDependencies: changesRuntimeDependencies,
       github: github, operationQueue: operationQueue,
+      remoteSyncWorkflowCoordinator: remoteSyncWorkflowCoordinator,
+      remoteSyncAuthority: remoteSyncAuthority,
       githubCommandRunner: inputs.githubCommandRunner,
-      gitCommandRunner: GitProcessCommandRunner()
+      gitCommandRunner: gitCommandRunner
     )
+  }
+
+  private static func currentHeadObjectID(
+    _ model: GitRepositoryStoreModel?
+  ) -> GitObjectID? {
+    model?.currentSnapshot.branches.first {
+      $0.kind == .local && $0.isCurrent
+    }?.objectID
   }
 
   private static func unreconciledSlices(

@@ -13,6 +13,7 @@ typealias GitFocusedRepoCoordinatedMutationBoundary =
 @Observable
 final class GitFocusedRepoRuntimeStore {
   var models: [WorkspaceTabID: GitFocusedRepoRuntimeModel] = [:]
+  var remoteSyncProjections: [GitRepositoryID: GitRemoteSyncProjection] = [:]
   var stashMutationOwnership = GitStashMutationOwnership()
   var stashMutationModelOwners: [GitOperationID: Set<WorkspaceTabID>] = [:]
   var issuedStashConfirmations: [String: GitFocusedRepoIssuedStashConfirmation] = [:]
@@ -231,7 +232,7 @@ final class GitFocusedRepoRuntimeStore {
     }
     return model.selectedPanelTab == .history
       ? Set(GitRepositoryRefreshSlice.allCases)
-      : [.workingTree]
+      : [.branch, .workingTree]
   }
 
   func refreshFocusedRepo(context: ActionContextSnapshot) -> GitActionResult {
@@ -884,6 +885,7 @@ final class GitFocusedRepoRuntimeStore {
     }
 
     let accepted = await model.retargetAndResolve(target)
+    reprojectRemoteSync(model)
     if let repositoryID = model.state.resolvedContext?.repositoryID,
       let operationID = stashMutationOwnership.operationID(for: repositoryID),
       model.mutationCoordinator.beginStashMutation(operationID)

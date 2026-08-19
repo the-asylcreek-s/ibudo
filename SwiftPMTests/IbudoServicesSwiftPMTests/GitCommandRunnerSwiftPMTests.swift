@@ -10,18 +10,45 @@ struct GitCommandRunnerSwiftPMTests {
     let executor = GitRunnerRecordingExecutor()
     let runner = GitProcessCommandRunner(processExecutor: executor)
 
-    _ = await runner.run(GitCommandRequest(
-      repoRoot: "/repo", arguments: ["status"], timeout: 2,
-      requestID: GitRequestID("unchanged")))
+    _ = await runner.run(
+      GitCommandRequest(
+        repoRoot: "/repo", arguments: ["status"], timeout: 2,
+        requestID: GitRequestID("unchanged")))
 
     let invocation = await executor.invocations.first
     #expect(invocation?.executableDisplayName == "git")
     #expect(invocation?.currentDirectoryURL == nil)
     #expect(invocation?.standardInput == .inherit)
-    #expect(invocation?.arguments == [
-      "-C", "/repo", "-c", "color.ui=false", "-c", "core.pager=cat", "-c",
-      "diff.external=", "status",
-    ])
+    #expect(
+      invocation?.arguments == [
+        "-C", "/repo", "-c", "color.ui=false", "-c", "core.pager=cat", "-c",
+        "diff.external=", "status",
+      ])
+  }
+
+  @Test
+  func remoteRequestClosesInputAndPreservesCredentialEnvironment() async {
+    let executor = GitRunnerRecordingExecutor()
+    let runner = GitProcessCommandRunner(processExecutor: executor)
+
+    _ = await runner.run(
+      GitCommandRequest(
+        repoRoot: "/repo", arguments: ["fetch", "--", "upstream"],
+        environmentOverrides: [
+          "GIT_ASKPASS": "/usr/local/bin/askpass",
+          "GIT_CONFIG_COUNT": "1",
+          "GIT_CONFIG_KEY_0": "credential.helper",
+          "GIT_CONFIG_VALUE_0": "keychain",
+        ],
+        standardInput: .closed,
+        timeout: 120, requestID: GitRequestID("remote")))
+
+    let invocation = await executor.invocations.first
+    #expect(invocation?.standardInput == .closed)
+    #expect(invocation?.environment["GIT_TERMINAL_PROMPT"] == "0")
+    #expect(invocation?.environment["GIT_ASKPASS"] == "/usr/local/bin/askpass")
+    #expect(invocation?.environment["GIT_CONFIG_KEY_0"] == "credential.helper")
+    #expect(invocation?.environment["GIT_CONFIG_VALUE_0"] == "keychain")
   }
 
   @Test
@@ -30,11 +57,12 @@ struct GitCommandRunnerSwiftPMTests {
     let clock = ContinuousClock()
     let start = clock.now
 
-    let result = await executor.run(GitProcessInvocation(
-      executableURL: URL(fileURLWithPath: "/usr/bin/tail"),
-      arguments: ["-f", "/dev/null"], environment: [:],
-      standardInput: .data(Data(repeating: 65, count: 1_048_576)), timeout: 0.05,
-      terminationGraceInterval: 0.05, stdoutLimit: 16, stderrLimit: 16))
+    let result = await executor.run(
+      GitProcessInvocation(
+        executableURL: URL(fileURLWithPath: "/usr/bin/tail"),
+        arguments: ["-f", "/dev/null"], environment: [:],
+        standardInput: .data(Data(repeating: 65, count: 1_048_576)), timeout: 0.05,
+        terminationGraceInterval: 0.05, stdoutLimit: 16, stderrLimit: 16))
 
     #expect(clock.now - start < .seconds(1))
     #expect(result.timedOut)

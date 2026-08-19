@@ -57,6 +57,16 @@ public struct GitPanelInlineFailure: Sendable, Equatable {
   }
 }
 
+public struct GitPanelRemoteSyncProjection: Sendable, Equatable {
+  public let contextGeneration: Int
+  public let projection: GitRemoteSyncProjection
+
+  public init(contextGeneration: Int, projection: GitRemoteSyncProjection) {
+    self.contextGeneration = contextGeneration
+    self.projection = projection
+  }
+}
+
 public struct GitPanelTransientState: Sendable, Equatable {
   public let commitDraft: String
   public let pendingRowOperations: [String: GitPanelPendingRowOperation]
@@ -81,6 +91,9 @@ public struct GitPanelTransientState: Sendable, Equatable {
   public let isBranchMutationPending: Bool
   public let branchInlineNotification: GitPanelInlineFailure?
   public let pullRequestsProjection: GitPanelPullRequestsProjection?
+  public let remoteSyncProjection: GitPanelRemoteSyncProjection?
+  public let remoteSyncAvailability: GitRemoteSyncActionAvailability?
+  public let remoteSyncHasTrackingAuthority: Bool?
 
   public init(
     commitDraft: String = "",
@@ -106,7 +119,10 @@ public struct GitPanelTransientState: Sendable, Equatable {
     isStashOperationPending: Bool = false,
     isBranchMutationPending: Bool = false,
     branchInlineNotification: GitPanelInlineFailure? = nil,
-    pullRequestsProjection: GitPanelPullRequestsProjection? = nil
+    pullRequestsProjection: GitPanelPullRequestsProjection? = nil,
+    remoteSyncProjection: GitPanelRemoteSyncProjection? = nil,
+    remoteSyncAvailability: GitRemoteSyncActionAvailability? = nil,
+    remoteSyncHasTrackingAuthority: Bool? = nil
   ) {
     self.commitDraft = commitDraft
     self.pendingRowOperations = pendingRowOperations
@@ -131,5 +147,8 @@ public struct GitPanelTransientState: Sendable, Equatable {
     self.isBranchMutationPending = isBranchMutationPending
     self.branchInlineNotification = branchInlineNotification
     self.pullRequestsProjection = pullRequestsProjection
+    self.remoteSyncProjection = remoteSyncProjection
+    self.remoteSyncAvailability = remoteSyncAvailability
+    self.remoteSyncHasTrackingAuthority = remoteSyncHasTrackingAuthority
   }
 }

@@ -1,0 +1,71 @@
+import Foundation
+import IbudoCore
+import IbudoServices
+import Testing
+
+@Suite("GitRemoteSyncReconciliationAuthoritySwiftPMTests")
+struct GitRemoteSyncReconciliationAuthoritySwiftPMTests {
+  @Test(arguments: ["protected branch", "pre-receive hook declined"])
+  func exactRejectionIsNotAppliedWithoutReadback(_ stderr: String) async throws {
+    let fixture = try RemoteSyncServiceFixture()
+    let old = remote("1111111111111111111111111111111111111111")
+    let rejection = GitCommandResult.failed(
+      exitCode: 1,
+      stdout: Data("!\trefs/heads/topic:refs/heads/review\t[remote rejected]\n".utf8),
+      stderr: Data(stderr.utf8))
+    await fixture.runner.setResults([old, rejection])
+
+    let result = await fixture.service.execute(
+      action: .push, capturedAuthority: fixture.authority,
+      operationID: GitOperationID("ambiguous-rejection"),
+      requestID: GitRequestID("ambiguous-rejection"))
+
+    #expect(result.outcome == .notApplied(.rejected))
+    #expect(result.diagnosticCode == "git_remote_push_rejected")
+    #expect(await fixture.runner.requests.count == 2)
+  }
+
+  @Test(arguments: [" ", "="])
+  func exactSuccessIsSucceededWithoutReadback(_ flag: String) async throws {
+    let fixture = try RemoteSyncServiceFixture()
+    let old = remote("1111111111111111111111111111111111111111")
+    let success = GitCommandResult.failed(
+      exitCode: 1,
+      stdout: Data("\(flag)\trefs/heads/topic:refs/heads/review\t[updated]\n".utf8),
+      stderr: Data("Authentication failed".utf8))
+    await fixture.runner.setResults([old, success])
+
+    let result = await fixture.service.execute(
+      action: .push, capturedAuthority: fixture.authority,
+      operationID: GitOperationID("definitive-success-\(flag)"),
+      requestID: GitRequestID("definitive-success-\(flag)"))
+
+    #expect(result.outcome == .succeeded)
+    #expect(result.diagnosticCode == "git_remote_push_applied")
+    #expect(await fixture.runner.requests.count == 2)
+  }
+
+  @Test
+  func authenticationLikeFailureWithUnchangedTruthIsNotApplied() async throws {
+    let fixture = try RemoteSyncServiceFixture()
+    let unchanged = remote("1111111111111111111111111111111111111111")
+    let authentication = GitCommandResult.failed(
+      exitCode: 128, stdout: Data(), stderr: Data("Authentication failed".utf8))
+    await fixture.runner.setResults([unchanged, authentication, unchanged])
+
+    let result = await fixture.service.execute(
+      action: .push, capturedAuthority: fixture.authority,
+      operationID: GitOperationID("auth-unchanged"),
+      requestID: GitRequestID("auth-unchanged"))
+
+    #expect(result.outcome == .notApplied(.rejected))
+    #expect(result.diagnosticCode == "git_remote_push_not_applied")
+    #expect(await fixture.runner.requests.count == 3)
+  }
+
+  private func remote(_ objectID: String) -> GitCommandResult {
+    .succeeded(
+      stdout: Data("\(objectID)\trefs/heads/review\n".utf8),
+      stderr: Data())
+  }
+}

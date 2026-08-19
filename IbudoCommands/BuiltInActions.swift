@@ -19,6 +19,7 @@ public enum BuiltInActions {
     tmuxActions: .unavailable,
     gitActions: .unavailable,
     gitBranchActions: .unavailable,
+    remoteSyncActions: .unavailable,
     gitHubActions: .unavailable,
     snippetActions: .unavailable
   )
@@ -40,6 +41,7 @@ public enum BuiltInActions {
     tmuxActions: TmuxActionHandlers = .unavailable,
     gitActions: GitActionHandlers = .unavailable,
     gitBranchActions: GitBranchActionHandlers = .unavailable,
+    remoteSyncActions: GitRemoteSyncActionHandlers = .unavailable,
     gitHubActions: GitHubActionHandlers = .unavailable,
     changesPaneActions: ChangesPaneActionHandlers = .unavailable,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable,
@@ -62,6 +64,7 @@ public enum BuiltInActions {
       tmuxActions: tmuxActions,
       gitActions: gitActions,
       gitBranchActions: gitBranchActions,
+      remoteSyncActions: remoteSyncActions,
       gitHubActions: gitHubActions,
       changesPaneActions: changesPaneActions,
       sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions,
@@ -97,6 +100,7 @@ public enum BuiltInActions {
     tmuxActions: TmuxActionHandlers,
     gitActions: GitActionHandlers,
     gitBranchActions: GitBranchActionHandlers,
+    remoteSyncActions: GitRemoteSyncActionHandlers,
     gitHubActions: GitHubActionHandlers,
     changesPaneActions: ChangesPaneActionHandlers,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers,
@@ -122,6 +126,7 @@ public enum BuiltInActions {
       + sessionRestoreDiagnosticDescriptors(actions: sessionRestoreDiagnosticActions)
       + snippetDescriptors(actions: snippetActions)
       + gitDescriptors(actions: gitActions, branchActions: gitBranchActions)
+      + gitRemoteSyncDescriptors(actions: remoteSyncActions)
       + gitHubDescriptors(actions: gitHubActions)
       + changesPaneDescriptors(actions: changesPaneActions)
   }

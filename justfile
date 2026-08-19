@@ -113,6 +113,14 @@ open-app: generate
 
 run: build open-app
 
+run-debug-app: build-debug-app
+    #!/usr/bin/env sh
+    set -eu
+    target_build_dir="$(xcodebuild -project "{{project}}" -scheme "{{debug_scheme}}" -destination "{{destination}}" -derivedDataPath {{derived_data}} -showBuildSettings | sed -n 's/^[[:space:]]*TARGET_BUILD_DIR = //p' | head -n 1)"
+    app_executable="$target_build_dir/IbudoDebug.app/Contents/MacOS/IbudoDebug"
+    test -x "$app_executable"
+    "$app_executable"
+
 copy-app: build
     #!/usr/bin/env sh
     set -eu

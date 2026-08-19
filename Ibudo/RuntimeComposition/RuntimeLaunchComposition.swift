@@ -124,6 +124,8 @@ enum RuntimeLaunchComposition {
       gitHubOperationCoordinator: git.github.operationCoordinator,
       gitHubRunCleanup: git.github.runCleanup,
       gitOperationQueue: git.operationQueue,
+      gitRemoteSyncWorkflowCoordinator: git.remoteSyncWorkflowCoordinator,
+      gitRemoteSyncAuthority: git.remoteSyncAuthority,
       gitHubCommandRunner: git.githubCommandRunner,
       gitCommandRunner: git.gitCommandRunner,
       gitHubRestoration: git.github.restoration,

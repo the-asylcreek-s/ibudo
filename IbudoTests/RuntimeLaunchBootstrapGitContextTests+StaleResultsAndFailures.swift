@@ -169,7 +169,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertTrue(
       traceLines.lines.contains {
         $0.contains("\"name\":\"git.sidebar.snapshot_refreshed\"")
-          && $0.contains("\"refresh.slices\":\"working_tree\"")
+          && $0.contains("\"refresh.slices\":\"branch,working_tree\"")
           && $0.contains("\"refresh.mode\":\"revalidation\"")
       }
     )

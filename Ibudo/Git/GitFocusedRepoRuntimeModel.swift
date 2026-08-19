@@ -1,4 +1,5 @@
 import Foundation
+import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
@@ -32,6 +33,7 @@ final class GitFocusedRepoRuntimeModel {
   var nativeHistoryTargets: [GitFocusedRepoHistoryActionTarget] = []
   var nativeStashTargets: [GitFocusedRepoStashActionTarget] = []
   var gitHubProjection = GitFocusedRepoGitHubProjection()
+  var remoteSyncProjection: GitPanelRemoteSyncProjection?
 
   @ObservationIgnored private let resolver: GitFocusedRepoRuntimeResolver
   @ObservationIgnored private let cacheLookup: GitFocusedRepoRuntimeCacheLookup
@@ -117,6 +119,7 @@ final class GitFocusedRepoRuntimeModel {
     detachBranchProjection()
     resetNativePresentation()
     gitHubProjection = GitFocusedRepoGitHubProjection()
+    remoteSyncProjection = nil
     state = .unavailable(GitFocusedRepoUnavailableState(reason: reason))
     traceState(.unavailable(reason), target: nil, requestID: nil, repoRoot: nil)
   }
@@ -142,6 +145,7 @@ final class GitFocusedRepoRuntimeModel {
     detachBranchProjection()
     resetNativePresentation()
     gitHubProjection = GitFocusedRepoGitHubProjection()
+    remoteSyncProjection = nil
     state = .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
   }
 
@@ -286,6 +290,7 @@ final class GitFocusedRepoRuntimeModel {
     let requestID = GitRequestID(UUID().uuidString)
     currentRequestID = requestID
     isRetargeting = state.resolvedContext != nil
+    projectRemoteSync(nil)
     if !isRetargeting {
       state = .resolving(target: target, requestID: requestID)
     }
@@ -347,7 +352,7 @@ final class GitFocusedRepoRuntimeModel {
         let slices: Set<GitRepositoryRefreshSlice> =
           selectedPanelTab == .history
           ? Set(GitRepositoryRefreshSlice.allCases)
-          : [.workingTree]
+          : [.branch, .workingTree]
         await refreshSnapshot(kind: .manual, operationID: nil, slices: slices)
       }
     }
@@ -372,7 +377,7 @@ final class GitFocusedRepoRuntimeModel {
   func refreshSnapshot(
     kind: RefreshKind,
     operationID: GitOperationID?,
-    slices: Set<GitRepositoryRefreshSlice> = [.workingTree]
+    slices: Set<GitRepositoryRefreshSlice> = [.branch, .workingTree]
   ) async {
     guard let context = state.resolvedContext else {
       return

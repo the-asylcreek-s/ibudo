@@ -1933,8 +1933,6 @@ Renderer and native host agree on selected range payload shape.
 Chips clear on send/discard.
 ```
 
-Unblocks: git-changes.10
-
 Reference notes: Thelm/Pierre-style diff comments influence the renderer interaction,
 but Ibudo chips remain composer-owned. Remote diff chips depend on a future remote Git
 service and are not part of this task.
@@ -2098,6 +2096,41 @@ PR review comments are not modeled.
 Unblocks: git-changes.10
 
 Reference notes: Ibudo docs keep PR management in Git panel and exclude PR review panes.
+
+### git-changes.10: Git Network Sync Workflows
+
+Track: Git and Changes
+Size: XL
+Technical risk: high
+UX risk: high
+
+Purpose: Add explicit Fetch, Pull, Push, and Publish workflows to the followed local
+repository's Git sidebar. Network actions use exact local branch, remote, and upstream
+authority. No action guesses a remote or performs force, automatic, or remote-SSH Git.
+Started operations refresh local truth and expose actionable outcomes.
+
+Explicit prerequisites: Completed Git sidebar, refresh coordination, branch workflows,
+and GitHub PR workflows.
+
+Depends on: git-changes.03, git-changes.06, git-changes.08, git-changes.09
+
+Exit criteria / evidence:
+
+```text
+The followed local Git repository exposes explicit Fetch, Pull, Push, and Publish actions without adding a one-click Sync operation.
+Fetch is manual, targets one exact remote, and refreshes locally known upstream state without implicit all/prune/tag behavior.
+Pull integrates the exact configured upstream while preserving user Git policy and leaving conflict recovery explicit.
+Pull refuses an option-like exact upstream remote before network start with stable setup guidance, while Fetch, Push, Publish, and exact remote readback safely preserve that configured remote through argv end-of-options separation.
+Push updates only the exact configured upstream ref without force, and Publish uses an explicitly selected remote and records the same-name upstream.
+Every remote operation uses captured context, live final preflight, per-repository queue ownership, bounded non-interactive execution, and post-start truth refresh.
+Ambiguous started outcomes are reconciled where possible and otherwise remain visibly unresolved without automatic retry.
+Relevant successful operations trigger targeted GitHub refresh without panel-open or idle polling.
+Remote contexts start no local Git work, and diagnostics contain no repository, ref, URL, object, output, or credential material.
+Focused automated checks and the debug app build pass, while final manual UI and real-host acceptance remain user-owned.
+```
+
+Reference notes: The approved `.10` design recovers this boundary from completed `.03`,
+`.06`, `.08`, and `.09` work without reviving historical commit scope.
 
 ### ssh.12: Remote Capability Transport And Pane Launch Identity
 

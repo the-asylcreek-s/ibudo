@@ -558,7 +558,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertEqual(
       slices,
       [
-        [.workingTree],
+        [.branch, .workingTree],
         [.history, .stash],
         [.branch, .workingTree, .history],
       ])

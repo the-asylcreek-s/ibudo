@@ -550,6 +550,28 @@ struct IbudoApp: App {
           completion: completion
         )
       }
+      let dispatchGitRemoteSyncAction: GitPanelRemoteSyncDispatch = {
+        request, context, completion in
+        guard let runtime else {
+          completion(
+            .unavailable(
+              ActionUnavailable(
+                reason: "Workspace tab runtime is not available.",
+                diagnosticCode: "missing_workspace_tab_runtime"
+              )
+            )
+          )
+          return
+        }
+        dispatchCapturedGitPanelAction(
+          request,
+          context: context,
+          runtime: runtime,
+          tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
+          refresh: { workspaceTabActionContextProjection?.refresh() },
+          completion: completion
+        )
+      }
       let updateComposerDraft: @MainActor @Sendable (String) -> Void = { bodyText in
         guard let runtime else {
           return
@@ -876,6 +898,7 @@ struct IbudoApp: App {
         sshProfilesPanelState: sshProfilesPanelState,
         dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
         dispatchGitBranchAction: dispatchGitBranchAction,
+        dispatchGitRemoteSyncAction: dispatchGitRemoteSyncAction,
         dispatchSnippetAction: dispatchSnippetAction,
         dispatchSSHAction: dispatchSSHAction,
         dispatchAsyncSSHAction: dispatchAsyncSSHAction,

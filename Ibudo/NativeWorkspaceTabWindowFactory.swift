@@ -17,6 +17,13 @@ struct NativeWorkspaceTabWindowRequest {
 }
 
 @MainActor
+func nativeWorkspaceTabGitRemoteSyncTraceContext(
+  runtime: IbudoRuntime
+) -> ActionDispatchTraceContext {
+  appActionTraceContext(runtime: runtime, recorder: AppLifecycleLogger.shared)
+}
+
+@MainActor
 func workspaceTabWindowTitle(from context: ActionContextSnapshot, fallback: String) -> String {
   guard let title = context.workspaceTab?.title.trimmingCharacters(in: .whitespacesAndNewlines),
     !title.isEmpty
@@ -184,7 +191,11 @@ func nativeWorkspaceTabGitPanelTransientState(
         recovery: $0.recovery
       )
     },
-    pullRequestsProjection: pullRequestsProjection
+    pullRequestsProjection: pullRequestsProjection,
+    remoteSyncProjection: model.remoteSyncProjection,
+    remoteSyncAvailability: runtime.gitRuntimeCoordinator.remoteSyncAvailability(for: model),
+    remoteSyncHasTrackingAuthority:
+      runtime.gitRuntimeCoordinator.remoteSyncHasTrackingAuthority(for: model)
   )
 }
 
@@ -484,6 +495,17 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
       completion: completion
     )
   }
+  let dispatchGitRemoteSyncAction: GitPanelRemoteSyncDispatch = {
+    actionRequest, actionContext, completion in
+    dispatchCapturedGitPanelAction(
+      actionRequest,
+      context: actionContext,
+      runtime: request.runtime,
+      tracing: nativeWorkspaceTabGitRemoteSyncTraceContext(runtime: request.runtime),
+      refresh: { request.workspaceTabActionContextProjection?.refresh() },
+      completion: completion
+    )
+  }
   let dispatchComposerAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult = {
     actionRequest in
     let result = request.runtime.commandRoutingRuntime
@@ -601,6 +623,7 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
       },
       dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
       dispatchGitBranchAction: dispatchGitBranchAction,
+      dispatchGitRemoteSyncAction: dispatchGitRemoteSyncAction,
       focusTransitionCoordinator: request.runtime.focusTransitionCoordinator,
       onWindowResolved: { window in
         request.nativeWindowCoordinator.register(window, tabID: request.workspaceTabID)

@@ -508,4 +508,232 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let refreshResult: GitActionResult = await refresh.value
     XCTAssertNotEqual(refreshResult, .succeeded)
   }
+
+  func testGitRemoteRefreshDoesNotStartReadAfterTerminationBegins() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let gate = GitHubTerminationPresentationGate()
+    let fixture = try await makeGitRemoteRefreshLifecycleFixture(
+      directory: directory, executor: gate)
+    let currentBaseline = await fixture.currentProbe.readCount()
+    let listBaseline = await fixture.listProbe.readCount()
+
+    let termination = fixture.coordinator.applicationWillTerminate()
+    await gate.waitUntilEntered()
+    await fixture.coordinator.refreshAfterGitRemoteSync(
+      localRepositoryID: fixture.context.repositoryID, effect: .currentBranchAndLists)
+
+    let currentReadCount = await fixture.currentProbe.readCount()
+    let listReadCount = await fixture.listProbe.readCount()
+    XCTAssertEqual(currentReadCount, currentBaseline)
+    XCTAssertEqual(listReadCount, listBaseline)
+    gate.open()
+    let terminated = await termination.value
+    XCTAssertTrue(terminated)
+  }
+
+  func testGitRemoteRefreshRebindsPostPullHeadBeforeCurrentAndListReads() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fixture = try await makeGitRemoteRefreshLifecycleFixture(directory: directory)
+    let updatedObjectID = String(repeating: "c", count: 40)
+    let updated = Self.gitContext(
+      localRepositoryID: fixture.context.repositoryID,
+      tabID: fixture.context.workspaceTabID,
+      generation: fixture.context.contextGeneration,
+      localObjectID: updatedObjectID,
+      remoteObjectID: updatedObjectID)
+    fixture.runtime.gitFocusedRepoRuntimeStore.model(for: fixture.context.workspaceTabID)?
+      .replaceStateForTesting(.resolved(updated))
+    let currentBaseline = await fixture.currentProbe.readCount()
+    let listBaseline = await fixture.listProbe.readCount()
+
+    await fixture.coordinator.refreshAfterGitRemoteSync(
+      localRepositoryID: fixture.context.repositoryID,
+      effect: .currentBranchAndLists)
+
+    let currentQuery = await fixture.currentProbe.query()
+    let listQuery = await fixture.listProbe.query()
+    let currentCount = await fixture.currentProbe.readCount()
+    let listCount = await fixture.listProbe.readCount()
+    XCTAssertEqual(currentCount, currentBaseline + 1)
+    XCTAssertEqual(listCount, listBaseline + 1)
+    XCTAssertEqual(currentQuery?.localHeadObjectID.rawValue, updatedObjectID)
+    XCTAssertEqual(currentQuery?.head.objectID?.rawValue, updatedObjectID)
+    XCTAssertEqual(listQuery?.generation, fixture.context.contextGeneration)
+  }
+
+  func testGitRemoteRefreshRebindsPublishedUpstreamBeforeCurrentAndListReads() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fixture = try await makeGitRemoteRefreshLifecycleFixture(
+      directory: directory, initialUpstreamRemoteName: nil)
+    let publishedObjectID = String(repeating: "b", count: 40)
+    let published = Self.gitContext(
+      localRepositoryID: fixture.context.repositoryID,
+      tabID: fixture.context.workspaceTabID,
+      generation: fixture.context.contextGeneration,
+      localObjectID: publishedObjectID,
+      remoteObjectID: publishedObjectID)
+    fixture.runtime.gitFocusedRepoRuntimeStore.model(for: fixture.context.workspaceTabID)?
+      .replaceStateForTesting(.resolved(published))
+    let currentBaseline = await fixture.currentProbe.readCount()
+    let listBaseline = await fixture.listProbe.readCount()
+
+    await fixture.coordinator.refreshAfterGitRemoteSync(
+      localRepositoryID: fixture.context.repositoryID,
+      effect: .currentBranchAndLists)
+
+    let currentQuery = await fixture.currentProbe.query()
+    let currentCount = await fixture.currentProbe.readCount()
+    let listCount = await fixture.listProbe.readCount()
+    XCTAssertEqual(currentCount, currentBaseline + 1)
+    XCTAssertEqual(listCount, listBaseline + 1)
+    XCTAssertEqual(currentQuery?.localHeadObjectID.rawValue, publishedObjectID)
+    XCTAssertEqual(currentQuery?.head.objectID?.rawValue, publishedObjectID)
+  }
+
+  func testTerminationAwaitsInFlightGitRemoteRefreshRead() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fixture = try await makeGitRemoteRefreshLifecycleFixture(
+      directory: directory, listSuspends: true)
+    let refresh = Task { @MainActor in
+      await fixture.coordinator.refreshAfterGitRemoteSync(
+        localRepositoryID: fixture.context.repositoryID, effect: .currentBranchAndLists)
+    }
+    await fixture.listProbe.waitUntilStarted()
+    let completion = GitHubAsyncCompletionProbe()
+    let termination = fixture.coordinator.applicationWillTerminate()
+    let terminationWait = Task {
+      _ = await termination.value
+      await completion.recordCompletion()
+    }
+    for _ in 0..<200 {
+      if await fixture.listProbe.wasCancelled() { break }
+      await Task.yield()
+    }
+
+    let readWasCancelled = await fixture.listProbe.wasCancelled()
+    let completedBeforeRelease = await completion.isCompleted()
+    XCTAssertTrue(readWasCancelled)
+    XCTAssertFalse(completedBeforeRelease)
+    await fixture.listProbe.release()
+    await refresh.value
+    await terminationWait.value
+    let completedAfterRelease = await completion.isCompleted()
+    XCTAssertTrue(completedAfterRelease)
+  }
+
+  func testTrackedReadRejectsInterReadAdmissionAfterTerminationBegins() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let headProbe = GitHubCancellationReturningHeadReadProbe()
+    let fixture = try await makeGitRemoteRefreshLifecycleFixture(
+      directory: directory, headProbe: headProbe)
+    let currentBaseline = await fixture.currentProbe.readCount()
+    await headProbe.arm()
+    let refresh = Task { @MainActor in
+      await fixture.coordinator.refreshAfterGitRemoteSync(
+        localRepositoryID: fixture.context.repositoryID, effect: .currentBranchPullRequest)
+    }
+    await headProbe.waitUntilStarted()
+    let completion = GitHubAsyncCompletionProbe()
+    let termination = fixture.coordinator.applicationWillTerminate()
+    let terminationWait = Task {
+      _ = await termination.value
+      await completion.recordCompletion()
+    }
+    for _ in 0..<200 {
+      if await headProbe.wasCancelled() { break }
+      await Task.yield()
+    }
+
+    let headWasCancelled = await headProbe.wasCancelled()
+    let completedBeforeRelease = await completion.isCompleted()
+    XCTAssertTrue(headWasCancelled)
+    XCTAssertFalse(completedBeforeRelease)
+    await headProbe.release()
+    await refresh.value
+    await terminationWait.value
+    let currentReadCount = await fixture.currentProbe.readCount()
+    let completedAfterRelease = await completion.isCompleted()
+    XCTAssertEqual(currentReadCount, currentBaseline)
+    XCTAssertTrue(completedAfterRelease)
+  }
+
+  private func makeGitRemoteRefreshLifecycleFixture(
+    directory: URL, listSuspends: Bool = false,
+    executor: any GitHubWorkflowExecuting = GitHubWorkflowExecutorTestDouble(),
+    headProbe: GitHubCancellationReturningHeadReadProbe? = nil,
+    initialUpstreamRemoteName: String? = "team"
+  ) async throws -> (
+    runtime: IbudoRuntime, coordinator: GitHubWorkflowCoordinator,
+    context: GitFocusedRepoContext,
+    currentProbe: GitHubCurrentQueryProbe, listProbe: GitHubListQueryProbe
+  ) {
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: directory.path,
+      gitFocusedRepoResolver: { path, _ in
+        .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
+      })
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let context = try resolvedContext(in: runtime)
+    let attached = Self.gitContext(
+      localRepositoryID: context.repositoryID, tabID: context.workspaceTabID,
+      generation: context.contextGeneration,
+      upstreamRemoteName: initialUpstreamRemoteName)
+    let repositoryID = try GitHubRepositoryID(
+      host: "github.com", nameWithOwner: "owner/repository")
+    let currentProbe = GitHubCurrentQueryProbe()
+    let listProbe = GitHubListQueryProbe(result: [], suspends: listSuspends)
+    let persistence = GitHubPersistenceAdapter(
+      cacheTTL: 300,
+      loadRepository: { _, _ in nil }, saveRepository: { _, _ in },
+      loadCurrent: { _, _ in nil }, saveCurrent: { _, _, _ in },
+      loadList: { _, _ in GitHubCachedProjection(value: [], freshness: .fresh) },
+      saveList: { _, _, _ in }, loadUnresolved: { [] }, saveUnresolved: { _ in },
+      deleteUnresolved: { _ in }, loadBinding: { _ in repositoryID },
+      saveBinding: { _, _ in })
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { binding in
+          try GitHubRepositoryMetadata(
+            repositoryID: binding.repositoryID,
+            url: URL(string: "https://github.com/owner/repository")!,
+            defaultBranch: "main")
+        }, current: { query in await currentProbe.read(query) },
+        list: { query in await listProbe.read(query) }),
+      persistence: persistence)
+    let operations = GitHubOperationCoordinator(
+      loadUnresolved: persistence.loadUnresolved,
+      saveUnresolved: persistence.saveUnresolved,
+      deleteUnresolved: persistence.deleteUnresolved)
+    let coordinator = GitHubWorkflowCoordinator(
+      repositoryStore: store, focusedRepoStore: runtime.gitFocusedRepoRuntimeStore,
+      operationCoordinator: operations,
+      restoration: Task { try await operations.restoreUnresolved() },
+      activityEventStore: runtime.activityEventStore,
+      traceRecorder: runtime.runtimeTraceRecorder,
+      resolveRepository: { _ in throw GitHubRuntimeTestError.unexpectedRead },
+      resolvePublishedHead: { _, upstream in
+        if let headProbe {
+          return try await headProbe.read(repositoryID: repositoryID, upstream: upstream)
+        }
+        return try GitHubHeadRefIdentity(
+          repositoryID: repositoryID, fullRef: upstream.headFullRef,
+          objectID: upstream.remoteTrackingObjectID)
+      }, executorReference: try boundGitHubExecutorReference(executor),
+      browserHandoff: {
+        GitHubBrowserHandoff(
+          destination: .systemBrowser, externalOpen: { _ in .accepted },
+          embeddedOpen: { _, _ in true })
+      })
+    let restored = await coordinator.waitUntilRestored()
+    XCTAssertTrue(restored)
+    let targetID = coordinator.captureLocalContext(attached)
+    let ready = await coordinator.waitUntilTargetReady(targetID)
+    XCTAssertTrue(ready)
+    return (runtime, coordinator, attached, currentProbe, listProbe)
+  }
 }

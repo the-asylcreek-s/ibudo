@@ -1,0 +1,134 @@
+import Foundation
+import IbudoCore
+import IbudoDiagnostics
+import IbudoStorage
+
+struct GitRemoteSyncActivityRecorder {
+  let store: ActivityEventStore
+  let traceRecorder: RuntimeTraceRecorder
+
+  func begin(
+    operationID: GitOperationID, action: GitRemoteSyncAction
+  ) -> Date {
+    let startedAt = Date()
+    let actionID = Self.actionID(action)
+    _ = try? store.append(
+      ActivityEventDraft(
+        id: operationID.rawValue, occurredAt: startedAt, category: .git,
+        eventType: "git.remote.started", severity: .info, status: .started,
+        summary: "Git remote operation started.", actionID: actionID,
+        metadata: Self.metadata(
+          operationID: operationID, action: action, outcome: "started")))
+    return startedAt
+  }
+
+  func trace(
+    _ name: String, operationID: GitOperationID, action: GitRemoteSyncAction,
+    status: RuntimeTraceStatus, diagnosticCode: String? = nil,
+    refreshSlices: Set<GitRepositoryRefreshSlice>? = nil
+  ) {
+    var attributes = Self.traceAttributes(operationID: operationID, action: action)
+    if let diagnosticCode { attributes["diagnostic.code"] = .string(diagnosticCode) }
+    if let refreshSlices {
+      attributes["refresh.domains"] = .string(
+        refreshSlices.map(\.rawValue).sorted().joined(separator: ","))
+    }
+    traceRecorder.startSpan(name: name, category: .externalOperation, attributes: attributes)
+      .finish(status: status)
+  }
+
+  func finish(
+    operationID: GitOperationID, action: GitRemoteSyncAction,
+    outcome: GitRemoteSyncOutcome, diagnosticCode: String,
+    refreshReconciliationFailed: Bool,
+    commandStartDisposition: GitRemoteSyncCommandStartDisposition,
+    startedAt: Date
+  ) {
+    let presentation = Self.presentation(
+      outcome, refreshReconciliationFailed: refreshReconciliationFailed)
+    var metadata = Self.metadata(
+      operationID: operationID, action: action, outcome: Self.outcomeName(outcome))
+    metadata["command_started"] = .bool(commandStartDisposition == .started)
+    metadata["duration_ms"] = .number(Date().timeIntervalSince(startedAt) * 1_000)
+    _ = try? store.reclassify(
+      ActivityEventReclassification(
+        eventID: operationID.rawValue, expectedCategory: .git,
+        eventType: refreshReconciliationFailed
+          ? "git.remote.refresh_reconciliation_failed"
+          : "git.remote.\(Self.outcomeName(outcome))",
+        severity: presentation.severity, status: presentation.status,
+        summary: presentation.summary, diagnosticCode: diagnosticCode,
+        metadata: metadata))
+  }
+
+  static func actionID(_ action: GitRemoteSyncAction) -> ActionID {
+    switch action {
+    case .fetch: "git.fetch"
+    case .pull: "git.pull"
+    case .push: "git.push"
+    case .publish: "git.publish"
+    }
+  }
+
+  static func actionName(_ action: GitRemoteSyncAction) -> String {
+    switch action {
+    case .fetch: "fetch"
+    case .pull: "pull"
+    case .push: "push"
+    case .publish: "publish"
+    }
+  }
+
+  private static func metadata(
+    operationID: GitOperationID, action: GitRemoteSyncAction, outcome: String
+  ) -> [String: ActivityMetadataValue] {
+    [
+      "action": .string(actionName(action)),
+      "operation_id": .string(operationID.rawValue),
+      "outcome": .string(outcome),
+    ]
+  }
+
+  private static func traceAttributes(
+    operationID: GitOperationID, action: GitRemoteSyncAction
+  ) -> [String: RuntimeTraceAttributeValue] {
+    [
+      "action": .string(actionName(action)),
+      "operation.id": .string(operationID.rawValue),
+    ]
+  }
+
+  private static func outcomeName(_ outcome: GitRemoteSyncOutcome) -> String {
+    switch outcome {
+    case .succeeded: "succeeded"
+    case .notApplied: "not_applied"
+    case .authenticationRequired: "authentication_required"
+    case .needsUserAction: "needs_user_action"
+    case .cancelled: "cancelled"
+    case .timedOut: "timed_out"
+    case .stale: "stale"
+    case .unresolved: "unresolved"
+    }
+  }
+
+  private static func presentation(
+    _ outcome: GitRemoteSyncOutcome,
+    refreshReconciliationFailed: Bool
+  ) -> (status: ActivityEventStatus, severity: ActivityEventSeverity, summary: String) {
+    if refreshReconciliationFailed {
+      let summary =
+        outcome == .succeeded
+        ? "Remote operation succeeded, but refreshed local truth requires attention."
+        : "The remote outcome was recorded, but refreshed local truth requires attention."
+      return (.blocked, .warning, summary)
+    }
+    switch outcome {
+    case .succeeded:
+      return (.succeeded, .success, "Git remote operation completed.")
+    case .authenticationRequired, .needsUserAction, .unresolved:
+      return (.blocked, .warning, "Git remote operation requires user action.")
+    case .notApplied, .cancelled, .timedOut, .stale:
+      return (.failed, .error, "Git remote operation was not applied.")
+    }
+  }
+}

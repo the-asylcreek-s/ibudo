@@ -50,6 +50,49 @@ struct ActivityEventStoreSwiftPMTests {
   }
 
   @Test
+  func reclassifyUpdatesGitOperationInPlaceWhenExpectedCategoryMatches() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let store = ActivityEventStore(database: database)
+    _ = try store.append(
+      ActivityEventDraft(
+        id: "git-remote-operation-1", category: .git,
+        eventType: "git.remote.started", severity: .info, status: .started,
+        summary: "Git operation started."))
+
+    let updated = try store.reclassify(
+      ActivityEventReclassification(
+        eventID: "git-remote-operation-1", expectedCategory: .git,
+        eventType: "git.remote.succeeded", severity: .success, status: .succeeded,
+        summary: "Git operation completed.", diagnosticCode: "git_remote_succeeded"))
+
+    #expect(updated.draft.category == .git)
+    #expect(updated.draft.status == .succeeded)
+    #expect(try store.count(filter: ActivityEventFilter(category: .git)) == 1)
+  }
+
+  @Test
+  func reclassifyRejectsMismatchedExpectedCategoryWithoutChangingRow() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let store = ActivityEventStore(database: database)
+    _ = try store.append(
+      ActivityEventDraft(
+        id: "git-remote-operation-2", category: .git,
+        eventType: "git.remote.started", severity: .info, status: .started,
+        summary: "Git operation started."))
+
+    #expect(throws: ActivityEventStoreReclassificationError.categoryMismatch) {
+      try store.reclassify(
+        ActivityEventReclassification(
+          eventID: "git-remote-operation-2", expectedCategory: .github,
+          eventType: "git.remote.failed", severity: .error, status: .failed,
+          summary: "Git operation failed."))
+    }
+    let row = try #require(store.recent(limit: 1).first)
+    #expect(row.draft.status == .started)
+    #expect(try store.count() == 1)
+  }
+
+  @Test
   func appendPersistsActivityEvent() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let store = ActivityEventStore(database: database)

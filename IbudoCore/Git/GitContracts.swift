@@ -246,6 +246,10 @@ public struct GitChangedFile: Sendable, Codable, Equatable {
 public struct GitBranchSnapshot: Sendable, Codable, Equatable {
   public let currentName: String?
   public let upstreamName: String?
+  public let upstreamRemoteName: GitRemoteName?
+  public let upstreamRemoteFullRef: GitFullRef?
+  public let upstreamTrackingFullRef: GitFullRef?
+  public let upstreamTrackingObjectID: GitObjectID?
   public let aheadCount: Int
   public let behindCount: Int
   public let isDetached: Bool
@@ -254,6 +258,10 @@ public struct GitBranchSnapshot: Sendable, Codable, Equatable {
   public init(
     currentName: String? = nil,
     upstreamName: String? = nil,
+    upstreamRemoteName: GitRemoteName? = nil,
+    upstreamRemoteFullRef: GitFullRef? = nil,
+    upstreamTrackingFullRef: GitFullRef? = nil,
+    upstreamTrackingObjectID: GitObjectID? = nil,
     aheadCount: Int = 0,
     behindCount: Int = 0,
     isDetached: Bool = false,
@@ -261,6 +269,10 @@ public struct GitBranchSnapshot: Sendable, Codable, Equatable {
   ) {
     self.currentName = currentName
     self.upstreamName = upstreamName
+    self.upstreamRemoteName = upstreamRemoteName
+    self.upstreamRemoteFullRef = upstreamRemoteFullRef
+    self.upstreamTrackingFullRef = upstreamTrackingFullRef
+    self.upstreamTrackingObjectID = upstreamTrackingObjectID
     self.aheadCount = aheadCount
     self.behindCount = behindCount
     self.isDetached = isDetached
@@ -467,6 +479,7 @@ public struct GitRepositorySnapshot: Sendable, Codable, Equatable {
   public let displayName: String
   public let branch: GitBranchSnapshot
   public let branches: [GitBranchEntry]
+  public let configuredRemoteNames: [GitRemoteName]
   public let workingTree: GitWorkingTreeSnapshot
   public let recentHistory: [GitHistoryEntry]
   public let stashes: [GitStashEntry]
@@ -479,6 +492,7 @@ public struct GitRepositorySnapshot: Sendable, Codable, Equatable {
     displayName: String,
     branch: GitBranchSnapshot = GitBranchSnapshot(),
     branches: [GitBranchEntry] = [],
+    configuredRemoteNames: [GitRemoteName] = [],
     workingTree: GitWorkingTreeSnapshot = GitWorkingTreeSnapshot(),
     recentHistory: [GitHistoryEntry] = [],
     stashes: [GitStashEntry] = [],
@@ -490,6 +504,7 @@ public struct GitRepositorySnapshot: Sendable, Codable, Equatable {
     self.displayName = displayName
     self.branch = branch
     self.branches = branches
+    self.configuredRemoteNames = configuredRemoteNames
     self.workingTree = workingTree
     self.recentHistory = recentHistory
     self.stashes = stashes

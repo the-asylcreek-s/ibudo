@@ -57,7 +57,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertEqual(requests.first?.paneContentID, "pane-1")
     XCTAssertEqual(requests.first?.panelMode, PanelModeID.git.rawValue)
     let requestedSlices = await refresher.requestedSlices()
-    XCTAssertEqual(requestedSlices, [[.workingTree]])
+    XCTAssertEqual(requestedSlices, [[.branch, .workingTree]])
   }
 
   func testConfirmedRepositoryPublishesCachedSnapshotWhileRevalidationIsPending() async throws {
@@ -408,7 +408,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     }
     XCTAssertEqual(manualRequestCount, 3)
     let slices = await refresher.requestedSlices()
-    XCTAssertEqual(slices[0], [.workingTree])
+    XCTAssertEqual(slices[0], [.branch, .workingTree])
     XCTAssertEqual(slices[1], [.history, .stash])
     XCTAssertEqual(slices[2], Set(GitRepositoryRefreshSlice.allCases))
   }

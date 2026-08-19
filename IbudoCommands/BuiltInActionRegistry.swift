@@ -20,6 +20,7 @@ extension ActionRegistry {
       tmuxActions: .unavailable,
       gitActions: .unavailable,
       gitBranchActions: .unavailable,
+      remoteSyncActions: .unavailable,
       gitHubActions: .unavailable,
       snippetActions: .unavailable
     )
@@ -42,6 +43,7 @@ extension ActionRegistry {
     tmuxActions: TmuxActionHandlers = .unavailable,
     gitActions: GitActionHandlers = .unavailable,
     gitBranchActions: GitBranchActionHandlers = .unavailable,
+    remoteSyncActions: GitRemoteSyncActionHandlers = .unavailable,
     gitHubActions: GitHubActionHandlers = .unavailable,
     changesPaneActions: ChangesPaneActionHandlers = .unavailable,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable,
@@ -65,6 +67,7 @@ extension ActionRegistry {
         tmuxActions: tmuxActions,
         gitActions: gitActions,
         gitBranchActions: gitBranchActions,
+        remoteSyncActions: remoteSyncActions,
         gitHubActions: gitHubActions,
         changesPaneActions: changesPaneActions,
         sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions,
@@ -209,6 +212,16 @@ extension ActionRegistry {
       shellActions: .unavailable,
       workspaceActions: .unavailable,
       gitHubActions: gitHubActions
+    )
+  }
+
+  public static func builtIns(
+    remoteSyncActions: GitRemoteSyncActionHandlers
+  ) throws -> ActionRegistry {
+    try builtIns(
+      shellActions: .unavailable,
+      workspaceActions: .unavailable,
+      remoteSyncActions: remoteSyncActions
     )
   }
 

@@ -85,6 +85,7 @@ extension CommandRoutingLaunchBootstrap {
         tmuxActions: makeTmuxActions(),
         gitActions: makeGitActions(),
         gitBranchActions: makeGitBranchActions(),
+        remoteSyncActions: makeGitRemoteSyncActions(),
         gitHubActions: makeGitHubActions(),
         changesPaneActions: makeChangesPaneActions(),
         sessionRestoreDiagnosticActions: makeSessionRestoreDiagnosticActions(),
@@ -595,6 +596,28 @@ extension CommandRoutingLaunchBootstrap {
           )
         }
       )
+    }
+
+    private func makeGitRemoteSyncActions() -> GitRemoteSyncActionHandlers {
+      let runtimeReference = foundation.runtimeReference
+      return GitRemoteSyncActionHandlers(
+        resolve: { request, context in
+          guard Thread.isMainThread else {
+            return .rejected(GitRemoteSyncActionHandlers.unavailableRuntime())
+          }
+          return MainActor.assumeIsolated {
+            runtimeReference.runtime?.gitRuntimeCoordinator.resolveRemoteSyncAction(
+              request, context: context)
+              ?? .rejected(GitRemoteSyncActionHandlers.unavailableRuntime())
+          }
+        },
+        dispatch: { action, context in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitRemoteSyncActionHandlers.unavailableRuntime())
+          }
+          return await runtime.gitRuntimeCoordinator.dispatchRemoteSyncAction(
+            action, context: context)
+        })
     }
 
     private func makeGitHubActions() -> GitHubActionHandlers {

@@ -6,6 +6,7 @@ public struct GitCommandRequest: Sendable, Equatable {
   public let repoRoot: String
   public let arguments: [String]
   public let environmentOverrides: [String: String]
+  public let standardInput: GitProcessStandardInput
   public let timeout: TimeInterval
   public let requestID: GitRequestID
   public let stdoutLimit: Int
@@ -15,6 +16,7 @@ public struct GitCommandRequest: Sendable, Equatable {
     repoRoot: String,
     arguments: [String],
     environmentOverrides: [String: String] = [:],
+    standardInput: GitProcessStandardInput = .inherit,
     timeout: TimeInterval,
     requestID: GitRequestID,
     stdoutLimit: Int = 1_048_576,
@@ -23,6 +25,7 @@ public struct GitCommandRequest: Sendable, Equatable {
     self.repoRoot = repoRoot
     self.arguments = arguments
     self.environmentOverrides = environmentOverrides
+    self.standardInput = standardInput
     self.timeout = timeout
     self.requestID = requestID
     self.stdoutLimit = stdoutLimit
@@ -217,6 +220,7 @@ public final class GitProcessCommandRunner: GitCommandRunning, @unchecked Sendab
       executableURL: gitExecutableURL,
       arguments: arguments,
       environment: environment,
+      standardInput: request.standardInput,
       timeout: request.timeout,
       stdoutLimit: request.stdoutLimit,
       stderrLimit: request.stderrLimit
