@@ -277,7 +277,9 @@ struct IbudoApp: App {
           as? PaneLayoutLifecycleRecording,
         bonsplitSurfaceRegistry: initializedRuntime.bonsplitWorkspaceTabSurfaceRegistry,
         paneContentRenderer: initializedRuntime.terminalRuntimeBootstrap.paneContentRenderer(
-          renderFilePreview: initializedRuntime.filePreviewPaneContentRenderer(),
+          renderFilePreview: initializedRuntime.filePreviewPaneContentRenderer {
+            workspaceTabActionContextProjection?.composerProjection(for: $0)
+          },
           renderBrowser: initializedRuntime.browserPaneContentRenderer(),
           renderChanges: initializedRuntime.diffPaneContentRenderer(),
           onObservedFocus: { paneContentID in
@@ -573,14 +575,16 @@ struct IbudoApp: App {
         )
       }
       let updateComposerDraft: @MainActor @Sendable (String) -> Void = { bodyText in
-        guard let runtime else {
-          return
-        }
+        guard let runtime else { return }
         _ = runtime.selectedWorkspaceTabStore.updateComposerDraftBody(
           bodyText,
           for: runtime.selectedWorkspaceTabStore.selectedTabID
         )
         workspaceTabActionContextProjection?.refresh()
+      }
+      let removeAllComposerSourceComments = { (tabID: WorkspaceTabID) in
+        removeAllMainWorkspaceTabComposerSourceComments(
+          tabID, runtime: runtime, refresh: { workspaceTabActionContextProjection?.refresh() })
       }
       let dispatchComposerAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult = {
         request in
@@ -800,6 +804,7 @@ struct IbudoApp: App {
         currentActionContext: currentActionContext,
         composerProjection: composerProjection,
         updateComposerDraft: updateComposerDraft,
+        removeAllComposerSourceComments: removeAllComposerSourceComments,
         dispatchComposerAction: dispatchComposerAction,
         recordComposerFocusTrace: recordComposerFocusTrace,
         currentBonsplitSurface: { _ in

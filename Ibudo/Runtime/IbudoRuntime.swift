@@ -259,7 +259,8 @@ final class IbudoRuntime {
     self.filesRuntimeCoordinator = FilesRuntimeCoordinator(
       workspaceStore: workspaceStore, filePreviewRuntimeStore: filePreviewRuntimeStore,
       fileTreeRuntimeStore: fileTreeRuntimeStore, fileSearchRuntimeStore: fileSearchRuntimeStore,
-      fileWatchRefreshCoordinator: fileWatchRefreshCoordinator
+      fileWatchRefreshCoordinator: fileWatchRefreshCoordinator,
+      refreshWorkspaceProjection: { workspaceProjectionInvalidationObserver?() }
     )
     self.gitRuntimeCoordinator = GitRuntimeCoordinator(
       workspaceStore: workspaceStore, gitFocusedRepoRuntimeStore: gitFocusedRepoRuntimeStore,
@@ -575,8 +576,14 @@ extension IbudoRuntime {
     await filesRuntimeCoordinator.drainFileWatchRefreshCoordinator()
   }
 
-  func filePreviewPaneContentRenderer() -> (PaneContentRenderRequest) -> AnyView {
-    filesRuntimeCoordinator.filePreviewPaneContentRenderer { [weak self] actionRequest in
+  func filePreviewPaneContentRenderer(
+    composerProjection: @escaping @MainActor (WorkspaceTabID) -> WorkspaceTabComposerProjection? = {
+      _ in nil
+    }
+  ) -> (PaneContentRenderRequest) -> AnyView {
+    filesRuntimeCoordinator.filePreviewPaneContentRenderer(
+      composerProjection: composerProjection
+    ) { [weak self] actionRequest in
       guard let self else {
         return .unavailable(
           ActionUnavailable(

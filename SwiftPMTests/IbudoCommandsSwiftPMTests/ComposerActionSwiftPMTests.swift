@@ -51,7 +51,7 @@ struct ComposerActionSwiftPMTests {
         sendError: .deliveryFailed(diagnosticCode: .terminalPasteBindingFailed)
       )
     )
-    expectTrue(recorder.draftUpdates.isEmpty)
+    expectTrue(recorder.clearedDrafts.isEmpty)
 
     recorder.applyLastPresentation()
     expectEqual(
@@ -82,7 +82,7 @@ struct ComposerActionSwiftPMTests {
     expectEqual(
       handlers.clear(ActionRequest(id: "composer.clear"), Self.context, .none),
       Self.success("composer.clear"))
-    expectEqual(recorder.draftUpdates, [DraftUpdate(tabID: "tab-1", bodyText: "")])
+    expectEqual(recorder.clearedDrafts, ["tab-1"])
   }
 
   @Test
@@ -117,13 +117,28 @@ struct ComposerActionSwiftPMTests {
       .available
     )
     expectTrue(recorder.submissions.isEmpty)
+
+    recorder.state = Self.state(draft: ComposerDraft(sourceComments: [Self.comment()]))
+    expectEqual(
+      handlers.sendAvailability(ActionRequest(id: "composer.send"), Self.context),
+      .available
+    )
+
+    recorder.state = Self.state(
+      draft: ComposerDraft(bodyText: "explain", sourceComments: [Self.comment()])
+    )
+    expectEqual(
+      handlers.sendAvailability(ActionRequest(id: "composer.send"), Self.context),
+      .available
+    )
   }
 
   @Test
-  func sendSnapshotsExactBodyAndTargetThenClearsSubmittedDraftAndError() {
+  func sendSnapshotsExactDraftRenderedTextAndTargetThenClearsSubmittedDraftAndError() {
     let recorder = Recorder()
+    let draft = ComposerDraft(bodyText: "  make test\n", sourceComments: [Self.comment()])
     recorder.state = Self.state(
-      draft: ComposerDraft(bodyText: "  make test\n"),
+      draft: draft,
       presentation: ComposerPresentationState(
         isVisible: false,
         drawerState: .expanded,
@@ -141,29 +156,173 @@ struct ComposerActionSwiftPMTests {
       [
         ComposerSendSubmission(
           workspaceTabID: "tab-1",
-          bodyText: "  make test\n",
+          submittedDraft: draft,
+          renderedText:
+            "  make test\n\n\nComments:\n- /repo/Sources/App.swift:L7-L9\n  explain this",
           target: Self.target
         )
       ]
     )
     expectEqual(
       recorder.clearedSubmissions,
-      [DraftUpdate(tabID: "tab-1", bodyText: "  make test\n")]
+      [DraftUpdate(tabID: "tab-1", draft: draft)]
     )
     expectEqual(
       recorder.presentations.last?.presentation,
       ComposerPresentationState(isVisible: true, drawerState: .expanded, sendError: nil)
     )
-    expectTrue(recorder.draftUpdates.isEmpty)
+    expectEqual(recorder.state?.draft, ComposerDraft())
+    expectTrue(recorder.clearedDrafts.isEmpty)
+  }
+
+  @Test
+  func commentsOnlySendUsesExactRenderedText() {
+    let recorder = Recorder()
+    let draft = ComposerDraft(sourceComments: [Self.comment()])
+    recorder.state = Self.state(draft: draft)
+    let handlers = Self.handlers(recorder)
+
+    expectEqual(
+      handlers.send(ActionRequest(id: "composer.send"), Self.context, .none),
+      Self.success("composer.send")
+    )
+    expectEqual(
+      recorder.submissions.first?.renderedText,
+      "Comments:\n- /repo/Sources/App.swift:L7-L9\n  explain this"
+    )
+    expectEqual(recorder.submissions.first?.submittedDraft, draft)
+  }
+
+  @Test
+  func successfulSendPreservesDraftChangedDuringDelivery() throws {
+    for mutation in DraftMutation.allCases {
+      let recorder = Recorder()
+      let originalComment = Self.comment(id: ComposerSourceCommentID("comment-1"), text: "original")
+      let originalDraft = ComposerDraft(bodyText: "deploy", sourceComments: [originalComment])
+      recorder.state = Self.state(draft: originalDraft)
+      recorder.onDeliver = { recorder.state?.draft = try mutation.applying(to: originalDraft) }
+      let handlers = Self.handlers(recorder)
+
+      expectEqual(
+        handlers.send(ActionRequest(id: "composer.send"), Self.context, .none),
+        Self.success("composer.send"),
+        mutation.rawValue
+      )
+      expectEqual(
+        recorder.state?.draft, try mutation.applying(to: originalDraft), mutation.rawValue)
+      expectEqual(
+        recorder.clearedSubmissions,
+        [DraftUpdate(tabID: "tab-1", draft: originalDraft)],
+        mutation.rawValue
+      )
+    }
+  }
+
+  @Test
+  func successfulSendPreservesNewerPresentationFields() {
+    let recorder = Recorder()
+    recorder.state = Self.state(
+      draft: ComposerDraft(bodyText: "deploy"),
+      presentation: ComposerPresentationState(
+        isVisible: false,
+        drawerState: .compact,
+        sendError: .deliveryUnavailable(diagnosticCode: .terminalPasteNotRunning),
+        focusRequestNonce: 1
+      )
+    )
+    recorder.onDeliver = {
+      recorder.state?.presentation = ComposerPresentationState(
+        isVisible: false,
+        drawerState: .expanded,
+        sendError: .deliveryFailed(diagnosticCode: .terminalPasteBindingFailed),
+        focusRequestNonce: 9
+      )
+    }
+    let handlers = Self.handlers(recorder)
+
+    expectEqual(
+      handlers.send(ActionRequest(id: "composer.send"), Self.context, .none),
+      Self.success("composer.send")
+    )
+    expectEqual(
+      recorder.presentations.last?.presentation,
+      ComposerPresentationState(
+        isVisible: true,
+        drawerState: .expanded,
+        sendError: nil,
+        focusRequestNonce: 9
+      )
+    )
+  }
+
+  @Test
+  func unavailableDeliveryPreservesNewerPresentationFields() {
+    let recorder = Recorder()
+    recorder.state = Self.state(draft: ComposerDraft(bodyText: "deploy"))
+    recorder.deliveryResult = .unavailable(.terminalPasteNotRunning)
+    recorder.onDeliver = {
+      recorder.state?.presentation = ComposerPresentationState(
+        isVisible: false,
+        drawerState: .expanded,
+        sendError: nil,
+        focusRequestNonce: 9
+      )
+    }
+    let handlers = Self.handlers(recorder)
+
+    Self.expectUnavailable(
+      handlers.send(ActionRequest(id: "composer.send"), Self.context, .none),
+      "terminal_paste_not_running"
+    )
+    expectEqual(
+      recorder.presentations.last?.presentation,
+      ComposerPresentationState(
+        isVisible: false,
+        drawerState: .expanded,
+        sendError: .deliveryUnavailable(diagnosticCode: .terminalPasteNotRunning),
+        focusRequestNonce: 9
+      )
+    )
+  }
+
+  @Test
+  func failedDeliveryPreservesNewerPresentationFields() {
+    let recorder = Recorder()
+    recorder.state = Self.state(draft: ComposerDraft(bodyText: "deploy"))
+    recorder.deliveryResult = .failed(.terminalPasteboardWriteFailed)
+    recorder.onDeliver = {
+      recorder.state?.presentation = ComposerPresentationState(
+        isVisible: false,
+        drawerState: .expanded,
+        sendError: nil,
+        focusRequestNonce: 11
+      )
+    }
+    let handlers = Self.handlers(recorder)
+
+    Self.expectFailed(
+      handlers.send(ActionRequest(id: "composer.send"), Self.context, .none),
+      "terminal_pasteboard_write_failed"
+    )
+    expectEqual(
+      recorder.presentations.last?.presentation,
+      ComposerPresentationState(
+        isVisible: false,
+        drawerState: .expanded,
+        sendError: .deliveryFailed(diagnosticCode: .terminalPasteboardWriteFailed),
+        focusRequestNonce: 11
+      )
+    )
   }
 
   @Test
   func sendErrorsPreserveDraftSizeAndVisibilityWithBoundedInlineError() {
     let recorder = Recorder()
     let handlers = Self.handlers(recorder)
+    let draft = ComposerDraft(bodyText: "deploy", sourceComments: [Self.comment()])
 
     recorder.state = Self.state(
-      draft: ComposerDraft(bodyText: "deploy"),
+      draft: draft,
       presentation: ComposerPresentationState(isVisible: false, drawerState: .expanded),
       targetAvailability: .unavailable(.noTerminalLikeTarget)
     )
@@ -183,11 +342,13 @@ struct ComposerActionSwiftPMTests {
         sendError: .targetUnavailable(.noTerminalLikeTarget)
       )
     )
-    expectTrue(recorder.draftUpdates.isEmpty)
+    expectTrue(recorder.clearedDrafts.isEmpty)
     expectTrue(recorder.clearedSubmissions.isEmpty)
+    expectEqual(recorder.state?.draft, draft)
+    expectEqual(recorder.state?.draft.sourceComments.map(\.id), draft.sourceComments.map(\.id))
 
     recorder.state = Self.state(
-      draft: ComposerDraft(bodyText: "deploy"),
+      draft: draft,
       presentation: ComposerPresentationState(isVisible: false, drawerState: .compact)
     )
     recorder.deliveryResult = .unavailable(.terminalPasteNotRunning)
@@ -207,11 +368,12 @@ struct ComposerActionSwiftPMTests {
         sendError: .deliveryUnavailable(diagnosticCode: .terminalPasteNotRunning)
       )
     )
-    expectTrue(recorder.draftUpdates.isEmpty)
+    expectTrue(recorder.clearedDrafts.isEmpty)
     expectTrue(recorder.clearedSubmissions.isEmpty)
+    expectEqual(recorder.state?.draft, draft)
 
     recorder.state = Self.state(
-      draft: ComposerDraft(bodyText: "deploy"),
+      draft: draft,
       presentation: ComposerPresentationState(isVisible: true, drawerState: .compact)
     )
     recorder.deliveryResult = .failed(.terminalPasteboardWriteFailed)
@@ -227,8 +389,9 @@ struct ComposerActionSwiftPMTests {
         sendError: .deliveryFailed(diagnosticCode: .terminalPasteboardWriteFailed)
       )
     )
-    expectTrue(recorder.draftUpdates.isEmpty)
+    expectTrue(recorder.clearedDrafts.isEmpty)
     expectTrue(recorder.clearedSubmissions.isEmpty)
+    expectEqual(recorder.state?.draft, draft)
   }
 
   private static let actionIDs: [ActionID] = [
@@ -253,6 +416,19 @@ struct ComposerActionSwiftPMTests {
     capabilities: .terminalLike
   )
 
+  private static func comment(
+    id: ComposerSourceCommentID = ComposerSourceCommentID("comment-1"),
+    text: String = "explain this"
+  ) -> ComposerSourceComment {
+    try! ComposerSourceComment(
+      id: id,
+      location: LocalFileLocation(path: "/repo/Sources/App.swift", rootPath: "/repo"),
+      lineRange: ComposerSourceLineRange(startLine: 7, endLine: 9),
+      selectedText: "private sentinel",
+      commentText: text
+    )
+  }
+
   private static func state(
     draft: ComposerDraft = ComposerDraft(bodyText: ""),
     presentation: ComposerPresentationState = ComposerPresentationState(),
@@ -270,8 +446,8 @@ struct ComposerActionSwiftPMTests {
     ComposerActionHandlers(
       selectedState: recorder.selectedState,
       updatePresentation: recorder.updatePresentation,
-      updateDraftBody: recorder.updateDraftBody,
-      clearSubmittedDraftBody: recorder.clearSubmittedDraftBody,
+      clearDraft: recorder.clearDraft,
+      clearSubmittedDraft: recorder.clearSubmittedDraft,
       deliver: recorder.deliver
     )
   }
@@ -282,6 +458,14 @@ struct ComposerActionSwiftPMTests {
 
   private static func expectUnavailable(_ availability: ActionAvailability, _ code: String) {
     guard case .unavailable(let unavailable) = availability else {
+      Issue.record("Expected unavailable")
+      return
+    }
+    expectEqual(unavailable.diagnosticCode, code)
+  }
+
+  private static func expectUnavailable(_ result: ActionDispatchResult, _ code: String) {
+    guard case .unavailable(let unavailable) = result else {
       Issue.record("Expected unavailable")
       return
     }
@@ -300,9 +484,10 @@ struct ComposerActionSwiftPMTests {
     var state: ComposerActionState?
     var deliveryResult = ComposerSendDeliveryResult.delivered
     var presentations: [PresentationUpdate] = []
-    var draftUpdates: [DraftUpdate] = []
+    var clearedDrafts: [WorkspaceTabID] = []
     var clearedSubmissions: [DraftUpdate] = []
     var submissions: [ComposerSendSubmission] = []
+    var onDeliver: (() throws -> Void)?
 
     func selectedState() -> ComposerActionState? {
       state
@@ -316,24 +501,26 @@ struct ComposerActionSwiftPMTests {
       return .updated
     }
 
-    func updateDraftBody(
-      _ workspaceTabID: WorkspaceTabID,
-      _ bodyText: String
-    ) -> ComposerActionUpdateResult {
-      draftUpdates.append(DraftUpdate(tabID: workspaceTabID, bodyText: bodyText))
+    func clearDraft(_ workspaceTabID: WorkspaceTabID) -> ComposerActionUpdateResult {
+      clearedDrafts.append(workspaceTabID)
+      state?.draft = ComposerDraft()
       return .updated
     }
 
-    func clearSubmittedDraftBody(
+    func clearSubmittedDraft(
       _ workspaceTabID: WorkspaceTabID,
-      _ submittedBodyText: String
+      _ submittedDraft: ComposerDraft
     ) -> ComposerActionUpdateResult {
-      clearedSubmissions.append(DraftUpdate(tabID: workspaceTabID, bodyText: submittedBodyText))
+      clearedSubmissions.append(DraftUpdate(tabID: workspaceTabID, draft: submittedDraft))
+      if state?.draft == submittedDraft {
+        state?.draft = ComposerDraft()
+      }
       return .updated
     }
 
     func deliver(_ submission: ComposerSendSubmission) -> ComposerSendDeliveryResult {
       submissions.append(submission)
+      try! onDeliver?()
       return deliveryResult
     }
 
@@ -354,5 +541,35 @@ private struct PresentationUpdate: Equatable {
 
 private struct DraftUpdate: Equatable {
   var tabID: WorkspaceTabID
-  var bodyText: String
+  var draft: ComposerDraft
+}
+
+private enum DraftMutation: String, CaseIterable {
+  case body
+  case addComment
+  case updateComment
+  case deleteComment
+  case removeAllComments
+
+  func applying(to draft: ComposerDraft) throws -> ComposerDraft {
+    var changed = draft
+    switch self {
+    case .body:
+      changed.bodyText = "new body"
+    case .addComment:
+      changed.sourceComments.append(
+        try ComposerSourceComment(
+          id: ComposerSourceCommentID("comment-2"),
+          location: LocalFileLocation(path: "/repo/Other.swift", rootPath: "/repo"),
+          lineRange: ComposerSourceLineRange(startLine: 2, endLine: 2),
+          selectedText: "new selection",
+          commentText: "new comment"
+        ))
+    case .updateComment:
+      changed.sourceComments[0] = try changed.sourceComments[0].updatingCommentText("updated")
+    case .deleteComment, .removeAllComments:
+      changed.sourceComments.removeAll()
+    }
+    return changed
+  }
 }

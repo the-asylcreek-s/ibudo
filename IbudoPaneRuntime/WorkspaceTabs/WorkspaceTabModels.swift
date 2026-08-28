@@ -223,6 +223,12 @@ public struct WorkspaceTabComposerProjection: Equatable, Sendable {
 public enum WorkspaceTabComposerMutationResult: Equatable, Sendable {
   case updated(WorkspaceTabID)
   case tabNotFound(WorkspaceTabID)
+  case commentNotFound(ComposerSourceCommentID)
+  case invalidComment(WorkspaceTabComposerInvalidCommentReason)
+}
+
+public enum WorkspaceTabComposerInvalidCommentReason: Equatable, Sendable {
+  case emptyCommentText
 }
 
 public struct RightSidebarTabState: Equatable, Sendable {

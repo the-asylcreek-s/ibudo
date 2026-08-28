@@ -8,6 +8,7 @@ struct AppShellView: View {
   private let sidebarModes = RightSidebarModeDescriptor.defaultModes
   private let composerProjection: () -> WorkspaceTabComposerProjection?
   private let updateComposerDraft: (String) -> Void
+  private let removeAllComposerSourceComments: (WorkspaceTabID) -> Void
   private let dispatchComposerAction: (ActionRequest) -> ActionDispatchResult
   private let recordComposerFocusTrace: ComposerFocusTraceRecorder
   private let currentActionContext: () -> ActionContextSnapshot
@@ -79,6 +80,7 @@ struct AppShellView: View {
   init(commandPaletteController: CommandPaletteController? = nil) {
     self.composerProjection = { nil }
     self.updateComposerDraft = { _ in }
+    self.removeAllComposerSourceComments = { _ in }
     self.dispatchComposerAction = { _ in
       .unavailable(
         ActionUnavailable(
@@ -182,6 +184,7 @@ struct AppShellView: View {
     currentActionContext: @escaping () -> ActionContextSnapshot,
     composerProjection: @escaping () -> WorkspaceTabComposerProjection? = { nil },
     updateComposerDraft: @escaping (String) -> Void = { _ in },
+    removeAllComposerSourceComments: @escaping (WorkspaceTabID) -> Void = { _ in },
     dispatchComposerAction: @escaping (ActionRequest) -> ActionDispatchResult = { _ in
       .unavailable(
         ActionUnavailable(
@@ -312,6 +315,7 @@ struct AppShellView: View {
     self.currentActionContext = currentActionContext
     self.composerProjection = composerProjection
     self.updateComposerDraft = updateComposerDraft
+    self.removeAllComposerSourceComments = removeAllComposerSourceComments
     self.dispatchComposerAction = dispatchComposerAction
     self.recordComposerFocusTrace = recordComposerFocusTrace
     self.currentBonsplitSurface = currentBonsplitSurface
@@ -513,6 +517,7 @@ struct AppShellView: View {
         composerModel: composerModel,
         currentBonsplitSurface: currentBonsplitSurface,
         updateComposerDraft: updateComposerDraft,
+        removeAllComposerSourceComments: removeAllComposerSourceComments,
         dispatchComposerAction: dispatchComposerAction,
         recordComposerFocusTrace: recordComposerFocusTrace,
         focusRequests: composerFocusRequests
@@ -953,6 +958,7 @@ struct CenterShellView: View {
   let composerModel: AppShellComposerModel?
   let currentBonsplitSurface: () -> BonsplitWorkspaceTabSurface?
   let updateComposerDraft: (String) -> Void
+  let removeAllComposerSourceComments: (WorkspaceTabID) -> Void
   let dispatchComposerAction: (ActionRequest) -> ActionDispatchResult
   let recordComposerFocusTrace: ComposerFocusTraceRecorder
   let focusRequests: ComposerFocusRequestTracker
@@ -976,6 +982,7 @@ struct CenterShellView: View {
         ComposerDrawerView(
           model: visibleComposerModel,
           updateDraftBody: updateComposerDraft,
+          removeAllSourceComments: removeAllComposerSourceComments,
           dispatchAction: dispatchComposerAction,
           recordFocusTrace: recordComposerFocusTrace,
           focusRequests: focusRequests

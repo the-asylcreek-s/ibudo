@@ -18,6 +18,7 @@ public struct MainWindowView: View {
   private let currentActionContext: () -> ActionContextSnapshot
   private let composerProjection: () -> WorkspaceTabComposerProjection?
   private let updateComposerDraft: (String) -> Void
+  private let removeAllComposerSourceComments: (WorkspaceTabID) -> Void
   private let dispatchComposerAction: (ActionRequest) -> ActionDispatchResult
   private let recordComposerFocusTrace: ComposerFocusTraceRecorder
   private let currentBonsplitSurface: (NSWindow?) -> BonsplitWorkspaceTabSurface?
@@ -82,6 +83,7 @@ public struct MainWindowView: View {
     currentActionContext: @escaping () -> ActionContextSnapshot = { ActionContextSnapshot() },
     composerProjection: @escaping () -> WorkspaceTabComposerProjection? = { nil },
     updateComposerDraft: @escaping (String) -> Void = { _ in },
+    removeAllComposerSourceComments: @escaping (WorkspaceTabID) -> Void = { _ in },
     dispatchComposerAction: @escaping (ActionRequest) -> ActionDispatchResult = { _ in
       .unavailable(
         ActionUnavailable(
@@ -212,6 +214,7 @@ public struct MainWindowView: View {
     self.currentActionContext = currentActionContext
     self.composerProjection = composerProjection
     self.updateComposerDraft = updateComposerDraft
+    self.removeAllComposerSourceComments = removeAllComposerSourceComments
     self.dispatchComposerAction = dispatchComposerAction
     self.recordComposerFocusTrace = recordComposerFocusTrace
     self.currentBonsplitSurface = currentBonsplitSurface
@@ -264,6 +267,7 @@ public struct MainWindowView: View {
           currentActionContext: currentActionContext,
           composerProjection: composerProjection,
           updateComposerDraft: updateComposerDraft,
+          removeAllComposerSourceComments: removeAllComposerSourceComments,
           dispatchComposerAction: dispatchComposerAction,
           recordComposerFocusTrace: recordComposerFocusTrace,
           currentBonsplitSurface: { currentBonsplitSurface(resolvedWindow?.window) },

@@ -2,17 +2,66 @@ import Foundation
 
 public struct ComposerDraft: Equatable, Sendable {
   public var bodyText: String
+  public var sourceComments: [ComposerSourceComment]
 
-  public init(bodyText: String = "") {
+  public init(
+    bodyText: String = "",
+    sourceComments: [ComposerSourceComment] = []
+  ) {
     self.bodyText = bodyText
+    self.sourceComments = sourceComments
   }
 
   public var hasAuthorContent: Bool {
-    !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !sourceComments.isEmpty
   }
 
   public var renderableBodyText: String {
     bodyText
+  }
+
+  public var renderableText: String {
+    let hasBodySection = !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+    guard !sourceComments.isEmpty else {
+      return hasBodySection ? bodyText : ""
+    }
+
+    let renderedComments = sourceComments.map { comment in
+      "- \(comment.serializedLabel)\n\(Self.indentCommentText(comment.commentText))"
+    }.joined(separator: "\n")
+    let commentsSection = "Comments:\n\(renderedComments)"
+
+    return hasBodySection ? bodyText + "\n\n" + commentsSection : commentsSection
+  }
+
+  private static func indentCommentText(_ text: String) -> String {
+    let scalars = Array(text.unicodeScalars)
+    var indented = "  "
+
+    for index in scalars.indices {
+      let scalar = scalars[index]
+      indented.unicodeScalars.append(scalar)
+
+      let isCarriageReturnBeforeLineFeed =
+        scalar.value == 0x0D
+        && scalars.index(after: index) < scalars.endIndex
+        && scalars[scalars.index(after: index)].value == 0x0A
+      if Self.isNewline(scalar) && !isCarriageReturnBeforeLineFeed {
+        indented += "  "
+      }
+    }
+
+    return indented
+  }
+
+  private static func isNewline(_ scalar: Unicode.Scalar) -> Bool {
+    switch scalar.value {
+    case 0x0A...0x0D, 0x85, 0x2028, 0x2029:
+      true
+    default:
+      false
+    }
   }
 }
 

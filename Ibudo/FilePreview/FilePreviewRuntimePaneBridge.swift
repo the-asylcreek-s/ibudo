@@ -1,15 +1,24 @@
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
+import IbudoPaneRuntime
 import SwiftUI
 
 @MainActor
 struct FilePreviewRuntimePaneStateAdapter {
   let runtimeStore: FilePreviewRuntimeStore
 
-  func state(for paneID: PaneContentID) -> FilePreviewPaneState {
+  func state(
+    for paneID: PaneContentID,
+    expectedLocation: LocalFileLocation? = nil
+  ) -> FilePreviewPaneState {
     guard let model = runtimeStore.model(for: paneID) else {
       return .idle
+    }
+    if let expectedLocation,
+      !model.context.location.matchesSameLocalFile(expectedLocation)
+    {
+      return .loading
     }
     switch model.state {
     case .idle:
@@ -104,13 +113,20 @@ struct FilePreviewRuntimePaneStateAdapter {
 struct FilePreviewRuntimePaneBridge: View {
   let request: PaneContentRenderRequest
   let runtimeStore: FilePreviewRuntimeStore
+  let composerProjection: WorkspaceTabComposerProjection?
+  let sourceCommentActions: FilePreviewSourceCommentActions
   let dispatch: (ActionRequest) -> ActionDispatchResult
 
   var body: some View {
     FilePreviewPaneView(
       request: request,
       state: FilePreviewRuntimePaneStateAdapter(runtimeStore: runtimeStore)
-        .state(for: request.paneContentID),
+        .state(
+          for: request.paneContentID,
+          expectedLocation: request.paneContent.filePreviewContext?.location
+        ),
+      composerProjection: composerProjection,
+      sourceCommentActions: sourceCommentActions,
       dispatch: dispatch
     )
   }

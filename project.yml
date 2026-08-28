@@ -466,6 +466,9 @@ targets:
           - CommandRoutingLaunchBootstrapTests+Support.swift
           - CommandRoutingLaunchBootstrapTests+ViewMenu.swift
           - Commands/WorkspaceTabActionTests.swift
+          - ComposerSourceCommentRuntimeTests.swift
+          - ComposerSourceCommentRuntimeTestSupport.swift
+          - ComposerSourceCommentsViewTests.swift
           - ConfigurationLaunchBootstrapTests.swift
           - Diagnostics/DiagnosticLifecycleRecorderTests.swift
           - RuntimeLaunchBootstrapGitRemoteSyncDispatchTests.swift
@@ -520,6 +523,8 @@ targets:
           - FileSearchRuntimeTests+WatcherRebuild.swift
           - FilePreviewLocalServiceTests.swift
           - FilePreviewPaneViewTests.swift
+          - FilePreviewSourceCommentTests.swift
+          - FilePreviewSourceCommentTestSupport.swift
           - FilePreviewRuntimeModelTests.swift
           - FileTreePanelViewTests.swift
           - FileTreePanelViewTests+Search.swift
@@ -747,6 +752,8 @@ targets:
       - IbudoTests/AppShellBonsplitFocusRealizationTests.swift
       - IbudoTests/AppShellSSHImportTests.swift
       - IbudoTests/FilePreviewLocalServiceTests.swift
+      - IbudoTests/FilePreviewSourceCommentTests.swift
+      - IbudoTests/FilePreviewSourceCommentTestSupport.swift
       - IbudoTests/FileWatchRefreshCoordinatorTests.swift
       - IbudoTests/FileWatchRefreshCoordinatorTests+LifecycleDiagnostics.swift
       - IbudoTests/FileWatchRefreshCoordinatorTests+PreviewWatching.swift
@@ -760,6 +767,9 @@ targets:
       - IbudoTests/FileTreePanelViewTests.swift
       - IbudoTests/FileTreePanelViewTests+Search.swift
       - IbudoTests/ChipSearchFieldTests.swift
+      - IbudoTests/ComposerSourceCommentRuntimeTests.swift
+      - IbudoTests/ComposerSourceCommentRuntimeTestSupport.swift
+      - IbudoTests/ComposerSourceCommentsViewTests.swift
       - IbudoTests/GitPanelViewTests.swift
       - IbudoTests/GitPanelRemoteSyncTests.swift
       - IbudoTests/GitPanelRemotePickerStateTests.swift

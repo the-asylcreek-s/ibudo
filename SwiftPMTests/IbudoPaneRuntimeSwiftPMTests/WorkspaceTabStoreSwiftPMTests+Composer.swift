@@ -26,6 +26,22 @@ extension WorkspaceTabStoreSwiftPMTests {
     )
   }
 
+  @Test func testLegacyComposerStateUpdatePreservesSourceComments() throws {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let comment = try sourceComment(id: "comment-1", startLine: 3, endLine: 3)
+    expectEqual(store.addComposerSourceComment(comment, for: "tab-1"), .updated("tab-1"))
+
+    store.updateComposerState(
+      draft: "legacy body",
+      isExpanded: true,
+      for: "tab-1"
+    )
+
+    expectEqual(store.selectedTabComposerState?.composerDraft.bodyText, "legacy body")
+    expectEqual(store.selectedTabComposerState?.composerDraft.sourceComments, [comment])
+    expectEqual(store.selectedTabComposerProjection?.composerDraft.sourceComments, [comment])
+  }
+
   @Test func testNewTabsStartWithEmptyHiddenCompactComposerState() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
 

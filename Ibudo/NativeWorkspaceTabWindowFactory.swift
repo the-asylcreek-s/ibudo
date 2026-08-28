@@ -100,6 +100,37 @@ func updateNativeWorkspaceTabComposerDraft(
 }
 
 @MainActor
+func removeAllNativeWorkspaceTabComposerSourceComments(
+  requestedTabID: WorkspaceTabID,
+  detachedTabID: WorkspaceTabID,
+  store: WorkspaceTabStore?,
+  refresh: () -> Void
+) {
+  guard requestedTabID == detachedTabID,
+    let store,
+    case .updated = store.removeAllComposerSourceComments(for: detachedTabID)
+  else {
+    return
+  }
+  refresh()
+}
+
+@MainActor
+func removeAllMainWorkspaceTabComposerSourceComments(
+  _ tabID: WorkspaceTabID,
+  runtime: IbudoRuntime?,
+  refresh: () -> Void
+) {
+  guard let runtime else { return }
+  removeAllNativeWorkspaceTabComposerSourceComments(
+    requestedTabID: tabID,
+    detachedTabID: tabID,
+    store: runtime.tabStore(containing: tabID),
+    refresh: refresh
+  )
+}
+
+@MainActor
 func nativeWorkspaceTabGitPanelState(
   tabID: WorkspaceTabID,
   runtime: IbudoRuntime
@@ -421,6 +452,15 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
       refresh: { request.workspaceTabActionContextProjection?.refresh() }
     )
   }
+  let removeAllComposerSourceComments: @MainActor @Sendable (WorkspaceTabID) -> Void = { tabID in
+    guard tabID == request.workspaceTabID else { return }
+    removeAllNativeWorkspaceTabComposerSourceComments(
+      requestedTabID: tabID,
+      detachedTabID: request.workspaceTabID,
+      store: request.runtime.tabStore(containing: request.workspaceTabID),
+      refresh: { request.workspaceTabActionContextProjection?.refresh() }
+    )
+  }
   let dispatchWorkspaceTabAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult = {
     [weak child] actionRequest in
     guard let child else {
@@ -544,6 +584,7 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
       currentActionContext: currentActionContext,
       composerProjection: composerProjection,
       updateComposerDraft: updateComposerDraft,
+      removeAllComposerSourceComments: removeAllComposerSourceComments,
       dispatchComposerAction: dispatchComposerAction,
       recordComposerFocusTrace: recordComposerFocusTrace,
       currentBonsplitSurface: { _ in

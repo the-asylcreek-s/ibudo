@@ -292,6 +292,14 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     let adapter = RecordingPasteTerminalAdapter()
     let runtime = try Self.runtime(database: database, terminalAdapter: adapter)
     let tabID = try XCTUnwrap(runtime.selectedWorkspaceTabStore.selectedTabID)
+    let sourceComment = try ComposerSourceComment(
+      id: ComposerSourceCommentID("source-comment"),
+      location: LocalFileLocation(path: "/workspace/Sources/App.swift", rootPath: "/workspace"),
+      lineRange: ComposerSourceLineRange(startLine: 4, endLine: 6),
+      selectedText: "let value = buildValue()",
+      commentText: "Explain this value"
+    )
+    _ = runtime.selectedWorkspaceTabStore.addComposerSourceComment(sourceComment, for: tabID)
     _ = runtime.selectedWorkspaceTabStore.updateComposerDraftBody("Explain: ", for: tabID)
     var context = runtime.currentActionContext()
     context.composerFocused = true
@@ -306,6 +314,10 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     XCTAssertEqual(
       runtime.selectedWorkspaceTabStore.selectedTab?.composerState.composerDraft.bodyText,
       "Explain: kubectl apply"
+    )
+    XCTAssertEqual(
+      runtime.selectedWorkspaceTabStore.selectedTab?.composerState.composerDraft.sourceComments,
+      [sourceComment]
     )
     XCTAssertEqual(adapter.deliveredPasteTexts, [])
   }

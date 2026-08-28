@@ -1,3 +1,4 @@
+import Foundation
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
@@ -11,6 +12,7 @@ final class FilesRuntimeCoordinator {
   private let fileTreeRuntimeStore: FileTreeRuntimeStore
   private let fileSearchRuntimeStore: FileSearchRuntimeStore
   private let fileWatchRefreshCoordinator: FileWatchRefreshCoordinator
+  private let sourceCommentRuntimeBridge: FilePreviewSourceCommentRuntimeBridge
   private var filePreviewReconcileTask: Task<Void, Never>?
   private var needsFilePreviewReconcile = false
   private var pendingFilePreviewWatchReconcile = FilePreviewWatchReconcile.none
@@ -31,13 +33,22 @@ final class FilesRuntimeCoordinator {
     filePreviewRuntimeStore: FilePreviewRuntimeStore,
     fileTreeRuntimeStore: FileTreeRuntimeStore,
     fileSearchRuntimeStore: FileSearchRuntimeStore,
-    fileWatchRefreshCoordinator: FileWatchRefreshCoordinator
+    fileWatchRefreshCoordinator: FileWatchRefreshCoordinator,
+    refreshWorkspaceProjection: @escaping @MainActor () -> Void = {},
+    sourceCommentIDGenerator: @escaping @MainActor () -> ComposerSourceCommentID = {
+      ComposerSourceCommentID(UUID().uuidString)
+    }
   ) {
     self.workspaceStore = workspaceStore
     self.filePreviewRuntimeStore = filePreviewRuntimeStore
     self.fileTreeRuntimeStore = fileTreeRuntimeStore
     self.fileSearchRuntimeStore = fileSearchRuntimeStore
     self.fileWatchRefreshCoordinator = fileWatchRefreshCoordinator
+    self.sourceCommentRuntimeBridge = FilePreviewSourceCommentRuntimeBridge(
+      workspaceStore: workspaceStore,
+      refreshWorkspaceProjection: refreshWorkspaceProjection,
+      sourceCommentIDGenerator: sourceCommentIDGenerator
+    )
   }
 
   func reconcileFilePreviewRuntimes(
@@ -389,6 +400,7 @@ final class FilesRuntimeCoordinator {
   }
 
   func filePreviewPaneContentRenderer(
+    composerProjection: @escaping @MainActor (WorkspaceTabID) -> WorkspaceTabComposerProjection?,
     dispatch: @escaping @MainActor (ActionRequest) -> ActionDispatchResult
   ) -> (PaneContentRenderRequest) -> AnyView {
     { [weak self] request in
@@ -406,12 +418,195 @@ final class FilesRuntimeCoordinator {
             }
           ))
       }
+      let bindings = sourceCommentRuntimeBridge.paneBindings(
+        workspaceTabID: request.workspaceTabID,
+        composerProjection: composerProjection
+      )
       return AnyView(
         FilePreviewRuntimePaneBridge(
           request: request,
           runtimeStore: filePreviewRuntimeStore,
+          composerProjection: bindings.composerProjection,
+          sourceCommentActions: bindings.actions,
           dispatch: dispatch
         ))
+    }
+  }
+}
+
+@MainActor
+struct FilePreviewSourceCommentPaneBindings {
+  let composerProjection: WorkspaceTabComposerProjection?
+  let actions: FilePreviewSourceCommentActions
+}
+
+@MainActor
+final class FilePreviewSourceCommentRuntimeBridge {
+  private let workspaceStore: WorkspaceStore
+  private let refreshWorkspaceProjection: @MainActor () -> Void
+  private let sourceCommentIDGenerator: @MainActor () -> ComposerSourceCommentID
+
+  init(
+    workspaceStore: WorkspaceStore,
+    refreshWorkspaceProjection: @escaping @MainActor () -> Void,
+    sourceCommentIDGenerator: @escaping @MainActor () -> ComposerSourceCommentID = {
+      ComposerSourceCommentID(UUID().uuidString)
+    }
+  ) {
+    self.workspaceStore = workspaceStore
+    self.refreshWorkspaceProjection = refreshWorkspaceProjection
+    self.sourceCommentIDGenerator = sourceCommentIDGenerator
+  }
+
+  func paneBindings(
+    workspaceTabID: WorkspaceTabID,
+    composerProjection: @MainActor (WorkspaceTabID) -> WorkspaceTabComposerProjection?
+  ) -> FilePreviewSourceCommentPaneBindings {
+    FilePreviewSourceCommentPaneBindings(
+      composerProjection: composerProjection(workspaceTabID),
+      actions: actions
+    )
+  }
+
+  func addSourceComment(
+    _ request: FilePreviewSourceCommentAddRequest
+  ) -> FilePreviewSourceCommentMutationResult {
+    guard !request.commentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      return .invalidComment
+    }
+    guard
+      let tabStore = currentPreviewTabStore(
+        workspaceTabID: request.workspaceTabID,
+        paneContentID: request.paneContentID,
+        location: request.location
+      )
+    else {
+      return .stalePreview
+    }
+    let comment: ComposerSourceComment
+    do {
+      comment = try ComposerSourceComment(
+        id: sourceCommentIDGenerator(),
+        location: request.location,
+        lineRange: request.lineRange,
+        selectedText: request.selectedText,
+        commentText: request.commentText
+      )
+    } catch {
+      return .invalidComment
+    }
+    return publish(
+      tabStore.addComposerSourceComment(comment, for: request.workspaceTabID))
+  }
+
+  func updateSourceComment(
+    _ request: FilePreviewSourceCommentEditRequest
+  ) -> FilePreviewSourceCommentMutationResult {
+    guard !request.commentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      return .invalidComment
+    }
+    guard
+      let tabStore = currentPreviewTabStore(
+        workspaceTabID: request.workspaceTabID,
+        paneContentID: request.paneContentID,
+        location: request.location
+      )
+    else {
+      return .stalePreview
+    }
+    guard
+      sourceComment(
+        request.commentID,
+        in: tabStore,
+        tabID: request.workspaceTabID,
+        matches: request.location
+      )
+    else {
+      return .commentNotFound
+    }
+    return publish(
+      tabStore.updateComposerSourceComment(
+        request.commentID,
+        commentText: request.commentText,
+        for: request.workspaceTabID
+      ))
+  }
+
+  func deleteSourceComment(
+    _ request: FilePreviewSourceCommentDeleteRequest
+  ) -> FilePreviewSourceCommentMutationResult {
+    guard
+      let tabStore = currentPreviewTabStore(
+        workspaceTabID: request.workspaceTabID,
+        paneContentID: request.paneContentID,
+        location: request.location
+      )
+    else {
+      return .stalePreview
+    }
+    guard
+      sourceComment(
+        request.commentID,
+        in: tabStore,
+        tabID: request.workspaceTabID,
+        matches: request.location
+      )
+    else {
+      return .commentNotFound
+    }
+    return publish(
+      tabStore.removeComposerSourceComment(request.commentID, for: request.workspaceTabID))
+  }
+
+  private var actions: FilePreviewSourceCommentActions {
+    FilePreviewSourceCommentActions(
+      add: { [weak self] in self?.addSourceComment($0) ?? .stalePreview },
+      update: { [weak self] in self?.updateSourceComment($0) ?? .stalePreview },
+      delete: { [weak self] in self?.deleteSourceComment($0) ?? .stalePreview }
+    )
+  }
+
+  private func currentPreviewTabStore(
+    workspaceTabID: WorkspaceTabID,
+    paneContentID: PaneContentID,
+    location: LocalFileLocation
+  ) -> WorkspaceTabStore? {
+    guard let owner = workspaceStore.workspace(containingTabID: workspaceTabID),
+      let tab = owner.tabStore.tabs.first(where: { $0.id == workspaceTabID }),
+      let pane = tab.paneContents.first(where: { $0.id == paneContentID }),
+      pane.kind == .filePreview,
+      pane.filePreviewContext?.location.matchesSameLocalFile(location) == true
+    else {
+      return nil
+    }
+    return owner.tabStore
+  }
+
+  private func sourceComment(
+    _ commentID: ComposerSourceCommentID,
+    in tabStore: WorkspaceTabStore,
+    tabID: WorkspaceTabID,
+    matches location: LocalFileLocation
+  ) -> Bool {
+    tabStore.tabs.first(where: { $0.id == tabID })?
+      .composerState.composerDraft.sourceComments.contains {
+        $0.id == commentID && $0.location.matchesSameLocalFile(location)
+      } == true
+  }
+
+  private func publish(
+    _ result: WorkspaceTabComposerMutationResult
+  ) -> FilePreviewSourceCommentMutationResult {
+    switch result {
+    case .updated:
+      refreshWorkspaceProjection()
+      return .updated
+    case .invalidComment:
+      return .invalidComment
+    case .commentNotFound:
+      return .commentNotFound
+    case .tabNotFound:
+      return .stalePreview
     }
   }
 }

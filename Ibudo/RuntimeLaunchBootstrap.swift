@@ -688,20 +688,21 @@ extension RuntimeLaunchBootstrap {
     perform: (() -> ActionDispatchResult)? = nil
   ) -> ActionDispatchResult {
     let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)
+    let recordsGenericDispatchTrace = !isSecretInsertion && request.id != "composer.send"
     let span =
-      isSecretInsertion
-      ? nil
-      : tracing.runtimeTraceRecorder?.startSpan(
+      recordsGenericDispatchTrace
+      ? tracing.runtimeTraceRecorder?.startSpan(
         name: "action.dispatch",
         category: .action,
         attributes: dispatchSpanAttributes(request: request, source: source, context: context))
+      : nil
     let result =
       perform?()
       ?? runtime.dispatcher.dispatch(request, context: context, confirmation: confirmation)
     let appendFailure =
-      isSecretInsertion
-      ? nil
-      : tracing.appendActivity(result, request, context, span?.context)
+      recordsGenericDispatchTrace
+      ? tracing.appendActivity(result, request, context, span?.context)
+      : nil
     if let appendFailure {
       span?.addEvent(
         name: "activity_event.append.failed",
@@ -730,13 +731,14 @@ extension RuntimeLaunchBootstrap {
     tracing: ActionDispatchTraceContext = ActionDispatchTraceContext()
   ) async throws -> ActionDispatchResult {
     let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)
+    let recordsGenericDispatchTrace = !isSecretInsertion && request.id != "composer.send"
     let span =
-      isSecretInsertion
-      ? nil
-      : tracing.runtimeTraceRecorder?.startSpan(
+      recordsGenericDispatchTrace
+      ? tracing.runtimeTraceRecorder?.startSpan(
         name: "action.dispatch",
         category: .action,
         attributes: dispatchSpanAttributes(request: request, source: source, context: context))
+      : nil
 
     do {
       let result = try await runtime.dispatcher.dispatchAsync(
@@ -750,9 +752,9 @@ extension RuntimeLaunchBootstrap {
         }
       )
       let appendFailure =
-        isSecretInsertion
-        ? nil
-        : tracing.appendActivity(result, request, context, span?.context)
+        recordsGenericDispatchTrace
+        ? tracing.appendActivity(result, request, context, span?.context)
+        : nil
       if let appendFailure {
         span?.addEvent(
           name: "activity_event.append.failed",

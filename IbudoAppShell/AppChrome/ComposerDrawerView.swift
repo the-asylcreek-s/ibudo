@@ -17,6 +17,7 @@ struct ComposerDrawerView: View {
 
   let model: AppShellComposerModel
   let updateDraftBody: (String) -> Void
+  let removeAllSourceComments: (WorkspaceTabID) -> Void
   let dispatchAction: (ActionRequest) -> ActionDispatchResult
   let recordFocusTrace: ComposerFocusTraceRecorder
   let focusRequests: ComposerFocusRequestTracker
@@ -81,6 +82,12 @@ struct ComposerDrawerView: View {
         .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
 
         HStack(spacing: 8) {
+          ComposerSourceCommentsView(
+            workspaceTabID: model.workspaceTabID,
+            rows: model.sourceCommentRows,
+            removeAll: removeAllSourceComments
+          )
+
           VStack(alignment: .leading, spacing: 2) {
             Text(model.targetDetail)
               .font(AppChromeStyle.labelFont(size: 11))

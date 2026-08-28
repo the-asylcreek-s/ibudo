@@ -30,8 +30,8 @@ final class ComposerActionTests: XCTestCase {
     let handlers = ComposerActionHandlers(
       selectedStateForContext: { _ in initialState },
       updatePresentation: { _, _ in .updated },
-      updateDraftBody: { _, _ in .updated },
-      clearSubmittedDraftBody: { _, _ in .updated },
+      clearDraft: { _ in .updated },
+      clearSubmittedDraft: { _, _ in .updated },
       deliver: { _ in .unavailable(.missingRuntime) },
       onToggleOpened: { _, context in callbackContext.record(context) }
     )
@@ -77,8 +77,8 @@ final class ComposerActionTests: XCTestCase {
     let handlers = ComposerActionHandlers(
       selectedStateForContext: { _ in initialState },
       updatePresentation: { _, _ in .updated },
-      updateDraftBody: { _, _ in .updated },
-      clearSubmittedDraftBody: { _, _ in .updated },
+      clearDraft: { _ in .updated },
+      clearSubmittedDraft: { _, _ in .updated },
       deliver: { _ in .unavailable(.missingRuntime) },
       onToggleHidden: { _, context in callbackContext.record(context) }
     )

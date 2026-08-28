@@ -47,7 +47,11 @@ public struct FilePreviewTextContent {
     lineIndex.lineText(number: number, in: text)
   }
 
-  fileprivate var lineStartOffsets: [Int] {
+  public func selectedText(in lineRange: ComposerSourceLineRange) -> String? {
+    lineIndex.selectedText(in: lineRange, text: text)
+  }
+
+  var lineStartOffsets: [Int] {
     lineIndex.lineStartOffsets
   }
 
@@ -141,6 +145,16 @@ private struct FilePreviewTextLineIndex: Equatable {
     lineText(number: longestLineNumber, in: text) ?? ""
   }
 
+  func selectedText(in lineRange: ComposerSourceLineRange, text: String) -> String? {
+    guard lineRange.startLine >= 1, lineRange.endLine <= lineCount else {
+      return nil
+    }
+    let start = lineStartOffsets[lineRange.startLine - 1]
+    let end = lineContentEndOffsets[lineRange.endLine - 1]
+    return (text as NSString).substring(
+      with: NSRange(location: start, length: max(0, end - start)))
+  }
+
   private static func endsWithNewline(_ text: NSString) -> Bool {
     let lastCharacterRange = NSRange(location: text.length - 1, length: 1)
     return text.rangeOfCharacter(from: .newlines, options: [], range: lastCharacterRange).location
@@ -151,10 +165,37 @@ private struct FilePreviewTextLineIndex: Equatable {
 public struct FilePreviewTextView: View {
   public let content: FilePreviewTextContent
   public let wrapsLines: Bool
+  public let sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection]
+  public let sourceCommentEntryEnabled: Bool
+  public let onSourceCommentSelection: (FilePreviewSourceCommentSelection) -> Void
+  public let onSourceCommentMarkerActivation: (Int) -> Void
+  public let sourceFocusRequestNonce: UInt64
+  let sourceCommentOverlay: AnyView?
+  let sourceCommentAnchorLine: Int?
+  let onSourceCommentViewportInvalidation: (CGFloat?) -> Void
 
-  public init(content: FilePreviewTextContent, wrapsLines: Bool = false) {
+  public init(
+    content: FilePreviewTextContent,
+    wrapsLines: Bool = false,
+    sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection] = [],
+    sourceCommentEntryEnabled: Bool = true,
+    onSourceCommentSelection: @escaping (FilePreviewSourceCommentSelection) -> Void = { _ in },
+    onSourceCommentMarkerActivation: @escaping (Int) -> Void = { _ in },
+    sourceFocusRequestNonce: UInt64 = 0,
+    sourceCommentOverlay: AnyView? = nil,
+    sourceCommentAnchorLine: Int? = nil,
+    onSourceCommentViewportInvalidation: @escaping (CGFloat?) -> Void = { _ in }
+  ) {
     self.content = content
     self.wrapsLines = wrapsLines
+    self.sourceCommentMarkers = sourceCommentMarkers
+    self.sourceCommentEntryEnabled = sourceCommentEntryEnabled
+    self.onSourceCommentSelection = onSourceCommentSelection
+    self.onSourceCommentMarkerActivation = onSourceCommentMarkerActivation
+    self.sourceFocusRequestNonce = sourceFocusRequestNonce
+    self.sourceCommentOverlay = sourceCommentOverlay
+    self.sourceCommentAnchorLine = sourceCommentAnchorLine
+    self.onSourceCommentViewportInvalidation = onSourceCommentViewportInvalidation
   }
 
   public var body: some View {
@@ -167,8 +208,21 @@ public struct FilePreviewTextView: View {
           .padding(.vertical, 6)
       }
 
-      FilePreviewTextHost(content: content, wrapsLines: wrapsLines)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      FilePreviewTextHost(
+        content: content,
+        wrapsLines: wrapsLines,
+        sourceCommentMarkers: sourceCommentMarkers,
+        sourceCommentEntryEnabled: sourceCommentEntryEnabled,
+        onSourceCommentSelection: onSourceCommentSelection,
+        onSourceCommentMarkerActivation: onSourceCommentMarkerActivation,
+        sourceFocusRequestNonce: sourceFocusRequestNonce,
+        sourceCommentAnchorLine: sourceCommentAnchorLine,
+        onSourceCommentViewportInvalidation: onSourceCommentViewportInvalidation
+      )
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      .overlay(alignment: .topLeading) {
+        sourceCommentOverlay
+      }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
   }
@@ -180,24 +234,76 @@ public struct FilePreviewTextHost: NSViewRepresentable {
 
   public let content: FilePreviewTextContent
   public let wrapsLines: Bool
+  public let sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection]
+  public let sourceCommentEntryEnabled: Bool
+  public let onSourceCommentSelection: (FilePreviewSourceCommentSelection) -> Void
+  public let onSourceCommentMarkerActivation: (Int) -> Void
+  public let sourceFocusRequestNonce: UInt64
+  public let sourceCommentAnchorLine: Int?
+  public let onSourceCommentViewportInvalidation: (CGFloat?) -> Void
   private static let textPadding = NSSize(width: 10, height: 10)
 
-  public init(content: FilePreviewTextContent, wrapsLines: Bool = false) {
+  public init(
+    content: FilePreviewTextContent,
+    wrapsLines: Bool = false,
+    sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection] = [],
+    sourceCommentEntryEnabled: Bool = true,
+    onSourceCommentSelection: @escaping (FilePreviewSourceCommentSelection) -> Void = { _ in },
+    onSourceCommentMarkerActivation: @escaping (Int) -> Void = { _ in },
+    sourceFocusRequestNonce: UInt64 = 0,
+    sourceCommentAnchorLine: Int? = nil,
+    onSourceCommentViewportInvalidation: @escaping (CGFloat?) -> Void = { _ in }
+  ) {
     self.content = content
     self.wrapsLines = wrapsLines
+    self.sourceCommentMarkers = sourceCommentMarkers
+    self.sourceCommentEntryEnabled = sourceCommentEntryEnabled
+    self.onSourceCommentSelection = onSourceCommentSelection
+    self.onSourceCommentMarkerActivation = onSourceCommentMarkerActivation
+    self.sourceFocusRequestNonce = sourceFocusRequestNonce
+    self.sourceCommentAnchorLine = sourceCommentAnchorLine
+    self.onSourceCommentViewportInvalidation = onSourceCommentViewportInvalidation
   }
 
   public func makeNSView(context: Context) -> FilePreviewTextContainerView {
-    Self.makeContainer(content: content, wrapsLines: wrapsLines)
+    Self.makeContainer(
+      content: content,
+      wrapsLines: wrapsLines,
+      sourceCommentMarkers: sourceCommentMarkers,
+      sourceCommentEntryEnabled: sourceCommentEntryEnabled,
+      onSourceCommentSelection: onSourceCommentSelection,
+      onSourceCommentMarkerActivation: onSourceCommentMarkerActivation,
+      sourceFocusRequestNonce: sourceFocusRequestNonce,
+      sourceCommentAnchorLine: sourceCommentAnchorLine,
+      onSourceCommentViewportInvalidation: onSourceCommentViewportInvalidation
+    )
   }
 
   public func updateNSView(_ container: FilePreviewTextContainerView, context: Context) {
-    Self.update(container, content: content, wrapsLines: wrapsLines)
+    Self.update(
+      container,
+      content: content,
+      wrapsLines: wrapsLines,
+      sourceCommentMarkers: sourceCommentMarkers,
+      sourceCommentEntryEnabled: sourceCommentEntryEnabled,
+      onSourceCommentSelection: onSourceCommentSelection,
+      onSourceCommentMarkerActivation: onSourceCommentMarkerActivation,
+      sourceFocusRequestNonce: sourceFocusRequestNonce,
+      sourceCommentAnchorLine: sourceCommentAnchorLine,
+      onSourceCommentViewportInvalidation: onSourceCommentViewportInvalidation
+    )
   }
 
   public static func makeContainer(
     content: FilePreviewTextContent,
-    wrapsLines: Bool = false
+    wrapsLines: Bool = false,
+    sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection] = [],
+    sourceCommentEntryEnabled: Bool = true,
+    onSourceCommentSelection: @escaping (FilePreviewSourceCommentSelection) -> Void = { _ in },
+    onSourceCommentMarkerActivation: @escaping (Int) -> Void = { _ in },
+    sourceFocusRequestNonce: UInt64 = 0,
+    sourceCommentAnchorLine: Int? = nil,
+    onSourceCommentViewportInvalidation: @escaping (CGFloat?) -> Void = { _ in }
   ) -> FilePreviewTextContainerView {
     let scrollView = FilePreviewTextScrollView()
     scrollView.borderType = .noBorder
@@ -214,7 +320,18 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     let container = FilePreviewTextContainerView(
       gutterView: FilePreviewLineNumberGutterView(), scrollView: scrollView)
     container.gutterView.attach(scrollView: scrollView, textView: textView)
-    update(container, content: content, wrapsLines: wrapsLines)
+    update(
+      container,
+      content: content,
+      wrapsLines: wrapsLines,
+      sourceCommentMarkers: sourceCommentMarkers,
+      sourceCommentEntryEnabled: sourceCommentEntryEnabled,
+      onSourceCommentSelection: onSourceCommentSelection,
+      onSourceCommentMarkerActivation: onSourceCommentMarkerActivation,
+      sourceFocusRequestNonce: sourceFocusRequestNonce,
+      sourceCommentAnchorLine: sourceCommentAnchorLine,
+      onSourceCommentViewportInvalidation: onSourceCommentViewportInvalidation
+    )
 
     return container
   }
@@ -222,7 +339,14 @@ public struct FilePreviewTextHost: NSViewRepresentable {
   public static func update(
     _ container: FilePreviewTextContainerView,
     content: FilePreviewTextContent,
-    wrapsLines: Bool = false
+    wrapsLines: Bool = false,
+    sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection] = [],
+    sourceCommentEntryEnabled: Bool = true,
+    onSourceCommentSelection: @escaping (FilePreviewSourceCommentSelection) -> Void = { _ in },
+    onSourceCommentMarkerActivation: @escaping (Int) -> Void = { _ in },
+    sourceFocusRequestNonce: UInt64 = 0,
+    sourceCommentAnchorLine: Int? = nil,
+    onSourceCommentViewportInvalidation: @escaping (CGFloat?) -> Void = { _ in }
   ) {
     let scrollView = container.scrollView
     guard let textView = scrollView.documentView as? NSTextView else {
@@ -240,7 +364,16 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     }
 
     configure(textView, in: scrollView, wrapsLines: wrapsLines)
-    container.gutterView.update(content: content)
+    container.gutterView.update(
+      content: content,
+      markers: sourceCommentMarkers,
+      allowsSelection: sourceCommentEntryEnabled,
+      onSelection: onSourceCommentSelection,
+      onMarkerActivation: onSourceCommentMarkerActivation,
+      activeAnchorLine: sourceCommentAnchorLine,
+      onViewportInvalidation: onSourceCommentViewportInvalidation
+    )
+    container.requestSourceFocus(sourceFocusRequestNonce)
     size(textView, in: scrollView, content: content)
     container.needsLayout = true
     if textChanged {
@@ -379,6 +512,8 @@ public final class FilePreviewTextContainerView: NSView {
   public let scrollView: FilePreviewTextScrollView
   fileprivate var content: FilePreviewTextContent?
   fileprivate var wrapsLines = false
+  private var sourceFocusRequestNonce: UInt64 = 0
+  private var fulfilledSourceFocusRequestNonce: UInt64 = 0
 
   public init(gutterView: FilePreviewLineNumberGutterView, scrollView: FilePreviewTextScrollView) {
     self.gutterView = gutterView
@@ -413,7 +548,30 @@ public final class FilePreviewTextContainerView: NSView {
     }
 
     FilePreviewTextHost.size(textView, in: scrollView, content: content)
-    gutterView.needsDisplay = true
+    gutterView.layoutDidChange(viewportSize: bounds.size)
+    acquireSourceFocusIfNeeded()
+  }
+
+  public override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    acquireSourceFocusIfNeeded()
+  }
+
+  public func requestSourceFocus(_ nonce: UInt64) {
+    sourceFocusRequestNonce = nonce
+    acquireSourceFocusIfNeeded()
+  }
+
+  private func acquireSourceFocusIfNeeded() {
+    guard sourceFocusRequestNonce != fulfilledSourceFocusRequestNonce,
+      let textView = scrollView.documentView as? NSTextView,
+      let window
+    else {
+      return
+    }
+    if window.makeFirstResponder(textView) {
+      fulfilledSourceFocusRequestNonce = sourceFocusRequestNonce
+    }
   }
 }
 
@@ -429,244 +587,4 @@ public final class FilePreviewTextScrollView: NSScrollView {
 
     FilePreviewTextHost.size(textView, in: self, content: content)
   }
-}
-
-public final class FilePreviewLineNumberGutterView: NSView {
-  public private(set) var lineCount = 1
-  public private(set) var gutterWidth: CGFloat = 34
-  private weak var textView: NSTextView?
-  private weak var scrollView: NSScrollView?
-  private var scrollBoundsObserver: NSObjectProtocol?
-  private var lineStartOffsets = [0]
-
-  public override init(frame frameRect: NSRect) {
-    super.init(frame: frameRect)
-    autoresizesSubviews = false
-    configureClipping()
-  }
-
-  public required init?(coder: NSCoder) {
-    super.init(coder: coder)
-    configureClipping()
-  }
-
-  public override var isFlipped: Bool {
-    true
-  }
-
-  isolated deinit {
-    if let scrollBoundsObserver {
-      NotificationCenter.default.removeObserver(scrollBoundsObserver)
-    }
-  }
-
-  public func attach(scrollView: NSScrollView, textView: NSTextView) {
-    removeScrollBoundsObserver()
-    self.scrollView = scrollView
-    self.textView = textView
-    scrollBoundsObserver = NotificationCenter.default.addObserver(
-      forName: NSView.boundsDidChangeNotification,
-      object: scrollView.contentView,
-      queue: .main
-    ) { [weak self] _ in
-      MainActor.assumeIsolated { [weak self] in
-        self?.scrollBoundsChanged()
-      }
-    }
-  }
-
-  public func update(content: FilePreviewTextContent) {
-    lineCount = max(1, content.lineCount)
-    lineStartOffsets = content.lineStartOffsets
-    gutterWidth = width(for: lineCount)
-    superview?.needsLayout = true
-    needsDisplay = true
-  }
-
-  func visibleLogicalLineNumbersForTesting() -> [Int] {
-    guard let scrollView else {
-      return []
-    }
-    return visibleLogicalLineNumbersForTesting(in: scrollView.contentView.bounds)
-  }
-
-  func visibleLogicalLineNumbersForTesting(in visibleRect: NSRect) -> [Int] {
-    visibleLineNumberRowsForTesting(in: visibleRect).compactMap(\.self)
-  }
-
-  func visibleLineNumberRowsForTesting(in visibleRect: NSRect) -> [Int?] {
-    guard let textView else {
-      return []
-    }
-    return lineNumberRows(
-      in: visibleRect,
-      textInset: textView.textContainerInset
-    )
-    .map(\.lineNumber)
-  }
-
-  public override func draw(_ dirtyRect: NSRect) {
-    guard let textView, let scrollView else {
-      return
-    }
-
-    NSBezierPath(rect: bounds).addClip()
-    IbudoTheme.nsBackgroundSurface.setFill()
-    bounds.fill()
-
-    let font = IbudoTheme.codeFont(size: 12)
-    let visibleRect = scrollView.contentView.bounds
-    let inset = textView.textContainerInset
-    let attributes: [NSAttributedString.Key: Any] = [
-      .font: font,
-      .foregroundColor: IbudoTheme.nsForeground.withAlphaComponent(0.62),
-    ]
-    let rows = lineNumberRows(in: visibleRect, textInset: inset)
-    guard !rows.isEmpty else {
-      return
-    }
-
-    for row in rows {
-      guard let lineNumber = row.lineNumber else {
-        continue
-      }
-      let label = String(lineNumber) as NSString
-      let labelSize = label.size(withAttributes: attributes)
-      let x = bounds.maxX - labelSize.width - 8
-      label.draw(at: NSPoint(x: x, y: row.y), withAttributes: attributes)
-    }
-  }
-
-  private func lineNumberRows(
-    in visibleRect: NSRect,
-    textInset: NSSize
-  ) -> [FilePreviewLineNumberRow] {
-    let fragmentRows = visibleLineFragments(in: visibleRect, textInset: textInset).map {
-      fragment in
-      FilePreviewLineNumberRow(
-        lineNumber: fragment.isFirstFragment ? fragment.lineNumber : nil,
-        y: textInset.height + fragment.lineFragmentRect.minY - visibleRect.minY
-      )
-    }
-    return fragmentRows.isEmpty
-      ? emptyTextRows(in: visibleRect, textInset: textInset)
-      : fragmentRows
-  }
-
-  private func visibleLineFragments(
-    in visibleRect: NSRect,
-    textInset: NSSize
-  ) -> [FilePreviewLineFragment] {
-    guard let textView,
-      let textContainer = textView.textContainer,
-      let layoutManager = textView.layoutManager
-    else {
-      return []
-    }
-
-    layoutManager.ensureLayout(for: textContainer)
-    let textRect = NSRect(
-      x: 0,
-      y: visibleRect.minY - textInset.height,
-      width: textContainer.containerSize.width,
-      height: visibleRect.height
-    )
-    let glyphRange = layoutManager.glyphRange(forBoundingRect: textRect, in: textContainer)
-    guard glyphRange.length > 0 else {
-      return []
-    }
-
-    var fragments: [FilePreviewLineFragment] = []
-    layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) {
-      lineFragmentRect, _, _, glyphRange, _ in
-      let characterRange = layoutManager.characterRange(
-        forGlyphRange: glyphRange,
-        actualGlyphRange: nil
-      )
-      let lineNumber = self.lineNumber(containing: characterRange.location)
-      let lineStart = self.lineStart(for: lineNumber)
-      fragments.append(
-        FilePreviewLineFragment(
-          lineNumber: lineNumber,
-          lineFragmentRect: lineFragmentRect,
-          isFirstFragment: characterRange.location <= lineStart
-        ))
-    }
-    return fragments
-  }
-
-  private func emptyTextRows(
-    in visibleRect: NSRect,
-    textInset: NSSize
-  ) -> [FilePreviewLineNumberRow] {
-    guard let textView,
-      textView.string.isEmpty,
-      let font = textView.font
-    else {
-      return []
-    }
-
-    let lineHeight =
-      textView.layoutManager?.defaultLineHeight(for: font) ?? font.boundingRectForFont.height
-    guard visibleRect.minY <= textInset.height + lineHeight,
-      visibleRect.maxY >= 0
-    else {
-      return []
-    }
-
-    return [FilePreviewLineNumberRow(lineNumber: 1, y: textInset.height - visibleRect.minY)]
-  }
-
-  private func lineNumber(containing characterIndex: Int) -> Int {
-    var lowerBound = 0
-    var upperBound = lineStartOffsets.count
-
-    while lowerBound < upperBound {
-      let midpoint = (lowerBound + upperBound) / 2
-      if lineStartOffsets[midpoint] <= characterIndex {
-        lowerBound = midpoint + 1
-      } else {
-        upperBound = midpoint
-      }
-    }
-
-    return min(max(1, lowerBound), lineCount)
-  }
-
-  private func lineStart(for lineNumber: Int) -> Int {
-    lineStartOffsets[min(max(0, lineNumber - 1), lineStartOffsets.count - 1)]
-  }
-
-  private func width(for lineCount: Int) -> CGFloat {
-    let label = String(max(1, lineCount)) as NSString
-    let attributes: [NSAttributedString.Key: Any] = [.font: IbudoTheme.codeFont(size: 12)]
-    return max(34, ceil(label.size(withAttributes: attributes).width + 16))
-  }
-
-  private func configureClipping() {
-    wantsLayer = true
-    layer?.masksToBounds = true
-  }
-
-  private func removeScrollBoundsObserver() {
-    if let scrollBoundsObserver {
-      NotificationCenter.default.removeObserver(scrollBoundsObserver)
-      self.scrollBoundsObserver = nil
-    }
-  }
-
-  @objc private func scrollBoundsChanged() {
-    needsDisplay = true
-  }
-}
-
-private struct FilePreviewLineFragment {
-  let lineNumber: Int
-  let lineFragmentRect: NSRect
-  let isFirstFragment: Bool
-}
-
-private struct FilePreviewLineNumberRow {
-  let lineNumber: Int?
-  let y: CGFloat
 }

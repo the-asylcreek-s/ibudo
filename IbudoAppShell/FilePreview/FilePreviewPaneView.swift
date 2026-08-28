@@ -1,5 +1,6 @@
 import IbudoCommands
 import IbudoCore
+import IbudoPaneRuntime
 import SwiftUI
 
 public enum FilePreviewPaneAction: Sendable {
@@ -111,12 +112,21 @@ public struct FilePreviewPaneView: View {
   public let state: FilePreviewPaneState
   private let nativeSessionProvider: (PaneContentID) -> FilePreviewNativeSession
   private let dispatchRequest: (ActionRequest) -> ActionDispatchResult
+  private let composerProjection: WorkspaceTabComposerProjection?
+  private let sourceCommentActions: FilePreviewSourceCommentActions
   @State private var wrapsTextLines = false
   @State private var textPresentationMode = FilePreviewTextPresentationMode.source
+  @State private var sourceCommentsPresentation: FilePreviewSourceCommentsPresentation?
+  @State private var sourceCommentsAnchorY: CGFloat?
+  @State private var sourceFocusRequestNonce: UInt64 = 0
 
   public init(
     request: PaneContentRenderRequest,
     state: FilePreviewPaneState,
+    composerProjection: WorkspaceTabComposerProjection? = nil,
+    sourceCommentActions: FilePreviewSourceCommentActions = .unavailable,
+    textPresentationMode: FilePreviewTextPresentationMode = .source,
+    wrapsTextLines: Bool = false,
     nativeSessionProvider: @escaping (PaneContentID) -> FilePreviewNativeSession = { _ in
       FilePreviewNativeSession.quickLook()
     },
@@ -124,6 +134,10 @@ public struct FilePreviewPaneView: View {
   ) {
     self.request = request
     self.state = state
+    self.composerProjection = composerProjection
+    self.sourceCommentActions = sourceCommentActions
+    self._textPresentationMode = State(initialValue: textPresentationMode)
+    self._wrapsTextLines = State(initialValue: wrapsTextLines)
     self.nativeSessionProvider = nativeSessionProvider
     self.dispatchRequest = dispatch
   }
@@ -136,6 +150,14 @@ public struct FilePreviewPaneView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(Color.clear)
+    .onChange(of: sourceCommentIdentity) { _, _ in
+      sourceCommentsPresentation = nil
+      sourceCommentsAnchorY = nil
+    }
+    .onDisappear {
+      sourceCommentsPresentation = nil
+      sourceCommentsAnchorY = nil
+    }
   }
 
   @discardableResult
@@ -244,10 +266,14 @@ public struct FilePreviewPaneView: View {
           sourceLocation: textPresentation.sourceLocation,
           dispatch: dispatchRequest
         ) {
-          FilePreviewTextView(content: content, wrapsLines: wrapsTextLines)
+          FilePreviewTextView(
+            content: content,
+            wrapsLines: wrapsTextLines,
+            sourceCommentEntryEnabled: false
+          )
         }
       } else {
-        FilePreviewTextView(content: content, wrapsLines: wrapsTextLines)
+        sourceTextView(content)
       }
     case .image(let content):
       FilePreviewImageView(content: content)
@@ -256,6 +282,210 @@ public struct FilePreviewPaneView: View {
     case .metadata(let title, let message):
       metadataView(title: title, message: message)
     }
+  }
+
+  private func sourceTextView(_ content: FilePreviewTextContent) -> some View {
+    FilePreviewTextView(
+      content: content,
+      wrapsLines: wrapsTextLines,
+      sourceCommentMarkers: sourceCommentMarkers,
+      sourceCommentEntryEnabled: eligibleSourceLocation != nil,
+      onSourceCommentSelection: { selection in
+        guard let location = eligibleSourceLocation,
+          let selectedText = content.selectedText(in: selection.lineRange)
+        else { return }
+        sourceCommentsPresentation = .entry(
+          location: location,
+          entry: FilePreviewSourceCommentEntry(
+            lineRange: selection.lineRange,
+            anchorY: selection.anchorY,
+            selectedText: selectedText
+          )
+        )
+        sourceCommentsAnchorY = selection.anchorY
+      },
+      onSourceCommentMarkerActivation: { logicalLine in
+        guard
+          matchingSourceComments.contains(where: {
+            $0.lineRange.startLine <= logicalLine && logicalLine <= $0.lineRange.endLine
+          })
+        else {
+          return
+        }
+        guard let location = eligibleSourceLocation else { return }
+        sourceCommentsPresentation = .management(
+          location: location,
+          logicalLine: logicalLine
+        )
+        sourceCommentsAnchorY = nil
+      },
+      sourceFocusRequestNonce: sourceFocusRequestNonce,
+      sourceCommentOverlay: AnyView(sourceCommentsOverlay),
+      sourceCommentAnchorLine: sourceCommentAnchorLine,
+      onSourceCommentViewportInvalidation: { anchorY in
+        guard sourceCommentsPresentation != nil, let anchorY else { return }
+        sourceCommentsAnchorY = anchorY
+      }
+    )
+  }
+
+  @ViewBuilder
+  private var sourceCommentsOverlay: some View {
+    GeometryReader { geometry in
+      if let currentLocation = eligibleSourceLocation,
+        let sourceCommentsPresentation,
+        sourceCommentsPresentation.location.matchesSameLocalFile(currentLocation)
+      {
+        let placement = sourceCommentsPlacement(
+          presentation: sourceCommentsPresentation,
+          containerSize: geometry.size
+        )
+        FilePreviewSourceCommentsView(
+          workspaceTabID: request.workspaceTabID,
+          paneContentID: request.paneContentID,
+          presentation: sourceCommentsPresentation,
+          comments: comments(for: sourceCommentsPresentation),
+          actions: sourceCommentActions,
+          maximumHeight: placement.height,
+          close: closeSourceComments
+        )
+        .frame(width: placement.width, height: placement.height, alignment: .leading)
+        .offset(x: placement.x, y: placement.y)
+        .zIndex(1)
+      }
+    }
+  }
+
+  private func closeSourceComments(restoreSourceFocus: Bool) {
+    sourceCommentsPresentation = nil
+    sourceCommentsAnchorY = nil
+    if restoreSourceFocus, eligibleSourceLocation != nil {
+      sourceFocusRequestNonce &+= 1
+    }
+  }
+
+  private func comments(
+    for presentation: FilePreviewSourceCommentsPresentation
+  ) -> [ComposerSourceComment] {
+    guard case .management(_, let logicalLine) = presentation else { return [] }
+    return matchingSourceComments.filter {
+      $0.lineRange.startLine <= logicalLine && logicalLine <= $0.lineRange.endLine
+    }
+  }
+
+  private func overlayAnchorY(
+    for presentation: FilePreviewSourceCommentsPresentation
+  ) -> CGFloat {
+    if let sourceCommentsAnchorY {
+      return sourceCommentsAnchorY
+    }
+    return switch presentation {
+    case .entry(_, let entry):
+      entry.anchorY
+    case .management:
+      12
+    }
+  }
+
+  private var sourceCommentAnchorLine: Int? {
+    switch sourceCommentsPresentation {
+    case .entry(_, let entry):
+      entry.lineRange.endLine
+    case .management(_, let logicalLine):
+      logicalLine
+    case nil:
+      nil
+    }
+  }
+
+  private func sourceCommentsPlacement(
+    presentation: FilePreviewSourceCommentsPresentation,
+    containerSize: CGSize
+  ) -> FilePreviewSourceCommentsPlacement {
+    let margin: CGFloat = 8
+    let availableWidth = max(0, containerSize.width - margin * 2)
+    let width = min(360, availableWidth)
+    let preferredX: CGFloat = 78
+    let x = min(preferredX, max(margin, containerSize.width - width - margin))
+    let availableHeight = max(0, containerSize.height - margin * 2)
+    let preferredHeight: CGFloat
+    switch presentation {
+    case .entry:
+      preferredHeight = 240
+    case .management:
+      preferredHeight = 420
+    }
+    let height = min(preferredHeight, availableHeight)
+    let anchor = overlayAnchorY(for: presentation)
+    let below = anchor + 4
+    let above = anchor - height - 4
+    let preferredY = below + height <= containerSize.height - margin ? below : above
+    let maximumY = max(margin, containerSize.height - height - margin)
+    return FilePreviewSourceCommentsPlacement(
+      x: x,
+      y: min(max(margin, preferredY), maximumY),
+      width: width,
+      height: height
+    )
+  }
+
+  private var eligibleSourceLocation: LocalFileLocation? {
+    guard textPresentationMode == .source,
+      case .ready(.text) = state,
+      request.kind == .filePreview,
+      let location = request.paneContent.filePreviewContext?.location
+    else {
+      return nil
+    }
+    return location
+  }
+
+  private var matchingSourceComments: [ComposerSourceComment] {
+    guard composerProjection?.workspaceTabID == request.workspaceTabID,
+      let location = eligibleSourceLocation
+    else {
+      return []
+    }
+    return composerProjection?.composerDraft.sourceComments.filter {
+      $0.location.matchesSameLocalFile(location)
+    } ?? []
+  }
+
+  private var sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection] {
+    matchingSourceComments.map { comment in
+      FilePreviewSourceCommentMarkerProjection(
+        id: comment.id.rawValue,
+        lineRange: comment.lineRange,
+        displayLabel: comment.displayLabel
+      )
+    }
+  }
+
+  private var sourceCommentIdentity: String {
+    guard let location = eligibleSourceLocation else { return "ineligible" }
+    return "\(request.workspaceTabID.rawValue):\(request.paneContentID.rawValue):\(location.path)"
+  }
+
+  var sourceCommentMarkersForTesting: [FilePreviewSourceCommentMarkerProjection] {
+    sourceCommentMarkers
+  }
+
+  func sourceCommentsForTesting(logicalLine: Int) -> [ComposerSourceComment] {
+    matchingSourceComments.filter {
+      $0.lineRange.startLine <= logicalLine && logicalLine <= $0.lineRange.endLine
+    }
+  }
+
+  func sourceCommentsAreEligibleForTesting(
+    mode: FilePreviewTextPresentationMode
+  ) -> Bool {
+    mode == .source
+      && request.kind == .filePreview
+      && request.paneContent.filePreviewContext?.location != nil
+      && {
+        if case .ready(.text) = state { return true }
+        return false
+      }()
   }
 
   private func readyPresentation(_ content: FilePreviewPaneContent) -> FilePreviewPanePresentation {
@@ -352,4 +582,11 @@ extension String {
     let pathExtension = URL(fileURLWithPath: self).pathExtension.lowercased()
     return ["md", "markdown"].contains(pathExtension) ? pathExtension : nil
   }
+}
+
+private struct FilePreviewSourceCommentsPlacement {
+  let x: CGFloat
+  let y: CGFloat
+  let width: CGFloat
+  let height: CGFloat
 }
