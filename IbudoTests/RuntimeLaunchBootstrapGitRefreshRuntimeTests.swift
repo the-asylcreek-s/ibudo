@@ -77,7 +77,12 @@ extension RuntimeLaunchBootstrapGitContextTests {
         )
       }
 
-      let refreshed = await harness.waitForRequest(operationID: mutationRequest.operationID)
+      let refreshed = await waitUntilGitContext {
+        trace.lines.contains {
+          $0.contains("\"name\":\"git.refresh.completed\"")
+            && $0.contains("\"operation.id\":\"\(mutationRequest.operationID.rawValue)\"")
+        }
+      }
       XCTAssertTrue(refreshed, isStage ? "stage" : "unstage")
       let completedRequest = await harness.request(operationID: mutationRequest.operationID)
       let request = try XCTUnwrap(completedRequest)

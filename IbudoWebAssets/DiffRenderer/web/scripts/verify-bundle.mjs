@@ -240,18 +240,29 @@ export const verifyFreshShippingBundle = (shippingDirectory, cleanBuildDirectori
 	return shipping;
 };
 
-export const compareBuilds = (shippingDirectory) => {
+export const verifyFreshBuild = (shippingDirectory, cleanBuildDirectory) => {
+	const shipping = verifyDirectory(shippingDirectory);
+	verifyDirectory(cleanBuildDirectory);
+	assertDirectoriesEqual(cleanBuildDirectory, shippingDirectory);
+	return shipping;
+};
+
+export const compareBuilds = (shippingDirectory, { fresh = false } = {}) => {
 	const temporaryRoot = mkdtempSync(join(tmpdir(), 'ibudo-diff-renderer-'));
 	try {
-		const outputs = [join(temporaryRoot, 'first'), join(temporaryRoot, 'second')];
+		const outputs = (fresh ? ['first'] : ['first', 'second']).map((name) =>
+			join(temporaryRoot, name)
+		);
 		for (const output of outputs) {
 			const result = spawnSync('mise', ['exec', '--', 'pnpm', 'build'], {
 				stdio: 'inherit',
 				env: { ...process.env, IBUDO_RENDERER_OUTPUT_DIR: output }
 			});
-			if (result.status !== 0) throw new Error('Clean determinism build failed');
+			if (result.status !== 0) throw new Error('Clean renderer build failed');
 		}
-		return verifyFreshShippingBundle(shippingDirectory, outputs);
+		return fresh
+			? verifyFreshBuild(shippingDirectory, outputs[0])
+			: verifyFreshShippingBundle(shippingDirectory, outputs);
 	} finally {
 		rmSync(temporaryRoot, { recursive: true, force: true });
 	}
@@ -271,9 +282,10 @@ if (isMain) {
 			);
 		}
 	} else {
-		const manifest = compareBuilds(resolve('build'));
+		const fresh = process.argv.includes('--fresh');
+		const manifest = compareBuilds(resolve('build'), { fresh });
 		console.log(
-			`Verified ${manifest.resources.length} resources, ${manifest.workers.length} worker, build ${manifest.buildIdentity}; committed build is fresh`
+			`Verified ${manifest.resources.length} resources, ${manifest.workers.length} worker, build ${manifest.buildIdentity}; committed build is fresh (${fresh ? 'one clean build' : 'two deterministic clean builds'})`
 		);
 	}
 }

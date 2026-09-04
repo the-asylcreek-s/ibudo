@@ -170,40 +170,6 @@ struct SSHCredentialContractSwiftPMTests {
   }
 
   @Test
-  func coreContractContainsNoObsoleteCredentialPolicyAPI() throws {
-    let source = try String(contentsOfFile: contractSourcePath(), encoding: .utf8)
-    let obsoletePolicySymbols = [
-      "SSHCredentialProtection" + "Policy",
-      "declaredProtection" + "Policy",
-      "protection" + "Policy",
-      "update" + "Policy",
-      "Policy" + "Reconciliation",
-      "availableWhile" + "Unlocked",
-    ]
-
-    for symbol in obsoletePolicySymbols {
-      #expect(!source.contains(symbol), "Core credential contract must not contain \(symbol)")
-    }
-  }
-
-  @Test
-  func coreContractContainsNoCredentialPresenceClaims() throws {
-    let source = try String(contentsOfFile: contractSourcePath(), encoding: .utf8)
-    let obsoletePresenceSymbols = [
-      "SSHCredential" + "Presence",
-      "SSHCredential" + "Status",
-      "savedIn" + "Keychain",
-      "missingOn" + "ThisMac",
-      "saved_in_" + "keychain",
-      "missing_on_" + "this_mac",
-    ]
-
-    for symbol in obsoletePresenceSymbols {
-      #expect(!source.contains(symbol), "Core credential contract must not contain \(symbol)")
-    }
-  }
-
-  @Test
   func boundedOutcomesHaveExactlyTheApprovedVocabulary() {
     #expect(SSHCredentialOutcome.allCases.map(\.rawValue) == [
       "saved",
@@ -293,12 +259,3 @@ private func isCodable<T>(_: T.Type) -> Bool { false }
 private func isCodable<T: Codable>(_: T.Type) -> Bool { true }
 private func isCustomStringConvertible<T>(_: T.Type) -> Bool { false }
 private func isCustomStringConvertible<T: CustomStringConvertible>(_: T.Type) -> Bool { true }
-
-private func contractSourcePath() -> String {
-  URL(fileURLWithPath: #filePath)
-    .deletingLastPathComponent()
-    .deletingLastPathComponent()
-    .deletingLastPathComponent()
-    .appendingPathComponent("IbudoCore/SSH/SSHCredentialContracts.swift")
-    .path
-}

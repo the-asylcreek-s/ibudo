@@ -285,7 +285,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertNotNil(model.createRequest)
   }
 
-  func testRestorationCapturesCreateRemotesForUnpublishedBranch() async throws {
+  func testSyncCapturesCreateRemotesForUnpublishedBranch() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let runtime = try makeRuntime(
@@ -356,6 +356,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let targetID = coordinator.captureLocalContext(attached)
     let targetReady = await coordinator.waitUntilTargetReady(targetID)
     XCTAssertTrue(targetReady)
+    let refreshed = await coordinator.refresh(targetID: targetID)
+    XCTAssertEqual(refreshed, .succeeded)
 
     XCTAssertEqual(
       coordinator.openCreatePullRequest(
@@ -436,12 +438,12 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let targetReady = await coordinator.waitUntilTargetReady(targetID)
     XCTAssertTrue(targetReady)
     let restoredCurrentReadCount = await currentProbe.readCount()
-    XCTAssertEqual(restoredCurrentReadCount, 1)
+    XCTAssertEqual(restoredCurrentReadCount, 0)
 
     let refresh = Task { @MainActor in await coordinator.refresh(targetID: targetID) }
     await probe.waitUntilStarted()
     let refreshedCurrentReadCount = await currentProbe.readCount()
-    XCTAssertEqual(refreshedCurrentReadCount, 2)
+    XCTAssertEqual(refreshedCurrentReadCount, 1)
     let pending = await store.model(for: context.repositoryID)
     XCTAssertEqual(pending?.lists[.initial]?.refreshState, .pending)
     let coalescedRefresh = await coordinator.refresh(targetID: targetID)

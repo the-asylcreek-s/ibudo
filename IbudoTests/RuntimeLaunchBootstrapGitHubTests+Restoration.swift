@@ -8,7 +8,7 @@ import XCTest
 @testable import IbudoAppShell
 
 extension RuntimeLaunchBootstrapGitHubTests {
-  func testInitialTargetLoadsPullRequestsWithoutCachedBinding() async throws {
+  func testInitialTargetWaitsForSyncWithoutCachedBinding() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let runner = GitHubProductionReconciliationRunner()
@@ -20,6 +20,22 @@ extension RuntimeLaunchBootstrapGitHubTests {
       githubCommandRunner: runner)
 
     await runtime.reconcileGitFocusedRepoRuntime()
+    let targetID = runtime.gitHubWorkflowCoordinator.captureLocalContext(
+      try resolvedContext(in: runtime))
+    let ready = await runtime.gitHubWorkflowCoordinator.waitUntilTargetReady(targetID)
+    XCTAssertTrue(ready)
+    let initialCommands = await runner.snapshot()
+    XCTAssertTrue(initialCommands.isEmpty)
+    let initialPanel = GitPanelModel(
+      state: nativeWorkspaceTabGitPanelState(
+        tabID: runtime.workspaceTabStore.selectedTabID, runtime: runtime),
+      transient: nativeWorkspaceTabGitPanelTransientState(
+        tabID: runtime.workspaceTabStore.selectedTabID, runtime: runtime))
+    XCTAssertEqual(initialPanel.pullRequests?.statusMessage, "Sync to load pull requests.")
+    XCTAssertFalse(initialPanel.pullRequests?.isRefreshing == true)
+    XCTAssertNotNil(initialPanel.pullRequests?.syncRequest)
+    let sync = await runtime.gitHubWorkflowCoordinator.refresh(targetID: targetID)
+    XCTAssertEqual(sync, .succeeded)
     let loaded = await waitUntilGitContext {
       let panel = GitPanelModel(
         state: nativeWorkspaceTabGitPanelState(
@@ -97,10 +113,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertEqual(refreshCount, 1)
     XCTAssertEqual(
       commandKinds,
-      [
-        .repository, .authentication, .list,
-        .repository, .authentication, .list,
-      ])
+      [.repository, .authentication, .list])
     XCTAssertTrue(trace.text.contains("\"action.id\":\"github.refresh_pull_requests\""))
     XCTAssertTrue(trace.text.contains("\"action.source\":\"git_panel\""))
     XCTAssertTrue(trace.text.contains("\"action.result\":\"succeeded\""))
@@ -118,6 +131,10 @@ extension RuntimeLaunchBootstrapGitHubTests {
       githubCommandRunner: runner)
     await runtime.reconcileGitFocusedRepoRuntime()
     let context = try resolvedContext(in: runtime)
+    let targetID = runtime.gitHubWorkflowCoordinator.captureLocalContext(context)
+    let ready = await runtime.gitHubWorkflowCoordinator.waitUntilTargetReady(targetID)
+    XCTAssertTrue(ready)
+    _ = await runtime.gitHubWorkflowCoordinator.refresh(targetID: targetID)
     let failed = await waitUntilGitContext {
       runtime.gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID)?
         .gitHubProjection.repository?.lists[.initial]?.refreshState
@@ -240,7 +257,21 @@ extension RuntimeLaunchBootstrapGitHubTests {
       },
       saveBinding: { _, _ in }, loadCurrentQuery: { _ in current },
       saveCurrentQuery: { _, _ in })
-    let store = GitHubRepositoryStore(persistence: persistence)
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in
+          await network.record()
+          throw GitHubRestorationTestError.unexpectedRead
+        },
+        current: { _ in
+          await network.record()
+          throw GitHubRestorationTestError.unexpectedRead
+        },
+        list: { _ in
+          await network.record()
+          throw GitHubRestorationTestError.unexpectedRead
+        }),
+      persistence: persistence)
     await store.bind(binding)
     try await acceptRuntimeAuthority(
       store: store, binding: binding, query: query, repositoryID: repositoryID)
@@ -341,7 +372,6 @@ extension RuntimeLaunchBootstrapGitHubTests {
       XCTAssertEqual(coordinator.captureLocalContext(attached), targetID)
     }
     XCTAssertEqual(coordinator.availability(syncRequest, context: actionContext), .available)
-    _ = try await syncDescriptor.asyncHandler?(syncRequest, actionContext, .none, { $0() })
     let repositoryResolutionReadCount = await network.readCount()
     XCTAssertEqual(repositoryResolutionReadCount, 0)
   }

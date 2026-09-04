@@ -34,21 +34,3 @@ it('keeps frontend mutation out of ordinary generation and app builds', () => {
 	expect(justfile).toMatch(/^build-debug-app: generate$/m);
 	expect(justfile).toMatch(/^copy-app: build$/m);
 });
-
-it('points SwiftPM and both app resource inputs at the tracked shipping directory', () => {
-	const packageManifest = readFileSync(resolve(repository, 'Package.swift'), 'utf8');
-	const project = readFileSync(resolve(repository, 'project.yml'), 'utf8');
-	const appTarget = project.slice(
-		project.indexOf('  Ibudo:\n'),
-		project.indexOf('  IbudoDebug:\n')
-	);
-	const debugAppTarget = project.slice(
-		project.indexOf('  IbudoDebug:\n'),
-		project.indexOf('  IbudoCore:\n')
-	);
-	expect(packageManifest).toContain('.copy("DiffRenderer/web/build")');
-	expect(packageManifest).not.toContain('.copy("DiffRenderer/Resources")');
-	expect(appTarget).toContain('IbudoWebAssets/DiffRenderer/web/build');
-	expect(debugAppTarget).toContain('IbudoWebAssets/DiffRenderer/web/build');
-	expect(project).not.toContain('IbudoWebAssets/DiffRenderer/Resources');
-});

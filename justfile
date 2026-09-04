@@ -3,6 +3,7 @@ scheme := "Ibudo"
 debug_scheme := "IbudoDebug"
 destination := "platform=macOS,arch=arm64"
 derived_data := "~/Library/Developer/Xcode/DerivedData/ibudo-dev"
+swift_sources := "Package.swift Ibudo IbudoAppShell IbudoBrowserRuntime IbudoCommands IbudoCore IbudoDiagnostics IbudoDiffRuntime IbudoPaneRuntime IbudoServices IbudoStorage IbudoTerminalRuntime IbudoTests IbudoWebAssets SwiftPMTests"
 
 default:
     @just --list
@@ -34,6 +35,9 @@ diff-renderer-test:
 
 diff-renderer-build:
     cd IbudoWebAssets/DiffRenderer/web && mise exec -- pnpm build
+
+diff-renderer-verify-fresh:
+    cd IbudoWebAssets/DiffRenderer/web && mise exec -- node scripts/verify-bundle.mjs --fresh
 
 diff-renderer-verify:
     cd IbudoWebAssets/DiffRenderer/web && mise exec -- node scripts/verify-bundle.mjs
@@ -75,8 +79,11 @@ generate:
     xcodegen generate --spec project.yml
 
 format:
-    swift-format format --recursive --in-place Ibudo IbudoAppShell IbudoCommands IbudoCore IbudoStorage IbudoTests
-    swiftlint --fix --no-cache
+    swift-format format --recursive --in-place {{swift_sources}}
+    swiftlint --fix --no-cache {{swift_sources}}
+
+format-check:
+    swift-format lint --recursive {{swift_sources}}
 
 lint:
     swiftlint lint --no-cache
@@ -149,7 +156,7 @@ copy-app: build
     ditto "$app_path" "$destination"
 
 test: generate
-    xcodebuild test -project {{project}} -scheme {{scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -derivedDataPath {{derived_data}}
+    xcodebuild test -project {{project}} -scheme {{scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
 
 unit-test: generate
     xcodebuild test -project {{project}} -scheme IbudoUnitTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
@@ -311,6 +318,8 @@ slow-test-audit test_scheme="IbudoIntegrationTests" result_bundle="$HOME/Desktop
     rm -rf "{{result_bundle}}"
     xcodebuild test -project {{project}} -scheme {{test_scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -resultBundlePath "{{result_bundle}}"
 
-check: format lint
+check: format-check lint
 
-verify: check build test
+verify: check swiftpm-test unit-test component-test integration-test diff-renderer-check diff-renderer-test diff-renderer-verify-fresh remote-helper-lint remote-helper-test remote-helper-verify
+
+verify-packaging: diff-renderer-verify remote-helper-verify-app-bundles diff-renderer-verify-app-bundles

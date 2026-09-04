@@ -1,21 +1,6 @@
 import Foundation
 import IbudoCore
 
-public enum PaneContentLifecycleState: String, Equatable, Sendable {
-  case recorded
-  case mounted
-  case focused
-  case closing
-  case closed
-  case destroyed
-  case failed
-}
-
-public enum PaneContentClosePolicyResult: Equatable, Sendable {
-  case allowed
-  case rejected(String)
-}
-
 public enum PaneContentCloseResult: Equatable, Sendable {
   case closed(closedPaneContentID: PaneContentID, selectedPaneContentID: PaneContentID?)
   case lastPaneRejected
@@ -41,15 +26,6 @@ public enum PaneContentMoveResult: Equatable, Sendable {
   case paneNotFound(PaneContentID)
   case slotNotFound(PaneSlotID)
   case tabNotFound(WorkspaceTabID)
-}
-
-public protocol PaneContentLifecycleRegistry: AnyObject {
-  func state(for paneID: PaneContentID) -> PaneContentLifecycleState?
-  func markCreated(_ pane: PaneContentRecord, at date: Date)
-  func markMounted(_ paneID: PaneContentID, at date: Date)
-  func markFocused(_ paneID: PaneContentID, at date: Date)
-  func requestClose(_ paneID: PaneContentID, at date: Date) -> PaneContentClosePolicyResult
-  func destroy(_ paneID: PaneContentID, at date: Date)
 }
 
 public struct PaneContentLifecycleContext: Equatable, Sendable {

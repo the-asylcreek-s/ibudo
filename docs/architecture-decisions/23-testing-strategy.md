@@ -94,6 +94,17 @@ CI grouping:
 | Native runtime | Serialized macOS lane for launched-app runtime acceptance. |
 | Slow/isolated | Watcher, relaunch, rendering, and timing-sensitive regressions with explicit timeouts. |
 
+Local verification:
+
+- `just check` reports Swift formatting diagnostics and runs SwiftLint without rewriting files. Both format recipes cover all first-party Swift roots. Formatter warnings remain advisory; SwiftLint error thresholds remain enforced.
+- `just format` applies formatting corrections. `just format-check` checks the same first-party Swift sources without modifying them.
+- During development, use `swift test --filter <suite>` or `just focused-test <scheme> <selector>` for the changed contract. Keep Xcode tests serial with coverage disabled and shared DerivedData.
+- `just verify` runs the read-only checks, SwiftPM, Xcode unit/component/integration, renderer checks/tests/freshness, and remote-helper vet/tests/bundle validation once each. It does not also run the aggregate `just test` recipe.
+- `just diff-renderer-verify-fresh` compares one clean renderer build with the committed bundle. `just diff-renderer-verify` retains the two-clean-build determinism check.
+- `just verify-packaging` checks renderer determinism, builds both app variants, and validates their renderer and remote-helper resources. App identities, entitlements, and storage namespaces remain separate.
+- `just environment-test` and the explicit SSH, watcher, signed-Keychain, and SQLite inspection recipes remain separate acceptance checks for changes involving those environments. `just verify` does not claim to run opt-in acceptance flows.
+- Each test belongs to one routine target unless different compilation modes prove distinct contracts. Tests constructing window-hosted views belong in the app-hosted integration tier.
+
 Reference lessons:
 
 - Muxy uses many focused Swift model/service tests for terminal sessions, Git parsing, file tree state, and settings.

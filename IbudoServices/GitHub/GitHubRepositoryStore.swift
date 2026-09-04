@@ -90,10 +90,10 @@ public struct GitHubProjection<Value: Sendable>: Sendable {
     self.source = source
   }
 
-  fileprivate func beginning() -> Self {
+  fileprivate func beginning(refreshing: Bool = true) -> Self {
     Self(
       value: value, generation: generation + 1, freshness: freshness,
-      refreshState: .pending, lastError: lastError, source: source)
+      refreshState: refreshing ? .pending : refreshState, lastError: lastError, source: source)
   }
 
   fileprivate func pending() -> Self {
@@ -172,6 +172,7 @@ public actor GitHubRepositoryStore {
   }
 
   private var states: [GitRepositoryID: State] = [:]
+  private var activeAcquisitions: [Int: Int] = [:]
   private var nextBindingEpoch = 0
   private var persistenceTail: Task<Void, Never>?
   private let readers: GitHubRepositoryReaders?
@@ -259,8 +260,17 @@ public actor GitHubRepositoryStore {
   }
 
   public func beginMetadataRead(binding: GitHubRepositoryBinding) -> GitHubRepositoryReadToken? {
-    guard var state = acceptedState(binding) else { return nil }
-    let projection = state.model.metadata.beginning()
+    beginMetadataRead(binding: binding, refreshing: true)
+  }
+
+  private func beginMetadataRead(
+    binding: GitHubRepositoryBinding, refreshing: Bool
+  ) -> GitHubRepositoryReadToken? {
+    guard var state = acceptedState(binding),
+      refreshing || activeAcquisitions[state.bindingEpoch] == nil,
+      refreshing || state.model.metadata.refreshState != .pending
+    else { return nil }
+    let projection = state.model.metadata.beginning(refreshing: refreshing)
     state.model = model(state.model, metadata: projection)
     states[binding.localRepositoryID] = state
     return token(state, projection.generation, .metadata)
@@ -269,10 +279,18 @@ public actor GitHubRepositoryStore {
   public func beginCurrentRead(
     binding: GitHubRepositoryBinding, query: GitHubCurrentBranchQueryIdentity
   ) -> GitHubRepositoryReadToken? {
+    beginCurrentRead(binding: binding, query: query, refreshing: true)
+  }
+
+  private func beginCurrentRead(
+    binding: GitHubRepositoryBinding, query: GitHubCurrentBranchQueryIdentity, refreshing: Bool
+  ) -> GitHubRepositoryReadToken? {
     guard query.repositoryID == binding.repositoryID,
-      var state = acceptedState(binding)
+      var state = acceptedState(binding),
+      refreshing || activeAcquisitions[state.bindingEpoch] == nil,
+      refreshing || state.model.current.refreshState != .pending
     else { return nil }
-    let projection = state.model.current.beginning()
+    let projection = state.model.current.beginning(refreshing: refreshing)
     state.model = model(state.model, current: projection)
     states[binding.localRepositoryID] = state
     return token(state, projection.generation, .current(query))
@@ -281,11 +299,20 @@ public actor GitHubRepositoryStore {
   public func beginListRead(
     binding: GitHubRepositoryBinding, query: GitHubPullRequestListQuery
   ) -> GitHubRepositoryReadToken? {
+    beginListRead(binding: binding, query: query, refreshing: true)
+  }
+
+  private func beginListRead(
+    binding: GitHubRepositoryBinding, query: GitHubPullRequestListQuery, refreshing: Bool
+  ) -> GitHubRepositoryReadToken? {
     guard query.repositoryID == binding.repositoryID,
-      var state = acceptedState(binding)
+      var state = acceptedState(binding),
+      refreshing || activeAcquisitions[state.bindingEpoch] == nil,
+      refreshing || state.model.lists[query.selection]?.refreshState != .pending
     else { return nil }
     var lists = state.model.lists
-    let projection = (lists[query.selection] ?? GitHubProjection()).beginning()
+    let projection = (lists[query.selection] ?? GitHubProjection()).beginning(
+      refreshing: refreshing)
     lists[query.selection] = projection
     state.model = model(state.model, lists: lists)
     states[binding.localRepositoryID] = state
@@ -342,24 +369,30 @@ public actor GitHubRepositoryStore {
   public func projectCache(
     binding: GitHubRepositoryBinding, currentQuery: GitHubCurrentBranchQueryIdentity?
   ) async -> Bool {
-    guard let selection = acceptedState(binding)?.model.selectedList,
+    guard let state = acceptedState(binding) else { return false }
+    if activeAcquisitions[state.bindingEpoch] != nil { return true }
+    guard
       let listQuery = try? GitHubPullRequestListQuery(
-        repositoryID: binding.repositoryID, selection: selection,
-        generation: currentQuery?.generation ?? binding.contextGeneration),
-      let metadataToken = beginMetadataRead(binding: binding),
-      let listToken = beginListRead(binding: binding, query: listQuery)
+        repositoryID: binding.repositoryID, selection: state.model.selectedList,
+        generation: currentQuery?.generation ?? binding.contextGeneration)
     else { return false }
-    let metadata = await projectCachedMetadata(binding: binding, token: metadataToken)
-    let list = await projectCachedList(
-      binding: binding, query: listQuery, token: listToken)
-    let current: CacheDecision
-    if let currentQuery,
-      let currentToken = beginCurrentRead(binding: binding, query: currentQuery)
-    {
+    let metadataToken = beginMetadataRead(binding: binding, refreshing: false)
+    let listToken = beginListRead(binding: binding, query: listQuery, refreshing: false)
+    let currentToken = currentQuery.flatMap {
+      beginCurrentRead(binding: binding, query: $0, refreshing: false)
+    }
+    var metadata = CacheDecision.fresh
+    var list = CacheDecision.fresh
+    var current = CacheDecision.fresh
+    if let metadataToken {
+      metadata = await projectCachedMetadata(binding: binding, token: metadataToken)
+    }
+    if let listToken {
+      list = await projectCachedList(binding: binding, query: listQuery, token: listToken)
+    }
+    if let currentQuery, let currentToken {
       current = await projectCachedCurrent(
         binding: binding, query: currentQuery, token: currentToken)
-    } else {
-      current = .refresh
     }
     return metadata != .rejected && current != .rejected && list != .rejected
   }
@@ -369,6 +402,11 @@ public actor GitHubRepositoryStore {
   ) async -> Bool {
     guard let acquisition = beginAcquisition(binding: binding, currentQuery: currentQuery) else {
       return false
+    }
+    let epoch = acquisition.metadataToken.bindingEpoch
+    activeAcquisitions[epoch, default: 0] += 1
+    defer {
+      activeAcquisitions[epoch] = activeAcquisitions[epoch].flatMap { $0 > 1 ? $0 - 1 : nil }
     }
     let metadataCache = await projectCachedMetadata(
       binding: binding, token: acquisition.metadataToken)
@@ -404,6 +442,11 @@ public actor GitHubRepositoryStore {
       let currentToken = beginCurrentRead(binding: binding, query: currentQuery),
       let listToken = beginListRead(binding: binding, query: listQuery)
     else { return false }
+    let epoch = currentToken.bindingEpoch
+    activeAcquisitions[epoch, default: 0] += 1
+    defer {
+      activeAcquisitions[epoch] = activeAcquisitions[epoch].flatMap { $0 > 1 ? $0 - 1 : nil }
+    }
     let currentCache = await projectCachedCurrent(
       binding: binding, query: currentQuery, token: currentToken)
     let listCache = await projectCachedList(
@@ -451,6 +494,11 @@ public actor GitHubRepositoryStore {
     binding: GitHubRepositoryBinding, token: GitHubRepositoryReadToken,
     forceRuntime: Bool = false, projectCache: Bool = true
   ) async -> Bool {
+    let epoch = token.bindingEpoch
+    activeAcquisitions[epoch, default: 0] += 1
+    defer {
+      activeAcquisitions[epoch] = activeAcquisitions[epoch].flatMap { $0 > 1 ? $0 - 1 : nil }
+    }
     if projectCache {
       switch await projectCachedMetadata(binding: binding, token: token) {
       case .fresh:
@@ -503,6 +551,11 @@ public actor GitHubRepositoryStore {
     token: GitHubRepositoryReadToken, forceRuntime: Bool = false,
     projectCache: Bool = true
   ) async -> Bool {
+    let epoch = token.bindingEpoch
+    activeAcquisitions[epoch, default: 0] += 1
+    defer {
+      activeAcquisitions[epoch] = activeAcquisitions[epoch].flatMap { $0 > 1 ? $0 - 1 : nil }
+    }
     if projectCache {
       switch await projectCachedCurrent(binding: binding, query: query, token: token) {
       case .fresh:
@@ -622,6 +675,11 @@ public actor GitHubRepositoryStore {
     token: GitHubRepositoryReadToken, forceRuntime: Bool = false,
     projectCache: Bool = true
   ) async -> Bool {
+    let epoch = token.bindingEpoch
+    activeAcquisitions[epoch, default: 0] += 1
+    defer {
+      activeAcquisitions[epoch] = activeAcquisitions[epoch].flatMap { $0 > 1 ? $0 - 1 : nil }
+    }
     if projectCache {
       switch await projectCachedList(binding: binding, query: query, token: token) {
       case .fresh:
@@ -632,7 +690,7 @@ public actor GitHubRepositoryStore {
         break
       }
     }
-    guard let readers else { return false }
+    guard let readers, markListPending(for: token) else { return false }
     do {
       let value = try await readers.list(query)
       guard acceptList(value, for: token, source: .runtime) else { return false }

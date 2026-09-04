@@ -370,7 +370,9 @@ final class GitHubModalCoordinator: NSObject {
   }
 
   @objc private func cancel() {
-    if !submissionIsTerminal || !retainsCreateValueOnTerminalCancel {
+    if submissionIsTerminal, retainsCreateValueOnTerminalCancel, let targetID {
+      retainedCreateValues[targetID] = createValue()
+    } else {
       clearRetainedCreateValue()
     }
     clearCreateForm()

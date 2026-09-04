@@ -213,14 +213,16 @@ func nativeGitHubPullRequestsProjection(
   } else if let failure = projection.accessFailure ?? repository?.metadata.lastError {
     access = gitHubPullRequestAccess(failure)
   } else {
-    access = repository == nil ? .loading : .ready
+    access =
+      repository == nil
+      ? (projection.repositoryTargetID == nil ? .loading : .notLoaded) : .ready
   }
   let selectedList = repository?.selectedList ?? .initial
   let selectedFilter = selectedList.filter
   let current = GitPanelPullRequestSlice<GitHubPullRequestSummary?>.accepted(nil)
   let list =
     repository.flatMap { $0.lists[selectedList] }.map(gitHubListSlice)
-    ?? (repository == nil ? .loading(nil) : .accepted([]))
+    ?? (projection.repositoryTargetID == nil ? .loading(nil) : .notLoaded)
   let checks = Dictionary(
     uniqueKeysWithValues: (repository?.checks ?? [:]).compactMap {
       id, projection in projection.value.map { (id, $0) }
@@ -293,7 +295,7 @@ private func gitHubListSlice(
   case .failedRetainingData:
     if let value = projection.value { .failedRetaining(value) } else { .failed }
   case .pending: .loading(projection.value)
-  case .idle: .accepted(projection.value ?? [])
+  case .idle: projection.value.map { .stale($0) } ?? .notLoaded
   }
 }
 

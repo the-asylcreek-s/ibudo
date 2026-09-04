@@ -2,6 +2,7 @@ import IbudoCommands
 import IbudoCore
 
 public enum GitPanelPullRequestAccess: Equatable, Sendable {
+  case notLoaded
   case loading
   case ready
   case executableMissing
@@ -12,6 +13,7 @@ public enum GitPanelPullRequestAccess: Equatable, Sendable {
 }
 
 public enum GitPanelPullRequestSlice<Value: Equatable & Sendable>: Equatable, Sendable {
+  case notLoaded
   case loading(Value?)
   case accepted(Value)
   case stale(Value)
@@ -20,6 +22,7 @@ public enum GitPanelPullRequestSlice<Value: Equatable & Sendable>: Equatable, Se
 
   var value: Value? {
     switch self {
+    case .notLoaded: nil
     case .loading(let value): value
     case .accepted(let value): value
     case .stale(let value): value
@@ -368,6 +371,7 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
 
   private static func status(access: GitPanelPullRequestAccess) -> String? {
     switch access {
+    case .notLoaded: "Sync to load pull requests."
     case .loading: "Loading pull requests…"
     case .ready: nil
     case .executableMissing: "GitHub CLI is not installed."
@@ -388,6 +392,7 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
       return "Select a remote to check the current branch for a pull request."
     }
     switch slice {
+    case .notLoaded: return "Sync to load the current pull request."
     case .loading:
       return current == nil ? "Loading current pull request…" : "Refreshing current pull request…"
     case .accepted: return current == nil ? "No pull request for the current branch." : nil
@@ -401,6 +406,7 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
     _ slice: GitPanelPullRequestSlice<[GitHubPullRequestSummary]>
   ) -> String? {
     switch slice {
+    case .notLoaded: return "Sync to load pull requests."
     case .loading(let rows):
       guard let rows else { return "Loading pull requests…" }
       return rows.isEmpty ? "No pull requests." : nil

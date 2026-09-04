@@ -135,37 +135,3 @@ public enum GitFocusedRepoPanelState: Sendable, Codable, Equatable {
   case resolved(GitFocusedRepoContext)
   case refreshFailed(context: GitFocusedRepoContext, reason: GitFocusedRepoUnavailableReason)
 }
-
-public struct GitFocusedRepoTracePayload: Sendable, Codable, Equatable {
-  public let workspaceID: WorkspaceID?
-  public let workspaceTabID: WorkspaceTabID?
-  public let sourcePaneContentID: PaneContentID?
-  public let panelMode: PanelModeID?
-  public let cwdSource: TerminalContextCWDSource?
-  public let terminalProviderGeneration: UInt64?
-  public let repoRoot: String?
-  public let requestID: GitRequestID?
-  public let diagnosticCode: String?
-
-  public init(
-    workspaceID: WorkspaceID? = nil,
-    workspaceTabID: WorkspaceTabID? = nil,
-    sourcePaneContentID: PaneContentID? = nil,
-    panelMode: PanelModeID? = nil,
-    cwdSource: TerminalContextCWDSource? = nil,
-    terminalProviderGeneration: UInt64? = nil,
-    repoRoot: String? = nil,
-    requestID: GitRequestID? = nil,
-    diagnosticCode: String? = nil
-  ) {
-    self.workspaceID = workspaceID
-    self.workspaceTabID = workspaceTabID
-    self.sourcePaneContentID = sourcePaneContentID
-    self.panelMode = panelMode
-    self.cwdSource = cwdSource
-    self.terminalProviderGeneration = terminalProviderGeneration
-    self.repoRoot = repoRoot.map(GitRepositoryPath.canonicalRoot)
-    self.requestID = requestID
-    self.diagnosticCode = diagnosticCode
-  }
-}

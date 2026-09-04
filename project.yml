@@ -16,7 +16,7 @@ settings:
 packages:
   GRDB:
     url: https://github.com/groue/GRDB.swift.git
-    from: 7.11.0
+    exactVersion: 7.11.0
   Markdown:
     url: https://github.com/swiftlang/swift-markdown.git
     from: 0.7.0
@@ -60,8 +60,8 @@ settingGroups:
     TEST_HOST: "$(BUILT_PRODUCTS_DIR)/IbudoDebug.app/Contents/MacOS/IbudoDebug"
   grdb_consumer_settings:
     OTHER_SWIFT_FLAGS: "$(inherited) -Xcc -fmodule-map-file=$(BUILD_DIR)/../../SourcePackages/checkouts/GRDB.swift/Sources/GRDBSQLite/module.modulemap"
-targets:
-  Ibudo:
+targetTemplates:
+  app:
     type: application
     platform: macOS
     sources:
@@ -103,138 +103,66 @@ targets:
     settings:
       groups:
         - app_settings
+      configs:
+        Debug:
+          ENABLE_TESTABILITY: YES
+          SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+    dependencies:
+      - sdk: AppKit.framework
+      - sdk: QuickLookUI.framework
+      - sdk: SwiftUI.framework
+      - target: IbudoAppShell
+      - target: IbudoCore
+      - target: IbudoStorage
+      - target: IbudoCommands
+      - target: IbudoDiagnostics
+      - target: IbudoPaneRuntime
+      - target: IbudoTerminalRuntime
+      - target: IbudoBrowserRuntime
+      - target: IbudoServices
+      - target: IbudoDiffRuntime
+      - target: IbudoWebAssets
+      - package: GRDB
+        product: GRDB
+      - package: GRDB
+        product: GRDBSQLite
+      - package: Bonsplit
+        product: Bonsplit
+      - package: GhosttyKit
+        product: GhosttyTerminal
+    postBuildScripts:
+      - name: Copy diff renderer bundle
+        script: |
+          set -euo pipefail
+          source="$SRCROOT/IbudoWebAssets/DiffRenderer/web/build/"
+          destination="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/DiffRenderer/"
+          mkdir -p "$destination"
+          rsync --archive --delete "$source" "$destination"
+        inputFiles:
+          - $(SRCROOT)/IbudoWebAssets/DiffRenderer/web/build
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/DiffRenderer/ibudo-diff-renderer-manifest.json
+targets:
+  Ibudo:
+    templates:
+      - app
+    settings:
       base:
         CODE_SIGN_ENTITLEMENTS: Ibudo/Ibudo.entitlements
         IBUDO_STORAGE_NAMESPACE: Ibudo
         PRODUCT_BUNDLE_IDENTIFIER: com.ibudo.app
         PRODUCT_DISPLAY_NAME: Ibudo
         PRODUCT_NAME: Ibudo
-      configs:
-        Debug:
-          ENABLE_TESTABILITY: YES
-          SWIFT_OPTIMIZATION_LEVEL: "-Onone"
-    dependencies:
-      - sdk: AppKit.framework
-      - sdk: QuickLookUI.framework
-      - sdk: SwiftUI.framework
-      - target: IbudoAppShell
-      - target: IbudoCore
-      - target: IbudoStorage
-      - target: IbudoCommands
-      - target: IbudoDiagnostics
-      - target: IbudoPaneRuntime
-      - target: IbudoTerminalRuntime
-      - target: IbudoBrowserRuntime
-      - target: IbudoServices
-      - target: IbudoDiffRuntime
-      - target: IbudoWebAssets
-      - package: GRDB
-        product: GRDB
-      - package: GRDB
-        product: GRDBSQLite
-      - package: Bonsplit
-        product: Bonsplit
-      - package: GhosttyKit
-        product: GhosttyTerminal
-    postBuildScripts:
-      - name: Copy diff renderer bundle
-        script: |
-          set -euo pipefail
-          source="$SRCROOT/IbudoWebAssets/DiffRenderer/web/build/"
-          destination="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/DiffRenderer/"
-          mkdir -p "$destination"
-          rsync --archive --delete "$source" "$destination"
-        inputFiles:
-          - $(SRCROOT)/IbudoWebAssets/DiffRenderer/web/build
-        outputFiles:
-          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/DiffRenderer/ibudo-diff-renderer-manifest.json
   IbudoDebug:
-    type: application
-    platform: macOS
-    sources:
-      - path: Ibudo
-        excludes:
-          - Assets.xcassets
-          - Info.plist
-          - shell-integration
-          - tool-integrations
-          - remote-helpers
-      - path: Ibudo/Assets.xcassets
-        buildPhase: resources
-      - path: Ibudo/shell-integration
-        type: folder
-        buildPhase: resources
-      - path: Ibudo/tool-integrations
-        type: folder
-        buildPhase: resources
-      - path: Ibudo/remote-helpers
-        type: folder
-        buildPhase: resources
-    info:
-      path: Ibudo/Info.plist
-      properties:
-        CFBundleDisplayName: "$(PRODUCT_DISPLAY_NAME)"
-        IbudoStorageNamespace: "$(IBUDO_STORAGE_NAMESPACE)"
-        LSApplicationCategoryType: public.app-category.developer-tools
-        NSHumanReadableCopyright: ""
-        NSPrincipalClass: NSApplication
-        UTExportedTypeDeclarations:
-          - UTTypeConformsTo:
-              - public.data
-            UTTypeDescription: Bonsplit tab item
-            UTTypeIdentifier: com.splittabbar.tabitem
-          - UTTypeConformsTo:
-              - public.data
-            UTTypeDescription: Bonsplit tab transfer
-            UTTypeIdentifier: com.splittabbar.tabtransfer
+    templates:
+      - app
     settings:
-      groups:
-        - app_settings
       base:
         CODE_SIGN_ENTITLEMENTS: Ibudo/IbudoDebug.entitlements
         IBUDO_STORAGE_NAMESPACE: IbudoDebug
         PRODUCT_BUNDLE_IDENTIFIER: com.ibudo.app.debug
         PRODUCT_DISPLAY_NAME: Ibudo Debug
         PRODUCT_NAME: IbudoDebug
-      configs:
-        Debug:
-          ENABLE_TESTABILITY: YES
-          SWIFT_OPTIMIZATION_LEVEL: "-Onone"
-    dependencies:
-      - sdk: AppKit.framework
-      - sdk: QuickLookUI.framework
-      - sdk: SwiftUI.framework
-      - target: IbudoAppShell
-      - target: IbudoCore
-      - target: IbudoStorage
-      - target: IbudoCommands
-      - target: IbudoDiagnostics
-      - target: IbudoPaneRuntime
-      - target: IbudoTerminalRuntime
-      - target: IbudoBrowserRuntime
-      - target: IbudoServices
-      - target: IbudoDiffRuntime
-      - target: IbudoWebAssets
-      - package: GRDB
-        product: GRDB
-      - package: GRDB
-        product: GRDBSQLite
-      - package: Bonsplit
-        product: Bonsplit
-      - package: GhosttyKit
-        product: GhosttyTerminal
-    postBuildScripts:
-      - name: Copy diff renderer bundle
-        script: |
-          set -euo pipefail
-          source="$SRCROOT/IbudoWebAssets/DiffRenderer/web/build/"
-          destination="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/DiffRenderer/"
-          mkdir -p "$destination"
-          rsync --archive --delete "$source" "$destination"
-        inputFiles:
-          - $(SRCROOT)/IbudoWebAssets/DiffRenderer/web/build
-        outputFiles:
-          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/DiffRenderer/ibudo-diff-renderer-manifest.json
   IbudoCore:
     type: library.static
     platform: macOS
@@ -537,6 +465,11 @@ targets:
           - LocalControlEndpointTests+TmuxLifecycle.swift
           - LocalPortScannerEnvironmentTests.swift
           - GitPanelViewTests.swift
+          - GitPanelRemotePickerStateTests.swift
+          - GitPanelRemoteSyncHostedTests.swift
+          - GitPanelRemoteSyncTests.swift
+          - SSHRemoteCWDSetupGuideTests.swift
+          - SSHRemoteCapabilityRuntimeIntegrationTests.swift
           - GitPanelBranchPickerTests.swift
           - GitBranchInputHostedAppTests.swift
           - GitBranchModalSessionHostedAppTests.swift
@@ -763,7 +696,6 @@ targets:
       - IbudoTests/GitPanelViewTests.swift
       - IbudoTests/GitPanelRemoteSyncTests.swift
       - IbudoTests/GitPanelRemotePickerStateTests.swift
-      - IbudoTests/GitPanelRemoteSyncHostedTests.swift
       - IbudoTests/GitPanelBranchPickerTests.swift
       - IbudoTests/GitPanelViewTests+HistoryStash.swift
       - IbudoTests/GitPanelViewTests+GitHub.swift
@@ -1066,6 +998,7 @@ targets:
       - IbudoTests/DiffRendererHostedAppTests.swift
       - IbudoTests/ChangesPaneHostedAppTests.swift
       - IbudoTests/GitBranchInputHostedAppTests.swift
+      - IbudoTests/GitPanelRemoteSyncHostedTests.swift
       - IbudoTests/GitBranchModalSessionHostedAppTests.swift
       - IbudoTests/GitBranchPickerDeferredPresentationHostedAppTests.swift
       - IbudoTests/GitBranchInputShutdownHostedAppTests.swift
