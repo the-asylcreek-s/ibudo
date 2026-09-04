@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -8,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	compareBuilds,
 	verifyAppBundle,
+	verifyDirectory,
 	verifyFreshBuild,
 	verifyFreshShippingBundle
 } from './verify-bundle.mjs';
@@ -45,6 +47,40 @@ describe('shipping bundle freshness verifier', () => {
 		expect(verifyAppBundle(appBundle).buildIdentity).toMatch(/^[a-f0-9]{64}$/);
 		rmSync(join(rendererDirectory, 'index.html'));
 		expect(() => verifyAppBundle(appBundle)).toThrow(/Missing or undeclared production file/);
+	});
+
+	it('rejects an internally valid but stale app renderer', () => {
+		const appBundle = join(temporaryRoot, 'Ibudo.app');
+		const rendererDirectory = join(appBundle, 'Contents', 'Resources', 'DiffRenderer');
+		cpSync(committedResources, rendererDirectory, { recursive: true });
+		const staleContent = 'User-agent: *\nDisallow: /stale/\n';
+		writeFileSync(join(rendererDirectory, 'robots.txt'), staleContent);
+		const manifestPath = join(rendererDirectory, 'ibudo-diff-renderer-manifest.json');
+		const manifest = verifyDirectory(committedResources);
+		for (const resource of manifest.resources) {
+			if (resource.path === 'robots.txt')
+				resource.sha256 = createHash('sha256').update(staleContent).digest('hex');
+		}
+		writeFileSync(manifestPath, JSON.stringify(manifest));
+		expect(() => verifyDirectory(rendererDirectory)).not.toThrow();
+		expect(() => verifyAppBundle(appBundle)).toThrow(/Shipping resources are stale/);
+	});
+
+	it('verifies one app from another working directory without rebuilding', async () => {
+		const appBundle = join(temporaryRoot, 'Ibudo.app');
+		cpSync(committedResources, join(appBundle, 'Contents', 'Resources', 'DiffRenderer'), {
+			recursive: true
+		});
+		const { spawnSync: runNode } =
+			await vi.importActual<typeof import('node:child_process')>('node:child_process');
+		const result = runNode(
+			process.execPath,
+			[resolve(committedResources, '../scripts/verify-bundle.mjs'), '--app-bundle', appBundle],
+			{ cwd: temporaryRoot, encoding: 'utf8' }
+		);
+		expect(result.status, result.stderr).toBe(0);
+		expect(result.stdout).toContain(`Verified app bundle ${appBundle}`);
+		expect(existsSync(join(temporaryRoot, 'build'))).toBe(false);
 	});
 
 	it('rejects missing, extra, and changed Resources files', () => {

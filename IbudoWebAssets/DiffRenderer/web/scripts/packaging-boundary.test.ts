@@ -1,5 +1,4 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
@@ -27,10 +26,14 @@ it('commits the single adapter-static shipping output', () => {
 });
 
 it('keeps frontend mutation out of ordinary generation and app builds', () => {
-	const justfile = readFileSync(resolve(repository, 'justfile'), 'utf8');
-	expect(justfile).toMatch(/^generate:\s*$/m);
-	expect(justfile).not.toMatch(/^generate: diff-renderer-/m);
-	expect(justfile).toMatch(/^build: generate$/m);
-	expect(justfile).toMatch(/^build-debug-app: generate$/m);
-	expect(justfile).toMatch(/^copy-app: build$/m);
+	for (const recipe of ['generate', 'build', 'build-debug-app', 'copy-app']) {
+		const result = spawnSync('just', ['--dry-run', recipe], {
+			cwd: repository,
+			encoding: 'utf8'
+		});
+		expect(result.status).toBe(0);
+		expect(result.stdout + result.stderr).not.toMatch(
+			/sync-bundle\.mjs|pnpm (?:install|build)|build-ibudo-remote\.sh(?! --check)/
+		);
+	}
 });

@@ -1,6 +1,13 @@
 #!/usr/bin/env sh
 set -eu
 
+mode="${1:-sync}"
+case "$mode" in
+  sync|--check) test "$#" -le 1 ;;
+  --test-swap) test "$#" -eq 3 ;;
+  *) echo "Usage: $0 [--check]" >&2; exit 1 ;;
+esac
+
 repo_root="$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)"
 module_root="$repo_root/RemoteHelpers/ibudo-remote"
 destination="$repo_root/Ibudo/remote-helpers"
@@ -42,6 +49,9 @@ if [ "${1:-}" = "--test-swap" ]; then
   exit
 fi
 
+toolchain="$(awk '$1 == "toolchain" { print $2 }' "$module_root/go.mod")"
+test -n "$toolchain"
+
 build_platform() {
   output_root="$1"
   platform="$2"
@@ -49,14 +59,16 @@ build_platform() {
   goarch="${platform#*-}"
   output="$output_root/bin/ibudo-remote/$platform/ibudo-remote"
   mkdir -p "$(dirname "$output")"
-  (cd "$module_root" && CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -buildvcs=false -ldflags=-buildid= -o "$output" ./cmd/ibudo-remote)
+  (cd "$module_root" && GOTOOLCHAIN="$toolchain" CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -buildvcs=false -ldflags=-buildid= -o "$output" ./cmd/ibudo-remote)
   chmod 0755 "$output"
 }
 
 for platform in linux-amd64 linux-arm64 darwin-arm64; do
   build_platform "$stage_root" "$platform"
-  build_platform "$repeat_root" "$platform"
-  cmp "$stage_root/bin/ibudo-remote/$platform/ibudo-remote" "$repeat_root/bin/ibudo-remote/$platform/ibudo-remote"
+  if [ "$mode" != "--check" ]; then
+    build_platform "$repeat_root" "$platform"
+    cmp "$stage_root/bin/ibudo-remote/$platform/ibudo-remote" "$repeat_root/bin/ibudo-remote/$platform/ibudo-remote"
+  fi
 done
 find "$stage_root" "$repeat_root" -type d -exec chmod 0755 {} +
 
@@ -76,6 +88,15 @@ manifest="$stage_root/helper-manifest.json"
 chmod 0644 "$manifest"
 
 "$repo_root/scripts/verify-ibudo-remote-bundle.sh" "$stage_root"
+if [ "$mode" = "--check" ]; then
+  "$repo_root/scripts/verify-ibudo-remote-bundle.sh" "$destination"
+  if ! diff -rq "$stage_root" "$destination"; then
+    echo "Bundled remote helpers are stale. Run just remote-helper-sync." >&2
+    exit 1
+  fi
+  echo "Bundled remote helpers match source ($toolchain)."
+  exit
+fi
 atomic_swap "$destination" "$stage_root"
 rm -rf "$stage_root"
 trap 'rm -rf "$repeat_root"' EXIT HUP INT TERM

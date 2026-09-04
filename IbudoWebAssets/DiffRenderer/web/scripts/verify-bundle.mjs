@@ -2,8 +2,8 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { extname, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { dirname, extname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { assertAssetURLs } from './asset-url-policy.mjs';
 import { assertDirectoriesEqual, relativeFiles } from './bundle-packaging.mjs';
@@ -206,7 +206,10 @@ export const verifyDirectory = (directory) => {
 };
 
 export const verifyAppBundle = (appBundle) =>
-	verifyDirectory(join(resolve(appBundle), 'Contents', 'Resources', 'DiffRenderer'));
+	verifyFreshBuild(
+		join(resolve(appBundle), 'Contents', 'Resources', 'DiffRenderer'),
+		resolve(dirname(fileURLToPath(import.meta.url)), '../build')
+	);
 
 export const verifyFreshShippingBundle = (shippingDirectory, cleanBuildDirectories) => {
 	if (cleanBuildDirectories.length !== 2)
@@ -274,7 +277,6 @@ if (isMain) {
 		argument === '--app-bundle' && arguments_[index + 1] ? [arguments_[index + 1]] : []
 	);
 	if (appBundles.length > 0) {
-		if (appBundles.length !== 2) throw new Error('Expected exact Ibudo and IbudoDebug app paths');
 		for (const appBundle of appBundles) {
 			const manifest = verifyAppBundle(appBundle);
 			console.log(
