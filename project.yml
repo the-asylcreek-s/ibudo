@@ -457,6 +457,7 @@ targets:
           - FilePreviewSourceCommentTests.swift
           - FilePreviewSourceCommentTestSupport.swift
           - FilePreviewSourceCommentEditingTests.swift
+          - FilePreviewSourceCommentDragTests.swift
           - FilePreviewTextScrollTests.swift
           - FilePreviewRuntimeModelTests.swift
           - FileTreePanelViewTests.swift
@@ -696,6 +697,7 @@ targets:
       - IbudoTests/FilePreviewSourceCommentTests.swift
       - IbudoTests/FilePreviewSourceCommentTestSupport.swift
       - IbudoTests/FilePreviewSourceCommentEditingTests.swift
+      - IbudoTests/FilePreviewSourceCommentDragTests.swift
       - IbudoTests/FileWatchRefreshCoordinatorTests.swift
       - IbudoTests/FileWatchRefreshCoordinatorTests+LifecycleDiagnostics.swift
       - IbudoTests/FileWatchRefreshCoordinatorTests+PreviewWatching.swift

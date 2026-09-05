@@ -291,6 +291,7 @@ public struct FilePreviewPaneView: View {
       wrapsLines: wrapsTextLines,
       filePath: path,
       sourceCommentMarkers: sourceCommentMarkers,
+      pendingSourceCommentRange: pendingSourceCommentRange,
       sourceCommentEntryEnabled: eligibleSourceLocation != nil,
       onSourceCommentSelection: { selection in
         guard let location = eligibleSourceLocation,
@@ -395,6 +396,11 @@ public struct FilePreviewPaneView: View {
     case .management:
       12
     }
+  }
+
+  private var pendingSourceCommentRange: ComposerSourceLineRange? {
+    guard case .entry(_, let entry) = sourceCommentsPresentation else { return nil }
+    return entry.lineRange
   }
 
   private var sourceCommentAnchorLine: Int? {

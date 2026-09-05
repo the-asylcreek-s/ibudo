@@ -185,29 +185,34 @@ public struct FilePreviewSourceCommentsView: View {
 
   public var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      HStack {
-        Text(lineRangeLabel)
-          .font(.caption)
-          .foregroundStyle(.secondary)
-        Spacer()
-        if let selectedIndex, comments.count > 1 {
-          FilePreviewSourceCommentButton(
-            title: "‹",
-            accessibilityIdentifier: "file-preview-source-comment-previous",
-            accessibilityLabel: "Previous comment"
-          ) { selectComment(at: selectedIndex - 1) }
-          .disabled(!canNavigate || selectedIndex == 0)
-          Text("\(selectedIndex + 1) of \(comments.count)")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-          FilePreviewSourceCommentButton(
-            title: "›",
-            accessibilityIdentifier: "file-preview-source-comment-next",
-            accessibilityLabel: "Next comment"
-          ) { selectComment(at: selectedIndex + 1) }
-          .disabled(!canNavigate || selectedIndex + 1 == comments.count)
+      if selectedID != nil, comments.count > 1 {
+        ScrollView {
+          VStack(spacing: 2) {
+            ForEach(Array(comments.enumerated()), id: \.element.id) { index, comment in
+              FilePreviewSourceCommentButton(
+                title:
+                  "\(selectedID == comment.id ? "✓" : "  ")  \(comment.lineRange.label)  \(comment.commentText.replacingOccurrences(of: "\n", with: " "))",
+                accessibilityIdentifier: "file-preview-source-comment-select-\(index)",
+                accessibilityLabel:
+                  "Comment \(index + 1) of \(comments.count), \(comment.lineRange.label), \(comment.commentText)",
+                accessibilityValue: selectedID == comment.id ? "Selected" : nil,
+                isSelectionRow: true,
+                nextFocusAccessibilityIdentifier: index + 1 < comments.count
+                  ? "file-preview-source-comment-select-\(index + 1)" : nil
+              ) { selectComment(at: index) }
+              .disabled(!canNavigate)
+              .background(
+                selectedID == comment.id ? Color.accentColor.opacity(0.12) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 4)
+              )
+            }
+          }
         }
+        .frame(height: CGFloat(min(comments.count, 4)) * 28 - 2)
       }
+      Text(lineRangeLabel)
+        .font(.caption)
+        .foregroundStyle(.secondary)
       if case .entry(_, let entry) = presentation, entry.selectedTextWasTruncated {
         FilePreviewSourceCommentNotice(
           message: "Selected source truncated to 65,536 UTF-8 bytes",
@@ -444,6 +449,7 @@ private struct FilePreviewSourceCommentButton: NSViewRepresentable {
   var accessibilityLabel: String? = nil
   var accessibilityValue: String? = nil
   var isDestructive = false
+  var isSelectionRow = false
   var focusRequestNonce: UInt64 = 0
   var nextFocusAccessibilityIdentifier: String?
   let action: () -> Void
@@ -456,6 +462,12 @@ private struct FilePreviewSourceCommentButton: NSViewRepresentable {
     let button = FilePreviewSourceCommentFocusableButton(
       title: title, target: context.coordinator, action: #selector(Coordinator.go))
     button.bezelStyle = .rounded
+    if isSelectionRow {
+      button.isBordered = false
+      button.alignment = .left
+      button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+      button.lineBreakMode = .byTruncatingTail
+    }
     button.setAccessibilityIdentifier(accessibilityIdentifier)
     button.setAccessibilityLabel(accessibilityLabel ?? title)
     button.setAccessibilityValue(accessibilityValue)
@@ -481,7 +493,10 @@ private struct FilePreviewSourceCommentButton: NSViewRepresentable {
     nsView: FilePreviewSourceCommentFocusableButton,
     context: Context
   ) -> CGSize? {
-    nsView.intrinsicContentSize
+    if isSelectionRow {
+      return CGSize(width: proposal.width ?? 336, height: 26)
+    }
+    return nsView.intrinsicContentSize
   }
 
   final class Coordinator: NSObject {

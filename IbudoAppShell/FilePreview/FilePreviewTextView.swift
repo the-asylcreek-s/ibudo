@@ -167,6 +167,7 @@ public struct FilePreviewTextView: View {
   public let wrapsLines: Bool
   public let filePath: String?
   public let sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection]
+  public let pendingSourceCommentRange: ComposerSourceLineRange?
   public let sourceCommentEntryEnabled: Bool
   public let onSourceCommentSelection: (FilePreviewSourceCommentSelection) -> Void
   public let onSourceCommentMarkerActivation: (Int) -> Void
@@ -180,6 +181,7 @@ public struct FilePreviewTextView: View {
     wrapsLines: Bool = false,
     filePath: String? = nil,
     sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection] = [],
+    pendingSourceCommentRange: ComposerSourceLineRange? = nil,
     sourceCommentEntryEnabled: Bool = true,
     onSourceCommentSelection: @escaping (FilePreviewSourceCommentSelection) -> Void = { _ in },
     onSourceCommentMarkerActivation: @escaping (Int) -> Void = { _ in },
@@ -192,6 +194,7 @@ public struct FilePreviewTextView: View {
     self.wrapsLines = wrapsLines
     self.filePath = filePath
     self.sourceCommentMarkers = sourceCommentMarkers
+    self.pendingSourceCommentRange = pendingSourceCommentRange
     self.sourceCommentEntryEnabled = sourceCommentEntryEnabled
     self.onSourceCommentSelection = onSourceCommentSelection
     self.onSourceCommentMarkerActivation = onSourceCommentMarkerActivation
@@ -216,6 +219,7 @@ public struct FilePreviewTextView: View {
         wrapsLines: wrapsLines,
         filePath: filePath,
         sourceCommentMarkers: sourceCommentMarkers,
+        pendingSourceCommentRange: pendingSourceCommentRange,
         sourceCommentEntryEnabled: sourceCommentEntryEnabled,
         onSourceCommentSelection: onSourceCommentSelection,
         onSourceCommentMarkerActivation: onSourceCommentMarkerActivation,
@@ -240,6 +244,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
   public let wrapsLines: Bool
   public let filePath: String?
   public let sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection]
+  public let pendingSourceCommentRange: ComposerSourceLineRange?
   public let sourceCommentEntryEnabled: Bool
   public let onSourceCommentSelection: (FilePreviewSourceCommentSelection) -> Void
   public let onSourceCommentMarkerActivation: (Int) -> Void
@@ -253,6 +258,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     wrapsLines: Bool = false,
     filePath: String? = nil,
     sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection] = [],
+    pendingSourceCommentRange: ComposerSourceLineRange? = nil,
     sourceCommentEntryEnabled: Bool = true,
     onSourceCommentSelection: @escaping (FilePreviewSourceCommentSelection) -> Void = { _ in },
     onSourceCommentMarkerActivation: @escaping (Int) -> Void = { _ in },
@@ -264,6 +270,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     self.wrapsLines = wrapsLines
     self.filePath = filePath
     self.sourceCommentMarkers = sourceCommentMarkers
+    self.pendingSourceCommentRange = pendingSourceCommentRange
     self.sourceCommentEntryEnabled = sourceCommentEntryEnabled
     self.onSourceCommentSelection = onSourceCommentSelection
     self.onSourceCommentMarkerActivation = onSourceCommentMarkerActivation
@@ -278,6 +285,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
       wrapsLines: wrapsLines,
       filePath: filePath,
       sourceCommentMarkers: sourceCommentMarkers,
+      pendingSourceCommentRange: pendingSourceCommentRange,
       sourceCommentEntryEnabled: sourceCommentEntryEnabled,
       onSourceCommentSelection: onSourceCommentSelection,
       onSourceCommentMarkerActivation: onSourceCommentMarkerActivation,
@@ -294,6 +302,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
       wrapsLines: wrapsLines,
       filePath: filePath,
       sourceCommentMarkers: sourceCommentMarkers,
+      pendingSourceCommentRange: pendingSourceCommentRange,
       sourceCommentEntryEnabled: sourceCommentEntryEnabled,
       onSourceCommentSelection: onSourceCommentSelection,
       onSourceCommentMarkerActivation: onSourceCommentMarkerActivation,
@@ -308,6 +317,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     wrapsLines: Bool = false,
     filePath: String? = nil,
     sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection] = [],
+    pendingSourceCommentRange: ComposerSourceLineRange? = nil,
     sourceCommentEntryEnabled: Bool = true,
     onSourceCommentSelection: @escaping (FilePreviewSourceCommentSelection) -> Void = { _ in },
     onSourceCommentMarkerActivation: @escaping (Int) -> Void = { _ in },
@@ -336,6 +346,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
       wrapsLines: wrapsLines,
       filePath: filePath,
       sourceCommentMarkers: sourceCommentMarkers,
+      pendingSourceCommentRange: pendingSourceCommentRange,
       sourceCommentEntryEnabled: sourceCommentEntryEnabled,
       onSourceCommentSelection: onSourceCommentSelection,
       onSourceCommentMarkerActivation: onSourceCommentMarkerActivation,
@@ -353,6 +364,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     wrapsLines: Bool = false,
     filePath: String? = nil,
     sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection] = [],
+    pendingSourceCommentRange: ComposerSourceLineRange? = nil,
     sourceCommentEntryEnabled: Bool = true,
     onSourceCommentSelection: @escaping (FilePreviewSourceCommentSelection) -> Void = { _ in },
     onSourceCommentMarkerActivation: @escaping (Int) -> Void = { _ in },
@@ -382,6 +394,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     container.gutterView.update(
       content: content,
       markers: sourceCommentMarkers,
+      pendingCommentRange: pendingSourceCommentRange,
       allowsSelection: sourceCommentEntryEnabled,
       onSelection: onSourceCommentSelection,
       onMarkerActivation: onSourceCommentMarkerActivation,

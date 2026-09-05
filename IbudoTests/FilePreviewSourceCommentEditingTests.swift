@@ -29,12 +29,12 @@ extension FilePreviewSourceCommentTests {
     defer { hosted.window.orderOut(nil) }
     let editor = try XCTUnwrap(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
     let next = try XCTUnwrap(
-      descendant(identifier: "file-preview-source-comment-next", in: hosted.host))
+      descendant(identifier: "file-preview-source-comment-select-1", in: hosted.host))
     XCTAssertTrue(next.isEnabled)
     update(editor, text: "unsaved")
     drain(hosted.host)
     let disabledNext = try XCTUnwrap(
-      descendant(identifier: "file-preview-source-comment-next", in: hosted.host))
+      descendant(identifier: "file-preview-source-comment-select-1", in: hosted.host))
     XCTAssertFalse(disabledNext.isEnabled)
     disabledNext.performClick(nil)
     drain(hosted.host)
@@ -43,7 +43,7 @@ extension FilePreviewSourceCommentTests {
     update(editor, text: "first")
     drain(hosted.host)
     let availableNext = try XCTUnwrap(
-      descendant(identifier: "file-preview-source-comment-next", in: hosted.host))
+      descendant(identifier: "file-preview-source-comment-select-1", in: hosted.host))
     XCTAssertTrue(availableNext.isEnabled)
     availableNext.performClick(nil)
     drain(hosted.host)
@@ -57,6 +57,34 @@ extension FilePreviewSourceCommentTests {
     XCTAssertEqual(recorder.editRequests.map(\.commentText), ["second revised"])
   }
 
+  func testOverlappingDotAndRailShowBothRangesAndOpenSelectedComment() throws {
+    let recorder = FilePreviewSourceCommentActionRecorder()
+    let hosted = try hostCommentForm(
+      texts: ["range comment", "single line comment"], recorder: recorder,
+      ranges: [(1, 3), (2, 2)])
+    defer { hosted.window.orderOut(nil) }
+    let rail = try XCTUnwrap(
+      descendant(identifier: "file-preview-source-comment-select-0", in: hosted.host))
+    let dot = try XCTUnwrap(
+      descendant(identifier: "file-preview-source-comment-select-1", in: hosted.host))
+    XCTAssertEqual(rail.accessibilityLabel(), "Comment 1 of 2, L1-L3, range comment")
+    XCTAssertEqual(dot.accessibilityLabel(), "Comment 2 of 2, L2, single line comment")
+    XCTAssertEqual(rail.accessibilityValue() as? String, "Selected")
+    XCTAssertNil(dot.accessibilityValue())
+    XCTAssertTrue(hosted.window.makeFirstResponder(rail))
+    rail.keyDown(with: try keyEvent(keyCode: 48))
+    XCTAssertTrue(hosted.window.firstResponder === dot)
+    dot.keyDown(with: try keyEvent(keyCode: 36))
+    drain(hosted.host)
+    let editor = try XCTUnwrap(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
+    XCTAssertEqual(editor.string, "single line comment")
+    XCTAssertTrue(hosted.window.firstResponder === editor)
+    XCTAssertEqual(dot.accessibilityValue() as? String, "Selected")
+    try XCTUnwrap(descendant(identifier: "file-preview-source-comment-delete-1", in: hosted.host))
+      .performClick(nil)
+    XCTAssertEqual(recorder.deleteRequests.map(\.commentID), [hosted.comments[1].id])
+  }
+
   func testCancelDiscardsLocalEditAndDeleteTargetsSelectedComment() throws {
     for deletes in [false, true] {
       let recorder = FilePreviewSourceCommentActionRecorder()
@@ -65,7 +93,7 @@ extension FilePreviewSourceCommentTests {
         closed = true
       }
       defer { hosted.window.orderOut(nil) }
-      try XCTUnwrap(descendant(identifier: "file-preview-source-comment-next", in: hosted.host))
+      try XCTUnwrap(descendant(identifier: "file-preview-source-comment-select-1", in: hosted.host))
         .performClick(nil)
       drain(hosted.host)
       let editor = try XCTUnwrap(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
@@ -106,7 +134,7 @@ extension FilePreviewSourceCommentTests {
     XCTAssertEqual(editor.string, "unsaved first")
     XCTAssertFalse(
       try XCTUnwrap(
-        descendant(identifier: "file-preview-source-comment-next", in: hosted.host)
+        descendant(identifier: "file-preview-source-comment-select-1", in: hosted.host)
       ).isEnabled)
   }
 
@@ -154,6 +182,7 @@ extension FilePreviewSourceCommentTests {
   private func hostCommentForm(
     texts: [String],
     recorder: FilePreviewSourceCommentActionRecorder,
+    ranges: [(Int, Int)]? = nil,
     close: @escaping (Bool) -> Void = { _ in }
   ) throws -> (
     host: NSHostingView<FilePreviewSourceCommentsView>, window: NSWindow,
@@ -161,7 +190,10 @@ extension FilePreviewSourceCommentTests {
   ) {
     let location = try LocalFileLocation(path: "/repo/Source.swift", rootPath: "/repo")
     let request = try previewRequest(location: location)
-    let comments = try texts.map { try sourceComment($0, location: location, start: 1, end: 2) }
+    let comments = try texts.enumerated().map { index, text in
+      let range = ranges?[index] ?? (1, 2)
+      return try sourceComment(text, location: location, start: range.0, end: range.1)
+    }
     let host = NSHostingView(
       rootView: FilePreviewSourceCommentsView(
         workspaceTabID: request.workspaceTabID,
@@ -171,7 +203,7 @@ extension FilePreviewSourceCommentTests {
         actions: recorder.actions,
         close: close
       ))
-    host.frame = NSRect(x: 0, y: 0, width: 360, height: 180)
+    host.frame = NSRect(x: 0, y: 0, width: 360, height: 300)
     let window = hostInWindow(host)
     drain(host)
     return (host, window, comments)

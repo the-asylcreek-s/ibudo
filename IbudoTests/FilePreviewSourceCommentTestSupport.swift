@@ -22,7 +22,7 @@ extension FilePreviewSourceCommentTests {
     let marker = try XCTUnwrap(hosted.container.gutterView.markerButtonsForTesting.last)
     marker.accessibilityPerformPress()
     drain(hosted.host)
-    try XCTUnwrap(descendant(identifier: "file-preview-source-comment-next", in: hosted.host))
+    try XCTUnwrap(descendant(identifier: "file-preview-source-comment-select-1", in: hosted.host))
       .performClick(nil)
     drain(hosted.host)
     var editor = try XCTUnwrap(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
@@ -50,11 +50,9 @@ extension FilePreviewSourceCommentTests {
     drain(hosted.host)
     marker.accessibilityPerformPress()
     drain(hosted.host)
-    for _ in 0..<2 {
-      try XCTUnwrap(descendant(identifier: "file-preview-source-comment-next", in: hosted.host))
-        .performClick(nil)
-      drain(hosted.host)
-    }
+    try XCTUnwrap(descendant(identifier: "file-preview-source-comment-select-2", in: hosted.host))
+      .performClick(nil)
+    drain(hosted.host)
     try XCTUnwrap(descendant(identifier: "file-preview-source-comment-delete-2", in: hosted.host))
       .performClick(nil)
     drain(hosted.host)
@@ -356,7 +354,7 @@ extension FilePreviewSourceCommentTests {
     XCTAssertEqual(
       firstDelete.accessibilityLabel(),
       "Delete Comment 1 of 2, /repo/Source.swift, L1-L2, same comment")
-    try XCTUnwrap(descendant(identifier: "file-preview-source-comment-next", in: hosted.host))
+    try XCTUnwrap(descendant(identifier: "file-preview-source-comment-select-1", in: hosted.host))
       .performClick(nil)
     drain(hosted.host)
     let secondDelete = try XCTUnwrap(
@@ -414,7 +412,7 @@ extension FilePreviewSourceCommentTests {
     }
   }
 
-  func testHostedManyCommentsUseOneCompactEditorWithNavigation() throws {
+  func testHostedManyCommentsUseOneCompactEditorWithVisibleSelectionRows() throws {
     let location = try LocalFileLocation(path: "/repo/Source.swift", rootPath: "/repo")
     let comments = try (1...30).map {
       try sourceComment("comment-\($0)", location: location, start: 1, end: 1)
@@ -425,17 +423,17 @@ extension FilePreviewSourceCommentTests {
     try XCTUnwrap(hosted.container.gutterView.markerButtonsForTesting.first)
       .accessibilityPerformPress()
     drain(hosted.host)
+    assertSourceCommentPopoverFitsScreen(hosted, context: "many comments")
     for index in 0..<comments.count {
+      let selection = try XCTUnwrap(
+        descendant(identifier: "file-preview-source-comment-select-\(index)", in: hosted.host))
+      XCTAssertTrue(selection.isEnabled)
+      selection.performClick(nil)
+      drain(hosted.host)
       let editors = descendants(FilePreviewSourceCommentTextView.self, in: hosted.host)
       XCTAssertEqual(editors.count, 1)
       XCTAssertEqual(editors.first?.string, comments[index].commentText)
-      let next = try XCTUnwrap(
-        descendant(identifier: "file-preview-source-comment-next", in: hosted.host))
-      XCTAssertEqual(next.isEnabled, index < comments.count - 1)
-      if next.isEnabled {
-        next.performClick(nil)
-        drain(hosted.host)
-      }
+      XCTAssertEqual(selection.accessibilityValue() as? String, "Selected")
     }
     XCTAssertTrue(recorder.editRequests.isEmpty)
   }

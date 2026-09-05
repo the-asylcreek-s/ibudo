@@ -49,7 +49,7 @@ enum FilePreviewSourceCommentPointerPhase {
 
 public final class FilePreviewLineNumberGutterView: NSView {
   public private(set) var lineCount = 1
-  public private(set) var gutterWidth: CGFloat = 72
+  public private(set) var gutterWidth: CGFloat = 54
   private weak var textView: NSTextView?
   private weak var scrollView: NSScrollView?
   private var scrollBoundsObserver: NSObjectProtocol?
@@ -63,6 +63,8 @@ public final class FilePreviewLineNumberGutterView: NSView {
   private var hoveredLine: Int?
   private var pointerLocationForTesting: NSPoint?
   private var selectionStartLine: Int?
+  private var selectionEndLine: Int?
+  private var pendingCommentRange: ComposerSourceLineRange?
   private var markerActivationLine: Int?
   private var trackingArea: NSTrackingArea?
   private var markerButtons: [FilePreviewSourceCommentMarkerButton] = []
@@ -117,6 +119,7 @@ public final class FilePreviewLineNumberGutterView: NSView {
   public func update(
     content: FilePreviewTextContent,
     markers: [FilePreviewSourceCommentMarkerProjection] = [],
+    pendingCommentRange: ComposerSourceLineRange? = nil,
     allowsSelection: Bool = true,
     onSelection: @escaping (FilePreviewSourceCommentSelection) -> Void = { _ in },
     onMarkerActivation: @escaping (Int) -> Void = { _ in },
@@ -126,6 +129,11 @@ public final class FilePreviewLineNumberGutterView: NSView {
     lineCount = max(1, content.lineCount)
     lineStartOffsets = content.lineStartOffsets
     self.markers = markers
+    self.pendingCommentRange = pendingCommentRange
+    if !allowsSelection {
+      selectionStartLine = nil
+      selectionEndLine = nil
+    }
     self.allowsSelection = allowsSelection
     self.onSelection = onSelection
     self.onMarkerActivation = onMarkerActivation
@@ -192,7 +200,11 @@ public final class FilePreviewLineNumberGutterView: NSView {
       in: visibleRect,
       textInset: textView.textContainerInset
     )
-    drawMarkers(markerGeometries(from: lineGeometries))
+    var geometries = markerGeometries(from: lineGeometries)
+    if let pendingMarker = pendingMarkerGeometry(from: lineGeometries) {
+      geometries.append(pendingMarker)
+    }
+    drawMarkers(geometries)
     drawAddAffordance(in: lineGeometries)
     drawLineNumbers(in: visibleRect, textInset: textView.textContainerInset)
   }
@@ -211,8 +223,8 @@ public final class FilePreviewLineNumberGutterView: NSView {
   }
 
   func regionsForTesting() -> FilePreviewSourceCommentGutterRegions {
-    let markerWidth: CGFloat = 18
-    let addWidth: CGFloat = 20
+    let markerWidth: CGFloat = 12
+    let addWidth: CGFloat = 18
     return FilePreviewSourceCommentGutterRegions(
       marker: NSRect(x: 0, y: 0, width: markerWidth, height: bounds.height),
       add: NSRect(x: markerWidth, y: 0, width: addWidth, height: bounds.height),
@@ -259,6 +271,10 @@ public final class FilePreviewLineNumberGutterView: NSView {
     markerGeometries(from: lineGeometriesForTesting())
   }
 
+  var pendingMarkerGeometryForTesting: FilePreviewSourceCommentMarkerGeometry? {
+    pendingMarkerGeometry(from: lineGeometriesForTesting())
+  }
+
   var markerButtonsForTesting: [NSButton] {
     markerButtons
   }
@@ -271,18 +287,25 @@ public final class FilePreviewLineNumberGutterView: NSView {
     let regions = regionsForTesting()
     switch phase {
     case .down:
+      selectionStartLine = nil
+      selectionEndLine = nil
+      markerActivationLine = nil
       if allowsSelection, regions.add.contains(point), let line = logicalLine(at: point.y) {
         selectionStartLine = line
+        selectionEndLine = line
       } else if regions.marker.contains(point), let line = logicalLine(at: point.y),
         hasMarker(covering: line)
       {
         markerActivationLine = line
       }
     case .dragged:
-      break
+      if selectionStartLine != nil {
+        selectionEndLine = regions.add.contains(point) ? logicalLine(at: point.y) : nil
+      }
     case .up:
       defer {
         selectionStartLine = nil
+        selectionEndLine = nil
         markerActivationLine = nil
       }
       if let startLine = selectionStartLine, regions.add.contains(point),
@@ -295,6 +318,7 @@ public final class FilePreviewLineNumberGutterView: NSView {
         onMarkerActivation(line)
       }
     }
+    needsDisplay = true
   }
 
   private func updateHover(at point: NSPoint) {
@@ -390,11 +414,12 @@ public final class FilePreviewLineNumberGutterView: NSView {
   }
 
   private func markerGeometries(
-    from lines: [Int: NSRect]
+    from lines: [Int: NSRect],
+    markers: [FilePreviewSourceCommentMarkerProjection]? = nil
   ) -> [FilePreviewSourceCommentMarkerGeometry] {
     let regions = regionsForTesting()
     let markerCenterX = regions.marker.midX
-    return markers.compactMap { marker in
+    return (markers ?? self.markers).compactMap { marker in
       let range = marker.lineRange
       guard range.startLine >= 1, range.endLine <= lineCount else {
         return nil
@@ -441,6 +466,27 @@ public final class FilePreviewLineNumberGutterView: NSView {
     }
   }
 
+  private func pendingMarkerGeometry(
+    from lines: [Int: NSRect]
+  ) -> FilePreviewSourceCommentMarkerGeometry? {
+    let range: ComposerSourceLineRange?
+    if let start = selectionStartLine {
+      range = selectionEndLine.flatMap {
+        try? ComposerSourceLineRange(startLine: min(start, $0), endLine: max(start, $0))
+      }
+    } else {
+      range = pendingCommentRange
+    }
+    guard let range else { return nil }
+    return markerGeometries(
+      from: lines,
+      markers: [
+        FilePreviewSourceCommentMarkerProjection(
+          id: "pending-source-comment", lineRange: range, displayLabel: "")
+      ]
+    ).first
+  }
+
   private func drawMarkers(_ geometries: [FilePreviewSourceCommentMarkerGeometry]) {
     NSColor(hex: IbudoTheme.accentHex).setFill()
     for geometry in geometries {
@@ -481,7 +527,7 @@ public final class FilePreviewLineNumberGutterView: NSView {
       }
       let label = String(lineNumber) as NSString
       let labelSize = label.size(withAttributes: attributes)
-      let x = bounds.maxX - labelSize.width - 8
+      let x = bounds.maxX - labelSize.width - 4
       label.draw(at: NSPoint(x: x, y: row.y), withAttributes: attributes)
     }
   }
@@ -626,7 +672,7 @@ public final class FilePreviewLineNumberGutterView: NSView {
   private func width(for lineCount: Int) -> CGFloat {
     let label = String(max(1, lineCount)) as NSString
     let attributes: [NSAttributedString.Key: Any] = [.font: IbudoTheme.codeFont(size: 12)]
-    return 38 + max(34, ceil(label.size(withAttributes: attributes).width + 16))
+    return 30 + max(24, ceil(label.size(withAttributes: attributes).width + 8))
   }
 
   private func configureView() {
