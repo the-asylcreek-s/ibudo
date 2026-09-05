@@ -666,7 +666,7 @@ extension RuntimeLaunchBootstrapTmuxTests {
       await runtime.waitForPendingTmuxWork()
       var provider = Self.availableProvider()
       provider.lastSeenAt = clock.now()
-      provider.staleAfter = clock.now().addingTimeInterval(0.05).timeIntervalSince1970
+      provider.staleAfter = clock.now().addingTimeInterval(5).timeIntervalSince1970
       if let extraPaneID = testCase.extraActiveWindowPaneID {
         provider.selectablePanes.append(
           TmuxPaneSnapshot(
@@ -684,9 +684,9 @@ extension RuntimeLaunchBootstrapTmuxTests {
       await runtime.commandPaletteController.waitForPendingSearchForTesting()
       XCTAssertEqual(
         Self.selectedPaletteRowID(runtime), testCase.rowID(paneID), testCase.commandName)
-      clock.advance(by: 1)
+      clock.advance(by: 6)
       XCTAssertTrue(
-        runtime.refreshTmuxIdentityHint(
+        runtime.terminalToolRuntimeCoordinator.terminalContextProviders.refreshTmuxIdentity(
           instanceID: "tmux-1",
           observedAt: clock.now(),
           for: paneID
@@ -788,15 +788,15 @@ extension RuntimeLaunchBootstrapTmuxTests {
     await runtime.waitForPendingTmuxWork()
     var provider = Self.availableProvider()
     provider.lastSeenAt = clock.now()
-    provider.staleAfter = clock.now().addingTimeInterval(0.05).timeIntervalSince1970
+    provider.staleAfter = clock.now().addingTimeInterval(5).timeIntervalSince1970
     runtime.recordTmuxTerminalContextProvider(provider, for: paneID)
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("logs")
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertEqual(Self.selectedPaletteRowID(runtime), "tmux-window:@5:\(paneID.rawValue)")
-    clock.advance(by: 1)
+    clock.advance(by: 6)
     XCTAssertTrue(
-      runtime.refreshTmuxIdentityHint(
+      runtime.terminalToolRuntimeCoordinator.terminalContextProviders.refreshTmuxIdentity(
         instanceID: "tmux-1",
         observedAt: clock.now(),
         for: paneID

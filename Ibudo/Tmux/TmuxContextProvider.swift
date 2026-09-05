@@ -16,17 +16,20 @@ struct TmuxContextProvider {
   var executableResolver: @Sendable () -> URL?
   var timeout: TimeInterval
   var staleAfter: TimeInterval
+  var identityStaleAfter: TimeInterval
 
   init(
     runner: any TmuxCommandRunning = TmuxProcessCommandRunner(),
     executableResolver: @escaping @Sendable () -> URL? = TmuxContextProvider.defaultExecutableURL,
     timeout: TimeInterval = 0.75,
-    staleAfter: TimeInterval = 10
+    staleAfter: TimeInterval = 10,
+    identityStaleAfter: TimeInterval = 30
   ) {
     self.runner = runner
     self.executableResolver = executableResolver
     self.timeout = timeout
     self.staleAfter = staleAfter
+    self.identityStaleAfter = identityStaleAfter
   }
 
   func refresh(_ request: TmuxContextRefreshRequest) async -> TmuxTerminalContextProviderSnapshot {
@@ -294,7 +297,7 @@ struct TmuxContextProvider {
   }
 
   private func isStale(_ hint: TmuxTerminalIdentityHint, now: Date) -> Bool {
-    now.timeIntervalSince(hint.observedAt) > staleAfter
+    now.timeIntervalSince(hint.observedAt) > identityStaleAfter
   }
 
   private func unavailable(

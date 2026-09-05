@@ -11,6 +11,38 @@ import XCTest
 
 @MainActor
 extension RuntimeLaunchBootstrapTmuxTests {
+  func testTmuxIdentityLivenessOutlastsSnapshotFreshness() async {
+    let observedAt = Date(timeIntervalSince1970: 1_000)
+    for age in [TimeInterval(11), 30, 31] {
+      let runner = RecordingTmuxCommandRunner()
+      await runner.setOutputs(.available(socketPath: "/private/tmp/tmux-501/default"))
+      let provider = TmuxContextProvider(runner: runner)
+      let refreshedAt = observedAt.addingTimeInterval(age)
+      var previous = Self.availableProvider()
+      previous.lastSeenAt = observedAt
+      previous.staleAfter = observedAt.addingTimeInterval(10).timeIntervalSince1970
+
+      let result = await provider.refresh(TmuxContextRefreshRequest(
+        workspaceTabID: "tab-1", paneID: "pane-1", paneKind: .terminal,
+        hint: Self.identityHint(tabID: "tab-1", paneID: "pane-1", observedAt: observedAt),
+        previousProvider: previous, now: refreshedAt
+      ))
+
+      let commands = await runner.commandSnapshot()
+      if age <= 30 {
+        XCTAssertEqual(result.status, .available)
+        XCTAssertEqual(result.activePaneCWD, "/repo")
+        XCTAssertEqual(result.lastSeenAt, refreshedAt)
+        XCTAssertEqual(result.staleAfter, refreshedAt.addingTimeInterval(10).timeIntervalSince1970)
+        XCTAssertEqual(commands.map(\.commandName), Self.tmuxRefreshCommandNames)
+      } else {
+        XCTAssertEqual(result.status, .unavailable)
+        XCTAssertEqual(result.toolContext?.displayDetails, ["tmux_stale_context"])
+        XCTAssertTrue(commands.isEmpty)
+      }
+    }
+  }
+
   func testCwdSensitiveContextDoesNotRunTmuxWithoutIdentity() async throws {
     let runner = RecordingTmuxCommandRunner()
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
@@ -808,7 +840,7 @@ extension RuntimeLaunchBootstrapTmuxTests {
       )
     )
     await staleRuntime.refreshFocusedTmuxTerminalContext(
-      now: Date(timeIntervalSinceReferenceDate: 1_020))
+      now: Date(timeIntervalSinceReferenceDate: 1_031))
     XCTAssertEqual(
       staleRuntime.terminalContextProviderSnapshot().tmuxProvider(for: stalePaneID).toolContext?
         .displayDetails,

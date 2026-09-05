@@ -6,6 +6,55 @@ import XCTest
 
 @MainActor
 extension CommandPaletteControllerTests {
+  func testSourceRefreshPreservesActionListUntilChangedActionsArePublished() async {
+    let search = PendingCommandPaletteSearch()
+    let row = Self.snippetLikeRow()
+    let controller = CommandPaletteController(
+      searchRows: { _ in [] },
+      searchRowsAsync: { query, trigger in
+        await search.sections(for: query.rawValue, trigger: trigger)
+      },
+      dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "snippet.copy")) },
+      recordUsage: { _ in }
+    )
+    controller.open(context: ActionContextSnapshot())
+    controller.updateQuery("notes")
+    let initialRequested = await search.waitUntilRequested("notes")
+    XCTAssertTrue(initialRequested)
+    await search.resolve("notes", rows: [row])
+    await controller.waitForPendingSearchForTesting()
+    controller.openActionList()
+    controller.updateActionListQuery("p")
+    controller.selectActionListRow(1)
+
+    controller.refreshResultsIfOpen()
+    XCTAssertTrue(controller.isActionListOpen)
+    let refreshRequested = await search.waitUntilRequested("notes")
+    XCTAssertTrue(refreshRequested)
+    await search.resolve("notes", rows: [row])
+    await controller.waitForPendingSearchForTesting()
+
+    XCTAssertTrue(controller.isActionListOpen)
+    XCTAssertEqual(controller.actionListQuery, "p")
+    XCTAssertEqual(controller.actionListSelectedIndex, 1)
+    XCTAssertEqual(controller.actionListActions.map(\.title), ["Paste", "Copy", "Edit"])
+
+    controller.refreshResultsIfOpen()
+    let changedRefreshRequested = await search.waitUntilRequested("notes")
+    XCTAssertTrue(changedRefreshRequested)
+    let changed = RootSearchRow(
+      id: row.id, kind: row.kind, title: row.title, subtitle: row.subtitle,
+      category: row.category, typeLabel: row.typeLabel, actionID: row.actionID,
+      shortcutLabel: row.shortcutLabel, primaryAction: row.primaryAction,
+      secondaryActions: []
+    )
+    await search.resolve("notes", rows: [changed])
+    await controller.waitForPendingSearchForTesting()
+
+    XCTAssertFalse(controller.isActionListOpen)
+    XCTAssertTrue(controller.actionListActions.isEmpty)
+  }
+
   func testAsyncSearchPublishesOnlyLatestQueryGeneration() async {
     let search = PendingCommandPaletteSearch()
     let initial = Self.row(actionID: "test.initial")

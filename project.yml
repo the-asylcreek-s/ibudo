@@ -449,6 +449,7 @@ targets:
           - FileSearchRuntimeTests+WatcherRebuild.swift
           - FilePreviewLocalServiceTests.swift
           - FilePreviewPaneViewTests.swift
+          - FilePreviewTextScrollTests.swift
           - FilePreviewRuntimeModelTests.swift
           - FileTreePanelViewTests.swift
           - FileTreePanelViewTests+Search.swift
@@ -540,6 +541,7 @@ targets:
           - RuntimeLaunchBootstrapPortsTests.swift
           - RuntimeLaunchBootstrapTmuxTests.swift
           - RuntimeLaunchBootstrapTmuxTests+ContextRefresh.swift
+          - RuntimeLaunchBootstrapTmuxTests+Panels.swift
           - RuntimeLaunchBootstrapTmuxTests+ContextRefreshCopy.swift
           - RuntimeLaunchBootstrapTmuxTests+Lifecycle.swift
           - RuntimeLaunchBootstrapTmuxTests+SelectionRouting.swift
@@ -658,6 +660,7 @@ targets:
     type: bundle.unit-test
     platform: macOS
     sources:
+      - IbudoTests/FilePreviewTextScrollTests.swift
       - path: Ibudo
         excludes:
           - Assets.xcassets
@@ -783,6 +786,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapPortsTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTmuxTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTmuxTests+ContextRefresh.swift
+      - IbudoTests/RuntimeLaunchBootstrapTmuxTests+Panels.swift
       - IbudoTests/RuntimeLaunchBootstrapTmuxTests+ContextRefreshCopy.swift
       - IbudoTests/RuntimeLaunchBootstrapTmuxTests+Lifecycle.swift
       - IbudoTests/RuntimeLaunchBootstrapTmuxTests+SelectionRouting.swift

@@ -9,6 +9,9 @@ mapping_lock_signal_status=""
 runtime_lock=""
 runtime_lock_acquiring=0
 runtime_lock_signal_status=""
+startup_lock=""
+startup_lock_acquiring=0
+startup_lock_signal_status=""
 
 tmux_get() {
   tmux display-message -p "$1" 2>/dev/null || true
@@ -147,13 +150,31 @@ release_runtime_lock() {
   runtime_lock=""
 }
 
+acquire_startup_lock() {
+  startup_lock_acquiring=1
+  if tmux wait-for -L ibudo-tmux-startup 2>/dev/null; then
+    startup_lock=ibudo-tmux-startup
+    startup_lock_acquiring=0
+    [ -z "$startup_lock_signal_status" ] || exit "$startup_lock_signal_status"
+    return 0
+  fi
+  startup_lock_acquiring=0
+  [ -z "$startup_lock_signal_status" ] || exit "$startup_lock_signal_status"
+  return 1
+}
+
 cleanup_locks() {
   release_mapping_lock
   release_runtime_lock
+  [ -z "$startup_lock" ] || tmux wait-for -U "$startup_lock" 2>/dev/null || true
 }
 
 handle_signal() {
   signal_status="$1"
+  if [ "$startup_lock_acquiring" = 1 ]; then
+    startup_lock_signal_status="$signal_status"
+    return 0
+  fi
   if [ "$mapping_lock_acquiring" = 1 ]; then
     mapping_lock_signal_status="$signal_status"
     return 0
@@ -346,7 +367,11 @@ probe_surface() {
   for hook in $required_window; do
     tmux show-hooks -gw "$hook" >/dev/null 2>&1 || return 1
   done
-  for format in socket_path pid session_id window_id pane_id pane_tty; do
+  for format in socket_path pid; do
+    format_available "$format" || return 1
+  done
+  tmux has-session 2>/dev/null || return 2
+  for format in session_id window_id pane_id pane_tty; do
     format_available "$format" || return 1
   done
   client_formats_probeable || return 1
@@ -405,6 +430,7 @@ hook_entry_available() {
 
 hook_range_available_at_base() {
   base="$(normalized_hook_base "$1")"
+  hook_entry_available global session-created "$base" || return 1
   hook_entry_available global client-attached "$base" || return 1
   hook_entry_available global client-active "$((base + 1))" || return 1
   hook_entry_available global client-session-changed "$((base + 2))" || return 1
@@ -430,6 +456,7 @@ unset_plugin_hook() {
 
 uninstall_hooks_at_base() {
   base="$(normalized_hook_base "$1")"
+  unset_plugin_hook global session-created "$base"
   unset_plugin_hook global client-attached "$base"
   unset_plugin_hook global client-active "$((base + 1))"
   unset_plugin_hook global client-session-changed "$((base + 2))"
@@ -453,6 +480,7 @@ uninstall_hooks() {
 
 cleanup_runtime() {
   acquire_runtime_lock || return 0
+  option_unset "@ibudo-tmux-startup-token"
   option_set "@ibudo-tmux-runtime-state" inactive
   if [ -n "${IBUDO_TMUX_RUNTIME_LOCK_READY_FILE:-}" ]; then
     printf '%s\n' "$runtime_lock" >"$IBUDO_TMUX_RUNTIME_LOCK_READY_FILE"
@@ -481,6 +509,19 @@ activate_runtime() {
   acquire_runtime_lock || return 1
   option_set "@ibudo-tmux-runtime-state" active
   release_runtime_lock
+}
+
+defer_load_until_session() {
+  base="$(normalized_hook_base "$(option_get "@ibudo-tmux-hook-index-base")")"
+  startup_token="$(new_epoch startup)"
+  option_set "@ibudo-tmux-startup-token" "$startup_token"
+  deferred_load="IBUDO_TMUX_LOAD_MARKER='$(load_marker complete)' '$plugin_root/ibudo.tmux' __startup '$startup_token'"
+  tmux set-hook -g "session-created[$base]" "run-shell -b \"$deferred_load\"" 2>/dev/null || return 1
+  option_set "@ibudo-tmux-installed-hook-index-base" "$base"
+  option_set "@ibudo-tmux-diagnostic" "awaiting-session"
+  if tmux has-session 2>/dev/null; then
+    tmux run-shell -b "$deferred_load" 2>/dev/null || return 1
+  fi
 }
 
 install_hooks() {
@@ -805,6 +846,17 @@ bootstrap() {
 }
 
 case "${1:-load}" in
+  bootstrap|__seed) ;;
+  *)
+    acquire_startup_lock || exit 0
+    if [ "${1:-load}" = __startup ]; then
+      [ -n "${2:-}" ] && [ "$(option_get "@ibudo-tmux-startup-token")" = "$2" ] || exit 0
+    fi
+    option_unset "@ibudo-tmux-startup-token"
+    ;;
+esac
+
+case "${1:-load}" in
   bootstrap)
     option_default "@ibudo-tmux-enabled" "on"
     option_default "@ibudo-tmux-heartbeat-seconds" "10"
@@ -871,6 +923,10 @@ case "${1:-load}" in
         exit 0
       fi
     else
+      probe_status=$?
+      if [ "$probe_status" = 2 ] && defer_load_until_session; then
+        exit 0
+      fi
       cleanup_runtime
       option_set "@ibudo-tmux-diagnostic" "unsupported-tmux-surface"
       option_set "@ibudo-tmux-load-complete" "$(load_marker unsupported)"

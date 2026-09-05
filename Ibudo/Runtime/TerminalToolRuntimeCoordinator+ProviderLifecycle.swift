@@ -293,11 +293,13 @@ extension TerminalToolRuntimeCoordinator {
     observedAt: Date,
     for paneID: PaneContentID
   ) -> Bool {
-    terminalContextProviders.refreshTmuxIdentity(
+    guard terminalContextProviders.refreshTmuxIdentity(
       instanceID: instanceID,
       observedAt: observedAt,
       for: paneID
-    )
+    ) else { return false }
+    scheduleTmuxContextRefreshIfNeeded(for: paneID, refreshEvenIfAvailable: true)
+    return true
   }
 
   func unregisterTmuxIdentityHint(instanceID: String, for paneID: PaneContentID) -> Bool {

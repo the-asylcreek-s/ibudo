@@ -244,10 +244,10 @@ public struct FilePreviewPaneView: View {
           sourceLocation: textPresentation.sourceLocation,
           dispatch: dispatchRequest
         ) {
-          FilePreviewTextView(content: content, wrapsLines: wrapsTextLines)
+          FilePreviewTextView(content: content, wrapsLines: wrapsTextLines, filePath: path)
         }
       } else {
-        FilePreviewTextView(content: content, wrapsLines: wrapsTextLines)
+        FilePreviewTextView(content: content, wrapsLines: wrapsTextLines, filePath: path)
       }
     case .image(let content):
       FilePreviewImageView(content: content)

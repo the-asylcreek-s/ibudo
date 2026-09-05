@@ -1,7 +1,8 @@
 import Foundation
 import IbudoCore
-@testable import IbudoServices
 import Testing
+
+@testable import IbudoServices
 
 @Suite("FileWatchCoalescerSwiftPMTests")
 struct FileWatchCoalescerSwiftPMTests {
@@ -18,8 +19,10 @@ struct FileWatchCoalescerSwiftPMTests {
     )
     let key = try Self.treeKey(directoryPath: "/tmp/root")
 
-    await coalescer.submit(key: key, event: try Self.event(path: "/tmp/root/a.txt"))
-    await coalescer.submit(key: key, event: try Self.event(path: "/tmp/root/b.txt"))
+    let first = try Self.event(path: "/tmp/root/a.txt")
+    let latest = try Self.event(path: "/tmp/root/b.txt")
+    #expect(await coalescer.submit(key: key, event: first) == nil)
+    #expect(await coalescer.submit(key: key, event: latest) == first)
 
     #expect(await recorder.records.isEmpty)
     await scheduler.advance()
@@ -51,10 +54,11 @@ struct FileWatchCoalescerSwiftPMTests {
     await scheduler.advance()
     await coalescer.drain(key)
 
-    #expect(await recorder.records.map(\.event.changedPaths) == [
-      ["/tmp/root/b.txt"],
-      ["/tmp/root/c.txt"],
-    ])
+    #expect(
+      await recorder.records.map(\.event.changedPaths) == [
+        ["/tmp/root/b.txt"],
+        ["/tmp/root/c.txt"],
+      ])
   }
 
   @Test
@@ -73,18 +77,21 @@ struct FileWatchCoalescerSwiftPMTests {
     await coalescer.submit(key: key, event: try Self.event(path: "/tmp/root/a.txt"))
     await scheduler.advance()
     await gate.waitForRecordCount(1)
-    await coalescer.submit(key: key, event: try Self.event(path: "/tmp/root/b.txt"))
-    await coalescer.submit(key: key, event: try Self.event(path: "/tmp/root/c.txt"))
+    let pending = try Self.event(path: "/tmp/root/b.txt")
+    let latest = try Self.event(path: "/tmp/root/c.txt")
+    #expect(await coalescer.submit(key: key, event: pending) == nil)
+    #expect(await coalescer.submit(key: key, event: latest) == pending)
 
     #expect(await gate.records.map(\.event.changedPaths) == [["/tmp/root/a.txt"]])
     await gate.releaseOne()
     await scheduler.advance()
     await coalescer.drain(key)
 
-    #expect(await gate.records.map(\.event.changedPaths) == [
-      ["/tmp/root/a.txt"],
-      ["/tmp/root/c.txt"],
-    ])
+    #expect(
+      await gate.records.map(\.event.changedPaths) == [
+        ["/tmp/root/a.txt"],
+        ["/tmp/root/c.txt"],
+      ])
   }
 
   @Test
@@ -101,8 +108,11 @@ struct FileWatchCoalescerSwiftPMTests {
     let first = try Self.treeKey(directoryPath: "/tmp/root")
     let second = try Self.treeKey(directoryPath: "/tmp/root/sub")
 
-    await coalescer.submit(key: first, event: try Self.event(path: "/tmp/root/a.txt"))
-    await coalescer.submit(key: second, event: try Self.event(path: "/tmp/root/sub/b.txt"))
+    #expect(
+      await coalescer.submit(key: first, event: try Self.event(path: "/tmp/root/a.txt")) == nil)
+    #expect(
+      await coalescer.submit(key: second, event: try Self.event(path: "/tmp/root/sub/b.txt")) == nil
+    )
     await scheduler.advance()
     await coalescer.drain(first)
     await coalescer.drain(second)
@@ -111,14 +121,15 @@ struct FileWatchCoalescerSwiftPMTests {
   }
 
   private static func treeKey(directoryPath: String) throws -> FileWatchRefreshKey {
-    try .treeDirectory(FileWatchTreeRefreshKey(
-      workspaceID: WorkspaceID("workspace"),
-      workspaceTabID: WorkspaceTabID("tab"),
-      panelMode: .files,
-      rootPath: "/tmp/root",
-      directoryPath: directoryPath,
-      sourcePaneContentID: PaneContentID("pane")
-    ))
+    try .treeDirectory(
+      FileWatchTreeRefreshKey(
+        workspaceID: WorkspaceID("workspace"),
+        workspaceTabID: WorkspaceTabID("tab"),
+        panelMode: .files,
+        rootPath: "/tmp/root",
+        directoryPath: directoryPath,
+        sourcePaneContentID: PaneContentID("pane")
+      ))
   }
 
   private static func event(path: String) throws -> LocalFileWatchEvent {

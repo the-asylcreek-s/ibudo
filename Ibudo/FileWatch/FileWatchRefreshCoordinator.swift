@@ -180,6 +180,10 @@ final class FileWatchRefreshCoordinator {
   }
 
   #if DEBUG
+    var retainedTreeEventCountForTests: Int {
+      pendingTreeEventRefreshCounts.count + consumedTreeEvents.count
+    }
+
     var pendingDrainKeyCountForTests: Int {
       pendingDrainGenerations.count
     }
@@ -505,7 +509,11 @@ final class FileWatchRefreshCoordinator {
         coalescedCount: coalescedCount
       )
     }
-    await coalescer.submit(key: key, event: event)
+    if let supersededEvent = await coalescer.submit(key: key, event: event),
+      case .treeDirectory = key
+    {
+      finishTreeEventRefresh(supersededEvent)
+    }
   }
 
   private func refresh(_ key: FileWatchRefreshKey, event: LocalFileWatchEvent) async {

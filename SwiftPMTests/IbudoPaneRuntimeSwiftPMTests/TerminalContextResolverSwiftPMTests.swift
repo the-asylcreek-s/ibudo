@@ -358,7 +358,7 @@ struct TerminalContextResolverSwiftPMTests {
     expectEqual(providers.generation, generation)
   }
 
-  @Test func testRecordingTmuxFreshnessRewriteAdvancesGeneration() {
+  @Test func testRecordingTmuxFreshnessRewritePreservesGenerationAndUpdatesTimestamps() {
     var providers = TerminalContextProviderStore()
     providers.recordTmuxProvider(
       TmuxTerminalContextProviderSnapshot(
@@ -387,7 +387,79 @@ struct TerminalContextResolverSwiftPMTests {
       for: "pane-1"
     )
 
-    #expect(providers.generation != generation)
+    expectEqual(providers.generation, generation)
+    let refreshed = providers.snapshot().tmuxProvider(for: "pane-1")
+    expectEqual(refreshed.lastSeenAt, now.addingTimeInterval(1))
+    expectEqual(refreshed.staleAfter, now.addingTimeInterval(16).timeIntervalSince1970)
+  }
+
+  @Test func testTmuxRenewalAfterDeadlineRestoresContextWithoutAdvancingGeneration() {
+    var providers = TerminalContextProviderStore()
+    var provider = TmuxTerminalContextProviderSnapshot(
+      status: .available,
+      activePaneCWD: "/tmux",
+      lastSeenAt: now,
+      staleAfter: now.addingTimeInterval(10).timeIntervalSince1970
+    )
+    providers.recordTmuxProvider(provider, for: "pane-1")
+    let generation = providers.generation
+    let refreshedAt = now.addingTimeInterval(11)
+    let pane = terminalPane(id: "pane-1", requestedCWD: "/requested", reportedCWD: "/shell")
+    let expired = TerminalContextResolver.resolve(
+      pane: pane, workspaceID: "workspace-1", workspaceTabID: "tab-1",
+      providers: providers.snapshot(), now: refreshedAt
+    )
+    expectEqual(expired.tmux.status, .stale)
+    expectEqual(expired.cwdSource, .shellReported)
+
+    provider.lastSeenAt = refreshedAt
+    provider.staleAfter = refreshedAt.addingTimeInterval(10).timeIntervalSince1970
+    providers.recordTmuxProvider(provider, for: "pane-1")
+
+    let renewed = TerminalContextResolver.resolve(
+      pane: pane, workspaceID: "workspace-1", workspaceTabID: "tab-1",
+      providers: providers.snapshot(), now: refreshedAt
+    )
+    expectEqual(providers.generation, generation)
+    expectEqual(renewed.tmux.status, .available)
+    expectEqual(renewed.cwdSource, .tmuxActivePane)
+    expectEqual(renewed.localCWD, "/tmux")
+    expectEqual(renewed.tmux.lastSeenAt, refreshedAt)
+  }
+
+  @Test func testTmuxContextChangesAndRecordedStatusRevivalAdvanceGeneration() {
+    var providers = TerminalContextProviderStore()
+    var provider = TmuxTerminalContextProviderSnapshot(
+      status: .available,
+      activePaneID: "%1",
+      activePaneCWD: "/tmux",
+      lastSeenAt: now,
+      staleAfter: now.addingTimeInterval(10).timeIntervalSince1970
+    )
+    providers.recordTmuxProvider(provider, for: "pane-1")
+    var generation = providers.generation
+
+    provider.activePaneCWD = "/changed"
+    providers.recordTmuxProvider(provider, for: "pane-1")
+    expectEqual(providers.generation, generation + 1)
+    generation = providers.generation
+
+    provider.activePaneID = "%2"
+    providers.recordTmuxProvider(provider, for: "pane-1")
+    expectEqual(providers.generation, generation + 1)
+    generation = providers.generation
+
+    provider.capabilities = [.reportLocalCWD]
+    providers.recordTmuxProvider(provider, for: "pane-1")
+    expectEqual(providers.generation, generation + 1)
+    generation = providers.generation
+
+    for providerStatus in [TerminalContextProviderStatus.stale, .available, .unavailable, .available] {
+      provider.status = providerStatus
+      providers.recordTmuxProvider(provider, for: "pane-1")
+      expectEqual(providers.generation, generation + 1)
+      generation = providers.generation
+    }
   }
 
   @Test func testRemoveRecordedProvidersRemovesTmuxAndNvimForPane() {

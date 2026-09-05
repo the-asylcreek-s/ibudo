@@ -54,7 +54,13 @@ private func commandPaletteSelectionIndex(
 @Observable
 public final class CommandPaletteController {
   public private(set) var isOpen = false
-  public var query = ""
+  public var query = "" {
+    didSet {
+      if RootSearchQuery(query).normalized != RootSearchQuery(oldValue).normalized {
+        closeActionList()
+      }
+    }
+  }
   public private(set) var selectedIndex = 0 {
     didSet { syncRenderModel() }
   }
@@ -63,6 +69,7 @@ public final class CommandPaletteController {
     didSet {
       indexedResults = CommandPaletteIndexedResults(sections: results.sections)
       syncRenderModel()
+      validateActionList()
     }
   }
   public private(set) var feedback: String? {
@@ -304,20 +311,14 @@ public final class CommandPaletteController {
     }
   }
 
-  public func refreshResultsIfOpen() {
-    guard isOpen else {
-      return
-    }
-    closeActionList()
-    refresh(trigger: .sourceRefresh)
-  }
-
   public func refreshResultsIfOpen(replacingContext context: ActionContextSnapshot) {
     guard isOpen else {
       return
     }
+    if openedContext != context {
+      closeActionList()
+    }
     openedContext = context
-    closeActionList()
     refresh(trigger: .sourceRefresh)
   }
 
@@ -330,7 +331,6 @@ public final class CommandPaletteController {
       return
     }
     selectedIndex = 0
-    closeActionList()
     refresh(trigger: .input)
   }
 

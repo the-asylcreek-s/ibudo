@@ -29,7 +29,8 @@ public actor ManualFileWatchScheduler: FileWatchCoalescerScheduler {
 
   public init() {}
 
-  public func schedule(after duration: Duration, _ operation: @escaping @Sendable () async -> Void) {
+  public func schedule(after duration: Duration, _ operation: @escaping @Sendable () async -> Void)
+  {
     operations.append(operation)
     let waiters = waiters
     self.waiters.removeAll()
@@ -78,16 +79,21 @@ public actor FileWatchCoalescer {
     self.refresh = refresh
   }
 
-  public func submit(key: FileWatchRefreshKey, event: LocalFileWatchEvent) async {
+  @discardableResult
+  public func submit(key: FileWatchRefreshKey, event: LocalFileWatchEvent) async
+    -> LocalFileWatchEvent?
+  {
     var state = states[key] ?? KeyState()
+    let supersededEvent = state.latestEvent
     state.latestEvent = event
     states[key] = state
 
     if state.refreshing || state.scheduled {
-      return
+      return supersededEvent
     }
 
     await schedule(key)
+    return supersededEvent
   }
 
   public func drain(_ key: FileWatchRefreshKey) async {

@@ -185,6 +185,7 @@ ruby -e '
     seed_runtime_lock < seed_runtime_gate && seed_runtime_gate < seed_publish
 ' "$plugin" "$sync_script" "$recovery_script" "$unregister_script"
 
+sh "$repo_root/scripts/ibudo-tmux-startup-smoke.sh"
 start_control_server
 
 IBUDO_SOCKET_PATH="$socket_path" \
@@ -4378,6 +4379,7 @@ FAKE_TMUX
   fi
 }
 
+run_unsupported_format_case session_id
 run_unsupported_format_case client_tty
 run_unsupported_format_case hook_client
 

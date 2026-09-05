@@ -139,7 +139,10 @@ extension TerminalToolRuntimeCoordinator {
     }
   }
 
-  func scheduleTmuxContextRefreshIfNeeded(for paneID: PaneContentID) {
+  func scheduleTmuxContextRefreshIfNeeded(
+    for paneID: PaneContentID,
+    refreshEvenIfAvailable: Bool = false
+  ) {
     guard currentPaneKind(for: paneID) == .terminal else {
       return
     }
@@ -148,7 +151,7 @@ extension TerminalToolRuntimeCoordinator {
     }
     let provider = currentTmuxProvider(for: paneID, now: tmuxNow())
     guard
-      provider.status == .notRegistered || provider.status == .stale
+      refreshEvenIfAvailable || provider.status == .notRegistered || provider.status == .stale
         || provider.status == .unavailable
     else {
       return

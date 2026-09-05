@@ -151,10 +151,14 @@ private struct FilePreviewTextLineIndex: Equatable {
 public struct FilePreviewTextView: View {
   public let content: FilePreviewTextContent
   public let wrapsLines: Bool
+  public let filePath: String?
 
-  public init(content: FilePreviewTextContent, wrapsLines: Bool = false) {
+  public init(
+    content: FilePreviewTextContent, wrapsLines: Bool = false, filePath: String? = nil
+  ) {
     self.content = content
     self.wrapsLines = wrapsLines
+    self.filePath = filePath
   }
 
   public var body: some View {
@@ -167,7 +171,7 @@ public struct FilePreviewTextView: View {
           .padding(.vertical, 6)
       }
 
-      FilePreviewTextHost(content: content, wrapsLines: wrapsLines)
+      FilePreviewTextHost(content: content, wrapsLines: wrapsLines, filePath: filePath)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -180,24 +184,29 @@ public struct FilePreviewTextHost: NSViewRepresentable {
 
   public let content: FilePreviewTextContent
   public let wrapsLines: Bool
+  public let filePath: String?
   private static let textPadding = NSSize(width: 10, height: 10)
 
-  public init(content: FilePreviewTextContent, wrapsLines: Bool = false) {
+  public init(
+    content: FilePreviewTextContent, wrapsLines: Bool = false, filePath: String? = nil
+  ) {
     self.content = content
     self.wrapsLines = wrapsLines
+    self.filePath = filePath
   }
 
   public func makeNSView(context: Context) -> FilePreviewTextContainerView {
-    Self.makeContainer(content: content, wrapsLines: wrapsLines)
+    Self.makeContainer(content: content, wrapsLines: wrapsLines, filePath: filePath)
   }
 
   public func updateNSView(_ container: FilePreviewTextContainerView, context: Context) {
-    Self.update(container, content: content, wrapsLines: wrapsLines)
+    Self.update(container, content: content, wrapsLines: wrapsLines, filePath: filePath)
   }
 
   public static func makeContainer(
     content: FilePreviewTextContent,
-    wrapsLines: Bool = false
+    wrapsLines: Bool = false,
+    filePath: String? = nil
   ) -> FilePreviewTextContainerView {
     let scrollView = FilePreviewTextScrollView()
     scrollView.borderType = .noBorder
@@ -214,7 +223,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     let container = FilePreviewTextContainerView(
       gutterView: FilePreviewLineNumberGutterView(), scrollView: scrollView)
     container.gutterView.attach(scrollView: scrollView, textView: textView)
-    update(container, content: content, wrapsLines: wrapsLines)
+    update(container, content: content, wrapsLines: wrapsLines, filePath: filePath)
 
     return container
   }
@@ -222,13 +231,17 @@ public struct FilePreviewTextHost: NSViewRepresentable {
   public static func update(
     _ container: FilePreviewTextContainerView,
     content: FilePreviewTextContent,
-    wrapsLines: Bool = false
+    wrapsLines: Bool = false,
+    filePath: String? = nil
   ) {
     let scrollView = container.scrollView
     guard let textView = scrollView.documentView as? NSTextView else {
       return
     }
 
+    let fileChanged = container.filePath != filePath
+    let scrollOrigin = fileChanged ? NSPoint.zero : scrollView.contentView.bounds.origin
+    container.filePath = filePath
     scrollView.content = content
     container.content = content
     let wrappingChanged = container.wrapsLines != wrapsLines
@@ -243,10 +256,13 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     container.gutterView.update(content: content)
     size(textView, in: scrollView, content: content)
     container.needsLayout = true
-    if textChanged {
-      scrollToTopLeading(scrollView)
-    } else if wrappingChanged && wrapsLines {
-      clearHorizontalOffset(scrollView)
+    if textChanged || fileChanged || wrappingChanged {
+      container.layoutSubtreeIfNeeded()
+      let origin = NSPoint(x: wrapsLines ? 0 : scrollOrigin.x, y: scrollOrigin.y)
+      let clipView = scrollView.contentView
+      let bounds = NSRect(origin: origin, size: clipView.bounds.size)
+      clipView.scroll(to: clipView.constrainBoundsRect(bounds).origin)
+      scrollView.reflectScrolledClipView(clipView)
     }
   }
 
@@ -352,24 +368,6 @@ public struct FilePreviewTextHost: NSViewRepresentable {
       textView.frame = NSRect(origin: .zero, size: size)
     }
   }
-
-  private static func scrollToTopLeading(_ scrollView: NSScrollView) {
-    let y: CGFloat
-    if let documentView = scrollView.documentView, !documentView.isFlipped {
-      y = max(0, documentView.bounds.height - scrollView.contentSize.height)
-    } else {
-      y = 0
-    }
-
-    scrollView.contentView.scroll(to: NSPoint(x: 0, y: y))
-    scrollView.reflectScrolledClipView(scrollView.contentView)
-  }
-
-  private static func clearHorizontalOffset(_ scrollView: NSScrollView) {
-    let origin = scrollView.contentView.bounds.origin
-    scrollView.contentView.scroll(to: NSPoint(x: 0, y: origin.y))
-    scrollView.reflectScrolledClipView(scrollView.contentView)
-  }
 }
 
 private final class FilePreviewTextContentView: NSTextView, PaneOwnedTextInputResponder {}
@@ -379,6 +377,7 @@ public final class FilePreviewTextContainerView: NSView {
   public let scrollView: FilePreviewTextScrollView
   fileprivate var content: FilePreviewTextContent?
   fileprivate var wrapsLines = false
+  fileprivate var filePath: String?
 
   public init(gutterView: FilePreviewLineNumberGutterView, scrollView: FilePreviewTextScrollView) {
     self.gutterView = gutterView

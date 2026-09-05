@@ -6,17 +6,20 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
   let operationQueue: GitOperationQueue
   let diagnostics: GitDiagnostics?
   let timeout: TimeInterval
+  let commitTimeout: TimeInterval
 
   public init(
     commandRunner: GitCommandRunning = GitProcessCommandRunner(),
     operationQueue: GitOperationQueue,
     diagnostics: GitDiagnostics? = nil,
-    timeout: TimeInterval = 5
+    timeout: TimeInterval = 5,
+    commitTimeout: TimeInterval = 300
   ) {
     self.commandRunner = commandRunner
     self.operationQueue = operationQueue
     self.diagnostics = diagnostics
     self.timeout = timeout
+    self.commitTimeout = commitTimeout
   }
 
   public func stageFile(
@@ -169,6 +172,7 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
       retrySuitability: .notRetryable
     )
 
+    let timeout = family == .commit ? commitTimeout : self.timeout
     return try await operationQueue.enqueue(request) {
       [commandRunner, diagnostics, timeout] context in
       let commandRequest = GitCommandRequest(

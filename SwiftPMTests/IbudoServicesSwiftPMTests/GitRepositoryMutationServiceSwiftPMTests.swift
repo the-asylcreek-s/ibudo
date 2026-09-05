@@ -6,6 +6,30 @@ import Testing
 @Suite("GitRepositoryMutationServiceSwiftPMTests")
 struct GitRepositoryMutationServiceSwiftPMTests {
   @Test
+  func commitAllowsHooksLongerThanIndexMutationTimeout() async throws {
+    let repo = try MutationTemporaryGitRepository()
+    defer { try? repo.remove() }
+    try repo.write("tracked.txt", "commit with hook\n")
+    try repo.git(["add", "tracked.txt"])
+    try repo.write(".git/hooks/pre-commit", "#!/bin/sh\nsleep 6\n")
+    try FileManager.default.setAttributes(
+      [.posixPermissions: 0o700],
+      ofItemAtPath: repo.root.appendingPathComponent(".git/hooks/pre-commit").path
+    )
+    let service = GitRepositoryMutationService(operationQueue: GitOperationQueue())
+
+    _ = try await service.commit(
+      repoRoot: repo.root.path,
+      message: "Commit after hook",
+      operationID: GitOperationID("slow-hook")
+    )
+
+    #expect(try repo.gitString(["log", "-1", "--format=%s"]).trimmingCharacters(in: .newlines)
+      == "Commit after hook")
+    #expect(try repo.cachedNames().isEmpty)
+  }
+
+  @Test
   func stageAndUnstageFilesMutateAllSelectedPathsInOneRequest() async throws {
     let repo = try MutationTemporaryGitRepository()
     defer { try? repo.remove() }
