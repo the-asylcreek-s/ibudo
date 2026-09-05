@@ -479,7 +479,7 @@ final class FilePreviewPaneViewTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(textView?.frame.height ?? 0, scrollView.contentSize.height)
   }
 
-  func testTextPreviewResetsScrollPositionWhenContentChanges() {
+  func testTextPreviewClampsScrollPositionWhenContentFitsViewport() {
     let longLine = String(repeating: "wide ", count: 200)
     let longText = (1...200).map { "\($0) \(longLine)" }.joined(separator: "\n")
     let container = FilePreviewTextHost.makeContainer(

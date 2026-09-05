@@ -13,7 +13,8 @@ public struct FilePreviewImageContent {
 
 public struct FilePreviewImageView: View {
   public let content: FilePreviewImageContent
-  @State private var zoom = 1.0
+  @State private var zoom: CGFloat?
+  @State private var viewportSize = CGSize.zero
   @State private var committedPan = CGSize.zero
   @GestureState private var activePan = CGSize.zero
 
@@ -25,10 +26,11 @@ public struct FilePreviewImageView: View {
     VStack(spacing: 0) {
       HStack(spacing: 8) {
         Button("Actual") { setZoom(1) }
-        Button("-") { setZoom(max(0.25, zoom - 0.25)) }
-        Button("+") { setZoom(min(4, zoom + 0.25)) }
+        Button("-") { setZoom(max(min(0.25, fitScale * 0.25), displayScale / 1.25)) }
+        Button("+") { setZoom(min(max(4, fitScale * 4), displayScale * 1.25)) }
         Button("Reset") {
-          setZoom(1)
+          zoom = nil
+          committedPan = .zero
         }
         Spacer(minLength: 0)
       }
@@ -41,10 +43,11 @@ public struct FilePreviewImageView: View {
           if let image = content.image {
             Image(nsImage: image)
               .resizable()
-              .scaledToFit()
-              .frame(width: proxy.size.width, height: proxy.size.height)
-              .scaleEffect(zoom)
-              .offset(currentPan)
+              .frame(
+                width: image.size.width * displayScale,
+                height: image.size.height * displayScale
+              )
+              .offset(canPan ? currentPan : .zero)
           } else {
             Text(content.displayName)
               .font(AppChromeStyle.bodyFont(size: 12))
@@ -52,17 +55,22 @@ public struct FilePreviewImageView: View {
               .frame(width: proxy.size.width, height: proxy.size.height)
           }
         }
+        .onGeometryChange(for: CGSize.self) {
+          $0.size
+        } action: {
+          viewportSize = $0
+        }
         .contentShape(Rectangle())
         .gesture(
           DragGesture()
             .updating($activePan) { value, state, _ in
-              guard zoom > 1 else {
+              guard canPan else {
                 return
               }
               state = value.translation
             }
             .onEnded { value in
-              guard zoom > 1 else {
+              guard canPan else {
                 committedPan = .zero
                 return
               }
@@ -77,9 +85,22 @@ public struct FilePreviewImageView: View {
     committedPan + activePan
   }
 
-  private func setZoom(_ nextZoom: Double) {
+  private var fitScale: CGFloat {
+    guard let size = content.image?.size, size.width > 0, size.height > 0,
+      viewportSize.width > 0, viewportSize.height > 0
+    else { return 1 }
+    return min(viewportSize.width / size.width, viewportSize.height / size.height)
+  }
+
+  private var displayScale: CGFloat { zoom ?? fitScale }
+
+  private var canPan: Bool {
+    displayScale > fitScale
+  }
+
+  private func setZoom(_ nextZoom: CGFloat) {
     zoom = nextZoom
-    if nextZoom <= 1 {
+    if nextZoom <= fitScale {
       committedPan = .zero
     }
   }

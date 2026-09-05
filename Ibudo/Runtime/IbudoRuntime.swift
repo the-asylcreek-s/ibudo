@@ -304,6 +304,7 @@ final class IbudoRuntime {
       localControlRuntimeIdentity: localControlRuntimeIdentity, workspaceStore: workspaceStore,
       terminalContextProviderStore: terminalContextProviderStore,
       tmuxIdentityRegistry: tmuxIdentityRegistry, tmuxContextProvider: tmuxContextProvider,
+      terminalMetadataCoordinator: terminalMetadataCoordinator,
       tmuxNow: tmuxNow, tmuxProviderRefreshWait: tmuxProviderRefreshWait,
       focusPane: terminalReference.focusPane,
       scheduleFileTreeReconcile: terminalReference.scheduleFileTreeReconcile,
@@ -403,6 +404,7 @@ extension IbudoRuntime {
   }
 
   func reconcileFileTreeRuntimes() async {
+    await terminalToolRuntimeCoordinator.preparePanelContext()
     await filesRuntimeCoordinator.reconcileFileTreeRuntimes(
       currentActionContext: { [weak self] in self?.currentActionContextSnapshot() },
       paneOwner: { [weak self] paneID in self?.paneOwner(for: paneID) }
@@ -440,13 +442,18 @@ extension IbudoRuntime {
   }
 
   func scheduleFileTreeRuntimeReconcile() {
-    filesRuntimeCoordinator.scheduleFileTreeRuntimeReconcile(
-      currentActionContext: { [weak self] in self?.currentActionContextSnapshot() },
-      paneOwner: { [weak self] paneID in self?.paneOwner(for: paneID) }
-    )
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      await terminalToolRuntimeCoordinator.preparePanelContext()
+      filesRuntimeCoordinator.scheduleFileTreeRuntimeReconcile(
+        currentActionContext: { [weak self] in self?.currentActionContextSnapshot() },
+        paneOwner: { [weak self] paneID in self?.paneOwner(for: paneID) }
+      )
+    }
   }
 
   func reconcileGitFocusedRepoRuntime() async {
+    await terminalToolRuntimeCoordinator.preparePanelContext()
     await gitRuntimeCoordinator.reconcileFocusedRepoRuntime(
       context: currentActionContextSnapshot()
     )

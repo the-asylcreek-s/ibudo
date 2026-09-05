@@ -35,7 +35,7 @@ tmux_get() {
 refresh_client_route() {
   target_client="$1"
   [ -n "$target_client" ] || return 0
-  client_route="$(tmux list-clients -F '#{client_name}|#{client_tty}|#{session_id}|#{window_id}|#{pane_id}|#{pane_tty}' 2>/dev/null |
+  client_route="$(tmux list-clients -f '#{==:#{client_control_mode},0}' -F '#{client_name}|#{client_tty}|#{session_id}|#{window_id}|#{pane_id}|#{pane_tty}' 2>/dev/null |
     awk -F'|' -v name="$target_client" '$1 == name { found += 1; route = $0 } END { if (found == 1) print route }')"
   [ -n "$client_route" ] || return 0
   routed_client_tty="$(printf '%s\n' "$client_route" | awk -F'|' '{ print $2 }')"
@@ -318,7 +318,7 @@ mapped_stored_target_proof() {
   [ -n "$target_value" ] || return 1
   matches="$(tmux show-options -g 2>/dev/null |
     awk -v suffix="$suffix" -v target="$target_value" '
-      $1 ~ /^@ibudo-tmux-client-/ && $1 ~ ("-" suffix "$") && $2 == target {
+      $1 ~ /^@ibudo-tmux-client-/ && $1 ~ ("-" suffix "$") && ($2 == target || $2 == "\"" target "\"") {
         key = $1
         sub(/^@ibudo-tmux-client-/, "", key)
         sub("-" suffix "$", "", key)
@@ -373,7 +373,7 @@ try_auto_bootstrap_seed() {
     update) ;;
     *) return 1 ;;
   esac
-  client_count="$(tmux list-clients -F '#{client_name}' 2>/dev/null | awk 'NF { count += 1 } END { print count + 0 }')"
+  client_count="$(tmux list-clients -f '#{==:#{client_control_mode},0}' -F '#{client_name}' 2>/dev/null | awk 'NF { count += 1 } END { print count + 0 }')"
   if [ "$action" = update ] && [ "$hook_scope" = client ] && [ "$client_count" -gt 1 ]; then
     [ "${IBUDO_TMUX_CURRENT_IDENTITY:-}" = 1 ] || return 1
   fi
@@ -605,6 +605,11 @@ else
   [ -n "$window_id" ] || window_id="$stored_window_id"
   [ -n "$pane_id" ] || pane_id="$stored_pane_id"
   [ -n "$pane_tty" ] || pane_tty="$stored_pane_tty"
+  case "$hook_scope" in
+    pane|window|session)
+      refresh_client_route "$stored_client_name"
+      ;;
+  esac
 fi
 
 [ -n "$ibudo_socket" ] || exit 0

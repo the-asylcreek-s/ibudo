@@ -204,6 +204,90 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
     XCTAssertEqual(harness.treeConsumptions.rootPaths(), ["/workspace"])
   }
 
+  func testCoalescedEventStormReleasesSupersededEventsBeforeAndAfterRefresh() async throws {
+    let scheduler = ManualFileWatchScheduler()
+    let harness = FileWatchCoordinatorHarness(scheduler: scheduler)
+    await harness.watchFilesPanel(try fileTreePanel(rootPath: "/workspace"))
+    await harness.events.removeAll()
+    let scopes = await harness.watcher.startedScopes()
+    let scope = try XCTUnwrap(scopes.last)
+
+    for index in 0..<1_000 {
+      try await harness.watcher.emit(
+        .changed, changedPaths: ["/workspace/file-\(index)"], scope: scope)
+    }
+    try await harness.flushWatcherEvents(scope: scope, eventCount: 1_000)
+
+    XCTAssertEqual(harness.coordinator.retainedTreeEventCountForTests, 1)
+    await scheduler.advance()
+    await harness.coordinator.drain()
+
+    let refreshes = await harness.events.values()
+    XCTAssertEqual(refreshes, ["tree:/workspace"])
+    XCTAssertEqual(harness.treeConsumptions.kinds(), [.changed])
+    XCTAssertEqual(harness.coordinator.retainedTreeEventCountForTests, 0)
+    harness.coordinator.stop()
+  }
+
+  func testPartiallySupersededRescanRetainsOtherDirectoryRefreshAndConsumesOnce() async throws {
+    let scheduler = ManualFileWatchScheduler()
+    let harness = FileWatchCoordinatorHarness(scheduler: scheduler)
+    await harness.watchFilesPanel(
+      try fileTreePanel(
+        rootPath: "/workspace",
+        loadedDirectories: ["/workspace", "/workspace/Sources"],
+        expandedEntryIDs: ["Sources"]
+      ))
+    await harness.events.removeAll()
+    let scopes = await harness.watcher.startedScopes()
+    let scope = try XCTUnwrap(scopes.last)
+
+    try await harness.watcher.emit(.rescan, changedPaths: ["/workspace"], scope: scope)
+    try await harness.watcher.emit(.changed, changedPaths: ["/workspace/file"], scope: scope)
+    try await harness.flushWatcherEvents(scope: scope, eventCount: 2)
+    await scheduler.advance()
+    await harness.coordinator.drain()
+
+    let refreshes = await harness.events.values()
+    XCTAssertEqual(Set(refreshes), ["tree:/workspace", "tree:/workspace/Sources"])
+    XCTAssertEqual(harness.treeConsumptions.kinds().count, 2)
+    XCTAssertEqual(Set(harness.treeConsumptions.kinds()), [.rescan, .changed])
+    XCTAssertEqual(harness.coordinator.retainedTreeEventCountForTests, 0)
+    harness.coordinator.stop()
+  }
+
+  func testCoalescedEventsReleaseRetentionWhenContextBecomesStaleOrWatchStops() async throws {
+    for stopWatch in [false, true] {
+      let scheduler = ManualFileWatchScheduler()
+      let harness = FileWatchCoordinatorHarness(scheduler: scheduler)
+      let context = MutableFileWatchTestState(actionContext(activePanelMode: .files))
+      let panel = try fileTreePanel(rootPath: "/workspace")
+      await harness.coordinator.reconcile(
+        contextProvider: { context.value }, fileTreePanelStateProvider: { panel },
+        previewCandidate: { _ in nil })
+      await harness.events.removeAll()
+      let scopes = await harness.watcher.startedScopes()
+      let scope = try XCTUnwrap(scopes.last)
+      try await harness.watcher.emit(.changed, changedPaths: ["/workspace/a"], scope: scope)
+      try await harness.watcher.emit(.changed, changedPaths: ["/workspace/b"], scope: scope)
+      try await harness.flushWatcherEvents(scope: scope, eventCount: 2)
+
+      if stopWatch {
+        harness.coordinator.stop()
+      } else {
+        context.value = actionContext(activePanelMode: nil)
+      }
+      await scheduler.advance()
+      await harness.coordinator.drain()
+
+      let refreshes = await harness.events.values()
+      XCTAssertTrue(refreshes.isEmpty)
+      XCTAssertTrue(harness.treeConsumptions.kinds().isEmpty)
+      XCTAssertEqual(harness.coordinator.retainedTreeEventCountForTests, 0)
+      harness.coordinator.stop()
+    }
+  }
+
 }
 
 func actionContext(
@@ -337,6 +421,11 @@ final class FileWatchCoordinatorHarness {
       fileTreePanelState: panel,
       previewCandidate: { _ in nil }
     )
+  }
+
+  func flushWatcherEvents(scope: LocalFileWatchScope, eventCount: Int) async throws {
+    try await watcher.emit(.changed, changedPaths: [], scope: scope)
+    await traceRecords.waitForCount(eventCount + 1, named: "file.watch.event_received")
   }
 
   func treeRefresh(_ tabID: WorkspaceTabID, _ path: String) async -> Bool {
@@ -583,6 +672,14 @@ struct RecordedTraceEvent: Sendable {
 
 actor RecordedTraceEvents {
   private var records: [RecordedTraceEvent] = []
+  private var countWaiters: [(Int, String, CheckedContinuation<Void, Never>)] = []
+
+  func waitForCount(_ count: Int, named name: String) async {
+    guard records.filter({ $0.name == name }).count < count else { return }
+    await withCheckedContinuation { continuation in
+      countWaiters.append((count, name, continuation))
+    }
+  }
 
   func record(
     name: String,
@@ -590,6 +687,10 @@ actor RecordedTraceEvents {
     status: RuntimeTraceStatus
   ) {
     records.append(RecordedTraceEvent(name: name, attributes: attributes, status: status))
+    let count = records.filter { $0.name == name }.count
+    let ready = countWaiters.filter { $0.1 == name && count >= $0.0 }
+    countWaiters.removeAll { $0.1 == name && count >= $0.0 }
+    ready.forEach { $0.2.resume() }
   }
 
   func names() -> [String] {

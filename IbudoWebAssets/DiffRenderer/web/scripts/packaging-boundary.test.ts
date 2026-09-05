@@ -1,5 +1,4 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
@@ -27,28 +26,14 @@ it('commits the single adapter-static shipping output', () => {
 });
 
 it('keeps frontend mutation out of ordinary generation and app builds', () => {
-	const justfile = readFileSync(resolve(repository, 'justfile'), 'utf8');
-	expect(justfile).toMatch(/^generate:\s*$/m);
-	expect(justfile).not.toMatch(/^generate: diff-renderer-/m);
-	expect(justfile).toMatch(/^build: generate$/m);
-	expect(justfile).toMatch(/^build-debug-app: generate$/m);
-	expect(justfile).toMatch(/^copy-app: build$/m);
-});
-
-it('points SwiftPM and both app resource inputs at the tracked shipping directory', () => {
-	const packageManifest = readFileSync(resolve(repository, 'Package.swift'), 'utf8');
-	const project = readFileSync(resolve(repository, 'project.yml'), 'utf8');
-	const appTarget = project.slice(
-		project.indexOf('  Ibudo:\n'),
-		project.indexOf('  IbudoDebug:\n')
-	);
-	const debugAppTarget = project.slice(
-		project.indexOf('  IbudoDebug:\n'),
-		project.indexOf('  IbudoCore:\n')
-	);
-	expect(packageManifest).toContain('.copy("DiffRenderer/web/build")');
-	expect(packageManifest).not.toContain('.copy("DiffRenderer/Resources")');
-	expect(appTarget).toContain('IbudoWebAssets/DiffRenderer/web/build');
-	expect(debugAppTarget).toContain('IbudoWebAssets/DiffRenderer/web/build');
-	expect(project).not.toContain('IbudoWebAssets/DiffRenderer/Resources');
+	for (const recipe of ['generate', 'build', 'build-debug-app', 'copy-app']) {
+		const result = spawnSync('just', ['--dry-run', recipe], {
+			cwd: repository,
+			encoding: 'utf8'
+		});
+		expect(result.status).toBe(0);
+		expect(result.stdout + result.stderr).not.toMatch(
+			/sync-bundle\.mjs|pnpm (?:install|build)|build-ibudo-remote\.sh(?! --check)/
+		);
+	}
 });

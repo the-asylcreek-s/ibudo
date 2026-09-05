@@ -269,6 +269,7 @@ public struct FilePreviewPaneView: View {
           FilePreviewTextView(
             content: content,
             wrapsLines: wrapsTextLines,
+            filePath: path,
             sourceCommentEntryEnabled: false
           )
         }
@@ -288,6 +289,7 @@ public struct FilePreviewPaneView: View {
     FilePreviewTextView(
       content: content,
       wrapsLines: wrapsTextLines,
+      filePath: path,
       sourceCommentMarkers: sourceCommentMarkers,
       sourceCommentEntryEnabled: eligibleSourceLocation != nil,
       onSourceCommentSelection: { selection in

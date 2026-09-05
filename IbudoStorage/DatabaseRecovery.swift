@@ -8,10 +8,6 @@ public struct DatabaseRecoveryRecord: Equatable, Sendable {
   public let createdAt: Date
 }
 
-public enum DatabaseRecoveryError: Error, Equatable {
-  case unavailable
-}
-
 public struct DatabaseRecovery {
   private let fileManager: FileManager
   private let clock: () -> Date

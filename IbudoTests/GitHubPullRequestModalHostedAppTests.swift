@@ -429,7 +429,9 @@ final class GitHubPullRequestModalRetentionHostedAppTests: XCTestCase {
     XCTAssertEqual(revalidationCount, revalidationCountBeforeSubmit)
 
     coordinator.createStateForTesting?.title = "Still retained"
+    coordinator.createStateForTesting?.body = "Updated body"
     coordinator.createFormDidChange()
+    coordinator.createSelectionDidChange()
     await Task.yield()
     XCTAssertEqual(revalidationCount, revalidationCountBeforeSubmit)
     XCTAssertFalse(coordinator.createStateForTesting?.canSubmit == true)
@@ -452,7 +454,7 @@ final class GitHubPullRequestModalRetentionHostedAppTests: XCTestCase {
       coordinator.windowForTesting?.isVisible == true
         && coordinator.createStateForTesting?.title == "Still retained"
     }
-    XCTAssertEqual(coordinator.createStateForTesting?.body, "Keep body")
+    XCTAssertEqual(coordinator.createStateForTesting?.body, "Updated body")
     coordinator.cancelForTesting()
     let retryOutcome = await retry.value
     XCTAssertEqual(retryOutcome, .cancelled)
@@ -892,12 +894,15 @@ func githubModalContext() -> ActionContextSnapshot {
 }
 
 @MainActor
-func waitForGitHubModal(_ predicate: @escaping @MainActor () -> Bool) async throws {
+func waitForGitHubModal(
+  file: StaticString = #filePath, line: UInt = #line,
+  _ predicate: @escaping @MainActor () -> Bool
+) async throws {
   let deadline = ContinuousClock.now.advanced(by: .seconds(3))
   while !predicate(), ContinuousClock.now < deadline {
     try await Task.sleep(for: .milliseconds(10))
   }
-  XCTAssertTrue(predicate())
+  _ = try XCTUnwrap(predicate() ? true : nil, "Timed out waiting for GitHub modal", file: file, line: line)
 }
 
 @MainActor

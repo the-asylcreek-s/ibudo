@@ -170,6 +170,24 @@ extension CommandRoutingLaunchBootstrap {
             ))
       },
       importOpenSSHConfig: importOpenSSHConfig,
+      retryRemoteHelperAvailability: { _, context in
+        guard Thread.isMainThread else { return .unavailable(remoteHelperRetryUnavailable) }
+        return MainActor.assumeIsolated {
+          remoteHelperRetryTarget(context, foundation: foundation, terminal: terminal) != nil
+            ? .available : .unavailable(remoteHelperRetryUnavailable)
+        }
+      },
+      retryRemoteHelper: { request, context, _ in
+        guard Thread.isMainThread else { return .unavailable(remoteHelperRetryUnavailable) }
+        return MainActor.assumeIsolated {
+          guard
+            let paneID = remoteHelperRetryTarget(
+              context, foundation: foundation, terminal: terminal),
+            terminal.registryAssembly.registry.retrySSHRemoteCapability(for: paneID)
+          else { return .unavailable(remoteHelperRetryUnavailable) }
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        }
+      },
       profileActions: profileActions,
       secretInsertionActions: secretInsertionActions,
       openPicker: {
@@ -207,6 +225,27 @@ extension CommandRoutingLaunchBootstrap {
         }
       }
     )
+  }
+
+  private nonisolated static let remoteHelperRetryUnavailable = ActionUnavailable(
+    reason: "Select an SSH pane whose remote helper needs retrying.",
+    diagnosticCode: "ssh_remote_helper_retry_unavailable"
+  )
+
+  private static func remoteHelperRetryTarget(
+    _ context: ActionContextSnapshot,
+    foundation: RuntimeLaunchFoundationAssembly,
+    terminal: TerminalRuntimeCompositionAssembly
+  ) -> PaneContentID? {
+    guard let pane = context.selectedPane, pane.kind == .sshTerminal,
+      let owner = foundation.runtimeReference.runtime?.paneOwner(for: pane.id),
+      owner.workspaceID == context.workspace?.id,
+      owner.workspaceTabID == context.workspaceTab?.id,
+      owner.tabStore.tabs.first(where: { $0.id == owner.workspaceTabID })?
+        .paneContents.contains(where: { $0.id == pane.id && $0.kind == .sshTerminal }) == true,
+      terminal.registryAssembly.registry.canRetrySSHRemoteCapability(for: pane.id)
+    else { return nil }
+    return pane.id
   }
 
   private static func recordProfileLaunchAttempt(

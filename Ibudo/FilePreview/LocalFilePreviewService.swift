@@ -32,24 +32,24 @@ struct LocalFilePreviewTextContent: Equatable, Sendable {
   var isLineTruncated: Bool
 
   init(text: String, totalByteCount: Int) {
-    let lines = text.components(separatedBy: .newlines)
+    let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
     self.text = text
     self.totalByteCount = totalByteCount
     self.loadedByteCount = text.utf8.count
     self.totalLineCount = lines.count
-    self.lines = lines
+    self.lines = lines.map(String.init)
     self.isByteTruncated = text.utf8.count < totalByteCount
     self.isLineTruncated = false
   }
 
   init(text: String, totalByteCount: Int, loadedByteCount: Int, lineLimit: Int) {
-    let allLines = text.components(separatedBy: .newlines)
+    let allLines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
     let limitedLines = Array(allLines.prefix(lineLimit))
-    self.text = limitedLines.joined(separator: "\n")
+    self.text = limitedLines.last.map { String(text[..<$0.endIndex]) } ?? ""
     self.totalByteCount = totalByteCount
     self.loadedByteCount = loadedByteCount
     self.totalLineCount = allLines.count
-    self.lines = limitedLines
+    self.lines = limitedLines.map(String.init)
     self.isByteTruncated = loadedByteCount < totalByteCount
     self.isLineTruncated = allLines.count > lineLimit || loadedByteCount < totalByteCount
   }

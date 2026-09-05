@@ -95,6 +95,7 @@ extension IbudoRuntime {
     let gitHubTermination = gitHubWorkflowCoordinator.applicationWillTerminate()
     return Task { @MainActor in
       guard await gitHubTermination.value else { return false }
+      terminalToolRuntimeCoordinator.tmuxEventForwarder.stop()
       let sessionTermination = sessionLifecycleRuntimeCoordinator.applicationWillTerminate()
       await sessionTermination.value
       return true

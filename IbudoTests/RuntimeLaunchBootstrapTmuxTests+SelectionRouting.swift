@@ -311,7 +311,7 @@ extension RuntimeLaunchBootstrapTmuxTests {
     XCTAssertFalse(commands.contains { $0.commandName == "list-sessions" })
   }
 
-  func testRuntimeRefusesStaleProviderBeforeRunningTmux() async throws {
+  func testRuntimeRefusesStaleSelectionWithoutMutatingTmux() async throws {
     let runner = RecordingTmuxCommandRunner()
     await runner.setOutputs(.available(socketPath: "/private/tmp/tmux-501/default"))
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
@@ -346,7 +346,9 @@ extension RuntimeLaunchBootstrapTmuxTests {
     }
     XCTAssertEqual(failure.diagnostic.diagnosticCode, "tmux_stale_context")
     let commands = await runner.commandSnapshot()
-    XCTAssertEqual(commands, [])
+    XCTAssertFalse(commands.contains {
+      ["switch-client", "select-window", "select-pane"].contains($0.commandName ?? "")
+    })
   }
 
   func testRuntimeRefusesDestroyedPaneBeforeRunningTmux() async throws {
@@ -666,7 +668,7 @@ extension RuntimeLaunchBootstrapTmuxTests {
       await runtime.waitForPendingTmuxWork()
       var provider = Self.availableProvider()
       provider.lastSeenAt = clock.now()
-      provider.staleAfter = clock.now().addingTimeInterval(0.05).timeIntervalSince1970
+      provider.staleAfter = clock.now().addingTimeInterval(5).timeIntervalSince1970
       if let extraPaneID = testCase.extraActiveWindowPaneID {
         provider.selectablePanes.append(
           TmuxPaneSnapshot(
@@ -684,9 +686,9 @@ extension RuntimeLaunchBootstrapTmuxTests {
       await runtime.commandPaletteController.waitForPendingSearchForTesting()
       XCTAssertEqual(
         Self.selectedPaletteRowID(runtime), testCase.rowID(paneID), testCase.commandName)
-      clock.advance(by: 1)
+      clock.advance(by: 6)
       XCTAssertTrue(
-        runtime.refreshTmuxIdentityHint(
+        runtime.terminalToolRuntimeCoordinator.terminalContextProviders.refreshTmuxIdentity(
           instanceID: "tmux-1",
           observedAt: clock.now(),
           for: paneID
@@ -788,15 +790,15 @@ extension RuntimeLaunchBootstrapTmuxTests {
     await runtime.waitForPendingTmuxWork()
     var provider = Self.availableProvider()
     provider.lastSeenAt = clock.now()
-    provider.staleAfter = clock.now().addingTimeInterval(0.05).timeIntervalSince1970
+    provider.staleAfter = clock.now().addingTimeInterval(5).timeIntervalSince1970
     runtime.recordTmuxTerminalContextProvider(provider, for: paneID)
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("logs")
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertEqual(Self.selectedPaletteRowID(runtime), "tmux-window:@5:\(paneID.rawValue)")
-    clock.advance(by: 1)
+    clock.advance(by: 6)
     XCTAssertTrue(
-      runtime.refreshTmuxIdentityHint(
+      runtime.terminalToolRuntimeCoordinator.terminalContextProviders.refreshTmuxIdentity(
         instanceID: "tmux-1",
         observedAt: clock.now(),
         for: paneID

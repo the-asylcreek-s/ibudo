@@ -271,6 +271,39 @@ final class CommandPaletteControllerTests: XCTestCase {
     XCTAssertNil(controller.feedback)
   }
 
+  func testSourceRefreshPreservesActionListForUnchangedSelectionAndContext() {
+    let row = Self.snippetLikeRow()
+    let context = ActionContextSnapshot(focusedWindowID: "window-1")
+    let controller = CommandPaletteController(
+      searchRows: { _ in [RootSearchSection(title: "Results", rows: [row])] },
+      dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "snippet.copy")) },
+      recordUsage: { _ in }
+    )
+    controller.open(context: context)
+    controller.openActionList()
+    controller.updateActionListQuery("p")
+    controller.selectActionListRow(1)
+
+    controller.refreshResultsIfOpen()
+    XCTAssertTrue(controller.isActionListOpen)
+    XCTAssertEqual(controller.actionListQuery, "p")
+    XCTAssertEqual(controller.actionListSelectedIndex, 1)
+    controller.refreshResultsIfOpen(replacingContext: context)
+    XCTAssertTrue(controller.isActionListOpen)
+    XCTAssertEqual(controller.actionListQuery, "p")
+    XCTAssertEqual(controller.actionListSelectedIndex, 1)
+
+    controller.refreshResultsIfOpen(
+      replacingContext: ActionContextSnapshot(focusedWindowID: "window-2"))
+    XCTAssertFalse(controller.isActionListOpen)
+    controller.openActionList()
+    controller.updateQuery("changed")
+    XCTAssertFalse(controller.isActionListOpen)
+    controller.openActionList()
+    controller.query = "another query"
+    XCTAssertFalse(controller.isActionListOpen)
+  }
+
   func testRefreshResultsIfOpenClearsActionListStateAndRefreshesParentResults() {
     let first = Self.snippetLikeRow()
     let second = Self.row(actionID: "diagnostics.copy_action_context")

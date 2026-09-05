@@ -58,6 +58,16 @@ extension BuiltInActions {
   static func sshDescriptors(actions: SSHActionHandlers) -> [ActionDescriptor] {
     [
       descriptor(
+        id: "ssh.retry_remote_helper",
+        title: "Retry Remote Helper",
+        category: .ssh,
+        context: .sshPane,
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.retryRemoteHelperAvailability,
+        handler: actions.retryRemoteHelper
+      ),
+      descriptor(
         id: "ssh.open_create_profile_modal",
         title: "Create SSH Profile",
         category: .ssh,

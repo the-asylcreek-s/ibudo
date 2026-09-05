@@ -2,6 +2,12 @@
 set -eu
 
 repo_root="$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)"
+compare_shipping=0
+if [ "${1:-}" = "--compare-shipping" ]; then
+  compare_shipping=1
+  shift
+fi
+test "$#" -le 1
 root="${1:-$repo_root/Ibudo/remote-helpers}"
 app_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$repo_root/Ibudo/Info.plist")"
 
@@ -94,3 +100,10 @@ for platform in linux-amd64 linux-arm64 darwin-arm64; do
     darwin-arm64) file "$artifact" | grep -q 'Mach-O 64-bit executable arm64' ;;
   esac
 done
+
+if [ "$compare_shipping" = 1 ]; then
+  if ! diff -rq "$repo_root/Ibudo/remote-helpers" "$root"; then
+    echo "Packaged remote helpers differ from the shipping bundle. Rebuild the app." >&2
+    exit 1
+  fi
+fi

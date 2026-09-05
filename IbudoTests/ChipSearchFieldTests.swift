@@ -215,6 +215,7 @@ final class ChipSearchFieldTests: XCTestCase {
       styleMask: [.titled],
       backing: .buffered,
       defer: false)
+    window.isReleasedWhenClosed = false
     window.contentView = hostingView
     window.makeKeyAndOrderFront(nil)
     hostingView.layoutSubtreeIfNeeded()
@@ -272,6 +273,7 @@ final class ChipSearchFieldTests: XCTestCase {
       styleMask: [.titled],
       backing: .buffered,
       defer: false)
+    window.isReleasedWhenClosed = false
     window.contentView = hostingView
     window.makeKeyAndOrderFront(nil)
     hostingView.layoutSubtreeIfNeeded()
@@ -404,6 +406,7 @@ final class ChipSearchFieldTests: XCTestCase {
       styleMask: [.titled],
       backing: .buffered,
       defer: false)
+    window.isReleasedWhenClosed = false
     window.contentView = hostingView
     window.makeKeyAndOrderFront(nil)
     hostingView.layoutSubtreeIfNeeded()
@@ -456,6 +459,7 @@ final class ChipSearchFieldTests: XCTestCase {
       styleMask: [.titled],
       backing: .buffered,
       defer: false)
+    window.isReleasedWhenClosed = false
     window.contentView = hostingView
     window.makeKeyAndOrderFront(nil)
     hostingView.layoutSubtreeIfNeeded()
@@ -505,6 +509,7 @@ final class ChipSearchFieldTests: XCTestCase {
       styleMask: [.titled],
       backing: .buffered,
       defer: false)
+    window.isReleasedWhenClosed = false
     window.contentView = hostingView
     window.makeKeyAndOrderFront(nil)
     hostingView.layoutSubtreeIfNeeded()
@@ -628,6 +633,7 @@ private func hostCreatePullRequestForm(
   let window = NSWindow(
     contentRect: NSRect(x: 0, y: 0, width: 760, height: 460),
     styleMask: [.titled], backing: .buffered, defer: false)
+  window.isReleasedWhenClosed = false
   window.contentView = NSHostingView(rootView: view)
   window.makeKeyAndOrderFront(nil)
   window.contentView?.layoutSubtreeIfNeeded()

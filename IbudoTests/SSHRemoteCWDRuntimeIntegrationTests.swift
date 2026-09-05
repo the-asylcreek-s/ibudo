@@ -141,7 +141,21 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
     capabilityRuntime.publishCWD(first, path: "/first", revision: 1)
     await waitForRemoteCWD("/first", paneID: pane.id, runtime: runtime)
 
-    XCTAssertTrue(runtime.terminalRuntimeRegistry.replaceSSHRemoteCapability(for: pane.id))
+    let retry = ActionRequest(id: "ssh.retry_remote_helper")
+    let capturedContext = runtime.currentActionContext()
+    let process = runtime.terminalRuntimeRegistry.sshProcessSnapshot(for: pane.id)
+    XCTAssertFalse(runtime.actionDispatcher.canDispatch(retry, context: capturedContext))
+    capabilityRuntime.publishDegraded(first)
+    await waitForRemoteCWD(nil, paneID: pane.id, runtime: runtime)
+    XCTAssertEqual(capabilityRuntime.starts.count, 1)
+    XCTAssertTrue(runtime.actionDispatcher.canDispatch(retry, context: capturedContext))
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(retry, context: capturedContext),
+      .succeeded(ActionDispatchReceipt(actionID: retry.id))
+    )
+    XCTAssertEqual(runtime.terminalRuntimeRegistry.sshProcessSnapshot(for: pane.id), process)
+    XCTAssertEqual(capabilityRuntime.starts.count, 2)
+    XCTAssertFalse(runtime.actionDispatcher.canDispatch(retry, context: capturedContext))
     XCTAssertNil(runtime.currentActionContext().selectedPane?.remoteCWD)
     let replacement = try XCTUnwrap(capabilityRuntime.starts.last)
     capabilityRuntime.publishCWD(first, path: "/late-first", revision: 2)
@@ -157,6 +171,12 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
 
     runtime.terminalRuntimeRegistry.destroy(pane.id)
     XCTAssertNil(runtime.currentActionContext().selectedPane?.remoteCWD)
+    XCTAssertFalse(runtime.actionDispatcher.canDispatch(retry, context: capturedContext))
+    if case .unavailable = runtime.actionDispatcher.dispatch(retry, context: capturedContext) {
+    } else {
+      XCTFail("A closed SSH process must reject a captured retry")
+    }
+    XCTAssertEqual(capabilityRuntime.starts.count, 2)
     capabilityRuntime.publishCWD(replacement, path: "/late-replacement", revision: 2)
     await Task.yield()
     XCTAssertNil(runtime.currentActionContext().selectedPane?.remoteCWD)

@@ -101,6 +101,22 @@ extension TerminalToolRuntimeCoordinator {
     return context
   }
 
+  func preparePanelContext() async {
+    var refreshedPaneID: PaneContentID?
+    while let target = tmuxRefreshTarget(in: currentActionContextSnapshot()),
+      target.id != refreshedPaneID,
+      canRefreshTmuxContext(for: target)
+    {
+      let provider = terminalContextProviders.snapshot().tmuxProvider(for: target.id)
+      if provider.status == .available {
+        scheduleTmuxContextRefreshIfNeeded(for: target.id)
+      }
+      guard let refresh = pendingTmuxWork.scheduledRefreshTask(for: target.id) else { return }
+      await refresh.value
+      refreshedPaneID = target.id
+    }
+  }
+
   func currentActionContextSnapshot(
     focusedWindowID: String? = nil
   ) -> ActionContextSnapshot {
@@ -189,6 +205,7 @@ extension TerminalToolRuntimeCoordinator {
     focusedWindowID: String? = nil,
     force: Bool = false
   ) async -> LocalPortRefreshOutcome {
+    await preparePanelContext()
     let context = workspacePaneRuntimeCoordinator.selectedActionContext(
       focusedWindowID: focusedWindowID
     )

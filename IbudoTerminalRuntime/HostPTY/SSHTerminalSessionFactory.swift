@@ -209,6 +209,11 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
   private let outputBridge: SSHTerminalOutputReceiving
   private let onExit: @MainActor (TerminalProcessExitReport) -> Void
   private let secretWriteOperation: SSHSecretPTYWriter.WriteOperation
+  private let ordinaryWriteOperation: SSHSecretPTYWriter.WriteOperation
+  private let maximumPendingInputBytes: Int
+  private let inputQueue = DispatchQueue(label: "com.ibudo.ssh-input", qos: .userInitiated)
+  private var pendingInput = Data()
+  private var inputDrainScheduled = false
   private let ordinaryWriteWillAttemptLockForTesting: (() -> Void)?
   private let closeWillAttemptLockForTesting: (() -> Void)?
   private let lock = NSLock()
@@ -223,6 +228,8 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
     childProcessReaper: SSHChildProcessReaper,
     onExit: @escaping @MainActor (TerminalProcessExitReport) -> Void,
     secretWriteOperation: @escaping SSHSecretPTYWriter.WriteOperation = Darwin.write,
+    ordinaryWriteOperation: @escaping SSHSecretPTYWriter.WriteOperation = Darwin.write,
+    maximumPendingInputBytes: Int = 4 * 1_024 * 1_024,
     ordinaryWriteWillAttemptLockForTesting: (() -> Void)? = nil,
     closeWillAttemptLockForTesting: (() -> Void)? = nil
   ) throws {
@@ -243,6 +250,14 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
       throw SSHSessionLaunchError(code: .spawnFailed)
     }
 
+    let flags = fcntl(masterFD, F_GETFL)
+    guard flags >= 0, fcntl(masterFD, F_SETFL, flags | O_NONBLOCK) == 0 else {
+      Darwin.close(masterFD)
+      _ = kill(childPID, SIGTERM)
+      childProcessReaper.reap(childPID)
+      throw SSHSessionLaunchError(code: .factorySetupFailed)
+    }
+
     let masterHandle = FileHandle(fileDescriptor: masterFD, closeOnDealloc: true)
     self.masterHandle = masterHandle
     self.childPID = childPID
@@ -250,14 +265,14 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
     self.outputBridge = outputBridge
     self.onExit = onExit
     self.secretWriteOperation = secretWriteOperation
+    self.ordinaryWriteOperation = ordinaryWriteOperation
+    self.maximumPendingInputBytes = max(0, maximumPendingInputBytes)
     self.ordinaryWriteWillAttemptLockForTesting = ordinaryWriteWillAttemptLockForTesting
     self.closeWillAttemptLockForTesting = closeWillAttemptLockForTesting
     generation = request.generation
 
-    masterHandle.readabilityHandler = { [weak self] handle in
-      let data = handle.availableData
-      guard !data.isEmpty else { return }
-      self?.outputBridge.receive(data)
+    masterHandle.readabilityHandler = { [weak self] _ in
+      self?.readOutput()
     }
 
     childProcessReaper.reap(childPID) { [self] status in
@@ -266,21 +281,81 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
   }
 
   func write(_ data: Data) {
-    var shouldFinishClose = false
+    guard !data.isEmpty else { return }
     ordinaryWriteWillAttemptLockForTesting?()
     lock.lock()
-    if !didClose {
-      do {
-        try masterHandle.write(contentsOf: data)
-      } catch {
-        didClose = true
-        shouldFinishClose = true
-      }
+    guard !didClose else {
+      lock.unlock()
+      return
+    }
+    guard data.count <= maximumPendingInputBytes - pendingInput.count else {
+      didClose = true
+      pendingInput.removeAll()
+      lock.unlock()
+      finishClose()
+      return
+    }
+    pendingInput.append(data)
+    if !inputDrainScheduled {
+      inputDrainScheduled = true
+      scheduleInputDrain()
     }
     lock.unlock()
-    if shouldFinishClose {
-      finishClose()
+  }
+
+  private func scheduleInputDrain(after delay: DispatchTimeInterval = .nanoseconds(0)) {
+    inputQueue.asyncAfter(deadline: .now() + delay) { [weak self] in
+      self?.drainInput()
     }
+  }
+
+  private func drainInput() {
+    lock.lock()
+    guard !didClose, !pendingInput.isEmpty else {
+      inputDrainScheduled = false
+      lock.unlock()
+      return
+    }
+    let result = pendingInput.withUnsafeBytes { bytes in
+      ordinaryWriteOperation(
+        masterHandle.fileDescriptor, bytes.baseAddress, min(bytes.count, 16_384))
+    }
+    let writeError = errno
+    if result > 0 {
+      pendingInput.removeFirst(result)
+    } else if result != -1
+      || (writeError != EINTR && writeError != EAGAIN && writeError != EWOULDBLOCK)
+    {
+      didClose = true
+      pendingInput.removeAll()
+      inputDrainScheduled = false
+      lock.unlock()
+      finishClose()
+      return
+    }
+    if pendingInput.isEmpty {
+      inputDrainScheduled = false
+    } else {
+      let wouldBlock = result == -1 && (writeError == EAGAIN || writeError == EWOULDBLOCK)
+      scheduleInputDrain(after: wouldBlock ? .milliseconds(10) : .nanoseconds(0))
+    }
+    lock.unlock()
+  }
+
+  private func readOutput() {
+    var data = Data(count: 65_536)
+    lock.lock()
+    guard !didClose else {
+      lock.unlock()
+      return
+    }
+    let count = data.withUnsafeMutableBytes { bytes in
+      Darwin.read(masterHandle.fileDescriptor, bytes.baseAddress, bytes.count)
+    }
+    lock.unlock()
+    guard count > 0 else { return }
+    data.count = count
+    outputBridge.receive(data)
   }
 
   var isClosed: Bool {
@@ -298,6 +373,9 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
     guard !didClose, generation == expectedGeneration else {
       return .unavailable
     }
+    guard pendingInput.isEmpty else {
+      return .failedBeforeDelivery
+    }
     return SSHSecretPTYWriter.write(
       data,
       to: masterHandle.fileDescriptor,
@@ -307,9 +385,8 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
 
   func resize(_ viewport: InMemoryTerminalViewport) {
     lock.lock()
-    let closed = didClose
-    lock.unlock()
-    guard !closed else { return }
+    defer { lock.unlock() }
+    guard !didClose else { return }
 
     var size = winsize(
       ws_row: UInt16(clamping: viewport.rows),
@@ -326,6 +403,7 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
     lock.lock()
     shouldClose = !didClose
     didClose = true
+    pendingInput.removeAll()
     lock.unlock()
     guard shouldClose else { return }
 
@@ -466,6 +544,7 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
     shouldReport = !didReportExit
     didReportExit = true
     didClose = true
+    pendingInput.removeAll()
     lock.unlock()
     guard shouldReport else { return }
 

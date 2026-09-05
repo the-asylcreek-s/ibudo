@@ -1,12 +1,112 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
+
+func TestHelperFreshnessRejectsChangedSourceWithoutReplacingBundle(t *testing.T) {
+	repo := repositoryRoot(t)
+	root := t.TempDir()
+	files := []string{
+		"scripts/build-ibudo-remote.sh",
+		"scripts/verify-ibudo-remote-bundle.sh",
+		"Ibudo/Info.plist",
+		"RemoteHelpers/ibudo-remote/go.mod",
+	}
+	for _, relative := range files {
+		data, err := os.ReadFile(filepath.Join(repo, relative))
+		if err != nil {
+			t.Fatal(err)
+		}
+		destination := filepath.Join(root, relative)
+		if err := os.MkdirAll(filepath.Dir(destination), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(destination, data, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := filepath.Join(root, "RemoteHelpers/ibudo-remote/cmd/ibudo-remote/main.go")
+	if err := os.MkdirAll(filepath.Dir(source), 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeSource := func(value string) {
+		t.Helper()
+		if err := os.WriteFile(source, []byte("package main\nfunc main() { println("+value+") }\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeSource(`"before"`)
+	builder := filepath.Join(root, "scripts/build-ibudo-remote.sh")
+	if output, err := exec.Command(builder).CombinedOutput(); err != nil {
+		t.Fatalf("initial sync: %v: %s", err, output)
+	}
+	bundle := filepath.Join(root, "Ibudo/remote-helpers")
+	original := filepath.Join(root, "original")
+	if err := copyTree(bundle, original); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command(builder, "--check").CombinedOutput(); err != nil {
+		t.Fatalf("fresh check: %v: %s", err, output)
+	}
+	writeSource(`"after"`)
+	output, err := exec.Command(builder, "--check").CombinedOutput()
+	if err == nil || !bytes.Contains(output, []byte("just remote-helper-sync")) {
+		t.Fatalf("stale check: %v: %s", err, output)
+	}
+	if output, err := exec.Command("diff", "-rq", original, bundle).CombinedOutput(); err != nil {
+		t.Fatalf("check changed shipping bundle: %v: %s", err, output)
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "Ibudo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".remote-helpers-") {
+			t.Fatalf("staging tree left behind: %s", entry.Name())
+		}
+	}
+}
+
+func TestPackagedHelperComparisonRejectsInternallyValidOlderBundle(t *testing.T) {
+	repo := repositoryRoot(t)
+	root := filepath.Join(t.TempDir(), "remote-helpers")
+	if err := copyTree(filepath.Join(repo, "Ibudo/remote-helpers"), root); err != nil {
+		t.Fatal(err)
+	}
+	verifier := filepath.Join(repo, "scripts/verify-ibudo-remote-bundle.sh")
+	if output, err := exec.Command(verifier, "--compare-shipping", root).CombinedOutput(); err != nil {
+		t.Fatalf("identical bundle: %v: %s", err, output)
+	}
+	mutate := exec.Command("python3", "-c", `
+import hashlib, json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+manifest_path = root / 'helper-manifest.json'
+manifest = json.loads(manifest_path.read_text())
+artifact = manifest['artifacts'][0]
+path = root / artifact['path']
+data = path.read_bytes() + b'older build fixture'
+path.write_bytes(data)
+artifact['size'] = len(data)
+artifact['sha256'] = hashlib.sha256(data).hexdigest()
+manifest_path.write_text(json.dumps(manifest))
+`, root)
+	if output, err := mutate.CombinedOutput(); err != nil {
+		t.Fatalf("fixture: %v: %s", err, output)
+	}
+	if output, err := exec.Command(verifier, root).CombinedOutput(); err != nil {
+		t.Fatalf("fixture should remain internally valid: %v: %s", err, output)
+	}
+	if output, err := exec.Command(verifier, "--compare-shipping", root).CombinedOutput(); err == nil {
+		t.Fatalf("stale bundle accepted: %s", output)
+	}
+}
 
 func TestAtomicSwapFailurePreservesOldTreeAndSuccessExchanges(t *testing.T) {
 	repo := repositoryRoot(t)

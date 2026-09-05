@@ -295,16 +295,22 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     let context = try resolvedContext(in: runtime)
     let repositoryID = try GitHubRepositoryID(
       host: "github.com", nameWithOwner: "owner/repository")
+    let summary = try Self.pullRequest(repositoryID: repositoryID)
     let prepared = try await prepareAuthority(
-      runtime: runtime, context: context, repositoryID: repositoryID, current: nil)
+      runtime: runtime, context: context, repositoryID: repositoryID, current: summary)
+    let targetID = try projectedPullRequestTargetID(
+      summary, runtime: runtime, tabID: context.workspaceTabID)
     let request = ActionRequest(
-      id: "github.create_pull_request",
-      payload: ["target_id": .string(prepared.targetID), "form_id": .string("form")])
+      id: "github.close_pull_request", payload: ["target_id": .string(targetID)])
+    let prompt = try Self.confirmationPrompt(
+      await runtime.gitHubWorkflowCoordinator.closePullRequest(
+        targetID: targetID, confirmation: .none))
 
-    _ = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
+    let result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
       request, context: Self.actionContext(prepared.context),
-      runtime: runtime.commandRoutingRuntime, source: "test",
+      runtime: runtime.commandRoutingRuntime, source: "test", confirmation: .confirmed(prompt.id),
       tracing: appActionTraceContext(runtime: runtime, recorder: InMemoryLifecycleRecorder()))
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: request.id)))
     let unresolved = try XCTUnwrap(
       runtime.activityEventStore.recent(
         limit: 10, filter: ActivityEventFilter(category: .github)
@@ -315,7 +321,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     XCTAssertEqual(unresolved.draft.metadata["result"], .string("unresolved"))
 
     runtime.gitHubWorkflowCoordinator.reclassifyMutationActivity(
-      operationID: operationID, actionID: "github.create_pull_request", outcome: .applied)
+      operationID: operationID, actionID: request.id, outcome: .applied)
 
     let reclassified = try XCTUnwrap(
       runtime.activityEventStore.recent(
@@ -574,7 +580,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     XCTAssertFalse(existingProjection.requiresRemoteSelection)
   }
 
-  func testRestoreRefreshesCurrentAuthorityWhenTrackingHeadChanged() async throws {
+  func testRestoreRejectsChangedTrackingHeadWithoutNetwork() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let runtime = try makeRuntime(
@@ -604,9 +610,6 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
         remoteTrackingObjectID: GitObjectID(String(repeating: "c", count: 40))))
     let cachedSummary = try Self.pullRequest(repositoryID: repositoryID)
     let prohibitedReads = GitHubNetworkReadProbe()
-    let currentProbe = GitHubCurrentQueryProbe()
-    let runtimeMetadataSaved = expectation(
-      description: "Restored GitHub metadata revalidated from the runtime")
     let persistence = GitHubPersistenceAdapter(
       cacheTTL: 300,
       loadRepository: { _, _ in
@@ -616,7 +619,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
             url: URL(string: "https://github.com/owner/repository")!,
             defaultBranch: "main"),
           freshness: .fresh)
-      }, saveRepository: { _, _ in runtimeMetadataSaved.fulfill() },
+      }, saveRepository: { _, _ in },
       loadCurrent: { _, _ in
         await prohibitedReads.record()
         throw GitHubRuntimeTestError.unexpectedRead
@@ -630,13 +633,14 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
       loadCurrentQuery: { _ in persistedCurrent }, saveCurrentQuery: { _, _ in })
     let store = GitHubRepositoryStore(
       readers: GitHubRepositoryReaders(
-        metadata: { binding in
-          try GitHubRepositoryMetadata(
-            repositoryID: binding.repositoryID,
-            url: URL(string: "https://github.com/owner/repository")!,
-            defaultBranch: "main")
+        metadata: { _ in
+          await prohibitedReads.record()
+          throw GitHubRuntimeTestError.unexpectedRead
         },
-        current: { query in await currentProbe.read(query) },
+        current: { _ in
+          await prohibitedReads.record()
+          throw GitHubRuntimeTestError.unexpectedRead
+        },
         list: { _ in
           await prohibitedReads.record()
           throw GitHubRuntimeTestError.unexpectedRead
@@ -656,10 +660,9 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
         await prohibitedReads.record()
         throw GitHubRuntimeTestError.unexpectedRead
       },
-      resolvePublishedHead: { _, upstream in
-        try GitHubHeadRefIdentity(
-          repositoryID: repositoryID, fullRef: upstream.headFullRef,
-          objectID: upstream.remoteTrackingObjectID)
+      resolvePublishedHead: { _, _ in
+        await prohibitedReads.record()
+        throw GitHubRuntimeTestError.unexpectedRead
       },
       executorReference: try boundGitHubExecutorReference(),
       browserHandoff: {
@@ -672,19 +675,14 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     let targetID = coordinator.captureLocalContext(attached)
     let targetReady = await coordinator.waitUntilTargetReady(targetID)
     XCTAssertTrue(targetReady)
-    await fulfillment(of: [runtimeMetadataSaved], timeout: 1)
     let prohibitedReadCount = await prohibitedReads.readCount()
     XCTAssertEqual(prohibitedReadCount, 0)
     let restoredModel = await coordinator.model(for: context.repositoryID)
     let model = try XCTUnwrap(restoredModel)
-    XCTAssertEqual(model.metadata.source, .runtime)
-    XCTAssertEqual(model.current.source, .runtime)
-    XCTAssertEqual(model.current.refreshState, .accepted)
+    XCTAssertEqual(model.metadata.source, .cache(.fresh))
+    XCTAssertNil(model.current.source)
+    XCTAssertEqual(model.current.refreshState, .idle)
     XCTAssertNil(model.current.value.flatMap { $0 })
-    let refreshedQuery = await currentProbe.query()
-    XCTAssertEqual(
-      refreshedQuery?.head.objectID?.rawValue,
-      String(repeating: "a", count: 40))
     let open = GitHubPullRequestListSelection(filter: .open)
     XCTAssertEqual(model.lists[open]?.source, .cache(.fresh))
     XCTAssertEqual(model.lists[open]?.value?.map(\.id), [cachedSummary.id])
@@ -832,14 +830,16 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
           diagnosticCode: "github_mutation_excluded")))
     let networkCount = await network.readCount()
     XCTAssertEqual(networkCount, 0)
+    let restoredOrder = await syncOrder.snapshot()
+    XCTAssertTrue(restoredOrder.isEmpty)
     let refresh = await coordinator.refresh(targetID: targetID)
     guard case .unavailable = refresh else {
-      return XCTFail("Expected injected repository resolution failure")
+      return XCTFail("Expected injected metadata refresh failure")
     }
     let order = await syncOrder.snapshot()
     let retainedOwnership = await operationCoordinator.ownership(for: repositoryID)
-    XCTAssertEqual(order, [])
-    XCTAssertEqual(retainedOwnership?.state, .unresolved)
+    XCTAssertEqual(order, ["reconcile"])
+    XCTAssertNil(retainedOwnership)
   }
 
   func prepareAuthority(

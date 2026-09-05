@@ -316,6 +316,7 @@ def pane_binding_identity(requested_pane)
   return nil unless values["client_tty"].start_with?("/dev/") && values["pane_tty"].start_with?("/dev/")
   clients = tmux_output(
     "list-clients",
+    "-f", '#{==:#{client_control_mode},0}',
     "-F",
     '#{client_name}|#{client_tty}|#{session_id}|#{window_id}|#{pane_id}',
     limit: 65_536,

@@ -59,6 +59,9 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     )
     XCTAssertFalse(commands.flatMap(\.argv).contains { $0.contains("#{pane_left}") })
     XCTAssertTrue(
+      commands.first { $0.commandName == "list-clients" }?.argv.contains(
+        "#{==:#{client_control_mode},0}") ?? false)
+    XCTAssertTrue(
       commands.first { $0.commandName == "list-clients" }?.argv.contains {
         $0.contains("#{pane_tty}")
       } ?? false)

@@ -206,9 +206,9 @@ final class SessionPersistenceCoordinator {
       return
     }
     switch writeDurableReplacement(reason: request.id.rawValue) {
-    case .wroteReplacement, .skipped:
+    case .wroteReplacement:
       cancelPendingDebouncedWrite(supersededBy: request.id.rawValue)
-    case .skippedNonBaseSnapshot:
+    case .skippedNonBaseSnapshot, .skipped:
       break
     }
   }
@@ -220,7 +220,9 @@ final class SessionPersistenceCoordinator {
     guard let snapshot = captureSnapshot(reason: reason) else {
       return
     }
-    _ = write(reason: reason, snapshot: snapshot)
+    if write(reason: reason, snapshot: snapshot) {
+      cancelPendingDebouncedWrite(supersededBy: reason)
+    }
   }
 
   func scheduleDebouncedWrite(reason: String, delay: TimeInterval = 0.05) {
@@ -260,7 +262,9 @@ final class SessionPersistenceCoordinator {
     guard let snapshot = captureSnapshot(reason: reason) else {
       return
     }
-    _ = write(reason: reason, snapshot: snapshot)
+    if write(reason: reason, snapshot: snapshot) {
+      cancelPendingDebouncedWrite(supersededBy: reason)
+    }
   }
 
   func flush(reason: String = "flush") {
@@ -369,9 +373,9 @@ final class SessionPersistenceCoordinator {
       return
     }
     switch writeDurableReplacement(reason: notification.workspaceTabAction.id.rawValue) {
-    case .wroteReplacement, .skipped:
+    case .wroteReplacement:
       cancelPendingDebouncedWrite(supersededBy: notification.workspaceTabAction.id.rawValue)
-    case .skippedNonBaseSnapshot:
+    case .skippedNonBaseSnapshot, .skipped:
       break
     }
   }

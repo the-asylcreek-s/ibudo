@@ -37,6 +37,26 @@ final class CommandPaletteSearchState {
 }
 
 extension CommandPaletteController {
+  public func refreshResultsIfOpen() {
+    guard isOpen else {
+      return
+    }
+    refresh(trigger: .sourceRefresh)
+  }
+
+  func validateActionList() {
+    guard isActionListOpen else { return }
+    guard let selectedRow, let actionListRow,
+      selectedRow.id == actionListRow.id,
+      selectedRow.kind == actionListRow.kind,
+      selectedRow.primaryAction == actionListRow.primaryAction,
+      selectedRow.secondaryActions == actionListRow.secondaryActions
+    else {
+      closeActionList()
+      return
+    }
+  }
+
   var hasPendingSearch: Bool {
     searchState.task != nil && searchState.acceptedGeneration != searchState.generation
   }

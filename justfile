@@ -3,6 +3,7 @@ scheme := "Ibudo"
 debug_scheme := "IbudoDebug"
 destination := "platform=macOS,arch=arm64"
 derived_data := "~/Library/Developer/Xcode/DerivedData/ibudo-dev"
+swift_sources := "Package.swift Ibudo IbudoAppShell IbudoBrowserRuntime IbudoCommands IbudoCore IbudoDiagnostics IbudoDiffRuntime IbudoPaneRuntime IbudoServices IbudoStorage IbudoTerminalRuntime IbudoTests IbudoWebAssets SwiftPMTests"
 
 default:
     @just --list
@@ -35,6 +36,9 @@ diff-renderer-test:
 diff-renderer-build:
     cd IbudoWebAssets/DiffRenderer/web && mise exec -- pnpm build
 
+diff-renderer-verify-fresh:
+    cd IbudoWebAssets/DiffRenderer/web && mise exec -- node scripts/verify-bundle.mjs --fresh
+
 diff-renderer-verify:
     cd IbudoWebAssets/DiffRenderer/web && mise exec -- node scripts/verify-bundle.mjs
 
@@ -56,6 +60,9 @@ remote-helper-sync:
 remote-helper-verify:
     ./scripts/verify-ibudo-remote-bundle.sh
 
+remote-helper-verify-fresh:
+    ./scripts/build-ibudo-remote.sh --check
+
 remote-helper-verify-app-bundles: build build-debug-app
     #!/usr/bin/env sh
     set -eu
@@ -68,15 +75,18 @@ remote-helper-verify-app-bundles: build build-debug-app
       test -n "$full_product_name"
       printf '%s/%s\n' "$target_build_dir" "$full_product_name"
     }
-    ./scripts/verify-ibudo-remote-bundle.sh "$(product_path "{{scheme}}")/Contents/Resources/remote-helpers"
-    ./scripts/verify-ibudo-remote-bundle.sh "$(product_path "{{debug_scheme}}")/Contents/Resources/remote-helpers"
+    ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping "$(product_path "{{scheme}}")/Contents/Resources/remote-helpers"
+    ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping "$(product_path "{{debug_scheme}}")/Contents/Resources/remote-helpers"
 
 generate:
     xcodegen generate --spec project.yml
 
 format:
-    swift-format format --recursive --in-place Ibudo IbudoAppShell IbudoCommands IbudoCore IbudoStorage IbudoTests
-    swiftlint --fix --no-cache
+    swift-format format --recursive --in-place {{swift_sources}}
+    swiftlint --fix --no-cache {{swift_sources}}
+
+format-check:
+    swift-format lint --recursive {{swift_sources}}
 
 lint:
     swiftlint lint --no-cache
@@ -121,7 +131,7 @@ run-debug-app: build-debug-app
     test -x "$app_executable"
     "$app_executable"
 
-copy-app: build
+copy-app: build diff-renderer-verify-fresh remote-helper-verify-fresh
     #!/usr/bin/env sh
     set -eu
     target_build_dir="$(xcodebuild -project "{{project}}" -scheme "{{scheme}}" -destination "{{destination}}" -derivedDataPath {{derived_data}} -showBuildSettings | sed -n 's/^[[:space:]]*TARGET_BUILD_DIR = //p' | head -n 1)"
@@ -139,17 +149,12 @@ copy-app: build
     esac
     app_path="$target_build_dir/$full_product_name"
     destination="/Applications/$full_product_name"
-    if [ -e "$destination" ]; then
-      if [ ! -d "$destination" ] || [ "${destination#/Applications/}" != "$full_product_name" ]; then
-        echo "Refusing to replace unexpected destination: $destination" >&2
-        exit 1
-      fi
-      rm -rf "$destination"
-    fi
-    ditto "$app_path" "$destination"
+    ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping "$app_path/Contents/Resources/remote-helpers"
+    mise exec -- node IbudoWebAssets/DiffRenderer/web/scripts/verify-bundle.mjs --app-bundle "$app_path"
+    python3 scripts/install-app.py "$app_path" "$destination"
 
 test: generate
-    xcodebuild test -project {{project}} -scheme {{scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -derivedDataPath {{derived_data}}
+    xcodebuild test -project {{project}} -scheme {{scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
 
 unit-test: generate
     xcodebuild test -project {{project}} -scheme IbudoUnitTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
@@ -311,6 +316,11 @@ slow-test-audit test_scheme="IbudoIntegrationTests" result_bundle="$HOME/Desktop
     rm -rf "{{result_bundle}}"
     xcodebuild test -project {{project}} -scheme {{test_scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -resultBundlePath "{{result_bundle}}"
 
-check: format lint
+check: format-check lint
 
-verify: check build test
+install-app-test:
+    python3 -B -m unittest discover -s scripts -p 'test_install_app.py'
+
+verify: check swiftpm-test unit-test component-test integration-test diff-renderer-check diff-renderer-test diff-renderer-verify-fresh remote-helper-lint remote-helper-test remote-helper-verify-fresh install-app-test
+
+verify-packaging: diff-renderer-verify remote-helper-verify-fresh remote-helper-verify-app-bundles diff-renderer-verify-app-bundles install-app-test

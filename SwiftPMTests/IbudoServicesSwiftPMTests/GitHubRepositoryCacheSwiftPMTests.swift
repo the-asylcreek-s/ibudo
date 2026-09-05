@@ -1,0 +1,181 @@
+import Foundation
+import IbudoCore
+import IbudoServices
+import Testing
+
+@Suite("GitHubRepositoryCacheSwiftPMTests")
+struct GitHubRepositoryCacheSwiftPMTests {
+  @Test
+  func missingCacheFinishesIdleAndAllowsExplicitRefresh() async throws {
+    let store = GitHubRepositoryStore()
+    let binding = try binding(generation: 1)
+    let query = try currentQuery(repository: binding.repositoryID, generation: 1)
+    await store.bind(binding)
+    #expect(await store.projectCache(binding: binding, currentQuery: query))
+    let model = try #require(await store.model(for: binding.localRepositoryID))
+    #expect(model.metadata.refreshState == .idle)
+    #expect(model.current.refreshState == .idle)
+    #expect(model.lists[.initial]?.refreshState == .idle)
+    let list = try GitHubPullRequestListQuery(
+      repositoryID: binding.repositoryID, selection: .initial, generation: 1)
+    guard case .started = await store.beginListRefresh(binding: binding, query: list) else {
+      Issue.record("Cache restoration must not leave a phantom refresh in flight")
+      return
+    }
+  }
+
+  @Test(arguments: [false, true], ["sync", "metadata", "current", "list"])
+  func cacheRestorationPreservesInFlightResponse(withCache: Bool, acquisition: String) async throws
+  {
+    let binding = try binding(generation: 1)
+    let query = try currentQuery(repository: binding.repositoryID, generation: 1)
+    let metadata = try GitHubRepositoryMetadata(
+      repositoryID: binding.repositoryID,
+      url: URL(string: "https://github.com/base/repo")!, defaultBranch: "main")
+    let runtime = try summary(2, repository: binding.repositoryID)
+    let cached = try summary(1, repository: binding.repositoryID)
+    let persistence = GitHubPersistenceAdapter(
+      cacheTTL: 60,
+      loadRepository: { _, _ in GitHubCachedProjection(value: metadata, freshness: .stale) },
+      saveRepository: { _, _ in },
+      loadCurrent: { _, _ in GitHubCachedProjection(value: cached, freshness: .stale) },
+      saveCurrent: { _, _, _ in },
+      loadList: { _, _ in GitHubCachedProjection(value: [cached], freshness: .stale) },
+      saveList: { _, _, _ in }, loadUnresolved: { [] }, saveUnresolved: { _ in },
+      deleteUnresolved: { _ in })
+    let entered = AsyncStream<Void>.makeStream()
+    let release = AsyncStream<Void>.makeStream()
+    defer {
+      entered.continuation.finish()
+      release.continuation.finish()
+    }
+    let suspendedRead = acquisition == "sync" ? "list" : acquisition
+    let waitForRelease: @Sendable (String) async -> Void = { read in
+      guard read == suspendedRead else { return }
+      entered.continuation.yield(())
+      for await _ in release.stream { break }
+    }
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in
+          await waitForRelease("metadata")
+          return metadata
+        },
+        current: { _ in
+          await waitForRelease("current")
+          return runtime
+        },
+        list: { _ in
+          await waitForRelease("list")
+          return [runtime]
+        }),
+      persistence: withCache ? persistence : nil)
+    await store.bind(binding)
+    let listQuery = try GitHubPullRequestListQuery(
+      repositoryID: binding.repositoryID, selection: .initial, generation: 1)
+    let read = Task {
+      switch acquisition {
+      case "metadata": await store.acquireMetadata(binding: binding)
+      case "current": await store.acquireCurrent(binding: binding, query: query)
+      case "list": await store.acquireList(binding: binding, query: listQuery)
+      default: await store.sync(binding: binding, currentQuery: query)
+      }
+    }
+    for await _ in entered.stream { break }
+    #expect(await store.projectCache(binding: binding, currentQuery: query))
+    if suspendedRead == "list" {
+      #expect(await store.beginListRefresh(binding: binding, query: listQuery) == .inFlight)
+    }
+    release.continuation.yield(())
+    #expect(await read.value)
+    let accepted = try #require(await store.model(for: binding.localRepositoryID))
+    switch suspendedRead {
+    case "metadata":
+      #expect(accepted.metadata.value == metadata)
+      #expect(accepted.metadata.source == .runtime)
+    case "current":
+      #expect(accepted.current.value == runtime)
+      #expect(accepted.current.source == .runtime)
+    default:
+      #expect(accepted.lists[.initial]?.value == [runtime])
+      #expect(accepted.lists[.initial]?.source == .runtime)
+      #expect(accepted.lists[.initial]?.refreshState == .accepted)
+    }
+  }
+
+  @Test
+  func suspendedCacheRestorationCannotOverwriteCompletedCurrentRefresh() async throws {
+    let binding = try binding(generation: 1)
+    let query = try currentQuery(repository: binding.repositoryID, generation: 1)
+    let metadata = try GitHubRepositoryMetadata(
+      repositoryID: binding.repositoryID,
+      url: URL(string: "https://github.com/base/repo")!, defaultBranch: "main")
+    let runtime = try summary(2, repository: binding.repositoryID)
+    let cached = try summary(1, repository: binding.repositoryID)
+    let entered = AsyncStream<Void>.makeStream()
+    let release = AsyncStream<Void>.makeStream()
+    defer {
+      entered.continuation.finish()
+      release.continuation.finish()
+    }
+    let persistence = GitHubPersistenceAdapter(
+      cacheTTL: 60,
+      loadRepository: { _, _ in
+        entered.continuation.yield(())
+        for await _ in release.stream { break }
+        return GitHubCachedProjection(value: metadata, freshness: .fresh)
+      },
+      saveRepository: { _, _ in },
+      loadCurrent: { _, _ in GitHubCachedProjection(value: cached, freshness: .fresh) },
+      saveCurrent: { _, _, _ in }, loadList: { _, _ in nil }, saveList: { _, _, _ in },
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    let store = GitHubRepositoryStore(
+      readers: GitHubRepositoryReaders(
+        metadata: { _ in metadata }, current: { _ in runtime }, list: { _ in [] }),
+      persistence: persistence)
+    await store.bind(binding)
+    let restoration = Task { await store.projectCache(binding: binding, currentQuery: query) }
+    for await _ in entered.stream { break }
+    #expect(await store.refreshCurrent(binding: binding, query: query))
+    release.continuation.yield(())
+    #expect(await restoration.value == false)
+    let accepted = try #require(await store.model(for: binding.localRepositoryID))
+    #expect(accepted.current.value == runtime)
+    #expect(accepted.current.source == .runtime)
+    #expect(accepted.current.refreshState == .accepted)
+  }
+
+  private func binding(repository: String = "base/repo", generation: Int) throws
+    -> GitHubRepositoryBinding
+  {
+    try GitHubRepositoryBinding(
+      localRepositoryID: GitRepositoryID(root: "/tmp/local-repo"),
+      repositoryID: GitHubRepositoryID(host: "github.com", nameWithOwner: repository),
+      contextGeneration: generation)
+  }
+
+  private func currentQuery(repository: GitHubRepositoryID, generation: Int, head: Character = "a")
+    throws -> GitHubCurrentBranchQueryIdentity
+  {
+    let object = try GitObjectID(String(repeating: head, count: 40))
+    return try GitHubCurrentBranchQueryIdentity(
+      repositoryID: repository, localFullRef: "refs/heads/topic", localHeadObjectID: object,
+      head: GitHubHeadRefIdentity(
+        repositoryID: repository, fullRef: "refs/heads/topic", objectID: object),
+      generation: generation)
+  }
+
+  private func summary(_ number: Int, repository: GitHubRepositoryID) throws
+    -> GitHubPullRequestSummary
+  {
+    try GitHubPullRequestSummary(
+      id: GitHubPullRequestID(repositoryID: repository, number: number), title: "PR \(number)",
+      state: .open,
+      isDraft: false, baseRefName: "main", headRefName: "topic",
+      headObjectID: GitObjectID(String(repeating: "a", count: 40)), headRepositoryID: repository,
+      crossRepository: .no, mergeability: .mergeable, mergeState: .clean,
+      url: URL(string: "https://\(repository.host)/\(repository.nameWithOwner)/pull/\(number)")!,
+      updatedAt: Date())
+  }
+
+}

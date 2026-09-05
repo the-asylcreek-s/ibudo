@@ -43,7 +43,7 @@ client_attached() {
   tty="$(option_get "@ibudo-tmux-client-$proof-tty")"
   [ -n "$name" ] || return 1
   [ -n "$tty" ] || return 1
-  tmux list-clients -F '#{client_name}|#{client_tty}' 2>/dev/null |
+  tmux list-clients -f '#{==:#{client_control_mode},0}' -F '#{client_name}|#{client_tty}' 2>/dev/null |
     awk -F'|' -v name="$name" -v tty="$tty" '$1 == name && $2 == tty { found = 1 } END { exit(found ? 0 : 1) }'
 }
 

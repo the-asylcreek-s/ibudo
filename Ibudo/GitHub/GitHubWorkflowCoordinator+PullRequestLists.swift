@@ -17,6 +17,20 @@ extension GitHubWorkflowCoordinator {
     do {
       let (preparedTarget, binding) = try await preparePullRequestListTarget(
         targetID: targetID, target: target)
+      guard await prepareForSync(repositoryID: binding.repositoryID) else {
+        await reproject(targetID: targetID)
+        finishActivity(
+          operationID: activityOperationID, actionID: "github.refresh_pull_requests",
+          outcome: .notApplied, diagnosticCode: "github_sync_excluded")
+        return .unavailable(Self.syncUnavailable())
+      }
+      if target.binding != nil {
+        guard
+          try await trackedRead({
+            await self.repositoryStore.refreshMetadata(binding: binding)
+          })
+        else { throw GitHubServiceError.repositoryUnresolved }
+      }
       guard
         let refreshedTarget = await refreshCurrentAuthority(
           targetID: targetID, target: preparedTarget, binding: binding)
@@ -160,21 +174,6 @@ extension GitHubWorkflowCoordinator {
     }
   }
 
-  func refreshRepositoryMetadataInBackground(
-    targetID: String, binding: GitHubRepositoryBinding
-  ) {
-    Task { @MainActor [weak self] in
-      guard let self else { return }
-      guard await self.allowsBackgroundMetadataRefresh(for: binding.repositoryID) else {
-        return
-      }
-      _ = try? await self.trackedRead {
-        await self.repositoryStore.refreshMetadata(binding: binding)
-      }
-      await self.reproject(targetID: targetID)
-    }
-  }
-
   func refreshPullRequestChecksInBackground(
     targetID: String, binding: GitHubRepositoryBinding,
     selection: GitHubPullRequestListSelection
@@ -213,8 +212,16 @@ extension GitHubWorkflowCoordinator {
     {
       return (target, binding)
     }
-    let repository = try await trackedRead {
-      try await self.resolveRepository(target.localRepositoryID.root)
+    let repository: GitHubResolvedRepository
+    do {
+      repository = try await trackedRead {
+        try await self.resolveRepository(target.localRepositoryID.root)
+      }
+    } catch {
+      if isCurrentRepositoryTarget(targetID, target: target) {
+        accessFailures[target.localRepositoryID] = Self.failureClass(error)
+      }
+      throw error
     }
     guard isCurrentRepositoryTarget(targetID, target: target) else {
       throw GitHubServiceError.cancelled

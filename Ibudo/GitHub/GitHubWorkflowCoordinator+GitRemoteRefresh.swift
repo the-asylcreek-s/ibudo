@@ -12,7 +12,6 @@ extension GitHubWorkflowCoordinator {
     }
     for capturedTargetID in targetIDs {
       let targetID: String
-      let targetWasReplaced: Bool
       if effect == .currentBranchAndLists {
         guard !isTerminating, let captured = targets[capturedTargetID],
           let context = focusedRepoStore.model(for: captured.workspaceTabID)?.state.resolvedContext,
@@ -20,21 +19,17 @@ extension GitHubWorkflowCoordinator {
           context.contextGeneration == captured.contextGeneration
         else { continue }
         targetID = captureLocalContext(context)
-        targetWasReplaced = targetID != capturedTargetID
         guard await waitUntilTargetReady(targetID) else { continue }
       } else {
         targetID = capturedTargetID
-        targetWasReplaced = false
       }
       guard !isTerminating, readyTargetIDs.contains(targetID),
         let target = targets[targetID], let binding = target.binding
       else { continue }
-      if !targetWasReplaced {
-        guard
-          await refreshCurrentAuthority(
-            targetID: targetID, target: target, binding: binding) != nil
-        else { continue }
-      }
+      guard
+        await refreshCurrentAuthority(
+          targetID: targetID, target: target, binding: binding) != nil
+      else { continue }
       guard !isTerminating, effect == .currentBranchAndLists else { continue }
       if let model = try? await trackedRead({
         await self.repositoryStore.model(for: localRepositoryID)

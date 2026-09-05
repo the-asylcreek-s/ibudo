@@ -67,6 +67,10 @@ start_control_server() {
 }
 
 cleanup() {
+  if [ "${tmux_observer_pid:-}" ]; then
+    kill "$tmux_observer_pid" 2>/dev/null || true
+    wait "$tmux_observer_pid" 2>/dev/null || true
+  fi
   if [ "${tmux_client_pid:-}" ]; then
     kill "$tmux_client_pid" 2>/dev/null || true
     wait "$tmux_client_pid" 2>/dev/null || true
@@ -185,6 +189,7 @@ ruby -e '
     seed_runtime_lock < seed_runtime_gate && seed_runtime_gate < seed_publish
 ' "$plugin" "$sync_script" "$recovery_script" "$unregister_script"
 
+sh "$repo_root/scripts/ibudo-tmux-startup-smoke.sh"
 start_control_server
 
 IBUDO_SOCKET_PATH="$socket_path" \
@@ -1201,6 +1206,61 @@ done
   exit 1
 }
 headless_epoch="$headless_stable_epoch"
+observer_registers="$(lifecycle_count tool_context.tmux.register)"
+observer_updates="$(lifecycle_count tool_context.tmux.update)"
+ruby -ropen3 -e '
+  Open3.popen2("tmux", "-L", ARGV.fetch(0), "-C", "attach-session", "-E", "-f", "ignore-size", "-t", "smoke") do |input, output, child|
+    Thread.new { output.read }
+    sleep 300
+  end
+' "$tmux_socket" >"$tmp_dir/control-observer.log" 2>&1 &
+tmux_observer_pid=$!
+deadline=$((SECONDS + 5))
+while [ "$SECONDS" -le "$deadline" ]; do
+  observer_name="$(smoke_tmux list-clients -f '#{client_control_mode}' -F '#{client_name}' | sed -n '1p')"
+  [ -z "$observer_name" ] || break
+  sleep 0.1
+done
+[ -n "$observer_name" ] || { printf 'control observer failed to attach\n' >&2; exit 1; }
+smoke_tmux list-clients -f '#{==:#{client_control_mode},0}' -F '#{client_name}' |
+  grep -Fx "$observer_name" >/dev/null && { printf 'control observer remained discoverable\n' >&2; exit 1; }
+wait_for_request_quiescence
+[ "$(lifecycle_count tool_context.tmux.register)" = "$observer_registers" ] &&
+  [ "$(lifecycle_count tool_context.tmux.update)" = "$observer_updates" ] &&
+  [ "$(smoke_tmux show-options -gqv "@ibudo-tmux-client-$headless_ibudo_client_proof-epoch")" = "$headless_epoch" ] || {
+  printf 'control observer attachment changed the real client route: registers=%s/%s updates=%s/%s epoch=%s/%s\n' \
+    "$(lifecycle_count tool_context.tmux.register)" "$observer_registers" \
+    "$(lifecycle_count tool_context.tmux.update)" "$observer_updates" \
+    "$(smoke_tmux show-options -gqv "@ibudo-tmux-client-$headless_ibudo_client_proof-epoch")" "$headless_epoch" >&2
+  smoke_tmux show-options -g | grep '^@ibudo-tmux-client-' >&2
+  tail -8 "$capture_path" >&2
+  exit 1
+}
+observer_switch_before="$(request_count)"
+observer_window="$(smoke_tmux new-window -d -P -F '#{window_id}' -t smoke -n observer-switch 'sleep 300')"
+observer_pane="$(smoke_tmux list-panes -t "$observer_window" -F '#{pane_id}' | sed -n '1p')"
+smoke_tmux select-window -t "$observer_window"
+wait_for_lifecycle_pane_after "$observer_switch_before" tool_context.tmux.update pane-headless-process "$observer_pane"
+assert_lifecycle_after "$observer_switch_before" tool_context.tmux.update pane-headless-process "$observer_pane"
+observer_return_before="$(request_count)"
+smoke_tmux select-window -t "$tmux_window"
+wait_for_lifecycle_pane_after "$observer_return_before" tool_context.tmux.update pane-headless-process "$tmux_pane"
+smoke_tmux kill-window -t "$observer_window"
+run_plugin_load
+wait_for_request_quiescence
+observer_proof="$(printf '%s' "$tmux_socket_path|$tmux_pid|client:$observer_name" | shasum -a 256 | awk '{print $1}')"
+assert_client_mapping_absent "$observer_proof"
+headless_epoch="$(smoke_tmux show-options -gqv "@ibudo-tmux-client-$headless_ibudo_client_proof-epoch")"
+[ -n "$headless_epoch" ] || { printf 'observer reload removed the real client route\n' >&2; exit 1; }
+smoke_tmux detach-client -t "$observer_name"
+kill "$tmux_observer_pid" 2>/dev/null || true
+wait "$tmux_observer_pid" 2>/dev/null || true
+tmux_observer_pid=""
+wait_for_request_quiescence
+[ "$(smoke_tmux show-options -gqv "@ibudo-tmux-client-$headless_ibudo_client_proof-epoch")" = "$headless_epoch" ] || {
+  printf 'control observer detachment removed the real client route\n' >&2
+  exit 1
+}
 smoke_tmux detach-client -t "$headless_ibudo_client_name" 2>/dev/null || true
 deadline=$((SECONDS + 5))
 while [ "$SECONDS" -le "$deadline" ] && smoke_tmux list-clients -F '#{client_name}' 2>/dev/null | grep -Fx "$headless_ibudo_client_name" >/dev/null; do
@@ -1228,6 +1288,7 @@ done
 kill "$tmux_client_pid_headless_ibudo" 2>/dev/null || true
 wait "$tmux_client_pid_headless_ibudo" 2>/dev/null || true
 tmux_client_pid_headless_ibudo=""
+wait_for_option_absent "@ibudo-tmux-client-$headless_ibudo_client_proof-socket"
 wait_for_request_quiescence
 
 before_load_count="$(request_count)"
@@ -4378,6 +4439,7 @@ FAKE_TMUX
   fi
 }
 
+run_unsupported_format_case session_id
 run_unsupported_format_case client_tty
 run_unsupported_format_case hook_client
 

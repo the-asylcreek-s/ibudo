@@ -217,6 +217,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       let manualLines = traceLines.lines.dropFirst(traceStart)
       return model.repositoryModel?.branchRefresh.refreshGeneration ?? -1
         > initialBranchGeneration
+        && model.activeRefreshSlices.isEmpty
         && manualLines.contains {
           $0.contains("\"name\":\"git.refresh.completed\"")
             && $0.contains("\"refresh.slices\":\"branch,working_tree\"")

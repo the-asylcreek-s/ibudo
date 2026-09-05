@@ -24,6 +24,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let originWindow = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
       styleMask: [.titled], backing: .buffered, defer: false)
+    originWindow.isReleasedWhenClosed = false
     let originResponder = NSView(frame: .zero)
     originWindow.contentView?.addSubview(originResponder)
     originWindow.makeKeyAndOrderFront(nil)
@@ -302,6 +303,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let originWindow = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled],
       backing: .buffered, defer: false)
+    originWindow.isReleasedWhenClosed = false
     let originResponder = NSView(frame: .zero)
     originWindow.contentView?.addSubview(originResponder)
     originWindow.makeKeyAndOrderFront(nil)
@@ -378,6 +380,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
       lifecycleTestSeam: .init(beforeModalMutationStart: { await gate.enterAndWait() }))
     await first.reconcileGitFocusedRepoRuntime()
     let context = try resolvedContext(in: first)
+    let parentWindow = makeProductionModalParentWindow(context: Self.actionContext(context))
+    defer { parentWindow.close() }
     let repositoryID = try GitHubRepositoryID(
       host: "github.com", nameWithOwner: "owner/repository")
     let summary = try Self.pullRequest(repositoryID: repositoryID)
@@ -392,9 +396,9 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let promptResult = await first.gitHubWorkflowCoordinator.closePullRequest(
       targetID: targetID, confirmation: .none, context: Self.actionContext(context))
     _ = try Self.confirmationPrompt(promptResult)
-    while first.gitHubProductionWorkflowCoordinator.modalCoordinator.windowForTesting == nil {
-      await Task.yield()
-    }
+    guard await waitUntilGitContext(condition: {
+      first.gitHubProductionWorkflowCoordinator.modalCoordinator.windowForTesting?.isVisible == true
+    }) else { return XCTFail("Expected confirmation modal to appear") }
     first.gitHubProductionWorkflowCoordinator.modalCoordinator.submitForTesting()
     await gate.waitUntilEntered()
     let dispositionBeforeBegin =
@@ -433,6 +437,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
       database: database, directory: directory, runner: runner)
     await first.reconcileGitFocusedRepoRuntime()
     let context = try resolvedContext(in: first)
+    let parentWindow = makeProductionModalParentWindow(context: Self.actionContext(context))
+    defer { parentWindow.close() }
     let repositoryID = try GitHubRepositoryID(
       host: "github.com", nameWithOwner: "owner/repository")
     let summary = try Self.pullRequest(repositoryID: repositoryID)
@@ -449,9 +455,9 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let promptResult = await first.gitHubWorkflowCoordinator.closePullRequest(
       targetID: targetID, confirmation: .none, context: Self.actionContext(context))
     _ = try Self.confirmationPrompt(promptResult)
-    while first.gitHubProductionWorkflowCoordinator.modalCoordinator.windowForTesting == nil {
-      await Task.yield()
-    }
+    guard await waitUntilGitContext(condition: {
+      first.gitHubProductionWorkflowCoordinator.modalCoordinator.windowForTesting?.isVisible == true
+    }) else { return XCTFail("Expected confirmation modal to appear") }
     first.gitHubProductionWorkflowCoordinator.modalCoordinator.submitForTesting()
     await runner.waitUntilCloseStarted()
     let termination = first.applicationWillTerminate()
@@ -498,6 +504,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
       database: database, directory: directory, runner: runner)
     await first.reconcileGitFocusedRepoRuntime()
     let context = try resolvedContext(in: first)
+    let parentWindow = makeProductionModalParentWindow(context: Self.actionContext(context))
+    defer { parentWindow.close() }
     let repositoryID = try GitHubRepositoryID(
       host: "github.com", nameWithOwner: "owner/repository")
     let summary = try Self.pullRequest(repositoryID: repositoryID)
@@ -511,9 +519,9 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let promptResult = await first.gitHubWorkflowCoordinator.closePullRequest(
       targetID: targetID, confirmation: .none, context: Self.actionContext(context))
     _ = try Self.confirmationPrompt(promptResult)
-    while first.gitHubProductionWorkflowCoordinator.modalCoordinator.windowForTesting == nil {
-      await Task.yield()
-    }
+    guard await waitUntilGitContext(condition: {
+      first.gitHubProductionWorkflowCoordinator.modalCoordinator.windowForTesting?.isVisible == true
+    }) else { return XCTFail("Expected confirmation modal to appear") }
     first.gitHubProductionWorkflowCoordinator.modalCoordinator.submitForTesting()
     await runner.waitUntilCloseStarted()
     let checkoutCancellation = GitHubCheckoutCancellationProbe()
@@ -546,7 +554,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       await first.gitHubOperationCoordinator.syncDisposition(for: repositoryID)
     XCTAssertEqual(blockedDisposition, .refusedActiveMutation)
     XCTAssertEqual(
-      first.gitHubProductionWorkflowCoordinator.modalCoordinator.createStateForTesting?.feedback,
+      first.gitHubProductionWorkflowCoordinator.modalCoordinator.confirmationStateForTesting?.feedback,
       "Quit was cancelled because the GitHub operation could not be saved. Retry Quit after storage recovers."
     )
 
@@ -583,6 +591,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
       database: database, directory: directory, runner: runner)
     await first.reconcileGitFocusedRepoRuntime()
     let context = try resolvedContext(in: first)
+    let parentWindow = makeProductionModalParentWindow(context: Self.actionContext(context))
+    defer { parentWindow.close() }
     let repositoryID = try GitHubRepositoryID(
       host: "github.com", nameWithOwner: "owner/repository")
     let summary = try Self.pullRequest(repositoryID: repositoryID)
@@ -597,9 +607,9 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let promptResult = await first.gitHubWorkflowCoordinator.closePullRequest(
       targetID: targetID, confirmation: .none, context: Self.actionContext(context))
     _ = try Self.confirmationPrompt(promptResult)
-    while first.gitHubProductionWorkflowCoordinator.modalCoordinator.windowForTesting == nil {
-      await Task.yield()
-    }
+    guard await waitUntilGitContext(condition: {
+      first.gitHubProductionWorkflowCoordinator.modalCoordinator.windowForTesting?.isVisible == true
+    }) else { return XCTFail("Expected confirmation modal to appear") }
     first.gitHubProductionWorkflowCoordinator.modalCoordinator.submitForTesting()
     await runner.waitUntilCloseStarted()
 
@@ -716,6 +726,16 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertEqual(reconciledActivity.draft.actionID, "github.close_pull_request")
     XCTAssertEqual(reconciledActivity.draft.status, .succeeded)
     XCTAssertEqual(reconciledActivity.draft.metadata["result"], .string("applied"))
+  }
+
+  private func makeProductionModalParentWindow(context: ActionContextSnapshot) -> NSWindow {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.makeKeyAndOrderFront(nil)
+    AppShellRouteContextProvider.registerActionContext(for: window) { context }
+    return window
   }
 
   private func makeProductionReconciliationRuntime(

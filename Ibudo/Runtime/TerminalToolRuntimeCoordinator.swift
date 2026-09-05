@@ -22,6 +22,8 @@ final class TerminalToolRuntimeCoordinator {
   let terminalContextProviders: TerminalContextProviderState
   let pendingTmuxWork: TmuxPendingWorkState
   let tmuxContextProvider: TmuxContextProvider
+  let terminalMetadataCoordinator: TerminalMetadataCoordinator
+  lazy var tmuxEventForwarder = makeTmuxEventForwarder()
   let tmuxNow: @MainActor @Sendable () -> Date
   let tmuxProviderRefreshWait: @Sendable (DispatchSemaphore, TimeInterval) -> Bool
   private let focusPane:
@@ -58,6 +60,7 @@ final class TerminalToolRuntimeCoordinator {
     terminalContextProviderStore: TerminalContextProviderStore,
     tmuxIdentityRegistry: TmuxIdentityRegistry,
     tmuxContextProvider: TmuxContextProvider,
+    terminalMetadataCoordinator: TerminalMetadataCoordinator,
     tmuxNow: @escaping @MainActor @Sendable () -> Date,
     tmuxProviderRefreshWait: @escaping @Sendable (DispatchSemaphore, TimeInterval) -> Bool,
     focusPane:
@@ -90,6 +93,7 @@ final class TerminalToolRuntimeCoordinator {
     )
     self.pendingTmuxWork = TmuxPendingWorkState()
     self.tmuxContextProvider = tmuxContextProvider
+    self.terminalMetadataCoordinator = terminalMetadataCoordinator
     self.tmuxNow = tmuxNow
     self.tmuxProviderRefreshWait = tmuxProviderRefreshWait
     self.focusPane = focusPane

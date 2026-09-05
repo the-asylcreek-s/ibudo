@@ -165,6 +165,7 @@ private struct FilePreviewTextLineIndex: Equatable {
 public struct FilePreviewTextView: View {
   public let content: FilePreviewTextContent
   public let wrapsLines: Bool
+  public let filePath: String?
   public let sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection]
   public let sourceCommentEntryEnabled: Bool
   public let onSourceCommentSelection: (FilePreviewSourceCommentSelection) -> Void
@@ -177,6 +178,7 @@ public struct FilePreviewTextView: View {
   public init(
     content: FilePreviewTextContent,
     wrapsLines: Bool = false,
+    filePath: String? = nil,
     sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection] = [],
     sourceCommentEntryEnabled: Bool = true,
     onSourceCommentSelection: @escaping (FilePreviewSourceCommentSelection) -> Void = { _ in },
@@ -188,6 +190,7 @@ public struct FilePreviewTextView: View {
   ) {
     self.content = content
     self.wrapsLines = wrapsLines
+    self.filePath = filePath
     self.sourceCommentMarkers = sourceCommentMarkers
     self.sourceCommentEntryEnabled = sourceCommentEntryEnabled
     self.onSourceCommentSelection = onSourceCommentSelection
@@ -211,6 +214,7 @@ public struct FilePreviewTextView: View {
       FilePreviewTextHost(
         content: content,
         wrapsLines: wrapsLines,
+        filePath: filePath,
         sourceCommentMarkers: sourceCommentMarkers,
         sourceCommentEntryEnabled: sourceCommentEntryEnabled,
         onSourceCommentSelection: onSourceCommentSelection,
@@ -234,6 +238,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
 
   public let content: FilePreviewTextContent
   public let wrapsLines: Bool
+  public let filePath: String?
   public let sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection]
   public let sourceCommentEntryEnabled: Bool
   public let onSourceCommentSelection: (FilePreviewSourceCommentSelection) -> Void
@@ -246,6 +251,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
   public init(
     content: FilePreviewTextContent,
     wrapsLines: Bool = false,
+    filePath: String? = nil,
     sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection] = [],
     sourceCommentEntryEnabled: Bool = true,
     onSourceCommentSelection: @escaping (FilePreviewSourceCommentSelection) -> Void = { _ in },
@@ -256,6 +262,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
   ) {
     self.content = content
     self.wrapsLines = wrapsLines
+    self.filePath = filePath
     self.sourceCommentMarkers = sourceCommentMarkers
     self.sourceCommentEntryEnabled = sourceCommentEntryEnabled
     self.onSourceCommentSelection = onSourceCommentSelection
@@ -269,6 +276,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     Self.makeContainer(
       content: content,
       wrapsLines: wrapsLines,
+      filePath: filePath,
       sourceCommentMarkers: sourceCommentMarkers,
       sourceCommentEntryEnabled: sourceCommentEntryEnabled,
       onSourceCommentSelection: onSourceCommentSelection,
@@ -284,6 +292,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
       container,
       content: content,
       wrapsLines: wrapsLines,
+      filePath: filePath,
       sourceCommentMarkers: sourceCommentMarkers,
       sourceCommentEntryEnabled: sourceCommentEntryEnabled,
       onSourceCommentSelection: onSourceCommentSelection,
@@ -297,6 +306,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
   public static func makeContainer(
     content: FilePreviewTextContent,
     wrapsLines: Bool = false,
+    filePath: String? = nil,
     sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection] = [],
     sourceCommentEntryEnabled: Bool = true,
     onSourceCommentSelection: @escaping (FilePreviewSourceCommentSelection) -> Void = { _ in },
@@ -324,6 +334,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
       container,
       content: content,
       wrapsLines: wrapsLines,
+      filePath: filePath,
       sourceCommentMarkers: sourceCommentMarkers,
       sourceCommentEntryEnabled: sourceCommentEntryEnabled,
       onSourceCommentSelection: onSourceCommentSelection,
@@ -340,6 +351,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     _ container: FilePreviewTextContainerView,
     content: FilePreviewTextContent,
     wrapsLines: Bool = false,
+    filePath: String? = nil,
     sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection] = [],
     sourceCommentEntryEnabled: Bool = true,
     onSourceCommentSelection: @escaping (FilePreviewSourceCommentSelection) -> Void = { _ in },
@@ -353,6 +365,9 @@ public struct FilePreviewTextHost: NSViewRepresentable {
       return
     }
 
+    let fileChanged = container.filePath != filePath
+    let scrollOrigin = fileChanged ? NSPoint.zero : scrollView.contentView.bounds.origin
+    container.filePath = filePath
     scrollView.content = content
     container.content = content
     let wrappingChanged = container.wrapsLines != wrapsLines
@@ -376,10 +391,13 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     container.requestSourceFocus(sourceFocusRequestNonce)
     size(textView, in: scrollView, content: content)
     container.needsLayout = true
-    if textChanged {
-      scrollToTopLeading(scrollView)
-    } else if wrappingChanged && wrapsLines {
-      clearHorizontalOffset(scrollView)
+    if textChanged || fileChanged || wrappingChanged {
+      container.layoutSubtreeIfNeeded()
+      let origin = NSPoint(x: wrapsLines ? 0 : scrollOrigin.x, y: scrollOrigin.y)
+      let clipView = scrollView.contentView
+      let bounds = NSRect(origin: origin, size: clipView.bounds.size)
+      clipView.scroll(to: clipView.constrainBoundsRect(bounds).origin)
+      scrollView.reflectScrolledClipView(clipView)
     }
   }
 
@@ -485,24 +503,6 @@ public struct FilePreviewTextHost: NSViewRepresentable {
       textView.frame = NSRect(origin: .zero, size: size)
     }
   }
-
-  private static func scrollToTopLeading(_ scrollView: NSScrollView) {
-    let y: CGFloat
-    if let documentView = scrollView.documentView, !documentView.isFlipped {
-      y = max(0, documentView.bounds.height - scrollView.contentSize.height)
-    } else {
-      y = 0
-    }
-
-    scrollView.contentView.scroll(to: NSPoint(x: 0, y: y))
-    scrollView.reflectScrolledClipView(scrollView.contentView)
-  }
-
-  private static func clearHorizontalOffset(_ scrollView: NSScrollView) {
-    let origin = scrollView.contentView.bounds.origin
-    scrollView.contentView.scroll(to: NSPoint(x: 0, y: origin.y))
-    scrollView.reflectScrolledClipView(scrollView.contentView)
-  }
 }
 
 private final class FilePreviewTextContentView: NSTextView, PaneOwnedTextInputResponder {}
@@ -512,6 +512,7 @@ public final class FilePreviewTextContainerView: NSView {
   public let scrollView: FilePreviewTextScrollView
   fileprivate var content: FilePreviewTextContent?
   fileprivate var wrapsLines = false
+  fileprivate var filePath: String?
   private var sourceFocusRequestNonce: UInt64 = 0
   private var fulfilledSourceFocusRequestNonce: UInt64 = 0
 

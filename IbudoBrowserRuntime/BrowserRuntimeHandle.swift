@@ -173,6 +173,9 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
   private let externalNavigationPolicy: BrowserExternalNavigationPolicy
   private let webView: FocusManagedWKWebView
   private var observations: [NSKeyValueObservation] = []
+  private let navigationGenerations = NSMapTable<WKNavigation, NSNumber>(
+    keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory)
+  private var activeNavigation: WKNavigation?
 
   var hostView: NSView {
     webView
@@ -233,7 +236,7 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
 
   func load(_ url: URL) {
     webView.prepareForImplicitFocusAttempt()
-    webView.load(URLRequest(url: url))
+    trackNavigation(webView.load(URLRequest(url: url)))
   }
 
   func focus() -> BrowserWebViewFocusOutcome {
@@ -250,15 +253,15 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
   }
 
   func goBack() {
-    webView.goBack()
+    trackNavigation(webView.goBack())
   }
 
   func goForward() {
-    webView.goForward()
+    trackNavigation(webView.goForward())
   }
 
   func reload() {
-    webView.reload()
+    trackNavigation(webView.reload())
   }
 
   func setAllowsImplicitFocus(_ allowed: Bool) {
@@ -272,6 +275,8 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
   func detachRuntimeObservers() {
     observations.forEach { $0.invalidate() }
     observations = []
+    activeNavigation = nil
+    navigationGenerations.removeAllObjects()
     webView.navigationDelegate = nil
     webView.uiDelegate = nil
     metadataHandler = nil
@@ -300,24 +305,32 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
 
   func webView(
     _ webView: WKWebView,
-    didStartProvisionalNavigation _: WKNavigation!
+    didStartProvisionalNavigation navigation: WKNavigation!
   ) {
-    publishLifecycle(url: webView.url, phase: .loadStarted)
+    guard let navigation else { return }
+    if navigationGenerations.object(forKey: navigation) == nil {
+      trackNavigation(navigation)
+    }
+    guard let generation = currentGeneration(for: navigation) else { return }
+    publishLifecycle(generation: generation, url: webView.url, phase: .loadStarted)
   }
 
   func webView(
     _ webView: WKWebView,
-    didCommit _: WKNavigation!
+    didCommit navigation: WKNavigation!
   ) {
-    publishMetadata(url: webView.url, updatesURL: true, committed: true)
+    guard let generation = currentGeneration(for: navigation) else { return }
+    publishMetadata(generation: generation, url: webView.url, updatesURL: true, committed: true)
   }
 
   func webView(
     _ webView: WKWebView,
-    didFinish _: WKNavigation!
+    didFinish navigation: WKNavigation!
   ) {
-    publishLifecycle(url: webView.url, phase: .loadFinished)
+    guard let generation = currentGeneration(for: navigation) else { return }
+    publishLifecycle(generation: generation, url: webView.url, phase: .loadFinished)
     publishMetadata(
+      generation: generation,
       url: webView.url,
       isLoading: false,
       estimatedProgress: 1,
@@ -329,30 +342,49 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
 
   func webView(
     _ webView: WKWebView,
-    didFail _: WKNavigation!,
+    didFail navigation: WKNavigation!,
     withError error: any Error
   ) {
-    let paneError = BrowserPaneError(code: "load_failed", message: error.localizedDescription)
-    publishLifecycle(url: webView.url, phase: .loadFailed(paneError))
-    publishMetadata(
-      url: webView.url,
-      isLoading: false,
-      updatesURL: true,
-      committed: false,
-      updatesError: true,
-      error: paneError
-    )
+    publishFailure(error, navigation: navigation, url: webView.url)
   }
 
   func webView(
     _ webView: WKWebView,
-    didFailProvisionalNavigation _: WKNavigation!,
+    didFailProvisionalNavigation navigation: WKNavigation!,
     withError error: any Error
   ) {
+    publishFailure(error, navigation: navigation, url: webView.url)
+  }
+
+  private func trackNavigation(_ navigation: WKNavigation?) {
+    activeNavigation = navigation
+    if let navigation {
+      navigationGenerations.setObject(NSNumber(value: navigationGeneration), forKey: navigation)
+    }
+  }
+
+  private func currentGeneration(for navigation: WKNavigation?) -> Int? {
+    guard let navigation, navigation === activeNavigation,
+      let generation = navigationGenerations.object(forKey: navigation)?.intValue,
+      generation == navigationGeneration
+    else {
+      return nil
+    }
+    return generation
+  }
+
+  private func publishFailure(_ error: any Error, navigation: WKNavigation?, url: URL?) {
+    guard let generation = currentGeneration(for: navigation) else { return }
+    let underlyingError = error as NSError
+    guard underlyingError.domain != NSURLErrorDomain || underlyingError.code != NSURLErrorCancelled
+    else {
+      return
+    }
     let paneError = BrowserPaneError(code: "load_failed", message: error.localizedDescription)
-    publishLifecycle(url: webView.url, phase: .loadFailed(paneError))
+    publishLifecycle(generation: generation, url: url, phase: .loadFailed(paneError))
     publishMetadata(
-      url: webView.url,
+      generation: generation,
+      url: url,
       isLoading: false,
       updatesURL: true,
       committed: false,
@@ -404,6 +436,7 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
   }
 
   private func publishMetadata(
+    generation: Int? = nil,
     url: URL? = nil,
     title: String? = nil,
     isLoading: Bool? = nil,
@@ -420,7 +453,7 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
       BrowserRuntimeMetadata(
         paneContentID: runtimeConfiguration.paneContentID,
         profileID: runtimeConfiguration.profileID,
-        navigationGeneration: navigationGeneration,
+        navigationGeneration: generation ?? navigationGeneration,
         url: url,
         title: title,
         isLoading: isLoading ?? webView.isLoading,
@@ -437,6 +470,7 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
   }
 
   private func publishLifecycle(
+    generation: Int,
     url: URL?,
     phase: BrowserRuntimeLifecyclePhase
   ) {
@@ -444,7 +478,7 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
       BrowserRuntimeLifecycleEvent(
         paneContentID: runtimeConfiguration.paneContentID,
         profileID: runtimeConfiguration.profileID,
-        navigationGeneration: navigationGeneration,
+        navigationGeneration: generation,
         url: url,
         phase: phase
       )

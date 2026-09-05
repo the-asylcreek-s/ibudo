@@ -87,11 +87,17 @@ public struct TerminalContextProviderStore: Equatable, Sendable {
     _ provider: TmuxTerminalContextProviderSnapshot,
     for paneID: PaneContentID
   ) {
-    guard tmuxProvidersByPaneID[paneID] != provider else {
+    let previousProvider = tmuxProvidersByPaneID[paneID]
+    guard previousProvider != provider else {
       return
     }
 
     tmuxProvidersByPaneID[paneID] = provider
+    if var previousProvider {
+      previousProvider.lastSeenAt = provider.lastSeenAt
+      previousProvider.staleAfter = provider.staleAfter
+      guard previousProvider != provider else { return }
+    }
     advanceGeneration()
   }
 

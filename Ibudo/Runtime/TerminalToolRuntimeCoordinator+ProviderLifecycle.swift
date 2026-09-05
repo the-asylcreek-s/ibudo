@@ -255,6 +255,13 @@ extension TerminalToolRuntimeCoordinator {
     for paneID: PaneContentID
   ) {
     terminalContextProviders.recordTmuxProvider(provider, for: paneID)
+    if let binding = TmuxEventBinding(paneID: paneID, provider: provider) {
+      tmuxEventForwarder.reconcile(
+        binding, for: paneID, executableURL: tmuxContextProvider.executableResolver())
+    } else {
+      tmuxEventForwarder.invalidateUnlessMatching(
+        terminalContextProviders.tmuxIdentityHint(for: paneID), for: paneID)
+    }
     terminalContextProviderDidMutate()
   }
 
@@ -268,6 +275,7 @@ extension TerminalToolRuntimeCoordinator {
   ) -> TmuxIdentityRecordResult {
     let mutation = terminalContextProviders.registerTmuxIdentity(hint, instanceID: instanceID)
     if mutation.didChangeContext {
+      tmuxEventForwarder.invalidateUnlessMatching(hint, for: hint.paneContentID)
       terminalContextProviderDidMutate(recordingLocalControlMutation: false)
     }
     return mutation.result
@@ -283,6 +291,7 @@ extension TerminalToolRuntimeCoordinator {
   ) -> TmuxIdentityRecordResult {
     let mutation = terminalContextProviders.updateTmuxIdentity(hint, instanceID: instanceID)
     if mutation.didChangeContext {
+      tmuxEventForwarder.invalidateUnlessMatching(hint, for: hint.paneContentID)
       terminalContextProviderDidMutate(recordingLocalControlMutation: false)
     }
     return mutation.result
@@ -293,11 +302,13 @@ extension TerminalToolRuntimeCoordinator {
     observedAt: Date,
     for paneID: PaneContentID
   ) -> Bool {
-    terminalContextProviders.refreshTmuxIdentity(
+    guard terminalContextProviders.refreshTmuxIdentity(
       instanceID: instanceID,
       observedAt: observedAt,
       for: paneID
-    )
+    ) else { return false }
+    scheduleTmuxContextRefreshIfNeeded(for: paneID, refreshEvenIfAvailable: true)
+    return true
   }
 
   func unregisterTmuxIdentityHint(instanceID: String, for paneID: PaneContentID) -> Bool {
@@ -306,6 +317,7 @@ extension TerminalToolRuntimeCoordinator {
       for: paneID
     )
     if didMutate {
+      tmuxEventForwarder.remove(paneID)
       terminalContextProviderDidMutate(recordingLocalControlMutation: false)
     }
     return didMutate
@@ -317,6 +329,7 @@ extension TerminalToolRuntimeCoordinator {
 
   func removeTerminalContextProviders(for paneID: PaneContentID) {
     terminalContextProviders.removeProviders(for: paneID)
+    tmuxEventForwarder.remove(paneID)
     terminalContextProviderDidMutate()
   }
 

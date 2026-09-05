@@ -133,7 +133,17 @@ extension RuntimePersistenceComposition {
         onProjectionInvalidated: {
           metadataProjectionInvalidationObserver?()
         },
-        onTerminalContextMetadataChanged: {
+        onTerminalWorkingDirectoryReported: { paneID, reportedCWD, didMutateStore in
+          if let runtime = runtimeReference.runtime,
+            didMutateStore
+              || runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).activePaneCWD
+                != reportedCWD
+          {
+            runtime.terminalToolRuntimeCoordinator.scheduleTmuxContextRefreshIfNeeded(
+              for: paneID, refreshEvenIfAvailable: true
+            )
+          }
+          guard didMutateStore else { return }
           workspaceProjectionInvalidationObserver?()
           runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
           runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()

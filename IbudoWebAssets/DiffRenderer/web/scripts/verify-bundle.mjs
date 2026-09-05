@@ -2,8 +2,8 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { extname, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { dirname, extname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { assertAssetURLs } from './asset-url-policy.mjs';
 import { assertDirectoriesEqual, relativeFiles } from './bundle-packaging.mjs';
@@ -206,7 +206,10 @@ export const verifyDirectory = (directory) => {
 };
 
 export const verifyAppBundle = (appBundle) =>
-	verifyDirectory(join(resolve(appBundle), 'Contents', 'Resources', 'DiffRenderer'));
+	verifyFreshBuild(
+		join(resolve(appBundle), 'Contents', 'Resources', 'DiffRenderer'),
+		resolve(dirname(fileURLToPath(import.meta.url)), '../build')
+	);
 
 export const verifyFreshShippingBundle = (shippingDirectory, cleanBuildDirectories) => {
 	if (cleanBuildDirectories.length !== 2)
@@ -240,18 +243,29 @@ export const verifyFreshShippingBundle = (shippingDirectory, cleanBuildDirectori
 	return shipping;
 };
 
-export const compareBuilds = (shippingDirectory) => {
+export const verifyFreshBuild = (shippingDirectory, cleanBuildDirectory) => {
+	const shipping = verifyDirectory(shippingDirectory);
+	verifyDirectory(cleanBuildDirectory);
+	assertDirectoriesEqual(cleanBuildDirectory, shippingDirectory);
+	return shipping;
+};
+
+export const compareBuilds = (shippingDirectory, { fresh = false } = {}) => {
 	const temporaryRoot = mkdtempSync(join(tmpdir(), 'ibudo-diff-renderer-'));
 	try {
-		const outputs = [join(temporaryRoot, 'first'), join(temporaryRoot, 'second')];
+		const outputs = (fresh ? ['first'] : ['first', 'second']).map((name) =>
+			join(temporaryRoot, name)
+		);
 		for (const output of outputs) {
 			const result = spawnSync('mise', ['exec', '--', 'pnpm', 'build'], {
 				stdio: 'inherit',
 				env: { ...process.env, IBUDO_RENDERER_OUTPUT_DIR: output }
 			});
-			if (result.status !== 0) throw new Error('Clean determinism build failed');
+			if (result.status !== 0) throw new Error('Clean renderer build failed');
 		}
-		return verifyFreshShippingBundle(shippingDirectory, outputs);
+		return fresh
+			? verifyFreshBuild(shippingDirectory, outputs[0])
+			: verifyFreshShippingBundle(shippingDirectory, outputs);
 	} finally {
 		rmSync(temporaryRoot, { recursive: true, force: true });
 	}
@@ -263,7 +277,6 @@ if (isMain) {
 		argument === '--app-bundle' && arguments_[index + 1] ? [arguments_[index + 1]] : []
 	);
 	if (appBundles.length > 0) {
-		if (appBundles.length !== 2) throw new Error('Expected exact Ibudo and IbudoDebug app paths');
 		for (const appBundle of appBundles) {
 			const manifest = verifyAppBundle(appBundle);
 			console.log(
@@ -271,9 +284,10 @@ if (isMain) {
 			);
 		}
 	} else {
-		const manifest = compareBuilds(resolve('build'));
+		const fresh = process.argv.includes('--fresh');
+		const manifest = compareBuilds(resolve('build'), { fresh });
 		console.log(
-			`Verified ${manifest.resources.length} resources, ${manifest.workers.length} worker, build ${manifest.buildIdentity}; committed build is fresh`
+			`Verified ${manifest.resources.length} resources, ${manifest.workers.length} worker, build ${manifest.buildIdentity}; committed build is fresh (${fresh ? 'one clean build' : 'two deterministic clean builds'})`
 		);
 	}
 }

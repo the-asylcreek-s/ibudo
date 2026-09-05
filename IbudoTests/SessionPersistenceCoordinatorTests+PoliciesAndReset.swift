@@ -29,6 +29,64 @@ extension SessionPersistenceCoordinatorTests {
     XCTAssertTrue(harness.traceLines.contains("superseded"))
   }
 
+  func testImmediateWritesSupersedeOlderCapturedSnapshot() throws {
+    for useScheduledWrite in [false, true] {
+      let harness = try Self.multiWorkspaceHarness()
+      harness.coordinator.scheduleDebouncedWrite(reason: "terminal.metadata")
+      _ = harness.workspaceStore.createWorkspace(name: "Feature")
+
+      if useScheduledWrite {
+        harness.coordinator.scheduleWrite(reason: "workspace.selection")
+      } else {
+        harness.coordinator.writeNow(reason: "workspace.selection")
+      }
+      harness.scheduler.runScheduled()
+      harness.coordinator.flushForAppTermination()
+
+      let rows = try harness.sessionStore.currentSessionRows()
+      XCTAssertEqual(rows.windows.map(\.selectedWorkspaceID), ["workspace-1"])
+      XCTAssertEqual(rows.workspaces.map(\.id), ["base", "workspace-1"])
+      XCTAssertTrue(harness.traceLines.contains("superseded"))
+    }
+  }
+
+  func testFailedNewerWritesPreservePendingCapturedSnapshot() throws {
+    for entrypoint in ["writeNow", "scheduleWrite", "durableDispatch"] {
+      let harness = try Self.multiWorkspaceHarness()
+      let store = RecoverableSessionPersistenceStore(sessionStore: harness.sessionStore)
+      let coordinator = SessionPersistenceCoordinator(
+        sessionStore: store,
+        writeSnapshotProvider: {
+          SessionPersistenceWriteSnapshot(workspaceStore: harness.workspaceStore)
+        },
+        actionRegistry: try ActionRegistry.builtIns(),
+        scheduler: harness.scheduler
+      )
+      coordinator.scheduleDebouncedWrite(reason: "terminal.metadata")
+      _ = harness.workspaceStore.createWorkspace(name: "Feature")
+      store.failWrites = true
+
+      switch entrypoint {
+      case "writeNow":
+        coordinator.writeNow(reason: "workspace.selection")
+      case "scheduleWrite":
+        coordinator.scheduleWrite(reason: "workspace.selection")
+      default:
+        coordinator.recordDispatch(
+          request: ActionRequest(id: "workspace.create"),
+          result: .succeeded(ActionDispatchReceipt(actionID: "workspace.create"))
+        )
+      }
+      try Self.assertEmptySessionRows(harness.sessionStore.currentSessionRows())
+      store.failWrites = false
+      harness.scheduler.runScheduled()
+
+      let rows = try harness.sessionStore.currentSessionRows()
+      XCTAssertEqual(rows.windows.map(\.selectedWorkspaceID), ["base"], entrypoint)
+      XCTAssertEqual(rows.workspaces.map(\.id), ["base"], entrypoint)
+    }
+  }
+
   func testNonBaseDebouncedWriteFlushPersistsCapturedSnapshotAfterSelectionReturnsToBase()
     throws
   {
@@ -480,4 +538,29 @@ private final class ThrowingReplaceSessionPersistenceStore: SessionPersistenceSt
   }
 
   func resetSessionRestore() throws {}
+}
+
+@MainActor
+private final class RecoverableSessionPersistenceStore: SessionPersistenceStore {
+  enum WriteFailure: Error {
+    case failed
+  }
+
+  let sessionStore: SessionStore
+  var failWrites = false
+
+  init(sessionStore: SessionStore) {
+    self.sessionStore = sessionStore
+  }
+
+  func replaceCurrentSession(_ snapshot: SessionRowSnapshot, updatedAt: Date) throws {
+    if failWrites {
+      throw WriteFailure.failed
+    }
+    try sessionStore.replaceCurrentSession(snapshot, updatedAt: updatedAt)
+  }
+
+  func resetSessionRestore() throws {
+    try sessionStore.resetSessionRestore()
+  }
 }

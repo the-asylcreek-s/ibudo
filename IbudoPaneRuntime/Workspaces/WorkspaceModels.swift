@@ -126,11 +126,6 @@ public struct WorkspaceDeletionPlan: Equatable, Sendable {
   public let paneContentIDs: [PaneContentID]
 }
 
-public enum WorkspaceDeletionCleanupResult: Equatable, Sendable {
-  case cleanedUp
-  case blocked(diagnosticCode: String)
-}
-
 public enum WorkspaceStoreDeleteResult: Equatable, Sendable {
   case planned(WorkspaceDeletionPlan)
   case protectedDefault(WorkspaceID)
@@ -166,14 +161,6 @@ public struct RestoredWorkspaceRecord: Equatable, Sendable, Identifiable {
     self.createdAt = createdAt
     self.updatedAt = updatedAt
   }
-}
-
-public enum WorkspaceDeletionResult: Equatable, Sendable {
-  case deleted(WorkspaceID, selectedWorkspaceID: WorkspaceID)
-  case protectedDefault(WorkspaceID)
-  case notFound(WorkspaceID)
-  case stalePlan(WorkspaceID)
-  case blocked(WorkspaceID, diagnosticCode: String)
 }
 
 @MainActor

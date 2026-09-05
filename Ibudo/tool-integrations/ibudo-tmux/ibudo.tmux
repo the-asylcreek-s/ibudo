@@ -9,6 +9,9 @@ mapping_lock_signal_status=""
 runtime_lock=""
 runtime_lock_acquiring=0
 runtime_lock_signal_status=""
+startup_lock=""
+startup_lock_acquiring=0
+startup_lock_signal_status=""
 
 tmux_get() {
   tmux display-message -p "$1" 2>/dev/null || true
@@ -147,13 +150,31 @@ release_runtime_lock() {
   runtime_lock=""
 }
 
+acquire_startup_lock() {
+  startup_lock_acquiring=1
+  if tmux wait-for -L ibudo-tmux-startup 2>/dev/null; then
+    startup_lock=ibudo-tmux-startup
+    startup_lock_acquiring=0
+    [ -z "$startup_lock_signal_status" ] || exit "$startup_lock_signal_status"
+    return 0
+  fi
+  startup_lock_acquiring=0
+  [ -z "$startup_lock_signal_status" ] || exit "$startup_lock_signal_status"
+  return 1
+}
+
 cleanup_locks() {
   release_mapping_lock
   release_runtime_lock
+  [ -z "$startup_lock" ] || tmux wait-for -U "$startup_lock" 2>/dev/null || true
 }
 
 handle_signal() {
   signal_status="$1"
+  if [ "$startup_lock_acquiring" = 1 ]; then
+    startup_lock_signal_status="$signal_status"
+    return 0
+  fi
   if [ "$mapping_lock_acquiring" = 1 ]; then
     mapping_lock_signal_status="$signal_status"
     return 0
@@ -183,7 +204,7 @@ format_available() {
 }
 
 client_format_available() {
-  client="$(tmux list-clients -F '#{client_name}' 2>/dev/null | sed -n '1p')"
+  client="$(tmux list-clients -f '#{==:#{client_control_mode},0}' -F '#{client_name}' 2>/dev/null | sed -n '1p')"
   [ -n "$client" ] || return 1
   output="$(tmux display-message -vp -c "$client" "#{$1}" 2>/dev/null || true)"
   printf '%s\n' "$output" | grep -F "format '$1' not found" >/dev/null 2>&1 && return 1
@@ -191,14 +212,14 @@ client_format_available() {
 }
 
 hook_format_available() {
-  client="$(tmux list-clients -F '#{client_name}' 2>/dev/null | sed -n '1p')"
+  client="$(tmux list-clients -f '#{==:#{client_control_mode},0}' -F '#{client_name}' 2>/dev/null | sed -n '1p')"
   [ -n "$client" ] || return 1
   output="$(tmux display-message -vp -c "$client" "#{$1}" 2>/dev/null || true)"
   printf '%s\n' "$output" | grep -F "found #{}: $1" >/dev/null 2>&1
 }
 
 client_formats_probeable() {
-  client="$(tmux list-clients -F '#{client_name}' 2>/dev/null | sed -n '1p')"
+  client="$(tmux list-clients -f '#{==:#{client_control_mode},0}' -F '#{client_name}' 2>/dev/null | sed -n '1p')"
   [ -n "$client" ] || return 0
   for format in client_tty client_name; do
     client_format_available "$format" || return 1
@@ -221,6 +242,10 @@ hook_command() {
   script="$1"
   scope="$2"
   action="${3:-}"
+  if [ "$scope" = client ]; then
+    printf '[ '\''#{client_control_mode}'\'' != 1 ] && '
+    [ "$action" != queue-register ] || printf 'IBUDO_TMUX_NEW_ATTACH=1 '
+  fi
   if [ -n "$action" ]; then
     printf '%s '\''%s'\'' %s' "$(hook_env "$scope")" "$script" "$action"
   else
@@ -346,7 +371,11 @@ probe_surface() {
   for hook in $required_window; do
     tmux show-hooks -gw "$hook" >/dev/null 2>&1 || return 1
   done
-  for format in socket_path pid session_id window_id pane_id pane_tty; do
+  for format in socket_path pid; do
+    format_available "$format" || return 1
+  done
+  tmux has-session 2>/dev/null || return 2
+  for format in session_id window_id pane_id pane_tty; do
     format_available "$format" || return 1
   done
   client_formats_probeable || return 1
@@ -405,6 +434,7 @@ hook_entry_available() {
 
 hook_range_available_at_base() {
   base="$(normalized_hook_base "$1")"
+  hook_entry_available global session-created "$base" || return 1
   hook_entry_available global client-attached "$base" || return 1
   hook_entry_available global client-active "$((base + 1))" || return 1
   hook_entry_available global client-session-changed "$((base + 2))" || return 1
@@ -430,6 +460,7 @@ unset_plugin_hook() {
 
 uninstall_hooks_at_base() {
   base="$(normalized_hook_base "$1")"
+  unset_plugin_hook global session-created "$base"
   unset_plugin_hook global client-attached "$base"
   unset_plugin_hook global client-active "$((base + 1))"
   unset_plugin_hook global client-session-changed "$((base + 2))"
@@ -453,6 +484,7 @@ uninstall_hooks() {
 
 cleanup_runtime() {
   acquire_runtime_lock || return 0
+  option_unset "@ibudo-tmux-startup-token"
   option_set "@ibudo-tmux-runtime-state" inactive
   if [ -n "${IBUDO_TMUX_RUNTIME_LOCK_READY_FILE:-}" ]; then
     printf '%s\n' "$runtime_lock" >"$IBUDO_TMUX_RUNTIME_LOCK_READY_FILE"
@@ -483,6 +515,19 @@ activate_runtime() {
   release_runtime_lock
 }
 
+defer_load_until_session() {
+  base="$(normalized_hook_base "$(option_get "@ibudo-tmux-hook-index-base")")"
+  startup_token="$(new_epoch startup)"
+  option_set "@ibudo-tmux-startup-token" "$startup_token"
+  deferred_load="IBUDO_TMUX_LOAD_MARKER='$(load_marker complete)' '$plugin_root/ibudo.tmux' __startup '$startup_token'"
+  tmux set-hook -g "session-created[$base]" "run-shell -b \"$deferred_load\"" 2>/dev/null || return 1
+  option_set "@ibudo-tmux-installed-hook-index-base" "$base"
+  option_set "@ibudo-tmux-diagnostic" "awaiting-session"
+  if tmux has-session 2>/dev/null; then
+    tmux run-shell -b "$deferred_load" 2>/dev/null || return 1
+  fi
+}
+
 install_hooks() {
   base="$(option_get "@ibudo-tmux-hook-index-base")"
   case "$base" in
@@ -495,7 +540,7 @@ install_hooks() {
   recovery="$plugin_root/scripts/recovery.sh"
   unregister="$plugin_root/scripts/unregister.sh"
 
-  tmux set-hook -g "client-attached[$base]" "run-shell \"IBUDO_TMUX_NEW_ATTACH=1 $(hook_command "$sync" client queue-register)\""
+  tmux set-hook -g "client-attached[$base]" "run-shell \"$(hook_command "$sync" client queue-register)\""
   tmux set-hook -g "client-active[$((base + 1))]" "run-shell \"$(hook_command "$sync" client queue-update)\""
   tmux set-hook -g "client-session-changed[$((base + 2))]" "run-shell \"$(hook_command "$sync" client queue-update)\""
   tmux set-hook -g "client-detached[$((base + 3))]" "run-shell \"$(hook_command "$unregister" client queue)\""
@@ -519,7 +564,7 @@ retained_client_eligible() {
   [ -n "$stored_socket" ] && [ -n "$stored_pid" ] && [ -n "$stored_name" ] && [ -n "$stored_tty" ] || return 1
   [ "$stored_socket" = "$(tmux_get '#{socket_path}')" ] || return 1
   [ "$stored_pid" = "$(tmux_get '#{pid}')" ] || return 1
-  tmux list-clients -F '#{client_name}|#{client_tty}|#{client_session}|#{client_pid}' 2>/dev/null |
+  tmux list-clients -f '#{==:#{client_control_mode},0}' -F '#{client_name}|#{client_tty}|#{client_session}|#{client_pid}' 2>/dev/null |
     awk -F'|' -v name="$stored_name" -v tty="$stored_tty" '
       $1 == name && $2 == tty && $3 != "" && $4 ~ /^[0-9]+$/ { matches += 1 }
       END { exit(matches == 1 ? 0 : 1) }
@@ -582,7 +627,7 @@ store_client_mapping() {
 client_record() {
   target="$1"
   [ -n "$target" ] || return 1
-  tmux list-clients -F '#{client_name}|#{client_tty}|#{client_session}|#{client_pid}' 2>/dev/null |
+  tmux list-clients -f '#{==:#{client_control_mode},0}' -F '#{client_name}|#{client_tty}|#{client_session}|#{client_pid}' 2>/dev/null |
     awk -F'|' -v target="$target" '$1 == target { print; exit }'
 }
 
@@ -661,6 +706,7 @@ seed_client_mapping() {
     [ -n "$pane_tty" ] || pane_tty="$(tmux_get '#{pane_tty}')"
     client_pid="$(first_bounded "${IBUDO_TMUX_CLIENT_PID:-}" || true)"
   fi
+  [ "$(tmux display-message -p -c "$client_name" '#{client_control_mode}' 2>/dev/null || true)" != 1 ] || return 0
   resolve_identity_bundle "$client_pid" "$identity_fallback" "$session_id" || return 0
   [ -n "$ibudo_socket" ] || return 0
   [ -n "$app_boot_id" ] || return 0
@@ -754,7 +800,7 @@ register_seeded_client() {
 }
 
 attached_client_targets() {
-  tmux_server list-clients -F 'record:#{client_name}|#{client_tty}|#{client_session}|#{client_pid}' 2>/dev/null |
+  tmux_server list-clients -f '#{==:#{client_control_mode},0}' -F 'record:#{client_name}|#{client_tty}|#{client_session}|#{client_pid}' 2>/dev/null |
     awk -F'|' 'NF && !seen[$1]++ { print }'
 }
 
@@ -803,6 +849,17 @@ bootstrap() {
   seed_client_mapping
   register_seeded_client
 }
+
+case "${1:-load}" in
+  bootstrap|__seed) ;;
+  *)
+    acquire_startup_lock || exit 0
+    if [ "${1:-load}" = __startup ]; then
+      [ -n "${2:-}" ] && [ "$(option_get "@ibudo-tmux-startup-token")" = "$2" ] || exit 0
+    fi
+    option_unset "@ibudo-tmux-startup-token"
+    ;;
+esac
 
 case "${1:-load}" in
   bootstrap)
@@ -871,6 +928,10 @@ case "${1:-load}" in
         exit 0
       fi
     else
+      probe_status=$?
+      if [ "$probe_status" = 2 ] && defer_load_until_session; then
+        exit 0
+      fi
       cleanup_runtime
       option_set "@ibudo-tmux-diagnostic" "unsupported-tmux-surface"
       option_set "@ibudo-tmux-load-complete" "$(load_marker unsupported)"

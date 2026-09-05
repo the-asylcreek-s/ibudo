@@ -230,6 +230,60 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
       harness.registry.debugSnapshot(for: "pane-1")?.notificationMetadata.unreadCount, 1)
   }
 
+  func testBackgroundTmuxNotificationIsUnreadInsideSelectedIbudoPane() throws {
+    let harness = try TerminalMetadataCoordinatorHarness.make(includeActivityStore: true)
+
+    harness.coordinator.handleTmuxEvent(
+      .desktopNotification(title: "Done", body: "token=secret-value"),
+      from: "%7", for: "pane-1", isActivePane: false)
+
+    XCTAssertEqual(harness.coordinator.unreadNotificationCount(for: "pane-1"), 1)
+    let metadata = try XCTUnwrap(
+      harness.registry.debugSnapshot(for: "pane-1")?.notificationMetadata)
+    XCTAssertEqual(metadata.unreadCount, 1)
+    XCTAssertEqual(metadata.body, "token=[redacted]")
+    let activity = try XCTUnwrap(harness.activityEventStore?.recent(limit: 1).first?.draft)
+    XCTAssertEqual(activity.attentionState, .unread)
+    XCTAssertEqual(activity.context.paneID, "pane-1")
+    XCTAssertEqual(activity.metadata["tmux.pane.id"], .string("%7"))
+    XCTAssertEqual(harness.traceEvents.last?.metadataAttributes["tmux.pane.id"], "%7")
+  }
+
+  func testActiveTmuxNotificationUsesIbudoPaneFocusForUnreadState() throws {
+    let harness = try TerminalMetadataCoordinatorHarness.make(includeActivityStore: true)
+    harness.coordinator.handleTmuxEvent(
+      .desktopNotification(title: "Done", body: "Visible"),
+      from: "%3", for: "pane-1", isActivePane: true)
+    XCTAssertEqual(harness.coordinator.unreadNotificationCount(for: "pane-1"), 0)
+    XCTAssertEqual(
+      try harness.activityEventStore?.recent(limit: 1).first?.draft.attentionState,
+      ActivityAttentionState.none)
+
+    _ = harness.store.createTab()
+    harness.coordinator.handleTmuxEvent(
+      .desktopNotification(title: "Done", body: "Hidden"),
+      from: "%3", for: "pane-1", isActivePane: true)
+    XCTAssertEqual(harness.coordinator.unreadNotificationCount(for: "pane-1"), 1)
+    XCTAssertEqual(try harness.activityEventStore?.recent(limit: 1).first?.draft.attentionState, .unread)
+  }
+
+  func testTmuxCommandCompletionOnlyRecordsOriginScopedDiagnostics() throws {
+    let harness = try TerminalMetadataCoordinatorHarness.make(includeActivityStore: true)
+
+    harness.coordinator.handleTmuxEvent(
+      .commandFinished(exitCode: 7, durationNanos: 2_000_000),
+      from: "%7", for: "pane-1", isActivePane: false)
+
+    let trace = try XCTUnwrap(harness.traceEvents.last)
+    XCTAssertEqual(trace.name, "terminal.metadata.command_finished")
+    XCTAssertEqual(trace.metadataAttributes["tmux.pane.id"], "%7")
+    XCTAssertEqual(trace.metadataAttributes["terminal_command_exit_code"], "7")
+    XCTAssertEqual(trace.metadataAttributes["terminal_command_duration_ms"], "2")
+    XCTAssertNil(trace.metadataAttributes["terminal_command"])
+    XCTAssertEqual(harness.coordinator.unreadNotificationCount(for: "pane-1"), 0)
+    XCTAssertTrue(try harness.activityEventStore?.recent(limit: 1).isEmpty ?? false)
+  }
+
   func testProgressMetadataSurvivesPersistentSnapshotSync() throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
