@@ -25,6 +25,40 @@ its identity synchronized automatically.
 Each accepted heartbeat refreshes active-pane context so shell CWD changes reach
 panels without another user action; the default heartbeat interval remains 10 seconds.
 
+For immediate directory updates, the shell inside tmux must emit OSC 7 at its
+prompt, and tmux must forward it to Ibudo. With tmux 3.7c, add these settings to
+your tmux configuration to enable forwarding for all future client attachments:
+
+```tmux
+set -g set-titles on
+set -as terminal-features ",*:osc7"
+```
+
+The wildcard advertises OSC 7 support for every terminal client. With this
+configuration loaded, ordinary `tmux attach-session -t SESSION` and
+`tmux new-session -s SESSION` commands need no additional flag.
+
+To advertise OSC 7 only for an Ibudo client instead, keep `set-titles on`, omit
+the wildcard setting, and attach from an Ibudo shell with:
+
+```sh
+tmux -T osc7 attach-session -t SESSION
+```
+
+Use `tmux -T osc7 new-session -s SESSION` when creating a session with this
+alternative. The `-T` flag applies to that client only and is needed on each
+attachment. The plugin does not change either setting automatically.
+
+For an already attached client, detach with your tmux prefix followed by `d`,
+then attach again from the outer Ibudo shell after loading the configuration,
+or use the `-T osc7` alternative. Detaching preserves the session, panes, and
+running processes. Existing clients must reattach once to acquire the capability;
+reloading the plugin or setting `TERM_FEATURES` does not enable it on tmux 3.7c.
+
+Check `tmux list-clients -F '#{client_name}: #{client_termfeatures}'` for `osc7`
+on the Ibudo client, and `tmux show-options -v set-titles` for `on`.
+Without forwarding or shell OSC 7 output, the heartbeat remains the fallback.
+
 Registered tmux lifecycle behavior is local to tmux: bootstrap stores bounded
 per-client identity, hooks synchronize client/pane changes, heartbeat keeps the
 client alive, and unregister removes helper-owned state. It does not require

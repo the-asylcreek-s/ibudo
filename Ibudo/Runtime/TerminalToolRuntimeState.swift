@@ -223,6 +223,7 @@ final class TerminalContextProviderState {
 @MainActor
 final class TmuxPendingWorkState {
   private var refreshTasks: [PaneContentID: Task<Void, Never>] = [:]
+  private var refreshAgainPaneIDs: Set<PaneContentID> = []
   private var selectionTasks: [UUID: Task<Void, Never>] = [:]
   private var cwdSensitiveWorkCount = 0
   private var cwdSensitiveWorkWaiters: [CheckedContinuation<Void, Never>] = []
@@ -233,13 +234,20 @@ final class TmuxPendingWorkState {
 
   func scheduleRefresh(
     for paneID: PaneContentID,
+    refreshAgainIfPending: Bool = false,
     operation: @escaping @MainActor @Sendable () async -> Void
   ) {
     guard refreshTasks[paneID] == nil else {
+      if refreshAgainIfPending {
+        refreshAgainPaneIDs.insert(paneID)
+      }
       return
     }
     refreshTasks[paneID] = Task { @MainActor [weak self] in
-      await operation()
+      repeat {
+        self?.refreshAgainPaneIDs.remove(paneID)
+        await operation()
+      } while self?.refreshAgainPaneIDs.contains(paneID) == true
       self?.refreshTasks.removeValue(forKey: paneID)
     }
   }

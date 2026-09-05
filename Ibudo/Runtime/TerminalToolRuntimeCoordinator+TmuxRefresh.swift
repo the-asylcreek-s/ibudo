@@ -156,7 +156,9 @@ extension TerminalToolRuntimeCoordinator {
     else {
       return
     }
-    pendingTmuxWork.scheduleRefresh(for: paneID) { [weak self] in
+    pendingTmuxWork.scheduleRefresh(
+      for: paneID, refreshAgainIfPending: refreshEvenIfAvailable
+    ) { [weak self] in
       guard let self else {
         return
       }
