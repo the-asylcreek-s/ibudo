@@ -86,20 +86,6 @@ func nativeWorkspaceTabComposerProjection(
 }
 
 @MainActor
-func updateNativeWorkspaceTabComposerDraft(
-  _ bodyText: String,
-  tabID: WorkspaceTabID,
-  store: WorkspaceTabStore?,
-  refresh: () -> Void
-) {
-  guard let store else {
-    return
-  }
-  _ = store.updateComposerDraftBody(bodyText, for: tabID)
-  refresh()
-}
-
-@MainActor
 func nativeWorkspaceTabGitPanelState(
   tabID: WorkspaceTabID,
   runtime: IbudoRuntime
@@ -423,6 +409,15 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
       refresh: { request.workspaceTabActionContextProjection?.refresh() }
     )
   }
+  let removeAllComposerSourceComments: @MainActor @Sendable (WorkspaceTabID) -> Void = { tabID in
+    guard tabID == request.workspaceTabID else { return }
+    removeAllNativeWorkspaceTabComposerSourceComments(
+      requestedTabID: tabID,
+      detachedTabID: request.workspaceTabID,
+      store: request.runtime.tabStore(containing: request.workspaceTabID),
+      refresh: { request.workspaceTabActionContextProjection?.refresh() }
+    )
+  }
   let dispatchWorkspaceTabAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult = {
     [weak child] actionRequest in
     guard let child else {
@@ -546,6 +541,19 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
       currentActionContext: currentActionContext,
       composerProjection: composerProjection,
       updateComposerDraft: updateComposerDraft,
+      removeComposerSourceComment: { tabID, commentID in
+        guard tabID == request.workspaceTabID else { return }
+        removeWorkspaceTabComposerSourceComment(
+          tabID: tabID, commentID: commentID, runtime: request.runtime,
+          refresh: { request.workspaceTabActionContextProjection?.refresh() })
+      },
+      openComposerSourceComment: { tabID, commentID in
+        guard tabID == request.workspaceTabID else { return }
+        openWorkspaceTabComposerSourceComment(
+          tabID: tabID, commentID: commentID, runtime: request.runtime,
+          projection: request.workspaceTabActionContextProjection)
+      },
+      removeAllComposerSourceComments: removeAllComposerSourceComments,
       dispatchComposerAction: dispatchComposerAction,
       recordComposerFocusTrace: recordComposerFocusTrace,
       currentBonsplitSurface: { _ in

@@ -111,7 +111,7 @@ Status values:
 | Task | Title | Track | Status | Evidence |
 | --- | --- | --- | --- | --- |
 | `composer.03` | Paste Targeting And Snippet Sends | Composer | Complete | Completion: `docs/specs/2026-07-20-ibudo-composer-03-completion.md` |
-| `composer.04` | File Preview Selection Chips | Composer | Not started |  |
+| `composer.04` | File Preview Selection Chips | Composer | Complete | Design: `docs/specs/2026-08-26-ibudo-composer-04-design.md`; Plan: `docs/plans/2026-08-26-ibudo-composer-04.md`; Completion: `docs/specs/2026-08-26-ibudo-composer-04-completion.md` |
 | `composer.05` | Diff Selection Chips | Composer | Not started |  |
 | `browser.03` | Browser Pane Actions | Browser | Complete | Design: `docs/specs/2026-07-20-ibudo-browser-03-design.md`; Plan: `docs/plans/2026-07-20-ibudo-browser-03.md`; Completion: `docs/specs/2026-07-21-ibudo-browser-03-completion.md` |
 | `browser.04` | Port To Browser Workflow | Browser | Not started |  |

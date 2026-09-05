@@ -147,6 +147,7 @@ struct AppShellComposerModel: Equatable {
   let canSend: Bool
   let inlineErrorText: String?
   let focusRequestNonce: Int
+  let sourceCommentRows: [ComposerSourceCommentSummaryRow]
 
   init(projection: WorkspaceTabComposerProjection) {
     self.workspaceTabID = projection.workspaceTabID
@@ -155,6 +156,14 @@ struct AppShellComposerModel: Equatable {
     self.drawerState = projection.presentation.drawerState
     self.focusRequestNonce = projection.presentation.focusRequestNonce
     self.inlineErrorText = Self.inlineErrorText(for: projection.presentation.sendError)
+    self.sourceCommentRows = projection.composerDraft.sourceComments.map {
+      ComposerSourceCommentSummaryRow(
+        id: $0.id,
+        displayPath: $0.displayPath,
+        rangeLabel: $0.lineRange.label,
+        commentText: $0.commentText
+      )
+    }
 
     switch projection.targetAvailability {
     case .available(let target):
@@ -166,6 +175,10 @@ struct AppShellComposerModel: Equatable {
       self.targetDetail = Self.unavailableTargetDetail(for: reason)
       self.canSend = false
     }
+  }
+
+  var sourceCommentCount: Int {
+    sourceCommentRows.count
   }
 
   var drawerHeight: CGFloat {

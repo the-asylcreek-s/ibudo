@@ -110,9 +110,23 @@ final class SessionSnapshotProjectionTests: XCTestCase {
         "updatedAt",
       ]
     )
-    XCTAssertFalse(snapshot.workspaceTabs[0].payload.contains("draft should not persist"))
-    XCTAssertFalse(snapshot.workspaceTabs[0].payload.contains("composerDraft"))
-    XCTAssertFalse(snapshot.workspaceTabs[0].payload.contains("composerState"))
+    let projectedJSON =
+      snapshot.windows.map(\.payload)
+      + snapshot.workspaces.map(\.payload)
+      + snapshot.workspaceTabs.map(\.payload)
+      + snapshot.paneTabs.map(\.payload)
+      + snapshot.layoutSnapshots.map(\.payload)
+    for forbidden in [
+      "draft body privacy sentinel",
+      "comment text privacy sentinel",
+      "selected source privacy sentinel",
+      "/private/absolute/path/privacy-sentinel.swift",
+      "sourceComments",
+      "composerDraft",
+      "composerState",
+    ] {
+      XCTAssertFalse(projectedJSON.contains { $0.contains(forbidden) }, forbidden)
+    }
     XCTAssertFalse(snapshot.workspaceTabs[0].payload.contains("presentation"))
     XCTAssertFalse(snapshot.workspaceTabs[0].payload.contains("drawerState"))
     XCTAssertFalse(snapshot.workspaceTabs[0].payload.contains("maximizedPaneContentID"))
@@ -715,8 +729,24 @@ extension WorkspaceTabStore {
   }
 
   static func restoredFixtureWithComposerDraftAndMaximizedPane() -> WorkspaceTabStore {
-    restoredFixture(
-      composerState: ComposerTabState(draft: "draft should not persist", isExpanded: true),
+    let comment = try! ComposerSourceComment(
+      id: ComposerSourceCommentID("snapshot-comment-sentinel"),
+      location: LocalFileLocation(
+        path: "/private/absolute/path/privacy-sentinel.swift",
+        rootPath: "/private/absolute/path"
+      ),
+      lineRange: ComposerSourceLineRange(startLine: 3, endLine: 5),
+      selectedText: "selected source privacy sentinel",
+      commentText: "comment text privacy sentinel"
+    )
+    return restoredFixture(
+      composerState: ComposerTabState(
+        composerDraft: ComposerDraft(
+          bodyText: "draft body privacy sentinel",
+          sourceComments: [comment]
+        ),
+        presentation: ComposerPresentationState(drawerState: .expanded)
+      ),
       maximizedPaneContentID: "pane-a"
     )
   }

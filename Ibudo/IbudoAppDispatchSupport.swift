@@ -63,6 +63,9 @@ func recordUserDispatchOutcome(
     request: request,
     recorder: sinks.lifecycleRecorder
   )
+  guard request.id != "composer.send" else {
+    return nil
+  }
   return ActivityLaunchRecorder.record(
     result,
     request: request,

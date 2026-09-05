@@ -66,6 +66,14 @@ extension ComposerActionHandlers {
           )
         }
       },
+      stateForWorkspaceTabID: { tabID in
+        mainActorResult(fallback: nil) {
+          guard let store = storeProviderForTabID(tabID) else {
+            return nil
+          }
+          return state(for: tabID, in: store)
+        }
+      },
       updatePresentation: { tabID, presentation in
         mainActorResult(fallback: offMainMutationResult()) {
           let result = mutationResult(
@@ -75,20 +83,20 @@ extension ComposerActionHandlers {
           return result
         }
       },
-      updateDraftBody: { tabID, bodyText in
+      clearDraft: { tabID in
         mainActorResult(fallback: offMainMutationResult()) {
           let result = mutationResult(
-            storeProviderForTabID(tabID)?.updateComposerDraftBody(bodyText, for: tabID)
+            storeProviderForTabID(tabID)?.clearComposerDraft(for: tabID)
           )
           refreshIfUpdated(result, refreshActionProjection)
           return result
         }
       },
-      clearSubmittedDraftBody: { tabID, submittedBody in
+      clearSubmittedDraft: { tabID, submittedDraft in
         mainActorResult(fallback: offMainMutationResult()) {
           let result = mutationResult(
-            storeProviderForTabID(tabID)?.clearComposerDraftBody(
-              matchingSubmittedBody: submittedBody,
+            storeProviderForTabID(tabID)?.clearComposerDraft(
+              matchingSubmittedDraft: submittedDraft,
               forSubmittedTabID: tabID
             )
           )
@@ -99,7 +107,7 @@ extension ComposerActionHandlers {
       deliver: { submission in
         mainActorResult(fallback: .unavailable(.missingRuntime)) {
           let result = terminalRuntimeRegistry.pasteText(
-            submission.bodyText,
+            submission.renderedText,
             to: submission.target.paneContentID
           )
           let delivery = composerDeliveryResult(from: result)
@@ -192,7 +200,8 @@ extension ComposerActionHandlers {
         runtimeTraceRecorder: runtimeTraceRecorder
       )
     }
-    guard let state,
+    guard let store,
+      let state,
       let sendError = inlineSendError(for: unavailable)
     else {
       return
@@ -205,18 +214,14 @@ extension ComposerActionHandlers {
   }
 
   private static func selectedState(
-    in store: WorkspaceTabStore,
+    in store: WorkspaceTabStore?,
     context: ActionContextSnapshot
   ) -> ComposerActionState? {
-    if let tabID = context.workspaceTab?.id,
-      let tab = store.tabs.first(where: { $0.id == tabID })
-    {
-      return ComposerActionState(
-        workspaceTabID: tabID,
-        draft: tab.composerState.composerDraft,
-        presentation: tab.composerState.presentation,
-        targetAvailability: store.composerTargetAvailability(for: tabID)
-      )
+    guard let store else {
+      return nil
+    }
+    if let tabID = context.workspaceTab?.id {
+      return state(for: tabID, in: store)
     }
 
     guard let tabID = store.selectedTab?.id,
@@ -236,8 +241,26 @@ extension ComposerActionHandlers {
     _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
     storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
     context: ActionContextSnapshot
-  ) -> WorkspaceTabStore {
-    storeProviderForContext?(context) ?? storeProvider()
+  ) -> WorkspaceTabStore? {
+    if context.workspaceTab?.id != nil, let storeProviderForContext {
+      return storeProviderForContext(context)
+    }
+    return storeProviderForContext?(context) ?? storeProvider()
+  }
+
+  private static func state(
+    for tabID: WorkspaceTabID,
+    in store: WorkspaceTabStore
+  ) -> ComposerActionState? {
+    guard let tab = store.tabs.first(where: { $0.id == tabID }) else {
+      return nil
+    }
+    return ComposerActionState(
+      workspaceTabID: tabID,
+      draft: tab.composerState.composerDraft,
+      presentation: tab.composerState.presentation,
+      targetAvailability: store.composerTargetAvailability(for: tabID)
+    )
   }
 
   private static func mutationResult(_ result: WorkspaceTabComposerMutationResult?)
@@ -251,6 +274,12 @@ extension ComposerActionHandlers {
         ActionUnavailable(
           reason: "Workspace tab is no longer available.",
           diagnosticCode: ComposerTargetUnavailableReason.noWorkspaceTab.rawValue
+        ))
+    case .commentNotFound, .invalidComment:
+      .unavailable(
+        ActionUnavailable(
+          reason: "Composer source comment could not be updated.",
+          diagnosticCode: "composer_comment_mutation_rejected"
         ))
     }
   }
@@ -350,6 +379,7 @@ extension ComposerActionHandlers {
         "target.pane_content_id": .string(submission.target.paneContentID.rawValue),
         "target.pane_kind": .string(submission.target.paneKind.rawValue),
         "target.label_class": .string(targetLabelClass(submission.target.displayName)),
+        "comment.count": .number(boundedCommentCount(submission.submittedDraft)),
       ]
     )
     span.finish(
@@ -368,6 +398,7 @@ extension ComposerActionHandlers {
     ]
     if let state {
       attributes["workspace_tab.id"] = .string(state.workspaceTabID.rawValue)
+      attributes["comment.count"] = .number(boundedCommentCount(state.draft))
     }
     let span = runtimeTraceRecorder.startSpan(
       name: "composer.send",
@@ -407,6 +438,10 @@ extension ComposerActionHandlers {
 
   private static func targetLabelClass(_ label: String) -> String {
     label.isEmpty ? "empty" : "present"
+  }
+
+  private static func boundedCommentCount(_ draft: ComposerDraft) -> Double {
+    Double(min(draft.sourceComments.count, 1_000_000))
   }
 
   nonisolated private static func mainActorResult<Result: Sendable>(

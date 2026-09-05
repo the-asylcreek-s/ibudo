@@ -462,15 +462,26 @@ struct WorkspaceStoreSwiftPMTests {
     expectEqual(store.workspaces.count, 2)
   }
 
-  @Test func testTabOwnedComposerAndSidebarStateStayOnOwnedWorkspaceTabStore() {
+  @Test func testTabOwnedComposerAndSidebarStateStayOnOwnedWorkspaceTabStore() throws {
     let store = WorkspaceStore(
       idGenerator: .deterministic(prefix: "workspace"),
       tabIDGenerator: .deterministic(prefix: "tab"),
       paneContentIDGenerator: .deterministic(prefix: "pane")
     )
     let baseTabID = store.selectedTabStore.selectedTabID
+    let baseComment = try ComposerSourceComment(
+      id: ComposerSourceCommentID("base-comment"),
+      location: LocalFileLocation(path: "/base/Sources/Base.swift", rootPath: "/base"),
+      lineRange: ComposerSourceLineRange(startLine: 2, endLine: 3),
+      selectedText: "let base = true",
+      commentText: "Base comment"
+    )
     expectEqual(
       store.selectedTabStore.updateComposerDraftBody("base draft", for: baseTabID),
+      .updated(baseTabID)
+    )
+    expectEqual(
+      store.selectedTabStore.addComposerSourceComment(baseComment, for: baseTabID),
       .updated(baseTabID)
     )
     expectEqual(
@@ -483,8 +494,19 @@ struct WorkspaceStoreSwiftPMTests {
     store.selectedTabStore.updateSidebarMode(.git, for: baseTabID)
     _ = store.createWorkspace(name: "Feature")
     let featureTabID = store.selectedTabStore.selectedTabID
+    let featureComment = try ComposerSourceComment(
+      id: ComposerSourceCommentID("feature-comment"),
+      location: LocalFileLocation(path: "/feature/Sources/Feature.swift", rootPath: "/feature"),
+      lineRange: ComposerSourceLineRange(startLine: 8, endLine: 8),
+      selectedText: "let feature = true",
+      commentText: "Feature comment"
+    )
     expectEqual(
       store.selectedTabStore.updateComposerDraftBody("feature draft", for: featureTabID),
+      .updated(featureTabID)
+    )
+    expectEqual(
+      store.selectedTabStore.addComposerSourceComment(featureComment, for: featureTabID),
       .updated(featureTabID)
     )
     expectEqual(
@@ -502,6 +524,10 @@ struct WorkspaceStoreSwiftPMTests {
       "base draft"
     )
     expectEqual(
+      store.selectedTabStore.selectedTabComposerState?.composerDraft.sourceComments,
+      [baseComment]
+    )
+    expectEqual(
       store.selectedTabStore.selectedTabComposerState?.presentation.drawerState,
       .expanded
     )
@@ -511,6 +537,10 @@ struct WorkspaceStoreSwiftPMTests {
     expectEqual(
       store.selectedTabStore.selectedTabComposerState?.composerDraft.bodyText,
       "feature draft"
+    )
+    expectEqual(
+      store.selectedTabStore.selectedTabComposerState?.composerDraft.sourceComments,
+      [featureComment]
     )
     expectEqual(
       store.selectedTabStore.selectedTabComposerState?.presentation.drawerState,

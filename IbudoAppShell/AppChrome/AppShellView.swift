@@ -8,6 +8,9 @@ struct AppShellView: View {
   private let sidebarModes = RightSidebarModeDescriptor.defaultModes
   private let composerProjection: () -> WorkspaceTabComposerProjection?
   private let updateComposerDraft: (String) -> Void
+  private let removeComposerSourceComment: (WorkspaceTabID, ComposerSourceCommentID) -> Void
+  private let openComposerSourceComment: (WorkspaceTabID, ComposerSourceCommentID) -> Void
+  private let removeAllComposerSourceComments: (WorkspaceTabID) -> Void
   private let dispatchComposerAction: (ActionRequest) -> ActionDispatchResult
   private let recordComposerFocusTrace: ComposerFocusTraceRecorder
   private let currentActionContext: () -> ActionContextSnapshot
@@ -79,6 +82,9 @@ struct AppShellView: View {
   init(commandPaletteController: CommandPaletteController? = nil) {
     self.composerProjection = { nil }
     self.updateComposerDraft = { _ in }
+    self.removeComposerSourceComment = { _, _ in }
+    self.openComposerSourceComment = { _, _ in }
+    self.removeAllComposerSourceComments = { _ in }
     self.dispatchComposerAction = { _ in
       .unavailable(
         ActionUnavailable(
@@ -182,6 +188,13 @@ struct AppShellView: View {
     currentActionContext: @escaping () -> ActionContextSnapshot,
     composerProjection: @escaping () -> WorkspaceTabComposerProjection? = { nil },
     updateComposerDraft: @escaping (String) -> Void = { _ in },
+    removeComposerSourceComment: @escaping (WorkspaceTabID, ComposerSourceCommentID) -> Void = {
+      _, _ in
+    },
+    openComposerSourceComment: @escaping (WorkspaceTabID, ComposerSourceCommentID) -> Void = {
+      _, _ in
+    },
+    removeAllComposerSourceComments: @escaping (WorkspaceTabID) -> Void = { _ in },
     dispatchComposerAction: @escaping (ActionRequest) -> ActionDispatchResult = { _ in
       .unavailable(
         ActionUnavailable(
@@ -312,6 +325,9 @@ struct AppShellView: View {
     self.currentActionContext = currentActionContext
     self.composerProjection = composerProjection
     self.updateComposerDraft = updateComposerDraft
+    self.removeComposerSourceComment = removeComposerSourceComment
+    self.openComposerSourceComment = openComposerSourceComment
+    self.removeAllComposerSourceComments = removeAllComposerSourceComments
     self.dispatchComposerAction = dispatchComposerAction
     self.recordComposerFocusTrace = recordComposerFocusTrace
     self.currentBonsplitSurface = currentBonsplitSurface
@@ -513,6 +529,9 @@ struct AppShellView: View {
         composerModel: composerModel,
         currentBonsplitSurface: currentBonsplitSurface,
         updateComposerDraft: updateComposerDraft,
+        removeComposerSourceComment: removeComposerSourceComment,
+        openComposerSourceComment: openComposerSourceComment,
+        removeAllComposerSourceComments: removeAllComposerSourceComments,
         dispatchComposerAction: dispatchComposerAction,
         recordComposerFocusTrace: recordComposerFocusTrace,
         focusRequests: composerFocusRequests
@@ -946,44 +965,5 @@ struct AppShellView: View {
 
   private var rightSidebarSizing: AppShellRightSidebarSizing {
     AppShellRightSidebarSizing(maximumBudget: rightSidebarMaximumWidthBudget)
-  }
-}
-
-struct CenterShellView: View {
-  let composerModel: AppShellComposerModel?
-  let currentBonsplitSurface: () -> BonsplitWorkspaceTabSurface?
-  let updateComposerDraft: (String) -> Void
-  let dispatchComposerAction: (ActionRequest) -> ActionDispatchResult
-  let recordComposerFocusTrace: ComposerFocusTraceRecorder
-  let focusRequests: ComposerFocusRequestTracker
-
-  private var visibleComposerModel: AppShellComposerModel? {
-    guard let composerModel, composerModel.isVisible else {
-      return nil
-    }
-    return composerModel
-  }
-
-  var body: some View {
-    ZStack(alignment: .bottom) {
-      PaneCanvasView(
-        surface: currentBonsplitSurface(),
-        composerReservedHeight: visibleComposerModel?.drawerHeight ?? 0
-      )
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-      if let visibleComposerModel {
-        ComposerDrawerView(
-          model: visibleComposerModel,
-          updateDraftBody: updateComposerDraft,
-          dispatchAction: dispatchComposerAction,
-          recordFocusTrace: recordComposerFocusTrace,
-          focusRequests: focusRequests
-        )
-        .frame(height: visibleComposerModel.drawerHeight)
-      }
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background(AppChromeStyle.regionSunkenFill)
   }
 }

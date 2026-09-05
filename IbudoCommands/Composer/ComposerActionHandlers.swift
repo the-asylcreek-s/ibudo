@@ -22,12 +22,19 @@ public struct ComposerActionState: Equatable, Sendable {
 
 public struct ComposerSendSubmission: Equatable, Sendable {
   public var workspaceTabID: WorkspaceTabID
-  public var bodyText: String
+  public var submittedDraft: ComposerDraft
+  public var renderedText: String
   public var target: ComposerTarget
 
-  public init(workspaceTabID: WorkspaceTabID, bodyText: String, target: ComposerTarget) {
+  public init(
+    workspaceTabID: WorkspaceTabID,
+    submittedDraft: ComposerDraft,
+    renderedText: String,
+    target: ComposerTarget
+  ) {
     self.workspaceTabID = workspaceTabID
-    self.bodyText = bodyText
+    self.submittedDraft = submittedDraft
+    self.renderedText = renderedText
     self.target = target
   }
 }
@@ -58,12 +65,14 @@ public struct ComposerActionHandlers: Sendable {
 
   public init(
     selectedState: @escaping @Sendable () -> ComposerActionState?,
+    stateForWorkspaceTabID:
+      (@Sendable (WorkspaceTabID) -> ComposerActionState?)? = nil,
     updatePresentation:
       @escaping @Sendable (WorkspaceTabID, ComposerPresentationState) ->
       ComposerActionUpdateResult,
-    updateDraftBody: @escaping @Sendable (WorkspaceTabID, String) -> ComposerActionUpdateResult,
-    clearSubmittedDraftBody:
-      @escaping @Sendable (WorkspaceTabID, String) ->
+    clearDraft: @escaping @Sendable (WorkspaceTabID) -> ComposerActionUpdateResult,
+    clearSubmittedDraft:
+      @escaping @Sendable (WorkspaceTabID, ComposerDraft) ->
       ComposerActionUpdateResult,
     deliver: @escaping @Sendable (ComposerSendSubmission) -> ComposerSendDeliveryResult,
     onToggleOpened: @escaping @Sendable (ComposerActionState, ActionContextSnapshot) -> Void = {
@@ -75,9 +84,10 @@ public struct ComposerActionHandlers: Sendable {
   ) {
     self.init(
       selectedStateForContext: { _ in selectedState() },
+      stateForWorkspaceTabID: stateForWorkspaceTabID,
       updatePresentation: updatePresentation,
-      updateDraftBody: updateDraftBody,
-      clearSubmittedDraftBody: clearSubmittedDraftBody,
+      clearDraft: clearDraft,
+      clearSubmittedDraft: clearSubmittedDraft,
       deliver: deliver,
       onToggleOpened: onToggleOpened,
       onToggleHidden: onToggleHidden
@@ -86,12 +96,14 @@ public struct ComposerActionHandlers: Sendable {
 
   public init(
     selectedStateForContext: @escaping @Sendable (ActionContextSnapshot) -> ComposerActionState?,
+    stateForWorkspaceTabID:
+      (@Sendable (WorkspaceTabID) -> ComposerActionState?)? = nil,
     updatePresentation:
       @escaping @Sendable (WorkspaceTabID, ComposerPresentationState) ->
       ComposerActionUpdateResult,
-    updateDraftBody: @escaping @Sendable (WorkspaceTabID, String) -> ComposerActionUpdateResult,
-    clearSubmittedDraftBody:
-      @escaping @Sendable (WorkspaceTabID, String) ->
+    clearDraft: @escaping @Sendable (WorkspaceTabID) -> ComposerActionUpdateResult,
+    clearSubmittedDraft:
+      @escaping @Sendable (WorkspaceTabID, ComposerDraft) ->
       ComposerActionUpdateResult,
     deliver: @escaping @Sendable (ComposerSendSubmission) -> ComposerSendDeliveryResult,
     onToggleOpened: @escaping @Sendable (ComposerActionState, ActionContextSnapshot) -> Void = {
@@ -163,7 +175,7 @@ public struct ComposerActionHandlers: Sendable {
       }
 
       return Self.dispatchResult(
-        updateDraftBody(state.workspaceTabID, ""),
+        clearDraft(state.workspaceTabID),
         actionID: request.id
       )
     }
@@ -194,15 +206,18 @@ public struct ComposerActionHandlers: Sendable {
         return .unavailable(Self.targetUnavailable(reason))
       }
 
+      let submittedDraft = state.draft
+      let renderedText = submittedDraft.renderableText
       let submission = ComposerSendSubmission(
         workspaceTabID: state.workspaceTabID,
-        bodyText: state.draft.renderableBodyText,
+        submittedDraft: submittedDraft,
+        renderedText: renderedText,
         target: target
       )
 
       switch deliver(submission) {
       case .delivered:
-        switch clearSubmittedDraftBody(state.workspaceTabID, submission.bodyText) {
+        switch clearSubmittedDraft(state.workspaceTabID, submission.submittedDraft) {
         case .updated:
           break
         case .unavailable(let unavailable):
@@ -210,7 +225,17 @@ public struct ComposerActionHandlers: Sendable {
         case .failed(let failure):
           return .failed(failure)
         }
-        var presentation = state.presentation
+        guard
+          let currentState = Self.currentState(
+            for: state.workspaceTabID,
+            context: context,
+            stateForWorkspaceTabID: stateForWorkspaceTabID,
+            selectedStateForContext: selectedStateForContext
+          )
+        else {
+          return .unavailable(Self.noWorkspaceTab())
+        }
+        var presentation = currentState.presentation
         presentation.isVisible = true
         presentation.sendError = nil
         switch updatePresentation(state.workspaceTabID, presentation) {
@@ -222,7 +247,17 @@ public struct ComposerActionHandlers: Sendable {
           return .failed(failure)
         }
       case .unavailable(let diagnosticCode):
-        var presentation = state.presentation
+        guard
+          let currentState = Self.currentState(
+            for: state.workspaceTabID,
+            context: context,
+            stateForWorkspaceTabID: stateForWorkspaceTabID,
+            selectedStateForContext: selectedStateForContext
+          )
+        else {
+          return .unavailable(Self.noWorkspaceTab())
+        }
+        var presentation = currentState.presentation
         presentation.sendError = .deliveryUnavailable(diagnosticCode: diagnosticCode)
         switch updatePresentation(state.workspaceTabID, presentation) {
         case .updated:
@@ -234,7 +269,17 @@ public struct ComposerActionHandlers: Sendable {
         }
         return .unavailable(Self.deliveryUnavailable(diagnosticCode))
       case .failed(let diagnosticCode):
-        var presentation = state.presentation
+        guard
+          let currentState = Self.currentState(
+            for: state.workspaceTabID,
+            context: context,
+            stateForWorkspaceTabID: stateForWorkspaceTabID,
+            selectedStateForContext: selectedStateForContext
+          )
+        else {
+          return .unavailable(Self.noWorkspaceTab())
+        }
+        var presentation = currentState.presentation
         presentation.sendError = .deliveryFailed(diagnosticCode: diagnosticCode)
         switch updatePresentation(state.workspaceTabID, presentation) {
         case .updated:
@@ -320,6 +365,22 @@ public struct ComposerActionHandlers: Sendable {
     case .unavailable(let reason):
       return .unavailable(targetUnavailable(reason))
     }
+  }
+
+  private static func currentState(
+    for workspaceTabID: WorkspaceTabID,
+    context: ActionContextSnapshot,
+    stateForWorkspaceTabID: (@Sendable (WorkspaceTabID) -> ComposerActionState?)?,
+    selectedStateForContext: @Sendable (ActionContextSnapshot) -> ComposerActionState?
+  ) -> ComposerActionState? {
+    if let stateForWorkspaceTabID {
+      return stateForWorkspaceTabID(workspaceTabID)
+    }
+    guard let state = selectedStateForContext(context), state.workspaceTabID == workspaceTabID
+    else {
+      return nil
+    }
+    return state
   }
 
   private static func dispatchResult(

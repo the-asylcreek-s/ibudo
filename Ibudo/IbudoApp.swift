@@ -277,7 +277,9 @@ struct IbudoApp: App {
           as? PaneLayoutLifecycleRecording,
         bonsplitSurfaceRegistry: initializedRuntime.bonsplitWorkspaceTabSurfaceRegistry,
         paneContentRenderer: initializedRuntime.terminalRuntimeBootstrap.paneContentRenderer(
-          renderFilePreview: initializedRuntime.filePreviewPaneContentRenderer(),
+          renderFilePreview: initializedRuntime.filePreviewPaneContentRenderer {
+            workspaceTabActionContextProjection?.composerProjection(for: $0)
+          },
           renderBrowser: initializedRuntime.browserPaneContentRenderer(),
           renderChanges: initializedRuntime.diffPaneContentRenderer(),
           onObservedFocus: { paneContentID in
@@ -573,14 +575,12 @@ struct IbudoApp: App {
         )
       }
       let updateComposerDraft: @MainActor @Sendable (String) -> Void = { bodyText in
-        guard let runtime else {
-          return
-        }
-        _ = runtime.selectedWorkspaceTabStore.updateComposerDraftBody(
-          bodyText,
-          for: runtime.selectedWorkspaceTabStore.selectedTabID
-        )
-        workspaceTabActionContextProjection?.refresh()
+        updateMainWorkspaceTabComposerDraft(
+          bodyText, runtime: runtime, refresh: { workspaceTabActionContextProjection?.refresh() })
+      }
+      let removeAllComposerSourceComments = { (tabID: WorkspaceTabID) in
+        removeAllMainWorkspaceTabComposerSourceComments(
+          tabID, runtime: runtime, refresh: { workspaceTabActionContextProjection?.refresh() })
       }
       let dispatchComposerAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult = {
         request in
@@ -611,15 +611,8 @@ struct IbudoApp: App {
       let recordComposerFocusTrace:
         @MainActor @Sendable ([String: RuntimeTraceAttributeValue], RuntimeTraceStatus) -> Void = {
           attributes, status in
-          guard let runtime else {
-            return
-          }
-          let span = runtime.runtimeTraceRecorder.startSpan(
-            name: "focus.transition.composer_responder",
-            category: .diagnostics,
-            attributes: attributes
-          )
-          span.finish(status: status)
+          recordWorkspaceTabComposerFocusTrace(
+            runtime: runtime, attributes: attributes, status: status)
         }
       let rightSidebarState: @MainActor @Sendable () -> RightSidebarPresentationState = {
         guard let sidebarState = runtime?.selectedWorkspaceTabStore.selectedTab?.sidebarState else {
@@ -800,6 +793,17 @@ struct IbudoApp: App {
         currentActionContext: currentActionContext,
         composerProjection: composerProjection,
         updateComposerDraft: updateComposerDraft,
+        removeComposerSourceComment: { tabID, commentID in
+          removeWorkspaceTabComposerSourceComment(
+            tabID: tabID, commentID: commentID, runtime: runtime,
+            refresh: { workspaceTabActionContextProjection?.refresh() })
+        },
+        openComposerSourceComment: { tabID, commentID in
+          openWorkspaceTabComposerSourceComment(
+            tabID: tabID, commentID: commentID, runtime: runtime,
+            projection: workspaceTabActionContextProjection)
+        },
+        removeAllComposerSourceComments: removeAllComposerSourceComments,
         dispatchComposerAction: dispatchComposerAction,
         recordComposerFocusTrace: recordComposerFocusTrace,
         currentBonsplitSurface: { _ in
