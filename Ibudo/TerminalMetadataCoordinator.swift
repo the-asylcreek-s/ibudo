@@ -131,6 +131,24 @@ final class TerminalMetadataCoordinator {
     unreadNotificationCounts[paneContentID, default: 0]
   }
 
+  func handleTmuxEvent(
+    _ event: TmuxPaneEvent,
+    from tmuxPaneID: String,
+    for paneID: PaneContentID,
+    isActivePane: Bool
+  ) {
+    switch event {
+    case .commandFinished(let exitCode, let durationNanos):
+      handleCommandFinished(
+        TerminalCommandFinishedReport(exitCode: exitCode, durationNanos: durationNanos),
+        for: paneID, tmuxPaneID: tmuxPaneID)
+    case .desktopNotification(let title, let body):
+      handleNotification(
+        TerminalDesktopNotificationReport(title: title, body: body),
+        for: paneID, tmuxPaneID: tmuxPaneID, isActiveTmuxPane: isActivePane)
+    }
+  }
+
   private func handleWorkingDirectory(_ cwd: String, for paneContentID: PaneContentID) {
     guard !isSSHTerminalPane(paneContentID) else {
       recordTrace(
@@ -283,12 +301,17 @@ final class TerminalMetadataCoordinator {
 
   private func handleNotification(
     _ report: TerminalDesktopNotificationReport,
-    for paneContentID: PaneContentID
+    for paneContentID: PaneContentID,
+    tmuxPaneID: String? = nil,
+    isActiveTmuxPane: Bool = true
   ) {
     let title = policy.sanitizeNotificationText(report.title)
     let body = policy.sanitizeNotificationText(report.body)
     let deliveredAt = Date()
-    let location = terminalPaneLocation(for: paneContentID)
+    var location = terminalPaneLocation(for: paneContentID)
+    if !isActiveTmuxPane {
+      location?.isSelected = false
+    }
     var unreadCount =
       terminalRuntimeRegistry.debugSnapshot(for: paneContentID)?.notificationMetadata.unreadCount
       ?? unreadNotificationCounts[paneContentID, default: 0]
@@ -304,21 +327,25 @@ final class TerminalMetadataCoordinator {
         unreadCount: unreadCount
       )
     }
+    var attributes = ["terminal_notification_unread_count": String(unreadCount)]
+    attributes["tmux.pane.id"] = tmuxPaneID
     recordTrace(
       "terminal.metadata.notification",
       paneContentID: paneContentID,
-      metadataAttributes: ["terminal_notification_unread_count": String(unreadCount)]
+      metadataAttributes: attributes
     )
-    recordNotificationActivity(title: title, body: body, location: location)
+    recordNotificationActivity(title: title, body: body, location: location, tmuxPaneID: tmuxPaneID)
   }
 
   private func handleCommandFinished(
     _ report: TerminalCommandFinishedReport,
-    for paneContentID: PaneContentID
+    for paneContentID: PaneContentID,
+    tmuxPaneID: String? = nil
   ) {
     var attributes = [
       "terminal_command_duration_ms": String(report.durationNanos / 1_000_000)
     ]
+    attributes["tmux.pane.id"] = tmuxPaneID
     if let exitCode = report.exitCode {
       attributes["terminal_command_exit_code"] = String(exitCode)
     }
@@ -335,7 +362,9 @@ final class TerminalMetadataCoordinator {
       recordTrace(
         "terminal.metadata.command_finished.focus_after",
         paneContentID: paneContentID,
-        metadataAttributes: appKitFocusMetadata(prefix: "after")
+        metadataAttributes: appKitFocusMetadata(prefix: "after").merging(
+          tmuxPaneID.map { ["tmux.pane.id": $0] } ?? [:]
+        ) { _, new in new }
       )
     }
   }
@@ -420,12 +449,18 @@ final class TerminalMetadataCoordinator {
   private func recordNotificationActivity(
     title: String,
     body: String,
-    location: TerminalPaneLocation?
+    location: TerminalPaneLocation?,
+    tmuxPaneID: String? = nil
   ) {
     guard let activityEventStore else {
       return
     }
     let summary = title.isEmpty ? "Terminal notification" : title
+    var metadata: [String: ActivityMetadataValue] = [
+      "terminal_notification_title": .string(title),
+      "terminal_notification_body": .string(body),
+    ]
+    metadata["tmux.pane.id"] = tmuxPaneID.map { .string($0) }
     _ = try? activityEventStore.append(
       ActivityEventDraft(
         category: .terminal,
@@ -436,10 +471,7 @@ final class TerminalMetadataCoordinator {
         message: body.isEmpty ? nil : body,
         attentionState: location?.isSelected == true ? .none : .unread,
         context: activityContext(from: location),
-        metadata: [
-          "terminal_notification_title": .string(title),
-          "terminal_notification_body": .string(body),
-        ]
+        metadata: metadata
       )
     )
   }

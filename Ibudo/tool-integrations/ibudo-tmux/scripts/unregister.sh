@@ -132,7 +132,7 @@ append_only_detached_client_proof() {
     [ -n "$proof" ] || continue
     stored_name="$(option_get "@ibudo-tmux-client-$proof-name")"
     [ -n "$stored_name" ] || continue
-    tmux list-clients -F '#{client_name}' 2>/dev/null | grep -Fx "$stored_name" >/dev/null && continue
+    tmux list-clients -f '#{==:#{client_control_mode},0}' -F '#{client_name}' 2>/dev/null | grep -Fx "$stored_name" >/dev/null && continue
     detached_proof="$proof"
     detached_count=$((detached_count + 1))
   done
@@ -148,7 +148,7 @@ append_stored_target_proofs() {
   [ -n "$target_value" ] || return 0
   matches="$(tmux show-options -g 2>/dev/null |
     awk -v suffix="$suffix" -v target="$target_value" '
-      $1 ~ /^@ibudo-tmux-client-/ && $1 ~ ("-" suffix "$") && $2 == target {
+      $1 ~ /^@ibudo-tmux-client-/ && $1 ~ ("-" suffix "$") && ($2 == target || $2 == "\"" target "\"") {
         key = $1
         sub(/^@ibudo-tmux-client-/, "", key)
         sub("-" suffix "$", "", key)

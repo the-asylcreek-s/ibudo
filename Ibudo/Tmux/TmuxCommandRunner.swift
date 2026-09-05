@@ -1,4 +1,5 @@
 import Foundation
+import IbudoCore
 
 struct TmuxCommandRequest: Sendable, Equatable {
   var executableURL: URL
@@ -21,6 +22,10 @@ enum TmuxCommandResult: Sendable, Equatable {
 
 protocol TmuxCommandRunning: Sendable {
   func run(_ request: TmuxCommandRequest) async -> TmuxCommandResult
+  @MainActor func observe(
+    executableURL: URL, session: TmuxObservationSession,
+    onEvents: @escaping @MainActor @Sendable ([TmuxControlEvent]) -> Void
+  ) throws -> (any TmuxEventObserving)?
 }
 
 final class TmuxProcessCommandRunner: TmuxCommandRunning, @unchecked Sendable {

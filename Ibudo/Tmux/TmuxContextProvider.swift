@@ -80,7 +80,10 @@ struct TmuxContextProvider {
       executableURL: executableURL,
       selector: selector,
       command: "list-clients",
-      arguments: ["-F", TmuxFormat.clients(proofSource: hint.focusedTerminalProofSource)]
+      arguments: [
+        "-f", "#{==:#{client_control_mode},0}",
+        "-F", TmuxFormat.clients(proofSource: hint.focusedTerminalProofSource),
+      ]
     )
     guard case .success(let clientsOutput) = clientsResult else {
       return staleFailure(

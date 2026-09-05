@@ -59,6 +59,20 @@ Check `tmux list-clients -F '#{client_name}: #{client_termfeatures}'` for `osc7`
 on the Ibudo client, and `tmux show-options -v set-titles` for `on`.
 Without forwarding or shell OSC 7 output, the heartbeat remains the fallback.
 
+Ibudo also observes ordinary OSC 133 command-completion markers and OSC 9/777
+notifications through a shared control client for each registered session. This
+covers existing shells and background windows when their programs emit those
+sequences. Completion timing requires a start marker observed after attachment.
+Command completion retains Ibudo's diagnostic behavior; notifications
+enter Activity and remain unread when their originating tmux pane is not focused.
+The observer leaves pane pipes, dimensions, and the session environment unchanged
+and detaches when the last registered Ibudo client leaves. Control clients are
+excluded from plugin ownership discovery.
+
+Sequences already wrapped in tmux DCS passthrough retain native tmux behavior,
+including its visibility restrictions. They are excluded from observation to
+avoid delivering the same notification twice. Past events cannot be recovered.
+
 Registered tmux lifecycle behavior is local to tmux: bootstrap stores bounded
 per-client identity, hooks synchronize client/pane changes, heartbeat keeps the
 client alive, and unregister removes helper-owned state. It does not require

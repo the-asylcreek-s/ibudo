@@ -150,7 +150,7 @@ client_route() {
   proof="$1"
   name="$(option_get "@ibudo-tmux-client-$proof-name")"
   tty="$(option_get "@ibudo-tmux-client-$proof-tty")"
-  route="$(tmux list-clients -F '#{client_name}|#{client_tty}|#{client_session}|#{client_pid}' 2>/dev/null |
+  route="$(tmux list-clients -f '#{==:#{client_control_mode},0}' -F '#{client_name}|#{client_tty}|#{client_session}|#{client_pid}' 2>/dev/null |
     awk -F'|' -v name="$name" -v tty="$tty" '$1 == name && $2 == tty { found += 1; route = $0 } END { if (found == 1) print route }')"
   [ -n "$route" ] || return 1
   current_client_name="$(printf '%s\n' "$route" | awk -F'|' '{ print $1 }')"

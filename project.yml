@@ -593,6 +593,7 @@ targets:
           - StorageLaunchBootstrapTests.swift
           - TerminalConfigReloadCoordinatorTests.swift
           - TerminalMetadataCoordinatorTests.swift
+          - TmuxEventForwarderTests.swift
           - TerminalMetadataTestScheduler.swift
           - TestSupport/EnvironmentSessionPersistenceScheduler.swift
           - TestSupport/SSHOpenSSHFixture.swift
@@ -837,6 +838,7 @@ targets:
       - IbudoTests/TestSupport/SessionRestoreFixture.swift
       - IbudoTests/TerminalConfigReloadCoordinatorTests.swift
       - IbudoTests/TerminalMetadataCoordinatorTests.swift
+      - IbudoTests/TmuxEventForwarderTests.swift
       - IbudoTests/TerminalMetadataTestScheduler.swift
       - IbudoTests/TerminalRuntime/TerminalMetadataAppHostTests.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests.swift

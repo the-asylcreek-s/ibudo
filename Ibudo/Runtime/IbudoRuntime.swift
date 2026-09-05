@@ -303,6 +303,7 @@ final class IbudoRuntime {
       localControlRuntimeIdentity: localControlRuntimeIdentity, workspaceStore: workspaceStore,
       terminalContextProviderStore: terminalContextProviderStore,
       tmuxIdentityRegistry: tmuxIdentityRegistry, tmuxContextProvider: tmuxContextProvider,
+      terminalMetadataCoordinator: terminalMetadataCoordinator,
       tmuxNow: tmuxNow, tmuxProviderRefreshWait: tmuxProviderRefreshWait,
       focusPane: terminalReference.focusPane,
       scheduleFileTreeReconcile: terminalReference.scheduleFileTreeReconcile,

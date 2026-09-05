@@ -311,7 +311,7 @@ extension RuntimeLaunchBootstrapTmuxTests {
     XCTAssertFalse(commands.contains { $0.commandName == "list-sessions" })
   }
 
-  func testRuntimeRefusesStaleProviderBeforeRunningTmux() async throws {
+  func testRuntimeRefusesStaleSelectionWithoutMutatingTmux() async throws {
     let runner = RecordingTmuxCommandRunner()
     await runner.setOutputs(.available(socketPath: "/private/tmp/tmux-501/default"))
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
@@ -346,7 +346,9 @@ extension RuntimeLaunchBootstrapTmuxTests {
     }
     XCTAssertEqual(failure.diagnostic.diagnosticCode, "tmux_stale_context")
     let commands = await runner.commandSnapshot()
-    XCTAssertEqual(commands, [])
+    XCTAssertFalse(commands.contains {
+      ["switch-client", "select-window", "select-pane"].contains($0.commandName ?? "")
+    })
   }
 
   func testRuntimeRefusesDestroyedPaneBeforeRunningTmux() async throws {
