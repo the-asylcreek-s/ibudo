@@ -13,7 +13,7 @@ struct FilePreviewRuntimePaneStateAdapter {
     expectedLocation: LocalFileLocation? = nil
   ) -> FilePreviewPaneState {
     guard let model = runtimeStore.model(for: paneID) else {
-      return .idle
+      return expectedLocation == nil ? .idle : .loading
     }
     if let expectedLocation,
       !model.context.location.matchesSameLocalFile(expectedLocation)
@@ -22,7 +22,7 @@ struct FilePreviewRuntimePaneStateAdapter {
     }
     switch model.state {
     case .idle:
-      return .idle
+      return .loading
     case .loading:
       if let resolution = model.readyResolutionForPendingRefresh {
         return readyState(resolution: resolution, content: model.content)

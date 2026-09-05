@@ -137,6 +137,13 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
       updatedAt: Date(timeIntervalSince1970: 1)
     )
 
+    XCTAssertEqual(
+      adapter.state(
+        for: paneID, expectedLocation: tab.paneContents.first?.filePreviewContext?.location
+      ).presentationKind,
+      .loading
+    )
+
     let reconcileTask = Task { @MainActor in
       await store.reconcile(
         workspaces: [
@@ -231,6 +238,90 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     let refreshApplied = await refreshTask.value
     XCTAssertTrue(refreshApplied)
     XCTAssertEqual(adapter.state(for: paneID).presentationKind, .failed("File missing"))
+  }
+
+  func testRuntimePaneStateShowsLoadingForQueuedPreviewAndChangedLocation() async throws {
+    let loader = SequencedFilePreviewLoader()
+    let store = FilePreviewRuntimeStore(loader: loader.load, traceRecorder: nil)
+    let adapter = FilePreviewRuntimePaneStateAdapter(runtimeStore: store)
+    let locations = try ["/workspace/first.txt", "/workspace/second.txt"].map {
+      try LocalFileLocation(path: $0)
+    }
+    let snapshot = previewLoadingSnapshot(locations: locations)
+    let reconcile = Task { await store.reconcile(workspaces: [snapshot]) }
+    let first = await loader.waitForRequestCount(1)
+    XCTAssertEqual(store.model(for: "preview-2")?.state, .idle)
+    XCTAssertEqual(
+      adapter.state(for: "preview-2", expectedLocation: locations[1]).presentationKind, .loading)
+    for index in 1...2 {
+      let request = await loader.waitForRequestCount(index)
+      await loader.complete(
+        request, resolution: .text(.complete),
+        metadata: FilePreviewPersistedMetadata(displayName: "file.txt", detectedType: .text),
+        content: .text(LocalFilePreviewTextContent(text: "loaded", totalByteCount: 6)))
+    }
+    await reconcile.value
+    XCTAssertEqual(adapter.state(for: "preview-1").presentationKind, .readyText("loaded"))
+    XCTAssertEqual(adapter.state(for: "preview-2").presentationKind, .readyText("loaded"))
+
+    let replacement = try LocalFileLocation(path: "/workspace/replacement.txt")
+    XCTAssertEqual(
+      adapter.state(for: first.identity.paneID, expectedLocation: replacement).presentationKind,
+      .loading)
+    let changed = previewLoadingSnapshot(locations: [replacement])
+    let replaceTask = Task { await store.reconcile(workspaces: [changed]) }
+    let replacementRequest = await loader.waitForRequestCount(3)
+    XCTAssertEqual(
+      adapter.state(for: first.identity.paneID, expectedLocation: replacement).presentationKind,
+      .loading)
+    await loader.complete(
+      replacementRequest, resolution: .text(.complete),
+      metadata: FilePreviewPersistedMetadata(displayName: "replacement.txt", detectedType: .text),
+      content: .text(LocalFilePreviewTextContent(text: "replacement", totalByteCount: 11)))
+    await replaceTask.value
+    XCTAssertEqual(
+      adapter.state(for: first.identity.paneID, expectedLocation: replacement).presentationKind,
+      .readyText("replacement"))
+  }
+
+  func testRuntimePaneStatePreservesActualUnavailableResults() async throws {
+    let location = try LocalFileLocation(path: "/workspace/file.txt")
+    for (resolution, title): (FilePreviewResolution, String) in [
+      (.missing, "File missing"), (.unreadable, "File unreadable"),
+      (.unsupported, "Preview unsupported"),
+    ] {
+      let store = FilePreviewRuntimeStore(
+        loader: { request in
+          FilePreviewRuntimeLoadResult(
+            request: request, resolution: resolution,
+            metadata: FilePreviewPersistedMetadata(
+              displayName: "file.txt", detectedType: resolution.detectedType),
+            content: .empty)
+        }, traceRecorder: nil)
+      await store.reconcile(workspaces: [previewLoadingSnapshot(locations: [location])])
+      XCTAssertEqual(
+        FilePreviewRuntimePaneStateAdapter(runtimeStore: store)
+          .state(for: "preview-1", expectedLocation: location).presentationKind,
+        .failed(title))
+    }
+  }
+
+  private func previewLoadingSnapshot(
+    locations: [LocalFileLocation]
+  ) -> FilePreviewRuntimeWorkspaceSnapshot {
+    let panes = locations.enumerated().map { index, location in
+      PaneContentRecord(
+        id: PaneContentID("preview-\(index + 1)"), displayIndex: index + 1, kind: .filePreview,
+        filePreviewContext: FilePreviewPaneContext(location: location), fallbackTitle: "file.txt")
+    }
+    let tab = WorkspaceTabRecord(
+      id: "tab-1", displayIndex: 1, fallbackTitle: "Tab 1",
+      layoutState: .initial(slotID: "slot-1", paneContentID: "preview-1", now: .distantPast),
+      paneContents: panes,
+      focusState: WorkspaceTabFocusState(
+        selectedPaneContentID: "preview-1", focusHistory: ["preview-1"]),
+      createdAt: .distantPast, updatedAt: .distantPast)
+    return FilePreviewRuntimeWorkspaceSnapshot(workspaceID: "workspace-1", tabs: [tab])
   }
 
   func testRuntimePaneStateUsesLoadedImageWithoutURLDecode() async throws {
