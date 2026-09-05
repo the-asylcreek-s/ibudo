@@ -169,7 +169,9 @@ extension WorkspaceTabStoreSwiftPMTests {
     expectEqual(store.updateComposerPresentation(presentation, for: "tab-1"), .updated("tab-1"))
     expectEqual(store.clearComposerDraft(for: "tab-1"), .updated("tab-1"))
     expectEqual(draft(in: store, tabID: "tab-1"), ComposerDraft())
-    expectEqual(store.selectedTab?.composerState.presentation, presentation)
+    var clearedPresentation = presentation
+    clearedPresentation.sendError = nil
+    expectEqual(store.selectedTab?.composerState.presentation, clearedPresentation)
     expectEqual(store.selectedTab?.focusState, focus)
     expectEqual(store.selectedTabComposerTargetAvailability, target)
   }

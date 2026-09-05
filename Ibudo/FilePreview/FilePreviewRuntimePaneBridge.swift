@@ -113,7 +113,7 @@ struct FilePreviewRuntimePaneStateAdapter {
 struct FilePreviewRuntimePaneBridge: View {
   let request: PaneContentRenderRequest
   let runtimeStore: FilePreviewRuntimeStore
-  let composerProjection: WorkspaceTabComposerProjection?
+  let composerProjection: @MainActor (WorkspaceTabID) -> WorkspaceTabComposerProjection?
   let sourceCommentActions: FilePreviewSourceCommentActions
   let dispatch: (ActionRequest) -> ActionDispatchResult
 
@@ -125,7 +125,7 @@ struct FilePreviewRuntimePaneBridge: View {
           for: request.paneContentID,
           expectedLocation: request.paneContent.filePreviewContext?.location
         ),
-      composerProjection: composerProjection,
+      composerProjection: composerProjection(request.workspaceTabID),
       sourceCommentActions: sourceCommentActions,
       dispatch: dispatch
     )

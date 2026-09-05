@@ -296,6 +296,7 @@ public final class WorkspaceTabActionContextProjection {
   public private(set) var workspaceSwitcherModel: WorkspaceSwitcherModel?
   public private(set) var selectedComposerProjection: WorkspaceTabComposerProjection?
   public private(set) var viewMenuAvailabilityRevision = 0
+  private var composerProjectionRevision = 0
   private let selectedTabStore: @MainActor () -> WorkspaceTabStore
   private let tabStoreForTab: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?
   private let selectedWorkspaceContext: @MainActor () -> WorkspaceActionContext?
@@ -489,6 +490,7 @@ public final class WorkspaceTabActionContextProjection {
   }
 
   public func composerProjection(for tabID: WorkspaceTabID) -> WorkspaceTabComposerProjection? {
+    _ = composerProjectionRevision
     let workspaceTabStore = tabStoreForTab(tabID) ?? selectedTabStore()
     guard let tab = workspaceTabStore.tabs.first(where: { $0.id == tabID }) else {
       return nil
@@ -620,6 +622,7 @@ public final class WorkspaceTabActionContextProjection {
   }
 
   public func refresh() {
+    composerProjectionRevision &+= 1
     let workspaceTabStore = selectedTabStore()
     let selectedTabID = workspaceTabStore.selectedTabID
     let activeTabIDs = Set(workspaceTabStore.tabs.map(\.id))

@@ -54,6 +54,10 @@ extension FilePreviewSourceCommentTests {
     editor.keyDown(with: try keyEvent(keyCode: 36, modifiers: .command))
     XCTAssertEqual(recorder.editRequests.count, 1)
 
+    try XCTUnwrap(
+      descendant(identifier: "file-preview-source-comment-edit-cancel-0", in: hosted.host)
+    ).performClick(nil)
+    drain(hosted.host)
     try XCTUnwrap(descendant(identifier: "file-preview-source-comment-delete-2", in: hosted.host))
       .performClick(nil)
     drain(hosted.host)

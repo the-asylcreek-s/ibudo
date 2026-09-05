@@ -111,14 +111,14 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
     XCTAssertFalse(fixture.traceLines.values.joined().contains("first\nsecond"))
   }
 
-  func testProductionPaneBindingsShareSameTabPathProjectionAndIsolateOtherTab() throws {
+  func testPaneProjectionsShareSameTabPathCommentsAndIsolateOtherTab() throws {
     let fixture = try FilePreviewCommentRuntimeFixture()
     let sameTabPane = try fixture.addSamePathPane()
     let other = try fixture.addOtherTabSamePathPane()
     let initial = [
-      fixture.bindings(tabID: fixture.tabID).composerProjection,
-      fixture.bindings(tabID: fixture.tabID).composerProjection,
-      fixture.bindings(tabID: other.tabID).composerProjection,
+      fixture.projection.composerProjection(for: fixture.tabID),
+      fixture.projection.composerProjection(for: fixture.tabID),
+      fixture.projection.composerProjection(for: other.tabID),
     ]
     XCTAssertTrue(initial.allSatisfy { $0?.composerDraft.sourceComments.isEmpty == true })
 
@@ -127,15 +127,15 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
       .updated
     )
     XCTAssertEqual(
-      fixture.bindings(tabID: fixture.tabID).composerProjection?.composerDraft.sourceComments.count,
+      fixture.projection.composerProjection(for: fixture.tabID)?.composerDraft.sourceComments.count,
       1
     )
     XCTAssertEqual(
-      fixture.bindings(tabID: fixture.tabID).composerProjection?.composerDraft.sourceComments.count,
+      fixture.projection.composerProjection(for: fixture.tabID)?.composerDraft.sourceComments.count,
       1
     )
     XCTAssertTrue(
-      fixture.bindings(tabID: other.tabID).composerProjection?.composerDraft.sourceComments.isEmpty
+      fixture.projection.composerProjection(for: other.tabID)?.composerDraft.sourceComments.isEmpty
         == true
     )
     XCTAssertNotEqual(sameTabPane.id, fixture.paneID)
@@ -186,7 +186,7 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
     )
     XCTAssertEqual(
       store.updateComposerPresentation(presentation, for: fixture.tabID), .updated(fixture.tabID))
-    let beforeProjection = try XCTUnwrap(fixture.bindings(tabID: fixture.tabID).composerProjection)
+    let beforeProjection = try XCTUnwrap(fixture.projection.composerProjection(for: fixture.tabID))
     XCTAssertEqual(
       fixture.markerView(projection: beforeProjection).sourceCommentMarkersForTesting.count, 1)
     let activityCount = try fixture.activityStore.recent(limit: 100).count
@@ -210,7 +210,7 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
     XCTAssertTrue(state.composerDraft.sourceComments.isEmpty)
     XCTAssertEqual(state.presentation, expectedPresentation)
     let refreshedProjection = try XCTUnwrap(
-      fixture.bindings(tabID: fixture.tabID).composerProjection)
+      fixture.projection.composerProjection(for: fixture.tabID))
     XCTAssertTrue(AppShellComposerModel(projection: refreshedProjection).sourceCommentRows.isEmpty)
     XCTAssertTrue(
       fixture.markerView(projection: refreshedProjection).sourceCommentMarkersForTesting.isEmpty)
@@ -599,10 +599,6 @@ private final class FilePreviewCommentRuntimeFixture {
         return ComposerSourceCommentID("generated-\(generatedIDCounter.count)")
       }
     )
-    let bindings = runtimeBridge.paneBindings(
-      workspaceTabID: tab.id,
-      composerProjection: { projection.composerProjection(for: $0) }
-    )
     self.directory = directory
     self.location = location
     self.runtime = runtime
@@ -610,13 +606,13 @@ private final class FilePreviewCommentRuntimeFixture {
     self.traceLines = traceLines
     self.tabID = tab.id
     self.paneID = pane.id
-    self.actions = bindings.actions
+    self.actions = runtimeBridge.actions
     self.projection = projection
     self.runtimeBridge = runtimeBridge
     self.refreshCounter = refreshCounter
     self.generatedIDCounter = generatedIDCounter
     self.persistenceScheduler = persistenceScheduler
-    XCTAssertEqual(bindings.composerProjection?.workspaceTabID, tab.id)
+    XCTAssertEqual(projection.composerProjection(for: tab.id)?.workspaceTabID, tab.id)
     refreshCounter.count = 0
     traceLines.removeAll()
   }
@@ -633,13 +629,6 @@ private final class FilePreviewCommentRuntimeFixture {
   var refreshCount: Int { refreshCounter.count }
   var generatedIDCount: Int { generatedIDCounter.count }
   var persistenceScheduleCount: Int { persistenceScheduler.count }
-
-  func bindings(tabID: WorkspaceTabID) -> FilePreviewSourceCommentPaneBindings {
-    runtimeBridge.paneBindings(
-      workspaceTabID: tabID,
-      composerProjection: { projection.composerProjection(for: $0) }
-    )
-  }
 
   func markerView(projection: WorkspaceTabComposerProjection) -> FilePreviewPaneView {
     let pane =

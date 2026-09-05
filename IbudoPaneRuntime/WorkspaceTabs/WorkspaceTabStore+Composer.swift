@@ -153,6 +153,7 @@ extension WorkspaceTabStore {
     }
 
     tabs[index].composerState.composerDraft = ComposerDraft()
+    tabs[index].composerState.presentation.sendError = nil
     return .updated(id)
   }
 

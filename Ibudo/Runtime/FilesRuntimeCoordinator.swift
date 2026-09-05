@@ -418,26 +418,16 @@ final class FilesRuntimeCoordinator {
             }
           ))
       }
-      let bindings = sourceCommentRuntimeBridge.paneBindings(
-        workspaceTabID: request.workspaceTabID,
-        composerProjection: composerProjection
-      )
       return AnyView(
         FilePreviewRuntimePaneBridge(
           request: request,
           runtimeStore: filePreviewRuntimeStore,
-          composerProjection: bindings.composerProjection,
-          sourceCommentActions: bindings.actions,
+          composerProjection: composerProjection,
+          sourceCommentActions: sourceCommentRuntimeBridge.actions,
           dispatch: dispatch
         ))
     }
   }
-}
-
-@MainActor
-struct FilePreviewSourceCommentPaneBindings {
-  let composerProjection: WorkspaceTabComposerProjection?
-  let actions: FilePreviewSourceCommentActions
 }
 
 @MainActor
@@ -456,16 +446,6 @@ final class FilePreviewSourceCommentRuntimeBridge {
     self.workspaceStore = workspaceStore
     self.refreshWorkspaceProjection = refreshWorkspaceProjection
     self.sourceCommentIDGenerator = sourceCommentIDGenerator
-  }
-
-  func paneBindings(
-    workspaceTabID: WorkspaceTabID,
-    composerProjection: @MainActor (WorkspaceTabID) -> WorkspaceTabComposerProjection?
-  ) -> FilePreviewSourceCommentPaneBindings {
-    FilePreviewSourceCommentPaneBindings(
-      composerProjection: composerProjection(workspaceTabID),
-      actions: actions
-    )
   }
 
   func addSourceComment(
@@ -558,7 +538,7 @@ final class FilePreviewSourceCommentRuntimeBridge {
       tabStore.removeComposerSourceComment(request.commentID, for: request.workspaceTabID))
   }
 
-  private var actions: FilePreviewSourceCommentActions {
+  var actions: FilePreviewSourceCommentActions {
     FilePreviewSourceCommentActions(
       add: { [weak self] in self?.addSourceComment($0) ?? .stalePreview },
       update: { [weak self] in self?.updateSourceComment($0) ?? .stalePreview },

@@ -299,6 +299,7 @@ public struct FilePreviewSourceCommentsView: View {
             accessibilityIdentifier: "file-preview-source-comment-edit-\(index)",
             accessibilityLabel: "Edit \(spokenValue)",
             accessibilityValue: spokenValue,
+            isEnabled: editingID == nil,
             focusRequestNonce: index == 0 ? 1 : 0,
             nextFocusAccessibilityIdentifier: "file-preview-source-comment-delete-\(index)"
           ) { beginEditing(comment) }
@@ -307,6 +308,7 @@ public struct FilePreviewSourceCommentsView: View {
             accessibilityIdentifier: "file-preview-source-comment-delete-\(index)",
             accessibilityLabel: "Delete \(spokenValue)",
             accessibilityValue: spokenValue,
+            isEnabled: editingID == nil,
             isDestructive: true
           ) { delete(comment) }
         }
@@ -366,6 +368,7 @@ public struct FilePreviewSourceCommentsView: View {
   }
 
   private func beginEditing(_ comment: ComposerSourceComment) {
+    guard editingID == nil else { return }
     editingID = comment.id
     editingText = comment.commentText
     editHasMarkedText = false
@@ -403,6 +406,7 @@ public struct FilePreviewSourceCommentsView: View {
   }
 
   private func delete(_ comment: ComposerSourceComment) {
+    guard editingID == nil else { return }
     let result = actions.delete(
       FilePreviewSourceCommentDeleteRequest(
         workspaceTabID: workspaceTabID,
@@ -514,6 +518,7 @@ private struct FilePreviewSourceCommentButton: NSViewRepresentable {
   let accessibilityIdentifier: String
   var accessibilityLabel: String? = nil
   var accessibilityValue: String? = nil
+  var isEnabled = true
   var isDestructive = false
   var focusRequestNonce: UInt64 = 0
   var nextFocusAccessibilityIdentifier: String?
@@ -538,6 +543,7 @@ private struct FilePreviewSourceCommentButton: NSViewRepresentable {
 
   func updateNSView(_ button: FilePreviewSourceCommentFocusableButton, context: Context) {
     button.title = title
+    button.isEnabled = isEnabled
     button.setAccessibilityLabel(accessibilityLabel ?? title)
     button.setAccessibilityValue(accessibilityValue)
     context.coordinator.action = action
@@ -588,6 +594,8 @@ private struct FilePreviewSourceCommentRowAccessibilityView: NSViewRepresentable
 }
 
 private final class FilePreviewSourceCommentFocusableButton: NSButton {
+  override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
+
   private var requestedFocusNonce: UInt64 = 0
   private var fulfilledFocusNonce: UInt64 = 0
   var nextFocusAccessibilityIdentifier: String?
@@ -608,6 +616,10 @@ private final class FilePreviewSourceCommentFocusableButton: NSButton {
       return
     }
     if event.keyCode == 48 {
+      if event.modifierFlags.contains(.shift) {
+        window?.selectPreviousKeyView(self)
+        return
+      }
       if let nextFocusAccessibilityIdentifier,
         let contentView = window?.contentView,
         let target = descendantButton(
