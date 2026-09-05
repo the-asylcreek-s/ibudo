@@ -2,6 +2,8 @@
 
 Date: 2026-08-28
 
+Updated: 2026-09-05
+
 Task: `composer.04` File Preview Selection Chips
 
 Design: `docs/specs/2026-08-26-ibudo-composer-04-design.md`
@@ -137,6 +139,70 @@ acceptance. After receiving the remaining interaction checklist and its scope,
 the user instructed the implementation to create this completion document,
 mark the tracker complete, create a branch, and commit the changes. That
 closeout instruction records acceptance of the user-owned gate on 2026-08-28.
+
+## September 5 follow-up
+
+The August verification and replay above record the original implementation.
+The following changes supersede its fixed panels and intermediate Edit flow.
+
+### Interaction improvements
+
+- Replaced the fixed panels with native popovers after the experiment recorded
+  in `docs/spikes/2026-09-05-composer-comment-popover.md`. Add and edit share a
+  compact form with the line range, input, and actions. The filename, source
+  excerpt, and "Source comments" heading were removed from the form. Existing
+  comments open directly into a populated editor.
+- Clicking outside dismisses the popover and discards its unsaved local edit.
+  Explicit Save, Add, or Cancel restores source focus. Projection refreshes
+  retain current saved text and repeated entry acquires editor focus.
+- Added individual deletion and file opening to the composer summary. Opening
+  a summary row uses the owning tab and can reopen a closed file preview.
+  Automatically opening its comment editor remains deferred.
+- Made overlapping comments explicitly selectable from a visible list,
+  including overlap between a single-line dot and a multiline rail. The active
+  comment is identified, and switching cannot discard an unsaved edit.
+- Reduced the gutter to a 54-point minimum, with additional width only when
+  needed for line-number digits. Its sizing is the same with or without comments.
+- Used the same dot and rail rendering for the range being dragged, the pending
+  comment, and saved comments. The indicator follows the drag, remains while
+  entering text, and stays after saving. Cancellation removes the pending
+  indicator.
+
+### Preview loading correction
+
+A valid preview could briefly show "Preview unavailable" before its runtime
+model existed or while its load waited behind another preview. The adapter now
+presents these states as loading. It retains ready content during refresh and
+preserves genuine missing, unreadable, and unsupported results.
+
+A gated regression reproduced the queued model's idle state before the fix.
+Timing six representative local text and image previews took about 34 ms on the
+first process run and 7–8 ms on subsequent runs. This was not a cold disk-cache
+measurement. These results did not justify changing the sequential load queue;
+slow or stalled filesystem behavior was not established by this measurement.
+
+### Follow-up verification and acceptance
+
+- The popover implementation passed 88 component tests. The subsequent gutter
+  and overlap changes passed 54 source-comment tests.
+- The preview fix passed 12 focused tests covering initial and queued loading,
+  replacement, refresh, stale results, loaded images, and actual failures.
+  These 12 tests passed again before the final fix commit.
+- `just build-debug-app`, repository-wide file-length lint, and
+  `git diff --check` passed. File-length lint reported warnings and no errors.
+- Computer Use verified populated editing, save and dismissal, summary
+  deletion controls, and reopening a file from its summary. The updated debug
+  app also opened a file preview successfully. The brief unavailable flash was
+  established by state regression coverage, not captured in a screenshot.
+- The user accepted the popover and gutter improvements, then confirmed the
+  preview-loading correction with "Looks good now" and requested integration.
+- The final preview fix was committed as `8bf6004`. The feature branch was
+  merged into local main as `4268efa`. `just copy-app` completed successfully,
+  verified the renderer and remote-helper bundles, and installed
+  `/Applications/Ibudo.app`.
+
+The full-suite results above remain historical; the follow-up did not rerun all
+test layers or resolve the previously recorded unrelated blockers.
 
 ## Tracker scope
 
