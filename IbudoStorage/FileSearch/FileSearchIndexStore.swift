@@ -88,6 +88,26 @@ public struct FileSearchIndexStore: Sendable {
           timestamp: timestamp
         )
       )
+      switch status {
+      case .ready, .limited:
+        let supersededIdentitySQL = """
+          \(Self.rootScopeWhereSQL)
+            AND (index_generation < ? OR (index_generation = ? AND content_revision < ?))
+          """
+        let arguments =
+          Self.rootScopeArguments(root)
+          + [generation.rawValue, generation.rawValue, contentRevision.rawValue]
+        try db.execute(
+          sql: "DELETE FROM search_records WHERE \(supersededIdentitySQL)",
+          arguments: arguments
+        )
+        try db.execute(
+          sql: "DELETE FROM file_tree_index WHERE \(supersededIdentitySQL)",
+          arguments: arguments
+        )
+      default:
+        break
+      }
     }
   }
 
@@ -228,7 +248,13 @@ public struct FileSearchIndexStore: Sendable {
       else {
         return
       }
-      let summary = try FileSearchIndexRowCodec.summary(from: row)
+      let summary: FileSearchIndexSummary
+      switch try FileSearchIndexRowCodec.status(from: row) {
+      case .ready(let acceptedSummary), .limited(let acceptedSummary), .stale(let acceptedSummary):
+        summary = acceptedSummary
+      default:
+        return
+      }
       let staleStatus = FileSearchIndexRowCodec.StoredStatus(.stale(summary))
       try db.execute(
         sql: """
@@ -443,13 +469,17 @@ public struct FileSearchIndexStore: Sendable {
 
     for row in rows {
       let candidateRoot = try FileSearchIndexRowCodec.rootIdentity(from: row)
-      guard candidateRoot != root else {
-        continue
+      let records =
+        candidateRoot == root ? [] : try recordsForExactRoot(candidateRoot, limit: limit, db: db)
+      if records.isEmpty {
+        switch try FileSearchIndexRowCodec.status(from: row) {
+        case .ready, .limited, .stale:
+          break
+        default:
+          continue
+        }
       }
-      let records = try recordsForExactRoot(candidateRoot, limit: limit, db: db)
-      if !records.isEmpty {
-        return (try FileSearchIndexRowCodec.summary(from: row), records)
-      }
+      return (try FileSearchIndexRowCodec.summary(from: row), records)
     }
     return nil
   }

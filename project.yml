@@ -383,6 +383,7 @@ targets:
           - AppShellWorkspaceTabIntegrationTests+WorkspaceSwitcher.swift
           - AppShellSSHImportTests.swift
           - BrowserPaneViewModelTests.swift
+          - BrowserNavigationWebKitTests.swift
           - CommandRoutingLaunchBootstrapRouteTests.swift
           - CommandRoutingLaunchBootstrapTests.swift
           - CommandRoutingLaunchBootstrapTests+Activity.swift
@@ -841,6 +842,7 @@ targets:
       - IbudoTests/TerminalRuntimeBootstrapTests+SSHProfileDispatch.swift
       - IbudoTests/TerminalRuntimeBootstrapTests+RestoreAndHostRepair.swift
       - IbudoTests/WindowAppearancePlanComponentTests.swift
+      - IbudoTests/BrowserNavigationWebKitTests.swift
       - IbudoTests/DiffRendererBundleWebKitTests.swift
       - IbudoTests/DiffRendererBridgeWebKitTests.swift
       - IbudoTests/DiffRendererChangesHostedWebKitTests.swift

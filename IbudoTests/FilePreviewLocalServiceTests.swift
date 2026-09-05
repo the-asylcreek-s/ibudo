@@ -39,6 +39,30 @@ final class FilePreviewLocalServiceTests: XCTestCase {
     XCTAssertLessThan(loaded.totalLineCount, 25_000)
   }
 
+  func testTextPreviewPreservesLogicalLinesAndOriginalLineEndings() async throws {
+    let root = try temporaryDirectory()
+    let file = root.appendingPathComponent("line-endings.txt")
+    for (content, expectedLines, expectedText) in [
+      ("a\r\nb\r\nc\r\nd", ["a", "b", "c"], "a\r\nb\r\nc"),
+      ("a\r\nb\rc\nd", ["a", "b", "c"], "a\r\nb\rc"),
+      ("a\r\n\r\n", ["a", "", ""], "a\r\n\r\n"),
+      ("", [""], ""),
+    ] {
+      try content.write(to: file, atomically: true, encoding: .utf8)
+      let service = LocalFilePreviewService(limits: LocalFilePreviewLimits(textLineLimit: 3))
+
+      let result = await service.load(try request(file: file.path, root: root.path))
+
+      guard case .text(let loaded) = result.content else {
+        return XCTFail("Expected text content for \(content.debugDescription)")
+      }
+      XCTAssertEqual(loaded.lines, expectedLines, content.debugDescription)
+      XCTAssertEqual(loaded.text, expectedText, content.debugDescription)
+      XCTAssertEqual(loaded.totalLineCount, content.hasSuffix("d") ? 4 : expectedLines.count)
+      XCTAssertEqual(loaded.isLineTruncated, content.hasSuffix("d"))
+    }
+  }
+
   func testTextLineMetadataStaysBoundedToLoadedPrefix() async throws {
     let root = try temporaryDirectory()
     let file = root.appendingPathComponent("huge-suffix.txt")

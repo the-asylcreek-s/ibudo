@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import GhosttyTerminal
 import IbudoCore
@@ -59,11 +60,19 @@ struct SSHSecretDeliveryRealPTYSwiftPMTests {
     let allowWriter = DispatchSemaphore(value: 0)
     let ordinaryAttempted = DispatchSemaphore(value: 0)
     let ordinaryCompleted = DispatchSemaphore(value: 0)
+    let written = LockedDataBuffer()
     let session = try makeFoundationSession(
       generation: generation,
-      secretWriteOperation: { _, _, count in
+      secretWriteOperation: { _, pointer, count in
         writerEntered.signal()
-        return waitBounded(allowWriter) ? count : -1
+        guard waitBounded(allowWriter), let pointer else { return -1 }
+        written.append(Data(bytes: pointer, count: count))
+        return count
+      },
+      ordinaryWriteOperation: { _, pointer, count in
+        if let pointer { written.append(Data(bytes: pointer, count: count)) }
+        ordinaryCompleted.signal()
+        return count
       },
       ordinaryWriteWillAttemptLockForTesting: { ordinaryAttempted.signal() }
     )
@@ -78,7 +87,6 @@ struct SSHSecretDeliveryRealPTYSwiftPMTests {
     #expect(await Task.detached { waitBounded(writerEntered) }.value)
     let ordinaryTask = Task.detached {
       session.write(Data("ordinary".utf8))
-      ordinaryCompleted.signal()
     }
     #expect(await Task.detached { waitBounded(ordinaryAttempted) }.value)
     #expect(!completedSynchronously(ordinaryCompleted))
@@ -86,7 +94,8 @@ struct SSHSecretDeliveryRealPTYSwiftPMTests {
     allowWriter.signal()
     #expect(await secretTask.value == .delivered)
     await ordinaryTask.value
-    #expect(completedSynchronously(ordinaryCompleted))
+    #expect(await Task.detached { waitBounded(ordinaryCompleted) }.value)
+    #expect(written.data == Data("secretordinary".utf8))
   }
 
   @Test func secretRequestIsSerializedWithClose() async throws {
@@ -128,6 +137,7 @@ struct SSHSecretDeliveryRealPTYSwiftPMTests {
   private func makeFoundationSession(
     generation: SSHProcessGeneration,
     secretWriteOperation: @escaping SSHSecretPTYWriter.WriteOperation,
+    ordinaryWriteOperation: @escaping SSHSecretPTYWriter.WriteOperation = Darwin.write,
     ordinaryWriteWillAttemptLockForTesting: (() -> Void)? = nil,
     closeWillAttemptLockForTesting: (() -> Void)? = nil
   ) throws -> FoundationHostManagedSSHTerminalSession {
@@ -145,6 +155,7 @@ struct SSHSecretDeliveryRealPTYSwiftPMTests {
       childProcessReaper: SSHChildProcessReaper(),
       onExit: { _ in },
       secretWriteOperation: secretWriteOperation,
+      ordinaryWriteOperation: ordinaryWriteOperation,
       ordinaryWriteWillAttemptLockForTesting: ordinaryWriteWillAttemptLockForTesting,
       closeWillAttemptLockForTesting: closeWillAttemptLockForTesting
     )

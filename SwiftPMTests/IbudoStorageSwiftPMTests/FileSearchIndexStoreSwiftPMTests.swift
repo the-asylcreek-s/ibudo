@@ -259,19 +259,16 @@ struct FileSearchIndexStoreSwiftPMTests {
     let otherTab = try root(path: "/repo", workspaceTabID: "tab-2")
     let otherPane = try root(path: "/repo", sourcePaneContentID: "pane-2")
     let otherRootGeneration = try root(path: "/repo", rootGeneration: FileTreeContextGeneration(8))
-    let otherContentRevision = try root(path: "/repo", contentRevision: FileSearchContentRevision(6))
 
     try seedIdentity(base, relativePath: "Base.swift", store: store)
     try seedIdentity(otherTab, relativePath: "OtherTab.swift", store: store)
     try seedIdentity(otherPane, relativePath: "OtherPane.swift", store: store)
     try seedIdentity(otherRootGeneration, relativePath: "OtherGeneration.swift", store: store)
-    try seedIdentity(otherContentRevision, relativePath: "OtherRevision.swift", store: store)
 
     #expect(try store.recordsForRoot(root: base, limit: 10).records.map(\.relativePath) == ["Base.swift"])
     #expect(try store.recordsForRoot(root: otherTab, limit: 10).records.map(\.relativePath) == ["OtherTab.swift"])
     #expect(try store.recordsForRoot(root: otherPane, limit: 10).records.map(\.relativePath) == ["OtherPane.swift"])
     #expect(try store.recordsForRoot(root: otherRootGeneration, limit: 10).records.map(\.relativePath) == ["OtherGeneration.swift"])
-    #expect(try store.recordsForRoot(root: otherContentRevision, limit: 10).records.map(\.relativePath) == ["OtherRevision.swift"])
 
     try store.markStale(root: otherPane, reason: "watch_event")
     try store.clearRoot(root: otherTab)
@@ -279,7 +276,6 @@ struct FileSearchIndexStoreSwiftPMTests {
     #expect(try store.recordsForRoot(root: base, limit: 10).status == .ready(.init(indexedCount: 1)))
     #expect(try store.recordsForRoot(root: otherPane, limit: 10).status == .stale(.init(indexedCount: 1)))
     #expect(try store.recordsForRoot(root: otherTab, limit: 10).records.isEmpty)
-    #expect(try store.recordsForRoot(root: otherContentRevision, limit: 10).records.map(\.relativePath) == ["OtherRevision.swift"])
   }
 
   @Test
@@ -607,6 +603,211 @@ struct FileSearchIndexStoreSwiftPMTests {
 
     #expect(result.results.map(\.record.relativePath) == ["Sources/Usable.swift"])
     #expect(result.status == .stale(FileSearchIndexSummary(indexedCount: 1)))
+  }
+
+  @Test(arguments: [false, true])
+  func acceptedCompletionPrunesOlderGenerationsOnlyAfterStatusCommit(limited: Bool) throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let store = FileSearchIndexStore(database: database)
+    let otherScope = try root(path: "/repo", sourcePaneContentID: "other-pane")
+    try seedIdentity(otherScope, relativePath: "Other.swift", store: store)
+
+    for generation in 1...4 {
+      let current = try root(path: "/repo", indexGeneration: FileSearchIndexGeneration(generation))
+      try store.upsertRootStatus(
+        root: current, status: .queued,
+        generation: current.indexGeneration, contentRevision: current.contentRevision
+      )
+      if generation > 1 {
+        #expect(
+          try store.recordsForRoot(root: current, limit: 10).records.map(\.relativePath)
+            == ["File\(generation - 1).swift"])
+      }
+      try store.replaceRecords(
+        root: current, generation: current.indexGeneration,
+        records: [
+          try record(
+            rootPath: "/repo", relativePath: "File\(generation).swift",
+            generation: current.indexGeneration)
+        ])
+      let beforeAcceptance = try database.queue.read { db in
+        try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM search_records")
+      }
+      #expect(beforeAcceptance == (generation == 1 ? 2 : 3))
+
+      let summary = FileSearchIndexSummary(indexedCount: 1)
+      try store.upsertRootStatus(
+        root: current, status: limited ? .limited(summary) : .ready(summary),
+        generation: current.indexGeneration, contentRevision: current.contentRevision
+      )
+      try database.queue.read { db throws -> Void in
+        #expect(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM search_records") == 2)
+        #expect(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM file_tree_index") == 2)
+      }
+      #expect(
+        try store.recordsForRoot(root: otherScope, limit: 10).records.map(\.relativePath) == [
+          "Other.swift"
+        ])
+    }
+  }
+
+  @Test
+  func acceptedEmptySnapshotSupersedesOldRecordsDuringLaterRebuilds() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let store = FileSearchIndexStore(database: database)
+    let old = try root(path: "/repo")
+    let empty = try root(path: "/repo", indexGeneration: FileSearchIndexGeneration(2))
+    let rebuilding = try root(path: "/repo", indexGeneration: FileSearchIndexGeneration(3))
+    try seedIdentity(old, relativePath: "Deleted.swift", store: store)
+    try store.replaceRecords(root: empty, generation: empty.indexGeneration, records: [])
+    try store.upsertRootStatus(
+      root: empty, status: .ready(.init(indexedCount: 0)),
+      generation: empty.indexGeneration, contentRevision: empty.contentRevision
+    )
+    try store.markStale(root: empty, reason: "watch_event")
+
+    for status: FileSearchIndexStatus in [.queued, .failed(.failedIndexing, nil)] {
+      try store.upsertRootStatus(
+        root: rebuilding, status: status,
+        generation: rebuilding.indexGeneration, contentRevision: rebuilding.contentRevision
+      )
+      let snapshot = try store.latestSnapshotForRootScope(
+        rootContext: rootContext(path: "/repo"), limit: 10)
+      #expect(snapshot?.status == status)
+      #expect(snapshot?.records.isEmpty == true)
+      #expect(
+        try store.search(root: rebuilding, query: FileSearchQuery(rawText: "deleted"), limit: 10)
+          .results.isEmpty)
+    }
+  }
+
+  @Test
+  func invalidatingIncompleteGenerationKeepsLastAcceptedRecordsAvailable() throws {
+    let incompleteStatuses: [FileSearchIndexStatus] = [
+      .queued, .indexing(.init(indexedCount: 2)), .failed(.failedIndexing, nil),
+    ]
+    for status in incompleteStatuses {
+      let database = try StorageTestFixture.migratedDatabase()
+      let store = FileSearchIndexStore(database: database)
+      let accepted = try root(path: "/repo")
+      let interrupted = try root(path: "/repo", indexGeneration: FileSearchIndexGeneration(2))
+      let rebuilding = try root(path: "/repo", indexGeneration: FileSearchIndexGeneration(3))
+      try seedIdentity(accepted, relativePath: "Accepted.swift", store: store)
+      try store.upsertRootStatus(
+        root: interrupted, status: status,
+        generation: interrupted.indexGeneration, contentRevision: interrupted.contentRevision
+      )
+      try store.markStale(root: interrupted, reason: "watch_event")
+      try store.upsertRootStatus(
+        root: rebuilding, status: .queued,
+        generation: rebuilding.indexGeneration, contentRevision: rebuilding.contentRevision
+      )
+
+      #expect(
+        try store.recordsForRoot(root: interrupted, limit: 10).records.map(\.relativePath)
+          == ["Accepted.swift"])
+      let snapshot = try store.latestSnapshotForRootScope(
+        rootContext: rootContext(path: "/repo"), limit: 10)
+      #expect(snapshot?.status == .queued)
+      #expect(snapshot?.records.map(\.relativePath) == ["Accepted.swift"])
+    }
+  }
+
+  @Test
+  func retainedEmptySnapshotStopsFallbackThroughLegacyGenerations() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let store = FileSearchIndexStore(database: database)
+    let older = try root(path: "/repo")
+    let empty = try root(path: "/repo", indexGeneration: FileSearchIndexGeneration(2))
+    let rebuilding = try root(path: "/repo", indexGeneration: FileSearchIndexGeneration(3))
+    try store.upsertRootStatus(
+      root: empty, status: .ready(.init(indexedCount: 0)),
+      generation: empty.indexGeneration, contentRevision: empty.contentRevision
+    )
+    try seedIdentity(older, relativePath: "Obsolete.swift", store: store)
+    try store.markStale(root: empty, reason: "watch_event")
+
+    #expect(try store.recordsForRoot(root: empty, limit: 10).records.isEmpty)
+    #expect(try store.recordsForRoot(root: rebuilding, limit: 10).records.isEmpty)
+  }
+
+  @Test
+  func acceptedContentRevisionReplacesEarlierRevisionWithinRootScope() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let store = FileSearchIndexStore(database: database)
+    let previous = try root(path: "/repo")
+    let current = try root(path: "/repo", contentRevision: FileSearchContentRevision(6))
+    try seedIdentity(previous, relativePath: "Previous.swift", store: store)
+    try seedIdentity(current, relativePath: "Current.swift", store: store)
+
+    #expect(
+      try store.recordsForRoot(root: current, limit: 10).records.map(\.relativePath) == [
+        "Current.swift"
+      ])
+    let counts = try database.queue.read { db in
+      try [
+        Int.fetchOne(db, sql: "SELECT COUNT(*) FROM search_records"),
+        Int.fetchOne(db, sql: "SELECT COUNT(*) FROM file_tree_index"),
+      ]
+    }
+    #expect(counts == [1, 1])
+  }
+
+  @Test
+  func olderCompletionDoesNotPruneNewerGeneration() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let store = FileSearchIndexStore(database: database)
+    let older = try root(path: "/repo", indexGeneration: FileSearchIndexGeneration(1))
+    let newer = try root(path: "/repo", indexGeneration: FileSearchIndexGeneration(2))
+    try seedIdentity(newer, relativePath: "Newer.swift", store: store)
+    try seedIdentity(older, relativePath: "Older.swift", store: store)
+
+    let snapshot = try store.latestSnapshotForRootScope(
+      rootContext: rootContext(path: "/repo"), limit: 10)
+    #expect(snapshot?.root == newer)
+    #expect(snapshot?.records.map(\.relativePath) == ["Newer.swift"])
+  }
+
+  @Test
+  func pruningFailureRollsBackAcceptedStatusAndPreservesPreviousSnapshot() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let store = FileSearchIndexStore(database: database)
+    let previous = try root(path: "/repo")
+    let current = try root(path: "/repo", indexGeneration: FileSearchIndexGeneration(2))
+    try seedIdentity(previous, relativePath: "Previous.swift", store: store)
+    try store.upsertRootStatus(
+      root: current, status: .queued,
+      generation: current.indexGeneration, contentRevision: current.contentRevision
+    )
+    try store.replaceRecords(
+      root: current, generation: current.indexGeneration,
+      records: [
+        try record(
+          rootPath: "/repo", relativePath: "Current.swift", generation: current.indexGeneration)
+      ])
+    try database.queue.write { db in
+      try db.execute(
+        sql: """
+          CREATE TRIGGER reject_index_pruning BEFORE DELETE ON file_tree_index
+          BEGIN SELECT RAISE(ABORT, 'test pruning failure'); END
+          """)
+    }
+
+    #expect(throws: Error.self) {
+      try store.upsertRootStatus(
+        root: current, status: .ready(.init(indexedCount: 1)),
+        generation: current.indexGeneration, contentRevision: current.contentRevision
+      )
+    }
+    #expect(try store.recordsForRoot(root: current, limit: 10).status == .queued)
+    #expect(
+      try store.recordsForRoot(root: previous, limit: 10).records.map(\.relativePath) == [
+        "Previous.swift"
+      ])
+    try database.queue.read { db throws -> Void in
+      #expect(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM search_records") == 2)
+      #expect(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM file_tree_index") == 2)
+    }
   }
 
   private func root(
