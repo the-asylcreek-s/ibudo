@@ -338,22 +338,30 @@ public struct FilePreviewPaneView: View {
         let sourceCommentsPresentation,
         sourceCommentsPresentation.location.matchesSameLocalFile(currentLocation)
       {
-        let placement = sourceCommentsPlacement(
-          presentation: sourceCommentsPresentation,
-          containerSize: geometry.size
-        )
-        FilePreviewSourceCommentsView(
-          workspaceTabID: request.workspaceTabID,
-          paneContentID: request.paneContentID,
-          presentation: sourceCommentsPresentation,
-          comments: comments(for: sourceCommentsPresentation),
-          actions: sourceCommentActions,
-          maximumHeight: placement.height,
-          close: closeSourceComments
-        )
-        .frame(width: placement.width, height: placement.height, alignment: .leading)
-        .offset(x: placement.x, y: placement.y)
-        .zIndex(1)
+        Color.clear
+          .frame(width: 1, height: 1)
+          .popover(
+            isPresented: Binding(
+              get: { self.sourceCommentsPresentation != nil },
+              set: { if !$0 { closeSourceComments(restoreSourceFocus: false) } }
+            ),
+            arrowEdge: .trailing
+          ) {
+            FilePreviewSourceCommentsView(
+              workspaceTabID: request.workspaceTabID,
+              paneContentID: request.paneContentID,
+              presentation: sourceCommentsPresentation,
+              comments: comments(for: sourceCommentsPresentation),
+              actions: sourceCommentActions,
+              close: closeSourceComments
+            )
+            .frame(width: 340)
+            .fixedSize(horizontal: false, vertical: true)
+          }
+          .offset(
+            x: min(48, max(0, geometry.size.width - 1)),
+            y: min(max(0, overlayAnchorY(for: sourceCommentsPresentation)), geometry.size.height)
+          )
       }
     }
   }
@@ -398,37 +406,6 @@ public struct FilePreviewPaneView: View {
     case nil:
       nil
     }
-  }
-
-  private func sourceCommentsPlacement(
-    presentation: FilePreviewSourceCommentsPresentation,
-    containerSize: CGSize
-  ) -> FilePreviewSourceCommentsPlacement {
-    let margin: CGFloat = 8
-    let availableWidth = max(0, containerSize.width - margin * 2)
-    let width = min(360, availableWidth)
-    let preferredX: CGFloat = 78
-    let x = min(preferredX, max(margin, containerSize.width - width - margin))
-    let availableHeight = max(0, containerSize.height - margin * 2)
-    let preferredHeight: CGFloat
-    switch presentation {
-    case .entry:
-      preferredHeight = 240
-    case .management:
-      preferredHeight = 420
-    }
-    let height = min(preferredHeight, availableHeight)
-    let anchor = overlayAnchorY(for: presentation)
-    let below = anchor + 4
-    let above = anchor - height - 4
-    let preferredY = below + height <= containerSize.height - margin ? below : above
-    let maximumY = max(margin, containerSize.height - height - margin)
-    return FilePreviewSourceCommentsPlacement(
-      x: x,
-      y: min(max(margin, preferredY), maximumY),
-      width: width,
-      height: height
-    )
   }
 
   private var eligibleSourceLocation: LocalFileLocation? {
@@ -584,11 +561,4 @@ extension String {
     let pathExtension = URL(fileURLWithPath: self).pathExtension.lowercased()
     return ["md", "markdown"].contains(pathExtension) ? pathExtension : nil
   }
-}
-
-private struct FilePreviewSourceCommentsPlacement {
-  let x: CGFloat
-  let y: CGFloat
-  let width: CGFloat
-  let height: CGFloat
 }

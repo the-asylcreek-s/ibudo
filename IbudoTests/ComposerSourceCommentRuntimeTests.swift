@@ -539,7 +539,7 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
 }
 
 @MainActor
-private final class FilePreviewCommentRuntimeFixture {
+final class FilePreviewCommentRuntimeFixture {
   let directory: URL
   let location: LocalFileLocation
   let runtime: IbudoRuntime

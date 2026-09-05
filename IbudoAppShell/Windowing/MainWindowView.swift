@@ -18,6 +18,8 @@ public struct MainWindowView: View {
   private let currentActionContext: () -> ActionContextSnapshot
   private let composerProjection: () -> WorkspaceTabComposerProjection?
   private let updateComposerDraft: (String) -> Void
+  private let removeComposerSourceComment: (WorkspaceTabID, ComposerSourceCommentID) -> Void
+  private let openComposerSourceComment: (WorkspaceTabID, ComposerSourceCommentID) -> Void
   private let removeAllComposerSourceComments: (WorkspaceTabID) -> Void
   private let dispatchComposerAction: (ActionRequest) -> ActionDispatchResult
   private let recordComposerFocusTrace: ComposerFocusTraceRecorder
@@ -83,6 +85,12 @@ public struct MainWindowView: View {
     currentActionContext: @escaping () -> ActionContextSnapshot = { ActionContextSnapshot() },
     composerProjection: @escaping () -> WorkspaceTabComposerProjection? = { nil },
     updateComposerDraft: @escaping (String) -> Void = { _ in },
+    removeComposerSourceComment: @escaping (WorkspaceTabID, ComposerSourceCommentID) -> Void = {
+      _, _ in
+    },
+    openComposerSourceComment: @escaping (WorkspaceTabID, ComposerSourceCommentID) -> Void = {
+      _, _ in
+    },
     removeAllComposerSourceComments: @escaping (WorkspaceTabID) -> Void = { _ in },
     dispatchComposerAction: @escaping (ActionRequest) -> ActionDispatchResult = { _ in
       .unavailable(
@@ -214,6 +222,8 @@ public struct MainWindowView: View {
     self.currentActionContext = currentActionContext
     self.composerProjection = composerProjection
     self.updateComposerDraft = updateComposerDraft
+    self.removeComposerSourceComment = removeComposerSourceComment
+    self.openComposerSourceComment = openComposerSourceComment
     self.removeAllComposerSourceComments = removeAllComposerSourceComments
     self.dispatchComposerAction = dispatchComposerAction
     self.recordComposerFocusTrace = recordComposerFocusTrace
@@ -267,6 +277,8 @@ public struct MainWindowView: View {
           currentActionContext: currentActionContext,
           composerProjection: composerProjection,
           updateComposerDraft: updateComposerDraft,
+          removeComposerSourceComment: removeComposerSourceComment,
+          openComposerSourceComment: openComposerSourceComment,
           removeAllComposerSourceComments: removeAllComposerSourceComments,
           dispatchComposerAction: dispatchComposerAction,
           recordComposerFocusTrace: recordComposerFocusTrace,

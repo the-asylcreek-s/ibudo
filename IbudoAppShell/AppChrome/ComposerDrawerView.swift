@@ -17,6 +17,8 @@ struct ComposerDrawerView: View {
 
   let model: AppShellComposerModel
   let updateDraftBody: (String) -> Void
+  var removeSourceComment: (WorkspaceTabID, ComposerSourceCommentID) -> Void = { _, _ in }
+  var openSourceComment: (WorkspaceTabID, ComposerSourceCommentID) -> Void = { _, _ in }
   let removeAllSourceComments: (WorkspaceTabID) -> Void
   let dispatchAction: (ActionRequest) -> ActionDispatchResult
   let recordFocusTrace: ComposerFocusTraceRecorder
@@ -85,6 +87,8 @@ struct ComposerDrawerView: View {
           ComposerSourceCommentsView(
             workspaceTabID: model.workspaceTabID,
             rows: model.sourceCommentRows,
+            remove: removeSourceComment,
+            open: openSourceComment,
             removeAll: removeAllSourceComments
           )
 

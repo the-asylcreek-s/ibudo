@@ -62,17 +62,23 @@ struct ComposerSourceCommentsView: View {
 
   let workspaceTabID: WorkspaceTabID
   let rows: [ComposerSourceCommentSummaryRow]
+  let remove: (WorkspaceTabID, ComposerSourceCommentID) -> Void
+  let open: (WorkspaceTabID, ComposerSourceCommentID) -> Void
   let removeAll: (WorkspaceTabID) -> Void
   @StateObject private var interaction: ComposerSourceCommentsInteraction
 
   init(
     workspaceTabID: WorkspaceTabID,
     rows: [ComposerSourceCommentSummaryRow],
+    remove: @escaping (WorkspaceTabID, ComposerSourceCommentID) -> Void = { _, _ in },
+    open: @escaping (WorkspaceTabID, ComposerSourceCommentID) -> Void = { _, _ in },
     removeAll: @escaping (WorkspaceTabID) -> Void,
     interaction: ComposerSourceCommentsInteraction = ComposerSourceCommentsInteraction()
   ) {
     self.workspaceTabID = workspaceTabID
     self.rows = rows
+    self.remove = remove
+    self.open = open
     self.removeAll = removeAll
     _interaction = StateObject(wrappedValue: interaction)
   }
@@ -121,8 +127,15 @@ struct ComposerSourceCommentsView: View {
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 0) {
           ForEach(rows) { row in
-            ComposerSourceCommentSummaryRowView(row: row)
-              .frame(maxWidth: .infinity, minHeight: 58)
+            ComposerSourceCommentSummaryRowView(
+              row: row,
+              open: {
+                interaction.resetSummary()
+                open(workspaceTabID, row.id)
+              },
+              remove: { remove(workspaceTabID, row.id) }
+            )
+            .frame(maxWidth: .infinity, minHeight: 58)
             if row.id != rows.last?.id {
               Divider()
             }
@@ -164,6 +177,8 @@ struct ComposerSourceCommentsView: View {
 
 struct ComposerSourceCommentSummaryRowView: NSViewRepresentable {
   let row: ComposerSourceCommentSummaryRow
+  var open: () -> Void = {}
+  var remove: () -> Void = {}
 
   func makeNSView(context: Context) -> ComposerSourceCommentSummaryNSView {
     ComposerSourceCommentSummaryNSView()
@@ -171,10 +186,37 @@ struct ComposerSourceCommentSummaryRowView: NSViewRepresentable {
 
   func updateNSView(_ view: ComposerSourceCommentSummaryNSView, context: Context) {
     view.update(row)
+    view.open = open
+    view.remove = remove
   }
 }
 
 final class ComposerSourceCommentSummaryNSView: NSView {
+  var open: () -> Void = {}
+  var remove: () -> Void = {}
+  let deleteButton = ComposerSourceCommentsNSButton(title: "", target: nil, action: nil)
+
+  override var acceptsFirstResponder: Bool { true }
+  override var canBecomeKeyView: Bool { true }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard let hit = super.hitTest(point) else { return nil }
+    return hit === deleteButton || hit.isDescendant(of: deleteButton) ? hit : self
+  }
+
+  override func mouseUp(with event: NSEvent) { open() }
+
+  override func keyDown(with event: NSEvent) {
+    if event.keyCode == 36 || event.keyCode == 49 { open() } else { super.keyDown(with: event) }
+  }
+
+  override func accessibilityPerformPress() -> Bool {
+    open()
+    return true
+  }
+
+  @objc private func deleteComment() { remove() }
+
   let pathField = NSTextField(labelWithString: "")
   let rangeField = NSTextField(labelWithString: "")
   let commentField = NSTextField(wrappingLabelWithString: "")
@@ -182,7 +224,8 @@ final class ComposerSourceCommentSummaryNSView: NSView {
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     setAccessibilityElement(true)
-    setAccessibilityRole(.group)
+    setAccessibilityRole(.button)
+    setAccessibilityHelp("Open comment file")
 
     pathField.font = NSFont.systemFont(ofSize: 11, weight: .medium)
     pathField.lineBreakMode = .byTruncatingMiddle
@@ -196,6 +239,16 @@ final class ComposerSourceCommentSummaryNSView: NSView {
     commentField.lineBreakMode = .byTruncatingTail
     commentField.maximumNumberOfLines = 2
 
+    deleteButton.target = self
+    deleteButton.action = #selector(deleteComment)
+    deleteButton.bezelStyle = .roundRect
+    deleteButton.isBordered = false
+    deleteButton.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
+    deleteButton.contentTintColor = .secondaryLabelColor
+    deleteButton.setAccessibilityHelp("Remove this comment from the draft")
+    deleteButton.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(deleteButton)
+    setAccessibilityChildren([deleteButton])
     let heading = NSStackView(views: [pathField, rangeField])
     heading.orientation = .horizontal
     heading.spacing = 6
@@ -207,7 +260,10 @@ final class ComposerSourceCommentSummaryNSView: NSView {
     addSubview(content)
     NSLayoutConstraint.activate([
       content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-      content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+      content.trailingAnchor.constraint(equalTo: deleteButton.leadingAnchor, constant: -8),
+      deleteButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+      deleteButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+      deleteButton.widthAnchor.constraint(equalToConstant: 24),
       content.topAnchor.constraint(equalTo: topAnchor, constant: 8),
       content.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
       heading.widthAnchor.constraint(equalTo: content.widthAnchor),
@@ -221,6 +277,9 @@ final class ComposerSourceCommentSummaryNSView: NSView {
   }
 
   func update(_ row: ComposerSourceCommentSummaryRow) {
+    deleteButton.setAccessibilityIdentifier("composer-source-comment-delete-\(row.id.rawValue)")
+    deleteButton.setAccessibilityLabel("Delete comment, \(row.accessibilityLabel)")
+    setAccessibilityIdentifier("composer-source-comment-open-\(row.id.rawValue)")
     pathField.stringValue = row.displayPath
     rangeField.stringValue = row.rangeLabel
     commentField.stringValue = row.commentText
@@ -285,6 +344,8 @@ struct ComposerSourceCommentsButton: NSViewRepresentable {
 }
 
 final class ComposerSourceCommentsNSButton: NSButton {
+  override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
+
   override func keyDown(with event: NSEvent) {
     if event.keyCode == 36 || event.keyCode == 49 {
       performClick(nil)

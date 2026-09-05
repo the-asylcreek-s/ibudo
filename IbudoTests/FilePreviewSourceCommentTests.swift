@@ -497,7 +497,7 @@ final class FilePreviewSourceCommentTests: XCTestCase {
     XCTAssertEqual(commitCount, 0)
   }
 
-  func testHostedEntryValidationClickAwayAndFocusRestoration() throws {
+  func testHostedEntryValidationAndExplicitDismissalRestoreFocus() throws {
     let recorder = FilePreviewSourceCommentActionRecorder()
     let location = try LocalFileLocation(path: "/repo/Source.swift", rootPath: "/repo")
     let hosted = try hostPane(location: location, recorder: recorder)
@@ -506,7 +506,7 @@ final class FilePreviewSourceCommentTests: XCTestCase {
 
     try openEntry(in: hosted)
     var editor = try XCTUnwrap(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
-    XCTAssertTrue(hosted.window.firstResponder === editor)
+    XCTAssertTrue(editor.window?.firstResponder === editor)
     update(editor, text: " \n ")
     try XCTUnwrap(descendant(identifier: "file-preview-source-comment-add", in: hosted.host))
       .performClick(nil)
@@ -522,13 +522,6 @@ final class FilePreviewSourceCommentTests: XCTestCase {
     )
 
     update(editor, text: "typed comment")
-    let clickAwayTarget = NSTextField(frame: NSRect(x: 0, y: 0, width: 20, height: 20))
-    hosted.host.addSubview(clickAwayTarget)
-    XCTAssertTrue(hosted.window.makeFirstResponder(clickAwayTarget))
-    drain(hosted.host)
-    editor = try XCTUnwrap(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
-    XCTAssertEqual(editor.string, "typed comment")
-
     try XCTUnwrap(descendant(identifier: "file-preview-source-comment-add", in: hosted.host))
       .performClick(nil)
     drain(hosted.host)
@@ -576,7 +569,7 @@ final class FilePreviewSourceCommentTests: XCTestCase {
     try XCTUnwrap(descendant(identifier: "file-preview-source-comment-add", in: hosted.host))
       .performClick(nil)
     drain(hosted.host)
-    XCTAssertTrue(hosted.window.firstResponder === editor)
+    XCTAssertTrue(editor.window?.firstResponder === editor)
     XCTAssertFalse(hosted.window.firstResponder === oldSource)
     XCTAssertNotNil(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
 
@@ -799,16 +792,23 @@ final class FilePreviewSourceCommentTests: XCTestCase {
     _ type: View.Type,
     in view: NSView
   ) -> View? {
-    if let match = view as? View { return match }
-    return view.subviews.lazy.compactMap { self.descendant(type, in: $0) }.first
+    descendants(type, in: view).first
   }
 
   func descendants<View: NSView>(
     _ type: View.Type,
     in view: NSView
   ) -> [View] {
-    let current = (view as? View).map { [$0] } ?? []
-    return current + view.subviews.flatMap { descendants(type, in: $0) }
+    func collect(_ root: NSView) -> [View] {
+      let current = (root as? View).map { [$0] } ?? []
+      return current + root.subviews.flatMap { collect($0) }
+    }
+    func childContentViews(_ window: NSWindow) -> [NSView] {
+      (window.childWindows ?? []).filter(\.isVisible).flatMap { child in
+        (child.contentView.map { [$0] } ?? []) + childContentViews(child)
+      }
+    }
+    return collect(view) + (view.window.map(childContentViews) ?? []).flatMap(collect)
   }
 
   func descendant(identifier: String, in view: NSView) -> NSButton? {

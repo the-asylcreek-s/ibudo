@@ -86,51 +86,6 @@ func nativeWorkspaceTabComposerProjection(
 }
 
 @MainActor
-func updateNativeWorkspaceTabComposerDraft(
-  _ bodyText: String,
-  tabID: WorkspaceTabID,
-  store: WorkspaceTabStore?,
-  refresh: () -> Void
-) {
-  guard let store else {
-    return
-  }
-  _ = store.updateComposerDraftBody(bodyText, for: tabID)
-  refresh()
-}
-
-@MainActor
-func removeAllNativeWorkspaceTabComposerSourceComments(
-  requestedTabID: WorkspaceTabID,
-  detachedTabID: WorkspaceTabID,
-  store: WorkspaceTabStore?,
-  refresh: () -> Void
-) {
-  guard requestedTabID == detachedTabID,
-    let store,
-    case .updated = store.removeAllComposerSourceComments(for: detachedTabID)
-  else {
-    return
-  }
-  refresh()
-}
-
-@MainActor
-func removeAllMainWorkspaceTabComposerSourceComments(
-  _ tabID: WorkspaceTabID,
-  runtime: IbudoRuntime?,
-  refresh: () -> Void
-) {
-  guard let runtime else { return }
-  removeAllNativeWorkspaceTabComposerSourceComments(
-    requestedTabID: tabID,
-    detachedTabID: tabID,
-    store: runtime.tabStore(containing: tabID),
-    refresh: refresh
-  )
-}
-
-@MainActor
 func nativeWorkspaceTabGitPanelState(
   tabID: WorkspaceTabID,
   runtime: IbudoRuntime
@@ -586,6 +541,18 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
       currentActionContext: currentActionContext,
       composerProjection: composerProjection,
       updateComposerDraft: updateComposerDraft,
+      removeComposerSourceComment: { tabID, commentID in
+        guard tabID == request.workspaceTabID else { return }
+        removeWorkspaceTabComposerSourceComment(
+          tabID: tabID, commentID: commentID, runtime: request.runtime,
+          refresh: { request.workspaceTabActionContextProjection?.refresh() })
+      },
+      openComposerSourceComment: { tabID, commentID in
+        guard tabID == request.workspaceTabID else { return }
+        openWorkspaceTabComposerSourceComment(
+          tabID: tabID, commentID: commentID, runtime: request.runtime,
+          projection: request.workspaceTabActionContextProjection)
+      },
       removeAllComposerSourceComments: removeAllComposerSourceComments,
       dispatchComposerAction: dispatchComposerAction,
       recordComposerFocusTrace: recordComposerFocusTrace,

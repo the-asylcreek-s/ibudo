@@ -1,0 +1,52 @@
+import IbudoCommands
+import IbudoCore
+import IbudoPaneRuntime
+import XCTest
+
+@MainActor
+final class ComposerSourceCommentSummaryRuntimeTests: XCTestCase {
+  func testDeleteUsesOwningTabWithoutOriginalPreviewAndIgnoresStaleComment() throws {
+    let fixture = try FilePreviewCommentRuntimeFixture()
+    XCTAssertEqual(fixture.actions.add(fixture.addRequest(commentText: "first")), .updated)
+    XCTAssertEqual(fixture.actions.add(fixture.addRequest(commentText: "second")), .updated)
+    let store = try XCTUnwrap(fixture.runtime.tabStore(containing: fixture.tabID))
+    let ids = try XCTUnwrap(store.tabs.first { $0.id == fixture.tabID })
+      .composerState.composerDraft.sourceComments.map(\.id)
+    let other = try fixture.addOtherTabSamePathPane()
+    _ = store.updateComposerDraftBody("preserve body", for: fixture.tabID)
+    try fixture.replacePreviewLocation(LocalFileLocation(path: "/repo/Other.swift"))
+    var refreshed = 0
+    for tabID in [other.tabID, WorkspaceTabID("missing"), fixture.tabID, fixture.tabID] {
+      removeWorkspaceTabComposerSourceComment(
+        tabID: tabID, commentID: ids[0], runtime: fixture.runtime,
+        refresh: { refreshed += 1 })
+    }
+    let draft = try XCTUnwrap(store.tabs.first { $0.id == fixture.tabID })
+      .composerState.composerDraft
+    XCTAssertEqual(draft.sourceComments.map(\.id), [ids[1]])
+    XCTAssertEqual(draft.bodyText, "preserve body")
+    XCTAssertEqual(refreshed, 1)
+  }
+
+  func testOpenRecreatesPreviewInOwningNonselectedTabWithoutChangingDraft() throws {
+    let fixture = try FilePreviewCommentRuntimeFixture()
+    XCTAssertEqual(fixture.actions.add(fixture.addRequest(commentText: "comment")), .updated)
+    let store = try XCTUnwrap(fixture.runtime.tabStore(containing: fixture.tabID))
+    let draft = try XCTUnwrap(store.tabs.first { $0.id == fixture.tabID })
+      .composerState.composerDraft
+    let other = try fixture.addOtherTabSamePathPane()
+    let otherPanes = try XCTUnwrap(store.tabs.first { $0.id == other.tabID }).paneContents
+    try fixture.replacePreviewLocation(LocalFileLocation(path: "/repo/Other.swift"))
+    fixture.projection.refresh()
+    openWorkspaceTabComposerSourceComment(
+      tabID: fixture.tabID, commentID: try XCTUnwrap(draft.sourceComments.first?.id),
+      runtime: fixture.runtime, projection: fixture.projection)
+    let owner = try XCTUnwrap(store.tabs.first { $0.id == fixture.tabID })
+    XCTAssertTrue(
+      owner.paneContents.contains {
+        $0.filePreviewContext?.location.path == fixture.location.path
+      })
+    XCTAssertEqual(owner.composerState.composerDraft, draft)
+    XCTAssertEqual(store.tabs.first { $0.id == other.tabID }?.paneContents, otherPanes)
+  }
+}

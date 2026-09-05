@@ -141,15 +141,12 @@ public struct FilePreviewSourceCommentsView: View {
   let presentation: FilePreviewSourceCommentsPresentation
   let comments: [ComposerSourceComment]
   let actions: FilePreviewSourceCommentActions
-  let maximumHeight: CGFloat
   let close: (Bool) -> Void
-  @State private var entryText = ""
-  @State private var editingID: ComposerSourceCommentID?
-  @State private var editingText = ""
+  @State private var text: String
+  @State private var selectedID: ComposerSourceCommentID?
   @State private var validationMessage: String?
   @State private var editorFocusNonce: UInt64 = 1
-  @State private var entryHasMarkedText = false
-  @State private var editHasMarkedText = false
+  @State private var hasMarkedText = false
 
   public init(
     workspaceTabID: WorkspaceTabID,
@@ -157,7 +154,6 @@ public struct FilePreviewSourceCommentsView: View {
     presentation: FilePreviewSourceCommentsPresentation,
     comments: [ComposerSourceComment],
     actions: FilePreviewSourceCommentActions,
-    maximumHeight: CGFloat = 480,
     close: @escaping (Bool) -> Void
   ) {
     self.workspaceTabID = workspaceTabID
@@ -165,266 +161,193 @@ public struct FilePreviewSourceCommentsView: View {
     self.presentation = presentation
     self.comments = comments
     self.actions = actions
-    self.maximumHeight = maximumHeight
     self.close = close
+    if case .management = presentation {
+      _selectedID = State(initialValue: comments.first?.id)
+      _text = State(initialValue: comments.first?.commentText ?? "")
+    } else {
+      _selectedID = State(initialValue: nil)
+      _text = State(initialValue: "")
+    }
+  }
+
+  private var selectedIndex: Int? {
+    comments.firstIndex { $0.id == selectedID }
+  }
+
+  private var selectedComment: ComposerSourceComment? {
+    selectedIndex.map { comments[$0] }
+  }
+
+  private var canNavigate: Bool {
+    !hasMarkedText && text == selectedComment?.commentText
   }
 
   public var body: some View {
-    Group {
-      switch presentation {
-      case .entry(_, let entry):
-        ScrollView {
-          entryView(entry)
-        }
-      case .management:
-        managementView
-      }
-    }
-    .frame(maxHeight: max(0, maximumHeight - 20), alignment: .leading)
-    .padding(10)
-    .frame(maxHeight: maximumHeight, alignment: .leading)
-    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-    .background(FilePreviewSourceCommentPanelAccessibilityView())
-    .overlay(RoundedRectangle(cornerRadius: 8).stroke(.separator))
-    .shadow(radius: 5)
-    .onExitCommand {
-      if editingID != nil {
-        cancelEdit()
-      } else {
-        close(true)
-      }
-    }
-  }
-
-  private func entryView(_ entry: FilePreviewSourceCommentEntry) -> some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text(displayPath)
-        .font(.system(size: 11, design: .monospaced))
-        .lineLimit(1)
-      Text(entry.lineRange.label)
-        .font(.caption)
-        .foregroundStyle(.secondary)
-      Text(excerpt(entry.selectedText))
-        .font(.system(size: 11, design: .monospaced))
-        .lineLimit(4)
-      if entry.selectedTextWasTruncated {
+      HStack {
+        Text(lineRangeLabel)
+          .font(.caption)
+          .foregroundStyle(.secondary)
+        Spacer()
+        if let selectedIndex, comments.count > 1 {
+          FilePreviewSourceCommentButton(
+            title: "‹",
+            accessibilityIdentifier: "file-preview-source-comment-previous",
+            accessibilityLabel: "Previous comment"
+          ) { selectComment(at: selectedIndex - 1) }
+          .disabled(!canNavigate || selectedIndex == 0)
+          Text("\(selectedIndex + 1) of \(comments.count)")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+          FilePreviewSourceCommentButton(
+            title: "›",
+            accessibilityIdentifier: "file-preview-source-comment-next",
+            accessibilityLabel: "Next comment"
+          ) { selectComment(at: selectedIndex + 1) }
+          .disabled(!canNavigate || selectedIndex + 1 == comments.count)
+        }
+      }
+      if case .entry(_, let entry) = presentation, entry.selectedTextWasTruncated {
         FilePreviewSourceCommentNotice(
           message: "Selected source truncated to 65,536 UTF-8 bytes",
           accessibilityIdentifier: "file-preview-source-comment-truncation-warning"
         )
+        .fixedSize(horizontal: false, vertical: true)
       }
       FilePreviewSourceCommentEditor(
-        text: $entryText,
-        hasMarkedText: $entryHasMarkedText,
-        accessibilityIdentifier: "file-preview-source-comment-entry-editor",
+        text: $text,
+        hasMarkedText: $hasMarkedText,
+        accessibilityIdentifier: selectedIndex.map {
+          "file-preview-source-comment-edit-editor-\($0)"
+        }
+          ?? "file-preview-source-comment-entry-editor",
         focusRequestNonce: editorFocusNonce,
-        onCommit: add,
+        onCommit: commit,
         onEscape: { close(true) }
       )
-      .frame(minHeight: 72)
-      feedback
-      HStack {
+      .frame(height: 88)
+      if let validationMessage {
+        FilePreviewSourceCommentFeedback(message: validationMessage)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      if comments.count > 1 && !canNavigate {
+        Text("Save or cancel before switching comments.")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      }
+      HStack(spacing: 8) {
+        if let selectedComment, let selectedIndex {
+          FilePreviewSourceCommentButton(
+            title: "Delete",
+            accessibilityIdentifier: "file-preview-source-comment-delete-\(selectedIndex)",
+            accessibilityLabel: "Delete \(spokenValue)",
+            accessibilityValue: spokenValue,
+            isDestructive: true
+          ) { delete(selectedComment) }
+        }
         Spacer()
         FilePreviewSourceCommentButton(
           title: "Cancel",
-          accessibilityIdentifier: "file-preview-source-comment-cancel"
-        ) { close(true) }
-        FilePreviewSourceCommentButton(
-          title: "Add",
-          accessibilityIdentifier: "file-preview-source-comment-add"
-        ) { add(hasMarkedText: entryHasMarkedText) }
-      }
-    }
-  }
-
-  private var managementView: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text("Source comments")
-        .font(.headline)
-      ScrollView {
-        VStack(alignment: .leading, spacing: 8) {
-          ForEach(Array(comments.enumerated()), id: \.element.id) { index, comment in
-            managementRow(comment, index: index)
+          accessibilityIdentifier: selectedIndex.map {
+            "file-preview-source-comment-edit-cancel-\($0)"
           }
-        }
-      }
-      .frame(maxHeight: max(72, maximumHeight - 100))
-      feedback
-      HStack {
-        Spacer()
-        FilePreviewSourceCommentButton(
-          title: "Close",
-          accessibilityIdentifier: "file-preview-source-comment-close"
+            ?? "file-preview-source-comment-cancel",
+          nextFocusAccessibilityIdentifier: selectedIndex.map {
+            "file-preview-source-comment-save-\($0)"
+          }
+            ?? "file-preview-source-comment-add"
         ) { close(true) }
+        FilePreviewSourceCommentButton(
+          title: selectedID == nil ? "Add" : "Save",
+          accessibilityIdentifier: selectedIndex.map { "file-preview-source-comment-save-\($0)" }
+            ?? "file-preview-source-comment-add",
+          accessibilityLabel: selectedID == nil ? "Add comment" : "Save \(spokenValue)"
+        ) { commit(hasMarkedText: hasMarkedText) }
       }
     }
-  }
-
-  private func managementRow(_ comment: ComposerSourceComment, index: Int) -> some View {
-    let spokenValue = managementSpokenValue(comment, index: index)
-    return VStack(alignment: .leading, spacing: 5) {
-      Text(comment.lineRange.label)
-        .font(.caption)
-        .foregroundStyle(.secondary)
-      if editingID == comment.id {
-        FilePreviewSourceCommentEditor(
-          text: $editingText,
-          hasMarkedText: $editHasMarkedText,
-          accessibilityIdentifier: "file-preview-source-comment-edit-editor-\(index)",
-          focusRequestNonce: editorFocusNonce,
-          onCommit: saveEdit,
-          onEscape: cancelEdit
-        )
-        .frame(minHeight: 58)
-        HStack {
-          FilePreviewSourceCommentButton(
-            title: "Cancel",
-            accessibilityIdentifier: "file-preview-source-comment-edit-cancel-\(index)",
-            accessibilityLabel: "Cancel editing \(spokenValue)",
-            accessibilityValue: spokenValue
-          ) { cancelEdit() }
-          FilePreviewSourceCommentButton(
-            title: "Save",
-            accessibilityIdentifier: "file-preview-source-comment-save-\(index)",
-            accessibilityLabel: "Save \(spokenValue)",
-            accessibilityValue: spokenValue
-          ) { saveEdit(hasMarkedText: editHasMarkedText) }
-        }
-      } else {
-        Text(comment.commentText)
-          .lineLimit(3)
-        HStack {
-          FilePreviewSourceCommentButton(
-            title: "Edit",
-            accessibilityIdentifier: "file-preview-source-comment-edit-\(index)",
-            accessibilityLabel: "Edit \(spokenValue)",
-            accessibilityValue: spokenValue,
-            isEnabled: editingID == nil,
-            focusRequestNonce: index == 0 ? 1 : 0,
-            nextFocusAccessibilityIdentifier: "file-preview-source-comment-delete-\(index)"
-          ) { beginEditing(comment) }
-          FilePreviewSourceCommentButton(
-            title: "Delete",
-            accessibilityIdentifier: "file-preview-source-comment-delete-\(index)",
-            accessibilityLabel: "Delete \(spokenValue)",
-            accessibilityValue: spokenValue,
-            isEnabled: editingID == nil,
-            isDestructive: true
-          ) { delete(comment) }
-        }
+    .padding(12)
+    .fixedSize(horizontal: false, vertical: true)
+    .background(FilePreviewSourceCommentPanelAccessibilityView())
+    .background {
+      if let selectedIndex {
+        FilePreviewSourceCommentRowAccessibilityView(
+          index: selectedIndex, label: spokenValue, value: spokenValue)
       }
     }
-    .padding(.vertical, 4)
-    .background(
-      FilePreviewSourceCommentRowAccessibilityView(
-        index: index,
-        label: spokenValue,
-        value: spokenValue
-      )
-    )
-  }
-
-  private func managementSpokenValue(
-    _ comment: ComposerSourceComment,
-    index: Int
-  ) -> String {
-    "Comment \(index + 1) of \(comments.count), \(presentation.location.path), \(comment.lineRange.label), \(comment.commentText)"
-  }
-
-  @ViewBuilder
-  private var feedback: some View {
-    if let validationMessage {
-      FilePreviewSourceCommentFeedback(message: validationMessage)
+    .onExitCommand { close(true) }
+    .onChange(of: comments.map(\.id)) { _, ids in
+      if let selectedID, !ids.contains(selectedID) { close(false) }
     }
   }
 
-  var displayPath: String {
-    ComposerSourceComment.displayPath(for: presentation.location)
+  private var lineRangeLabel: String {
+    if case .entry(_, let entry) = presentation { return entry.lineRange.label }
+    return selectedComment?.lineRange.label ?? ""
   }
 
-  private func excerpt(_ text: String) -> String {
-    let bounded = String(text.prefix(600))
-    return bounded == text ? bounded : bounded + "..."
+  private var spokenValue: String {
+    guard let selectedComment, let selectedIndex else { return "" }
+    return
+      "Comment \(selectedIndex + 1) of \(comments.count), \(presentation.location.path), \(selectedComment.lineRange.label), \(selectedComment.commentText)"
   }
 
-  private func add(hasMarkedText: Bool) {
-    guard !hasMarkedText else { return }
-    guard case .entry(let location, let entry) = presentation else { return }
-    let trimmed = entryText.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else {
-      validationMessage = "Enter a comment."
-      return
-    }
-    let result = actions.add(
-      FilePreviewSourceCommentAddRequest(
-        workspaceTabID: workspaceTabID,
-        paneContentID: paneContentID,
-        location: location,
-        lineRange: entry.lineRange,
-        selectedText: entry.selectedText,
-        commentText: entryText
-      ))
-    handle(result, closeOnUpdate: true)
-  }
-
-  private func beginEditing(_ comment: ComposerSourceComment) {
-    guard editingID == nil else { return }
-    editingID = comment.id
-    editingText = comment.commentText
-    editHasMarkedText = false
+  private func selectComment(at index: Int) {
+    guard canNavigate, comments.indices.contains(index) else { return }
+    selectedID = comments[index].id
+    text = comments[index].commentText
     validationMessage = nil
     editorFocusNonce &+= 1
   }
 
-  private func cancelEdit() {
-    editingID = nil
-    editingText = ""
-    editHasMarkedText = false
-    validationMessage = nil
-  }
-
-  private func saveEdit(hasMarkedText: Bool) {
-    guard !hasMarkedText, let editingID else { return }
-    let trimmed = editingText.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else {
+  private func commit(hasMarkedText: Bool) {
+    guard !hasMarkedText else { return }
+    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       validationMessage = "Enter a comment."
       return
     }
-    let result = actions.update(
-      FilePreviewSourceCommentEditRequest(
-        workspaceTabID: workspaceTabID,
-        paneContentID: paneContentID,
-        location: presentation.location,
-        commentID: editingID,
-        commentText: editingText
-      ))
-    if result == .updated {
-      cancelEdit()
-    } else {
-      handle(result, closeOnUpdate: false)
+    switch presentation {
+    case .entry(let location, let entry):
+      handle(
+        actions.add(
+          FilePreviewSourceCommentAddRequest(
+            workspaceTabID: workspaceTabID,
+            paneContentID: paneContentID,
+            location: location,
+            lineRange: entry.lineRange,
+            selectedText: entry.selectedText,
+            commentText: text
+          )))
+    case .management:
+      guard let selectedID else { return }
+      handle(
+        actions.update(
+          FilePreviewSourceCommentEditRequest(
+            workspaceTabID: workspaceTabID,
+            paneContentID: paneContentID,
+            location: presentation.location,
+            commentID: selectedID,
+            commentText: text
+          )))
     }
   }
 
   private func delete(_ comment: ComposerSourceComment) {
-    guard editingID == nil else { return }
-    let result = actions.delete(
-      FilePreviewSourceCommentDeleteRequest(
-        workspaceTabID: workspaceTabID,
-        paneContentID: paneContentID,
-        location: presentation.location,
-        commentID: comment.id
-      ))
-    handle(result, closeOnUpdate: true)
+    handle(
+      actions.delete(
+        FilePreviewSourceCommentDeleteRequest(
+          workspaceTabID: workspaceTabID,
+          paneContentID: paneContentID,
+          location: presentation.location,
+          commentID: comment.id
+        )))
   }
 
-  private func handle(
-    _ result: FilePreviewSourceCommentMutationResult,
-    closeOnUpdate: Bool
-  ) {
+  private func handle(_ result: FilePreviewSourceCommentMutationResult) {
     switch result {
     case .updated:
       validationMessage = nil
-      if closeOnUpdate { close(true) }
+      close(true)
     case .invalidComment:
       validationMessage = "Enter a valid comment."
     case .stalePreview:
@@ -468,6 +391,8 @@ private struct FilePreviewSourceCommentEditor: NSViewRepresentable {
     guard let textView = scrollView.documentView as? FilePreviewSourceCommentTextView else {
       return
     }
+    textView.setAccessibilityIdentifier(accessibilityIdentifier)
+    scrollView.setAccessibilityIdentifier(accessibilityIdentifier + "-scroll")
     context.coordinator.apply(text, to: textView)
     textView.onCommit = onCommit
     textView.onEscape = onEscape
@@ -518,7 +443,6 @@ private struct FilePreviewSourceCommentButton: NSViewRepresentable {
   let accessibilityIdentifier: String
   var accessibilityLabel: String? = nil
   var accessibilityValue: String? = nil
-  var isEnabled = true
   var isDestructive = false
   var focusRequestNonce: UInt64 = 0
   var nextFocusAccessibilityIdentifier: String?
@@ -543,12 +467,21 @@ private struct FilePreviewSourceCommentButton: NSViewRepresentable {
 
   func updateNSView(_ button: FilePreviewSourceCommentFocusableButton, context: Context) {
     button.title = title
-    button.isEnabled = isEnabled
+    button.setAccessibilityIdentifier(accessibilityIdentifier)
+    button.isEnabled = context.environment.isEnabled
     button.setAccessibilityLabel(accessibilityLabel ?? title)
     button.setAccessibilityValue(accessibilityValue)
     context.coordinator.action = action
     button.nextFocusAccessibilityIdentifier = nextFocusAccessibilityIdentifier
     button.requestFocus(focusRequestNonce)
+  }
+
+  func sizeThatFits(
+    _ proposal: ProposedViewSize,
+    nsView: FilePreviewSourceCommentFocusableButton,
+    context: Context
+  ) -> CGSize? {
+    nsView.intrinsicContentSize
   }
 
   final class Coordinator: NSObject {

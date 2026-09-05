@@ -30,8 +30,8 @@ primary terminal documentation settle the task-level decisions:
 The spike's remaining interaction questions do not require broader product
 direction. This specification chooses the smallest consistent rules: source
 comments remain independent even when ranges overlap, every pane showing the
-same local file derives the same tab-owned markers, click-away never commits or
-silently discards an editor, bulk removal is immediate, and source ranges remain
+same local file derives the same tab-owned markers, click-away cancels unsaved
+popover edits, bulk removal is immediate, and source ranges remain
 literal snapshots without automatic rebasing or stale-source warnings.
 
 ## Inputs reviewed
@@ -75,7 +75,7 @@ Included:
 - Composer-owned source-comment contracts, validation, serialization, and
   workspace-tab mutations.
 - Source-preview entry, markers, editing, individual deletion, and focus flow.
-- One aggregate composer comment pill, read-only summary, and remove-all control.
+- One aggregate composer comment pill, comment summary, and remove-all control.
 - Exact send/discard lifecycle integration.
 - Session-only ownership and normal-restart exclusion.
 - Production keyboard, accessibility, layout, and focused verification.
@@ -152,7 +152,7 @@ local text preview for tab + normalized local path
   -> gutter markers and pane-local editor/management panel
 
 composer drawer for tab
-  -> aggregate comment count and read-only summary
+  -> aggregate comment count and comment summary
   -> ComposerDraft.renderableText
   -> existing terminal-like paste delivery
 ```
@@ -271,14 +271,16 @@ cleared on normal app quit. Crash-only restore remains future work.
 
 ## Source preview interaction
 
+Updated by the user-approved [September popover spike](../spikes/2026-09-05-composer-comment-popover.md).
+
 Use the interaction proven by the spike:
 
 1. Hover a logical source line to reveal `+` in the gutter.
 2. Click the add region to select one logical line.
 3. Drag within the add region to select an inclusive logical range.
-4. Release to open a pane-local editor beneath the final selected line.
-5. Show the display path, `Lx` or `Lx-Ly`, a short source excerpt, and a
-   multiline comment input.
+4. Release to open a native popover anchored beside the final selected line.
+5. Show `Lx` or `Lx-Ly` and a multiline comment input. Omit the filename and
+   source excerpt; size the popover to its content with compact actions.
 6. `Command-Return` adds the trimmed comment.
 7. Escape or Cancel closes without adding.
 8. After Add, Escape, or Cancel, explicitly return first responder to the source
@@ -293,8 +295,9 @@ cancels that transient UI before the new source appears. A callback must carry
 the selected tab ID and `LocalFileLocation`; a stale callback must not create an
 item for the replacement file.
 
-Click-away neither commits nor discards typed text. The editor remains open
-until Add, Cancel, Escape, source replacement, or pane closure.
+Click-away dismisses the popover and discards unsaved text without committing.
+It must not steal focus from the interaction that dismissed it. Add, Save,
+Delete, Cancel, and Escape restore focus to the current source preview.
 
 Source-text dragging remains native `NSTextView` selection. Comment selection
 starts only inside the dedicated gutter add region and must not alter the
@@ -325,10 +328,11 @@ Marker presentation:
 - A rail marks lines covered by one or more multiline comments.
 - Overlapping and adjacent items may share drawn coverage, but never merge in
   the model.
-- Activating a marker on a line opens a pane-local management panel listing all
-  comments whose stored range contains that logical line.
-- Duplicate same-range comments appear as separate rows in that panel.
-- Each row supports editing comment text and deleting that item.
+- Activating a marker opens the same popover editor with the first matching
+  comment already editable. There is no intermediate Edit button or heading.
+- Previous/Next controls expose each independent overlapping or duplicate
+  comment. Unsaved text or active IME composition disables switching.
+- Delete removes the current item. Save, Delete, and Cancel close the popover.
 - Markers update immediately after add, update, delete, remove-all, successful
   send, or explicit clear.
 - Every source preview in the same workspace tab whose normalized absolute path
@@ -359,17 +363,17 @@ Pill rules:
   `Lx-Ly`, and comment text. Source excerpts are omitted.
 - Long paths and comments truncate visually without changing the stored value;
   accessibility exposes the complete label and comment.
-- The summary is read-only. Individual edits and deletes remain pane-local in a
-  source preview.
+- Each summary row can delete its exact comment without an open preview.
+  Deleting one comment preserves body text and all other comments.
 - A Remove All Comments control clears comments immediately without confirmation
   or undo and preserves body text.
 - Existing Clear Composer remains the whole-draft discard and clears body plus
   comments.
 
-If a matching source preview is already open, activating a summary row may focus
-that pane and reveal its marker through existing pane/file-preview routing. Do
-not add a new file navigation service or make navigation necessary to read the
-summary.
+Activating a summary row opens its file through existing file-preview routing
+in the owning tab. Reuse an existing preview where the route supports it.
+Opening the comment editor automatically is deferred; the user can activate
+the marker. Navigation is not necessary to read or delete a comment.
 
 ## Post-entry keyboard and accessibility
 
@@ -491,7 +495,7 @@ for possible future chip kinds.
 | Missing comment ID | Return comment-not-found; preserve current draft. |
 | Source path changes with editor open | Cancel transient editor before showing replacement content. |
 | Same file in multiple panes | All matching panes in the same tab derive identical markers. |
-| Duplicate or overlapping ranges | Preserve independent items; marker panel lists every matching item. |
+| Duplicate or overlapping ranges | Preserve independent items; popover navigation exposes every matching item. |
 | File content changes | Keep literal range/snapshot; do not rebase or warn in `.04`. |
 | Range no longer exists | Do not clamp it to a different line; omit nonexistent marker coverage and retain the item in composer summary. |
 | Truncated source preview | Capture only displayed text and mark a capped excerpt when needed. |

@@ -267,6 +267,59 @@ final class ComposerSourceCommentsViewTests: XCTestCase {
     }
   }
 
+  func testSummaryRowOpensExactCommentAndDeleteDoesNotOpenFile() throws {
+    let model = try makeModel(commentTexts: ["first", "second"])
+    var opened: [ComposerSourceCommentID] = []
+    var removed: [ComposerSourceCommentID] = []
+    let hosted = host(
+      ComposerSourceCommentsView(
+        workspaceTabID: "owner",
+        rows: model.sourceCommentRows,
+        remove: { tabID, commentID in
+          XCTAssertEqual(tabID, "owner")
+          removed.append(commentID)
+        },
+        open: { tabID, commentID in
+          XCTAssertEqual(tabID, "owner")
+          opened.append(commentID)
+        },
+        removeAll: { _ in }
+      ), width: 420, height: 80)
+    defer { close(hosted) }
+    try activate(try XCTUnwrap(pill(in: hosted.host)), using: .click)
+    drain(hosted.host)
+    let rows = summaryRows(excluding: hosted.initialWindowNumbers)
+    let second = try XCTUnwrap(rows.first { $0.commentField.stringValue == "second" })
+    XCTAssertTrue(
+      second.accessibilityChildren()?.contains { ($0 as? NSView) === second.deleteButton } == true)
+    second.deleteButton.performClick(nil)
+    XCTAssertEqual(removed, [model.sourceCommentRows[1].id])
+    XCTAssertTrue(opened.isEmpty)
+    XCTAssertTrue(second.accessibilityPerformPress())
+    XCTAssertEqual(opened, [model.sourceCommentRows[1].id])
+  }
+
+  func testSummaryKeyboardTraversalReachesDeleteAndNextComment() throws {
+    let hosted = try hostSourceComments(commentTexts: ["first", "second"])
+    defer { close(hosted) }
+    try activate(try XCTUnwrap(pill(in: hosted.host)), using: .click)
+    drain(hosted.host)
+    let rows = summaryRows(excluding: hosted.initialWindowNumbers)
+    let first = try XCTUnwrap(rows.first { $0.commentField.stringValue == "first" })
+    let second = try XCTUnwrap(rows.first { $0.commentField.stringValue == "second" })
+    let window = try XCTUnwrap(first.window)
+    window.recalculateKeyViewLoop()
+    XCTAssertTrue(window.makeFirstResponder(first))
+    window.selectNextKeyView(first)
+    XCTAssertTrue(window.firstResponder === first.deleteButton)
+    window.selectNextKeyView(first.deleteButton)
+    XCTAssertTrue(window.firstResponder === second)
+    window.selectPreviousKeyView(second)
+    XCTAssertTrue(window.firstResponder === first.deleteButton)
+    window.selectPreviousKeyView(first.deleteButton)
+    XCTAssertTrue(window.firstResponder === first)
+  }
+
   private enum Activation: String, CaseIterable {
     case click
     case returnKey
@@ -455,7 +508,7 @@ final class ComposerSourceCommentsViewTests: XCTestCase {
     for _ in 0..<8 {
       RunLoop.main.run(until: Date().addingTimeInterval(0.01))
       view.layoutSubtreeIfNeeded()
-      NSApp.windows.forEach { $0.contentView?.layoutSubtreeIfNeeded() }
+      for window in NSApp.windows { window.contentView?.layoutSubtreeIfNeeded() }
     }
   }
 

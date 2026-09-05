@@ -93,10 +93,6 @@ final class ComposerSourceCommentProjectionTests: XCTestCase {
     store.addComposerSourceComment(try sourceComment("B"), for: tabID)
     projection.refresh()
     drain(host)
-    XCTAssertNotNil(descendant(identifier: "file-preview-source-comment-edit-1", in: host))
-    try XCTUnwrap(descendant(identifier: "file-preview-source-comment-edit-0", in: host))
-      .performClick(nil)
-    drain(host)
     let editor = try XCTUnwrap(descendants(FilePreviewSourceCommentTextView.self, in: host).first)
     editor.string = "saved A"
     editor.didChangeText()
@@ -109,18 +105,22 @@ final class ComposerSourceCommentProjectionTests: XCTestCase {
     try XCTUnwrap(descendant(identifier: "file-preview-source-comment-save-0", in: host))
       .performClick(nil)
     drain(host)
+    XCTAssertNil(descendants(FilePreviewSourceCommentTextView.self, in: host).first)
+    try XCTUnwrap(container.gutterView.markerButtonsForTesting.first).accessibilityPerformPress()
+    drain(host)
     XCTAssertEqual(
-      descendant(identifier: "file-preview-source-comment-edit-0", in: host)?.accessibilityLabel(),
-      "Edit Comment 1 of 2, /repo/Source.swift, L1-L2, saved A")
+      descendants(FilePreviewSourceCommentTextView.self, in: host).first?.string, "saved A")
+    try XCTUnwrap(descendant(identifier: "file-preview-source-comment-next", in: host))
+      .performClick(nil)
+    drain(host)
     XCTAssertEqual(
-      descendant(identifier: "file-preview-source-comment-edit-1", in: host)?.accessibilityLabel(),
-      "Edit Comment 2 of 2, /repo/Source.swift, L1-L2, updated B")
+      descendants(FilePreviewSourceCommentTextView.self, in: host).first?.string, "updated B")
 
     store.removeAllComposerSourceComments(for: tabID)
     projection.refresh()
     drain(host)
     XCTAssertTrue(container.gutterView.markerButtonsForTesting.isEmpty)
-    XCTAssertNil(descendant(identifier: "file-preview-source-comment-edit-0", in: host))
+    XCTAssertNil(descendants(FilePreviewSourceCommentTextView.self, in: host).first)
     XCTAssertEqual(projection.selectedComposerProjection, selectedProjection)
   }
 
@@ -140,8 +140,16 @@ final class ComposerSourceCommentProjectionTests: XCTestCase {
   }
 
   private func descendants<View: NSView>(_ type: View.Type, in view: NSView) -> [View] {
-    (view as? View).map { [$0] } ?? []
-      + view.subviews.flatMap { descendants(type, in: $0) }
+    func collect(_ root: NSView) -> [View] {
+      let current = (root as? View).map { [$0] } ?? []
+      return current + root.subviews.flatMap { collect($0) }
+    }
+    func childContentViews(_ window: NSWindow) -> [NSView] {
+      (window.childWindows ?? []).filter(\.isVisible).flatMap { child in
+        (child.contentView.map { [$0] } ?? []) + childContentViews(child)
+      }
+    }
+    return collect(view) + (view.window.map(childContentViews) ?? []).flatMap(collect)
   }
 
   private func descendant(identifier: String, in view: NSView) -> NSButton? {

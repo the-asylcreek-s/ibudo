@@ -19,57 +19,47 @@ extension FilePreviewSourceCommentTests {
     let recorder = FilePreviewSourceCommentActionRecorder()
     let hosted = try hostPane(location: location, comments: comments, recorder: recorder)
     defer { hosted.window.orderOut(nil) }
-    let sourceTextView = try XCTUnwrap(
-      hosted.container.scrollView.documentView as? NSTextView)
-    let markerButton = try XCTUnwrap(hosted.container.gutterView.markerButtonsForTesting.last)
-
-    XCTAssertTrue(hosted.window.makeFirstResponder(markerButton))
-    markerButton.keyDown(with: try keyEvent(keyCode: 36))
+    let marker = try XCTUnwrap(hosted.container.gutterView.markerButtonsForTesting.last)
+    marker.accessibilityPerformPress()
     drain(hosted.host)
-    XCTAssertEqual(
-      descendants(NSButton.self, in: hosted.host).filter {
-        $0.accessibilityIdentifier().hasPrefix("file-preview-source-comment-edit-")
-      }.count, 3)
-
-    try XCTUnwrap(descendant(identifier: "file-preview-source-comment-edit-1", in: hosted.host))
+    try XCTUnwrap(descendant(identifier: "file-preview-source-comment-next", in: hosted.host))
       .performClick(nil)
     drain(hosted.host)
     var editor = try XCTUnwrap(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
-    XCTAssertTrue(hosted.window.firstResponder === editor)
+    XCTAssertTrue(editor.window?.firstResponder === editor)
+    XCTAssertEqual(editor.string, "duplicate")
     update(editor, text: "changed duplicate")
     editor.keyDown(with: try keyEvent(keyCode: 36, modifiers: .command))
     drain(hosted.host)
     XCTAssertEqual(recorder.editRequests.map(\.commentID), [comments[1].id])
     XCTAssertEqual(recorder.editRequests.map(\.commentText), ["changed duplicate"])
+    XCTAssertNil(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
 
-    try XCTUnwrap(descendant(identifier: "file-preview-source-comment-edit-0", in: hosted.host))
-      .performClick(nil)
+    marker.accessibilityPerformPress()
     drain(hosted.host)
     editor = try XCTUnwrap(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
     editor.setMarkedText(
-      "marked",
-      selectedRange: NSRange(location: 0, length: 0),
-      replacementRange: NSRange(location: NSNotFound, length: 0)
-    )
+      "marked", selectedRange: NSRange(location: 0, length: 0),
+      replacementRange: NSRange(location: NSNotFound, length: 0))
     editor.keyDown(with: try keyEvent(keyCode: 36, modifiers: .command))
     XCTAssertEqual(recorder.editRequests.count, 1)
-
     try XCTUnwrap(
       descendant(identifier: "file-preview-source-comment-edit-cancel-0", in: hosted.host)
-    ).performClick(nil)
+    )
+    .performClick(nil)
     drain(hosted.host)
+    marker.accessibilityPerformPress()
+    drain(hosted.host)
+    for _ in 0..<2 {
+      try XCTUnwrap(descendant(identifier: "file-preview-source-comment-next", in: hosted.host))
+        .performClick(nil)
+      drain(hosted.host)
+    }
     try XCTUnwrap(descendant(identifier: "file-preview-source-comment-delete-2", in: hosted.host))
       .performClick(nil)
     drain(hosted.host)
     XCTAssertEqual(recorder.deleteRequests.map(\.commentID), [comments[2].id])
-    XCTAssertNil(
-      descendant(
-        NSView.self,
-        identifier: "file-preview-source-comments-panel",
-        in: hosted.host
-      )
-    )
-    XCTAssertTrue(hosted.window.firstResponder === sourceTextView)
+    XCTAssertNil(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
   }
 
   func testHostedTruncatedPreviewAddCapsDisplayedMultibyteSelection() throws {
@@ -259,10 +249,6 @@ extension FilePreviewSourceCommentTests {
     XCTAssertTrue(savePane.window.makeFirstResponder(marker))
     marker.keyDown(with: try keyEvent(keyCode: 36))
     drain(savePane.host)
-    let editButton = try XCTUnwrap(
-      descendant(identifier: "file-preview-source-comment-edit-0", in: savePane.host))
-    editButton.keyDown(with: try keyEvent(keyCode: 36))
-    drain(savePane.host)
 
     editor = try XCTUnwrap(
       descendant(FilePreviewSourceCommentTextView.self, in: savePane.host))
@@ -288,81 +274,30 @@ extension FilePreviewSourceCommentTests {
     XCTAssertNil(descendant(FilePreviewSourceCommentTextView.self, in: savePane.host))
   }
 
-  func testHostedMarkerKeyboardAndAccessibilityActivationTransferManagementFocus() throws {
+  func testHostedMarkerKeyboardAndAccessibilityActivationTransferEditorFocus() throws {
     let location = try LocalFileLocation(path: "/repo/Source.swift", rootPath: "/repo")
-    let comments = try [
-      sourceComment("first", location: location, start: 1, end: 2),
-      sourceComment("second", location: location, start: 2, end: 3),
-    ]
-    let keyboardRecorder = FilePreviewSourceCommentActionRecorder()
-    let keyboardPane = try hostPane(
-      location: location,
-      comments: comments,
-      recorder: keyboardRecorder
-    )
-    defer { keyboardPane.window.orderOut(nil) }
-    let keyboardMarker = try XCTUnwrap(
-      keyboardPane.container.gutterView.markerButtonsForTesting.first)
-    XCTAssertTrue(keyboardPane.window.makeFirstResponder(keyboardMarker))
-    keyboardMarker.keyDown(with: try keyEvent(keyCode: 36))
-    drain(keyboardPane.host)
-
-    XCTAssertTrue(
-      keyboardPane.container.gutterView.markerButtonsForTesting.first === keyboardMarker)
-    let editButton = try XCTUnwrap(
-      descendant(identifier: "file-preview-source-comment-edit-0", in: keyboardPane.host))
-    XCTAssertTrue(keyboardPane.window.firstResponder === editButton)
-    editButton.keyDown(with: try keyEvent(keyCode: 48))
-    let deleteButton = try XCTUnwrap(
-      descendant(identifier: "file-preview-source-comment-delete-0", in: keyboardPane.host))
-    XCTAssertTrue(keyboardPane.window.firstResponder === deleteButton)
-    deleteButton.keyDown(with: try keyEvent(keyCode: 36))
-    XCTAssertEqual(keyboardRecorder.deleteRequests.map(\.commentID), [comments[0].id])
-
-    let accessibilityRecorder = FilePreviewSourceCommentActionRecorder()
-    let accessibilityPane = try hostPane(
-      location: location,
-      comments: comments,
-      recorder: accessibilityRecorder
-    )
-    defer { accessibilityPane.window.orderOut(nil) }
-    let accessibilityMarker = try XCTUnwrap(
-      accessibilityPane.container.gutterView.markerButtonsForTesting.last)
-    XCTAssertTrue(accessibilityPane.window.makeFirstResponder(accessibilityMarker))
-    XCTAssertTrue(accessibilityMarker.accessibilityPerformPress())
-    drain(accessibilityPane.host)
-
-    let accessibilityEditButton = try XCTUnwrap(
-      descendant(identifier: "file-preview-source-comment-edit-0", in: accessibilityPane.host))
-    XCTAssertTrue(accessibilityPane.window.firstResponder === accessibilityEditButton)
-    accessibilityEditButton.keyDown(with: try keyEvent(keyCode: 36))
-    drain(accessibilityPane.host)
-    XCTAssertTrue(
-      accessibilityPane.window.firstResponder
-        === descendant(FilePreviewSourceCommentTextView.self, in: accessibilityPane.host))
-    XCTAssertTrue(accessibilityRecorder.addRequests.isEmpty)
-  }
-
-  func testHostedEntryDisplaysRootRelativePath() throws {
-    let location = try LocalFileLocation(path: "/Sources/App.swift", rootPath: "/")
-    let recorder = FilePreviewSourceCommentActionRecorder()
-    let view = FilePreviewSourceCommentsView(
-      workspaceTabID: "tab-1",
-      paneContentID: "pane-1",
-      presentation: .entry(
-        location: location,
-        entry: FilePreviewSourceCommentEntry(
-          lineRange: try lineRange(1, 1),
-          anchorY: 0,
-          selectedText: "source"
-        )
-      ),
-      comments: [],
-      actions: recorder.actions,
-      close: { _ in }
-    )
-
-    XCTAssertEqual(view.displayPath, "Sources/App.swift")
+    let comment = try sourceComment("existing", location: location, start: 1, end: 2)
+    for usesAccessibility in [false, true] {
+      let recorder = FilePreviewSourceCommentActionRecorder()
+      let hosted = try hostPane(location: location, comments: [comment], recorder: recorder)
+      defer { hosted.window.orderOut(nil) }
+      let marker = try XCTUnwrap(hosted.container.gutterView.markerButtonsForTesting.first)
+      if usesAccessibility {
+        XCTAssertTrue(marker.accessibilityPerformPress())
+      } else {
+        XCTAssertTrue(hosted.window.makeFirstResponder(marker))
+        marker.keyDown(with: try keyEvent(keyCode: 36))
+      }
+      drain(hosted.host)
+      let editor = try XCTUnwrap(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
+      XCTAssertTrue(editor.window?.firstResponder === editor)
+      XCTAssertEqual(editor.string, "existing")
+      try XCTUnwrap(descendant(identifier: "file-preview-source-comment-delete-0", in: hosted.host))
+        .accessibilityPerformPress()
+      drain(hosted.host)
+      XCTAssertEqual(recorder.deleteRequests.map(\.commentID), [comment.id])
+      XCTAssertNil(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
+    }
   }
 
   func testGutterSelectionReleaseOutsideAddRegionCancelsNativeDrag() throws {
@@ -403,66 +338,37 @@ extension FilePreviewSourceCommentTests {
     XCTAssertTrue(selections.isEmpty)
   }
 
-  func testHostedDuplicateManagementRowsExposeDistinctSpokenActionsAndExactIDs() throws {
+  func testHostedDuplicateCommentsExposeDistinctSpokenActionsAndExactIDs() throws {
     let location = try LocalFileLocation(path: "/repo/Source.swift", rootPath: "/repo")
     let comments = try ["duplicate-a", "duplicate-b"].map { id in
       try ComposerSourceComment(
-        id: ComposerSourceCommentID(id),
-        location: location,
-        lineRange: lineRange(1, 2),
-        selectedText: "same source",
-        commentText: "same comment"
-      )
+        id: ComposerSourceCommentID(id), location: location,
+        lineRange: lineRange(1, 2), selectedText: "same source", commentText: "same comment")
     }
     let recorder = FilePreviewSourceCommentActionRecorder()
     let hosted = try hostPane(location: location, comments: comments, recorder: recorder)
     defer { hosted.window.orderOut(nil) }
-    let marker = try XCTUnwrap(hosted.container.gutterView.markerButtonsForTesting.first)
-    XCTAssertTrue(marker.accessibilityPerformPress())
+    try XCTUnwrap(hosted.container.gutterView.markerButtonsForTesting.first)
+      .accessibilityPerformPress()
     drain(hosted.host)
-
-    let firstRow = try XCTUnwrap(
-      descendant(NSView.self, identifier: "file-preview-source-comment-row-0", in: hosted.host))
-    let secondRow = try XCTUnwrap(
-      descendant(NSView.self, identifier: "file-preview-source-comment-row-1", in: hosted.host))
+    let firstDelete = try XCTUnwrap(
+      descendant(identifier: "file-preview-source-comment-delete-0", in: hosted.host))
     XCTAssertEqual(
-      firstRow.accessibilityLabel(),
-      "Comment 1 of 2, /repo/Source.swift, L1-L2, same comment"
-    )
-    XCTAssertEqual(
-      secondRow.accessibilityLabel(),
-      "Comment 2 of 2, /repo/Source.swift, L1-L2, same comment"
-    )
-    XCTAssertEqual(
-      firstRow.accessibilityValue() as? String,
-      "Comment 1 of 2, /repo/Source.swift, L1-L2, same comment"
-    )
-    XCTAssertEqual(
-      secondRow.accessibilityValue() as? String,
-      "Comment 2 of 2, /repo/Source.swift, L1-L2, same comment"
-    )
-
-    let firstEdit = try XCTUnwrap(
-      descendant(identifier: "file-preview-source-comment-edit-0", in: hosted.host))
+      firstDelete.accessibilityLabel(),
+      "Delete Comment 1 of 2, /repo/Source.swift, L1-L2, same comment")
+    try XCTUnwrap(descendant(identifier: "file-preview-source-comment-next", in: hosted.host))
+      .performClick(nil)
+    drain(hosted.host)
     let secondDelete = try XCTUnwrap(
       descendant(identifier: "file-preview-source-comment-delete-1", in: hosted.host))
     XCTAssertEqual(
-      firstEdit.accessibilityLabel(),
-      "Edit Comment 1 of 2, /repo/Source.swift, L1-L2, same comment"
-    )
-    XCTAssertEqual(
       secondDelete.accessibilityLabel(),
-      "Delete Comment 2 of 2, /repo/Source.swift, L1-L2, same comment"
-    )
-    XCTAssertEqual(
-      secondDelete.accessibilityValue() as? String,
-      "Comment 2 of 2, /repo/Source.swift, L1-L2, same comment"
-    )
+      "Delete Comment 2 of 2, /repo/Source.swift, L1-L2, same comment")
     XCTAssertTrue(secondDelete.accessibilityPerformPress())
     XCTAssertEqual(recorder.deleteRequests.map(\.commentID), [comments[1].id])
   }
 
-  func testHostedEntryPanelsStayInsideTextViewportAcrossLayoutCases() throws {
+  func testHostedEntryPopoversFitScreenAcrossLayoutCases() throws {
     let location = try LocalFileLocation(path: "/repo/Source.swift", rootPath: "/repo")
     let longLine = String(repeating: "wrapped source ", count: 30)
     let text = (1...24).map { "line \($0) \(longLine)" }.joined(separator: "\n")
@@ -504,58 +410,37 @@ extension FilePreviewSourceCommentTests {
         drain(hosted.host)
       }
       try openEntry(in: hosted, lineNumber: lineNumber)
-      let panel = try XCTUnwrap(
-        descendant(NSView.self, identifier: "file-preview-source-comments-panel", in: hosted.host),
-        name
-      )
-      let panelFrame = panel.convert(panel.bounds, to: hosted.host)
-      XCTAssertGreaterThanOrEqual(panelFrame.minX, hosted.host.bounds.minX, name)
-      XCTAssertGreaterThanOrEqual(panelFrame.minY, hosted.host.bounds.minY, name)
-      XCTAssertLessThanOrEqual(panelFrame.maxX, hosted.host.bounds.maxX + 0.5, name)
-      XCTAssertLessThanOrEqual(panelFrame.maxY, hosted.host.bounds.maxY + 0.5, name)
+      assertSourceCommentPopoverFitsScreen(hosted, context: name)
     }
   }
 
-  func testHostedManyCommentManagementPanelIsBoundedAndScrollable() throws {
+  func testHostedManyCommentsUseOneCompactEditorWithNavigation() throws {
     let location = try LocalFileLocation(path: "/repo/Source.swift", rootPath: "/repo")
     let comments = try (1...30).map {
       try sourceComment("comment-\($0)", location: location, start: 1, end: 1)
     }
     let recorder = FilePreviewSourceCommentActionRecorder()
-    let hosted = try hostLayoutPane(
-      location: location,
-      comments: comments,
-      recorder: recorder,
-      size: CGSize(width: 420, height: 300)
-    )
+    let hosted = try hostPane(location: location, comments: comments, recorder: recorder)
     defer { hosted.window.orderOut(nil) }
-    XCTAssertTrue(
-      try XCTUnwrap(hosted.container.gutterView.markerButtonsForTesting.first)
-        .accessibilityPerformPress()
-    )
+    try XCTUnwrap(hosted.container.gutterView.markerButtonsForTesting.first)
+      .accessibilityPerformPress()
     drain(hosted.host)
-
-    let panel = try XCTUnwrap(
-      descendant(NSView.self, identifier: "file-preview-source-comments-panel", in: hosted.host))
-    let panelFrame = panel.convert(panel.bounds, to: hosted.container)
-    XCTAssertLessThanOrEqual(panelFrame.maxY, hosted.container.bounds.maxY + 0.5)
-    let managementScroll = try XCTUnwrap(
-      descendants(NSScrollView.self, in: hosted.host).first {
-        $0 !== hosted.container.scrollView
-          && ($0.documentView?.bounds.height ?? 0) > $0.contentSize.height
+    for index in 0..<comments.count {
+      let editors = descendants(FilePreviewSourceCommentTextView.self, in: hosted.host)
+      XCTAssertEqual(editors.count, 1)
+      XCTAssertEqual(editors.first?.string, comments[index].commentText)
+      let next = try XCTUnwrap(
+        descendant(identifier: "file-preview-source-comment-next", in: hosted.host))
+      XCTAssertEqual(next.isEnabled, index < comments.count - 1)
+      if next.isEnabled {
+        next.performClick(nil)
+        drain(hosted.host)
       }
-    )
-    let oldY = managementScroll.contentView.bounds.minY
-    let maximumY = max(
-      0,
-      (managementScroll.documentView?.bounds.height ?? 0) - managementScroll.contentSize.height
-    )
-    managementScroll.contentView.scroll(to: NSPoint(x: 0, y: maximumY))
-    managementScroll.reflectScrolledClipView(managementScroll.contentView)
-    XCTAssertGreaterThan(managementScroll.contentView.bounds.minY, oldY)
+    }
+    XCTAssertTrue(recorder.editRequests.isEmpty)
   }
 
-  func testHostedEntryPreservesUnsavedTextAndClampsAcrossScrollAndResize() throws {
+  func testHostedEntryPreservesUnsavedTextAcrossProgrammaticScrollAndResize() throws {
     let location = try LocalFileLocation(path: "/repo/Source.swift", rootPath: "/repo")
     let text = (1...80).map { "line \($0)" }.joined(separator: "\n")
     let recorder = FilePreviewSourceCommentActionRecorder()
@@ -577,17 +462,17 @@ extension FilePreviewSourceCommentTests {
     drain(hosted.host)
     editor = try XCTUnwrap(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
     XCTAssertEqual(editor.string, "unsaved entry")
-    assertSourceCommentPanelInsidePane(hosted)
+    assertSourceCommentPopoverFitsScreen(hosted)
 
     hosted.window.setContentSize(CGSize(width: 330, height: 220))
     drain(hosted.host)
     editor = try XCTUnwrap(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
     XCTAssertEqual(editor.string, "unsaved entry")
     XCTAssertTrue(recorder.addRequests.isEmpty)
-    assertSourceCommentPanelInsidePane(hosted)
+    assertSourceCommentPopoverFitsScreen(hosted)
   }
 
-  func testHostedManagementPreservesUnsavedEditAndClampsAcrossScrollAndResize() throws {
+  func testHostedManagementPreservesUnsavedEditAcrossProgrammaticScrollAndResize() throws {
     let location = try LocalFileLocation(path: "/repo/Source.swift", rootPath: "/repo")
     let text = (1...80).map { "line \($0)" }.joined(separator: "\n")
     let comment = try sourceComment("existing", location: location, start: 2, end: 2)
@@ -606,9 +491,6 @@ extension FilePreviewSourceCommentTests {
         .accessibilityPerformPress()
     )
     drain(hosted.host)
-    try XCTUnwrap(descendant(identifier: "file-preview-source-comment-edit-0", in: hosted.host))
-      .performClick(nil)
-    drain(hosted.host)
     var editor = try XCTUnwrap(
       descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
     update(editor, text: "unsaved edit")
@@ -619,17 +501,17 @@ extension FilePreviewSourceCommentTests {
     drain(hosted.host)
     editor = try XCTUnwrap(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
     XCTAssertEqual(editor.string, "unsaved edit")
-    assertSourceCommentPanelInsidePane(hosted)
+    assertSourceCommentPopoverFitsScreen(hosted)
 
     hosted.window.setContentSize(CGSize(width: 330, height: 220))
     drain(hosted.host)
     editor = try XCTUnwrap(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
     XCTAssertEqual(editor.string, "unsaved edit")
     XCTAssertTrue(recorder.editRequests.isEmpty)
-    assertSourceCommentPanelInsidePane(hosted)
+    assertSourceCommentPopoverFitsScreen(hosted)
   }
 
-  func testHostedEntryPreservesUnsavedTextAcrossWrapToggle() throws {
+  func testHostedEntryPreservesUnsavedTextAcrossWindowDirectedWrapChange() throws {
     let location = try LocalFileLocation(path: "/repo/Source.swift", rootPath: "/repo")
     let content = FilePreviewTextContent(
       text: String(repeating: "wide source ", count: 40) + "\nsecond line"
@@ -644,18 +526,19 @@ extension FilePreviewSourceCommentTests {
     defer { hosted.window.orderOut(nil) }
 
     try openEntry(in: hosted)
-    var editor = try XCTUnwrap(
+    let editor = try XCTUnwrap(
       descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
     update(editor, text: "unsaved wrapped entry")
-    try toggleTextWrapping(in: hosted)
+    try toggleTextWrappingInWindow(in: hosted)
 
-    editor = try XCTUnwrap(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
-    XCTAssertEqual(editor.string, "unsaved wrapped entry")
+    let refreshedEditor = try XCTUnwrap(
+      descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
+    XCTAssertTrue(refreshedEditor === editor)
+    XCTAssertEqual(refreshedEditor.string, "unsaved wrapped entry")
     XCTAssertTrue(recorder.addRequests.isEmpty)
-    assertSourceCommentPanelInsidePane(hosted)
   }
 
-  func testHostedManagementPreservesUnsavedEditAcrossWrapToggle() throws {
+  func testHostedEditPreservesUnsavedTextAcrossWindowDirectedWrapChange() throws {
     let location = try LocalFileLocation(path: "/repo/Source.swift", rootPath: "/repo")
     let content = FilePreviewTextContent(
       text: String(repeating: "wide source ", count: 40) + "\nsecond line"
@@ -676,18 +559,16 @@ extension FilePreviewSourceCommentTests {
         .accessibilityPerformPress()
     )
     drain(hosted.host)
-    try XCTUnwrap(descendant(identifier: "file-preview-source-comment-edit-0", in: hosted.host))
-      .performClick(nil)
-    drain(hosted.host)
-    var editor = try XCTUnwrap(
+    let editor = try XCTUnwrap(
       descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
     update(editor, text: "unsaved wrapped edit")
-    try toggleTextWrapping(in: hosted)
+    try toggleTextWrappingInWindow(in: hosted)
 
-    editor = try XCTUnwrap(descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
-    XCTAssertEqual(editor.string, "unsaved wrapped edit")
+    let refreshedEditor = try XCTUnwrap(
+      descendant(FilePreviewSourceCommentTextView.self, in: hosted.host))
+    XCTAssertTrue(refreshedEditor === editor)
+    XCTAssertEqual(refreshedEditor.string, "unsaved wrapped edit")
     XCTAssertTrue(recorder.editRequests.isEmpty)
-    assertSourceCommentPanelInsidePane(hosted)
   }
 
   func testHostedInPlaceSourceReplacementClosesCapturedEntryWithoutRebindingPath() throws {
@@ -725,7 +606,7 @@ extension FilePreviewSourceCommentTests {
     XCTAssertTrue(recorder.addRequests.isEmpty)
   }
 
-  func toggleTextWrapping(in hosted: HostedSourceCommentPane) throws {
+  func toggleTextWrappingInWindow(in hosted: HostedSourceCommentPane) throws {
     let initialValue = hosted.container.scrollView.hasHorizontalScroller
     let headerY = hosted.host.isFlipped ? 18.0 : hosted.host.bounds.height - 18.0
     for x in stride(
@@ -756,28 +637,22 @@ extension FilePreviewSourceCommentTests {
     XCTFail("Expected hosted Wrap text control to change wrapping")
   }
 
-  func assertSourceCommentPanelInsidePane(
+  func assertSourceCommentPopoverFitsScreen(
     _ hosted: HostedSourceCommentPane,
+    context: String = "",
     file: StaticString = #filePath,
     line: UInt = #line
   ) {
-    guard
-      let panel = descendant(
-        NSView.self,
-        identifier: "file-preview-source-comments-panel",
-        in: hosted.host
-      )
+    guard let editor = descendant(FilePreviewSourceCommentTextView.self, in: hosted.host),
+      let popover = editor.window, let screen = popover.screen
     else {
-      XCTFail("Expected source comment panel", file: file, line: line)
+      XCTFail("Expected source comment popover", file: file, line: line)
       return
     }
-    let frame = panel.convert(panel.bounds, to: hosted.container)
-    XCTAssertGreaterThanOrEqual(
-      frame.minX, hosted.container.bounds.minX - 0.5, file: file, line: line)
-    XCTAssertGreaterThanOrEqual(
-      frame.minY, hosted.container.bounds.minY - 0.5, file: file, line: line)
-    XCTAssertLessThanOrEqual(frame.maxX, hosted.container.bounds.maxX + 0.5, file: file, line: line)
-    XCTAssertLessThanOrEqual(frame.maxY, hosted.container.bounds.maxY + 0.5, file: file, line: line)
+    XCTAssertFalse(popover === hosted.window, context, file: file, line: line)
+    XCTAssertTrue(
+      screen.visibleFrame.insetBy(dx: -1, dy: -1).contains(popover.frame),
+      context, file: file, line: line)
   }
 
   func lineRange(_ start: Int, _ end: Int) throws -> ComposerSourceLineRange {
