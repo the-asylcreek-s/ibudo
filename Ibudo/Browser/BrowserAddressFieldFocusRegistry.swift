@@ -26,6 +26,7 @@ final class BrowserAddressFieldFocusRegistry {
     }
   }
 
+  var focusRealized: (@MainActor (PaneContentID, String) -> Void)?
   private var entries: [PaneContentID: Entry] = [:]
   private var generations: [PaneContentID: Int] = [:]
   private weak var mainWindow: NSWindow?
@@ -67,6 +68,14 @@ final class BrowserAddressFieldFocusRegistry {
     return String(window.windowNumber)
   }
 
+  func isFocusRealized(paneID: PaneContentID, intendedWindowID: String?) -> Bool {
+    guard let field = entries[paneID]?.field, let window = field.window,
+      matches(window, intendedWindowID: intendedWindowID)
+    else { return false }
+    return window.firstResponder === field
+      || field.currentEditor() === window.firstResponder && window.firstResponder != nil
+  }
+
   func focus(paneID: PaneContentID, intendedWindowID: String?) -> FocusResult {
     guard generations[paneID] != nil else { return .missing }
     guard let entry = entries[paneID], let field = entry.field, let window = field.window,
@@ -83,6 +92,7 @@ final class BrowserAddressFieldFocusRegistry {
     } else {
       field.selectText(nil)
     }
+    focusRealized?(paneID, String(window.windowNumber))
     return .focused
   }
 

@@ -15,7 +15,7 @@ public final class BonsplitController {
     let intendedWindowID: String?
   }
 
-  struct PaneInteractionFocusReverification {
+  struct PaneInteractionFocusReverification: Equatable {
     let paneID: PaneID
     let intendedWindowID: String?
     let revision: UInt64
@@ -689,6 +689,7 @@ public final class BonsplitController {
 
   public func cancelPendingPaneInteractionFocus() {
     pendingPaneInteractionFocus.removeAll()
+    paneInteractionFocusReverification = nil
   }
 
   public func requestPaneInteractionFocusReverification(
@@ -696,6 +697,7 @@ public final class BonsplitController {
     intendedWindowID: String?,
     revision: UInt64
   ) {
+    pendingPaneInteractionFocus.removeAll()
     pendingPaneInteractionFocus[paneId] = PendingPaneInteractionFocus(
       intendedWindowID: intendedWindowID)
     paneInteractionFocusReverification = PaneInteractionFocusReverification(

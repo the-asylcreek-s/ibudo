@@ -253,7 +253,6 @@ public enum AppShellRouteContextProvider {
       "pane.last_terminal_like.id": stringOrNull(
         context.actionContext.lastTerminalLikePane?.id.rawValue
       ),
-      "terminal_runtime.focused_pane.id": .null,
       "route.command_palette_open": .bool(context.commandPaletteOpen),
       "route.composer_focused": .bool(context.composerFocused),
       "route.native_text_input_focused": .bool(context.nativeTextInputFocused),

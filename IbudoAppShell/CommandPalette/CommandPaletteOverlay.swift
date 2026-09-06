@@ -453,6 +453,7 @@ private struct CommandPalettePanel: View {
       CommandPaletteSearchField(
         text: $controller.query,
         focusRequestToken: controller.parentSearchFocusRequestToken,
+        isFocusActive: controller.isOpen && !controller.isActionListOpen,
         onTextChange: controller.updateQuery,
         onSubmit: controller.runSelected,
         onEscape: controller.close,

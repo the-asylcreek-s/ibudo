@@ -7,6 +7,7 @@ where Item.ID: Sendable {
   @Binding private var isFocused: Bool
   @State private var query = ""
   @State private var suggestions: [Item] = []
+  @State private var selectedSuggestionID: Item.ID?
   @State private var searchTask: Task<Void, Never>?
   @State private var isSearching = false
   @State private var searchFailed = false
@@ -15,6 +16,7 @@ where Item.ID: Sendable {
 
   private let prompt: String
   private let accessibilityLabel: String
+  private let accessibilityIdentifier: String?
   private let displayName: (Item) -> String
   private let search: @MainActor (String) async throws -> [Item]
   private let onSelectionChange: @MainActor ([Item]) -> Void
@@ -25,6 +27,7 @@ where Item.ID: Sendable {
     isFocused: Binding<Bool>,
     prompt: String,
     accessibilityLabel: String? = nil,
+    accessibilityIdentifier: String? = nil,
     displayName: @escaping (Item) -> String,
     search: @escaping @MainActor (String) async throws -> [Item],
     onSelectionChange: @escaping @MainActor ([Item]) -> Void = { _ in },
@@ -34,6 +37,7 @@ where Item.ID: Sendable {
     _isFocused = isFocused
     self.prompt = prompt
     self.accessibilityLabel = accessibilityLabel ?? prompt
+    self.accessibilityIdentifier = accessibilityIdentifier
     self.displayName = displayName
     self.search = search
     self.onSelectionChange = onSelectionChange
@@ -48,9 +52,11 @@ where Item.ID: Sendable {
           isFocused: $isFocused,
           prompt: prompt,
           accessibilityLabel: accessibilityLabel,
-          onSubmit: selectFirstSuggestion,
+          onSubmit: selectActiveSuggestion,
           onEditingChange: editingChanged,
-          onMoveFocus: onMoveFocus
+          onMoveFocus: onMoveFocus,
+          accessibilityIdentifier: accessibilityIdentifier,
+          onMoveSuggestion: moveSuggestion
         )
         .popover(isPresented: $isSuggestionPopoverPresented, arrowEdge: .bottom) {
           suggestionList
@@ -113,24 +119,34 @@ where Item.ID: Sendable {
           .padding(.horizontal, 8)
           .padding(.vertical, 5)
       } else if !suggestions.isEmpty {
-        ScrollView {
-          LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(suggestions) { item in
-              Button {
-                select(item)
-              } label: {
-                Text(displayName(item))
-                  .font(AppChromeStyle.bodyFont(size: 11))
-                  .lineLimit(1)
-                  .frame(maxWidth: .infinity, alignment: .leading)
-                  .contentShape(Rectangle())
-                  .padding(.horizontal, 8)
-                  .padding(.vertical, 5)
+        ScrollViewReader { proxy in
+          ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+              ForEach(suggestions) { item in
+                Button {
+                  select(item)
+                } label: {
+                  Text(displayName(item))
+                    .font(AppChromeStyle.bodyFont(size: 11))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                }
+                .buttonStyle(.plain)
+                .background(
+                  selectedSuggestionID == item.id ? Color.accentColor.opacity(0.2) : Color.clear
+                )
+                .accessibilityAddTraits(selectedSuggestionID == item.id ? .isSelected : [])
+                .id(item.id)
               }
-              .buttonStyle(.plain)
             }
+            .padding(.vertical, 3)
           }
-          .padding(.vertical, 3)
+          .onChange(of: selectedSuggestionID) { _, id in
+            if let id { proxy.scrollTo(id) }
+          }
         }
       } else if searchFailed {
         Text("Couldn’t load options.")
@@ -163,6 +179,7 @@ where Item.ID: Sendable {
     } else {
       searchTask?.cancel()
       suggestions = []
+      selectedSuggestionID = nil
       isSearching = false
       searchFailed = false
       isSuggestionPopoverPresented = false
@@ -172,6 +189,7 @@ where Item.ID: Sendable {
   private func scheduleSearch(_ newQuery: String, delay: Bool = true) {
     searchTask?.cancel()
     suggestions = []
+    selectedSuggestionID = nil
     searchFailed = false
     let query = newQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     isSearching = true
@@ -191,6 +209,7 @@ where Item.ID: Sendable {
         guard !Task.isCancelled, self.query.trimmingCharacters(in: .whitespacesAndNewlines) == query
         else { return }
         suggestions = results
+        selectedSuggestionID = results.first?.id
         isSearching = false
         if !presentsSuggestions {
           isSuggestionPopoverPresented = false
@@ -199,14 +218,22 @@ where Item.ID: Sendable {
       } catch {
         guard !Task.isCancelled else { return }
         suggestions = []
+        selectedSuggestionID = nil
         isSearching = false
         searchFailed = true
       }
     }
   }
 
-  private func selectFirstSuggestion() {
-    guard let item = suggestions.first else { return }
+  private func moveSuggestion(_ backward: Bool) {
+    guard !suggestions.isEmpty else { return }
+    let index = suggestions.firstIndex { $0.id == selectedSuggestionID } ?? 0
+    let next = min(max(index + (backward ? -1 : 1), 0), suggestions.count - 1)
+    selectedSuggestionID = suggestions[next].id
+  }
+
+  private func selectActiveSuggestion() {
+    guard let item = suggestions.first(where: { $0.id == selectedSuggestionID }) else { return }
     select(item)
   }
 
@@ -216,6 +243,7 @@ where Item.ID: Sendable {
     selection.append(item)
     query = ""
     suggestions = []
+    selectedSuggestionID = nil
     isSearching = false
     searchFailed = false
     isSuggestionPopoverPresented = false

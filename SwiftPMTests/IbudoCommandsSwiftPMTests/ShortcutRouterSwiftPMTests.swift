@@ -5,6 +5,31 @@ import Testing
 
 struct ShortcutRouterSwiftPMTests {
   @Test
+  func composerCommandReturnDispatchesAndEscapeStaysNative() throws {
+    let router = try defaultRouter()
+    expectEqual(
+      router.route(ShortcutKeyEvent(shortcut: Shortcut("cmd-return"), isTextInput: false),
+        context: .composerFocused),
+      .dispatch(ActionRequest(id: "composer.send"), ShortcutRouteContext.composerFocused.actionContext))
+    expectEqual(
+      router.route(ShortcutKeyEvent(shortcut: Shortcut("escape"), isTextInput: false),
+        context: .composerFocused), .nativeInputPassthrough)
+  }
+
+  @Test
+  func composerMarkedTextKeepsReturnAndEscapeNative() throws {
+    let router = try defaultRouter()
+    let context = ShortcutRouteContext(
+      activeContexts: [.composer], composerFocused: true, firstResponderHasMarkedText: true,
+      actionContext: ActionContextSnapshot())
+    for shortcut in ["cmd-return", "escape", "return", "shift-return", "alt-return"] {
+      expectEqual(
+        router.route(ShortcutKeyEvent(shortcut: Shortcut(shortcut), isTextInput: false), context: context),
+        .nativeInputPassthrough)
+    }
+  }
+
+  @Test
   func workspaceShortcutCanClaimFromTerminalFocus() throws {
     let decision = try defaultRouter().route(
       ShortcutKeyEvent(shortcut: Shortcut("cmd-p"), isTextInput: false),

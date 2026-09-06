@@ -5,6 +5,10 @@ import SwiftUI
 final class AppShellRightSidebarSplitController {
   fileprivate weak var container: (any AppShellRightSidebarCollapsing)?
 
+  var leadingContentOwnsKeyboardFocus: Bool {
+    container?.leadingContentOwnsKeyboardFocus == true
+  }
+
   @discardableResult
   func collapseSidebar() -> Bool {
     guard let container else { return false }
@@ -20,6 +24,7 @@ final class AppShellRightSidebarSplitController {
 
 @MainActor
 private protocol AppShellRightSidebarCollapsing: AnyObject {
+  var leadingContentOwnsKeyboardFocus: Bool { get }
   func collapseSidebar() -> Bool
   func restoreSidebar() -> Bool
 }
@@ -31,12 +36,14 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
   private let idealSidebarWidth: CGFloat
   private let maximumSidebarWidth: CGFloat
   private let controller: AppShellRightSidebarSplitController
+  private let isSidebarPresented: Bool
 
   init(
     minimumSidebarWidth: CGFloat,
     idealSidebarWidth: CGFloat,
     maximumSidebarWidth: CGFloat,
     controller: AppShellRightSidebarSplitController,
+    isSidebarPresented: Bool = true,
     @ViewBuilder leading: () -> Leading,
     @ViewBuilder sidebar: () -> Sidebar
   ) {
@@ -46,6 +53,7 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
     self.idealSidebarWidth = idealSidebarWidth
     self.maximumSidebarWidth = maximumSidebarWidth
     self.controller = controller
+    self.isSidebarPresented = isSidebarPresented
   }
 
   func makeCoordinator() -> Coordinator {
@@ -61,7 +69,8 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
       sidebar: sidebar,
       minimumSidebarWidth: minimumSidebarWidth,
       idealSidebarWidth: idealSidebarWidth,
-      maximumSidebarWidth: maximumSidebarWidth
+      maximumSidebarWidth: maximumSidebarWidth,
+      isSidebarPresented: isSidebarPresented
     )
     controller.container = view
     return view
@@ -75,7 +84,8 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
       sidebar: sidebar,
       minimumSidebarWidth: minimumSidebarWidth,
       idealSidebarWidth: idealSidebarWidth,
-      maximumSidebarWidth: maximumSidebarWidth
+      maximumSidebarWidth: maximumSidebarWidth,
+      isSidebarPresented: isSidebarPresented
     )
     controller.container = nsView
   }
@@ -137,6 +147,16 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
     var idealSidebarWidth: CGFloat = 0
     var maximumSidebarWidth: CGFloat = 0
 
+    var leadingContentOwnsKeyboardFocus: Bool {
+      guard let responder = window?.firstResponder else { return false }
+      if let editor = responder as? NSTextView, editor.isFieldEditor,
+        let control = editor.delegate as? NSView
+      {
+        return control.isDescendant(of: leadingHost)
+      }
+      return (responder as? NSView)?.isDescendant(of: leadingHost) == true
+    }
+
     init(leading: Leading, sidebar: Sidebar) {
       self.leadingHost = NSHostingView(rootView: leading)
       self.sidebarHost = NSHostingView(rootView: sidebar)
@@ -169,13 +189,20 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
       sidebar: Sidebar,
       minimumSidebarWidth: CGFloat,
       idealSidebarWidth: CGFloat,
-      maximumSidebarWidth: CGFloat
+      maximumSidebarWidth: CGFloat,
+      isSidebarPresented: Bool = true
     ) {
       leadingHost.rootView = leading
       sidebarHost.rootView = sidebar
       self.minimumSidebarWidth = minimumSidebarWidth
       self.idealSidebarWidth = idealSidebarWidth
       self.maximumSidebarWidth = maximumSidebarWidth
+      if sidebarHost.isHidden == isSidebarPresented {
+        sidebarHost.isHidden = !isSidebarPresented
+        isImmediatelyCollapsed = !isSidebarPresented
+        if isSidebarPresented { didApplyInitialDivider = false }
+        splitView.adjustSubviews()
+      }
       needsLayout = true
       applyInitialDividerIfPossible()
     }

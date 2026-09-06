@@ -113,6 +113,10 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
       )
     )
     let webView = try XCTUnwrap(factory.webViews.first)
+    let window = NSWindow()
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    window.contentView = webView.hostView
 
     let result = runtime.actionDispatcher.dispatch(
       ActionRequest(
@@ -122,11 +126,12 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
           "pane_id": .string(browserPane.id.rawValue),
         ]
       ),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
+      context: runtime.currentActionContext(focusedWindowID: String(window.windowNumber))
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
     XCTAssertEqual(webView.focusRequestCount, 1)
+    XCTAssertTrue(window.firstResponder === webView.hostView)
   }
 
   func testPaneFocusDefersBrowserWebViewFocusUntilHostAttaches() throws {
@@ -148,6 +153,9 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
       )
     )
     let webView = try XCTUnwrap(factory.webViews.first)
+    let window = NSWindow()
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
     webView.focusOutcome = .webViewNotInWindow
 
     let result = runtime.actionDispatcher.dispatch(
@@ -158,24 +166,25 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
           "pane_id": .string(browserPane.id.rawValue),
         ]
       ),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
+      context: runtime.currentActionContext(focusedWindowID: String(window.windowNumber))
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
-    XCTAssertEqual(webView.focusRequestCount, 1)
+    XCTAssertEqual(webView.focusRequestCount, 0)
     XCTAssertTrue(runtime.hasPendingBrowserWebViewFocus(for: browserPane.id))
 
     XCTAssertEqual(
       runtime.attemptPendingBrowserWebViewFocus(for: browserPane.id),
-      .webViewNotInWindow
+      nil
     )
     XCTAssertTrue(runtime.hasPendingBrowserWebViewFocus(for: browserPane.id))
 
+    window.contentView = webView.hostView
     webView.focusOutcome = .focused
 
     XCTAssertEqual(runtime.attemptPendingBrowserWebViewFocus(for: browserPane.id), .focused)
     XCTAssertFalse(runtime.hasPendingBrowserWebViewFocus(for: browserPane.id))
-    XCTAssertEqual(webView.focusRequestCount, 3)
+    XCTAssertEqual(webView.focusRequestCount, 1)
   }
 
   func testPaneFocusFocusesAttachedBrowserWebViewImmediately() throws {
@@ -201,6 +210,10 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
       )
     )
     let webView = try XCTUnwrap(factory.webViews.first)
+    let window = NSWindow()
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    window.contentView = webView.hostView
     webView.focusOutcome = .focused
 
     let result = runtime.actionDispatcher.dispatch(
@@ -211,7 +224,7 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
           "pane_id": .string(browserPane.id.rawValue),
         ]
       ),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
+      context: runtime.currentActionContext(focusedWindowID: String(window.windowNumber))
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
@@ -263,6 +276,55 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
     XCTAssertEqual(webView.focusRequestCount, 0)
     XCTAssertFalse(runtime.hasPendingBrowserWebViewFocus(for: browserPane.id))
+  }
+
+  func testPendingBrowserFocusRejectsCancelledAndWrongWindowRequests() {
+    let requests = PendingBrowserWebViewFocusRequests()
+    let intended = NSWindow()
+    let other = NSWindow()
+    intended.isReleasedWhenClosed = false
+    other.isReleasedWhenClosed = false
+    defer {
+      intended.close()
+      other.close()
+    }
+    let revision = requests.begin("browser-a", windowID: String(intended.windowNumber)) { true }
+    requests.insert("browser-a")
+    XCTAssertFalse(requests.isCurrent("browser-a", revision: revision, window: other))
+    XCTAssertTrue(requests.isCurrent("browser-a", revision: revision, window: intended))
+    requests.cancelAll()
+    XCTAssertFalse(requests.contains("browser-a"))
+    XCTAssertFalse(requests.isCurrent("browser-a", revision: revision, window: intended))
+    _ = requests.begin("browser-a", windowID: String(intended.windowNumber)) { true }
+    XCTAssertFalse(requests.isCurrent("browser-a", revision: revision, window: intended))
+  }
+
+  func testNewBrowserFocusIntentPermanentlySupersedesOtherPaneRequest() {
+    let requests = PendingBrowserWebViewFocusRequests()
+    let window = NSWindow()
+    var firstPaneIsEligible = true
+    let firstRevision = requests.begin("browser-a", windowID: String(window.windowNumber)) {
+      firstPaneIsEligible
+    }
+    requests.insert("browser-a")
+    firstPaneIsEligible = false
+    _ = requests.begin("browser-b", windowID: String(window.windowNumber)) { true }
+    firstPaneIsEligible = true
+    XCTAssertFalse(requests.isCurrent("browser-a", revision: firstRevision, window: window))
+    XCTAssertFalse(requests.contains("browser-a"))
+  }
+
+  func testBrowserAddressProtectionOnlyMatchesTargetPane() throws {
+    let window = NSWindow()
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let field = BrowserAddressTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
+    field.registeredPaneID = "browser-b"
+    window.contentView = field
+    XCTAssertTrue(window.makeFirstResponder(field))
+    let editor = try XCTUnwrap(field.currentEditor())
+    XCTAssertTrue(isBrowserAddressTextInput(editor, paneID: "browser-b"))
+    XCTAssertFalse(isBrowserAddressTextInput(editor, paneID: "browser-a"))
   }
 
   func testBrowserOpenURLSearchesOrdinaryTextAndRejectsNonBrowserTarget() throws {

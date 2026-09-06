@@ -7,6 +7,23 @@ import XCTest
 @testable import IbudoAppShell
 
 extension FocusTransitionCoordinatorTests {
+  func testCaptureReportsMissingTerminalRuntimeFocusAsDisagreement() throws {
+    let sink = FocusTransitionTraceLineSink()
+    let recorder = FocusTransitionTraceRecorder(
+      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue))
+    let coordinator = FocusTransitionCoordinator(
+      terminalRuntimeFocusedPaneID: { nil }, traceRecorder: recorder)
+
+    _ = coordinator.captureCurrentFocus(
+      window: nil,
+      actionContext: Self.context(focusedPaneKind: .terminal), reason: .commandPaletteOpened)
+
+    let attributes = try sink.attributes(named: "focus.transition.divergence_detected")
+    XCTAssertEqual(attributes["diagnostic.code"] as? String, "focus_terminal_runtime_disagreement")
+    XCTAssertEqual(attributes["pane.focused.id"] as? String, "pane-1")
+    XCTAssertTrue(attributes["terminal_runtime.focused_pane.id"] is NSNull)
+  }
+
   func testCapturingTerminalPaneRecordsTerminalOwnership() {
     let coordinator = FocusTransitionCoordinator()
 
@@ -144,6 +161,52 @@ extension FocusTransitionCoordinatorTests {
     XCTAssertTrue(restoreRequests.contains { $0 === textField })
     XCTAssertTrue(window.firstResponder === fieldEditor)
     XCTAssertEqual(focusedPaneIDs, [])
+  }
+
+  func testCapturedPaneResponderUsesAuthorizedRestore() throws {
+    let window = TrackingWindow()
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let view = PaneOwnedTestTextInputView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+    let host = PaneOwnedTestTextInputHost(frame: view.frame)
+    host.addSubview(view)
+    window.contentView = host
+    XCTAssertTrue(window.makeFirstResponder(view))
+    var authorizedRestores = 0
+    let coordinator = FocusTransitionCoordinator(
+      restorePaneResponder: { _, responder, targetWindow in
+        authorizedRestores += 1
+        return targetWindow.makeFirstResponder(responder)
+      })
+    let snapshot = coordinator.captureCurrentFocus(
+      window: window,
+      actionContext: Self.context(focusedPaneKind: .browser), reason: .commandPaletteOpened)
+    _ = window.makeFirstResponder(nil)
+    coordinator.restore(snapshot, reason: .commandPaletteClosed)
+    XCTAssertEqual(authorizedRestores, 1)
+    XCTAssertTrue(window.firstResponder === view)
+  }
+
+  func testAcceptedRestoreWithDifferentResponderDoesNotPublishPaneOwnership() {
+    let window = TrackingWindow()
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let view = PaneOwnedTestTextInputView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+    let host = PaneOwnedTestTextInputHost(frame: view.frame)
+    host.addSubview(view)
+    window.contentView = host
+    XCTAssertTrue(window.makeFirstResponder(view))
+    var presented: PaneContentID?
+    let coordinator = FocusTransitionCoordinator(
+      focusPresentationUpdater: { paneID, _ in presented = paneID },
+      restorePaneResponder: { _, _, _ in true })
+    let snapshot = coordinator.captureCurrentFocus(
+      window: window,
+      actionContext: Self.context(focusedPaneKind: .browser), reason: .commandPaletteOpened)
+    _ = window.makeFirstResponder(nil)
+    coordinator.restore(snapshot, reason: .commandPaletteClosed)
+    XCTAssertNil(presented)
+    XCTAssertFalse(window.firstResponder === view)
   }
 
   func testRejectedBrowserOwnedFieldEditorRestoreFallsBackToPaneFocus() throws {

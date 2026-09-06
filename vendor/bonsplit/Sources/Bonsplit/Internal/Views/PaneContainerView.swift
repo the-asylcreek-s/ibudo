@@ -342,7 +342,7 @@ struct PaneContainerView<Content: View, EmptyContent: View>: View {
   }
 }
 
-private struct PaneInteractionFocusBridge: NSViewRepresentable {
+struct PaneInteractionFocusBridge: NSViewRepresentable {
   let paneID: PaneID
   let controller: BonsplitController
   let focusReverification: BonsplitController.PaneInteractionFocusReverification?
@@ -374,7 +374,7 @@ private struct PaneInteractionFocusBridge: NSViewRepresentable {
     context.coordinator.scheduleFocusReverification(focusReverification)
     if isFocused {
       context.coordinator.focusRequestPending = false
-      context.coordinator.claimPendingFocusAnchor()
+      context.coordinator.scheduleFocusAnchorClaim()
     }
   }
 
@@ -394,9 +394,11 @@ private struct PaneInteractionFocusBridge: NSViewRepresentable {
     var focusRequestPending = false
     var focusRequestResetScheduled = false
     var focusAnchorClaimPending = false
+    var mouseFocusRequest: BonsplitController.PaneInteractionFocusReverification?
     var focusAnchorClaimScheduled = false
     var requestFocus: (() -> Bool)?
     var lastFocusReverificationRevision: UInt64?
+    weak var clickedView: NSView?
 
     func attach(
       to view: PaneInteractionFocusView,
@@ -430,8 +432,10 @@ private struct PaneInteractionFocusBridge: NSViewRepresentable {
       focusRequestPending = false
       focusRequestResetScheduled = false
       focusAnchorClaimPending = false
+      mouseFocusRequest = nil
       focusAnchorClaimScheduled = false
       lastFocusReverificationRevision = nil
+      clickedView = nil
     }
 
     func scheduleFocusReverification(
@@ -444,7 +448,10 @@ private struct PaneInteractionFocusBridge: NSViewRepresentable {
       }
       lastFocusReverificationRevision = request.revision
       view?.scheduleFocusRealization { [weak controller] in
-        _ = controller?.realizePaneInteractionFocus(
+        guard let controller,
+          controller.paneInteractionFocusReverification == request
+        else { return }
+        _ = controller.realizePaneInteractionFocus(
           request.paneID,
           intendedWindowID: request.intendedWindowID
         )
@@ -472,8 +479,8 @@ private struct PaneInteractionFocusBridge: NSViewRepresentable {
           realize: { [weak view] intendedWindowID in
             view?.realizeFocus(intendedWindowID: intendedWindowID)
           },
-          realizedWindowID: { [weak view] intendedWindowID in
-            view?.realizedWindowID(intendedWindowID: intendedWindowID)
+          realizedWindowID: { [weak self] intendedWindowID in
+            self?.realizedWindowID(intendedWindowID: intendedWindowID)
           }
         ),
         to: paneID
@@ -487,12 +494,15 @@ private struct PaneInteractionFocusBridge: NSViewRepresentable {
       guard view.isPaneInteractionEligible else { return }
       let location = view.convert(event.locationInWindow, from: nil)
       guard view.bounds.contains(location) else { return }
+      clickedView = window.contentView?.hitTest(
+        window.contentView?.convert(event.locationInWindow, from: nil) ?? .zero)
       if shouldClaimFirstResponder {
         guard view.claimFirstResponder() else { return }
       }
       guard requestFocus?() == true else { return }
       focusRequestPending = true
       if shouldClaimFirstResponder {
+        mouseFocusRequest = controller?.paneInteractionFocusReverification
         focusAnchorClaimPending = true
         scheduleFocusAnchorClaim()
       }
@@ -500,15 +510,57 @@ private struct PaneInteractionFocusBridge: NSViewRepresentable {
     }
 
     func claimPendingFocusAnchor() {
-      guard focusAnchorClaimPending, shouldClaimFirstResponder, isFocused, let view else {
+      guard focusAnchorClaimPending, shouldClaimFirstResponder, let view else {
         return
       }
+      if let controller {
+        guard let mouseFocusRequest,
+          controller.paneInteractionFocusReverification == mouseFocusRequest,
+          controller.focusedPaneId == mouseFocusRequest.paneID
+        else {
+          focusAnchorClaimPending = false
+          return
+        }
+      }
+      if let window = view.window, view.isPaneInteractionEligible,
+        let responder = window.firstResponder, clickedViewOwns(responder)
+      {
+        focusAnchorClaimPending = false
+        if let controller, let paneID, controller.focusedPaneId == paneID {
+          _ = controller.realizePaneInteractionFocus(
+            paneID, intendedWindowID: String(window.windowNumber))
+        }
+        return
+      }
+      guard isFocused else { return }
       if view.claimFirstResponder() {
         focusAnchorClaimPending = false
+        clickedView = nil
       }
     }
 
-    private func scheduleFocusAnchorClaim() {
+    private func realizedWindowID(intendedWindowID: String?) -> String? {
+      guard let view, view.isPaneInteractionEligible, let window = view.window,
+        view.matches(window, intendedWindowID: intendedWindowID)
+      else { return nil }
+      if let responder = window.firstResponder, clickedViewOwns(responder) {
+        return String(window.windowNumber)
+      }
+      return view.realizedWindowID(intendedWindowID: intendedWindowID)
+    }
+
+    private func clickedViewOwns(_ responder: NSResponder) -> Bool {
+      var candidate = clickedView
+      while let view = candidate {
+        if responder === view { return true }
+        if let control = view as? NSControl, control.currentEditor() === responder { return true }
+        candidate = view.superview
+      }
+      return false
+    }
+
+    func scheduleFocusAnchorClaim() {
+      guard focusAnchorClaimPending else { return }
       guard !focusAnchorClaimScheduled else { return }
       focusAnchorClaimScheduled = true
       DispatchQueue.main.async { [weak self] in
@@ -532,7 +584,7 @@ private struct PaneInteractionFocusBridge: NSViewRepresentable {
   }
 }
 
-private final class PaneInteractionFocusView: NSView {
+final class PaneInteractionFocusView: NSView {
   var focusClaimEnabled = false
   var attachmentDidChange: (() -> Void)?
   private var pendingFocusRealization: (() -> Void)?
@@ -567,13 +619,13 @@ private final class PaneInteractionFocusView: NSView {
   }
 
   func claimFirstResponder() -> Bool {
-    guard let window else {
+    guard isPaneInteractionEligible, let window else {
       return false
     }
     guard window.firstResponder !== self else {
       return true
     }
-    return window.makeFirstResponder(self)
+    return window.makeFirstResponder(self) && window.firstResponder === self
   }
 
   func realizeFocus(intendedWindowID: String?) -> String? {
@@ -588,13 +640,14 @@ private final class PaneInteractionFocusView: NSView {
   }
 
   func realizedWindowID(intendedWindowID: String?) -> String? {
-    guard let window, matches(window, intendedWindowID: intendedWindowID) else {
+    guard isPaneInteractionEligible, let window, matches(window, intendedWindowID: intendedWindowID)
+    else {
       return nil
     }
     return window.firstResponder === self ? String(window.windowNumber) : nil
   }
 
-  private func matches(_ window: NSWindow, intendedWindowID: String?) -> Bool {
+  func matches(_ window: NSWindow, intendedWindowID: String?) -> Bool {
     guard let intendedWindowID else {
       return true
     }

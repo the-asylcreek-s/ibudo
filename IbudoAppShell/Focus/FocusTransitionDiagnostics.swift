@@ -1,3 +1,4 @@
+import AppKit
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
@@ -58,6 +59,9 @@ struct FocusTransitionDiagnostics {
       "focus.owner.captured": ownerAttribute(snapshot.capturedOwner),
       "focus.owner.restored": restoredOwner.map(ownerAttribute) ?? .null,
       "window.id": stringOrNull(snapshot.windowID),
+      "appkit.actual_first_responder.class": stringOrNull(
+        snapshot.window?.firstResponder.map { String(describing: type(of: $0)) }),
+      "focus.realization.pending": .bool(diagnosticCode == "pane_focus_realization_pending"),
       "appkit.first_responder.class": stringOrNull(snapshot.firstResponderClassName),
       "appkit.first_responder.is_text_input": .bool(snapshot.firstResponderIsTextInput),
       "appkit.first_responder.is_native_text_input": .bool(
@@ -136,8 +140,7 @@ struct FocusTransitionDiagnostics {
     guard
       snapshot.capturedOwner == .terminal,
       let productPaneID = snapshot.keyboardOwnerPane?.id,
-      let terminalPaneID = snapshot.terminalRuntimeFocusedPaneID,
-      productPaneID != terminalPaneID
+      productPaneID != snapshot.terminalRuntimeFocusedPaneID
     else {
       return
     }

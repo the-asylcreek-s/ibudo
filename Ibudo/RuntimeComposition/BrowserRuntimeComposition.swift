@@ -6,18 +6,43 @@ import IbudoPaneRuntime
 
 @MainActor
 final class PendingBrowserWebViewFocusRequests {
+  struct Request {
+    let revision: Int
+    let windowID: String?
+    let isEligible: @MainActor () -> Bool
+  }
+  private var revision = 0
+  private var requests: [PaneContentID: Request] = [:]
   private var paneIDs = Set<PaneContentID>()
+  var focusRealized: (@MainActor (PaneContentID, String) -> Void)?
 
-  func contains(_ paneID: PaneContentID) -> Bool {
-    paneIDs.contains(paneID)
+  func contains(_ paneID: PaneContentID) -> Bool { paneIDs.contains(paneID) }
+  func insert(_ paneID: PaneContentID) { paneIDs.insert(paneID) }
+  func remove(_ paneID: PaneContentID) { paneIDs.remove(paneID) }
+  func cancelAll() {
+    revision += 1
+    requests.removeAll()
+    paneIDs.removeAll()
   }
-
-  func insert(_ paneID: PaneContentID) {
-    paneIDs.insert(paneID)
+  func begin(
+    _ paneID: PaneContentID, windowID: String?, isEligible: @escaping @MainActor () -> Bool
+  ) -> Int {
+    revision += 1
+    requests.removeAll()
+    paneIDs.removeAll()
+    requests[paneID] = Request(revision: revision, windowID: windowID, isEligible: isEligible)
+    return revision
   }
-
-  func remove(_ paneID: PaneContentID) {
-    paneIDs.remove(paneID)
+  func isCurrent(_ paneID: PaneContentID, revision: Int? = nil, window: NSWindow?) -> Bool {
+    guard let request = requests[paneID], request.isEligible(),
+      revision == nil || request.revision == revision
+    else { return false }
+    guard let window else { return request.windowID == nil }
+    return request.windowID == nil || request.windowID == String(window.windowNumber)
+  }
+  func didRealize(_ paneID: PaneContentID, window: NSWindow?) {
+    remove(paneID)
+    if let window { focusRealized?(paneID, String(window.windowNumber)) }
   }
 }
 
@@ -38,18 +63,18 @@ struct BrowserFocusDispatchRetryScheduler: BrowserFocusRetryScheduling {
 }
 
 @MainActor
-func browserRuntimeFocusWouldStealBrowserAddressTextInput() -> Bool {
+func browserRuntimeFocusWouldStealBrowserAddressTextInput(paneID: PaneContentID? = nil) -> Bool {
   if let event = NSApplication.shared.currentEvent, browserFocusMouseDownEvent(event),
-    isBrowserAddressTextInput(browserFocusEventHitView(event))
+    isBrowserAddressTextInput(browserFocusEventHitView(event), paneID: paneID)
   {
     return true
   }
   if let responder = NSApplication.shared.currentEvent?.window?.firstResponder,
-    isBrowserAddressTextInput(responder)
+    isBrowserAddressTextInput(responder, paneID: paneID)
   {
     return true
   }
-  return isBrowserAddressTextInput(NSApp.keyWindow?.firstResponder)
+  return isBrowserAddressTextInput(NSApp.keyWindow?.firstResponder, paneID: paneID)
 }
 
 @MainActor
@@ -71,7 +96,19 @@ private func browserFocusMouseDownEvent(_ event: NSEvent) -> Bool {
 }
 
 @MainActor
-private func isBrowserAddressTextInput(_ responder: NSResponder?) -> Bool {
+func isBrowserAddressTextInput(_ responder: NSResponder?, paneID: PaneContentID? = nil) -> Bool {
+  if let paneID {
+    if let field = responder as? BrowserAddressTextField { return field.registeredPaneID == paneID }
+    if let editor = responder as? NSTextView, editor.isFieldEditor {
+      return editor.window?.contentView.map {
+        containsAddressEditor($0, editor: editor, paneID: paneID)
+      } == true
+    }
+    if let view = responder as? NSView {
+      return isBrowserAddressTextInput(view.superview, paneID: paneID)
+    }
+    return false
+  }
   guard let responder else {
     return false
   }
@@ -94,6 +131,18 @@ private func isBrowserAddressTextInput(_ responder: NSResponder?) -> Bool {
     return false
   }
   return fieldEditor.delegate is BrowserAddressTextInputResponder
+}
+
+@MainActor
+private func containsAddressEditor(_ view: NSView, editor: NSTextView, paneID: PaneContentID)
+  -> Bool
+{
+  if let field = view as? BrowserAddressTextField,
+    field.registeredPaneID == paneID, field.currentEditor() === editor
+  {
+    return true
+  }
+  return view.subviews.contains { containsAddressEditor($0, editor: editor, paneID: paneID) }
 }
 
 private struct BrowserRuntimeFocusContext {
@@ -146,7 +195,7 @@ struct BrowserRuntimeAssembly {
     paneID: PaneContentID,
     tabID: WorkspaceTabID,
     store: WorkspaceTabStore,
-    paneKeyboardFocusState: PaneKeyboardFocusState
+    intendedWindowID: String? = nil
   ) {
     guard
       store.tabs
@@ -157,7 +206,7 @@ struct BrowserRuntimeAssembly {
     else {
       return
     }
-    guard !focusWouldStealAddressTextInput() else {
+    guard !focusWouldStealAddressTextInput(paneID: paneID) else {
       Self.recordFocusTrace(
         paneID: paneID,
         tabID: tabID,
@@ -168,6 +217,7 @@ struct BrowserRuntimeAssembly {
       return
     }
     guard let handle = runtimeStore.handle(for: paneID) else {
+      _ = addressFocusRegistry.focus(paneID: paneID, intendedWindowID: intendedWindowID)
       Self.recordFocusTrace(
         paneID: paneID,
         tabID: tabID,
@@ -176,6 +226,10 @@ struct BrowserRuntimeAssembly {
         context: focusContext
       )
       return
+    }
+    let revision = pendingWebViewFocusRequests.begin(paneID, windowID: intendedWindowID) {
+      store.selectedTabID == tabID
+        && store.tabs.first(where: { $0.id == tabID })?.focusState.selectedPaneContentID == paneID
     }
     _ = Self.applyFocus(
       paneID: paneID,
@@ -187,7 +241,7 @@ struct BrowserRuntimeAssembly {
     reassertFocus(
       paneID: paneID,
       tabID: tabID,
-      paneKeyboardFocusState: paneKeyboardFocusState
+      revision: revision
     )
   }
 
@@ -197,11 +251,11 @@ struct BrowserRuntimeAssembly {
     }
   }
 
-  private func focusWouldStealAddressTextInput() -> Bool {
+  private func focusWouldStealAddressTextInput(paneID: PaneContentID) -> Bool {
     if let runtimeFocusSuppressionOverride {
       return runtimeFocusSuppressionOverride()
     }
-    return browserRuntimeFocusWouldStealBrowserAddressTextInput()
+    return browserRuntimeFocusWouldStealBrowserAddressTextInput(paneID: paneID)
   }
 
   private static func applyFocus(
@@ -211,10 +265,16 @@ struct BrowserRuntimeAssembly {
     phase: String,
     context: BrowserRuntimeFocusContext
   ) -> BrowserWebViewFocusOutcome {
+    guard
+      context.pendingWebViewFocusRequests.isCurrent(paneID, window: handle.webView.hostView.window)
+    else {
+      context.pendingWebViewFocusRequests.insert(paneID)
+      return .webViewNotInWindow
+    }
     let outcome = handle.webView.focus()
     switch outcome {
     case .focused:
-      context.pendingWebViewFocusRequests.remove(paneID)
+      context.pendingWebViewFocusRequests.didRealize(paneID, window: handle.webView.hostView.window)
     case .webViewNotInWindow, .focusRejected:
       context.pendingWebViewFocusRequests.insert(paneID)
     }
@@ -233,15 +293,16 @@ struct BrowserRuntimeAssembly {
   private func reassertFocus(
     paneID: PaneContentID,
     tabID: WorkspaceTabID,
-    paneKeyboardFocusState: PaneKeyboardFocusState
+    revision: Int
   ) {
     let runtimeStore = runtimeStore
     let focusContext = focusContext
     focusRetryScheduler.schedule {
       guard
-        paneKeyboardFocusState.paneID(in: tabID) == paneID,
-        !browserRuntimeFocusWouldStealBrowserAddressTextInput(),
-        let handle = runtimeStore.handle(for: paneID)
+        !browserRuntimeFocusWouldStealBrowserAddressTextInput(paneID: paneID),
+        let handle = runtimeStore.handle(for: paneID),
+        focusContext.pendingWebViewFocusRequests.isCurrent(
+          paneID, revision: revision, window: handle.webView.hostView.window)
       else {
         return
       }

@@ -210,7 +210,7 @@ extension CommandRoutingLaunchBootstrapTests {
       routeContext: composerContext
     )
 
-    XCTAssertEqual(takeoverDecision, .handled(.composer))
+    XCTAssertEqual(takeoverDecision, .nativeInputPassthrough)
     XCTAssertTrue(scheduler.scheduledTimeouts[0].handle.isCancelled)
     XCTAssertEqual(counter.count, 0)
   }

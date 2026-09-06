@@ -222,7 +222,7 @@ extension RuntimeLaunchBootstrapBrowserTests {
         context: runtime.currentActionContext(
           focusedWindowID: String(rejectingWindow.windowNumber))),
       "browser_webview_focus_rejected")
-    XCTAssertEqual(runtime.currentActionContext().keyboardOwnerPane?.id, pane.id)
+    XCTAssertNil(runtime.currentActionContext().keyboardOwnerPane)
     XCTAssertFalse(rejectingWindow.firstResponder === webView.hostView)
   }
 
@@ -565,9 +565,12 @@ extension RuntimeLaunchBootstrapBrowserTests {
       ),
       context: runtime.currentActionContext()
     )
+    var capturedContext = runtime.currentActionContext()
+    capturedContext.keyboardOwnerPane = PaneActionContext(
+      id: pane.id, index: 0, kind: .browser, title: pane.effectiveTitle)
     let captured = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "browser.forward"),
-      context: runtime.currentActionContext()
+      context: capturedContext
     )
 
     XCTAssertEqual(explicit, .succeeded(ActionDispatchReceipt(actionID: "browser.back")))

@@ -575,6 +575,78 @@ final class ChipSearchFieldTests: XCTestCase {
     XCTAssertTrue(field.stringValue.isEmpty)
   }
 
+  func testArrowsSelectActiveSearchResultOnReturn() async throws {
+    _ = NSApplication.shared
+    let model = ChipSearchFieldTestModel()
+    let searched = expectation(description: "Search receives the query")
+    let view = ChipSearchField(
+      selection: Binding(
+        get: { model.selection },
+        set: { model.selection = $0 }),
+      isFocused: Binding(
+        get: { model.isFocused },
+        set: { model.isFocused = $0 }),
+      prompt: "Search fruit",
+      displayName: \ChipSearchFieldTestItem.name,
+      search: { query in
+        XCTAssertEqual(query, "p")
+        searched.fulfill()
+        return [
+          ChipSearchFieldTestItem(id: "pear", name: "Pear"),
+          ChipSearchFieldTestItem(id: "peach", name: "Peach"),
+        ]
+      })
+    let hostingView = NSHostingView(rootView: view)
+    hostingView.frame = NSRect(x: 0, y: 0, width: 360, height: 100)
+    hostingView.layoutSubtreeIfNeeded()
+
+    let field = try XCTUnwrap(firstSubview(of: NSTextField.self, in: hostingView))
+    field.stringValue = "p"
+    field.delegate?.controlTextDidChange?(
+      Notification(name: NSControl.textDidChangeNotification, object: field))
+    await fulfillment(of: [searched], timeout: 1)
+    try await Task.sleep(for: .milliseconds(50))
+    for selector in [
+      #selector(NSResponder.moveDown(_:)),
+      #selector(NSResponder.moveUp(_:)), #selector(NSResponder.moveDown(_:)),
+    ] {
+      XCTAssertEqual(
+        field.delegate?.control?(field, textView: NSTextView(), doCommandBy: selector), true)
+    }
+    let handled = field.delegate?.control?(
+      field,
+      textView: NSTextView(),
+      doCommandBy: #selector(NSResponder.insertNewline(_:)))
+
+    XCTAssertEqual(handled, true)
+    XCTAssertEqual(model.selection.map(\.name), ["Peach"])
+    XCTAssertTrue(field.stringValue.isEmpty)
+  }
+
+  func testMarkedTextKeepsSuggestionCommandsInInputMethod() {
+    var submitted = false
+    var navigated = false
+    let field = ChipSearchNativeField(
+      query: .constant("p"), isFocused: .constant(true), prompt: "Search",
+      accessibilityLabel: "Search", onSubmit: { submitted = true },
+      onEditingChange: { _ in }, onMoveFocus: { _ in },
+      onMoveSuggestion: { _ in navigated = true })
+    let coordinator = field.makeCoordinator()
+    let editor = NSTextView()
+    editor.setMarkedText(
+      "p", selectedRange: NSRange(location: 1, length: 0),
+      replacementRange: NSRange(location: NSNotFound, length: 0))
+    XCTAssertTrue(editor.hasMarkedText())
+    for selector in [
+      #selector(NSResponder.moveDown(_:)),
+      #selector(NSResponder.moveUp(_:)), #selector(NSResponder.insertNewline(_:)),
+    ] {
+      XCTAssertFalse(coordinator.control(NSTextField(), textView: editor, doCommandBy: selector))
+    }
+    XCTAssertFalse(submitted)
+    XCTAssertFalse(navigated)
+  }
+
   func testFlowLayoutWrapsAtAvailableWidth() {
     let view = ChipFlowLayout(horizontalSpacing: 5, verticalSpacing: 5) {
       ForEach(0..<3) { _ in

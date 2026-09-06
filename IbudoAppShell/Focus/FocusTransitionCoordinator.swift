@@ -25,6 +25,7 @@ public final class FocusTransitionCoordinator {
   private let focusPresentationUpdater: FocusPresentationUpdater
   private let focusRevisionUpdater: FocusRevisionUpdater
   private let isPaneFocusRealized: PaneFocusRealizationProvider
+  private let restorePaneResponder: @MainActor (PaneContentID, NSResponder, NSWindow) -> Bool?
   private let cancelPendingPaneFocus: @MainActor () -> Void
   private var focusRevision = 0
   private var pendingPaneFocus: PendingPaneFocus?
@@ -59,6 +60,9 @@ public final class FocusTransitionCoordinator {
     focusPresentationUpdater: @escaping FocusPresentationUpdater = { _, _ in },
     focusRevisionUpdater: @escaping FocusRevisionUpdater = { _, _, _ in },
     isPaneFocusRealized: @escaping PaneFocusRealizationProvider = { _, _ in true },
+    restorePaneResponder: @escaping @MainActor (PaneContentID, NSResponder, NSWindow) -> Bool? = {
+      _, _, _ in nil
+    },
     cancelPendingPaneFocus: @escaping @MainActor () -> Void = {}
   ) {
     self.dispatchPaneFocus = dispatchPaneFocus
@@ -73,6 +77,7 @@ public final class FocusTransitionCoordinator {
     self.focusPresentationUpdater = focusPresentationUpdater
     self.focusRevisionUpdater = focusRevisionUpdater
     self.isPaneFocusRealized = isPaneFocusRealized
+    self.restorePaneResponder = restorePaneResponder
     self.cancelPendingPaneFocus = cancelPendingPaneFocus
   }
 
@@ -89,6 +94,7 @@ public final class FocusTransitionCoordinator {
       reason: reason,
       recordsDiagnostics: recordsDiagnostics
     )
+    cancelPendingFocusIntent()
     let id = nextRestorationID
     nextRestorationID += 1
     activeRestorations[id] = FocusRestorationState(
@@ -417,7 +423,9 @@ public final class FocusTransitionCoordinator {
     focusRevision += 1
     updateFocusPresentation(owner: owner, actionContext: context)
     let snapshot = FocusSnapshot(
-      window: nil,
+      window: NSApplication.shared.windows.first {
+        String($0.windowNumber) == resolvedWindowID(context.focusedWindowID)
+      },
       windowID: context.focusedWindowID,
       capturedOwner: focusOwner(for: context),
       actionContext: context,
@@ -470,7 +478,9 @@ public final class FocusTransitionCoordinator {
       actionContext: context
     )
     let snapshot = FocusSnapshot(
-      window: nil,
+      window: NSApplication.shared.windows.first {
+        String($0.windowNumber) == resolvedWindowID(context.focusedWindowID)
+      },
       windowID: context.focusedWindowID,
       capturedOwner: focusOwner(for: context),
       actionContext: context,
@@ -638,11 +648,16 @@ extension FocusTransitionCoordinator {
         ? dispatchPaneFocus : dispatchPaneFocusWithoutDiagnostics ?? dispatchPaneFocus
       let result = dispatcher(paneID, snapshot.actionContext)
       let realized = result.succeeded && isPaneFocusRealized(paneID, snapshot.actionContext)
+      if result.succeeded && !realized {
+        pendingPaneFocus = PendingPaneFocus(
+          paneID: paneID, owner: snapshot.capturedOwner, actionContext: snapshot.actionContext)
+      }
       return FocusRestorationResult(
         succeeded: realized,
         restoredOwner: realized ? snapshot.capturedOwner : .none,
         restoredPaneID: realized ? paneID : nil,
-        diagnosticCode: realized ? nil : "pane_focus_restore_failed"
+        diagnosticCode: realized
+          ? nil : result.succeeded ? "pane_focus_realization_pending" : "pane_focus_restore_failed"
       )
     case .commandPalette, .modal, .none:
       return FocusRestorationResult(
@@ -683,7 +698,13 @@ extension FocusTransitionCoordinator {
       )
     }
 
-    let succeeded = window.makeFirstResponder(responder)
+    let authorizedResult = restoredPaneID.flatMap { restorePaneResponder($0, responder, window) }
+    let accepted = authorizedResult ?? window.makeFirstResponder(responder)
+    let succeeded =
+      accepted
+      && (window.firstResponder === responder
+        || (responder as? NSControl)?.currentEditor() === window.firstResponder
+          && window.firstResponder != nil)
     guard succeeded else {
       return restoreFallbackPane(
         snapshot,
@@ -717,11 +738,18 @@ extension FocusTransitionCoordinator {
       actionContext: snapshot.actionContext
     )
     let result = dispatchPaneFocus(paneID, snapshot.actionContext)
+    let realized = result.succeeded && isPaneFocusRealized(paneID, snapshot.actionContext)
+    if result.succeeded && !realized {
+      pendingPaneFocus = PendingPaneFocus(
+        paneID: paneID, owner: restoredOwner, actionContext: snapshot.actionContext)
+    }
     return FocusRestorationResult(
-      succeeded: result.succeeded,
-      restoredOwner: result.succeeded ? restoredOwner : .none,
-      restoredPaneID: result.succeeded ? paneID : nil,
-      diagnosticCode: result.succeeded ? diagnosticCode : "pane_focus_restore_failed"
+      succeeded: realized,
+      restoredOwner: realized ? restoredOwner : .none,
+      restoredPaneID: realized ? paneID : nil,
+      diagnosticCode: realized
+        ? diagnosticCode
+        : result.succeeded ? "pane_focus_realization_pending" : "pane_focus_restore_failed"
     )
   }
 

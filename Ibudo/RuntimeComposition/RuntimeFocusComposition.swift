@@ -1,3 +1,4 @@
+import AppKit
 import Bonsplit
 import IbudoAppShell
 import IbudoCommands
@@ -156,7 +157,8 @@ enum RuntimeFocusComposition {
                 paneID: paneID,
                 tabID: tabID,
                 store: store,
-                paneKeyboardFocusState: paneKeyboardFocusState
+                intendedWindowID: foundation.runtimeReference.runtime?.focusTransitionCoordinator
+                  .resolvedWindowID(context.focusedWindowID) ?? context.focusedWindowID
               )
             }
             focusChangesRuntimeIfNeeded(
@@ -188,7 +190,8 @@ enum RuntimeFocusComposition {
                 paneID: paneID,
                 tabID: tabID,
                 store: store,
-                paneKeyboardFocusState: paneKeyboardFocusState
+                intendedWindowID: foundation.runtimeReference.runtime?.focusTransitionCoordinator
+                  .resolvedWindowID(context.focusedWindowID) ?? context.focusedWindowID
               )
             }
             focusChangesRuntimeIfNeeded(
@@ -229,7 +232,8 @@ enum RuntimeFocusComposition {
               paneID: paneID,
               tabID: tabID,
               store: store,
-              paneKeyboardFocusState: paneKeyboardFocusState
+              intendedWindowID: foundation.runtimeReference.runtime?.focusTransitionCoordinator
+                .resolvedWindowID(context.focusedWindowID) ?? context.focusedWindowID
             )
             focusChangesRuntimeIfNeeded(
               paneID: paneID,
@@ -303,6 +307,23 @@ enum RuntimeFocusComposition {
           if paneKind?.isTerminalLike == true {
             return terminalRuntimeRegistry.focusedPaneID == paneID
           }
+          if paneKind == .browser {
+            let windowID =
+              foundation.runtimeReference.runtime?.focusTransitionCoordinator.resolvedWindowID(
+                context.focusedWindowID) ?? context.focusedWindowID
+            if browser.addressFocusRegistry.isFocusRealized(
+              paneID: paneID, intendedWindowID: windowID)
+            {
+              return true
+            }
+            guard let host = browser.runtimeStore.handle(for: paneID)?.webView.hostView,
+              let window = host.window,
+              windowID == nil || windowID == String(window.windowNumber)
+            else { return false }
+            return window.firstResponder === host
+              || (window.firstResponder as? NSView)?.isDescendant(of: host) == true
+              || isBrowserAddressTextInput(window.firstResponder, paneID: paneID)
+          }
           if paneKind == .changes {
             let resolvedWindowID =
               foundation.runtimeReference.runtime?.focusTransitionCoordinator.resolvedWindowID(
@@ -327,12 +348,31 @@ enum RuntimeFocusComposition {
           }
           return true
         },
+        restorePaneResponder: { paneID, responder, window in
+          guard let handle = browser.runtimeStore.handle(for: paneID),
+            let view = responder as? NSView,
+            view === handle.webView.hostView || view.isDescendant(of: handle.webView.hostView)
+          else { return nil }
+          guard handle.webView.hostView.window === window else { return false }
+          return handle.webView.restoreFocus(to: responder) == .focused
+        },
         cancelPendingPaneFocus: {
+          browser.pendingWebViewFocusRequests.cancelAll()
           terminalRuntimeRegistry.cancelPendingFocus()
           foundation.runtimeReference.runtime?.diffRuntimeCoordinator.cancelPendingFocus()
           bonsplitWorkspaceTabSurfaceRegistry.cancelPendingInteractionFocus()
         }
       )
+      browser.addressFocusRegistry.focusRealized = {
+        [weak focusTransitionCoordinator, pending = browser.pendingWebViewFocusRequests]
+        paneID, windowID in
+        pending.cancelAll()
+        focusTransitionCoordinator?.realizePendingPaneFocus(paneID, windowID: windowID)
+      }
+      browser.pendingWebViewFocusRequests.focusRealized = {
+        [weak focusTransitionCoordinator] paneID, windowID in
+        focusTransitionCoordinator?.realizePendingPaneFocus(paneID, windowID: windowID)
+      }
       terminalRuntimeRegistry.bindFocusRealizedHandler {
         [weak focusTransitionCoordinator] paneID, windowID in
         focusTransitionCoordinator?.realizePendingPaneFocus(paneID, windowID: windowID)

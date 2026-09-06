@@ -253,7 +253,8 @@ extension ShortcutRouterSwiftPMTests {
         session: &session
       ),
       ShortcutRouteResult(
-        decision: .handled(.composer),
+        decision: .dispatch(
+          ActionRequest(id: "composer.send"), ShortcutRouteContext.composerFocused.actionContext),
         effects: [.cancelLeaderTimeout],
         pendingState: nil
       )

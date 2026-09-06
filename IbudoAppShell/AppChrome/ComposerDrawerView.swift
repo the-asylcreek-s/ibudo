@@ -726,7 +726,7 @@ enum ComposerDraftTextKeyRouter {
     modifierFlags: NSEvent.ModifierFlags,
     hasMarkedText: Bool
   ) -> ComposerDraftTextKeyAction {
-    guard keyCode == 36 else {
+    guard keyCode == 36, !hasMarkedText else {
       return .native
     }
 
@@ -735,7 +735,7 @@ enum ComposerDraftTextKeyRouter {
       .intersection(.deviceIndependentFlagsMask)
       .subtracting(.capsLock)
     if modifiers.isEmpty {
-      return hasMarkedText ? .native : .send
+      return .send
     }
 
     if !modifiers.isDisjoint(with: [.shift, .option])

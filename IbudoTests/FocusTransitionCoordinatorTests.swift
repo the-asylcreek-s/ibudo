@@ -391,6 +391,36 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     XCTAssertEqual(presentedPaneIDs.last ?? nil, "pane-1")
   }
 
+  func testRestoredPaneCompletesThroughPendingRealization() {
+    var presented: PaneContentID?
+    let context = Self.context(focusedPaneKind: .browser)
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "pane.focus")) },
+      focusPresentationUpdater: { paneID, _ in presented = paneID },
+      isPaneFocusRealized: { _, _ in false })
+    let snapshot = coordinator.captureCurrentFocus(
+      window: nil, actionContext: context, reason: .commandPaletteOpened)
+    coordinator.restore(snapshot, reason: .commandPaletteClosed)
+    XCTAssertNil(presented)
+    coordinator.realizePendingPaneFocus("pane-1", windowID: "window-1")
+    XCTAssertEqual(presented, "pane-1")
+  }
+
+  func testTransientClaimCancelsPendingPaneRealization() {
+    var cancellations = 0
+    let context = Self.context(focusedPaneKind: .browser)
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "pane.focus")) },
+      isPaneFocusRealized: { _, _ in false },
+      cancelPendingPaneFocus: { cancellations += 1 })
+    _ = coordinator.focusPane("pane-1", context: context, reason: .paneFocusAction)
+    let previous = cancellations
+    _ = coordinator.beginRestorableFocusClaim(
+      owner: .commandPalette, window: nil,
+      actionContext: context, reason: .commandPaletteOpened)
+    XCTAssertEqual(cancellations, previous + 1)
+  }
+
   func testNewerExplicitOwnerClaimCancelsPendingPaneRealization() {
     var presentedPaneIDs: [PaneContentID?] = []
     let context = Self.context(focusedPaneKind: .terminal)

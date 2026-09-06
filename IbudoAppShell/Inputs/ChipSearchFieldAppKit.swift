@@ -11,6 +11,8 @@ struct ChipSearchNativeField: NSViewRepresentable {
   let onSubmit: @MainActor () -> Void
   let onEditingChange: @MainActor (Bool) -> Void
   let onMoveFocus: @MainActor (Bool) -> Void
+  var accessibilityIdentifier: String? = nil
+  var onMoveSuggestion: @MainActor (Bool) -> Void = { _ in }
 
   func makeCoordinator() -> Coordinator {
     Coordinator(parent: self)
@@ -22,6 +24,7 @@ struct ChipSearchNativeField: NSViewRepresentable {
     field.onFocus = context.coordinator.focusBegan
     field.placeholderString = prompt
     field.setAccessibilityLabel(accessibilityLabel)
+    field.identifier = accessibilityIdentifier.map { NSUserInterfaceItemIdentifier($0) }
     field.bezelStyle = .roundedBezel
     return field
   }
@@ -92,7 +95,14 @@ struct ChipSearchNativeField: NSViewRepresentable {
       textView: NSTextView,
       doCommandBy commandSelector: Selector
     ) -> Bool {
+      guard !textView.hasMarkedText() else { return false }
       switch commandSelector {
+      case #selector(NSResponder.moveUp(_:)):
+        parent.onMoveSuggestion(true)
+        return true
+      case #selector(NSResponder.moveDown(_:)):
+        parent.onMoveSuggestion(false)
+        return true
       case #selector(NSResponder.insertTab(_:)):
         parent.onMoveFocus(false)
         return true

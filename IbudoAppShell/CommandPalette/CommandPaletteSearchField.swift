@@ -32,6 +32,7 @@ public enum CommandPaletteFocusDiagnostics {
 public struct CommandPaletteSearchField: NSViewRepresentable {
   @Binding var text: String
   let focusRequestToken: Int
+  let isFocusActive: Bool
   let onTextChange: (String) -> Void
   let onSubmit: () -> Void
   let onEscape: () -> Void
@@ -41,6 +42,7 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
   public init(
     text: Binding<String>,
     focusRequestToken: Int = 0,
+    isFocusActive: Bool = true,
     onTextChange: @escaping (String) -> Void,
     onSubmit: @escaping () -> Void,
     onEscape: @escaping () -> Void,
@@ -49,6 +51,7 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
   ) {
     _text = text
     self.focusRequestToken = focusRequestToken
+    self.isFocusActive = isFocusActive
     self.onTextChange = onTextChange
     self.onSubmit = onSubmit
     self.onEscape = onEscape
@@ -70,6 +73,7 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
     field.onActions = onActions
     context.coordinator.lastFocusRequestToken = focusRequestToken
 
+    field.isFocusActive = isFocusActive
     field.requestInitialFocus()
 
     return field
@@ -81,6 +85,7 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
       nsView.stringValue = text
     }
     if let field = nsView as? CommandPaletteNSTextField {
+      field.isFocusActive = isFocusActive
       field.applyThemeStyling()
       field.onSubmit = onSubmit
       field.onEscape = onEscape
@@ -92,6 +97,11 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
       }
       field.requestInitialFocus()
     }
+  }
+
+  public static func dismantleNSView(_ nsView: NSTextField, coordinator: Coordinator) {
+    (nsView as? CommandPaletteFocusableNSTextField)?.isFocusActive = false
+    nsView.delegate = nil
   }
 
   public func makeCoordinator() -> Coordinator {
@@ -121,6 +131,7 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
       textView: NSTextView,
       doCommandBy commandSelector: Selector
     ) -> Bool {
+      guard !textView.hasMarkedText() else { return false }
       if let intent = commandPaletteNavigationIntent(
         commandSelector: commandSelector,
         currentEvent: currentEvent()
@@ -191,6 +202,11 @@ public struct CommandPaletteActionListSearchField: NSViewRepresentable {
     }
   }
 
+  public static func dismantleNSView(_ nsView: NSTextField, coordinator: Coordinator) {
+    (nsView as? CommandPaletteFocusableNSTextField)?.isFocusActive = false
+    nsView.delegate = nil
+  }
+
   public func makeCoordinator() -> Coordinator {
     Coordinator(parent: self)
   }
@@ -217,6 +233,7 @@ public struct CommandPaletteActionListSearchField: NSViewRepresentable {
       textView: NSTextView,
       doCommandBy commandSelector: Selector
     ) -> Bool {
+      guard !textView.hasMarkedText() else { return false }
       if let intent = commandPaletteNavigationIntent(
         commandSelector: commandSelector,
         currentEvent: currentEvent()
@@ -242,6 +259,32 @@ public struct CommandPaletteActionListSearchField: NSViewRepresentable {
 class CommandPaletteFocusableNSTextField: NSTextField {
   private var requestedInitialFocus = false
   private var focusRequestPending = false
+  private var pendingFocusIsInitial = true
+  private var hasAttachedToWindow = false
+  private var focusGeneration = 0
+  var isFocusActive = true {
+    didSet {
+      if isFocusActive != oldValue { invalidateFocusRequests() }
+    }
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    guard window != nil else {
+      if hasAttachedToWindow { invalidateFocusRequests() }
+      return
+    }
+    hasAttachedToWindow = true
+    guard focusRequestPending else { return }
+    let onlyIfInitial = pendingFocusIsInitial
+    invalidateFocusRequests()
+    requestFocus(onlyIfInitial: onlyIfInitial, attemptsRemaining: 5)
+  }
+
+  private func invalidateFocusRequests() {
+    focusGeneration += 1
+    focusRequestPending = false
+  }
 
   func applyThemeStyling() {
     font = IbudoTheme.uiFont(size: 16, weight: .regular)
@@ -257,27 +300,39 @@ class CommandPaletteFocusableNSTextField: NSTextField {
   }
 
   private func requestFocus(onlyIfInitial: Bool, attemptsRemaining: Int) {
-    guard !(onlyIfInitial && requestedInitialFocus), attemptsRemaining > 0 else {
-      return
-    }
-    guard !onlyIfInitial || !focusRequestPending else {
-      return
-    }
+    guard isFocusActive, attemptsRemaining > 0,
+      !(onlyIfInitial && (requestedInitialFocus || focusRequestPending))
+    else { return }
+    invalidateFocusRequests()
+    enqueueFocus(
+      onlyIfInitial: onlyIfInitial, attemptsRemaining: attemptsRemaining,
+      generation: focusGeneration)
+  }
+
+  private func enqueueFocus(onlyIfInitial: Bool, attemptsRemaining: Int, generation: Int) {
+    guard attemptsRemaining > 0 else { return }
     focusRequestPending = true
-    DispatchQueue.main.async { [weak self] in
-      guard let self else {
-        return
-      }
+    pendingFocusIsInitial = onlyIfInitial
+    let expectedWindow = window
+    let expectedResponder = window?.firstResponder
+    let expectedEditorOwner = (expectedResponder as? NSTextView)?.delegate
+    DispatchQueue.main.async {
+      [weak self, weak expectedWindow, weak expectedResponder, weak expectedEditorOwner] in
+      guard let self, self.isFocusActive, self.focusGeneration == generation else { return }
       self.focusRequestPending = false
-      guard !(onlyIfInitial && self.requestedInitialFocus) else {
-        return
-      }
       guard let window = self.window else {
-        self.requestFocus(onlyIfInitial: onlyIfInitial, attemptsRemaining: attemptsRemaining - 1)
+        self.enqueueFocus(
+          onlyIfInitial: onlyIfInitial, attemptsRemaining: attemptsRemaining - 1,
+          generation: generation)
         return
       }
+      guard let expectedWindow, window === expectedWindow,
+        window.firstResponder === expectedResponder,
+        (window.firstResponder as? NSTextView)?.delegate === expectedEditorOwner
+      else { return }
       let focusAccepted =
-        onlyIfInitial && window.firstResponder === self.currentEditor()
+        self.currentEditor() != nil
+        && window.firstResponder === self.currentEditor()
         || window.makeFirstResponder(self)
       CommandPaletteFocusDiagnostics.recordFirstResponderRequest(
         self.firstResponderRequestAttributes(
@@ -290,36 +345,13 @@ class CommandPaletteFocusableNSTextField: NSTextField {
         focusAccepted ? .succeeded : .failed
       )
       if focusAccepted {
-        if onlyIfInitial {
-          self.requestedInitialFocus = true
-        }
-        self.verifyFocusAfterMenuSettles(attemptsRemaining: attemptsRemaining)
+        self.requestedInitialFocus = true
       } else {
-        self.requestFocus(onlyIfInitial: onlyIfInitial, attemptsRemaining: attemptsRemaining - 1)
+        self.enqueueFocus(
+          onlyIfInitial: onlyIfInitial, attemptsRemaining: attemptsRemaining - 1,
+          generation: generation)
       }
     }
-  }
-
-  private func verifyFocusAfterMenuSettles(attemptsRemaining: Int) {
-    guard attemptsRemaining > 1 else {
-      return
-    }
-    DispatchQueue.main.async { [weak self] in
-      guard let self, let window = self.window else {
-        return
-      }
-      guard !self.ownsFirstResponder(in: window) else {
-        return
-      }
-      self.requestFocus(onlyIfInitial: false, attemptsRemaining: attemptsRemaining - 1)
-    }
-  }
-
-  private func ownsFirstResponder(in window: NSWindow) -> Bool {
-    let responder = window.firstResponder
-    return responder === self
-      || responder === currentEditor()
-      || responder === window.fieldEditor(false, for: self)
   }
 
   private func firstResponderRequestAttributes(

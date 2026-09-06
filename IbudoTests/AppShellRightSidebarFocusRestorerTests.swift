@@ -6,6 +6,34 @@ import XCTest
 
 @MainActor
 final class AppShellRightSidebarFocusRestorerTests: XCTestCase {
+  func testClosePreservesComposerPaletteAndModalOwners() {
+    var dispatches = 0
+    let coordinator = FocusTransitionCoordinator(dispatchPaneFocus: { _, _ in
+      dispatches += 1
+      return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+    })
+    for usesCoordinator in [false, true] {
+      let restorer = AppShellRightSidebarFocusRestorer(
+        focusTransitionCoordinator: usesCoordinator ? coordinator : nil,
+        dispatchWorkspaceTabAction: { request in
+          dispatches += 1
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        })
+      let opened = Self.context(tabID: "tab-1", paneID: "pane-1")
+      var composer = opened
+      composer.composerFocused = true
+      restorer.restorePaneFocusAfterSidebarClose(openedContext: opened, currentContext: composer)
+      restorer.restorePaneFocusAfterSidebarClose(
+        openedContext: opened, currentContext: opened, commandPaletteIsOpen: true)
+      restorer.restorePaneFocusAfterSidebarClose(
+        openedContext: opened, currentContext: opened, preserveCurrentResponder: true)
+      var modal = opened
+      modal.modalState = "test-modal"
+      restorer.restorePaneFocusAfterSidebarClose(openedContext: opened, currentContext: modal)
+    }
+    XCTAssertEqual(dispatches, 0)
+  }
+
   func testCloseRestoresCurrentPaneThroughCoordinator() {
     var coordinatorRequests: [(PaneContentID, ActionContextSnapshot)] = []
     var fallbackRequests: [ActionRequest] = []

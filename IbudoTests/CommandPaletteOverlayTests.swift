@@ -330,7 +330,7 @@ final class CommandPaletteOverlayTests: XCTestCase {
     XCTAssertEqual(window.firstResponderRequests, 3)
   }
 
-  func testSearchFieldRetriesWhenAcceptedFocusIsStolenAfterMenuSettles() {
+  func testSearchFieldDoesNotReclaimAcceptedFocusAfterAnotherResponderTakesOver() {
     let window = TrackingWindow(
       contentRect: NSRect(x: 0, y: 0, width: 200, height: 44),
       styleMask: [],
@@ -347,7 +347,71 @@ final class CommandPaletteOverlayTests: XCTestCase {
     RunLoop.main.run(until: Date().addingTimeInterval(0.01))
     RunLoop.main.run(until: Date().addingTimeInterval(0.01))
 
-    XCTAssertEqual(window.firstResponderRequests, 2)
+    XCTAssertEqual(window.firstResponderRequests, 1)
+  }
+
+  func testInactivePresentationCancelsQueuedFocus() {
+    let window = TrackingWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 200, height: 44),
+      styleMask: [], backing: .buffered, defer: false)
+    let field = CommandPaletteNSTextField()
+    window.contentView = NSView(frame: window.frame)
+    window.contentView?.addSubview(field)
+    field.requestInitialFocus()
+    field.isFocusActive = false
+    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    XCTAssertEqual(window.firstResponderRequests, 0)
+  }
+
+  func testNewerFocusRequestSupersedesQueuedRequest() {
+    let window = TrackingWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 200, height: 44),
+      styleMask: [], backing: .buffered, defer: false)
+    let field = CommandPaletteNSTextField()
+    window.contentView = NSView(frame: window.frame)
+    window.contentView?.addSubview(field)
+    field.requestInitialFocus()
+    field.requestFocus()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    XCTAssertEqual(window.firstResponderRequests, 1)
+  }
+
+  func testQueuedFocusDoesNotReplaceNewerResponder() {
+    let window = TrackingWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 200, height: 44),
+      styleMask: [], backing: .buffered, defer: false)
+    let field = CommandPaletteNSTextField()
+    window.contentView = NSView(frame: window.frame)
+    window.contentView?.addSubview(field)
+    field.requestFocus()
+    _ = window.makeFirstResponder(NSTextField())
+    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    XCTAssertEqual(window.firstResponderRequests, 1)
+  }
+
+  func testDetachedRequestDoesNotReplaceResponderChosenAfterAttachment() {
+    let window = TrackingWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 200, height: 44),
+      styleMask: [], backing: .buffered, defer: false)
+    let field = CommandPaletteNSTextField()
+    field.requestInitialFocus()
+    window.contentView = NSView(frame: window.frame)
+    window.contentView?.addSubview(field)
+    _ = window.makeFirstResponder(NSTextField())
+    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    XCTAssertEqual(window.firstResponderRequests, 1)
+  }
+
+  func testDetachedRequestAcquiresFocusAfterAttachment() {
+    let window = TrackingWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 200, height: 44),
+      styleMask: [], backing: .buffered, defer: false)
+    let field = CommandPaletteNSTextField()
+    field.requestInitialFocus()
+    window.contentView = NSView(frame: window.frame)
+    window.contentView?.addSubview(field)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    XCTAssertEqual(window.firstResponderRequests, 1)
   }
 
   func testSearchFieldRecordsAcceptedAndRejectedFirstResponderRequests() throws {

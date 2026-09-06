@@ -76,21 +76,22 @@ final class BrowserRuntimeCoordinator {
   }
 
   func attemptPendingWebViewFocus(
-    for paneID: PaneContentID,
-    isKeyboardFocusedBrowserPane: Bool
+    for paneID: PaneContentID
   ) -> BrowserWebViewFocusOutcome? {
-    guard pendingWebViewFocusRequests.contains(paneID), isKeyboardFocusedBrowserPane else {
+    guard pendingWebViewFocusRequests.contains(paneID) else {
       return nil
     }
-    guard !browserRuntimeFocusWouldStealBrowserAddressTextInput() else {
+    guard !browserRuntimeFocusWouldStealBrowserAddressTextInput(paneID: paneID) else {
       return nil
     }
     guard let handle = browserRuntimeStore.handle(for: paneID) else {
       return nil
     }
+    guard pendingWebViewFocusRequests.isCurrent(paneID, window: handle.webView.hostView.window)
+    else { return nil }
     let outcome = handle.webView.focus()
     if outcome == .focused {
-      pendingWebViewFocusRequests.remove(paneID)
+      pendingWebViewFocusRequests.didRealize(paneID, window: handle.webView.hostView.window)
     }
     return outcome
   }

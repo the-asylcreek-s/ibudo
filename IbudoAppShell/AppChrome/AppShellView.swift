@@ -459,21 +459,16 @@ struct AppShellView: View {
   }
 
   private var shell: some View {
-    Group {
-      if isRightSidebarPresented {
-        AppShellRightSidebarSplitView(
-          minimumSidebarWidth: rightSidebarSizing.minimumWidth,
-          idealSidebarWidth: rightSidebarSizing.idealWidth,
-          maximumSidebarWidth: rightSidebarSizing.maximumWidth,
-          controller: rightSidebarSplitController
-        ) {
-          leadingShellContent
-        } sidebar: {
-          rightSidebarColumn
-        }
-      } else {
-        leadingShellContent
-      }
+    AppShellRightSidebarSplitView(
+      minimumSidebarWidth: rightSidebarSizing.minimumWidth,
+      idealSidebarWidth: rightSidebarSizing.idealWidth,
+      maximumSidebarWidth: rightSidebarSizing.maximumWidth,
+      controller: rightSidebarSplitController,
+      isSidebarPresented: isRightSidebarPresented
+    ) {
+      leadingShellContent
+    } sidebar: {
+      rightSidebarColumn
     }
     .foregroundStyle(IbudoTheme.foreground)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -931,7 +926,9 @@ struct AppShellView: View {
       if let openedContext {
         rightSidebarFocusRestorer.restorePaneFocusAfterSidebarClose(
           openedContext: openedContext,
-          currentContext: currentContext
+          currentContext: currentContext,
+          commandPaletteIsOpen: commandPaletteController?.isOpen == true,
+          preserveCurrentResponder: rightSidebarSplitController.leadingContentOwnsKeyboardFocus
         )
       }
     }

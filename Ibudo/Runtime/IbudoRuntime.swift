@@ -356,8 +356,7 @@ extension IbudoRuntime {
 
   func attemptPendingBrowserWebViewFocus(for paneID: PaneContentID) -> BrowserWebViewFocusOutcome? {
     browserRuntimeCoordinator.attemptPendingWebViewFocus(
-      for: paneID,
-      isKeyboardFocusedBrowserPane: isKeyboardFocusedBrowserPane(paneID)
+      for: paneID
     )
   }
 

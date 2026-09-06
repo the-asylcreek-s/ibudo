@@ -138,6 +138,7 @@ public protocol BrowserWebView: AnyObject {
   var liveNavigationState: BrowserWebViewNavigationState { get }
   func load(_ url: URL)
   func focus() -> BrowserWebViewFocusOutcome
+  func restoreFocus(to responder: NSResponder) -> BrowserWebViewFocusOutcome
   func goBack()
   func goForward()
   func reload()
@@ -147,6 +148,11 @@ public protocol BrowserWebView: AnyObject {
 }
 
 extension BrowserWebView {
+  public func restoreFocus(to responder: NSResponder) -> BrowserWebViewFocusOutcome {
+    guard responder === hostView else { return .focusRejected }
+    return focus()
+  }
+
   public func setAllowsImplicitFocus(_: Bool) {}
 }
 
@@ -250,6 +256,12 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
       return .focusRejected
     }
     return .focused
+  }
+
+  func restoreFocus(to responder: NSResponder) -> BrowserWebViewFocusOutcome {
+    guard let window = webView.window else { return .webViewNotInWindow }
+    return webView.performAuthorizedFocus(in: window, restoring: responder)
+      ? .focused : .focusRejected
   }
 
   func goBack() {
@@ -515,10 +527,21 @@ final class FocusManagedWKWebView: WKWebView {
     captureProtectedResponder()
   }
 
-  func performAuthorizedFocus(in window: NSWindow) -> Bool {
+  func performAuthorizedFocus(in window: NSWindow, restoring responder: NSResponder? = nil) -> Bool
+  {
+    let target = responder ?? self
+    guard let view = target as? NSView, view.window === window,
+      view === self || view.isDescendant(of: self)
+    else { return false }
     isAuthorizedFocus = true
     defer { isAuthorizedFocus = false }
-    return window.makeFirstResponder(self)
+    guard window.makeFirstResponder(target) else { return false }
+    let restored =
+      window.firstResponder === target
+      || (target as? NSControl)?.currentEditor() === window.firstResponder
+        && window.firstResponder != nil
+    if restored { allowsImplicitFocus = true }
+    return restored
   }
 
   private func captureProtectedResponder() {
@@ -593,10 +616,12 @@ public final class BrowserRuntimeHandle {
     guard let currentURL = webView.liveNavigationState.currentURL else {
       return false
     }
-    guard case .embeddedLoad = BrowserURLPolicy.resolve(
-      currentURL.absoluteString,
-      isEmptyNewPane: currentURL.absoluteString == "about:blank"
-    ) else {
+    guard
+      case .embeddedLoad = BrowserURLPolicy.resolve(
+        currentURL.absoluteString,
+        isEmptyNewPane: currentURL.absoluteString == "about:blank"
+      )
+    else {
       return false
     }
     return true

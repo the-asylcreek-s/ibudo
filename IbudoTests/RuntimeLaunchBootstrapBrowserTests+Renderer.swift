@@ -22,6 +22,15 @@ extension RuntimeLaunchBootstrapBrowserTests {
       let pane = try prepareBrowserPane(in: runtime)
       let handle = try XCTUnwrap(runtime.browserRuntimeStore.handle(for: pane.id))
       let webView = try XCTUnwrap(factory.webViews.first)
+      let window = NSWindow()
+      window.isReleasedWhenClosed = false
+      defer { window.close() }
+      window.contentView = webView.hostView
+      runtime.focusTransitionCoordinator.bindMainWindow(window)
+      _ = runtime.focusPaneKeyboardOwner(
+        pane.id, tabID: runtime.workspaceTabStore.selectedTabID,
+        context: runtime.currentActionContext(focusedWindowID: String(window.windowNumber)),
+        reason: .paneFocusAction)
       let terminal = try XCTUnwrap(
         runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind.isTerminalLike })
       if !startsFocused {
@@ -39,7 +48,7 @@ extension RuntimeLaunchBootstrapBrowserTests {
 
       let result = runtime.actionDispatcher.dispatch(
         targetedOpenURL("https://example.com", pane: pane, runtime: runtime),
-        context: runtime.currentActionContext())
+        context: runtime.currentActionContext(focusedWindowID: String(window.windowNumber)))
 
       let selectedTab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
       let selectedSlot = try XCTUnwrap(

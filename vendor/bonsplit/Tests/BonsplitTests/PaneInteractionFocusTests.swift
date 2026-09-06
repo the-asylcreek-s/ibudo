@@ -6,6 +6,155 @@ import XCTest
 
 @MainActor
 final class PaneInteractionFocusTests: XCTestCase {
+  func testCancelledScheduledReverificationDoesNotStealFocus() throws {
+    let fixture = try makeFixture()
+    let anchor = PaneInteractionFocusView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+    let coordinator = PaneInteractionFocusBridge.Coordinator()
+    coordinator.attach(to: anchor, controller: fixture.controller, paneID: fixture.paneID)
+    defer { coordinator.detach() }
+    let window = NSWindow(
+      contentRect: anchor.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.contentView?.addSubview(anchor)
+    let editor = NSTextView(frame: anchor.frame)
+    window.contentView?.addSubview(editor)
+    XCTAssertTrue(window.makeFirstResponder(editor))
+    fixture.controller.requestPaneInteractionFocusReverification(
+      fixture.paneID, intendedWindowID: nil, revision: 1)
+    coordinator.scheduleFocusReverification(fixture.controller.paneInteractionFocusReverification)
+
+    fixture.controller.cancelPendingPaneInteractionFocus()
+    anchor.layout()
+
+    XCTAssertTrue(window.firstResponder === editor)
+  }
+
+  func testPendingMouseFocusPreservesClickedNativeEditor() throws {
+    let anchor = PaneInteractionFocusView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+    anchor.focusClaimEnabled = true
+    let window = NSWindow(
+      contentRect: anchor.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.contentView?.addSubview(anchor)
+    let editor = NSTextView(frame: anchor.frame)
+    window.contentView?.addSubview(editor)
+    XCTAssertTrue(window.makeFirstResponder(editor))
+    let coordinator = PaneInteractionFocusBridge.Coordinator()
+    coordinator.view = anchor
+    coordinator.isFocused = true
+    coordinator.focusAnchorClaimPending = true
+    coordinator.clickedView = editor
+
+    coordinator.claimPendingFocusAnchor()
+
+    XCTAssertTrue(window.firstResponder === editor)
+    XCTAssertFalse(coordinator.focusAnchorClaimPending)
+  }
+
+  func testClickedEditorCompletesPendingFocusBeforeKeyboardOwnershipIsPublished() throws {
+    let fixture = try makeFixture()
+    let anchor = PaneInteractionFocusView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+    let window = NSWindow(
+      contentRect: anchor.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.contentView?.addSubview(anchor)
+    let editor = NSTextView(frame: anchor.frame)
+    window.contentView?.addSubview(editor)
+    let coordinator = PaneInteractionFocusBridge.Coordinator()
+    coordinator.attach(to: anchor, controller: fixture.controller, paneID: fixture.paneID)
+    defer { coordinator.detach() }
+    fixture.controller.keyboardFocusedPaneId = nil
+    fixture.controller.requestPaneInteractionFocusReverification(
+      fixture.paneID,
+      intendedWindowID: String(window.windowNumber), revision: 1)
+    coordinator.isFocused = false
+    coordinator.mouseFocusRequest = fixture.controller.paneInteractionFocusReverification
+    coordinator.focusAnchorClaimPending = true
+    coordinator.clickedView = editor
+    var completedPane: PaneID?
+    fixture.controller.onPaneInteractionFocusRealized = { paneID, _ in completedPane = paneID }
+    XCTAssertTrue(window.makeFirstResponder(editor))
+
+    coordinator.claimPendingFocusAnchor()
+
+    XCTAssertEqual(completedPane, fixture.paneID)
+    XCTAssertTrue(
+      fixture.controller.isPaneInteractionFocusRealized(
+        fixture.paneID,
+        intendedWindowID: String(window.windowNumber)))
+    XCTAssertTrue(window.firstResponder === editor)
+    XCTAssertFalse(coordinator.focusAnchorClaimPending)
+  }
+
+  func testCancelledMouseCompletionDoesNotPublishClickedEditorOwnership() throws {
+    let fixture = try makeFixture()
+    let anchor = PaneInteractionFocusView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+    let window = NSWindow(
+      contentRect: anchor.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.contentView?.addSubview(anchor)
+    let editor = NSTextView(frame: anchor.frame)
+    window.contentView?.addSubview(editor)
+    let coordinator = PaneInteractionFocusBridge.Coordinator()
+    coordinator.attach(to: anchor, controller: fixture.controller, paneID: fixture.paneID)
+    defer { coordinator.detach() }
+    fixture.controller.requestPaneInteractionFocusReverification(
+      fixture.paneID,
+      intendedWindowID: String(window.windowNumber), revision: 1)
+    coordinator.mouseFocusRequest = fixture.controller.paneInteractionFocusReverification
+    coordinator.focusAnchorClaimPending = true
+    coordinator.clickedView = editor
+    var completionCount = 0
+    fixture.controller.onPaneInteractionFocusRealized = { _, _ in completionCount += 1 }
+    XCTAssertTrue(window.makeFirstResponder(editor))
+    fixture.controller.cancelPendingPaneInteractionFocus()
+
+    coordinator.claimPendingFocusAnchor()
+
+    XCTAssertEqual(completionCount, 0)
+    XCTAssertTrue(window.firstResponder === editor)
+    XCTAssertFalse(coordinator.focusAnchorClaimPending)
+  }
+
+  func testHiddenAnchorCannotRealizeFocus() {
+    let anchor = PaneInteractionFocusView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+    let window = NSWindow(
+      contentRect: anchor.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.contentView?.addSubview(anchor)
+    anchor.isHidden = true
+
+    XCTAssertNil(anchor.realizeFocus(intendedWindowID: nil))
+    XCTAssertFalse(window.firstResponder === anchor)
+  }
+
+  func testHiddenFocusedAnchorIsNotReportedAsRealized() {
+    let anchor = PaneInteractionFocusView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+    let window = NSWindow(
+      contentRect: anchor.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.contentView?.addSubview(anchor)
+    XCTAssertNotNil(anchor.realizeFocus(intendedWindowID: nil))
+    anchor.isHidden = true
+
+    XCTAssertNil(anchor.realizedWindowID(intendedWindowID: nil))
+  }
+
+  func testReplacingRequestDoesNotFocusOldPaneWhenItAttaches() throws {
+    let fixture = try makeFixture()
+    let newerPaneID = PaneID()
+    fixture.controller.requestPaneInteractionFocusReverification(
+      fixture.paneID, intendedWindowID: nil, revision: 1)
+    fixture.controller.requestPaneInteractionFocusReverification(
+      newerPaneID, intendedWindowID: nil, revision: 2)
+    var oldPaneRealizations = 0
+
+    fixture.controller.bindPaneInteractionFocusAnchor(
+      .init(
+        id: UUID(),
+        realize: { _ in
+          oldPaneRealizations += 1
+          return "window"
+        },
+        realizedWindowID: { _ in nil }), to: fixture.paneID)
+
+    XCTAssertEqual(oldPaneRealizations, 0)
+  }
+
   func testSamePaneFileSelectionReleasesExistingResponder() throws {
     let fixture = try makeFixture()
     let mounted = try mount(fixture.controller)

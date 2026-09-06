@@ -8,9 +8,15 @@ struct AppShellRightSidebarFocusRestorer {
 
   func restorePaneFocusAfterSidebarClose(
     openedContext: ActionContextSnapshot,
-    currentContext: ActionContextSnapshot
+    currentContext: ActionContextSnapshot,
+    commandPaletteIsOpen: Bool = false,
+    preserveCurrentResponder: Bool = false
   ) {
     guard
+      !currentContext.composerFocused,
+      !preserveCurrentResponder,
+      !commandPaletteIsOpen,
+      currentContext.modalState == nil,
       let openedTabID = openedContext.workspaceTab?.id,
       let currentTabID = currentContext.workspaceTab?.id,
       openedTabID == currentTabID,

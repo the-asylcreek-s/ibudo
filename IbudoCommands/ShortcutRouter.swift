@@ -252,12 +252,17 @@ public struct ShortcutRouter: Sendable {
       return .appKitPassthrough
     }
 
-    if context.composerFocused && Self.composerHandledShortcuts.contains(event.shortcut) {
-      return .handled(.composer)
-    }
-
     if context.firstResponderHasMarkedText {
       return .nativeInputPassthrough
+    }
+
+    if context.composerFocused {
+      if event.shortcut == Shortcut("cmd-return") {
+        return .dispatch(ActionRequest(id: "composer.send"), context.actionContext)
+      }
+      if event.shortcut == Shortcut(ShortcutKeyName.escape) {
+        return .nativeInputPassthrough
+      }
     }
 
     if context.nativeTextInputFocused && Self.nativeInputOwns(event) {
@@ -290,7 +295,7 @@ public struct ShortcutRouter: Sendable {
     preLeaderDecision: ShortcutRouteDecision,
     session: inout LeaderRoutingSession
   ) -> ShortcutRouteResult {
-    if context.firstResponderHasMarkedText || context.nativeTextInputFocused {
+    if context.firstResponderHasMarkedText || (context.nativeTextInputFocused && !context.composerFocused) {
       session.clearPending()
       return ShortcutRouteResult(
         decision: .nativeInputPassthrough,
@@ -298,10 +303,10 @@ public struct ShortcutRouter: Sendable {
       )
     }
 
-    if context.composerFocused && event.isTextInput {
+    if context.composerFocused {
       session.clearPending()
       return ShortcutRouteResult(
-        decision: .appKitPassthrough,
+        decision: preLeaderDecision,
         effects: [.cancelLeaderTimeout]
       )
     }
@@ -423,11 +428,6 @@ public struct ShortcutRouter: Sendable {
     }
     return sequences
   }
-
-  private static let composerHandledShortcuts: Set<Shortcut> = [
-    Shortcut("cmd-return"),
-    Shortcut(ShortcutKeyName.escape),
-  ]
 
   private static let commandPaletteHandledShortcuts: Set<Shortcut> = [
     Shortcut("cmd-k"),

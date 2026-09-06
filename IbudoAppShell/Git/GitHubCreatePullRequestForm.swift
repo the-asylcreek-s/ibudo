@@ -326,19 +326,23 @@ public final class GitHubCreatePullRequestFormState {
 }
 
 public struct GitHubCreatePullRequestFormView: View {
-  private enum FocusField: Hashable {
-    case title
-    case description
-    case reviewers
-    case assignees
-    case labels
-    case draft
-    case submit
-    case cancel
+  private enum FocusField: String, Hashable {
+    case head = "github-create-head"
+    case base = "github-create-base"
+    case remote = "github-create-remote"
+    case title = "github-create-title"
+    case description = "github-create-body"
+    case reviewers = "github-create-reviewers"
+    case assignees = "github-create-assignees"
+    case labels = "github-create-labels"
+    case draft = "github-create-draft"
+    case submit = "github-create-submit"
+    case cancel = "github-modal-cancel"
   }
 
   @Bindable private var state: GitHubCreatePullRequestFormState
-  @FocusState private var focusedField: FocusField?
+  @State private var focusedField: FocusField?
+  @FocusState private var swiftUIFocusedField: FocusField?
   @State private var tabFocusMonitor = GitHubCreatePullRequestTabFocusMonitor()
   private let changed: @MainActor () -> Void
   private let selectionChanged: @MainActor () -> Void
@@ -383,11 +387,21 @@ public struct GitHubCreatePullRequestFormView: View {
       WindowGlassBackground()
         .ignoresSafeArea()
     }
+    .background(WindowAccessor { tabFocusMonitor.window = $0 })
     .onAppear {
       requestTitleFocus()
-      tabFocusMonitor.start()
+      tabFocusMonitor.start { identifier, backward in
+        guard
+          let field = FocusField(rawValue: identifier) ?? (identifier.isEmpty ? focusedField : nil)
+        else { return false }
+        moveFocus(from: field, backward: backward)
+        return true
+      }
     }
     .task { await loadDefaultLabel() }
+    .onChange(of: swiftUIFocusedField) { _, field in
+      if let field { focusedField = field }
+    }
     .onChange(of: state.titleFocusRequest) { _, _ in requestTitleFocus() }
     .onChange(of: state.title) { _, _ in changed() }
     .onChange(of: state.body) { _, _ in changed() }
@@ -400,7 +414,7 @@ public struct GitHubCreatePullRequestFormView: View {
     .onDisappear {
       tabFocusMonitor.stop()
     }
-    .onKeyPress(.tab, phases: .down) { press in
+    .onKeyPress(keys: [.tab, KeyEquivalent("\u{19}")], phases: .down) { press in
       guard press.modifiers.isEmpty || press.modifiers == .shift else { return .ignored }
       moveFocus(backward: press.modifiers.contains(.shift))
       return .handled
@@ -435,6 +449,9 @@ public struct GitHubCreatePullRequestFormView: View {
         }
         .labelsHidden()
         .frame(minWidth: 100, maxWidth: 160)
+        .focusable()
+        .focused($swiftUIFocusedField, equals: .head)
+        .onKeyPress(keys: [.space, .downArrow], phases: .down) { activate(.head, press: $0) }
         .accessibilityIdentifier("github-create-head")
 
         Image(systemName: "arrow.right")
@@ -451,11 +468,13 @@ public struct GitHubCreatePullRequestFormView: View {
         }
         .labelsHidden()
         .frame(minWidth: 100, maxWidth: 160)
+        .focusable()
+        .focused($swiftUIFocusedField, equals: .base)
+        .onKeyPress(keys: [.space, .downArrow], phases: .down) { activate(.base, press: $0) }
         .accessibilityIdentifier("github-create-base")
       }
     }
     .padding(AppChromeStyle.innerPadding)
-    .accessibilityIdentifier("github-create-context")
   }
 
   private var form: some View {
@@ -464,14 +483,14 @@ public struct GitHubCreatePullRequestFormView: View {
         fieldLabel("Title")
         TextField("Add a title", text: $state.title)
           .textFieldStyle(.roundedBorder)
-          .focused($focusedField, equals: .title)
+          .focused($swiftUIFocusedField, equals: .title)
           .accessibilityIdentifier("github-create-title")
 
         fieldLabel("Description")
         TextField("Add a description", text: $state.body, axis: .vertical)
           .textFieldStyle(.roundedBorder)
           .lineLimit(10...14)
-          .focused($focusedField, equals: .description)
+          .focused($swiftUIFocusedField, equals: .description)
           .accessibilityIdentifier("github-create-body")
       }
       .frame(width: 400)
@@ -498,7 +517,9 @@ public struct GitHubCreatePullRequestFormView: View {
     HStack(spacing: 10) {
       Toggle("Draft", isOn: $state.draft)
         .toggleStyle(.checkbox)
-        .focused($focusedField, equals: .draft)
+        .focusable()
+        .focused($swiftUIFocusedField, equals: .draft)
+        .onKeyPress(.space, phases: .down) { activate(.draft, press: $0) }
         .disabled(state.isPending)
         .accessibilityIdentifier("github-create-draft")
 
@@ -516,6 +537,9 @@ public struct GitHubCreatePullRequestFormView: View {
         }
         .frame(width: 190)
         .disabled(state.isPending)
+        .focusable()
+        .focused($swiftUIFocusedField, equals: .remote)
+        .onKeyPress(keys: [.space, .downArrow], phases: .down) { activate(.remote, press: $0) }
         .accessibilityIdentifier("github-create-remote")
       }
 
@@ -523,14 +547,18 @@ public struct GitHubCreatePullRequestFormView: View {
 
       Button("Cancel", action: cancel)
         .keyboardShortcut(.cancelAction)
-        .focused($focusedField, equals: .cancel)
+        .focusable()
+        .focused($swiftUIFocusedField, equals: .cancel)
+        .onKeyPress(.space, phases: .down) { activate(.cancel, press: $0) }
         .disabled(state.isPending)
         .accessibilityIdentifier("github-modal-cancel")
 
       Button(state.submitTitle, action: submit)
         .buttonStyle(.borderedProminent)
         .keyboardShortcut(.defaultAction)
-        .focused($focusedField, equals: .submit)
+        .focusable()
+        .focused($swiftUIFocusedField, equals: .submit)
+        .onKeyPress(.space, phases: .down) { activate(.submit, press: $0) }
         .disabled(state.isPending || !state.canSubmit)
         .accessibilityIdentifier("github-create-submit")
     }
@@ -569,19 +597,20 @@ public struct GitHubCreatePullRequestFormView: View {
           get: { focusedField == .reviewers },
           set: { shouldFocus in
             if shouldFocus {
-              focusedField = .reviewers
+              focus(.reviewers)
             } else if focusedField == .reviewers {
               focusedField = nil
             }
           }),
         prompt: "Search reviewers…",
         accessibilityLabel: "Reviewers",
+        accessibilityIdentifier: "github-create-reviewers-search",
         displayName: \.displayName,
         search: { query in
           try await searchMetadata(.reviewer, query)
         },
         onSelectionChange: { _ in changed() },
-        onMoveFocus: moveFocus)
+        onMoveFocus: { moveFocus(from: .reviewers, backward: $0) })
     }
   }
 
@@ -594,19 +623,20 @@ public struct GitHubCreatePullRequestFormView: View {
           get: { focusedField == .assignees },
           set: { shouldFocus in
             if shouldFocus {
-              focusedField = .assignees
+              focus(.assignees)
             } else if focusedField == .assignees {
               focusedField = nil
             }
           }),
         prompt: "Search assignees…",
         accessibilityLabel: "Assignees",
+        accessibilityIdentifier: "github-create-assignees-search",
         displayName: \.displayName,
         search: { query in
           try await searchMetadata(.assignee, query)
         },
         onSelectionChange: { _ in changed() },
-        onMoveFocus: moveFocus)
+        onMoveFocus: { moveFocus(from: .assignees, backward: $0) })
     }
   }
 
@@ -619,26 +649,27 @@ public struct GitHubCreatePullRequestFormView: View {
           get: { focusedField == .labels },
           set: { shouldFocus in
             if shouldFocus {
-              focusedField = .labels
+              focus(.labels)
             } else if focusedField == .labels {
               focusedField = nil
             }
           }),
         prompt: "Search labels…",
         accessibilityLabel: "Labels",
+        accessibilityIdentifier: "github-create-labels-search",
         displayName: \.displayName,
         search: { query in
           try await searchMetadata(.label, query)
         },
         onSelectionChange: { _ in changed() },
-        onMoveFocus: moveFocus)
+        onMoveFocus: { moveFocus(from: .labels, backward: $0) })
     }
   }
 
   private func requestTitleFocus() {
     Task { @MainActor in
       await Task.yield()
-      focusedField = .title
+      focus(.title)
     }
   }
 
@@ -649,22 +680,59 @@ public struct GitHubCreatePullRequestFormView: View {
   }
 
   private func moveFocus(backward: Bool) {
+    moveFocus(from: focusedField, backward: backward)
+  }
+
+  private func moveFocus(from source: FocusField?, backward: Bool) {
     let fields = focusOrder.filter(isFocusable)
     guard !fields.isEmpty else { return }
-    guard let focusedField, let index = fields.firstIndex(of: focusedField) else {
-      self.focusedField = backward ? fields.last : fields.first
+    guard let source, let index = fields.firstIndex(of: source) else {
+      focus(backward ? fields.last : fields.first)
       return
     }
     let offset = backward ? fields.count - 1 : 1
-    self.focusedField = fields[(index + offset) % fields.count]
+    focus(fields[(index + offset) % fields.count])
+  }
+
+  private func focus(_ field: FocusField?) {
+    focusedField = field
+    switch field {
+    case .reviewers, .assignees, .labels:
+      swiftUIFocusedField = nil
+    default:
+      swiftUIFocusedField = field
+    }
+  }
+
+  private func activate(_ field: FocusField, press: KeyPress) -> KeyPress.Result {
+    guard press.modifiers.isEmpty, isFocusable(field) else { return .ignored }
+    switch field {
+    case .head, .base, .remote:
+      return GitHubCreatePullRequestTabFocusMonitor.activatePicker(
+        identifier: field.rawValue, in: NSApp.keyWindow) ? .handled : .ignored
+    case .draft:
+      state.draft.toggle()
+    case .cancel:
+      cancel()
+    case .submit:
+      submit()
+    default:
+      return .ignored
+    }
+    return .handled
   }
 
   private var focusOrder: [FocusField] {
-    [.title, .description, .reviewers, .assignees, .labels, .draft, .submit, .cancel]
+    [
+      .head, .base, .title, .description, .reviewers, .assignees, .labels, .draft, .remote, .cancel,
+      .submit,
+    ]
   }
 
   private func isFocusable(_ field: FocusField) -> Bool {
+    if field == .head || field == .base { return true }
     guard !state.isPending else { return false }
+    if field == .remote { return state.showsRemotePicker }
     return field != .submit || state.canSubmit
   }
 }
@@ -672,41 +740,70 @@ public struct GitHubCreatePullRequestFormView: View {
 @MainActor
 final class GitHubCreatePullRequestTabFocusMonitor {
   private var monitor: Any?
+  weak var window: NSWindow?
 
-  func start() {
+  var onMoveFocus: (String, Bool) -> Bool = { _, _ in false }
+
+  func start(onMoveFocus: @escaping (String, Bool) -> Bool) {
     stop()
-    monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-      guard event.keyCode == 48 else { return event }
-      let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-      guard
-        let editor = event.window?.firstResponder as? NSTextView,
-        let field = editor.delegate as? NSTextField,
-        let contentView = event.window?.contentView
-      else {
-        return event
-      }
-
-      if modifiers.isEmpty, field.placeholderString == "Search assignees…" {
-        guard let window = event.window else { return event }
-        return self.focusLabels(in: window) ? nil : event
-      }
-      if field.placeholderString == "Search labels…" {
-        if modifiers == .shift {
-          return self.focus(self.assigneesField(in: contentView), for: event) ? nil : event
-        }
-      }
-      return event
+    self.onMoveFocus = onMoveFocus
+    monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      guard let self else { return event }
+      return self.handle(event)
     }
   }
 
+  func handle(_ event: NSEvent) -> NSEvent? {
+    guard event.keyCode == 48, let window, event.window === window else { return event }
+    let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+    let editor = window.firstResponder as? NSTextView
+    guard modifiers.isEmpty || modifiers == .shift, editor?.hasMarkedText() != true else {
+      return event
+    }
+    var source = (editor?.delegate as? NSView) ?? (window.firstResponder as? NSView)
+    while let view = source {
+      let identifier = view.identifier?.rawValue ?? view.accessibilityIdentifier()
+      let fieldIdentifier =
+        identifier.hasSuffix("-search")
+        ? String(identifier.dropLast("-search".count)) : identifier
+      if !fieldIdentifier.isEmpty, onMoveFocus(fieldIdentifier, modifiers == .shift) { return nil }
+      source = view.superview
+    }
+    return onMoveFocus("", modifiers == .shift) ? nil : event
+  }
+
   func stop() {
+    onMoveFocus = { _, _ in false }
     guard let monitor else { return }
     NSEvent.removeMonitor(monitor)
     self.monitor = nil
   }
 
+  static func activatePicker(identifier: String, in window: NSWindow?) -> Bool {
+    guard let content = window?.contentView else { return false }
+    return pressAccessibilityElement(in: content, identifier: identifier, depth: 0)
+  }
+
+  private static func pressAccessibilityElement(
+    in element: Any, identifier: String, depth: Int
+  ) -> Bool {
+    guard depth < 20, let element = element as? any NSAccessibilityProtocol else { return false }
+    if element.accessibilityIdentifier() == identifier, element.isAccessibilityEnabled() {
+      if let picker = element as? NSPopUpButton, picker.isEnabled {
+        picker.performClick(nil)
+        return true
+      }
+      if element.accessibilityPerformPress() { return true }
+    }
+    let children = (element.accessibilityChildren() ?? []) + ((element as? NSView)?.subviews ?? [])
+    return children.contains {
+      pressAccessibilityElement(in: $0, identifier: identifier, depth: depth + 1)
+    }
+  }
+
   private func labelsField(in view: NSView) -> NSTextField? {
-    if let field = view as? NSTextField, field.accessibilityLabel() == "Labels" {
+    if let field = view as? NSTextField, field.identifier?.rawValue == "github-create-labels-search"
+    {
       return field
     }
     return view.subviews.lazy.compactMap(labelsField).first
@@ -715,18 +812,6 @@ final class GitHubCreatePullRequestTabFocusMonitor {
   func focusLabels(in window: NSWindow) -> Bool {
     guard let contentView = window.contentView else { return false }
     return focus(labelsField(in: contentView), in: window)
-  }
-
-  private func assigneesField(in view: NSView) -> NSTextField? {
-    if let field = view as? NSTextField, field.placeholderString == "Search assignees…" {
-      return field
-    }
-    return view.subviews.lazy.compactMap(assigneesField).first
-  }
-
-  private func focus(_ field: NSTextField?, for event: NSEvent) -> Bool {
-    guard let field else { return false }
-    return event.window?.makeFirstResponder(field) == true
   }
 
   private func focus(_ field: NSTextField?, in window: NSWindow) -> Bool {
