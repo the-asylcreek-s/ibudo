@@ -591,7 +591,8 @@ public actor DiffRendererBridge {
     case .requestFileDiff: true
     case .invokeFileAction: capabilities.fileAction
     case .discardHunk: capabilities.discardHunk
-    case .requestCommentChip: capabilities.commentChip
+    case .requestCommentChip, .updateCommentChip, .removeCommentChip: capabilities.commentChip
+    case .setCommentEditorFocus: true
     case .refreshChangesPane, .selectChangesPaneSourceMode,
       .setChangesPaneFileRailVisibility, .retryChangesPane:
       true

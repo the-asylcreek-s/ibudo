@@ -40,7 +40,9 @@ enum ChangesPaneProjectionBuilder {
     canRefresh: Bool,
     canRetry: Bool,
     pendingOperation: GitChangesPendingFileOperation?,
-    failure: ChangesPaneInlineFailure?
+    failure: ChangesPaneInlineFailure?,
+    comments: [DiffCommentProjection] = [],
+    commentMutationResult: DiffCommentMutationResult? = nil
   ) -> DiffDocument {
     let contentState: DiffRendererContentState =
       document.fileRail?.rows.contains { $0.contentState == .stale } == true
@@ -73,7 +75,8 @@ enum ChangesPaneProjectionBuilder {
       failure: failure.map {
         ChangesPaneFailureProjection(message: $0.message, diagnosticCode: $0.diagnosticCode)
       },
-      restoreValues: context.rendererRestoreState.values)
+      restoreValues: context.rendererRestoreState.values,
+      comments: comments, commentMutationResult: commentMutationResult)
     return DiffDocument(
       documentID: document.documentID,
       sourceKey: document.sourceKey,
@@ -81,7 +84,11 @@ enum ChangesPaneProjectionBuilder {
       files: document.files,
       summary: document.summary,
       renderPolicy: document.renderPolicy,
-      capabilities: document.capabilities,
+      capabilities: DiffRendererCapabilities(
+        navigation: document.capabilities.navigation, copy: document.capabilities.copy,
+        fileAction: document.capabilities.fileAction,
+        discardHunk: document.capabilities.discardHunk,
+        commentChip: document.capabilities.commentChip && phase == .ready),
       fileRail: document.fileRail,
       changesPane: projection)
   }

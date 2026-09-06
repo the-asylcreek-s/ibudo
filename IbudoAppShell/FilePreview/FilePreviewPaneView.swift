@@ -432,7 +432,7 @@ public struct FilePreviewPaneView: View {
       return []
     }
     return composerProjection?.composerDraft.sourceComments.filter {
-      $0.location.matchesSameLocalFile(location)
+      $0.diffSide == nil && $0.location.matchesSameLocalFile(location)
     } ?? []
   }
 

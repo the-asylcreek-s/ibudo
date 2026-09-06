@@ -427,6 +427,7 @@ targets:
           - RuntimeLaunchBootstrapGitSSHPrivacyTests.swift
           - RuntimeLaunchBootstrapCapturedChangesPaneTests.swift
           - RuntimeLaunchBootstrapChangesPaneTestSupport.swift
+          - ChangesPaneDiffCommentRuntimeTests.swift
           - RuntimeLaunchBootstrapChangesPaneTests.swift
           - RuntimeLaunchBootstrapChangesPaneTests+Diagnostics.swift
           - RuntimeLaunchBootstrapChangesPaneTests+Loading.swift
@@ -787,6 +788,7 @@ targets:
       - IbudoTests/GitHubRuntimePersistenceCompositionTests.swift
       - IbudoTests/RuntimeLaunchBootstrapCapturedChangesPaneTests.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTestSupport.swift
+      - IbudoTests/ChangesPaneDiffCommentRuntimeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Diagnostics.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Loading.swift

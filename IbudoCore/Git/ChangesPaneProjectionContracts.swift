@@ -80,6 +80,8 @@ public struct ChangesPaneProjection: Sendable, Codable, Equatable {
   public let pendingOperation: ChangesPanePendingOperationProjection?
   public let failure: ChangesPaneFailureProjection?
   public let restoreValues: [String: String]
+  public let comments: [DiffCommentProjection]
+  public let commentMutationResult: DiffCommentMutationResult?
 
   public init(
     protocolVersion: ChangesPaneProjectionProtocolVersion,
@@ -99,7 +101,9 @@ public struct ChangesPaneProjection: Sendable, Codable, Equatable {
     capabilities: ChangesPaneProjectionCapabilities,
     pendingOperation: ChangesPanePendingOperationProjection?,
     failure: ChangesPaneFailureProjection?,
-    restoreValues: [String: String]
+    restoreValues: [String: String],
+    comments: [DiffCommentProjection] = [],
+    commentMutationResult: DiffCommentMutationResult? = nil
   ) {
     self.protocolVersion = protocolVersion
     self.paneContentID = paneContentID
@@ -119,5 +123,45 @@ public struct ChangesPaneProjection: Sendable, Codable, Equatable {
     self.pendingOperation = pendingOperation
     self.failure = failure
     self.restoreValues = restoreValues
+    self.comments = comments
+    self.commentMutationResult = commentMutationResult
   }
+  private enum CodingKeys: String, CodingKey {
+    case protocolVersion, paneContentID, repositoryID, repositoryDisplayLabel, revision, requestID,
+      documentID, generation, sourceMode, selectedRelativeFile, phase, contentState, summary,
+      fileRail, capabilities, pendingOperation, failure, restoreValues, comments,
+      commentMutationResult
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(
+      protocolVersion: try container.decode(
+        ChangesPaneProjectionProtocolVersion.self, forKey: .protocolVersion),
+      paneContentID: try container.decode(String.self, forKey: .paneContentID),
+      repositoryID: try container.decode(String.self, forKey: .repositoryID),
+      repositoryDisplayLabel: try container.decode(String.self, forKey: .repositoryDisplayLabel),
+      revision: try container.decode(Int.self, forKey: .revision),
+      requestID: try container.decode(String.self, forKey: .requestID),
+      documentID: try container.decode(String.self, forKey: .documentID),
+      generation: try container.decode(Int.self, forKey: .generation),
+      sourceMode: try container.decode(ChangesPaneDiffMode.self, forKey: .sourceMode),
+      selectedRelativeFile: try container.decodeIfPresent(
+        String.self, forKey: .selectedRelativeFile),
+      phase: try container.decode(ChangesPaneProjectionPhase.self, forKey: .phase),
+      contentState: try container.decode(DiffRendererContentState.self, forKey: .contentState),
+      summary: try container.decode(DiffDocumentSummary.self, forKey: .summary),
+      fileRail: try container.decodeIfPresent(DiffFileRailSnapshot.self, forKey: .fileRail),
+      capabilities: try container.decode(
+        ChangesPaneProjectionCapabilities.self, forKey: .capabilities),
+      pendingOperation: try container.decodeIfPresent(
+        ChangesPanePendingOperationProjection.self, forKey: .pendingOperation),
+      failure: try container.decodeIfPresent(ChangesPaneFailureProjection.self, forKey: .failure),
+      restoreValues: try container.decode([String: String].self, forKey: .restoreValues),
+      comments: try container.decodeIfPresent([DiffCommentProjection].self, forKey: .comments)
+        ?? [],
+      commentMutationResult: try container.decodeIfPresent(
+        DiffCommentMutationResult.self, forKey: .commentMutationResult))
+  }
+
 }

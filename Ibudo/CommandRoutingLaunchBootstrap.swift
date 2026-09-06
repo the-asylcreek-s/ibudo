@@ -75,7 +75,13 @@ private final class TaskLeaderTimeoutScheduler: CommandRoutingLeaderTimeoutSched
   }
 }
 
+@MainActor
+final class DiffCommentKeyboardOwnership {
+  var owns: (NSEvent) -> Bool = { _ in false }
+}
+
 struct CommandRoutingRuntime {
+  let diffCommentKeyboardOwnership: DiffCommentKeyboardOwnership
   private let registry: ActionRegistry
   let shortcutMap: EffectiveShortcutMap
   let router: ShortcutRouter
@@ -102,6 +108,7 @@ struct CommandRoutingRuntime {
     actionObservationSuppressor: ActionObservationSuppressor? = nil,
     sshSecretInsertionAnnouncer: @escaping SSHSecretInsertionAccessibilityAnnouncer = { _ in }
   ) {
+    self.diffCommentKeyboardOwnership = DiffCommentKeyboardOwnership()
     self.registry = registry
     self.shortcutMap = shortcutMap
     self.router = router
@@ -374,6 +381,10 @@ enum CommandRoutingLaunchBootstrap {
     confirmAction: @escaping CommandRoutingConfirmationRequester = { _, _, _ in false },
     postDispatchObserver: ActionPostDispatchObserver? = nil
   ) -> ShortcutRouteDecision {
+    if keyEvent.shortcut == Shortcut("cmd-return"), runtime.diffCommentKeyboardOwnership.owns(event)
+    {
+      return .appKitPassthrough
+    }
     let result = runtime.leaderRoutingState.route(
       router: runtime.router,
       event: keyEvent,

@@ -8,12 +8,18 @@
 	} from './pierre-adapter';
 	import type {
 		DiffRestoreHints,
+		DiffComment,
+		CommentMutationResult,
 		RendererFileSnapshot,
 		RendererRuntimeConfiguration
 	} from './renderer';
 
 	let {
 		files,
+		canComment = false,
+		comments = [],
+		commentScope = '',
+		commentMutationResult = null,
 		diffStyle = 'unified',
 		overflow = 'scroll',
 		retainOnEmpty = false,
@@ -31,6 +37,10 @@
 		createAdapter = (options) => new PierreRendererAdapter(options)
 	}: {
 		files: RendererFileSnapshot[];
+		canComment?: boolean;
+		comments?: DiffComment[];
+		commentScope?: string;
+		commentMutationResult?: CommentMutationResult | null;
 		diffStyle?: 'unified' | 'split';
 		overflow?: 'scroll' | 'wrap';
 		retainOnEmpty?: boolean;
@@ -39,7 +49,7 @@
 		runtimeConfiguration: RendererRuntimeConfiguration;
 		renderRevision?: number;
 		restoreHints?: DiffRestoreHints | null;
-		onEvent?: (type: string, payload?: unknown) => void;
+		onEvent?: (type: string, payload?: unknown) => boolean | void;
 		onAdapterMount?: () => void;
 		onFocus?: () => void;
 		onRelease?: () => void;
@@ -55,11 +65,12 @@
 
 	const mountAdapter = () => {
 		adapter = createAdapter({
+			canComment: () => canComment,
 			poolSize: runtimeConfiguration.workerPoolSize,
 			totalASTLRUCacheSize: runtimeConfiguration.highlightCacheEntries,
 			emit: (type, payload) => {
 				if (type === 'renderFailed') fallback = adapter?.fallback?.text ?? 'Highlighting failed';
-				onEvent(type, payload);
+				return onEvent(type, payload);
 			}
 		});
 		adapter.mount(host);
@@ -119,6 +130,15 @@
 
 	$effect(() => {
 		deliver(files);
+	});
+
+	$effect(() => {
+		adapter?.setCommentScope?.(commentScope);
+		adapter?.setComments?.(comments, commentMutationResult);
+	});
+
+	$effect(() => {
+		adapter?.setCommentEnabled?.(canComment);
 	});
 
 	$effect(() => {

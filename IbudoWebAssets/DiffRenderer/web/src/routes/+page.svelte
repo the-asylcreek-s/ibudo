@@ -186,6 +186,15 @@
 	};
 
 	const rendererEvent = (type: string, payload?: unknown) => {
+		if (
+			[
+				'requestCommentChip',
+				'updateCommentChip',
+				'removeCommentChip',
+				'setCommentEditorFocus'
+			].includes(type)
+		)
+			return controller.requestCommentChip(payload);
 		if (type === 'selectionChanged')
 			controller.setSelection(payload as Parameters<RendererController['setSelection']>[0]);
 		if (type === 'focusedTargetChanged') {
@@ -451,6 +460,12 @@
 			{#if snapshot.runtimeConfiguration}
 				<PierreRenderer
 					files={presentedFiles}
+					comments={snapshot.changesPane?.comments ?? []}
+					commentScope={`${snapshot.documentID}:${snapshot.generation}`}
+					commentMutationResult={snapshot.changesPane?.commentMutationResult ?? null}
+					canComment={snapshot.capabilities.commentChip &&
+						!snapshot.stale &&
+						pane?.phase === 'ready'}
 					{diffStyle}
 					overflow={isDiffWrapping ? 'wrap' : 'scroll'}
 					retainOnEmpty={usesFocusedFilePresentation}

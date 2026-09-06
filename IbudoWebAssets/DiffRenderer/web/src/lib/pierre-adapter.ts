@@ -11,21 +11,26 @@ import {
 import { WorkerPoolManager } from '@pierre/diffs/worker';
 import pierreWorkerURL from '@pierre/diffs/worker/worker.js?worker&url';
 
+import { type CommentAnnotation, DiffComments } from './diff-comments';
 import { ibudoCodeViewOptions } from './pierre-theme';
+import type { CommentMutationResult, DiffComment } from './renderer';
 import {
 	type DiffFile,
 	type DiffFocusedTargetAnchor,
 	type DiffRestoreHints,
 	type DiffSelectionAnchor,
 	mergeDiffFiles,
+	validCommentSelection,
 	validatesUniqueDiffIDs
 } from './renderer';
 
-type PierreFileAnnotation = {
-	kind: 'loading' | 'fallback';
-	message: string;
-	content: string | null;
-};
+type PierreFileAnnotation =
+	| CommentAnnotation
+	| {
+			kind: 'loading' | 'fallback';
+			message: string;
+			content: string | null;
+	  };
 
 export type PierreCodeViewItem = CodeViewItem<PierreFileAnnotation>;
 
@@ -36,7 +41,10 @@ export interface PierreViewPort {
 	setItems(items: readonly PierreCodeViewItem[]): void;
 	setOptions?(options: CodeViewOptions<PierreFileAnnotation>): void;
 	scrollTo(target: CodeViewScrollTarget): void;
-	setSelectedLines(selection: { id: string; range: SelectedLineRange } | null): void;
+	setSelectedLines(
+		selection: { id: string; range: SelectedLineRange } | null,
+		options?: { notify?: boolean }
+	): void;
 	cleanUp(): void;
 }
 
@@ -77,6 +85,7 @@ export interface PoolConfiguration {
 export interface PierreRendererAdapterOptions {
 	poolSize: number;
 	totalASTLRUCacheSize: number;
+	canComment?: () => boolean;
 	createPool?: (configuration: PoolConfiguration) => PoolPort;
 	createView?: (options: CodeViewOptions<PierreFileAnnotation>, pool: PoolPort) => PierreViewPort;
 	emit?: (
@@ -86,9 +95,13 @@ export interface PierreRendererAdapterOptions {
 			| 'selectionChanged'
 			| 'focusedTargetChanged'
 			| 'fileCollapsedChanged'
-			| 'requestFileDiff',
+			| 'requestFileDiff'
+			| 'requestCommentChip'
+			| 'updateCommentChip'
+			| 'removeCommentChip'
+			| 'setCommentEditorFocus',
 		payload?: unknown
-	) => void;
+	) => boolean | void;
 }
 
 export interface PierreRendererPort {
@@ -97,6 +110,9 @@ export interface PierreRendererPort {
 	readonly findHasMore: boolean;
 	mount(host: HTMLElement): void;
 	setDiffStyle?(diffStyle: 'unified' | 'split'): void;
+	setCommentEnabled?(enabled: boolean): void;
+	setCommentScope?(scope: string): void;
+	setComments?(comments: readonly DiffComment[], result?: CommentMutationResult | null): void;
 	setOverflow?(overflow: 'scroll' | 'wrap'): void;
 	append(files: readonly PierreRendererFile[]): boolean;
 	update(files: readonly PierreRendererFile[]): boolean;
@@ -187,7 +203,7 @@ const createDiffFileHeader = (file: PierreFile, collapsed: boolean, onActivate: 
 	return header;
 };
 
-const createFileAnnotation = (annotation: PierreFileAnnotation) => {
+const createFileAnnotation = (annotation: Exclude<PierreFileAnnotation, CommentAnnotation>) => {
 	const content = document.createElement('section');
 	content.className = 'fallback-content';
 	const message = document.createElement('p');
@@ -315,7 +331,9 @@ const emptyFileDiff = (file: DiffFile): FileDiffMetadata => ({
 	additionLines: []
 });
 
-const annotationFor = (file: PierreFile): PierreFileAnnotation | null => {
+const annotationFor = (
+	file: PierreFile
+): Exclude<PierreFileAnnotation, CommentAnnotation> | null => {
 	if (file.loadState === 'loading' && !file.isRevalidating)
 		return { kind: 'loading', message: 'Loading diff…', content: null };
 	const fallbackReason =
@@ -485,7 +503,44 @@ export class PierreRendererAdapter {
 	private itemVersions = new Map<string, number>();
 	private codeViewOptions: CodeViewOptions<PierreFileAnnotation> | null = null;
 
+	private commentScope: string | null = null;
+	setCommentScope(scope: string) {
+		if (this.commentScope === scope) return;
+		this.commentScope = scope;
+		this.comments.clear();
+	}
+	private readonly comments = new DiffComments(
+		(ids) => {
+			for (const file of this.files)
+				if (ids.has(file.fileID)) this.view?.updateItem?.(this.item(file));
+		},
+		(intent) =>
+			this.options.emit?.(
+				intent.type as
+					| 'requestCommentChip'
+					| 'updateCommentChip'
+					| 'removeCommentChip'
+					| 'setCommentEditorFocus',
+				intent
+			),
+		() => {
+			const root = this.host?.querySelector<HTMLElement>('[tabindex]') ?? this.host;
+			if (root) {
+				root.tabIndex = 0;
+				root.focus({ preventScroll: true });
+			}
+		}
+	);
 	constructor(private readonly options: PierreRendererAdapterOptions) {}
+	setComments(comments: readonly DiffComment[], result?: CommentMutationResult | null) {
+		this.comments.sync(comments, result);
+	}
+	private item(file: PierreFile) {
+		const item = itemFor(file, this.nextItemVersion(file.fileID));
+		const annotations = [...(item.annotations ?? []), ...this.comments.annotations(file.fileID)];
+		item.annotations = annotations.length ? annotations : undefined;
+		return item;
+	}
 
 	mount(host: HTMLElement) {
 		this.host = host;
@@ -497,7 +552,7 @@ export class PierreRendererAdapter {
 		if (!validatesUniqueDiffIDs(this.files, files)) return false;
 		this.files.push(...files);
 		this.index.append(files);
-		const items = files.map((file) => itemFor(file, this.nextItemVersion(file.fileID)));
+		const items = files.map((file) => this.item(file));
 		try {
 			this.view?.addItems(items);
 			this.options.emit?.('renderProgress', { completedItems: this.files.length });
@@ -540,12 +595,10 @@ export class PierreRendererAdapter {
 				if (!previousFile) continue;
 				if (JSON.stringify(file) === JSON.stringify(previousFile)) continue;
 				if (canRetainCollapsedItem(previousFile, file)) continue;
-				const item = itemFor(file, this.nextItemVersion(file.fileID));
+				const item = this.item(file);
 				if (this.view?.updateItem?.(item) !== true) return false;
 			}
-			const additions = this.files
-				.slice(previousFiles.length)
-				.map((file) => itemFor(file, this.nextItemVersion(file.fileID)));
+			const additions = this.files.slice(previousFiles.length).map((file) => this.item(file));
 			if (additions.length > 0) this.view?.addItems(additions);
 			this.options.emit?.('renderProgress', { completedItems: this.files.length });
 			return true;
@@ -566,7 +619,7 @@ export class PierreRendererAdapter {
 		this.findQuery = '';
 		this.findCursor = null;
 		this.findHasMore = false;
-		const items = this.files.map((file) => itemFor(file, this.nextItemVersion(file.fileID)));
+		const items = this.files.map((file) => this.item(file));
 		try {
 			this.view?.setItems(items);
 			this.options.emit?.('renderProgress', { completedItems: this.files.length });
@@ -649,7 +702,7 @@ export class PierreRendererAdapter {
 		const fileIndex = this.files.findIndex((file) => file.fileID === fileID);
 		if (fileIndex < 0) return false;
 		const file = { ...this.files[fileIndex], collapsed };
-		const item = itemFor(file, this.nextItemVersion(fileID));
+		const item = this.item(file);
 		if (this.view?.updateItem?.(item) !== true) return false;
 		this.files[fileIndex] = file;
 		return true;
@@ -717,6 +770,7 @@ export class PierreRendererAdapter {
 
 	release() {
 		this.stop();
+		this.comments.clear();
 		this.files = [];
 		this.itemVersions.clear();
 		this.index.clear();
@@ -724,6 +778,12 @@ export class PierreRendererAdapter {
 		this.findQuery = '';
 		this.findCursor = null;
 		this.findHasMore = false;
+	}
+
+	setCommentEnabled(enabled: boolean) {
+		if (!this.codeViewOptions || !this.view?.setOptions) return;
+		this.codeViewOptions = { ...this.codeViewOptions, enableGutterUtility: enabled };
+		this.view.setOptions(this.codeViewOptions);
 	}
 
 	private start() {
@@ -765,6 +825,37 @@ export class PierreRendererAdapter {
 				...ibudoCodeViewOptions,
 				disableErrorHandling: true,
 				enableLineSelection: true,
+				enableGutterUtility: this.options.canComment?.() ?? false,
+				onGutterUtilityClick: (range, context) => {
+					if (!this.active || epoch !== this.epoch || !this.options.canComment?.()) return;
+					const file = this.files.find((file) => file.fileID === context.item.id);
+					const normalized =
+						range.start <= range.end
+							? range
+							: {
+									start: range.end,
+									end: range.start,
+									side: range.endSide ?? range.side,
+									endSide: range.side
+								};
+					const selection = this.index.nativeSelection(context.item.id, normalized);
+					if (
+						!file ||
+						file.isRevalidating ||
+						!selection ||
+						!validCommentSelection(selection, this.files)
+					)
+						return;
+					this.comments.open(
+						{
+							fileID: file.fileID,
+							side: selection.start.side,
+							startLine: normalized.start,
+							endLine: normalized.end
+						},
+						selection
+					);
+				},
 				controlledSelection: true,
 				renderCustomHeader: (_fileDiff, context) => {
 					const file = this.files.find((candidate) => candidate.fileID === context.item.id);
@@ -775,10 +866,16 @@ export class PierreRendererAdapter {
 						this.activateFileHeader(file.fileID);
 					});
 				},
+				onPostRender: () => this.comments.didRender(),
 				renderAnnotation: (annotation) =>
-					annotation.metadata ? createFileAnnotation(annotation.metadata) : undefined,
+					annotation.metadata?.kind === 'comments'
+						? this.comments.render(annotation.metadata.key)
+						: annotation.metadata
+							? createFileAnnotation(annotation.metadata)
+							: undefined,
 				onSelectedLinesChange: (value) => {
 					if (!this.active || epoch !== this.epoch) return;
+					this.view?.setSelectedLines(value, { notify: false });
 					this.selection = value ? this.index.nativeSelection(value.id, value.range) : null;
 					this.options.emit?.('selectionChanged', this.selection);
 				},

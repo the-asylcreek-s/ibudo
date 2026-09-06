@@ -61,7 +61,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
         copy: true,
         fileAction: true,
         discardHunk: false,
-        commentChip: false
+        commentChip: true
       ),
       fileRail: railAndActions.rail
     )
@@ -76,7 +76,9 @@ public final class GitChangesDiffService: @unchecked Sendable {
     )
   }
 
-  public func acquireMetadata(_ request: GitChangesDiffRequest) async throws -> GitChangesDiffSnapshot {
+  public func acquireMetadata(_ request: GitChangesDiffRequest) async throws
+    -> GitChangesDiffSnapshot
+  {
     let statsByPath = try await acquireMetadataStats(request)
     let files = request.workingTree.changedFiles.enumerated().compactMap { index, status in
       metadataFile(
@@ -103,7 +105,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
         copy: true,
         fileAction: true,
         discardHunk: false,
-        commentChip: false
+        commentChip: true
       ),
       fileRail: railAndActions.rail
     )
@@ -122,10 +124,12 @@ public final class GitChangesDiffService: @unchecked Sendable {
     _ request: GitChangesDiffRequest,
     path: RepositoryRelativePath
   ) async throws -> DiffFile {
-    guard let status = request.workingTree.changedFiles.first(where: { changedFile in
-      shouldInclude(changedFile, mode: request.sourceMode)
-        && (changedFile.path == path.rawValue || changedFile.oldPath == path.rawValue)
-    }) else {
+    guard
+      let status = request.workingTree.changedFiles.first(where: { changedFile in
+        shouldInclude(changedFile, mode: request.sourceMode)
+          && (changedFile.path == path.rawValue || changedFile.oldPath == path.rawValue)
+      })
+    else {
       throw GitChangesDiffError.invalidFileRail
     }
 

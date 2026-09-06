@@ -50,6 +50,25 @@ public enum ComposerSourceCommentValidationError: Error, Equatable, Sendable {
   case emptyCommentText
 }
 
+public struct ComposerDiffProvenance: Equatable, Sendable {
+  public let sourceKey: String
+  public let anchor: DiffSelectionAnchor
+  public let selectedTextDigest: String
+  public let lane: DiffLaneIdentity?
+  public let changesContext: ChangesPaneContext?
+
+  public init(
+    sourceKey: String, anchor: DiffSelectionAnchor, selectedTextDigest: String,
+    lane: DiffLaneIdentity? = nil, changesContext: ChangesPaneContext? = nil
+  ) {
+    self.sourceKey = sourceKey
+    self.anchor = anchor
+    self.selectedTextDigest = selectedTextDigest
+    self.lane = lane
+    self.changesContext = changesContext
+  }
+}
+
 public struct ComposerSourceComment: Equatable, Sendable {
   public static let selectedTextUTF8ByteLimit = 65_536
 
@@ -59,13 +78,17 @@ public struct ComposerSourceComment: Equatable, Sendable {
   public let selectedText: String
   public let selectedTextWasTruncated: Bool
   public let commentText: String
+  public let diffSide: DiffLineSide?
+  public let diffProvenance: ComposerDiffProvenance?
 
   public init(
     id: ComposerSourceCommentID,
     location: LocalFileLocation,
     lineRange: ComposerSourceLineRange,
     selectedText: String,
-    commentText: String
+    commentText: String,
+    diffSide: DiffLineSide? = nil,
+    diffProvenance: ComposerDiffProvenance? = nil
   ) throws {
     let validatedCommentText = try Self.validatedCommentText(commentText)
     let selectedTextCapture = Self.captureSelectedText(selectedText)
@@ -76,7 +99,9 @@ public struct ComposerSourceComment: Equatable, Sendable {
       lineRange: lineRange,
       selectedText: selectedTextCapture.text,
       selectedTextWasTruncated: selectedTextCapture.wasTruncated,
-      commentText: validatedCommentText
+      commentText: validatedCommentText,
+      diffSide: diffSide,
+      diffProvenance: diffProvenance
     )
   }
 
@@ -87,7 +112,9 @@ public struct ComposerSourceComment: Equatable, Sendable {
       lineRange: lineRange,
       selectedText: selectedText,
       selectedTextWasTruncated: selectedTextWasTruncated,
-      commentText: try Self.validatedCommentText(commentText)
+      commentText: try Self.validatedCommentText(commentText),
+      diffSide: diffSide,
+      diffProvenance: diffProvenance
     )
   }
 
@@ -97,7 +124,9 @@ public struct ComposerSourceComment: Equatable, Sendable {
     lineRange: ComposerSourceLineRange,
     selectedText: String,
     selectedTextWasTruncated: Bool,
-    commentText: String
+    commentText: String,
+    diffSide: DiffLineSide?,
+    diffProvenance: ComposerDiffProvenance?
   ) {
     self.id = id
     self.location = location
@@ -105,6 +134,8 @@ public struct ComposerSourceComment: Equatable, Sendable {
     self.selectedText = selectedText
     self.selectedTextWasTruncated = selectedTextWasTruncated
     self.commentText = commentText
+    self.diffSide = diffSide
+    self.diffProvenance = diffProvenance
   }
 
   public var displayPath: String {
@@ -129,12 +160,16 @@ public struct ComposerSourceComment: Equatable, Sendable {
     return relativePath.isEmpty ? location.path : relativePath
   }
 
+  public var rangeLabel: String {
+    diffSide.map { "\($0.rawValue):\(lineRange.label)" } ?? lineRange.label
+  }
+
   public var displayLabel: String {
-    "\(displayPath):\(lineRange.label)"
+    "\(displayPath):\(rangeLabel)"
   }
 
   public var serializedLabel: String {
-    "\(Self.escapeSerializedPath(location.path)):\(lineRange.label)"
+    "\(Self.escapeSerializedPath(location.path)):\(rangeLabel)"
   }
 
   private static func validatedCommentText(_ text: String) throws -> String {

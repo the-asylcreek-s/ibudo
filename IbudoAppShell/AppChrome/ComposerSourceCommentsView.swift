@@ -7,6 +7,7 @@ struct ComposerSourceCommentSummaryRow: Equatable, Identifiable {
   let displayPath: String
   let rangeLabel: String
   let commentText: String
+  var canOpen = true
 
   var accessibilityLabel: String {
     "\(displayPath), \(rangeLabel)"
@@ -186,7 +187,7 @@ struct ComposerSourceCommentSummaryRowView: NSViewRepresentable {
 
   func updateNSView(_ view: ComposerSourceCommentSummaryNSView, context: Context) {
     view.update(row)
-    view.open = open
+    view.open = row.canOpen ? open : {}
     view.remove = remove
   }
 }
@@ -280,6 +281,8 @@ final class ComposerSourceCommentSummaryNSView: NSView {
     deleteButton.setAccessibilityIdentifier("composer-source-comment-delete-\(row.id.rawValue)")
     deleteButton.setAccessibilityLabel("Delete comment, \(row.accessibilityLabel)")
     setAccessibilityIdentifier("composer-source-comment-open-\(row.id.rawValue)")
+    setAccessibilityRole(row.canOpen ? .button : .group)
+    setAccessibilityHelp(row.canOpen ? "Open comment file" : "Captured diff comment")
     pathField.stringValue = row.displayPath
     rangeField.stringValue = row.rangeLabel
     commentField.stringValue = row.commentText

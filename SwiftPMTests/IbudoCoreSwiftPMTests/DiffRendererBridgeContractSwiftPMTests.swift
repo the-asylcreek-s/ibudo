@@ -490,12 +490,9 @@ struct DiffRendererBridgeContractSwiftPMTests {
   }
 
   @Test
-  func discardAndCommentRemainVersionedButUnavailable() {
+  func discardRemainsVersionedButUnavailable() {
     let intents: [DiffRendererIntent] = [
-      .discardHunk(DiffHunkIntent(fileID: "file-1", hunkID: "hunk-1")),
-      .requestCommentChip(
-        DiffCommentChipIntent(fileID: "file-1", lineID: "line-1", side: .new)
-      ),
+      .discardHunk(DiffHunkIntent(fileID: "file-1", hunkID: "hunk-1"))
     ]
 
     for intent in intents {
@@ -740,8 +737,10 @@ struct DiffRendererBridgeContractSwiftPMTests {
         "{\"fileID\":\"file-1\",\"hunkID\":\"hunk-1\",\"type\":\"discardHunk\"}"
       ),
       (
-        .requestCommentChip(DiffCommentChipIntent(fileID: "file-1", lineID: "line-1", side: .new)),
-        "{\"fileID\":\"file-1\",\"lineID\":\"line-1\",\"side\":\"new\",\"type\":\"requestCommentChip\"}"
+        .requestCommentChip(
+          DiffCommentChipIntent(
+            mutationID: "mutation-1", commentID: "comment-1", range: range, commentText: "note")),
+        "{\"commentID\":\"comment-1\",\"commentText\":\"note\",\"mutationID\":\"mutation-1\",\"range\":{\"end\":{\"fileID\":\"file-1\",\"lineID\":\"line-2\",\"offset\":3,\"side\":\"new\"},\"start\":{\"fileID\":\"file-1\",\"lineID\":\"line-1\",\"offset\":0,\"side\":\"old\"}},\"type\":\"requestCommentChip\"}"
       ),
     ]
 
@@ -768,7 +767,10 @@ struct DiffRendererBridgeContractSwiftPMTests {
       .copy(DiffCopyIntent(range: invalidRange)),
       .copy(DiffCopyIntent(range: reversedRange)),
       .discardHunk(DiffHunkIntent(fileID: " ", hunkID: "hunk-1")),
-      .requestCommentChip(DiffCommentChipIntent(fileID: "file-1", lineID: "", side: .new)),
+      .requestCommentChip(
+        DiffCommentChipIntent(
+          mutationID: "mutation-1", commentID: "comment-1", range: invalidRange, commentText: "note"
+        )),
     ]
 
     for intent in intents {

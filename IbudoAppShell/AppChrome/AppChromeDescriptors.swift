@@ -160,8 +160,9 @@ struct AppShellComposerModel: Equatable {
       ComposerSourceCommentSummaryRow(
         id: $0.id,
         displayPath: $0.displayPath,
-        rangeLabel: $0.lineRange.label,
-        commentText: $0.commentText
+        rangeLabel: $0.rangeLabel,
+        commentText: $0.commentText,
+        canOpen: $0.diffSide == nil || $0.diffProvenance?.changesContext != nil
       )
     }
 

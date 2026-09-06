@@ -140,8 +140,10 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
   private var changesModels: [PaneContentID: ChangesPaneRuntimeModel] = [:]
   private var visibleChangesPaneIDs: Set<PaneContentID> = []
   private var pendingChangesFileActivations: [PaneContentID: [String]] = [:]
+  private var pendingCommentReveals: [PaneContentID: ComposerSourceComment] = [:]
   private var pendingCapturedUserReadIntents: [PaneContentID: CapturedChangesUserReadIntent] = [:]
   private var isTerminating = false
+  private let refreshWorkspaceProjection: @MainActor () -> Void
 
   init(
     workspaceStore: WorkspaceStore,
@@ -149,8 +151,10 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     documentProviderFactory: DocumentProviderFactory?,
     changesRuntimeDependencies: ChangesPaneRuntimeDependencies? = nil,
     sessionPersistenceCoordinator: SessionPersistenceCoordinator? = nil,
-    bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry? = nil
+    bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry? = nil,
+    refreshWorkspaceProjection: @escaping @MainActor () -> Void = {}
   ) {
+    self.refreshWorkspaceProjection = refreshWorkspaceProjection
     self.workspaceStore = workspaceStore
     self.runtimeStore = runtimeStore
     self.documentProviderFactory = documentProviderFactory
@@ -216,6 +220,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     changesModels.removeValue(forKey: paneID)?.cancel()
     visibleChangesPaneIDs.remove(paneID)
     scheduleChangesDemandReconcile()
+    pendingCommentReveals.removeValue(forKey: paneID)
     pendingChangesFileActivations.removeValue(forKey: paneID)
     pendingCapturedUserReadIntents.removeValue(forKey: paneID)
     Task { @MainActor in await runtimeStore.releaseHandle(for: paneID.rawValue) }
@@ -244,6 +249,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     changesModels.removeAll()
     visibleChangesPaneIDs.removeAll()
     pendingChangesFileActivations.removeAll()
+    pendingCommentReveals.removeAll()
     await reconcileChangesDemands()
     await runtimeStore.releaseAll()
   }
@@ -277,6 +283,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     changesModels.values.forEach { $0.cancel() }
     visibleChangesPaneIDs.removeAll()
     pendingChangesFileActivations.removeAll()
+    pendingCommentReveals.removeAll()
     scheduleChangesDemandReconcile()
   }
 
@@ -310,6 +317,17 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     changesModels[paneID]?.selectMode(mode)
   }
   func toggleChangesPaneRail(for paneID: PaneContentID) { changesModels[paneID]?.toggleFileRail() }
+  func revealComposerComment(_ comment: ComposerSourceComment, for paneID: PaneContentID) {
+    guard let model = changesModels[paneID] else {
+      pendingCommentReveals[paneID] = comment
+      return
+    }
+    if let captured = comment.diffProvenance?.changesContext {
+      model.applyPersistedIntent(captured)
+    }
+    model.revealComposerComment(comment)
+  }
+
   func activateChangesFile(_ path: String, for paneID: PaneContentID) {
     guard let model = changesModels[paneID] else {
       pendingChangesFileActivations[paneID, default: []].append(path)
@@ -427,9 +445,40 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
       contextDidChange: { [weak self] context in
         self?.persist(context: context, for: paneID)
       })
+    configureComments(for: model, paneID: paneID)
     changesModels[paneID] = model
-    pendingChangesFileActivations.removeValue(forKey: paneID)?.forEach(model.activateFile)
+    pendingChangesFileActivations.removeValue(forKey: paneID)?.forEach { model.activateFile($0) }
+    if let comment = pendingCommentReveals.removeValue(forKey: paneID) {
+      model.revealComposerComment(comment)
+    }
     return model
+  }
+
+  func ownsCommentEditorKeyEquivalent(_ event: NSEvent) -> Bool {
+    changesModels.values.contains { $0.ownsCommentEditorKeyEquivalent(event) }
+  }
+
+  private func configureComments(for model: ChangesPaneRuntimeModel, paneID: PaneContentID) {
+    model.commentOwner = { [weak self, weak model] in
+      guard let self, let model, !model.isClosed,
+        let owner = self.workspaceStore.workspace(containingPaneContentID: paneID),
+        let tabID = owner.workspaceTabID,
+        let tab = owner.tabStore.tabs.first(where: { $0.id == tabID }),
+        tab.paneContents.contains(where: { $0.id == paneID && $0.changesContext == model.context })
+      else { return nil }
+      return ChangesPaneCommentOwner(
+        store: owner.tabStore, tabID: tabID,
+        didMutate: self.refreshWorkspaceProjection)
+    }
+    guard let owner = model.commentOwner() else { return }
+    let owningTabID = owner.tabID
+    let token = owner.store.observeComposerComments { [weak model] tabID in
+      guard tabID == owningTabID else { return }
+      model?.synchronizeCurrentPresentation()
+    }
+    model.cancelCommentObservation = { [weak store = owner.store] in
+      store?.removeComposerCommentObserver(token)
+    }
   }
 
   private func setChangesPaneVisible(_ isVisible: Bool, paneID: PaneContentID) {
@@ -560,6 +609,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
       changesModels.removeValue(forKey: paneID)?.cancel()
       visibleChangesPaneIDs.remove(paneID)
       pendingChangesFileActivations.removeValue(forKey: paneID)
+      pendingCommentReveals.removeValue(forKey: paneID)
       pendingCapturedUserReadIntents.removeValue(forKey: paneID)
     }
     await reconcileChangesDemands()

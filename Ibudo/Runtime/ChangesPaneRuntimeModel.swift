@@ -27,9 +27,18 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   @Published private(set) var context: ChangesPaneContext
   @Published var presentationState: ChangesPanePresentationState = .loading
   @Published var lastSafeDocument: DiffDocument?
+  var commentOwner: () -> ChangesPaneCommentOwner? = { nil }
+  var cancelCommentObservation: (() -> Void)?
+  var commentMutationResult: DiffCommentMutationResult?
+  var isCommentEditorFocused = false
   @Published var inlineFailure: ChangesPaneInlineFailure?
   @Published private(set) var hostView: NSView?
-  @Published var generation = 0
+  @Published var generation = 0 {
+    didSet {
+      isCommentEditorFocused = false
+      commentMutationResult = nil
+    }
+  }
   @Published private(set) var statusSnapshot: GitRepositorySnapshot?
 
   let paneContentID: PaneContentID
@@ -45,6 +54,8 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   var fileActivationTask: Task<Void, Never>?
   var fileActivationTaskID: UUID?
   private var pendingFileActivations: [String] = []
+  var pendingCommentReveal: ComposerSourceCommentID?
+  var commentRevealActivationCompleted = false
   var fileDiffTasks: [RepositoryRelativePath: Task<Void, Never>] = [:]
   var currentDiffRequest: GitChangesDiffRequest?
   private var mutationTasks: [GitOperationID: Task<Void, Never>] = [:]
@@ -58,7 +69,9 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   var presentedCapturedAcquisitionGeneration: Int?
   private var stateObservation: DiffRendererRuntimeStateObservation?
   var hasLoaded = false
-  var isClosed = false
+  var isClosed = false {
+    didSet { if isClosed { isCommentEditorFocused = false } }
+  }
   var isVisible = false
   var projectionRevision = 0
   private var latestSelectionRevision = 0
@@ -131,7 +144,11 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     }
   }
 
-  func activateFile(_ path: String) {
+  func activateFile(_ path: String, commentID: ComposerSourceCommentID? = nil) {
+    if let commentID, pendingCommentReveal == commentID { return }
+    if commentID != nil { pendingFileActivations.removeAll() }
+    pendingCommentReveal = commentID
+    commentRevealActivationCompleted = false
     guard !isClosed else { return }
     var updated = context.replacingSelectedFile(path)
     if let fileID = lastSafeDocument?.files.first(where: { $0.displayPath == path })?.fileID {
@@ -249,6 +266,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
 
   @discardableResult
   func selectFile(_ path: RepositoryRelativePath, origin: DiffFileRailSelectionOrigin) -> Bool {
+    pendingCommentReveal = nil
     guard origin == .tree || origin == .native,
       currentSnapshot?.document.fileRail?.rows.contains(where: { $0.path == path }) == true
     else { return false }
@@ -339,7 +357,17 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       guard ownsPresentation(identity: identity), canRetry else { return false }
       retry()
       return true
-    case .discardHunk, .requestCommentChip:
+    case .setCommentEditorFocus(let isFocused):
+      guard ownsPresentation(identity: identity) else { return false }
+      isCommentEditorFocused = isFocused
+      return true
+    case .requestCommentChip(let intent):
+      return createComment(intent, identity: identity)
+    case .updateCommentChip(let intent):
+      return updateComment(intent, identity: identity)
+    case .removeCommentChip(let intent):
+      return removeComment(intent, identity: identity)
+    case .discardHunk:
       return false
     }
   }
@@ -369,6 +397,9 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   }
 
   func cancel() {
+    pendingCommentReveal = nil
+    cancelCommentObservation?()
+    cancelCommentObservation = nil
     guard !isClosed else { return }
     recordDiagnostic(phase: .cleanup, result: .cancelled)
     isClosed = true
@@ -708,42 +739,6 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       ChangesPaneRendererRestoreState(values: values))
   }
 
-  private func copiedText(in selection: DiffSelectionAnchor) -> String? {
-    guard let document = lastSafeDocument else { return nil }
-    let lines = document.files.flatMap { file in
-      (file.hunks ?? []).flatMap { hunk in
-        hunk.lines.map { (fileID: file.fileID, line: $0) }
-      }
-    }
-    guard
-      let start = lines.firstIndex(where: {
-        $0.fileID == selection.start.fileID && $0.line.lineID == selection.start.lineID
-      }),
-      let end = lines.firstIndex(where: {
-        $0.fileID == selection.end.fileID && $0.line.lineID == selection.end.lineID
-      }), end >= start,
-      anchor(selection.start, isValidFor: lines[start].line),
-      anchor(selection.end, isValidFor: lines[end].line),
-      selection.start.offset <= lines[start].line.content.utf16.count,
-      selection.end.offset <= lines[end].line.content.utf16.count,
-      start != end || selection.start.offset <= selection.end.offset
-    else { return nil }
-    return lines[start...end].enumerated().map { index, item in
-      let lower = index == 0 ? selection.start.offset : 0
-      let upper = index == end - start ? selection.end.offset : item.line.content.utf16.count
-      let units = Array(item.line.content.utf16)
-      return String(decoding: units[lower..<upper], as: UTF16.self)
-    }.joined(separator: "\n")
-  }
-
-  private func anchor(_ anchor: DiffLineAnchor, isValidFor line: DiffLine) -> Bool {
-    guard anchor.offset >= 0 else { return false }
-    switch anchor.side {
-    case .old: return line.oldLineNumber != nil
-    case .new: return line.newLineNumber != nil
-    }
-  }
-
   private func owns(
     snapshot: GitChangesDiffSnapshot,
     request: GitChangesDiffRequest
@@ -802,15 +797,18 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     }
     let updated = context(context.replacingSelectedFile(path), focusing: fileID, hunkID: nil)
     if updated != context { updateContext(updated) }
+    pendingFileActivations.removeFirst()
     let taskID = UUID()
+    let revealingCommentID = pendingCommentReveal
     fileActivationTaskID = taskID
     fileActivationTask = Task { @MainActor [weak self] in
       guard let self else { return }
       try? await handle.activateFile(fileID)
-      guard fileActivationTaskID == taskID else { return }
+      guard !Task.isCancelled, fileActivationTaskID == taskID else { return }
+      commentRevealActivationCompleted = pendingCommentReveal == revealingCommentID
+      await restorePendingCommentReveal()
       fileActivationTask = nil
       fileActivationTaskID = nil
-      if pendingFileActivations.first == path { pendingFileActivations.removeFirst() }
       deliverPendingFileActivation()
     }
   }
@@ -941,7 +939,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       copy: retainedSnapshot.document.capabilities.copy,
       fileAction: false,
       discardHunk: retainedSnapshot.document.capabilities.discardHunk,
-      commentChip: retainedSnapshot.document.capabilities.commentChip)
+      commentChip: false)
     let document = replacingDocument(
       retainedSnapshot.document, capabilities: capabilities, fileRail: staleRail)
     let actions = retainedSnapshot.fileActionsByID.mapValues { action in

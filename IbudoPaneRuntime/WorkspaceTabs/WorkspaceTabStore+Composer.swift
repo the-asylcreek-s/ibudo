@@ -2,6 +2,20 @@ import Foundation
 import IbudoCore
 
 extension WorkspaceTabStore {
+  public func observeComposerComments(_ observer: @escaping (WorkspaceTabID) -> Void) -> UUID {
+    let token = UUID()
+    composerCommentObservers[token] = observer
+    return token
+  }
+
+  public func removeComposerCommentObserver(_ token: UUID) {
+    composerCommentObservers.removeValue(forKey: token)
+  }
+
+  private func publishComposerComments(for id: WorkspaceTabID) {
+    for observer in Array(composerCommentObservers.values) { observer(id) }
+  }
+
   public var selectedTabComposerState: ComposerTabState? {
     selectedTab?.composerState
   }
@@ -73,6 +87,7 @@ extension WorkspaceTabStore {
 
     tabs[index].composerState.composerDraft.sourceComments.append(comment)
     tabs[index].composerState.presentation.sendError = nil
+    publishComposerComments(for: id)
     return .updated(id)
   }
 
@@ -104,6 +119,7 @@ extension WorkspaceTabStore {
 
     tabs[tabIndex].composerState.composerDraft.sourceComments[commentIndex] = updatedComment
     tabs[tabIndex].composerState.presentation.sendError = nil
+    publishComposerComments(for: id)
     return .updated(id)
   }
 
@@ -126,6 +142,7 @@ extension WorkspaceTabStore {
 
     tabs[tabIndex].composerState.composerDraft.sourceComments.remove(at: commentIndex)
     tabs[tabIndex].composerState.presentation.sendError = nil
+    publishComposerComments(for: id)
     return .updated(id)
   }
 
@@ -140,6 +157,7 @@ extension WorkspaceTabStore {
 
     tabs[index].composerState.composerDraft.sourceComments.removeAll()
     tabs[index].composerState.presentation.sendError = nil
+    publishComposerComments(for: id)
     return .updated(id)
   }
 
@@ -154,6 +172,7 @@ extension WorkspaceTabStore {
 
     tabs[index].composerState.composerDraft = ComposerDraft()
     tabs[index].composerState.presentation.sendError = nil
+    publishComposerComments(for: id)
     return .updated(id)
   }
 
@@ -172,6 +191,7 @@ extension WorkspaceTabStore {
     }
 
     tabs[index].composerState.composerDraft = ComposerDraft()
+    publishComposerComments(for: id)
     return .updated(id)
   }
 

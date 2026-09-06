@@ -284,8 +284,13 @@ final class IbudoRuntime {
       documentProviderFactory: diffDocumentProviderFactory,
       changesRuntimeDependencies: changesPaneRuntimeDependencies,
       sessionPersistenceCoordinator: sessionPersistenceCoordinator,
-      bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry
+      bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
+      refreshWorkspaceProjection: { workspaceProjectionInvalidationObserver?() }
     )
+    commandRoutingRuntime.diffCommentKeyboardOwnership.owns = {
+      [weak diffRuntimeCoordinator] event in
+      diffRuntimeCoordinator?.ownsCommentEditorKeyEquivalent(event) ?? false
+    }
     self.sessionLifecycleRuntimeCoordinator = SessionLifecycleRuntimeCoordinator(
       localControlEndpoint: localControlEndpoint,
       fileWatchRefreshCoordinator: fileWatchRefreshCoordinator,
