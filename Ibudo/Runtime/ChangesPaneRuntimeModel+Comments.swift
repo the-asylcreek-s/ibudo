@@ -1,0 +1,131 @@
+import AppKit
+import Foundation
+import IbudoCore
+import IbudoPaneRuntime
+
+@MainActor
+struct ChangesPaneCommentOwner {
+  let store: WorkspaceTabStore
+  let tabID: WorkspaceTabID
+  var didMutate: () -> Void = {}
+
+  var comments: [ComposerSourceComment] {
+    store.tabs.first(where: { $0.id == tabID })?.composerState.composerDraft.sourceComments ?? []
+  }
+}
+
+extension ChangesPaneRuntimeModel {
+  func revealComposerComment(_ comment: ComposerSourceComment) {
+    guard let captured = comment.diffProvenance?.changesContext,
+      captured.repoRoot == context.repoRoot,
+      captured.capturedSource.acquisitionIdentity == context.capturedSource.acquisitionIdentity,
+      let path = captured.selectedFile
+    else { return }
+    activateFile(path, commentID: comment.id)
+  }
+
+  func restorePendingCommentReveal() async {
+    guard !isClosed, commentRevealActivationCompleted,
+      let id = pendingCommentReveal, presentationState == .ready,
+      let comment = commentOwner()?.comments.first(where: { $0.id == id }),
+      let document = lastSafeDocument,
+      let captured = comment.diffProvenance?.changesContext,
+      captured.capturedSource.acquisitionIdentity == context.capturedSource.acquisitionIdentity,
+      let path = captured.selectedFile, context.selectedFile == path,
+      let file = document.files.first(where: { $0.displayPath == path }), file.loadState == nil
+    else { return }
+    pendingCommentReveal = nil
+    guard
+      let hints = ComposerDiffCommentProjection.restoreHints(
+        for: comment, in: document, repoRoot: capturedRepoRoot)
+    else { return }
+    try? await handle.restore(hints)
+  }
+
+  func ownsCommentEditorKeyEquivalent(_ event: NSEvent) -> Bool {
+    guard !isClosed, isCommentEditorFocused,
+      let responder = event.window?.firstResponder as? NSView, let host = handle.hostView
+    else { return false }
+    return responder === host || responder.isDescendant(of: host)
+  }
+
+  func createComment(_ intent: DiffCommentChipIntent, identity: DiffRendererIdentity) -> Bool {
+    mutateComment(mutationID: intent.mutationID, identity: identity) { owner, document in
+      guard
+        let selection = ComposerDiffSelection.resolve(
+          intent.range, in: document, repoRoot: capturedRepoRoot),
+        let file = document.files.first(where: { $0.fileID == intent.range.start.fileID }),
+        let comment = try? ComposerSourceComment(
+          id: ComposerSourceCommentID(intent.commentID), location: selection.location,
+          lineRange: selection.lineRange, selectedText: selection.selectedText,
+          commentText: intent.commentText, diffSide: selection.side,
+          diffProvenance: ComposerDiffProvenance(
+            sourceKey: document.sourceKey, anchor: intent.range,
+            selectedTextDigest: selection.selectedTextDigest,
+            lane: file.lane, changesContext: context.replacingSelectedFile(file.displayPath)))
+      else { return false }
+      if let existing = owner.comments.first(where: { $0.id == comment.id }) {
+        return existing == comment
+      }
+      return owner.store.addComposerSourceComment(comment, for: owner.tabID)
+        == .updated(owner.tabID)
+    }
+  }
+
+  func updateComment(_ intent: DiffCommentUpdateIntent, identity: DiffRendererIdentity) -> Bool {
+    mutateComment(mutationID: intent.mutationID, identity: identity) { owner, document in
+      guard let comment = currentComment(intent.commentID, owner: owner, document: document) else {
+        return false
+      }
+      return owner.store.updateComposerSourceComment(
+        comment.id, commentText: intent.commentText, for: owner.tabID)
+        == .updated(owner.tabID)
+    }
+  }
+
+  func removeComment(_ intent: DiffCommentRemoveIntent, identity: DiffRendererIdentity) -> Bool {
+    mutateComment(mutationID: intent.mutationID, identity: identity) { owner, document in
+      guard let comment = currentComment(intent.commentID, owner: owner, document: document) else {
+        return false
+      }
+      return owner.store.removeComposerSourceComment(comment.id, for: owner.tabID)
+        == .updated(owner.tabID)
+    }
+  }
+
+  func projectedComments(in document: DiffDocument) -> [DiffCommentProjection] {
+    guard let owner = commentOwner() else { return [] }
+    return owner.comments.compactMap {
+      ComposerDiffCommentProjection.project($0, in: document, repoRoot: capturedRepoRoot)
+    }
+  }
+
+  private func currentComment(
+    _ id: String, owner: ChangesPaneCommentOwner, document: DiffDocument
+  ) -> ComposerSourceComment? {
+    guard let comment = owner.comments.first(where: { $0.id.rawValue == id }),
+      ComposerDiffCommentProjection.project(comment, in: document, repoRoot: capturedRepoRoot)
+        != nil
+    else { return nil }
+    return comment
+  }
+
+  private func mutateComment(
+    mutationID: String, identity: DiffRendererIdentity,
+    mutation: (ChangesPaneCommentOwner, DiffDocument) -> Bool
+  ) -> Bool {
+    guard ownsPresentation(identity: identity) else { return false }
+    if let result = commentMutationResult, result.mutationID == mutationID {
+      synchronizeCurrentPresentation()
+      return result.succeeded
+    }
+    var succeeded = false
+    if presentationState == .ready, let owner = commentOwner(), let document = lastSafeDocument {
+      succeeded = mutation(owner, document)
+      if succeeded { owner.didMutate() }
+    }
+    commentMutationResult = DiffCommentMutationResult(mutationID: mutationID, succeeded: succeeded)
+    synchronizeCurrentPresentation()
+    return succeeded
+  }
+}

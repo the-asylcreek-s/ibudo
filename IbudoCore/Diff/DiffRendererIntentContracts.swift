@@ -60,14 +60,18 @@ public struct DiffFileDiffRequestIntent: Sendable, Codable, Equatable {
 }
 
 public struct DiffCommentChipIntent: Sendable, Codable, Equatable {
-  public let fileID: String
-  public let lineID: String
-  public let side: DiffLineSide
+  public let mutationID: String
+  public let commentID: String
+  public let range: DiffSelectionAnchor
+  public let commentText: String
 
-  public init(fileID: String, lineID: String, side: DiffLineSide) {
-    self.fileID = fileID
-    self.lineID = lineID
-    self.side = side
+  public init(
+    mutationID: String, commentID: String, range: DiffSelectionAnchor, commentText: String
+  ) {
+    self.mutationID = mutationID
+    self.commentID = commentID
+    self.range = range
+    self.commentText = commentText
   }
 }
 
@@ -100,6 +104,9 @@ public enum DiffRendererIntent: Sendable, Codable, Equatable {
   case requestFileDiff(DiffFileDiffRequestIntent)
   case discardHunk(DiffHunkIntent)
   case requestCommentChip(DiffCommentChipIntent)
+  case updateCommentChip(DiffCommentUpdateIntent)
+  case removeCommentChip(DiffCommentRemoveIntent)
+  case setCommentEditorFocus(Bool)
   case refreshChangesPane
   case selectChangesPaneSourceMode(ChangesPaneSourceModeIntent)
   case setChangesPaneFileRailVisibility(ChangesPaneFileRailVisibilityIntent)
@@ -114,6 +121,9 @@ public enum DiffRendererIntent: Sendable, Codable, Equatable {
     case requestFileDiff
     case discardHunk
     case requestCommentChip
+    case updateCommentChip
+    case removeCommentChip
+    case setCommentEditorFocus
     case refreshChangesPane
     case selectChangesPaneSourceMode
     case setChangesPaneFileRailVisibility
@@ -122,6 +132,10 @@ public enum DiffRendererIntent: Sendable, Codable, Equatable {
 
   private enum CodingKeys: String, CodingKey {
     case type
+    case mutationID
+    case commentID
+    case commentText
+    case isFocused
     case target
     case range
     case fileID
@@ -188,11 +202,25 @@ public enum DiffRendererIntent: Sendable, Codable, Equatable {
       case .requestCommentChip:
         self = .requestCommentChip(
           DiffCommentChipIntent(
-            fileID: try container.decode(String.self, forKey: .fileID),
-            lineID: try container.decode(String.self, forKey: .lineID),
-            side: try container.decode(DiffLineSide.self, forKey: .side)
+            mutationID: try container.decode(String.self, forKey: .mutationID),
+            commentID: try container.decode(String.self, forKey: .commentID),
+            range: try container.decode(DiffSelectionAnchor.self, forKey: .range),
+            commentText: try container.decode(String.self, forKey: .commentText)
           )
         )
+      case .updateCommentChip:
+        self = .updateCommentChip(
+          DiffCommentUpdateIntent(
+            mutationID: try container.decode(String.self, forKey: .mutationID),
+            commentID: try container.decode(String.self, forKey: .commentID),
+            commentText: try container.decode(String.self, forKey: .commentText)))
+      case .removeCommentChip:
+        self = .removeCommentChip(
+          DiffCommentRemoveIntent(
+            mutationID: try container.decode(String.self, forKey: .mutationID),
+            commentID: try container.decode(String.self, forKey: .commentID)))
+      case .setCommentEditorFocus:
+        self = .setCommentEditorFocus(try container.decode(Bool.self, forKey: .isFocused))
       case .refreshChangesPane:
         self = .refreshChangesPane
       case .selectChangesPaneSourceMode:
@@ -242,9 +270,22 @@ public enum DiffRendererIntent: Sendable, Codable, Equatable {
       try encodeHunk(intent, kind: .discardHunk, into: &container)
     case .requestCommentChip(let intent):
       try container.encode(Kind.requestCommentChip, forKey: .type)
-      try container.encode(intent.fileID, forKey: .fileID)
-      try container.encode(intent.lineID, forKey: .lineID)
-      try container.encode(intent.side, forKey: .side)
+      try container.encode(intent.range, forKey: .range)
+      try container.encode(intent.mutationID, forKey: .mutationID)
+      try container.encode(intent.commentID, forKey: .commentID)
+      try container.encode(intent.commentText, forKey: .commentText)
+    case .updateCommentChip(let intent):
+      try container.encode(Kind.updateCommentChip, forKey: .type)
+      try container.encode(intent.mutationID, forKey: .mutationID)
+      try container.encode(intent.commentID, forKey: .commentID)
+      try container.encode(intent.commentText, forKey: .commentText)
+    case .removeCommentChip(let intent):
+      try container.encode(Kind.removeCommentChip, forKey: .type)
+      try container.encode(intent.mutationID, forKey: .mutationID)
+      try container.encode(intent.commentID, forKey: .commentID)
+    case .setCommentEditorFocus(let isFocused):
+      try container.encode(Kind.setCommentEditorFocus, forKey: .type)
+      try container.encode(isFocused, forKey: .isFocused)
     case .refreshChangesPane:
       try container.encode(Kind.refreshChangesPane, forKey: .type)
     case .selectChangesPaneSourceMode(let intent):
@@ -281,7 +322,10 @@ extension DiffRendererIntent.Kind {
     case .changeFileRailFilter: ["type", "filterText", "origin", "revision"]
     case .invokeFileAction: ["type", "actionID"]
     case .requestFileDiff: ["type", "path"]
-    case .requestCommentChip: ["type", "fileID", "lineID", "side"]
+    case .requestCommentChip: ["type", "mutationID", "commentID", "range", "commentText"]
+    case .updateCommentChip: ["type", "mutationID", "commentID", "commentText"]
+    case .removeCommentChip: ["type", "mutationID", "commentID"]
+    case .setCommentEditorFocus: ["type", "isFocused"]
     case .refreshChangesPane, .retryChangesPane: ["type"]
     case .selectChangesPaneSourceMode: ["type", "mode", "revision"]
     case .setChangesPaneFileRailVisibility: ["type", "isVisible", "revision"]

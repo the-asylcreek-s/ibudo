@@ -394,3 +394,106 @@ select {
 		width: 18rem;
 	}
 }
+
+.diff-comment-thread {
+	margin: 10px 16px;
+	padding: 12px;
+	border: 1px solid var(--ibudo-diff-border);
+	border-radius: 12px;
+	background: var(--ibudo-surface-raised);
+	color: inherit;
+	font:
+		13px/1.5 -apple-system,
+		BlinkMacSystemFont,
+		sans-serif;
+}
+.diff-comment-thread article + article {
+	border-top: 1px solid var(--ibudo-diff-border);
+	margin-top: 12px;
+	padding-top: 12px;
+}
+.diff-comment-thread strong {
+	display: block;
+	font-size: 11px;
+	opacity: 0.7;
+	margin-bottom: 6px;
+}
+.diff-comment-thread p {
+	margin: 6px 0;
+	overflow-wrap: anywhere;
+}
+.diff-comment-thread textarea {
+	display: block;
+	width: 100%;
+	height: 60px;
+	box-sizing: border-box;
+	resize: none;
+	margin: 8px 0;
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+}
+.diff-comment-thread textarea:focus {
+	outline: none;
+}
+.diff-comment-thread:has(textarea:focus-visible) {
+	outline: 1px solid var(--ibudo-diff-selection);
+	outline-offset: -1px;
+}
+.diff-comment-thread textarea::placeholder {
+	color: var(--ibudo-muted);
+	opacity: 1;
+}
+.diff-comment-thread article > strong {
+	text-align: right;
+}
+.diff-comment-thread button {
+	margin-right: 8px;
+	padding: 4px 9px;
+	border: 1px solid var(--ibudo-diff-border);
+	border-radius: 5px;
+	background: transparent;
+	color: inherit;
+	cursor: pointer;
+}
+.diff-comment-thread button:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+.diff-comment-actions {
+	display: flex;
+	justify-content: flex-end;
+	align-items: center;
+	gap: 8px;
+}
+.diff-comment-actions button {
+	margin: 0;
+	padding: 6px 12px;
+	border-color: transparent;
+	border-radius: 8px;
+}
+.diff-comment-actions button:not(:disabled):hover {
+	background: var(--ibudo-surface-hover);
+}
+.diff-comment-actions .diff-comment-submit {
+	background: var(--ibudo-diff-foreground);
+	color: var(--ibudo-surface);
+	font-weight: 600;
+}
+.diff-comment-actions .diff-comment-submit:not(:disabled):hover {
+	background: var(--ibudo-diff-selection);
+}
+.diff-comment-actions:has(.diff-comment-submit) .diff-comment-delete {
+	margin-right: auto;
+	background: var(--ibudo-diff-deletion-background);
+	color: var(--ibudo-diff-deletion);
+}
+.diff-comment-actions:has(.diff-comment-submit) .diff-comment-delete:not(:disabled):hover {
+	background: var(--ibudo-diff-deletion-emphasis);
+}
+.diff-comment-thread [role='alert'] {
+	color: var(--ibudo-diff-deletion);
+}

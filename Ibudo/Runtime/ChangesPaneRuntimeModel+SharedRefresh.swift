@@ -42,6 +42,7 @@ extension ChangesPaneRuntimeModel {
   }
 
   func selectMode(_ mode: ChangesPaneDiffMode) {
+    pendingCommentReveal = nil
     guard isWorkingTreeSource else { return }
     guard context.diffMode != mode else { return }
     updateContext(context.replacingDiffMode(mode))

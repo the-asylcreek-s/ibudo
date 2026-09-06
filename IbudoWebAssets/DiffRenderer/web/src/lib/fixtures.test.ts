@@ -126,7 +126,9 @@ describe('named deterministic production fixtures', () => {
 				setSelectedLines: () => undefined,
 				cleanUp: () => undefined
 			}),
-			emit: (event) => events.push(event)
+			emit: (event) => {
+				events.push(event);
+			}
 		});
 		adapter.mount(document.createElement('div'));
 		adapter.append([rendererFixtures.normal]);

@@ -259,7 +259,23 @@ enum DiffBridgeRawSchemaValidator {
       try validateKeys(object, allowed: ["type", "path"])
       try validateRepositoryRelativePath(object["path"])
     case "requestCommentChip":
-      try validateKeys(object, allowed: ["type", "fileID", "lineID", "side"])
+      try validateKeys(
+        object, allowed: ["type", "mutationID", "commentID", "range", "commentText"])
+      try validateIdentifier(object["mutationID"])
+      try validateIdentifier(object["commentID"])
+      guard object["commentText"] is String else { throw DiffBridgeRawSchemaError.invalidValue }
+      try validateSelection(object["range"])
+    case "updateCommentChip":
+      try validateKeys(object, allowed: ["type", "mutationID", "commentID", "commentText"])
+      try validateIdentifier(object["mutationID"])
+      try validateIdentifier(object["commentID"])
+      guard object["commentText"] is String else { throw DiffBridgeRawSchemaError.invalidValue }
+    case "removeCommentChip":
+      try validateKeys(object, allowed: ["type", "mutationID", "commentID"])
+      try validateIdentifier(object["mutationID"])
+      try validateIdentifier(object["commentID"])
+    case "setCommentEditorFocus":
+      try validateKeys(object, allowed: ["type", "isFocused"])
     case "refreshChangesPane", "retryChangesPane":
       try validateKeys(object, allowed: ["type"])
     case "selectChangesPaneSourceMode":
@@ -309,7 +325,8 @@ enum DiffBridgeRawSchemaValidator {
         "protocolVersion", "paneContentID", "repositoryID", "repositoryDisplayLabel",
         "revision", "requestID", "documentID", "generation", "sourceMode",
         "selectedRelativeFile", "phase", "contentState", "summary", "fileRail",
-        "capabilities", "pendingOperation", "failure", "restoreValues",
+        "capabilities", "pendingOperation", "failure", "restoreValues", "comments",
+        "commentMutationResult",
       ]
     ) {
       try validateObject($0["summary"], allowed: ["filesChanged", "additions", "deletions"])
@@ -320,6 +337,19 @@ enum DiffBridgeRawSchemaValidator {
       try validateObject($0["pendingOperation"], allowed: ["operationID", "family"])
       try validateObject($0["failure"], allowed: ["message", "diagnosticCode"])
       try validateStringMap($0["restoreValues"])
+      try validateArray($0["comments"]) { value in
+        try validateObject(
+          value, allowed: ["commentID", "fileID", "side", "startLine", "endLine", "commentText"]
+        ) {
+          try validateIdentifier($0["commentID"])
+          try validateIdentifier($0["fileID"])
+          try validateNonnegativeInteger($0["startLine"])
+          try validateNonnegativeInteger($0["endLine"])
+        }
+      }
+      try validateObject($0["commentMutationResult"], allowed: ["mutationID", "succeeded"]) {
+        try validateIdentifier($0["mutationID"])
+      }
     }
   }
 

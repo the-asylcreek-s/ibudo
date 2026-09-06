@@ -555,7 +555,7 @@ final class GitRuntimeCoordinator {
     )
   }
 
-  private func createOrFocusChangesPane(
+  func createOrFocusChangesPane(
     context changesContext: ChangesPaneContext,
     in workspaceTabID: WorkspaceTabID,
     tabStore: WorkspaceTabStore

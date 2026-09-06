@@ -369,6 +369,19 @@ public struct DiffLineAnchor: Sendable, Codable, Equatable {
     self.side = side
     self.offset = offset
   }
+
+  private enum CodingKeys: String, CodingKey { case fileID, lineID, side, offset }
+
+  public init(from decoder: Decoder) throws {
+    try DiffBridgeStrictCoding.rejectUnknownKeys(
+      from: decoder, allowed: ["fileID", "lineID", "side", "offset"])
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(
+      fileID: try container.decode(String.self, forKey: .fileID),
+      lineID: try container.decode(String.self, forKey: .lineID),
+      side: try container.decode(DiffLineSide.self, forKey: .side),
+      offset: try container.decode(Int.self, forKey: .offset))
+  }
 }
 
 public struct DiffSelectionAnchor: Sendable, Codable, Equatable {
@@ -378,6 +391,16 @@ public struct DiffSelectionAnchor: Sendable, Codable, Equatable {
   public init(start: DiffLineAnchor, end: DiffLineAnchor) {
     self.start = start
     self.end = end
+  }
+
+  private enum CodingKeys: String, CodingKey { case start, end }
+
+  public init(from decoder: Decoder) throws {
+    try DiffBridgeStrictCoding.rejectUnknownKeys(from: decoder, allowed: ["start", "end"])
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(
+      start: try container.decode(DiffLineAnchor.self, forKey: .start),
+      end: try container.decode(DiffLineAnchor.self, forKey: .end))
   }
 }
 
@@ -843,7 +866,17 @@ public enum DiffBridgeValidator {
     case .refreshChangesPane, .selectChangesPaneSourceMode,
       .setChangesPaneFileRailVisibility, .retryChangesPane:
       return true
-    case .discardHunk, .requestCommentChip:
+    case .requestCommentChip(let intent):
+      return valid(intent.mutationID) && valid(intent.commentID) && valid(intent.range)
+        && intent.range.start.fileID == intent.range.end.fileID
+        && intent.range.start.side == intent.range.end.side
+    case .updateCommentChip(let intent):
+      return valid(intent.mutationID) && valid(intent.commentID)
+    case .removeCommentChip(let intent):
+      return valid(intent.mutationID) && valid(intent.commentID)
+    case .setCommentEditorFocus:
+      return true
+    case .discardHunk:
       return false
     }
   }

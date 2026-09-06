@@ -121,7 +121,22 @@ export type ChangesPaneSourceMode = 'working_tree' | 'staged';
 export type ChangesPanePhase =
 	'loading' | 'clean' | 'ready' | 'refreshing' | 'pending' | 'unavailable' | 'failure' | 'degraded';
 
+export interface DiffComment {
+	commentID: string;
+	fileID: string;
+	side: 'old' | 'new';
+	startLine: number;
+	endLine: number;
+	commentText: string;
+}
+export interface CommentMutationResult {
+	mutationID: string;
+	succeeded: boolean;
+}
+
 export interface ChangesPaneProjection {
+	comments?: DiffComment[];
+	commentMutationResult?: CommentMutationResult | null;
 	protocolVersion: 1;
 	paneContentID: string;
 	repositoryID: string;
@@ -205,7 +220,16 @@ export type DiffRendererIntent =
 	| { type: 'invokeFileAction'; actionID: string }
 	| { type: 'requestFileDiff'; path: string }
 	| { type: 'discardHunk'; fileID: string; hunkID: string }
-	| { type: 'requestCommentChip'; fileID: string; lineID: string; side: DiffLineSide }
+	| {
+			type: 'requestCommentChip';
+			mutationID: string;
+			commentID: string;
+			range: DiffSelectionAnchor;
+			commentText: string;
+	  }
+	| { type: 'updateCommentChip'; mutationID: string; commentID: string; commentText: string }
+	| { type: 'removeCommentChip'; mutationID: string; commentID: string }
+	| { type: 'setCommentEditorFocus'; isFocused: boolean }
 	| { type: 'refreshChangesPane' }
 	| { type: 'selectChangesPaneSourceMode'; mode: ChangesPaneSourceMode; revision?: number }
 	| { type: 'setChangesPaneFileRailVisibility'; isVisible: boolean; revision?: number }
@@ -449,6 +473,22 @@ const parseMetadata = (value: unknown): value is DocumentMetadata =>
 		value.changesPane === null ||
 		parseChangesPane(value.changesPane));
 
+function parseComment(value: unknown): value is DiffComment {
+	return (
+		object(value) &&
+		exactKeys(value, ['commentID', 'fileID', 'side', 'startLine', 'endLine', 'commentText']) &&
+		identifier(value.commentID) &&
+		identifier(value.fileID) &&
+		enumValue(value.side, ['old', 'new']) &&
+		integer(value.startLine) &&
+		value.startLine > 0 &&
+		integer(value.endLine) &&
+		value.endLine >= value.startLine &&
+		typeof value.commentText === 'string' &&
+		value.commentText.trim().length > 0
+	);
+}
+
 function parseChangesPane(value: unknown): value is ChangesPaneProjection {
 	if (
 		!object(value) ||
@@ -470,8 +510,23 @@ function parseChangesPane(value: unknown): value is ChangesPaneProjection {
 				'capabilities',
 				'restoreValues'
 			],
-			['selectedRelativeFile', 'fileRail', 'pendingOperation', 'failure']
+			[
+				'selectedRelativeFile',
+				'fileRail',
+				'pendingOperation',
+				'failure',
+				'comments',
+				'commentMutationResult'
+			]
 		) ||
+		(value.comments !== undefined &&
+			(!Array.isArray(value.comments) || !value.comments.every(parseComment))) ||
+		(value.commentMutationResult !== undefined &&
+			value.commentMutationResult !== null &&
+			(!object(value.commentMutationResult) ||
+				!exactKeys(value.commentMutationResult, ['mutationID', 'succeeded']) ||
+				!identifier(value.commentMutationResult.mutationID) ||
+				typeof value.commentMutationResult.succeeded !== 'boolean')) ||
 		value.protocolVersion !== 1 ||
 		!identifier(value.paneContentID) ||
 		!identifier(value.repositoryID) ||
@@ -602,7 +657,7 @@ const parseFocusedTargetChange = (value: unknown) =>
 		? exactKeys(value, ['state', 'focusedTarget']) && parseFocusedTarget(value.focusedTarget)
 		: exactKeys(value, ['state']));
 
-const parseIntent = (value: unknown) => {
+const parseIntent = (value: unknown): value is DiffRendererIntent => {
 	if (!object(value) || typeof value.type !== 'string') return false;
 	switch (value.type) {
 		case 'navigate':
@@ -645,10 +700,30 @@ const parseIntent = (value: unknown) => {
 			return exactKeys(value, ['type', 'path']) && repositoryRelativePath(value.path);
 		case 'requestCommentChip':
 			return (
-				exactKeys(value, ['type', 'fileID', 'lineID', 'side']) &&
-				identifier(value.fileID) &&
-				identifier(value.lineID) &&
-				enumValue(value.side, ['old', 'new'])
+				exactKeys(value, ['type', 'mutationID', 'commentID', 'range', 'commentText']) &&
+				identifier(value.mutationID) &&
+				identifier(value.commentID) &&
+				typeof value.commentText === 'string' &&
+				value.commentText.trim().length > 0 &&
+				parseSelection(value.range) &&
+				value.range.start.fileID === value.range.end.fileID &&
+				value.range.start.side === value.range.end.side
+			);
+		case 'setCommentEditorFocus':
+			return exactKeys(value, ['type', 'isFocused']) && typeof value.isFocused === 'boolean';
+		case 'updateCommentChip':
+			return (
+				exactKeys(value, ['type', 'mutationID', 'commentID', 'commentText']) &&
+				identifier(value.mutationID) &&
+				identifier(value.commentID) &&
+				typeof value.commentText === 'string' &&
+				value.commentText.trim().length > 0
+			);
+		case 'removeCommentChip':
+			return (
+				exactKeys(value, ['type', 'mutationID', 'commentID']) &&
+				identifier(value.mutationID) &&
+				identifier(value.commentID)
 			);
 		case 'refreshChangesPane':
 		case 'retryChangesPane':
@@ -1113,6 +1188,57 @@ const disabledCapabilities: DiffRendererCapabilities = {
 	commentChip: false
 };
 
+export const validCommentSelection = (
+	range: DiffSelectionAnchor,
+	files: readonly (DiffFile & { isRevalidating?: boolean })[]
+) => {
+	if (
+		!parseSelection(range) ||
+		range.start.fileID !== range.end.fileID ||
+		range.start.side !== range.end.side
+	)
+		return false;
+	const file = files.find((file) => file.fileID === range.start.fileID);
+	if (
+		!file ||
+		file.isRevalidating ||
+		file.isBinary ||
+		file.fallback ||
+		file.loadState ||
+		file.sizeClass !== 'renderable'
+	)
+		return false;
+	const side = range.start.side;
+	if ((side === 'old' && file.status === 'added') || (side === 'new' && file.status === 'deleted'))
+		return false;
+	const lines = (file.hunks ?? [])
+		.flatMap((hunk) => hunk.lines)
+		.filter(
+			(line) =>
+				line.kind !== 'noNewline' &&
+				(side === 'old' ? line.oldLineNumber : line.newLineNumber) != null
+		);
+	const start = lines.findIndex((line) => line.lineID === range.start.lineID);
+	const end = lines.findIndex((line) => line.lineID === range.end.lineID);
+	if (
+		start < 0 ||
+		end < start ||
+		range.start.offset !== 0 ||
+		range.end.offset !== lines[end].content.length
+	)
+		return false;
+	const firstNumber = side === 'old' ? lines[start].oldLineNumber : lines[start].newLineNumber;
+	return (
+		firstNumber != null &&
+		lines
+			.slice(start, end + 1)
+			.every(
+				(line, index) =>
+					(side === 'old' ? line.oldLineNumber : line.newLineNumber) === firstNumber + index
+			)
+	);
+};
+
 export class RendererController {
 	readonly model = new NormalizedDiffModel();
 	readonly snapshot: RendererSnapshot = {
@@ -1381,13 +1507,7 @@ export class RendererController {
 				if (this.snapshot.files.length === 0)
 					this.committedRevision = this.completedDeliveryRevision;
 				this.finishCurrentRender();
-				if (expandedUnloadedFileIDs.length > 0) {
-					const requestID = this.identity.requestID;
-					setTimeout(() => {
-						if (this.lifecycle !== 'active' || this.identity.requestID !== requestID) return;
-						for (const fileID of expandedUnloadedFileIDs) this.requestFileDiff(fileID);
-					});
-				}
+				if (expandedUnloadedFileIDs.length > 0) this.requestExpandedFileDiffs();
 				break;
 			}
 			case 'updateChangesPane': {
@@ -1399,7 +1519,10 @@ export class RendererController {
 					changesPane.generation !== request.generation
 				)
 					return false;
+				const becameReady =
+					this.snapshot.changesPane?.phase !== 'ready' && changesPane.phase === 'ready';
 				this.snapshot.changesPane = changesPane;
+				if (becameReady) this.requestExpandedFileDiffs();
 				if (changesPane.fileRail !== undefined)
 					this.snapshot.fileRail = changesPane.fileRail ?? null;
 				break;
@@ -1569,8 +1692,31 @@ export class RendererController {
 		return true;
 	}
 
+	requestCommentChip(intent: unknown) {
+		if (
+			!parseIntent(intent) ||
+			![
+				'requestCommentChip',
+				'updateCommentChip',
+				'removeCommentChip',
+				'setCommentEditorFocus'
+			].includes(intent.type)
+		)
+			return false;
+		return this.requestAction(intent);
+	}
+
 	requestAction(intent: DiffRendererIntent) {
 		if (this.lifecycle !== 'active') return false;
+		if (intent.type === 'setCommentEditorFocus') {
+			this.emitEvent('actionRequested', { intent });
+			return true;
+		}
+		if (
+			intent.type === 'requestCommentChip' &&
+			!validCommentSelection(intent.range, this.snapshot.files)
+		)
+			return false;
 		if (intent.type === 'requestFileDiff') {
 			const file = this.snapshot.files.find((candidate) => candidate.displayPath === intent.path);
 			if (!file || this.snapshot.stale || file.loadState !== 'loading') return false;
@@ -1616,7 +1762,9 @@ export class RendererController {
 					? 'navigation'
 					: intent.type === 'invokeFileAction'
 						? 'fileAction'
-						: intent.type === 'requestCommentChip'
+						: intent.type === 'requestCommentChip' ||
+							  intent.type === 'updateCommentChip' ||
+							  intent.type === 'removeCommentChip'
 							? 'commentChip'
 							: intent.type;
 		if (
@@ -1648,7 +1796,16 @@ export class RendererController {
 		}
 	}
 
+	private requestExpandedFileDiffs() {
+		const requestID = this.identity.requestID;
+		setTimeout(() => {
+			if (this.lifecycle !== 'active' || this.identity.requestID !== requestID) return;
+			for (const file of this.snapshot.files)
+				if (file.loadState === 'unloaded' && !file.collapsed) this.requestFileDiff(file.fileID);
+		});
+	}
 	requestFileDiff(fileID: string) {
+		if (this.snapshot.changesPane && this.snapshot.changesPane.phase !== 'ready') return false;
 		const file = this.snapshot.files.find((candidate) => candidate.fileID === fileID);
 		if (!file || file.loadState !== 'unloaded') return false;
 		const wasCollapsed = file.collapsed;

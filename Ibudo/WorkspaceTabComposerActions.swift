@@ -86,6 +86,22 @@ func openWorkspaceTabComposerSourceComment(
     let comment = runtime.tabStore(containing: tabID)?.tabs.first(where: { $0.id == tabID })?
       .composerState.composerDraft.sourceComments.first(where: { $0.id == commentID })
   else { return }
+  if comment.diffSide != nil {
+    guard let store = runtime.tabStore(containing: tabID) else { return }
+    _ = openComposerDiffComment(
+      commentID: commentID, tabID: tabID, store: store,
+      openPane: { capturedContext in
+        runtime.gitRuntimeCoordinator.createOrFocusChangesPane(
+          context: capturedContext, in: tabID, tabStore: store)
+      },
+      reveal: { paneID, comment in
+        _ = runtime.focusPaneKeyboardOwner(
+          paneID, tabID: tabID, context: context, reason: .paneFocusAction)
+        runtime.diffRuntimeCoordinator.revealComposerComment(comment, for: paneID)
+      })
+    projection?.refresh()
+    return
+  }
   var payload: [String: ActionPayload] = ["path": .string(comment.location.path)]
   if let root = comment.location.rootPath { payload["root_path"] = .string(root) }
   let request = ActionRequest(id: "file_preview.open", payload: payload)
@@ -107,4 +123,28 @@ func recordWorkspaceTabComposerFocusTrace(
     attributes: attributes
   )
   span.finish(status: status)
+}
+
+@MainActor
+@discardableResult
+func openComposerDiffComment(
+  commentID: ComposerSourceCommentID, tabID: WorkspaceTabID, store: WorkspaceTabStore,
+  openPane: (ChangesPaneContext) -> WorkspaceTabChangesPaneCreateResult,
+  reveal: (PaneContentID, ComposerSourceComment) -> Void
+) -> Bool {
+  guard
+    let comment = store.tabs.first(where: { $0.id == tabID })?
+      .composerState.composerDraft.sourceComments.first(where: { $0.id == commentID }),
+    comment.diffSide != nil, let context = comment.diffProvenance?.changesContext,
+    context.repoRoot == comment.location.rootPath,
+    context.selectedFile != nil
+  else { return false }
+  let target = context.replacingRendererRestoreState(ChangesPaneRendererRestoreState())
+  switch openPane(target) {
+  case .created(let paneID), .focusedExisting(let paneID):
+    reveal(paneID, comment)
+    return true
+  case .invalidContext, .tabNotFound, .layoutRejected:
+    return false
+  }
 }

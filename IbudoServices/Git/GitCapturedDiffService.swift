@@ -96,7 +96,7 @@ public final class GitCapturedDiffService: @unchecked Sendable {
       files: parsed.files,
       summary: summary,
       renderPolicy: renderPolicy,
-      capabilities: DiffRendererCapabilities(navigation: true, copy: true),
+      capabilities: DiffRendererCapabilities(navigation: true, copy: true, commentChip: true),
       fileRail: rail
     )
     return GitCapturedDiffSnapshot(
@@ -123,8 +123,9 @@ public final class GitCapturedDiffService: @unchecked Sendable {
       stdoutLimit: 128,
       objectRead: true
     )
-    guard let value = String(data: output, encoding: .utf8)?
-      .trimmingCharacters(in: .whitespacesAndNewlines),
+    guard
+      let value = String(data: output, encoding: .utf8)?
+        .trimmingCharacters(in: .whitespacesAndNewlines),
       let objectID = try? GitObjectID(value)
     else {
       throw GitCapturedDiffError.objectUnavailable
@@ -175,8 +176,9 @@ public final class GitCapturedDiffService: @unchecked Sendable {
       stdoutLimit: 32,
       objectRead: true
     )
-    guard String(data: type, encoding: .utf8)?
-      .trimmingCharacters(in: .whitespacesAndNewlines) == "commit"
+    guard
+      String(data: type, encoding: .utf8)?
+        .trimmingCharacters(in: .whitespacesAndNewlines) == "commit"
     else {
       throw GitCapturedDiffError.objectUnavailable
     }
@@ -187,8 +189,9 @@ public final class GitCapturedDiffService: @unchecked Sendable {
       stdoutLimit: 512,
       objectRead: true
     )
-    guard let line = String(data: output, encoding: .utf8)?
-      .trimmingCharacters(in: .whitespacesAndNewlines)
+    guard
+      let line = String(data: output, encoding: .utf8)?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
     else {
       throw GitCapturedDiffError.objectUnavailable
     }

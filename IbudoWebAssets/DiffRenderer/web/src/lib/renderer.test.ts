@@ -1036,7 +1036,16 @@ describe('renderer presentation and event parity', () => {
 		for (const intent of [
 			{ type: 'invokeFileAction', actionID: 'stage-normal-file' },
 			{ type: 'discardHunk', fileID: 'normal-file', hunkID: 'normal-hunk' },
-			{ type: 'requestCommentChip', fileID: 'normal-file', lineID: 'added-line', side: 'new' }
+			{
+				type: 'requestCommentChip',
+				mutationID: 'mutation-1',
+				commentID: 'comment-1',
+				commentText: 'Review',
+				range: {
+					start: { fileID: 'normal-file', lineID: 'added-line', side: 'new', offset: 0 },
+					end: { fileID: 'normal-file', lineID: 'added-line', side: 'new', offset: 4 }
+				}
+			}
 		] as const)
 			expect(controller.requestAction(intent)).toBe(false);
 		expect(emitted).toContainEqual(
@@ -1097,5 +1106,101 @@ describe('renderer presentation and event parity', () => {
 			}
 		});
 		expect(Object.keys(emitted.at(-1)?.payload ?? {})).toEqual(['progress', 'degradedCode']);
+	});
+});
+
+describe('retained file reload readiness', () => {
+	it('defers expanded metadata reload until the native refreshed presentation is ready', async () => {
+		const emitted: RendererEvent[] = [];
+		const controller = new RendererController((event) => emitted.push(event));
+		const initial = { ...rendererFixtures.normal, fileID: 'unstaged:1:0' };
+		controller.receive(
+			fixtureRequest('beginDocument', {
+				documentMetadata: fixtureMetadata('current', {
+					changesPane: fixtureChangesPaneProjection()
+				})
+			})
+		);
+		controller.receive(fixtureRequest('appendItems', { items: [initial] }, 1));
+		controller.receive(fixtureRequest('completeDocument', null, 2));
+		controller.rendererDidCommit({
+			requestID: 'request-1',
+			documentID: 'document-1',
+			generation: 1,
+			revision: controller.snapshot.renderRevision
+		});
+		controller.setFileCollapsed(initial.fileID, false);
+		controller.receive(fixtureRequest('cancelRequest', null, 3));
+		const identity = {
+			requestID: 'request-2',
+			paneID: 'pane-1',
+			documentID: 'document-1',
+			generation: 2
+		};
+		controller.configure(fixtureRuntimeConfiguration({ identity }));
+		const refreshing = fixtureChangesPaneProjection({
+			requestID: identity.requestID,
+			generation: 2,
+			phase: 'refreshing'
+		});
+		controller.receive(
+			fixtureRequest(
+				'beginDocument',
+				{
+					documentMetadata: fixtureMetadata('current', { generation: 2, changesPane: refreshing })
+				},
+				0,
+				identity
+			)
+		);
+		const refreshed = {
+			...initial,
+			fileID: 'unstaged:2:0',
+			hunks: null,
+			loadState: 'unloaded' as const
+		};
+		controller.receive(fixtureRequest('appendItems', { items: [refreshed] }, 1, identity));
+		controller.receive(fixtureRequest('completeDocument', null, 2, identity));
+		await new Promise((resolve) => setTimeout(resolve));
+		const loads = () =>
+			emitted.filter((event) => {
+				const intent = event.payload?.intent;
+				return (
+					event.event === 'actionRequested' &&
+					typeof intent === 'object' &&
+					intent !== null &&
+					'type' in intent &&
+					intent.type === 'requestFileDiff'
+				);
+			});
+		expect(controller.snapshot.stale).toBe(false);
+		expect(loads()).toHaveLength(0);
+		expect(controller.snapshot.files[0].loadState).toBe('unloaded');
+		controller.receive(
+			fixtureRequest(
+				'updateChangesPane',
+				{ changesPane: { ...refreshing, phase: 'ready', revision: 2 } },
+				3,
+				identity
+			)
+		);
+		await new Promise((resolve) => setTimeout(resolve));
+		expect(loads()).toHaveLength(1);
+		expect(loads()[0]).toMatchObject({
+			requestID: 'request-2',
+			generation: 2,
+			payload: { intent: { type: 'requestFileDiff', path: initial.displayPath } }
+		});
+		expect(controller.snapshot.files[0].loadState).toBe('loading');
+		controller.receive(
+			fixtureRequest(
+				'updateChangesPane',
+				{ changesPane: { ...refreshing, phase: 'ready', revision: 3 } },
+				4,
+				identity
+			)
+		);
+		await new Promise((resolve) => setTimeout(resolve));
+		expect(loads()).toHaveLength(1);
 	});
 });

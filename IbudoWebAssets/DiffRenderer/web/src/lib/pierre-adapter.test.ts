@@ -9,7 +9,9 @@ import {
 } from './pierre-adapter';
 import { RendererController } from './renderer';
 
-const setup = (limits: { poolSize?: number; totalASTLRUCacheSize?: number } = {}) => {
+const setup = (
+	limits: { poolSize?: number; totalASTLRUCacheSize?: number; canComment?: boolean } = {}
+) => {
 	const calls: Array<{ kind: string; value?: unknown }> = [];
 	const updateItem = vi.fn<(item: PierreCodeViewItem) => boolean>(() => true);
 	const view = {
@@ -31,6 +33,7 @@ const setup = (limits: { poolSize?: number; totalASTLRUCacheSize?: number } = {}
 	let options: Record<string, unknown> = {};
 	const adapter = new PierreRendererAdapter({
 		poolSize: limits.poolSize ?? 2,
+		canComment: () => limits.canComment ?? false,
 		totalASTLRUCacheSize: limits.totalASTLRUCacheSize ?? 32,
 		createPool: (configuration) => {
 			calls.push({ kind: 'pool', value: configuration });
@@ -40,13 +43,26 @@ const setup = (limits: { poolSize?: number; totalASTLRUCacheSize?: number } = {}
 			options = value as Record<string, unknown>;
 			return view;
 		},
-		emit: (type, payload) => events.push({ type, payload })
+		emit: (type, payload) => {
+			events.push({ type, payload });
+		}
 	});
 	adapter.mount(document.createElement('div'));
 	return { adapter, calls, events, options, terminate, updateItem, view };
 };
 
 describe('production Pierre adapter', () => {
+	it('feeds controlled selections back to Pierre without recursive notifications', () => {
+		const { adapter, options, view } = setup();
+		adapter.append([normalFixture()]);
+		const selection = { id: 'normal-file', range: { start: 1, end: 2, side: 'deletions' } };
+		const change = options.onSelectedLinesChange as (selection: unknown) => void;
+		change(selection);
+		expect(view.setSelectedLines).toHaveBeenLastCalledWith(selection, { notify: false });
+		change(null);
+		expect(view.setSelectedLines).toHaveBeenLastCalledWith(null, { notify: false });
+	});
+
 	it('incrementally adds ordered items while preserving native file, hunk, and line mappings', () => {
 		const { adapter, calls, events, options } = setup();
 		const first = normalFixture();
@@ -344,7 +360,9 @@ describe('production Pierre adapter', () => {
 				setSelectedLines: vi.fn(),
 				cleanUp: vi.fn()
 			}),
-			emit: (type, payload) => events.push({ type, payload })
+			emit: (type, payload) => {
+				events.push({ type, payload });
+			}
 		});
 		current.mount(document.createElement('div'));
 		current.append([normalFixture()]);
@@ -607,5 +625,129 @@ describe('production Pierre adapter', () => {
 		);
 		expect(events.filter((event) => event.type === 'selectionChanged')).toHaveLength(0);
 		expect(events.filter((event) => event.type === 'focusedTargetChanged')).toHaveLength(0);
+	});
+});
+
+describe('comment annotation collapse lifecycle', () => {
+	it('retains saved anchors through header collapse, reopen and file replacement', () => {
+		const { adapter, options, view, updateItem } = setup();
+		const file = { ...normalFixture(), collapsed: false };
+		adapter.append([file]);
+		adapter.setComments([
+			{
+				commentID: 'comment',
+				fileID: file.fileID,
+				side: 'new',
+				startLine: 1,
+				endLine: 2,
+				commentText: 'Review range'
+			}
+		]);
+		const initial = updateItem.mock.lastCall?.[0];
+		if (!initial || initial.type !== 'diff') throw Error('Missing item');
+		const renderHeader = options.renderCustomHeader as (
+			metadata: unknown,
+			context: { item: PierreCodeViewItem }
+		) => HTMLButtonElement;
+		renderHeader(initial.fileDiff, { item: initial }).click();
+		const collapsed = updateItem.mock.lastCall?.[0];
+		expect(collapsed).toMatchObject({
+			collapsed: true,
+			annotations: [{ side: 'additions', lineNumber: 2, metadata: { kind: 'comments' } }]
+		});
+		if (!collapsed || collapsed.type !== 'diff') throw Error('Missing collapsed item');
+		renderHeader(collapsed.fileDiff, { item: collapsed }).click();
+		expect(updateItem.mock.lastCall?.[0]).toMatchObject({
+			collapsed: false,
+			annotations: initial.annotations
+		});
+		adapter.replace([file]);
+		expect(view.setItems.mock.lastCall?.[0][0]).toMatchObject({ annotations: initial.annotations });
+	});
+});
+
+describe('comment annotations across document generations', () => {
+	it('restores authoritative comments when the same file survives a generation refresh', () => {
+		const { adapter, options, updateItem } = setup();
+		const file = { ...normalFixture(), collapsed: false };
+		const comments = [
+			{
+				commentID: 'comment',
+				fileID: file.fileID,
+				side: 'new' as const,
+				startLine: 1,
+				endLine: 2,
+				commentText: 'Keep anchor'
+			}
+		];
+		adapter.setCommentScope('doc:1');
+		adapter.append([file]);
+		adapter.setComments(comments);
+		const renderAnnotation = options.renderAnnotation as (
+			annotation: NonNullable<PierreCodeViewItem['annotations']>[number]
+		) => HTMLElement;
+		const initial = updateItem.mock.lastCall?.[0].annotations?.[0];
+		if (!initial) throw Error('Missing annotation');
+		const oldNode = renderAnnotation(initial);
+		expect(oldNode.querySelector('textarea')?.value).toBe('Keep anchor');
+		adapter.update([file]);
+		adapter.setCommentScope('doc:2');
+		adapter.setComments(comments);
+		const renewed = updateItem.mock.lastCall?.[0].annotations?.[0];
+		if (!renewed) throw Error('Missing renewed annotation');
+		expect(renewed.metadata).not.toBe(initial.metadata);
+		expect(renderAnnotation(renewed).querySelector('textarea')?.value).toBe('Keep anchor');
+		expect(oldNode.childNodes).toHaveLength(0);
+		adapter.setCommentScope('doc:3');
+		adapter.setComments([]);
+		adapter.update([file]);
+		adapter.setComments(comments);
+		const loaded = updateItem.mock.lastCall?.[0].annotations?.[0];
+		if (!loaded) throw Error('Missing loaded annotation');
+		expect(renderAnnotation(loaded).querySelector('textarea')?.value).toBe('Keep anchor');
+	});
+});
+
+describe('drafts in focused file presentation', () => {
+	it('opens a draft after file replacement and restores the other file draft', () => {
+		const { adapter, options, updateItem } = setup({ canComment: true });
+		const first = { ...normalFixture(), collapsed: false };
+		const second = {
+			...normalFixture(),
+			fileID: 'other-file',
+			displayPath: 'Other.swift',
+			collapsed: false
+		};
+		const gutter = options.onGutterUtilityClick as (
+			range: { start: number; end: number; side: 'additions' },
+			context: { item: { id: string } }
+		) => void;
+		const render = options.renderAnnotation as (
+			annotation: NonNullable<PierreCodeViewItem['annotations']>[number]
+		) => HTMLElement;
+		const open = (fileID: string) => {
+			gutter({ start: 1, end: 1, side: 'additions' }, { item: { id: fileID } });
+			const annotation = updateItem.mock.lastCall?.[0].annotations?.[0];
+			if (!annotation) throw Error('Missing annotation');
+			return render(annotation);
+		};
+		adapter.append([first]);
+		const a = open(first.fileID);
+		const inputA = a.querySelector('textarea');
+		if (!inputA) throw Error('Missing A');
+		inputA.value = 'Retain A';
+		inputA.dispatchEvent(new Event('input'));
+		a.remove();
+		adapter.replace([second]);
+		const b = open(second.fileID);
+		expect(b.querySelector('textarea')).not.toBeNull();
+		const inputB = b.querySelector('textarea');
+		if (!inputB) throw Error('Missing B');
+		inputB.value = 'Retain B';
+		inputB.dispatchEvent(new Event('input'));
+		adapter.replace([first]);
+		expect(open(first.fileID).querySelector('textarea')?.value).toBe('Retain A');
+		adapter.replace([second]);
+		expect(open(second.fileID).querySelector('textarea')?.value).toBe('Retain B');
 	});
 });

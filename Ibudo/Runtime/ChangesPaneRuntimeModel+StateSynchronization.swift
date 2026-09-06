@@ -49,6 +49,8 @@ extension ChangesPaneRuntimeModel {
       try? await handle.updateChangesPane(projected)
       guard !Task.isCancelled else { return }
       try? await handle.replaceFile(file, in: projected)
+      guard !Task.isCancelled else { return }
+      await restorePendingCommentReveal()
     }
   }
 
@@ -133,7 +135,9 @@ extension ChangesPaneRuntimeModel {
       canRefresh: canRefresh,
       canRetry: canRetry,
       pendingOperation: orderedPendingFileOperations.first,
-      failure: inlineFailure)
+      failure: inlineFailure,
+      comments: projectedComments(in: document),
+      commentMutationResult: commentMutationResult)
     guard !includeFileRail, let pane = projected.changesPane else { return projected }
     let state = ChangesPaneProjection(
       protocolVersion: pane.protocolVersion,
@@ -153,7 +157,8 @@ extension ChangesPaneRuntimeModel {
       capabilities: pane.capabilities,
       pendingOperation: pane.pendingOperation,
       failure: pane.failure,
-      restoreValues: pane.restoreValues)
+      restoreValues: pane.restoreValues,
+      comments: pane.comments, commentMutationResult: pane.commentMutationResult)
     return DiffDocument(
       documentID: projected.documentID,
       sourceKey: projected.sourceKey,
