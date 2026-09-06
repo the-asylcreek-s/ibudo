@@ -108,6 +108,11 @@ Verification: seven focused SwiftPM tests and all 13 native comment runtime test
 
 ## Closeout
 
-The revised composer.05 exit criteria are met. The user accepted the final comment interaction and composer navigation on 2026-09-06 and authorized commit, merge to `main`, and installation through `just copy-app`. The unrelated stale projection test above remains a broader-suite failure. Merge and installation results are recorded below after verification.
+The revised composer.05 exit criteria are met. The user accepted the final comment interaction and composer navigation on 2026-09-06 and authorized commit, merge to `main`, and installation through `just copy-app`. The unrelated stale projection test above remains a broader-suite failure.
 
 Closeout source checks and renderer bundle freshness passed. The generated JavaScript retains eight trailing-whitespace lines also present in the previous bundle; generated string contents were left intact.
+
+- Feature commit: `63938a1` (`feat(composer): add inline diff comments and source navigation`).
+- Merged into local `main` without conflicts as `764f472` (`feat(composer): merge inline diff comments`). All 185 renderer tests passed on the merged tree.
+- `just copy-app` completed successfully on 2026-09-06. The Ibudo build, renderer freshness, remote-helper freshness, and app-bundle checks passed before installation to `/Applications/Ibudo.app`.
+- The installed bundle matched the built app in a recursive file comparison. Independent verification of the installed renderer passed with 380 resources and one worker, build `53a6c1ccbcceb3903971c4962235e085db3492cbfe2a3ec75e34f64f811d19cc`.
