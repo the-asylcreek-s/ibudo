@@ -10,6 +10,7 @@ export type CommentAnnotation = { kind: 'comments'; key: string };
 type Editor = {
 	comment: DiffComment;
 	range?: DiffSelectionAnchor;
+	consumedRange?: DiffSelectionAnchor;
 	text: string;
 	pending: string | null;
 	error: boolean;
@@ -47,7 +48,7 @@ export class DiffComments {
 	constructor(
 		private readonly changed: (fileIDs: Set<string>) => void,
 		private readonly emit: (intent: DiffRendererIntent) => boolean | void,
-		private readonly focusViewer: () => void = () => undefined
+		private readonly focusViewer: (consumedRange?: DiffSelectionAnchor) => void = () => undefined
 	) {}
 
 	sync(comments: readonly DiffComment[], result?: CommentMutationResult | null) {
@@ -92,10 +93,10 @@ export class DiffComments {
 		if (this.activeEditorKey !== key) return;
 		this.activeEditorKey = null;
 		this.wantsFocus = false;
-		if (restoreFocus) this.focusViewer();
+		if (restoreFocus) this.focusViewer(editor?.consumedRange);
 		this.emit({ type: 'setCommentEditorFocus', isFocused: false });
 	}
-	open(anchor: CommentAnchor, range: DiffSelectionAnchor) {
+	open(anchor: CommentAnchor, range: DiffSelectionAnchor, consumedRange = range) {
 		const key = keyFor(anchor);
 		this.activeEditorKey = key;
 		this.wantsFocus = true;
@@ -103,6 +104,7 @@ export class DiffComments {
 			this.editors.set(key, {
 				comment: { ...anchor, commentID: crypto.randomUUID(), commentText: '' },
 				range,
+				consumedRange,
 				text: '',
 				pending: null,
 				error: false

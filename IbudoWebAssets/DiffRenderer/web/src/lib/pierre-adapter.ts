@@ -523,7 +523,25 @@ export class PierreRendererAdapter {
 					| 'setCommentEditorFocus',
 				intent
 			),
-		() => {
+		(consumedRange) => {
+			if (
+				consumedRange &&
+				this.selection &&
+				(['start', 'end'] as const).every((endpoint) => {
+					const current = this.selection?.[endpoint];
+					const consumed = consumedRange[endpoint];
+					return (
+						current?.fileID === consumed.fileID &&
+						current.lineID === consumed.lineID &&
+						current.side === consumed.side &&
+						current.offset === consumed.offset
+					);
+				})
+			) {
+				this.view?.setSelectedLines(null, { notify: false });
+				this.selection = null;
+				this.options.emit?.('selectionChanged', null);
+			}
 			const root = this.host?.querySelector<HTMLElement>('[tabindex]') ?? this.host;
 			if (root) {
 				root.tabIndex = 0;
@@ -853,7 +871,8 @@ export class PierreRendererAdapter {
 							startLine: normalized.start,
 							endLine: normalized.end
 						},
-						selection
+						selection,
+						this.index.nativeSelection(context.item.id, range) ?? selection
 					);
 				},
 				controlledSelection: true,
