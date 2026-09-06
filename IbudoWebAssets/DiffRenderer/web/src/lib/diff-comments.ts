@@ -314,7 +314,7 @@ export class DiffComments {
 		};
 		input.onkeydown = (event) => {
 			if (event.isComposing || event.keyCode === 229 || !editor) return;
-			if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+			if (event.key === 'Enter' && !event.shiftKey && !event.altKey) {
 				event.preventDefault();
 				event.stopPropagation();
 				submit();

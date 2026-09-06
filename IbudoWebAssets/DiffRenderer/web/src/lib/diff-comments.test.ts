@@ -106,30 +106,43 @@ describe('inline diff comments', () => {
 		comments.clear();
 		expect(comments.annotations('f')).toEqual([]);
 	});
-	it('supports keyboard submit/cancel without stealing IME composition', () => {
-		const { comments, emitted } = setup();
-		comments.open(anchor, range);
-		const node = comments.render('f:new:4');
-		const input = write(node, 'Draft');
-		input.dispatchEvent(
-			new KeyboardEvent('keydown', {
+	it.each([{}, { metaKey: true }, { ctrlKey: true }])(
+		'supports keyboard submit/cancel without stealing IME composition (%j)',
+		(modifiers) => {
+			const { comments, emitted } = setup();
+			comments.open(anchor, range);
+			const node = comments.render('f:new:4');
+			const input = write(node, 'Draft');
+			input.dispatchEvent(
+				new KeyboardEvent('keydown', {
+					key: 'Enter',
+					...modifiers,
+					isComposing: true,
+					bubbles: true
+				})
+			);
+			expect(emitted).toEqual([]);
+			input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true }));
+			expect(node.querySelector('textarea')).toBe(input);
+			const newline = new KeyboardEvent('keydown', {
 				key: 'Enter',
-				metaKey: true,
-				isComposing: true,
-				bubbles: true
-			})
-		);
-		expect(emitted).toEqual([]);
-		input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true }));
-		expect(node.querySelector('textarea')).toBe(input);
-		input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true }));
-		expect(emitted.at(-1)?.type).toBe('requestCommentChip');
-		const another = setup();
-		another.comments.open(anchor, range);
-		const other = another.comments.render('f:new:4');
-		other.querySelector('textarea')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-		expect(another.comments.annotations('f')).toEqual([]);
-	});
+				shiftKey: true,
+				cancelable: true
+			});
+			input.dispatchEvent(newline);
+			expect(newline.defaultPrevented).toBe(false);
+			expect(emitted).toEqual([]);
+			input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ...modifiers }));
+			expect(emitted.at(-1)?.type).toBe('requestCommentChip');
+			const another = setup();
+			another.comments.open(anchor, range);
+			const other = another.comments.render('f:new:4');
+			other
+				.querySelector('textarea')
+				?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+			expect(another.comments.annotations('f')).toEqual([]);
+		}
+	);
 });
 
 describe('comment projection lifecycle', () => {

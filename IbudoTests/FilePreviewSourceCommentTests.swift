@@ -473,6 +473,11 @@ final class FilePreviewSourceCommentTests: XCTestCase {
     editor.requestFocus(1)
     XCTAssertTrue(window.firstResponder === editor)
 
+    editor.keyDown(with: try keyEvent(keyCode: 36))
+    XCTAssertEqual(markedTextStates, [false])
+    editor.keyDown(with: try keyEvent(keyCode: 36, modifiers: .shift))
+    XCTAssertEqual(markedTextStates, [false])
+    XCTAssertEqual(editor.string, "\n")
     editor.keyDown(with: try keyEvent(keyCode: 36, modifiers: .command))
     editor.setMarkedText(
       "marked",
@@ -481,7 +486,7 @@ final class FilePreviewSourceCommentTests: XCTestCase {
     )
     editor.keyDown(with: try keyEvent(keyCode: 36, modifiers: .command))
 
-    XCTAssertEqual(markedTextStates, [false, true])
+    XCTAssertEqual(markedTextStates, [false, false, true])
   }
 
   func testCommentEditorEscapeClosesWithoutCommit() throws {

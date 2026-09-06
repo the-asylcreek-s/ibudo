@@ -669,8 +669,9 @@ final class FilePreviewSourceCommentTextView: NSTextView {
       onEscape()
       return
     }
+    let modifiers = event.modifierFlags.intersection([.command, .shift, .control, .option])
     if event.keyCode == 36,
-      event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
+      modifiers == .command || (modifiers.isEmpty && !hasMarkedText())
     {
       onCommit(hasMarkedText())
       return
