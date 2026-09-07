@@ -18,7 +18,7 @@ struct LocalPortScannerSwiftPMTests {
 
     let invocation = try #require(await runner.invocations.first)
     #expect(invocation.executablePath == "/usr/sbin/lsof")
-    #expect(invocation.arguments == ["-b", "-w", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"])
+    #expect(invocation.arguments == ["-b", "-w", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcnt"])
     #expect(invocation.timeout == 5)
     #expect(invocation.stdoutLimit == 1_048_576)
     #expect(invocation.stderrLimit == 65_536)

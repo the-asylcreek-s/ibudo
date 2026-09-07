@@ -268,7 +268,7 @@ public final class LocalPortScanner: Sendable {
   private func lsofInvocation() -> LocalPortProcessInvocation {
     LocalPortProcessInvocation(
       executablePath: "/usr/sbin/lsof",
-      arguments: ["-b", "-w", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"],
+      arguments: ["-b", "-w", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcnt"],
       timeout: Self.defaultTimeout,
       stdoutLimit: Self.stdoutLimit,
       stderrLimit: Self.stderrLimit

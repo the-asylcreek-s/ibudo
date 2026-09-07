@@ -673,7 +673,7 @@ struct DurableSessionActionPolicy {
     "workspace_tab.toggle_snippets_sidebar",
     "workspace_tab.toggle_files_sidebar",
     "workspace_tab.toggle_git_sidebar",
-    "workspace_tab.toggle_ssh_sidebar",
+    "workspace_tab.toggle_ssh_sidebar", "workspace_tab.toggle_ports_sidebar",
     "terminal.new_pane",
     "pane.split_right",
     "pane.split_down",

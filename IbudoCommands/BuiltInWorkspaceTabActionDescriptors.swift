@@ -87,6 +87,15 @@ extension BuiltInActions {
         availability: actions.toggleSSHSidebarAvailability,
         handler: actions.toggleSSHSidebar
       ),
+      descriptor(
+        id: "workspace_tab.toggle_ports_sidebar",
+        title: "Toggle Ports Sidebar",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        sideEffects: [.mutatesSession],
+        availability: actions.togglePortsSidebarAvailability,
+        handler: actions.togglePortsSidebar
+      ),
     ]
   }
 }

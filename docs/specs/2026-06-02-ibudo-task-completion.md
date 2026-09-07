@@ -128,7 +128,7 @@ Status values:
 | `file-preview.06` | Remote File Tree And Preview | File Tree and Preview | Not started |  |
 | `terminal-context.07` | Remote Nvim To Ibudo File Routing | Terminal Context | Not started |  |
 | `composer.06` | Remote File Preview Selection Chips | Composer | Not started |  |
-| `ports.02` | Ports Panel | Ports | Not started |  |
+| `ports.02` | Ports Panel | Ports | Complete | `docs/plans/2026-09-06-ibudo-ports-02.md`; `docs/specs/2026-09-06-ibudo-ports-02-completion.md` |
 
 ## Layer 7: Hardening, Packaging, Scale
 

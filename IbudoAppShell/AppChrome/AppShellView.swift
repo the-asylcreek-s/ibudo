@@ -62,6 +62,7 @@ struct AppShellView: View {
   private let confirmSSHImport: SSHImportConfirmation
   private let refreshSnippets: () -> Void
   private let refreshSSHProfiles: () -> Void
+  private let portsPanelController: PortsPanelController
   private let onSidebarPresentationChanged: () -> Void
   private let workspaceTabLeadingInset: CGFloat
   private let showsWorkspaceTabStrip: Bool
@@ -176,6 +177,7 @@ struct AppShellView: View {
     self.confirmSSHImport = { _ in .failure(.confirmationFailed) }
     self.refreshSnippets = {}
     self.refreshSSHProfiles = {}
+    self.portsPanelController = PortsPanelController()
     self.onSidebarPresentationChanged = {}
     self.workspaceTabLeadingInset = AppChromeStyle.windowControlsReservedWidth
     self.showsWorkspaceTabStrip = true
@@ -313,6 +315,7 @@ struct AppShellView: View {
     confirmSSHImport: @escaping SSHImportConfirmation = { _ in .failure(.confirmationFailed) },
     refreshSnippets: @escaping () -> Void = {},
     refreshSSHProfiles: @escaping () -> Void = {},
+    portsPanelController: PortsPanelController = PortsPanelController(),
     onSidebarPresentationChanged: @escaping () -> Void = {},
     fileTreePanelViewState: FileTreePanelViewState = FileTreePanelViewState(),
     snippetsPanelState: SnippetsPanelState = SnippetsPanelState(),
@@ -366,6 +369,7 @@ struct AppShellView: View {
     self.confirmSSHImport = confirmSSHImport
     self.refreshSnippets = refreshSnippets
     self.refreshSSHProfiles = refreshSSHProfiles
+    self.portsPanelController = portsPanelController
     self.onSidebarPresentationChanged = onSidebarPresentationChanged
     _fileTreePanelViewState = State(initialValue: fileTreePanelViewState)
     _snippetsPanelState = State(initialValue: snippetsPanelState)
@@ -568,7 +572,8 @@ struct AppShellView: View {
       refreshSnippets: refreshSnippets,
       dispatchSSHAction: dispatchSSHAction,
       dispatchAsyncSSHAction: dispatchAsyncSSHAction,
-      refreshSSHProfiles: refreshSSHProfiles
+      refreshSSHProfiles: refreshSSHProfiles,
+      portsPanelController: portsPanelController
     )
     .frame(maxHeight: .infinity)
     .background(AppChromeStyle.regionSunkenFill)
@@ -884,7 +889,7 @@ struct AppShellView: View {
       return
     }
 
-    if mode.id == .git || mode.id == .ssh {
+    if mode.id == .git || mode.id == .ssh || mode.id == .ports {
       let transition = rightSidebarState().runtimeModeSelectionTransition(
         for: mode.id,
         localMode: activeSidebarMode.id,
@@ -893,6 +898,8 @@ struct AppShellView: View {
       if transition.dispatchesRuntimeToggle {
         if mode.id == .git {
           GitSidebarEntrypoint().toggle(dispatch: dispatchWorkspaceTabAction)
+        } else if mode.id == .ports {
+          _ = dispatchWorkspaceTabAction(ActionRequest(id: "workspace_tab.toggle_ports_sidebar"))
         } else {
           SSHSidebarEntrypoint().toggle(dispatch: dispatchWorkspaceTabAction)
         }

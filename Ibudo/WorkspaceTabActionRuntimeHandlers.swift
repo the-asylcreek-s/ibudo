@@ -90,6 +90,12 @@ extension WorkspaceTabActionHandlers {
         storeProvider,
         storeProviderForContext: storeProviderForContext,
         onSidebarChanged: onSidebarChanged
+      ),
+      togglePortsSidebarAvailability: { _, _ in .available },
+      togglePortsSidebar: togglePortsSidebarHandler(
+        storeProvider,
+        storeProviderForContext: storeProviderForContext,
+        onSidebarChanged: onSidebarChanged
       )
     )
   }
@@ -375,6 +381,33 @@ extension WorkspaceTabActionHandlers {
         let tabID = context.workspaceTab?.id ?? store.selectedTabID
         let previousSidebarState = store.tabs.first { $0.id == tabID }?.sidebarState
         store.toggleSidebarMode(.ssh, for: tabID)
+        if store.tabs.first(where: { $0.id == tabID })?.sidebarState != previousSidebarState {
+          onSidebarChanged?(tabID, context)
+        }
+        return succeeded(request.id)
+      }
+    }
+  }
+
+  private static func togglePortsSidebarHandler(
+    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
+    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
+    onSidebarChanged: WorkspaceTabSidebarChangedHandler?
+  ) -> ActionHandler {
+    { request, context, _ in
+      guard Thread.isMainThread else {
+        return offMainThreadFailure(actionID: request.id)
+      }
+
+      return MainActor.assumeIsolated {
+        let store = resolvedStore(
+          storeProvider,
+          storeProviderForContext: storeProviderForContext,
+          context: context
+        )
+        let tabID = context.workspaceTab?.id ?? store.selectedTabID
+        let previousSidebarState = store.tabs.first { $0.id == tabID }?.sidebarState
+        store.toggleSidebarMode(.ports, for: tabID)
         if store.tabs.first(where: { $0.id == tabID })?.sidebarState != previousSidebarState {
           onSidebarChanged?(tabID, context)
         }

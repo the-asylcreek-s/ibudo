@@ -39,9 +39,9 @@ struct RightSidebarModeDescriptor: Equatable, Identifiable {
 
   var closesWhenReselected: Bool {
     switch id {
-    case .files, .git, .snippets, .ssh:
+    case .files, .git, .snippets, .ssh, .ports:
       true
-    case .ports, .activity:
+    case .activity:
       false
     }
   }

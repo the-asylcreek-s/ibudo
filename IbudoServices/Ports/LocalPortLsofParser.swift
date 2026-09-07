@@ -30,6 +30,7 @@ public struct LocalPortLsofParseError: Error, Equatable, CustomStringConvertible
 }
 
 private struct LocalPortLsofParseState {
+  private var currentAddressFamily: LocalPortAddressFamily = .unknown
   private var currentPID: Int?
   private var currentCommandName: String?
   private var listenersByKey: [LocalPortListenerKey: LocalPortListenerDraft] = [:]
@@ -44,8 +45,13 @@ private struct LocalPortLsofParseState {
       let value = String(record.dropFirst())
       switch field {
       case "p":
+        currentAddressFamily = .unknown
         currentPID = Self.pid(from: value)
         currentCommandName = nil
+      case "f":
+        currentAddressFamily = .unknown
+      case "t":
+        currentAddressFamily = value == "IPv6" ? .ipv6 : value == "IPv4" ? .ipv4 : .unknown
       case "c":
         currentCommandName = value.isEmpty ? nil : value
       case "n":
@@ -64,10 +70,14 @@ private struct LocalPortLsofParseState {
   }
 
   private mutating func addEndpoint(_ value: String) {
-    guard let endpoint = LocalPortEndpointParser.parse(value) else {
+    guard var endpoint = LocalPortEndpointParser.parse(value) else {
       return
     }
 
+    if endpoint.endpoint.bindAddress == "*" {
+      endpoint.endpoint = LocalPortEndpoint(
+        bindAddress: "*", addressFamily: currentAddressFamily, scope: .wildcard)
+    }
     let key = LocalPortListenerKey(
       port: endpoint.port,
       pid: currentPID,

@@ -88,6 +88,8 @@ public struct WorkspaceTabActionHandlers: Sendable {
   public let toggleGitSidebar: ActionHandler
   public let toggleSSHSidebarAvailability: ActionAvailabilityEvaluator
   public let toggleSSHSidebar: ActionHandler
+  public let togglePortsSidebarAvailability: ActionAvailabilityEvaluator
+  public let togglePortsSidebar: ActionHandler
 
   public init(
     create: @escaping ActionHandler,
@@ -135,6 +137,22 @@ public struct WorkspaceTabActionHandlers: Sendable {
           diagnosticCode: "missing_workspace_tab_runtime"
         )
       )
+    },
+    togglePortsSidebarAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Workspace tab runtime is not available yet.",
+          diagnosticCode: "missing_workspace_tab_runtime"
+        )
+      )
+    },
+    togglePortsSidebar: @escaping ActionHandler = { _, _, _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Workspace tab runtime is not available yet.",
+          diagnosticCode: "missing_workspace_tab_runtime"
+        )
+      )
     }
   ) {
     self.create = create
@@ -149,6 +167,8 @@ public struct WorkspaceTabActionHandlers: Sendable {
     self.toggleGitSidebar = toggleGitSidebar
     self.toggleSSHSidebarAvailability = toggleSSHSidebarAvailability
     self.toggleSSHSidebar = toggleSSHSidebar
+    self.togglePortsSidebarAvailability = togglePortsSidebarAvailability
+    self.togglePortsSidebar = togglePortsSidebar
   }
 
   public static let unavailable = WorkspaceTabActionHandlers(

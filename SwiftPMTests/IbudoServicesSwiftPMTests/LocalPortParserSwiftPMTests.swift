@@ -6,6 +6,20 @@ import Testing
 @Suite("LocalPortParserSwiftPMTests")
 struct LocalPortParserSwiftPMTests {
   @Test
+  func lsofFileTypePreservesWildcardFamilyForPanelURLs() throws {
+    let listeners = try Self.parseLsof(records: [
+      "p100", "cServer", "f3", "tIPv6", "n*:3000",
+      "f4", "tIPv4", "n*:3001",
+      "f5", "n*:3002",
+      "p101", "cOther", "n*:3003",
+    ])
+    #expect(
+      listeners.map { $0.endpoints.first?.addressFamily } == [.ipv6, .ipv4, .unknown, .unknown])
+    #expect(LocalPortURLPolicy.url(for: listeners[0])?.absoluteString == "http://[::1]:3000")
+    #expect(LocalPortURLPolicy.url(for: listeners[1])?.absoluteString == "http://127.0.0.1:3001")
+  }
+
+  @Test
   func lsofFixtureParsesAcceptedEndpointExamples() throws {
     let listeners = try Self.parseLsof(
       records: [

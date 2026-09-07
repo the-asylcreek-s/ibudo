@@ -74,6 +74,7 @@ public struct MainWindowView: View {
   private let confirmSSHImport: SSHImportConfirmation
   private let refreshSnippets: () -> Void
   private let refreshSSHProfiles: () -> Void
+  private let portsPanelController: PortsPanelController
   private let refreshTitlebarTitleVisibility: (NSWindow?) -> Void
   private let onWindowResolved: (NSWindow) -> Void
   @State private var resolvedWindow: MainWindowReference?
@@ -215,6 +216,7 @@ public struct MainWindowView: View {
     confirmSSHImport: @escaping SSHImportConfirmation = { _ in .failure(.confirmationFailed) },
     refreshSnippets: @escaping () -> Void = {},
     refreshSSHProfiles: @escaping () -> Void = {},
+    portsPanelController: PortsPanelController = PortsPanelController(),
     refreshTitlebarTitleVisibility: @escaping (NSWindow?) -> Void = { _ in },
     onWindowResolved: @escaping (NSWindow) -> Void
   ) {
@@ -263,6 +265,7 @@ public struct MainWindowView: View {
     self.confirmSSHImport = confirmSSHImport
     self.refreshSnippets = refreshSnippets
     self.refreshSSHProfiles = refreshSSHProfiles
+    self.portsPanelController = portsPanelController
     self.refreshTitlebarTitleVisibility = refreshTitlebarTitleVisibility
     self.onWindowResolved = onWindowResolved
   }
@@ -318,6 +321,7 @@ public struct MainWindowView: View {
           confirmSSHImport: confirmSSHImport,
           refreshSnippets: refreshSnippets,
           refreshSSHProfiles: refreshSSHProfiles,
+          portsPanelController: portsPanelController,
           onSidebarPresentationChanged: scheduleTitlebarTitleVisibilityRefresh,
           workspaceTabLeadingInset: workspaceTabLeadingInset,
           showsWorkspaceTabStrip: false,

@@ -524,6 +524,7 @@ struct RightSidebarView: View {
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
   let dispatchAsyncSSHAction: SSHProfilesPanelAsyncActionDispatch
   let refreshSSHProfiles: () -> Void
+  let portsPanelController: PortsPanelController
   @State private var gitPanelSectionCache = GitPanelSectionProjectionCache()
 
   var body: some View {
@@ -553,6 +554,10 @@ struct RightSidebarView: View {
           dispatch: dispatchSnippetAction,
           refresh: refreshSnippets
         )
+      } else if sidebarPresentation.isVisible && sidebarPresentation.activeMode == .ports
+        && activeMode.id == .ports
+      {
+        PortsPanelView(controller: portsPanelController)
       } else if sidebarPresentation.rendersSSHPanel(activeMode: activeMode.id) {
         SSHProfilesPanelView(
           model: sshModel,

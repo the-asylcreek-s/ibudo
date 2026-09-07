@@ -953,6 +953,7 @@ struct IbudoApp: App {
         },
         refreshSnippets: { runtime?.refreshSnippets() },
         refreshSSHProfiles: { sshProfileSearchRuntime?.refresh() },
+        portsPanelController: runtime?.portsPanelController ?? PortsPanelController(),
         refreshTitlebarTitleVisibility: windowAppearanceController.refreshTitlebarTitleVisibility,
         onWindowResolved: onWindowResolved
       )

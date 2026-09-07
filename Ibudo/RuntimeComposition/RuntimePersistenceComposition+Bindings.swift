@@ -354,7 +354,7 @@ enum RuntimePersistenceReconciliationPolicy {
     "workspace.previous",
     "workspace_tab.create", "workspace_tab.select", "workspace_tab.close",
     "workspace_tab.toggle_files_sidebar", "workspace_tab.toggle_snippets_sidebar",
-    "workspace_tab.toggle_git_sidebar", "workspace_tab.toggle_ssh_sidebar", "workspace_tab.goto",
+    "workspace_tab.toggle_git_sidebar", "workspace_tab.toggle_ssh_sidebar", "workspace_tab.toggle_ports_sidebar", "workspace_tab.goto",
   ]
 
   static func contains(_ actionID: ActionID) -> Bool {
