@@ -16,7 +16,7 @@ extension TerminalRuntimeBootstrap {
     }
     let span = runtimeTraceRecorder.startSpan(
       name: event.name,
-      category: .paneLifecycle,
+      category: event.name == "terminal.ssh.remote_tool_operation" ? .remoteTool : .paneLifecycle,
       attributes: attributes
     )
     if let activityEventStore {
@@ -30,6 +30,9 @@ extension TerminalRuntimeBootstrap {
   }
 
   private static func traceAttributes(for event: TerminalRuntimeTraceEvent) -> [String: String] {
+    if event.name == "terminal.ssh.remote_tool_operation" {
+      return remoteToolTraceAttributes(for: event)
+    }
     if event.name == "terminal.ssh.remote_cwd_operation" {
       return sshRemoteCWDTraceAttributes(for: event)
     }
@@ -99,6 +102,30 @@ extension TerminalRuntimeBootstrap {
     {
       attributes["ssh_capability_duration_ms"] = String(duration)
     }
+    return attributes
+  }
+
+  private static func remoteToolTraceAttributes(for event: TerminalRuntimeTraceEvent) -> [String:
+    String]
+  {
+    var attributes: [String: String] = [:]
+    copyAllowedValue(
+      from: event, key: "remote_tool_operation",
+      allowed: Set(RemoteToolBridgeDiagnosticOperation.allCases.map(\.rawValue)), into: &attributes)
+    copyAllowedValue(
+      from: event, key: "remote_tool_result",
+      allowed: Set(RemoteToolBridgeDiagnosticResult.allCases.map(\.rawValue)), into: &attributes)
+    copyAllowedValue(
+      from: event, key: "diagnostic.code",
+      allowed: Set(RemoteToolBridgeDiagnosticReason.allCases.map(\.rawValue)), into: &attributes)
+    copyAllowedValue(
+      from: event, key: "remote_tool_kind", allowed: ["tmux", "nvim"], into: &attributes)
+    copyBoundedInteger(
+      from: event, key: "remote_tool_count",
+      maximum: RemoteToolBridgeDiagnosticEvent.maximumCount, into: &attributes)
+    copyBoundedInteger(
+      from: event, key: "remote_tool_duration_ms",
+      maximum: RemoteToolBridgeDiagnosticEvent.maximumDurationMilliseconds, into: &attributes)
     return attributes
   }
 
@@ -173,6 +200,9 @@ extension TerminalRuntimeBootstrap {
     switch event.name {
     case "terminal.lifecycle.surface_failed", "terminal.restore.launch_failed",
       "ssh.launch_failed", "ssh.restore.launch_failed":
+      .failed
+    case "terminal.ssh.remote_tool_operation"
+    where ["rejected", "unavailable"].contains(event.metadataAttributes["remote_tool_result"] ?? ""):
       .failed
     case "terminal.ssh.remote_capability_operation"
     where event.metadataAttributes["ssh_capability_result"]

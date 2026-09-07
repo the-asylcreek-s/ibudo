@@ -635,7 +635,7 @@ func privacyReporterFixture(t *testing.T, directory string) (string, string, str
 	environment := filepath.Join(directory, "environment")
 	stdin := filepath.Join(directory, "stdin")
 	reporter := filepath.Join(directory, "ibudo-remote-"+strings.Repeat("c", 64))
-	script := "#!/bin/sh\nprintf '%s\\0' \"$@\" > '" + argv + "'\n/usr/bin/env > '" + environment + "'\ncat > '" + stdin + "'\nprintf 'stdout-sentinel'\nprintf 'stderr-sentinel' >&2\n"
+	script := "#!/bin/sh\n[ \"$1\" = internal-cwd-report ] || exit 1\nprintf '%s\\0' \"$@\" > '" + argv + "'\n/usr/bin/env > '" + environment + "'\ncat > '" + stdin + "'\nprintf 'stdout-sentinel'\nprintf 'stderr-sentinel' >&2\n"
 	if err := os.WriteFile(reporter, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -665,7 +665,7 @@ func sequencedReporterFixture(t *testing.T, directory string, statuses []int) (s
 		statusCases[index] = fmt.Sprintf("%d) exit %d ;;", index+1, status)
 	}
 	counter := filepath.Join(directory, "count")
-	script := "#!/bin/sh\ncount=0\n[ ! -f '" + counter + "' ] || count=$(cat '" + counter + "')\ncount=$((count + 1))\nprintf '%s' \"$count\" > '" + counter + "'\ncat > '" + inputs + "/'$count\ncase $count in\n" + strings.Join(statusCases, "\n") + "\n*) exit 1 ;;\nesac\n"
+	script := "#!/bin/sh\n[ \"$1\" = internal-cwd-report ] || exit 1\ncount=0\n[ ! -f '" + counter + "' ] || count=$(cat '" + counter + "')\ncount=$((count + 1))\nprintf '%s' \"$count\" > '" + counter + "'\ncat > '" + inputs + "/'$count\ncase $count in\n" + strings.Join(statusCases, "\n") + "\n*) exit 1 ;;\nesac\n"
 	if err := os.WriteFile(reporter, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}

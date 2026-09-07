@@ -13,6 +13,8 @@ import (
 	"time"
 )
 
+const ToolChannelName = "tool-channel"
+
 const socketName = "remote-tool-v1.sock"
 
 var recognized = regexp.MustCompile(`^ibudo-ingress-[0-9a-f]{32}$`)
@@ -104,6 +106,9 @@ func (entry *Entry) Invalidate() error {
 
 func (entry *Entry) Unlink() error {
 	var first error
+	if err := os.Remove(filepath.Join(entry.Directory, ToolChannelName)); err != nil && !os.IsNotExist(err) {
+		first = err
+	}
 	if err := os.Remove(entry.Path); err != nil && !os.IsNotExist(err) && first == nil {
 		first = err
 	}
@@ -158,7 +163,30 @@ func cleanupStaleWithProbe(base string, limit int, probe func(string) error) (in
 			continue
 		}
 		children, err := os.ReadDir(path)
-		if err != nil || len(children) != 1 || children[0].Name() != socketName {
+		if err != nil || len(children) < 1 || len(children) > 2 {
+			continue
+		}
+		validChildren := true
+		for _, child := range children {
+			if child.Name() == socketName {
+				continue
+			}
+			if child.Name() != ToolChannelName {
+				validChildren = false
+				break
+			}
+			info, err := os.Lstat(filepath.Join(path, child.Name()))
+			if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+				validChildren = false
+				break
+			}
+			stat, ok := info.Sys().(*syscall.Stat_t)
+			if !ok || stat.Uid != uint32(os.Geteuid()) {
+				validChildren = false
+				break
+			}
+		}
+		if !validChildren {
 			continue
 		}
 		socketPath := filepath.Join(path, socketName)
@@ -176,6 +204,9 @@ func cleanupStaleWithProbe(base string, limit int, probe func(string) error) (in
 		}
 		if !errors.Is(probeError, syscall.ECONNREFUSED) {
 			continue
+		}
+		if err := os.Remove(filepath.Join(path, ToolChannelName)); err != nil && !os.IsNotExist(err) {
+			return removed, err
 		}
 		if err := os.Remove(socketPath); err != nil {
 			return removed, err

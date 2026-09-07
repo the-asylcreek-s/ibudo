@@ -28,6 +28,7 @@ type outboundItem struct {
 	receipt       chan error
 	channel       protocol.Channel
 	cwdGeneration uint64
+	toolSnapshot  bool
 }
 
 type outboundScheduler struct {
@@ -77,7 +78,13 @@ func (scheduler *outboundScheduler) enqueueCWD(frame protocol.Frame, generation 
 	return scheduler.enqueueWithCWDGeneration(frame, generation)
 }
 
+func (scheduler *outboundScheduler) enqueueToolSnapshot(frame protocol.Frame) (<-chan error, error) {
+	return scheduler.enqueueItem(frame, 0, true)
+}
 func (scheduler *outboundScheduler) enqueueWithCWDGeneration(frame protocol.Frame, generation uint64) (<-chan error, error) {
+	return scheduler.enqueueItem(frame, generation, false)
+}
+func (scheduler *outboundScheduler) enqueueItem(frame protocol.Frame, generation uint64, toolSnapshot bool) (<-chan error, error) {
 	data, err := protocol.EncodeFrameLine(frame)
 	if err != nil {
 		return nil, err
@@ -86,6 +93,20 @@ func (scheduler *outboundScheduler) enqueueWithCWDGeneration(frame protocol.Fram
 	defer scheduler.mu.Unlock()
 	if scheduler.closed {
 		return nil, errOutboundClosed
+	}
+	if toolSnapshot {
+		queue := scheduler.queues[frame.Channel]
+		for i, item := range queue {
+			if item.toolSnapshot {
+				receipt := make(chan error, 1)
+				scheduler.bytes[frame.Channel] += len(data) - len(item.data)
+				scheduler.totalBytes += len(data) - len(item.data)
+				queue[i] = outboundItem{data: data, receipt: receipt, channel: frame.Channel, toolSnapshot: true}
+				item.receipt <- nil
+				close(item.receipt)
+				return receipt, nil
+			}
+		}
 	}
 	if scheduler.frames[frame.Channel] >= maximumOutboundFramesPerChannel || scheduler.bytes[frame.Channel]+len(data) > maximumOutboundBytesPerChannel {
 		return nil, errOutboundQueueFull
@@ -99,7 +120,7 @@ func (scheduler *outboundScheduler) enqueueWithCWDGeneration(frame protocol.Fram
 		}
 	}
 	receipt := make(chan error, 1)
-	scheduler.queues[frame.Channel] = append(scheduler.queues[frame.Channel], outboundItem{data: data, receipt: receipt, channel: frame.Channel, cwdGeneration: generation})
+	scheduler.queues[frame.Channel] = append(scheduler.queues[frame.Channel], outboundItem{data: data, receipt: receipt, channel: frame.Channel, cwdGeneration: generation, toolSnapshot: toolSnapshot})
 	scheduler.frames[frame.Channel]++
 	scheduler.bytes[frame.Channel] += len(data)
 	scheduler.totalFrames++

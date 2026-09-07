@@ -533,8 +533,8 @@ struct TerminalContextResolverSwiftPMTests {
     )
 
     #expect(snapshot.localCWD == nil)
-    #expect(snapshot.remoteCWD == nil)
-    expectEqual(snapshot.cwdSource, .none)
+    #expect(snapshot.remoteCWD == requested)
+    expectEqual(snapshot.cwdSource, .requested)
     expectEqual(snapshot.ssh.status, .unavailable)
     expectEqual(snapshot.ssh.unavailableReasons, [.noRemoteCWD])
     expectEqual(snapshot.capabilities, [])

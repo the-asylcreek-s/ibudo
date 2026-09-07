@@ -51,6 +51,7 @@ protocol SSHRemoteCapabilityBindingRuntimeManaging: SSHRemoteCapabilityRuntimeMa
 }
 
 public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBindingRuntimeManaging,
+  SSHRemoteToolRuntimeManaging,
   @unchecked Sendable
 {
   private struct Entry {
@@ -61,6 +62,11 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
     let handler: @Sendable (SSHRemoteCapabilitySnapshot) -> Void
     let diagnosticHandler: @Sendable (SSHRemoteCapabilityDiagnosticEvent) -> Void
     let remoteCWDHandler: @Sendable (SSHRemoteCWDStoreTransition) -> Void
+    var remoteToolDiagnosticHandler: (@Sendable (RemoteToolBridgeDiagnosticEvent) -> Void)?
+    var pendingRemoteToolDiagnostics: [RemoteToolBridgeDiagnosticEvent]
+    var remoteToolRevision: UInt64
+    var remoteToolSnapshot: RemoteToolProviderSnapshot?
+    var remoteToolHandler: (@Sendable (UInt64, RemoteToolProviderSnapshot?) -> Void)?
     var snapshot: SSHRemoteCapabilitySnapshot
     var task: Task<Void, Never>?
     var store: SSHRemoteCapabilityStore?
@@ -133,6 +139,11 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
         handler: snapshotHandler,
         diagnosticHandler: diagnosticHandler,
         remoteCWDHandler: remoteCWDHandler,
+        remoteToolDiagnosticHandler: nil,
+        pendingRemoteToolDiagnostics: [],
+        remoteToolRevision: 0,
+        remoteToolSnapshot: nil,
+        remoteToolHandler: nil,
         snapshot: snapshot,
         task: nil,
         store: nil
@@ -172,6 +183,7 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
     generation.markEnded()
     resolver.endGeneration(paneContentID: paneContentID, generation: generation)
     removed?.task?.cancel()
+    removed?.remoteToolHandler?(UInt64.max, nil)
     if let removed {
       removed.remoteCWDHandler(
         SSHRemoteCWDStoreTransition(
@@ -198,6 +210,92 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
         event: .owningEnded(paneContentID: paneContentID, generation: generation)
       ) ?? current
     return ended
+  }
+
+  public func bindRemoteToolTransitionHandler(
+    for paneContentID: PaneContentID,
+    generation: SSHCapabilityConnectionGeneration,
+    handler: @escaping @Sendable (UInt64, RemoteToolProviderSnapshot?) -> Void
+  ) {
+    let current = lock.withLock { () -> (UInt64, RemoteToolProviderSnapshot)? in
+      guard entries[paneContentID]?.generation == generation else { return nil }
+      entries[paneContentID]?.remoteToolHandler = handler
+      guard let entry = entries[paneContentID], let snapshot = entry.remoteToolSnapshot else {
+        return nil
+      }
+      return (entry.remoteToolRevision, snapshot)
+    }
+    if let current { handler(current.0, current.1) }
+  }
+
+  public func bindRemoteToolDiagnosticHandler(
+    for paneContentID: PaneContentID,
+    generation: SSHCapabilityConnectionGeneration,
+    handler: @escaping @Sendable (RemoteToolBridgeDiagnosticEvent) -> Void
+  ) {
+    let buffered = lock.withLock { () -> [RemoteToolBridgeDiagnosticEvent] in
+      guard entries[paneContentID]?.generation == generation else { return [] }
+      entries[paneContentID]?.remoteToolDiagnosticHandler = handler
+      let events = entries[paneContentID]?.pendingRemoteToolDiagnostics ?? []
+      entries[paneContentID]?.pendingRemoteToolDiagnostics = []
+      return events
+    }
+    for event in buffered { handler(event) }
+  }
+
+  private func acceptRemoteToolDiagnostic(
+    _ event: RemoteToolBridgeDiagnosticEvent,
+    paneContentID: PaneContentID,
+    generation: SSHCapabilityConnectionGeneration
+  ) {
+    let handler = lock.withLock { () -> (@Sendable (RemoteToolBridgeDiagnosticEvent) -> Void)? in
+      guard var entry = entries[paneContentID], entry.generation == generation else { return nil }
+      if let handler = entry.remoteToolDiagnosticHandler { return handler }
+      if entry.pendingRemoteToolDiagnostics.count < 32 {
+        entry.pendingRemoteToolDiagnostics.append(event)
+      }
+      entries[paneContentID] = entry
+      return nil
+    }
+    handler?(event)
+  }
+
+  public func performRemoteToolAction(_ action: RemoteToolActionRequest) async throws {
+    let store = lock.withLock { entries[PaneContentID(action.address.paneContentID)]?.store }
+    guard let store else {
+      let paneID = PaneContentID(action.address.paneContentID)
+      if let generation = lock.withLock({ entries[paneID]?.generation }) {
+        acceptRemoteToolDiagnostic(
+          .init(
+            operation: action.method == .selectTmux ? .selectTmux : .openNvim,
+            result: .rejected, reason: .unavailable, toolKind: action.address.toolKind,
+            durationMilliseconds: 0),
+          paneContentID: paneID, generation: generation)
+      }
+      throw RemoteToolBridgeError.unavailable
+    }
+    try await store.performRemoteToolAction(action)
+  }
+
+  private func acceptRemoteTools(
+    _ snapshot: RemoteToolProviderSnapshot?,
+    paneContentID: PaneContentID,
+    generation: SSHCapabilityConnectionGeneration
+  ) {
+    let publication = lock.withLock {
+      () -> (UInt64, (@Sendable (UInt64, RemoteToolProviderSnapshot?) -> Void)?)? in
+      guard var entry = entries[paneContentID], entry.generation == generation,
+        !generation.isEnded,
+        snapshot == nil
+          || (entry.snapshot.state == .ready
+            && snapshot?.address.remoteCapabilitySessionID == entry.snapshot.sessionID)
+      else { return nil }
+      entry.remoteToolRevision &+= 1
+      entry.remoteToolSnapshot = snapshot
+      entries[paneContentID] = entry
+      return (entry.remoteToolRevision, entry.remoteToolHandler)
+    }
+    if let publication { publication.1?(publication.0, snapshot) }
   }
 
   private func run(
@@ -294,6 +392,13 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
             processGeneration: processGeneration,
             generation: generation
           )
+        },
+        remoteToolHandler: { [weak self] snapshot in
+          self?.acceptRemoteTools(snapshot, paneContentID: paneContentID, generation: generation)
+        },
+        remoteToolDiagnosticHandler: { [weak self] event in
+          self?.acceptRemoteToolDiagnostic(
+            event, paneContentID: paneContentID, generation: generation)
         }
       )
       guard install(store, paneContentID: paneContentID, generation: generation) else {
@@ -574,6 +679,7 @@ extension TerminalRuntimeRegistry {
     guard let runtime = sshRemoteCapabilityRuntime else { return }
     let generation = SSHCapabilityConnectionGeneration()
     sshRemoteCapabilityGenerations[paneContentID] = generation
+    remoteToolTransitionRevisions[paneContentID] = nil
     let initial = SSHRemoteCapabilitySnapshot(
       paneContentID: paneContentID,
       generation: generation
@@ -627,6 +733,22 @@ extension TerminalRuntimeRegistry {
         diagnosticHandler: diagnosticHandler
       )
     }
+    if let toolRuntime = runtime as? any SSHRemoteToolRuntimeManaging {
+      toolRuntime.bindRemoteToolDiagnosticHandler(for: paneContentID, generation: generation) {
+        [weak self] event in
+        Task { @MainActor [weak self] in
+          self?.recordRemoteToolDiagnostic(
+            event, paneContentID: paneContentID, generation: generation)
+        }
+      }
+      toolRuntime.bindRemoteToolTransitionHandler(for: paneContentID, generation: generation) {
+        [weak self] revision, snapshot in
+        Task { @MainActor [weak self] in
+          self?.applyRemoteToolSnapshot(
+            snapshot, revision: revision, for: paneContentID, generation: generation)
+        }
+      }
+    }
   }
 
   @discardableResult
@@ -648,7 +770,15 @@ extension TerminalRuntimeRegistry {
   }
 
   internal func endSSHRemoteCapability(for paneContentID: PaneContentID) {
+    if sshRemoteCapabilityGenerations[paneContentID] != nil {
+      recordRemoteToolDiagnosticTrace(
+        .init(
+          operation: .invalidate, result: .invalidated,
+          reason: .owningEnded, count: remoteToolSnapshots[paneContentID]?.registrations.count ?? 0)
+      )
+    }
     clearSSHRemoteCWD(for: paneContentID)
+    clearRemoteToolSnapshot(for: paneContentID)
     guard let generation = sshRemoteCapabilityGenerations.removeValue(forKey: paneContentID) else {
       return
     }
@@ -665,9 +795,17 @@ extension TerminalRuntimeRegistry {
     }
     if snapshot.state == .degraded || snapshot.state == .ended || snapshot.state == .unavailable {
       clearSSHRemoteCWD(for: snapshot.paneContentID)
+      clearRemoteToolSnapshot(for: snapshot.paneContentID)
     }
     sshRemoteCapabilitySnapshots[snapshot.paneContentID] = snapshot
     sshRemoteCapabilityTransitionHandler?(snapshot.paneContentID, snapshot)
+    if snapshot.state == .ready,
+      let pending = pendingRemoteToolSnapshots.removeValue(forKey: snapshot.paneContentID)
+    {
+      applyRemoteToolSnapshot(
+        pending.snapshot, revision: pending.revision,
+        for: snapshot.paneContentID, generation: pending.generation)
+    }
     if snapshot.state == .ready,
       let pending = pendingSSHRemoteCWDTransitions.removeValue(forKey: snapshot.paneContentID)
     {

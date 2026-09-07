@@ -23,6 +23,15 @@ public final class TerminalRuntimeRegistry {
   internal var sshRemoteCapabilityGenerations: [PaneContentID: SSHCapabilityConnectionGeneration] =
     [:]
   internal var sshRemoteCapabilitySnapshots: [PaneContentID: SSHRemoteCapabilitySnapshot] = [:]
+  internal var pendingRemoteToolSnapshots:
+    [PaneContentID: (
+      snapshot: RemoteToolProviderSnapshot, revision: UInt64,
+      generation: SSHCapabilityConnectionGeneration
+    )] = [:]
+  internal var remoteToolTransitionRevisions: [PaneContentID: UInt64] = [:]
+  internal var remoteToolSnapshots: [PaneContentID: RemoteToolProviderSnapshot] = [:]
+  internal var remoteToolTransitionHandler:
+    (@MainActor (PaneContentID, RemoteToolProviderSnapshot?) -> Void)?
   internal var sshRemoteCWDSnapshots: [PaneContentID: SSHRemoteCWDSnapshot] = [:]
   internal var sshRemoteCWDTransitionRevisions: [PaneContentID: UInt64] = [:]
   internal var pendingSSHRemoteCWDTransitions: [PaneContentID: PendingSSHRemoteCWDTransition] = [:]

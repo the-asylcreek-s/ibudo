@@ -70,6 +70,10 @@ extension CommandRoutingLaunchBootstrap {
       let focusTabActionContextProvider = FocusTabActionContextProvider()
       let registry = try ActionRegistry.builtIns(
         shellActions: foundation.shellActions,
+        remoteToolDescriptors: RemoteToolActions.descriptors {
+          [registry = terminal.registryAssembly.registry] action in
+          try await registry.performRemoteToolAction(action)
+        },
         workspaceActions: makeWorkspaceActions(),
         workspaceTabActions: makeWorkspaceTabActions(),
         paneActions: makePaneActions(),

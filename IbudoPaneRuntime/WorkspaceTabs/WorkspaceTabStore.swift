@@ -578,6 +578,7 @@ public final class WorkspaceTabStore {
     }
     sshRemoteCapabilityGenerations[paneContentID] = snapshot.generation
     return updateSSHTerminalContext(for: paneContentID) { context in
+      context.remoteConnectionGeneration = snapshot.generation
       context.updateRemoteCapabilitySessionID(snapshot.sessionID)
       context.remoteCapabilityState = snapshot.state
       context.remoteCapabilityDiagnostic = snapshot.state == .ended ? nil : snapshot.diagnostic

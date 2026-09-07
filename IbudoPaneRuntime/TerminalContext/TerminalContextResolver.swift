@@ -150,18 +150,30 @@ public enum TerminalContextResolver {
     now: Date
   ) -> ResolvedTerminalContextSnapshot {
     let ssh = sshProvider(from: pane.sshTerminalContext)
+    let candidate = providers.remoteToolProvider(for: pane.id)
+    let remoteTools = candidate.flatMap { provider in
+      pane.sshTerminalContext?.remoteCapabilityState == .ready
+        && pane.sshTerminalContext?.remoteCapabilitySessionID
+          == provider.address.remoteCapabilitySessionID
+        && provider.address.paneContentID == pane.id.rawValue ? provider : nil
+    }
     let tmux = TmuxTerminalContextProviderSnapshot(status: .notApplicable)
     let nvim = NvimTerminalContextProviderSnapshot(status: .notApplicable)
-
-    return ResolvedTerminalContextSnapshot(
+    let requested = pane.sshTerminalContext?.requestedRemoteCWD.flatMap {
+      ResolvedTerminalContextSnapshot.acceptedRemotePath($0.path) ? $0 : nil
+    }
+    var result = ResolvedTerminalContextSnapshot(
       workspaceID: workspaceID,
       workspaceTabID: workspaceTabID,
       paneContentID: pane.id,
       paneKind: pane.kind,
       resolvedAt: now,
-      remoteCWD: ssh.remoteCWD,
+      remoteTools: remoteTools,
+      remoteConnectionGeneration: pane.sshTerminalContext?.remoteConnectionGeneration,
+      remoteCapabilitySessionID: pane.sshTerminalContext?.remoteCapabilitySessionID,
+      remoteCWD: ssh.remoteCWD ?? requested,
       providerGeneration: providers.generation,
-      cwdSource: ssh.status == .available ? .sshRemote : .none,
+      cwdSource: ssh.status == .available ? .sshRemote : requested == nil ? .none : .requested,
       providerStatuses: statuses(
         shell: ShellTerminalContextProviderSnapshot(status: .notApplicable),
         requested: RequestedCWDTerminalContextProviderSnapshot(status: .notApplicable),
@@ -169,15 +181,39 @@ public enum TerminalContextResolver {
         tmux: tmux,
         nvim: nvim
       ),
-      toolContexts: toolContexts(ssh, tmux, nvim),
+      toolContexts: toolContexts(ssh),
       shell: ShellTerminalContextProviderSnapshot(status: .notApplicable),
       requestedCWD: RequestedCWDTerminalContextProviderSnapshot(status: .notApplicable),
       ssh: ssh,
       tmux: tmux,
       nvim: nvim,
-      capabilities: capabilities(ssh, tmux, nvim),
-      unavailableReasons: unavailableReasons(ssh, tmux, nvim)
+      capabilities: capabilities(ssh),
+      unavailableReasons: unavailableReasons(ssh)
     )
+    if let selected = result.selectedRemoteTool {
+      result.remoteCWD = RemoteLocation(
+        authority: ssh.remoteCWD?.authority ?? requested?.authority
+          ?? pane.sshTerminalContext?.launchIdentity.displayLabel ?? "",
+        path: selected.cwd,
+        trust: .reported
+      )
+      result.cwdSource = selected.address.toolKind == .nvim ? .nvimPlugin : .tmuxActivePane
+      result.capabilities = [.reportRemoteCWD, .describeRemoteLocation]
+      result.unavailableReasons = []
+    }
+    for kind in [RemoteToolKind.nvim, .tmux] {
+      let providerKind: TerminalContextProviderKind = kind == .nvim ? .nvimPlugin : .tmux
+      let registered = remoteTools?.registrations.contains { $0.address.toolKind == kind } == true
+      let status: TerminalContextProviderStatus =
+        registered
+        ? (remoteTools?.isFresh(at: now) == true ? .available : .stale) : .notRegistered
+      result.providerStatuses.removeAll { $0.kind == providerKind }
+      result.providerStatuses.append(.init(kind: providerKind, status: status))
+      if registered {
+        result.toolContexts.append(.init(providerKind: providerKind, displayName: kind.rawValue))
+      }
+    }
+    return result
   }
 
   private static func unavailableSnapshot(

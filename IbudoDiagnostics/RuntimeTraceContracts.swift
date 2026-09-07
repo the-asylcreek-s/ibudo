@@ -11,6 +11,7 @@ public enum RuntimeTraceCategory: String, CaseIterable, Equatable, Sendable {
   case asyncService = "async_service"
   case externalOperation = "external_operation"
   case diagnostics
+  case remoteTool = "remote_tool"
 }
 
 public enum RuntimeTraceStatus: String, CaseIterable, Equatable, Sendable {
@@ -154,7 +155,8 @@ public struct RuntimeTraceRetentionPolicy: Equatable, Sendable {
   public let retentionDays: Int
   public let rotatedFileHardLimit: Int
 
-  public static let `default` = RuntimeTraceRetentionPolicy(retentionDays: 7, rotatedFileHardLimit: 16)
+  public static let `default` = RuntimeTraceRetentionPolicy(
+    retentionDays: 7, rotatedFileHardLimit: 16)
 
   public init(retentionDays: Int, rotatedFileHardLimit: Int = 16) {
     self.retentionDays = max(0, retentionDays)

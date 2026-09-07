@@ -4,16 +4,23 @@ import IbudoCore
 public struct TerminalContextProviderStoreSnapshot: Equatable, Sendable {
   public let generation: UInt64
   private let tmuxProvidersByPaneID: [PaneContentID: TmuxTerminalContextProviderSnapshot]
+  private let remoteToolProviders: [PaneContentID: RemoteToolProviderSnapshot]
   private let nvimProviderRegistry: NvimTerminalContextProviderRegistry
 
   init(
     generation: UInt64 = 0,
+    remoteToolProviders: [PaneContentID: RemoteToolProviderSnapshot] = [:],
     tmuxProvidersByPaneID: [PaneContentID: TmuxTerminalContextProviderSnapshot] = [:],
     nvimProviderRegistry: NvimTerminalContextProviderRegistry = .init()
   ) {
     self.generation = generation
+    self.remoteToolProviders = remoteToolProviders
     self.tmuxProvidersByPaneID = tmuxProvidersByPaneID
     self.nvimProviderRegistry = nvimProviderRegistry
+  }
+
+  public func remoteToolProvider(for paneID: PaneContentID) -> RemoteToolProviderSnapshot? {
+    remoteToolProviders[paneID]
   }
 
   public func tmuxProvider(for paneID: PaneContentID) -> TmuxTerminalContextProviderSnapshot {
@@ -57,20 +64,24 @@ public struct TerminalContextProviderStoreSnapshot: Equatable, Sendable {
 public struct TerminalContextProviderStore: Equatable, Sendable {
   public private(set) var generation: UInt64
   private var tmuxProvidersByPaneID: [PaneContentID: TmuxTerminalContextProviderSnapshot]
+  private var remoteToolProviders: [PaneContentID: RemoteToolProviderSnapshot]
   private var nvimProviderRegistry: NvimTerminalContextProviderRegistry
 
   public init() {
     self.generation = 0
+    self.remoteToolProviders = [:]
     self.tmuxProvidersByPaneID = [:]
     self.nvimProviderRegistry = .init()
   }
 
   init(
     generation: UInt64 = 0,
+    remoteToolProviders: [PaneContentID: RemoteToolProviderSnapshot] = [:],
     tmuxProvidersByPaneID: [PaneContentID: TmuxTerminalContextProviderSnapshot] = [:],
     nvimProviderRegistry: NvimTerminalContextProviderRegistry = .init()
   ) {
     self.generation = generation
+    self.remoteToolProviders = remoteToolProviders
     self.tmuxProvidersByPaneID = tmuxProvidersByPaneID
     self.nvimProviderRegistry = nvimProviderRegistry
   }
@@ -78,9 +89,19 @@ public struct TerminalContextProviderStore: Equatable, Sendable {
   public func snapshot() -> TerminalContextProviderStoreSnapshot {
     TerminalContextProviderStoreSnapshot(
       generation: generation,
+      remoteToolProviders: remoteToolProviders,
       tmuxProvidersByPaneID: tmuxProvidersByPaneID,
       nvimProviderRegistry: nvimProviderRegistry
     )
+  }
+
+  @_spi(TerminalContextProviderWriters) public mutating func recordRemoteToolProvider(
+    _ provider: RemoteToolProviderSnapshot?,
+    for paneID: PaneContentID
+  ) {
+    guard remoteToolProviders[paneID] != provider else { return }
+    remoteToolProviders[paneID] = provider
+    advanceGeneration()
   }
 
   @_spi(TerminalContextProviderWriters) public mutating func recordTmuxProvider(
@@ -191,9 +212,10 @@ public struct TerminalContextProviderStore: Equatable, Sendable {
   }
 
   mutating func removeProviders(for paneID: PaneContentID) {
+    let didRemoveRemoteProvider = remoteToolProviders.removeValue(forKey: paneID) != nil
     let didRemoveTmuxProvider = tmuxProvidersByPaneID.removeValue(forKey: paneID) != nil
     let didRemoveNvimProvider = nvimProviderRegistry.removeProviders(for: paneID)
-    guard didRemoveTmuxProvider || didRemoveNvimProvider else {
+    guard didRemoveRemoteProvider || didRemoveTmuxProvider || didRemoveNvimProvider else {
       return
     }
     advanceGeneration()

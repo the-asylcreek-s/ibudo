@@ -483,6 +483,7 @@ targets:
           - StatusBarTests.swift
           - SSHRemoteCWDCompositionBindingTests.swift
           - SSHRemoteCWDRuntimeIntegrationTests.swift
+          - RemoteToolTraceRecordingTests.swift
           - DiffRendererBundleWebKitTests.swift
           - DiffRendererBridgeWebKitTests.swift
           - DiffRendererChangesHostedWebKitTests.swift
@@ -887,6 +888,7 @@ targets:
       - IbudoTests/SSHRemoteCWDSetupGuideTests.swift
       - IbudoTests/SSHRemoteCWDCompositionBindingTests.swift
       - IbudoTests/SSHRemoteCWDRuntimeIntegrationTests.swift
+      - IbudoTests/RemoteToolTraceRecordingTests.swift
       - IbudoTests/SSHSecretInsertionRuntimeCompositionTests.swift
       - IbudoTests/SSHProfilesRuntimeIntegrationTests.swift
       - IbudoTests/SSHProfilesRuntimeIntegrationTests+AppShell.swift

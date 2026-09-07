@@ -94,6 +94,7 @@ public enum ShellActionContextFormatter {
       "selected_pane: \(formatPane(context.selectedOrCurrentPane))",
       "delivery_target_pane: \(formatPane(context.commandDeliveryTargetPane))",
       "tmux: \(formatTmux(context))",
+      "remote_bridge: \(formatRemoteBridge(context))",
       "active_panel: \(context.activePanelMode?.rawValue ?? "none")",
       "selected_panel_item: \(context.selectedPanelItemID ?? "none")",
       "repo: \(formatRepo(context.repo))",
@@ -150,6 +151,21 @@ public enum ShellActionContextFormatter {
       "current_path=\(bounded(tmux.activePaneCWD))",
       "pane_pid=\(tmux.activePanePID.map(String.init) ?? "none")",
       "diagnostics=\(formatDetails(tmux.toolContext?.displayDetails))",
+    ].joined(separator: " ")
+  }
+
+  private static func formatRemoteBridge(_ context: ActionContextSnapshot) -> String {
+    let resolved =
+      context.commandDeliveryTargetPane?.resolvedTerminalContext
+      ?? context.lastTerminalLikePane?.resolvedTerminalContext
+    guard resolved?.paneKind == .sshTerminal else { return "not_applicable" }
+    guard let snapshot = resolved?.remoteTools else { return "unavailable" }
+    let kinds = Set(snapshot.registrations.map { $0.address.toolKind.rawValue }).sorted()
+    return [
+      "status=\(snapshot.isFresh(at: Date()) ? "available" : "stale")",
+      "tools=\(kinds.joined(separator: ","))",
+      "count=\(min(snapshot.registrations.count, 64))",
+      "has_generation=\(!snapshot.address.connectionGeneration.isEmpty)",
     ].joined(separator: " ")
   }
 

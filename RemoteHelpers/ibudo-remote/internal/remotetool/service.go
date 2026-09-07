@@ -1,0 +1,392 @@
+package remotetool
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"ibudo-remote/internal/remotecwd"
+	"os"
+	"os/exec"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const Lifetime = 15 * time.Second
+
+type entry struct {
+	registration        Registration
+	socketPath          string
+	rpcPath             string
+	clientID            string
+	processID           int
+	foregroundProcessID int
+	foreground          bool
+	sequence            uint64
+	expires             time.Time
+}
+type Service struct {
+	mu          sync.Mutex
+	address     SessionAddress
+	channel     remotecwd.Channel
+	configured  bool
+	entries     map[string]*entry
+	generations map[string]uint64
+	generation  uint64
+	revision    uint64
+	enqueue     func(Snapshot) bool
+	now         func() time.Time
+	done        chan struct{}
+	closeOnce   sync.Once
+}
+
+func New(enqueue func(Snapshot) bool) *Service {
+	s := &Service{entries: map[string]*entry{}, generations: map[string]uint64{}, enqueue: enqueue, now: time.Now, done: make(chan struct{})}
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-s.done:
+				return
+			case <-ticker.C:
+				s.mu.Lock()
+				s.expire()
+				s.mu.Unlock()
+			}
+		}
+	}()
+	return s
+}
+func (s *Service) Configure(c Configuration) error {
+	derived, err := DeriveChannel(c.Channel)
+	if err != nil {
+		return err
+	}
+	channel, err := remotecwd.ParseChannel(derived)
+	if err != nil || !validSession(c.Address) {
+		return errors.New("invalid_configuration")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.address = c.Address
+	s.channel = channel
+	s.configured = true
+	s.entries = map[string]*entry{}
+	s.generations = map[string]uint64{}
+	s.publish()
+	return nil
+}
+func (s *Service) Close() {
+	s.closeOnce.Do(func() {
+		close(s.done)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.configured = false
+		s.entries = map[string]*entry{}
+	})
+}
+func token() string {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(b)
+}
+func (s *Service) publish() Snapshot {
+	s.revision++
+	v := Snapshot{Method: "tool.snapshot", Address: s.address, Revision: s.revision, Registrations: []Registration{}}
+	tmuxCandidates := []*entry{}
+	for _, e := range s.entries {
+		if e.registration.Address.ToolKind == "tmux" {
+			tmuxCandidates = append(tmuxCandidates, e)
+		}
+	}
+	currentPane := ""
+	if len(tmuxCandidates) == 1 {
+		currentPane = tmuxCandidates[0].registration.Tmux.PaneID
+	}
+	nvimCandidates := []*entry{}
+	for _, e := range s.entries {
+		if e.registration.Address.ToolKind == "nvim" && (e.registration.TmuxPaneID == "" || e.registration.TmuxPaneID == currentPane) {
+			if e.foreground {
+				nvimCandidates = append(nvimCandidates, e)
+			}
+		}
+	}
+	for _, e := range s.entries {
+		reg := e.registration
+		reg.IsCurrent = (len(tmuxCandidates) == 1 && e == tmuxCandidates[0]) || (len(nvimCandidates) == 1 && e == nvimCandidates[0])
+		v.Registrations = append(v.Registrations, reg)
+	}
+	sort.Slice(v.Registrations, func(i, j int) bool {
+		return v.Registrations[i].RegistrationGeneration < v.Registrations[j].RegistrationGeneration
+	})
+	if s.enqueue != nil && !s.enqueue(v) {
+		s.entries = map[string]*entry{}
+	}
+	return v
+}
+func (s *Service) expire() {
+	changed := false
+	for id, e := range s.entries {
+		if !s.now().Before(e.expires) {
+			delete(s.entries, id)
+			changed = true
+		}
+	}
+	if changed {
+		s.publish()
+	}
+}
+func (s *Service) Current() Snapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expire()
+	return s.publish()
+}
+func (s *Service) Apply(r Request) (any, error) {
+	pid := r.ProcessID
+	uiPID := r.ForegroundProcessID
+	if r.Method != "tool.register" {
+		s.mu.Lock()
+		if e := s.entries[r.RegistrationID]; e != nil && e.registration.CapabilityID == r.CapabilityID {
+			pid = e.processID
+			if r.Method != "tool.context.update" {
+				uiPID = e.foregroundProcessID
+			}
+		}
+		s.mu.Unlock()
+	}
+	foreground := false
+	if pid > 0 {
+		foreground = processForeground(pid, uiPID)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expire()
+	if !s.configured || r.Address.SessionAddress != s.address || !validAddress(r.Address) {
+		return nil, errors.New("stale_tool_identity")
+	}
+	if r.Method == "tool.register" {
+		return s.register(r, foreground)
+	}
+	if r.ForegroundProcessID < 0 || r.ForegroundProcessID > 2147483647 || (r.Method != "tool.context.update" && r.ForegroundProcessID != 0) {
+		return nil, errors.New("invalid_tool_message")
+	}
+	if r.Method != "tool.context.update" && r.Method != "tool.heartbeat" && r.Method != "tool.unregister" && r.Method != "context.current" {
+		return nil, errors.New("unsupported_method")
+	}
+	if r.ProcessID != 0 || r.TmuxPaneID != "" || r.ClientID != "" || r.SocketPath != "" || r.RPCPath != "" || r.TargetID != "" || r.TargetKind != "" || r.AbsoluteRemotePath != "" || r.OpenMode != "" {
+		return nil, errors.New("invalid_tool_message")
+	}
+	e := s.entries[r.RegistrationID]
+	if e == nil || e.registration.Address != r.Address || e.registration.CapabilityID != r.CapabilityID || e.registration.RegistrationGeneration != r.RegistrationGeneration || r.Sequence != e.sequence+1 {
+		return nil, errors.New("stale_tool_identity")
+	}
+	if r.Method != "tool.context.update" && (r.CWD != nil || r.Tmux != nil || r.CurrentFile != nil || len(r.Buffers) > 0) {
+		return nil, errors.New("invalid_tool_message")
+	}
+	if r.Method == "tool.context.update" {
+		if err := validateContext(r); err != nil {
+			return nil, err
+		}
+		candidate := e.registration
+		candidate.CWD = r.CWD
+		candidate.Tmux = r.Tmux
+		candidate.CurrentFile = r.CurrentFile
+		candidate.Buffers = r.Buffers
+		if candidate.Buffers == nil {
+			candidate.Buffers = []string{}
+		}
+		if !s.fits(candidate, e.registration.RegistrationID) {
+			return nil, errors.New("snapshot_limit")
+		}
+		e.registration.CWD = r.CWD
+		e.registration.Tmux = r.Tmux
+		e.registration.CurrentFile = r.CurrentFile
+		e.registration.Buffers = candidate.Buffers
+	}
+	e.foreground = foreground
+	if r.Method == "tool.context.update" {
+		e.foregroundProcessID = uiPID
+	}
+	e.sequence = r.Sequence
+	e.expires = s.now().Add(Lifetime)
+	if r.Method == "tool.unregister" {
+		delete(s.entries, r.RegistrationID)
+	}
+	snapshot := s.publish()
+	if r.Method == "context.current" {
+		return snapshot, nil
+	}
+	return map[string]string{"status": "ok"}, nil
+}
+func (s *Service) register(r Request, foreground bool) (any, error) {
+	if r.RegistrationID != "" || r.CapabilityID != "" || r.RegistrationGeneration != 0 || r.Sequence != 0 || r.TargetID != "" || r.TargetKind != "" || r.AbsoluteRemotePath != "" || r.OpenMode != "" {
+		return nil, errors.New("invalid_tool_message")
+	}
+	if err := validateContext(r); err != nil {
+		return nil, err
+	}
+	if r.Address.ToolKind == "tmux" {
+		if r.ProcessID != 0 || r.ForegroundProcessID != 0 || r.TmuxPaneID != "" {
+			return nil, errors.New("invalid_tool_message")
+		}
+		if !validPath(r.SocketPath) || !validPath(r.ClientID) || r.RPCPath != "" {
+			return nil, errors.New("invalid_tool_message")
+		}
+	} else {
+		if !validPath(r.RPCPath) || r.SocketPath != "" || r.ClientID != "" || r.ProcessID <= 0 || r.ProcessID > 2147483647 || r.ForegroundProcessID < 0 || r.ForegroundProcessID > 2147483647 || (r.TmuxPaneID != "" && !validID(r.TmuxPaneID, '%')) {
+			return nil, errors.New("invalid_tool_message")
+		}
+	}
+	if r.Address.ToolKind == "tmux" {
+		for _, existing := range s.entries {
+			if existing.registration.Address.ToolKind == "tmux" && existing.socketPath == r.SocketPath && existing.clientID == r.ClientID && existing.registration.Address.ToolInstanceID != r.Address.ToolInstanceID {
+				return nil, errors.New("duplicate_tool_owner")
+			}
+		}
+	}
+	key := r.Address.ToolKind + ":" + r.Address.ToolInstanceID
+	if r.Address.ToolGeneration <= s.generations[key] || len(s.generations) >= 1024 || len(s.entries) >= 16 {
+		return nil, errors.New("registration_limit")
+	}
+	replacingID := ""
+	for id, e := range s.entries {
+		if e.registration.Address.ToolKind == r.Address.ToolKind && e.registration.Address.ToolInstanceID == r.Address.ToolInstanceID {
+			replacingID = id
+		}
+	}
+	id, capability := token(), token()
+	if id == "" || capability == "" {
+		return nil, errors.New("unavailable")
+	}
+	s.generation++
+	caps := []string{"nvim.open"}
+	if r.Address.ToolKind == "tmux" {
+		caps = []string{"tmux.select"}
+	}
+	reg := Registration{TmuxPaneID: r.TmuxPaneID, Address: r.Address, RegistrationID: id, RegistrationGeneration: s.generation, CapabilityID: capability, CWD: r.CWD, Tmux: r.Tmux, CurrentFile: r.CurrentFile, Buffers: r.Buffers, Capabilities: caps}
+	if reg.Buffers == nil {
+		reg.Buffers = []string{}
+	}
+	if !s.fits(reg, replacingID) {
+		return nil, errors.New("snapshot_limit")
+	}
+	if replacingID != "" {
+		delete(s.entries, replacingID)
+	}
+	s.entries[id] = &entry{registration: reg, socketPath: r.SocketPath, rpcPath: r.RPCPath, clientID: r.ClientID, processID: r.ProcessID, foregroundProcessID: r.ForegroundProcessID, foreground: foreground, expires: s.now().Add(Lifetime)}
+	s.generations[key] = r.Address.ToolGeneration
+	s.publish()
+	return reg, nil
+}
+func validateContext(r Request) error {
+	if r.Tmux != nil && r.Tmux.Targets == nil {
+		r.Tmux.Targets = []Target{}
+	}
+	if r.CWD != nil && !validPath(*r.CWD) || r.CurrentFile != nil && (!validPath(*r.CurrentFile) || *r.CurrentFile == "/") || len(r.Buffers) > 16 {
+		return errors.New("invalid_remote_path")
+	}
+	for _, p := range r.Buffers {
+		if !validPath(p) || p == "/" {
+			return errors.New("invalid_remote_path")
+		}
+	}
+	if r.Address.ToolKind == "tmux" {
+		if !validTmux(r.Tmux) || r.CurrentFile != nil || len(r.Buffers) > 0 || len(r.Tmux.Targets) > 64 {
+			return errors.New("invalid_tool_message")
+		}
+		for _, t := range r.Tmux.Targets {
+			prefix := byte(0)
+			switch t.Kind {
+			case "session":
+				prefix = '$'
+			case "window":
+				prefix = '@'
+			case "pane":
+				prefix = '%'
+			}
+			if prefix == 0 || !validID(t.ID, prefix) || (!text(t.Name) || (t.Subtitle != "" && !text(t.Subtitle))) {
+				return errors.New("invalid_tool_message")
+			}
+		}
+	} else if r.Tmux != nil {
+		return errors.New("invalid_tool_message")
+	}
+	return nil
+}
+
+func processState(pid int) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	var output boundedOutput
+	cmd := exec.CommandContext(ctx, "ps", "-p", strconv.Itoa(pid), "-o", "stat=")
+	cmd.Stdout = &output
+	if err := cmd.Run(); err != nil {
+		return "", err
+	}
+	return output.String(), nil
+}
+
+func (s *Service) fits(candidate Registration, replacing string) bool {
+	registrations := []Registration{candidate}
+	for id, e := range s.entries {
+		if id != replacing {
+			registrations = append(registrations, e.registration)
+		}
+	}
+	data, err := json.Marshal(Snapshot{Method: "tool.snapshot", Address: s.address, Revision: s.revision + 1, Registrations: registrations})
+	return err == nil && len(data) <= 60*1024
+}
+
+func processForeground(corePID, uiPID int) bool {
+	if corePID <= 0 || corePID > 2147483647 || uiPID < 0 || uiPID > 2147483647 {
+		return false
+	}
+	ids := strconv.Itoa(corePID)
+	if uiPID > 0 && uiPID != corePID {
+		ids += "," + strconv.Itoa(uiPID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	var output boundedOutput
+	cmd := exec.CommandContext(ctx, "ps", "-p", ids, "-o", "pid=,ppid=,uid=,stat=")
+	cmd.Stdout = &output
+	if cmd.Run() != nil {
+		return false
+	}
+	type observedProcess struct {
+		parent     int
+		owner      int
+		foreground bool
+	}
+	processes := map[int]observedProcess{}
+	for _, line := range strings.Split(output.String(), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 4 {
+			continue
+		}
+		pid, e1 := strconv.Atoi(fields[0])
+		parent, e2 := strconv.Atoi(fields[1])
+		owner, e3 := strconv.Atoi(fields[2])
+		if e1 != nil || e2 != nil || e3 != nil {
+			return false
+		}
+		processes[pid] = observedProcess{parent, owner, strings.Contains(fields[3], "+")}
+	}
+	core, ok := processes[corePID]
+	if !ok || core.owner != os.Geteuid() {
+		return false
+	}
+	if core.foreground {
+		return true
+	}
+	ui, ok := processes[uiPID]
+	return ok && uiPID != corePID && core.parent == uiPID && ui.owner == os.Geteuid() && ui.foreground
+}

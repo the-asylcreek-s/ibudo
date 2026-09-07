@@ -257,6 +257,16 @@ extension CommandRoutingLaunchBootstrap {
               .needsTmuxPaletteDispatchContextPreflight(for: request, context: context) ?? false)
         },
         dispatchContextPreflight: { request, context in
+          if request.id == RemoteToolActions.selectTmux || request.id == RemoteToolActions.openNvim
+          {
+            guard let runtime = inputs.runtimeReference.runtime else {
+              return ActionContextSnapshot()
+            }
+            let current = await runtime.contextForCwdSensitiveAction(from: context)
+            return RemoteToolActions.refreshedContext(
+              for: request, captured: context, current: current)
+              ?? ActionContextSnapshot()
+          }
           if trace.commandRoutingRuntime.dispatcher.requiresAsyncDispatch(request) {
             return context
           }
@@ -324,9 +334,8 @@ extension CommandRoutingLaunchBootstrap {
         category: .action,
         attributes: ["query.length": .number(Double(query.rawValue.count))]
       )
-      let capturedContext =
-        inputs.controllerReference.controller?.openedContext
-        ?? ActionContextSnapshot()
+      let capturedContext = refreshedRemoteToolSearchContext(
+        inputs.controllerReference.controller?.openedContext ?? ActionContextSnapshot())
       let context = rootSearchContext(capturedContext)
       inputs.usageScoreCache.warmIfNeeded()
       let rows = nonFileRows(capturedContext: capturedContext, searchContext: context)
@@ -355,9 +364,8 @@ extension CommandRoutingLaunchBootstrap {
       )
       let clock = ContinuousClock()
       let snapshotStart = clock.now
-      let capturedContext =
-        inputs.controllerReference.controller?.openedContext
-        ?? ActionContextSnapshot()
+      let capturedContext = refreshedRemoteToolSearchContext(
+        inputs.controllerReference.controller?.openedContext ?? ActionContextSnapshot())
       let context = rootSearchContext(capturedContext)
       inputs.usageScoreCache.warmIfNeeded()
       let nonFileRows = nonFileRows(capturedContext: capturedContext, searchContext: context)
@@ -405,12 +413,24 @@ extension CommandRoutingLaunchBootstrap {
       }
     }
 
+    private func refreshedRemoteToolSearchContext(_ captured: ActionContextSnapshot)
+      -> ActionContextSnapshot
+    {
+      guard let paneID = RemoteToolPaletteContext.owningPaneID(in: captured) else {
+        return captured
+      }
+      let current = inputs.runtimeReference.runtime?.terminalContextProviderSnapshot()
+        .remoteToolProvider(for: paneID)
+      return RemoteToolPaletteContext.refreshing(captured, current: current)
+    }
+
     private func nonFileRows(
       capturedContext: ActionContextSnapshot,
       searchContext: RootSearchContext
     ) -> [RootSearchRow] {
       actionSource.rows(context: searchContext)
         + tmuxSource.rows(context: searchContext)
+        + RemoteToolRootSearchSource().rows(context: searchContext)
         + SnippetRootSearchSource(snippets: snippets()).rows(context: searchContext)
         + SSHProfileRootSearchSource(profiles: inputs.sshProfilesProvider()).rows(
           context: searchContext)
