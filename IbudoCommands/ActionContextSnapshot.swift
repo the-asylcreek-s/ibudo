@@ -116,6 +116,7 @@ public struct PaneActionContext: Equatable, Sendable {
       && lhs.title == rhs.title
       && lhs.localCWD == rhs.localCWD
       && lhs.remoteCWD == rhs.remoteCWD
+      && lhs.resolvedTerminalContext?.contextTarget == rhs.resolvedTerminalContext?.contextTarget
   }
 }
 
@@ -149,6 +150,7 @@ public struct TerminalLikeActionContext: Equatable, Sendable {
       && lhs.sourcePaneIndex == rhs.sourcePaneIndex
       && lhs.localCWD == rhs.localCWD
       && lhs.remoteCWD == rhs.remoteCWD
+      && lhs.resolvedTerminalContext?.contextTarget == rhs.resolvedTerminalContext?.contextTarget
   }
 }
 

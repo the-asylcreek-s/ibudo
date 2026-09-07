@@ -617,6 +617,9 @@ public struct ResolvedTerminalContextSnapshot: Sendable, Codable, Equatable {
   public var paneContentID: PaneContentID
   public var paneKind: PaneKind
   public var resolvedAt: Date
+  public var remoteTools: RemoteToolProviderSnapshot?
+  public var remoteConnectionGeneration: SSHCapabilityConnectionGeneration?
+  public var remoteCapabilitySessionID: String?
   public var localCWD: String?
   public var remoteCWD: RemoteLocation?
   public var providerGeneration: UInt64?
@@ -637,6 +640,9 @@ public struct ResolvedTerminalContextSnapshot: Sendable, Codable, Equatable {
     paneContentID: PaneContentID,
     paneKind: PaneKind,
     resolvedAt: Date,
+    remoteTools: RemoteToolProviderSnapshot? = nil,
+    remoteConnectionGeneration: SSHCapabilityConnectionGeneration? = nil,
+    remoteCapabilitySessionID: String? = nil,
     localCWD: String? = nil,
     remoteCWD: RemoteLocation? = nil,
     providerGeneration: UInt64? = nil,
@@ -657,6 +663,9 @@ public struct ResolvedTerminalContextSnapshot: Sendable, Codable, Equatable {
     self.paneContentID = paneContentID
     self.paneKind = paneKind
     self.resolvedAt = resolvedAt
+    self.remoteTools = remoteTools
+    self.remoteConnectionGeneration = remoteConnectionGeneration
+    self.remoteCapabilitySessionID = remoteCapabilitySessionID
     self.localCWD = localCWD
     self.remoteCWD = remoteCWD
     self.providerGeneration = providerGeneration

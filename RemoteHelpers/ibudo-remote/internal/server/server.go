@@ -16,6 +16,7 @@ import (
 	"ibudo-remote/internal/ingress"
 	"ibudo-remote/internal/protocol"
 	"ibudo-remote/internal/remotecwd"
+	"ibudo-remote/internal/remotetool"
 )
 
 type SelfCheckResult struct {
@@ -305,6 +306,26 @@ func localResponse(request protocol.Frame, bridge *ingressBridge) (protocol.Fram
 			}
 		}
 	}
+	if request.Channel == protocol.ControlChannel && bridge != nil {
+		if requestPayload.Method == "control.configure_remote_tools" {
+			var configuration remotetool.Configuration
+			if remotetool.Decode(request.Payload, &configuration) == nil && bridge.remoteTools.Configure(configuration) == nil {
+				payload = map[string]any{"status": "configured"}
+				kind = protocol.ResponseKind
+			}
+		}
+		if requestPayload.Method == "tool.tmux.select" || requestPayload.Method == "tool.nvim.open" {
+			var action remotetool.Request
+			if remotetool.Decode(request.Payload, &action) == nil {
+				if err := bridge.remoteTools.Action(action); err == nil {
+					payload = map[string]any{"status": "ok"}
+					kind = protocol.ResponseKind
+				} else {
+					payload = map[string]any{"code": err.Error()}
+				}
+			}
+		}
+	}
 	if request.Channel == protocol.ControlChannel && requestPayload.Method == "control.shutdown" {
 		payload = map[string]any{"status": "shutting_down"}
 		kind = protocol.ResponseKind
@@ -326,6 +347,7 @@ type ingressBridge struct {
 	idleTimeout      time.Duration
 	responseTimeout  time.Duration
 	remoteCWD        *remotecwd.Service
+	remoteTools      *remotetool.Service
 }
 
 const maximumIngressConnections = 16
@@ -366,6 +388,7 @@ func newIngressBridge(entry *ingress.Entry, writer *outboundScheduler, state *pr
 	}
 	bridge := &ingressBridge{entry: entry, writer: writer, state: state, connections: map[*ingressClient]bool{}, pending: map[string]*ingressClient{}, handshakeTimeout: handshakeTimeout, idleTimeout: idleTimeout, responseTimeout: responseTimeout}
 	bridge.remoteCWD = remotecwd.NewService(namespace, entry.Path, bridge.enqueueRemoteCWDEvent)
+	bridge.remoteTools = remotetool.New(bridge.enqueueRemoteToolSnapshot)
 	return bridge
 }
 
@@ -404,6 +427,9 @@ func (bridge *ingressBridge) serveConnection(client *ingressClient) {
 	if err != nil {
 		return
 	}
+	if bridge.remoteTools.Handle(client.connection, line, reader) {
+		return
+	}
 	var hello struct {
 		ProtocolVersion uint16           `json:"protocolVersion"`
 		Channel         protocol.Channel `json:"channel"`
@@ -414,46 +440,7 @@ func (bridge *ingressBridge) serveConnection(client *ingressClient) {
 		}
 		return
 	}
-	helloResponse, _ := json.Marshal(map[string]any{"protocolVersion": protocol.ProtocolVersion, "channel": protocol.RemoteToolChannel})
-	if !client.enqueue(append(helloResponse, '\n')) {
-		return
-	}
-	for {
-		_ = client.connection.SetReadDeadline(time.Now().Add(bridge.idleTimeout))
-		line, err := readBoundedLine(reader)
-		if err != nil {
-			return
-		}
-		frame, err := protocol.DecodeFrameLine(line, protocol.Primary)
-		if err != nil || frame.Channel != protocol.RemoteToolChannel {
-			return
-		}
-		bridge.mu.Lock()
-		if bridge.closed {
-			bridge.mu.Unlock()
-			return
-		}
-		if err := bridge.state.AcceptIngressFrame(frame); err != nil {
-			bridge.mu.Unlock()
-			return
-		}
-		if frame.MessageKind == protocol.RequestKind {
-			bridge.pending[frame.RequestID] = client
-		} else {
-			delete(bridge.pending, frame.RequestID)
-		}
-		bridge.mu.Unlock()
-		if frame.MessageKind == protocol.RequestKind {
-			client.armResponseDeadline(frame.RequestID, bridge.responseTimeout)
-		} else {
-			client.stopResponseDeadline(frame.RequestID)
-		}
-		receipt, err := bridge.writer.enqueue(frame)
-		if err != nil {
-			return
-		}
-		go bridge.observeForward(client, receipt)
-	}
+	return
 }
 
 func (bridge *ingressBridge) routeResponse(frame protocol.Frame) error {
@@ -530,6 +517,7 @@ func (bridge *ingressBridge) close() {
 	bridge.pending = map[string]*ingressClient{}
 	bridge.mu.Unlock()
 	_ = bridge.entry.Invalidate()
+	bridge.remoteTools.Close()
 	if bridge.remoteCWD != nil {
 		bridge.remoteCWD.Close()
 	}
@@ -778,4 +766,18 @@ func containsAll(requested, supported []protocol.Capability) bool {
 		}
 	}
 	return true
+}
+
+func (bridge *ingressBridge) enqueueRemoteToolSnapshot(snapshot remotetool.Snapshot) bool {
+	payload, err := json.Marshal(snapshot)
+	if err != nil {
+		return false
+	}
+	random := make([]byte, 16)
+	if _, err = rand.Read(random); err != nil {
+		return false
+	}
+	frame := protocol.Frame{ProtocolVersion: protocol.ProtocolVersion, Channel: protocol.RemoteToolChannel, RequestID: "tool-snapshot-" + hex.EncodeToString(random), Sequence: 0, MessageKind: protocol.EventKind, Payload: payload}
+	_, err = bridge.writer.enqueueToolSnapshot(frame)
+	return err == nil
 }

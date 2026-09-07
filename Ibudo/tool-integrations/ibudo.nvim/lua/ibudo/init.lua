@@ -850,6 +850,15 @@ function M.open_selection()
 end
 
 function M.setup()
+  if vim.env.IBUDO_REMOTE_TOOL_HELPER ~= nil or vim.env.IBUDO_REMOTE_TOOL_CHANNEL ~= nil or vim.env.IBUDO_REMOTE_TOOL_CHANNEL_FILE ~= nil or vim.env.IBUDO_REMOTE_TOOL_RUNTIME ~= nil then
+    if not state.loaded then
+      state.loaded = true
+      pcall(function()
+        dofile(vim.env.IBUDO_REMOTE_TOOL_RUNTIME .. "/ibudo.lua").setup()
+      end)
+    end
+    return
+  end
   if state.loaded then
     return
   end

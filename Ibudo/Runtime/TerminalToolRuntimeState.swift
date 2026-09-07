@@ -78,6 +78,11 @@ final class TerminalContextProviderState {
     store.snapshot()
   }
 
+  func recordRemoteToolProvider(_ snapshot: RemoteToolProviderSnapshot?, for paneID: PaneContentID)
+  {
+    store.recordRemoteToolProvider(snapshot, for: paneID)
+  }
+
   func recordNvimProvider(
     _ provider: NvimTerminalContextProviderSnapshot,
     for paneID: PaneContentID

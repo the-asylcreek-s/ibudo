@@ -27,6 +27,23 @@ extension RuntimePersistenceComposition {
     let runtimeReference = dependencies.foundation.runtimeReference
     let projectionInvalidationObserver =
       dependencies.inputs.presentation.workspaceProjectionInvalidationObserver
+    registry.bindRemoteToolTransitionHandler { paneContentID, snapshot in
+      guard let runtime = runtimeReference.runtime else { return }
+      let previous = runtime.terminalContextProviderSnapshot().remoteToolProvider(
+        for: paneContentID)
+      runtime.terminalToolRuntimeCoordinator.terminalContextProviders
+        .recordRemoteToolProvider(snapshot, for: paneContentID)
+      runtime.refreshActionContextProjectionWithoutCommandPaletteRefresh()
+      let controller = runtime.terminalToolRuntimeCoordinator.commandPaletteController
+      if RemoteToolPaletteContext.rowsChanged(previous: previous, current: snapshot),
+        let captured = controller.openedContext,
+        RemoteToolPaletteContext.owningPaneID(in: captured) == paneContentID
+      {
+        controller.refreshResultsIfOpen(
+          replacingContext:
+            RemoteToolPaletteContext.refreshing(captured, current: snapshot))
+      }
+    }
     registry.bindSSHProcessTransitionHandler { paneContentID, snapshot in
       guard
         let owner = inputs.activeWorkspaceStore.workspace(

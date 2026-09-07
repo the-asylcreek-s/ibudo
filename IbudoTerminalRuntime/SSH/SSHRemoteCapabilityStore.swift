@@ -56,6 +56,11 @@ public actor SSHRemoteCapabilityStore {
   private var remoteCWDConfigurationEpoch: UInt64 = 0
   private var acceptsRemoteCWDEvents = false
   private var remoteCWDRevision: UInt64 = 0
+  private let remoteToolHandler: @Sendable (RemoteToolProviderSnapshot?) -> Void
+  private var remoteToolBridge: RemoteToolBridge?
+  private var remoteToolExpiryTask: Task<Void, Never>?
+  private let remoteToolDiagnosticHandler: @Sendable (RemoteToolBridgeDiagnosticEvent) -> Void
+  private var remoteToolDiagnostics = RemoteToolDiagnosticLifecycle()
 
   public init(
     paneContentID: PaneContentID,
@@ -67,7 +72,11 @@ public actor SSHRemoteCapabilityStore {
     filesystem: SSHRemoteCapabilityProtocolTransport,
     sessionIdentifier: @escaping @Sendable () -> String = { UUID().uuidString },
     snapshotHandler: @escaping @Sendable (SSHRemoteCapabilitySnapshot) -> Void = { _ in },
-    remoteCWDHandler: @escaping @Sendable (SSHRemoteCWDStoreTransition) -> Void = { _ in }
+    remoteCWDHandler: @escaping @Sendable (SSHRemoteCWDStoreTransition) -> Void = { _ in },
+    remoteToolHandler: @escaping @Sendable (RemoteToolProviderSnapshot?) -> Void = { _ in },
+    remoteToolDiagnosticHandler: @escaping @Sendable (RemoteToolBridgeDiagnosticEvent) -> Void = {
+      _ in
+    }
   ) {
     self.paneContentID = paneContentID
     self.processGeneration = processGeneration
@@ -79,6 +88,8 @@ public actor SSHRemoteCapabilityStore {
     self.sessionIdentifier = sessionIdentifier
     self.snapshotHandler = snapshotHandler
     self.remoteCWDHandler = remoteCWDHandler
+    self.remoteToolHandler = remoteToolHandler
+    self.remoteToolDiagnosticHandler = remoteToolDiagnosticHandler
     markTransportsReady = nil
     snapshot = SSHRemoteCapabilitySnapshot(
       paneContentID: paneContentID,
@@ -95,7 +106,11 @@ public actor SSHRemoteCapabilityStore {
     bootstrapResult: SSHRemoteHelperBootstrapResult,
     sessionIdentifier: @escaping @Sendable () -> String = { UUID().uuidString },
     snapshotHandler: @escaping @Sendable (SSHRemoteCapabilitySnapshot) -> Void = { _ in },
-    remoteCWDHandler: @escaping @Sendable (SSHRemoteCWDStoreTransition) -> Void = { _ in }
+    remoteCWDHandler: @escaping @Sendable (SSHRemoteCWDStoreTransition) -> Void = { _ in },
+    remoteToolHandler: @escaping @Sendable (RemoteToolProviderSnapshot?) -> Void = { _ in },
+    remoteToolDiagnosticHandler: @escaping @Sendable (RemoteToolBridgeDiagnosticEvent) -> Void = {
+      _ in
+    }
   ) {
     self.paneContentID = paneContentID
     self.processGeneration = processGeneration
@@ -104,6 +119,8 @@ public actor SSHRemoteCapabilityStore {
     self.launchIdentity = launchIdentity
     self.snapshotHandler = snapshotHandler
     self.remoteCWDHandler = remoteCWDHandler
+    self.remoteToolHandler = remoteToolHandler
+    self.remoteToolDiagnosticHandler = remoteToolDiagnosticHandler
     self.sessionIdentifier = sessionIdentifier
     primary = SSHRemoteCapabilityProtocolTransport(
       paneContentID: paneContentID,
@@ -167,6 +184,42 @@ public actor SSHRemoteCapabilityStore {
           sessionID: remoteCapabilitySessionID,
           summary: summary
         ))
+      if ingressAvailable {
+        let address = RemoteToolSessionAddress(
+          remoteCapabilitySessionID: remoteCapabilitySessionID,
+          paneContentID: paneContentID.rawValue,
+          connectionGeneration: UUID().uuidString
+        )
+        remoteToolBridge = RemoteToolBridge(address: address)
+        let configurationStart = ContinuousClock.now
+        emitRemoteToolDiagnostic(.init(operation: .configure, result: .started))
+        do {
+          try await primary.configureRemoteTools(
+            address: address, channel: remoteCWDChannel,
+            eventHandler: { [weak self] payload in await self?.receiveRemoteTools(payload) }
+          )
+          if snapshot.state == .ready, !generation.isEnded {
+            remoteToolHandler(remoteToolBridge?.snapshot)
+            emitRemoteToolDiagnostic(
+              .init(
+                operation: .configure, result: .succeeded,
+                reason: .configured,
+                durationMilliseconds: Self.remoteToolDuration(since: configurationStart)))
+          } else {
+            clearRemoteTools(reason: .owningEnded)
+          }
+        } catch {
+          emitRemoteToolDiagnostic(
+            .init(
+              operation: .configure, result: .unavailable,
+              reason: .configurationFailed,
+              durationMilliseconds: Self.remoteToolDuration(since: configurationStart)))
+          clearRemoteTools(reason: .configurationFailed)
+        }
+      } else {
+        emitRemoteToolDiagnostic(
+          .init(operation: .configure, result: .unavailable, reason: .ingressUnavailable))
+      }
       if let launchIdentity {
         remoteCWDConfigurationEpoch &+= 1
         let configurationEpoch = remoteCWDConfigurationEpoch
@@ -269,6 +322,7 @@ public actor SSHRemoteCapabilityStore {
   }
 
   public func ingressUnavailable() {
+    clearRemoteTools(reason: .ingressUnavailable)
     remoteToolIngressAvailable = false
   }
 
@@ -277,6 +331,7 @@ public actor SSHRemoteCapabilityStore {
     diagnostic: SSHRemoteCapabilityDiagnostic
   ) async {
     clearRemoteCWD()
+    clearRemoteTools(reason: .transportLost)
     remoteToolIngressAvailable = false
     await primary.end()
     await filesystem.end()
@@ -292,6 +347,7 @@ public actor SSHRemoteCapabilityStore {
 
   public func end() async {
     clearRemoteCWD()
+    clearRemoteTools(reason: .owningEnded)
     transition(.owningEnded(paneContentID: paneContentID, generation: generation))
     remoteToolIngressAvailable = false
     generation.markEnded()
@@ -300,6 +356,87 @@ public actor SSHRemoteCapabilityStore {
     async let primaryEnd: Void = primary.gracefulEnd(deadline: .seconds(1))
     async let filesystemEnd: Void = filesystem.end()
     _ = await (primaryEnd, filesystemEnd)
+  }
+
+  public func performRemoteToolAction(_ action: RemoteToolActionRequest) async throws {
+    let started = ContinuousClock.now
+    let operation: RemoteToolBridgeDiagnosticOperation =
+      action.method == .selectTmux ? .selectTmux : .openNvim
+    do {
+      guard snapshot.state == .ready, !generation.isEnded, let bridge = remoteToolBridge else {
+        throw RemoteToolBridgeError.unavailable
+      }
+      try bridge.validate(action)
+      try await primary.performRemoteToolAction(action)
+      guard snapshot.state == .ready, !generation.isEnded, let current = remoteToolBridge else {
+        throw RemoteToolBridgeError.staleRegistration
+      }
+      try current.validate(action)
+      emitRemoteToolDiagnostic(
+        .init(
+          operation: operation, result: .succeeded,
+          reason: .actionCompleted, toolKind: action.address.toolKind,
+          durationMilliseconds: Self.remoteToolDuration(since: started)))
+    } catch {
+      emitRemoteToolDiagnostic(
+        .init(
+          operation: operation, result: .rejected,
+          reason: RemoteToolDiagnosticLifecycle.reason(for: error),
+          toolKind: action.address.toolKind,
+          durationMilliseconds: Self.remoteToolDuration(since: started)))
+      throw error
+    }
+  }
+
+  private func receiveRemoteTools(_ payload: Data) {
+    guard snapshot.state == .ready, !generation.isEnded, remoteToolBridge != nil else { return }
+    let previous = remoteToolBridge?.snapshot
+    do {
+      try remoteToolBridge?.accept(payload)
+      if let current = remoteToolBridge?.snapshot {
+        for event in remoteToolDiagnostics.snapshotEvents(
+          previous: previous, current: current, now: Date())
+        {
+          remoteToolDiagnosticHandler(event)
+        }
+      }
+      remoteToolHandler(remoteToolBridge?.snapshot)
+      remoteToolExpiryTask?.cancel()
+      let revision = remoteToolBridge?.snapshot?.revision
+      remoteToolExpiryTask = Task { [weak self] in
+        try? await Task.sleep(for: .seconds(15))
+        guard !Task.isCancelled else { return }
+        await self?.expireRemoteTools(revision: revision)
+      }
+    } catch {
+      let reason = remoteToolBridge?.rejectionDiagnostic(for: payload) ?? .malformedSnapshot
+      emitRemoteToolDiagnostic(
+        .init(operation: .snapshotRejected, result: .rejected, reason: reason))
+      clearRemoteTools(reason: reason)
+    }
+  }
+
+  private func expireRemoteTools(revision: UInt64?) {
+    guard remoteToolBridge?.snapshot?.revision == revision else { return }
+    clearRemoteTools(reason: .heartbeatExpired)
+  }
+
+  private func clearRemoteTools(reason: RemoteToolBridgeDiagnosticReason) {
+    let count = remoteToolBridge?.snapshot?.registrations.count ?? 0
+    remoteToolExpiryTask?.cancel()
+    remoteToolExpiryTask = nil
+    remoteToolBridge?.invalidate()
+    remoteToolHandler(nil)
+    emitRemoteToolDiagnostic(
+      .init(operation: .invalidate, result: .invalidated, reason: reason, count: count))
+  }
+
+  private func emitRemoteToolDiagnostic(_ event: RemoteToolBridgeDiagnosticEvent) {
+    if remoteToolDiagnostics.admit(event, now: Date()) { remoteToolDiagnosticHandler(event) }
+  }
+
+  private static func remoteToolDuration(since start: ContinuousClock.Instant) -> Int {
+    SSHRemoteHelperBootstrapCoordinator.elapsedMilliseconds(since: start)
   }
 
   private func transition(_ event: SSHRemoteCapabilityEvent) {

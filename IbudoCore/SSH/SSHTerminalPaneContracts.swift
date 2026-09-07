@@ -111,6 +111,7 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
     }
   }
   public var reportedRemoteCWD: RemoteLocation?
+  public var remoteConnectionGeneration: SSHCapabilityConnectionGeneration?
   public private(set) var remoteCapabilitySessionID: String?
   public var remoteCapabilityState: SSHRemoteCapabilityState
   public var remoteCapabilityDiagnostic: SSHRemoteCapabilityDiagnostic?
@@ -211,6 +212,7 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
     )
     _ = try container.decodeIfPresent(RemoteLocation.self, forKey: .reportedRemoteCWD)
     self.reportedRemoteCWD = nil
+    self.remoteConnectionGeneration = nil
     self.remoteCapabilitySessionID = nil
     self.remoteCapabilityState = .notStarted
     self.remoteCapabilityDiagnostic = nil

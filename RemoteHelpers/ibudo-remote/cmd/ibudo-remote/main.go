@@ -13,6 +13,7 @@ import (
 
 	"ibudo-remote/internal/protocol"
 	"ibudo-remote/internal/remotecwd"
+	"ibudo-remote/internal/remotetool"
 	"ibudo-remote/internal/server"
 )
 
@@ -64,6 +65,64 @@ func run(arguments []string) error {
 			return errors.New("cwd report unavailable")
 		}
 		return remotecwd.ReportFromStdin(os.Stdin, home)
+	}
+	if len(arguments) == 1 && arguments[0] == "internal-tool-report" {
+		home, err := remotecwd.UserHome()
+		if err != nil {
+			return err
+		}
+		channel, err := remotetool.ChannelFromEnvironment(home)
+		if err != nil {
+			return err
+		}
+		return remotetool.Report(os.Stdin, os.Stdout, home, channel)
+	}
+	if len(arguments) == 1 && arguments[0] == "internal-tool-channel" {
+		data, err := io.ReadAll(io.LimitReader(os.Stdin, remotecwd.MaximumChannelBytes+1))
+		if err != nil {
+			return err
+		}
+		value, err := remotetool.DeriveChannel(string(data))
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprint(os.Stdout, value)
+		return err
+	}
+	if len(arguments) == 1 && arguments[0] == "internal-install-tool-integration" {
+		home, err := remotecwd.UserHome()
+		if err != nil {
+			return err
+		}
+		path, err := remotetool.Install(home)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprint(os.Stdout, path)
+		return err
+	}
+	if len(arguments) == 2 && arguments[0] == "internal-tmux-monitor" {
+		home, err := remotecwd.UserHome()
+		if err != nil {
+			return err
+		}
+		return remotetool.MonitorTmux(home, os.Getenv("IBUDO_REMOTE_TOOL_CHANNEL"), arguments[1])
+	}
+	if len(arguments) == 1 && arguments[0] == "internal-tool-channel-file" {
+		home, err := remotecwd.UserHome()
+		if err != nil {
+			return err
+		}
+		channel, err := remotetool.ChannelFromEnvironment(home)
+		if err != nil {
+			return err
+		}
+		file, err := remotetool.PublishChannelFile(home, channel)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprint(os.Stdout, file)
+		return err
 	}
 	return errors.New("usage: ibudo-remote self-check --format json | ibudo-remote serve --stdio --transport primary|filesystem")
 }

@@ -67,6 +67,7 @@ public actor SSHRemoteCapabilityProtocolTransport {
   private var started = false
   private var controlBurst = 0
   private var releasedSecretWasZeroed = false
+  private var remoteToolEventHandler: (@Sendable (Data) async -> Void)?
   private var activeRemoteCWDConfiguration: ActiveRemoteCWDConfiguration?
   private var candidateRemoteCWDConfiguration: CandidateRemoteCWDConfiguration?
   private var ignoredLateResponseIDs: Set<RemoteCapabilityRequestID> = []
@@ -223,6 +224,50 @@ public actor SSHRemoteCapabilityProtocolTransport {
       requiresCurrentGeneration: true,
       deadlineFailureClosesTransport: true
     )
+  }
+
+  public func configureRemoteTools(
+    address: RemoteToolSessionAddress,
+    channel: SSHRemoteCWDChannel,
+    eventHandler: @escaping @Sendable (Data) async -> Void
+  ) async throws {
+    guard transport == .primary else { throw RemoteToolBridgeError.unavailable }
+    remoteToolEventHandler = eventHandler
+    struct Configuration: Encodable {
+      let method = "control.configure_remote_tools"
+      let address: RemoteToolSessionAddress
+      let channel: String
+    }
+    do {
+      let response = try await request(
+        channel: .control,
+        requestID: try RemoteCapabilityRequestID("tool-configure-\(UUID().uuidString)"),
+        payload: JSONEncoder().encode(
+          Configuration(address: address, channel: channel.environmentValue)),
+        deadline: .seconds(5), requiresCurrentGeneration: true,
+        deadlineFailureClosesTransport: false
+      )
+      struct Response: Decodable { let status: String }
+      guard response.messageKind == .response,
+        (try? JSONDecoder().decode(Response.self, from: response.payload).status) == "configured"
+      else { throw RemoteToolBridgeError.unavailable }
+    } catch {
+      remoteToolEventHandler = nil
+      throw error
+    }
+  }
+
+  public func performRemoteToolAction(_ action: RemoteToolActionRequest) async throws {
+    guard transport == .primary, remoteToolEventHandler != nil else {
+      throw RemoteToolBridgeError.unavailable
+    }
+    let response = try await request(
+      channel: .control,
+      requestID: try RemoteCapabilityRequestID("tool-action-\(UUID().uuidString)"),
+      payload: JSONEncoder().encode(action), deadline: .seconds(5),
+      requiresCurrentGeneration: true, deadlineFailureClosesTransport: false
+    )
+    try RemoteToolActionResponse.validate(kind: response.messageKind, payload: response.payload)
   }
 
   public func configureRemoteCWD(
@@ -470,10 +515,25 @@ public actor SSHRemoteCapabilityProtocolTransport {
       object["messageKind"] as? String == RemoteCapabilityMessageKind.event.rawValue,
       object["channel"] as? String == RemoteCapabilityChannel.remoteTool.rawValue
     {
-      await disableRemoteCWD()
+      if (object["requestID"] as? String)?.hasPrefix("cwd-") == true {
+        await disableRemoteCWD()
+      } else {
+        await remoteToolEventHandler?(Data())
+      }
       return
     }
     let frame = try Self.decodeStrict(RemoteCapabilityFrame.self, line: line)
+    if frame.messageKind == .event, !frame.requestID.rawValue.hasPrefix("cwd-") {
+      guard frame.requestID.rawValue.hasPrefix("tool-snapshot-"),
+        transport == .primary, frame.protocolVersion == 1,
+        frame.channel == .remoteTool, frame.sequence == 0, !generation.isEnded
+      else {
+        await remoteToolEventHandler?(Data())
+        return
+      }
+      await remoteToolEventHandler?(frame.payload)
+      return
+    }
     if frame.messageKind == .event {
       await receiveRemoteCWDEvent(frame, rawWireByteCount: line.count)
       return

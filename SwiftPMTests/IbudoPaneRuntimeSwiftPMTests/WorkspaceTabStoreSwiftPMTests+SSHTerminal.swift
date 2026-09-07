@@ -118,7 +118,8 @@ struct WorkspaceTabStoreSSHTerminalSwiftPMTests {
       providers: TerminalContextProviderStore().snapshot(),
       now: Date(timeIntervalSince1970: 30)
     )
-    #expect(resolvedAfterClear.remoteCWD == nil)
+    #expect(resolvedAfterClear.remoteCWD == context.requestedRemoteCWD)
+    #expect(resolvedAfterClear.cwdSource == .requested)
     #expect(resolvedAfterClear.ssh.status == .unavailable)
     #expect(resolvedAfterClear.ssh.unavailableReasons == [.noRemoteCWD])
   }

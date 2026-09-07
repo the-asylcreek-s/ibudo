@@ -28,6 +28,7 @@ extension ActionRegistry {
 
   public static func builtIns(
     shellActions: ShellActionHandlers,
+    remoteToolDescriptors: [ActionDescriptor] = [],
     workspaceActions: WorkspaceActionHandlers = .unavailable,
     workspaceTabActions: WorkspaceTabActionHandlers = .unavailable,
     paneActions: PaneActionHandlers = .unavailable,
@@ -72,7 +73,7 @@ extension ActionRegistry {
         changesPaneActions: changesPaneActions,
         sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions,
         snippetActions: snippetActions
-      ))
+      ) + remoteToolDescriptors)
   }
 
   public static func builtIns(
