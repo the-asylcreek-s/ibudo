@@ -38,6 +38,15 @@ extension BuiltInActions {
         handler: actions.send
       ),
       descriptor(
+        id: "composer.copy",
+        title: "Copy Formatted Composer Text",
+        category: .composer,
+        context: .composer,
+        sideEffects: [.mutatesExternalState],
+        availability: actions.copyAvailability,
+        handler: actions.copy
+      ),
+      descriptor(
         id: "composer.clear",
         title: "Clear Composer",
         category: .composer,

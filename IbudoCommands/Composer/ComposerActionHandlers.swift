@@ -60,6 +60,8 @@ public struct ComposerActionHandlers: Sendable {
   public let compact: ActionHandler
   public let sendAvailability: ActionAvailabilityEvaluator
   public let send: ActionHandler
+  public let copyAvailability: ActionAvailabilityEvaluator
+  public let copy: ActionHandler
   public let clearAvailability: ActionAvailabilityEvaluator
   public let clear: ActionHandler
 
@@ -75,6 +77,7 @@ public struct ComposerActionHandlers: Sendable {
       @escaping @Sendable (WorkspaceTabID, ComposerDraft) ->
       ComposerActionUpdateResult,
     deliver: @escaping @Sendable (ComposerSendSubmission) -> ComposerSendDeliveryResult,
+    copyToPasteboard: @escaping @Sendable (String) -> Bool = { _ in false },
     onToggleOpened: @escaping @Sendable (ComposerActionState, ActionContextSnapshot) -> Void = {
       _, _ in
     },
@@ -89,6 +92,7 @@ public struct ComposerActionHandlers: Sendable {
       clearDraft: clearDraft,
       clearSubmittedDraft: clearSubmittedDraft,
       deliver: deliver,
+      copyToPasteboard: copyToPasteboard,
       onToggleOpened: onToggleOpened,
       onToggleHidden: onToggleHidden
     )
@@ -106,6 +110,7 @@ public struct ComposerActionHandlers: Sendable {
       @escaping @Sendable (WorkspaceTabID, ComposerDraft) ->
       ComposerActionUpdateResult,
     deliver: @escaping @Sendable (ComposerSendSubmission) -> ComposerSendDeliveryResult,
+    copyToPasteboard: @escaping @Sendable (String) -> Bool = { _ in false },
     onToggleOpened: @escaping @Sendable (ComposerActionState, ActionContextSnapshot) -> Void = {
       _, _ in
     },
@@ -164,6 +169,26 @@ public struct ComposerActionHandlers: Sendable {
         updatePresentation(state.workspaceTabID, presentation),
         actionID: request.id
       )
+    }
+
+    copyAvailability = { _, context in
+      guard let state = selectedStateForContext(context) else {
+        return .unavailable(Self.noWorkspaceTab())
+      }
+      return state.draft.hasAuthorContent ? .available : .unavailable(Self.emptyDraft())
+    }
+    copy = { request, context, _ in
+      guard let state = selectedStateForContext(context) else {
+        return .unavailable(Self.noWorkspaceTab())
+      }
+      guard state.draft.hasAuthorContent else {
+        return .unavailable(Self.emptyDraft())
+      }
+      guard copyToPasteboard(state.draft.renderableText) else {
+        return .failed(
+          Self.failure(request.id, "Composer could not be copied.", "composer_copy_failed"))
+      }
+      return .succeeded(ActionDispatchReceipt(actionID: request.id))
     }
 
     clearAvailability = { _, context in
@@ -308,6 +333,8 @@ public struct ComposerActionHandlers: Sendable {
     compact: unavailableHandler,
     sendAvailability: unavailableAvailability,
     send: unavailableHandler,
+    copyAvailability: unavailableAvailability,
+    copy: unavailableHandler,
     clearAvailability: unavailableAvailability,
     clear: unavailableHandler
   )
@@ -321,6 +348,8 @@ public struct ComposerActionHandlers: Sendable {
     compact: @escaping ActionHandler,
     sendAvailability: @escaping ActionAvailabilityEvaluator,
     send: @escaping ActionHandler,
+    copyAvailability: @escaping ActionAvailabilityEvaluator,
+    copy: @escaping ActionHandler,
     clearAvailability: @escaping ActionAvailabilityEvaluator,
     clear: @escaping ActionHandler
   ) {
@@ -332,6 +361,8 @@ public struct ComposerActionHandlers: Sendable {
     self.compact = compact
     self.sendAvailability = sendAvailability
     self.send = send
+    self.copyAvailability = copyAvailability
+    self.copy = copy
     self.clearAvailability = clearAvailability
     self.clear = clear
   }

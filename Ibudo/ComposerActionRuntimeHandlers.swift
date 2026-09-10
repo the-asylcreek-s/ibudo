@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import IbudoAppShell
 import IbudoCommands
@@ -128,6 +129,12 @@ extension ComposerActionHandlers {
             )
           }
           return delivery
+        }
+      },
+      copyToPasteboard: { text in
+        mainActorResult(fallback: false) {
+          NSPasteboard.general.clearContents()
+          return NSPasteboard.general.setString(text, forType: .string)
         }
       },
       onToggleOpened: { state, context in

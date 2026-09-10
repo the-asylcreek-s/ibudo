@@ -394,12 +394,64 @@ struct ComposerActionSwiftPMTests {
     expectEqual(recorder.state?.draft, draft)
   }
 
+  @Test
+  func copyIncludesFormattedCommentsWithoutTargetOrDraftMutation() {
+    let recorder = Recorder()
+    let draft = ComposerDraft(
+      bodyText: "Review this", sourceComments: [Self.comment(text: "first\nsecond")])
+    recorder.state = Self.state(
+      draft: draft, targetAvailability: .unavailable(.noTerminalLikeTarget))
+    let originalState = recorder.state
+    let handlers = Self.handlers(recorder)
+    let request = ActionRequest(id: "composer.copy")
+
+    expectEqual(handlers.copyAvailability(request, Self.context), .available)
+    expectEqual(handlers.copy(request, Self.context, .none), Self.success("composer.copy"))
+    expectEqual(
+      recorder.copiedTexts,
+      ["Review this\n\nComments:\n- /repo/Sources/App.swift:L7-L9\n  first\n  second"])
+    expectEqual(recorder.state, originalState)
+    expectTrue(recorder.presentations.isEmpty)
+    expectTrue(recorder.submissions.isEmpty)
+    expectTrue(recorder.clearedDrafts.isEmpty)
+    expectTrue(recorder.clearedSubmissions.isEmpty)
+  }
+
+  @Test
+  func copySupportsCommentOnlyDraftAndReportsWriteFailure() {
+    let recorder = Recorder()
+    let draft = ComposerDraft(sourceComments: [Self.comment()])
+    recorder.state = Self.state(draft: draft)
+    recorder.copySucceeds = false
+    let handlers = Self.handlers(recorder)
+    let request = ActionRequest(id: "composer.copy")
+
+    expectEqual(handlers.copyAvailability(request, Self.context), .available)
+    Self.expectFailed(handlers.copy(request, Self.context, .none), "composer_copy_failed")
+    expectEqual(recorder.copiedTexts, [draft.renderableText])
+    expectEqual(recorder.state?.draft, draft)
+  }
+
+  @Test
+  func copyRejectsMissingAndEmptyDraftsWithoutWritingClipboard() {
+    let recorder = Recorder()
+    let handlers = Self.handlers(recorder)
+    let request = ActionRequest(id: "composer.copy")
+    Self.expectUnavailable(handlers.copyAvailability(request, Self.context), "no_workspace_tab")
+    Self.expectUnavailable(handlers.copy(request, Self.context, .none), "no_workspace_tab")
+    recorder.state = Self.state(draft: ComposerDraft(bodyText: " \n\t"))
+    Self.expectUnavailable(handlers.copyAvailability(request, Self.context), "composer_empty_draft")
+    Self.expectUnavailable(handlers.copy(request, Self.context, .none), "composer_empty_draft")
+    expectTrue(recorder.copiedTexts.isEmpty)
+  }
+
   private static let actionIDs: [ActionID] = [
     "composer.toggle",
     "composer.expand",
     "composer.compact",
     "composer.send",
     "composer.clear",
+    "composer.copy",
   ]
 
   private static let context = ActionContextSnapshot(
@@ -448,7 +500,8 @@ struct ComposerActionSwiftPMTests {
       updatePresentation: recorder.updatePresentation,
       clearDraft: recorder.clearDraft,
       clearSubmittedDraft: recorder.clearSubmittedDraft,
-      deliver: recorder.deliver
+      deliver: recorder.deliver,
+      copyToPasteboard: recorder.copyToPasteboard
     )
   }
 
@@ -482,12 +535,19 @@ struct ComposerActionSwiftPMTests {
 
   private final class Recorder: @unchecked Sendable {
     var state: ComposerActionState?
+    var copiedTexts: [String] = []
+    var copySucceeds = true
     var deliveryResult = ComposerSendDeliveryResult.delivered
     var presentations: [PresentationUpdate] = []
     var clearedDrafts: [WorkspaceTabID] = []
     var clearedSubmissions: [DraftUpdate] = []
     var submissions: [ComposerSendSubmission] = []
     var onDeliver: (() throws -> Void)?
+
+    func copyToPasteboard(_ text: String) -> Bool {
+      copiedTexts.append(text)
+      return copySucceeds
+    }
 
     func selectedState() -> ComposerActionState? {
       state

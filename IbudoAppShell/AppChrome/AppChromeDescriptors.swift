@@ -144,6 +144,7 @@ struct AppShellComposerModel: Equatable {
   let drawerState: ComposerDrawerState
   let targetLabel: String
   let targetDetail: String
+  let canCopy: Bool
   let canSend: Bool
   let inlineErrorText: String?
   let focusRequestNonce: Int
@@ -152,6 +153,7 @@ struct AppShellComposerModel: Equatable {
   init(projection: WorkspaceTabComposerProjection) {
     self.workspaceTabID = projection.workspaceTabID
     self.draftBody = projection.composerDraft.bodyText
+    self.canCopy = projection.composerDraft.hasAuthorContent
     self.isVisible = projection.presentation.isVisible
     self.drawerState = projection.presentation.drawerState
     self.focusRequestNonce = projection.presentation.focusRequestNonce

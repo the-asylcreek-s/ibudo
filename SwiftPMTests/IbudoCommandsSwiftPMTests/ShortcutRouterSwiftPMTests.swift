@@ -17,6 +17,24 @@ struct ShortcutRouterSwiftPMTests {
   }
 
   @Test
+  func composerCopyShortcutDispatchesOnlyInComposerAndPreservesNativeCopy() throws {
+    let router = try defaultRouter()
+    let context = ShortcutRouteContext(
+      activeContexts: [.composer, .workspaceTab, .workspace],
+      composerFocused: true, nativeTextInputFocused: true, actionContext: ActionContextSnapshot())
+    let event = ShortcutKeyEvent(shortcut: Shortcut("cmd-shift-c"), isTextInput: false)
+    expectEqual(
+      router.route(event, context: context),
+      .dispatch(
+        ActionRequest(id: "composer.copy"), context.actionContext))
+    expectEqual(router.route(event, context: .workspaceOnly), .appKitPassthrough)
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("cmd-c"), isTextInput: false), context: context),
+      .nativeInputPassthrough)
+  }
+
+  @Test
   func composerMarkedTextKeepsReturnAndEscapeNative() throws {
     let router = try defaultRouter()
     let context = ShortcutRouteContext(

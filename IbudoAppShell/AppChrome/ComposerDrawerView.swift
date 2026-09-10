@@ -10,6 +10,7 @@ public typealias ComposerFocusTraceRecorder =
 struct ComposerDrawerView: View {
   enum Control {
     case toggleSize
+    case copy
     case clear
     case hide
     case send
@@ -44,6 +45,12 @@ struct ComposerDrawerView: View {
           .lineLimit(1)
 
         Spacer(minLength: 0)
+
+        IconActionButton(systemName: "doc.on.doc", tooltip: "Copy Formatted Composer Text") {
+          _ = dispatch(.copy)
+        }
+        .disabled(!model.canCopy)
+        .pointingHandCursor()
 
         IconActionButton(
           systemName: model.toggleSizeSymbolName,
@@ -162,6 +169,8 @@ struct ComposerDrawerView: View {
     switch control {
     case .toggleSize:
       ActionRequest(id: model.toggleSizeActionID)
+    case .copy:
+      ActionRequest(id: "composer.copy")
     case .clear:
       ActionRequest(id: "composer.clear")
     case .hide:
