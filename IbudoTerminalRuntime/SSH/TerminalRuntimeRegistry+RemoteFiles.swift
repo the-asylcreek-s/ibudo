@@ -247,8 +247,10 @@ extension TerminalRuntimeRegistry {
     if case .list(let entries) = response {
       attributes["files_count"] = String(min(1024, entries.count))
     }
-    if case .read(let read) = response, let text = read.text {
-      attributes["files_bytes"] = String(min(65_536, text.utf8.count))
+    if case .read(let read) = response,
+      let byteCount = read.data?.count ?? read.text?.utf8.count
+    {
+      attributes["files_bytes"] = String(min(65_536, byteCount))
     }
     traceRecorder?(
       .init(

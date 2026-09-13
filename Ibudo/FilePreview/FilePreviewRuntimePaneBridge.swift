@@ -25,11 +25,15 @@ struct FilePreviewRuntimePaneStateAdapter {
       return .loading
     case .loading:
       if let resolution = model.readyResolutionForPendingRefresh {
-        return readyState(resolution: resolution, content: model.content)
+        return readyState(
+          resolution: resolution, content: model.content,
+          displayName: model.context.metadata?.displayName ?? "Remote file")
       }
       return .loading
     case .ready(let resolution, _):
-      return readyState(resolution: resolution, content: model.content)
+      return readyState(
+        resolution: resolution, content: model.content,
+        displayName: model.context.metadata?.displayName ?? "Remote file")
     case .failed(let resolution, _):
       return .failed(
         title: failureTitle(for: resolution),
@@ -40,7 +44,7 @@ struct FilePreviewRuntimePaneStateAdapter {
 
   private func readyState(
     resolution: FilePreviewResolution,
-    content: LocalFilePreviewContent
+    content: LocalFilePreviewContent, displayName: String
   ) -> FilePreviewPaneState {
     switch content {
     case .text(let content):
@@ -55,14 +59,16 @@ struct FilePreviewRuntimePaneStateAdapter {
         .image(
           IbudoAppShell.FilePreviewImageContent(
             image: content.image,
-            displayName: content.url.lastPathComponent
+            displayName: displayName,
+            resourceLease: content.resourceLease
           )))
     case .nativeDocument(let content):
       return .ready(
         .native(
           FilePreviewNativeContent(
             url: content.url,
-            fallbackTitle: content.url.lastPathComponent
+            fallbackTitle: displayName,
+            resourceLease: content.resourceLease
           )))
     case .empty:
       return .ready(

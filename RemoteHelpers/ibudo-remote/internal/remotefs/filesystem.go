@@ -2,6 +2,7 @@ package remotefs
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -20,11 +21,13 @@ const MaximumPayloadBytes = 512 * 1024
 const MaximumReadBytes = 65536
 
 type request struct {
-	Method   string `json:"method"`
-	Root     string `json:"root"`
-	Path     string `json:"path"`
-	Offset   *int64 `json:"offset"`
-	MaxBytes *int   `json:"max_bytes"`
+	Method           string  `json:"method"`
+	Root             string  `json:"root"`
+	Path             string  `json:"path"`
+	Offset           *int64  `json:"offset"`
+	MaxBytes         *int    `json:"max_bytes"`
+	Encoding         *string `json:"encoding"`
+	ExpectedRevision *string `json:"expected_revision"`
 }
 type Metadata struct {
 	Kind string `json:"kind"`
@@ -40,6 +43,15 @@ type ReadResult struct {
 	Text     *string `json:"text"`
 	IsBinary bool    `json:"isBinary"`
 	HasMore  bool    `json:"hasMore"`
+}
+
+type ByteReadResult struct {
+	Metadata
+	Offset   int64  `json:"offset"`
+	Encoding string `json:"encoding"`
+	Data     []byte `json:"data"`
+	Revision string `json:"revision"`
+	HasMore  bool   `json:"hasMore"`
 }
 
 func Execute(payload []byte) ([]byte, string) {
@@ -76,7 +88,7 @@ func Execute(payload []byte) ([]byte, string) {
 	case "fs.list":
 		value, err = list(root, name, req.Path)
 	case "fs.read":
-		value, err = read(root, name, *req.Offset, *req.MaxBytes)
+		value, err = read(root, name, *req.Offset, *req.MaxBytes, req.Encoding, req.ExpectedRevision)
 	}
 	if err != nil {
 		return nil, errorCode(err)
@@ -120,6 +132,10 @@ func decodeRequest(payload []byte, req *request) bool {
 			destination = &req.Offset
 		case "max_bytes":
 			destination = &req.MaxBytes
+		case "encoding":
+			destination = &req.Encoding
+		case "expected_revision":
+			destination = &req.ExpectedRevision
 		default:
 			return false
 		}
@@ -133,7 +149,24 @@ func decodeRequest(payload []byte, req *request) bool {
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return false
 	}
-	return req.Method == "fs.read" || (!seen["offset"] && !seen["max_bytes"])
+	if seen["encoding"] && (req.Encoding == nil || *req.Encoding != "base64") {
+		return false
+	}
+	if seen["expected_revision"] && (req.ExpectedRevision == nil || !validRevision(*req.ExpectedRevision) || req.Encoding == nil) {
+		return false
+	}
+	if req.Encoding != nil && req.Offset != nil && *req.Offset > 0 && req.ExpectedRevision == nil {
+		return false
+	}
+	return req.Method == "fs.read" || (!seen["offset"] && !seen["max_bytes"] && !seen["encoding"] && !seen["expected_revision"])
+}
+
+func validRevision(value string) bool {
+	if len(value) != 64 {
+		return false
+	}
+	decoded, err := hex.DecodeString(value)
+	return err == nil && hex.EncodeToString(decoded) == value
 }
 
 func validPath(value string) bool {
@@ -163,6 +196,7 @@ func metadata(info os.FileInfo) Metadata {
 
 var errTooLarge = errors.New("too_large")
 var errInvalidPath = errors.New("invalid_path")
+var errFileChanged = errors.New("file_changed")
 var errUnsupportedEncoding = errors.New("unsupported_encoding")
 
 func list(root *os.Root, name, absolute string) (any, error) {
@@ -212,7 +246,7 @@ func list(root *os.Root, name, absolute string) (any, error) {
 	}{entries}, nil
 }
 
-func read(root *os.Root, name string, offset int64, count int) (any, error) {
+func read(root *os.Root, name string, offset int64, count int, encoding, expectedRevision *string) (any, error) {
 	info, err := root.Lstat(name)
 	if err != nil {
 		return nil, err
@@ -235,6 +269,13 @@ func read(root *os.Root, name string, offset int64, count int) (any, error) {
 	if !info.Mode().IsRegular() {
 		return nil, errInvalidPath
 	}
+	revision, err := fileRevision(info)
+	if err != nil {
+		return nil, err
+	}
+	if expectedRevision != nil && *expectedRevision != revision {
+		return nil, errFileChanged
+	}
 	result := ReadResult{Metadata: metadata(info), Offset: offset}
 	data := make([]byte, count)
 	n, err := file.ReadAt(data, offset)
@@ -246,10 +287,17 @@ func read(root *os.Root, name string, offset int64, count int) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) || int64(n) != min(int64(count), max(int64(0), current.Size()-offset)) {
-		return nil, errors.New("file changed during read")
+	currentRevision, err := fileRevision(current)
+	if err != nil {
+		return nil, err
+	}
+	if currentRevision != revision || int64(n) != min(int64(count), max(int64(0), current.Size()-offset)) {
+		return nil, errFileChanged
 	}
 	result.HasMore = offset < info.Size() && int64(n) < info.Size()-offset
+	if encoding != nil {
+		return ByteReadResult{Metadata: metadata(info), Offset: offset, Encoding: "base64", Data: data, Revision: revision, HasMore: result.HasMore}, nil
+	}
 	if result.HasMore && !utf8.Valid(data) {
 		for trim := 1; trim <= 3 && trim <= len(data); trim++ {
 			prefix, suffix := data[:len(data)-trim], data[len(data)-trim:]
@@ -280,6 +328,8 @@ func errorCode(err error) string {
 		return "not_directory"
 	case errors.Is(err, syscall.EISDIR):
 		return "is_directory"
+	case errors.Is(err, errFileChanged):
+		return "file_changed"
 	case errors.Is(err, errTooLarge):
 		return "too_large"
 	case errors.Is(err, errInvalidPath), errors.Is(err, syscall.ELOOP), errors.Is(err, syscall.EXDEV):

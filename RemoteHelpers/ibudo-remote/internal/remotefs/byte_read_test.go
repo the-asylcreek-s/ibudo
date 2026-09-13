@@ -1,0 +1,155 @@
+package remotefs
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+func byteRead(t *testing.T, root, name string, offset int64, count int, revision string) (ByteReadResult, string) {
+	t.Helper()
+	value := map[string]any{"method": "fs.read", "root": root, "path": name, "offset": offset, "max_bytes": count, "encoding": "base64"}
+	if revision != "" {
+		value["expected_revision"] = revision
+	}
+	payload, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, code := Execute(payload)
+	var result ByteReadResult
+	if code == "" {
+		if err := json.Unmarshal(data, &result); err != nil {
+			t.Fatal(err)
+		}
+		var object map[string]json.RawMessage
+		if err := json.Unmarshal(data, &object); err != nil || len(object) != 7 {
+			t.Fatalf("unexpected schema: %v", err)
+		}
+	}
+	return result, code
+}
+
+func TestByteReadReassemblesAllBytesAcrossBoundedChunks(t *testing.T) {
+	root := t.TempDir()
+	content := make([]byte, MaximumReadBytes*3+257)
+	for i := range content {
+		content[i] = byte(i)
+	}
+	copy(content[MaximumReadBytes-1:], []byte("世界"))
+	if err := os.WriteFile(root+"/data", content, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var assembled []byte
+	revision := ""
+	for {
+		chunk, code := byteRead(t, root, root+"/data", int64(len(assembled)), MaximumReadBytes, revision)
+		if code != "" {
+			t.Fatal(code)
+		}
+		if chunk.Encoding != "base64" || chunk.Size != int64(len(content)) || len(chunk.Data) > MaximumReadBytes || !validRevision(chunk.Revision) {
+			t.Fatal("invalid chunk metadata")
+		}
+		if revision != "" && chunk.Revision != revision {
+			t.Fatal("revision changed without mutation")
+		}
+		revision = chunk.Revision
+		assembled = append(assembled, chunk.Data...)
+		if !chunk.HasMore {
+			break
+		}
+	}
+	if !bytes.Equal(assembled, content) {
+		t.Fatal("byte stream was altered")
+	}
+}
+
+func TestByteReadPreservesPartialUTF8AndEmptyFiles(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(root+"/unicode", []byte("世"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	chunk, code := byteRead(t, root, root+"/unicode", 0, 1, "")
+	if code != "" || !bytes.Equal(chunk.Data, []byte{0xe4}) || !chunk.HasMore {
+		t.Fatalf("partial UTF8 rejected: %s", code)
+	}
+	if err := os.WriteFile(root+"/empty", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	chunk, code = byteRead(t, root, root+"/empty", 0, 1, "")
+	if code != "" || chunk.Data == nil || len(chunk.Data) != 0 || chunk.HasMore {
+		t.Fatalf("empty read: %s", code)
+	}
+}
+
+func TestByteReadRejectsModifiedOrReplacedFileRevision(t *testing.T) {
+	for _, replacement := range []bool{false, true} {
+		t.Run(map[bool]string{false: "modified", true: "replaced"}[replacement], func(t *testing.T) {
+			root := t.TempDir()
+			name := root + "/file"
+			if err := os.WriteFile(name, []byte("original"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			old, err := os.Stat(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			first, code := byteRead(t, root, name, 0, 4, "")
+			if code != "" {
+				t.Fatal(code)
+			}
+			if replacement {
+				if err := os.WriteFile(root+"/replacement", []byte("mutated!"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(root+"/replacement", name); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.WriteFile(name, []byte("mutated!"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(name, old.ModTime(), old.ModTime()); err != nil {
+				t.Fatal(err)
+			}
+			if _, code = byteRead(t, root, name, 4, 4, first.Revision); code != "file_changed" {
+				t.Fatalf("wanted file_changed, got %s", code)
+			}
+		})
+	}
+}
+
+func TestByteReadRejectsUnsafePathsAndInvalidRevisionRequests(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(root+"/file", []byte("abc"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("file", root+"/link"); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(root+"/fifo", 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"link", "fifo"} {
+		if _, code := byteRead(t, root, root+"/"+name, 0, 1, ""); code != "invalid_path" {
+			t.Fatalf("unsafe %s: %s", name, code)
+		}
+	}
+	for _, revision := range []string{"", "abc", strings.Repeat("F", 64), strings.Repeat("a", 65)} {
+		if _, code := byteRead(t, root, root+"/file", 1, 1, revision); code != "invalid_path" {
+			t.Fatalf("invalid revision accepted: %s", code)
+		}
+	}
+	if _, code := byteRead(t, root, root+"/file", 0, MaximumReadBytes+1, ""); code != "invalid_path" {
+		t.Fatal("oversized read accepted")
+	}
+	base, _ := json.Marshal(map[string]any{"method": "fs.read", "root": root, "path": root + "/file", "offset": 0, "max_bytes": 1})
+	for _, extra := range []string{`,"encoding":null}`, `,"encoding":"hex"}`, `,"expected_revision":null}`, `,"expected_revision":"` + strings.Repeat("a", 64) + `"}`, `,"encoding":"base64","encoding":"base64"}`} {
+		payload := append(append([]byte{}, base[:len(base)-1]...), []byte(extra)...)
+		if _, code := Execute(payload); code != "invalid_path" {
+			t.Fatalf("invalid shape accepted: %s", code)
+		}
+	}
+}

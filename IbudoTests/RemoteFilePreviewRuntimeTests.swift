@@ -20,7 +20,8 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
             return .read(
               .init(
                 kind: .file, size: 5, offset: 0, text: "hello",
-                isBinary: false, hasMore: false))
+                isBinary: false, hasMore: false, data: Data("hello".utf8),
+                revision: String(repeating: "a", count: 64)))
           }, isCurrent: { true })
       }, restoredShellTarget: { _ in nil })
     try runtime.capture(XCTUnwrap(request.identity.location.remote), target: target())
@@ -71,7 +72,9 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
         return .init(
           reader: { _, _ in
             .read(
-              .init(kind: .file, size: 2, offset: 0, text: "ok", isBinary: false, hasMore: false))
+              .init(
+                kind: .file, size: 2, offset: 0, text: nil, isBinary: false, hasMore: false,
+                data: Data("ok".utf8), revision: String(repeating: "a", count: 64)))
           }, isCurrent: { current })
       }, restoredShellTarget: { _ in shell })
     let location = try XCTUnwrap(request.identity.location.remote)
@@ -95,8 +98,10 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
         return .init(
           reader: { _, _ in
             .read(
-              .init(kind: .file, size: 2, offset: 0, text: "ok", isBinary: false, hasMore: false))
-          }, isCurrent: { false })
+              .init(
+                kind: .file, size: 2, offset: 0, text: nil, isBinary: false, hasMore: false,
+                data: Data("ok".utf8), revision: String(repeating: "a", count: 64)))
+          }, isCurrent: { true })
       }, restoredShellTarget: { _ in nil })
     try runtime.capture(location, target: target())
     runtime.retainLocations([location])
@@ -110,7 +115,7 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
   }
 
   func testOversizedAndTransportFailureAreExplicit() async throws {
-    let request = try request()
+    let request = try request(path: "/project/file.png")
     let shell = target()
     let runtime = RemoteFilePreviewRuntime(
       capture: { _, _ in
@@ -118,12 +123,14 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
           reader: { _, _ in
             .read(
               .init(
-                kind: .file, size: 70_000, offset: 0, text: "part",
-                isBinary: false, hasMore: true))
+                kind: .file, size: 33 * 1_024 * 1_024, offset: 0, text: nil,
+                isBinary: false, hasMore: true, data: Data([0x89, 0x50, 0x4e, 0x47]),
+                revision: String(repeating: "a", count: 64)))
           }, isCurrent: { true })
       }, restoredShellTarget: { _ in shell })
     let oversized = await runtime.load(request)
-    XCTAssertEqual(oversized.resolution, .oversized(byteCount: 70_000, limit: 65_536))
+    XCTAssertEqual(
+      oversized.resolution, .oversized(byteCount: 33 * 1_024 * 1_024, limit: 32 * 1_024 * 1_024))
     let failed = RemoteFilePreviewRuntime(
       capture: { _, _ in
         .init(reader: { _, _ in throw SSHRemoteFilesError.deadline }, isCurrent: { true })
@@ -143,7 +150,8 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
             .read(
               .init(
                 kind: .file, size: Int64(text.utf8.count), offset: 0, text: text,
-                isBinary: false, hasMore: false))
+                isBinary: false, hasMore: false, data: Data(text.utf8),
+                revision: String(repeating: "a", count: 64)))
           }, isCurrent: { true })
       }, restoredShellTarget: { _ in shell })
     let result = await runtime.load(request)
@@ -152,7 +160,7 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
     XCTAssertTrue(content.isLineTruncated)
     XCTAssertEqual(
       result.resolution,
-      .text(.truncated(availableBytes: content.text.utf8.count, totalBytes: text.utf8.count)))
+      .text(.truncated(availableBytes: text.utf8.count, totalBytes: text.utf8.count)))
   }
 
   func testLocalExternalActionsRejectRemoteBeforePathValidation() throws {
@@ -315,11 +323,11 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
           metadata: ready.metadata, content: ready.content)))
   }
 
-  private func request() throws -> FilePreviewRuntimeLoadRequest {
+  private func request(path: String = "/project/file.txt") throws -> FilePreviewRuntimeLoadRequest {
     let location = try RemoteFileLocation(
       sourcePaneContentID: "ssh",
       launchIdentity: .manual(SSHHostIntent(rawHost: "book")), rootPath: "/project",
-      path: "/project/file.txt")
+      path: path)
     return FilePreviewRuntimeLoadRequest(
       requestID: "request",
       identity: .init(

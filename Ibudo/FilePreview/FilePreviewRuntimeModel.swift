@@ -148,7 +148,7 @@ final class FilePreviewRuntimeModel {
     return true
   }
 
-  private func accepts(_ request: FilePreviewRuntimeLoadRequest) -> Bool {
+  func accepts(_ request: FilePreviewRuntimeLoadRequest) -> Bool {
     guard !isClosed, request.requestID == currentRequestID else {
       return false
     }

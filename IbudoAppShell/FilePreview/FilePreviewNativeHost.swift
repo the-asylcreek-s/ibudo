@@ -1,19 +1,27 @@
 import AppKit
+import IbudoCore
 import QuickLookUI
 import SwiftUI
 
 public struct FilePreviewNativeContent: Equatable {
   public let url: URL?
   public let fallbackTitle: String
+  public let resourceLease: FilePreviewResourceLease?
 
-  public init(url: URL?, fallbackTitle: String) {
+  public init(url: URL?, fallbackTitle: String, resourceLease: FilePreviewResourceLease? = nil) {
     self.url = url
     self.fallbackTitle = fallbackTitle
+    self.resourceLease = resourceLease
   }
 }
 
 public final class FilePreviewNativeHostContainer: NSView {
   private var displayedState: FilePreviewNativeContent?
+
+  public func release() {
+    subviews.forEach { $0.removeFromSuperview() }
+    displayedState = nil
+  }
 
   public func update(state: FilePreviewNativeContent, session: FilePreviewNativeSession) {
     guard displayedState != state else {
@@ -54,7 +62,8 @@ public final class FilePreviewNativeSession {
         let preview = QLPreviewView(frame: .zero, style: .normal)
         preview?.previewItem = FilePreviewQuickLookItem(
           url: url,
-          title: content.fallbackTitle
+          title: content.fallbackTitle,
+          resourceLease: content.resourceLease
         )
         return preview ?? NSView()
       }
@@ -89,10 +98,12 @@ public final class FilePreviewNativeSession {
 private final class FilePreviewQuickLookItem: NSObject, QLPreviewItem {
   let previewItemURL: URL?
   let previewItemTitle: String?
+  let resourceLease: FilePreviewResourceLease?
 
-  init(url: URL, title: String) {
+  init(url: URL, title: String, resourceLease: FilePreviewResourceLease?) {
     self.previewItemURL = url
     self.previewItemTitle = title
+    self.resourceLease = resourceLease
   }
 }
 
@@ -128,6 +139,7 @@ public struct FilePreviewNativeHost: NSViewRepresentable {
     _ nsView: FilePreviewNativeHostContainer,
     coordinator: FilePreviewNativeSession
   ) {
+    nsView.release()
     coordinator.release()
   }
 }

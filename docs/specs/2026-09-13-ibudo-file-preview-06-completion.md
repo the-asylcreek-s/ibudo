@@ -178,3 +178,50 @@ Before/after evidence is retained in
 `.build/file-preview-06-selection-focus-after.ndjson`. The latter includes bounded
 tool expiry events and successful Files operations, without paths or remote
 identities. The rebuilt app remains open for user verification. No commits made.
+
+## Remote format and size parity
+
+The preceding implementation was checkpointed on
+`feat/remote-file-preview-progress` as `a2a9566`. Subsequent format-parity changes
+remain uncommitted.
+
+The original remote path treated a 64 KiB RPC chunk as the whole preview limit and
+accepted only text. Remote previews now share local format classification and
+limits: 32 MiB images, 2 MiB / 20,000-line truncated text, and native Quick Look
+formats without an additional app size cap. PDF, Office/iWork documents, RTF, and
+supported movies use the existing native renderer. Unsupported formats remain
+unsupported on both paths; certificate files are outside the local whitelist.
+
+Raw-byte reads retain the 64 KiB per-request bound. Continuations require a file
+revision; the helper rejects changed files, including same-size writes with restored
+mtime. A preview load pins one selection revision across all chunks and checks
+request freshness. Downloaded native/image files use private temporary resources
+whose leases survive native-host references and remove partial or released files.
+The persisted identity and displayed basename remain those of the remote file.
+
+Automated verification: 10 Swift protocol tests, 35 component tests, and 40 hosted
+preview tests passed. All seven Go packages passed race tests; packaged helper
+sync/verification passed. File-length lint reported zero serious violations across
+1,274 Swift files. Independent review found no remaining blockers.
+
+The final Debug build passed and was restarted with the regenerated helper. In
+IbudoDebug, the existing source SSH pane regained a trusted root; refreshing the
+user's existing PDF, 2.3 MB JPEG, XLSX, and PPT tabs rendered the PDF page, decoded
+image, spreadsheet grid, and presentation slide respectively. No remote files or
+connection settings were changed. The app remains open on the presentation.
+
+Live evidence from 20:35:33–20:36:51 UTC is retained in
+`.build/remote-preview-parity-live-evidence.ndjson`: one successful directory list
+and 66 successful raw reads, totaling 4,226,795 bytes, with a maximum chunk of
+65,536 bytes and no error results. The sample contains only event timestamps/names
+and bounded operation attributes; no paths, document contents, file revisions,
+credentials, or connection identities. No document screenshots were saved as
+artifacts. Movie playback and every native whitelist extension were not separately
+tested live; they share the existing local renderer route.
+
+Remaining differences: remote Markdown stays in source mode; remote auto-watching,
+local Finder/external-editor actions, and composer source-comment actions are not
+available. Sibling resources referenced by documents are not downloaded. Remote
+symlinks and special files remain refused, and directory-based document packages
+are not downloaded. Native previews require a completed transfer and a live source
+connection for refresh; the remote file is not a filesystem snapshot.

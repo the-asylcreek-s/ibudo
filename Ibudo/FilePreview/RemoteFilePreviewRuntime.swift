@@ -10,17 +10,23 @@ final class RemoteFilePreviewRuntime {
   struct Binding {
     let reader: Reader
     let isCurrent: @MainActor () -> Bool
+    var readerForLoad: (@MainActor (FilePreviewRuntimeLoadRequest) -> Reader)? = nil
   }
   typealias Capture = @MainActor (RemoteFileLocation, TerminalContextTarget) throws -> Binding
 
   private var readers: [RemoteFileLocation: (target: TerminalContextTarget, binding: Binding)] = [:]
+  private let contentLoader: RemoteFilePreviewContentLoader
   private let capture: Capture
   private let restoredShellTarget: @MainActor (RemoteFileLocation) -> TerminalContextTarget?
 
   init(
     capture: @escaping Capture,
-    restoredShellTarget: @escaping @MainActor (RemoteFileLocation) -> TerminalContextTarget?
+    restoredShellTarget: @escaping @MainActor (RemoteFileLocation) -> TerminalContextTarget?,
+    limits: LocalFilePreviewLimits = LocalFilePreviewLimits(),
+    cacheRoot: URL = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "IbudoRemotePreviews")
   ) {
+    self.contentLoader = RemoteFilePreviewContentLoader(limits: limits, cacheRoot: cacheRoot)
     self.capture = capture
     self.restoredShellTarget = restoredShellTarget
   }
@@ -73,34 +79,11 @@ final class RemoteFilePreviewRuntime {
         try capture(location, target: target)
       }
       guard let binding = readers[location]?.binding else { throw SSHRemoteFilesError.unavailable }
-      let rpc = try SSHRemoteFilesRequest(
-        method: .read, root: location.rootPath, path: location.path, offset: 0,
-        maxBytes: SSHRemoteFilesLimits.maximumReadBytes)
-      guard case .read(let read) = try await binding.reader(request, rpc) else {
-        throw SSHRemoteFilesError.protocolFailure
-      }
-      let byteCount = Int(clamping: read.size)
-      if read.hasMore || read.size > SSHRemoteFilesLimits.maximumReadBytes {
-        return result(
-          request,
-          resolution: .oversized(
-            byteCount: byteCount, limit: SSHRemoteFilesLimits.maximumReadBytes),
-          byteCount: byteCount)
-      }
-      if read.isBinary {
-        return result(request, resolution: .binary, byteCount: byteCount)
-      }
-      guard read.kind == .file, let text = read.text else {
-        return result(request, resolution: .unsupported, byteCount: byteCount)
-      }
-      let content = LocalFilePreviewTextContent(
-        text: text, totalByteCount: byteCount, loadedByteCount: text.utf8.count, lineLimit: 20_000)
-      let availability: FilePreviewTextAvailability =
-        content.isLineTruncated
-        ? .truncated(availableBytes: content.text.utf8.count, totalBytes: byteCount) : .complete
-      return result(
-        request, resolution: .text(availability), byteCount: byteCount,
-        content: .text(content))
+      let (resolution, byteCount, content) = try await contentLoader.load(
+        request, location: location,
+        binding: Binding(
+          reader: binding.readerForLoad?(request) ?? binding.reader, isCurrent: binding.isCurrent))
+      return result(request, resolution: resolution, byteCount: byteCount, content: content)
     } catch {
       let resolution: FilePreviewResolution
       switch error as? SSHRemoteFilesError {
@@ -112,7 +95,7 @@ final class RemoteFilePreviewRuntime {
         resolution = .oversized(
           byteCount: SSHRemoteFilesLimits.maximumReadBytes + 1,
           limit: SSHRemoteFilesLimits.maximumReadBytes)
-      default: resolution = .remoteError
+      default: resolution = error is CancellationError ? .remoteUnavailable : .remoteError
       }
       return result(request, resolution: resolution)
     }

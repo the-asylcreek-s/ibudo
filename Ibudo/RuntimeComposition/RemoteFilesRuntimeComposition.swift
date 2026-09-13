@@ -96,10 +96,12 @@ enum RemoteFilesRuntimeComposition {
           launchIdentity(location.sourcePaneContentID) == location.launchIdentity
         else { throw SSHRemoteFilesError.staleContext }
         let sourceIdentity = try registry.captureRemotePreviewSource(target: target)
-        return RemoteFilePreviewRuntime.Binding(
-          reader: { request, rpc in
+        let makeReader: @MainActor (UInt64?) -> RemoteFilePreviewRuntime.Reader = {
+          pinnedRevision in
+          { request, rpc in
             let currentFocusRevision: @MainActor @Sendable (PaneContentID) -> UInt64? = { paneID in
               guard let runtime = runtimeReference.runtime,
+                rpc.method == .list || previewStore.model(for: paneID)?.accepts(request) == true,
                 runtime.currentActionContextSnapshot().selectedPane?.id == paneID,
                 let owner = workspaceStore().workspace(containingPaneContentID: paneID),
                 owner.workspaceID == request.identity.workspaceID,
@@ -111,7 +113,9 @@ enum RemoteFilesRuntimeComposition {
               else { return nil }
               return runtime.focusTransitionCoordinator.transitionRevision
             }
-            guard let focusRevision = currentFocusRevision(request.identity.paneID) else {
+            guard let focusRevision = currentFocusRevision(request.identity.paneID),
+              pinnedRevision == nil || pinnedRevision == focusRevision
+            else {
               throw SSHRemoteFilesError.staleContext
             }
             return try await registry.readCapturedRemotePreview(
@@ -122,10 +126,19 @@ enum RemoteFilesRuntimeComposition {
                 sourceIdentity: sourceIdentity,
                 focusRevision: focusRevision,
                 currentFocusRevision: currentFocusRevision))
-          },
+          }
+        }
+        return RemoteFilePreviewRuntime.Binding(
+          reader: makeReader(nil),
           isCurrent: {
             launchIdentity(location.sourcePaneContentID) == location.launchIdentity
               && registry.isCurrentRemotePreviewSource(sourceIdentity)
+          },
+          readerForLoad: { _ in
+            guard let runtime = runtimeReference.runtime else {
+              return { _, _ in throw SSHRemoteFilesError.unavailable }
+            }
+            return makeReader(runtime.focusTransitionCoordinator.transitionRevision)
           })
       },
       restoredShellTarget: { location in

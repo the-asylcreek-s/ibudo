@@ -1,0 +1,138 @@
+import AppKit
+import Foundation
+import IbudoCore
+
+@MainActor
+struct RemoteFilePreviewContentLoader {
+  let limits: LocalFilePreviewLimits
+  let cacheRoot: URL
+
+  func load(
+    _ request: FilePreviewRuntimeLoadRequest,
+    location: RemoteFileLocation, binding: RemoteFilePreviewRuntime.Binding
+  ) async throws -> (FilePreviewResolution, Int, LocalFilePreviewContent) {
+    let first = try await read(request, location: location, binding: binding, offset: 0)
+    guard first.kind == .file, let data = first.data, let revision = first.revision else {
+      throw SSHRemoteFilesError.protocolFailure
+    }
+    let byteCount = Int(clamping: first.size)
+    let sample = Data(data.prefix(limits.binarySniffByteLimit))
+    let textService = LocalFilePreviewService(limits: limits)
+    let sniff: FilePreviewSniffSample
+    if sample.isEmpty {
+      sniff = .empty
+    } else if let valid = textService.validUTF8Prefix(
+      from: sample, wasCapped: byteCount > sample.count),
+      let text = String(data: valid, encoding: .utf8)
+    {
+      sniff = .text(text, byteCount: sample.count)
+    } else {
+      sniff = .bytes(Array(sample))
+    }
+    let pathExtension = (location.path as NSString).pathExtension
+    let resolution = FilePreviewPolicy(readLimit: .bytes(Int.max)).resolve(
+      metadata: .file(
+        byteCount: byteCount, isReadable: true,
+        pathExtension: pathExtension.isEmpty ? nil : pathExtension), sniff: sniff)
+    switch resolution {
+    case .text:
+      var bytes = Data(data.prefix(limits.textReadByteLimit))
+      while bytes.count < min(byteCount, limits.textReadByteLimit) {
+        let next = try await read(
+          request, location: location, binding: binding, offset: Int64(bytes.count),
+          revision: revision, size: first.size,
+          maxBytes: min(
+            SSHRemoteFilesLimits.maximumReadBytes, limits.textReadByteLimit - bytes.count))
+        bytes.append(next.data!)
+      }
+      guard
+        let valid = textService.validUTF8Prefix(from: bytes, wasCapped: byteCount > bytes.count),
+        let text = String(data: valid, encoding: .utf8)
+      else { return (.binary, byteCount, .empty) }
+      let content = LocalFilePreviewTextContent(
+        text: text, totalByteCount: byteCount, loadedByteCount: valid.count,
+        lineLimit: limits.textLineLimit)
+      let availability: FilePreviewTextAvailability =
+        content.isByteTruncated || content.isLineTruncated
+        ? .truncated(availableBytes: valid.count, totalBytes: byteCount) : .complete
+      return (.text(availability), byteCount, .text(content))
+    case .image where byteCount > limits.imageByteLimit:
+      return (.oversized(byteCount: byteCount, limit: limits.imageByteLimit), byteCount, .empty)
+    case .image, .quickLookCandidate:
+      let lease = try makeResource(pathExtension: pathExtension)
+      let handle = try FileHandle(forWritingTo: lease.url)
+      defer { try? handle.close() }
+      try handle.write(contentsOf: data)
+      var offset = Int64(data.count)
+      while offset < first.size {
+        let next = try await read(
+          request, location: location, binding: binding, offset: offset,
+          revision: revision, size: first.size)
+        try handle.write(contentsOf: next.data!)
+        offset += Int64(next.data!.count)
+      }
+      try handle.close()
+      try Task.checkCancellation()
+      guard binding.isCurrent() else { throw SSHRemoteFilesError.staleContext }
+      if case .image(let kind) = resolution {
+        let image = NSImage(contentsOf: lease.url)
+        return (
+          resolution, byteCount,
+          .image(
+            .init(
+              url: lease.url, kind: kind, image: image,
+              pixelWidth: image.map { Int($0.size.width.rounded()) },
+              pixelHeight: image.map { Int($0.size.height.rounded()) }, resourceLease: lease))
+        )
+      }
+      return (resolution, byteCount, .nativeDocument(.init(url: lease.url, resourceLease: lease)))
+    default:
+      return (resolution, byteCount, .empty)
+    }
+  }
+
+  private func read(
+    _ request: FilePreviewRuntimeLoadRequest, location: RemoteFileLocation,
+    binding: RemoteFilePreviewRuntime.Binding, offset: Int64,
+    revision: String? = nil, size: Int64? = nil,
+    maxBytes: Int = SSHRemoteFilesLimits.maximumReadBytes
+  ) async throws -> SSHRemoteFileRead {
+    try Task.checkCancellation()
+    guard binding.isCurrent() else { throw SSHRemoteFilesError.staleContext }
+    let rpc = try SSHRemoteFilesRequest(
+      method: .read, root: location.rootPath, path: location.path, offset: offset,
+      maxBytes: maxBytes, encoding: .base64, expectedRevision: revision)
+    guard case .read(let chunk) = try await binding.reader(request, rpc),
+      let data = chunk.data, let receivedRevision = chunk.revision,
+      chunk.offset == offset, data.count <= maxBytes,
+      chunk.size >= offset, Int64(data.count) <= chunk.size - offset,
+      chunk.hasMore == (offset + Int64(data.count) < chunk.size),
+      !data.isEmpty || !chunk.hasMore
+    else { throw SSHRemoteFilesError.protocolFailure }
+    try Task.checkCancellation()
+    guard binding.isCurrent() else { throw SSHRemoteFilesError.staleContext }
+    guard revision == nil || revision == receivedRevision,
+      size == nil || size == chunk.size
+    else { throw SSHRemoteFilesError.readFailure(.fileChanged) }
+    return chunk
+  }
+
+  private func makeResource(pathExtension: String) throws -> FilePreviewResourceLease {
+    let directory = cacheRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(
+      at: directory, withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o700])
+    let url = directory.appendingPathComponent("preview")
+      .appendingPathExtension(pathExtension)
+    guard
+      FileManager.default.createFile(
+        atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
+    else {
+      try? FileManager.default.removeItem(at: directory)
+      throw SSHRemoteFilesError.unavailable
+    }
+    return FilePreviewResourceLease(url: url) {
+      try? FileManager.default.removeItem(at: directory)
+    }
+  }
+}

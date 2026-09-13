@@ -1,13 +1,17 @@
 import AppKit
+import IbudoCore
 import SwiftUI
 
 public struct FilePreviewImageContent {
   public let image: NSImage?
   public let displayName: String
+  public let resourceLease: FilePreviewResourceLease?
 
-  public init(image: NSImage?, displayName: String) {
+  public init(image: NSImage?, displayName: String, resourceLease: FilePreviewResourceLease? = nil)
+  {
     self.image = image
     self.displayName = displayName
+    self.resourceLease = resourceLease
   }
 }
 

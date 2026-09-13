@@ -43,6 +43,9 @@ extension SSHRemoteFilesResponse {
         guard metadata.size >= 0 else { throw SSHRemoteFilesError.protocolFailure }
         return .stat(metadata)
       case .read:
+        if request.encoding == .base64 {
+          return try decodeByteRead(object: object, payload: frame.payload, request: request)
+        }
         guard Set(object.keys) == ["kind", "size", "offset", "text", "isBinary", "hasMore"]
         else { throw SSHRemoteFilesError.protocolFailure }
         let read = try decoder.decode(SSHRemoteFileRead.self, from: frame.payload)
@@ -66,4 +69,36 @@ extension SSHRemoteFilesResponse {
       throw SSHRemoteFilesError.protocolFailure
     }
   }
+
+  private static func decodeByteRead(
+    object: [String: Any], payload: Data, request: SSHRemoteFilesRequest
+  ) throws -> Self {
+    guard Set(object.keys) == ["kind", "size", "offset", "encoding", "data", "revision", "hasMore"],
+      let encoded = object["data"] as? String,
+      let maxBytes = request.maxBytes, encoded.utf8.count <= ((maxBytes + 2) / 3) * 4
+    else { throw SSHRemoteFilesError.protocolFailure }
+    struct ByteRead: Decodable {
+      let kind: SSHRemoteFileKind
+      let size: Int64
+      let offset: Int64
+      let encoding: SSHRemoteFilesReadEncoding
+      let data: Data
+      let revision: String
+      let hasMore: Bool
+    }
+    let read = try JSONDecoder().decode(ByteRead.self, from: payload)
+    guard read.kind == .file, read.size >= 0, read.offset == request.offset,
+      read.data.base64EncodedString() == encoded,
+      read.data.count == min(maxBytes, Int(clamping: max(0, read.size - read.offset))),
+      read.hasMore == (read.offset + Int64(read.data.count) < read.size),
+      SSHRemoteFilesRequest.isValidRevision(read.revision)
+    else { throw SSHRemoteFilesError.protocolFailure }
+    if let expected = request.expectedRevision, expected != read.revision {
+      throw SSHRemoteFilesError.readFailure(.fileChanged)
+    }
+    return .read(.init(
+      kind: read.kind, size: read.size, offset: read.offset, text: nil, isBinary: false,
+      hasMore: read.hasMore, data: read.data, revision: read.revision))
+  }
+
 }
