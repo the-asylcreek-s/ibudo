@@ -20,7 +20,8 @@ final class FileTreeRuntimeModel {
   @ObservationIgnored private let loader: FileTreeRuntimeLoader
   @ObservationIgnored private let traceRecorder: RuntimeTraceRecorder?
   @ObservationIgnored private let listingFailureObserver: FileTreeRuntimeListingFailureObserver?
-  @ObservationIgnored private var target: FileTreeRuntimeTarget?
+  @ObservationIgnored private(set) var target: FileTreeRuntimeTarget?
+  @ObservationIgnored var remoteLoader: RemoteFileTreeRuntimeLoader?
   @ObservationIgnored private var currentRequestIdentities: [String: FileTreeRequestIdentity] = [:]
   @ObservationIgnored private var lastVisibleListingFailureKey: VisibleListingFailureKey?
   @ObservationIgnored private var presentationRetention = FileTreePresentationRetention()
@@ -53,6 +54,10 @@ final class FileTreeRuntimeModel {
 
     cacheCurrentPresentation()
     let previousTarget = self.target
+    if target.remoteContext != nil || previousTarget?.remoteContext != nil {
+      presentationRetention.removeAll()
+      state = FileTreePanelState(requestGeneration: state.requestGeneration)
+    }
     let normalizedRootPath = try? FileTreePolicy.validateLocalAbsolutePath(target.rootPath)
     let rootChanged = state.rootContext?.rootPath != normalizedRootPath
     self.target = target
@@ -69,6 +74,8 @@ final class FileTreeRuntimeModel {
       sourcePaneTitle: target.sourcePaneTitle,
       sourcePaneIndex: target.sourcePaneIndex,
       sourcePaneHasNvimContext: target.sourcePaneHasNvimContext,
+      isRemote: target.remoteContext != nil,
+      remoteRootID: target.remoteContext == nil ? nil : UUID().uuidString,
       contextGeneration: state.requestGeneration
     )
     state.directoryState = state.rootContext == nil ? .unavailable(.invalidPath) : .idle
@@ -295,7 +302,7 @@ final class FileTreeRuntimeModel {
   }
 
   private func cacheCurrentPresentation() {
-    guard let rootContext = state.rootContext else {
+    guard let rootContext = state.rootContext, !rootContext.isRemote else {
       return
     }
     presentationRetention.retain(state: state, rootContext: rootContext)
@@ -334,7 +341,7 @@ final class FileTreeRuntimeModel {
       return FileTreeRuntimeLoadResult(accepted: false, loadedSuccessfully: false)
     }
 
-    let requestID = FileTreeRequestID(UUID().uuidString)
+    let requestID = FileTreeRequestID((rootContext.isRemote ? "remote-" : "") + UUID().uuidString)
     let identity: FileTreeRequestIdentity
     do {
       identity = try FileTreeRequestIdentity(
@@ -366,7 +373,13 @@ final class FileTreeRuntimeModel {
       }
     }
     traceLoadStarted(request)
-    let result = await loader(request)
+    let result: LocalFileTreeListResult
+    if let remoteContext = target?.remoteContext {
+      result = await remoteLoader?(remoteContext, request)
+        ?? RemoteFileTreeLoader.unavailable(request)
+    } else {
+      result = await loader(request)
+    }
     let accepted = apply(result)
     return FileTreeRuntimeLoadResult(
       accepted: accepted,
@@ -377,6 +390,7 @@ final class FileTreeRuntimeModel {
 
 extension FileTreeRuntimeModel {
   private func traceLoadStarted(_ request: LocalFileTreeListRequest) {
+    guard !(request.requestID.rawValue.hasPrefix("remote-")) else { return }
     traceRecorder?.startSpan(
       name: "file.tree.load_started",
       category: .asyncService,
@@ -393,6 +407,7 @@ extension FileTreeRuntimeModel {
   }
 
   private func traceLoadCompleted(_ result: LocalFileTreeListResult) {
+    guard !(result.identity?.requestID.rawValue.hasPrefix("remote-") == true) else { return }
     var attributes: [String: RuntimeTraceAttributeValue] = [
       "file_tree.result_state": .string(result.diagnostics.resultState.rawValue),
       "file_tree.returned_row_count": .number(Double(result.diagnostics.returnedRowCount)),
@@ -485,6 +500,7 @@ extension FileTreeRuntimeModel {
   }
 
   private func traceRootState(_ traceState: RootTraceState, target: FileTreeRuntimeTarget?) {
+    guard target?.remoteContext == nil else { return }
     var attributes: [String: RuntimeTraceAttributeValue] = [
       "workspace.id": .string(workspaceID.rawValue),
       "workspace_tab.id": .string(workspaceTabID.rawValue),
@@ -509,6 +525,7 @@ extension FileTreeRuntimeModel {
   }
 
   private func traceRootUnavailableResult(_ result: LocalFileTreeListResult) {
+    guard !(result.identity?.requestID.rawValue.hasPrefix("remote-") == true) else { return }
     guard case .unavailable(let reason) = result.state else {
       return
     }
@@ -545,6 +562,7 @@ extension FileTreeRuntimeModel {
   }
 
   private func recordVisibleFailure(_ result: LocalFileTreeListResult) {
+    guard !(result.identity?.requestID.rawValue.hasPrefix("remote-") == true) else { return }
     guard let failureKey = VisibleListingFailureKey(result) else {
       lastVisibleListingFailureKey = nil
       return
@@ -674,6 +692,7 @@ extension FileTreeRuntimeModel {
   }
 
   private func traceStaleResult(_ identity: FileTreeRequestIdentity?) {
+    guard identity?.requestID.rawValue.hasPrefix("remote-") != true else { return }
     var attributes: [String: RuntimeTraceAttributeValue] = [:]
     if let identity {
       attributes = [

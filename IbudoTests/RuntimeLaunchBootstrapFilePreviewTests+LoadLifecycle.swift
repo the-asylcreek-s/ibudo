@@ -252,7 +252,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     let first = await loader.waitForRequestCount(1)
     XCTAssertEqual(store.model(for: "preview-2")?.state, .idle)
     XCTAssertEqual(
-      adapter.state(for: "preview-2", expectedLocation: locations[1]).presentationKind, .loading)
+      adapter.state(for: "preview-2", expectedLocation: .local(locations[1])).presentationKind, .loading)
     for index in 1...2 {
       let request = await loader.waitForRequestCount(index)
       await loader.complete(
@@ -266,13 +266,13 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
 
     let replacement = try LocalFileLocation(path: "/workspace/replacement.txt")
     XCTAssertEqual(
-      adapter.state(for: first.identity.paneID, expectedLocation: replacement).presentationKind,
+      adapter.state(for: first.identity.paneID, expectedLocation: .local(replacement)).presentationKind,
       .loading)
     let changed = previewLoadingSnapshot(locations: [replacement])
     let replaceTask = Task { await store.reconcile(workspaces: [changed]) }
     let replacementRequest = await loader.waitForRequestCount(3)
     XCTAssertEqual(
-      adapter.state(for: first.identity.paneID, expectedLocation: replacement).presentationKind,
+      adapter.state(for: first.identity.paneID, expectedLocation: .local(replacement)).presentationKind,
       .loading)
     await loader.complete(
       replacementRequest, resolution: .text(.complete),
@@ -280,7 +280,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
       content: .text(LocalFilePreviewTextContent(text: "replacement", totalByteCount: 11)))
     await replaceTask.value
     XCTAssertEqual(
-      adapter.state(for: first.identity.paneID, expectedLocation: replacement).presentationKind,
+      adapter.state(for: first.identity.paneID, expectedLocation: .local(replacement)).presentationKind,
       .readyText("replacement"))
   }
 
@@ -301,7 +301,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
       await store.reconcile(workspaces: [previewLoadingSnapshot(locations: [location])])
       XCTAssertEqual(
         FilePreviewRuntimePaneStateAdapter(runtimeStore: store)
-          .state(for: "preview-1", expectedLocation: location).presentationKind,
+          .state(for: "preview-1", expectedLocation: .local(location)).presentationKind,
         .failed(title))
     }
   }

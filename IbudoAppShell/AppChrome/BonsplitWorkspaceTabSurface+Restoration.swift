@@ -38,7 +38,7 @@ extension BonsplitWorkspaceTabSurface {
 
     guard
       let tabID = controller.createTab(
-        title: initialPaneContent.effectiveTitle,
+        title: Self.tabTitle(for: initialPaneContent),
         icon: Self.tabIconName(for: initialPaneContent),
         kind: Self.tabKindName(for: initialPaneContent),
         inPane: rootPaneID
@@ -103,7 +103,7 @@ extension BonsplitWorkspaceTabSurface {
       }
 
       let tab = Tab(
-        title: secondPaneContent.effectiveTitle,
+        title: Self.tabTitle(for: secondPaneContent),
         icon: Self.tabIconName(for: secondPaneContent),
         kind: Self.tabKindName(for: secondPaneContent)
       )
@@ -160,7 +160,7 @@ extension BonsplitWorkspaceTabSurface {
       }
       guard
         let tabID = controller.createTab(
-          title: content.effectiveTitle,
+          title: Self.tabTitle(for: content),
           icon: Self.tabIconName(for: content),
           kind: Self.tabKindName(for: content),
           inPane: paneID

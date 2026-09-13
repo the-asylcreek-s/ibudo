@@ -225,7 +225,7 @@ final class FileWatchRefreshCoordinator {
           !(key.workspaceID == scope.workspaceID
           && key.workspaceTabID == scope.workspaceTabID
           && key.paneID == scope.paneID
-          && key.location == scope.context.location)
+          && key.location == scope.context.location.local)
       default:
         return true
       }
@@ -243,7 +243,7 @@ final class FileWatchRefreshCoordinator {
   ) async {
     guard
       context.activePanelMode == .files,
-      let rootContext = fileTreePanelState?.rootContext,
+      let rootContext = fileTreePanelState?.rootContext, !rootContext.isRemote,
       let scope = try? LocalFileWatchScope.treeRoot(
         workspaceID: rootContext.workspaceID,
         workspaceTabID: rootContext.workspaceTabID,
@@ -342,7 +342,7 @@ final class FileWatchRefreshCoordinator {
       context.workspace?.id == treeScope.workspaceID,
       context.workspaceTab?.id == treeScope.workspaceTabID,
       let panelState = currentTreePanelStateProvider(),
-      let rootContext = panelState.rootContext,
+      let rootContext = panelState.rootContext, !rootContext.isRemote,
       rootContext.workspaceID == treeScope.workspaceID,
       rootContext.workspaceTabID == treeScope.workspaceTabID,
       rootContext.rootPath == treeScope.rootPath,
@@ -575,7 +575,7 @@ final class FileWatchRefreshCoordinator {
         scope.workspaceID == key.workspaceID,
         scope.workspaceTabID == key.workspaceTabID,
         scope.paneID == key.paneID,
-        scope.context.location == key.location
+        scope.context.location.local == key.location
       else {
         await recordTrace(
           "file.watch.refresh_stale_discarded",

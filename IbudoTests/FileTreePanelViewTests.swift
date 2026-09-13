@@ -8,6 +8,25 @@ import XCTest
 
 @MainActor
 final class FileTreePanelViewTests: XCTestCase {
+  func testRemoteRecoveryRequestRequiresUnavailableStateAndActionAvailability() {
+    var presentation = FileTreePanelPresentation(
+      state: .init(directoryState: .unavailable(.remoteUnavailable)),
+      searchSnapshot: nil, isRefreshing: false, compactFailure: nil)
+    XCTAssertNil(FileTreePanelModel(presentation: presentation).remoteRecoveryRequest)
+    XCTAssertTrue(FileTreePanelModel(presentation: presentation).isRemote)
+    presentation.remoteHelperRetryAvailable = true
+    let retryModel = FileTreePanelModel(presentation: presentation)
+    XCTAssertEqual(retryModel.remoteRecoveryRequest, ActionRequest(id: "ssh.retry_remote_helper"))
+    XCTAssertEqual(
+      retryModel.remoteRecoveryDetail, "Retry remote file access for the selected SSH pane.")
+    var local = FileTreePanelPresentation(
+      state: .init(directoryState: .unavailable(.missing)),
+      searchSnapshot: nil, isRefreshing: false, compactFailure: nil)
+    local.remoteHelperRetryAvailable = true
+    XCTAssertNil(FileTreePanelModel(presentation: local).remoteRecoveryRequest)
+    XCTAssertNil(FileTreePanelModel(presentation: local).remoteRecoveryDetail)
+  }
+
   func testPresentationKeepsCompatibleCachedTreeAndSearchResults() throws {
     let result = try searchResult(rootPath: "/repo", absolutePath: "/repo/README.md")
     let presentation = FileTreePanelPresentation(
@@ -204,14 +223,17 @@ final class FileTreePanelViewTests: XCTestCase {
         state: FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
       )
       .content,
-      .message(title: "No terminal context", detail: "Focus a terminal pane to browse local files.")
+      .message(title: "No terminal context", detail: "Focus a terminal pane to browse files.")
     )
     XCTAssertEqual(
       FileTreePanelModel(
         state: FileTreePanelState(directoryState: .unavailable(.remoteUnavailable))
       )
       .content,
-      .message(title: "Remote unavailable", detail: "Remote file trees are not available yet.")
+      .message(
+        title: "Remote unavailable",
+        detail: "Connect the source SSH pane, then press Return there to report its current folder."
+      )
     )
 
     let identity = try requestIdentity(directoryPath: "/repo")

@@ -118,6 +118,8 @@ public struct FileTreeRootContext: Sendable, Codable, Equatable {
   public var sourcePaneTitle: String?
   public var sourcePaneIndex: Int?
   public var sourcePaneHasNvimContext: Bool
+  public var isRemote: Bool
+  public var remoteRootID: String?
   public var contextGeneration: FileTreeContextGeneration
 
   public init(
@@ -128,6 +130,8 @@ public struct FileTreeRootContext: Sendable, Codable, Equatable {
     sourcePaneTitle: String? = nil,
     sourcePaneIndex: Int? = nil,
     sourcePaneHasNvimContext: Bool = false,
+    isRemote: Bool = false,
+    remoteRootID: String? = nil,
     contextGeneration: FileTreeContextGeneration = .initial
   ) throws {
     self.workspaceID = workspaceID
@@ -137,6 +141,8 @@ public struct FileTreeRootContext: Sendable, Codable, Equatable {
     self.sourcePaneTitle = sourcePaneTitle
     self.sourcePaneIndex = sourcePaneIndex
     self.sourcePaneHasNvimContext = sourcePaneHasNvimContext
+    self.isRemote = isRemote
+    self.remoteRootID = remoteRootID
     self.contextGeneration = contextGeneration
   }
 
@@ -148,6 +154,8 @@ public struct FileTreeRootContext: Sendable, Codable, Equatable {
     case sourcePaneTitle
     case sourcePaneIndex
     case sourcePaneHasNvimContext
+    case isRemote
+    case remoteRootID
     case contextGeneration
   }
 
@@ -165,6 +173,8 @@ public struct FileTreeRootContext: Sendable, Codable, Equatable {
         Bool.self,
         forKey: .sourcePaneHasNvimContext
       ) ?? false,
+      isRemote: try container.decodeIfPresent(Bool.self, forKey: .isRemote) ?? false,
+      remoteRootID: try container.decodeIfPresent(String.self, forKey: .remoteRootID),
       contextGeneration: try container.decodeIfPresent(
         FileTreeContextGeneration.self,
         forKey: .contextGeneration

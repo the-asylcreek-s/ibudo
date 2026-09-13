@@ -11,11 +11,13 @@ public struct FileTreeActionTarget: Equatable, Sendable {
   public let actionID: ActionID
   public let path: String?
   public let rootPath: String?
+  public let remoteRootID: String?
 
-  public init(actionID: ActionID, path: String? = nil, rootPath: String? = nil) {
+  public init(actionID: ActionID, path: String? = nil, rootPath: String? = nil, remoteRootID: String? = nil) {
     self.actionID = actionID
     self.path = path
     self.rootPath = rootPath
+    self.remoteRootID = remoteRootID
   }
 }
 
@@ -42,7 +44,7 @@ public struct FileTreeActionHandlers: Sendable {
   public let toggleNoise: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
 
   public init(
-    availability: @escaping ActionAvailabilityEvaluator = Self.activeLocalRootAvailability,
+    availability: @escaping ActionAvailabilityEvaluator = Self.activeRootAvailability,
     toggleAvailability: @escaping ActionAvailabilityEvaluator = Self.activeFilesPanelAvailability,
     refresh:
       @escaping @MainActor @Sendable (FileTreeActionTarget, ActionContextSnapshot) ->
@@ -101,6 +103,23 @@ public struct FileTreeActionHandlers: Sendable {
     toggleNoise: { _, _ in .unavailable(unavailableRuntime()) }
   )
 
+  public static func activeRootAvailability(
+    _ request: ActionRequest, _ context: ActionContextSnapshot
+  ) -> ActionAvailability {
+    guard let pane = context.lastTerminalLikePane,
+      let resolved = pane.resolvedTerminalContext, resolved.paneKind == .sshTerminal
+    else { return activeLocalRootAvailability(request, context) }
+    if request.id == "file_tree.reveal_in_finder" || request.id == "file_tree.open_externally" {
+      return .hidden(remoteUnavailable())
+    }
+    guard context.selectedPane?.id == pane.id || context.selectedPane?.kind == .filePreview,
+      let root = resolved.contextTarget.path, SSHRemoteFilesRequest.isValidPath(root),
+      resolved.contextTarget.remoteCapabilitySessionID != nil,
+      resolved.contextTarget.remoteTool != nil || resolved.remoteCWD?.trust == .reported
+    else { return .unavailable(remoteUnavailable()) }
+    return activeFilesPanelAvailability(request, context)
+  }
+
   public static func activeLocalRootAvailability(
     _ request: ActionRequest,
     _ context: ActionContextSnapshot
@@ -147,6 +166,11 @@ public struct FileTreeActionHandlers: Sendable {
     return .available
   }
 
+  private static func remoteRootID(_ request: ActionRequest) -> String? {
+    guard case .string(let token) = request.payload["remote_root_id"] else { return nil }
+    return token
+  }
+
   private static func dispatchOptionalPath(
     action:
       @escaping @MainActor @Sendable (FileTreeActionTarget, ActionContextSnapshot) ->
@@ -163,7 +187,7 @@ public struct FileTreeActionHandlers: Sendable {
         return .failed(invalidPayload(request.id))
       }
       return dispatch(
-        request.id, context, FileTreeActionTarget(actionID: request.id, path: path), action)
+        request.id, context, FileTreeActionTarget(actionID: request.id, path: path, remoteRootID: remoteRootID(request)), action)
     }
   }
 
@@ -177,7 +201,7 @@ public struct FileTreeActionHandlers: Sendable {
         return .failed(invalidPayload(request.id))
       }
       return dispatch(
-        request.id, context, FileTreeActionTarget(actionID: request.id, path: path), action)
+        request.id, context, FileTreeActionTarget(actionID: request.id, path: path, remoteRootID: remoteRootID(request)), action)
     }
   }
 
@@ -198,7 +222,7 @@ public struct FileTreeActionHandlers: Sendable {
       return dispatch(
         request.id,
         context,
-        FileTreeActionTarget(actionID: request.id, path: path, rootPath: rootPath),
+        FileTreeActionTarget(actionID: request.id, path: path, rootPath: rootPath, remoteRootID: remoteRootID(request)),
         action
       )
     }
@@ -225,7 +249,7 @@ public struct FileTreeActionHandlers: Sendable {
       return dispatch(
         request.id,
         context,
-        FileTreeActionTarget(actionID: request.id, path: path, rootPath: rootPath),
+        FileTreeActionTarget(actionID: request.id, path: path, rootPath: rootPath, remoteRootID: remoteRootID(request)),
         action
       )
     }
@@ -309,7 +333,7 @@ public struct FileTreeActionHandlers: Sendable {
 
   private static func remoteUnavailable() -> ActionUnavailable {
     ActionUnavailable(
-      reason: "The Files panel cannot browse remote terminal contexts.",
+      reason: "Authenticated remote context is unavailable.",
       diagnosticCode: "remote_file_tree_unavailable"
     )
   }

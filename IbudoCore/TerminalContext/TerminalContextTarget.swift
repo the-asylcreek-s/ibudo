@@ -45,7 +45,7 @@ extension ResolvedTerminalContextSnapshot {
       path: paneKind == .sshTerminal ? remoteCWD?.path : localCWD,
       remoteConnectionGeneration: remoteConnectionGeneration,
       remoteCapabilitySessionID: remoteCapabilitySessionID,
-      remoteSession: paneKind == .sshTerminal ? remoteTools?.address : nil,
+      remoteSession: selected?.address.session,
       remoteTool: selected?.address,
       registrationGeneration: selected?.registrationGeneration,
       localToolInstanceID: paneKind == .terminal ? nvim.instanceID : nil

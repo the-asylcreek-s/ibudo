@@ -98,7 +98,7 @@ extension FileWatchRefreshCoordinatorTests {
     let retargetApplied = retargetModel.apply(loadResult(request: retargetRequest, text: "stale"))
 
     XCTAssertFalse(retargetApplied)
-    XCTAssertEqual(retargetModel.context.location, secondLocation)
+    XCTAssertEqual(retargetModel.context.location, .local(secondLocation))
     XCTAssertEqual(retargetModel.content, .empty)
   }
 

@@ -61,6 +61,7 @@ struct LocalFilePreviewImageContent: Equatable, @unchecked Sendable {
   var image: NSImage?
   var pixelWidth: Int?
   var pixelHeight: Int?
+  var resourceLease: FilePreviewResourceLease? = nil
 
   static func == (lhs: LocalFilePreviewImageContent, rhs: LocalFilePreviewImageContent) -> Bool {
     lhs.url == rhs.url
@@ -72,6 +73,7 @@ struct LocalFilePreviewImageContent: Equatable, @unchecked Sendable {
 
 struct LocalFilePreviewNativeDocument: Equatable, Sendable {
   var url: URL
+  var resourceLease: FilePreviewResourceLease? = nil
 }
 
 struct LocalFilePreviewPathValidator: Sendable {
@@ -133,7 +135,9 @@ struct LocalFilePreviewService: @unchecked Sendable {
   private func loadSynchronously(_ request: FilePreviewRuntimeLoadRequest)
     -> FilePreviewRuntimeLoadResult
   {
-    let location = request.identity.location
+    guard let location = request.identity.location.local else {
+      return result(request, resolution: .unsupported, displayName: "Remote file", byteCount: nil)
+    }
     let url = URL(fileURLWithPath: location.path)
     let displayName = url.lastPathComponent
 
@@ -181,7 +185,8 @@ struct LocalFilePreviewService: @unchecked Sendable {
           displayName: displayName, resolution: .quickLookCandidate, byteCount: byteCount, url: url),
         content: .nativeDocument(LocalFilePreviewNativeDocument(url: url))
       )
-    case .binary, .directory, .missing, .unreadable, .unsupported, .oversized:
+    case .binary, .directory, .missing, .unreadable, .unsupported, .oversized, .remoteUnavailable,
+      .remoteError:
       return result(
         request, resolution: resolution, displayName: displayName, byteCount: byteCount, url: url)
     }
@@ -317,7 +322,7 @@ struct LocalFilePreviewService: @unchecked Sendable {
     return .bytes(Array(data))
   }
 
-  private func validUTF8Prefix(from data: Data, wasCapped: Bool) -> Data? {
+  func validUTF8Prefix(from data: Data, wasCapped: Bool) -> Data? {
     guard String(data: data, encoding: .utf8) == nil else {
       return data
     }

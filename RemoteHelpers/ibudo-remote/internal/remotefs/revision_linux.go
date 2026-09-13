@@ -1,0 +1,7 @@
+package remotefs
+
+import "syscall"
+
+func changeTime(stat *syscall.Stat_t) (int64, int64) {
+	return stat.Ctim.Sec, stat.Ctim.Nsec
+}

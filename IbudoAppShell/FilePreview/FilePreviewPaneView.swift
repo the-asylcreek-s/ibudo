@@ -68,13 +68,14 @@ public struct FilePreviewPaneTextPresentation: Equatable {
   public let path: String
   let sourceLocation: LocalFileLocation?
   public let content: FilePreviewTextContent?
+  var supportsLocalContent = true
 
   public var capabilities: [FilePreviewTextPresentationCapability] {
     guard let content else {
       return []
     }
 
-    if content.isCompleteMarkdown(at: path) {
+    if supportsLocalContent, content.isCompleteMarkdown(at: path) {
       return [.wrappedSource, .renderedMarkdown]
     }
 
@@ -198,7 +199,12 @@ public struct FilePreviewPaneView: View {
       title: request.title,
       path: path,
       sourceLocation: markdownSourceLocation,
-      content: readyTextContent)
+      content: readyTextContent,
+      supportsLocalContent: localFileActionsAvailable)
+  }
+
+  public var localFileActionsAvailable: Bool {
+    request.paneContent.filePreviewContext?.location.local != nil
   }
 
   private var header: some View {
@@ -217,7 +223,9 @@ public struct FilePreviewPaneView: View {
           isOn: $wrapsTextLines
         )
       }
-      if textPresentation.allows(.renderedMarkdown) {
+      if request.paneContent.filePreviewContext?.location.remote == nil,
+        textPresentation.allows(.renderedMarkdown)
+      {
         IconToggleButton(
           systemName: "doc.richtext",
           tooltip: "Preview Markdown",
@@ -227,11 +235,13 @@ public struct FilePreviewPaneView: View {
       IconActionButton(systemName: "doc.on.doc", tooltip: "Copy path") {
         dispatch(.copyPath)
       }
-      IconActionButton(systemName: "folder", tooltip: "Reveal in Finder") {
-        dispatch(.revealInFinder)
-      }
-      IconActionButton(systemName: "arrow.up.right.square", tooltip: "Open externally") {
-        dispatch(.openExternally)
+      if localFileActionsAvailable {
+        IconActionButton(systemName: "folder", tooltip: "Reveal in Finder") {
+          dispatch(.revealInFinder)
+        }
+        IconActionButton(systemName: "arrow.up.right.square", tooltip: "Open externally") {
+          dispatch(.openExternally)
+        }
       }
       IconActionButton(systemName: "arrow.clockwise", tooltip: "Refresh preview") {
         dispatch(.refresh)
@@ -252,7 +262,7 @@ public struct FilePreviewPaneView: View {
     case .ready(let content):
       readyContent(content)
     case .failed(let title, let message):
-      metadataView(title: title, message: message)
+      metadataView(title: title, message: message, offersRetry: request.paneContent.filePreviewContext?.location.remote != nil)
     }
   }
 
@@ -260,7 +270,9 @@ public struct FilePreviewPaneView: View {
   private func readyContent(_ content: FilePreviewPaneContent) -> some View {
     switch content {
     case .text(let content):
-      if textPresentationMode == .renderedMarkdown, textPresentation.allows(.renderedMarkdown) {
+      if request.paneContent.filePreviewContext?.location.remote == nil,
+        textPresentationMode == .renderedMarkdown, textPresentation.allows(.renderedMarkdown)
+      {
         FilePreviewMarkdownRenderedView(
           markdown: content.text,
           sourceLocation: textPresentation.sourceLocation,
@@ -418,7 +430,7 @@ public struct FilePreviewPaneView: View {
     guard textPresentationMode == .source,
       case .ready(.text) = state,
       request.kind == .filePreview,
-      let location = request.paneContent.filePreviewContext?.location
+      let location = request.paneContent.filePreviewContext?.location.local
     else {
       return nil
     }
@@ -466,7 +478,7 @@ public struct FilePreviewPaneView: View {
   ) -> Bool {
     mode == .source
       && request.kind == .filePreview
-      && request.paneContent.filePreviewContext?.location != nil
+      && request.paneContent.filePreviewContext?.location.local != nil
       && {
         if case .ready(.text) = state { return true }
         return false
@@ -480,9 +492,12 @@ public struct FilePreviewPaneView: View {
         title: request.title,
         path: path,
         sourceLocation: markdownSourceLocation,
-        content: content
+        content: content,
+        supportsLocalContent: localFileActionsAvailable
       )
-      .presentation(mode: textPresentationMode)
+      .presentation(
+        mode: request.paneContent.filePreviewContext?.location.remote == nil
+          ? textPresentationMode : .source)
     case .image(let content):
       .image(title: request.title, displayName: content.displayName)
     case .native(let content):
@@ -502,7 +517,8 @@ public struct FilePreviewPaneView: View {
     }
   }
 
-  private func metadataView(title: String, message: String) -> some View {
+  private func metadataView(title: String, message: String, offersRetry: Bool = false) -> some View
+  {
     VStack(alignment: .leading, spacing: 8) {
       Text(title)
         .font(AppChromeStyle.labelFont(size: 13, weight: .semibold))
@@ -513,6 +529,11 @@ public struct FilePreviewPaneView: View {
       Text(path)
         .font(.system(size: 11, design: .monospaced))
         .foregroundStyle(AppChromeStyle.secondaryText)
+      if offersRetry {
+        Button("Retry") { dispatch(.refresh) }
+          .buttonStyle(.bordered)
+          .accessibilityIdentifier("file-preview-remote-retry")
+      }
     }
     .padding(12)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -523,7 +544,7 @@ public struct FilePreviewPaneView: View {
   }
 
   private var markdownSourceLocation: LocalFileLocation? {
-    request.paneContent.filePreviewContext?.location
+    request.paneContent.filePreviewContext?.location.local
   }
 
   private var showsTextWrapToggle: Bool {

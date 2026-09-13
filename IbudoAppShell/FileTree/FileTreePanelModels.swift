@@ -10,6 +10,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
   public let searchSnapshot: FileTreePanelSearchSnapshot?
   public private(set) var isRefreshing: Bool
   public private(set) var compactFailure: FileTreePanelCompactFailure?
+  public private(set) var remoteHelperRetryAvailable = false
 
   public init(
     state: FileTreePanelState = FileTreePanelState(
@@ -55,6 +56,20 @@ public struct FileTreePanelModel: Equatable, Sendable {
     self.init(state: presentation.state, searchSnapshot: presentation.searchSnapshot)
     self.isRefreshing = presentation.isRefreshing
     self.compactFailure = presentation.compactFailure
+    self.remoteHelperRetryAvailable = presentation.remoteHelperRetryAvailable
+  }
+
+  public var remoteRecoveryRequest: ActionRequest? {
+    guard state.directoryState == .unavailable(.remoteUnavailable), remoteHelperRetryAvailable
+    else {
+      return nil
+    }
+    return ActionRequest(id: "ssh.retry_remote_helper")
+  }
+
+  public var remoteRecoveryDetail: String? {
+    guard remoteRecoveryRequest != nil else { return nil }
+    return "Retry remote file access for the selected SSH pane."
   }
 
   public var visibleCommandIDs: [ActionID] {
@@ -71,11 +86,18 @@ public struct FileTreePanelModel: Equatable, Sendable {
     if hasNvimOpenActions {
       ids.insert("tool.nvim.open_file", at: 2)
     }
+    if isRemote {
+      ids.removeAll { $0 == "file_tree.reveal_in_finder" || $0 == "file_tree.open_externally" }
+    }
     return ids
   }
 
+  public var isRemote: Bool {
+    state.rootContext?.isRemote == true || state.directoryState == .unavailable(.remoteUnavailable)
+  }
+
   public var hasNvimOpenActions: Bool {
-    state.rootContext?.sourcePaneHasNvimContext == true
+    !isRemote && state.rootContext?.sourcePaneHasNvimContext == true
   }
 
   public var selectedEntryID: FileTreeEntryID? {
@@ -180,9 +202,9 @@ public struct FileTreePanelModel: Equatable, Sendable {
 
   public func refreshRequest(for row: FileTreePanelRow? = nil) -> ActionRequest {
     guard let row else {
-      return ActionRequest(id: "file_tree.refresh")
+      return boundRequest(id: "file_tree.refresh")
     }
-    return ActionRequest(
+    return boundRequest(
       id: "file_tree.refresh", payload: ["path": .string(row.entry.absolutePath)])
   }
 
@@ -191,11 +213,11 @@ public struct FileTreePanelModel: Equatable, Sendable {
     if let rootPath = state.rootContext?.rootPath {
       payload["root_path"] = .string(rootPath)
     }
-    return ActionRequest(id: "file_tree.open_preview", payload: payload)
+    return boundRequest(id: "file_tree.open_preview", payload: payload)
   }
 
   public func openPreviewRequest(for row: FileTreePanelSearchRow) -> ActionRequest {
-    ActionRequest(
+    boundRequest(
       id: "file_preview.open",
       payload: [
         "path": .string(row.absolutePath),
@@ -232,7 +254,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
     guard hasNvimOpenActions, !row.isContainer, let rootContext = state.rootContext else {
       return nil
     }
-    return ActionRequest(
+    return boundRequest(
       id: "tool.nvim.open_file",
       payload: [
         "path": .string(row.entry.absolutePath),
@@ -249,7 +271,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
     guard hasNvimOpenActions, let rootContext = state.rootContext else {
       return nil
     }
-    return ActionRequest(
+    return boundRequest(
       id: "tool.nvim.open_file",
       payload: [
         "path": .string(row.absolutePath),
@@ -260,11 +282,11 @@ public struct FileTreePanelModel: Equatable, Sendable {
   }
 
   public func copyPathRequest(for row: FileTreePanelRow) -> ActionRequest {
-    ActionRequest(id: "file_tree.copy_path", payload: ["path": .string(row.entry.absolutePath)])
+    boundRequest(id: "file_tree.copy_path", payload: ["path": .string(row.entry.absolutePath)])
   }
 
   public func copyPathRequest(for row: FileTreePanelSearchRow) -> ActionRequest {
-    ActionRequest(id: "file_tree.copy_path", payload: ["path": .string(row.absolutePath)])
+    boundRequest(id: "file_tree.copy_path", payload: ["path": .string(row.absolutePath)])
   }
 
   public func copyRelativePathRequest(for row: FileTreePanelRow) -> ActionRequest {
@@ -272,11 +294,11 @@ public struct FileTreePanelModel: Equatable, Sendable {
     if let rootPath = state.rootContext?.rootPath {
       payload["root_path"] = .string(rootPath)
     }
-    return ActionRequest(id: "file_tree.copy_relative_path", payload: payload)
+    return boundRequest(id: "file_tree.copy_relative_path", payload: payload)
   }
 
   public func copyRelativePathRequest(for row: FileTreePanelSearchRow) -> ActionRequest {
-    ActionRequest(
+    boundRequest(
       id: "file_tree.copy_relative_path",
       payload: [
         "path": .string(row.absolutePath),
@@ -286,22 +308,22 @@ public struct FileTreePanelModel: Equatable, Sendable {
   }
 
   public func revealInFinderRequest(for row: FileTreePanelRow) -> ActionRequest {
-    ActionRequest(
+    boundRequest(
       id: "file_tree.reveal_in_finder", payload: ["path": .string(row.entry.absolutePath)])
   }
 
   public func revealInFinderRequest(for row: FileTreePanelSearchRow) -> ActionRequest {
-    ActionRequest(
+    boundRequest(
       id: "file_tree.reveal_in_finder", payload: ["path": .string(row.absolutePath)])
   }
 
   public func openExternallyRequest(for row: FileTreePanelRow) -> ActionRequest {
-    ActionRequest(
+    boundRequest(
       id: "file_tree.open_externally", payload: ["path": .string(row.entry.absolutePath)])
   }
 
   public func openExternallyRequest(for row: FileTreePanelSearchRow) -> ActionRequest {
-    ActionRequest(
+    boundRequest(
       id: "file_tree.open_externally", payload: ["path": .string(row.absolutePath)])
   }
 
@@ -311,6 +333,14 @@ public struct FileTreePanelModel: Equatable, Sendable {
 
   public func toggleNoiseRequest() -> ActionRequest {
     ActionRequest(id: "file_tree.toggle_noise")
+  }
+
+  private func boundRequest(id: ActionID, payload: [String: ActionPayload] = [:]) -> ActionRequest {
+    var payload = payload
+    if let token = state.rootContext?.remoteRootID, id.rawValue.hasPrefix("file_tree.") {
+      payload["remote_root_id"] = .string(token)
+    }
+    return ActionRequest(id: id, payload: payload)
   }
 
   private func currentSearchSnapshot(
@@ -340,7 +370,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
   private static func header(_ context: FileTreeRootContext) -> FileTreePanelHeader {
     FileTreePanelHeader(
       title: URL(fileURLWithPath: context.rootPath).lastPathComponent,
-      tooltip: homeRelativePath(context.rootPath),
+      tooltip: context.isRemote ? context.rootPath : homeRelativePath(context.rootPath),
       sourceDetail: sourceDetail(context)
     )
   }
@@ -452,9 +482,9 @@ public struct FileTreePanelModel: Equatable, Sendable {
   private static func detail(_ reason: FileTreeUnavailableReason) -> String? {
     switch reason {
     case .noTerminalContext:
-      "Focus a terminal pane to browse local files."
+      "Focus a terminal pane to browse files."
     case .remoteUnavailable:
-      "Remote file trees are not available yet."
+      "Connect the source SSH pane, then press Return there to report its current folder."
     case .invalidPath:
       "The terminal path is not a valid local folder."
     case .missing:

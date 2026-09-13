@@ -175,6 +175,99 @@ struct SSHRemoteFilesSwiftPMTests {
     }
   }
 
+  @Test func byteReadRequestsRequireBoundedEncodingAndFollowupRevision() throws {
+    let revision = String(repeating: "a", count: 64)
+    let request = try SSHRemoteFilesRequest(
+      method: .read, root: "/remote", path: "/remote/file", offset: 65_536,
+      maxBytes: 65_536, encoding: .base64, expectedRevision: revision)
+    let object = try #require(
+      JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
+    #expect(object["encoding"] as? String == "base64")
+    #expect(object["expected_revision"] as? String == revision)
+    for invalid in ["", "abc", String(repeating: "A", count: 64), String(repeating: "a", count: 65)] {
+      #expect(throws: SSHRemoteFilesError.readFailure(.invalidPath)) {
+        try SSHRemoteFilesRequest(
+          method: .read, root: "/remote", path: "/remote/file", offset: 1, maxBytes: 1,
+          encoding: .base64, expectedRevision: invalid)
+      }
+    }
+    #expect(throws: SSHRemoteFilesError.readFailure(.invalidPath)) {
+      try SSHRemoteFilesRequest(
+        method: .read, root: "/remote", path: "/remote/file", offset: 1, maxBytes: 1,
+        encoding: .base64)
+    }
+    #expect(throws: SSHRemoteFilesError.readFailure(.invalidPath)) {
+      try SSHRemoteFilesRequest(
+        method: .stat, root: "/remote", path: "/remote/file", encoding: .base64)
+    }
+    #expect(throws: SSHRemoteFilesError.readFailure(.invalidPath)) {
+      try SSHRemoteFilesRequest(
+        method: .read, root: "/remote", path: "/remote/file", offset: 0, maxBytes: 1,
+        expectedRevision: revision)
+    }
+  }
+
+  @Test func byteReadsPreserveArbitraryBytesAndUTF8Fragments() throws {
+    for data in [Data([0, 255, 0xe4]), Data(), Data(repeating: 255, count: 65_536)] {
+      let payload = byteReadObject(data: data, size: Int64(data.count))
+      let request = try SSHRemoteFilesRequest(
+        method: .read, root: "/remote", path: "/remote/file", offset: 0,
+        maxBytes: 65_536, encoding: .base64)
+      let response = try SSHRemoteFilesResponse.decode(
+        frame: frame(JSONSerialization.data(withJSONObject: payload)), for: request)
+      guard case .read(let read) = response else { Issue.record("Expected read"); continue }
+      #expect(read.data == data)
+      #expect(read.text == nil)
+      #expect(read.revision == String(repeating: "a", count: 64))
+    }
+    let split = byteReadObject(data: Data([0xe4]), size: 3, hasMore: true)
+    let request = try SSHRemoteFilesRequest(
+      method: .read, root: "/remote", path: "/remote/file", offset: 0,
+      maxBytes: 1, encoding: .base64)
+    guard case .read(let read) = try SSHRemoteFilesResponse.decode(
+      frame: frame(JSONSerialization.data(withJSONObject: split)), for: request)
+    else { Issue.record("Expected fragment"); return }
+    #expect(read.data == Data([0xe4]))
+  }
+
+  @Test func byteReadResponseRejectsInvalidShapeBoundsAndRevision() throws {
+    let request = try SSHRemoteFilesRequest(
+      method: .read, root: "/remote", path: "/remote/file", offset: 0,
+      maxBytes: 2, encoding: .base64, expectedRevision: String(repeating: "a", count: 64))
+    let valid = byteReadObject(data: Data([0, 255]), size: 2)
+    for (key, value) in [
+      ("data", "%%%" as Any), ("data", ""), ("data", "AAAA"), ("data", "AP9="),
+      ("size", -1), ("offset", 1), ("hasMore", true), ("encoding", "hex"),
+      ("kind", "symlink"), ("revision", "bad"), ("text", "unexpected"),
+    ] {
+      var object = valid
+      object[key] = value
+      #expect(throws: SSHRemoteFilesError.protocolFailure) {
+        try SSHRemoteFilesResponse.decode(
+          frame: frame(JSONSerialization.data(withJSONObject: object)), for: request)
+      }
+    }
+    var changed = valid
+    changed["revision"] = String(repeating: "b", count: 64)
+    #expect(throws: SSHRemoteFilesError.readFailure(.fileChanged)) {
+      try SSHRemoteFilesResponse.decode(
+        frame: frame(JSONSerialization.data(withJSONObject: changed)), for: request)
+    }
+    #expect(throws: SSHRemoteFilesError.protocolFailure) {
+      try decode(
+        #"{"kind":"file","size":2,"offset":0,"text":"ab","isBinary":false,"hasMore":false}"#,
+        request: request)
+    }
+  }
+
+  private func byteReadObject(
+    data: Data, size: Int64, hasMore: Bool = false
+  ) -> [String: Any] {
+    ["kind": "file", "size": size, "offset": 0, "encoding": "base64",
+      "data": data.base64EncodedString(), "revision": String(repeating: "a", count: 64),
+      "hasMore": hasMore]
+  }
+
   private func readRequest() throws -> SSHRemoteFilesRequest {
     try SSHRemoteFilesRequest(
       method: .read, root: "/remote", path: "/remote/file", offset: 0, maxBytes: 64)

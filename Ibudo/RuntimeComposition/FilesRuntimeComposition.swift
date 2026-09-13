@@ -30,6 +30,7 @@ enum FilesRuntimeComposition {
     let workspaceStore: () -> WorkspaceStore
     let schedulePersistence: (String) -> Void
     let schedulePreviewReconcile: () -> Void
+    let updatePanePresentation: (WorkspaceTabID, PaneContentRecord) -> Void
   }
 
   struct SearchWatchInputs {
@@ -64,6 +65,9 @@ enum FilesRuntimeComposition {
         },
         schedulePreviewReconcile: { [runtimeReference] in
           runtimeReference.runtime?.scheduleFilePreviewRuntimeReconcile()
+        },
+        updatePanePresentation: { [surfaceRegistry = foundation.surfaceRegistry] tabID, pane in
+          surfaceRegistry.surface(for: tabID)?.updatePaneContent(pane)
         }
       )
     )
@@ -77,7 +81,10 @@ enum FilesRuntimeComposition {
     let runtimeTraceRecorder = inputs.runtimeTraceRecorder
     let activityEventStore = inputs.activityEventStore
     let workspaceStore = inputs.workspaceStore
-    let contextUpdateHandler = makePreviewContextUpdateHandler(inputs: inputs)
+    let replaceContext = makePreviewContextReplacementHandler(inputs: inputs)
+    let contextUpdateHandler: @MainActor (FilePreviewRuntimeContextUpdate) -> Void = { update in
+      _ = replaceContext(update, update.context.location)
+    }
     let previewStore =
       previewLoader.map {
         FilePreviewRuntimeStore(
@@ -91,6 +98,14 @@ enum FilesRuntimeComposition {
         traceRecorder: runtimeTraceRecorder,
         contextUpdateHandler: contextUpdateHandler
       )
+    previewStore.recoveryContextUpdateHandler = { update, expected in
+      guard let original = expected.remote, let recovered = update.context.location.remote,
+        original.reconnecting(
+          sourcePaneContentID: recovered.sourcePaneContentID,
+          launchIdentity: recovered.launchIdentity, rootPath: recovered.rootPath) == recovered
+      else { return false }
+      return replaceContext(update, expected)
+    }
     let listingFailureObserver: FileTreeRuntimeListingFailureObserver
     listingFailureObserver = { [activityEventStore, workspaceStore] result in
       recordListingFailure(
@@ -177,13 +192,14 @@ enum FilesRuntimeComposition {
     )
   }
 
-  private static func makePreviewContextUpdateHandler(
+  private static func makePreviewContextReplacementHandler(
     inputs: PreviewTreeInputs
-  ) -> @MainActor (FilePreviewRuntimeContextUpdate) -> Void {
+  ) -> @MainActor (FilePreviewRuntimeContextUpdate, FilePreviewLocation) -> Bool {
     let workspaceStore = inputs.workspaceStore
     let schedulePersistence = inputs.schedulePersistence
     let schedulePreviewReconcile = inputs.schedulePreviewReconcile
-    return { [schedulePersistence, schedulePreviewReconcile, workspaceStore] update in
+    let updatePanePresentation = inputs.updatePanePresentation
+    return { [schedulePersistence, schedulePreviewReconcile, workspaceStore] update, expected in
       let workspaceStore = workspaceStore()
       guard
         let owner = workspaceStore.workspace(containingPaneContentID: update.paneID),
@@ -192,9 +208,9 @@ enum FilesRuntimeComposition {
         let tab = owner.tabStore.tabs.first(where: { $0.id == update.tabID }),
         let pane = tab.paneContents.first(where: { $0.id == update.paneID }),
         pane.kind == .filePreview,
-        pane.filePreviewContext?.location.matchesSameLocalFile(update.context.location) == true
+        pane.filePreviewContext?.location.matchesSameFile(expected) == true
       else {
-        return
+        return false
       }
 
       var updatedPane = pane
@@ -206,10 +222,15 @@ enum FilesRuntimeComposition {
           in: tab.id
         )
       else {
-        return
+        return false
       }
-      schedulePersistence("file_preview.metadata")
+      if expected != update.context.location {
+        updatePanePresentation(tab.id, updatedPane)
+      }
+      schedulePersistence(
+        expected == update.context.location ? "file_preview.metadata" : "file_preview.recovery")
       schedulePreviewReconcile()
+      return true
     }
   }
 

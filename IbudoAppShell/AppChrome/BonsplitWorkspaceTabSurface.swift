@@ -245,7 +245,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
 
     let defaultTabIDs = controller.allTabIds
     let tabID = controller.createTab(
-      title: initialPaneContent.effectiveTitle,
+      title: Self.tabTitle(for: initialPaneContent),
       icon: Self.tabIconName(for: initialPaneContent),
       kind: Self.tabKindName(for: initialPaneContent),
       inPane: controller.focusedPaneId
@@ -288,6 +288,13 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     default:
       "terminal"
     }
+  }
+
+  public static func tabTitle(for paneContent: PaneContentRecord) -> String {
+    guard let source = paneContent.filePreviewContext?.location.remote else {
+      return paneContent.effectiveTitle
+    }
+    return "\(paneContent.effectiveTitle) · SSH \(source.sourceLabel)"
   }
 
   public static func tabKindName(for paneContent: PaneContentRecord) -> String {
@@ -402,7 +409,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     }
     controller.updateTab(
       tabID,
-      title: paneContent.effectiveTitle,
+      title: Self.tabTitle(for: paneContent),
       icon: .some(Self.tabIconName(for: paneContent)),
       kind: .some(Self.tabKindName(for: paneContent)),
       hasCustomTitle: paneContent.titleOverride != nil

@@ -258,6 +258,8 @@ public enum FilePreviewResolution: Sendable, Codable, Equatable {
   case missing
   case unreadable
   case unsupported
+  case remoteUnavailable
+  case remoteError
   case oversized(byteCount: Int, limit: Int)
 
   public var detectedType: FilePreviewDetectedType {
@@ -276,7 +278,7 @@ public enum FilePreviewResolution: Sendable, Codable, Equatable {
       .missing
     case .unreadable:
       .unreadable
-    case .unsupported, .oversized:
+    case .unsupported, .oversized, .remoteUnavailable, .remoteError:
       .unsupported
     }
   }
@@ -390,7 +392,7 @@ public struct FilePreviewPersistedMetadata: Sendable, Codable, Equatable {
 }
 
 public struct FilePreviewPaneContext: Sendable, Codable, Equatable {
-  public var location: LocalFileLocation
+  public var location: FilePreviewLocation
   public var mode: FilePreviewMode
   public var scroll: FilePreviewScrollPosition
   public var selection: FilePreviewSelection?
@@ -403,12 +405,27 @@ public struct FilePreviewPaneContext: Sendable, Codable, Equatable {
     selection: FilePreviewSelection? = nil,
     metadata: FilePreviewPersistedMetadata? = nil
   ) {
+    self.location = .local(location)
+    self.mode = mode
+    self.scroll = scroll
+    self.selection = selection
+    self.metadata = metadata
+  }
+
+  public init(
+    location: FilePreviewLocation,
+    mode: FilePreviewMode = .automatic,
+    scroll: FilePreviewScrollPosition = FilePreviewScrollPosition(),
+    selection: FilePreviewSelection? = nil,
+    metadata: FilePreviewPersistedMetadata? = nil
+  ) {
     self.location = location
     self.mode = mode
     self.scroll = scroll
     self.selection = selection
     self.metadata = metadata
   }
+
 }
 
 public struct FilePreviewRequestGeneration: Sendable, Codable, Equatable, Hashable, Comparable {
@@ -435,14 +452,14 @@ public struct FilePreviewRequestIdentity: Sendable, Equatable, Hashable {
   public let workspaceID: WorkspaceID
   public let tabID: WorkspaceTabID
   public let paneID: PaneContentID
-  public let location: LocalFileLocation
+  public let location: FilePreviewLocation
   public let generation: FilePreviewRequestGeneration
 
   public init(
     workspaceID: WorkspaceID,
     tabID: WorkspaceTabID,
     paneID: PaneContentID,
-    location: LocalFileLocation,
+    location: FilePreviewLocation,
     generation: FilePreviewRequestGeneration
   ) {
     self.workspaceID = workspaceID
@@ -452,11 +469,24 @@ public struct FilePreviewRequestIdentity: Sendable, Equatable, Hashable {
     self.generation = generation
   }
 
+  public init(
+    workspaceID: WorkspaceID, tabID: WorkspaceTabID, paneID: PaneContentID,
+    location: LocalFileLocation, generation: FilePreviewRequestGeneration
+  ) {
+    self.init(
+      workspaceID: workspaceID, tabID: tabID, paneID: paneID,
+      location: .local(location), generation: generation)
+  }
+
+  public func withLocation(_ location: LocalFileLocation) -> FilePreviewRequestIdentity {
+    withLocation(.local(location))
+  }
+
   public func accepts(resultFor identity: FilePreviewRequestIdentity) -> Bool {
     workspaceID == identity.workspaceID
       && tabID == identity.tabID
       && paneID == identity.paneID
-      && location.matchesSameLocalFile(identity.location)
+      && location.matchesSameFile(identity.location)
       && generation == identity.generation
   }
 
@@ -502,7 +532,7 @@ public struct FilePreviewRequestIdentity: Sendable, Equatable, Hashable {
     )
   }
 
-  public func withLocation(_ location: LocalFileLocation) -> FilePreviewRequestIdentity {
+  public func withLocation(_ location: FilePreviewLocation) -> FilePreviewRequestIdentity {
     FilePreviewRequestIdentity(
       workspaceID: workspaceID,
       tabID: tabID,

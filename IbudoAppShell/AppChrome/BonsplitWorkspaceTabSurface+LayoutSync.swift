@@ -15,7 +15,7 @@ extension BonsplitWorkspaceTabSurface {
   ) -> PaneSurfaceOperationResult {
     let reservation = reservePane(sourcePaneContentID ?? selectedPaneContentID(for: paneID))
     let tab = Tab(
-      title: reservation.paneContent.effectiveTitle,
+      title: Self.tabTitle(for: reservation.paneContent),
       icon: Self.tabIconName(for: reservation.paneContent),
       kind: Self.tabKindName(for: reservation.paneContent)
     )

@@ -72,6 +72,21 @@ struct RemoteToolContextResolverSwiftPMTests {
     #expect(first.contextTarget != second.contextTarget)
   }
 
+  @Test func emptyToolProviderExpiryAndRemovalPreserveShellTarget() {
+    let fresh = resolve([])
+    let expired = resolve([], receivedAt: now.addingTimeInterval(-15))
+    var removed = fresh
+    removed.remoteTools = nil
+    #expect(fresh.contextTarget.cwdSource == .sshRemote)
+    #expect(fresh.contextTarget.remoteSession == nil)
+    #expect(fresh.contextTarget == expired.contextTarget)
+    #expect(fresh.contextTarget == removed.contextTarget)
+
+    let tool = resolve([registration(.nvim, cwd: "/nvim")])
+    #expect(tool.contextTarget.remoteSession == address)
+    #expect(tool.contextTarget.remoteTool == tool.selectedRemoteTool?.address)
+  }
+
   @Test func liveRegistrationsAreNotRestored() throws {
     let first = resolve([registration(.nvim, cwd: "/nvim")])
     let data = try JSONEncoder().encode(first)

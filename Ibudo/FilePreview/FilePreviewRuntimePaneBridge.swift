@@ -10,13 +10,13 @@ struct FilePreviewRuntimePaneStateAdapter {
 
   func state(
     for paneID: PaneContentID,
-    expectedLocation: LocalFileLocation? = nil
+    expectedLocation: FilePreviewLocation? = nil
   ) -> FilePreviewPaneState {
     guard let model = runtimeStore.model(for: paneID) else {
       return expectedLocation == nil ? .idle : .loading
     }
     if let expectedLocation,
-      !model.context.location.matchesSameLocalFile(expectedLocation)
+      !model.context.location.matchesSameFile(expectedLocation)
     {
       return .loading
     }
@@ -25,22 +25,26 @@ struct FilePreviewRuntimePaneStateAdapter {
       return .loading
     case .loading:
       if let resolution = model.readyResolutionForPendingRefresh {
-        return readyState(resolution: resolution, content: model.content)
+        return readyState(
+          resolution: resolution, content: model.content,
+          displayName: model.context.metadata?.displayName ?? "Remote file")
       }
       return .loading
     case .ready(let resolution, _):
-      return readyState(resolution: resolution, content: model.content)
+      return readyState(
+        resolution: resolution, content: model.content,
+        displayName: model.context.metadata?.displayName ?? "Remote file")
     case .failed(let resolution, _):
       return .failed(
         title: failureTitle(for: resolution),
-        message: model.context.location.path
+        message: failureMessage(for: resolution, location: model.context.location)
       )
     }
   }
 
   private func readyState(
     resolution: FilePreviewResolution,
-    content: LocalFilePreviewContent
+    content: LocalFilePreviewContent, displayName: String
   ) -> FilePreviewPaneState {
     switch content {
     case .text(let content):
@@ -55,14 +59,16 @@ struct FilePreviewRuntimePaneStateAdapter {
         .image(
           IbudoAppShell.FilePreviewImageContent(
             image: content.image,
-            displayName: content.url.lastPathComponent
+            displayName: displayName,
+            resourceLease: content.resourceLease
           )))
     case .nativeDocument(let content):
       return .ready(
         .native(
           FilePreviewNativeContent(
             url: content.url,
-            fallbackTitle: content.url.lastPathComponent
+            fallbackTitle: displayName,
+            resourceLease: content.resourceLease
           )))
     case .empty:
       return .ready(
@@ -103,8 +109,29 @@ struct FilePreviewRuntimePaneStateAdapter {
       return "File unreadable"
     case .unsupported:
       return "Preview unsupported"
+    case .remoteUnavailable:
+      return "Remote preview unavailable"
+    case .remoteError:
+      return "Remote preview failed"
     case .oversized:
       return "File too large"
+    }
+  }
+
+  func failureMessage(for resolution: FilePreviewResolution, location: FilePreviewLocation) -> String {
+    guard let remote = location.remote else { return location.path }
+    let source = remote.sourceLabel
+    switch resolution {
+    case .remoteUnavailable:
+      return "This file was opened from \(source). Reconnect its SSH pane, then retry the preview."
+    case .missing:
+      return "This file could not be found on \(source). Check whether it was moved or deleted."
+    case .unreadable:
+      return "This file could not be read on \(source). Check its access permissions."
+    case .remoteError:
+      return "The file could not be loaded from \(source). Retry the preview."
+    default:
+      return "Source: \(source)"
     }
   }
 }

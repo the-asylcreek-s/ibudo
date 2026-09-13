@@ -13,6 +13,10 @@ public enum SSHRemoteFilesMethod: String, Codable, Sendable, CaseIterable {
   case read = "fs.read"
 }
 
+public enum SSHRemoteFilesReadEncoding: String, Codable, Sendable {
+  case base64
+}
+
 public enum SSHRemoteFilesReadError: String, Error, Codable, Sendable, CaseIterable {
   case notFound = "not_found"
   case permissionDenied = "permission_denied"
@@ -22,6 +26,7 @@ public enum SSHRemoteFilesReadError: String, Error, Codable, Sendable, CaseItera
   case invalidPath = "invalid_path"
   case unsupportedEncoding = "unsupported_encoding"
   case internalError = "internal_error"
+  case fileChanged = "file_changed"
 }
 
 public enum SSHRemoteFilesError: Error, Sendable, Equatable {
@@ -40,15 +45,19 @@ public struct SSHRemoteFilesRequest: Encodable, Sendable, Equatable {
   public let path: String
   public let offset: Int64?
   public let maxBytes: Int?
+  public let encoding: SSHRemoteFilesReadEncoding?
+  public let expectedRevision: String?
 
   enum CodingKeys: String, CodingKey {
-    case method, root, path, offset
+    case method, root, path, offset, encoding
+    case expectedRevision = "expected_revision"
     case maxBytes = "max_bytes"
   }
 
   public init(
     method: SSHRemoteFilesMethod, root: String, path: String,
-    offset: Int64? = nil, maxBytes: Int? = nil
+    offset: Int64? = nil, maxBytes: Int? = nil,
+    encoding: SSHRemoteFilesReadEncoding? = nil, expectedRevision: String? = nil
   ) throws {
     guard Self.isValidPath(root), Self.isValidPath(path),
       root == "/" || Self.pathsEqual(path, root) || path.utf8.starts(with: (root + "/").utf8)
@@ -58,7 +67,15 @@ public struct SSHRemoteFilesRequest: Encodable, Sendable, Equatable {
         (1...SSHRemoteFilesLimits.maximumReadBytes).contains(maxBytes),
         offset <= Int64.max - Int64(maxBytes)
       else { throw SSHRemoteFilesError.readFailure(.invalidPath) }
-    } else if offset != nil || maxBytes != nil {
+      if let expectedRevision {
+        guard encoding == .base64, Self.isValidRevision(expectedRevision) else {
+          throw SSHRemoteFilesError.readFailure(.invalidPath)
+        }
+      }
+      guard encoding != .base64 || offset == 0 || expectedRevision != nil else {
+        throw SSHRemoteFilesError.readFailure(.invalidPath)
+      }
+    } else if offset != nil || maxBytes != nil || encoding != nil || expectedRevision != nil {
       throw SSHRemoteFilesError.readFailure(.invalidPath)
     }
     self.method = method
@@ -66,6 +83,14 @@ public struct SSHRemoteFilesRequest: Encodable, Sendable, Equatable {
     self.path = path
     self.offset = offset
     self.maxBytes = maxBytes
+    self.encoding = encoding
+    self.expectedRevision = expectedRevision
+  }
+
+  public static func isValidRevision(_ revision: String) -> Bool {
+    revision.utf8.count == 64 && revision.utf8.allSatisfy {
+      (48...57).contains($0) || (97...102).contains($0)
+    }
   }
 
   public static func isValidPath(_ path: String) -> Bool {
@@ -115,10 +140,12 @@ public struct SSHRemoteFileRead: Codable, Sendable, Equatable {
   public let text: String?
   public let isBinary: Bool
   public let hasMore: Bool
+  public let data: Data?
+  public let revision: String?
 
   public init(
     kind: SSHRemoteFileKind, size: Int64, offset: Int64, text: String?,
-    isBinary: Bool, hasMore: Bool
+    isBinary: Bool, hasMore: Bool, data: Data? = nil, revision: String? = nil
   ) {
     self.kind = kind
     self.size = size
@@ -126,6 +153,8 @@ public struct SSHRemoteFileRead: Codable, Sendable, Equatable {
     self.text = text
     self.isBinary = isBinary
     self.hasMore = hasMore
+    self.data = data
+    self.revision = revision
   }
 }
 

@@ -17,6 +17,8 @@ enum RuntimeLaunchComposition {
         inputs: inputs.files,
         foundation: foundation
       )
+      RemoteFilesRuntimeComposition.configure(
+        filesPreviewTree, registry: terminal.registryAssembly.registry, foundation: foundation)
       let git = GitRuntimeComposition.makeAssembly(
         inputs: inputs.git, presentation: inputs.presentation, foundation: foundation)
       let filesRuntime = FilesRuntimeComposition.makeSearchWatchAssembly(
@@ -169,6 +171,15 @@ enum RuntimeLaunchComposition {
       tmuxProviderRefreshWait: inputs.tools.tmuxProviderRefreshWait,
       refreshSSHProfileSnapshot: inputs.ssh.refreshProfiles,
       refreshSSHProfilePaneSnapshot: {
+        RemoteFilePreviewSourceNames.refresh(
+          in: persistence.activeWorkspaceStore, readProfile: inputs.ssh.readProfile
+        ) { tabID, pane in
+          foundation.surfaceRegistry.surface(for: tabID)?.updatePaneContent(pane)
+          if let context = pane.filePreviewContext {
+            filesRuntime.previewTree.previewStore.model(for: pane.id)?.updateContextWithoutReload(
+              context)
+          }
+        }
         inputs.ssh.publishPaneProjection(in: persistence.activeWorkspaceStore)
       }
     )

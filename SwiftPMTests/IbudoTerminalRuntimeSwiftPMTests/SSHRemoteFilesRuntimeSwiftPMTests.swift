@@ -114,6 +114,201 @@ import Testing
     await #expect(throws: SSHRemoteFilesError.staleContext) { try await task.value }
   }
 
+  @Test(arguments: [false, true])
+  func capturedPreviewReadsWhileSidebarRemainsFocusScoped(shell: Bool) async throws {
+    let fixture = try Fixture()
+    if shell { try fixture.useShellRoot() }
+    let focus = PreviewFocus()
+    fixture.registry.focusedPaneContentID = nil
+    await #expect(throws: SSHRemoteFilesError.staleContext) {
+      try await fixture.registry.readRemoteFiles(target: fixture.target, request: fixture.request)
+    }
+    let task = Task {
+      try await fixture.registry.readCapturedRemotePreview(
+        target: fixture.target, request: fixture.request,
+        authorization: fixture.authorization(focus: focus))
+    }
+    await fixture.runtime.waitForRequest()
+    await fixture.runtime.finish(fails: false)
+    #expect(try await task.value == .list([]))
+    #expect(await fixture.runtime.requests == 1)
+  }
+
+  @Test(arguments: ["focus", "launch", "owner", "rootABA"])
+  func capturedPreviewRejectsInvalidAuthorizationBeforeDispatch(change: String) async throws {
+    let fixture = try Fixture()
+    let focus = PreviewFocus()
+    let authorization = fixture.authorization(
+      focus: focus,
+      launchIdentity: change == "launch" ? .manual(SSHHostIntent(rawHost: "different")) : nil)
+    if change == "rootABA" {
+      fixture.installTool(cwd: "/elsewhere")
+      fixture.installTool()
+    }
+    if change == "focus" { focus.revision += 1 }
+    if change == "owner" { focus.pane = "different-preview" }
+    await #expect(throws: SSHRemoteFilesError.staleContext) {
+      try await fixture.registry.readCapturedRemotePreview(
+        target: fixture.target, request: fixture.request, authorization: authorization)
+    }
+    #expect(await fixture.runtime.requests == 0)
+  }
+
+  @Test(
+    arguments: ["focus", "terminalFocus", "process", "launch", "connection", "helper", "root", "tool", "clear"],
+    [false, true])
+  func capturedPreviewInvalidationDiscardsLateResult(change: String, fails: Bool) async throws {
+    let fixture = try Fixture()
+    let focus = PreviewFocus()
+    let sourceIdentity = try fixture.registry.captureRemotePreviewSource(target: fixture.target)
+    let task = Task {
+      try await fixture.registry.readCapturedRemotePreview(
+        target: fixture.target, request: fixture.request,
+        authorization: fixture.authorization(focus: focus))
+    }
+    await fixture.runtime.waitForRequest()
+    let registry = fixture.registry
+    let pane = fixture.target.paneContentID
+    switch change {
+    case "focus":
+      focus.pane = "other"
+      focus.revision += 1
+      focus.pane = "preview"
+      focus.revision += 1
+    case "terminalFocus":
+      registry.focusedPaneContentID = "other"
+      registry.focusedPaneContentID = pane
+    case "process": _ = registry.sshProcessLifecycleStore.beginGeneration(for: pane)
+    case "launch":
+      let binding = try #require(registry.sshRemoteCWDBindings[pane])
+      registry.sshRemoteCWDBindings[pane] = .init(
+        processGeneration: binding.processGeneration, channel: binding.channel,
+        launchIdentity: .manual(SSHHostIntent(rawHost: "different")), capabilityEnvironment: [:])
+    case "connection":
+      registry.sshRemoteCapabilityGenerations[pane] = SSHCapabilityConnectionGeneration()
+    case "helper":
+      registry.sshRemoteCapabilitySnapshots[pane] = .init(
+        paneContentID: pane, generation: fixture.target.remoteConnectionGeneration!)
+    case "clear":
+      registry.clearRemoteToolSnapshot(for: pane)
+      fixture.installTool()
+    case "root":
+      fixture.installTool(cwd: "/other")
+      fixture.installTool()
+    default: fixture.installTool(registrationGeneration: 2)
+    }
+    #expect(
+      registry.isCurrentRemotePreviewSource(sourceIdentity)
+        == (change == "focus" || change == "terminalFocus"))
+    await fixture.runtime.finish(fails: fails)
+    await #expect(throws: SSHRemoteFilesError.staleContext) { try await task.value }
+  }
+
+  @Test func sourceValidationIgnoresFocusAndRejectsProjectionABAWithoutRPC() async throws {
+    let fixture = try Fixture()
+    let identity = try fixture.registry.captureRemotePreviewSource(target: fixture.target)
+    fixture.registry.focusedPaneContentID = nil
+    #expect(fixture.registry.isCurrentRemotePreviewSource(identity))
+    fixture.registry.focusedPaneContentID = "other"
+    #expect(fixture.registry.isCurrentRemotePreviewSource(identity))
+    fixture.installTool(cwd: "/elsewhere")
+    #expect(!fixture.registry.isCurrentRemotePreviewSource(identity))
+    fixture.installTool()
+    #expect(!fixture.registry.isCurrentRemotePreviewSource(identity))
+    let freshIdentity = try fixture.registry.captureRemotePreviewSource(target: fixture.target)
+    #expect(fixture.registry.isCurrentRemotePreviewSource(freshIdentity))
+    #expect(await fixture.runtime.requests == 0)
+  }
+
+  @Test(arguments: [false, true])
+  func heartbeatPreservesCapturedSourceAndPendingRead(captured: Bool) async throws {
+    let fixture = try Fixture()
+    let focus = PreviewFocus()
+    let authorization = fixture.authorization(focus: focus)
+    let task = Task {
+      if captured {
+        return try await fixture.registry.readCapturedRemotePreview(
+          target: fixture.target, request: fixture.request, authorization: authorization)
+      }
+      return try await fixture.registry.readRemoteFiles(
+        target: fixture.target, request: fixture.request)
+    }
+    await fixture.runtime.waitForRequest()
+    fixture.installTool()
+    #expect(fixture.registry.isCurrentRemotePreviewSource(authorization.sourceIdentity))
+    await fixture.runtime.finish(fails: false)
+    #expect(try await task.value == .list([]))
+  }
+
+  @Test(arguments: [false, true])
+  func selectedFilesReadSurvivesNativeResponderBlur(beforeDispatch: Bool) async throws {
+    let fixture = try Fixture()
+    let selection = PreviewFocus()
+    let source = try fixture.registry.captureRemotePreviewSource(target: fixture.target)
+    let request = try SSHRemoteFilesRequest(
+      method: .list, root: "/project", path: "/project/child")
+    if beforeDispatch {
+      fixture.registry.adapterObservedFocusChanged(fixture.target.paneContentID, focused: false)
+    }
+    let task = Task {
+      try await fixture.registry.readSelectedRemoteFiles(
+        target: fixture.target, request: request,
+        authorization: .init(
+          sourceIdentity: source, selectionRevision: selection.revision,
+          currentSelectionRevision: { selection.revision }))
+    }
+    await fixture.runtime.waitForRequest()
+    fixture.registry.adapterObservedFocusChanged(fixture.target.paneContentID, focused: false)
+    #expect(fixture.registry.focusedPaneContentID == nil)
+    await fixture.runtime.finish(fails: false)
+    #expect(try await task.value == .list([]))
+  }
+
+  @Test(arguments: ["selectionABA", "owner", "rootABA", "tool", "connection"], [false, true])
+  func selectedFilesRejectChangedSelectionAndSource(change: String, fails: Bool) async throws {
+    let fixture = try Fixture()
+    let selection = PreviewFocus()
+    let source = try fixture.registry.captureRemotePreviewSource(target: fixture.target)
+    let task = Task {
+      try await fixture.registry.readSelectedRemoteFiles(
+        target: fixture.target, request: fixture.request,
+        authorization: .init(
+          sourceIdentity: source, selectionRevision: selection.revision,
+          currentSelectionRevision: { selection.pane == "preview" ? selection.revision : nil }))
+    }
+    await fixture.runtime.waitForRequest()
+    switch change {
+    case "selectionABA": selection.revision += 2
+    case "owner": selection.pane = "other"
+    case "rootABA":
+      fixture.installTool(cwd: "/elsewhere")
+      fixture.installTool()
+    case "tool": fixture.installTool(registrationGeneration: 2)
+    default:
+      fixture.registry.sshRemoteCapabilityGenerations[fixture.target.paneContentID] =
+        SSHCapabilityConnectionGeneration()
+    }
+    await fixture.runtime.finish(fails: fails)
+    await #expect(throws: SSHRemoteFilesError.staleContext) { try await task.value }
+  }
+
+  @Test func selectedFilesRejectUnselectedOwnerBeforeDispatch() async throws {
+    let fixture = try Fixture()
+    let source = try fixture.registry.captureRemotePreviewSource(target: fixture.target)
+    await #expect(throws: SSHRemoteFilesError.staleContext) {
+      try await fixture.registry.readSelectedRemoteFiles(
+        target: fixture.target, request: fixture.request,
+        authorization: .init(
+          sourceIdentity: source, selectionRevision: 1, currentSelectionRevision: { nil }))
+    }
+    #expect(await fixture.runtime.requests == 0)
+  }
+
+  @MainActor private final class PreviewFocus {
+    var pane: PaneContentID = "preview"
+    var revision: UInt64 = 1
+  }
+
   @MainActor private final class Fixture {
     let runtime = FilesRuntime()
     let registry: TerminalRuntimeRegistry
@@ -158,6 +353,21 @@ import Testing
       registry.focusedPaneContentID = pane
       installTool()
     }
+    func authorization(
+      focus: PreviewFocus, launchIdentity: SSHPaneLaunchIdentity? = nil
+    ) -> SSHCapturedPreviewReadAuthorization {
+      .init(
+        previewPaneContentID: "preview",
+        sourceLaunchIdentity: launchIdentity ?? sshIdentity,
+        sourceIdentity: try! registry.captureRemotePreviewSource(target: target),
+        focusRevision: focus.revision,
+        currentFocusRevision: { pane in focus.pane == pane ? focus.revision : nil })
+    }
+
+    private var sshIdentity: SSHPaneLaunchIdentity {
+      registry.sshRemoteCWDBindings[target.paneContentID]!.launchIdentity
+    }
+
     func useShellRoot() throws {
       let binding = try #require(registry.sshRemoteCWDBindings[target.paneContentID])
       let event = SSHRemoteCWDReducerEvent(
@@ -182,14 +392,17 @@ import Testing
     func installTool(
       registrationGeneration: UInt64 = 1, cwd: String = "/project", receivedAt: Date = Date()
     ) {
-      registry.remoteToolTransitionRevisions[target.paneContentID, default: 0] += 1
-      registry.remoteToolSnapshots[target.paneContentID] = .init(
-        address: target.remoteSession!, revision: 1,
+      let revision = (registry.remoteToolPublicationRevisions[target.paneContentID] ?? 0) + 1
+      let snapshot = RemoteToolProviderSnapshot(
+        address: target.remoteSession!, revision: revision,
         registrations: [
           .init(
             address: target.remoteTool!, registrationID: "registration",
             registrationGeneration: registrationGeneration, capabilityID: "cap", cwd: cwd)
         ], receivedAt: receivedAt)
+      registry.applyRemoteToolSnapshot(
+        snapshot, revision: revision, for: target.paneContentID,
+        generation: target.remoteConnectionGeneration!)
     }
   }
 }

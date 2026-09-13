@@ -15,12 +15,19 @@ struct FileTreeRuntimeTarget: Equatable, Sendable {
   var sourcePaneHasNvimContext = false
   var rootPath: String
   var providerGeneration: UInt64?
+  var remoteContext: TerminalContextTarget?
+  var launchIdentity: SSHPaneLaunchIdentity?
 
   func hasSameRetargetIdentity(as other: FileTreeRuntimeTarget) -> Bool {
     workspaceID == other.workspaceID
       && workspaceTabID == other.workspaceTabID
       && sourcePaneContentID == other.sourcePaneContentID
-      && rootPath == other.rootPath
-      && providerGeneration == other.providerGeneration
+      && SSHRemoteFilesRequest.pathsEqual(rootPath, other.rootPath)
+      && remoteContext == other.remoteContext
+      && launchIdentity == other.launchIdentity
+      && (remoteContext != nil || providerGeneration == other.providerGeneration)
   }
 }
+
+typealias RemoteFileTreeRuntimeLoader =
+  @MainActor @Sendable (TerminalContextTarget, LocalFileTreeListRequest) async -> LocalFileTreeListResult
