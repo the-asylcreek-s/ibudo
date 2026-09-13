@@ -11,6 +11,7 @@ public enum GitPushPorcelainOutcome: Sendable, Equatable {
   case updated
   case upToDate
   case rejected
+  case nonFastForward
   case malformed
 }
 
@@ -81,7 +82,7 @@ public enum GitRemoteSyncParser {
     let lines = output.split(whereSeparator: \.isNewline)
     guard lines.count <= maximumRecordCount else { return .malformed }
     let exact = "\(source.rawValue):\(destination.rawValue)"
-    var matches: [Character] = []
+    var matches: [(flag: Character, summary: Substring)] = []
     for line in lines {
       let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
       guard fields.count >= 2, fields[1] == Substring(exact) else { continue }
@@ -89,13 +90,19 @@ public enum GitRemoteSyncParser {
         let flag = fields[0].first, ["=", " ", "+", "*", "!"].contains(flag),
         !fields[2].isEmpty, fields[2].utf8.count <= maximumRefLength
       else { return .malformed }
-      matches.append(flag)
+      matches.append((flag, fields[2]))
     }
-    guard matches.count == 1, let flag = matches.first else { return .malformed }
-    switch flag {
+    guard matches.count == 1, let match = matches.first else { return .malformed }
+    switch match.flag {
     case "=": return .upToDate
     case " ", "+", "*": return .updated
-    case "!": return .rejected
+    case "!":
+      switch match.summary {
+      case "[rejected] (non-fast-forward)", "[rejected] (fetch first)":
+        return .nonFastForward
+      default:
+        return .rejected
+      }
     default: return .malformed
     }
   }

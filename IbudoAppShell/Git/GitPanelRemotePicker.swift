@@ -1,3 +1,4 @@
+import AppKit
 import IbudoCore
 import SwiftUI
 
@@ -6,6 +7,7 @@ struct GitPanelRemotePicker: View {
   let options: [GitPanelRemoteOption]
   let select: (GitRemoteName) -> Void
   let cancel: () -> Void
+  @State private var keyboard = GitPanelRemotePickerKeyboard()
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -19,6 +21,10 @@ struct GitPanelRemotePicker: View {
           accessibilityIdentifier: "git.remote.picker.\(action.rawValue).\(option.index)",
           accessibilityLabel: "\(actionTitle) using remote \(option.title)",
           isEnabled: true,
+          focusesOnPresentation: option.id == options.first?.id,
+          pickerKeyboard: keyboard,
+          pickerIndex: option.index,
+          cancelPicker: cancel,
           action: { select(option.name) }
         )
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -34,6 +40,9 @@ struct GitPanelRemotePicker: View {
         accessibilityLabel: "Cancel remote selection",
         isEnabled: true,
         isCancelAction: true,
+        pickerKeyboard: keyboard,
+        pickerIndex: options.count,
+        cancelPicker: cancel,
         action: cancel)
     }
     .padding(AppChromeStyle.innerPadding)
@@ -46,5 +55,28 @@ struct GitPanelRemotePicker: View {
 
   private var title: String {
     "Choose remote to \(actionTitle.lowercased())"
+  }
+}
+
+@MainActor
+final class GitPanelRemotePickerKeyboard {
+  private struct Entry {
+    weak var button: GitPanelRemoteSyncButtonView?
+  }
+
+  private var entries: [Int: Entry] = [:]
+
+  func register(_ button: GitPanelRemoteSyncButtonView, at index: Int) {
+    entries[index] = Entry(button: button)
+  }
+
+  func move(from button: GitPanelRemoteSyncButtonView, backwards: Bool) {
+    let buttons = entries.sorted { $0.key < $1.key }.compactMap { $0.value.button }
+      .filter { $0.window === button.window && $0.isEnabled }
+    guard let index = buttons.firstIndex(where: { $0 === button }), !buttons.isEmpty else {
+      return
+    }
+    let next = (index + (backwards ? buttons.count - 1 : 1)) % buttons.count
+    button.window?.makeFirstResponder(buttons[next])
   }
 }

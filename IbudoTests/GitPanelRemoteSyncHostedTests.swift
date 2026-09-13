@@ -162,6 +162,59 @@ final class GitPanelRemoteSyncHostedTests: XCTestCase {
       ActionRequest(id: "git.publish", payload: ["remote": .string("-evil")]))
   }
 
+  func testPickerRoutesWindowEventsWithoutReachingPriorResponder() async throws {
+    let remotes = try ["origin", "backup"].map(GitRemoteName.init)
+    var requests: [ActionRequest] = []
+    let fixture = host(
+      model: model(
+        remotes: remotes, hasTrackingAuthority: false,
+        availability: GitRemoteSyncActionAvailability(
+          fetch: .requiresRemoteSelection(.fetch, remotes),
+          pull: .unavailable(.noUpstream), push: .unavailable(.noUpstream),
+          publish: .requiresRemoteSelection(.publish, remotes))),
+      dispatch: { requests.append($0) })
+    defer { fixture.window.close() }
+    let priorResponder = RemotePickerPriorResponder(frame: .zero)
+    let container = NSView(frame: fixture.host.frame)
+    fixture.window.contentView = container
+    container.addSubview(fixture.host)
+    container.addSubview(priorResponder)
+    fixture.window.makeKeyAndOrderFront(nil)
+    XCTAssertTrue(fixture.window.makeFirstResponder(priorResponder))
+    let publish = try await button("git.remote.publish", in: fixture.window)
+    postPointerClick(publish, in: fixture.window)
+    let first = try await button(inAnyWindow: "git.remote.picker.publish.0")
+    let second = try await button(inAnyWindow: "git.remote.picker.publish.1")
+    let pickerWindow = try XCTUnwrap(first.window)
+    try await settle()
+    XCTAssertTrue(pickerWindow.canBecomeKey)
+    XCTAssertTrue(pickerWindow.firstResponder === first)
+
+    pickerWindow.sendEvent(keyEvent("\t", keyCode: 48, in: pickerWindow))
+    XCTAssertTrue(pickerWindow.firstResponder === second)
+    pickerWindow.sendEvent(keyEvent("\u{1b}", keyCode: 53, in: pickerWindow))
+    try await waitUntil { self.findButton(inAnyWindow: "git.remote.picker.cancel") == nil }
+    XCTAssertTrue(requests.isEmpty)
+    XCTAssertTrue(priorResponder.keys.isEmpty)
+    XCTAssertTrue(fixture.window.firstResponder === priorResponder)
+
+    fixture.window.sendEvent(keyEvent("x", keyCode: 7, in: fixture.window))
+    XCTAssertEqual(priorResponder.keys, ["x"])
+
+    postPointerClick(publish, in: fixture.window)
+    let reopenedFirst = try await button(inAnyWindow: "git.remote.picker.publish.0")
+    let reopenedWindow = try XCTUnwrap(reopenedFirst.window)
+    try await settle()
+    XCTAssertTrue(reopenedWindow.firstResponder === reopenedFirst)
+    reopenedWindow.sendEvent(keyEvent("\t", keyCode: 48, in: reopenedWindow))
+    reopenedWindow.sendEvent(keyEvent("\r", keyCode: 36, in: reopenedWindow))
+    try await waitUntil { requests.count == 1 }
+    XCTAssertEqual(
+      requests, [ActionRequest(id: "git.publish", payload: ["remote": .string("backup")])])
+    XCTAssertEqual(priorResponder.keys, ["x"])
+    XCTAssertTrue(fixture.window.firstResponder === priorResponder)
+  }
+
   func testHostedPickerInvalidatesCapturedSessionAcrossRepositoryRetarget() async throws {
     let remotes = try ["shared", "backup"].map(GitRemoteName.init)
     let availability = GitRemoteSyncActionAvailability(
@@ -254,7 +307,7 @@ final class GitPanelRemoteSyncHostedTests: XCTestCase {
     host.frame = NSRect(x: 0, y: 0, width: 420, height: 160)
     let window = NSWindow(
       contentRect: NSRect(x: -10_000, y: -10_000, width: 420, height: 160),
-      styleMask: [.borderless], backing: .buffered, defer: false)
+      styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = host
     window.orderFront(nil)
@@ -273,7 +326,7 @@ final class GitPanelRemoteSyncHostedTests: XCTestCase {
     host.frame = NSRect(x: 0, y: 0, width: 420, height: 160)
     let window = NSWindow(
       contentRect: NSRect(x: -10_000, y: -10_000, width: 420, height: 160),
-      styleMask: [.borderless], backing: .buffered, defer: false)
+      styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = host
     window.orderFront(nil)
@@ -327,7 +380,10 @@ final class GitPanelRemoteSyncHostedTests: XCTestCase {
     return try XCTUnwrap(findButton(inAnyWindow: identifier))
   }
 
-  private func waitUntil(_ condition: @escaping @MainActor () -> Bool) async throws {
+  private func waitUntil(
+    file: StaticString = #filePath, line: UInt = #line,
+    _ condition: @escaping @MainActor () -> Bool
+  ) async throws {
     for _ in 0..<100 {
       for window in NSApp.windows {
         window.contentView?.layoutSubtreeIfNeeded()
@@ -336,7 +392,7 @@ final class GitPanelRemoteSyncHostedTests: XCTestCase {
       await Task.yield()
       try await Task.sleep(for: .milliseconds(10))
     }
-    XCTFail("Timed out waiting for hosted remote-sync UI")
+    XCTFail("Timed out waiting for hosted remote-sync UI", file: file, line: line)
     throw HostedRemoteSyncFailure.timeout
   }
 
@@ -352,7 +408,8 @@ final class GitPanelRemoteSyncHostedTests: XCTestCase {
   }
 
   private func findButton(inAnyWindow identifier: String) -> NSButton? {
-    NSApp.windows.lazy.compactMap { self.findButton(identifier, in: $0) }.first
+    NSApp.windows.lazy.filter(\.isVisible)
+      .compactMap { self.findButton(identifier, in: $0) }.first
   }
 
   private func findButton(_ identifier: String, in view: NSView?) -> NSButton? {
@@ -426,5 +483,14 @@ private struct HostedDynamicRemoteSyncRow: View {
       model: state.model,
       currentActionContext: { state.context },
       dispatchCaptured: dispatchCaptured)
+  }
+}
+
+@MainActor
+private final class RemotePickerPriorResponder: NSView {
+  var keys: [String] = []
+  override var acceptsFirstResponder: Bool { true }
+  override func keyDown(with event: NSEvent) {
+    keys.append(event.charactersIgnoringModifiers ?? "")
   }
 }

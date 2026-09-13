@@ -192,6 +192,13 @@ extension GitRemoteSyncService {
       return started(
         action: action, outcome: .succeeded, code: "git_remote_push_applied",
         message: "Git reported the exact requested remote branch as applied.")
+    case .nonFastForward:
+      return started(
+        action: action, outcome: .notApplied(.rejected),
+        code: "git_remote_push_non_fast_forward",
+        message:
+          "Fetch the remote changes and integrate them into the local branch before pushing again."
+      )
     case .rejected:
       return started(
         action: action, outcome: .notApplied(.rejected), code: "git_remote_push_rejected",

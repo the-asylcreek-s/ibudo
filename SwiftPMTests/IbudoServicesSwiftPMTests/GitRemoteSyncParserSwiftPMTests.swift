@@ -71,6 +71,40 @@ struct GitRemoteSyncParserSwiftPMTests {
         source: source, destination: destination) == .malformed)
   }
 
+  @Test(arguments: ["non-fast-forward", "fetch first"])
+  func pushPorcelainRecognizesExactLocalRejection(reason: String) throws {
+    let source = try GitFullRef("refs/heads/main")
+    let destination = try GitFullRef("refs/heads/release/custom")
+    let record = "!\trefs/heads/main:refs/heads/release/custom\t[rejected] (\(reason))\n"
+
+    #expect(
+      GitRemoteSyncParser.pushPorcelain(
+        Data(record.utf8), source: source, destination: destination) == .nonFastForward)
+    #expect(
+      GitRemoteSyncParser.pushPorcelain(
+        Data((record + record).utf8), source: source, destination: destination) == .malformed)
+  }
+
+  @Test(arguments: [
+    "[remote rejected] (non-fast-forward)",
+    "[remote rejected] (pre-receive hook declined)",
+    "[rejected] (non-fast-forward) extra",
+    "[rejected] (fetch first) extra",
+    "[rejected] (already exists)",
+    "non-fast-forward",
+  ])
+  func pushPorcelainDoesNotInferRejectionReason(summary: String) throws {
+    let source = try GitFullRef("refs/heads/main")
+    let destination = try GitFullRef("refs/heads/release/custom")
+    let output =
+      "!\trefs/heads/other:refs/heads/other\t[rejected] (non-fast-forward)\n"
+      + "!\trefs/heads/main:refs/heads/release/custom\t\(summary)\n"
+
+    #expect(
+      GitRemoteSyncParser.pushPorcelain(
+        Data(output.utf8), source: source, destination: destination) == .rejected)
+  }
+
   @Test(arguments: [
     "!\trefs/heads/main:refs/heads/release/custom\n",
     "!garbage\trefs/heads/main:refs/heads/release/custom\trejected\n",

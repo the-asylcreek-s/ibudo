@@ -25,6 +25,32 @@ struct GitRemoteSyncReconciliationAuthoritySwiftPMTests {
     #expect(await fixture.runner.requests.count == 2)
   }
 
+  @Test(arguments: ["non-fast-forward", "fetch first"], [false, true])
+  func localRejectionHasIntegrationGuidance(reason: String, publish: Bool) async throws {
+    let fixture = try RemoteSyncServiceFixture(hasUpstream: !publish)
+    let action: GitRemoteSyncAction = publish ? .publish(try GitRemoteName("upstream")) : .push
+    let destination = publish ? "refs/heads/topic" : "refs/heads/review"
+    let before = GitCommandResult.succeeded(
+      stdout: Data("1111111111111111111111111111111111111111\t\(destination)\n".utf8),
+      stderr: Data())
+    let rejection = GitCommandResult.failed(
+      exitCode: 1,
+      stdout: Data("!\trefs/heads/topic:\(destination)\t[rejected] (\(reason))\n".utf8),
+      stderr: Data("https://user:secret@example.invalid/private protected branch".utf8))
+    await fixture.runner.setResults([before, rejection])
+
+    let result = await fixture.service.execute(
+      action: action, capturedAuthority: fixture.authority,
+      operationID: GitOperationID("non-ff"), requestID: GitRequestID("non-ff"))
+
+    #expect(result.outcome == .notApplied(.rejected))
+    #expect(result.diagnosticCode == "git_remote_push_non_fast_forward")
+    #expect(result.diagnosticMessage ==
+      "Fetch the remote changes and integrate them into the local branch before pushing again.")
+    #expect(result.localRefreshEffect?.repositorySlices == [.branch])
+    #expect(await fixture.runner.requests.count == 2)
+  }
+
   @Test(arguments: [" ", "="])
   func exactSuccessIsSucceededWithoutReadback(_ flag: String) async throws {
     let fixture = try RemoteSyncServiceFixture()

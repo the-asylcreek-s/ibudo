@@ -318,6 +318,14 @@ final class GitPanelRemoteSyncTests: XCTestCase {
         "Inspect the intended remote branch and upstream, then restore them explicitly outside this action."
       ),
       (
+        .push, .notApplied(.rejected), "git_remote_push_non_fast_forward",
+        "Fetch the remote changes and integrate them into the local branch before pushing again."
+      ),
+      (
+        .publish(remote), .notApplied(.rejected), "git_remote_push_non_fast_forward",
+        "Fetch the remote changes and integrate them into the local branch before pushing again."
+      ),
+      (
         .push, .notApplied(.rejected), "git_remote_push_rejected",
         "Inspect remote protection or hook output before taking another action."
       ),

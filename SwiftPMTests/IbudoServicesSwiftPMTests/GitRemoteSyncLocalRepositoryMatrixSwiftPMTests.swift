@@ -217,13 +217,14 @@ extension GitRemoteSyncLocalRepositorySwiftPMTests {
     #expect(try repository.gitOutput(["stash", "list"]).isEmpty)
   }
 
-  @Test
-  func nonFastForwardPushIsNotAppliedAndRemoteTruthIsPreserved() async throws {
+  @Test(arguments: [false, true])
+  func nonFastForwardPushIsNotAppliedAndRemoteTruthIsPreserved(fetchFirst: Bool) async throws {
     let repository = try DisposableRemoteSyncRepository()
     defer { repository.remove() }
     try repository.git(["commit", "--allow-empty", "-m", "local push"])
     let remoteHead = try repository.makeExternalCommit(contents: "remote advance\n")
     let harness = RemoteSyncLocalHarness(repository: repository)
+    if fetchFirst { try repository.git(["fetch", "upstream"]) }
     let authority = try await harness.authority("non-ff")
 
     let result = await harness.service.execute(
@@ -231,6 +232,7 @@ extension GitRemoteSyncLocalRepositorySwiftPMTests {
       operationID: GitOperationID("non-ff"), requestID: GitRequestID("non-ff"))
 
     #expect(result.outcome == .notApplied(.rejected))
+    #expect(result.diagnosticCode == "git_remote_push_non_fast_forward")
     #expect(try repository.bareRef("refs/heads/review") == remoteHead)
     #expect(
       await harness.runner.networkArguments() == [

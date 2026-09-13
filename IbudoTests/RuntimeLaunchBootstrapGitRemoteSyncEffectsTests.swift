@@ -244,7 +244,7 @@ final class RuntimeLaunchBootstrapGitRemoteSyncEffectsTests: XCTestCase {
     XCTAssertNil(model.remoteSyncProjection)
   }
 
-  func testReconciliationTracesRequireServiceEvidenceAndPreservePhaseOrder() async throws {
+  func testResultsDoNotSynthesizeCommandOrReconciliationTraces() async throws {
     let lines = TraceTestLineSink()
     let recorder = GitRemoteSyncActivityRecorder(
       store: ActivityEventStore(database: try StorageTestFixture.migratedDatabase()),
@@ -282,15 +282,10 @@ final class RuntimeLaunchBootstrapGitRemoteSyncEffectsTests: XCTestCase {
       withEvidence.start(Self.request(root: "/tmp/with-reconciliation", action: .push)).accepted)
     await withEvidence.waitForIdle()
     let trace = orderedLines.lines.joined(separator: "\n")
-    let commandStarted = try XCTUnwrap(trace.range(of: "git.remote.command_started"))
-    let reconciliationStarted = try XCTUnwrap(
-      trace.range(of: "git.remote.reconciliation_started"))
-    let reconciliationCompleted = try XCTUnwrap(
-      trace.range(of: "git.remote.reconciliation_completed"))
-    let commandCompleted = try XCTUnwrap(trace.range(of: "git.remote.command_completed"))
-    XCTAssertLessThan(commandStarted.lowerBound, commandCompleted.lowerBound)
-    XCTAssertLessThan(commandCompleted.lowerBound, reconciliationStarted.lowerBound)
-    XCTAssertLessThan(reconciliationStarted.lowerBound, reconciliationCompleted.lowerBound)
+    XCTAssertFalse(trace.contains("git.remote.command_started"))
+    XCTAssertFalse(trace.contains("git.remote.command_completed"))
+    XCTAssertFalse(trace.contains("git.remote.reconciliation_started"))
+    XCTAssertFalse(trace.contains("git.remote.reconciliation_completed"))
   }
 
   func testPanelCloseAndRetargetDoNotCancelRepositoryOwnedWork() async throws {

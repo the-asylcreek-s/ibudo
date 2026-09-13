@@ -124,7 +124,9 @@ final class GitRemoteSyncWorkflowCoordinator {
         await service.execute(
           action: action, capturedAuthority: authority,
           operationID: operationID, requestID: requestID,
-          executionContext: executionContext)
+          executionContext: executionContext,
+          lifecycleObserver: activityRecorder?.lifecycleObserver(
+            operationID: operationID, action: action))
       }, currentGeneration: currentGeneration, refresh: refresh,
       refreshGitHub: refreshGitHub, projectionChanged: projectionChanged,
       activityRecorder: activityRecorder, clearProjections: clearProjections)
@@ -174,9 +176,6 @@ final class GitRemoteSyncWorkflowCoordinator {
     let requestID = GitRequestID(UUID().uuidString)
     tasks[repositoryID] = Task { [weak self] in
       guard let self else { return }
-      self.activityRecorder?.trace(
-        "git.remote.preflight_started", operationID: operationID,
-        action: request.action, status: .succeeded)
       let result = await self.execute(
         request.action, request.authority, request.executionContext,
         operationID, requestID)
@@ -196,7 +195,7 @@ final class GitRemoteSyncWorkflowCoordinator {
     activityRecorder?.trace(
       "git.remote.preflight_rejected", operationID: operationID,
       action: request.action, status: .failed,
-      diagnosticCode: diagnosticCode)
+      diagnosticCode: diagnosticCode, outcome: outcome, commandStartDisposition: .notStarted)
     return .rejected(outcome)
   }
 
@@ -236,12 +235,12 @@ final class GitRemoteSyncWorkflowCoordinator {
     var refreshAcceptance: GitRemoteSyncRefreshAcceptance?
     var diagnosticCode = result.diagnosticCode
     var diagnosticMessage = result.diagnosticMessage
-    recordExecutionTraces(result, operationID: operationID, action: request.action)
     if result.commandStartDisposition == .started, let effect = result.localRefreshEffect {
       activityRecorder?.trace(
         "git.remote.refresh_requested", operationID: operationID,
         action: request.action, status: .succeeded,
-        refreshSlices: effect.repositorySlices)
+        refreshSlices: effect.repositorySlices, outcome: result.outcome,
+        commandStartDisposition: result.commandStartDisposition)
       refreshAcceptance = await refresh(repositoryID, effect)
       if refreshAcceptance?.accepted != true {
         presentationOutcome = .needsUserAction
@@ -301,36 +300,6 @@ final class GitRemoteSyncWorkflowCoordinator {
         refreshReconciliationFailed: refreshAcceptance?.accepted == false,
         commandStartDisposition: result.commandStartDisposition,
         startedAt: startedAt)
-    }
-  }
-
-  private func recordExecutionTraces(
-    _ result: GitRemoteSyncServiceResult, operationID: GitOperationID,
-    action: GitRemoteSyncAction
-  ) {
-    guard let activityRecorder else { return }
-    if result.commandStartDisposition == .notStarted {
-      activityRecorder.trace(
-        "git.remote.preflight_rejected", operationID: operationID, action: action,
-        status: .failed, diagnosticCode: result.diagnosticCode)
-      return
-    }
-    activityRecorder.trace(
-      "git.remote.command_started", operationID: operationID, action: action,
-      status: .succeeded)
-    activityRecorder.trace(
-      result.outcome == .succeeded
-        ? "git.remote.command_completed" : "git.remote.command_failed",
-      operationID: operationID, action: action,
-      status: result.outcome == .succeeded ? .succeeded : .failed,
-      diagnosticCode: result.diagnosticCode)
-    if result.reconciliationEvidence == .completed {
-      activityRecorder.trace(
-        "git.remote.reconciliation_started", operationID: operationID,
-        action: action, status: .succeeded)
-      activityRecorder.trace(
-        "git.remote.reconciliation_completed", operationID: operationID,
-        action: action, status: .succeeded, diagnosticCode: result.diagnosticCode)
     }
   }
 
