@@ -24,6 +24,11 @@ Status: agreed, with trust-state observation superseded by ADR 34.
 - Remote movement uses ordinary SSH terminal input and remains owned by remote tmux,
   Neovim, and user configuration.
 - Remote nvim-to-Ibudo file routing is a separate downstream task.
+- The canonical tmux and Neovim plugins select the remote bridge. Users launch
+  ordinary `tmux` and `nvim`; alternate launch wrappers are not required.
+- tmux plugin hooks initiate client-scoped publication through the helper. Nested
+  Neovim resolves its current tmux owner rather than trusting an inherited session
+  channel. Ambiguous ownership leaves remote context unavailable.
 
 ## Transport
 
@@ -136,12 +141,11 @@ commands. Explicit app actions still route through the action dispatcher.
 
 ## Integration Deployment
 
-- Versioned bridge assets live under `~/.ibudo/integrations/<version>/`.
-- `ibudo-remote` installs them atomically and verifies integrity.
+- The remote host uses the same canonical tmux and Neovim plugins as local sessions.
+- The SSH bridge deploys a verified, content-addressed `ibudo-remote` helper.
 - Remote user configuration is not edited automatically.
 - tmux may bootstrap the integration into an active server through its existing
   hook/script mechanism without mutating `.tmux.conf`.
-- `ibudo-nvim` launches nvim with the Ibudo plugin added to its runtime path.
 - Ordinary `nvim` registers when the user has already loaded the Ibudo plugin.
 - Normal tmux and nvim behavior remains available when integration is absent.
 

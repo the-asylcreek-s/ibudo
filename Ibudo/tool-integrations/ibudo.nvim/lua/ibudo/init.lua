@@ -2,6 +2,8 @@ local M = {}
 
 local uv = vim.uv or vim.loop
 local recovery_module = require("ibudo.recovery")
+local remote_module = require("ibudo.remote")
+local remote_loaded = false
 local state = {
   loaded = false,
   socket_path = nil,
@@ -850,16 +852,14 @@ function M.open_selection()
 end
 
 function M.setup()
-  if vim.env.IBUDO_REMOTE_TOOL_HELPER ~= nil or vim.env.IBUDO_REMOTE_TOOL_CHANNEL ~= nil or vim.env.IBUDO_REMOTE_TOOL_CHANNEL_FILE ~= nil or vim.env.IBUDO_REMOTE_TOOL_RUNTIME ~= nil then
-    if not state.loaded then
-      state.loaded = true
-      pcall(function()
-        dofile(vim.env.IBUDO_REMOTE_TOOL_RUNTIME .. "/ibudo.lua").setup()
-      end)
-    end
+  if state.loaded then
     return
   end
-  if state.loaded then
+  local remote_helper = remote_module.helper()
+  if remote_helper then
+    remote_module.setup(remote_helper)
+    remote_loaded = true
+    state.loaded = true
     return
   end
   state.socket_path = vim.env.IBUDO_SOCKET_PATH
@@ -904,6 +904,12 @@ function M.setup()
 end
 
 function M.unload()
+  if remote_loaded then
+    remote_module.unload()
+    remote_loaded = false
+    state.loaded = false
+    return
+  end
   cancel_active_roundtrips()
   unregister()
   state.loaded = false

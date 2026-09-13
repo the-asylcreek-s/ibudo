@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"strconv"
 
 	"ibudo-remote/internal/protocol"
 	"ibudo-remote/internal/remotecwd"
@@ -21,6 +22,9 @@ func main() {
 	if err := run(os.Args[1:]); err != nil {
 		if errors.Is(err, remotecwd.ErrCurrentRejected) {
 			os.Exit(3)
+		}
+		if errors.Is(err, remotetool.ErrNoRemoteRoute) {
+			os.Exit(4)
 		}
 		if errors.Is(err, remotecwd.ErrReporterReplacementRequired) {
 			os.Exit(4)
@@ -66,6 +70,13 @@ func run(arguments []string) error {
 		}
 		return remotecwd.ReportFromStdin(os.Stdin, home)
 	}
+	if len(arguments) == 1 && arguments[0] == "internal-tool-route" {
+		home, err := remotecwd.UserHome()
+		if err != nil {
+			return err
+		}
+		return remotetool.ProbeToolRoute(home)
+	}
 	if len(arguments) == 1 && arguments[0] == "internal-tool-report" {
 		home, err := remotecwd.UserHome()
 		if err != nil {
@@ -89,24 +100,23 @@ func run(arguments []string) error {
 		_, err = fmt.Fprint(os.Stdout, value)
 		return err
 	}
-	if len(arguments) == 1 && arguments[0] == "internal-install-tool-integration" {
+	if len(arguments) == 3 && arguments[0] == "internal-publish-tool-route" {
 		home, err := remotecwd.UserHome()
 		if err != nil {
 			return err
 		}
-		path, err := remotetool.Install(home)
+		pid, err := strconv.Atoi(arguments[2])
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprint(os.Stdout, path)
-		return err
+		return remotetool.PublishTTYRoute(home, os.Getenv("IBUDO_REMOTE_TOOL_CHANNEL"), arguments[1], pid)
 	}
-	if len(arguments) == 2 && arguments[0] == "internal-tmux-monitor" {
+	if len(arguments) == 3 && arguments[0] == "internal-tmux-monitor" {
 		home, err := remotecwd.UserHome()
 		if err != nil {
 			return err
 		}
-		return remotetool.MonitorTmux(home, os.Getenv("IBUDO_REMOTE_TOOL_CHANNEL"), arguments[1])
+		return remotetool.MonitorTmux(home, arguments[1], arguments[2])
 	}
 	if len(arguments) == 1 && arguments[0] == "internal-tool-channel-file" {
 		home, err := remotecwd.UserHome()

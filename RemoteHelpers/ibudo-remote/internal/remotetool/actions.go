@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"ibudo-remote/internal/remotecwd"
 	"io"
 	"net"
 	"os"
@@ -23,7 +24,34 @@ func (s *Service) Action(r Request) error {
 		return errors.New("stale_tool_identity")
 	}
 	copy := *e
+	channel := s.channel
+	tmuxSocket := ""
+	if e.registration.TmuxPaneID != "" {
+		for _, candidate := range s.entries {
+			if candidate.registration.Tmux != nil && candidate.registration.Tmux.PaneID == e.registration.TmuxPaneID {
+				if tmuxSocket != "" {
+					s.mu.Unlock()
+					return errors.New("ambiguous_tool_owner")
+				}
+				tmuxSocket = candidate.socketPath
+			}
+		}
+	}
 	s.mu.Unlock()
+	if copy.registration.TmuxPaneID != "" {
+		home, err := remotecwd.UserHome()
+		if err != nil {
+			return err
+		}
+		value, err := tmuxPaneChannel(home, tmuxSocket, copy.registration.TmuxPaneID)
+		if err != nil {
+			return errors.New("stale_tool_identity")
+		}
+		live, err := remotecwd.ParseChannel(value)
+		if err != nil || live != channel {
+			return errors.New("stale_tool_identity")
+		}
+	}
 	err := executeAction(&copy, r)
 	s.mu.Lock()
 	defer s.mu.Unlock()

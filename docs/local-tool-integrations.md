@@ -58,3 +58,31 @@ installed copy are removed.
 Ibudo does not edit user configuration, reload Neovim or tmux, or change tmux
 runtime state. A newly built or installed application must launch once before its
 channel is available.
+
+## Remote SSH tools
+
+Configure the same canonical plugins on the remote host. Enable the SSH shell
+integration in the remote shell startup file, then open a fresh Ibudo SSH pane:
+
+```sh
+[ -r "$HOME/.ibudo/shell-integration/ibudo.zsh" ] &&
+  . "$HOME/.ibudo/shell-integration/ibudo.zsh"
+```
+
+For Bash, use `ibudo.bash` in the appropriate interactive startup file.
+The SSH server must also accept `IBUDO_REMOTE_CWD_CHANNEL` through its `AcceptEnv`
+configuration. The SSH profile's Remote Cwd Setup Guide covers this prerequisite.
+
+Run ordinary `tmux` and `nvim`. The tmux plugin starts remote context publication
+from its existing hooks. The Neovim plugin selects the remote bridge automatically;
+no alternate tool launch command is required.
+
+Load the Neovim plugin for remote sessions too. A plugin-manager condition that
+requires `IBUDO_SOCKET_PATH` prevents loading over SSH, where the remote bridge
+provides the transport instead.
+
+`ibudo-remote` owns authenticated transport and remote action execution. Its
+executable discovery path does not identify a connection. Context is bound to the
+current SSH client, rather than inherited from a shared tmux session's environment.
+Inside tmux, Neovim requires one unambiguous remote owner for its pane. Missing,
+expired, or ambiguous ownership leaves remote actions unavailable.

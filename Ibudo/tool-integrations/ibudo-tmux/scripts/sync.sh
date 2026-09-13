@@ -523,6 +523,7 @@ refresh_client_mapping() {
 
 enabled="$(option_get "@ibudo-tmux-enabled")"
 [ "$enabled" = "on" ] || exit 0
+"$plugin_root/ibudo.tmux" __remote >/dev/null 2>&1 || true
 
 hook_client="$(first_bounded "${IBUDO_TMUX_HOOK_CLIENT:-}" || true)"
 hook_scope="$(first_bounded "${IBUDO_TMUX_HOOK_SCOPE:-}" || true)"
