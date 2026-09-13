@@ -85,6 +85,8 @@ extension CommandRoutingLaunchBootstrap {
       runtimeStore: inputs.filesRuntime.previewTree.previewStore,
       workspaceTabStoreForContext: inputs.earlyHandlers.workspaceTabStore)
     return { location, context in
+      let location = RemoteFilePreviewSourceNames.resolve(
+        location, readProfile: inputs.inputs.ssh.readProfile)
       guard
         let owner = builderInputs.resolvedWorkspaceStore().workspace(
           containingPaneContentID: location.sourcePaneContentID),

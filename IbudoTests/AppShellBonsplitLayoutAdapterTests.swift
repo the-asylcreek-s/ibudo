@@ -9,6 +9,29 @@ import XCTest
 
 @MainActor
 final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
+  func testRemotePreviewTabKeepsSourceOnTitleUpdateAndLocalReplacementClearsIt() throws {
+    let surface = BonsplitSurfaceHarness().makeSurface()
+    let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
+    var content = PaneContentRecord(
+      id: "pane-1", displayIndex: 1, kind: .filePreview,
+      filePreviewContext: .init(
+        location: .remote(
+          try RemoteFileLocation(
+            sourcePaneContentID: "ssh", launchIdentity: .manual(.init(rawHost: "book")),
+            rootPath: "/documents", path: "/documents/invoice.pdf"))),
+      fallbackTitle: "invoice.pdf")
+    surface.updatePaneContent(content)
+    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.title, "invoice.pdf · SSH book")
+    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.icon, "doc.text")
+    surface.updatePaneContentTitle(paneContentID: "pane-1", titleOverride: "Receipt")
+    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.title, "Receipt · SSH book")
+    content.filePreviewContext = .init(
+      location: try LocalFileLocation(path: "/documents/invoice.pdf"))
+    surface.updatePaneContent(content)
+    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.title, "invoice.pdf")
+    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.icon, "doc.text")
+  }
+
   func testNoPlaceholderExistsForUnmappedWelcomeTabs() {
     let harness = BonsplitSurfaceHarness()
     let surface = harness.makeSurface()

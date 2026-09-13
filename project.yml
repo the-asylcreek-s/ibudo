@@ -465,6 +465,7 @@ targets:
           - RemoteFileTreeRuntimeTests.swift
           - FilePreviewRuntimeModelTests.swift
           - RemoteFilePreviewRuntimeTests.swift
+          - RemoteFilePreviewSourceNameTests.swift
           - RemoteFilePreviewStreamingTests.swift
           - FileTreePanelViewTests.swift
           - FileTreePanelViewTests+Search.swift
@@ -718,6 +719,7 @@ targets:
       - IbudoTests/RemoteFileTreeRuntimeTests.swift
       - IbudoTests/FilePreviewRuntimeModelTests.swift
       - IbudoTests/RemoteFilePreviewRuntimeTests.swift
+      - IbudoTests/RemoteFilePreviewSourceNameTests.swift
       - IbudoTests/RemoteFilePreviewStreamingTests.swift
       - IbudoTests/FileTreePanelViewTests.swift
       - IbudoTests/FileTreePanelViewTests+Search.swift

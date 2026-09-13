@@ -4,6 +4,22 @@ import Testing
 
 @Suite("RemoteFilePreviewContractSwiftPMTests")
 struct RemoteFilePreviewContractSwiftPMTests {
+  @Test func sourceNameSurvivesRestoreWithoutChangingRemoteIdentity() throws {
+    let original = try remote()
+    var named = original
+    named.sourceName = "lasyl-book"
+    let restored = try JSONDecoder().decode(
+      RemoteFileLocation.self, from: JSONEncoder().encode(named))
+    #expect(restored.sourceLabel == "lasyl-book")
+    #expect(restored == original)
+    #expect(Set([original, restored]).count == 1)
+    #expect(
+      try JSONDecoder().decode(
+        RemoteFileLocation.self,
+        from: JSONEncoder().encode(original)
+      ).sourceLabel == "book")
+  }
+
   private func remote(_ path: String = "/project/file.txt", source: PaneContentID = "ssh-1") throws
     -> RemoteFileLocation
   {

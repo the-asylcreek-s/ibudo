@@ -262,7 +262,7 @@ public struct FilePreviewPaneView: View {
     case .ready(let content):
       readyContent(content)
     case .failed(let title, let message):
-      metadataView(title: title, message: message)
+      metadataView(title: title, message: message, offersRetry: request.paneContent.filePreviewContext?.location.remote != nil)
     }
   }
 
@@ -517,7 +517,8 @@ public struct FilePreviewPaneView: View {
     }
   }
 
-  private func metadataView(title: String, message: String) -> some View {
+  private func metadataView(title: String, message: String, offersRetry: Bool = false) -> some View
+  {
     VStack(alignment: .leading, spacing: 8) {
       Text(title)
         .font(AppChromeStyle.labelFont(size: 13, weight: .semibold))
@@ -528,6 +529,11 @@ public struct FilePreviewPaneView: View {
       Text(path)
         .font(.system(size: 11, design: .monospaced))
         .foregroundStyle(AppChromeStyle.secondaryText)
+      if offersRetry {
+        Button("Retry") { dispatch(.refresh) }
+          .buttonStyle(.bordered)
+          .accessibilityIdentifier("file-preview-remote-retry")
+      }
     }
     .padding(12)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

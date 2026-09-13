@@ -6,15 +6,20 @@ public struct RemoteFileLocation: Sendable, Codable, Equatable, Hashable {
   public let rootPath: String
   public let path: String
 
+  public var sourceName: String?
+
+  public var sourceLabel: String { sourceName ?? launchIdentity.displayLabel }
+
   public init(
     sourcePaneContentID: PaneContentID, launchIdentity: SSHPaneLaunchIdentity,
-    rootPath: String, path: String
+    rootPath: String, path: String, sourceName: String? = nil
   ) throws {
     _ = try SSHRemoteFilesRequest(method: .stat, root: rootPath, path: path)
     self.sourcePaneContentID = sourcePaneContentID
     self.launchIdentity = launchIdentity
     self.rootPath = rootPath
     self.path = path
+    self.sourceName = sourceName
   }
 
   public static func == (lhs: Self, rhs: Self) -> Bool {
@@ -31,7 +36,7 @@ public struct RemoteFileLocation: Sendable, Codable, Equatable, Hashable {
   }
 
   private enum CodingKeys: String, CodingKey {
-    case sourcePaneContentID, launchIdentity, rootPath, path
+    case sourcePaneContentID, launchIdentity, rootPath, path, sourceName
   }
 
   public init(from decoder: Decoder) throws {
@@ -40,7 +45,8 @@ public struct RemoteFileLocation: Sendable, Codable, Equatable, Hashable {
       sourcePaneContentID: values.decode(PaneContentID.self, forKey: .sourcePaneContentID),
       launchIdentity: values.decode(SSHPaneLaunchIdentity.self, forKey: .launchIdentity),
       rootPath: values.decode(String.self, forKey: .rootPath),
-      path: values.decode(String.self, forKey: .path)
+      path: values.decode(String.self, forKey: .path),
+      sourceName: values.decodeIfPresent(String.self, forKey: .sourceName)
     )
   }
 }
