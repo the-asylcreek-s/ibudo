@@ -20,6 +20,7 @@ struct FilePreviewRuntimeContextUpdate: Equatable, Sendable {
 @Observable
 final class FilePreviewRuntimeStore {
   private var models: [PaneContentID: FilePreviewRuntimeModel] = [:]
+  @ObservationIgnored var remoteRuntime: RemoteFilePreviewRuntime?
   @ObservationIgnored private let loader: FilePreviewRuntimeLoader
   @ObservationIgnored private let traceRecorder: RuntimeTraceRecorder?
   @ObservationIgnored private let contextUpdateHandler:
@@ -53,6 +54,10 @@ final class FilePreviewRuntimeStore {
 
   func reconcile(workspaces: [FilePreviewRuntimeWorkspaceSnapshot]) async {
     var livePaneIDs = Set<PaneContentID>()
+    let remoteLocations = Set(
+      workspaces.flatMap { $0.tabs }.flatMap { $0.paneContents }
+        .compactMap { $0.filePreviewContext?.location.remote })
+    remoteRuntime?.retainLocations(remoteLocations)
     var modelsToLoad: [FilePreviewRuntimeModel] = []
 
     for workspace in workspaces {
@@ -68,6 +73,11 @@ final class FilePreviewRuntimeStore {
               modelsToLoad.append(model)
             } else {
               model.updateContextWithoutReload(context)
+              if let location = context.location.remote,
+                remoteRuntime?.hasInvalidBinding(location) == true
+              {
+                model.invalidateRemoteContext()
+              }
             }
           } else {
             let model = FilePreviewRuntimeModel(
@@ -75,7 +85,15 @@ final class FilePreviewRuntimeStore {
               tabID: tab.id,
               paneID: pane.id,
               context: context,
-              loader: loader,
+              loader: { [weak self] request in
+                guard let self else {
+                  return FilePreviewRuntimeLoadResult(
+                    request: request, resolution: .remoteUnavailable,
+                    metadata: FilePreviewPersistedMetadata(
+                      displayName: "File", detectedType: .unsupported), content: .empty)
+                }
+                return await self.load(request)
+              },
               traceRecorder: traceRecorder
             )
             models[pane.id] = model
@@ -102,11 +120,25 @@ final class FilePreviewRuntimeStore {
     guard let model = models[paneID] else {
       return false
     }
+    if let location = model.context.location.remote { remoteRuntime?.prepareRecovery(location) }
     guard await model.refresh() else {
       return false
     }
     emitContextUpdate(for: model)
     return true
+  }
+
+  private func load(_ request: FilePreviewRuntimeLoadRequest) async -> FilePreviewRuntimeLoadResult
+  {
+    if request.identity.location.remote != nil {
+      if let remoteRuntime { return await remoteRuntime.load(request) }
+      return FilePreviewRuntimeLoadResult(
+        request: request, resolution: .remoteUnavailable,
+        metadata: FilePreviewPersistedMetadata(
+          displayName: "Remote file", detectedType: .unsupported),
+        content: .empty)
+    }
+    return await loader(request)
   }
 
   private func emitContextUpdate(for model: FilePreviewRuntimeModel) {

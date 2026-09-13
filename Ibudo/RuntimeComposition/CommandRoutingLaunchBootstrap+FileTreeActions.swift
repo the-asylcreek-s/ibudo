@@ -21,6 +21,7 @@ private struct FileTreeHandlerInputs {
   let runtimeStore: FileTreeRuntimeStore
   let searchRuntimeStore: FileSearchRuntimeStore
   let previewActions: FilePreviewActionHandlers
+  let openRemotePreview: @MainActor @Sendable (RemoteFileLocation, ActionContextSnapshot) -> FilePreviewActionResult
   let externalActions: FileTreeExternalActions
   let recordResult:
     @MainActor @Sendable (
@@ -60,6 +61,7 @@ extension CommandRoutingLaunchBootstrap {
         runtimeStore: fileTreeRuntimeStore,
         searchRuntimeStore: fileSearchRuntimeStore,
         previewActions: previewActions,
+        openRemotePreview: makeRemoteFilePreviewCreationHandler(inputs),
         externalActions: externalActions,
         recordResult: recordResult
       )
@@ -75,11 +77,15 @@ extension CommandRoutingLaunchBootstrap {
     let externalActions = inputs.externalActions
     let recordResult = inputs.recordResult
     return FileTreeActionHandlers(
+      availability: { request, context in
+        MainActor.assumeIsolated { runtimeStore.actionAvailability(request, context: context) }
+      },
       refresh: makeFileTreeRefreshHandler(inputs),
       openPreview: { target, context in
         let result = runtimeStore.openPreview(
           target,
-          context: context
+          context: context,
+          openRemotePreview: inputs.openRemotePreview
         ) { location, previewContext in
           var payload: [String: ActionPayload] = [
             "path": .string(location.path)
@@ -152,7 +158,7 @@ extension CommandRoutingLaunchBootstrap {
       if case .succeeded = result,
         let tabID = context.workspaceTab?.id,
         let treeState = runtimeStore.model(for: tabID)?.state,
-        let rootContext = treeState.rootContext,
+        let rootContext = treeState.rootContext, !rootContext.isRemote,
         target.path == nil || target.path == rootContext.rootPath
       {
         searchRuntimeStore.retryFailedActiveRoot(
@@ -180,6 +186,7 @@ extension CommandRoutingLaunchBootstrap {
     ) -> Void
   {
     { result, target, context in
+      guard target.remoteRootID == nil, context.lastTerminalLikePane?.resolvedTerminalContext?.paneKind != .sshTerminal else { return }
       let resultStatus: String
       let traceStatus: RuntimeTraceStatus
       let diagnosticCode: String?
@@ -246,7 +253,8 @@ extension CommandRoutingLaunchBootstrap {
   {
     { result, target, context in
       traceResult(result, target, context)
-      guard case .failed(let failure) = result else {
+      guard target.remoteRootID == nil, context.lastTerminalLikePane?.resolvedTerminalContext?.paneKind != .sshTerminal,
+        case .failed(let failure) = result else {
         return result
       }
       _ = try? activityEventStore.append(

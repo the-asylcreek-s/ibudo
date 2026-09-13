@@ -116,7 +116,7 @@ extension WorkspaceTabStore {
 
     if let existingPane = tab.paneContents.first(where: {
       $0.kind == .filePreview
-        && $0.filePreviewContext?.location.matchesSameLocalFile(context.location) == true
+        && $0.filePreviewContext?.location.matchesSameFile(context.location) == true
     }) {
       switch selectPaneContent(existingPane.id, in: targetTabID, now: now) {
       case .focused, .unchanged:

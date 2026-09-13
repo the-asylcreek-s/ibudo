@@ -28,6 +28,7 @@ public final class TerminalRuntimeRegistry {
       snapshot: RemoteToolProviderSnapshot, revision: UInt64,
       generation: SSHCapabilityConnectionGeneration
     )] = [:]
+  internal var remoteToolPublicationRevisions: [PaneContentID: UInt64] = [:]
   internal var remoteToolTransitionRevisions: [PaneContentID: UInt64] = [:]
   internal var remoteToolSnapshots: [PaneContentID: RemoteToolProviderSnapshot] = [:]
   internal var remoteToolTransitionHandler:

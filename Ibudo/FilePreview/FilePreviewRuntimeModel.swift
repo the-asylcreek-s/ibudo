@@ -54,6 +54,10 @@ final class FilePreviewRuntimeModel {
       generation: generation
     )
     currentRequestID = requestID
+    if context.location.remote != nil {
+      content = .empty
+      readyResolutionForPendingRefresh = nil
+    }
     state = .loading(identity)
     return FilePreviewRuntimeLoadRequest(requestID: requestID, identity: identity)
   }
@@ -99,6 +103,17 @@ final class FilePreviewRuntimeModel {
     selectedText = selectedText(from: content, selection: selection)
   }
 
+  func invalidateRemoteContext() {
+    guard context.location.remote != nil else { return }
+    let request = beginLoad()
+    _ = apply(
+      FilePreviewRuntimeLoadResult(
+        request: request, resolution: .remoteUnavailable,
+        metadata: context.metadata
+          ?? FilePreviewPersistedMetadata(
+            displayName: "Remote file", detectedType: .unsupported), content: .empty))
+  }
+
   func close() {
     isClosed = true
     currentRequestID = nil
@@ -124,7 +139,8 @@ final class FilePreviewRuntimeModel {
     case .text, .image, .quickLookCandidate:
       state = .ready(result.resolution, identity)
       readyResolutionForPendingRefresh = result.resolution
-    case .binary, .directory, .missing, .unreadable, .unsupported, .oversized:
+    case .binary, .directory, .missing, .unreadable, .unsupported, .oversized, .remoteUnavailable,
+      .remoteError:
       state = .failed(result.resolution, identity)
       readyResolutionForPendingRefresh = nil
     }

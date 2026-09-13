@@ -695,6 +695,7 @@ extension TerminalRuntimeRegistry {
     guard let runtime = sshRemoteCapabilityRuntime else { return }
     let generation = SSHCapabilityConnectionGeneration()
     sshRemoteCapabilityGenerations[paneContentID] = generation
+    remoteToolPublicationRevisions[paneContentID] = nil
     remoteToolTransitionRevisions[paneContentID] = nil
     let initial = SSHRemoteCapabilitySnapshot(
       paneContentID: paneContentID,

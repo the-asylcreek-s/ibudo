@@ -1,9 +1,110 @@
 import Foundation
 @_spi(SSHCapabilityLifecycle) import IbudoCore
 
+public struct SSHCapturedPreviewSourceIdentity: Sendable {
+  fileprivate let target: TerminalContextTarget
+  fileprivate let processGeneration: SSHProcessGeneration
+  fileprivate let launchIdentity: SSHPaneLaunchIdentity
+  fileprivate let projectionRevision: UInt64?
+}
+
+public struct SSHSelectedRemoteFilesAuthorization: Sendable {
+  public let sourceIdentity: SSHCapturedPreviewSourceIdentity
+  public let selectionRevision: UInt64
+  public let currentSelectionRevision: @MainActor @Sendable () -> UInt64?
+
+  public init(
+    sourceIdentity: SSHCapturedPreviewSourceIdentity, selectionRevision: UInt64,
+    currentSelectionRevision: @escaping @MainActor @Sendable () -> UInt64?
+  ) {
+    self.sourceIdentity = sourceIdentity
+    self.selectionRevision = selectionRevision
+    self.currentSelectionRevision = currentSelectionRevision
+  }
+}
+
+public struct SSHCapturedPreviewReadAuthorization: Sendable {
+  public let sourceIdentity: SSHCapturedPreviewSourceIdentity
+  public let previewPaneContentID: PaneContentID
+  public let sourceLaunchIdentity: SSHPaneLaunchIdentity
+  public let focusRevision: UInt64
+  public let currentFocusRevision: @MainActor @Sendable (PaneContentID) -> UInt64?
+
+  public init(
+    previewPaneContentID: PaneContentID, sourceLaunchIdentity: SSHPaneLaunchIdentity,
+    sourceIdentity: SSHCapturedPreviewSourceIdentity,
+    focusRevision: UInt64,
+    currentFocusRevision: @escaping @MainActor @Sendable (PaneContentID) -> UInt64?
+  ) {
+    self.sourceIdentity = sourceIdentity
+    self.previewPaneContentID = previewPaneContentID
+    self.sourceLaunchIdentity = sourceLaunchIdentity
+    self.focusRevision = focusRevision
+    self.currentFocusRevision = currentFocusRevision
+  }
+}
+
 extension TerminalRuntimeRegistry {
+  public func captureRemotePreviewSource(
+    target: TerminalContextTarget
+  ) throws -> SSHCapturedPreviewSourceIdentity {
+    let paneID = target.paneContentID
+    guard let root = target.path, let binding = sshRemoteCWDBindings[paneID],
+      let process = sshProcessLifecycleStore.snapshot(for: paneID),
+      process.generation == binding.processGeneration,
+      process.state == .launching || process.state == .running,
+      let generation = sshRemoteCapabilityGenerations[paneID], !generation.isEnded,
+      generation == target.remoteConnectionGeneration,
+      let snapshot = sshRemoteCapabilitySnapshots[paneID], snapshot.state == .ready,
+      snapshot.sessionID == target.remoteCapabilitySessionID,
+      SSHRemoteFilesContextValidation.accepts(
+        target: target, root: root, processGeneration: binding.processGeneration,
+        launchIdentity: binding.launchIdentity, cwd: sshRemoteCWDSnapshots[paneID],
+        tools: remoteToolSnapshots[paneID])
+    else { throw SSHRemoteFilesError.staleContext }
+    return .init(
+      target: target, processGeneration: binding.processGeneration,
+      launchIdentity: binding.launchIdentity,
+      projectionRevision: target.remoteTool == nil
+        ? sshRemoteCWDTransitionRevisions[paneID] : remoteToolTransitionRevisions[paneID])
+  }
+
+  public func isCurrentRemotePreviewSource(
+    _ sourceIdentity: SSHCapturedPreviewSourceIdentity
+  ) -> Bool {
+    guard let current = try? captureRemotePreviewSource(target: sourceIdentity.target) else {
+      return false
+    }
+    return current.processGeneration == sourceIdentity.processGeneration
+      && current.launchIdentity == sourceIdentity.launchIdentity
+      && current.projectionRevision == sourceIdentity.projectionRevision
+  }
+
   public func readRemoteFiles(
     target: TerminalContextTarget, request: SSHRemoteFilesRequest
+  ) async throws -> SSHRemoteFilesResponse {
+    try await readRemoteFiles(target: target, request: request, capturedPreview: nil)
+  }
+
+  public func readSelectedRemoteFiles(
+    target: TerminalContextTarget, request: SSHRemoteFilesRequest,
+    authorization: SSHSelectedRemoteFilesAuthorization
+  ) async throws -> SSHRemoteFilesResponse {
+    try await readRemoteFiles(
+      target: target, request: request, capturedPreview: nil, selectedSource: authorization)
+  }
+
+  public func readCapturedRemotePreview(
+    target: TerminalContextTarget, request: SSHRemoteFilesRequest,
+    authorization: SSHCapturedPreviewReadAuthorization
+  ) async throws -> SSHRemoteFilesResponse {
+    try await readRemoteFiles(target: target, request: request, capturedPreview: authorization)
+  }
+
+  private func readRemoteFiles(
+    target: TerminalContextTarget, request: SSHRemoteFilesRequest,
+    capturedPreview: SSHCapturedPreviewReadAuthorization?,
+    selectedSource: SSHSelectedRemoteFilesAuthorization? = nil
   ) async throws -> SSHRemoteFilesResponse {
     let started = ContinuousClock.now
     do {
@@ -20,22 +121,24 @@ extension TerminalRuntimeRegistry {
         : remoteToolTransitionRevisions[target.paneContentID]
       try validateRemoteFiles(
         target, request: request, binding: binding, focusRevision: focusRevision,
-        projectionRevision: projectionRevision)
+        projectionRevision: projectionRevision, capturedPreview: capturedPreview,
+        selectedSource: selectedSource)
       do {
         let response = try await runtime.readRemoteFiles(
           target: target, request: request, processGeneration: binding.processGeneration,
           launchIdentity: binding.launchIdentity)
         try validateRemoteFiles(
           target, request: request, binding: binding, focusRevision: focusRevision,
-          projectionRevision: projectionRevision)
+          projectionRevision: projectionRevision, capturedPreview: capturedPreview,
+          selectedSource: selectedSource)
         try Task.checkCancellation()
         recordRemoteFiles(request: request, response: response, error: nil, started: started)
         return response
       } catch {
         try validateRemoteFiles(
           target, request: request, binding: binding, focusRevision: focusRevision,
-          projectionRevision: projectionRevision,
-          failure: SSHRemoteFilesContextValidation.error(error))
+          projectionRevision: projectionRevision, capturedPreview: capturedPreview,
+          selectedSource: selectedSource, failure: SSHRemoteFilesContextValidation.error(error))
         throw error
       }
     } catch {
@@ -48,12 +151,35 @@ extension TerminalRuntimeRegistry {
   private func validateRemoteFiles(
     _ target: TerminalContextTarget, request: SSHRemoteFilesRequest,
     binding: SSHRemoteCWDProcessBinding, focusRevision: UInt64, projectionRevision: UInt64?,
-    failure: SSHRemoteFilesError? = nil
+    capturedPreview: SSHCapturedPreviewReadAuthorization?,
+    selectedSource: SSHSelectedRemoteFilesAuthorization?, failure: SSHRemoteFilesError? = nil
   ) throws {
     let paneID = target.paneContentID
+    if let source = capturedPreview?.sourceIdentity ?? selectedSource?.sourceIdentity {
+      let currentProjectionRevision = target.remoteTool == nil
+        ? sshRemoteCWDTransitionRevisions[paneID] : remoteToolTransitionRevisions[paneID]
+      guard source.target == target,
+        source.processGeneration == binding.processGeneration,
+        source.launchIdentity == binding.launchIdentity,
+        source.projectionRevision == currentProjectionRevision
+      else { throw SSHRemoteFilesError.staleContext }
+    }
+    if let selectedSource {
+      guard selectedSource.currentSelectionRevision() == selectedSource.selectionRevision else {
+        throw SSHRemoteFilesError.staleContext
+      }
+    } else if let capturedPreview {
+      guard capturedPreview.previewPaneContentID != paneID,
+        capturedPreview.sourceLaunchIdentity == binding.launchIdentity,
+        capturedPreview.currentFocusRevision(capturedPreview.previewPaneContentID)
+          == capturedPreview.focusRevision
+      else { throw SSHRemoteFilesError.staleContext }
+    } else {
+      guard focusedPaneContentID == paneID else { throw SSHRemoteFilesError.staleContext }
+    }
     guard target.locality == .remote,
       target.path.map { SSHRemoteFilesRequest.pathsEqual($0, request.root) } == true,
-      focusedPaneContentID == paneID, remoteFilesFocusRevision == focusRevision,
+      selectedSource != nil || remoteFilesFocusRevision == focusRevision,
       let current = sshRemoteCWDBindings[paneID],
       current.processGeneration == binding.processGeneration,
       current.launchIdentity == binding.launchIdentity,

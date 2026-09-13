@@ -133,7 +133,7 @@ public enum FileWatchRoutingPolicy {
   ) -> FileWatchTreeRoutingDecision {
     guard
       case .treeRoot(let scope) = event.scope,
-      let rootContext = panelState.rootContext,
+      let rootContext = panelState.rootContext, !rootContext.isRemote,
       rootContext.workspaceID == scope.workspaceID,
       rootContext.workspaceTabID == scope.workspaceTabID,
       rootContext.rootPath == scope.rootPath,
@@ -178,7 +178,8 @@ public enum FileWatchRoutingPolicy {
   public static func routePreviewEvent(
     _ event: LocalFileWatchEvent
   ) -> FileWatchPreviewRoutingDecision {
-    guard case .previewPane(let scope) = event.scope else {
+    guard case .previewPane(let scope) = event.scope,
+      let location = scope.context.location.local else {
       return FileWatchPreviewRoutingDecision(refreshKeys: [])
     }
 
@@ -192,7 +193,7 @@ public enum FileWatchRoutingPolicy {
         workspaceID: scope.workspaceID,
         workspaceTabID: scope.workspaceTabID,
         paneID: scope.paneID,
-        location: scope.context.location
+        location: location
       )
     ])
   }

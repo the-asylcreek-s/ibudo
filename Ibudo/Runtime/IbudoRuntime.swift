@@ -446,10 +446,14 @@ extension IbudoRuntime {
   }
 
   func fileTreePanelPresentation(tabID: WorkspaceTabID? = nil) -> FileTreePanelPresentation {
-    filesRuntimeCoordinator.fileTreePanelPresentation(
+    var presentation = filesRuntimeCoordinator.fileTreePanelPresentation(
       tabID: tabID,
       selectedTabID: workspaceTabStore.selectedTabID
     )
+    let context = tabID.flatMap { actionContext(tabID: $0) } ?? currentActionContextSnapshot()
+    presentation.remoteHelperRetryAvailable = actionDispatcher.canDispatch(
+      ActionRequest(id: "ssh.retry_remote_helper"), context: context)
+    return presentation
   }
 
   func fileTreePanelSearchSnapshot(tabID: WorkspaceTabID? = nil) -> FileTreePanelSearchSnapshot? {
@@ -468,6 +472,7 @@ extension IbudoRuntime {
   }
 
   func scheduleFileTreeRuntimeReconcile() {
+    scheduleFilePreviewRuntimeReconcile()
     Task { @MainActor [weak self] in
       guard let self else { return }
       await terminalToolRuntimeCoordinator.preparePanelContext()

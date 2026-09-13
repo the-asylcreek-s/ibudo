@@ -11,17 +11,26 @@ extension BuiltInActions {
     "pane_id": ActionPayloadField(.string, required: false)
   ])
 
+  private static let fileTreeOpenPayloadSchema = ActionPayloadSchema(fields: [
+    "path": ActionPayloadField(.string),
+    "root_path": ActionPayloadField(.string, required: false),
+    "remote_root_id": ActionPayloadField(.string, required: false),
+  ])
+
   private static let fileTreeOptionalPathPayloadSchema = ActionPayloadSchema(fields: [
-    "path": ActionPayloadField(.string, required: false)
+    "path": ActionPayloadField(.string, required: false),
+    "remote_root_id": ActionPayloadField(.string, required: false),
   ])
 
   private static let fileTreePathPayloadSchema = ActionPayloadSchema(fields: [
-    "path": ActionPayloadField(.string)
+    "path": ActionPayloadField(.string),
+    "remote_root_id": ActionPayloadField(.string, required: false),
   ])
 
   private static let fileTreeRelativePathPayloadSchema = ActionPayloadSchema(fields: [
     "path": ActionPayloadField(.string),
     "root_path": ActionPayloadField(.string),
+    "remote_root_id": ActionPayloadField(.string, required: false),
   ])
 
   static func filePreviewDescriptors(actions: FilePreviewActionHandlers)
@@ -101,7 +110,7 @@ extension BuiltInActions {
         title: "Open Preview",
         category: .fileTree,
         context: .fileTreePanel,
-        payloadSchema: filePreviewOpenPayloadSchema,
+        payloadSchema: fileTreeOpenPayloadSchema,
         sideEffects: [.mutatesSession],
         availability: actions.openPreviewAvailability,
         handler: { request, context, _ in actions.openPreview(request, context) }

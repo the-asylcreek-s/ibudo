@@ -10,13 +10,13 @@ struct FilePreviewRuntimePaneStateAdapter {
 
   func state(
     for paneID: PaneContentID,
-    expectedLocation: LocalFileLocation? = nil
+    expectedLocation: FilePreviewLocation? = nil
   ) -> FilePreviewPaneState {
     guard let model = runtimeStore.model(for: paneID) else {
       return expectedLocation == nil ? .idle : .loading
     }
     if let expectedLocation,
-      !model.context.location.matchesSameLocalFile(expectedLocation)
+      !model.context.location.matchesSameFile(expectedLocation)
     {
       return .loading
     }
@@ -103,6 +103,10 @@ struct FilePreviewRuntimePaneStateAdapter {
       return "File unreadable"
     case .unsupported:
       return "Preview unsupported"
+    case .remoteUnavailable:
+      return "Remote preview unavailable. Reconnect the source SSH pane and retry."
+    case .remoteError:
+      return "Remote preview failed. Retry the read."
     case .oversized:
       return "File too large"
     }

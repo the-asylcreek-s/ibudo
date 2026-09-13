@@ -1,0 +1,221 @@
+import Foundation
+import IbudoCommands
+import IbudoDiagnostics
+import IbudoServices
+import XCTest
+@testable import IbudoCore
+@testable import IbudoAppShell
+
+@MainActor
+final class RemoteFileTreeRuntimeTests: XCTestCase {
+  func testRemoteListingBypassesLocalLoaderAndLocalMenus() async throws {
+    let model = FileTreeRuntimeModel(
+      workspaceID: "workspace", workspaceTabID: "tab",
+      loader: { request in
+        XCTFail("Remote path reached local loader")
+        return LocalFileTreeListResult(identity: request.identity, state: .idle,
+          diagnostics: LocalFileTreeDiagnostics(request: request, returnedRowCount: 0,
+            totalEntryCount: 0, rowLimit: 1, isLimited: false,
+            resultState: .failed, executedOnMainThread: false))
+      }, traceRecorder: nil)
+    model.remoteLoader = { target, request in
+      await RemoteFileTreeLoader.list(target: target, request: request) { _, rpc in
+        XCTAssertEqual(rpc.method, .list)
+        XCTAssertEqual(rpc.root, "/remote-only")
+        return .list([
+          .init(name: "Sources", kind: .directory, size: 0),
+          .init(name: ".hidden", kind: .file, size: 3),
+          .init(name: "README.md", kind: .file, size: 12),
+        ])
+      }
+    }
+    model.retarget(target())
+    let loaded = await model.loadRoot()
+    XCTAssertTrue(loaded)
+    let presentation = FileTreePanelModel(state: model.state)
+    XCTAssertTrue(presentation.isRemote)
+    XCTAssertEqual(presentation.visibleRows.map(\.entry.name), ["Sources", "README.md"])
+    XCTAssertFalse(presentation.visibleCommandIDs.contains("file_tree.reveal_in_finder"))
+    XCTAssertFalse(presentation.visibleCommandIDs.contains("file_tree.open_externally"))
+    XCTAssertFalse(presentation.hasNvimOpenActions)
+  }
+
+  func testRemoteResultsDiscardedAfterHelperChangeAndLocalRetarget() async throws {
+    for becomesLocal in [false, true] {
+      let gate = ListingGate()
+      let model = FileTreeRuntimeModel(workspaceID: "workspace", workspaceTabID: "tab",
+        loader: { _ in fatalError("No local load expected") }, traceRecorder: nil)
+      model.remoteLoader = { target, request in
+        await RemoteFileTreeLoader.list(target: target, request: request) { _, _ in
+          await gate.read()
+        }
+      }
+      model.retarget(target())
+      let pending = Task { await model.loadRoot() }
+      while gate.continuation == nil { await Task.yield() }
+      var replacement = target(helper: "replacement")
+      if becomesLocal {
+        replacement.remoteContext = nil
+        replacement.launchIdentity = nil
+      }
+      model.retarget(replacement)
+      gate.continuation?.resume(returning: .list([.init(name: "stale.txt", kind: .file, size: 1)]))
+      let applied = await pending.value
+      XCTAssertFalse(applied)
+      XCTAssertEqual(model.state.directoryState, .idle)
+    }
+  }
+
+  func testSamePathDifferentRemoteOwnersDoesNotRetainSelectionOrRows() async throws {
+    let model = FileTreeRuntimeModel(workspaceID: "workspace", workspaceTabID: "tab",
+      loader: { _ in fatalError("No local load expected") }, traceRecorder: nil)
+    model.remoteLoader = { target, request in
+      await RemoteFileTreeLoader.list(target: target, request: request) { _, _ in
+        .list([.init(name: "one", kind: .directory, size: 0)])
+      }
+    }
+    model.retarget(target())
+    _ = await model.loadRoot()
+    model.select("one")
+    model.toggleExpansion("one")
+    model.retarget(target(helper: "different"))
+    XCTAssertNil(model.state.selectedEntryID)
+    XCTAssertTrue(model.state.expandedEntryIDs.isEmpty)
+    XCTAssertTrue(model.state.directoryStates.isEmpty)
+  }
+
+  func testRemoteHeartbeatDoesNotResetPresentation() async throws {
+    let model = FileTreeRuntimeModel(workspaceID: "workspace", workspaceTabID: "tab",
+      loader: { _ in fatalError("No local load expected") }, traceRecorder: nil)
+    model.remoteLoader = { target, request in
+      await RemoteFileTreeLoader.list(target: target, request: request) { _, _ in
+        .list([.init(name: "one", kind: .directory, size: 0)])
+      }
+    }
+    var current = target()
+    model.retarget(current)
+    _ = await model.loadRoot()
+    model.select("one")
+    model.toggleExpansion("one")
+    let token = model.state.rootContext?.remoteRootID
+    current.providerGeneration = 999
+    XCTAssertFalse(model.retarget(current))
+    XCTAssertEqual(model.state.selectedEntryID, "one")
+    XCTAssertTrue(model.state.expandedEntryIDs.contains("one"))
+    XCTAssertEqual(model.state.rootContext?.remoteRootID, token)
+  }
+
+  func testRemoteFailuresUseBoundedStatesWithoutPathsInDiagnostics() async throws {
+    let request = LocalFileTreeListRequest(identity: try FileTreeRequestIdentity(
+      workspaceID: "workspace", workspaceTabID: "tab", panelMode: .files,
+      rootPath: "/remote-only", directoryPath: "/remote-only",
+      sourcePaneContentID: "source", contextGeneration: .initial, requestID: "remote-one"))
+    let result = await RemoteFileTreeLoader.list(target: target().remoteContext!, request: request) { _, _ in
+      throw SSHRemoteFilesError.readFailure(.permissionDenied)
+    }
+    XCTAssertEqual(result.state, .failed(.unreadable, request.identity!))
+    let json = String(decoding: try JSONEncoder().encode(result.diagnostics), as: UTF8.self)
+    XCTAssertFalse(json.contains("remote-only"))
+    XCTAssertFalse(json.contains("source" + "\""))
+  }
+
+  func testRemoteStoreActionsUseCapturedLocationAndRefuseLocalOpeners() async throws {
+    let context = actionContext()
+    var captured: RemoteFileLocation?
+    let store = FileTreeRuntimeStore(loader: { _ in fatalError("Local loader") }, traceRecorder: nil)
+    store.configureRemote(loader: { target, request in
+      await RemoteFileTreeLoader.list(target: target, request: request) { _, _ in
+        .list([.init(name: "readme.txt", kind: .file, size: 4)])
+      }
+    }, launchIdentity: { _ in .manual(SSHHostIntent(rawHost: "example.invalid")) },
+      previewLocation: { $0 == "preview-a" ? captured : nil },
+      sourceContext: { $0 == "source" ? context.lastTerminalLikePane : nil })
+    await store.reconcileSelectedTab(context: context, liveTabIDs: ["tab"])
+    let open = store.openPreview(
+      FileTreeActionTarget(actionID: "file_tree.open_preview", path: "/remote-only/readme.txt",
+        rootPath: "/remote-only", remoteRootID: store.model(for: "tab")?.state.rootContext?.remoteRootID), context: context,
+      openRemotePreview: { location, _ in captured = location; return .succeeded }) { _, _ in
+        XCTFail("Remote path reached local preview action")
+        return .succeeded
+      }
+    XCTAssertEqual(open, .succeeded)
+    XCTAssertEqual(captured?.path, "/remote-only/readme.txt")
+    XCTAssertEqual(captured?.sourcePaneContentID, "source")
+    var previewContext = context
+    previewContext.selectedPane = .init(id: "preview-a", index: 1, kind: .filePreview, title: "Preview")
+    previewContext.lastTerminalLikePane = .init(id: "other-ssh")
+    await store.reconcileSelectedTab(context: previewContext, liveTabIDs: ["tab"])
+    XCTAssertEqual(store.model(for: "tab")?.state.rootContext?.sourcePaneContentID, "source")
+    XCTAssertEqual(store.model(for: "tab")?.state.rootContext?.rootPath, "/remote-only")
+    XCTAssertEqual(store.actionAvailability(ActionRequest(id: "file_tree.refresh"), context: previewContext), .available)
+
+    let remoteModel = FileTreePanelModel(state: store.model(for: "tab")!.state)
+    let row = try XCTUnwrap(remoteModel.visibleRows.first)
+    let savedRequest = remoteModel.openPreviewRequest(for: row)
+    XCTAssertNotNil(savedRequest.payload["remote_root_id"])
+    let staleToken = store.model(for: "tab")?.state.rootContext?.remoteRootID
+    var localResolved = context.lastTerminalLikePane!.resolvedTerminalContext!
+    localResolved.paneKind = .terminal
+    localResolved.remoteCWD = nil
+    localResolved.localCWD = "/remote-only"
+    var localContext = context
+    localContext.lastTerminalLikePane = .init(id: "source", resolvedTerminalContext: localResolved)
+    store.model(for: "tab")!.retarget(FileTreeRuntimeTarget(
+      workspaceID: "workspace", workspaceTabID: "tab", sourcePaneContentID: "source",
+      rootPath: "/remote-only", providerGeneration: nil))
+    let stale = store.openPreview(
+      FileTreeActionTarget(actionID: "file_tree.open_preview", path: "/remote-only/readme.txt",
+        rootPath: "/remote-only", remoteRootID: staleToken), context: localContext) { _, _ in
+          XCTFail("Stale remote row reached local preview")
+          return .succeeded
+        }
+    guard case .unavailable = stale else { return XCTFail("Stale remote row should be rejected") }
+
+    let request = ActionRequest(id: "file_tree.reveal_in_finder")
+    guard case .hidden = FileTreeActionHandlers.activeRootAvailability(request, context) else {
+      return XCTFail("Remote local opener should be hidden")
+    }
+    var untrusted = context
+    var resolved = context.lastTerminalLikePane!.resolvedTerminalContext!
+    resolved.remoteCWD?.trust = .requested
+    untrusted.lastTerminalLikePane = .init(id: "source", resolvedTerminalContext: resolved)
+    await store.reconcileSelectedTab(context: untrusted, liveTabIDs: ["tab"])
+    XCTAssertNil(store.model(for: "tab")?.state.rootContext)
+  }
+
+  private func actionContext() -> ActionContextSnapshot {
+    let resolved = ResolvedTerminalContextSnapshot(
+      workspaceID: "workspace", workspaceTabID: "tab", paneContentID: "source",
+      paneKind: .sshTerminal, resolvedAt: Date(),
+      remoteConnectionGeneration: SSHCapabilityConnectionGeneration(),
+      remoteCapabilitySessionID: "helper",
+      remoteCWD: RemoteLocation(authority: "example.invalid", path: "/remote-only", trust: .reported),
+      cwdSource: .sshRemote)
+    return ActionContextSnapshot(
+      workspace: .init(id: "workspace", index: 0, name: "Test"),
+      workspaceTab: .init(id: "tab", index: 0, title: "Test"),
+      selectedPane: .init(id: "source", index: 0, kind: .sshTerminal, title: "SSH", resolvedTerminalContext: resolved),
+      lastTerminalLikePane: .init(id: "source", resolvedTerminalContext: resolved),
+      activePanelMode: .files)
+  }
+
+  private func target(helper: String = "helper") -> FileTreeRuntimeTarget {
+    FileTreeRuntimeTarget(
+      workspaceID: "workspace", workspaceTabID: "tab", sourcePaneContentID: "source",
+      sourcePaneTitle: "SSH", sourcePaneIndex: 1, rootPath: "/remote-only",
+      remoteContext: TerminalContextTarget(
+        locality: .remote, paneContentID: "source", cwdSource: .sshRemote, path: "/remote-only",
+        remoteConnectionGeneration: SSHCapabilityConnectionGeneration(),
+        remoteCapabilitySessionID: helper, remoteSession: nil, remoteTool: nil,
+        registrationGeneration: nil, localToolInstanceID: nil),
+      launchIdentity: .manual(SSHHostIntent(rawHost: "example.invalid")))
+  }
+
+  @MainActor
+  private final class ListingGate {
+    var continuation: CheckedContinuation<SSHRemoteFilesResponse, Never>?
+    func read() async -> SSHRemoteFilesResponse {
+      await withCheckedContinuation { continuation = $0 }
+    }
+  }
+}

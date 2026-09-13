@@ -178,7 +178,7 @@ final class FileSearchRuntimeStore {
     }
     select(workspaceTabID)
     let model = model(workspaceID: workspaceID, workspaceTabID: workspaceTabID)
-    guard let rootContext = fileTreePanelState?.rootContext else {
+    guard let rootContext = fileTreePanelState?.rootContext, !rootContext.isRemote else {
       let previousRoot = model.rootIdentity
       cancelWork(for: workspaceTabID, invalidating: previousRoot)
       snapshotReconciler.clearSelectedTarget()

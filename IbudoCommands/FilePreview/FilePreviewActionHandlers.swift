@@ -54,6 +54,9 @@ public struct FilePreviewActionHandlers: Sendable {
     copySelection:
       @escaping @MainActor @Sendable (FilePreviewPaneActionTarget) ->
       FilePreviewActionResult,
+    localActionAvailability:
+      @escaping @MainActor @Sendable (FilePreviewPaneActionTarget) ->
+      ActionAvailability = { _ in .available },
     revealInFinder:
       @escaping @MainActor @Sendable (FilePreviewPaneActionTarget) ->
       FilePreviewActionResult,
@@ -115,12 +118,19 @@ public struct FilePreviewActionHandlers: Sendable {
       Self.dispatchTargeted(request, context, copySelection)
     }
 
-    self.revealInFinderAvailability = Self.previewPaneAvailability
+    let localAvailability: ActionAvailabilityEvaluator = { request, context in
+      guard let target = Self.target(for: request, context: context) else {
+        return .unavailable(Self.missingPreviewPane())
+      }
+      guard Thread.isMainThread else { return .unavailable(Self.offMainThreadUnavailable()) }
+      return MainActor.assumeIsolated { localActionAvailability(target) }
+    }
+    self.revealInFinderAvailability = localAvailability
     self.revealInFinder = { request, context in
       Self.dispatchTargeted(request, context, revealInFinder)
     }
 
-    self.openExternallyAvailability = Self.previewPaneAvailability
+    self.openExternallyAvailability = localAvailability
     self.openExternally = { request, context in
       Self.dispatchTargeted(request, context, openExternally)
     }

@@ -133,7 +133,9 @@ struct LocalFilePreviewService: @unchecked Sendable {
   private func loadSynchronously(_ request: FilePreviewRuntimeLoadRequest)
     -> FilePreviewRuntimeLoadResult
   {
-    let location = request.identity.location
+    guard let location = request.identity.location.local else {
+      return result(request, resolution: .unsupported, displayName: "Remote file", byteCount: nil)
+    }
     let url = URL(fileURLWithPath: location.path)
     let displayName = url.lastPathComponent
 
@@ -181,7 +183,7 @@ struct LocalFilePreviewService: @unchecked Sendable {
           displayName: displayName, resolution: .quickLookCandidate, byteCount: byteCount, url: url),
         content: .nativeDocument(LocalFilePreviewNativeDocument(url: url))
       )
-    case .binary, .directory, .missing, .unreadable, .unsupported, .oversized:
+    case .binary, .directory, .missing, .unreadable, .unsupported, .oversized, .remoteUnavailable, .remoteError:
       return result(
         request, resolution: resolution, displayName: displayName, byteCount: byteCount, url: url)
     }

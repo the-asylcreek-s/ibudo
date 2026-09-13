@@ -10,6 +10,10 @@ import Observation
 @Observable
 final class FileTreeRuntimeStore {
   private var models: [WorkspaceTabID: FileTreeRuntimeModel] = [:]
+  @ObservationIgnored private var remoteLoader: RemoteFileTreeRuntimeLoader?
+  @ObservationIgnored private var remoteSourceContext: (PaneContentID) -> TerminalLikeActionContext? = { _ in nil }
+  @ObservationIgnored private var remotePreviewLocation: (PaneContentID) -> RemoteFileLocation? = { _ in nil }
+  @ObservationIgnored private var remoteLaunchIdentity: (PaneContentID) -> SSHPaneLaunchIdentity? = { _ in nil }
   @ObservationIgnored private let loader: FileTreeRuntimeLoader
   @ObservationIgnored private let traceRecorder: RuntimeTraceRecorder?
   @ObservationIgnored private let listingFailureObserver: FileTreeRuntimeListingFailureObserver?
@@ -36,6 +40,19 @@ final class FileTreeRuntimeStore {
     self.listingFailureObserver = listingFailureObserver
   }
 
+  func configureRemote(
+    loader: @escaping RemoteFileTreeRuntimeLoader,
+    launchIdentity: @escaping (PaneContentID) -> SSHPaneLaunchIdentity?,
+    previewLocation: @escaping (PaneContentID) -> RemoteFileLocation? = { _ in nil },
+    sourceContext: @escaping (PaneContentID) -> TerminalLikeActionContext? = { _ in nil }
+  ) {
+    remoteLoader = loader
+    remoteLaunchIdentity = launchIdentity
+    remotePreviewLocation = previewLocation
+    remoteSourceContext = sourceContext
+    for model in models.values { model.remoteLoader = loader }
+  }
+
   func model(for tabID: WorkspaceTabID) -> FileTreeRuntimeModel? {
     models[tabID]
   }
@@ -43,6 +60,7 @@ final class FileTreeRuntimeStore {
   func openPreview(
     _ target: FileTreeActionTarget,
     context: ActionContextSnapshot,
+    openRemotePreview: ((RemoteFileLocation, ActionContextSnapshot) -> FilePreviewActionResult)? = nil,
     openFilePreview: (LocalFileLocation, ActionContextSnapshot) -> FilePreviewActionResult
   ) -> FileTreeActionResult {
     switch validatedTarget(target, context: context, requireExistingPath: true) {
@@ -58,6 +76,14 @@ final class FileTreeRuntimeStore {
         return .succeeded
       }
       do {
+        if let remote = validated.model.target?.remoteContext {
+          guard let launch = validated.model.target?.launchIdentity, let openRemotePreview else {
+            return .unavailable(unavailableRuntimeState())
+          }
+          return filePreviewResult(openRemotePreview(
+            try RemoteFileLocation(sourcePaneContentID: remote.paneContentID,
+              launchIdentity: launch, rootPath: validated.rootPath, path: validated.path), remoteActionContext(context)))
+        }
         return filePreviewResult(
           openFilePreview(
             try LocalFileLocation(path: validated.path, rootPath: validated.rootPath),
@@ -79,14 +105,15 @@ final class FileTreeRuntimeStore {
   {
     switch activeModel(context: context) {
     case .success(let model):
-      guard let rootContext = model.state.rootContext else {
+      guard let rootContext = model.state.rootContext, acceptsRemoteAction(target, rootContext: rootContext) else {
         return .unavailable(unavailableRuntimeState())
       }
       let path: String
       switch validatedDirectoryPath(
         target.path ?? rootContext.rootPath,
         rootPath: rootContext.rootPath,
-        actionID: target.actionID
+        actionID: target.actionID,
+        isRemote: rootContext.isRemote
       ) {
       case .success(let directoryPath):
         path = directoryPath
@@ -154,6 +181,9 @@ final class FileTreeRuntimeStore {
   ) -> FileTreeActionResult {
     switch validatedTarget(target, context: context, requireExistingPath: true) {
     case .success(let validated):
+      guard validated.model.target?.remoteContext == nil else {
+        return .unavailable(ActionUnavailable(reason: "This action is local only.", diagnosticCode: "remote_file_action_unavailable"))
+      }
       return externalActions.reveal(validated.path, actionID: target.actionID)
     case .failure(let result):
       return result
@@ -167,6 +197,9 @@ final class FileTreeRuntimeStore {
   ) -> FileTreeActionResult {
     switch validatedTarget(target, context: context, requireExistingPath: true) {
     case .success(let validated):
+      guard validated.model.target?.remoteContext == nil else {
+        return .unavailable(ActionUnavailable(reason: "This action is local only.", diagnosticCode: "remote_file_action_unavailable"))
+      }
       return externalActions.open(validated.path, actionID: target.actionID)
     case .failure(let result):
       return result
@@ -230,6 +263,7 @@ final class FileTreeRuntimeStore {
       traceRecorder: traceRecorder,
       listingFailureObserver: listingFailureObserver
     )
+    model.remoteLoader = remoteLoader
     models[workspaceTabID] = model
     return model
   }
@@ -349,7 +383,8 @@ final class FileTreeRuntimeStore {
 
     guard
       currentRootPath == rootContext.rootPath,
-      target.sourcePaneContentID == rootContext.sourcePaneContentID
+      target.sourcePaneContentID == rootContext.sourcePaneContentID,
+      models[rootContext.workspaceTabID]?.target?.hasSameRetargetIdentity(as: target) == true
     else {
       return .failure(
         .unavailable(
@@ -393,7 +428,7 @@ final class FileTreeRuntimeStore {
     }
     switch activeModel(context: context) {
     case .success(let model):
-      guard let rootContext = model.state.rootContext else {
+      guard let rootContext = model.state.rootContext, acceptsRemoteAction(target, rootContext: rootContext) else {
         return .failure(.unavailable(unavailableRuntimeState()))
       }
       let candidatePath: String
@@ -402,6 +437,9 @@ final class FileTreeRuntimeStore {
         candidatePath = path
       case .failure(let result):
         return .failure(result)
+      }
+      if rootContext.isRemote {
+        return validatedRemoteTarget(target, path: candidatePath, rootContext: rootContext, model: model)
       }
       let normalizedPath: String
       switch validatedPath(candidatePath, rootPath: rootContext.rootPath, actionID: target.actionID)
@@ -440,6 +478,34 @@ final class FileTreeRuntimeStore {
     }
   }
 
+  private func acceptsRemoteAction(_ target: FileTreeActionTarget, rootContext: FileTreeRootContext) -> Bool {
+    if let token = target.remoteRootID {
+      return rootContext.isRemote && token == rootContext.remoteRootID
+    }
+    return !rootContext.isRemote || target.path == nil
+  }
+
+  private func validatedRemoteTarget(
+    _ target: FileTreeActionTarget, path: String,
+    rootContext: FileTreeRootContext, model: FileTreeRuntimeModel
+  ) -> FileTreeActionValidation<ValidatedTarget> {
+    guard (try? SSHRemoteFilesRequest(method: .stat, root: rootContext.rootPath, path: path)) != nil else {
+      return .failure(.unavailable(unavailableRuntimeState()))
+    }
+    let entry = model.state.directoryStates.values.lazy.compactMap { state -> FileTreeEntry? in
+      guard case .loaded(let listing, _) = state else { return nil }
+      return listing.entries.first { SSHRemoteFilesRequest.pathsEqual($0.absolutePath, path) }
+    }.first
+    let isRoot = SSHRemoteFilesRequest.pathsEqual(path, rootContext.rootPath)
+    guard isRoot || entry != nil else {
+      return .failure(.unavailable(unavailableRuntimeState()))
+    }
+    return .success(ValidatedTarget(
+      model: model, rootPath: rootContext.rootPath, path: path,
+      entryID: entry?.id ?? FileTreeEntryID(""),
+      isDirectory: isRoot || entry?.kind == .directory))
+  }
+
   private func resolvedTargetPath(
     _ target: FileTreeActionTarget,
     activeRootPath: String
@@ -475,8 +541,15 @@ final class FileTreeRuntimeStore {
   private func validatedDirectoryPath(
     _ path: String,
     rootPath: String,
-    actionID: ActionID
+    actionID: ActionID,
+    isRemote: Bool = false
   ) -> FileTreeActionValidation<String> {
+    if isRemote {
+      guard (try? SSHRemoteFilesRequest(method: .list, root: rootPath, path: path)) != nil else {
+        return .failure(.unavailable(unavailableRuntimeState()))
+      }
+      return .success(path)
+    }
     switch validatedPath(path, rootPath: rootPath, actionID: actionID) {
     case .success(let normalizedPath):
       var isDirectory = ObjCBool(false)
@@ -547,7 +620,7 @@ final class FileTreeRuntimeStore {
   private func unavailableRuntimeState(from context: ActionContextSnapshot) -> ActionUnavailable {
     if unavailableReason(from: context) == .remoteUnavailable {
       return ActionUnavailable(
-        reason: "The Files panel cannot browse remote terminal contexts.",
+        reason: "Authenticated remote context is unavailable. Focus the owning SSH pane and retry.",
         diagnosticCode: "remote_file_tree_unavailable"
       )
     }
@@ -570,20 +643,49 @@ final class FileTreeRuntimeStore {
     }
   }
 
+  func actionAvailability(_ request: ActionRequest, context: ActionContextSnapshot) -> ActionAvailability {
+    FileTreeActionHandlers.activeRootAvailability(request, remoteActionContext(context))
+  }
+
+  private func remoteActionContext(_ context: ActionContextSnapshot) -> ActionContextSnapshot {
+    guard let selected = context.selectedPane, let preview = remotePreviewLocation(selected.id) else {
+      return context
+    }
+    var resolved = context
+    resolved.lastTerminalLikePane = remoteSourceContext(preview.sourcePaneContentID)
+    return resolved
+  }
+
   private func target(
     from context: ActionContextSnapshot,
     workspaceID: WorkspaceID,
     workspaceTabID: WorkspaceTabID
   ) -> FileTreeRuntimeTarget? {
     guard
-      let pane = context.lastTerminalLikePane,
+      let pane = remoteActionContext(context).lastTerminalLikePane,
       let resolved = pane.resolvedTerminalContext
     else {
       return nil
     }
-    guard resolved.paneKind != .sshTerminal, resolved.remoteCWD == nil else {
-      return nil
+    if resolved.paneKind == .sshTerminal {
+      let remote = resolved.contextTarget
+      guard let root = remote.path, SSHRemoteFilesRequest.isValidPath(root),
+        remote.remoteCapabilitySessionID != nil, remote.remoteConnectionGeneration != nil,
+        remote.remoteTool != nil || resolved.remoteCWD?.trust == .reported,
+        let launch = remoteLaunchIdentity(pane.id)
+      else { return nil }
+      let preview = context.selectedPane.flatMap { remotePreviewLocation($0.id) }
+      guard context.selectedPane?.id == pane.id
+        || (preview?.sourcePaneContentID == pane.id && preview?.launchIdentity == launch
+          && preview.map { SSHRemoteFilesRequest.pathsEqual($0.rootPath, root) } == true)
+      else { return nil }
+      return FileTreeRuntimeTarget(
+        workspaceID: workspaceID, workspaceTabID: workspaceTabID,
+        sourcePaneContentID: pane.id, sourcePaneTitle: "SSH", sourcePaneIndex: pane.sourcePaneIndex,
+        rootPath: root, providerGeneration: resolved.providerGeneration,
+        remoteContext: remote, launchIdentity: launch)
     }
+    guard resolved.remoteCWD == nil else { return nil }
     guard let localCWD = resolved.localCWD else {
       return nil
     }
@@ -609,6 +711,7 @@ final class FileTreeRuntimeStore {
   }
 
   private func unavailableReason(from context: ActionContextSnapshot) -> FileTreeUnavailableReason {
+    if context.selectedPane.flatMap({ remotePreviewLocation($0.id) }) != nil { return .remoteUnavailable }
     guard let pane = context.lastTerminalLikePane else {
       return .noTerminalContext
     }

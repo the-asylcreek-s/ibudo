@@ -65,7 +65,7 @@ extension TerminalRuntimeRegistry {
     guard sshRemoteCapabilityGenerations[paneContentID] == generation, !generation.isEnded,
       revision
         > max(
-          remoteToolTransitionRevisions[paneContentID, default: 0],
+          remoteToolPublicationRevisions[paneContentID, default: 0],
           pendingRemoteToolSnapshots[paneContentID]?.revision ?? 0)
     else {
       return
@@ -80,7 +80,7 @@ extension TerminalRuntimeRegistry {
       return
     }
     pendingRemoteToolSnapshots[paneContentID] = nil
-    remoteToolTransitionRevisions[paneContentID] = revision
+    remoteToolPublicationRevisions[paneContentID] = revision
     if let snapshot {
       guard snapshot.address.paneContentID == paneContentID.rawValue,
         sshRemoteCapabilitySnapshots[paneContentID]?.state == .ready,
@@ -89,6 +89,12 @@ extension TerminalRuntimeRegistry {
         snapshot.revision > (remoteToolSnapshots[paneContentID]?.revision ?? 0)
           || snapshot.revision == 0 && remoteToolSnapshots[paneContentID] == nil
       else { return }
+      let previous = remoteToolSnapshots[paneContentID]
+      if previous?.address != snapshot.address || previous?.registrations != snapshot.registrations
+        || previous?.isFresh(at: snapshot.receivedAt) != true
+      {
+        remoteToolTransitionRevisions[paneContentID, default: 0] &+= 1
+      }
       remoteToolSnapshots[paneContentID] = snapshot
       remoteToolTransitionHandler?(paneContentID, snapshot)
     } else {
@@ -98,6 +104,9 @@ extension TerminalRuntimeRegistry {
 
   internal func clearRemoteToolSnapshot(for paneContentID: PaneContentID) {
     pendingRemoteToolSnapshots[paneContentID] = nil
+    if remoteToolSnapshots[paneContentID] != nil {
+      remoteToolTransitionRevisions[paneContentID, default: 0] &+= 1
+    }
     remoteToolSnapshots[paneContentID] = nil
     remoteToolTransitionHandler?(paneContentID, nil)
   }

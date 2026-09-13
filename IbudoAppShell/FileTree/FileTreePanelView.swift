@@ -150,7 +150,7 @@ struct FileTreePanelView: View {
         toggleNoise: { _ = dispatch(model.toggleNoiseRequest()) }
       )
 
-      if state.hasActiveSearch {
+      if state.hasActiveSearch && !model.isRemote {
         switch model.searchContent(for: state) {
         case .inactive:
           EmptyView()
@@ -169,7 +169,9 @@ struct FileTreePanelView: View {
       } else {
         switch model.content {
         case .message(let title, let detail):
-          FileTreePanelMessage(title: title, detail: detail)
+          FileTreePanelMessage(
+            title: title, detail: model.remoteRecoveryDetail ?? detail,
+            recoveryRequest: model.remoteRecoveryRequest, dispatch: dispatch)
         case .rows(let limited, let totalEntryCount):
           FileTreePanelRows(
             model: model,
@@ -281,25 +283,27 @@ private struct FileTreePanelToolbar: View {
       }
 
       HStack(spacing: 6) {
-        HStack(spacing: 5) {
-          Image(systemName: "magnifyingglass")
-            .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(AppChromeStyle.tertiaryText)
-            .frame(width: 12)
+        if !model.isRemote {
+          HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass")
+              .font(.system(size: 10, weight: .medium))
+              .foregroundStyle(AppChromeStyle.tertiaryText)
+              .frame(width: 12)
 
-          FileTreePanelSearchField(
-            text: $searchQuery,
-            blurRequestToken: searchBlurRequestToken,
-            onTextChange: { _ in },
-            onSubmit: submitSearchSelection,
-            onMoveSelection: moveSearchSelection
-          )
+            FileTreePanelSearchField(
+              text: $searchQuery,
+              blurRequestToken: searchBlurRequestToken,
+              onTextChange: { _ in },
+              onSubmit: submitSearchSelection,
+              onMoveSelection: moveSearchSelection
+            )
+            .frame(height: AppChromeStyle.smallControlHeight)
+          }
+          .padding(.horizontal, 7)
           .frame(height: AppChromeStyle.smallControlHeight)
+          .background(AppChromeStyle.disabledControlFill)
+          .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
         }
-        .padding(.horizontal, 7)
-        .frame(height: AppChromeStyle.smallControlHeight)
-        .background(AppChromeStyle.disabledControlFill)
-        .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
 
         FileTreePanelFilterButton(
           title: "Dot",
@@ -403,12 +407,14 @@ private struct FileTreePanelSearchContextMenu: View {
     Button("Copy Relative Path") {
       _ = dispatch(model.copyRelativePathRequest(for: row))
     }
-    Divider()
-    Button("Reveal in Finder") {
-      _ = dispatch(model.revealInFinderRequest(for: row))
-    }
-    Button("Open Externally") {
-      _ = dispatch(model.openExternallyRequest(for: row))
+    if !model.isRemote {
+      Divider()
+      Button("Reveal in Finder") {
+        _ = dispatch(model.revealInFinderRequest(for: row))
+      }
+      Button("Open Externally") {
+        _ = dispatch(model.openExternallyRequest(for: row))
+      }
     }
     Divider()
     Button("Refresh") {
@@ -673,12 +679,14 @@ private struct FileTreePanelContextMenu: View {
     Button("Copy Relative Path") {
       _ = dispatch(model.copyRelativePathRequest(for: row))
     }
-    Divider()
-    Button("Reveal in Finder") {
-      _ = dispatch(model.revealInFinderRequest(for: row))
-    }
-    Button("Open Externally") {
-      _ = dispatch(model.openExternallyRequest(for: row))
+    if !model.isRemote {
+      Divider()
+      Button("Reveal in Finder") {
+        _ = dispatch(model.revealInFinderRequest(for: row))
+      }
+      Button("Open Externally") {
+        _ = dispatch(model.openExternallyRequest(for: row))
+      }
     }
     Divider()
     Button("Refresh") {
@@ -697,6 +705,8 @@ private struct FileTreePanelContextMenu: View {
 private struct FileTreePanelMessage: View {
   let title: String
   let detail: String?
+  var recoveryRequest: ActionRequest? = nil
+  var dispatch: ((ActionRequest) -> ActionDispatchResult)? = nil
 
   var body: some View {
     Spacer(minLength: 0)
@@ -712,7 +722,14 @@ private struct FileTreePanelMessage: View {
           .font(AppChromeStyle.bodyFont(size: 11))
           .foregroundStyle(AppChromeStyle.tertiaryText)
           .multilineTextAlignment(.center)
-          .lineLimit(3)
+          .lineLimit(4)
+      }
+      if let recoveryRequest {
+        Button("Retry remote file access") {
+          _ = dispatch?(recoveryRequest)
+        }
+        .buttonStyle(.bordered)
+        .accessibilityIdentifier("file-tree-retry-remote-access")
       }
     }
     .padding(.horizontal, AppChromeStyle.innerPadding)

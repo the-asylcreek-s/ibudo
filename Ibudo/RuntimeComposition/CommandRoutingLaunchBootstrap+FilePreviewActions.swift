@@ -40,7 +40,9 @@ extension CommandRoutingLaunchBootstrap {
     let runtimeStore = builderInputs.runtimeStore
     return FilePreviewActionHandlers(
       openChooser: makeFilePreviewChooserHandler(builderInputs),
-      createOrFocusPreview: makeFilePreviewCreationHandler(builderInputs),
+      createOrFocusPreview: { location, context in
+        makeFilePreviewCreationHandler(builderInputs)(.local(location), context)
+      },
       refresh: { target in
         guard let model = runtimeStore.model(for: PaneContentID(target.paneID)) else {
           return .failed(
@@ -64,9 +66,54 @@ extension CommandRoutingLaunchBootstrap {
       copyPath: externalActions.copyPath,
       copySelectionAvailability: externalActions.copySelectionAvailability,
       copySelection: externalActions.copySelection,
+      localActionAvailability: externalActions.localActionAvailability,
       revealInFinder: externalActions.reveal,
       openExternally: externalActions.open
     )
+  }
+
+  static func makeRemoteFilePreviewCreationHandler(
+    _ inputs: RuntimeLaunchFileActionInputs
+  ) -> @MainActor @Sendable (RemoteFileLocation, ActionContextSnapshot) -> FilePreviewActionResult {
+    let builderInputs = FilePreviewBuilderInputs(
+      localFilePreviewChooser: inputs.inputs.files.localPreviewChooser,
+      defaultTerminalCWD: inputs.inputs.terminal.defaultCWD,
+      runtimeReference: inputs.foundation.runtimeReference,
+      resolvedWorkspaceStore: inputs.foundation.workspaceStore,
+      runtimeTraceRecorder: inputs.foundation.traceRecorder,
+      surfaceRegistry: inputs.foundation.surfaceRegistry,
+      runtimeStore: inputs.filesRuntime.previewTree.previewStore,
+      workspaceTabStoreForContext: inputs.earlyHandlers.workspaceTabStore)
+    return { location, context in
+      guard
+        let owner = builderInputs.resolvedWorkspaceStore().workspace(
+          containingPaneContentID: location.sourcePaneContentID),
+        let sourceTabID = owner.workspaceTabID,
+        let source = builderInputs.runtimeReference.runtime?.refreshedTerminalLikeContext(
+          paneID: location.sourcePaneContentID, tabID: sourceTabID),
+        let target = source.resolvedTerminalContext?.contextTarget,
+        let remoteRuntime = builderInputs.runtimeStore.remoteRuntime
+      else {
+        return .unavailable(
+          ActionUnavailable(
+            reason: "Remote preview is unavailable.",
+            diagnosticCode: "remote_preview_unavailable"))
+      }
+      let liveLocations = Set(
+        builderInputs.resolvedWorkspaceStore().workspaces
+          .flatMap { $0.tabStore.tabs }.flatMap { $0.paneContents }
+          .compactMap { $0.filePreviewContext?.location.remote })
+      remoteRuntime.retainLocations(liveLocations)
+      do {
+        try remoteRuntime.capture(location, target: target)
+      } catch {
+        return .unavailable(
+          ActionUnavailable(
+            reason: "Remote preview context changed. Retry from Files.",
+            diagnosticCode: "remote_preview_stale_context"))
+      }
+      return makeFilePreviewCreationHandler(builderInputs)(.remote(location), context)
+    }
   }
 
   private static func makeFilePreviewChooserHandler(
@@ -124,7 +171,7 @@ extension CommandRoutingLaunchBootstrap {
     _ inputs: FilePreviewBuilderInputs
   )
     -> @MainActor @Sendable (
-      LocalFileLocation,
+      FilePreviewLocation,
       ActionContextSnapshot
     ) -> FilePreviewActionResult
   {
@@ -135,7 +182,7 @@ extension CommandRoutingLaunchBootstrap {
     let runtimeStore = inputs.runtimeStore
     let workspaceTabStoreForContext = inputs.workspaceTabStoreForContext
     return { location, context in
-      guard !localFilePreviewPathIsDirectory(location.path) else {
+      guard location.local == nil || !localFilePreviewPathIsDirectory(location.path) else {
         return .unavailable(
           ActionUnavailable(
             reason: "Directories cannot be opened as file previews.",
@@ -152,7 +199,7 @@ extension CommandRoutingLaunchBootstrap {
         if let existing = store.tabs.first(where: { $0.id == targetTabID })?.paneContents.first(
           where: {
             $0.kind == .filePreview
-              && $0.filePreviewContext?.location.matchesSameLocalFile(location) == true
+              && $0.filePreviewContext?.location.matchesSameFile(location) == true
           })
         {
           result = .focusedExisting(existing.id)

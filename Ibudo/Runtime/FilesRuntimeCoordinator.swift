@@ -379,9 +379,10 @@ final class FilesRuntimeCoordinator {
       let pane = tab.paneContents.first(where: { $0.id == paneID }),
       pane.kind == .filePreview,
       let paneContext = pane.filePreviewContext,
+      paneContext.location.local != nil,
       let model = filePreviewRuntimeStore.model(for: paneID),
       model.isClosed == false,
-      model.context.location.matchesSameLocalFile(paneContext.location)
+      model.context.location.matchesSameFile(paneContext.location)
     else {
       return nil
     }

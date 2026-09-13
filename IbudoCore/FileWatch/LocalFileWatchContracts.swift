@@ -79,6 +79,9 @@ public struct LocalFilePreviewWatchScope: Sendable, Codable, Equatable, Hashable
     context: FilePreviewPaneContext,
     recoveryRootPath: String
   ) throws {
+    guard context.location.local != nil else {
+      throw LocalFileWatchValidationError.outsideRoot
+    }
     let normalizedRecoveryRoot = try LocalFileWatchPathPolicy.validateLocalAbsolutePath(
       recoveryRootPath)
     guard

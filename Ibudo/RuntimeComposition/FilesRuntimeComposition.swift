@@ -192,7 +192,7 @@ enum FilesRuntimeComposition {
         let tab = owner.tabStore.tabs.first(where: { $0.id == update.tabID }),
         let pane = tab.paneContents.first(where: { $0.id == update.paneID }),
         pane.kind == .filePreview,
-        pane.filePreviewContext?.location.matchesSameLocalFile(update.context.location) == true
+        pane.filePreviewContext?.location.matchesSameFile(update.context.location) == true
       else {
         return
       }

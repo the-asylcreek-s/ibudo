@@ -70,11 +70,27 @@ struct FilePreviewExternalActions {
     return .succeeded
   }
 
+  func localActionAvailability(_ target: FilePreviewPaneActionTarget) -> ActionAvailability {
+    guard model(for: target)?.context.location.local != nil else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "This action requires a local file.",
+          diagnosticCode: "remote_preview_local_action_unavailable"))
+    }
+    return .available
+  }
+
   func reveal(_ target: FilePreviewPaneActionTarget) -> FilePreviewActionResult {
     guard let model = model(for: target) else {
       return failed(target, "File preview model is not available.", "file_preview_model_missing")
     }
-    guard pathIsAllowed(model.context.location) else {
+    guard let location = model.context.location.local else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "This action requires a local file.",
+          diagnosticCode: "remote_preview_local_action_unavailable"))
+    }
+    guard pathIsAllowed(location) else {
       return failed(
         target, "File preview path is outside its root.", "file_preview_path_outside_root")
     }
@@ -89,7 +105,13 @@ struct FilePreviewExternalActions {
     guard let model = model(for: target) else {
       return failed(target, "File preview model is not available.", "file_preview_model_missing")
     }
-    guard pathIsAllowed(model.context.location) else {
+    guard let location = model.context.location.local else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "This action requires a local file.",
+          diagnosticCode: "remote_preview_local_action_unavailable"))
+    }
+    guard pathIsAllowed(location) else {
       return failed(
         target, "File preview path is outside its root.", "file_preview_path_outside_root")
     }

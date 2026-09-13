@@ -73,7 +73,7 @@ final class FilePreviewRuntimeModelTests: XCTestCase {
 
     let loadedPaths = await loads.values()
     XCTAssertEqual(loadedPaths, ["/workspace/README.md", "/workspace/README.md"])
-    XCTAssertEqual(model.context.location, location)
+    XCTAssertEqual(model.context.location, .local(location))
     XCTAssertNil(model.selectedText)
   }
 
