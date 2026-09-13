@@ -80,7 +80,25 @@ public actor GitRemoteSyncService {
     capturedAuthority: GitRemoteSyncAuthority,
     operationID: GitOperationID,
     requestID: GitRequestID,
-    executionContext: GitRemoteSyncExecutionContext? = nil
+    executionContext: GitRemoteSyncExecutionContext? = nil,
+    lifecycleObserver: GitRemoteSyncLifecycleObserver? = nil
+  ) async -> GitRemoteSyncServiceResult {
+    let lifecycle = GitRemoteSyncLifecycle(observer: lifecycleObserver)
+    let startedAt = Date()
+    let result = await executeOperation(
+      action: action, capturedAuthority: capturedAuthority, operationID: operationID,
+      requestID: requestID, executionContext: executionContext, lifecycle: lifecycle)
+    lifecycle.emit(.operationCompleted, since: startedAt, result: result)
+    return result
+  }
+
+  private func executeOperation(
+    action: GitRemoteSyncAction,
+    capturedAuthority: GitRemoteSyncAuthority,
+    operationID: GitOperationID,
+    requestID: GitRequestID,
+    executionContext: GitRemoteSyncExecutionContext?,
+    lifecycle: GitRemoteSyncLifecycle
   ) async -> GitRemoteSyncServiceResult {
     let resultBox = GitRemoteSyncResultBox()
     let request = GitOperationRequest(
@@ -92,7 +110,7 @@ public actor GitRemoteSyncService {
         let result = await executeQueued(
           action: action, captured: capturedAuthority,
           executionContext: executionContext,
-          repoRoot: operation.request.repoRoot, requestID: requestID)
+          repoRoot: operation.request.repoRoot, requestID: requestID, lifecycle: lifecycle)
         await resultBox.store(result)
         return GitOperationCompletion(
           refreshDomains: Self.refreshDomains(result.localRefreshEffect),
@@ -124,12 +142,20 @@ public actor GitRemoteSyncService {
     captured: GitRemoteSyncAuthority,
     executionContext: GitRemoteSyncExecutionContext?,
     repoRoot: String,
-    requestID: GitRequestID
+    requestID: GitRequestID,
+    lifecycle: GitRemoteSyncLifecycle
   ) async -> GitRemoteSyncServiceResult {
+    let preflightStartedAt = Date()
+    lifecycle.emit(.preflightStarted, since: preflightStartedAt)
+    func rejected(_ result: GitRemoteSyncServiceResult) -> GitRemoteSyncServiceResult {
+      lifecycle.emit(.preflightRejected, since: preflightStartedAt, result: result)
+      return result
+    }
     guard !Task.isCancelled else {
-      return Self.notStarted(
-        outcome: .cancelled, code: "git_remote_sync_cancelled",
-        message: "The Git network operation was cancelled before it started.")
+      return rejected(
+        Self.notStarted(
+          outcome: .cancelled, code: "git_remote_sync_cancelled",
+          message: "The Git network operation was cancelled before it started."))
     }
     guard
       let live = await liveAuthority(
@@ -137,51 +163,61 @@ public actor GitRemoteSyncService {
         repoRoot: repoRoot, requestID: requestID),
       Self.matchesInitialAuthority(captured: captured, live: live, action: action)
     else {
-      return Self.notStarted(
-        outcome: .stale, code: "git_remote_sync_stale",
-        message: "Repository or branch authority changed before the network operation started.")
+      return rejected(
+        Self.notStarted(
+          outcome: .stale, code: "git_remote_sync_stale",
+          message: "Repository or branch authority changed before the network operation started."))
     }
     guard !Task.isCancelled else {
-      return Self.notStarted(
-        outcome: .cancelled, code: "git_remote_sync_cancelled",
-        message: "The Git network operation was cancelled before it started.")
+      return rejected(
+        Self.notStarted(
+          outcome: .cancelled, code: "git_remote_sync_cancelled",
+          message: "The Git network operation was cancelled before it started."))
     }
     guard let operands = Self.operands(action: action, authority: live) else {
-      return Self.notStarted(
-        outcome: .notApplied(.rejected), code: "git_remote_sync_authority_invalid",
-        message: "The exact configured remote and branch authority is unavailable.")
+      return rejected(
+        Self.notStarted(
+          outcome: .notApplied(.rejected), code: "git_remote_sync_authority_invalid",
+          message: "The exact configured remote and branch authority is unavailable."))
     }
     if case .pull = action, operands.remote.rawValue.hasPrefix("-") {
-      return Self.notStarted(
-        outcome: .notApplied(.rejected), code: "git_remote_pull_option_like_remote",
-        message: "Rename the upstream remote or reconfigure this branch before pulling.")
+      return rejected(
+        Self.notStarted(
+          outcome: .notApplied(.rejected), code: "git_remote_pull_option_like_remote",
+          message: "Rename the upstream remote or reconfigure this branch before pulling."))
     }
 
+    lifecycle.emit(.preflightCompleted, since: preflightStartedAt)
     switch action {
     case .fetch:
-      return await executeFetch(operands: operands, repoRoot: repoRoot, requestID: requestID)
+      return await executeFetch(
+        operands: operands, repoRoot: repoRoot, requestID: requestID, lifecycle: lifecycle)
     case .pull:
-      return await executePull(operands: operands, repoRoot: repoRoot, requestID: requestID)
+      return await executePull(
+        operands: operands, repoRoot: repoRoot, requestID: requestID, lifecycle: lifecycle)
     case .push, .publish:
       return await executePushLike(
         action: action, captured: captured, executionContext: executionContext,
         operands: operands,
-        repoRoot: repoRoot, requestID: requestID)
+        repoRoot: repoRoot, requestID: requestID, lifecycle: lifecycle)
     }
   }
 
   private func executeFetch(
-    operands: GitRemoteSyncOperands, repoRoot: String, requestID: GitRequestID
+    operands: GitRemoteSyncOperands, repoRoot: String, requestID: GitRequestID,
+    lifecycle: GitRemoteSyncLifecycle
   ) async -> GitRemoteSyncServiceResult {
     let result = await runNetwork(
       repoRoot: repoRoot, requestID: requestID,
-      arguments: ["fetch", "--", operands.remote.rawValue])
+      arguments: ["fetch", "--", operands.remote.rawValue],
+      command: .fetch, lifecycle: lifecycle)
     return Self.classifySimple(
       result, action: .fetch(operands.remote), successCode: "git_remote_fetch_succeeded")
   }
 
   private func executePull(
-    operands: GitRemoteSyncOperands, repoRoot: String, requestID: GitRequestID
+    operands: GitRemoteSyncOperands, repoRoot: String, requestID: GitRequestID,
+    lifecycle: GitRemoteSyncLifecycle
   ) async -> GitRemoteSyncServiceResult {
     guard let destination = operands.destination else {
       return Self.notStarted(
@@ -190,7 +226,8 @@ public actor GitRemoteSyncService {
     }
     let result = await runNetwork(
       repoRoot: repoRoot, requestID: requestID,
-      arguments: ["pull", "--no-edit", operands.remote.rawValue, destination.rawValue])
+      arguments: ["pull", "--no-edit", operands.remote.rawValue, destination.rawValue],
+      command: .pull, lifecycle: lifecycle)
     guard result.didStart else {
       return Self.classifySimple(
         result, action: .pull, successCode: "git_remote_pull_succeeded")
@@ -227,7 +264,8 @@ public actor GitRemoteSyncService {
     executionContext: GitRemoteSyncExecutionContext?,
     operands: GitRemoteSyncOperands,
     repoRoot: String,
-    requestID: GitRequestID
+    requestID: GitRequestID,
+    lifecycle: GitRemoteSyncLifecycle
   ) async -> GitRemoteSyncServiceResult {
     guard let source = operands.source, let destination = operands.destination,
       let localObjectID = captured.localObjectID
@@ -238,7 +276,8 @@ public actor GitRemoteSyncService {
     }
     let beforeResult = await runNetwork(
       repoRoot: repoRoot, requestID: requestID,
-      arguments: Self.readbackArguments(remote: operands.remote, destination: destination))
+      arguments: Self.readbackArguments(remote: operands.remote, destination: destination),
+      command: .observation, lifecycle: lifecycle)
     guard beforeResult.didStart else {
       return Self.classifySimple(
         beforeResult, action: action, successCode: "git_remote_observation_succeeded")
@@ -294,7 +333,8 @@ public actor GitRemoteSyncService {
         message: "The Git network operation could not be classified.")
     }
     let pushResult = await runNetwork(
-      repoRoot: repoRoot, requestID: requestID, arguments: pushArguments)
+      repoRoot: repoRoot, requestID: requestID, arguments: pushArguments,
+      command: .push, lifecycle: lifecycle)
     let porcelain = GitRemoteSyncParser.pushPorcelain(
       pushResult.stdout, source: source, destination: destination)
     let reconciled: GitRemoteSyncServiceResult
@@ -304,9 +344,12 @@ public actor GitRemoteSyncService {
     {
       reconciled = definitive
     } else {
+      let reconciliationStartedAt = Date()
+      lifecycle.emit(.reconciliationStarted, since: reconciliationStartedAt)
       let afterResult = await runCancellationShieldedReadback(
         repoRoot: repoRoot, requestID: requestID,
-        arguments: Self.readbackArguments(remote: operands.remote, destination: destination))
+        arguments: Self.readbackArguments(remote: operands.remote, destination: destination),
+        lifecycle: lifecycle)
       let after = GitRemoteSyncParser.remoteRefObservation(
         result: afterResult, action: action, expectedRef: destination)
       let classified = Self.reconcilePushLike(
@@ -320,6 +363,7 @@ public actor GitRemoteSyncService {
         localRefreshEffect: classified.localRefreshEffect,
         gitHubRefreshEffect: classified.gitHubRefreshEffect,
         reconciliationEvidence: .completed)
+      lifecycle.emit(.reconciliationCompleted, since: reconciliationStartedAt, result: reconciled)
     }
     guard action.isPublish, reconciled.outcome == .succeeded else { return reconciled }
     guard
@@ -393,27 +437,38 @@ public actor GitRemoteSyncService {
   }
 
   private func runNetwork(
-    repoRoot: String, requestID: GitRequestID, arguments: [String]
+    repoRoot: String, requestID: GitRequestID, arguments: [String],
+    command: GitRemoteSyncLifecycleEvent.Command, lifecycle: GitRemoteSyncLifecycle
   ) async -> GitCommandResult {
-    await commandRunner.run(
+    let startedAt = Date()
+    let result = await commandRunner.run(
       GitCommandRequest(
         repoRoot: repoRoot, arguments: arguments, standardInput: .closed,
         timeout: networkTimeout, requestID: requestID,
         stdoutLimit: GitRemoteSyncParser.maximumOutputBytes,
-        stderrLimit: GitRemoteSyncParser.maximumOutputBytes))
+        stderrLimit: GitRemoteSyncParser.maximumOutputBytes),
+      onStart: { lifecycle.commandStarted(command) })
+    lifecycle.commandCompleted(command, since: startedAt, result: result)
+    return result
   }
 
   private func runCancellationShieldedReadback(
-    repoRoot: String, requestID: GitRequestID, arguments: [String]
+    repoRoot: String, requestID: GitRequestID, arguments: [String],
+    lifecycle: GitRemoteSyncLifecycle
   ) async -> GitCommandResult {
+    let startedAt = Date()
     let commandRunner = commandRunner
     let request = GitCommandRequest(
       repoRoot: repoRoot, arguments: arguments, standardInput: .closed,
       timeout: networkTimeout, requestID: requestID,
       stdoutLimit: GitRemoteSyncParser.maximumOutputBytes,
       stderrLimit: GitRemoteSyncParser.maximumOutputBytes)
-    let readback = Task { await commandRunner.run(request) }
-    return await readback.value
+    let readback = Task {
+      await commandRunner.run(request, onStart: { lifecycle.commandStarted(.readback) })
+    }
+    let result = await readback.value
+    lifecycle.commandCompleted(.readback, since: startedAt, result: result)
+    return result
   }
 }
 

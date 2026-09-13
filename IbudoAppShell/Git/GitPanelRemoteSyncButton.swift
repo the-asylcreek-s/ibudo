@@ -11,6 +11,10 @@ struct GitPanelRemoteSyncButton: NSViewRepresentable {
   let isEnabled: Bool
   var isAnimatingIcon = false
   var isCancelAction = false
+  var focusesOnPresentation = false
+  var pickerKeyboard: GitPanelRemotePickerKeyboard?
+  var pickerIndex = 0
+  var cancelPicker: (() -> Void)?
   let action: () -> Void
 
   func makeCoordinator() -> Coordinator {
@@ -39,6 +43,10 @@ struct GitPanelRemoteSyncButton: NSViewRepresentable {
       isAnimatingIcon: isAnimatingIcon)
     button.toolTip = help
     button.isEnabled = isEnabled
+    button.focusesOnPresentation = focusesOnPresentation
+    button.pickerKeyboard = pickerKeyboard
+    button.cancelPicker = cancelPicker
+    pickerKeyboard?.register(button, at: pickerIndex)
     button.contentTintColor = IbudoTheme.nsForeground.withAlphaComponent(
       isEnabled ? 0.90 : 0.40)
     button.setAccessibilityLabel(accessibilityLabel)
@@ -67,6 +75,9 @@ final class GitPanelRemoteSyncButtonView: NSButton {
   private let contentStack = NSStackView()
   private var systemImageName: String?
   private(set) var isAnimatingIcon = false
+  var focusesOnPresentation = false
+  var pickerKeyboard: GitPanelRemotePickerKeyboard?
+  var cancelPicker: (() -> Void)?
 
   var hasActiveIconAnimation: Bool {
     activeIconAnimation != nil
@@ -81,6 +92,17 @@ final class GitPanelRemoteSyncButtonView: NSButton {
   }
 
   override var acceptsFirstResponder: Bool { isEnabled }
+  override var canBecomeKeyView: Bool { isEnabled }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    guard focusesOnPresentation, let window else { return }
+    DispatchQueue.main.async { [weak self, weak window] in
+      guard let self, let window, self.window === window else { return }
+      window.makeFirstResponder(self)
+      window.makeKey()
+    }
+  }
 
   override var intrinsicContentSize: NSSize {
     let contentSize = contentStack.fittingSize
@@ -163,6 +185,14 @@ final class GitPanelRemoteSyncButtonView: NSButton {
   }
 
   override func keyDown(with event: NSEvent) {
+    if event.keyCode == 48, let pickerKeyboard {
+      pickerKeyboard.move(from: self, backwards: event.modifierFlags.contains(.shift))
+      return
+    }
+    if event.keyCode == 53, let cancelPicker {
+      cancelPicker()
+      return
+    }
     if event.charactersIgnoringModifiers == " "
       || event.charactersIgnoringModifiers == "\r"
     {

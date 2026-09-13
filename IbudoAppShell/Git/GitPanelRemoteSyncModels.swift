@@ -242,6 +242,8 @@ struct GitPanelRemoteSyncModel: Sendable, Equatable {
 
   private static func outcomeDetail(_ projection: GitRemoteSyncProjection) -> String? {
     switch (projection.lastInlineOutcome, projection.lastInlineDiagnosticCode) {
+    case (.notApplied, "git_remote_push_non_fast_forward"):
+      "Fetch the remote changes and integrate them into the local branch before pushing again."
     case (.notApplied, "git_remote_push_destination_absent"):
       "Inspect the intended remote branch and upstream, then restore them explicitly outside this action."
     case (.notApplied, "git_remote_push_not_applied"),

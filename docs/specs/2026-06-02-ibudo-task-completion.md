@@ -119,7 +119,7 @@ Status values:
 | `git-changes.07` | History And Stash Workflows | Git and Changes | Complete | Design: `docs/specs/2026-07-28-ibudo-git-changes-07-design.md`; Plan: `docs/plans/2026-07-28-ibudo-git-changes-07.md`; Completion: `docs/specs/2026-07-28-ibudo-git-changes-07-completion.md` |
 | `git-changes.08` | Branch Workflows | Git and Changes | Complete | Design: `docs/specs/2026-07-29-ibudo-git-changes-08-design.md`; Plan: `docs/plans/2026-07-29-ibudo-git-changes-08.md`; Completion: `docs/specs/2026-07-29-ibudo-git-changes-08-completion.md` |
 | `git-changes.09` | GitHub PR Workflows | Git and Changes | Complete | Design: `docs/specs/2026-07-30-ibudo-git-changes-09-design.md`; Plan: `docs/plans/2026-07-30-ibudo-git-changes-09.md`; Completion: `docs/specs/2026-07-30-ibudo-git-changes-09-completion.md` |
-| `git-changes.10` | Git Network Sync Workflows | Git and Changes | Not started | Approved design: `docs/specs/2026-08-08-ibudo-git-changes-10-design.md` |
+| `git-changes.10` | Git Network Sync Workflows | Git and Changes | Complete | `docs/specs/2026-08-08-ibudo-git-changes-10-design.md`; `docs/specs/2026-09-13-ibudo-git-changes-10-completion.md` |
 | `ssh.12` | Remote Capability Transport And Pane Launch Identity | SSH | Complete | Design: `docs/specs/2026-07-21-ibudo-ssh-12-design.md`; Plan: `docs/plans/2026-07-21-ibudo-ssh-12.md`; Completion: `docs/specs/2026-07-21-ibudo-ssh-12-completion.md` |
 | `ssh.03` | Remote Cwd Tracking | SSH | Complete | Design: `docs/specs/2026-07-22-ibudo-ssh-03-design.md`; Plan: `docs/plans/2026-07-22-ibudo-ssh-03.md`; Completion: `docs/specs/2026-07-23-ibudo-ssh-03-completion.md` |
 | `terminal-context.06` | Remote Tmux And Nvim Context Bridge | Terminal Context | Not started |  |

@@ -141,17 +141,38 @@ final class RuntimeLaunchBootstrapGitRemoteSyncTests: XCTestCase {
     let lines = TraceTestLineSink()
     let recorder = GitRemoteSyncActivityRecorder(
       store: store, traceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue))
+    let request = Self.request(root: "/private/repository-name")
+    let runner = TraceBlockedRemoteSyncRunner()
+    let service = GitRemoteSyncService(
+      commandRunner: runner, operationQueue: GitOperationQueue(),
+      authorityAcquirer: TraceFixedRemoteSyncAuthority(authority: request.authority),
+      contextGeneration: { _ in 1 })
     let coordinator = GitRemoteSyncWorkflowCoordinator(
-      execute: { action, _, _, _ in
-        GitRemoteSyncServiceResult(
-          commandStartDisposition: .started, outcome: .succeeded,
-          diagnosticCode: "git_remote_succeeded", diagnosticMessage: "Completed.",
-          localRefreshEffect: GitRemoteSyncPolicy.localRefreshEffect(afterStarting: action))
-      }, currentGeneration: { _ in 1 }, refresh: { _, _ in .acceptedUnchanged },
-      activityRecorder: recorder)
+      service: service, currentGeneration: { _ in 1 },
+      refresh: { _, _ in .acceptedUnchanged }, activityRecorder: recorder)
 
-    XCTAssertTrue(coordinator.start(Self.request(root: "/private/repository-name")).accepted)
+    XCTAssertTrue(coordinator.start(request).accepted)
+    await runner.waitUntilStarted()
+    XCTAssertTrue(lines.lines.contains { $0.contains("git.remote.command_started") })
+    XCTAssertFalse(lines.lines.contains { $0.contains("git.remote.command_completed") })
+    try await Task.sleep(for: .milliseconds(30))
+    await runner.release()
     await coordinator.waitForIdle()
+
+    let records = try lines.lines.map {
+      try XCTUnwrap(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])
+    }
+    let command = try XCTUnwrap(
+      records.first { $0["name"] as? String == "git.remote.command_completed" })
+    XCTAssertGreaterThan(try XCTUnwrap(command["durationMs"] as? Double), 25)
+    let operation = try XCTUnwrap(
+      records.first { $0["name"] as? String == "git.remote.operation_completed" })
+    let attributes = try XCTUnwrap(operation["attributes"] as? [String: Any])
+    XCTAssertEqual(attributes["outcome"] as? String, "succeeded")
+    XCTAssertEqual(attributes["command.start_disposition"] as? String, "started")
+    let operationIDs = Set(
+      records.compactMap { ($0["attributes"] as? [String: Any])?["operation.id"] as? String })
+    XCTAssertEqual(operationIDs.count, 1)
 
     let events = try store.recent(limit: 10, filter: ActivityEventFilter(category: .git))
     XCTAssertEqual(events.count, 1)
@@ -166,6 +187,8 @@ final class RuntimeLaunchBootstrapGitRemoteSyncTests: XCTestCase {
     }
     XCTAssertFalse(trace.contains("/private/repository-name"))
     XCTAssertFalse(trace.contains("origin"))
+    XCTAssertFalse(trace.contains("example.invalid"))
+    XCTAssertFalse(trace.contains("secret"))
   }
 
   func testFactoryClearsAndReprojectsRepositoryProjectionAtCurrentGeneration() async throws {
@@ -538,4 +561,43 @@ extension GitRemoteSyncServiceResult {
     commandStartDisposition: .notStarted, outcome: .stale,
     diagnosticCode: "git_remote_stale", diagnosticMessage: "Stale.",
     localRefreshEffect: nil)
+}
+
+private struct TraceFixedRemoteSyncAuthority: GitRemoteSyncAuthorityAcquiring {
+  let authority: GitRemoteSyncAuthority
+
+  func acquire(
+    repoRoot: String, contextGeneration: Int, requestID: GitRequestID
+  ) async throws -> GitRemoteSyncAuthority { authority }
+}
+
+private actor TraceBlockedRemoteSyncRunner: GitCommandRunning {
+  private var started = false
+  private var startWaiter: CheckedContinuation<Void, Never>?
+  private var releaseWaiter: CheckedContinuation<Void, Never>?
+
+  func run(_ request: GitCommandRequest) async -> GitCommandResult {
+    await run(request, onStart: {})
+  }
+
+  func run(
+    _ request: GitCommandRequest, onStart: @escaping @Sendable () -> Void
+  ) async -> GitCommandResult {
+    onStart()
+    started = true
+    startWaiter?.resume()
+    startWaiter = nil
+    await withCheckedContinuation { releaseWaiter = $0 }
+    return .succeeded(stdout: Data(), stderr: Data("https://user:secret@example.invalid".utf8))
+  }
+
+  func waitUntilStarted() async {
+    guard !started else { return }
+    await withCheckedContinuation { startWaiter = $0 }
+  }
+
+  func release() {
+    releaseWaiter?.resume()
+    releaseWaiter = nil
+  }
 }

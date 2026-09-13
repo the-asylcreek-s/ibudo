@@ -121,6 +121,17 @@ public struct GitCommandResult: Sendable, Equatable {
 
 public protocol GitCommandRunning: Sendable {
   func run(_ request: GitCommandRequest) async -> GitCommandResult
+  func run(
+    _ request: GitCommandRequest, onStart: @escaping @Sendable () -> Void
+  ) async -> GitCommandResult
+}
+
+extension GitCommandRunning {
+  public func run(
+    _ request: GitCommandRequest, onStart: @escaping @Sendable () -> Void
+  ) async -> GitCommandResult {
+    await run(request)
+  }
 }
 
 public enum GitProcessStandardInput: Sendable, Equatable {
@@ -199,6 +210,17 @@ public struct GitProcessExecutionResult: Sendable, Equatable {
 
 public protocol GitProcessExecuting: Sendable {
   func run(_ invocation: GitProcessInvocation) async -> GitProcessExecutionResult
+  func run(
+    _ invocation: GitProcessInvocation, onStart: @escaping @Sendable () -> Void
+  ) async -> GitProcessExecutionResult
+}
+
+extension GitProcessExecuting {
+  public func run(
+    _ invocation: GitProcessInvocation, onStart: @escaping @Sendable () -> Void
+  ) async -> GitProcessExecutionResult {
+    await run(invocation)
+  }
 }
 
 public final class GitProcessCommandRunner: GitCommandRunning, @unchecked Sendable {
@@ -214,6 +236,12 @@ public final class GitProcessCommandRunner: GitCommandRunning, @unchecked Sendab
   }
 
   public func run(_ request: GitCommandRequest) async -> GitCommandResult {
+    await run(request, onStart: {})
+  }
+
+  public func run(
+    _ request: GitCommandRequest, onStart: @escaping @Sendable () -> Void
+  ) async -> GitCommandResult {
     let arguments = Self.machineReadableArguments(for: request)
     let environment = Self.machineReadableEnvironment(overrides: request.environmentOverrides)
     let invocation = GitProcessInvocation(
@@ -225,7 +253,7 @@ public final class GitProcessCommandRunner: GitCommandRunning, @unchecked Sendab
       stdoutLimit: request.stdoutLimit,
       stderrLimit: request.stderrLimit
     )
-    let processResult = await processExecutor.run(invocation)
+    let processResult = await processExecutor.run(invocation, onStart: onStart)
     let boundedStdout = Self.bound(processResult.stdout, limit: request.stdoutLimit)
     let boundedStderr = Self.bound(processResult.stderr, limit: request.stderrLimit)
     let secrets = Array(request.environmentOverrides.values)
@@ -300,10 +328,16 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
   public init() {}
 
   public func run(_ invocation: GitProcessInvocation) async -> GitProcessExecutionResult {
+    await run(invocation, onStart: {})
+  }
+
+  public func run(
+    _ invocation: GitProcessInvocation, onStart: @escaping @Sendable () -> Void
+  ) async -> GitProcessExecutionResult {
     let processBox = GitProcessBox()
     return await withTaskCancellationHandler {
       await Task.detached(priority: .utility) {
-        Self.runProcess(invocation, processBox: processBox)
+        Self.runProcess(invocation, processBox: processBox, onStart: onStart)
       }.value
     } onCancel: {
       processBox.terminate()
@@ -312,7 +346,8 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
 
   private static func runProcess(
     _ invocation: GitProcessInvocation,
-    processBox: GitProcessBox
+    processBox: GitProcessBox,
+    onStart: @escaping @Sendable () -> Void
   ) -> GitProcessExecutionResult {
     guard FileManager.default.isExecutableFile(atPath: invocation.executableURL.path) else {
       return GitProcessExecutionResult(
@@ -360,6 +395,7 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
     do {
       try process.run()
       processBox.set(process)
+      onStart()
       outputDrains.start()
       inputWriter?.start()
       if inputWriter == nil { inputPipe?.fileHandleForWriting.closeFile() }

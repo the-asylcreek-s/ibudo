@@ -1,9 +1,10 @@
 import Foundation
 import IbudoCore
 import IbudoDiagnostics
+import IbudoServices
 import IbudoStorage
 
-struct GitRemoteSyncActivityRecorder {
+struct GitRemoteSyncActivityRecorder: Sendable {
   let store: ActivityEventStore
   let traceRecorder: RuntimeTraceRecorder
 
@@ -25,16 +26,48 @@ struct GitRemoteSyncActivityRecorder {
   func trace(
     _ name: String, operationID: GitOperationID, action: GitRemoteSyncAction,
     status: RuntimeTraceStatus, diagnosticCode: String? = nil,
-    refreshSlices: Set<GitRepositoryRefreshSlice>? = nil
+    refreshSlices: Set<GitRepositoryRefreshSlice>? = nil,
+    outcome: GitRemoteSyncOutcome? = nil,
+    commandStartDisposition: GitRemoteSyncCommandStartDisposition? = nil
   ) {
     var attributes = Self.traceAttributes(operationID: operationID, action: action)
     if let diagnosticCode { attributes["diagnostic.code"] = .string(diagnosticCode) }
+    attributes["outcome"] = .string(outcome.map(Self.outcomeName) ?? "pending")
+    attributes["command.start_disposition"] = .string(
+      commandStartDisposition == .started ? "started" : "not_started")
     if let refreshSlices {
       attributes["refresh.domains"] = .string(
         refreshSlices.map(\.rawValue).sorted().joined(separator: ","))
     }
     traceRecorder.startSpan(name: name, category: .externalOperation, attributes: attributes)
       .finish(status: status)
+  }
+
+  func lifecycleObserver(
+    operationID: GitOperationID, action: GitRemoteSyncAction
+  ) -> GitRemoteSyncLifecycleObserver {
+    let recorder = traceRecorder
+    return { event in
+      var attributes = Self.traceAttributes(operationID: operationID, action: action)
+      attributes["outcome"] = .string(event.outcome.map(Self.outcomeName) ?? "pending")
+      if let disposition = event.commandStartDisposition {
+        attributes["command.start_disposition"] = .string(
+          disposition == .started ? "started" : "not_started")
+      }
+      if let command = event.command { attributes["command.kind"] = .string(command.rawValue) }
+      if let processOutcome = event.processOutcome {
+        attributes["process.outcome"] = .string(processOutcome.rawValue)
+      }
+      if let code = event.diagnosticCode { attributes["diagnostic.code"] = .string(code) }
+      let failed =
+        event.phase == .commandFailed || event.phase == .preflightRejected
+        || event.outcome.map { $0 != .succeeded } == true
+      recorder.startSpan(
+        name: "git.remote.\(event.phase.rawValue)", category: .externalOperation,
+        attributes: attributes, startedAt: event.startedAt
+      )
+      .finish(status: failed ? .failed : .succeeded)
+    }
   }
 
   func finish(
