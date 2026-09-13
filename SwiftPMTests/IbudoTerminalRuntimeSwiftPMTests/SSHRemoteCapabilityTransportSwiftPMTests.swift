@@ -475,6 +475,7 @@ import Testing
         payload: Data()
       )
     }
+    await io.waitUntilCancelled()
     #expect(await io.wasCancelled)
   }
 

@@ -122,7 +122,7 @@ Status values:
 | `git-changes.10` | Git Network Sync Workflows | Git and Changes | Complete | `docs/specs/2026-08-08-ibudo-git-changes-10-design.md`; `docs/specs/2026-09-13-ibudo-git-changes-10-completion.md` |
 | `ssh.12` | Remote Capability Transport And Pane Launch Identity | SSH | Complete | Design: `docs/specs/2026-07-21-ibudo-ssh-12-design.md`; Plan: `docs/plans/2026-07-21-ibudo-ssh-12.md`; Completion: `docs/specs/2026-07-21-ibudo-ssh-12-completion.md` |
 | `ssh.03` | Remote Cwd Tracking | SSH | Complete | Design: `docs/specs/2026-07-22-ibudo-ssh-03-design.md`; Plan: `docs/plans/2026-07-22-ibudo-ssh-03.md`; Completion: `docs/specs/2026-07-23-ibudo-ssh-03-completion.md` |
-| `terminal-context.06` | Remote Tmux And Nvim Context Bridge | Terminal Context | Not started |  |
+| `terminal-context.06` | Remote Tmux And Nvim Context Bridge | Terminal Context | Complete | `docs/architecture-decisions/33-remote-tmux-and-nvim-tool-bridge.md`; `docs/plans/2026-09-06-terminal-context-06.md`; `docs/specs/2026-09-13-ibudo-terminal-context-06-completion.md` |
 | `activity-diagnostics.03` | Diagnostics Panel | Activity and Diagnostics | Not started |  |
 | `ssh.04` | Remote Files Capability Reads | SSH | Not started |  |
 | `file-preview.06` | Remote File Tree And Preview | File Tree and Preview | Not started |  |
