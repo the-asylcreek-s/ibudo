@@ -151,6 +151,23 @@ enum RemoteFilesRuntimeComposition {
           let resolved = source.resolvedTerminalContext
         else { return nil }
         return resolved.contextTarget
+      },
+      recoveryCandidates: { location in
+        workspaceStore().workspaces.flatMap { workspace in
+          workspace.tabStore.tabs.flatMap { tab in
+            tab.paneContents.compactMap { pane in
+              guard let launch = pane.sshTerminalContext?.launchIdentity,
+                let target = runtimeReference.runtime?.refreshedTerminalLikeContext(
+                  paneID: pane.id, tabID: tab.id)?.resolvedTerminalContext?.contextTarget,
+                target.cwdSource == .sshRemote, target.remoteTool == nil,
+                let root = target.path,
+                let recovered = location.reconnecting(
+                  sourcePaneContentID: pane.id, launchIdentity: launch, rootPath: root)
+              else { return nil }
+              return RemoteFilePreviewRuntime.RecoveryCandidate(location: recovered, target: target)
+            }
+          }
+        }
       })
   }
 }

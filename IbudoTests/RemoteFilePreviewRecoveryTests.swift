@@ -1,0 +1,227 @@
+import Foundation
+import IbudoCore
+import IbudoDiagnostics
+import IbudoPaneRuntime
+import IbudoStorage
+import XCTest
+
+@MainActor
+final class RemoteFilePreviewRecoveryTests: XCTestCase {
+  func testRecoveryReusesCurrentBindingAndKeepsOldReaderStaleAfterReplacement() async throws {
+    let original = try RemoteFileLocation(
+      sourcePaneContentID: "closed", launchIdentity: .manual(.init(rawHost: "book")),
+      rootPath: "/home", path: "/home/file.txt")
+    let recovered = try XCTUnwrap(
+      original.reconnecting(
+        sourcePaneContentID: "new", launchIdentity: original.launchIdentity, rootPath: "/home"))
+    let target = ResolvedTerminalContextSnapshot(
+      workspaceID: "w", workspaceTabID: "t", paneContentID: "new", paneKind: .sshTerminal,
+      resolvedAt: Date(), remoteCWD: .init(authority: "book", path: "/home", trust: .reported),
+      cwdSource: .sshRemote
+    ).contextTarget
+    var generation = 1
+    var readers: [RemoteFilePreviewRuntime.Reader] = []
+    let runtime = RemoteFilePreviewRuntime(
+      capture: { _, _ in
+        let captured = generation
+        let reader: RemoteFilePreviewRuntime.Reader = { _, _ in
+          guard captured == generation else { throw SSHRemoteFilesError.staleContext }
+          return .read(
+            .init(
+              kind: .file, size: 0, offset: 0, text: nil, isBinary: false,
+              hasMore: false, data: Data(), revision: String(repeating: "a", count: 64)))
+        }
+        readers.append(reader)
+        return .init(reader: reader, isCurrent: { captured == generation })
+      }, restoredShellTarget: { _ in nil },
+      recoveryCandidates: { _ in [.init(location: recovered, target: target)] })
+    try runtime.capture(recovered, target: target)
+    _ = runtime.prepareRecovery(original)
+    XCTAssertEqual(readers.count, 1)
+    generation = 2
+    _ = runtime.prepareRecovery(original)
+    XCTAssertEqual(readers.count, 2)
+    let request = FilePreviewRuntimeLoadRequest(
+      requestID: "old",
+      identity: .init(
+        workspaceID: "w", tabID: "t", paneID: "preview",
+        location: .remote(recovered), generation: .initial))
+    let rpc = try SSHRemoteFilesRequest(
+      method: .read, root: "/home", path: recovered.path,
+      offset: 0, maxBytes: 10, encoding: .base64)
+    do {
+      _ = try await readers[0](request, rpc)
+      XCTFail("Old captured reader must retain its rejected source generation")
+    } catch { XCTAssertEqual(error as? SSHRemoteFilesError, .staleContext) }
+  }
+
+  func testRecoveryRejectsAmbiguityStaleAndToolTargetsButPrefersOriginalSource() throws {
+    let original = try RemoteFileLocation(
+      sourcePaneContentID: "old", launchIdentity: .manual(.init(rawHost: "book")),
+      rootPath: "/home/project", path: "/home/project/file.txt")
+    for scenario in ["ambiguous", "stale", "tool", "original"] {
+      let first = try XCTUnwrap(
+        original.reconnecting(
+          sourcePaneContentID: scenario == "original" ? "old" : "new",
+          launchIdentity: original.launchIdentity, rootPath: "/home"))
+      let second = try XCTUnwrap(
+        original.reconnecting(
+          sourcePaneContentID: "second", launchIdentity: original.launchIdentity, rootPath: "/home")
+      )
+      let candidates = [first, second].map { location in
+        RemoteFilePreviewRuntime.RecoveryCandidate(
+          location: location,
+          target: ResolvedTerminalContextSnapshot(
+            workspaceID: "w", workspaceTabID: "t", paneContentID: location.sourcePaneContentID,
+            paneKind: .sshTerminal, resolvedAt: Date(),
+            remoteCWD: .init(authority: "book", path: "/home", trust: .reported),
+            cwdSource: scenario == "tool" ? .nvimPlugin : .sshRemote
+          ).contextTarget)
+      }
+      let runtime = RemoteFilePreviewRuntime(
+        capture: { _, _ in
+          .init(
+            reader: { _, _ in throw SSHRemoteFilesError.unavailable },
+            isCurrent: { scenario != "stale" })
+        }, restoredShellTarget: { _ in nil },
+        recoveryCandidates: { _ in candidates })
+      switch runtime.prepareRecovery(original) {
+      case .matched(let location):
+        XCTAssertEqual(scenario, "original")
+        XCTAssertEqual(location.sourcePaneContentID, "old")
+        XCTAssertEqual(location.rootPath, "/home")
+      case .ambiguous: XCTAssertEqual(scenario, "ambiguous")
+      case .unavailable: XCTAssertTrue(["stale", "tool"].contains(scenario))
+      }
+    }
+  }
+
+  func testRetryPersistsNewSourceBeforeReadingAfterOriginalPaneClosed() async throws {
+    let launch = SSHPaneLaunchIdentity.manual(.init(rawHost: "book"))
+    let original = try RemoteFileLocation(
+      sourcePaneContentID: "closed-ssh", launchIdentity: launch,
+      rootPath: "/home/project", path: "/home/project/file.txt", sourceName: "Connection")
+    let recovered = try RemoteFileLocation(
+      sourcePaneContentID: "new-ssh", launchIdentity: launch,
+      rootPath: "/home", path: original.path, sourceName: original.sourceName)
+    let target = ResolvedTerminalContextSnapshot(
+      workspaceID: "w", workspaceTabID: "t", paneContentID: "new-ssh", paneKind: .sshTerminal,
+      resolvedAt: Date(), remoteCWD: .init(authority: "book", path: "/home", trust: .reported),
+      cwdSource: .sshRemote
+    ).contextTarget
+    var updates: [FilePreviewRuntimeContextUpdate] = []
+    var readCount = 0
+    let store = FilePreviewRuntimeStore(
+      loader: { _ in fatalError("Remote recovery must not call local loader") },
+      traceRecorder: nil, contextUpdateHandler: { updates.append($0) })
+    store.recoveryContextUpdateHandler = { update, expected in
+      XCTAssertEqual(expected, .remote(original))
+      updates.append(update)
+      return true
+    }
+    store.remoteRuntime = RemoteFilePreviewRuntime(
+      capture: { location, target in
+        XCTAssertEqual(location, recovered)
+        XCTAssertEqual(target.paneContentID, recovered.sourcePaneContentID)
+        return .init(
+          reader: { request, rpc in
+            readCount += 1
+            XCTAssertEqual(updates.last?.context.location, .remote(recovered))
+            XCTAssertEqual(request.identity.location, .remote(recovered))
+            XCTAssertEqual(rpc.root, "/home")
+            XCTAssertEqual(rpc.path, original.path)
+            return .read(
+              .init(
+                kind: .file, size: 2, offset: 0, text: nil, isBinary: false, hasMore: false,
+                data: Data("ok".utf8), revision: String(repeating: "a", count: 64)))
+          }, isCurrent: { true })
+      }, restoredShellTarget: { _ in nil },
+      recoveryCandidates: { _ in [.init(location: recovered, target: target)] })
+    let pane = PaneContentRecord(
+      id: "preview", displayIndex: 1, kind: .filePreview,
+      filePreviewContext: .init(location: .remote(original)), fallbackTitle: "file.txt")
+    let tab = WorkspaceTabRecord(
+      id: "t", displayIndex: 1, fallbackTitle: "Tab",
+      layoutState: .initial(slotID: "slot", paneContentID: pane.id, now: Date()),
+      paneContents: [pane],
+      focusState: .init(selectedPaneContentID: pane.id, focusHistory: [pane.id]),
+      createdAt: Date(), updatedAt: Date())
+    await store.reconcile(workspaces: [.init(workspaceID: "w", tabs: [tab])])
+    let oldRequest = try XCTUnwrap(store.model(for: pane.id)).beginLoad()
+    updates.removeAll()
+    _ = await store.refresh(paneID: pane.id)
+    let model = try XCTUnwrap(store.model(for: pane.id))
+    XCTAssertEqual(model.context.location, .remote(recovered))
+    XCTAssertEqual(readCount, 1)
+    XCTAssertFalse(
+      model.apply(
+        .init(
+          request: oldRequest, resolution: .text(.complete),
+          metadata: .init(displayName: "file.txt", detectedType: .text),
+          content: .text(.init(text: "late old source", totalByteCount: 15)))))
+    guard case .ready(.text(.complete), _) = model.state else {
+      return XCTFail("Retry should read using the freshly authenticated replacement source")
+    }
+  }
+
+  func testProductionRecoveryCompareAndSwapRejectsChangedOrClosedPreview() async throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil, database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }), copyToPasteboard: { _ in })
+    let store = runtime.selectedWorkspaceTabStore
+    let tab = try XCTUnwrap(store.selectedTab)
+    let pane = try XCTUnwrap(tab.paneContents.first)
+    let original = try RemoteFileLocation(
+      sourcePaneContentID: "old", launchIdentity: .manual(.init(rawHost: "book")),
+      rootPath: "/home/project", path: "/home/project/file.txt")
+    let recovered = try XCTUnwrap(
+      original.reconnecting(
+        sourcePaneContentID: "new", launchIdentity: original.launchIdentity, rootPath: "/home"))
+    var preview = PaneContentRecord(
+      id: pane.id, displayIndex: pane.displayIndex, kind: .filePreview,
+      filePreviewContext: .init(location: .remote(original)), fallbackTitle: "file.txt")
+    _ = store.replacePaneContent(pane.id, with: preview, in: tab.id)
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: store, bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    let surfacePaneID = try XCTUnwrap(surface.controller.focusedPaneId)
+    let surfaceTabID = try XCTUnwrap(surface.controller.tabs(inPane: surfacePaneID).first?.id)
+    let update = FilePreviewRuntimeContextUpdate(
+      workspaceID: runtime.workspaceStore.selectedWorkspaceID, tabID: tab.id, paneID: pane.id,
+      context: .init(location: .remote(recovered)))
+    let apply = runtime.filePreviewRuntimeStore.recoveryContextUpdateHandler
+    XCTAssertTrue(apply(update, .remote(original)))
+    let renderRequest = try XCTUnwrap(surface.renderRequest(for: surfaceTabID, in: surfacePaneID))
+    XCTAssertEqual(renderRequest.paneContent.filePreviewContext?.location, .remote(recovered))
+    await runtime.reconcileFilePreviewRuntimes()
+    let model = try XCTUnwrap(runtime.filePreviewRuntimeStore.model(for: pane.id))
+    let load = model.beginLoad()
+    XCTAssertTrue(
+      model.apply(
+        .init(
+          request: load, resolution: .text(.complete),
+          metadata: .init(displayName: "file.txt", detectedType: .text),
+          content: .text(.init(text: "ready", totalByteCount: 5)))))
+    let renderedState = FilePreviewRuntimePaneStateAdapter(
+      runtimeStore: runtime.filePreviewRuntimeStore
+    )
+    .state(for: pane.id, expectedLocation: renderRequest.paneContent.filePreviewContext?.location)
+    guard case .ready(.text) = renderedState else {
+      return XCTFail("The recovered ready model must render instead of remaining busy")
+    }
+    XCTAssertEqual(
+      store.selectedTab?.paneContents.first?.filePreviewContext?.location, .remote(recovered))
+    XCTAssertFalse(apply(update, .remote(original)))
+    var foreign = update
+    foreign.context.location = .remote(
+      try RemoteFileLocation(
+        sourcePaneContentID: "foreign", launchIdentity: .manual(.init(rawHost: "other@book")),
+        rootPath: "/home", path: original.path))
+    XCTAssertFalse(apply(foreign, .remote(recovered)))
+    preview.kind = .terminal
+    preview.filePreviewContext = nil
+    _ = store.replacePaneContent(pane.id, with: preview, in: tab.id)
+    XCTAssertFalse(apply(update, .remote(recovered)))
+  }
+}

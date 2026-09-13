@@ -78,26 +78,26 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
 
   func testStaleBindingRecoveryRequiresFreshShellAndKeepsLocation() async throws {
     let request = try request()
-    var current = true
+    var generation = 1
     var captures = 0
     let shell = target()
     let runtime = RemoteFilePreviewRuntime(
       capture: { _, _ in
         captures += 1
+        let capturedGeneration = generation
         return .init(
           reader: { _, _ in
             .read(
               .init(
                 kind: .file, size: 2, offset: 0, text: nil, isBinary: false, hasMore: false,
                 data: Data("ok".utf8), revision: String(repeating: "a", count: 64)))
-          }, isCurrent: { current })
+          }, isCurrent: { capturedGeneration == generation })
       }, restoredShellTarget: { _ in shell })
     let location = try XCTUnwrap(request.identity.location.remote)
     try runtime.capture(location, target: shell)
-    current = false
+    generation = 2
     XCTAssertFalse(runtime.isCurrent(location))
     runtime.prepareRecovery(location)
-    current = true
     let result = await runtime.load(request)
     XCTAssertEqual(captures, 2)
     XCTAssertEqual(result.request.identity.location, .remote(location))

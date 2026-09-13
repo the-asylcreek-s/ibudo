@@ -10,6 +10,24 @@ public struct RemoteFileLocation: Sendable, Codable, Equatable, Hashable {
 
   public var sourceLabel: String { sourceName ?? launchIdentity.displayLabel }
 
+  public func reconnecting(
+    sourcePaneContentID: PaneContentID, launchIdentity: SSHPaneLaunchIdentity, rootPath: String
+  ) -> RemoteFileLocation? {
+    let matches: Bool
+    switch (self.launchIdentity, launchIdentity) {
+    case (.profile(let oldID, _, let oldSnapshot), .profile(let newID, _, let newSnapshot)):
+      matches = oldID == newID && oldSnapshot == newSnapshot
+    case (.manual(let oldIntent), .manual(let newIntent)):
+      matches = oldIntent == newIntent
+    default:
+      matches = false
+    }
+    guard matches else { return nil }
+    return try? RemoteFileLocation(
+      sourcePaneContentID: sourcePaneContentID, launchIdentity: launchIdentity,
+      rootPath: rootPath, path: path, sourceName: sourceName)
+  }
+
   public init(
     sourcePaneContentID: PaneContentID, launchIdentity: SSHPaneLaunchIdentity,
     rootPath: String, path: String, sourceName: String? = nil

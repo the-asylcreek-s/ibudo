@@ -21,6 +21,8 @@ struct FilePreviewRuntimeContextUpdate: Equatable, Sendable {
 final class FilePreviewRuntimeStore {
   private var models: [PaneContentID: FilePreviewRuntimeModel] = [:]
   @ObservationIgnored var remoteRuntime: RemoteFilePreviewRuntime?
+  @ObservationIgnored var recoveryContextUpdateHandler:
+    @MainActor (FilePreviewRuntimeContextUpdate, FilePreviewLocation) -> Bool = { _, _ in false }
   @ObservationIgnored private let loader: FilePreviewRuntimeLoader
   @ObservationIgnored private let traceRecorder: RuntimeTraceRecorder?
   @ObservationIgnored private let contextUpdateHandler:
@@ -120,7 +122,32 @@ final class FilePreviewRuntimeStore {
     guard let model = models[paneID] else {
       return false
     }
-    if let location = model.context.location.remote { remoteRuntime?.prepareRecovery(location) }
+    if let location = model.context.location.remote, let remoteRuntime {
+      let recovery = remoteRuntime.prepareRecovery(location)
+      switch recovery {
+      case .matched(let recovered):
+        if recovered != location {
+          var context = model.context
+          context.location = .remote(recovered)
+          let update = FilePreviewRuntimeContextUpdate(
+            workspaceID: model.workspaceID, tabID: model.tabID, paneID: model.paneID,
+            context: context)
+          guard recoveryContextUpdateHandler(update, .remote(location)) else {
+            traceRecovery("stale_context")
+            return false
+          }
+          model.replaceContext(context)
+        }
+        traceRecovery("matched")
+      case .unavailable, .ambiguous:
+        let outcome: String
+        if case .ambiguous = recovery { outcome = "ambiguous" } else { outcome = "unavailable" }
+        traceRecovery(outcome)
+        model.invalidateRemoteContext()
+        emitContextUpdate(for: model)
+        return true
+      }
+    }
     guard await model.refresh() else {
       return false
     }
@@ -139,6 +166,14 @@ final class FilePreviewRuntimeStore {
         content: .empty)
     }
     return await loader(request)
+  }
+
+  private func traceRecovery(_ outcome: String) {
+    traceRecorder?.startSpan(
+      name: "file.preview.remote_recovery", category: .asyncService,
+      attributes: ["outcome": .string(outcome)]
+    )
+    .finish(status: .succeeded)
   }
 
   private func emitContextUpdate(for model: FilePreviewRuntimeModel) {

@@ -13,15 +13,27 @@ final class RemoteFilePreviewRuntime {
     var readerForLoad: (@MainActor (FilePreviewRuntimeLoadRequest) -> Reader)? = nil
   }
   typealias Capture = @MainActor (RemoteFileLocation, TerminalContextTarget) throws -> Binding
+  struct RecoveryCandidate {
+    let location: RemoteFileLocation
+    let target: TerminalContextTarget
+  }
+  enum Recovery {
+    case matched(RemoteFileLocation)
+    case unavailable
+    case ambiguous
+  }
 
   private var readers: [RemoteFileLocation: (target: TerminalContextTarget, binding: Binding)] = [:]
   private let contentLoader: RemoteFilePreviewContentLoader
   private let capture: Capture
   private let restoredShellTarget: @MainActor (RemoteFileLocation) -> TerminalContextTarget?
+  private let recoveryCandidates: @MainActor (RemoteFileLocation) -> [RecoveryCandidate]
 
   init(
     capture: @escaping Capture,
     restoredShellTarget: @escaping @MainActor (RemoteFileLocation) -> TerminalContextTarget?,
+    recoveryCandidates: @escaping @MainActor (RemoteFileLocation) -> [RecoveryCandidate] = { _ in []
+    },
     limits: LocalFilePreviewLimits = LocalFilePreviewLimits(),
     cacheRoot: URL = FileManager.default.temporaryDirectory.appendingPathComponent(
       "IbudoRemotePreviews")
@@ -29,6 +41,7 @@ final class RemoteFilePreviewRuntime {
     self.contentLoader = RemoteFilePreviewContentLoader(limits: limits, cacheRoot: cacheRoot)
     self.capture = capture
     self.restoredShellTarget = restoredShellTarget
+    self.recoveryCandidates = recoveryCandidates
   }
 
   func capture(_ location: RemoteFileLocation, target: TerminalContextTarget) throws {
@@ -49,8 +62,46 @@ final class RemoteFilePreviewRuntime {
     return !binding.isCurrent()
   }
 
-  func prepareRecovery(_ location: RemoteFileLocation) {
-    if !isCurrent(location) { readers[location] = nil }
+  @discardableResult
+  func prepareRecovery(_ location: RemoteFileLocation) -> Recovery {
+    if isCurrent(location) { return .matched(location) }
+    readers[location] = nil
+    if let target = restoredShellTarget(location), target.remoteTool == nil,
+      target.cwdSource == .sshRemote, target.path == location.rootPath,
+      let binding = try? capture(location, target), binding.isCurrent()
+    {
+      readers[location] = (target, binding)
+      return .matched(location)
+    }
+    let matches = recoveryCandidates(location).compactMap {
+      candidate -> (RecoveryCandidate, Binding)? in
+      guard candidate.target.locality == .remote, candidate.target.remoteTool == nil,
+        candidate.target.cwdSource == .sshRemote,
+        candidate.target.paneContentID == candidate.location.sourcePaneContentID,
+        candidate.target.path == candidate.location.rootPath,
+        location.reconnecting(
+          sourcePaneContentID: candidate.location.sourcePaneContentID,
+          launchIdentity: candidate.location.launchIdentity, rootPath: candidate.location.rootPath)
+          == candidate.location
+      else { return nil }
+      if let existing = readers[candidate.location] {
+        if existing.binding.isCurrent() {
+          guard existing.target == candidate.target else { return nil }
+          return (candidate, existing.binding)
+        }
+      }
+      guard let binding = try? capture(candidate.location, candidate.target), binding.isCurrent()
+      else { return nil }
+      return (candidate, binding)
+    }
+    let originalSource = matches.filter {
+      $0.0.location.sourcePaneContentID == location.sourcePaneContentID
+    }
+    let eligible = originalSource.isEmpty ? matches : originalSource
+    guard eligible.count <= 1 else { return .ambiguous }
+    guard let (candidate, binding) = eligible.first else { return .unavailable }
+    readers[candidate.location] = (candidate.target, binding)
+    return .matched(candidate.location)
   }
 
   func readForTree(

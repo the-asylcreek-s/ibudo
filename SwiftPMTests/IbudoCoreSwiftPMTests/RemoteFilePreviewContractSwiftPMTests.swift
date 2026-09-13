@@ -4,6 +4,49 @@ import Testing
 
 @Suite("RemoteFilePreviewContractSwiftPMTests")
 struct RemoteFilePreviewContractSwiftPMTests {
+  @Test(arguments: [
+    "revision", "profile", "host", "user", "port", "auth", "identity", "options", "outside",
+  ])
+  func reconnectRequiresSameProfileAndFullConnectionSnapshot(change: String) throws {
+    let id = UUID()
+    let originalProfile = try SSHProfile(
+      id: id, displayName: "Connection", address: "example.test", username: "user", port: 22,
+      createdAt: .distantPast, updatedAt: .distantPast)
+    let location = try RemoteFileLocation(
+      sourcePaneContentID: "old", launchIdentity: .init(profile: originalProfile),
+      rootPath: "/home/project", path: "/home/project/file.txt", sourceName: "Connection")
+    let profile = try SSHProfile(
+      id: change == "profile" ? UUID() : id, profileRevision: 2, displayName: "Renamed",
+      address: change == "host" ? "other.test" : "example.test",
+      username: change == "user" ? "other" : "user",
+      port: change == "port" ? 2222 : 22,
+      authenticationMode: change == "auth" ? .interactive : .agentOrDefault,
+      identityFileReferences: change == "identity" ? [try .init(path: "/keys/id")] : [],
+      supportedOptions: change == "options" ? .init(identitiesOnly: .yes) : .empty,
+      createdAt: .distantPast, updatedAt: Date())
+    let result = location.reconnecting(
+      sourcePaneContentID: "new", launchIdentity: try .init(profile: profile),
+      rootPath: change == "outside" ? "/elsewhere" : "/home")
+    #expect((result != nil) == (change == "revision"))
+    if let result {
+      #expect(result.path == location.path)
+      #expect(result.rootPath == "/home")
+      #expect(result.sourceName == "Connection")
+    }
+  }
+
+  @Test func manualReconnectRequiresExactCapturedIntent() throws {
+    let original = try remote()
+    #expect(
+      original.reconnecting(
+        sourcePaneContentID: "new", launchIdentity: original.launchIdentity,
+        rootPath: "/") != nil)
+    #expect(
+      original.reconnecting(
+        sourcePaneContentID: "new",
+        launchIdentity: .manual(.init(rawHost: "other@book")), rootPath: "/") == nil)
+  }
+
   @Test func sourceNameSurvivesRestoreWithoutChangingRemoteIdentity() throws {
     let original = try remote()
     var named = original
