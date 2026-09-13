@@ -260,6 +260,22 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
     handler?(event)
   }
 
+  internal func remoteFilesStore(
+    target: TerminalContextTarget, processGeneration: SSHProcessGeneration,
+    launchIdentity: SSHPaneLaunchIdentity
+  ) throws -> SSHRemoteCapabilityStore {
+    try lock.withLock {
+      guard let entry = entries[target.paneContentID] else {
+        throw SSHRemoteFilesError.unavailable
+      }
+      guard entry.generation == target.remoteConnectionGeneration,
+        entry.processGeneration == processGeneration, entry.launchIdentity == launchIdentity
+      else { throw SSHRemoteFilesError.staleContext }
+      guard let store = entry.store else { throw SSHRemoteFilesError.unavailable }
+      return store
+    }
+  }
+
   public func performRemoteToolAction(_ action: RemoteToolActionRequest) async throws {
     let store = lock.withLock { entries[PaneContentID(action.address.paneContentID)]?.store }
     guard let store else {

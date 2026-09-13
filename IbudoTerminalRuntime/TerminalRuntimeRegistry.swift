@@ -37,7 +37,12 @@ public final class TerminalRuntimeRegistry {
   internal var pendingSSHRemoteCWDTransitions: [PaneContentID: PendingSSHRemoteCWDTransition] = [:]
   internal var entries: [PaneContentID: Entry] = [:]
   internal var hostViews: [PaneContentID: NSView] = [:]
-  internal var focusedPaneContentID: PaneContentID?
+  internal var remoteFilesFocusRevision: UInt64 = 0
+  internal var focusedPaneContentID: PaneContentID? {
+    didSet {
+      if oldValue != focusedPaneContentID { remoteFilesFocusRevision &+= 1 }
+    }
+  }
   internal var pendingFocusIntent: PendingFocusIntent?
   internal weak var mainWindow: NSWindow?
   internal var focusRealizedHandler: (@MainActor (PaneContentID, String) -> Void)?

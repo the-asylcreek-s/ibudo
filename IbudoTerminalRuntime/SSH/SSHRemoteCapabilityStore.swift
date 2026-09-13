@@ -36,13 +36,13 @@ public struct SSHRemoteCWDStoreTransition: Sendable {
 }
 
 public actor SSHRemoteCapabilityStore {
-  private let paneContentID: PaneContentID
-  private let processGeneration: SSHProcessGeneration
-  private let generation: SSHCapabilityConnectionGeneration
+  internal let paneContentID: PaneContentID
+  internal let processGeneration: SSHProcessGeneration
+  internal let generation: SSHCapabilityConnectionGeneration
   private let remoteCWDChannel: SSHRemoteCWDChannel
-  private let launchIdentity: SSHPaneLaunchIdentity?
+  internal let launchIdentity: SSHPaneLaunchIdentity?
   private let primary: SSHRemoteCapabilityProtocolTransport
-  private let filesystem: SSHRemoteCapabilityProtocolTransport
+  internal let filesystem: SSHRemoteCapabilityProtocolTransport
   private let snapshotHandler: @Sendable (SSHRemoteCapabilitySnapshot) -> Void
   private let remoteCWDHandler: @Sendable (SSHRemoteCWDStoreTransition) -> Void
   private let sessionIdentifier: @Sendable () -> String
@@ -57,7 +57,8 @@ public actor SSHRemoteCapabilityStore {
   private var acceptsRemoteCWDEvents = false
   private var remoteCWDRevision: UInt64 = 0
   private let remoteToolHandler: @Sendable (RemoteToolProviderSnapshot?) -> Void
-  private var remoteToolBridge: RemoteToolBridge?
+  internal var remoteFilesContextRevision: UInt64 = 0
+  internal var remoteToolBridge: RemoteToolBridge?
   private var remoteToolExpiryTask: Task<Void, Never>?
   private let remoteToolDiagnosticHandler: @Sendable (RemoteToolBridgeDiagnosticEvent) -> Void
   private var remoteToolDiagnostics = RemoteToolDiagnosticLifecycle()
@@ -330,19 +331,16 @@ public actor SSHRemoteCapabilityStore {
     _ transport: RemoteCapabilityTransport,
     diagnostic: SSHRemoteCapabilityDiagnostic
   ) async {
+    if snapshot.state == .ready {
+      transition(
+        .requiredTransportFailed(
+          paneContentID: paneContentID, generation: generation, diagnostic: diagnostic))
+    }
     clearRemoteCWD()
     clearRemoteTools(reason: .transportLost)
     remoteToolIngressAvailable = false
     await primary.end()
     await filesystem.end()
-    if snapshot.state == .ready {
-      transition(
-        .requiredTransportFailed(
-          paneContentID: paneContentID,
-          generation: generation,
-          diagnostic: diagnostic
-        ))
-    }
   }
 
   public func end() async {
@@ -393,6 +391,9 @@ public actor SSHRemoteCapabilityStore {
     let previous = remoteToolBridge?.snapshot
     do {
       try remoteToolBridge?.accept(payload)
+      if previous?.registrations != remoteToolBridge?.snapshot?.registrations {
+        remoteFilesContextRevision &+= 1
+      }
       if let current = remoteToolBridge?.snapshot {
         for event in remoteToolDiagnostics.snapshotEvents(
           previous: previous, current: current, now: Date())
@@ -422,6 +423,7 @@ public actor SSHRemoteCapabilityStore {
   }
 
   private func clearRemoteTools(reason: RemoteToolBridgeDiagnosticReason) {
+    if reason != .transportLost && reason != .owningEnded { remoteFilesContextRevision &+= 1 }
     let count = remoteToolBridge?.snapshot?.registrations.count ?? 0
     remoteToolExpiryTask?.cancel()
     remoteToolExpiryTask = nil
@@ -475,6 +477,7 @@ public actor SSHRemoteCapabilityStore {
     remoteCWDReducerState = reduction.state
     remoteCWDSnapshot = reduction.state?.snapshot
     if remoteCWDSnapshot != previousSnapshot {
+      remoteFilesContextRevision &+= 1
       publishRemoteCWDTransition(
         diagnostic: remoteCWDSnapshot == nil ? .currentInvalid : .accepted
       )
@@ -496,6 +499,7 @@ public actor SSHRemoteCapabilityStore {
   }
 
   private func clearRemoteCWD(diagnostic: SSHRemoteCWDDiagnosticCode = .cleared) {
+    if diagnostic != .cleared { remoteFilesContextRevision &+= 1 }
     remoteCWDConfigurationEpoch &+= 1
     acceptsRemoteCWDEvents = false
     remoteCWDConfigurationGeneration = nil

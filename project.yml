@@ -418,6 +418,7 @@ targets:
           - SSHRemoteCWDCompositionBindingTests.swift
           - SSHRemoteCWDRuntimeIntegrationTests.swift
           - RemoteToolTraceRecordingTests.swift
+          - SSHRemoteFilesTraceRecordingTests.swift
           - DiffRendererBundleWebKitTests.swift
           - DiffRendererBridgeWebKitTests.swift
           - DiffRendererChangesHostedWebKitTests.swift
@@ -601,6 +602,7 @@ targets:
           - SSHRemoteCapabilityOpenSSHAcceptanceTests.swift
           - SSHRemoteCapabilityRegistryOpenSSHAcceptanceTests.swift
           - SSHRemoteCWDOpenSSHAcceptanceTests.swift
+          - SSHRemoteFilesOpenSSHAcceptanceTests.swift
           - SSHRemoteCWDReceiptDelayProxyTests.swift
           - StorageLaunchBootstrapTests.swift
           - TerminalConfigReloadCoordinatorTests.swift
@@ -849,6 +851,7 @@ targets:
       - IbudoTests/SSHRemoteCWDCompositionBindingTests.swift
       - IbudoTests/SSHRemoteCWDRuntimeIntegrationTests.swift
       - IbudoTests/RemoteToolTraceRecordingTests.swift
+      - IbudoTests/SSHRemoteFilesTraceRecordingTests.swift
       - IbudoTests/SSHSecretInsertionRuntimeCompositionTests.swift
       - IbudoTests/SSHProfilesRuntimeIntegrationTests.swift
       - IbudoTests/SSHProfilesRuntimeIntegrationTests+AppShell.swift
@@ -966,6 +969,7 @@ targets:
       - IbudoTests/SSHRemoteCapabilityOpenSSHAcceptanceTests.swift
       - IbudoTests/SSHRemoteCapabilityRegistryOpenSSHAcceptanceTests.swift
       - IbudoTests/SSHRemoteCWDOpenSSHAcceptanceTests.swift
+      - IbudoTests/SSHRemoteFilesOpenSSHAcceptanceTests.swift
       - IbudoTests/SSHRemoteCWDReceiptDelayProxyTests.swift
       - IbudoTests/TestSupport/SSHOpenSSHFixture.swift
       - IbudoTests/TestSupport/SSHOpenSSHAcceptanceSupport.swift
@@ -1188,6 +1192,7 @@ schemes:
         IBUDO_SSH09_ACCEPTANCE: "$(IBUDO_SSH09_ACCEPTANCE)"
         IBUDO_SSH_REMOTE_CAPABILITY_ACCEPTANCE: "$(IBUDO_SSH_REMOTE_CAPABILITY_ACCEPTANCE)"
         IBUDO_SSH_REMOTE_CWD_ACCEPTANCE: "$(IBUDO_SSH_REMOTE_CWD_ACCEPTANCE)"
+        IBUDO_SSH_REMOTE_FILES_ACCEPTANCE: "$(IBUDO_SSH_REMOTE_FILES_ACCEPTANCE)"
         IBUDO_REAL_FILE_WATCHER_SMOKE: "$(IBUDO_REAL_FILE_WATCHER_SMOKE)"
         IBUDO_SESSION_RESTORE_SQLITE_INSPECTION_DATABASE_URL: "$(IBUDO_SESSION_RESTORE_SQLITE_INSPECTION_DATABASE_URL)"
       targets:

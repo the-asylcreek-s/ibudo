@@ -226,10 +226,10 @@ func TestClientCancellationKeepsTransportAvailableForNextRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := bytes.Split(bytes.TrimSpace(output.Bytes()), []byte{'\n'})
-	if len(lines) != 3 {
+	if len(lines) < 2 || len(lines) > 3 {
 		t.Fatalf("lines=%d: %s", len(lines), output.Bytes())
 	}
-	response, err := protocol.DecodeFrameLine(append(lines[2], '\n'), protocol.Filesystem)
+	response, err := protocol.DecodeFrameLine(append(lines[len(lines)-1], '\n'), protocol.Filesystem)
 	if err != nil || response.RequestID != next.RequestID {
 		t.Fatalf("response=%v err=%v", response, err)
 	}
@@ -574,7 +574,7 @@ func shutdownPrimary(t *testing.T, writer io.Writer, reader *bufio.Reader) {
 func TestFilesystemTranscriptReturnsTypedUnsupportedMethod(t *testing.T) {
 	client := protocol.ClientHello{MinimumProtocolVersion: 1, MaximumProtocolVersion: 1, RequestedCapabilities: []protocol.Capability{protocol.FilesystemTransport}, Challenge: bytes.Repeat([]byte{1}, 32), SessionSecret: bytes.Repeat([]byte{2}, 32)}
 	clientLine, _ := json.Marshal(client)
-	frame := protocol.Frame{ProtocolVersion: 1, Channel: protocol.FilesystemChannel, RequestID: "request-1", Sequence: 0, MessageKind: protocol.RequestKind, Payload: []byte(`{"method":"fs.read"}`)}
+	frame := protocol.Frame{ProtocolVersion: 1, Channel: protocol.FilesystemChannel, RequestID: "request-1", Sequence: 0, MessageKind: protocol.RequestKind, Payload: []byte(`{"method":"fs.unknown"}`)}
 	frameLine, _ := protocol.EncodeFrameLine(frame)
 	input := append(append(clientLine, '\n'), frameLine...)
 	var output bytes.Buffer

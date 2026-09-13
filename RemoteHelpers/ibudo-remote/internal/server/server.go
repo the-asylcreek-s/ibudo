@@ -16,6 +16,7 @@ import (
 	"ibudo-remote/internal/ingress"
 	"ibudo-remote/internal/protocol"
 	"ibudo-remote/internal/remotecwd"
+	"ibudo-remote/internal/remotefs"
 	"ibudo-remote/internal/remotetool"
 )
 
@@ -164,6 +165,9 @@ func Serve(output io.Writer, input io.Reader, options Options) error {
 	}
 	readerTask := startFrameReaderTask(ownedInput)
 	defer readerTask.stop(writeTimeout)
+	if options.Transport == protocol.Filesystem {
+		return serveFilesystem(readerTask, writer, state, remotefs.Execute)
+	}
 
 	for {
 		var result frameReadResult

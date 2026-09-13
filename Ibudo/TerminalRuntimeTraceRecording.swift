@@ -30,6 +30,9 @@ extension TerminalRuntimeBootstrap {
   }
 
   private static func traceAttributes(for event: TerminalRuntimeTraceEvent) -> [String: String] {
+    if event.name == "terminal.ssh.remote_files_operation" {
+      return remoteFilesTraceAttributes(for: event)
+    }
     if event.name == "terminal.ssh.remote_tool_operation" {
       return remoteToolTraceAttributes(for: event)
     }
@@ -172,6 +175,32 @@ extension TerminalRuntimeBootstrap {
     return attributes
   }
 
+  private static func remoteFilesTraceAttributes(
+    for event: TerminalRuntimeTraceEvent
+  ) -> [String: String] {
+    var attributes: [String: String] = [:]
+    copyAllowedValue(
+      from: event, key: "files_method",
+      allowed: Set(SSHRemoteFilesMethod.allCases.map(\.rawValue)), into: &attributes)
+    copyAllowedValue(
+      from: event, key: "files_result",
+      allowed: [
+        "success", "unavailable", "stale_context", "helper_failure", "protocol_failure",
+        "deadline", "cancelled", "read_failure",
+      ], into: &attributes)
+    copyAllowedValue(
+      from: event, key: "files_read_error",
+      allowed: Set(SSHRemoteFilesReadError.allCases.map(\.rawValue)), into: &attributes)
+    for (key, maximum) in [
+      ("files_duration_ms", 600_000),
+      ("files_count", SSHRemoteFilesLimits.maximumEntries),
+      ("files_bytes", SSHRemoteFilesLimits.maximumReadBytes),
+    ] {
+      copyBoundedInteger(from: event, key: key, maximum: maximum, into: &attributes)
+    }
+    return attributes
+  }
+
   private static func copyAllowedValue(
     from event: TerminalRuntimeTraceEvent,
     key: String,
@@ -203,6 +232,9 @@ extension TerminalRuntimeBootstrap {
       .failed
     case "terminal.ssh.remote_tool_operation"
     where ["rejected", "unavailable"].contains(event.metadataAttributes["remote_tool_result"] ?? ""):
+      .failed
+    case "terminal.ssh.remote_files_operation"
+    where event.metadataAttributes["files_result"] != "success":
       .failed
     case "terminal.ssh.remote_capability_operation"
     where event.metadataAttributes["ssh_capability_result"]

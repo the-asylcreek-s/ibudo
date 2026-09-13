@@ -533,7 +533,7 @@ extension SSHRemoteCapabilityStore {
   }
 }
 
-private struct TransportFixture: Sendable {
+struct TransportFixture: Sendable {
   let paneContentID: PaneContentID = "transport-pane"
   let generation = SSHCapabilityConnectionGeneration()
   let digest = String(repeating: "a", count: 64)
@@ -590,7 +590,7 @@ enum PreHelloFailure: Sendable {
   case readFailure
 }
 
-private enum TransportLifecycleOperation: Sendable, Equatable {
+enum TransportLifecycleOperation: Sendable, Equatable {
   case shutdown
   case naturalExit
   case cancel
@@ -598,7 +598,7 @@ private enum TransportLifecycleOperation: Sendable, Equatable {
 
 private struct ScriptedReadError: Error {}
 
-private actor ScriptedTransportIO: SSHRemoteHelperStreamingHandle {
+actor ScriptedTransportIO: SSHRemoteHelperStreamingHandle {
   nonisolated let role: SSHCapabilityProcessRole
   nonisolated let processID: Int32
   nonisolated let processGroupID: Int32

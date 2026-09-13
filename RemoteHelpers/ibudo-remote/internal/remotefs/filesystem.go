@@ -1,0 +1,297 @@
+package remotefs
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"math"
+	"os"
+	"path"
+	"sort"
+	"strings"
+	"syscall"
+	"unicode"
+	"unicode/utf8"
+)
+
+const MaximumEntries = 1024
+const MaximumPayloadBytes = 512 * 1024
+const MaximumReadBytes = 65536
+
+type request struct {
+	Method   string `json:"method"`
+	Root     string `json:"root"`
+	Path     string `json:"path"`
+	Offset   *int64 `json:"offset"`
+	MaxBytes *int   `json:"max_bytes"`
+}
+type Metadata struct {
+	Kind string `json:"kind"`
+	Size int64  `json:"size"`
+}
+type Entry struct {
+	Name string `json:"name"`
+	Metadata
+}
+type ReadResult struct {
+	Metadata
+	Offset   int64   `json:"offset"`
+	Text     *string `json:"text"`
+	IsBinary bool    `json:"isBinary"`
+	HasMore  bool    `json:"hasMore"`
+}
+
+func Execute(payload []byte) ([]byte, string) {
+	var req request
+	if !decodeRequest(payload, &req) || req.Method == "" {
+		return nil, "invalid_path"
+	}
+	if req.Method != "fs.list" && req.Method != "fs.stat" && req.Method != "fs.read" {
+		return nil, "unsupported_method"
+	}
+	if !validPath(req.Root) || !validPath(req.Path) || (req.Path != req.Root && !strings.HasPrefix(req.Path, strings.TrimSuffix(req.Root, "/")+"/")) {
+		return nil, "invalid_path"
+	}
+	if req.Method == "fs.read" && (req.Offset == nil || *req.Offset < 0 || req.MaxBytes == nil || *req.MaxBytes < 1 || *req.MaxBytes > MaximumReadBytes || *req.Offset > math.MaxInt64-int64(*req.MaxBytes)) {
+		return nil, "invalid_path"
+	}
+	root, err := os.OpenRoot(req.Root)
+	if err != nil {
+		return nil, errorCode(err)
+	}
+	defer root.Close()
+	name := strings.TrimPrefix(strings.TrimPrefix(req.Path, req.Root), "/")
+	if name == "" {
+		name = "."
+	}
+	var value any
+	switch req.Method {
+	case "fs.stat":
+		info, err := root.Lstat(name)
+		if err != nil {
+			return nil, errorCode(err)
+		}
+		value = metadata(info)
+	case "fs.list":
+		value, err = list(root, name, req.Path)
+	case "fs.read":
+		value, err = read(root, name, *req.Offset, *req.MaxBytes)
+	}
+	if err != nil {
+		return nil, errorCode(err)
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return nil, "internal_error"
+	}
+	if len(encoded) > MaximumPayloadBytes {
+		return nil, "too_large"
+	}
+	return encoded, ""
+}
+
+func decodeRequest(payload []byte, req *request) bool {
+	if !utf8.Valid(payload) {
+		return false
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	token, err := decoder.Token()
+	if err != nil || token != json.Delim('{') {
+		return false
+	}
+	seen := map[string]bool{}
+	for decoder.More() {
+		token, err := decoder.Token()
+		key, ok := token.(string)
+		if err != nil || !ok || seen[key] {
+			return false
+		}
+		seen[key] = true
+		var destination any
+		switch key {
+		case "method":
+			destination = &req.Method
+		case "root":
+			destination = &req.Root
+		case "path":
+			destination = &req.Path
+		case "offset":
+			destination = &req.Offset
+		case "max_bytes":
+			destination = &req.MaxBytes
+		default:
+			return false
+		}
+		if decoder.Decode(destination) != nil {
+			return false
+		}
+	}
+	if _, err := decoder.Token(); err != nil {
+		return false
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return false
+	}
+	return req.Method == "fs.read" || (!seen["offset"] && !seen["max_bytes"])
+}
+
+func validPath(value string) bool {
+	if value == "" || len(value) > 4096 || !utf8.ValidString(value) || !strings.HasPrefix(value, "/") || path.Clean(value) != value {
+		return false
+	}
+	for _, char := range value {
+		if unicode.IsControl(char) {
+			return false
+		}
+	}
+	return true
+}
+
+func metadata(info os.FileInfo) Metadata {
+	kind := "other"
+	switch {
+	case info.Mode().IsRegular():
+		kind = "file"
+	case info.IsDir():
+		kind = "directory"
+	case info.Mode()&os.ModeSymlink != 0:
+		kind = "symlink"
+	}
+	return Metadata{Kind: kind, Size: max(0, info.Size())}
+}
+
+var errTooLarge = errors.New("too_large")
+var errInvalidPath = errors.New("invalid_path")
+var errUnsupportedEncoding = errors.New("unsupported_encoding")
+
+func list(root *os.Root, name, absolute string) (any, error) {
+	file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, syscall.ENOTDIR
+	}
+	children, err := file.ReadDir(MaximumEntries + 1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	if len(children) > MaximumEntries {
+		return nil, errTooLarge
+	}
+	entries := make([]Entry, 0, len(children))
+	for _, child := range children {
+		if !validPath(path.Join(absolute, child.Name())) {
+			return nil, errInvalidPath
+		}
+		info, err := child.Info()
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, Entry{Name: child.Name(), Metadata: metadata(info)})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		a, b := entries[i], entries[j]
+		if (a.Kind == "directory") != (b.Kind == "directory") {
+			return a.Kind == "directory"
+		}
+		x, y := strings.ToLower(a.Name), strings.ToLower(b.Name)
+		if x != y {
+			return x < y
+		}
+		return a.Name < b.Name
+	})
+	return struct {
+		Entries []Entry `json:"entries"`
+	}{entries}, nil
+}
+
+func read(root *os.Root, name string, offset int64, count int) (any, error) {
+	info, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, errInvalidPath
+	}
+	file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err = file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if info.IsDir() {
+		return nil, syscall.EISDIR
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errInvalidPath
+	}
+	result := ReadResult{Metadata: metadata(info), Offset: offset}
+	data := make([]byte, count)
+	n, err := file.ReadAt(data, offset)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	data = data[:n]
+	current, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) || int64(n) != min(int64(count), max(int64(0), current.Size()-offset)) {
+		return nil, errors.New("file changed during read")
+	}
+	result.HasMore = offset < info.Size() && int64(n) < info.Size()-offset
+	if result.HasMore && !utf8.Valid(data) {
+		for trim := 1; trim <= 3 && trim <= len(data); trim++ {
+			prefix, suffix := data[:len(data)-trim], data[len(data)-trim:]
+			if utf8.Valid(prefix) && !utf8.FullRune(suffix) {
+				if len(prefix) == 0 {
+					return nil, errUnsupportedEncoding
+				}
+				data = prefix
+				break
+			}
+		}
+	}
+	result.IsBinary = !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0
+	if !result.IsBinary {
+		text := string(data)
+		result.Text = &text
+	}
+	return result, nil
+}
+
+func errorCode(err error) string {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return "not_found"
+	case errors.Is(err, os.ErrPermission):
+		return "permission_denied"
+	case errors.Is(err, syscall.ENOTDIR):
+		return "not_directory"
+	case errors.Is(err, syscall.EISDIR):
+		return "is_directory"
+	case errors.Is(err, errTooLarge):
+		return "too_large"
+	case errors.Is(err, errInvalidPath), errors.Is(err, syscall.ELOOP), errors.Is(err, syscall.EXDEV):
+		return "invalid_path"
+	}
+	if errors.Is(err, errUnsupportedEncoding) {
+		return "unsupported_encoding"
+	}
+	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+		if cause.Error() == "path escapes from parent" {
+			return "invalid_path"
+		}
+	}
+	return "internal_error"
+}
