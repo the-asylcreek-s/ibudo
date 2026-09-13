@@ -191,10 +191,6 @@ func testCanonicalNvimPlugin(t *testing.T, terminalUI bool) {
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %s %v", output, err)
 	}
-	runtimePath, err := remotetool.Install(home)
-	if err != nil {
-		t.Fatal(err)
-	}
 	input, writer := io.Pipe()
 	output, reader := io.Pipe()
 	defer writer.Close()
@@ -233,7 +229,7 @@ func testCanonicalNvimPlugin(t *testing.T, terminalUI bool) {
 		nvim = exec.Command("python3", "-c", "import pty,sys; pty.spawn(sys.argv[1:])", "nvim", "--clean", "--cmd", "lua vim.opt.rtp:append(vim.env.IBUDO_TEST_PLUGIN)")
 	}
 
-	nvim.Env = append(os.Environ(), "HOME="+home, "IBUDO_REMOTE_TOOL_HELPER="+binary, "IBUDO_REMOTE_TOOL_CHANNEL=", "IBUDO_REMOTE_TOOL_CHANNEL_FILE="+channelFile, "IBUDO_REMOTE_TOOL_RUNTIME="+runtimePath, "IBUDO_TEST_PLUGIN="+plugin, "TERM=xterm-256color", "IBUDO_SOCKET_PATH=/invalid-local-socket", "TMUX_PANE=")
+	nvim.Env = append(os.Environ(), "HOME="+home, "IBUDO_REMOTE_TOOL_HELPER="+binary, "IBUDO_REMOTE_TOOL_CHANNEL=", "IBUDO_REMOTE_TOOL_CHANNEL_FILE="+channelFile, "IBUDO_TEST_PLUGIN="+plugin, "TERM=xterm-256color", "IBUDO_SOCKET_PATH=/invalid-local-socket", "TMUX_PANE=")
 	stdin, _ := nvim.StdinPipe()
 	if err := nvim.Start(); err != nil {
 		t.Fatal(err)

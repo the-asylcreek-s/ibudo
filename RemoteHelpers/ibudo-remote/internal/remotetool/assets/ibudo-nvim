@@ -1,5 +1,0 @@
-#!/bin/sh
-if [ -n "${IBUDO_REMOTE_TOOL_HELPER-}" ] && [ -n "${IBUDO_REMOTE_TOOL_RUNTIME-}" ] && { [ -n "${IBUDO_REMOTE_TOOL_CHANNEL-}" ] || [ -n "${IBUDO_REMOTE_TOOL_CHANNEL_FILE-}" ]; }; then
-  exec nvim --cmd "lua pcall(function() dofile(vim.env.IBUDO_REMOTE_TOOL_RUNTIME .. '/ibudo.lua').setup() end)" "$@"
-fi
-exec nvim "$@"

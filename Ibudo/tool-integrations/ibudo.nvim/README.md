@@ -9,9 +9,8 @@ vim.opt.runtimepath:append("/path/to/ibudo.nvim")
 require("ibudo").setup()
 ```
 
-The helper only reads bounded `IBUDO_*` environment variables from the current
-process. It does not mutate Neovim config, shell config, package-manager config,
-dotfiles, or generated files.
+The helper does not mutate Neovim config, shell config, package-manager config,
+or dotfiles.
 
 ## Behavior
 
@@ -38,6 +37,24 @@ Registered helper capabilities:
 The `IbudoOpen*` commands ask Ibudo to open files in the owning app context. If
 the endpoint is unavailable or rejects the request, they fall back to native
 Neovim editing.
+
+## Remote sessions
+
+Install this same plugin on the remote host and launch ordinary `nvim`. The
+plugin sends remote context through `ibudo-remote` when the remote shell provides
+its helper path. Inside tmux, it can also discover `~/.ibudo/tool-helper` and probe the live client
+route. A remote route takes precedence over inherited local endpoint variables;
+a confirmed local client keeps the local lifecycle. No Neovim launcher wrapper
+is required.
+
+The helper resolves the current tmux pane to a unique live owning client for
+each report. Missing or ambiguous ownership leaves remote context unavailable
+until a unique route exists. A shared tmux session's inherited channel does not
+choose the owner.
+
+Remote mode reports files, buffers, and cwd and exposes Neovim's RPC endpoint for
+Ibudo's file-open actions. The local `IbudoOpen*` commands described above are not
+installed in remote mode.
 
 ## Navigation Ownership
 

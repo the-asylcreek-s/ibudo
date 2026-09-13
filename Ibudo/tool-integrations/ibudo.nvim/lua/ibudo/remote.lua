@@ -1,0 +1,217 @@
+local M = {}
+local uv = vim.uv or vim.loop
+local active
+
+function M.helper()
+  local helper = vim.env.IBUDO_REMOTE_TOOL_HELPER
+  if vim.env.TMUX and vim.env.TMUX_PANE then
+    local current_helper = vim.fn.expand("~/.ibudo/tool-helper")
+    if vim.fn.executable(current_helper) == 1 then
+      helper = current_helper
+    end
+    if helper and helper ~= "" and vim.fn.executable(helper) == 1 then
+      local probe = vim.system({ helper, "internal-tool-route" }, { text = true }):wait(2000)
+      if probe.code ~= 4 then
+        return helper
+      end
+    end
+    return nil
+  end
+  if helper and helper ~= "" then
+    return helper
+  end
+end
+
+local function absolute_path(value)
+  return type(value) == "string" and #value > 1 and value:sub(1, 1) == "/" and not value:find("[%z\r\n]")
+end
+
+local function foreground_process()
+  local candidate
+  for _, ui in ipairs(vim.api.nvim_list_uis()) do
+    local info = vim.api.nvim_get_chan_info(ui.chan)
+    local client = info.client
+    if
+      ui.stdin_tty
+      and ui.stdout_tty
+      and info.stream == "stdio"
+      and client
+      and client.name == "nvim-tui"
+      and client.type == "ui"
+    then
+      local pid = client.attributes and client.attributes.pid
+      if type(pid) == "number" and pid > 0 then
+        if candidate then
+          return 0
+        end
+        candidate = pid
+      end
+    end
+  end
+  return candidate or 0
+end
+
+local function context(session)
+  local buffers = {}
+  for _, buffer in ipairs(vim.api.nvim_list_bufs()) do
+    local name = vim.api.nvim_buf_get_name(buffer)
+    if #buffers < 16 and vim.bo[buffer].buftype == "" and absolute_path(name) then
+      buffers[#buffers + 1] = name
+    end
+  end
+  local current = vim.api.nvim_buf_get_name(0)
+  if vim.bo.buftype ~= "" or not absolute_path(current) then
+    current = nil
+  end
+  local request = {
+    method = "tool.register",
+    address = { toolKind = "nvim", toolInstanceID = session.instance, toolGeneration = session.generation },
+    rpcPath = session.rpc_path,
+    processID = vim.fn.getpid(),
+    foregroundProcessID = foreground_process(),
+    tmuxPaneID = vim.env.TMUX_PANE,
+    cwd = vim.fn.getcwd(),
+    buffers = buffers,
+    currentFile = current,
+  }
+  local registration = session.registration
+  if registration then
+    session.sequence = session.sequence + 1
+    request.method = "tool.context.update"
+    request.rpcPath, request.processID, request.tmuxPaneID = nil, nil, nil
+    request.address = registration.address
+    request.registrationID = registration.registrationID
+    request.registrationGeneration = registration.registrationGeneration
+    request.capabilityID = registration.capabilityID
+    request.sequence = session.sequence
+  end
+  return request
+end
+
+local function reset_registration(session)
+  session.registration = nil
+  session.generation = session.generation + 1
+  session.sequence = 0
+end
+
+local function report(session)
+  if active ~= session or session.job then
+    return
+  end
+  local request = context(session)
+  local output = {}
+  local job = vim.fn.jobstart({ session.helper, "internal-tool-report" }, {
+    stdout_buffered = true,
+    on_stdout = function(_, lines)
+      output = lines
+    end,
+    on_exit = function(_, code)
+      vim.schedule(function()
+        if active ~= session then
+          return
+        end
+        session.job = nil
+        if code ~= 0 then
+          reset_registration(session)
+          return
+        end
+        if not session.registration then
+          local ok, value = pcall(vim.json.decode, table.concat(output, "\n"))
+          if ok and type(value) == "table" and value.registrationID then
+            session.registration = value
+          else
+            reset_registration(session)
+          end
+        end
+      end)
+    end,
+  })
+  if job <= 0 then
+    return
+  end
+  session.job = job
+  vim.fn.chansend(job, vim.json.encode(request))
+  vim.fn.chanclose(job, "stdin")
+end
+
+function M.setup(helper)
+  if active then
+    return
+  end
+  local rpc_path = vim.v.servername
+  if rpc_path == "" then
+    rpc_path = vim.fn.serverstart()
+  end
+  local session = {
+    helper = helper,
+    rpc_path = rpc_path,
+    instance = tostring(vim.fn.getpid()) .. "-" .. tostring(uv.hrtime()),
+    generation = 1,
+    sequence = 0,
+    timer = uv.new_timer(),
+    augroup = vim.api.nvim_create_augroup("IbudoRemoteNvim", { clear = true }),
+  }
+  active = session
+  session.timer:start(
+    0,
+    5000,
+    vim.schedule_wrap(function()
+      report(session)
+    end)
+  )
+  vim.api.nvim_create_autocmd({ "DirChanged", "BufEnter", "BufFilePost", "BufWritePost" }, {
+    group = session.augroup,
+    callback = function()
+      report(session)
+    end,
+  })
+  vim.api.nvim_create_autocmd("VimLeavePre", {
+    group = session.augroup,
+    once = true,
+    callback = function()
+      require("ibudo").unload()
+    end,
+  })
+end
+
+function M.unload()
+  local session = active
+  if not session then
+    return
+  end
+  session.timer:stop()
+  session.timer:close()
+  vim.api.nvim_del_augroup_by_id(session.augroup)
+  if session.job then
+    vim.wait(2000, function()
+      return session.job == nil
+    end, 10)
+  end
+  active = nil
+  if session.job then
+    vim.fn.jobstop(session.job)
+  end
+  local registration = session.registration
+  if not registration then
+    return
+  end
+  local request = {
+    method = "tool.unregister",
+    address = registration.address,
+    registrationID = registration.registrationID,
+    registrationGeneration = registration.registrationGeneration,
+    capabilityID = registration.capabilityID,
+    sequence = session.sequence + 1,
+  }
+  local job = vim.fn.jobstart({ session.helper, "internal-tool-report" }, { stdout_buffered = true })
+  if job <= 0 then
+    return
+  end
+  vim.fn.chansend(job, vim.json.encode(request))
+  vim.fn.chanclose(job, "stdin")
+  if vim.fn.jobwait({ job }, 2000)[1] == -1 then
+    vim.fn.jobstop(job)
+  end
+end
+
+return M

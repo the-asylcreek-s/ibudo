@@ -3,17 +3,19 @@ package remotetool
 import (
 	"bufio"
 	"encoding/base64"
+	"encoding/json"
 	"ibudo-remote/internal/ingress"
 	"ibudo-remote/internal/remotecwd"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestTmuxRapidReattachKeepsOneMonitorRegistration(t *testing.T) {
+func TestNativeTmuxHooksRegisterDeduplicateDetachAndReattach(t *testing.T) {
 	for _, name := range []string{"tmux", "python3", "bash"} {
 		if _, err := exec.LookPath(name); err != nil {
 			t.Skip(name + " unavailable")
@@ -60,7 +62,9 @@ func TestTmuxRapidReattachKeepsOneMonitorRegistration(t *testing.T) {
 	socket := filepath.Join(base, "tmux.sock")
 	native := func(args ...string) string {
 		t.Helper()
-		out, err := exec.Command("tmux", append([]string{"-S", socket}, args...)...).CombinedOutput()
+		cmd := exec.Command("tmux", append([]string{"-S", socket}, args...)...)
+		cmd.Env = append(os.Environ(), "HOME="+home)
+		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("tmux %s %v", out, err)
 		}
@@ -69,14 +73,14 @@ func TestTmuxRapidReattachKeepsOneMonitorRegistration(t *testing.T) {
 	native("-f", "/dev/null", "new-session", "-d", "-s", "main", "sleep 60")
 	defer exec.Command("tmux", "-S", socket, "kill-server").Run()
 	shell := exec.Command("python3", "-c", "import pty,sys; pty.spawn(sys.argv[1:])", "bash", "--noprofile", "--norc")
-	shell.Env = append(os.Environ(), "TERM=xterm-256color")
+	shell.Env = append(os.Environ(), "TERM=xterm-256color", "HOME="+home, "IBUDO_REMOTE_TOOL_CHANNEL="+derived)
 	input, _ := shell.StdinPipe()
 	if err := shell.Start(); err != nil {
 		t.Fatal(err)
 	}
 	defer func() { input.Write([]byte("\x03exit\r")); input.Close(); shell.Process.Kill(); shell.Wait() }()
 	attach := func() string {
-		input.Write([]byte("tmux -S " + socket + " attach-session -t main\r"))
+		input.Write([]byte(helper + " internal-publish-tool-route \"$(tty)\" $$; tmux -S " + socket + " attach-session -t main\r"))
 		for i := 0; i < 100; i++ {
 			clients := native("list-clients", "-F", "#{client_tty}")
 			if clients != "" {
@@ -87,41 +91,144 @@ func TestTmuxRapidReattachKeepsOneMonitorRegistration(t *testing.T) {
 		t.Fatal("client missing")
 		return ""
 	}
+	plugin, _ := filepath.Abs("../../../../Ibudo/tool-integrations/ibudo-tmux/ibudo.tmux")
+	native("run-shell", plugin)
 	tty := attach()
-	startMonitor := func() *exec.Cmd {
-		cmd := exec.Command(helper, "internal-tmux-monitor", tty)
-		cmd.Env = append(os.Environ(), "HOME="+home, "IBUDO_REMOTE_TOOL_CHANNEL="+derived, "TMUX="+socket+",0,0")
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
-		return cmd
-	}
-	startMonitor()
 	for i := 0; i < 100 && len(s.Current().Registrations) == 0; i++ {
 		time.Sleep(20 * time.Millisecond)
 	}
 	if count := len(s.Current().Registrations); count != 1 {
+		pid, e := tmuxClientPID(socket, tty)
+		value, re := channelForTTY(home, tty, pid)
+		t.Logf("route pid=%d err=%v channel=%t err=%v", pid, e, value != "", re)
+		for _, path := range []string{filepath.Join(home, ".ibudo"), routeDirectory(home), routePath(home, tty)} {
+			info, err := os.Lstat(path)
+			t.Logf("route file %s %v %v", path, info, err)
+		}
+		data, _ := os.ReadFile(routePath(home, tty))
+		var route ttyRoute
+		json.Unmarshal(data, &route)
+		start, se := processStart(route.ShellPID)
+		t.Logf("shell=%d start=%q saved=%q err=%v ancestor=%v", route.ShellPID, start, route.ShellStart, se, processDescendsFrom(pid, route.ShellPID))
 		t.Fatalf("initial registrations %d", count)
 	}
 	initialID := s.Current().Registrations[0].RegistrationID
+	for i := 0; i < 4; i++ {
+		native("run-shell", plugin+" __remote")
+	}
+	time.Sleep(300 * time.Millisecond)
+	if current := s.Current().Registrations; len(current) != 1 || current[0].RegistrationID != initialID {
+		t.Fatal("duplicate hooks replaced registration")
+	}
 	native("detach-client", "-t", tty)
+	for i := 0; i < 100 && len(s.Current().Registrations) != 0; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(s.Current().Registrations) != 0 {
+		t.Fatal("detached registration retained")
+	}
 	if next := attach(); next != tty {
 		t.Fatalf("tty changed %s %s", tty, next)
 	}
-	duplicate := startMonitor()
-	duplicateDone := make(chan error, 1)
-	go func() { duplicateDone <- duplicate.Wait() }()
-	select {
-	case err := <-duplicateDone:
-		if err != nil {
-			t.Fatal(err)
+	for i := 0; i < 100 && len(s.Current().Registrations) == 0; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	current := s.Current().Registrations
+	if len(current) != 1 || current[0].RegistrationID == initialID {
+		t.Fatal("reattach did not obtain fresh registration")
+	}
+	if _, err := exec.LookPath("nvim"); err != nil {
+		t.Skip("nvim unavailable")
+	}
+	nvimPlugin, _ := filepath.Abs("../../../../Ibudo/tool-integrations/ibudo.nvim")
+	config := filepath.Join(home, "init.lua")
+	os.WriteFile(config, []byte("vim.opt.rtp:prepend("+strconv.Quote(nvimPlugin)+"); vim.fn.bufadd('/'); require('ibudo').setup()"), 0600)
+	file := filepath.Join(home, "sample.txt")
+	os.WriteFile(file, []byte("sample"), 0600)
+	native("set-environment", "-g", "IBUDO_REMOTE_TOOL_HELPER", "/usr/bin/false")
+	native("set-environment", "-g", "IBUDO_REMOTE_TOOL_CHANNEL", "stale-inherited-channel")
+	native("set-environment", "-g", "IBUDO_SOCKET_PATH", "/stale-local.sock")
+	native("new-session", "-d", "-s", "editor", "nvim -u "+config+" "+file)
+	editorPane := native("display-message", "-p", "-t", "editor", "#{pane_id}")
+	if _, err := tmuxPaneChannel(home, socket, editorPane); err == nil {
+		t.Fatal("unattached pane obtained channel")
+	}
+	native("switch-client", "-c", tty, "-t", "editor")
+	t.Setenv("HOME", home)
+	t.Setenv("TMUX", socket+",0,0")
+	t.Setenv("TMUX_PANE", editorPane)
+	t.Setenv("IBUDO_REMOTE_TOOL_CHANNEL", "stale-inherited-channel")
+	if got, err := ChannelFromEnvironment(home); err != nil || got != derived {
+		t.Fatalf("live owner did not replace inherited channel: %v", err)
+	}
+	for i := 0; i < 350 && len(s.Current().Registrations) < 2; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(s.Current().Registrations) != 2 {
+		t.Fatalf("native nvim did not register: %s", native("capture-pane", "-p", "-t", "editor"))
+	}
+	native("send-keys", "-t", "editor", ":lua require('ibudo').unload(); require('ibudo').setup()", "Enter")
+	time.Sleep(1500 * time.Millisecond)
+	count := 0
+	for _, entry := range s.Current().Registrations {
+		if entry.Address.ToolKind == "nvim" {
+			count++
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("duplicate monitor kept polling")
 	}
-	snapshot := s.Current()
-	if len(snapshot.Registrations) != 1 || !snapshot.Registrations[0].IsCurrent || snapshot.Registrations[0].RegistrationID != initialID {
-		t.Fatalf("reattach replaced or duplicated current provider: count=%d", len(snapshot.Registrations))
+	if count != 1 {
+		t.Fatalf("reload editor registrations=%d", count)
 	}
+	originalPath := os.Getenv("PATH")
+	t.Setenv("PATH", "/usr/bin:/bin")
+	for _, entry := range s.Current().Registrations {
+		if entry.Address.ToolKind == "nvim" {
+			if entry.CurrentFile == nil {
+				t.Fatal("editor missing current file")
+			}
+			if err := s.Action(Request{Method: "tool.nvim.open", Address: entry.Address, RegistrationID: entry.RegistrationID, RegistrationGeneration: entry.RegistrationGeneration, CapabilityID: entry.CapabilityID, AbsoluteRemotePath: *entry.CurrentFile}); err != nil {
+				t.Fatalf("unique owner action rejected: %v", err)
+			}
+		}
+	}
+	t.Setenv("PATH", originalPath)
+	second := exec.Command("python3", "-c", "import pty,sys; pty.spawn(sys.argv[1:])", "bash", "--noprofile", "--norc")
+	second.Env = append(os.Environ(), "HOME="+home, "TERM=xterm-256color", "TMUX=", "TMUX_PANE=", "IBUDO_REMOTE_TOOL_CHANNEL="+derived)
+	secondInput, _ := second.StdinPipe()
+	if err := second.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { secondInput.Close(); second.Process.Kill(); second.Wait() }()
+	secondInput.Write([]byte(helper + " internal-publish-tool-route \"$(tty)\" $$; tmux -S " + socket + " attach-session -t editor\r"))
+	for i := 0; i < 100; i++ {
+		if len(strings.Fields(native("list-clients", "-F", "#{client_tty}"))) == 2 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, err := ChannelFromEnvironment(home); err == nil {
+		t.Fatal("ambiguous clients obtained inherited channel")
+	}
+	for _, entry := range s.Current().Registrations {
+		if entry.Address.ToolKind == "nvim" {
+			if entry.CurrentFile == nil {
+				t.Fatal("editor missing current file")
+			}
+			err := s.Action(Request{Method: "tool.nvim.open", Address: entry.Address, RegistrationID: entry.RegistrationID, RegistrationGeneration: entry.RegistrationGeneration, CapabilityID: entry.CapabilityID, AbsoluteRemotePath: *entry.CurrentFile})
+			if err == nil {
+				t.Fatal("ambiguous owner executed editor action before lease expired")
+			}
+		}
+	}
+
+	native("detach-client", "-t", tty)
+	for i := 0; i < 100; i++ {
+		if len(strings.Fields(native("list-clients", "-F", "#{client_tty}"))) == 1 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got, err := ChannelFromEnvironment(home); err != nil || got != derived {
+		t.Fatalf("remaining client did not own pane: %v", err)
+	}
+
 }

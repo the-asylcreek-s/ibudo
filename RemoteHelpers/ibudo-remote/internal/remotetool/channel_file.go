@@ -7,9 +7,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 func ChannelFromEnvironment(home string) (string, error) {
+	if tmux := os.Getenv("TMUX"); tmux != "" {
+		return tmuxPaneChannel(home, strings.Split(tmux, ",")[0], os.Getenv("TMUX_PANE"))
+	}
 	value := os.Getenv("IBUDO_REMOTE_TOOL_CHANNEL")
 	if value != "" {
 		if _, err := remotecwd.ParseChannel(value); err != nil {

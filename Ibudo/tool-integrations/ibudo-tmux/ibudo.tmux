@@ -3,6 +3,29 @@
 set -eu
 
 plugin_root="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+
+remote_clients() {
+  helper="$HOME/.ibudo/tool-helper"
+  [ -x "$helper" ] || return 0
+  ruby -e '
+    root = File.lstat(File.join(Dir.home, ".ibudo"))
+    target = File.stat(ARGV[0])
+    exit 1 unless root.directory? && root.uid == Process.uid && root.mode & 077 == 0
+    exit 1 unless target.file? && target.uid == Process.uid && target.mode & 022 == 0
+  ' "$helper" >/dev/null 2>&1 || return 0
+  socket="${IBUDO_TMUX_SOCKET_PATH:-}"
+  [ -n "$socket" ] || socket="$(tmux display-message -p '#{socket_path}' 2>/dev/null)"
+  tmux -S "$socket" list-clients -f '#{==:#{client_control_mode},0}' -F '#{client_tty}' 2>/dev/null |
+  while IFS= read -r client; do
+    [ -n "$client" ] || continue
+    "$helper" internal-tmux-monitor "$socket" "$client" >/dev/null 2>&1 &
+  done
+}
+
+if [ "${1:-}" = __remote ]; then
+  remote_clients
+  exit 0
+fi
 mapping_lock=""
 mapping_lock_acquiring=0
 mapping_lock_signal_status=""
@@ -918,6 +941,7 @@ case "${1:-load}" in
     if probe_surface; then
       activate_runtime || exit 0
       if install_hooks; then
+        remote_clients >/dev/null 2>&1 || true
         auto_bootstrap_attached_clients
         resume_retained_clients
         option_set "@ibudo-tmux-diagnostic" "supported"

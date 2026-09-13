@@ -3,11 +3,17 @@ package remotetool
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -21,7 +27,11 @@ func (b *boundedOutput) Write(p []byte) (int, error) {
 	return b.Buffer.Write(p)
 }
 func tmuxOutput(args ...string) (string, error) {
-	return commandOutput("tmux", append([]string{"-u"}, args...)...)
+	executable, err := tmuxExecutable(exec.LookPath)
+	if err != nil {
+		return "", err
+	}
+	return commandOutput(executable, append([]string{"-u"}, args...)...)
 }
 func commandOutput(binary string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -35,19 +45,80 @@ func commandOutput(binary string, args ...string) (string, error) {
 	}
 	return strings.TrimSuffix(output.String(), "\n"), nil
 }
-func MonitorTmux(home, channel, client string) error {
-	if !validPath(client) {
+func MonitorTmux(home, socket, client string) error {
+	if !validPath(socket) || !validPath(client) || !ownedSocket(socket) {
 		return errors.New("tmux_unavailable")
 	}
+	pid, err := tmuxClientPID(socket, client)
+	if err != nil {
+		return err
+	}
+	start, err := processStart(pid)
+	if err != nil {
+		return err
+	}
+	channel, err := channelForTTY(home, client, pid)
+	if err != nil {
+		return err
+	}
+	key := sha256.Sum256([]byte(socket + "\x00" + client))
+	lock, err := os.OpenFile(filepath.Join(routeDirectory(home), fmt.Sprintf("monitor-%x", key)), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	identity := strconv.Itoa(pid) + "\x00" + start + "\x00" + channel
+	for attempt := 0; ; attempt++ {
+		if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+			break
+		}
+		data, _ := os.ReadFile(lock.Name())
+		if string(data) == identity || attempt >= 20 {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if err := lock.Truncate(0); err != nil {
+		return err
+	}
+	if _, err := lock.WriteString(identity); err != nil {
+		return err
+	}
+	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 	instance := token()
-	generation := uint64(1)
-	sequence := uint64(0)
+	generation, sequence := uint64(1), uint64(0)
 	var registration *Registration
+	defer func() {
+		if registration != nil {
+			_, _ = Send(home, channel, Request{Method: "tool.unregister", Address: registration.Address, RegistrationID: registration.RegistrationID, RegistrationGeneration: registration.RegistrationGeneration, CapabilityID: registration.CapabilityID, Sequence: sequence + 1})
+		}
+	}()
+	var previous []byte
+	lastReport := time.Time{}
 	failures := 0
 	for failures < 12 {
-		r, err := tmuxContext(client)
+		currentPID, err := tmuxClientPID(socket, client)
+		if err != nil || currentPID != pid {
+			return nil
+		}
+		currentStart, err := processStart(pid)
+		if err != nil || currentStart != start {
+			return nil
+		}
+		state, _ := tmuxOutput("-S", socket, "show-options", "-gqv", "@ibudo-tmux-runtime-state")
+		if state == "inactive" {
+			return nil
+		}
+		currentChannel, err := channelForTTY(home, client, pid)
+		if err != nil || currentChannel != channel {
+			return nil
+		}
+		r, err := tmuxContextAt(socket, client)
 		if err != nil {
-			failures++
+			return nil
+		}
+		contextBytes, _ := json.Marshal(r)
+		if registration != nil && bytes.Equal(previous, contextBytes) && time.Since(lastReport) < 5*time.Second {
 			time.Sleep(time.Second)
 			continue
 		}
@@ -65,9 +136,6 @@ func MonitorTmux(home, channel, client string) error {
 			r.ClientID = ""
 		}
 		data, err := Send(home, channel, r)
-		if errors.Is(err, ErrDuplicateOwner) {
-			return nil
-		}
 		if err != nil {
 			registration = nil
 			generation++
@@ -75,6 +143,8 @@ func MonitorTmux(home, channel, client string) error {
 			failures++
 		} else {
 			failures = 0
+			previous = contextBytes
+			lastReport = time.Now()
 			if registration == nil {
 				var value Registration
 				if json.Unmarshal(data, &value) != nil || value.RegistrationID == "" {
@@ -83,13 +153,43 @@ func MonitorTmux(home, channel, client string) error {
 				registration = &value
 			}
 		}
-		time.Sleep(5 * time.Second)
+		time.Sleep(time.Second)
 	}
 	return nil
 }
+func tmuxClientPID(socket, client string) (int, error) {
+	rows, err := tmuxOutput("-S", socket, "list-clients", "-F", "#{client_tty}\t#{client_pid}\t#{client_control_mode}")
+	if err != nil {
+		return 0, err
+	}
+	pid := 0
+	for _, row := range strings.Split(rows, "\n") {
+		fields := strings.Split(row, "\t")
+		if len(fields) != 3 || fields[0] != client || fields[2] != "0" {
+			continue
+		}
+		if pid != 0 {
+			return 0, errors.New("tmux_unavailable")
+		}
+		pid, err = strconv.Atoi(fields[1])
+		if err != nil {
+			return 0, err
+		}
+	}
+	if pid <= 1 {
+		return 0, errors.New("tmux_unavailable")
+	}
+	return pid, nil
+}
 func tmuxContext(client string) (Request, error) {
 	socket, err := tmuxOutput("display-message", "-p", "#{socket_path}")
-	if err != nil || !validPath(socket) {
+	if err != nil {
+		return Request{}, err
+	}
+	return tmuxContextAt(socket, client)
+}
+func tmuxContextAt(socket, client string) (Request, error) {
+	if !validPath(socket) {
 		return Request{}, errors.New("tmux_unavailable")
 	}
 	active, err := tmuxOutput("-S", socket, "list-clients", "-F", tmuxClientFormat)
