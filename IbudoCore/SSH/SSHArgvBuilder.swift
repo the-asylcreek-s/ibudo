@@ -71,7 +71,6 @@ public struct SSHArgvBuilder: Sendable, Equatable {
       arguments.append(contentsOf: ["-o", "SendEnv=LC_CTYPE"])
     }
     appendSupportedOptions(snapshot.supportedOptions, to: &arguments)
-    arguments.append(contentsOf: ["-o", "SendEnv=\(SSHRemoteCWDChannel.environmentName)"])
     arguments.append(snapshot.address)
     return SSHInvocation(executable: executablePath, arguments: arguments)
   }
@@ -83,8 +82,9 @@ public struct SSHArgvBuilder: Sendable, Equatable {
     if let addKeysToAgent = options.addKeysToAgent {
       arguments.append(contentsOf: ["-o", "AddKeysToAgent=\(addKeysToAgent.rawValue)"])
     }
-    if !options.setEnv.isEmpty {
-      let assignments = options.setEnv.map { assignment in
+    let setEnv = options.setEnv.filter { $0.name != SSHRemoteCWDChannel.environmentName }
+    if !setEnv.isEmpty {
+      let assignments = setEnv.map { assignment in
         let value = "\(assignment.name)=\(assignment.value)"
           .replacingOccurrences(of: "\\", with: "\\\\")
           .replacingOccurrences(of: "\"", with: "\\\"")

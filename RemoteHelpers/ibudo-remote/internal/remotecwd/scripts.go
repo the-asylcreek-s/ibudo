@@ -16,6 +16,7 @@ func RenderScript(shell Shell, reporterPath string) ([]byte, error) {
 	}
 	quoted := shellQuote(reporterPath)
 	common := fmt.Sprintf(`
+case $- in *x*) set +x; __ibudo_remote_cwd_activation_xtrace=1 ;; *) __ibudo_remote_cwd_activation_xtrace= ;; esac
 if [ -n "${IBUDO_REMOTE_CWD_CHANNEL-}" ]; then
   case $- in
     *a*) set +a; __ibudo_remote_cwd_activation_allexport=1 ;;
@@ -73,6 +74,7 @@ if [ -n "${IBUDO_REMOTE_CWD_CHANNEL-}" ]; then
     unset __ibudo_remote_cwd_retry_monitor
   }
   __ibudo_remote_cwd_report() {
+    case $- in *x*) set +x; __ibudo_remote_cwd_report_xtrace=1 ;; *) __ibudo_remote_cwd_report_xtrace= ;; esac
     if [ "${1-}" != "__ibudo_retry" ]; then
       __ibudo_remote_cwd_stop_retry
     fi
@@ -114,6 +116,7 @@ if [ -n "${IBUDO_REMOTE_CWD_CHANNEL-}" ]; then
     unset __ibudo_remote_cwd_report_allexport
     if [ -n "${__ibudo_remote_cwd_status-}" ]; then
       if [ "${1-}" = "__ibudo_retry" ]; then
+        if [ -n "$__ibudo_remote_cwd_report_xtrace" ]; then unset __ibudo_remote_cwd_report_xtrace; set -x; fi
         return "$__ibudo_remote_cwd_status"
       fi
       unset __ibudo_remote_cwd_status
@@ -121,6 +124,7 @@ if [ -n "${IBUDO_REMOTE_CWD_CHANNEL-}" ]; then
         __ibudo_remote_cwd_start_retry
       fi
     fi
+    if [ -n "$__ibudo_remote_cwd_report_xtrace" ]; then unset __ibudo_remote_cwd_report_xtrace; set -x; else unset __ibudo_remote_cwd_report_xtrace; fi
     return 0
   }
 `, quoted, shellQuote(string(shell)))
@@ -153,7 +157,9 @@ fi
 	default:
 		return nil, errors.New("unsupported shell")
 	}
-	return []byte(common + composition), nil
+	return []byte(common + composition + `
+if [ -n "$__ibudo_remote_cwd_activation_xtrace" ]; then unset __ibudo_remote_cwd_activation_xtrace; set -x; else unset __ibudo_remote_cwd_activation_xtrace; fi
+`), nil
 }
 
 func validReporterPath(path string) bool {

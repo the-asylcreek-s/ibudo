@@ -1,0 +1,97 @@
+package remotecwd
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+)
+
+func RenderSession(reporter string) ([]byte, error) {
+	if !validReporterPath(reporter) {
+		return nil, errors.New("invalid reporter path")
+	}
+	bashHook, _ := RenderScript(Bash, reporter)
+	zshHook, _ := RenderScript(Zsh, reporter)
+	activation := fmt.Sprintf(`
+case $- in *x*) set +x; __ibudo_session_x=1 ;; *) __ibudo_session_x= ;; esac
+case $- in *a*) set +a; __ibudo_session_a=1 ;; *) __ibudo_session_a= ;; esac
+typeset +x IBUDO_REMOTE_CWD_CHANNEL __ibudo_session_x __ibudo_session_a 2>/dev/null
+IBUDO_REMOTE_CWD_CHANNEL=$(env -i HOME="$HOME" PATH=/usr/bin:/bin %s internal-cwd-claim "$IBUDO_SESSION_LOCATOR" "$IBUDO_SESSION_DEADLINE" 2>/dev/null) || IBUDO_REMOTE_CWD_CHANNEL=
+unset IBUDO_SESSION_LOCATOR IBUDO_SESSION_DEADLINE
+`, shellQuote(reporter))
+	finish := `
+unset IBUDO_REMOTE_CWD_CHANNEL
+if [ -n "$__ibudo_session_a" ]; then set -a; fi
+unset __ibudo_session_a
+if [ -n "$__ibudo_session_x" ]; then unset __ibudo_session_x; set -x; else unset __ibudo_session_x; fi
+`
+	bash := `
+[ ! -r /etc/profile ] || . /etc/profile
+for __ibudo_profile in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+ if [ -r "$__ibudo_profile" ]; then . "$__ibudo_profile"; break; fi
+done
+unset __ibudo_profile
+` + activation + string(bashHook) + finish
+	zshenv := `
+if [ "$IBUDO_SESSION_ZDOTDIR_SET" = 1 ]; then ZDOTDIR=$IBUDO_SESSION_USER_ZDOTDIR; else unset ZDOTDIR; fi
+[ ! -r "${ZDOTDIR-$HOME}/.zshenv" ] || . "${ZDOTDIR-$HOME}/.zshenv"
+IBUDO_SESSION_ZDOTDIR_SET=${ZDOTDIR+1}
+IBUDO_SESSION_USER_ZDOTDIR=${ZDOTDIR-}
+ZDOTDIR=$IBUDO_SESSION_DIRECTORY
+`
+	zshStage := func(name string, final bool) string {
+		body := `if [ "$IBUDO_SESSION_ZDOTDIR_SET" = 1 ]; then ZDOTDIR=$IBUDO_SESSION_USER_ZDOTDIR; else unset ZDOTDIR; fi
+[ ! -r "${ZDOTDIR-$HOME}/` + name + `" ] || . "${ZDOTDIR-$HOME}/` + name + `"
+`
+		if final {
+			return body + `unset IBUDO_SESSION_ZDOTDIR_SET IBUDO_SESSION_USER_ZDOTDIR IBUDO_SESSION_DIRECTORY
+` + activation + string(zshHook) + finish
+		}
+		return body + `IBUDO_SESSION_ZDOTDIR_SET=${ZDOTDIR+1}
+IBUDO_SESSION_USER_ZDOTDIR=${ZDOTDIR-}
+ZDOTDIR=$IBUDO_SESSION_DIRECTORY
+`
+	}
+	var script strings.Builder
+	script.WriteString(`IBUDO_SESSION_BOOTSTRAP_VERSION=2
+set -f
+unset IBUDO_REMOTE_CWD_CHANNEL
+case ${SHELL-} in */bash) kind=bash ;; */zsh) kind=zsh ;; *) exec "${SHELL:-/bin/sh}" -l ;; esac
+session_now=$(date +%s) || exec "$SHELL" -l
+session_deadline=${2-$((session_now + 30))}
+case $session_deadline in ''|*[!0-9]*) exec "$SHELL" -l ;; esac
+if [ "${#session_deadline}" -gt 10 ] || [ "$session_deadline" -le "$session_now" ]; then exec "$SHELL" -l; fi
+if [ "$session_deadline" -gt "$((session_now + 30))" ]; then session_deadline=$((session_now + 30)); fi
+session_umask=$(umask)
+umask 077
+integration="$HOME/.ibudo/shell-integration"
+[ -d "$integration" ] && [ ! -L "$integration" ] || { umask "$session_umask"; exec "$SHELL" -l; }
+uid=$(id -u) || { umask "$session_umask"; exec "$SHELL" -l; }
+[ "$(find "$integration" -prune -type d -user "$uid" -perm 0700 -exec printf x \;)" = x ] || { umask "$session_umask"; exec "$SHELL" -l; }
+session=$(mktemp -d "$integration/.session-XXXXXXXX") || { umask "$session_umask"; exec "$SHELL" -l; }
+trap 'rm -rf "$session"' 0
+trap 'exit 129' 1
+trap 'exit 130' 2
+trap 'exit 143' 15
+`)
+	for _, file := range []struct{ name, body string }{{"bashrc", bash}, {".zshenv", zshenv}, {".zprofile", zshStage(".zprofile", false)}, {".zshrc", zshStage(".zshrc", false)}, {".zlogin", zshStage(".zlogin", true)}} {
+		fmt.Fprintf(&script, "cat > \"$session/%s\" <<'IBUDO_SESSION_STARTUP' || { rm -rf \"$session\"; umask \"$session_umask\"; exec \"$SHELL\" -l; }\n%s\nIBUDO_SESSION_STARTUP\n", file.name, file.body)
+	}
+	script.WriteString(`umask "$session_umask"
+IBUDO_SESSION_LOCATOR=$1
+IBUDO_SESSION_DEADLINE=$session_deadline
+export IBUDO_SESSION_LOCATOR IBUDO_SESSION_DEADLINE
+if [ "$kind" = bash ]; then
+ "$SHELL" --noprofile --rcfile "$session/bashrc" -i
+else
+ IBUDO_SESSION_ZDOTDIR_SET=${ZDOTDIR+1}
+ IBUDO_SESSION_USER_ZDOTDIR=${ZDOTDIR-}
+ IBUDO_SESSION_DIRECTORY=$session
+ ZDOTDIR=$session
+ export IBUDO_SESSION_ZDOTDIR_SET IBUDO_SESSION_USER_ZDOTDIR IBUDO_SESSION_DIRECTORY ZDOTDIR
+ "$SHELL" -l -i
+fi
+exit $?
+`)
+	return []byte(script.String()), nil
+}

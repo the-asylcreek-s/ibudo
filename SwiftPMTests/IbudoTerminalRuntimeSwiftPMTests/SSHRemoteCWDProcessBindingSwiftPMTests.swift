@@ -37,7 +37,7 @@ struct SSHRemoteCWDProcessBindingSwiftPMTests {
     #expect(request.childEnvironment[SSHRemoteCWDChannel.environmentName] == sentinel)
   }
 
-  @Test(arguments: [SSHLaunchKind.manual, .profile])
+  @Test(arguments: [SSHLaunchKind.manual])
   func acceptedLaunchAddsOneFreshChannelOnlyToChildEnvironment(_ kind: SSHLaunchKind) throws {
     let adapter = CWDRecordingTerminalAdapter()
     let runtime = CWDRecordingCapabilityRuntime()
@@ -72,6 +72,21 @@ struct SSHRemoteCWDProcessBindingSwiftPMTests {
     #expect(runtime.starts.first?.processGeneration == firstLaunch.generation)
     #expect(runtime.starts.first?.channel.environmentValue == firstValue)
     #expect(runtime.starts.first?.environment == ["CALLER": "preserved"])
+  }
+
+  @Test func profileLaunchUsesOnlyLocatorAndKeepsChannelOutOfChildEnvironment() throws {
+    let adapter = CWDRecordingTerminalAdapter()
+    let runtime = CWDRecordingCapabilityRuntime()
+    let registry = TerminalRuntimeRegistry(adapter: adapter, sshRemoteCapabilityRuntime: runtime)
+    _ = registry.prepareSSHTerminal(try request(kind: .profile, paneContentID: "managed"))
+    let launch = try #require(adapter.requests.first)
+    let channel = try #require(runtime.starts.first?.channel)
+    #expect(launch.childEnvironment[SSHRemoteCWDChannel.environmentName] == nil)
+    #expect(!launch.argv.arguments.contains("SendEnv=\(SSHRemoteCWDChannel.environmentName)"))
+    #expect(launch.argv.arguments.contains("-tt"))
+    #expect(launch.argv.arguments.last?.contains(channel.locator) == true)
+    #expect(!launch.argv.arguments.joined().contains(channel.environmentValue))
+    #expect(launch.childEnvironment["CALLER"] == "preserved")
   }
 
   @Test func duplicatePrepareRetainsProcessGenerationAndChannel() throws {

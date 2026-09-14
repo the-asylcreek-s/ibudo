@@ -53,6 +53,10 @@ public struct SSHRemoteCWDChannel: Sendable, CustomStringConvertible,
     storage = Storage(secret: secret, locator: locator)
   }
 
+  public var locator: String {
+    storage.locator.map { String(format: "%02x", $0) }.joined()
+  }
+
   public var environmentValue: String {
     "v1.\(Self.encode(storage.secret)).\(Self.encode(storage.locator))"
   }

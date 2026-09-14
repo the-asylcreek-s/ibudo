@@ -107,13 +107,19 @@ public struct SSHTerminalLaunchRequest: Equatable, Sendable, CustomStringConvert
   ) {
     let environment = Self.environmentWithoutRemoteCWDChannel(preparation.environment)
     var childEnvironment = environment
-    childEnvironment[SSHRemoteCWDChannel.environmentName] = remoteCWDChannel.environmentValue
+    var argv = preparation.argv
+    switch preparation.launchIdentity {
+    case .manual:
+      childEnvironment[SSHRemoteCWDChannel.environmentName] = remoteCWDChannel.environmentValue
+    case .profile:
+      argv = SSHSessionLauncher.invocation(argv, locator: remoteCWDChannel.locator)
+    }
     self.init(
       workspaceTabID: preparation.workspaceTabID,
       paneContentID: preparation.paneContentID,
       paneIndex: preparation.paneIndex,
       launchIdentity: preparation.launchIdentity,
-      argv: preparation.argv,
+      argv: argv,
       environment: environment,
       childEnvironment: childEnvironment,
       profileID: preparation.profileID,

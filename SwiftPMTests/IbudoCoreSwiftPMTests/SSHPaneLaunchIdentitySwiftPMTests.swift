@@ -174,7 +174,6 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
         "-o", "SetEnv=\"REGION=west coast\" \"ROLE=api\\\"v2\\\\stable\"",
         "-o", "PermitLocalCommand=yes",
         "-o", "LocalCommand=printf '%s' ready",
-        "-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL",
         "prod.example.com",
       ])
   }
@@ -199,10 +198,23 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
         "-o", "ServerAliveCountMax=5",
         "-p", "22",
         "-o", "SendEnv=LC_CTYPE",
-        "-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL",
         "prod.example.com",
       ])
     #expect(!invocation.arguments.contains("-l"))
+  }
+
+  @Test func profileInvocationDropsReservedChannelSetEnv() throws {
+    let profile = try SSHProfile(
+      displayName: "Managed", address: "example.com",
+      supportedOptions: SSHProfileOptions(setEnv: [
+        SSHEnvironmentAssignment(name: SSHRemoteCWDChannel.environmentName, value: "stale-channel")
+      ]),
+      createdAt: Date(), updatedAt: Date()
+    )
+    let invocation = try SSHArgvBuilder().buildInvocation(
+      for: SSHPaneLaunchIdentity(profile: profile))
+    #expect(!invocation.arguments.joined().contains("stale-channel"))
+    #expect(!invocation.arguments.contains(where: { $0.hasPrefix("SetEnv=") }))
   }
 
   @Test

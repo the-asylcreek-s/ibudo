@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -105,7 +106,16 @@ func Resolve(root, locator string) (string, error) {
 	if err := verifyOwnerNode(path, false, 0600); err != nil {
 		return "", err
 	}
-	data, err := os.ReadFile(path)
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return "", errors.New("invalid cwd publication")
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || verifyOwner(info) != nil {
+		return "", errors.New("invalid cwd publication")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, 4161))
 	if err != nil || len(data) == 0 || len(data) > 4160 || data[len(data)-1] != '\n' {
 		return "", errors.New("invalid cwd publication")
 	}

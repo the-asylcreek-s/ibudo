@@ -11,6 +11,7 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"time"
 
 	"ibudo-remote/internal/protocol"
 	"ibudo-remote/internal/remotecwd"
@@ -62,6 +63,30 @@ func run(arguments []string) error {
 			return errors.New("shell integration unavailable")
 		}
 		return nil
+	}
+	if (len(arguments) == 2 || len(arguments) == 3) && arguments[0] == "internal-cwd-claim" {
+		outputInfo, outputErr := os.Stdout.Stat()
+		if outputErr != nil || outputInfo.Mode()&os.ModeCharDevice != 0 {
+			return errors.New("shell session unavailable")
+		}
+		home, err := remotecwd.UserHome()
+		if err != nil {
+			return errors.New("shell session unavailable")
+		}
+		timeout := remotecwd.SessionClaimWait
+		if len(arguments) == 3 {
+			deadline, err := strconv.ParseInt(arguments[2], 10, 64)
+			if err != nil {
+				return errors.New("shell session unavailable")
+			}
+			timeout = time.Until(time.Unix(deadline, 0))
+		}
+		channel, err := remotecwd.ClaimWithWait(home, arguments[1], timeout)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprint(os.Stdout, channel)
+		return err
 	}
 	if len(arguments) == 1 && arguments[0] == "internal-cwd-report" {
 		home, err := remotecwd.UserHome()
