@@ -27,6 +27,35 @@ extension RuntimePersistenceComposition {
     let runtimeReference = dependencies.foundation.runtimeReference
     let projectionInvalidationObserver =
       dependencies.inputs.presentation.workspaceProjectionInvalidationObserver
+    dependencies.terminal.bootstrap.reconnectSSHProfile = { profileID in
+      guard let runtime = runtimeReference.runtime else { return false }
+      let request = SSHProfilesPanelActionRequests.connect(profileID)
+      do {
+        let result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
+          request, context: runtime.currentActionContext(focusedWindowID: "main-window"),
+          runtime: runtime.commandRoutingRuntime, source: "ssh_startup_progress"
+        )
+        observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
+        if case .succeeded = result { return true }
+      } catch {}
+      return false
+    }
+    registry.bindSSHStartupProgressHandler { paneContentID, progress in
+      guard
+        let owner = inputs.activeWorkspaceStore.workspace(containingPaneContentID: paneContentID),
+        owner.tabStore.updateSSHStartupProgress(progress, for: paneContentID)
+      else { return }
+      if let tab = owner.tabStore.tabs.first(where: {
+        $0.paneContents.contains { $0.id == paneContentID }
+      }), let pane = tab.paneContents.first(where: { $0.id == paneContentID }) {
+        dependencies.foundation.surfaceRegistry.surface(for: tab.id)?.updatePaneContent(pane)
+      }
+      if let runtime = runtimeReference.runtime {
+        runtime.refreshActionContextProjectionWithoutCommandPaletteRefresh()
+      } else {
+        projectionInvalidationObserver?()
+      }
+    }
     registry.bindRemoteToolTransitionHandler { paneContentID, snapshot in
       guard let runtime = runtimeReference.runtime else { return }
       let previous = runtime.terminalContextProviderSnapshot().remoteToolProvider(
@@ -371,7 +400,8 @@ enum RuntimePersistenceReconciliationPolicy {
     "workspace.previous",
     "workspace_tab.create", "workspace_tab.select", "workspace_tab.close",
     "workspace_tab.toggle_files_sidebar", "workspace_tab.toggle_snippets_sidebar",
-    "workspace_tab.toggle_git_sidebar", "workspace_tab.toggle_ssh_sidebar", "workspace_tab.toggle_ports_sidebar", "workspace_tab.goto",
+    "workspace_tab.toggle_git_sidebar", "workspace_tab.toggle_ssh_sidebar",
+    "workspace_tab.toggle_ports_sidebar", "workspace_tab.goto",
   ]
 
   static func contains(_ actionID: ActionID) -> Bool {

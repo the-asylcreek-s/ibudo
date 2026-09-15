@@ -103,6 +103,7 @@ public enum SSHAgentPolicy: String, Sendable, Codable, Equatable {
 }
 
 public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
+  public var startupProgress: SSHStartupProgress? = nil
   public var launchIdentity: SSHPaneLaunchIdentity
   public var resolvedDisplayLabel: String
   public var requestedRemoteCWD: RemoteLocation? {

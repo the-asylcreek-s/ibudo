@@ -1,0 +1,161 @@
+import Foundation
+import IbudoCore
+import SwiftUI
+
+public struct SSHStartupProgressView: View {
+  private let progress: SSHStartupProgress?
+  private let profileID: UUID
+  private let profileLabel: String
+  private let reconnect: @MainActor (UUID) async -> Bool
+  @State private var detailsExpanded = false
+  @State private var openingConnection = false
+  @State private var reconnectFailed = false
+
+  public init(
+    progress: SSHStartupProgress?, profileID: UUID, profileLabel: String,
+    reconnect: @escaping @MainActor (UUID) async -> Bool
+  ) {
+    self.progress = progress
+    self.profileID = profileID
+    self.profileLabel = profileLabel
+    self.reconnect = reconnect
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 8) {
+        if progress?.isRunning == true {
+          ProgressView().controlSize(.mini).frame(width: 12, height: 12)
+        } else {
+          Image(systemName: progress?.phase == .ready ? "checkmark.circle" : "info.circle")
+            .foregroundStyle(.secondary)
+        }
+        Text(title).lineLimit(1).help(title)
+        Spacer(minLength: 4)
+        if let progress {
+          if progress.isRunning {
+            TimelineView(.periodic(from: .now, by: 1)) { timeline in
+              elapsed(progress, at: timeline.date)
+            }
+          } else {
+            elapsed(progress, at: progress.settledAt ?? progress.startedAt)
+          }
+        }
+        Button(detailsExpanded ? "Hide details" : "Details") { detailsExpanded.toggle() }
+          .buttonStyle(.plain)
+      }
+      if detailsExpanded {
+        VStack(alignment: .leading, spacing: 6) {
+          ForEach(progress?.completedStages ?? [], id: \.rawValue) { stage in
+            Label(stage.completedTitle, systemImage: "checkmark").foregroundStyle(.secondary)
+          }
+          Text(guidance).fixedSize(horizontal: false, vertical: true)
+          HStack(spacing: 8) {
+            Button(openingConnection ? "Opening…" : "Reconnect") {
+              openingConnection = true
+              reconnectFailed = false
+              Task { @MainActor in
+                reconnectFailed = !(await reconnect(profileID))
+                openingConnection = false
+              }
+            }
+            .disabled(openingConnection)
+            .help("Open a fresh connection to this saved profile. This terminal stays open.")
+            Text("Opens a fresh connection; this terminal stays open.")
+              .foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          if reconnectFailed {
+            Text(
+              "A new connection couldn’t be opened. Check that this saved profile still exists and is valid."
+            )
+            .fixedSize(horizontal: false, vertical: true)
+          }
+        }
+      }
+    }
+    .font(.system(size: 11))
+    .padding(.horizontal, 10)
+    .padding(.vertical, 7)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .overlay(alignment: .top) { Divider() }
+    .onChange(of: progress?.processGeneration) { _, _ in resetDetails() }
+    .onChange(of: progress?.capabilityGeneration) { _, _ in resetDetails() }
+  }
+
+  private var title: String {
+    guard let progress else { return "Connection not started" }
+    switch progress.phase {
+    case .running(.connecting): return "Connecting to \(profileLabel)…"
+    case .running(let stage): return stage.title
+    case .ready: return "Ready"
+    case .directoryTrackingInactive:
+      return progress.hasReportedDirectory
+        ? "Directory tracking is unavailable" : "Directory tracking hasn’t started"
+    case .stopped(let reason): return reason.title
+    }
+  }
+
+  private var guidance: String {
+    switch progress?.phase {
+    case .ready: "Directory tracking is active."
+    case .directoryTrackingInactive:
+      "No current directory report is available. Check the terminal for prompts that may need attention."
+    case .stopped(.connectionFailed):
+      "SSH could not start. Review the connection settings and terminal output."
+    case .stopped(.connectionEnded), .stopped(.connectionCancelled):
+      "This SSH connection has ended."
+    case .stopped:
+      "Remote services are unavailable. Check the terminal for prompts or connection errors."
+    default: "Authentication and other prompts remain available in the terminal above."
+    }
+  }
+
+  private func elapsed(_ progress: SSHStartupProgress, at date: Date) -> some View {
+    Text("\(max(0, Int(date.timeIntervalSince(progress.startedAt))))s")
+      .monospacedDigit().foregroundStyle(.secondary)
+      .accessibilityLabel("Elapsed time")
+  }
+
+  private func resetDetails() {
+    detailsExpanded = false
+    reconnectFailed = false
+  }
+}
+
+extension SSHStartupStage {
+  fileprivate var title: String {
+    switch self {
+    case .connecting: "Connecting…"
+    case .checkingEnvironment: "Checking remote environment…"
+    case .installingIntegration: "Installing/updating Ibudo integration…"
+    case .startingServices: "Starting remote services…"
+    case .enablingDirectoryTracking: "Enabling directory tracking…"
+    }
+  }
+
+  fileprivate var completedTitle: String {
+    switch self {
+    case .connecting: "Remote connection established"
+    case .checkingEnvironment: "Remote environment checked"
+    case .installingIntegration: "Ibudo integration installed/updated"
+    case .startingServices: "Remote services started"
+    case .enablingDirectoryTracking: "Directory tracking enabled"
+    }
+  }
+}
+
+extension SSHStartupFailure {
+  fileprivate var title: String {
+    switch self {
+    case .connectionFailed: "Connection failed"
+    case .connectionEnded: "Connection ended"
+    case .connectionCancelled: "Connection cancelled"
+    case .remoteServicesUnavailable(.deadline), .remoteServicesDegraded(.deadline):
+      "Remote services timed out"
+    case .remoteServicesUnavailable: "Remote services unavailable"
+    case .remoteServicesDegraded: "Remote services interrupted"
+    case .remoteServicesEnded: "Remote services ended"
+    }
+  }
+}

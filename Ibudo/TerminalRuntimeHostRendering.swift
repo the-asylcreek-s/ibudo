@@ -9,14 +9,23 @@ func terminalHostView(
   registry: TerminalRuntimeRegistry,
   repairCoordinator: TerminalHostRepairCoordinator,
   paneContentID: PaneContentID,
-  isFocused: Bool
+  isFocused: Bool,
+  sshContext: SSHTerminalPaneContext? = nil,
+  reconnectSSHProfile: @escaping @MainActor (UUID) async -> Bool = { _ in false }
 ) -> some View {
-  TerminalHostView(
-    registry: registry,
-    repairCoordinator: repairCoordinator,
-    paneContentID: paneContentID,
-    isFocused: isFocused
-  )
+  VStack(spacing: 0) {
+    TerminalHostView(
+      registry: registry,
+      repairCoordinator: repairCoordinator,
+      paneContentID: paneContentID,
+      isFocused: isFocused
+    )
+    if let sshContext, case .profile(let profileID, _, _) = sshContext.launchIdentity {
+      SSHStartupProgressView(
+        progress: sshContext.startupProgress, profileID: profileID,
+        profileLabel: sshContext.resolvedDisplayLabel, reconnect: reconnectSSHProfile)
+    }
+  }
 }
 
 @MainActor

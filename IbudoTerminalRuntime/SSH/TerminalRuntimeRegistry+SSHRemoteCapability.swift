@@ -695,6 +695,7 @@ extension TerminalRuntimeRegistry {
     guard let runtime = sshRemoteCapabilityRuntime else { return }
     let generation = SSHCapabilityConnectionGeneration()
     sshRemoteCapabilityGenerations[paneContentID] = generation
+    attachSSHStartupCapability(for: paneContentID, generation: generation)
     remoteToolPublicationRevisions[paneContentID] = nil
     remoteToolTransitionRevisions[paneContentID] = nil
     let initial = SSHRemoteCapabilitySnapshot(
@@ -819,6 +820,7 @@ extension TerminalRuntimeRegistry {
     guard let runtime = sshRemoteCapabilityRuntime else { return }
     let ended = runtime.end(paneContentID: paneContentID, generation: generation)
     sshRemoteCapabilitySnapshots[paneContentID] = ended
+    updateSSHStartupCapability(ended)
     sshRemoteCapabilityTransitionHandler?(paneContentID, ended)
     recordOwnedSSHRemoteCapabilityEnd(paneContentID: paneContentID)
   }
@@ -832,6 +834,7 @@ extension TerminalRuntimeRegistry {
       clearRemoteToolSnapshot(for: snapshot.paneContentID)
     }
     sshRemoteCapabilitySnapshots[snapshot.paneContentID] = snapshot
+    updateSSHStartupCapability(snapshot)
     sshRemoteCapabilityTransitionHandler?(snapshot.paneContentID, snapshot)
     if snapshot.state == .ready,
       let pending = pendingRemoteToolSnapshots.removeValue(forKey: snapshot.paneContentID)
@@ -896,6 +899,9 @@ extension TerminalRuntimeRegistry {
     pendingSSHRemoteCWDTransitions[paneContentID] = nil
     sshRemoteCWDTransitionRevisions[paneContentID] = transition.revision
     sshRemoteCWDSnapshots[paneContentID] = transition.snapshot
+    applySSHStartupEvent(
+      transition.snapshot == nil ? .directoryTrackingCleared : .directoryTrackingAccepted,
+      for: paneContentID)
     sshRemoteCWDTransitionHandler?(paneContentID, transition.snapshot)
     recordSSHRemoteCWDTransition(
       paneContentID: paneContentID,
@@ -908,6 +914,7 @@ extension TerminalRuntimeRegistry {
     let hadSnapshot = sshRemoteCWDSnapshots[paneContentID] != nil
     pendingSSHRemoteCWDTransitions[paneContentID] = nil
     sshRemoteCWDSnapshots[paneContentID] = nil
+    applySSHStartupEvent(.directoryTrackingCleared, for: paneContentID)
     sshRemoteCWDTransitionRevisions[paneContentID] = nil
     sshRemoteCWDTransitionHandler?(paneContentID, nil)
     if hadSnapshot {

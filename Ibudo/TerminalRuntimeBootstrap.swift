@@ -187,6 +187,7 @@ final class TerminalLaunchCWDResolver {
 @MainActor
 public final class TerminalRuntimeBootstrap {
   let registry: TerminalRuntimeRegistry
+  var reconnectSSHProfile: @MainActor (UUID) async -> Bool = { _ in false }
   private let defaultTerminalCWD: String
   private let cwdResolver: TerminalLaunchCWDResolver
   private let configuration: ConfigurationBootstrapResult?
@@ -510,14 +511,18 @@ public final class TerminalRuntimeBootstrap {
       registry.bindObservedFocusHandler(onObservedFocus)
     }
     return PaneContentRenderer(
-      render: { [registry, hostRepairCoordinator] request in
+      render: { [registry, hostRepairCoordinator, weak self] request in
         onRenderTerminal?(request)
         return AnyView(
           terminalHostView(
             registry: registry,
             repairCoordinator: hostRepairCoordinator,
             paneContentID: request.paneContentID,
-            isFocused: request.isKeyboardFocused
+            isFocused: request.isKeyboardFocused,
+            sshContext: request.paneContent.sshTerminalContext,
+            reconnectSSHProfile: { [weak self] profileID in
+              await self?.reconnectSSHProfile(profileID) ?? false
+            }
           ))
       },
       renderFilePreview: renderFilePreview,
