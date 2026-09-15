@@ -232,8 +232,12 @@ struct GhosttyTerminalRuntimeSPMTests {
     adapter.terminalDidAttachSurface(paneID)
 
     let report = TerminalProcessExitReport.statusOnly(.exited(code: 255))
-    try #require(factory.startedSessions.first).simulateExit(report)
+    let session = try #require(factory.startedSessions.first)
+    session.simulateExit(report)
+    session.terminalSession.sendInput(Data("must not reach the ended session\n".utf8))
+    session.simulateExit(report)
 
+    #expect(session.writes.isEmpty)
     #expect(reports.count == 1)
     #expect(reports.first?.0 == paneID)
     #expect(reports.first?.1 == report)

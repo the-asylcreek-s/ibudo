@@ -18,6 +18,7 @@ final class TerminalCallbackBridge {
     weak var delegate: (any TerminalSurfaceViewDelegate)?
     /// Raw surface pointer for use in C callbacks (e.g. clipboard).
     nonisolated(unsafe) var rawSurface: ghostty_surface_t?
+    nonisolated let hostPresentedChildExitCodes = TerminalChildExitPresentationPolicy()
     var onCellSizeChange: ((UInt32, UInt32) -> Void)?
     var onRenderRequest: (() -> Void)?
 
@@ -169,5 +170,22 @@ final class TerminalCallbackBridge {
         )
         (delegate as? any TerminalSurfaceCloseDelegate)?
             .terminalDidClose(processAlive: processAlive)
+    }
+}
+
+final class TerminalChildExitPresentationPolicy: @unchecked Sendable {
+    private let lock = NSLock()
+    private var codes: Set<UInt32> = []
+
+    func setCodes(_ codes: Set<UInt32>) {
+        lock.lock()
+        defer { lock.unlock() }
+        self.codes = codes
+    }
+
+    func contains(_ code: UInt32) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return codes.contains(code)
     }
 }

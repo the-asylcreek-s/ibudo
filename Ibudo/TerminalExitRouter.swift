@@ -71,6 +71,13 @@ final class TerminalExitRouter {
       return
     }
 
+    if exitContext.isSavedSSHProfile,
+      registry.sshProcessSnapshot(for: paneContentID)?.exitDisposition == .exitStatus(255)
+    {
+      registry.processExited(paneContentID, report: report, retainingSurface: true)
+      return
+    }
+
     if exitContext.paneCount > 1 {
       closeExitedPane(exitContext, report: report)
       return
@@ -320,6 +327,10 @@ final class TerminalExitRouter {
         paneContentID: paneContentID,
         paneCount: tab.paneContents.count,
         paneKind: pane.kind,
+        isSavedSSHProfile: {
+          if case .profile = pane.sshTerminalContext?.launchIdentity { return true }
+          return false
+        }(),
         requestedCWD: pane.terminalContext?.requestedCWD,
         reportedCWD: pane.terminalContext?.reportedCWD,
         effectiveCWD: pane.terminalContext?.effectiveCWD,
@@ -419,6 +430,7 @@ final class TerminalExitRouter {
     let paneContentID: PaneContentID
     let paneCount: Int
     let paneKind: PaneKind
+    let isSavedSSHProfile: Bool
     let requestedCWD: String?
     let reportedCWD: String?
     let effectiveCWD: String?

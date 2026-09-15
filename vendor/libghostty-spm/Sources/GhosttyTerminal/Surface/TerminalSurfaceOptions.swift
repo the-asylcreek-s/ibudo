@@ -11,24 +11,28 @@ public struct TerminalSurfaceOptions: Sendable {
     public var backend: TerminalSessionBackend
     public var fontSize: Float?
     public var workingDirectory: String?
+    public var hostPresentedChildExitCodes: Set<UInt32>
     public var context: TerminalSurfaceContext
 
     public init(
         backend: TerminalSessionBackend = .exec,
         fontSize: Float? = nil,
         workingDirectory: String? = nil,
-        context: TerminalSurfaceContext = .window
+        context: TerminalSurfaceContext = .window,
+        hostPresentedChildExitCodes: Set<UInt32> = []
     ) {
         self.backend = backend
         self.fontSize = fontSize
         self.workingDirectory = workingDirectory
         self.context = context
+        self.hostPresentedChildExitCodes = hostPresentedChildExitCodes
     }
 
     func isEquivalent(to other: TerminalSurfaceOptions) -> Bool {
         fontSize == other.fontSize
             && workingDirectory == other.workingDirectory
             && context == other.context
+            && hostPresentedChildExitCodes == other.hostPresentedChildExitCodes
             && backend.isEquivalent(to: other.backend)
     }
 

@@ -286,7 +286,8 @@ extension TerminalRuntimeRegistry {
 
   public func processExited(
     _ paneContentID: PaneContentID,
-    report: TerminalProcessExitReport
+    report: TerminalProcessExitReport,
+    retainingSurface: Bool = false
   ) {
     guard var entry = entries[paneContentID] else {
       record(
@@ -300,19 +301,23 @@ extension TerminalRuntimeRegistry {
       return
     }
 
+    guard !retainingSurface || entry.lastProcessExitStatus == nil else { return }
+
     cancelPendingFocus(for: paneContentID)
     blur(paneContentID)
     endSSHProcessRemoteCapability(for: paneContentID)
-    adapter.destroy(paneContentID)
-    hostViews[paneContentID] = makeRetiredHostView(for: paneContentID)
-    entry.state = .destroyed
+    if !retainingSurface {
+      adapter.destroy(paneContentID)
+      hostViews[paneContentID] = makeRetiredHostView(for: paneContentID)
+      entry.state = .destroyed
+    }
     entry.lastProcessExitSource = report.source
     entry.lastProcessExitStatus = report.status
     entry.lastProcessExitRuntimeDurationNanos = report.runtimeDurationNanos
     entry.prepareResult = TerminalPrepareResult(
       handleID: paneContentID,
       paneContentID: paneContentID,
-      state: .destroyed,
+      state: entry.state,
       failureCode: entry.failureCode
     )
     entries[paneContentID] = entry
