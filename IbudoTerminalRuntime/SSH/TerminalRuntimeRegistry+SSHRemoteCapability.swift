@@ -385,6 +385,7 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
       let bootstrap = try await SSHRemoteHelperBootstrapCoordinator(
         bundleRootURL: bundleRootURL,
         executor: executor,
+        allowVerifiedIntegrationReuse: { if case .profile = launchIdentity { true } else { false } }(),
         diagnosticHandler: { [weak self] event in
           self?.acceptHelperDiagnosticEvent(
             event,

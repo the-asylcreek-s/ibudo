@@ -20,6 +20,42 @@ enum SSHRemoteShellIntegrationBootstrap {
     return SSHRemoteHelperProcessRequest(role: .bootstrap, shellCommand: command)
   }
 
+  static let readinessFunction = """
+    integration_ready() {
+      uid=$(id -u) || return 1
+      integration="$home/.ibudo/shell-integration"
+      lock="$home/.ibudo/.shell-integration-bootstrap.lock"
+      [ ! -e "$lock" ] && [ ! -L "$lock" ] || return 1
+      for checked in "$home/.ibudo" "$home/.ibudo/bin" "$home/.ibudo/bin/ibudo-remote" "$home/.ibudo/bin/ibudo-remote/$version" "$directory" "$integration"; do
+        [ -d "$checked" ] && [ ! -L "$checked" ] || return 1
+        mode=$(find "$checked" -prune -type d -user "$uid" -perm 0700 -exec printf x \\;) || return 1
+        [ "$mode" = x ] || return 1
+      done
+      reporter="$directory/ibudo-remote-$digest"
+      for checked in "$installed" "$reporter"; do
+        [ -f "$checked" ] && [ ! -L "$checked" ] && [ -x "$checked" ] || return 1
+        mode=$(find "$checked" -prune -type f -user "$uid" -perm 0755 -exec printf x \\;) || return 1
+        [ "$mode" = x ] || return 1
+      done
+      actual=$("$reporter" self-check --format json 2>/dev/null; status=$?; printf '__ibudo_status_%s' "$status")
+      expected="$expected_self_check
+    __ibudo_status_0"
+      [ "$actual" = "$expected" ] || return 1
+      for shell in bash zsh session; do
+        target="$integration/ibudo.$shell"
+        [ -f "$target" ] && [ ! -L "$target" ] || return 1
+        mode=$(find "$target" -prune -type f -user "$uid" -perm 0600 -exec printf x \\;) || return 1
+        [ "$mode" = x ] || return 1
+        size=$(wc -c < "$target") || return 1
+        [ "$size" -le 65536 ] || return 1
+        rendered=$(printf '%s\\0%s\\0' "$shell" "$reporter" | "$reporter" internal-render-shell-integration 2>/dev/null; status=$?; printf '__ibudo_status_%s' "$status")
+        case "$rendered" in *__ibudo_status_0) ;; *) return 1 ;; esac
+        printf '%s' "${rendered%__ibudo_status_0}" | cmp - "$target" >/dev/null 2>&1 || return 1
+      done
+      [ ! -e "$lock" ] && [ ! -L "$lock" ]
+    }
+    """
+
   private static let script = """
     set -f
     directory="$HOME/.ibudo/bin/ibudo-remote/$1/$2"

@@ -278,6 +278,7 @@ public final class SSHRemoteHelperBootstrapResult: @unchecked Sendable {
 }
 
 public struct SSHRemoteHelperBootstrapCoordinator: Sendable {
+  private let allowVerifiedIntegrationReuse: Bool
   private let bundleRootURL: URL
   let executor: any SSHRemoteHelperProcessExecuting
   private let randomHex: @Sendable () -> String
@@ -286,12 +287,14 @@ public struct SSHRemoteHelperBootstrapCoordinator: Sendable {
   public init(
     bundleRootURL: URL,
     executor: any SSHRemoteHelperProcessExecuting,
+    allowVerifiedIntegrationReuse: Bool = false,
     diagnosticHandler: @escaping @Sendable (SSHRemoteCapabilityDiagnosticEvent) -> Void = { _ in }
   ) {
     self.init(
       bundleRootURL: bundleRootURL,
       executor: executor,
       randomHex: Self.random128BitHex,
+      allowVerifiedIntegrationReuse: allowVerifiedIntegrationReuse,
       diagnosticHandler: diagnosticHandler
     )
   }
@@ -300,8 +303,10 @@ public struct SSHRemoteHelperBootstrapCoordinator: Sendable {
     bundleRootURL: URL,
     executor: any SSHRemoteHelperProcessExecuting,
     randomHex: @escaping @Sendable () -> String,
+    allowVerifiedIntegrationReuse: Bool = false,
     diagnosticHandler: @escaping @Sendable (SSHRemoteCapabilityDiagnosticEvent) -> Void = { _ in }
   ) {
+    self.allowVerifiedIntegrationReuse = allowVerifiedIntegrationReuse
     self.bundleRootURL = bundleRootURL
     self.executor = executor
     self.randomHex = randomHex
@@ -320,17 +325,17 @@ public struct SSHRemoteHelperBootstrapCoordinator: Sendable {
 
     do {
       let nonce = try validatedNonce()
-      let probe = try await runProbe(appVersion: catalog.manifest.appVersion)
+      let probe = try await runProbe(catalog: catalog)
       let selection = try catalog.select(platform: probe.platform)
       let expected = SSHRemoteHelperExpectation(selection: selection.selection)
-      if probe.selfCheck != expected.selfCheck || probe.selfCheckOutput != expected.reuseOutput {
+      let compatible = probe.selfCheck == expected.selfCheck && probe.selfCheckOutput == expected.reuseOutput
+      if !compatible {
         try await install(selection: selection, expected: expected, nonce: nonce)
       }
-      await installShellIntegrationBestEffort(
-        selection: selection.selection,
-        expected: expected,
-        nonce: nonce
-      )
+      if !allowVerifiedIntegrationReuse || !compatible || !probe.integrationReady {
+        await installShellIntegrationBestEffort(
+          selection: selection.selection, expected: expected, nonce: nonce)
+      }
       let primary = try await startTransport(.primary, expected: expected)
       let filesystem: any SSHRemoteHelperStreamingHandle
       do {
@@ -359,11 +364,9 @@ public struct SSHRemoteHelperBootstrapCoordinator: Sendable {
     }
   }
 
-  private func runProbe(appVersion: String) async throws -> SSHRemoteHelperProbe {
-    let command = try SSHRemoteHelperShellCommand(
-      script: Self.probeScript,
-      arguments: [appVersion]
-    )
+  private func runProbe(catalog: SSHRemoteHelperVerifiedCatalog) async throws -> SSHRemoteHelperProbe {
+    let command = try SSHRemoteHelperProbe.command(
+      catalog: catalog, checkIntegration: allowVerifiedIntegrationReuse)
     let output = try await run(
       SSHRemoteHelperProcessRequest(role: .probe, shellCommand: command),
       operation: .probeHelper,
@@ -646,57 +649,6 @@ private actor SSHRemoteHelperReadinessContinuation {
   }
 }
 
-private struct SSHRemoteHelperProbe {
-  let platform: SSHRemoteHelperPlatform
-  let selfCheck: SSHRemoteHelperSelfCheck?
-  let selfCheckOutput: Data
-
-  static func decode(_ data: Data) throws -> Self {
-    guard data.count <= 64 * 1_024 else {
-      throw SSHRemoteHelperBootstrapError.preHandshakeUnavailable
-    }
-    let fields = data.split(separator: 0, omittingEmptySubsequences: false)
-    guard fields.count == 5, fields.last?.isEmpty == true,
-      let os = String(data: fields[0], encoding: .utf8),
-      let arch = String(data: fields[1], encoding: .utf8),
-      let home = String(data: fields[2], encoding: .utf8),
-      home.hasPrefix("/"), home.utf8.count <= 4_096
-    else {
-      throw SSHRemoteHelperBootstrapError.preHandshakeUnavailable
-    }
-    let platform: SSHRemoteHelperPlatform
-    switch (os, arch) {
-    case ("Linux", "x86_64"), ("Linux", "amd64"):
-      platform = .linuxAMD64
-    case ("Linux", "aarch64"), ("Linux", "arm64"):
-      platform = .linuxARM64
-    case ("Darwin", "arm64"):
-      platform = .darwinARM64
-    default:
-      throw SSHRemoteHelperBootstrapError.unsupportedPlatform
-    }
-    let rawCheck = Data(fields[3])
-    let check = rawCheck.isEmpty ? nil : try? decodeSelfCheck(rawCheck)
-    return Self(platform: platform, selfCheck: check, selfCheckOutput: rawCheck)
-  }
-
-  private static func decodeSelfCheck(_ data: Data) throws -> SSHRemoteHelperSelfCheck {
-    guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-      Set(object.keys) == [
-        "helperName", "helperVersion", "protocolVersion", "platform", "buildDigest",
-        "capabilities",
-      ]
-    else {
-      throw SSHRemoteHelperBootstrapError.preHandshakeUnavailable
-    }
-    do {
-      return try JSONDecoder().decode(SSHRemoteHelperSelfCheck.self, from: data)
-    } catch {
-      throw SSHRemoteHelperBootstrapError.preHandshakeUnavailable
-    }
-  }
-}
-
 struct SSHRemoteHelperExpectation {
   let appVersion: String
   let platform: SSHRemoteHelperPlatform
@@ -725,35 +677,6 @@ struct SSHRemoteHelperExpectation {
 }
 
 extension SSHRemoteHelperBootstrapCoordinator {
-  fileprivate static let probeScript = """
-    set -f
-    os=$(uname -s) || exit 1
-    arch=$(uname -m) || exit 1
-    case "$os:$arch" in
-      Linux:x86_64|Linux:amd64) platform=linux-amd64 ;;
-      Linux:aarch64|Linux:arm64) platform=linux-arm64 ;;
-      Darwin:arm64) platform=darwin-arm64 ;;
-      *) platform=unsupported ;;
-    esac
-    home=${HOME-}
-    case "$home" in /*) ;; *) exit 1 ;; esac
-    for directory in "$home/.ibudo" "$home/.ibudo/bin" "$home/.ibudo/bin/ibudo-remote" "$home/.ibudo/bin/ibudo-remote/$1" "$home/.ibudo/bin/ibudo-remote/$1/$platform"; do
-      if [ -e "$directory" ]; then
-        [ -d "$directory" ] && [ ! -L "$directory" ] || exit 1
-      fi
-    done
-    printf '%s\\0%s\\0%s\\0' "$os" "$arch" "$home"
-    installed="$home/.ibudo/bin/ibudo-remote/$1/$platform/ibudo-remote"
-    if [ -f "$installed" ] && [ ! -L "$installed" ] && [ -x "$installed" ]; then
-      captured=$("$installed" self-check --format json 2>/dev/null; status=$?; printf '__ibudo_probe_status_%s' "$status")
-      marker=__ibudo_probe_status_0
-      case "$captured" in
-        *"$marker") printf '%s' "${captured%"$marker"}" ;;
-      esac
-    fi
-    printf '\\0'
-    """
-
   fileprivate static let uploadScript = """
     set -f
     umask 077
