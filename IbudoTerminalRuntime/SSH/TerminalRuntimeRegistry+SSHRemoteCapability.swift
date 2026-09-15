@@ -42,6 +42,7 @@ protocol SSHRemoteCapabilityBindingRuntimeManaging: SSHRemoteCapabilityRuntimeMa
     processGeneration: SSHProcessGeneration,
     generation: SSHCapabilityConnectionGeneration,
     remoteCWDChannel: SSHRemoteCWDChannel,
+    ownedConnection: SSHOwnedConnection?,
     launchIdentity: SSHPaneLaunchIdentity,
     environment: [String: String],
     snapshotHandler: @escaping @Sendable (SSHRemoteCapabilitySnapshot) -> Void,
@@ -120,6 +121,7 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
     processGeneration: SSHProcessGeneration,
     generation: SSHCapabilityConnectionGeneration,
     remoteCWDChannel: SSHRemoteCWDChannel,
+    ownedConnection: SSHOwnedConnection? = nil,
     launchIdentity: SSHPaneLaunchIdentity,
     environment: [String: String],
     snapshotHandler: @escaping @Sendable (SSHRemoteCapabilitySnapshot) -> Void,
@@ -157,6 +159,7 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
         processGeneration: processGeneration,
         generation: generation,
         remoteCWDChannel: remoteCWDChannel,
+        ownedConnection: ownedConnection,
         launchIdentity: launchIdentity,
         environment: environment
       )
@@ -319,10 +322,12 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
     processGeneration: SSHProcessGeneration,
     generation: SSHCapabilityConnectionGeneration,
     remoteCWDChannel: SSHRemoteCWDChannel,
+    ownedConnection: SSHOwnedConnection? = nil,
     launchIdentity: SSHPaneLaunchIdentity,
     environment: [String: String]
   ) async {
     do {
+      try await ownedConnection?.waitUntilAuthenticated(environment: environment)
       advance(
         .evaluationStarted(paneContentID: paneContentID, generation: generation),
         paneContentID: paneContentID,
@@ -381,7 +386,8 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
         )
         throw error
       }
-      let executor = SSHRemoteHelperAdapterExecutor(contract: contract, adapter: processAdapter)
+      let executor = SSHRemoteHelperAdapterExecutor(
+        contract: contract, adapter: processAdapter, ownedConnection: ownedConnection)
       let bootstrap = try await SSHRemoteHelperBootstrapCoordinator(
         bundleRootURL: bundleRootURL,
         executor: executor,
@@ -736,6 +742,7 @@ extension TerminalRuntimeRegistry {
         processGeneration: binding.processGeneration,
         generation: generation,
         remoteCWDChannel: binding.channel,
+        ownedConnection: binding.ownedConnection,
         launchIdentity: binding.launchIdentity,
         environment: binding.capabilityEnvironment,
         snapshotHandler: snapshotHandler,
@@ -801,7 +808,7 @@ extension TerminalRuntimeRegistry {
   }
 
   internal func endSSHProcessRemoteCapability(for paneContentID: PaneContentID) {
-    sshRemoteCWDBindings[paneContentID] = nil
+    sshRemoteCWDBindings.removeValue(forKey: paneContentID)?.ownedConnection?.close()
     endSSHRemoteCapability(for: paneContentID)
   }
 

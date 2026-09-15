@@ -293,6 +293,14 @@ public final class SSHCapabilityPreparedDestination: @unchecked Sendable {
     self.authorization = authorization
   }
 
+  func reusing(_ connection: SSHOwnedConnection?) -> SSHCapabilityPreparedDestination {
+    guard let connection else { return self }
+    return SSHCapabilityPreparedDestination(
+      executablePath: executablePath, arguments: connection.slaveArguments(arguments),
+      environment: environment, identity: identity, deadline: deadline,
+      stdoutLimit: stdoutLimit, stderrLimit: stderrLimit, authorization: authorization)
+  }
+
   func appendingRemoteCommand(_ command: SSHRemoteHelperShellCommand)
     -> SSHCapabilityPreparedDestination
   {

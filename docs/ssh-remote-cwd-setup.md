@@ -1,7 +1,12 @@
 # SSH remote cwd setup
 
-Trusted remote cwd reporting requires both SSH environment forwarding and the shell
-integration installed by Ibudo.
+Saved SSH profiles bootstrap remote cwd reporting automatically. They do not require
+AcceptEnv changes or shell startup-file edits. OpenSSH handles host trust, password,
+and key-passphrase prompts in the terminal. Remote services reuse that pane's
+authenticated connection and start after authentication completes.
+
+Manual SSH connections require both SSH environment forwarding and the shell
+integration installed by Ibudo. The following setup applies to manual connections.
 
 Add this setting to the applicable SSH server configuration:
 

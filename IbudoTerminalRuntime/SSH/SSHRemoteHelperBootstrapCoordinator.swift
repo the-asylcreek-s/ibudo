@@ -168,10 +168,20 @@ extension SSHCapabilityStreamingProcess: SSHRemoteHelperStreamingHandle {
 public struct SSHRemoteHelperAdapterExecutor: SSHRemoteHelperProcessExecuting {
   private let contract: SSHCapabilityResolvedContract
   private let adapter: SSHCapabilityProcessAdapter
+  private var ownedConnection: SSHOwnedConnection?
 
   public init(contract: SSHCapabilityResolvedContract, adapter: SSHCapabilityProcessAdapter) {
     self.contract = contract
     self.adapter = adapter
+  }
+
+  init(
+    contract: SSHCapabilityResolvedContract, adapter: SSHCapabilityProcessAdapter,
+    ownedConnection: SSHOwnedConnection?
+  ) {
+    self.contract = contract
+    self.adapter = adapter
+    self.ownedConnection = ownedConnection
   }
 
   public func run(_ request: SSHRemoteHelperProcessRequest) async throws
@@ -238,6 +248,7 @@ public struct SSHRemoteHelperAdapterExecutor: SSHRemoteHelperProcessExecuting {
       throw SSHRemoteHelperBootstrapError.preHandshakeUnavailable
     }
     return try contract.prepareDestination(commandKind: kind)
+      .reusing(ownedConnection)
       .appendingRemoteCommand(request.shellCommand)
   }
 }

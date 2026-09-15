@@ -84,10 +84,9 @@ extension GhosttyTerminalRuntimeSPMTests {
     adapter.terminalDidAttachSurface(paneID)
 
     let launch = try #require(factory.startRequests.first)
-    let encodedChannel = try #require(
-      launch.childEnvironment[SSHRemoteCWDChannel.environmentName]
-    )
-    let channel = try SSHRemoteCWDChannel(environmentValue: encodedChannel)
+    #expect(launch.childEnvironment[SSHRemoteCWDChannel.environmentName] == nil)
+    let channel = try #require(registry.sshRemoteCWDBindings[paneID]?.channel)
+    let encodedChannel = channel.environmentValue
     let capabilityGeneration = SSHCapabilityConnectionGeneration()
     var capability = SSHRemoteCapabilitySnapshot(
       paneContentID: paneID,

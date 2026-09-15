@@ -780,6 +780,7 @@ private final class RemoteCWDCapabilityRuntimeDouble:
     processGeneration: SSHProcessGeneration,
     generation: SSHCapabilityConnectionGeneration,
     remoteCWDChannel: SSHRemoteCWDChannel,
+    ownedConnection: SSHOwnedConnection? = nil,
     launchIdentity: SSHPaneLaunchIdentity,
     environment _: [String: String],
     snapshotHandler: @escaping @Sendable (SSHRemoteCapabilitySnapshot) -> Void,

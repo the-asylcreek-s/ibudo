@@ -72,6 +72,7 @@ public struct SSHTerminalLaunchRequest: Equatable, Sendable, CustomStringConvert
   public let argv: SSHInvocation
   public let environment: [String: String]
   let childEnvironment: [String: String]
+  var ownedConnection: SSHOwnedConnection?
   public let profileID: String?
   public let effectiveConfiguration: EffectiveTerminalConfiguration?
   public let generation: SSHProcessGeneration
@@ -103,7 +104,8 @@ public struct SSHTerminalLaunchRequest: Equatable, Sendable, CustomStringConvert
   init(
     preparation: SSHTerminalPreparationRequest,
     generation: SSHProcessGeneration,
-    remoteCWDChannel: SSHRemoteCWDChannel
+    remoteCWDChannel: SSHRemoteCWDChannel,
+    ownedConnection: SSHOwnedConnection? = nil
   ) {
     let environment = Self.environmentWithoutRemoteCWDChannel(preparation.environment)
     var childEnvironment = environment
@@ -113,6 +115,7 @@ public struct SSHTerminalLaunchRequest: Equatable, Sendable, CustomStringConvert
       childEnvironment[SSHRemoteCWDChannel.environmentName] = remoteCWDChannel.environmentValue
     case .profile:
       argv = SSHSessionLauncher.invocation(argv, locator: remoteCWDChannel.locator)
+      if let ownedConnection { argv = ownedConnection.invocation(session: argv) }
     }
     self.init(
       workspaceTabID: preparation.workspaceTabID,
@@ -126,6 +129,7 @@ public struct SSHTerminalLaunchRequest: Equatable, Sendable, CustomStringConvert
       effectiveConfiguration: preparation.effectiveConfiguration,
       generation: generation
     )
+    self.ownedConnection = ownedConnection
   }
 
   static func environmentWithoutRemoteCWDChannel(
@@ -160,6 +164,7 @@ struct SSHRemoteCWDProcessBinding: Sendable {
   let channel: SSHRemoteCWDChannel
   let launchIdentity: SSHPaneLaunchIdentity
   let capabilityEnvironment: [String: String]
+  var ownedConnection: SSHOwnedConnection? = nil
 }
 
 public enum TerminalAdapterPrepareResult: Equatable, Sendable {

@@ -83,10 +83,28 @@ struct SSHRemoteCWDProcessBindingSwiftPMTests {
     let channel = try #require(runtime.starts.first?.channel)
     #expect(launch.childEnvironment[SSHRemoteCWDChannel.environmentName] == nil)
     #expect(!launch.argv.arguments.contains("SendEnv=\(SSHRemoteCWDChannel.environmentName)"))
-    #expect(launch.argv.arguments.contains("-tt"))
+    #expect(launch.argv.executable == "/bin/sh")
+    #expect(launch.ownedConnection === registry.sshRemoteCWDBindings["managed"]?.ownedConnection)
+    #expect(launch.argv.arguments.last?.contains("'-tt'") == true)
     #expect(launch.argv.arguments.last?.contains(channel.locator) == true)
     #expect(!launch.argv.arguments.joined().contains(channel.environmentValue))
     #expect(launch.childEnvironment["CALLER"] == "preserved")
+  }
+
+  @Test func profileCapabilityRetryRetainsSocketAndReconnectRotatesIt() throws {
+    let adapter = CWDRecordingTerminalAdapter()
+    let runtime = CWDRecordingCapabilityRuntime()
+    let registry = TerminalRuntimeRegistry(adapter: adapter, sshRemoteCapabilityRuntime: runtime)
+    let request = try request(kind: .profile, paneContentID: "owned-reconnect")
+    _ = registry.prepareSSHTerminal(request)
+    let first = try #require(adapter.requests.first?.ownedConnection)
+    #expect(registry.replaceSSHRemoteCapability(for: request.paneContentID))
+    #expect(registry.sshRemoteCWDBindings[request.paneContentID]?.ownedConnection === first)
+    registry.destroy(request.paneContentID)
+    _ = registry.prepareSSHTerminal(request)
+    let next = try #require(adapter.requests.last?.ownedConnection)
+    #expect(first.socketPath != next.socketPath)
+    registry.destroy(request.paneContentID)
   }
 
   @Test func duplicatePrepareRetainsProcessGenerationAndChannel() throws {
@@ -298,13 +316,15 @@ struct SSHRemoteCWDProcessBindingSwiftPMTests {
     #expect(outwardEvents == ["cwd-clear", "capability-degraded"])
   }
 
-  @Test(arguments: SSHBindingEndPath.allCases)
-  func processEndPathsRemoveBindingBeforeCapabilityReplacement(_ path: SSHBindingEndPath) throws {
+  @Test(arguments: SSHBindingEndPath.allCases, SSHLaunchKind.allCases)
+  func processEndPathsRemoveBindingBeforeCapabilityReplacement(
+    _ path: SSHBindingEndPath, _ kind: SSHLaunchKind
+  ) async throws {
     let adapter = CWDRecordingTerminalAdapter()
     let runtime = CWDRecordingCapabilityRuntime()
     let registry = TerminalRuntimeRegistry(adapter: adapter, sshRemoteCapabilityRuntime: runtime)
     let launch = try request(
-      kind: .manual, paneContentID: PaneContentID("ssh-cwd-end-\(path.rawValue)"))
+      kind: kind, paneContentID: PaneContentID("ssh-cwd-end-\(path.rawValue)"))
 
     if path == .launchFailure {
       adapter.prepareResult = .failed(
@@ -344,6 +364,15 @@ struct SSHRemoteCWDProcessBindingSwiftPMTests {
     }
 
     #expect(!registry.replaceSSHRemoteCapability(for: launch.paneContentID))
+    if let connection = adapter.requests.first?.ownedConnection {
+      let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+      while FileManager.default.fileExists(atPath: connection.directoryURL.path)
+        && ContinuousClock.now < deadline
+      {
+        try await Task.sleep(for: .milliseconds(20))
+      }
+      #expect(!FileManager.default.fileExists(atPath: connection.directoryURL.path))
+    }
   }
 
   @Test func failedPrepareClearsBindingEvenAfterSynchronousExecEvidence() throws {
@@ -564,6 +593,7 @@ final class CWDRecordingCapabilityRuntime: SSHRemoteCapabilityBindingRuntimeMana
     processGeneration: SSHProcessGeneration,
     generation: SSHCapabilityConnectionGeneration,
     remoteCWDChannel: SSHRemoteCWDChannel,
+    ownedConnection: SSHOwnedConnection? = nil,
     launchIdentity: SSHPaneLaunchIdentity,
     environment: [String: String],
     snapshotHandler: @escaping @Sendable (SSHRemoteCapabilitySnapshot) -> Void,
