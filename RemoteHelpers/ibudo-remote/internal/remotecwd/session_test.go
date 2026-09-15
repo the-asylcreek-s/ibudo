@@ -13,9 +13,10 @@ import (
 )
 
 func TestManagedSessionPreservesStartupAndClaimsWithoutChannelEnvironment(t *testing.T) {
-	for _, shell := range []string{"bash", "zsh"} {
-		t.Run(shell, func(t *testing.T) {
-			shellPath, err := exec.LookPath(shell)
+	for _, fixture := range []struct{ name, shell string }{{"bash", "bash"}, {"system-bash", "/bin/bash"}, {"zsh", "zsh"}} {
+		t.Run(fixture.name, func(t *testing.T) {
+			shell := filepath.Base(fixture.shell)
+			shellPath, err := exec.LookPath(fixture.shell)
 			if err != nil {
 				t.Skip(err)
 			}
@@ -49,6 +50,17 @@ func TestManagedSessionPreservesStartupAndClaimsWithoutChannelEnvironment(t *tes
 				}
 				writeSessionFixture(t, filepath.Join(zdot, ".zshrc"), startup+`precmd() { printf 'USERPROMPT\n'; }`+"\n")
 			}
+			configuration := make(map[string][]byte)
+			for _, directory := range []string{home, filepath.Join(home, "user-zdot")} {
+				for _, name := range []string{".bashrc", ".bash_profile", ".bash_login", ".profile", ".bash_logout", ".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout"} {
+					path := filepath.Join(directory, name)
+					content, err := os.ReadFile(path)
+					if err != nil && !os.IsNotExist(err) {
+						t.Fatal(err)
+					}
+					configuration[path] = content
+				}
+			}
 			rendered, err := RenderSession(reporter)
 			if err != nil {
 				t.Fatal(err)
@@ -68,6 +80,16 @@ func TestManagedSessionPreservesStartupAndClaimsWithoutChannelEnvironment(t *tes
 			if err != nil {
 				t.Fatalf("shell failed: %v: %s", err, output)
 			}
+			for path, before := range configuration {
+				after, err := os.ReadFile(path)
+				if before == nil {
+					if !os.IsNotExist(err) {
+						t.Errorf("startup created user configuration: %s", path)
+					}
+				} else if err != nil || !bytes.Equal(before, after) {
+					t.Errorf("startup changed user configuration: %s", path)
+				}
+			}
 			if bytes.Contains(output, []byte(fixedChannel)) || bytes.Contains(output, []byte("IBUDO_REMOTE_CWD_CHANNEL=")) || bytes.Contains(output, []byte("__ibudo_remote_cwd_channel=")) {
 				t.Fatalf("channel exposed: %s", output)
 			}
@@ -81,8 +103,15 @@ func TestManagedSessionPreservesStartupAndClaimsWithoutChannelEnvironment(t *tes
 			if strings.Count(string(data), "STARTUP") != 1 {
 				t.Fatalf("startup count: %s", data)
 			}
-			if shell == "bash" && strings.Contains(string(data), "LOGOUT") {
-				t.Fatal("Bash rcfile session unexpectedly ran login logout file")
+			if shell == "bash" {
+				version, _ := exec.Command(shellPath, "--version").Output()
+				expectedLogout := 0
+				if strings.Contains(string(version), "version 5.") {
+					expectedLogout = 1
+				}
+				if strings.Count(string(data), "LOGOUT") != expectedLogout {
+					t.Fatal("Bash logout behavior did not match the supported startup route")
+				}
 			}
 			if shell == "zsh" && !bytes.Contains(output, []byte("DOTDIR="+filepath.Join(home, "user-zdot"))) {
 				t.Fatalf("ZDOTDIR lost: %s", output)
@@ -152,7 +181,7 @@ func TestManagedSessionMissingReporterFallsBackToUsableShell(t *testing.T) {
 
 func TestManagedSessionWriteFailureRestoresOrdinaryLoginAndCleansTemporaryFiles(t *testing.T) {
 	for _, shell := range []string{"bash", "zsh"} {
-		for failedWrite := 1; failedWrite <= 5; failedWrite++ {
+		for failedWrite := 1; failedWrite <= 6; failedWrite++ {
 			t.Run(fmt.Sprintf("%s/write-%d", shell, failedWrite), func(t *testing.T) {
 				shellPath, err := exec.LookPath(shell)
 				if err != nil {

@@ -21,13 +21,13 @@ struct SSHSessionLauncherSwiftPMTests {
     )
     let launcher = integration.appending(path: "ibudo.session")
     if replacesOldVersion {
-      try Data("printf 'STALE_LAUNCHER\\n'\n".utf8).write(to: launcher)
+      try Data("IBUDO_SESSION_BOOTSTRAP_VERSION=2\nprintf 'STALE_LAUNCHER\\n'\n".utf8).write(to: launcher)
       try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: launcher.path)
     }
     try process.run()
     try await Task.sleep(for: .seconds(12))
     try Data(
-      "IBUDO_SESSION_BOOTSTRAP_VERSION=2\nprintf 'LAUNCHER:%s\\nREMAINING:%s\\n' \"$1\" \"$(($2 - $(date +%s)))\"\n"
+      "IBUDO_SESSION_BOOTSTRAP_VERSION=3\nprintf 'LAUNCHER:%s\\nREMAINING:%s\\n' \"$1\" \"$(($2 - $(date +%s)))\"\n"
         .utf8
     )
     .write(to: launcher)
@@ -35,6 +35,7 @@ struct SSHSessionLauncherSwiftPMTests {
     process.waitUntilExit()
     let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     #expect(process.terminationStatus == 0)
+    #expect(!text.contains("STALE_LAUNCHER"))
     #expect(text.contains("LAUNCHER:\(locator)"))
     let remainingLine = try #require(
       text.split(separator: "\n").first { $0.hasPrefix("REMAINING:") })

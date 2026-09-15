@@ -32,6 +32,16 @@ for __ibudo_profile in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile
 done
 unset __ibudo_profile
 ` + activation + string(bashHook) + finish
+	bashenv := `
+case $- in *a*) set +a; __ibudo_startup_a=1 ;; *) __ibudo_startup_a= ;; esac
+set +o posix
+if [ "$IBUDO_SESSION_INHERIT_ERREXIT" != 1 ]; then shopt -u inherit_errexit; fi
+if [ "$IBUDO_SESSION_ENV_SET" = x ]; then ENV=$IBUDO_SESSION_USER_ENV; export ENV; else unset ENV; fi
+[ "$IBUDO_SESSION_HISTFILE_SET" = x ] || HISTFILE="$HOME/.bash_history"
+[ "$IBUDO_SESSION_MAILCHECK_SET" = x ] || MAILCHECK=60
+unset IBUDO_SESSION_DIRECTORY IBUDO_SESSION_INHERIT_ERREXIT IBUDO_SESSION_ENV_SET IBUDO_SESSION_USER_ENV IBUDO_SESSION_HISTFILE_SET IBUDO_SESSION_MAILCHECK_SET
+if [ -n "$__ibudo_startup_a" ]; then unset __ibudo_startup_a; set -a; else unset __ibudo_startup_a; fi
+` + bash
 	zshenv := `
 if [ "$IBUDO_SESSION_ZDOTDIR_SET" = 1 ]; then ZDOTDIR=$IBUDO_SESSION_USER_ZDOTDIR; else unset ZDOTDIR; fi
 [ ! -r "${ZDOTDIR-$HOME}/.zshenv" ] || . "${ZDOTDIR-$HOME}/.zshenv"
@@ -53,7 +63,7 @@ ZDOTDIR=$IBUDO_SESSION_DIRECTORY
 `
 	}
 	var script strings.Builder
-	script.WriteString(`IBUDO_SESSION_BOOTSTRAP_VERSION=2
+	script.WriteString(`IBUDO_SESSION_BOOTSTRAP_VERSION=3
 set -f
 unset IBUDO_REMOTE_CWD_CHANNEL
 case ${SHELL-} in */bash) kind=bash ;; */zsh) kind=zsh ;; *) exec "${SHELL:-/bin/sh}" -l ;; esac
@@ -74,7 +84,7 @@ trap 'exit 129' 1
 trap 'exit 130' 2
 trap 'exit 143' 15
 `)
-	for _, file := range []struct{ name, body string }{{"bashrc", bash}, {".zshenv", zshenv}, {".zprofile", zshStage(".zprofile", false)}, {".zshrc", zshStage(".zshrc", false)}, {".zlogin", zshStage(".zlogin", true)}} {
+	for _, file := range []struct{ name, body string }{{"bashrc", bash}, {"bashenv", bashenv}, {".zshenv", zshenv}, {".zprofile", zshStage(".zprofile", false)}, {".zshrc", zshStage(".zshrc", false)}, {".zlogin", zshStage(".zlogin", true)}} {
 		fmt.Fprintf(&script, "cat > \"$session/%s\" <<'IBUDO_SESSION_STARTUP' || { rm -rf \"$session\"; umask \"$session_umask\"; exec \"$SHELL\" -l; }\n%s\nIBUDO_SESSION_STARTUP\n", file.name, file.body)
 	}
 	script.WriteString(`umask "$session_umask"
@@ -82,7 +92,25 @@ IBUDO_SESSION_LOCATOR=$1
 IBUDO_SESSION_DEADLINE=$session_deadline
 export IBUDO_SESSION_LOCATOR IBUDO_SESSION_DEADLINE
 if [ "$kind" = bash ]; then
- "$SHELL" --noprofile --rcfile "$session/bashrc" -i
+ modern_bash=
+ if command -v printenv >/dev/null 2>&1 && ! printenv POSIXLY_CORRECT >/dev/null 2>&1; then
+  case :$(printenv SHELLOPTS 2>/dev/null): in
+   *:posix:*) ;;
+   *) case "$(LC_ALL=C "$SHELL" --version 2>/dev/null)" in 'GNU bash, version 5.'*) modern_bash=1 ;; esac ;;
+  esac
+ fi
+ if [ "$modern_bash" = 1 ]; then
+  IBUDO_SESSION_DIRECTORY=$session
+  IBUDO_SESSION_ENV_SET=${ENV+x}
+  IBUDO_SESSION_USER_ENV=${ENV-}
+  IBUDO_SESSION_HISTFILE_SET=${HISTFILE+x}
+  IBUDO_SESSION_MAILCHECK_SET=${MAILCHECK+x}
+  case :$(printenv BASHOPTS 2>/dev/null): in *:inherit_errexit:*) IBUDO_SESSION_INHERIT_ERREXIT=1 ;; *) IBUDO_SESSION_INHERIT_ERREXIT=0 ;; esac
+  export IBUDO_SESSION_DIRECTORY IBUDO_SESSION_ENV_SET IBUDO_SESSION_USER_ENV IBUDO_SESSION_HISTFILE_SET IBUDO_SESSION_MAILCHECK_SET IBUDO_SESSION_INHERIT_ERREXIT
+  ENV='${IBUDO_SESSION_DIRECTORY}/bashenv' "$SHELL" --login --noprofile --posix -i
+ else
+  "$SHELL" --noprofile --rcfile "$session/bashrc" -i
+ fi
 else
  IBUDO_SESSION_ZDOTDIR_SET=${ZDOTDIR+1}
  IBUDO_SESSION_USER_ZDOTDIR=${ZDOTDIR-}

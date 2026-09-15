@@ -55,7 +55,7 @@ Live acceptance on `adapt-dev` in the rebuilt `com.ibudo.app.debug` passed:
 
 - Managed startup waits for helper readiness before the first prompt. The live host required approximately 23 seconds cold and 13 seconds warm in the initial trace; a failed setup can consume the full 30-second budget. Reducing this delay or providing startup feedback remains product work.
 
-- Bash `--rcfile` can source `/etc/profile` and the first normal user login profile, but the shell remains non-login. `shopt -q login_shell` is false and `.bash_logout` is not automatically executed.
+- The initial Bash `--rcfile` path sources normal login configuration but remains non-login. The [Bash login follow-up](../plans/2026-09-15-ssh-bash-login.md) adds genuine login behavior for Bash 5.x; older and unrecognized versions retain this limitation.
 - OpenSSH first invokes the account shell with `-c`. That outer shell can run noninteractive startup before the managed interactive shell starts. The managed wrapper avoids duplicate sourcing within its own startup stages; it cannot promise a single global startup execution.
 - SIGKILL can leave owner-only temporary startup files. Normal exit and handled signals clean them.
 - Manual connections still need the old setup. Extending managed startup there needs effective-configuration handling that preserves custom RemoteCommand behavior.
