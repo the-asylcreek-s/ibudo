@@ -1,16 +1,36 @@
 # SSH Architecture
 
-> **Manual SSH retired:** [The retirement decision](../plans/2026-09-15-manual-ssh-retirement.md) replaces this document's manual picker and host-based creation paths. New managed SSH panes use saved profiles; manual identity/runtime support is removed. Ordinary shell `ssh` and explicit profile import remain available.
+Status: historical overview. The original design below is retained as decision
+history and is not the current launch, authentication, lifecycle or relay contract.
 
-> **Partially superseded:** ADR 34 replaces this ADR's protocol-level connection
-> states and background OpenSSH failure classification. ADR 35 replaces credential
-> ownership details, and ADR 36 replaces assisted authentication with explicit
-> profile-scoped insertion actions. The dedicated SSH pane, system-OpenSSH transport,
-> helper layering, and graceful-degradation decisions remain current. This document
-> is retained to show the original complete SSH architecture.
+## Current architecture
 
-Status: agreed, with lifecycle and credential-assistance decisions superseded by
-ADRs 34, 35, and 36.
+Managed SSH panes launch only from saved profiles. One private OpenSSH master belongs
+to each terminal process generation and authenticates through its visible PTY. The
+interactive session and background helpers reuse that connection. Bootstrap activates
+remote shell integration without server `AcceptEnv` changes or user startup-file edits.
+Verified installed artifacts may be reused; live sessions are always generation-bound.
+
+The terminal remains distinct from remote capabilities. Helper readiness and accepted
+authenticated cwd drive progress; process liveness alone does not establish Ready.
+Failed sessions retain output and provide recovery controls. Plain `ssh` inside a
+local terminal retains ordinary OpenSSH behavior and is not automatically upgraded.
+
+Current contracts are owned by:
+
+- [ADR 29](29-ssh-profile-storage-and-import.md): saved-profile storage and explicit import.
+- [ADR 32](32-ssh-pane-launch-identity-and-remote-capability-channels.md): launch identity,
+  owned transport, bootstrap, warm reuse, remote cwd, restore and diagnostics.
+- [ADR 33](33-remote-tmux-and-nvim-tool-bridge.md): remote tool bridge and typed context.
+- [ADR 34](34-openssh-owns-interactive-ssh-protocol-behavior.md): OpenSSH trust,
+  authentication interaction, process evidence and failure recovery.
+- ADRs 35 and 36: Keychain ownership and explicit profile-scoped secret insertion.
+
+## Original design (historical)
+
+The following describes the earlier proposal, including retired manual entrypoints
+and superseded authentication, lifecycle and relay assumptions. It must not be used
+to reintroduce those behaviors.
 
 - SSH is a dedicated pane content type.
 - SSH panes are not merely generic terminal panes running an arbitrary command.

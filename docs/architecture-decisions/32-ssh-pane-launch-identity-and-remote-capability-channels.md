@@ -1,180 +1,190 @@
 # SSH Pane Launch Identity And Remote Capability Channels
 
-> **Manual identity retired:** [Manual SSH retirement](../plans/2026-09-15-manual-ssh-retirement.md) removes the manual variant and legacy host-intent decoding. Saved profile identity encoding is unchanged. Saved profiles now use pane-owned authentication shared by their terminal and helper connections.
-
-> **Partially superseded:** ADR 34 supersedes this ADR's stored-secret broker, typed
-> pre-handshake failure classification, observable trust-change triggers, and
-> unconditional cross-hop ControlMaster isolation. Pane launch identity, destination
-> process isolation, helper sessions, and generation ownership remain current. The
-> current boundary leaves pre-helper OpenSSH failures unclassified and treats manual
-> proxy chains as unsupported. This document is retained to show the original
-> background-authentication design.
-
-Status: agreed, with background authentication and observation decisions superseded
-by ADR 34.
+Status: agreed. Updated 2026-09-16 to reflect the saved-session bootstrap and recovery
+work merged in `3823af0`. This revision replaces the original manual/profile split,
+independent background authentication and no-multiplexing design. ADR 34 owns
+OpenSSH protocol interaction; ADRs 35 and 36 own credentials and explicit insertion.
 
 ## Decision
 
-- Every Ibudo-created SSH pane is eligible for remote capabilities, whether created
-  from a saved profile or the existing manual SSH picker.
-- A plain `ssh` command inside a local terminal remains a local terminal and is not
-  upgraded automatically.
-- SSH panes persist a typed launch identity distinguishing manual and profile-backed
-  connection semantics.
-- Remote probe, upload, helper, and file-read channels are separate OpenSSH processes.
-  They never reuse the interactive PTY transport or assume its authentication state.
-- Every background channel preserves the pane destination semantics, verifies trust,
-  authenticates, and binds results to the current pane and connection generation.
-- Helper failure degrades remote capabilities without invalidating the terminal.
+- Saved profiles are the sole entrypoint for Ibudo-managed SSH panes.
+- A plain `ssh` command inside a local terminal is not automatically upgraded.
+- Each terminal process generation owns one private OpenSSH master connection.
+  Its interactive session and helper processes share that authenticated connection.
+- OpenSSH handles host trust and authentication through the visible terminal PTY.
+  Ibudo neither parses prompts nor captures credentials to authenticate helpers.
+- Helper failure degrades remote features without taking ownership of terminal input
+  or terminating an otherwise usable terminal.
 
-## Pane Launch Identity
+## Pane launch identity
 
 ```text
 SSHPaneLaunchIdentity
-  manual(SSHHostIntent)
   profile(profileID, profileRevision, immutableLaunchSnapshot)
 ```
 
-Manual identity:
+The identity retains profile UUID provenance and a complete non-secret snapshot.
+The connection uses `-F /dev/null` and supported typed options from that snapshot.
+Running panes never silently adopt later profile edits. Native OpenSSH configuration
+remains an explicit import source and is available to ordinary shell `ssh` commands.
 
-- Preserves host, user, port, and options entered through Ibudo's picker.
-- Uses native OpenSSH config semantics for aliases and user-authored config.
-- Remains eligible for remote capabilities when a background channel can authenticate
-  without an invisible prompt.
+Persisted identity contains no passwords, passphrases, credential UUIDs, control
+socket paths, process IDs, helper handles or live authentication state. Manual
+identities, the manual picker and legacy host-intent decoding are removed.
 
-Profile identity:
+## Connection ownership and authentication
 
-- Retains immutable profile UUID provenance.
-- Captures a complete non-secret launch snapshot when the pane is created.
-- Uses `-F /dev/null` and the exact typed options in that snapshot.
-- Does not silently adopt later profile edits while the pane is running.
+A local wrapper owns a non-detached `ssh -M -N` master and an interactive slave.
+The master uses a fresh owner-only local directory and private control socket for
+that terminal process generation, with `ControlPersist=no`. There is no host-wide,
+cross-pane or cross-app connection reuse.
 
-The persisted launch identity never contains passwords, passphrases, credential UUIDs,
-broker capabilities, process IDs, helper handles, or live trust/authentication state.
+The wrapper and helper coordinator wait for successful `ssh -O check` readiness.
+Each check is bounded and cancellable; socket existence alone is insufficient.
+Waiting for the user to complete terminal authentication does not consume helper
+setup deadlines. A successful check permits use of the owned connection; it does
+not identify the authentication method, prompt, trust decision or shell state.
 
-## Restore
+Interactive and helper slave invocations select that exact socket with
+`ControlMaster=no` and `ControlPersist=no`. `ProxyCommand=/usr/bin/false` prevents
+fallback to a new network connection when the master is unavailable. Slaves also
+use `ProxyJump=none` and disable local commands. The master alone performs the
+profile-authorized connection setup. Jump hosts, proxies and forwarding are not
+added to the saved-profile contract.
 
-- Restore recreates an SSH pane as a fresh connection candidate.
-- Manual panes restore from saved intent using native OpenSSH semantics.
-- Profile panes retain profile UUID provenance and their non-secret launch snapshot.
-- A missing or revised profile produces a recoverable state instead of silently
-  replacing the saved snapshot.
-- Credentials are resolved afresh through profile and Keychain boundaries.
-- Trust is evaluated again through system OpenSSH and the current trust store.
-- Broker capabilities and helper sessions are never restored.
+Normal shell logout preserves the session's exit status and ends the owned master
+and helper channels. Cancellation, replacement, pane destruction and app teardown
+release owned processes and local socket state. Reconnect creates a fresh connection
+rather than attaching to the old pane's master.
 
-## Background Channel Isolation
+## Session bootstrap and warm reuse
 
-Distinct background processes include:
+After authentication, the interactive session runs a bounded session launcher while
+background setup probes the remote platform and installed artifacts. Bootstrap
+installs the selected bundled helper and shell integration when required. Local
+artifact validation and remote ownership, permission, content and symlink checks
+remain mandatory.
 
-- Platform and helper probes
-- Helper upload, install, and update
-- Long-lived helper stdio
-- Cleanup
-- Any explicitly retained SFTP fallback
+The session launcher passes generation-bound integration data through the remote
+command and session-owned files. It does not require server `AcceptEnv` changes,
+`SendEnv` channel propagation, or edits to user shell startup files. Supported Bash
+and Zsh integration preserves native startup/login behavior. If integration cannot
+activate within its deadline, the launcher falls back to a usable shell.
 
-Each channel:
+Warm startup skips the standalone shell-integration installer only after the probe
+verifies compatible helper and integration artifacts. Missing, stale, damaged or
+unsafe artifacts take the repair or usable-shell fallback path. Reusing installed
+files never restores a live helper session, control socket or directory report.
+Shell-integration installation is best-effort; its failure does not by itself stop
+helper transports from starting.
 
-- Uses one immutable resolved launch snapshot.
-- Preserves manual native-config or profile isolated-config semantics.
-- Allocates no hidden interactive TTY.
-- Never opens an invisible password, passphrase, MFA, or host-key prompt.
-- Does not reuse `ControlMaster`, `ControlPersist`, or `ControlPath` authentication.
-- Independently verifies trust before a credential can be released.
-- Uses a new process-bound, purpose-bound, one-use credential capability when stored
-  password or passphrase assistance is supported.
-- Cannot reuse or transfer the terminal's broker capability.
-- Is cancelled when its pane, connection generation, launch identity, or trust state
-  is replaced.
+Probe, upload, installation, primary stdio, filesystem stdio and cleanup remain
+separate process roles over the owned connection. Background processes allocate no
+interactive TTY, receive no stored password or passphrase and never open hidden
+prompts. They preserve the immutable launch snapshot and generation authorization.
 
-Agent/default authentication may use an explicitly allowed local agent. Agent
-forwarding and accidental inherited agent policy remain excluded.
+## Remote capability session
 
-Keyboard-interactive and MFA cannot run through invisible background channels. When a
-channel cannot authenticate, remote capabilities show an explicit unsupported or
-unavailable state while the terminal remains usable.
-
-## Remote Capability Session
-
-```text
-RemoteCapabilitySession
-  sessionID
-  paneContentID
-  connectionGeneration
-  launchIdentity
-  helperVersion
-  capabilitySet
-  trustedRemoteContext
-  state
-```
-
-The session belongs to one pane connection generation. Reconnect creates a new
-generation and invalidates previous helper, cwd, and file-read results.
-
-Manual and profile panes expose the same states:
+The capability session binds pane, launch identity, connection generation, helper
+session, negotiated capabilities and trusted remote context. Its states are:
 
 ```text
 not_started
+evaluating
 probing
 bootstrapping
+starting_helper
 ready
+unavailable
 degraded
-unsupported_authentication
-failed
 ended
 ```
 
-The capability layer never rewrites a manual pane into a profile or a profile pane
-into native-config semantics.
+`evaluating` resolves the saved-profile contract; it no longer evaluates native
+manual SSH configuration or launches an evaluation process. Capability `ready`
+means the helper handshake passed. It does not mean directory tracking is active.
 
-## Trusted Remote Context
+Reconnect, helper replacement and pane closure invalidate old session results,
+remote tool registrations and directory reports. Separate same-account panes retain
+independent ownership. A helper-only retry rotates the capability generation while
+reusing its still-live terminal process and owned connection. ADR 33 defines the
+remote tool bridge over helper stdio.
 
-- Trusted remote cwd comes from authenticated remote integration, never arbitrary
-  OSC 7 from a remote shell.
-- Remote cwd projection consumes typed capability output and remains separate from
-  helper transport ownership.
-- Panels and captured remote file panes bind to helper session and connection
-  generation, not only host text or focus.
+## Trusted remote context and startup presentation
 
-## Remote File Reads
+Trusted remote cwd comes from authenticated integration bound to the pane, process
+and capability generations, helper session and channel. Arbitrary remote OSC 7 never
+becomes trusted cwd or a local filesystem path. Remote tmux/Neovim context layers
+above this shell fallback through ADR 33.
 
-- Remote filesystem operations use authenticated `ibudo-remote` RPC from ADR 7.
-- SFTP may describe a future fallback, but it is not canonical while helper RPC owns
-  `fs.list`, `fs.stat`, and `fs.read`.
-- Requests bind pane, connection generation, helper session, and remote root.
-- Reconnect, profile mutation, trust change, helper replacement, and pane closure
-  invalidate pending results.
-- Remote paths never enter local filesystem services.
+The bottom status row projects observed progress: connecting, environment checks,
+installation when needed, remote services, then directory activation. It provides
+elapsed time and details. Visible Ready requires an accepted authenticated cwd
+report, not merely a running process or ready helper.
 
-## Diagnostics And Privacy
+A 30-second directory-activation deadline after helper readiness produces an explicit
+inactive state. A later valid report can recover to Ready. Clearing accepted cwd
+removes Ready. Stopped/failure states provide recovery where applicable. Reconnect
+opens a fresh profile connection and leaves the original terminal available.
 
-- Failures distinguish unsupported authentication, trust, credential, transport,
-  helper bootstrap, protocol, and remote read categories.
-- Diagnostics exclude host, user, address, alias, profile and credential IDs, launch
-  options, paths, helper output, config values, prompts, and terminal bytes.
-- Allowlisted metadata is limited to operation, result, state transition, bounded
-  counts, duration, and diagnostic code.
-- Bounded stderr retained for failure analysis passes existing redaction before
-  persistence and never contains credential material.
+## Restore and remote reads
 
-## Compatibility
+Restore starts fresh processes from the persisted profile identity and non-secret
+launch snapshot. It does not restore a master, helper session, process, scrollback
+or trusted live cwd. Persisted remote cwd may supply the new shell's starting
+directory; only a fresh authenticated report establishes current cwd. Invalid SSH
+payloads, including obsolete manual payloads, use invalid-context recovery instead
+of being converted into new profiles.
 
-- Existing manual picker and `ssh.new_pane` remain valid creation paths.
-- Existing SSH pane focus, close, exit, rendering, and no-local-cwd behavior remain.
-- Existing saved SSH payloads decode as manual launch identities by default.
-- Profile actions route through the same workspace, pane, runtime, and restore seams.
+Restore does not replace the saved snapshot with a current profile lookup, so a later
+profile edit or deletion does not itself reject restoration. Fresh Connect/Reconnect
+reads the current profile and takes a new snapshot; missing or invalid current
+profiles make that action unavailable.
 
-## Explicit Deferrals
+Remote filesystem operations use authenticated `ibudo-remote` RPC, with persistent
+filesystem transport rather than ad hoc SSH authentication per read. Requests bind
+pane, connection generation, helper session and remote root; tool-originated requests
+also bind tool identity/generation. Stale results are rejected. Remote paths never
+enter local filesystem services. SFTP is only a possible future fallback.
 
-- Automatic upgrade of plain `ssh` in local terminals
-- Shared interactive/background OpenSSH transport
-- ControlMaster reuse
-- Invisible keyboard-interactive or MFA
-- Agent forwarding
-- Remote Git, ports, and browser proxying
-- Live helper or remote process restore
+## Diagnostics and privacy
 
-References:
+Pre-helper OpenSSH failures remain unclassified by trust, network or authentication
+cause. Locally proven launch/cancellation failures and typed helper/protocol failures
+remain distinguishable. Terminal output stays in the terminal rather than being
+parsed into diagnostic claims.
 
-- <https://man.openbsd.org/ssh>
-- <https://man.openbsd.org/ssh_config>
+Allowlisted traces record authentication wait, profile-contract resolution, probe,
+installation/reuse, transport startup, cleanup and session outcomes. Startup traces
+record actual phase changes, activation timeout/recovery and stopped outcomes.
+Durations are bounded; initial capability attachment and unchanged phases do not
+produce duplicate startup transitions. Ended or replaced generations cannot publish
+late diagnostics. Teardown is represented by the session-ended event.
+
+These diagnostics exclude remote destinations, profile/credential identities,
+control socket paths, generation identities, environment, commands, raw output and
+terminal bytes. Startup and capability traces retain local pane/tab correlation.
+Routine startup transitions do not create Activity entries. Reconnect uses the
+production action-dispatch recorder.
+
+## Compatibility and deferrals
+
+- Saved-profile identity encoding and ordinary shell SSH behavior are preserved.
+- Manual pane migration is not provided; there were no existing manual panes to retain.
+- Live remote process restore, host-wide multiplexing, invisible authentication,
+  automatic prompt submission, remote Git, ports and browser proxying remain outside
+  this change.
+- Abrupt remote termination can leave unreachable ingress directories. Existing
+  bounded cleanup on later helper startup reclaims them; immediate remote removal
+  is not guaranteed.
+
+## Implementation and verification
+
+- [Owned connection implementation](../../IbudoTerminalRuntime/SSH/SSHOwnedConnection.swift)
+- [Session launcher](../../IbudoTerminalRuntime/SSH/SSHSessionLauncher.swift)
+- [First-authentication decision and checks](../plans/2026-09-15-ssh-first-authentication.md)
+- [Verified warm startup](../plans/2026-09-15-ssh-startup-latency.md)
+- [Bash login compatibility](../plans/2026-09-15-ssh-bash-login.md)
+- [Startup presentation](../plans/2026-09-14-ssh-startup-progress.md)
+- [Failed-session recovery](../plans/2026-09-15-ssh-connection-loss.md)
+- [Manual retirement and trace verification](../plans/2026-09-15-manual-ssh-retirement.md)
