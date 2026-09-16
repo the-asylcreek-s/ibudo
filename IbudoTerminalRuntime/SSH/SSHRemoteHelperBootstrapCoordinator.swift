@@ -36,7 +36,9 @@ public enum SSHRemoteHelperBootstrapError: Error, Sendable, Equatable {
 }
 
 public enum SSHRemoteCapabilityDiagnosticOperation: String, Sendable, CaseIterable {
-  case evaluateConfiguration = "evaluate_configuration"
+  case resolveProfileContract = "resolve_profile_contract"
+  case waitForAuthentication = "wait_for_authentication"
+  case installShellIntegration = "install_shell_integration"
   case probeHelper = "probe_helper"
   case uploadHelper = "upload_helper"
   case bootstrapHelper = "bootstrap_helper"
@@ -50,6 +52,8 @@ public enum SSHRemoteCapabilityDiagnosticResult: String, Sendable, CaseIterable 
   case started
   case succeeded
   case failed
+  case cancelled
+  case reused
   case degraded
   case ended
 }
@@ -243,8 +247,6 @@ public struct SSHRemoteHelperAdapterExecutor: SSHRemoteHelperProcessExecuting {
     case .cleanup: kind = .cleanup
     case .primary: kind = .primary
     case .filesystem: kind = .filesystem
-    case .evaluation:
-      throw SSHRemoteHelperBootstrapError.preHandshakeUnavailable
     }
     return try contract.prepareDestination(commandKind: kind)
       .reusing(ownedConnection)
@@ -292,7 +294,7 @@ public struct SSHRemoteHelperBootstrapCoordinator: Sendable {
   private let bundleRootURL: URL
   let executor: any SSHRemoteHelperProcessExecuting
   private let randomHex: @Sendable () -> String
-  private let diagnosticHandler: @Sendable (SSHRemoteCapabilityDiagnosticEvent) -> Void
+  let diagnosticHandler: @Sendable (SSHRemoteCapabilityDiagnosticEvent) -> Void
 
   public init(
     bundleRootURL: URL,
@@ -346,6 +348,10 @@ public struct SSHRemoteHelperBootstrapCoordinator: Sendable {
       if !allowVerifiedIntegrationReuse || !compatible || !probe.integrationReady {
         await installShellIntegrationBestEffort(
           selection: selection.selection, expected: expected, nonce: nonce)
+      } else {
+        diagnosticHandler(
+          SSHRemoteCapabilityDiagnosticEvent(
+            operation: .installShellIntegration, role: nil, state: .bootstrapping, result: .reused))
       }
       let primary = try await startTransport(.primary, expected: expected)
       let filesystem: any SSHRemoteHelperStreamingHandle

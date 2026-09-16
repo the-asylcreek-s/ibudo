@@ -419,6 +419,7 @@ targets:
           - SSHRemoteCWDRuntimeIntegrationTests.swift
           - RemoteToolTraceRecordingTests.swift
           - SSHRemoteFilesTraceRecordingTests.swift
+          - SSHStartupTraceRecordingTests.swift
           - DiffRendererBundleWebKitTests.swift
           - DiffRendererBridgeWebKitTests.swift
           - DiffRendererChangesHostedWebKitTests.swift
@@ -862,6 +863,7 @@ targets:
       - IbudoTests/SSHRemoteCWDRuntimeIntegrationTests.swift
       - IbudoTests/RemoteToolTraceRecordingTests.swift
       - IbudoTests/SSHRemoteFilesTraceRecordingTests.swift
+      - IbudoTests/SSHStartupTraceRecordingTests.swift
       - IbudoTests/SSHSecretInsertionRuntimeCompositionTests.swift
       - IbudoTests/SSHProfilesRuntimeIntegrationTests.swift
       - IbudoTests/SSHProfilesRuntimeIntegrationTests+AppShell.swift

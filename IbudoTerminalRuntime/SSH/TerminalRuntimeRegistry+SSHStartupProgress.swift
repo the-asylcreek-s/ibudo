@@ -22,7 +22,8 @@ extension TerminalRuntimeRegistry {
     }
     publishSSHStartupProgress(
       SSHStartupProgress(
-        paneContentID: paneContentID, processGeneration: binding.processGeneration))
+        paneContentID: paneContentID, processGeneration: binding.processGeneration),
+      reason: .started)
     if sshRemoteCapabilityRuntime == nil {
       applySSHStartupEvent(.stopped(.remoteServicesUnavailable(nil)), for: paneContentID)
     }
@@ -40,7 +41,7 @@ extension TerminalRuntimeRegistry {
     } else {
       progress.attachCapabilityGeneration(generation)
     }
-    publishSSHStartupProgress(progress)
+    publishSSHStartupProgress(progress, reason: .capabilityRestarted)
   }
 
   internal func updateSSHStartupProcess(
@@ -81,8 +82,11 @@ extension TerminalRuntimeRegistry {
     switch (diagnostic.operation, diagnostic.result) {
     case (.probeHelper, .started): event = .checkingEnvironment
     case (.probeHelper, .succeeded): event = .environmentChecked
-    case (.uploadHelper, .started), (.bootstrapHelper, .started): event = .installingIntegration
-    case (.bootstrapHelper, .succeeded): event = .integrationInstalled
+    case (.uploadHelper, .started), (.bootstrapHelper, .started),
+      (.installShellIntegration, .started):
+      event = .installingIntegration
+    case (.bootstrapHelper, .succeeded), (.installShellIntegration, .succeeded):
+      event = .integrationInstalled
     case (.startPrimaryTransport, .started), (.startFilesystemTransport, .started):
       event = .startingServices
     default: return
@@ -99,7 +103,7 @@ extension TerminalRuntimeRegistry {
       event, processGeneration: progress.processGeneration,
       capabilityGeneration: progress.capabilityGeneration, at: now)
     guard previous != progress else { return }
-    publishSSHStartupProgress(progress)
+    publishSSHStartupProgress(progress, reason: SSHStartupDiagnosticReason(event), at: now)
     if !progress.isRunning {
       sshStartupDeadlineTasks.removeValue(forKey: paneContentID)?.cancel()
     } else if let readyAt = progress.helperReadyAt, previous.helperReadyAt == nil {
@@ -119,7 +123,23 @@ extension TerminalRuntimeRegistry {
     }
   }
 
-  private func publishSSHStartupProgress(_ progress: SSHStartupProgress) {
+  private func publishSSHStartupProgress(
+    _ progress: SSHStartupProgress, reason: SSHStartupDiagnosticReason, at now: Date = Date()
+  ) {
+    let previous = sshStartupProgressSnapshots[progress.paneContentID]
+    let newAttempt =
+      previous?.processGeneration != progress.processGeneration
+      || (previous?.capabilityGeneration != nil
+        && previous?.capabilityGeneration != progress.capabilityGeneration)
+    if newAttempt || previous?.phase != progress.phase {
+      let diagnostic = SSHStartupDiagnostic(progress: progress, reason: reason, at: now)
+      let entry = entries[progress.paneContentID]
+      traceRecorder?(
+        TerminalRuntimeTraceEvent(
+          name: "terminal.ssh.startup_transition", workspaceTabID: entry?.workspaceTabID,
+          paneContentID: progress.paneContentID, state: entry?.state ?? .recorded,
+          metadataAttributes: diagnostic.traceAttributes))
+    }
     sshStartupProgressSnapshots[progress.paneContentID] = progress
     sshStartupProgressHandler?(progress.paneContentID, progress)
   }

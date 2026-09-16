@@ -28,7 +28,6 @@ public struct SSHCapabilityConnectionGeneration: Sendable, Equatable, Hashable {
 }
 
 public enum SSHCapabilityProcessRole: String, Sendable, Codable, Equatable, Hashable, CaseIterable {
-  case evaluation
   case probe
   case upload
   case bootstrap

@@ -45,3 +45,19 @@ The acceptance harness now starts real retained profile PTYs before waiting for 
 Abrupt SSH shutdown can leave unreachable ingress directories. The existing bounded cleanup on subsequent helper startup removes them; nine-session and registry acceptance verify both unreachability and reclamation. Improving immediate graceful teardown is a separate follow-up, not part of manual-mode retirement.
 
 Test fixtures, their processes, and known ingress paths were cleaned up. Regular Ibudo was not used for live validation.
+
+## Trace coverage follow-up (2026-09-16)
+
+The post-retirement audit found gaps around authentication, shell integration, startup progress and Reconnect. The follow-up adds:
+
+- `terminal.ssh.remote_capability_operation` operations `wait_for_authentication`, `resolve_profile_contract` and `install_shell_integration`. Authentication and installation record outcomes and bounded durations. Verified warm integration emits `reused`; best-effort installation failure remains visible without preventing helper startup.
+- `terminal.ssh.startup_transition` with allowlisted phase/reason and elapsed milliseconds capped at 300,000. It records new attempts, stage changes, activation timeout, authenticated directory recovery, directory loss and stopped connections. Initial generation attachment and repeated unchanged phases do not create duplicate transitions.
+- Reconnect uses the production recorder for `action.dispatch` with `action.source=ssh_startup_progress`, including failed dispatches.
+
+The new startup events retain only local pane/tab correlation, typed outcomes and bounded timing. They do not expose remote destinations, paths, credentials, shell output, environment or generation identities, and do not produce Activity entries. Ended or replaced generations cannot publish late diagnostics; teardown is represented by the existing session-ended record.
+
+The obsolete `evaluate_configuration` operation, `evaluation` process role/deadline and configuration-evaluation fallback name are removed from executable sources. The capability state machine still uses its evaluation phase to resolve the saved-profile contract. Superseded design documents and previously written trace files remain historical evidence.
+
+Follow-up verification passed: 92 focused SwiftPM tests, four app-level trace/privacy/Reconnect tests, and the disposable OpenSSH cold/warm capability test. The final Debug build and repository file-length lint passed (zero errors); independent specification and quality reviews approved the change.
+
+A fresh mega-dev pane in IbudoDebug reached Ready with authenticated remote CWD. Its traces recorded authentication in 2,690 ms, verified integration reuse, startup transitions and Ready at 6,600 ms. The current attempt emitted no retired evaluation diagnostic or role. The test pane was closed and the original local pane restored. Regular Ibudo was untouched.

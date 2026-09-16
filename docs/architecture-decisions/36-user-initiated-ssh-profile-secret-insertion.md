@@ -39,14 +39,13 @@ the device.
 An action is available only when all of these are true:
 
 - The keyboard-focused pane is a live SSH terminal pane.
-- Its typed launch identity is `.profile(...)`, not `.manual(...)`.
+- Its typed launch identity is `.profile(...)`.
 - The profile has exactly one credential link for the action's purpose.
 - The referenced credential metadata exists.
 - The current terminal runtime can accept direct secret input.
 
-Manual-picker SSH panes remain valid SSH panes but are ineligible because they have no
-Ibudo profile credential mapping. A plain `ssh` command inside a local terminal is also
-ineligible.
+Manual-picker SSH panes are no longer supported. A plain `ssh` command inside a local
+terminal is ineligible because it has no Ibudo profile credential mapping.
 
 Availability is advisory. It never retrieves the Keychain item or triggers its access
 policy. Execution revalidates every security-relevant condition and discovers a
@@ -112,8 +111,7 @@ privilege changed.
   the same Keychain item.
 - Keybindings provide fast access without enabling unattended secret delivery.
 - Users must invoke the correct action at the correct time and press Enter themselves.
-- Automatic connection login, prompt detection, automatic submission, and manual-pane
-  credential insertion are excluded.
+- Automatic connection login, prompt detection, and automatic submission are excluded.
 
 ## Supersedes
 

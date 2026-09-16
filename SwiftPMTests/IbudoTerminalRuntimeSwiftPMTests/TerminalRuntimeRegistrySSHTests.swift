@@ -8,7 +8,7 @@ import Testing
 struct TerminalRuntimeRegistrySSHTests {
   @Test func capabilityConfigResolutionFailuresKeepTypedDiagnostics() {
     let cases: [(any Error, SSHRemoteCapabilityDiagnostic)] = [
-      (SSHCapabilityLaunchResolverError.configEvaluationUnavailable, .localProcessLaunchFailure),
+      (SSHCapabilityLaunchResolverError.profileContractUnavailable, .localProcessLaunchFailure),
       (SSHCapabilityLaunchResolverError.generationEnded, .staleGeneration),
     ]
 
@@ -39,8 +39,8 @@ struct TerminalRuntimeRegistrySSHTests {
     let start = try #require(capabilityRuntime.starts.first)
     start.diagnosticHandler(
       SSHRemoteCapabilityDiagnosticEvent(
-        operation: .evaluateConfiguration,
-        role: .evaluation,
+        operation: .resolveProfileContract,
+        role: nil,
         state: .evaluating,
         result: .started
       ))

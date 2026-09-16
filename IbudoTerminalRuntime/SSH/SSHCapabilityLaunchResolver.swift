@@ -2,7 +2,7 @@ import Foundation
 @_spi(SSHCapabilityLifecycle) import IbudoCore
 
 public enum SSHCapabilityLaunchResolverError: Error, Sendable, Equatable {
-  case configEvaluationUnavailable
+  case profileContractUnavailable
   case generationAlreadyResolved
   case generationIdentityMismatch
   case generationEnded
@@ -322,7 +322,7 @@ public struct SSHCapabilityLaunchResolver: Sendable {
       try eligibility.finishResolution()
       return resolved
     } catch {
-      let refusal = error as? SSHCapabilityLaunchResolverError ?? .configEvaluationUnavailable
+      let refusal = error as? SSHCapabilityLaunchResolverError ?? .profileContractUnavailable
       eligibility.failResolution(refusal)
       throw refusal
     }

@@ -503,7 +503,6 @@ struct SSHCapabilityProcessSwiftPMTests {
   }
 
   @Test func roleDeadlinesAreExact() {
-    #expect(SSHCapabilityProcessDeadline.value(for: .evaluation) == .seconds(5))
     #expect(SSHCapabilityProcessDeadline.value(for: .probe) == .seconds(15))
     #expect(SSHCapabilityProcessDeadline.value(for: .upload) == .seconds(120))
     #expect(SSHCapabilityProcessDeadline.value(for: .bootstrap) == .seconds(20))

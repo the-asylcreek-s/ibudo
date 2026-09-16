@@ -6,6 +6,50 @@ import Testing
 
 @Suite struct SSHRemoteHelperBootstrapDiagnosticsSwiftPMTests {
   @Test(arguments: [
+    SSHRemoteCapabilityDiagnosticResult.succeeded, .failed, .cancelled,
+  ])
+  func authenticationWaitRecordsOnlyBoundedFacts(_ result: SSHRemoteCapabilityDiagnosticResult)
+    async
+  {
+    let events = LockedDiagnosticEvents()
+    do {
+      try await SSHRemoteCapabilityRuntimeCoordinator.waitForAuthentication(
+        diagnosticHandler: events.append,
+        authenticate: {
+          if result == .failed { throw SSHRemoteHelperBootstrapError.preHandshakeUnavailable }
+          if result == .cancelled { throw CancellationError() }
+        })
+      #expect(result == .succeeded)
+    } catch {
+      #expect(result != .succeeded)
+    }
+    #expect(events.values.map(\.result) == [.started, result])
+    #expect(events.values.allSatisfy { $0.operation == .waitForAuthentication && $0.role == nil })
+    #expect(events.values.first?.durationMilliseconds == nil)
+    #expect(
+      events.values.last?.durationMilliseconds.map {
+        (0...SSHRemoteCapabilityDiagnosticEvent.maximumDurationMilliseconds).contains($0)
+      } == true)
+    #expect(events.values.last?.diagnostic == (result == .failed ? .preHandshakeUnavailable : nil))
+  }
+
+  @Test func cancelledShellInstallPreservesBestEffortFallback() async throws {
+    let fixture = try BundleFixture()
+    let selection = try SSHRemoteHelperBundleLocator(rootURL: fixture.root).load()
+      .select(platform: .linuxAMD64).selection
+    let events = LockedDiagnosticEvents()
+    let coordinator = SSHRemoteHelperBootstrapCoordinator(
+      bundleRootURL: fixture.root, executor: CancelledIntegrationExecutor(),
+      diagnosticHandler: events.append)
+    await coordinator.installShellIntegrationBestEffort(
+      selection: selection, expected: SSHRemoteHelperExpectation(selection: selection),
+      nonce: String(repeating: "a", count: 32))
+    #expect(events.values.map(\.result) == [.started, .cancelled])
+    #expect(events.values.last?.durationMilliseconds != nil)
+    #expect(events.values.last?.diagnostic == nil)
+  }
+
+  @Test(arguments: [
     SSHCapabilityProcessRole.probe, .upload, .bootstrap, .cleanup,
   ])
   func blockingExecutorPreservesActualLocalSpawnFailure(
@@ -101,7 +145,7 @@ import Testing
         ),
       ]
 
-    for role in SSHCapabilityProcessRole.allCases where role != .evaluation {
+    for role in SSHCapabilityProcessRole.allCases {
       for item in cases {
         let result = SSHCapabilityProcessResult(
           identity: SSHCapabilityProcessIdentity(
@@ -129,5 +173,17 @@ import Testing
         #expect(!diagnosticValue.contains(item.stderr))
       }
     }
+  }
+}
+
+private struct CancelledIntegrationExecutor: SSHRemoteHelperProcessExecuting {
+  func run(_ request: SSHRemoteHelperProcessRequest) async throws -> SSHRemoteHelperProcessOutput {
+    throw CancellationError()
+  }
+
+  func start(_ request: SSHRemoteHelperProcessRequest) async throws
+    -> any SSHRemoteHelperStreamingHandle
+  {
+    throw CancellationError()
   }
 }

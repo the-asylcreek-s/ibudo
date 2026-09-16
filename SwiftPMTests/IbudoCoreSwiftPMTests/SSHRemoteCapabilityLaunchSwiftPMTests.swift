@@ -124,7 +124,7 @@ struct SSHRemoteCapabilityLaunchSwiftPMTests {
   func processRolesAndCommandKindsRemainTyped() {
     #expect(
       SSHCapabilityProcessRole.allCases == [
-        .evaluation, .probe, .upload, .bootstrap, .cleanup, .primary, .filesystem,
+        .probe, .upload, .bootstrap, .cleanup, .primary, .filesystem,
       ])
     #expect(
       SSHCapabilityDestinationCommandKind.allCases.map(\.role) == [

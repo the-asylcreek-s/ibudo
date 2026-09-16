@@ -35,7 +35,7 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
     )
     XCTAssertEqual(
       Set(cold.startedRoles),
-      [.evaluation, .probe, .upload, .bootstrap, .primary, .filesystem, .cleanup]
+      [.probe, .upload, .bootstrap, .primary, .filesystem, .cleanup]
     )
     XCTAssertTrue(acceptance.installedHelperExists)
 
@@ -53,7 +53,7 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
     XCTAssertEqual(profile.snapshot.state, .ready)
     XCTAssertEqual(
       Set(profile.startedRoles),
-      [.evaluation, .probe, .primary, .filesystem, .cleanup]
+      [.probe, .bootstrap, .primary, .filesystem, .cleanup]
     )
     XCTAssertNotEqual(cold.snapshot.generation, profile.snapshot.generation)
     XCTAssertEqual(
@@ -255,7 +255,8 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
       sshExecutablePath: acceptance.sshExecutablePath
     )
     XCTAssertEqual(isolatedIngress.snapshot.state, .ready)
-    XCTAssertTrue(isolatedIngress.snapshot.summary?.capabilities.contains(.remoteToolIngress) ?? false)
+    XCTAssertTrue(
+      isolatedIngress.snapshot.summary?.capabilities.contains(.remoteToolIngress) ?? false)
 
     assertTransportRotation(from: first, to: profileReconnect)
     assertTransportRotation(from: degraded, to: restored)
@@ -537,8 +538,8 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
     )
     evidence.record(
       SSHRemoteCapabilityDiagnosticEvent(
-        operation: .evaluateConfiguration,
-        role: .evaluation,
+        operation: .resolveProfileContract,
+        role: nil,
         state: .evaluating,
         result: .started
       ))

@@ -604,7 +604,6 @@ public enum SSHCapabilityProcessDeadline {
 
   public static func value(for role: SSHCapabilityProcessRole) -> Duration {
     switch role {
-    case .evaluation: .seconds(5)
     case .probe: .seconds(15)
     case .upload: .seconds(120)
     case .bootstrap: .seconds(20)

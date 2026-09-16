@@ -14,23 +14,36 @@ import Testing
     let response =
       Data("Linux\0x86_64\0/home/test\0".utf8) + expected.reuseOutput + Data("\01\0".utf8)
     let executor = RecordingBootstrapExecutor(rawProbe: response)
+    let events = LockedDiagnosticEvents()
     _ = try await SSHRemoteHelperBootstrapCoordinator(
-      bundleRootURL: fixture.root, executor: executor, allowVerifiedIntegrationReuse: enabled
+      bundleRootURL: fixture.root, executor: executor, allowVerifiedIntegrationReuse: enabled,
+      diagnosticHandler: events.append
     ).start()
+    let integrationEvents = events.values.filter { $0.operation == .installShellIntegration }
+    #expect(integrationEvents.map(\.result) == (enabled ? [.reused] : [.started, .succeeded]))
+    #expect(integrationEvents.first?.durationMilliseconds == nil)
     #expect(
       await executor.roles
         == (enabled
           ? [.probe, .primary, .filesystem] : [.probe, .bootstrap, .primary, .filesystem]))
   }
 
-  @Test func failedRepairStillStartsBothTransports() async throws {
+  @Test(arguments: [true, false])
+  func failedRepairStillStartsBothTransports(_ throwsError: Bool) async throws {
     let fixture = try BundleFixture()
     let executor = RecordingBootstrapExecutor(
-      probe: .compatible(fixture.selfCheck), failingRole: .bootstrap)
+      probe: .compatible(fixture.selfCheck), failingRole: throwsError ? .bootstrap : nil,
+      unexpectedOutputRole: throwsError ? nil : .bootstrap)
+    let events = LockedDiagnosticEvents()
     _ = try await SSHRemoteHelperBootstrapCoordinator(
-      bundleRootURL: fixture.root, executor: executor, allowVerifiedIntegrationReuse: true
+      bundleRootURL: fixture.root, executor: executor, allowVerifiedIntegrationReuse: true,
+      diagnosticHandler: events.append
     ).start()
     #expect(await executor.roles == [.probe, .bootstrap, .primary, .filesystem])
+    let integrationEvents = events.values.filter { $0.operation == .installShellIntegration }
+    #expect(integrationEvents.map(\.result) == [.started, .failed])
+    #expect(integrationEvents.last?.diagnostic == .preHandshakeUnavailable)
+    #expect(integrationEvents.last?.durationMilliseconds != nil)
   }
 
   @Test(arguments: [false, true])

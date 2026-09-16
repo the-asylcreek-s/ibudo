@@ -279,13 +279,32 @@ extension SSHRemoteHelperBootstrapCoordinator {
     expected: SSHRemoteHelperExpectation,
     nonce: String
   ) async {
-    guard
-      let request = try? SSHRemoteShellIntegrationBootstrap.request(
-        selection: selection,
-        canonicalSelfCheck: expected.canonicalSelfCheck,
-        nonce: nonce
-      )
-    else { return }
-    guard let output = try? await executor.run(request), output.stdout.isEmpty else { return }
+    let start = ContinuousClock.now
+    diagnosticHandler(
+      SSHRemoteCapabilityDiagnosticEvent(
+        operation: .installShellIntegration, role: .bootstrap, state: .bootstrapping,
+        result: .started))
+    do {
+      try Task.checkCancellation()
+      let request = try SSHRemoteShellIntegrationBootstrap.request(
+        selection: selection, canonicalSelfCheck: expected.canonicalSelfCheck, nonce: nonce)
+      let output = try await executor.run(request)
+      try Task.checkCancellation()
+      guard output.stdout.isEmpty else {
+        throw SSHRemoteHelperBootstrapError.preHandshakeUnavailable
+      }
+      diagnosticHandler(
+        SSHRemoteCapabilityDiagnosticEvent(
+          operation: .installShellIntegration, role: .bootstrap, state: .bootstrapping,
+          result: .succeeded, durationMilliseconds: Self.elapsedMilliseconds(since: start)))
+    } catch {
+      let cancelled = error is CancellationError || Task.isCancelled
+      diagnosticHandler(
+        SSHRemoteCapabilityDiagnosticEvent(
+          operation: .installShellIntegration, role: .bootstrap, state: .bootstrapping,
+          result: cancelled ? .cancelled : .failed,
+          diagnostic: cancelled ? nil : Self.diagnostic(for: Self.bootstrapError(for: error)),
+          durationMilliseconds: Self.elapsedMilliseconds(since: start)))
+    }
   }
 }

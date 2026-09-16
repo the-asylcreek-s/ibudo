@@ -311,6 +311,36 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
     if let publication { publication.1?(publication.0, snapshot) }
   }
 
+  static func waitForAuthentication(
+    diagnosticHandler: (SSHRemoteCapabilityDiagnosticEvent) -> Void,
+    authenticate: () async throws -> Void
+  ) async throws {
+    let start = ContinuousClock.now
+    func emit(
+      _ result: SSHRemoteCapabilityDiagnosticResult,
+      diagnostic: SSHRemoteCapabilityDiagnostic? = nil
+    ) {
+      diagnosticHandler(
+        SSHRemoteCapabilityDiagnosticEvent(
+          operation: .waitForAuthentication, role: nil, state: .notStarted, result: result,
+          diagnostic: diagnostic,
+          durationMilliseconds: result == .started
+            ? nil
+            : SSHRemoteHelperBootstrapCoordinator.elapsedMilliseconds(since: start)))
+    }
+    emit(.started)
+    do {
+      try await authenticate()
+      try Task.checkCancellation()
+      emit(.succeeded)
+    } catch {
+      let cancelled = error is CancellationError || Task.isCancelled
+      emit(
+        cancelled ? .cancelled : .failed, diagnostic: cancelled ? nil : Self.diagnostic(for: error))
+      throw error
+    }
+  }
+
   private func run(
     paneContentID: PaneContentID,
     processGeneration: SSHProcessGeneration,
@@ -321,17 +351,25 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
     environment: [String: String]
   ) async {
     do {
-      try await ownedConnection?.waitUntilAuthenticated(environment: environment)
+      if let ownedConnection {
+        try await Self.waitForAuthentication(
+          diagnosticHandler: {
+            self.emitDiagnostic($0, paneContentID: paneContentID, generation: generation)
+          },
+          authenticate: {
+            try await ownedConnection.waitUntilAuthenticated(environment: environment)
+          })
+      }
       advance(
         .evaluationStarted(paneContentID: paneContentID, generation: generation),
         paneContentID: paneContentID,
         generation: generation
       )
-      let evaluationStart = ContinuousClock.now
+      let resolutionStart = ContinuousClock.now
       emitDiagnostic(
         SSHRemoteCapabilityDiagnosticEvent(
-          operation: .evaluateConfiguration,
-          role: .evaluation,
+          operation: .resolveProfileContract,
+          role: nil,
           state: .evaluating,
           result: .started
         ),
@@ -348,12 +386,12 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
         )
         emitDiagnostic(
           SSHRemoteCapabilityDiagnosticEvent(
-            operation: .evaluateConfiguration,
-            role: .evaluation,
+            operation: .resolveProfileContract,
+            role: nil,
             state: .evaluating,
             result: .succeeded,
             durationMilliseconds: SSHRemoteHelperBootstrapCoordinator.elapsedMilliseconds(
-              since: evaluationStart)
+              since: resolutionStart)
           ),
           paneContentID: paneContentID,
           generation: generation
@@ -363,13 +401,13 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
       } catch {
         emitDiagnostic(
           SSHRemoteCapabilityDiagnosticEvent(
-            operation: .evaluateConfiguration,
-            role: .evaluation,
+            operation: .resolveProfileContract,
+            role: nil,
             state: .evaluating,
             result: .failed,
             diagnostic: Self.diagnostic(for: error),
             durationMilliseconds: SSHRemoteHelperBootstrapCoordinator.elapsedMilliseconds(
-              since: evaluationStart)
+              since: resolutionStart)
           ),
           paneContentID: paneContentID,
           generation: generation
@@ -564,7 +602,7 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
           generation: generation
         )
         transition = .helperStartBegan(paneContentID: paneContentID, generation: generation)
-      case .evaluation, .none:
+      case .none:
         transition = nil
       }
       if let transition {
@@ -580,7 +618,9 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
     generation: SSHCapabilityConnectionGeneration
   ) {
     let handler = lock.withLock { () -> (@Sendable (SSHRemoteCapabilityDiagnosticEvent) -> Void)? in
-      guard let entry = entries[paneContentID], entry.generation == generation else { return nil }
+      guard let entry = entries[paneContentID], entry.generation == generation,
+        !generation.isEnded
+      else { return nil }
       return entry.diagnosticHandler
     }
     handler?(event)

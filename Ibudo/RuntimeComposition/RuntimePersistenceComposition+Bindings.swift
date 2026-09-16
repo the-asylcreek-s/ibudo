@@ -27,13 +27,16 @@ extension RuntimePersistenceComposition {
     let runtimeReference = dependencies.foundation.runtimeReference
     let projectionInvalidationObserver =
       dependencies.inputs.presentation.workspaceProjectionInvalidationObserver
+    let traceRecorder = dependencies.foundation.traceRecorder
     dependencies.terminal.bootstrap.reconnectSSHProfile = { profileID in
       guard let runtime = runtimeReference.runtime else { return false }
       let request = SSHProfilesPanelActionRequests.connect(profileID)
       do {
         let result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
           request, context: runtime.currentActionContext(focusedWindowID: "main-window"),
-          runtime: runtime.commandRoutingRuntime, source: "ssh_startup_progress"
+          runtime: runtime.commandRoutingRuntime, source: "ssh_startup_progress",
+          tracing: ActionDispatchTraceContext(
+            runtimeTraceRecorder: traceRecorder)
         )
         observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
         if case .succeeded = result { return true }
