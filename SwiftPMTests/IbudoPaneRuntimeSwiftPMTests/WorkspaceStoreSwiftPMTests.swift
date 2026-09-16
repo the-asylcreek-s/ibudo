@@ -11,7 +11,7 @@ struct WorkspaceStoreSwiftPMTests {
     let tabStore = try #require(store.selectedWorkspace?.tabStore)
     let tabID = tabStore.selectedTabID
     let created = tabStore.createSSHTerminalPane(
-      hostIntent: SSHHostIntent(rawHost: "prod"),
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod"),
       in: tabID
     )
     guard case .created(let paneID) = created else {

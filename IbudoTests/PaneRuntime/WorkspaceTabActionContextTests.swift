@@ -203,7 +203,7 @@ final class WorkspaceTabActionContextTests: XCTestCase {
       displayIndex: 1,
       kind: .sshTerminal,
       sshTerminalContext: SSHTerminalPaneContext(
-        hostIntent: SSHHostIntent(rawHost: "prod"),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod"),
         reportedRemoteCWD: remote
       ),
       fallbackTitle: "ssh prod"

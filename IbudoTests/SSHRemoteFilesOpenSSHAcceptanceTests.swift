@@ -15,15 +15,11 @@ final class SSHRemoteFilesOpenSSHAcceptanceTests: XCTestCase {
     )
   }
 
-  func testManualSSHReadsFilesThroughAuthenticatedHelper() async throws {
-    try await assertRemoteFiles(profile: false)
-  }
-
   func testProfileSSHReadsFilesThroughAuthenticatedHelper() async throws {
-    try await assertRemoteFiles(profile: true)
+    try await assertRemoteFiles()
   }
 
-  private func assertRemoteFiles(profile: Bool) async throws {
+  private func assertRemoteFiles() async throws {
     let fixture = try SSHOpenSSHFixture.make()
     addTeardownBlock { try fixture.cleanup() }
     let acceptance = try fixture.makeRemoteCWDAcceptanceFixture()
@@ -31,13 +27,12 @@ final class SSHRemoteFilesOpenSSHAcceptanceTests: XCTestCase {
     let traceURL = fixture.rootURL.appendingPathComponent("remote-files.ndjson")
     let traceWriter = RuntimeTraceFileWriter(traceURL: traceURL)
     let traceRecorder = RuntimeTraceRecorder(writer: traceWriter)
-    let adapter = SSHRemoteCWDCapturingTerminalAdapter()
+    let adapter = acceptance.makeAdapter()
     let coordinator = SSHRemoteCapabilityRuntimeCoordinator(
       bundleRootURL: capability.bundleRootURL,
       resolver: SSHCapabilityLaunchResolver(
-        argvBuilder: SSHCapabilityArgvBuilder(executablePath: capability.sshExecutablePath)),
-      temporaryDirectoryURL: capability.temporaryDirectoryURL,
-      systemConfigURL: capability.systemConfigURL)
+        argvBuilder: SSHCapabilityArgvBuilder(executablePath: capability.sshExecutablePath))
+    )
     let registry = TerminalRuntimeRegistry(
       adapter: adapter, sshRemoteCapabilityRuntime: coordinator,
       traceRecorder: { event in
@@ -59,7 +54,7 @@ final class SSHRemoteFilesOpenSSHAcceptanceTests: XCTestCase {
     do {
       session = try await acceptance.prepareSession(
         paneID: paneID,
-        identity: profile ? capability.profileIdentity : capability.manualIdentity,
+        identity: capability.profileIdentity,
         registry: registry, adapter: adapter)
     } catch {
       let diagnostic =
@@ -81,14 +76,7 @@ final class SSHRemoteFilesOpenSSHAcceptanceTests: XCTestCase {
       at: root.appendingPathComponent("link.txt"),
       withDestinationURL: root.appendingPathComponent("text.txt"))
     try Data("fresh".utf8).write(to: changedRoot.appendingPathComponent("fresh.txt"))
-    let startup = capability.remoteHomeURL.appendingPathComponent(".bashrc")
-    try Data(". \"$HOME/.ibudo/shell-integration/ibudo.bash\"\n".utf8).write(to: startup)
-    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: startup.path)
-    let process = try SSHRemoteCWDInteractiveProcess(
-      invocation: session.launch.argv, environment: session.launch.childEnvironment,
-      remoteCommand: SSHRemoteCWDAcceptanceShell.bash.remoteCommand(
-        home: capability.remoteHomeURL.path),
-      outputDirectoryURL: capability.temporaryDirectoryURL)
+    let process = session.process
     try process.send("cd \"$HOME/files\"\nprintf 'IBUDO_FILES_READY\\n'\n")
     _ = try await process.waitForMarker("IBUDO_FILES_READY")
     try await acceptance.waitForRemoteCWD(root.path, paneID: paneID, registry: registry)
@@ -177,16 +165,16 @@ final class SSHRemoteFilesOpenSSHAcceptanceTests: XCTestCase {
     XCTAssertTrue(process.isRunning)
     try process.send("printf 'IBUDO_FILES_SHELL_USABLE\\n'\n")
     _ = try await process.waitForMarker("IBUDO_FILES_SHELL_USABLE")
-    _ = try process.finish()
+    _ = try await process.finish()
     traceWriter.flushForTesting()
     try assertPersistedTraces(
-      at: traceURL, profile: profile, forbiddenValues: forbiddenTraceValues)
+      at: traceURL, forbiddenValues: forbiddenTraceValues)
     registry.destroy(paneID)
     try await acceptance.waitUntilEnded(paneID: paneID, registry: registry)
   }
 
   private func assertPersistedTraces(
-    at url: URL, profile: Bool, forbiddenValues: Set<String>
+    at url: URL, forbiddenValues: Set<String>
   ) throws {
     let data = try Data(contentsOf: url)
     let lines = try XCTUnwrap(String(data: data, encoding: .utf8)).split(separator: "\n")
@@ -245,7 +233,7 @@ final class SSHRemoteFilesOpenSSHAcceptanceTests: XCTestCase {
       XCTAssertFalse(searchable.contains(value), "Persisted Files trace contains private context")
     }
     let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.plain-text")
-    attachment.name = "ssh04-\(profile ? "profile" : "manual")-files-traces.ndjson"
+    attachment.name = "ssh04-profile-files-traces.ndjson"
     attachment.lifetime = .keepAlways
     add(attachment)
   }

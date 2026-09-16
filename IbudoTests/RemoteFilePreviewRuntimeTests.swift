@@ -341,7 +341,7 @@ final class RemoteFilePreviewRuntimeTests: XCTestCase {
   private func request(path: String = "/project/file.txt") throws -> FilePreviewRuntimeLoadRequest {
     let location = try RemoteFileLocation(
       sourcePaneContentID: "ssh",
-      launchIdentity: .manual(SSHHostIntent(rawHost: "book")), rootPath: "/project",
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "book"), rootPath: "/project",
       path: path)
     return FilePreviewRuntimeLoadRequest(
       requestID: "request",

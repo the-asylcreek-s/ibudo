@@ -6,7 +6,7 @@ import Testing
 
 @testable import IbudoTerminalRuntime
 
-private final class LockedDiagnosticEvents: @unchecked Sendable {
+final class LockedDiagnosticEvents: @unchecked Sendable {
   private let lock = NSLock()
   private var storage: [SSHRemoteCapabilityDiagnosticEvent] = []
 
@@ -112,15 +112,16 @@ private final class LockedDiagnosticEvents: @unchecked Sendable {
 
     #expect(
       events.values.filter { $0.result == .started }.map(\.role) == [
-        .probe, .upload, .bootstrap, .primary, .filesystem, .cleanup,
+        .probe, .upload, .bootstrap, .bootstrap, .primary, .filesystem, .cleanup,
       ])
     #expect(
       events.values.filter { $0.result == .started }.map(\.operation) == [
-        .probeHelper, .uploadHelper, .bootstrapHelper, .startPrimaryTransport,
+        .probeHelper, .uploadHelper, .bootstrapHelper, .installShellIntegration,
+        .startPrimaryTransport,
         .startFilesystemTransport, .cleanupHelper,
       ])
     let completed = events.values.filter { $0.result == .succeeded }
-    #expect(completed.count == 6)
+    #expect(completed.count == 7)
     #expect(
       completed.allSatisfy {
         guard let duration = $0.durationMilliseconds else { return false }
@@ -931,13 +932,11 @@ actor RecordingBootstrapExecutor: SSHRemoteHelperProcessExecuting {
 }
 
 enum BootstrapExecutionFailure: CaseIterable {
-  case manualConfigDrift
   case localProcessLaunchFailure
   case remoteUnavailable
 
   var bootstrapError: SSHRemoteHelperBootstrapError {
     switch self {
-    case .manualConfigDrift: .manualConfigDrift
     case .localProcessLaunchFailure: .localProcessLaunchFailure
     case .remoteUnavailable: .preHandshakeUnavailable
     }

@@ -1,108 +1,5 @@
-public struct SSHHostIntent: Sendable, Codable, Equatable {
-  public var rawHost: String
-  public var configAlias: String?
-  public var requestedUser: String?
-  public var requestedHost: String?
-  public var requestedPort: Int?
-  public var requestedOptions: [SSHOption]
-  public var hostKeyPolicy: SSHHostKeyPolicy
-  public var agentPolicy: SSHAgentPolicy
-
-  public init(
-    rawHost: String,
-    configAlias: String? = nil,
-    requestedUser: String? = nil,
-    requestedHost: String? = nil,
-    requestedPort: Int? = nil,
-    requestedOptions: [SSHOption] = [],
-    hostKeyPolicy: SSHHostKeyPolicy = .openSSHDefault,
-    agentPolicy: SSHAgentPolicy = .openSSHDefault
-  ) {
-    self.rawHost = rawHost
-    self.configAlias = configAlias
-    self.requestedUser = requestedUser
-    self.requestedHost = requestedHost
-    self.requestedPort = requestedPort
-    self.requestedOptions = requestedOptions
-    self.hostKeyPolicy = hostKeyPolicy
-    self.agentPolicy = agentPolicy
-  }
-
-  public var displayLabel: String {
-    let trimmedHost = rawHost.trimmingCharacters(in: .whitespacesAndNewlines)
-    return trimmedHost.isEmpty ? rawHost : trimmedHost
-  }
-
-  private enum CodingKeys: String, CodingKey {
-    case rawHost
-    case configAlias
-    case requestedUser
-    case requestedHost
-    case requestedPort
-    case requestedOptions
-    case hostKeyPolicy
-    case agentPolicy
-  }
-
-  public init(from decoder: Decoder) throws {
-    let container = try decoder.container(keyedBy: CodingKeys.self)
-    self.rawHost = try container.decode(String.self, forKey: .rawHost)
-    self.configAlias = try container.decodeIfPresent(String.self, forKey: .configAlias)
-    self.requestedUser = try container.decodeIfPresent(String.self, forKey: .requestedUser)
-    self.requestedHost = try container.decodeIfPresent(String.self, forKey: .requestedHost)
-    self.requestedPort = try container.decodeIfPresent(Int.self, forKey: .requestedPort)
-    self.requestedOptions =
-      try container.decodeIfPresent([SSHOption].self, forKey: .requestedOptions) ?? []
-    self.hostKeyPolicy =
-      try container.decodeIfPresent(SSHHostKeyPolicy.self, forKey: .hostKeyPolicy)
-      ?? .openSSHDefault
-    self.agentPolicy =
-      try container.decodeIfPresent(SSHAgentPolicy.self, forKey: .agentPolicy)
-      ?? .openSSHDefault
-  }
-
-  public func encode(to encoder: Encoder) throws {
-    var container = encoder.container(keyedBy: CodingKeys.self)
-    try container.encode(rawHost, forKey: .rawHost)
-    try container.encodeIfPresent(configAlias, forKey: .configAlias)
-    try container.encodeIfPresent(requestedUser, forKey: .requestedUser)
-    try container.encodeIfPresent(requestedHost, forKey: .requestedHost)
-    try container.encodeIfPresent(requestedPort, forKey: .requestedPort)
-    if !requestedOptions.isEmpty {
-      try container.encode(requestedOptions, forKey: .requestedOptions)
-    }
-    try container.encode(hostKeyPolicy, forKey: .hostKeyPolicy)
-    try container.encode(agentPolicy, forKey: .agentPolicy)
-  }
-}
-
-public struct SSHOption: Sendable, Codable, Equatable {
-  public var key: String
-  public var value: String?
-
-  public init(key: String, value: String? = nil) {
-    self.key = key
-    self.value = value
-  }
-
-  public var argumentValue: String {
-    guard let value else {
-      return key
-    }
-
-    return "\(key)=\(value)"
-  }
-}
-
-public enum SSHHostKeyPolicy: String, Sendable, Codable, Equatable {
-  case openSSHDefault = "openssh_default"
-}
-
-public enum SSHAgentPolicy: String, Sendable, Codable, Equatable {
-  case openSSHDefault = "openssh_default"
-}
-
 public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
+  public var startupProgress: SSHStartupProgress? = nil
   public var launchIdentity: SSHPaneLaunchIdentity
   public var resolvedDisplayLabel: String
   public var requestedRemoteCWD: RemoteLocation? {
@@ -147,34 +44,6 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
     self.startupIntent = startupIntent
   }
 
-  public init(
-    hostIntent: SSHHostIntent,
-    resolvedDisplayLabel: String? = nil,
-    requestedRemoteCWD: RemoteLocation? = nil,
-    reportedRemoteCWD: RemoteLocation? = nil,
-    remoteCapabilitySessionID: String? = nil,
-    remoteCapabilityState: SSHRemoteCapabilityState = .notStarted,
-    remoteCapabilityDiagnostic: SSHRemoteCapabilityDiagnostic? = nil,
-    remoteCapabilitySummary: SSHRemoteCapabilitySessionSummary? = nil,
-    processState: SSHProcessState = .notStarted,
-    titleMetadata: TerminalTitleMetadata = TerminalTitleMetadata(),
-    startupIntent: SSHStartupIntent = .sshSession
-  ) {
-    self.init(
-      launchIdentity: .manual(hostIntent),
-      resolvedDisplayLabel: resolvedDisplayLabel,
-      requestedRemoteCWD: requestedRemoteCWD,
-      reportedRemoteCWD: reportedRemoteCWD,
-      remoteCapabilitySessionID: remoteCapabilitySessionID,
-      remoteCapabilityState: remoteCapabilityState,
-      remoteCapabilityDiagnostic: remoteCapabilityDiagnostic,
-      remoteCapabilitySummary: remoteCapabilitySummary,
-      processState: processState,
-      titleMetadata: titleMetadata,
-      startupIntent: startupIntent
-    )
-  }
-
   public mutating func updateRemoteCapabilitySessionID(_ sessionID: String?) {
     remoteCapabilitySessionID =
       SSHRemoteCapabilityProjectionLimits.validatedSessionIdentifier(sessionID)
@@ -182,7 +51,6 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
 
   private enum CodingKeys: String, CodingKey {
     case launchIdentity
-    case hostIntent
     case resolvedDisplayLabel
     case requestedRemoteCWD
     case reportedRemoteCWD
@@ -193,15 +61,7 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    let launchIdentity: SSHPaneLaunchIdentity
-    if let decodedIdentity = try container.decodeIfPresent(
-      SSHPaneLaunchIdentity.self,
-      forKey: .launchIdentity
-    ) {
-      launchIdentity = decodedIdentity
-    } else {
-      launchIdentity = .manual(try container.decode(SSHHostIntent.self, forKey: .hostIntent))
-    }
+    let launchIdentity = try container.decode(SSHPaneLaunchIdentity.self, forKey: .launchIdentity)
 
     self.launchIdentity = launchIdentity
     self.resolvedDisplayLabel =

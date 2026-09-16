@@ -119,7 +119,7 @@ final class SSHRemoteCWDCompositionBindingTests: XCTestCase {
     let tab = try XCTUnwrap(store.selectedTab)
     let original = try XCTUnwrap(tab.paneContents.first)
     let context = SSHTerminalPaneContext(
-      hostIntent: SSHHostIntent(rawHost: host),
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: host),
       requestedRemoteCWD: RemoteLocation(authority: host, path: "/requested", trust: .requested),
       processState: .running,
       titleMetadata: TerminalTitleMetadata(programTitle: "preserved-title")
@@ -144,7 +144,7 @@ final class SSHRemoteCWDCompositionBindingTests: XCTestCase {
     let processGeneration = SSHProcessGeneration()
     let capabilityGeneration = SSHCapabilityConnectionGeneration()
     let sessionID = "current-session"
-    let identity = SSHPaneLaunchIdentity.manual(SSHHostIntent(rawHost: "first.example"))
+    let identity = SSHPaneLaunchIdentity.testProfile(address: "first.example")
     let binding = SSHRemoteCWDProcessBinding(
       processGeneration: processGeneration,
       channel: SSHRemoteCWDChannel(),

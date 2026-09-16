@@ -67,7 +67,6 @@ public struct MainWindowView: View {
       [SSHCredentialPurpose: SSHCredentialPresentation]
   private let focusTransitionCoordinator: FocusTransitionCoordinator?
   private let snippetEditIntentState: SnippetsPanelEditIntentState?
-  private let sshPickerIntentState: SSHPickerIntentState?
   private let sshProfileActionPresentationState: SSHProfileActionPresentationState?
   @State private var sshImportPreviewState: SSHImportPreviewState
   private let cancelSSHImport: () -> Void
@@ -209,7 +208,6 @@ public struct MainWindowView: View {
       [SSHCredentialPurpose: SSHCredentialPresentation] = { _ in [:] },
     focusTransitionCoordinator: FocusTransitionCoordinator? = nil,
     snippetEditIntentState: SnippetsPanelEditIntentState? = nil,
-    sshPickerIntentState: SSHPickerIntentState? = nil,
     sshProfileActionPresentationState: SSHProfileActionPresentationState? = nil,
     sshImportPreviewState: SSHImportPreviewState = SSHImportPreviewState(),
     cancelSSHImport: @escaping () -> Void = {},
@@ -258,7 +256,6 @@ public struct MainWindowView: View {
     self.loadConfiguredSSHCredentials = loadConfiguredSSHCredentials
     self.focusTransitionCoordinator = focusTransitionCoordinator
     self.snippetEditIntentState = snippetEditIntentState
-    self.sshPickerIntentState = sshPickerIntentState
     self.sshProfileActionPresentationState = sshProfileActionPresentationState
     _sshImportPreviewState = State(initialValue: sshImportPreviewState)
     self.cancelSSHImport = cancelSSHImport
@@ -314,7 +311,6 @@ public struct MainWindowView: View {
           loadConfiguredSSHCredentials: loadConfiguredSSHCredentials,
           focusTransitionCoordinator: focusTransitionCoordinator,
           snippetEditIntentState: snippetEditIntentState,
-          sshPickerIntentState: sshPickerIntentState,
           sshProfileActionPresentationState: sshProfileActionPresentationState,
           sshImportPreviewState: sshImportPreviewState,
           cancelSSHImport: cancelSSHImport,

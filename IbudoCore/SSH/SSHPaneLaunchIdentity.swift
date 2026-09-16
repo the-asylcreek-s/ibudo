@@ -117,7 +117,6 @@ public struct SSHProfileRevision: Sendable, Codable, Equatable, Hashable {
 }
 
 public enum SSHPaneLaunchIdentity: Sendable, Codable, Equatable {
-  case manual(SSHHostIntent)
   case profile(
     profileID: UUID,
     profileRevision: SSHProfileRevision,
@@ -134,21 +133,17 @@ public enum SSHPaneLaunchIdentity: Sendable, Codable, Equatable {
 
   public var displayLabel: String {
     switch self {
-    case .manual(let intent):
-      intent.displayLabel
     case .profile(_, _, let snapshot):
       snapshot.address
     }
   }
 
   private enum Kind: String, Codable {
-    case manual
     case profile
   }
 
   private enum CodingKeys: String, CodingKey {
     case kind
-    case hostIntent
     case profileID
     case profileRevision
     case snapshot
@@ -157,8 +152,6 @@ public enum SSHPaneLaunchIdentity: Sendable, Codable, Equatable {
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     switch try container.decode(Kind.self, forKey: .kind) {
-    case .manual:
-      self = .manual(try container.decode(SSHHostIntent.self, forKey: .hostIntent))
     case .profile:
       self = .profile(
         profileID: try container.decode(UUID.self, forKey: .profileID),
@@ -174,9 +167,6 @@ public enum SSHPaneLaunchIdentity: Sendable, Codable, Equatable {
   public func encode(to encoder: Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
     switch self {
-    case .manual(let intent):
-      try container.encode(Kind.manual, forKey: .kind)
-      try container.encode(intent, forKey: .hostIntent)
     case .profile(let profileID, let profileRevision, let snapshot):
       try container.encode(Kind.profile, forKey: .kind)
       try container.encode(profileID, forKey: .profileID)

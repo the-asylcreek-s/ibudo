@@ -30,6 +30,9 @@ extension TerminalRuntimeBootstrap {
   }
 
   private static func traceAttributes(for event: TerminalRuntimeTraceEvent) -> [String: String] {
+    if event.name == "terminal.ssh.startup_transition" {
+      return sshStartupTraceAttributes(for: event)
+    }
     if event.name == "terminal.ssh.remote_files_operation" {
       return remoteFilesTraceAttributes(for: event)
     }
@@ -105,6 +108,25 @@ extension TerminalRuntimeBootstrap {
     {
       attributes["ssh_capability_duration_ms"] = String(duration)
     }
+    return attributes
+  }
+
+  private static func sshStartupTraceAttributes(
+    for event: TerminalRuntimeTraceEvent
+  ) -> [String: String] {
+    var attributes = ["pane_content_id": event.paneContentID.rawValue]
+    if let workspaceTabID = event.workspaceTabID {
+      attributes["workspace_tab_id"] = workspaceTabID.rawValue
+    }
+    copyAllowedValue(
+      from: event, key: "ssh_startup_phase",
+      allowed: Set(SSHStartupDiagnosticPhase.allCases.map(\.rawValue)), into: &attributes)
+    copyAllowedValue(
+      from: event, key: "ssh_startup_reason",
+      allowed: Set(SSHStartupDiagnosticReason.allCases.map(\.rawValue)), into: &attributes)
+    copyBoundedInteger(
+      from: event, key: "ssh_startup_elapsed_ms",
+      maximum: SSHStartupDiagnostic.maximumElapsedMilliseconds, into: &attributes)
     return attributes
   }
 
@@ -236,6 +258,18 @@ extension TerminalRuntimeBootstrap {
     case "terminal.ssh.remote_files_operation"
     where event.metadataAttributes["files_result"] != "success":
       .failed
+    case "terminal.ssh.startup_transition"
+    where event.metadataAttributes["ssh_startup_reason"] == "connection_cancelled":
+      .cancelled
+    case "terminal.ssh.startup_transition"
+    where [
+      "activation_timeout", "connection_failed", "remote_services_unavailable",
+      "remote_services_degraded",
+    ].contains(event.metadataAttributes["ssh_startup_reason"] ?? ""):
+      .failed
+    case "terminal.ssh.remote_capability_operation"
+    where event.metadataAttributes["ssh_capability_result"] == "cancelled":
+      .cancelled
     case "terminal.ssh.remote_capability_operation"
     where event.metadataAttributes["ssh_capability_result"]
       == SSHRemoteCapabilityDiagnosticResult.failed.rawValue

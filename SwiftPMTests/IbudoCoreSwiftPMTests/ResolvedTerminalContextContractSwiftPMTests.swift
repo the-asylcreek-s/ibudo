@@ -33,11 +33,14 @@ struct ResolvedTerminalContextContractSwiftPMTests {
   @Test
   func unavailableReasonRawValuesMatchSpec() {
     #expect(TerminalContextUnavailableReason.providerUnavailable.rawValue == "provider_unavailable")
-    #expect(TerminalContextUnavailableReason.providerNotRegistered.rawValue == "provider_not_registered")
-    #expect(TerminalContextUnavailableReason.providerNotApplicable.rawValue == "provider_not_applicable")
+    #expect(
+      TerminalContextUnavailableReason.providerNotRegistered.rawValue == "provider_not_registered")
+    #expect(
+      TerminalContextUnavailableReason.providerNotApplicable.rawValue == "provider_not_applicable")
     #expect(TerminalContextUnavailableReason.staleContext.rawValue == "stale_context")
     #expect(TerminalContextUnavailableReason.invalidContext.rawValue == "invalid_context")
-    #expect(TerminalContextUnavailableReason.unsupportedPaneKind.rawValue == "unsupported_pane_kind")
+    #expect(
+      TerminalContextUnavailableReason.unsupportedPaneKind.rawValue == "unsupported_pane_kind")
     #expect(TerminalContextUnavailableReason.noReportedCWD.rawValue == "no_reported_cwd")
     #expect(TerminalContextUnavailableReason.noRemoteCWD.rawValue == "remote_cwd_unavailable")
 
@@ -201,7 +204,8 @@ struct ResolvedTerminalContextContractSwiftPMTests {
       }
       """.data(using: .utf8)!
 
-    let decoded = try JSONDecoder().decode(NvimTerminalContextProviderSnapshot.self, from: legacyData)
+    let decoded = try JSONDecoder().decode(
+      NvimTerminalContextProviderSnapshot.self, from: legacyData)
 
     #expect(decoded.status == .available)
     #expect(decoded.currentFilePath == "/Users/asyl/project/Sources/App.swift")
@@ -243,7 +247,9 @@ struct ResolvedTerminalContextContractSwiftPMTests {
 
   @Test
   func nvimSnapshotStoresBoundedProviderDetails() throws {
-    let longValue = "/Users/asyl/" + Array(repeating: "long-path-component", count: 30)
+    let longValue =
+      "/Users/asyl/"
+      + Array(repeating: "long-path-component", count: 30)
       .joined(separator: "/")
     let snapshot = NvimTerminalContextProviderSnapshot(
       status: .available,
@@ -261,7 +267,8 @@ struct ResolvedTerminalContextContractSwiftPMTests {
     #expect(snapshot.focusedFilePath == snapshot.currentFilePath)
     #expect(snapshot.workingDirectory?.count == TerminalContextProviderDetailLimits.maxStringLength)
     #expect(snapshot.bufferFilePaths.count == TerminalContextProviderDetailLimits.maxListCount)
-    #expect(snapshot.bufferFilePaths.first?.count == TerminalContextProviderDetailLimits.maxStringLength)
+    #expect(
+      snapshot.bufferFilePaths.first?.count == TerminalContextProviderDetailLimits.maxStringLength)
     #expect(snapshot.rpcAddress?.count == TerminalContextProviderDetailLimits.maxStringLength)
     #expect(snapshot.supportedOpenModes.count == TerminalContextProviderDetailLimits.maxListCount)
     #expect(snapshot.nvimCapabilities.count == TerminalContextProviderDetailLimits.maxListCount)
@@ -386,14 +393,18 @@ struct ResolvedTerminalContextContractSwiftPMTests {
 
     #expect(provider.toolContext?.displayName?.count == TerminalToolContextSnapshot.maxStringLength)
     #expect(provider.toolContext?.displayDetails.count == TerminalToolContextSnapshot.maxListCount)
-    #expect(provider.toolContext?.displayDetails.first?.count == TerminalToolContextSnapshot.maxStringLength)
+    #expect(
+      provider.toolContext?.displayDetails.first?.count
+        == TerminalToolContextSnapshot.maxStringLength)
     #expect(provider.capabilities.count == TerminalContextProviderDetailLimits.maxListCount)
     #expect(provider.unavailableReasons.count == TerminalContextProviderDetailLimits.maxListCount)
   }
 
   @Test
   func functionalCWDAndPathFieldsArePreservedAtConstructionAndDecoding() throws {
-    let longValue = "/Users/asyl/" + Array(repeating: "long-path-component", count: 30)
+    let longValue =
+      "/Users/asyl/"
+      + Array(repeating: "long-path-component", count: 30)
       .joined(separator: "/")
     let shell = ShellTerminalContextProviderSnapshot(status: .available, reportedCWD: longValue)
     let requested = RequestedCWDTerminalContextProviderSnapshot(
@@ -443,7 +454,8 @@ struct ResolvedTerminalContextContractSwiftPMTests {
       }
       """.data(using: .utf8)!
 
-    let decodedTmux = try JSONDecoder().decode(TmuxTerminalContextProviderSnapshot.self, from: tmuxData)
+    let decodedTmux = try JSONDecoder().decode(
+      TmuxTerminalContextProviderSnapshot.self, from: tmuxData)
 
     #expect(decodedTmux.activePaneCWD == longValue)
   }
@@ -479,7 +491,7 @@ struct ResolvedTerminalContextContractSwiftPMTests {
       reportedCWD: "/reported"
     )
     let ssh = SSHTerminalPaneContext(
-      hostIntent: SSHHostIntent(rawHost: "prod-web"),
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod-web"),
       requestedRemoteCWD: RemoteLocation(
         authority: "prod-web",
         path: "/requested",
@@ -536,10 +548,12 @@ struct ResolvedTerminalContextContractSwiftPMTests {
 
   @Test
   func nvimTrustedFilePolicyDoesNotAuthorizeTruncatedPathInputs() {
-    let truncatedPath = "/Users/asyl/" + String(
-      repeating: "a",
-      count: TerminalContextProviderDetailLimits.maxStringLength - "/Users/asyl/".count
-    )
+    let truncatedPath =
+      "/Users/asyl/"
+      + String(
+        repeating: "a",
+        count: TerminalContextProviderDetailLimits.maxStringLength - "/Users/asyl/".count
+      )
     let overlongActualPath = truncatedPath + "/actual"
     let policy = NvimTrustedFilePolicy(
       registeredCWD: nil,

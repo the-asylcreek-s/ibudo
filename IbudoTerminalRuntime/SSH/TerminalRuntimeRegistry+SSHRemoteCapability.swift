@@ -42,6 +42,7 @@ protocol SSHRemoteCapabilityBindingRuntimeManaging: SSHRemoteCapabilityRuntimeMa
     processGeneration: SSHProcessGeneration,
     generation: SSHCapabilityConnectionGeneration,
     remoteCWDChannel: SSHRemoteCWDChannel,
+    ownedConnection: SSHOwnedConnection?,
     launchIdentity: SSHPaneLaunchIdentity,
     environment: [String: String],
     snapshotHandler: @escaping @Sendable (SSHRemoteCapabilitySnapshot) -> Void,
@@ -75,23 +76,17 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
   private let bundleRootURL: URL
   private let resolver: SSHCapabilityLaunchResolver
   private let processAdapter: SSHCapabilityProcessAdapter
-  private let temporaryDirectoryURL: URL
-  private let systemConfigURL: URL
   private let lock = NSLock()
   private var entries: [PaneContentID: Entry] = [:]
 
   public init(
     bundleRootURL: URL,
     resolver: SSHCapabilityLaunchResolver = SSHCapabilityLaunchResolver(),
-    processAdapter: SSHCapabilityProcessAdapter = SSHCapabilityProcessAdapter(),
-    temporaryDirectoryURL: URL = FileManager.default.temporaryDirectory,
-    systemConfigURL: URL = URL(filePath: "/etc/ssh/ssh_config")
+    processAdapter: SSHCapabilityProcessAdapter = SSHCapabilityProcessAdapter()
   ) {
     self.bundleRootURL = bundleRootURL
     self.resolver = resolver
     self.processAdapter = processAdapter
-    self.temporaryDirectoryURL = temporaryDirectoryURL
-    self.systemConfigURL = systemConfigURL
   }
 
   public func start(
@@ -120,6 +115,7 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
     processGeneration: SSHProcessGeneration,
     generation: SSHCapabilityConnectionGeneration,
     remoteCWDChannel: SSHRemoteCWDChannel,
+    ownedConnection: SSHOwnedConnection? = nil,
     launchIdentity: SSHPaneLaunchIdentity,
     environment: [String: String],
     snapshotHandler: @escaping @Sendable (SSHRemoteCapabilitySnapshot) -> Void,
@@ -157,6 +153,7 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
         processGeneration: processGeneration,
         generation: generation,
         remoteCWDChannel: remoteCWDChannel,
+        ownedConnection: ownedConnection,
         launchIdentity: launchIdentity,
         environment: environment
       )
@@ -314,51 +311,87 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
     if let publication { publication.1?(publication.0, snapshot) }
   }
 
+  static func waitForAuthentication(
+    diagnosticHandler: (SSHRemoteCapabilityDiagnosticEvent) -> Void,
+    authenticate: () async throws -> Void
+  ) async throws {
+    let start = ContinuousClock.now
+    func emit(
+      _ result: SSHRemoteCapabilityDiagnosticResult,
+      diagnostic: SSHRemoteCapabilityDiagnostic? = nil
+    ) {
+      diagnosticHandler(
+        SSHRemoteCapabilityDiagnosticEvent(
+          operation: .waitForAuthentication, role: nil, state: .notStarted, result: result,
+          diagnostic: diagnostic,
+          durationMilliseconds: result == .started
+            ? nil
+            : SSHRemoteHelperBootstrapCoordinator.elapsedMilliseconds(since: start)))
+    }
+    emit(.started)
+    do {
+      try await authenticate()
+      try Task.checkCancellation()
+      emit(.succeeded)
+    } catch {
+      let cancelled = error is CancellationError || Task.isCancelled
+      emit(
+        cancelled ? .cancelled : .failed, diagnostic: cancelled ? nil : Self.diagnostic(for: error))
+      throw error
+    }
+  }
+
   private func run(
     paneContentID: PaneContentID,
     processGeneration: SSHProcessGeneration,
     generation: SSHCapabilityConnectionGeneration,
     remoteCWDChannel: SSHRemoteCWDChannel,
+    ownedConnection: SSHOwnedConnection? = nil,
     launchIdentity: SSHPaneLaunchIdentity,
     environment: [String: String]
   ) async {
     do {
+      if let ownedConnection {
+        try await Self.waitForAuthentication(
+          diagnosticHandler: {
+            self.emitDiagnostic($0, paneContentID: paneContentID, generation: generation)
+          },
+          authenticate: {
+            try await ownedConnection.waitUntilAuthenticated(environment: environment)
+          })
+      }
       advance(
         .evaluationStarted(paneContentID: paneContentID, generation: generation),
         paneContentID: paneContentID,
         generation: generation
       )
-      let evaluationStart = ContinuousClock.now
+      let resolutionStart = ContinuousClock.now
       emitDiagnostic(
         SSHRemoteCapabilityDiagnosticEvent(
-          operation: .evaluateConfiguration,
-          role: .evaluation,
+          operation: .resolveProfileContract,
+          role: nil,
           state: .evaluating,
           result: .started
         ),
         paneContentID: paneContentID,
         generation: generation
       )
-      let homeURL = environment["HOME"].map { URL(filePath: $0, directoryHint: .isDirectory) }
       let contract: SSHCapabilityResolvedContract
       do {
         contract = try await resolver.resolve(
           paneContentID: paneContentID,
           generation: generation,
           launchIdentity: launchIdentity,
-          userConfigURL: homeURL?.appending(path: ".ssh/config"),
-          systemConfigURL: systemConfigURL,
-          capturedEnvironment: environment,
-          temporaryDirectoryURL: temporaryDirectoryURL
+          capturedEnvironment: environment
         )
         emitDiagnostic(
           SSHRemoteCapabilityDiagnosticEvent(
-            operation: .evaluateConfiguration,
-            role: .evaluation,
+            operation: .resolveProfileContract,
+            role: nil,
             state: .evaluating,
             result: .succeeded,
             durationMilliseconds: SSHRemoteHelperBootstrapCoordinator.elapsedMilliseconds(
-              since: evaluationStart)
+              since: resolutionStart)
           ),
           paneContentID: paneContentID,
           generation: generation
@@ -368,23 +401,27 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
       } catch {
         emitDiagnostic(
           SSHRemoteCapabilityDiagnosticEvent(
-            operation: .evaluateConfiguration,
-            role: .evaluation,
+            operation: .resolveProfileContract,
+            role: nil,
             state: .evaluating,
             result: .failed,
             diagnostic: Self.diagnostic(for: error),
             durationMilliseconds: SSHRemoteHelperBootstrapCoordinator.elapsedMilliseconds(
-              since: evaluationStart)
+              since: resolutionStart)
           ),
           paneContentID: paneContentID,
           generation: generation
         )
         throw error
       }
-      let executor = SSHRemoteHelperAdapterExecutor(contract: contract, adapter: processAdapter)
+      let executor = SSHRemoteHelperAdapterExecutor(
+        contract: contract, adapter: processAdapter, ownedConnection: ownedConnection)
       let bootstrap = try await SSHRemoteHelperBootstrapCoordinator(
         bundleRootURL: bundleRootURL,
         executor: executor,
+        allowVerifiedIntegrationReuse: {
+          if case .profile = launchIdentity { true } else { false }
+        }(),
         diagnosticHandler: { [weak self] event in
           self?.acceptHelperDiagnosticEvent(
             event,
@@ -565,7 +602,7 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
           generation: generation
         )
         transition = .helperStartBegan(paneContentID: paneContentID, generation: generation)
-      case .evaluation, .none:
+      case .none:
         transition = nil
       }
       if let transition {
@@ -581,7 +618,9 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
     generation: SSHCapabilityConnectionGeneration
   ) {
     let handler = lock.withLock { () -> (@Sendable (SSHRemoteCapabilityDiagnosticEvent) -> Void)? in
-      guard let entry = entries[paneContentID], entry.generation == generation else { return nil }
+      guard let entry = entries[paneContentID], entry.generation == generation,
+        !generation.isEnded
+      else { return nil }
       return entry.diagnosticHandler
     }
     handler?(event)
@@ -634,16 +673,6 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
 
   static func diagnostic(for error: Error) -> SSHRemoteCapabilityDiagnostic {
     switch error {
-    case SSHCapabilityLaunchResolverError.unsupportedMatchExec:
-      return .unsupportedMatchExec
-    case SSHCapabilityLaunchResolverError.unsupportedDynamicInclude:
-      return .unsupportedDynamicInclude
-    case SSHCapabilityLaunchResolverError.unsupportedDynamicMatch:
-      return .unsupportedDynamicMatch
-    case SSHCapabilityLaunchResolverError.effectiveProxyUnsupported:
-      return .unsupportedProxyConfiguration
-    case SSHCapabilityLaunchResolverError.manualConfigDrift:
-      return .manualConfigDrift
     case SSHCapabilityLaunchResolverError.generationAlreadyResolved,
       SSHCapabilityLaunchResolverError.generationIdentityMismatch,
       SSHCapabilityLaunchResolverError.generationEnded:
@@ -652,8 +681,6 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
       return .invalidLocalManifest
     case SSHRemoteHelperBootstrapError.unsupportedPlatform:
       return .unsupportedPlatform
-    case SSHRemoteHelperBootstrapError.manualConfigDrift:
-      return .manualConfigDrift
     case SSHRemoteHelperBootstrapError.localProcessLaunchFailure:
       return .localProcessLaunchFailure
     case SSHRemoteHelperBootstrapError.preHandshakeUnavailable:
@@ -695,6 +722,7 @@ extension TerminalRuntimeRegistry {
     guard let runtime = sshRemoteCapabilityRuntime else { return }
     let generation = SSHCapabilityConnectionGeneration()
     sshRemoteCapabilityGenerations[paneContentID] = generation
+    attachSSHStartupCapability(for: paneContentID, generation: generation)
     remoteToolPublicationRevisions[paneContentID] = nil
     remoteToolTransitionRevisions[paneContentID] = nil
     let initial = SSHRemoteCapabilitySnapshot(
@@ -734,6 +762,7 @@ extension TerminalRuntimeRegistry {
         processGeneration: binding.processGeneration,
         generation: generation,
         remoteCWDChannel: binding.channel,
+        ownedConnection: binding.ownedConnection,
         launchIdentity: binding.launchIdentity,
         environment: binding.capabilityEnvironment,
         snapshotHandler: snapshotHandler,
@@ -799,7 +828,7 @@ extension TerminalRuntimeRegistry {
   }
 
   internal func endSSHProcessRemoteCapability(for paneContentID: PaneContentID) {
-    sshRemoteCWDBindings[paneContentID] = nil
+    sshRemoteCWDBindings.removeValue(forKey: paneContentID)?.ownedConnection?.close()
     endSSHRemoteCapability(for: paneContentID)
   }
 
@@ -819,6 +848,7 @@ extension TerminalRuntimeRegistry {
     guard let runtime = sshRemoteCapabilityRuntime else { return }
     let ended = runtime.end(paneContentID: paneContentID, generation: generation)
     sshRemoteCapabilitySnapshots[paneContentID] = ended
+    updateSSHStartupCapability(ended)
     sshRemoteCapabilityTransitionHandler?(paneContentID, ended)
     recordOwnedSSHRemoteCapabilityEnd(paneContentID: paneContentID)
   }
@@ -832,6 +862,7 @@ extension TerminalRuntimeRegistry {
       clearRemoteToolSnapshot(for: snapshot.paneContentID)
     }
     sshRemoteCapabilitySnapshots[snapshot.paneContentID] = snapshot
+    updateSSHStartupCapability(snapshot)
     sshRemoteCapabilityTransitionHandler?(snapshot.paneContentID, snapshot)
     if snapshot.state == .ready,
       let pending = pendingRemoteToolSnapshots.removeValue(forKey: snapshot.paneContentID)
@@ -896,6 +927,9 @@ extension TerminalRuntimeRegistry {
     pendingSSHRemoteCWDTransitions[paneContentID] = nil
     sshRemoteCWDTransitionRevisions[paneContentID] = transition.revision
     sshRemoteCWDSnapshots[paneContentID] = transition.snapshot
+    applySSHStartupEvent(
+      transition.snapshot == nil ? .directoryTrackingCleared : .directoryTrackingAccepted,
+      for: paneContentID)
     sshRemoteCWDTransitionHandler?(paneContentID, transition.snapshot)
     recordSSHRemoteCWDTransition(
       paneContentID: paneContentID,
@@ -908,6 +942,7 @@ extension TerminalRuntimeRegistry {
     let hadSnapshot = sshRemoteCWDSnapshots[paneContentID] != nil
     pendingSSHRemoteCWDTransitions[paneContentID] = nil
     sshRemoteCWDSnapshots[paneContentID] = nil
+    applySSHStartupEvent(.directoryTrackingCleared, for: paneContentID)
     sshRemoteCWDTransitionRevisions[paneContentID] = nil
     sshRemoteCWDTransitionHandler?(paneContentID, nil)
     if hadSnapshot {

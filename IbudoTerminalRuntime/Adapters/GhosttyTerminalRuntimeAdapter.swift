@@ -207,10 +207,17 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       }
     )
     let outputBridge = BoundedSSHTerminalOutputBridge(terminalSession: terminalSession)
+    let hostPresentedChildExitCodes: Set<UInt32>
+    if case .profile = request.launchIdentity {
+      hostPresentedChildExitCodes = [255]
+    } else {
+      hostPresentedChildExitCodes = []
+    }
     let options = TerminalSurfaceOptions(
       backend: .inMemory(terminalSession),
       workingDirectory: nil,
-      context: .split
+      context: .split,
+      hostPresentedChildExitCodes: hostPresentedChildExitCodes
     )
     viewState.configuration = options
 

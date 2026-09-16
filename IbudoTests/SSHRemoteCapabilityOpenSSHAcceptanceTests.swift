@@ -14,29 +14,28 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
     )
   }
 
-  func testManualAndProfileCapabilitiesReachReadyInsideDisposableFixture() async throws {
+  func testColdAndWarmProfileCapabilitiesReachReadyInsideDisposableFixture() async throws {
     let fixture = try makeFixture()
     fixture.enableRemoteCapabilityIsolation()
     try fixture.startDaemon(hostKey: .a)
     try fixture.writeKnownHost(.a)
     let acceptance = try fixture.makeRemoteCapabilityAcceptanceFixture()
 
-    let manual = try await runCapability(
-      identity: acceptance.manualIdentity,
+    let cold = try await runCapability(
+      identity: acceptance.profileIdentity,
       environment: acceptance.clientEnvironment,
       bundleRootURL: acceptance.bundleRootURL,
       temporaryDirectoryURL: acceptance.temporaryDirectoryURL,
-      systemConfigURL: acceptance.systemConfigURL,
       sshExecutablePath: acceptance.sshExecutablePath
     )
-    XCTAssertEqual(manual.snapshot.state, .ready)
+    XCTAssertEqual(cold.snapshot.state, .ready)
     XCTAssertEqual(
-      Set(manual.snapshot.summary?.capabilities ?? []),
+      Set(cold.snapshot.summary?.capabilities ?? []),
       [.control, .filesystemTransport, .remoteToolIngress]
     )
     XCTAssertEqual(
-      Set(manual.startedRoles),
-      [.evaluation, .probe, .upload, .bootstrap, .primary, .filesystem, .cleanup]
+      Set(cold.startedRoles),
+      [.probe, .upload, .bootstrap, .primary, .filesystem, .cleanup]
     )
     XCTAssertTrue(acceptance.installedHelperExists)
 
@@ -49,27 +48,26 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
       environment: acceptance.clientEnvironment,
       bundleRootURL: acceptance.bundleRootURL,
       temporaryDirectoryURL: acceptance.temporaryDirectoryURL,
-      systemConfigURL: acceptance.systemConfigURL,
       sshExecutablePath: acceptance.sshExecutablePath
     )
     XCTAssertEqual(profile.snapshot.state, .ready)
     XCTAssertEqual(
       Set(profile.startedRoles),
-      [.evaluation, .probe, .primary, .filesystem, .cleanup]
+      [.probe, .bootstrap, .primary, .filesystem, .cleanup]
     )
-    XCTAssertNotEqual(manual.snapshot.generation, profile.snapshot.generation)
+    XCTAssertNotEqual(cold.snapshot.generation, profile.snapshot.generation)
     XCTAssertEqual(
-      Set(manual.processIdentities.map(\.role)),
+      Set(cold.processIdentities.map(\.role)),
       [
         .probe, .upload, .bootstrap, .primary, .filesystem, .cleanup,
       ])
     XCTAssertEqual(
-      manual.processIdentities.count,
-      Set(manual.processIdentities.map(\.processID)).count
+      cold.processIdentities.count,
+      Set(cold.processIdentities.map(\.processID)).count
     )
     XCTAssertEqual(
-      manual.processIdentities.count,
-      Set(manual.processIdentities.map(\.processGroupID)).count
+      cold.processIdentities.count,
+      Set(cold.processIdentities.map(\.processGroupID)).count
     )
     XCTAssertEqual(
       Set(profile.processIdentities.map(\.role)),
@@ -81,7 +79,7 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
       XCTAssertTrue(capabilityArguments.contains(option), option)
     }
     XCTAssertFalse(capabilityArguments.contains("-tt"))
-    if let hello = manual.primaryHello {
+    if let hello = cold.primaryHello {
       XCTAssertFalse(capabilityArguments.contains(hello.sessionSecret.base64EncodedString()))
       XCTAssertFalse(capabilityArguments.contains(hello.challenge.base64EncodedString()))
     }
@@ -101,11 +99,10 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
     let acceptance = try fixture.makeRemoteCapabilityAcceptanceFixture(trustHost: false)
 
     let result = try await runCapability(
-      identity: acceptance.manualIdentity,
+      identity: acceptance.profileIdentity,
       environment: acceptance.clientEnvironment,
       bundleRootURL: acceptance.bundleRootURL,
       temporaryDirectoryURL: acceptance.temporaryDirectoryURL,
-      systemConfigURL: acceptance.systemConfigURL,
       sshExecutablePath: acceptance.sshExecutablePath,
       expectedTerminalState: .unavailable
     )
@@ -136,129 +133,14 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
     XCTAssertTrue(try acceptance.controlMasterIsRunning(socket: master.socket))
 
     let result = try await runCapability(
-      identity: acceptance.manualIdentity,
+      identity: acceptance.profileIdentity,
       environment: acceptance.clientEnvironment,
       bundleRootURL: acceptance.bundleRootURL,
       temporaryDirectoryURL: acceptance.temporaryDirectoryURL,
-      systemConfigURL: acceptance.systemConfigURL,
       sshExecutablePath: acceptance.sshExecutablePath)
     XCTAssertFalse(result.processIdentities.map(\.processID).contains(master.processID))
     XCTAssertTrue(try acceptance.controlMasterIsRunning(socket: master.socket))
     XCTAssertTrue(acceptance.capabilityInvocationArguments.contains("ControlPath=none"))
-  }
-
-  func testManualConfigGraphAcceptsFixedIncludesAndRefusesDynamicBehaviorBeforeExecution()
-    async throws
-  {
-    let fixture = try makeFixture()
-    fixture.enableRemoteCapabilityIsolation()
-    try fixture.startDaemon(hostKey: .a)
-    try fixture.writeKnownHost(.a)
-    let acceptance = try fixture.makeRemoteCapabilityAcceptanceFixture()
-    var environment = acceptance.clientEnvironment
-    environment["USER"] = NSUserName()
-    let home = URL(fileURLWithPath: environment["HOME"]!)
-    let ssh = home.appendingPathComponent(".ssh")
-    let hostName = ProcessInfo.processInfo.hostName
-    let shortHostName = String(hostName.split(separator: ".").first ?? Substring(hostName))
-    let tokenFiles: [(URL, String)] = [
-      (acceptance.includeDirectoryURL.appendingPathComponent("token-a.conf"), "# glob\n"),
-      (home.appendingPathComponent("home-token.conf"), "# home\n"),
-      (ssh.appendingPathComponent("%.conf"), "# percent\n"),
-      (ssh.appendingPathComponent("\(getuid()).conf"), "# uid\n"),
-      (ssh.appendingPathComponent("\(shortHostName).conf"), "# short host\n"),
-      (ssh.appendingPathComponent("\(hostName).conf"), "# full host\n"),
-      (ssh.appendingPathComponent("ssh-remote-capability-loopback.conf"), "# original host\n"),
-      (ssh.appendingPathComponent("\(NSUserName()).conf"), "# local user\n"),
-    ]
-    for (url, source) in tokenFiles {
-      try Data(source.utf8).write(to: url, options: .atomic)
-      try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-    }
-    environment["SSH_REMOTE_CAPABILITY_INCLUDE_FILE"] =
-      acceptance.includeDirectoryURL
-      .appendingPathComponent("stable.conf").path
-    try acceptance.writeIncludedConfig(
-      named: "stable.conf",
-      source: """
-        Host ssh-remote-capability-loopback
-          HostName 127.0.0.1
-          User \(fixture.username)
-          Port \(fixture.port)
-        Match host ssh-remote-capability-loopback
-          ConnectTimeout 3
-        """)
-    try acceptance.writeUserConfig(
-      """
-      Include config.d/stable.conf config.d/token-[a].conf ${SSH_REMOTE_CAPABILITY_INCLUDE_FILE}
-      Include ~/home-token.conf %d/home-token.conf %%.conf %i.conf %L.conf %l.conf %n.conf %u.conf
-      """)
-
-    let stable = try await resolveManual(acceptance: acceptance, environment: environment)
-    XCTAssertEqual(stable.contract.effectiveConfiguration?.hostName, "127.0.0.1")
-    XCTAssertEqual(stable.contract.effectiveConfiguration?.port, Int(fixture.port))
-    let stableConfigURL = acceptance.includeDirectoryURL.appendingPathComponent("stable.conf")
-    let expectedTokenOrder = ([stableConfigURL] + tokenFiles.map(\.0)).map {
-      $0.resolvingSymlinksInPath().standardizedFileURL.path
-    }
-    let expectedTokenPaths = Set(expectedTokenOrder)
-    let capturedTokenOrder = try XCTUnwrap(stable.contract.manualSnapshot).sourceURLs
-      .map { $0.resolvingSymlinksInPath().standardizedFileURL.path }
-      .filter { expectedTokenPaths.contains($0) }
-    XCTAssertEqual(capturedTokenOrder, expectedTokenOrder)
-    stable.resolver.endGeneration(paneContentID: stable.paneID, generation: stable.generation)
-
-    for token in ["%h", "%p", "%r", "%j", "%k", "%C"] {
-      try acceptance.writeUserConfig("Include \(token).conf\n")
-      await assertResolutionFailure(.unsupportedDynamicInclude, acceptance: acceptance)
-    }
-
-    let sentinel = fixture.rootURL.appendingPathComponent("match-exec-called")
-    try acceptance.writeUserConfig("Match exec \"touch \(sentinel.path)\"\n")
-    await assertResolutionFailure(.unsupportedMatchExec, acceptance: acceptance)
-    XCTAssertFalse(FileManager.default.fileExists(atPath: sentinel.path))
-
-    for source in [
-      "Match localnetwork 127.0.0.0/8\n",
-      "mAtCh !CaNoNiCaL\n",
-      "Match host ssh-remote-capability-loopback command probe\n",
-    ] {
-      try acceptance.writeUserConfig(source)
-      await assertResolutionFailure(.unsupportedDynamicMatch, acceptance: acceptance)
-    }
-
-    try acceptance.writeUserConfig(
-      "Host ssh-remote-capability-loopback\n  CanonicalizeHostname yes\n")
-    await assertResolutionFailure(.unsupportedDynamicMatch, acceptance: acceptance)
-
-    try acceptance.writeUserConfig(
-      "Host ssh-remote-capability-loopback\n  ProxyCommand /usr/bin/false\n")
-    await assertResolutionFailure(.effectiveProxyUnsupported, acceptance: acceptance)
-
-    try acceptance.writeUserConfig("Include config.d/stable.conf\n")
-    let drift = try await resolveManual(acceptance: acceptance, environment: environment)
-    let firstPrepared = try drift.contract.prepareDestination(commandKind: .probe)
-    let secondPrepared = try drift.contract.prepareDestination(commandKind: .cleanup)
-    let invocationsBeforeDrift = acceptance.capabilityInvocationArguments
-    try acceptance.writeIncludedConfig(
-      named: "stable.conf", source: "Host ssh-remote-capability-loopback\n  HostName localhost\n")
-    do {
-      _ = try await SSHCapabilityProcessAdapter().run(firstPrepared)
-      XCTFail("config drift must refuse before spawning OpenSSH")
-    } catch {
-      XCTAssertEqual(error as? SSHCapabilityLaunchResolverError, .manualConfigDrift)
-    }
-    do {
-      _ = try await SSHCapabilityProcessAdapter().run(secondPrepared)
-      XCTFail("latched drift must refuse every prepared child")
-    } catch {
-      XCTAssertEqual(error as? SSHCapabilityLaunchResolverError, .manualConfigDrift)
-    }
-    XCTAssertEqual(acceptance.capabilityInvocationArguments, invocationsBeforeDrift)
-    drift.resolver.endGeneration(paneContentID: drift.paneID, generation: drift.generation)
-
-    let terminal = try acceptance.runIndependentTerminalCommand()
-    XCTAssertEqual(terminal.status, 0, terminal.output)
   }
 
   func testIngressPermissionsFailureDegradationAndReconnectRotation() async throws {
@@ -270,11 +152,10 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
     let firstSocket = SSHRemoteCapabilityAcceptanceBox<URL>()
 
     let first = try await runCapability(
-      identity: acceptance.manualIdentity,
+      identity: acceptance.profileIdentity,
       environment: acceptance.clientEnvironment,
       bundleRootURL: acceptance.bundleRootURL,
       temporaryDirectoryURL: acceptance.temporaryDirectoryURL,
-      systemConfigURL: acceptance.systemConfigURL,
       sshExecutablePath: acceptance.sshExecutablePath,
       afterReady: { _, _ in
         let permissions = try acceptance.ingressPermissions()
@@ -286,16 +167,15 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
     )
     XCTAssertTrue(try acceptance.ingressPaths().isEmpty)
 
-    let manualReconnectSocket = SSHRemoteCapabilityAcceptanceBox<URL>()
-    let manualReconnect = try await runCapability(
-      identity: acceptance.manualIdentity,
+    let profileReconnectSocket = SSHRemoteCapabilityAcceptanceBox<URL>()
+    let profileReconnect = try await runCapability(
+      identity: acceptance.profileIdentity,
       environment: acceptance.clientEnvironment,
       bundleRootURL: acceptance.bundleRootURL,
       temporaryDirectoryURL: acceptance.temporaryDirectoryURL,
-      systemConfigURL: acceptance.systemConfigURL,
       sshExecutablePath: acceptance.sshExecutablePath,
       afterReady: { _, _ in
-        manualReconnectSocket.set(try XCTUnwrap(acceptance.ingressPaths().first))
+        profileReconnectSocket.set(try XCTUnwrap(acceptance.ingressPaths().first))
       })
 
     let filesystemFailureSocket = SSHRemoteCapabilityAcceptanceBox<URL>()
@@ -304,7 +184,6 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
       environment: acceptance.clientEnvironment,
       bundleRootURL: acceptance.bundleRootURL,
       temporaryDirectoryURL: acceptance.temporaryDirectoryURL,
-      systemConfigURL: acceptance.systemConfigURL,
       sshExecutablePath: acceptance.sshExecutablePath,
       expectedTerminalState: .degraded,
       afterReady: { store, _ in
@@ -320,7 +199,6 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
       environment: acceptance.clientEnvironment,
       bundleRootURL: acceptance.bundleRootURL,
       temporaryDirectoryURL: acceptance.temporaryDirectoryURL,
-      systemConfigURL: acceptance.systemConfigURL,
       sshExecutablePath: acceptance.sshExecutablePath,
       expectedTerminalState: .degraded,
       afterReady: { store, processEvidence in
@@ -362,7 +240,6 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
       environment: acceptance.clientEnvironment,
       bundleRootURL: acceptance.bundleRootURL,
       temporaryDirectoryURL: acceptance.temporaryDirectoryURL,
-      systemConfigURL: acceptance.systemConfigURL,
       sshExecutablePath: acceptance.sshExecutablePath,
       afterReady: { _, _ in
         restoredSocket.set(try XCTUnwrap(acceptance.ingressPaths().first))
@@ -370,23 +247,23 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
 
     try acceptance.setRemoteTemporaryDirectoryMode(0o500)
     defer { try? acceptance.setRemoteTemporaryDirectoryMode(0o700) }
-    let noIngress = try await runCapability(
+    let isolatedIngress = try await runCapability(
       identity: acceptance.profileIdentity,
       environment: acceptance.clientEnvironment,
       bundleRootURL: acceptance.bundleRootURL,
       temporaryDirectoryURL: acceptance.temporaryDirectoryURL,
-      systemConfigURL: acceptance.systemConfigURL,
       sshExecutablePath: acceptance.sshExecutablePath
     )
-    XCTAssertEqual(noIngress.snapshot.state, .ready)
-    XCTAssertFalse(noIngress.snapshot.summary?.capabilities.contains(.remoteToolIngress) ?? true)
+    XCTAssertEqual(isolatedIngress.snapshot.state, .ready)
+    XCTAssertTrue(
+      isolatedIngress.snapshot.summary?.capabilities.contains(.remoteToolIngress) ?? false)
 
-    assertTransportRotation(from: first, to: manualReconnect)
+    assertTransportRotation(from: first, to: profileReconnect)
     assertTransportRotation(from: degraded, to: restored)
     XCTAssertEqual(
       Set(
         [
-          firstSocket.value, manualReconnectSocket.value, filesystemFailureSocket.value,
+          firstSocket.value, profileReconnectSocket.value, filesystemFailureSocket.value,
           primaryFailureSocket.value, restoredSocket.value,
         ].compactMap { $0 }
       ).count,
@@ -396,12 +273,12 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
     XCTAssertTrue(firstProcessIDs.isDisjoint(with: degradedProcessIDs))
     XCTAssertTrue(
       Set(first.processIdentities.map(\.processGroupID)).isDisjoint(
-        with: Set(manualReconnect.processIdentities.map(\.processGroupID))))
+        with: Set(profileReconnect.processIdentities.map(\.processGroupID))))
     let terminal = try acceptance.runIndependentTerminalCommand()
     XCTAssertEqual(terminal.status, 0, terminal.output)
   }
 
-  func testFilesystemAndRemoteToolRequestsRouteOverExistingLiveTransports() async throws {
+  func testFilesystemRequestsReuseLiveTransportsAndLegacyIngressIsRejected() async throws {
     let fixture = try makeFixture()
     fixture.enableRemoteCapabilityIsolation()
     try fixture.startDaemon(hostKey: .a)
@@ -414,7 +291,6 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
         environment: acceptance.clientEnvironment,
         bundleRootURL: acceptance.bundleRootURL,
         temporaryDirectoryURL: acceptance.temporaryDirectoryURL,
-        systemConfigURL: acceptance.systemConfigURL,
         sshExecutablePath: acceptance.sshExecutablePath,
         afterReady: { store, processEvidence in
           let transportProcesses = Set(
@@ -448,7 +324,6 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
         environment: acceptance.clientEnvironment,
         bundleRootURL: acceptance.bundleRootURL,
         temporaryDirectoryURL: acceptance.temporaryDirectoryURL,
-        systemConfigURL: acceptance.systemConfigURL,
         sshExecutablePath: acceptance.sshExecutablePath,
         afterReady: { _, processEvidence in
           let transportProcesses = Set(
@@ -464,17 +339,10 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
             sequence: 0,
             messageKind: .request,
             payload: Data(#"{"method":"tool.unsupported"}"#.utf8))
-          let accepted = try await Task.detached {
+          let legacy = try await Task.detached {
             try acceptance.runIngressExchange(socketURL: socket, frame: request)
           }.value
-          let acceptedLines = accepted.output.split(separator: "\n")
-          XCTAssertEqual(acceptedLines.count, 2, accepted.output)
-          let ingressResponse = try JSONDecoder().decode(
-            RemoteCapabilityFrame.self, from: Data(acceptedLines[1].utf8))
-          XCTAssertEqual(ingressResponse.channel, .remoteTool)
-          XCTAssertEqual(ingressResponse.messageKind, .error)
-          XCTAssertTrue(
-            String(decoding: ingressResponse.payload, as: UTF8.self).contains("unsupported_method"))
+          XCTAssertTrue(legacy.output.isEmpty, legacy.output)
           let rejected = try await Task.detached {
             try acceptance.runIngressExchange(
               socketURL: socket,
@@ -512,7 +380,6 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
         environment: acceptance.clientEnvironment,
         bundleRootURL: acceptance.bundleRootURL,
         temporaryDirectoryURL: acceptance.temporaryDirectoryURL,
-        systemConfigURL: acceptance.systemConfigURL,
         sshExecutablePath: acceptance.sshExecutablePath,
         expectedTerminalState: .unavailable,
         tamperHello: tamper)
@@ -525,7 +392,6 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
       environment: acceptance.clientEnvironment,
       bundleRootURL: acceptance.bundleRootURL,
       temporaryDirectoryURL: acceptance.temporaryDirectoryURL,
-      systemConfigURL: acceptance.systemConfigURL,
       sshExecutablePath: acceptance.sshExecutablePath)
     let allowedFields: Set<String> = [
       "operation", "role", "state", "result", "diagnostic", "durationMilliseconds",
@@ -551,7 +417,6 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
       environment: acceptance.clientEnvironment,
       bundleRootURL: acceptance.bundleRootURL,
       temporaryDirectoryURL: acceptance.temporaryDirectoryURL,
-      systemConfigURL: acceptance.systemConfigURL,
       sshExecutablePath: acceptance.sshExecutablePath,
       expectedTerminalState: .degraded,
       afterReady: { _, _ in
@@ -567,7 +432,6 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
       environment: acceptance.clientEnvironment,
       bundleRootURL: acceptance.bundleRootURL,
       temporaryDirectoryURL: acceptance.temporaryDirectoryURL,
-      systemConfigURL: acceptance.systemConfigURL,
       sshExecutablePath: acceptance.sshExecutablePath,
       afterReady: { _, _ in
         replacementPath.set(try XCTUnwrap(acceptance.ingressPaths().first))
@@ -581,7 +445,6 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
       environment: acceptance.clientEnvironment,
       bundleRootURL: acceptance.bundleRootURL,
       temporaryDirectoryURL: acceptance.temporaryDirectoryURL,
-      systemConfigURL: acceptance.systemConfigURL,
       sshExecutablePath: acceptance.sshExecutablePath,
       expectedTerminalState: .degraded,
       afterReady: { _, _ in
@@ -598,7 +461,6 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
       environment: acceptance.clientEnvironment,
       bundleRootURL: acceptance.bundleRootURL,
       temporaryDirectoryURL: acceptance.temporaryDirectoryURL,
-      systemConfigURL: acceptance.systemConfigURL,
       sshExecutablePath: acceptance.sshExecutablePath,
       afterReady: { _, _ in
         recoveredPath.set(try XCTUnwrap(acceptance.ingressPaths().first))
@@ -620,7 +482,6 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
       environment: acceptance.clientEnvironment,
       bundleRootURL: acceptance.bundleRootURL,
       temporaryDirectoryURL: acceptance.temporaryDirectoryURL,
-      systemConfigURL: acceptance.systemConfigURL,
       sshExecutablePath: acceptance.sshExecutablePath)
 
     let cleanup = try acceptance.seedCleanupArtifacts()
@@ -629,7 +490,6 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
       environment: acceptance.clientEnvironment,
       bundleRootURL: acceptance.bundleRootURL,
       temporaryDirectoryURL: acceptance.temporaryDirectoryURL,
-      systemConfigURL: acceptance.systemConfigURL,
       sshExecutablePath: acceptance.sshExecutablePath)
     XCTAssertTrue(FileManager.default.fileExists(atPath: cleanup.retained.path))
     XCTAssertFalse(FileManager.default.fileExists(atPath: cleanup.removed.path))
@@ -644,7 +504,6 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
       environment: acceptance.clientEnvironment,
       bundleRootURL: invalidBundle,
       temporaryDirectoryURL: acceptance.temporaryDirectoryURL,
-      systemConfigURL: acceptance.systemConfigURL,
       sshExecutablePath: acceptance.sshExecutablePath,
       expectedTerminalState: .unavailable,
       forceProbeIncompatible: true)
@@ -662,7 +521,6 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
     environment: [String: String],
     bundleRootURL: URL,
     temporaryDirectoryURL: URL,
-    systemConfigURL: URL,
     sshExecutablePath: String,
     expectedTerminalState: SSHRemoteCapabilityState = .ready,
     tamperHello: SSHRemoteCapabilityHelloTamper? = nil,
@@ -680,8 +538,8 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
     )
     evidence.record(
       SSHRemoteCapabilityDiagnosticEvent(
-        operation: .evaluateConfiguration,
-        role: .evaluation,
+        operation: .resolveProfileContract,
+        role: nil,
         state: .evaluating,
         result: .started
       ))
@@ -689,11 +547,7 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
       paneContentID: paneID,
       generation: generation,
       launchIdentity: identity,
-      userConfigURL: URL(fileURLWithPath: environment["HOME"]!)
-        .appendingPathComponent(".ssh/config"),
-      systemConfigURL: systemConfigURL,
-      capturedEnvironment: environment,
-      temporaryDirectoryURL: temporaryDirectoryURL
+      capturedEnvironment: environment
     )
     let bootstrap: SSHRemoteHelperBootstrapResult
     do {
@@ -749,6 +603,7 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
     let store = SSHRemoteCapabilityStore(
       paneContentID: paneID,
       generation: generation,
+      launchIdentity: identity,
       bootstrapResult: bootstrap,
       snapshotHandler: evidence.record
     )
@@ -760,6 +615,7 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
         snapshot.state == .ready, !handledReady
       {
         handledReady = true
+        _ = try await storeTask.value
         try await afterReady?(store, processEvidence)
       }
       if let snapshot = evidence.snapshot, snapshot.state == expectedTerminalState {
@@ -795,43 +651,6 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
     let fixture = try SSHOpenSSHFixture.make()
     addTeardownBlock { try fixture.cleanup() }
     return fixture
-  }
-
-  func resolveManual(
-    acceptance: SSHRemoteCapabilityAcceptanceFixture,
-    environment: [String: String]
-  ) async throws -> (
-    contract: SSHCapabilityResolvedContract,
-    resolver: SSHCapabilityLaunchResolver,
-    paneID: PaneContentID,
-    generation: SSHCapabilityConnectionGeneration
-  ) {
-    let paneID = PaneContentID("ssh-remote-capability-config-\(UUID().uuidString)")
-    let generation = SSHCapabilityConnectionGeneration()
-    let resolver = SSHCapabilityLaunchResolver(
-      argvBuilder: SSHCapabilityArgvBuilder(executablePath: acceptance.sshExecutablePath))
-    let contract = try await resolver.resolve(
-      paneContentID: paneID,
-      generation: generation,
-      launchIdentity: acceptance.manualIdentity,
-      userConfigURL: acceptance.userConfigURL,
-      systemConfigURL: acceptance.systemConfigURL,
-      capturedEnvironment: environment,
-      temporaryDirectoryURL: acceptance.temporaryDirectoryURL)
-    return (contract, resolver, paneID, generation)
-  }
-
-  func assertResolutionFailure(
-    _ expected: SSHCapabilityLaunchResolverError,
-    acceptance: SSHRemoteCapabilityAcceptanceFixture
-  ) async {
-    do {
-      _ = try await resolveManual(
-        acceptance: acceptance, environment: acceptance.clientEnvironment)
-      XCTFail("expected \(expected)")
-    } catch {
-      XCTAssertEqual(error as? SSHCapabilityLaunchResolverError, expected)
-    }
   }
 
   func assertTransportRotation(

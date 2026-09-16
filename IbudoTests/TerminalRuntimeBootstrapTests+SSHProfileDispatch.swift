@@ -6,6 +6,7 @@ import IbudoStorage
 import XCTest
 
 @testable import IbudoAppShell
+@testable import IbudoTerminalRuntime
 
 @MainActor
 extension TerminalRuntimeBootstrapTests {
@@ -56,20 +57,13 @@ extension TerminalRuntimeBootstrapTests {
     reader.result = .valid(later)
 
     XCTAssertFalse(reader.calledOnMainThread)
-    XCTAssertEqual(adapter.sshPrepareRequests.last?.argv.arguments.prefix(2), ["-F", "/dev/null"])
+    XCTAssertNotNil(adapter.sshPrepareRequests.last?.ownedConnection)
     XCTAssertTrue(adapter.sshPrepareCalledOnMainThread)
     let pane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.last?.sshTerminalContext)
     XCTAssertEqual(pane.launchIdentity, try SSHPaneLaunchIdentity(profile: edited))
 
-    _ = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "ssh.new_pane", payload: ["host": .string("manual-host")]),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-    XCTAssertEqual(
-      adapter.sshPrepareRequests.last?.argv.arguments,
-      ["-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL", "manual-host"]
-    )
+
   }
 
   func testOverlappingSameProfileDispatchCancelsStaleInvocationWithoutCrossConsumption()
@@ -146,6 +140,47 @@ extension TerminalRuntimeBootstrapTests {
     XCTAssertEqual(
       cancellationAttributes["focus.reason"] as? String, "command_palette_action_completed")
     XCTAssertTrue(cancellationAttributes["diagnostic.code"] is NSNull)
+  }
+
+  func testStartupProgressBindingRefreshesExistingSurfaceWithoutTerminalMetadata() throws {
+    var projection: WorkspaceTabActionContextProjection?
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingBootstrapTerminalRuntimeAdapter() },
+      workspaceProjectionInvalidationObserver: { projection?.refresh() },
+      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil }
+    )
+    let profile = try Self.sshProfile(id: UUID(), revision: 1, address: "example.com")
+    guard case .created(let paneID) = runtime.workspaceTabStore.createSSHTerminalPane(
+      launchIdentity: try SSHPaneLaunchIdentity(profile: profile))
+    else { return XCTFail("Expected profile pane") }
+    projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry)
+    let surface = try XCTUnwrap(projection?.selectedBonsplitSurface())
+    let nativePane = try XCTUnwrap(surface.controller.allPaneIds.first)
+    let nativeTab = try XCTUnwrap(surface.controller.allTabIds.first {
+      surface.renderRequest(for: $0, in: nativePane)?.paneContent.id == paneID
+    })
+    var progress = SSHStartupProgress(
+      paneContentID: paneID, processGeneration: SSHProcessGeneration(),
+      capabilityGeneration: SSHCapabilityConnectionGeneration())
+    for event: SSHStartupEvent in [.checkingEnvironment, .environmentChecked, .helperReady] {
+      progress.apply(
+        event, processGeneration: progress.processGeneration,
+        capabilityGeneration: progress.capabilityGeneration)
+      runtime.terminalRuntimeRegistry.sshStartupProgressHandler?(paneID, progress)
+      XCTAssertEqual(
+        runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.id == paneID }?
+          .sshTerminalContext?.startupProgress, progress)
+      XCTAssertEqual(
+        surface.renderRequest(for: nativeTab, in: nativePane)?.paneContent
+          .sshTerminalContext?.startupProgress, progress)
+      XCTAssertTrue(projection?.selectedBonsplitSurface() === surface)
+    }
   }
 
   private static func sshProfile(

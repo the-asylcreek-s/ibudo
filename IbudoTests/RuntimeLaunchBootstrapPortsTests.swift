@@ -77,7 +77,7 @@ final class RuntimeLaunchBootstrapPortsTests: XCTestCase {
       displayIndex: 1,
       kind: .sshTerminal,
       sshTerminalContext: SSHTerminalPaneContext(
-        hostIntent: SSHHostIntent(rawHost: "prod"),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod"),
         reportedRemoteCWD: remote,
         remoteCapabilityState: .unavailable,
         processState: .running

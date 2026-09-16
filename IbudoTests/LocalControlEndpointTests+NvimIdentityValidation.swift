@@ -293,7 +293,7 @@ extension LocalControlEndpointTests {
         displayIndex: 1,
         kind: .sshTerminal,
         sshTerminalContext: SSHTerminalPaneContext(
-          hostIntent: SSHHostIntent(rawHost: "prod")
+          launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod")
         ),
         fallbackTitle: "ssh prod"
       ),

@@ -21,7 +21,7 @@ struct SSHSecretDeliveryRealPTYSwiftPMTests {
       workspaceTabID: "tab-secret-real-pty",
       paneContentID: "pane-secret-real-pty",
       paneIndex: 0,
-      launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
       argv: SSHInvocation(
         executable: "/bin/sh",
         arguments: [
@@ -146,7 +146,7 @@ struct SSHSecretDeliveryRealPTYSwiftPMTests {
         workspaceTabID: "tab-secret-lock",
         paneContentID: "pane-secret-lock",
         paneIndex: 0,
-        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
         argv: SSHInvocation(executable: "/bin/sleep", arguments: ["10"]),
         generation: generation
       ),

@@ -5,7 +5,7 @@ import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
-import IbudoTerminalRuntime
+@testable import IbudoTerminalRuntime
 import XCTest
 
 @testable import IbudoAppShell
@@ -79,7 +79,7 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     XCTAssertEqual(profileRuntime.validProfiles, [initial, imported])
   }
 
-  func testSelectionResolvesCurrentProfileAndKeepsManualAndProfileInvocationDistinct()
+  func testSelectionResolvesCurrentProfileAndKeepsImmutableInvocation()
     async throws
   {
     let profileID = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!
@@ -122,21 +122,11 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
       runtime.workspaceTabStore.selectedTab?.paneContents.last?.sshTerminalContext)
     XCTAssertEqual(profileRequest.launchIdentity, try SSHPaneLaunchIdentity(profile: edited))
     XCTAssertEqual(profilePane.launchIdentity, try SSHPaneLaunchIdentity(profile: edited))
-    XCTAssertEqual(profileRequest.argv.arguments.prefix(2), ["-F", "/dev/null"])
-    XCTAssertTrue(profileRequest.argv.arguments.contains("edited.example.com"))
-    XCTAssertFalse(profileRequest.argv.arguments.contains("later.example.com"))
+    XCTAssertNotNil(profileRequest.ownedConnection)
+    XCTAssertTrue(profileRequest.argv.arguments.joined().contains("edited.example.com"))
+    XCTAssertFalse(profileRequest.argv.arguments.joined().contains("later.example.com"))
 
-    _ = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "ssh.new_pane", payload: ["host": .string("manual-alias")]),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-    let manualRequest = try XCTUnwrap(adapter.sshPrepareRequests.last)
-    XCTAssertEqual(manualRequest.launchIdentity, .manual(SSHHostIntent(rawHost: "manual-alias")))
-    XCTAssertEqual(
-      manualRequest.argv.arguments,
-      ["-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL", "manual-alias"]
-    )
-    XCTAssertFalse(manualRequest.argv.arguments.contains("-F"))
+
   }
 
   func testProcessEvidenceProjectsIntoPanePortsExitPolicyAndRedactedDiagnostics()
@@ -207,7 +197,7 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     let scanCount = await scanner.callCount()
     XCTAssertEqual(scanCount, 1)
 
-    adapter.simulateSSHExit(sshPane.id, report: .statusOnly(.exited(code: 255)))
+    adapter.simulateSSHExit(sshPane.id, report: .statusOnly(.exited(code: 42)))
 
     XCTAssertFalse(
       runtime.workspaceTabStore.selectedTab?.paneContents.contains { $0.id == sshPane.id } ?? true)
@@ -223,7 +213,7 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     XCTAssertEqual(states, ["not_started", "launching", "running", "exited"])
     let exitAttributes = try XCTUnwrap(lifecycleRecords.last?["attributes"] as? [String: Any])
     XCTAssertEqual(exitAttributes["ssh_exit_disposition"] as? String, "exited")
-    XCTAssertEqual(exitAttributes["exit_code"] as? String, "255")
+    XCTAssertEqual(exitAttributes["exit_code"] as? String, "42")
 
     let diagnostics = try Self.diagnosticText(traceLines: traceLines, activity: activity)
     for sentinel in Self.privateSentinels + ["argv", "environment", "generation"] {

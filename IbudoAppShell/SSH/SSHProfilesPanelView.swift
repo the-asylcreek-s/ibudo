@@ -67,9 +67,6 @@ public struct SSHProfilesPanelView: View {
         Text("SSH Profiles")
           .font(AppChromeStyle.titleFont(size: 13))
         Spacer(minLength: 0)
-        toolbarButton("play.desktopcomputer", label: "Manual Connect") {
-          perform(ActionRequest(id: "ssh.open_new_pane_modal"))
-        }
         toolbarButton("square.and.arrow.down", label: "Import") {
           perform(ActionRequest(id: "ssh.import_openssh_config"))
         }
@@ -279,9 +276,6 @@ private struct SSHProfilePanelRow: View {
         Menu {
           Button("Edit") { perform(SSHProfilesPanelActionRequests.edit(row.profile.id)) }
           Button("Duplicate") { perform(SSHProfilesPanelActionRequests.duplicate(row.profile)) }
-          Button("View Remote Cwd Setup Guide…") {
-            perform(SSHProfilesPanelActionRequests.viewRemoteCWDSetupGuide(row.profile.id))
-          }
           ForEach(credentialPresentation.deleteActions, id: \.title) { action in
             Button(action.title, role: .destructive) { perform(action.request) }
           }

@@ -31,7 +31,6 @@ struct SSHProfileActionSwiftPMTests {
       ("ssh.open_create_profile_modal", [:]),
       ("ssh.create_profile", ["draft": (.string, true)]),
       ("ssh.edit_profile", ["profile_id": (.string, true)]),
-      ("ssh.view_remote_cwd_setup_guide", ["profile_id": (.string, true)]),
       (
         "ssh.update_profile",
         [
@@ -74,7 +73,7 @@ struct SSHProfileActionSwiftPMTests {
       let descriptor = try #require(registry.descriptor(for: actionID))
       #expect(descriptor.category == .ssh)
       #expect(descriptor.context == .workspace)
-      #expect(descriptor.recordsActivity == (actionID != "ssh.view_remote_cwd_setup_guide"))
+      #expect(descriptor.recordsActivity)
       #expect(!descriptor.requiresConfirmation)
       #expect(Set(descriptor.payloadSchema.fields.keys) == Set(fields.keys))
       for (key, contract) in fields {
@@ -707,9 +706,7 @@ extension SSHProfileActionSwiftPMTests {
     return ActionDispatcher(
       registry: try ActionRegistry.builtIns(
         sshActions: SSHActionHandlers(
-          profileActions: profileActions,
-          openPicker: {},
-          createPane: { _ in .succeeded }
+          profileActions: profileActions
         )
       )
     )

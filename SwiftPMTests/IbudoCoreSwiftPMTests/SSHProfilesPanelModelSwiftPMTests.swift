@@ -158,13 +158,14 @@ struct SSHProfilesPanelModelSwiftPMTests {
       [tieBreak, oldestFavorite, dated, alphabetical, newestFavorite]
     )
 
-    #expect(ordered.map(\.id) == [
-      newestFavorite.id,
-      oldestFavorite.id,
-      dated.id,
-      alphabetical.id,
-      tieBreak.id,
-    ])
+    #expect(
+      ordered.map(\.id) == [
+        newestFavorite.id,
+        oldestFavorite.id,
+        dated.id,
+        alphabetical.id,
+        tieBreak.id,
+      ])
   }
 
   @Test
@@ -192,11 +193,10 @@ struct SSHProfilesPanelModelSwiftPMTests {
   }
 
   @Test
-  func paneAggregationCountsAllSixStatesAndIgnoresManualPanes() throws {
+  func paneAggregationCountsAllSixStatesByProfile() throws {
     let profileID = try #require(UUID(uuidString: "11111111-1111-1111-1111-111111111111"))
     let otherID = try #require(UUID(uuidString: "22222222-2222-2222-2222-222222222222"))
     let panes: [SSHProfilePaneProjectionInput] = [
-      .manual(processState: .running),
       .profile(profileID: profileID, processState: .notStarted),
       .profile(profileID: profileID, processState: .launching),
       .profile(profileID: profileID, processState: .running),
@@ -232,7 +232,8 @@ struct SSHProfilesPanelModelSwiftPMTests {
       panes: [.profile(profileID: profileID, processState: .running)]
     )
 
-    #expect(projection.validRows.first?.processCounts == projection.invalidRows.first?.processCounts)
+    #expect(
+      projection.validRows.first?.processCounts == projection.invalidRows.first?.processCounts)
     #expect(projection.invalidRows.last?.processCounts.totalCount == 0)
     #expect(projection.validRows.count == 1)
     #expect(projection.invalidRows.count == 2)

@@ -78,6 +78,18 @@ final class SSHRemoteCWDCapturingTerminalAdapter: TerminalRuntimeAdapter,
   TerminalChildTerminatingAdapter
 {
   private(set) var request: SSHTerminalLaunchRequest?
+  private(set) var process: SSHRemoteCWDInteractiveProcess?
+  private(set) var launchError: Error?
+  private let executablePath: String
+  private let didPrepare: (PaneContentID, SSHRemoteCWDInteractiveProcess) -> Void
+
+  init(
+    executablePath: String = "/usr/bin/ssh",
+    didPrepare: @escaping (PaneContentID, SSHRemoteCWDInteractiveProcess) -> Void = { _, _ in }
+  ) {
+    self.executablePath = executablePath
+    self.didPrepare = didPrepare
+  }
 
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     .failed(.init(code: .terminalRuntimeUnavailable, paneContentID: request.paneContentID))
@@ -85,6 +97,15 @@ final class SSHRemoteCWDCapturingTerminalAdapter: TerminalRuntimeAdapter,
 
   func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     self.request = request
+    do {
+      let started = try SSHRemoteCWDInteractiveProcess(
+        request: request, executablePath: executablePath)
+      process = started
+      didPrepare(request.paneContentID, started)
+    } catch {
+      launchError = error
+      return .failed(.init(code: .terminalRuntimeUnavailable, paneContentID: request.paneContentID))
+    }
     return .prepared(request.paneContentID, state: .pendingSurface)
   }
 
@@ -102,7 +123,10 @@ final class SSHRemoteCWDCapturingTerminalAdapter: TerminalRuntimeAdapter,
   {
     .closed(paneContentID)
   }
-  func terminateChild(_: PaneContentID) {}
-  func destroy(_: PaneContentID) {}
+  func terminateChild(_: PaneContentID) { process?.close() }
+  func destroy(_: PaneContentID) {
+    process?.close()
+    process = nil
+  }
   func debugSnapshot(for _: PaneContentID) -> TerminalRuntimeDebugSnapshot? { nil }
 }

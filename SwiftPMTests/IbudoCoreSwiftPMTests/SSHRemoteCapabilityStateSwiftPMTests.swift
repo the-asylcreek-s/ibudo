@@ -127,8 +127,7 @@ struct SSHRemoteCapabilityStateSwiftPMTests {
   func diagnosticsAreAnExactSafeAllowlist() {
     #expect(
       SSHRemoteCapabilityDiagnostic.allCases == [
-        .unsupportedProxyConfiguration, .unsupportedMatchExec, .unsupportedDynamicInclude,
-        .unsupportedDynamicMatch, .manualConfigDrift, .unsupportedPlatform, .invalidLocalManifest,
+        .unsupportedPlatform, .invalidLocalManifest,
         .localProcessLaunchFailure,
         .protocolMismatch, .malformedFrame, .deadline, .cancellation, .staleGeneration,
         .preHandshakeUnavailable,
@@ -138,7 +137,7 @@ struct SSHRemoteCapabilityStateSwiftPMTests {
   @Test
   func panePersistenceDropsLiveCapabilityProjection() throws {
     let context = SSHTerminalPaneContext(
-      hostIntent: SSHHostIntent(rawHost: "prod"),
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod"),
       remoteCapabilitySessionID: "must-not-persist",
       remoteCapabilityState: .ready,
       remoteCapabilityDiagnostic: .protocolMismatch,
@@ -164,7 +163,7 @@ struct SSHRemoteCapabilityStateSwiftPMTests {
   func paneProjectionRejectsUnboundedSessionIdentifiersAndSummaries() throws {
     let invalidID = String(repeating: "a", count: 257)
     var context = SSHTerminalPaneContext(
-      hostIntent: SSHHostIntent(rawHost: "prod"),
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod"),
       remoteCapabilitySessionID: invalidID
     )
     #expect(context.remoteCapabilitySessionID == nil)
@@ -172,7 +171,6 @@ struct SSHRemoteCapabilityStateSwiftPMTests {
     #expect(context.remoteCapabilitySessionID == "bounded-session")
     context.updateRemoteCapabilitySessionID(invalidID)
     #expect(context.remoteCapabilitySessionID == nil)
-    #expect(SSHRemoteCapabilityDiagnostic.manualConfigDrift.rawValue == "manual_config_drift")
     #expect(throws: SSHRemoteCapabilitySummaryError.self) {
       try SSHRemoteCapabilitySessionSummary(
         protocolCategory: .version1,

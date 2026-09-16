@@ -5,37 +5,6 @@ import Testing
 @Suite("SSHPaneLaunchIdentitySwiftPMTests")
 struct SSHPaneLaunchIdentitySwiftPMTests {
   @Test
-  func legacyPaneContextDecodesAsManualLaunchWithFreshProcessState() throws {
-    let data = """
-      {
-        "hostIntent": {
-          "rawHost": "prod-web",
-          "configAlias": "prod-web",
-          "requestedOptions": [
-            { "key": "BatchMode", "value": "yes" }
-          ]
-        },
-        "resolvedDisplayLabel": "Production"
-      }
-      """.data(using: .utf8)!
-
-    let context = try JSONDecoder().decode(SSHTerminalPaneContext.self, from: data)
-
-    #expect(
-      context.launchIdentity
-        == .manual(
-          SSHHostIntent(
-            rawHost: "prod-web",
-            configAlias: "prod-web",
-            requestedOptions: [SSHOption(key: "BatchMode", value: "yes")]
-          )
-        )
-    )
-    #expect(context.processState == .notStarted)
-    #expect(context.resolvedDisplayLabel == "Production")
-  }
-
-  @Test
   func profileSnapshotMaterializesDefaultsWithoutCopyingNonLaunchFields() throws {
     let profileID = try #require(UUID(uuidString: "A6C24E85-1D43-4B74-915E-2C8993F9A103"))
     let credentialID = try #require(UUID(uuidString: "5BF10DAB-C605-4D69-85A9-F11B034008EB"))
@@ -107,29 +76,6 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
   }
 
   @Test
-  func manualInvocationPreservesNativeConfigIntentAndArgumentBoundaries() throws {
-    let identity = SSHPaneLaunchIdentity.manual(
-      SSHHostIntent(
-        rawHost: "prod-alias",
-        configAlias: "prod-alias",
-        requestedUser: "deploy user",
-        requestedOptions: [SSHOption(key: "ProxyCommand", value: "printf '%s' safe")]
-      )
-    )
-
-    let invocation = try SSHArgvBuilder().buildInvocation(for: identity)
-
-    #expect(
-      invocation.arguments == [
-        "-l", "deploy user",
-        "-o", "ProxyCommand=printf '%s' safe",
-        "-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL",
-        "prod-alias",
-      ])
-    #expect(!invocation.arguments.contains("-F"))
-  }
-
-  @Test
   func profileInvocationUsesIsolatedConfigAndOrderedTypedArguments() throws {
     let profile = try SSHProfile(
       profileRevision: 3,
@@ -174,7 +120,6 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
         "-o", "SetEnv=\"REGION=west coast\" \"ROLE=api\\\"v2\\\\stable\"",
         "-o", "PermitLocalCommand=yes",
         "-o", "LocalCommand=printf '%s' ready",
-        "-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL",
         "prod.example.com",
       ])
   }
@@ -199,10 +144,23 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
         "-o", "ServerAliveCountMax=5",
         "-p", "22",
         "-o", "SendEnv=LC_CTYPE",
-        "-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL",
         "prod.example.com",
       ])
     #expect(!invocation.arguments.contains("-l"))
+  }
+
+  @Test func profileInvocationDropsReservedChannelSetEnv() throws {
+    let profile = try SSHProfile(
+      displayName: "Managed", address: "example.com",
+      supportedOptions: SSHProfileOptions(setEnv: [
+        SSHEnvironmentAssignment(name: SSHRemoteCWDChannel.environmentName, value: "stale-channel")
+      ]),
+      createdAt: Date(), updatedAt: Date()
+    )
+    let invocation = try SSHArgvBuilder().buildInvocation(
+      for: SSHPaneLaunchIdentity(profile: profile))
+    #expect(!invocation.arguments.joined().contains("stale-channel"))
+    #expect(!invocation.arguments.contains(where: { $0.hasPrefix("SetEnv=") }))
   }
 
   @Test

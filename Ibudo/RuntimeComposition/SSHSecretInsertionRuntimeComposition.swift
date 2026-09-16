@@ -36,7 +36,6 @@ struct SSHSecretInsertionWindowState: Equatable {
 
 enum SSHSecretInsertionPaneIdentity: Equatable {
   case localTerminal
-  case manual
   case profile(UUID)
 }
 
@@ -342,7 +341,6 @@ extension SSHSecretInsertionRuntimeComposition {
           }
           guard let context = pane.sshTerminalContext else { return .localTerminal }
           switch context.launchIdentity {
-          case .manual: return .manual
           case .profile(let profileID, _, _): return .profile(profileID)
           }
         },

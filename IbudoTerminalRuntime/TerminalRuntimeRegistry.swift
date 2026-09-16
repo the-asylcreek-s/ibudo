@@ -22,6 +22,9 @@ public final class TerminalRuntimeRegistry {
   internal var sshRemoteCWDBindings: [PaneContentID: SSHRemoteCWDProcessBinding] = [:]
   internal var sshRemoteCapabilityGenerations: [PaneContentID: SSHCapabilityConnectionGeneration] =
     [:]
+  internal var sshStartupProgressSnapshots: [PaneContentID: SSHStartupProgress] = [:]
+  internal var sshStartupDeadlineTasks: [PaneContentID: Task<Void, Never>] = [:]
+  internal var sshStartupProgressHandler: (@MainActor (PaneContentID, SSHStartupProgress) -> Void)?
   internal var sshRemoteCapabilitySnapshots: [PaneContentID: SSHRemoteCapabilitySnapshot] = [:]
   internal var pendingRemoteToolSnapshots:
     [PaneContentID: (
@@ -199,6 +202,7 @@ public final class TerminalRuntimeRegistry {
 
   internal func bindSSHProcessLifecycleStore() {
     sshProcessLifecycleStore.transitionHandler = { [weak self] paneContentID, snapshot in
+      self?.updateSSHStartupProcess(snapshot, for: paneContentID)
       self?.recordSSHProcessTransition(paneContentID, snapshot: snapshot)
       self?.sshProcessTransitionHandler?(paneContentID, snapshot)
       switch snapshot.state {
@@ -387,19 +391,40 @@ public final class TerminalRuntimeRegistry {
     )
     endSSHProcessRemoteCapability(for: request.paneContentID)
     let processSnapshot = sshProcessLifecycleStore.beginGeneration(for: request.paneContentID)
+    let ownedConnection: SSHOwnedConnection?
+    do {
+      if case .profile = request.launchIdentity {
+        ownedConnection = try SSHOwnedConnection(base: request.argv)
+      } else {
+        ownedConnection = nil
+      }
+    } catch {
+      sshProcessLifecycleStore.apply(
+        .launchFailed(.factorySetupFailed), paneContentID: request.paneContentID,
+        generation: processSnapshot.generation)
+      let result = TerminalPrepareResult(
+        handleID: request.paneContentID, paneContentID: request.paneContentID,
+        state: .failed, failureCode: .terminalRuntimeUnavailable)
+      entries[request.paneContentID]?.state = .failed
+      entries[request.paneContentID]?.prepareResult = result
+      return result
+    }
     let binding = SSHRemoteCWDProcessBinding(
       processGeneration: processSnapshot.generation,
       channel: SSHRemoteCWDChannel(),
       launchIdentity: request.launchIdentity,
       capabilityEnvironment: SSHTerminalLaunchRequest.environmentWithoutRemoteCWDChannel(
         request.environment
-      )
+      ),
+      ownedConnection: ownedConnection
     )
     sshRemoteCWDBindings[request.paneContentID] = binding
+    beginSSHStartupProgress(for: request.paneContentID, binding: binding)
     let generationRequest = SSHTerminalLaunchRequest(
       preparation: request,
       generation: processSnapshot.generation,
-      remoteCWDChannel: binding.channel
+      remoteCWDChannel: binding.channel,
+      ownedConnection: ownedConnection
     )
 
     let adapterResult =

@@ -69,6 +69,9 @@ func (service *Service) Close() {
 }
 
 func (service *Service) Handle(connection *net.UnixConn, firstLine []byte, reader *bufio.Reader) bool {
+	if service.handleClaim(connection, firstLine) {
+		return true
+	}
 	var hello reporterHello
 	if decodeWire(firstLine, &hello) != nil || hello.ProtocolVersion != wireVersion || len(hello.ClientChallenge) != 32 || !locatorPattern.MatchString(hello.Locator) {
 		return false

@@ -390,7 +390,6 @@ private struct SessionSSHTerminalContextPayloadV1: Codable, Equatable {
 
   private enum CodingKeys: String, CodingKey {
     case launchIdentity
-    case hostIntent
     case resolvedDisplayLabel
     case requestedRemoteCWD
     case titleMetadata
@@ -399,13 +398,7 @@ private struct SessionSSHTerminalContextPayloadV1: Codable, Equatable {
 
   init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    if container.contains(.launchIdentity) {
-      launchIdentity = try container.decode(SSHPaneLaunchIdentity.self, forKey: .launchIdentity)
-    } else {
-      launchIdentity = .manual(
-        try container.decode(SSHHostIntent.self, forKey: .hostIntent)
-      )
-    }
+    launchIdentity = try container.decode(SSHPaneLaunchIdentity.self, forKey: .launchIdentity)
     resolvedDisplayLabel =
       try container.decodeIfPresent(String.self, forKey: .resolvedDisplayLabel)
       ?? launchIdentity.displayLabel

@@ -18,22 +18,29 @@ final class SSHRemoteCWDOpenSSHAcceptanceTests: XCTestCase {
     try await acceptance.assertBashAndZshProjection()
   }
 
-  func testMissingHookUnsupportedShellAndRemoteCommandStayUsableAndUnavailable()
+  func testUnsupportedShellStaysUsableAndUnavailable()
     async throws
   {
     let fixture = try SSHOpenSSHFixture.make()
     addTeardownBlock { try fixture.cleanup() }
     let acceptance = try fixture.makeRemoteCWDAcceptanceFixture()
 
-    try await acceptance.assertUninstrumentedSessionsStayUsableAndUnavailable()
+    try await acceptance.assertUnsupportedShellStaysUsableAndUnavailable()
   }
 
-  func testMissingAcceptEnvStaysUsableAndUnavailable() async throws {
+  func testTerminalEscapeMetadataCannotRetargetAuthenticatedRemoteCWD() async throws {
+    let fixture = try SSHOpenSSHFixture.make()
+    addTeardownBlock { try fixture.cleanup() }
+    let acceptance = try fixture.makeRemoteCWDAcceptanceFixture()
+    try await acceptance.assertTerminalEscapeMetadataCannotRetargetRemoteCWD()
+  }
+
+  func testProfileProjectsCWDWithoutAcceptEnv() async throws {
     let fixture = try SSHOpenSSHFixture.make()
     addTeardownBlock { try fixture.cleanup() }
     let acceptance = try fixture.makeRemoteCWDAcceptanceFixture(acceptEnvironment: false)
 
-    try await acceptance.assertMissingAcceptEnvStaysUsableAndUnavailable()
+    try await acceptance.assertMissingAcceptEnvStillProjectsCWD()
   }
 
   func testNineSameAccountPanesResolveOnlyTheirOwningHelper() async throws {
@@ -92,12 +99,12 @@ final class SSHRemoteCWDOpenSSHAcceptanceTests: XCTestCase {
     try await acceptance.assertReporterAdmissionIsIndependentOfAppProjectionLatency()
   }
 
-  func testActivationBeforeIngressWaitsForFirstLaterPromptWithoutPolling() async throws {
+  func testActivationWaitsForIngressBeforeFirstPrompt() async throws {
     let fixture = try SSHOpenSSHFixture.make()
     addTeardownBlock { try fixture.cleanup() }
     let acceptance = try fixture.makeRemoteCWDAcceptanceFixture()
 
-    try await acceptance.assertActivationBeforeIngressRetriesAtLaterPrompt()
+    try await acceptance.assertActivationWaitsForIngressBeforeFirstPrompt()
   }
 
   func testControlledTraceActivityTerminalAndRestoreEvidenceExcludeLivePrivateState()

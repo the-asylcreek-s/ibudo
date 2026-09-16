@@ -493,6 +493,7 @@ final class LocalControlEndpointRuntime: LocalControlEndpointLifecycle {
     tmuxLifecycle: LocalControlTmuxIdentityLifecycle = LocalControlTmuxIdentityLifecycle(),
     contextPreflight: LocalControlContextReadPreflight? = nil,
     runAction: LocalControlActionRunner? = nil,
+    runActionAsync: LocalControlAsyncActionRunner? = nil,
     makeServer: ServerFactory = { publication, handler, rejectionRecorder in
       LocalControlSocketServer(
         socketPath: publication.socketPath,
@@ -521,7 +522,8 @@ final class LocalControlEndpointRuntime: LocalControlEndpointLifecycle {
           terminalContextProviders: terminalContextProviders
         ),
         dispatcher: dispatcher,
-        runAction: runAction
+        runAction: runAction,
+        runActionAsync: runActionAsync
       ),
       traceRecorder: LocalControlTraceRecorder(
         runtimeTraceRecorder: runtimeTraceRecorder,

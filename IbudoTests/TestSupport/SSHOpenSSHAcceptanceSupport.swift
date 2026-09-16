@@ -64,7 +64,7 @@ enum SSHOpenSSHTerminalHarness {
       workspaceTabID: WorkspaceTabID("ssh-open-ssh-tab"),
       paneContentID: paneID,
       paneIndex: 0,
-      launchIdentity: .manual(SSHHostIntent(rawHost: "127.0.0.1")),
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "127.0.0.1"),
       argv: invocation,
       environment: fixture.clientEnvironment(),
       profileID: "IBUDO_PRIVATE_PROFILE"
@@ -344,6 +344,10 @@ final class SSHOpenSSHCapturingSessionFactory: SSHTerminalSessionFactory {
     self.managedSession = managedSession
     return managedSession
   }
+
+  func writeInput(_ data: Data) { managedSession?.write(data) }
+
+  func requestStop() { managedSession?.close() }
 
   func stopAndWait() async throws {
     guard managedSession != nil else { return }

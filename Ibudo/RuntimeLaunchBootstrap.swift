@@ -165,7 +165,6 @@ enum RuntimeLaunchBootstrap {
     },
     openSnippetEditor: @escaping @MainActor @Sendable (Snippet) -> Void = { _ in },
     openSnippetCreateEditor: @escaping @MainActor @Sendable () -> Void = {},
-    openSSHPicker: @escaping @MainActor @Sendable () -> Void = {},
     importOpenSSHConfig:
       @escaping @MainActor @Sendable (ActionContextSnapshot) ->
       ActionDispatchResult = { _ in
@@ -350,7 +349,6 @@ enum RuntimeLaunchBootstrap {
         pasteboardCopyResult: pasteboardCopyResult,
         openSnippetEditor: openSnippetEditor,
         openSnippetCreateEditor: openSnippetCreateEditor,
-        openSSHPicker: openSSHPicker,
         importOpenSSHConfig: importOpenSSHConfig,
         shellActions: shellActions,
         postDispatchObserver: postDispatchObserver,
@@ -523,6 +521,18 @@ extension RuntimeLaunchBootstrap {
           confirmAction: { _, _, _ in false },
           postDispatchObserver: postDispatchObserver
         )
+      },
+      runActionAsync: { request, context, confirmation in
+        let result = try await dispatchWithTraceAsync(
+          request,
+          context: context,
+          runtime: commandRoutingRuntime,
+          source: "local_control",
+          confirmation: confirmation,
+          tracing: ActionDispatchTraceContext(runtimeTraceRecorder: runtimeTraceRecorder)
+        )
+        postDispatchObserver?(request, result)
+        return result
       }
     )
   }

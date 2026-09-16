@@ -6,9 +6,9 @@ import Testing
 struct SSHTerminalPaneContractSwiftPMTests {
   @Test
   func sshPaneContextKeepsRemoteStateSeparateFromLocalTerminalCWD() {
-    let intent = SSHHostIntent(rawHost: "prod-web")
+    let intent = SSHPaneLaunchIdentity.testProfile(address: "prod-web")
     let context = SSHTerminalPaneContext(
-      hostIntent: intent,
+      launchIdentity: intent,
       requestedRemoteCWD: RemoteLocation(
         authority: "prod-web",
         path: "/srv/app",
@@ -17,7 +17,7 @@ struct SSHTerminalPaneContractSwiftPMTests {
       titleMetadata: TerminalTitleMetadata(programTitle: "ssh")
     )
 
-    #expect(context.launchIdentity == .manual(intent))
+    #expect(context.launchIdentity == intent)
     #expect(context.resolvedDisplayLabel == "prod-web")
     #expect(context.requestedRemoteCWD?.path == "/srv/app")
     #expect(context.reportedRemoteCWD == nil)
@@ -31,21 +31,9 @@ struct SSHTerminalPaneContractSwiftPMTests {
   }
 
   @Test
-  func sshHostIntentPreservesOpenSSHHostAndNormalizesOnlyDisplayLabel() {
-    let intent = SSHHostIntent(
-      rawHost: "  deploy@prod-web  ",
-      requestedUser: "deploy",
-      requestedHost: "prod-web"
-    )
-
-    #expect(intent.rawHost == "  deploy@prod-web  ")
-    #expect(intent.displayLabel == "deploy@prod-web")
-  }
-
-  @Test
   func sshPaneContextCodableRoundTripsFreshReconnectState() throws {
     let context = SSHTerminalPaneContext(
-      hostIntent: SSHHostIntent(rawHost: "prod-web"),
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod-web"),
       requestedRemoteCWD: RemoteLocation(
         scheme: .ssh,
         authority: "prod-web",
@@ -66,23 +54,14 @@ struct SSHTerminalPaneContractSwiftPMTests {
   func sshPaneContextDecodesMissingKeysWithFreshReconnectDefaults() throws {
     let data = """
       {
-        "hostIntent": {
-          "rawHost": "prod-web"
-        },
+        "launchIdentity": \(String(decoding: try JSONEncoder().encode(SSHPaneLaunchIdentity.testProfile(address: "prod-web")), as: UTF8.self)),
         "resolvedDisplayLabel": "prod-web"
       }
       """.data(using: .utf8)!
 
     let context = try JSONDecoder().decode(SSHTerminalPaneContext.self, from: data)
 
-    guard case .manual(let intent) = context.launchIdentity else {
-      Issue.record("Expected legacy host intent to decode as a manual launch")
-      return
-    }
-    #expect(intent.rawHost == "prod-web")
-    #expect(intent.requestedOptions.isEmpty)
-    #expect(intent.hostKeyPolicy == .openSSHDefault)
-    #expect(intent.agentPolicy == .openSSHDefault)
+    #expect(context.launchIdentity == SSHPaneLaunchIdentity.testProfile(address: "prod-web"))
     #expect(context.requestedRemoteCWD == nil)
     #expect(context.reportedRemoteCWD == nil)
     #expect(context.remoteCapabilitySessionID == nil)
@@ -96,9 +75,7 @@ struct SSHTerminalPaneContractSwiftPMTests {
   func sshPaneContextDecodesRequestedRemoteCWDWithDefaultScheme() throws {
     let data = """
       {
-        "hostIntent": {
-          "rawHost": "prod-web"
-        },
+        "launchIdentity": \(String(decoding: try JSONEncoder().encode(SSHPaneLaunchIdentity.testProfile(address: "prod-web")), as: UTF8.self)),
         "requestedRemoteCWD": {
           "authority": "prod-web",
           "path": "/srv/app",
@@ -118,7 +95,7 @@ struct SSHTerminalPaneContractSwiftPMTests {
   @Test
   func sshPaneContextUsesReportedRemoteCWDWithoutChangingTrust() {
     let context = SSHTerminalPaneContext(
-      hostIntent: SSHHostIntent(rawHost: "prod-web"),
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod-web"),
       requestedRemoteCWD: RemoteLocation(
         authority: "prod-web",
         path: "/srv/app",
@@ -139,7 +116,7 @@ struct SSHTerminalPaneContractSwiftPMTests {
   func sshPaneContextProjectsOnlyTrustedReportedRemoteCWD() {
     let requested = RemoteLocation(authority: "prod", path: "/requested", trust: .requested)
     let untrusted = SSHTerminalPaneContext(
-      hostIntent: SSHHostIntent(rawHost: "prod"),
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod"),
       requestedRemoteCWD: requested,
       reportedRemoteCWD: RemoteLocation(
         authority: "prod", path: "/untrusted", trust: .untrusted
@@ -153,7 +130,7 @@ struct SSHTerminalPaneContractSwiftPMTests {
   @Test
   func sshPaneContextCodableStripsLiveReportedStateAndDiscardsLegacyValue() throws {
     let context = SSHTerminalPaneContext(
-      hostIntent: SSHHostIntent(rawHost: "prod"),
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod"),
       requestedRemoteCWD: RemoteLocation(
         authority: "prod", path: "/requested", trust: .requested
       ),
@@ -169,7 +146,7 @@ struct SSHTerminalPaneContractSwiftPMTests {
 
     let legacy = """
       {
-        "hostIntent":{"rawHost":"prod"},
+        "launchIdentity": \(String(decoding: try JSONEncoder().encode(SSHPaneLaunchIdentity.testProfile(address: "prod")), as: UTF8.self)),
         "reportedRemoteCWD":{
           "scheme":"ssh","authority":"prod","path":"/legacy","trust":"reported"
         }
@@ -185,7 +162,7 @@ struct SSHTerminalPaneContractSwiftPMTests {
     for trust in [RemoteLocationTrust.untrusted, .reported] {
       let data = """
         {
-          "hostIntent":{"rawHost":"prod"},
+          "launchIdentity": \(String(decoding: try JSONEncoder().encode(SSHPaneLaunchIdentity.testProfile(address: "prod")), as: UTF8.self)),
           "requestedRemoteCWD":{
             "scheme":"ssh","authority":"prod","path":"/confused","trust":"\(trust.rawValue)"
           }
@@ -196,7 +173,8 @@ struct SSHTerminalPaneContractSwiftPMTests {
       #expect(decoded.effectiveRemoteCWD == nil)
     }
 
-    var context = SSHTerminalPaneContext(hostIntent: SSHHostIntent(rawHost: "prod"))
+    var context = SSHTerminalPaneContext(
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod"))
     context.requestedRemoteCWD = RemoteLocation(
       authority: "prod", path: "/confused", trust: .reported
     )

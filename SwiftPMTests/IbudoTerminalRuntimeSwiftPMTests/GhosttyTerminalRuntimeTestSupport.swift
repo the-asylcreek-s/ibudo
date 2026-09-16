@@ -14,7 +14,7 @@ func sshProcessEvidencePreparationRequest(
     workspaceTabID: "tab-ssh-process-evidence",
     paneContentID: paneContentID,
     paneIndex: 0,
-    launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+    launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
     argv: SSHInvocation(executable: executable, arguments: [])
   )
 }

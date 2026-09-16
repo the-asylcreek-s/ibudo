@@ -19,6 +19,7 @@ extension TerminalController {
     ) -> ghostty_surface_t? {
         guard let app else { return nil }
 
+        bridge.hostPresentedChildExitCodes.setCodes(configuration.hostPresentedChildExitCodes)
         var surfaceConfig = ghostty_surface_config_new()
         surfaceConfig.userdata = Unmanaged.passUnretained(bridge).toOpaque()
         surfaceConfig.context = configuration.context.ghosttyValue

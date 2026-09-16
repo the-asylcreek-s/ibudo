@@ -17,7 +17,7 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
       filePreviewContext: .init(
         location: .remote(
           try RemoteFileLocation(
-            sourcePaneContentID: "ssh", launchIdentity: .manual(.init(rawHost: "book")),
+            sourcePaneContentID: "ssh", launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "book"),
             rootPath: "/documents", path: "/documents/invoice.pdf"))),
       fallbackTitle: "invoice.pdf")
     surface.updatePaneContent(content)

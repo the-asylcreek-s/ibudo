@@ -166,7 +166,7 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
       displayIndex: 0,
       kind: .sshTerminal,
       sshTerminalContext: SSHTerminalPaneContext(
-        hostIntent: SSHHostIntent(rawHost: "prod"),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod"),
         reportedRemoteCWD: RemoteLocation(authority: "prod", path: "/srv/app", trust: .reported)
       ),
       fallbackTitle: "ssh prod"
@@ -807,7 +807,7 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
       in: runtime,
       withKind: .sshTerminal,
       sshTerminalContext: SSHTerminalPaneContext(
-        hostIntent: SSHHostIntent(rawHost: "prod"),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod"),
         reportedRemoteCWD: RemoteLocation(authority: "prod", path: "/srv/app", trust: .reported)
       )
     )

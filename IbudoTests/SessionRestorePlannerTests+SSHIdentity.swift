@@ -5,63 +5,6 @@ import XCTest
 
 @MainActor
 extension SessionRestorePlannerTests {
-  func testPlannerResetsEveryLegacySSHConnectionStateToFreshNotStartedManualIdentity() throws {
-    for legacyState in ["idle", "connecting", "connected", "disconnected", "failed"] {
-      let tabID = WorkspaceTabID("tab-\(legacyState)")
-      let paneID = PaneContentID("pane-\(legacyState)")
-      var rows = try SessionRestoreFixture.rows(
-        tabs: [SessionRestoreFixture.tabPayload(id: tabID, focusedPaneID: paneID)],
-        panes: [],
-        layouts: [
-          SessionRestoreFixture.layoutPayload(
-            tabID: tabID,
-            paneIDs: [paneID],
-            slotIDs: ["slot-\(legacyState)"]
-          )
-        ]
-      )
-      rows.paneTabs = [
-        try sshPaneRow(
-          id: paneID,
-          tabID: tabID,
-          contextValue: [
-            "hostIntent": ["rawHost": "prod-\(legacyState)"],
-            "resolvedDisplayLabel": "Production",
-            "connectionState": legacyState,
-            "processState": "running",
-            "generation": "legacy-generation",
-            "processID": 42,
-            "reportedRemoteCWD": [
-              "scheme": "ssh",
-              "authority": "prod",
-              "path": "/reported",
-              "trust": "reported",
-            ],
-            "remoteCapabilitySessionID": "legacy-session",
-            "remoteCapabilityState": "unavailable",
-          ]
-        )
-      ]
-
-      let plan = try SessionRestorePlanner(defaultTerminalCWD: "/Users/example").plan(
-        from: rows,
-        restoreOnStartup: .lastSession
-      )
-      let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
-
-      XCTAssertEqual(
-        pane.sshTerminalContext?.launchIdentity,
-        .manual(SSHHostIntent(rawHost: "prod-\(legacyState)")),
-        legacyState
-      )
-      XCTAssertEqual(pane.sshTerminalContext?.processState, .notStarted, legacyState)
-      XCTAssertNil(pane.sshTerminalContext?.reportedRemoteCWD, legacyState)
-      XCTAssertNil(pane.sshTerminalContext?.remoteCapabilitySessionID, legacyState)
-      XCTAssertEqual(pane.sshTerminalContext?.remoteCapabilityState, .notStarted, legacyState)
-      XCTAssertEqual(plan.restoredSSHTerminalPaneIDs, [paneID], legacyState)
-    }
-  }
-
   func testPlannerUsesSavedProfileSnapshotWithoutCurrentProfileLookupOrReplacement() throws {
     let profileID = try XCTUnwrap(
       UUID(uuidString: "A6C24E85-1D43-4B74-915E-2C8993F9A103")
@@ -135,7 +78,6 @@ extension SessionRestorePlannerTests {
         "-i", "~/.ssh/saved",
         "-o", "SendEnv=LC_CTYPE",
         "-o", "IdentitiesOnly=yes",
-        "-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL",
         "saved.example.com",
       ]
     )

@@ -635,7 +635,7 @@ private final class TerminalMetadataCoordinatorHarness {
           workspaceTabID: tab.id,
           paneContentID: pane.id,
           paneIndex: pane.displayIndex,
-          launchIdentity: .manual(SSHHostIntent(rawHost: "prod")),
+          launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod"),
           argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["prod"])
         )
       )
@@ -667,7 +667,7 @@ private final class TerminalMetadataCoordinatorHarness {
         id: "pane-1",
         displayIndex: 1,
         kind: paneKind,
-        sshTerminalContext: SSHTerminalPaneContext(hostIntent: SSHHostIntent(rawHost: "prod")),
+        sshTerminalContext: SSHTerminalPaneContext(launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod")),
         fallbackTitle: "ssh prod"
       )
       : PaneContentRecord(

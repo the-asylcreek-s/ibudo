@@ -207,17 +207,24 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
   }
 
   static func multiWorkspaceRowsWithInvalidSSHTerminal() throws -> SessionRowSnapshot {
-    try multiWorkspaceRowsWithPaneC(
+    var rows = try multiWorkspaceRowsWithPaneC(
       SessionRestoreFixture.panePayload(
         id: "pane-ssh-invalid",
         tabID: "tab-b",
         kind: .sshTerminal,
         generatedTitle: "ssh invalid",
         terminalContext: nil,
-        sshTerminalContext: SessionRestoreFixture.sshTerminalContext(rawHost: "-bad")
+        sshTerminalContext: SessionRestoreFixture.sshTerminalContext(rawHost: "invalid.example")
       ),
       paneC: "pane-ssh-invalid"
     )
+    let row = rows.paneTabs[2]
+    rows.paneTabs[2] = SessionPaneTabRow(
+      id: row.id, workspaceTabID: row.workspaceTabID, position: row.position,
+      kind: row.kind,
+      payload: row.payload.replacingOccurrences(of: "invalid.example", with: "-bad"),
+      updatedAt: row.updatedAt)
+    return rows
   }
 
   static func multiWorkspaceRowsWithFilePreview(fileURL: URL) throws -> SessionRowSnapshot {

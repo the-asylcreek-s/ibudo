@@ -55,7 +55,6 @@ struct AppShellView: View {
     (UUID) throws -> [SSHCredentialPurpose: SSHCredentialPresentation]
   private let focusTransitionCoordinator: FocusTransitionCoordinator?
   private let snippetEditIntentState: SnippetsPanelEditIntentState?
-  private let sshPickerIntentState: SSHPickerIntentState?
   private let sshProfileActionPresentationState: SSHProfileActionPresentationState?
   private let sshImportPreviewState: SSHImportPreviewState
   private let cancelSSHImport: () -> Void
@@ -72,8 +71,6 @@ struct AppShellView: View {
   @State private var activeSidebarMode = RightSidebarModeDescriptor.defaultMode
   @State private var fileTreePanelViewState = FileTreePanelViewState()
   @State private var snippetsPanelState = SnippetsPanelState()
-  @State private var sshPickerState = SSHPickerState()
-  @State private var isSSHPickerPresented = false
   @State private var sidebarPresentationRevision = 0
   @State private var rightSidebarWasPresented = false
   @State private var rightSidebarOpenedContext: ActionContextSnapshot?
@@ -170,7 +167,6 @@ struct AppShellView: View {
     self.loadConfiguredSSHCredentials = { _ in [:] }
     self.focusTransitionCoordinator = nil
     self.snippetEditIntentState = nil
-    self.sshPickerIntentState = nil
     self.sshProfileActionPresentationState = nil
     self.sshImportPreviewState = SSHImportPreviewState()
     self.cancelSSHImport = {}
@@ -308,7 +304,6 @@ struct AppShellView: View {
       @escaping (UUID) throws -> [SSHCredentialPurpose: SSHCredentialPresentation] = { _ in [:] },
     focusTransitionCoordinator: FocusTransitionCoordinator? = nil,
     snippetEditIntentState: SnippetsPanelEditIntentState? = nil,
-    sshPickerIntentState: SSHPickerIntentState? = nil,
     sshProfileActionPresentationState: SSHProfileActionPresentationState? = nil,
     sshImportPreviewState: SSHImportPreviewState = SSHImportPreviewState(),
     cancelSSHImport: @escaping () -> Void = {},
@@ -362,7 +357,6 @@ struct AppShellView: View {
     self.loadConfiguredSSHCredentials = loadConfiguredSSHCredentials
     self.focusTransitionCoordinator = focusTransitionCoordinator
     self.snippetEditIntentState = snippetEditIntentState
-    self.sshPickerIntentState = sshPickerIntentState
     self.sshProfileActionPresentationState = sshProfileActionPresentationState
     self.sshImportPreviewState = sshImportPreviewState
     self.cancelSSHImport = cancelSSHImport
@@ -393,13 +387,6 @@ struct AppShellView: View {
     .sheet(isPresented: snippetsEditorPresented) {
       snippetsEditorSheet
     }
-    .sheet(isPresented: $isSSHPickerPresented) {
-      SSHPickerView(
-        state: $sshPickerState,
-        submit: submitSSHPicker,
-        cancel: closeSSHPicker
-      )
-    }
     .sheet(isPresented: sshImportPresented) {
       SSHImportPreviewView(
         state: sshImportPreviewState,
@@ -410,14 +397,6 @@ struct AppShellView: View {
     }
     .sheet(isPresented: sshProfileEditorPresented) {
       sshProfileEditorSheet
-    }
-    .sheet(isPresented: sshRemoteCWDSetupGuidePresented) {
-      if let guide = sshProfilesPanelState.remoteCWDSetupGuide {
-        SSHRemoteCWDSetupGuideView(
-          content: guide,
-          dismiss: { sshProfilesPanelState.remoteCWDSetupGuide = nil }
-        )
-      }
     }
     .confirmationDialog(
       snippetsDeleteConfirmationPrompt?.title ?? "",
@@ -495,14 +474,6 @@ struct AppShellView: View {
       }
       snippetsPanelState.openEditor(editor)
       snippetEditIntentState?.clear()
-    }
-    .onChange(of: sshPickerIntentState?.isPresented) { _, isPresented in
-      guard isPresented == true else {
-        return
-      }
-      sshPickerState = SSHPickerState()
-      sshPickerIntentState?.clear()
-      isSSHPickerPresented = true
     }
     .onChange(of: sshProfileActionPresentationState?.request) { _, request in
       guard let request else { return }
@@ -687,13 +658,6 @@ struct AppShellView: View {
     }
   }
 
-  private var sshRemoteCWDSetupGuidePresented: Binding<Bool> {
-    Binding {
-      sshProfilesPanelState.remoteCWDSetupGuide != nil
-    } set: { isPresented in
-      if !isPresented { sshProfilesPanelState.remoteCWDSetupGuide = nil }
-    }
-  }
   private func beginSSHCredentialSave(
     _ request: SSHProfileEditorCredentialSaveRequest,
     currentDraft: SSHProfileEditableDraft?,
@@ -754,26 +718,12 @@ struct AppShellView: View {
       profileID = nil
     case .edit(let id, _, _), .deleteOrReimport(let id, _):
       profileID = id
-    case .remoteCWDSetup(let profile):
-      profileID = profile.profileID
     }
     return sshProfilesProjection()?.validRows.first { $0.profile.id == profileID }?.profile
   }
 
   private var composerModel: AppShellComposerModel? {
     composerProjection().map(AppShellComposerModel.init(projection:))
-  }
-
-  private func submitSSHPicker() {
-    sshPickerState.submit(
-      dispatch: { request in dispatchSSHAction(request, currentActionContext(), .none) },
-      close: closeSSHPicker
-    )
-  }
-
-  private func closeSSHPicker() {
-    sshPickerIntentState?.clear()
-    isSSHPickerPresented = false
   }
 
   private var sshImportPresented: Binding<Bool> {

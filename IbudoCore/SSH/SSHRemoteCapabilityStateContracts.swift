@@ -13,11 +13,6 @@ public enum SSHRemoteCapabilityState: String, Sendable, Codable, Equatable, Case
 public enum SSHRemoteCapabilityDiagnostic: String, Sendable, Codable, Equatable,
   CaseIterable
 {
-  case unsupportedProxyConfiguration = "unsupported_proxy_configuration"
-  case unsupportedMatchExec = "unsupported_match_exec"
-  case unsupportedDynamicInclude = "unsupported_dynamic_include"
-  case unsupportedDynamicMatch = "unsupported_dynamic_match"
-  case manualConfigDrift = "manual_config_drift"
   case unsupportedPlatform = "unsupported_platform"
   case invalidLocalManifest = "invalid_local_manifest"
   case localProcessLaunchFailure = "local_process_launch_failure"

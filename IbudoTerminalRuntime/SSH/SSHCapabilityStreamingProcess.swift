@@ -15,7 +15,6 @@ public final class SSHCapabilityStreamingProcess: @unchecked Sendable {
     terminationGrace: Duration,
     handshakeDeadline: Duration,
     stderrLimit: Int,
-    snapshotLease: SSHManualConfigGraphLease?,
     ownership: ProcessOwnership,
     onGroupRelinquished: @escaping @Sendable () -> Void,
     onHandshakeDeadlineDecision: @escaping @Sendable () -> Void,
@@ -30,7 +29,6 @@ public final class SSHCapabilityStreamingProcess: @unchecked Sendable {
       terminationGrace: terminationGrace,
       handshakeDeadline: handshakeDeadline,
       stderrLimit: stderrLimit,
-      snapshotLease: snapshotLease,
       ownership: ownership,
       onGroupRelinquished: onGroupRelinquished,
       onHandshakeDeadlineDecision: onHandshakeDeadlineDecision,
@@ -73,7 +71,6 @@ private final class SSHCapabilityStreamingProcessState: @unchecked Sendable {
   private let terminationGrace: Duration
   private let handshakeDeadline: ContinuousClock.Instant
   private let stderrCollector: BoundedCollector
-  private let snapshotLease: SSHManualConfigGraphLease?
   private let ownership: ProcessOwnership
   private let onGroupRelinquished: @Sendable () -> Void
   private let onHandshakeDeadlineDecision: @Sendable () -> Void
@@ -98,7 +95,6 @@ private final class SSHCapabilityStreamingProcessState: @unchecked Sendable {
     terminationGrace: Duration,
     handshakeDeadline: Duration,
     stderrLimit: Int,
-    snapshotLease: SSHManualConfigGraphLease?,
     ownership: ProcessOwnership,
     onGroupRelinquished: @escaping @Sendable () -> Void,
     onHandshakeDeadlineDecision: @escaping @Sendable () -> Void,
@@ -109,7 +105,6 @@ private final class SSHCapabilityStreamingProcessState: @unchecked Sendable {
     self.terminationGrace = terminationGrace
     self.handshakeDeadline = ContinuousClock.now.advanced(by: handshakeDeadline)
     stderrCollector = BoundedCollector(limit: stderrLimit)
-    self.snapshotLease = snapshotLease
     self.ownership = ownership
     self.onGroupRelinquished = onGroupRelinquished
     self.onHandshakeDeadlineDecision = onHandshakeDeadlineDecision
@@ -231,7 +226,6 @@ private final class SSHCapabilityStreamingProcessState: @unchecked Sendable {
       close(spawned.stderrRead)
     }
     let stderr = stderrCollector.result
-    snapshotLease?.release()
     lock.withLock {
       if result == nil {
         result = SSHCapabilityProcessResult(

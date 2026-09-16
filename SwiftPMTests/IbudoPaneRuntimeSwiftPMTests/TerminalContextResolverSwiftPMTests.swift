@@ -454,7 +454,9 @@ struct TerminalContextResolverSwiftPMTests {
     expectEqual(providers.generation, generation + 1)
     generation = providers.generation
 
-    for providerStatus in [TerminalContextProviderStatus.stale, .available, .unavailable, .available] {
+    for providerStatus in [
+      TerminalContextProviderStatus.stale, .available, .unavailable, .available,
+    ] {
       provider.status = providerStatus
       providers.recordTmuxProvider(provider, for: "pane-1")
       expectEqual(providers.generation, generation + 1)
@@ -563,7 +565,7 @@ struct TerminalContextResolverSwiftPMTests {
       displayIndex: 1,
       kind: .sshTerminal,
       sshTerminalContext: SSHTerminalPaneContext(
-        hostIntent: SSHHostIntent(rawHost: "server"),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "server"),
         reportedRemoteCWD: remote
       ),
       fallbackTitle: "SSH"
@@ -590,7 +592,7 @@ struct TerminalContextResolverSwiftPMTests {
       displayIndex: 1,
       kind: .sshTerminal,
       sshTerminalContext: SSHTerminalPaneContext(
-        hostIntent: SSHHostIntent(rawHost: "server"),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "server"),
         requestedRemoteCWD: requested
       ),
       fallbackTitle: "SSH"
@@ -619,7 +621,7 @@ struct TerminalContextResolverSwiftPMTests {
       displayIndex: 1,
       kind: .sshTerminal,
       sshTerminalContext: SSHTerminalPaneContext(
-        hostIntent: SSHHostIntent(rawHost: "server"),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "server"),
         reportedRemoteCWD: untrusted
       ),
       fallbackTitle: "SSH"
@@ -646,7 +648,7 @@ struct TerminalContextResolverSwiftPMTests {
       port: 22
     ).makeProfile(createdAt: now, updatedAt: now)
     let identities: [SSHPaneLaunchIdentity] = [
-      .manual(SSHHostIntent(rawHost: "server")),
+      SSHPaneLaunchIdentity.testProfile(address: "server"),
       try SSHPaneLaunchIdentity(profile: profile),
     ]
     let remote = RemoteLocation(authority: "server", path: "/srv/app", trust: .reported)
@@ -703,7 +705,7 @@ struct TerminalContextResolverSwiftPMTests {
       displayIndex: 1,
       kind: .sshTerminal,
       sshTerminalContext: SSHTerminalPaneContext(
-        hostIntent: SSHHostIntent(rawHost: "server"),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "server"),
         reportedRemoteCWD: remote
       ),
       fallbackTitle: "SSH"

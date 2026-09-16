@@ -135,7 +135,6 @@ extension CommandRoutingLaunchBootstrap {
     workspaceTabStore: @escaping RuntimeLaunchWorkspaceTabStoreLookup
   ) -> SSHActionHandlers {
     let importOpenSSHConfig = inputs.presentation.importOpenSSHConfig
-    let openSSHPicker = inputs.presentation.openSSHPicker
     let profileActions = SSHProfileActionHandlers(
       readProfile: inputs.ssh.readProfile,
       readRecoveryIntent: inputs.ssh.readRecoveryIntent,
@@ -190,20 +189,6 @@ extension CommandRoutingLaunchBootstrap {
       },
       profileActions: profileActions,
       secretInsertionActions: secretInsertionActions,
-      openPicker: {
-        runOnMainActor(openSSHPicker)
-      },
-      createPane: { intent, context in
-        MainActor.assumeIsolated {
-          createSSHPane(
-            intent: intent,
-            context: context,
-            foundation: foundation,
-            terminal: terminal,
-            workspaceTabStore: workspaceTabStore
-          )
-        }
-      },
       createPaneIdentity: { identity, context in
         MainActor.assumeIsolated {
           let result = createSSHPane(
@@ -295,24 +280,21 @@ extension CommandRoutingLaunchBootstrap {
       ))
   }
   private static func createSSHPane(
-    intent: SSHHostIntent,
-    context: ActionContextSnapshot,
-    foundation: RuntimeLaunchFoundationAssembly,
-    terminal: TerminalRuntimeCompositionAssembly,
-    workspaceTabStore: RuntimeLaunchWorkspaceTabStoreLookup
-  ) -> SSHPaneCreationResult {
-    createSSHPane(
-      identity: .manual(intent), context: context, foundation: foundation,
-      terminal: terminal, workspaceTabStore: workspaceTabStore)
-  }
-  private static func createSSHPane(
     identity: SSHPaneLaunchIdentity,
     context: ActionContextSnapshot,
     foundation: RuntimeLaunchFoundationAssembly,
     terminal: TerminalRuntimeCompositionAssembly,
     workspaceTabStore: RuntimeLaunchWorkspaceTabStoreLookup
   ) -> SSHPaneCreationResult {
-    let store = workspaceTabStore(context) ?? foundation.workspaceStore().selectedTabStore
+    let contextualStore = workspaceTabStore(context)
+    guard contextualStore != nil || (context.workspace == nil && context.workspaceTab == nil) else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Workspace tab is no longer available.",
+          diagnosticCode: "missing_workspace_tab"
+        ))
+    }
+    let store = contextualStore ?? foundation.workspaceStore().selectedTabStore
     let targetTabID = context.workspaceTab?.id ?? store.selectedTabID
     let creation = SSHPaneCreationContext(
       identity: identity,

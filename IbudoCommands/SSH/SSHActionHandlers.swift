@@ -32,11 +32,6 @@ public struct SSHActionHandlers: Sendable {
   public let importOpenSSHConfigAvailability: ActionAvailabilityEvaluator
   public let importOpenSSHConfig:
     @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
-  public let openNewPaneModalAvailability: ActionAvailabilityEvaluator
-  public let openNewPaneModal:
-    @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
-  public let newPaneAvailability: ActionAvailabilityEvaluator
-  public let newPane: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let connectProfileAvailability: ActionAvailabilityEvaluator
   public let prepareConnectProfile:
     @Sendable (ActionRequest) async throws -> SSHProfileConnectionPreparation
@@ -76,62 +71,6 @@ public struct SSHActionHandlers: Sendable {
     },
     profileActions: SSHProfileActionHandlers = .unavailable,
     secretInsertionActions: SSHSecretInsertionActionHandlers = .unavailable,
-    openPicker: @escaping @MainActor @Sendable () throws -> Void,
-    createPane: @escaping @MainActor @Sendable (SSHHostIntent) -> SSHPaneCreationResult,
-    createPaneIdentity:
-      @escaping @MainActor @Sendable (SSHPaneLaunchIdentity, ActionContextSnapshot) ->
-      SSHPaneCreationResult = { _, _ in
-        .unavailable(
-          ActionUnavailable(
-            reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
-      }
-  ) {
-    self.init(
-      resolveProfileIdentity: resolveProfileIdentity,
-      availability: availability,
-      importOpenSSHConfigAvailability: importOpenSSHConfigAvailability,
-      importOpenSSHConfig: importOpenSSHConfig,
-      retryRemoteHelperAvailability: retryRemoteHelperAvailability,
-      retryRemoteHelper: retryRemoteHelper,
-      profileActions: profileActions,
-      secretInsertionActions: secretInsertionActions,
-      openPicker: openPicker,
-      createPane: { intent, _ in createPane(intent) },
-      createPaneIdentity: createPaneIdentity
-    )
-  }
-
-  public init(
-    resolveProfileIdentity:
-      @escaping @Sendable (UUID) throws -> SSHPaneLaunchIdentity? = { _ in nil },
-    availability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
-    importOpenSSHConfigAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in
-      .unavailable(
-        ActionUnavailable(
-          reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
-    },
-    importOpenSSHConfig:
-      @escaping @MainActor @Sendable (ActionContextSnapshot) -> ActionDispatchResult = { _ in
-        .unavailable(
-          ActionUnavailable(
-            reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
-      },
-    retryRemoteHelperAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in
-      .unavailable(
-        ActionUnavailable(
-          reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
-    },
-    retryRemoteHelper: @escaping ActionHandler = { _, _, _ in
-      .unavailable(
-        ActionUnavailable(
-          reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
-    },
-    profileActions: SSHProfileActionHandlers = .unavailable,
-    secretInsertionActions: SSHSecretInsertionActionHandlers = .unavailable,
-    openPicker: @escaping @MainActor @Sendable () throws -> Void,
-    createPane:
-      @escaping @MainActor @Sendable (SSHHostIntent, ActionContextSnapshot) ->
-      SSHPaneCreationResult,
     createPaneIdentity:
       @escaping @MainActor @Sendable (SSHPaneLaunchIdentity, ActionContextSnapshot) ->
       SSHPaneCreationResult = { _, _ in
@@ -173,56 +112,6 @@ public struct SSHActionHandlers: Sendable {
       }
       return MainActor.assumeIsolated { importOpenSSHConfig(context) }
     }
-    self.openNewPaneModalAvailability = availability
-    self.openNewPaneModal = { request, _ in
-      guard Thread.isMainThread else {
-        return .failed(
-          Self.failure(
-            request.id,
-            "SSH picker must open on the main thread.",
-            "ssh_off_main_thread"
-          ))
-      }
-      do {
-        try MainActor.assumeIsolated {
-          try openPicker()
-        }
-        return Self.succeeded(request.id)
-      } catch {
-        return .failed(Self.failure(request.id, "SSH picker failed.", "ssh_picker_failed"))
-      }
-    }
-
-    self.newPaneAvailability = availability
-    self.newPane = { request, context in
-      do {
-        let intent = try Self.hostIntent(from: request)
-        _ = try SSHArgvBuilder().buildInvocation(for: intent)
-        guard Thread.isMainThread else {
-          return .failed(
-            Self.failure(
-              request.id,
-              "SSH pane creation must run on the main thread.",
-              "ssh_off_main_thread"
-            ))
-        }
-        switch MainActor.assumeIsolated({ createPane(intent, context) }) {
-        case .succeeded:
-          return Self.succeeded(request.id)
-        case .unavailable(let unavailable):
-          return .unavailable(unavailable)
-        case .failed(let failure):
-          return .failed(failure)
-        }
-      } catch let error as SSHArgvBuilderError {
-        return .failed(Self.validationFailure(request.id, error))
-      } catch let error as SSHActionPayloadError {
-        return .failed(Self.payloadFailure(request.id, error))
-      } catch {
-        return .failed(Self.failure(request.id, "SSH pane creation failed.", "ssh_pane_failed"))
-      }
-    }
-
     self.connectProfileAvailability = availability
     self.connectPreparedProfile = { preparation, request, context in
       guard Self.profileID(from: request) != nil else {
@@ -288,53 +177,8 @@ public struct SSHActionHandlers: Sendable {
   }
 
   public static let unavailable = SSHActionHandlers(
-    availability: { _, _ in .unavailable(unavailableRuntime()) },
-    openPicker: { throw SSHActionPayloadError.unavailable },
-    createPane: { _ in .unavailable(unavailableRuntime()) }
+    availability: { _, _ in .unavailable(unavailableRuntime()) }
   )
-
-  private static func hostIntent(from request: ActionRequest) throws -> SSHHostIntent {
-    guard let host = optionalHost(from: request) else {
-      throw SSHActionPayloadError.missingHost
-    }
-
-    return SSHHostIntent(
-      rawHost: host,
-      requestedUser: optionalString("user", from: request),
-      requestedPort: try optionalPort(from: request)
-    )
-  }
-
-  private static func optionalString(_ key: String, from request: ActionRequest) -> String? {
-    guard case .string(let value) = request.payload[key] else {
-      return nil
-    }
-
-    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-    return trimmed.isEmpty ? nil : trimmed
-  }
-
-  private static func optionalHost(from request: ActionRequest) -> String? {
-    guard case .string(let value) = request.payload["host"] else {
-      return nil
-    }
-    return value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : value
-  }
-
-  private static func optionalPort(from request: ActionRequest) throws -> Int? {
-    guard let payload = request.payload["port"] else {
-      return nil
-    }
-    guard
-      case .number(let value) = payload,
-      value.isFinite,
-      let port = Int(exactly: value),
-      (1...65_535).contains(port)
-    else {
-      throw SSHActionPayloadError.invalidPort
-    }
-    return port
-  }
 
   private static func succeeded(_ actionID: ActionID) -> ActionDispatchResult {
     .succeeded(ActionDispatchReceipt(actionID: actionID))
@@ -352,32 +196,6 @@ public struct SSHActionHandlers: Sendable {
       reason: "SSH profile is unavailable.",
       diagnosticCode: "ssh_profile_unavailable"
     )
-  }
-
-  private static func validationFailure(
-    _ actionID: ActionID,
-    _ error: SSHArgvBuilderError
-  ) -> ActionDispatchFailure {
-    switch error {
-    case .invalidPort:
-      failure(actionID, "SSH port is invalid.", "ssh_invalid_port")
-    case .emptyHost, .hostHasBoundaryWhitespace, .optionLikeHost:
-      failure(actionID, "SSH host is invalid.", "ssh_invalid_host")
-    }
-  }
-
-  private static func payloadFailure(
-    _ actionID: ActionID,
-    _ error: SSHActionPayloadError
-  ) -> ActionDispatchFailure {
-    switch error {
-    case .invalidPort:
-      failure(actionID, "SSH port is invalid.", "ssh_invalid_port")
-    case .missingHost:
-      failure(actionID, "SSH host is required.", "ssh_invalid_host")
-    case .unavailable:
-      failure(actionID, "SSH runtime is not available.", "missing_ssh_runtime")
-    }
   }
 
   private static func failure(
@@ -403,10 +221,4 @@ private enum SSHProfileResolutionOutcome: Sendable {
   case resolved(SSHPaneLaunchIdentity?)
   case failed
   case invalidProfileID
-}
-
-private enum SSHActionPayloadError: Error {
-  case missingHost
-  case invalidPort
-  case unavailable
 }

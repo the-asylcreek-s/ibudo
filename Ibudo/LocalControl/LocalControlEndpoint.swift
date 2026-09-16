@@ -124,7 +124,8 @@ struct LocalControlEndpoint {
         response = result.response
         targetHandles = result.targetHandles
       case .action(let kind, let actionRequest):
-        let result = actionResponse(request: request, kind: kind, actionRequest: actionRequest)
+        let result = await actionResponseAsync(
+          request: request, kind: kind, actionRequest: actionRequest)
         response = result.response
         targetHandles = result.targetHandles
       }
@@ -329,6 +330,33 @@ struct LocalControlEndpoint {
       }
       return (
         bridge.dispatch(normalizedAction: action, kind: kind),
+        action.target.canonicalTargetHandles
+      )
+    }
+  }
+
+  private func actionResponseAsync(
+    request: LocalControlRequest,
+    kind: LocalControlActionIntentKind,
+    actionRequest: ActionRequest
+  ) async -> (response: LocalControlResponse, targetHandles: [String: String]) {
+    switch bridge.normalizedAction(
+      requestID: request.requestID,
+      address: request.address,
+      kind: kind,
+      request: actionRequest
+    ) {
+    case .failure(let error):
+      return (failure(requestID: request.requestID, error: error), [:])
+    case .success(let action):
+      if let error = nvimActionSourceError(request: request, action: action) {
+        return (
+          failure(requestID: request.requestID, error: error),
+          action.target.canonicalTargetHandles
+        )
+      }
+      return (
+        await bridge.dispatchAsync(normalizedAction: action, kind: kind),
         action.target.canonicalTargetHandles
       )
     }

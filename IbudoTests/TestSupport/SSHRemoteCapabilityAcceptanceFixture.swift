@@ -10,7 +10,6 @@ struct SSHRemoteCapabilityLiveTransportIdentity: Hashable {
 }
 
 final class SSHRemoteCapabilityAcceptanceFixture: @unchecked Sendable {
-  let manualIdentity: SSHPaneLaunchIdentity
   let profileIdentity: SSHPaneLaunchIdentity
   let clientEnvironment: [String: String]
   let bundleRootURL: URL
@@ -25,7 +24,6 @@ final class SSHRemoteCapabilityAcceptanceFixture: @unchecked Sendable {
 
   init(
     fixture: SSHOpenSSHFixture,
-    manualIdentity: SSHPaneLaunchIdentity,
     profileIdentity: SSHPaneLaunchIdentity,
     clientEnvironment: [String: String],
     bundleRootURL: URL,
@@ -37,7 +35,6 @@ final class SSHRemoteCapabilityAcceptanceFixture: @unchecked Sendable {
     sshExecutablePath: String
   ) {
     self.fixture = fixture
-    self.manualIdentity = manualIdentity
     self.profileIdentity = profileIdentity
     self.clientEnvironment = clientEnvironment
     self.bundleRootURL = bundleRootURL
@@ -102,10 +99,7 @@ final class SSHRemoteCapabilityAcceptanceFixture: @unchecked Sendable {
   }
 
   func ingressPermissions() throws -> [(directory: Int, socket: Int)] {
-    let entries = try FileManager.default.contentsOfDirectory(
-      at: remoteTemporaryDirectoryURL,
-      includingPropertiesForKeys: nil
-    ).filter { $0.lastPathComponent.hasPrefix("ibudo-ingress-") }
+    let entries = try ingressPaths()
     return try entries.map { directory in
       let directoryAttributes = try FileManager.default.attributesOfItem(atPath: directory.path)
       let socket = directory.appendingPathComponent("remote-tool-v1.sock")
@@ -118,10 +112,28 @@ final class SSHRemoteCapabilityAcceptanceFixture: @unchecked Sendable {
   }
 
   func ingressPaths() throws -> [URL] {
-    try FileManager.default.contentsOfDirectory(
-      at: remoteTemporaryDirectoryURL,
-      includingPropertiesForKeys: nil
-    ).filter { $0.lastPathComponent.hasPrefix("ibudo-ingress-") }
+    let namespace = remoteHomeURL.appendingPathComponent(".ibudo/remote-cwd-v1")
+    guard FileManager.default.fileExists(atPath: namespace.path) else { return [] }
+    let publications = try FileManager.default.contentsOfDirectory(
+      at: namespace, includingPropertiesForKeys: nil
+    )
+    .filter {
+      $0.lastPathComponent.range(of: #"^[0-9a-f]{32}$"#, options: .regularExpression) != nil
+    }
+    return try publications.map { publication in
+      let fields = try String(contentsOf: publication, encoding: .utf8).split(separator: "\n")
+      guard fields.count == 3, fields[0] == "v1" else {
+        throw SSHOpenSSHFixture.FixtureError.unavailable("invalid ingress publication")
+      }
+      let socket = URL(fileURLWithPath: String(fields[1]))
+      let directory = socket.deletingLastPathComponent()
+      guard socket.lastPathComponent == "remote-tool-v1.sock",
+        ["/tmp", "/private/tmp"].contains(directory.deletingLastPathComponent().path),
+        directory.lastPathComponent.range(
+          of: #"^ibudo-ingress-[0-9a-f]{32}$"#, options: .regularExpression) != nil
+      else { throw SSHOpenSSHFixture.FixtureError.unsafePath(socket.path) }
+      return directory
+    }.filter { FileManager.default.fileExists(atPath: $0.path) }
   }
 
   func replaceInstalledHelper(with source: String) throws -> Data {

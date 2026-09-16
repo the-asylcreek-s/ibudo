@@ -8,13 +8,7 @@ import Testing
 struct TerminalRuntimeRegistrySSHTests {
   @Test func capabilityConfigResolutionFailuresKeepTypedDiagnostics() {
     let cases: [(any Error, SSHRemoteCapabilityDiagnostic)] = [
-      (SSHCapabilityLaunchResolverError.unsupportedMatchExec, .unsupportedMatchExec),
-      (SSHCapabilityLaunchResolverError.unsupportedDynamicInclude, .unsupportedDynamicInclude),
-      (SSHCapabilityLaunchResolverError.unsupportedDynamicMatch, .unsupportedDynamicMatch),
-      (SSHCapabilityLaunchResolverError.effectiveProxyUnsupported, .unsupportedProxyConfiguration),
-      (SSHCapabilityLaunchResolverError.manualConfigDrift, .manualConfigDrift),
-      (SSHCapabilityLaunchResolverError.configEvaluationUnavailable, .localProcessLaunchFailure),
-      (SSHCapabilityLaunchResolverError.invalidEffectiveConfiguration, .localProcessLaunchFailure),
+      (SSHCapabilityLaunchResolverError.profileContractUnavailable, .localProcessLaunchFailure),
       (SSHCapabilityLaunchResolverError.generationEnded, .staleGeneration),
     ]
 
@@ -36,7 +30,7 @@ struct TerminalRuntimeRegistrySSHTests {
       workspaceTabID: "workspace",
       paneContentID: "ssh-capability-private-trace",
       paneIndex: 0,
-      launchIdentity: .manual(SSHHostIntent(rawHost: sentinel)),
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: sentinel),
       argv: SSHInvocation(executable: sentinel + "/executable", arguments: [sentinel]),
       environment: ["HOME": sentinel + "/home", "SSH_AUTH_SOCK": sentinel]
     )
@@ -45,8 +39,8 @@ struct TerminalRuntimeRegistrySSHTests {
     let start = try #require(capabilityRuntime.starts.first)
     start.diagnosticHandler(
       SSHRemoteCapabilityDiagnosticEvent(
-        operation: .evaluateConfiguration,
-        role: .evaluation,
+        operation: .resolveProfileContract,
+        role: nil,
         state: .evaluating,
         result: .started
       ))
@@ -444,9 +438,7 @@ struct TerminalRuntimeRegistrySSHTests {
       workspaceTabID: "workspace",
       paneContentID: "ssh-trace",
       paneIndex: 0,
-      launchIdentity: .manual(
-        SSHHostIntent(rawHost: sentinel, requestedUser: sentinel)
-      ),
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: sentinel, username: sentinel),
       argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: [sentinel]),
       environment: ["SSH_PRIVATE": sentinel],
       profileID: sentinel
@@ -827,7 +819,7 @@ func sshLaunchRequest(
     workspaceTabID: "workspace",
     paneContentID: paneContentID,
     paneIndex: 0,
-    launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+    launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
     argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"])
   )
 }

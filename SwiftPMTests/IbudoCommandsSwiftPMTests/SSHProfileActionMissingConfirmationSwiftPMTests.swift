@@ -1,7 +1,8 @@
 import Foundation
-@testable import IbudoCommands
 import IbudoCore
 import Testing
+
+@testable import IbudoCommands
 
 @MainActor
 @Suite("SSH profile issued confirmation termination")
@@ -12,10 +13,12 @@ struct SSHProfileActionMissingConfirmationSwiftPMTests {
   func issuedOperationConfirmationIsConsumedWhenCurrentRowDisappears() throws {
     for scenario in try Self.scenarios(profileID: profileID) {
       let dispatcher = try Self.dispatcher(scenario.recorder)
-      guard case .requiresConfirmation(let prompt) = dispatcher.dispatch(
-        scenario.request,
-        context: .init()
-      ) else {
+      guard
+        case .requiresConfirmation(let prompt) = dispatcher.dispatch(
+          scenario.request,
+          context: .init()
+        )
+      else {
         Issue.record("Expected operation confirmation for \(scenario.request.id.rawValue)")
         continue
       }
@@ -46,10 +49,12 @@ struct SSHProfileActionMissingConfirmationSwiftPMTests {
     let scenarios = try Self.scenarios(profileID: profileID)
     for (index, scenario) in scenarios.enumerated() {
       let sourceDispatcher = try Self.dispatcher(scenario.recorder)
-      guard case .requiresConfirmation(let prompt) = sourceDispatcher.dispatch(
-        scenario.request,
-        context: .init()
-      ) else {
+      guard
+        case .requiresConfirmation(let prompt) = sourceDispatcher.dispatch(
+          scenario.request,
+          context: .init()
+        )
+      else {
         Issue.record("Expected source operation confirmation")
         continue
       }
@@ -80,10 +85,12 @@ struct SSHProfileActionMissingConfirmationSwiftPMTests {
       let recorder = try Self.recoveryRecorder(profileID: profileID)
       let request = try Self.recoveryRequest(profileID)
       let dispatcher = try Self.dispatcher(recorder)
-      guard case .requiresConfirmation(let operationPrompt) = dispatcher.dispatch(
-        request,
-        context: .init()
-      ) else {
+      guard
+        case .requiresConfirmation(let operationPrompt) = dispatcher.dispatch(
+          request,
+          context: .init()
+        )
+      else {
         Issue.record("Expected recovery operation confirmation")
         continue
       }
@@ -133,10 +140,12 @@ struct SSHProfileActionMissingConfirmationSwiftPMTests {
     let sourceRecorder = try Self.recoveryRecorder(profileID: profileID)
     let request = try Self.recoveryRequest(profileID)
     let sourceDispatcher = try Self.dispatcher(sourceRecorder)
-    guard case .requiresConfirmation(let prompt) = sourceDispatcher.dispatch(
-      request,
-      context: .init()
-    ) else {
+    guard
+      case .requiresConfirmation(let prompt) = sourceDispatcher.dispatch(
+        request,
+        context: .init()
+      )
+    else {
       Issue.record("Expected source recovery confirmation")
       return
     }
@@ -176,8 +185,8 @@ struct SSHProfileActionMissingConfirmationSwiftPMTests {
   }
 }
 
-private extension SSHProfileActionMissingConfirmationSwiftPMTests {
-  enum RecoveryTerminalOutcome: CaseIterable, Equatable {
+extension SSHProfileActionMissingConfirmationSwiftPMTests {
+  fileprivate enum RecoveryTerminalOutcome: CaseIterable, Equatable {
     case missing
     case unavailable
     case failed
@@ -202,13 +211,13 @@ private extension SSHProfileActionMissingConfirmationSwiftPMTests {
     }
   }
 
-  struct Scenario {
+  fileprivate struct Scenario {
     let request: ActionRequest
     let recorder: ReviewRecorder
     let restore: () throws -> Void
   }
 
-  static func scenarios(profileID: UUID) throws -> [Scenario] {
+  fileprivate static func scenarios(profileID: UUID) throws -> [Scenario] {
     let updateRecorder = try ReviewRecorder()
     updateRecorder.readResult = .valid(try profile(id: profileID, revision: 4))
     let update = Scenario(
@@ -269,7 +278,7 @@ private extension SSHProfileActionMissingConfirmationSwiftPMTests {
     return [update, duplicate, recovery, validDelete, invalidDelete]
   }
 
-  static func dispatcher(_ recorder: ReviewRecorder) throws -> ActionDispatcher {
+  fileprivate static func dispatcher(_ recorder: ReviewRecorder) throws -> ActionDispatcher {
     let profileActions = SSHProfileActionHandlers(
       readProfile: recorder.readProfile,
       readRecoveryIntent: recorder.readRecoveryIntent,
@@ -287,15 +296,13 @@ private extension SSHProfileActionMissingConfirmationSwiftPMTests {
     return ActionDispatcher(
       registry: try ActionRegistry.builtIns(
         sshActions: SSHActionHandlers(
-          profileActions: profileActions,
-          openPicker: {},
-          createPane: { _ in .succeeded }
+          profileActions: profileActions
         )
       )
     )
   }
 
-  static func draft(localCommand: String) throws -> SSHProfileEditableDraft {
+  fileprivate static func draft(localCommand: String) throws -> SSHProfileEditableDraft {
     try SSHProfileEditableDraft(
       displayName: "Production",
       address: "prod.example.com",
@@ -305,12 +312,13 @@ private extension SSHProfileActionMissingConfirmationSwiftPMTests {
     )
   }
 
-  static func profile(
+  fileprivate static func profile(
     id: UUID,
     revision: UInt64,
     localCommand: String? = nil
   ) throws -> SSHProfile {
-    let profileDraft = try localCommand.map(draft(localCommand:))
+    let profileDraft =
+      try localCommand.map(draft(localCommand:))
       ?? SSHProfileEditableDraft(displayName: "Production", address: "prod.example.com")
     return try profileDraft.makeProfile(
       id: id,
@@ -320,11 +328,11 @@ private extension SSHProfileActionMissingConfirmationSwiftPMTests {
     )
   }
 
-  static func invalidProfile(id: UUID) throws -> SSHProfileInvalidResult {
+  fileprivate static func invalidProfile(id: UUID) throws -> SSHProfileInvalidResult {
     try SSHProfileInvalidResult(profileID: id, reasonCodes: [.emptyAddress])
   }
 
-  static func recoveryIntent(id: UUID) throws -> SSHProfileRecoveryEditorIntent {
+  fileprivate static func recoveryIntent(id: UUID) throws -> SSHProfileRecoveryEditorIntent {
     SSHProfileRecoveryEditorIntent(
       profileID: id,
       token: try SSHProfileRecoveryToken(encodedValue: "AQID"),
@@ -332,25 +340,25 @@ private extension SSHProfileActionMissingConfirmationSwiftPMTests {
     )
   }
 
-  static func recoveryRecorder(profileID: UUID) throws -> ReviewRecorder {
+  fileprivate static func recoveryRecorder(profileID: UUID) throws -> ReviewRecorder {
     let recorder = try ReviewRecorder()
     recorder.readResult = .invalid(try invalidProfile(id: profileID))
     recorder.recoveryOutcome = .available(try recoveryIntent(id: profileID))
     return recorder
   }
 
-  static func editRequest(_ id: UUID) -> ActionRequest {
+  fileprivate static func editRequest(_ id: UUID) -> ActionRequest {
     ActionRequest(id: "ssh.edit_profile", payload: ["profile_id": .string(id.uuidString)])
   }
 
-  static func deletionIntent(id: UUID) throws -> SSHInvalidProfileDeletionIntent {
+  fileprivate static func deletionIntent(id: UUID) throws -> SSHInvalidProfileDeletionIntent {
     SSHInvalidProfileDeletionIntent(
       profileID: id,
       token: try SSHInvalidProfileDeletionToken(encodedValue: "AQID")
     )
   }
 
-  static func updateRequest(_ id: UUID, revision: UInt64) throws -> ActionRequest {
+  fileprivate static func updateRequest(_ id: UUID, revision: UInt64) throws -> ActionRequest {
     ActionRequest(
       id: "ssh.update_profile",
       payload: [
@@ -363,7 +371,7 @@ private extension SSHProfileActionMissingConfirmationSwiftPMTests {
     )
   }
 
-  static func recoveryRequest(_ id: UUID) throws -> ActionRequest {
+  fileprivate static func recoveryRequest(_ id: UUID) throws -> ActionRequest {
     ActionRequest(
       id: "ssh.recover_profile",
       payload: [
@@ -376,7 +384,7 @@ private extension SSHProfileActionMissingConfirmationSwiftPMTests {
     )
   }
 
-  static func revisionRequest(
+  fileprivate static func revisionRequest(
     _ actionID: ActionID,
     _ id: UUID,
     revision: UInt64
@@ -390,7 +398,7 @@ private extension SSHProfileActionMissingConfirmationSwiftPMTests {
     )
   }
 
-  static func invalidDeleteRequest(_ id: UUID) -> ActionRequest {
+  fileprivate static func invalidDeleteRequest(_ id: UUID) -> ActionRequest {
     ActionRequest(
       id: "ssh.delete_profile",
       payload: [
@@ -400,19 +408,19 @@ private extension SSHProfileActionMissingConfirmationSwiftPMTests {
     )
   }
 
-  static func failureCode(_ result: ActionDispatchResult) -> String? {
+  fileprivate static func failureCode(_ result: ActionDispatchResult) -> String? {
     guard case .failed(let failure) = result else { return nil }
     return failure.diagnostic.diagnosticCode
   }
 
-  static func unavailableCode(_ result: ActionDispatchResult) -> String? {
+  fileprivate static func unavailableCode(_ result: ActionDispatchResult) -> String? {
     guard case .unavailable(let unavailable) = result else { return nil }
     return unavailable.diagnosticCode
   }
 }
 
-private extension ActionDispatchResult {
-  var isSucceeded: Bool {
+extension ActionDispatchResult {
+  fileprivate var isSucceeded: Bool {
     guard case .succeeded = self else { return false }
     return true
   }

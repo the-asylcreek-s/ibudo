@@ -80,7 +80,9 @@ struct SSHRemoteShellIntegrationBootstrapSwiftPMTests {
     #expect(try home.helperTemporaryEntries().isEmpty)
   }
 
-  @Test func midCommitFailureRestoresPairAndPreservesPreexistingReporterDirectory() async throws {
+  @Test func midCommitFailureRestoresAllScriptsAndPreservesPreexistingReporterDirectory()
+    async throws
+  {
     let home = try TemporaryShellHome()
     let digest = String(repeating: "9", count: 64)
     let expected = "{\"verified\":true}"
@@ -88,7 +90,8 @@ struct SSHRemoteShellIntegrationBootstrapSwiftPMTests {
     try home.installReporter(digest: digest)
     try home.writeIntegration(name: "ibudo.bash", value: "old bash")
     try home.writeIntegration(name: "ibudo.zsh", value: "old zsh")
-    let tools = try home.installFailingMove(failureCall: 4)
+    try home.writeIntegration(name: "ibudo.session", value: "old session")
+    let tools = try home.installFailingMove(failureCall: 7)
     let request = try SSHRemoteShellIntegrationBootstrap.request(
       selection: fixtureSelection(digest: digest),
       canonicalSelfCheck: expected,
@@ -98,9 +101,10 @@ struct SSHRemoteShellIntegrationBootstrapSwiftPMTests {
     #expect(await home.run(request.remoteCommand, pathPrefix: tools.path) != 0)
     #expect(try home.integration(name: "ibudo.bash") == "old bash")
     #expect(try home.integration(name: "ibudo.zsh") == "old zsh")
+    #expect(try home.integration(name: "ibudo.session") == "old session")
     #expect(home.reporterExists(digest: digest))
     #expect(home.integrationDirectoryExists())
-    #expect(try home.integrationEntries() == ["ibudo.bash", "ibudo.zsh"])
+    #expect(try home.integrationEntries() == ["ibudo.bash", "ibudo.session", "ibudo.zsh"])
     #expect(try home.helperTemporaryEntries().isEmpty)
   }
 
@@ -129,6 +133,7 @@ struct SSHRemoteShellIntegrationBootstrapSwiftPMTests {
 
     #expect(try home.integration(name: "ibudo.bash").contains("ibudo-remote-\(secondDigest)"))
     #expect(try home.integration(name: "ibudo.zsh").contains("ibudo-remote-\(secondDigest)"))
+    #expect(try home.integration(name: "ibudo.session").contains("ibudo-remote-\(secondDigest)"))
     #expect(activeHook.contains("ibudo-remote-\(firstDigest)"))
     #expect(home.reporterExists(digest: firstDigest))
   }

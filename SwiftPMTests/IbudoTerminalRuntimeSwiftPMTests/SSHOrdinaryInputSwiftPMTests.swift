@@ -136,7 +136,7 @@ struct SSHOrdinaryInputSwiftPMTests {
         workspaceTabID: "tab-input-pty",
         paneContentID: "pane-input-pty",
         paneIndex: 0,
-        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
         argv: SSHInvocation(executable: "/bin/sh", arguments: ["-c", script]),
         generation: SSHProcessGeneration()
       ),

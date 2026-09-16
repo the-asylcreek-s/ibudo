@@ -36,11 +36,7 @@ private enum TerminalCallbacks {
         let bridge = Unmanaged<TerminalCallbackBridge>
             .fromOpaque(bridgePtr)
             .takeUnretainedValue()
-        terminalRunOnMain {
-            bridge.handleAction(action)
-        }
-
-        return false
+        return terminalDispatchAction(action, to: bridge)
     }
 
     static func closeSurface(
@@ -194,4 +190,14 @@ func terminalControllerConfirmReadClipboardCallback(
         opaquePtr: opaquePtr,
         request: request
     )
+}
+
+@discardableResult
+func terminalDispatchAction(_ action: ghostty_action_s, to bridge: TerminalCallbackBridge) -> Bool {
+    let handled = action.tag == GHOSTTY_ACTION_SHOW_CHILD_EXITED
+        && bridge.hostPresentedChildExitCodes.contains(action.action.child_exited.exit_code)
+    terminalRunOnMain {
+        bridge.handleAction(action)
+    }
+    return handled
 }

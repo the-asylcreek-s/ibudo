@@ -159,7 +159,7 @@ final class RemoteFilePreviewStreamingTests: XCTestCase {
       self.bytes = bytes
       cacheRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
       let location = try RemoteFileLocation(
-        sourcePaneContentID: "ssh", launchIdentity: .manual(.init(rawHost: "book")),
+        sourcePaneContentID: "ssh", launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "book"),
         rootPath: "/project", path: "/project/" + name)
       request = .init(
         requestID: "request",

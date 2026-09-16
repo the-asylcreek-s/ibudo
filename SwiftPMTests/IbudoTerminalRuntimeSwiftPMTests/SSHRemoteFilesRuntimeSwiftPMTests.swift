@@ -140,7 +140,8 @@ import Testing
     let focus = PreviewFocus()
     let authorization = fixture.authorization(
       focus: focus,
-      launchIdentity: change == "launch" ? .manual(SSHHostIntent(rawHost: "different")) : nil)
+      launchIdentity: change == "launch"
+        ? SSHPaneLaunchIdentity.testProfile(address: "different") : nil)
     if change == "rootABA" {
       fixture.installTool(cwd: "/elsewhere")
       fixture.installTool()
@@ -155,7 +156,10 @@ import Testing
   }
 
   @Test(
-    arguments: ["focus", "terminalFocus", "process", "launch", "connection", "helper", "root", "tool", "clear"],
+    arguments: [
+      "focus", "terminalFocus", "process", "launch", "connection", "helper", "root", "tool",
+      "clear",
+    ],
     [false, true])
   func capturedPreviewInvalidationDiscardsLateResult(change: String, fails: Bool) async throws {
     let fixture = try Fixture()
@@ -183,7 +187,8 @@ import Testing
       let binding = try #require(registry.sshRemoteCWDBindings[pane])
       registry.sshRemoteCWDBindings[pane] = .init(
         processGeneration: binding.processGeneration, channel: binding.channel,
-        launchIdentity: .manual(SSHHostIntent(rawHost: "different")), capabilityEnvironment: [:])
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "different"),
+        capabilityEnvironment: [:])
     case "connection":
       registry.sshRemoteCapabilityGenerations[pane] = SSHCapabilityConnectionGeneration()
     case "helper":
@@ -322,7 +327,8 @@ import Testing
       let generation = SSHCapabilityConnectionGeneration()
       registry.sshRemoteCWDBindings[pane] = .init(
         processGeneration: process.generation, channel: SSHRemoteCWDChannel(),
-        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")), capabilityEnvironment: [:])
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
+        capabilityEnvironment: [:])
       registry.sshRemoteCapabilityGenerations[pane] = generation
       var snapshot = SSHRemoteCapabilitySnapshot(paneContentID: pane, generation: generation)
       let summary = try SSHRemoteCapabilitySessionSummary(

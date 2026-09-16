@@ -42,7 +42,7 @@ struct SSHRemoteCapabilityLaunchSwiftPMTests {
   func agentAuthenticationPolicyFollowsTypedLaunchIdentity() throws {
     #expect(
       SSHCapabilityAgentAuthenticationPolicy.resolve(
-        for: .manual(SSHHostIntent(rawHost: "prod"))
+        for: SSHPaneLaunchIdentity.testProfile(address: "prod")
       ) == .allowed
     )
     let interactive = try SSHProfile(
@@ -58,36 +58,6 @@ struct SSHRemoteCapabilityLaunchSwiftPMTests {
         for: interactiveIdentity
       ) == .disabled
     )
-  }
-
-  @Test
-  func manualDestinationUsesSnapshotConfigSafetyOptionsAndFixedCommand() throws {
-    let builder = SSHCapabilityArgvBuilder()
-    let launch = try resolvedManualLaunch(
-      SSHHostIntent(
-        rawHost: "prod-alias",
-        requestedUser: "deploy",
-        requestedOptions: [SSHOption(key: "ProxyJump", value: "bastion")]
-      )
-    )
-    let invocation = try builder.buildHelperInvocation(
-      for: launch,
-      transport: .primary
-    )
-
-    #expect(invocation.executable == "/usr/bin/ssh")
-    #expect(Array(invocation.arguments.prefix(2)) == ["-F", "/owned/config"])
-    #expect(optionValues(in: invocation.arguments) == safetyOptions)
-    #expect(
-      invocation.arguments.suffix(6)
-        == [
-          "-l", "deploy", "prod-alias", "ibudo-remote", "serve", "--stdio", "--transport",
-          "primary",
-        ].suffix(6))
-    #expect(!invocation.arguments.contains("sh"))
-    #expect(
-      try #require(invocation.arguments.firstIndex(of: "ProxyJump=none"))
-        < #require(invocation.arguments.firstIndex(of: "ProxyJump=bastion")))
   }
 
   @Test
@@ -128,57 +98,6 @@ struct SSHRemoteCapabilityLaunchSwiftPMTests {
   }
 
   @Test
-  func evaluationPreservesCompleteManualIntentWithoutDestinationSafetyOverrides() throws {
-    let launch = try resolvedManualLaunch(
-      SSHHostIntent(
-        rawHost: "prod-alias",
-        requestedUser: "deploy",
-        requestedPort: 2222,
-        requestedOptions: [
-          SSHOption(key: "ProxyJump", value: "bastion"),
-          SSHOption(key: "UserKnownHostsFile", value: "/known-hosts"),
-        ]
-      )
-    )
-    let invocation = try SSHCapabilityArgvBuilder().buildEvaluationInvocation(for: launch)
-
-    #expect(
-      invocation.arguments == [
-        "-F", "/owned/config", "-G", "-l", "deploy", "-p", "2222", "-o",
-        "ProxyJump=bastion", "-o", "UserKnownHostsFile=/known-hosts", "prod-alias",
-      ])
-    #expect(!invocation.arguments.contains("ProxyJump=none"))
-  }
-
-  @Test
-  func resolvedLaunchDerivesDestinationSemanticsAndRejectsMismatches() throws {
-    let manual = try resolvedManualLaunch(SSHHostIntent(rawHost: "prod"))
-    #expect(manual.destinationSemantics == .manual(configFilePath: "/owned/config"))
-
-    let profile = try SSHProfile(
-      displayName: "Production",
-      address: "prod.example.com",
-      createdAt: .init(timeIntervalSince1970: 0),
-      updatedAt: .init(timeIntervalSince1970: 0)
-    )
-    #expect(throws: ResolvedSSHCapabilityLaunchError.unexpectedManualConfig) {
-      try ResolvedSSHCapabilityLaunch.resolve(
-        paneContentID: "pane-1",
-        connectionGeneration: SSHCapabilityConnectionGeneration(),
-        launchIdentity: SSHPaneLaunchIdentity(profile: profile),
-        manualConfigFilePath: "/owned/config"
-      )
-    }
-    #expect(throws: ResolvedSSHCapabilityLaunchError.missingManualConfig) {
-      try ResolvedSSHCapabilityLaunch.resolve(
-        paneContentID: "pane-1",
-        connectionGeneration: SSHCapabilityConnectionGeneration(),
-        launchIdentity: .manual(SSHHostIntent(rawHost: "prod"))
-      )
-    }
-  }
-
-  @Test
   func environmentPoliciesRemovePromptAndAppOwnedInputs() {
     let source = [
       "HOME": "/Users/example", "USER": "example", "LOGNAME": "example",
@@ -188,18 +107,6 @@ struct SSHRemoteCapabilityLaunchSwiftPMTests {
       "IBUDO_USER_DEFINED": "preserved-too",
       "OTHER": "preserved",
     ]
-
-    let manual = SSHCapabilityEnvironmentPolicy.manual(
-      captured: source,
-      agentAuthentication: .allowed
-    )
-    #expect(manual["OTHER"] == "preserved")
-    #expect(manual["IBUDO_USER_DEFINED"] == "preserved-too")
-    #expect(manual["SSH_AUTH_SOCK"] == "/agent")
-    #expect(manual["SSH_ASKPASS"] == nil)
-    #expect(manual["SSH_ASKPASS_REQUIRE"] == "never")
-    #expect(manual["IBUDO_LOCAL_CONTROL_SOCKET"] == nil)
-    #expect(manual["IBUDO_SSH_CREDENTIAL"] == nil)
 
     let profile = SSHCapabilityEnvironmentPolicy.profile(
       captured: source,
@@ -217,7 +124,7 @@ struct SSHRemoteCapabilityLaunchSwiftPMTests {
   func processRolesAndCommandKindsRemainTyped() {
     #expect(
       SSHCapabilityProcessRole.allCases == [
-        .evaluation, .probe, .upload, .bootstrap, .cleanup, .primary, .filesystem,
+        .probe, .upload, .bootstrap, .cleanup, .primary, .filesystem,
       ])
     #expect(
       SSHCapabilityDestinationCommandKind.allCases.map(\.role) == [
@@ -227,7 +134,7 @@ struct SSHRemoteCapabilityLaunchSwiftPMTests {
 
   @Test
   func deferredRolesProduceNonExecutableBaseArgvWithoutRemoteCommands() throws {
-    let launch = try resolvedManualLaunch(SSHHostIntent(rawHost: "prod"))
+    let launch = try resolvedProfileLaunch(SSHPaneLaunchIdentity.testProfile(address: "prod"))
     for kind in [
       SSHCapabilityDestinationCommandKind.probe, .upload, .bootstrap, .cleanup,
     ] {
@@ -243,7 +150,7 @@ struct SSHRemoteCapabilityLaunchSwiftPMTests {
 
   @Test
   func helperInvocationsAppendOnlyTheExactTransportCommand() throws {
-    let launch = try resolvedManualLaunch(SSHHostIntent(rawHost: "prod"))
+    let launch = try resolvedProfileLaunch(SSHPaneLaunchIdentity.testProfile(address: "prod"))
     let builder = SSHCapabilityArgvBuilder()
 
     #expect(
@@ -254,14 +161,13 @@ struct SSHRemoteCapabilityLaunchSwiftPMTests {
         == ["ibudo-remote", "serve", "--stdio", "--transport", "filesystem"])
   }
 
-  private func resolvedManualLaunch(
-    _ intent: SSHHostIntent
+  private func resolvedProfileLaunch(
+    _ identity: SSHPaneLaunchIdentity
   ) throws -> ResolvedSSHCapabilityLaunch {
     try ResolvedSSHCapabilityLaunch.resolve(
       paneContentID: "pane-1",
       connectionGeneration: SSHCapabilityConnectionGeneration(),
-      launchIdentity: .manual(intent),
-      manualConfigFilePath: "/owned/config"
+      launchIdentity: identity
     )
   }
 

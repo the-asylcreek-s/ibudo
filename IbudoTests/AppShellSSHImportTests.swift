@@ -263,9 +263,7 @@ final class AppShellSSHImportTests: XCTestCase {
               ActionUnavailable(
                 reason: "SSH import is available from the main window.",
                 diagnosticCode: "ssh_import_requires_main_window"))
-        },
-        openPicker: {},
-        createPane: { _ in .succeeded }
+        }
       ))
     let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
 

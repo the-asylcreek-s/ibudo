@@ -18,25 +18,24 @@ final class SSHRemoteCapabilityRegistryOpenSSHAcceptanceTests: XCTestCase {
   func testRegistryLifecycleOwnsRealCapabilityProcessesAndIngress() async throws {
     let fixture = try SSHOpenSSHFixture.make()
     addTeardownBlock { try fixture.cleanup() }
-    fixture.enableRemoteCapabilityIsolation()
-    try fixture.startDaemon(hostKey: .a)
-    try fixture.writeKnownHost(.a)
-    let acceptance = try fixture.makeRemoteCapabilityAcceptanceFixture()
+    let sessions = try fixture.makeRemoteCWDAcceptanceFixture()
+    let acceptance = sessions.capability
+    let adapter = sessions.makeAdapter()
     let runtime = SSHRemoteCapabilityRuntimeCoordinator(
       bundleRootURL: acceptance.bundleRootURL,
       resolver: SSHCapabilityLaunchResolver(
         argvBuilder: SSHCapabilityArgvBuilder(
-          executablePath: acceptance.sshExecutablePath)),
-      temporaryDirectoryURL: acceptance.temporaryDirectoryURL,
-      systemConfigURL: acceptance.systemConfigURL)
+          executablePath: acceptance.sshExecutablePath))
+    )
     let registry = TerminalRuntimeRegistry(
-      adapter: SSHRemoteCapabilityRegistryTerminalAdapter(),
+      adapter: adapter,
       sshRemoteCapabilityRuntime: runtime)
     let paneID = PaneContentID("ssh-remote-capability-registry-lifecycle")
+    defer { registry.destroy(paneID) }
 
-    let firstRequest = request(paneID: paneID, acceptance: acceptance)
-    _ = registry.prepareSSHTerminal(firstRequest)
-    let first = try await waitUntilReady(paneID: paneID, registry: registry)
+    _ = try await sessions.prepareSession(
+      paneID: paneID, identity: acceptance.profileIdentity, registry: registry, adapter: adapter)
+    let first = try XCTUnwrap(registry.sshRemoteCapabilitySnapshot(for: paneID))
     let firstProcesses = try await waitUntilLiveTransports(acceptance: acceptance)
     let firstIngress = try XCTUnwrap(acceptance.ingressPaths().first)
 
@@ -54,12 +53,14 @@ final class SSHRemoteCapabilityRegistryOpenSSHAcceptanceTests: XCTestCase {
       generation: first.generation,
       processes: firstProcesses,
       ingress: firstIngress,
-      registry: registry)
+      registry: registry, sessions: sessions, acceptance: acceptance)
     XCTAssertTrue(first.generation.isEnded)
     XCTAssertNil(registry.sshRemoteCapabilitySnapshot(for: paneID)?.sessionID)
 
-    _ = registry.prepareSSHTerminal(firstRequest)
-    let replacement = try await waitUntilReady(paneID: paneID, registry: registry)
+    _ = try await sessions.prepareSession(
+      paneID: paneID, identity: acceptance.profileIdentity, registry: registry, adapter: adapter)
+    let replacement = try XCTUnwrap(registry.sshRemoteCapabilitySnapshot(for: paneID))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: firstIngress.path))
     let replacementProcesses = try await waitUntilLiveTransports(acceptance: acceptance)
     let replacementIngress = try XCTUnwrap(acceptance.ingressPaths().first)
 
@@ -84,62 +85,42 @@ final class SSHRemoteCapabilityRegistryOpenSSHAcceptanceTests: XCTestCase {
       generation: replacement.generation,
       processes: replacementProcesses,
       ingress: replacementIngress,
-      registry: registry)
+      registry: registry, sessions: sessions, acceptance: acceptance)
     XCTAssertTrue(replacement.generation.isEnded)
     XCTAssertNil(registry.sshRemoteCapabilitySnapshot(for: paneID)?.sessionID)
 
     let exitPaneID = PaneContentID("ssh-remote-capability-registry-terminal-exit")
-    _ = registry.prepareSSHTerminal(
-      request(paneID: exitPaneID, acceptance: acceptance))
-    let exited = try await waitUntilReady(paneID: exitPaneID, registry: registry)
+    defer { registry.destroy(exitPaneID) }
+    let exitSession = try await sessions.prepareSession(
+      paneID: exitPaneID, identity: acceptance.profileIdentity, registry: registry, adapter: adapter
+    )
+    let exited = try XCTUnwrap(registry.sshRemoteCapabilitySnapshot(for: exitPaneID))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: replacementIngress.path))
     XCTAssertNotNil(exited.sessionID)
     let exitedProcesses = try await waitUntilLiveTransports(acceptance: acceptance)
     let exitedIngress = try XCTUnwrap(acceptance.ingressPaths().first)
 
+    _ = try await exitSession.process.finish()
     registry.processExited(exitPaneID, status: .exited(code: 0))
     try await waitUntilEnded(
       paneID: exitPaneID,
       generation: exited.generation,
       processes: exitedProcesses,
       ingress: exitedIngress,
-      registry: registry)
+      registry: registry, sessions: sessions, acceptance: acceptance)
     XCTAssertTrue(exited.generation.isEnded)
     XCTAssertNil(registry.sshRemoteCapabilitySnapshot(for: exitPaneID)?.sessionID)
-  }
-
-  private func request(
-    paneID: PaneContentID,
-    acceptance: SSHRemoteCapabilityAcceptanceFixture
-  ) -> SSHTerminalPreparationRequest {
-    SSHTerminalPreparationRequest(
-      workspaceTabID: "ssh-remote-capability-registry-workspace",
-      paneContentID: paneID,
-      paneIndex: 0,
-      launchIdentity: acceptance.manualIdentity,
-      argv: SSHInvocation(
-        executable: "/usr/bin/ssh", arguments: ["ssh-remote-capability-loopback"]),
-      environment: acceptance.clientEnvironment)
-  }
-
-  private func waitUntilReady(
-    paneID: PaneContentID,
-    registry: TerminalRuntimeRegistry
-  ) async throws -> SSHRemoteCapabilitySnapshot {
-    for _ in 0..<2_000 {
-      if let snapshot = registry.sshRemoteCapabilitySnapshot(for: paneID),
-        snapshot.state == .ready
-      {
-        return snapshot
+    if FileManager.default.fileExists(atPath: exitedIngress.path) {
+      let recovery = try await sessions.startSession(index: 900)
+      let recoveryIngress = try acceptance.ingressPaths()
+      _ = try await recovery.process.finish()
+      recovery.registry.destroy(recovery.paneID)
+      try await sessions.waitUntilEnded(paneID: recovery.paneID, registry: recovery.registry)
+      for directory in recoveryIngress {
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
       }
-      if let snapshot = registry.sshRemoteCapabilitySnapshot(for: paneID),
-        snapshot.state == .unavailable
-      {
-        throw SSHOpenSSHFixture.FixtureError.unavailable(
-          "registry capability unavailable: \(String(describing: snapshot.diagnostic))")
-      }
-      try await Task.sleep(for: .milliseconds(10))
     }
-    throw SSHOpenSSHFixture.FixtureError.unavailable("registry capability did not reach ready")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: exitedIngress.path))
   }
 
   private func waitUntilEnded(
@@ -147,14 +128,26 @@ final class SSHRemoteCapabilityRegistryOpenSSHAcceptanceTests: XCTestCase {
     generation: SSHCapabilityConnectionGeneration,
     processes: [SSHRemoteCapabilityLiveTransportIdentity],
     ingress: URL,
-    registry: TerminalRuntimeRegistry
+    registry: TerminalRuntimeRegistry,
+    sessions: SSHRemoteCWDAcceptanceFixture,
+    acceptance: SSHRemoteCapabilityAcceptanceFixture
   ) async throws {
     for _ in 0..<1_000 {
       if registry.sshRemoteCapabilitySnapshot(for: paneID)?.generation == generation,
         registry.sshRemoteCapabilitySnapshot(for: paneID)?.state == .ended,
-        processes.allSatisfy({ !processGroupExists($0.processGroupID) }),
-        !FileManager.default.fileExists(atPath: ingress.path)
+        processes.allSatisfy({ !processGroupExists($0.processGroupID) })
       {
+        try await sessions.waitUntilEnded(paneID: paneID, registry: registry)
+        XCTAssertThrowsError(
+          try acceptance.runIngressExchange(
+            socketURL: ingress.appendingPathComponent("remote-tool-v1.sock"))
+        ) { error in
+          guard case SSHOpenSSHFixture.FixtureError.unavailable(let message) = error else {
+            return XCTFail("Expected unreachable retired ingress, got \(error)")
+          }
+          XCTAssertTrue(
+            [ENOENT, ECONNREFUSED].contains { message == "ingress connect failed: \($0)" }, message)
+        }
         return
       }
       try await Task.sleep(for: .milliseconds(10))
@@ -177,35 +170,4 @@ final class SSHRemoteCapabilityRegistryOpenSSHAcceptanceTests: XCTestCase {
     errno = 0
     return kill(-processGroupID, 0) == 0 || errno == EPERM
   }
-}
-
-@MainActor
-private final class SSHRemoteCapabilityRegistryTerminalAdapter: TerminalRuntimeAdapter,
-  SSHTerminalRuntimeAdapter, TerminalClosePreflightingAdapter, TerminalChildTerminatingAdapter
-{
-  func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
-    .failed(.init(code: .terminalRuntimeUnavailable, paneContentID: request.paneContentID))
-  }
-
-  func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
-    .prepared(request.paneContentID, state: .pendingSurface)
-  }
-
-  func hostView(for _: PaneContentID) -> NSView { NSView() }
-  func focus(_: PaneContentID) {}
-  func blur(_: PaneContentID) {}
-  func resize(_: PaneContentID, to _: CGSize, scale _: CGFloat) {}
-  func close(_ paneContentID: PaneContentID, reason _: TerminalCloseReason)
-    -> TerminalClosePolicyResult
-  {
-    .closed(paneContentID)
-  }
-  func preflightClose(_ paneContentID: PaneContentID, reason _: TerminalCloseReason)
-    -> TerminalClosePolicyResult
-  {
-    .closed(paneContentID)
-  }
-  func terminateChild(_: PaneContentID) {}
-  func destroy(_: PaneContentID) {}
-  func debugSnapshot(for _: PaneContentID) -> TerminalRuntimeDebugSnapshot? { nil }
 }

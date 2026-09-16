@@ -302,7 +302,7 @@ extension RuntimeLaunchBootstrapNvimTests {
       id: paneID,
       displayIndex: 1,
       kind: .sshTerminal,
-      sshTerminalContext: SSHTerminalPaneContext(hostIntent: SSHHostIntent(rawHost: "prod")),
+      sshTerminalContext: SSHTerminalPaneContext(launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod")),
       fallbackTitle: "ssh prod"
     )
     XCTAssertEqual(

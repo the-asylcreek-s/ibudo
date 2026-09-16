@@ -5,11 +5,11 @@ import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoStorage
-import IbudoTerminalRuntime
 import SwiftUI
 import XCTest
 
 @testable import IbudoAppShell
+@testable import IbudoTerminalRuntime
 
 @MainActor
 final class TerminalRuntimeBootstrapTests: XCTestCase {
@@ -152,11 +152,8 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     XCTAssertEqual(adapter.sshPrepareRequests.map(\.paneContentID), ["pane-1"])
     XCTAssertEqual(adapter.sshPrepareRequests.first?.workspaceTabID, "tab-1")
     XCTAssertEqual(adapter.sshPrepareRequests.first?.paneIndex, 1)
-    XCTAssertEqual(adapter.sshPrepareRequests.first?.argv.executable, "/usr/bin/ssh")
-    XCTAssertEqual(
-      adapter.sshPrepareRequests.first?.argv.arguments,
-      ["-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL", "prod"]
-    )
+    XCTAssertEqual(adapter.sshPrepareRequests.first?.argv.executable, "/bin/sh")
+    XCTAssertNotNil(adapter.sshPrepareRequests.first?.ownedConnection)
     let request = adapter.sshPrepareRequests.first
     XCTAssertEqual(request?.environment["IBUDO_WORKSPACE_TAB_ID"], "tab-1")
     XCTAssertEqual(request?.environment["IBUDO_PANE_ID"], "pane-1")
@@ -213,7 +210,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
       ))
   }
 
-  func testSSHPaneEnvironmentIncludesLocalControlIdentityAfterEndpointStartup() throws {
+  func testSSHPaneEnvironmentIncludesLocalControlIdentityAfterEndpointStartup() async throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let endpoint = StubLocalControlEndpoint(socketPath: "/tmp/ibudo-control.sock")
     let runtime = try Self.runtime(
@@ -221,12 +218,12 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
       localControlEndpointFactory: { _, _, _, _, _, _, _, _ in endpoint }
     )
 
-    let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "ssh.new_pane", payload: ["host": .string("prod")]),
+    let result = try await runtime.actionDispatcher.dispatchAsync(
+      SSHProfileActionFixture.request(address: "prod"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.new_pane")))
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
     let sshPane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .sshTerminal }
     )
@@ -547,15 +544,15 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-2"])
   }
 
-  func testWorkspaceTabNextClaimsSelectedSSHTerminalKeyboardOwnership() throws {
+  func testWorkspaceTabNextClaimsSelectedSSHTerminalKeyboardOwnership() async throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
     _ = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
-    _ = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "ssh.new_pane", payload: ["host": .string("prod")]),
+    _ = try await runtime.actionDispatcher.dispatchAsync(
+      SSHProfileActionFixture.request(address: "prod"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
     let sshPane = try XCTUnwrap(
@@ -605,15 +602,15 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     XCTAssertEqual(result, expected)
   }
 
-  func testWorkspaceTabGotoClaimsSelectedSSHTerminalKeyboardOwnership() throws {
+  func testWorkspaceTabGotoClaimsSelectedSSHTerminalKeyboardOwnership() async throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
     _ = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "workspace_tab.create"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
-    _ = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "ssh.new_pane", payload: ["host": .string("prod")]),
+    _ = try await runtime.actionDispatcher.dispatchAsync(
+      SSHProfileActionFixture.request(address: "prod"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
     let sshPane = try XCTUnwrap(
@@ -660,6 +657,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
       runtimeTraceRecorder: runtimeTraceRecorder ?? RuntimeLaunchBootstrapTests.testTraceRecorder(),
       activityEventStore: activityEventStore,
       copyToPasteboard: { _ in },
+      sshCurrentProfileRead: SSHProfileActionFixture.read,
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       defaultTerminalCWD: defaultTerminalCWD,
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
@@ -680,7 +678,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
           displayIndex: 1,
           kind: .sshTerminal,
           sshTerminalContext: SSHTerminalPaneContext(
-            hostIntent: SSHHostIntent(rawHost: "prod")
+            launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod")
           ),
           fallbackTitle: "ssh prod"
         )

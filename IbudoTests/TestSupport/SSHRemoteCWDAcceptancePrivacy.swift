@@ -15,14 +15,12 @@ extension SSHRemoteCWDAcceptanceFixture {
     let activityStore = ActivityEventStore(database: activityDatabase)
     let traceSink = SSHRemoteCWDTraceSink()
     let traceRecorder = RuntimeTraceRecorder(lineSink: traceSink.append)
-    let adapter = SSHRemoteCWDCapturingTerminalAdapter()
+    let adapter = makeAdapter()
     let runtime = SSHRemoteCapabilityRuntimeCoordinator(
       bundleRootURL: capability.bundleRootURL,
       resolver: SSHCapabilityLaunchResolver(
         argvBuilder: SSHCapabilityArgvBuilder(executablePath: capability.sshExecutablePath)
-      ),
-      temporaryDirectoryURL: capability.temporaryDirectoryURL,
-      systemConfigURL: capability.systemConfigURL
+      )
     )
     let registry = TerminalRuntimeRegistry(
       adapter: adapter,
@@ -38,7 +36,7 @@ extension SSHRemoteCWDAcceptanceFixture {
     let paneID = PaneContentID("ssh-remote-cwd-privacy-(UUID().uuidString)")
     let session = try await prepareSession(
       paneID: paneID,
-      identity: capability.manualIdentity,
+      identity: capability.profileIdentity,
       registry: registry,
       adapter: adapter
     )
@@ -88,11 +86,8 @@ extension SSHRemoteCWDAcceptanceFixture {
     for value in forbidden {
       XCTAssertFalse(terminalOutput.contains(value), value)
     }
-    let remoteEnvironmentOutput = try runInteractiveSSH(
-      invocation: session.launch.argv,
-      environment: session.launch.childEnvironment,
-      remoteCommand: SSHRemoteCWDAcceptanceShell.bash.remoteCommand(
-        home: capability.remoteHomeURL.path),
+    let remoteEnvironmentOutput = try await runInteractiveSSH(
+      session: session,
       input: "printf 'IBUDO_REMOTE_CHANNEL=%s\\n' \"${IBUDO_REMOTE_CWD_CHANNEL-unset}\"\nexit\n"
     )
     XCTAssertTrue(remoteEnvironmentOutput.contains("IBUDO_REMOTE_CHANNEL=unset"))
@@ -140,14 +135,12 @@ extension SSHRemoteCWDAcceptanceFixture {
     let invalidBundle = try capability.makeInvalidSelfCheckBundle()
     try FileManager.default.removeItem(at: capability.installedHelperURL)
     let traceSink = SSHRemoteCWDTraceSink()
-    let adapter = SSHRemoteCWDCapturingTerminalAdapter()
+    let adapter = makeAdapter()
     let runtime = SSHRemoteCapabilityRuntimeCoordinator(
       bundleRootURL: invalidBundle,
       resolver: SSHCapabilityLaunchResolver(
         argvBuilder: SSHCapabilityArgvBuilder(executablePath: capability.sshExecutablePath)
-      ),
-      temporaryDirectoryURL: capability.temporaryDirectoryURL,
-      systemConfigURL: capability.systemConfigURL
+      )
     )
     let registry = TerminalRuntimeRegistry(
       adapter: adapter,
@@ -162,13 +155,13 @@ extension SSHRemoteCWDAcceptanceFixture {
     )
     let paneID = PaneContentID("ssh-remote-cwd-failed-copy-\(UUID().uuidString)")
     let invocation = try SSHArgvBuilder(executablePath: terminalSSHExecutablePath)
-      .buildInvocation(for: capability.manualIdentity)
+      .buildInvocation(for: capability.profileIdentity)
     _ = registry.prepareSSHTerminal(
       SSHTerminalPreparationRequest(
         workspaceTabID: "ssh-remote-cwd-failed-copy-workspace",
         paneContentID: paneID,
         paneIndex: 0,
-        launchIdentity: capability.manualIdentity,
+        launchIdentity: capability.profileIdentity,
         argv: invocation,
         environment: capability.clientEnvironment
       ))
@@ -261,27 +254,7 @@ extension SSHRemoteCWDAcceptanceFixture {
   }
 
   func controlledRestorableIdentity() throws -> SSHPaneLaunchIdentity {
-    guard case .profile(_, _, let snapshot) = capability.profileIdentity else {
-      throw SSHOpenSSHFixture.FixtureError.unavailable("profile fixture unavailable")
-    }
-    var options = snapshot.identityFileReferences.map {
-      SSHOption(key: "IdentityFile", value: $0.path)
-    }
-    options.append(contentsOf: [
-      SSHOption(key: "IdentitiesOnly", value: "yes"),
-      SSHOption(key: "UserKnownHostsFile", value: fixture.acceptanceKnownHostsPath),
-      SSHOption(key: "GlobalKnownHostsFile", value: "/dev/null"),
-      SSHOption(key: "StrictHostKeyChecking", value: "yes"),
-      SSHOption(key: "BatchMode", value: "yes"),
-      SSHOption(key: "LogLevel", value: "ERROR"),
-    ])
-    return .manual(
-      SSHHostIntent(
-        rawHost: snapshot.address,
-        requestedUser: snapshot.username,
-        requestedPort: Int(snapshot.port),
-        requestedOptions: options
-      ))
+    capability.profileIdentity
   }
 
   private func assertAbsent(_ forbidden: Set<String>, from text: String) throws {
@@ -291,10 +264,9 @@ extension SSHRemoteCWDAcceptanceFixture {
   }
 
   private func writeStartupFileForPrivacy() throws {
-    let source =
-      "[ -r \"$HOME/.ibudo/shell-integration/ibudo.bash\" ] && . \"$HOME/.ibudo/shell-integration/ibudo.bash\"\n"
+    let source = "PS1='$ '\nstty -echo\n"
     try Data(source.utf8).write(
-      to: capability.remoteHomeURL.appendingPathComponent(".bashrc"), options: .atomic)
+      to: capability.remoteHomeURL.appendingPathComponent(".bash_profile"), options: .atomic)
   }
 }
 

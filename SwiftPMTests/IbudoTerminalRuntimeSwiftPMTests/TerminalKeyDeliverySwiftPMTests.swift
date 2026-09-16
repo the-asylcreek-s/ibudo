@@ -74,18 +74,19 @@ struct TerminalKeyDeliverySwiftPMTests {
     let result = registry.sendKey(key, to: request.paneContentID)
 
     #expect(result == .delivered(request.paneContentID))
-    #expect(adapter.deliveredKeys == [
-      TerminalKeyDeliveryRecord(
-        paneContentID: request.paneContentID,
-        key: key,
-        input: TerminalKeyInputEvent(
-          keyCode: 37,
-          modifiers: [.control],
-          text: "l",
-          unshiftedCodepoint: 108
+    #expect(
+      adapter.deliveredKeys == [
+        TerminalKeyDeliveryRecord(
+          paneContentID: request.paneContentID,
+          key: key,
+          input: TerminalKeyInputEvent(
+            keyCode: 37,
+            modifiers: [.control],
+            text: "l",
+            unshiftedCodepoint: 108
+          )
         )
-      )
-    ])
+      ])
   }
 
   @Test func registryDeliversSupportedKeyToRunningSSHTerminalThroughSameAdapterPath() throws {
@@ -99,13 +100,14 @@ struct TerminalKeyDeliverySwiftPMTests {
     let result = registry.sendKey(key, to: request.paneContentID)
 
     #expect(result == .delivered(request.paneContentID))
-    #expect(adapter.deliveredKeys == [
-      TerminalKeyDeliveryRecord(
-        paneContentID: request.paneContentID,
-        key: key,
-        input: TerminalKeyInputEvent(keyCode: 126)
-      )
-    ])
+    #expect(
+      adapter.deliveredKeys == [
+        TerminalKeyDeliveryRecord(
+          paneContentID: request.paneContentID,
+          key: key,
+          input: TerminalKeyInputEvent(keyCode: 126)
+        )
+      ])
   }
 
   @Test func registryReturnsUnsupportedKeyWithoutUsingPasteboard() throws {
@@ -120,11 +122,12 @@ struct TerminalKeyDeliverySwiftPMTests {
     let result = registry.sendKey(key, to: request.paneContentID)
 
     #expect(
-      result == .unsupportedKey(
-        request.paneContentID,
-        key: key,
-        diagnosticCode: "terminal_key_unsupported"
-      )
+      result
+        == .unsupportedKey(
+          request.paneContentID,
+          key: key,
+          diagnosticCode: "terminal_key_unsupported"
+        )
     )
     #expect(adapter.deliveredKeys.isEmpty)
     #expect(pasteboard.operations.isEmpty)
@@ -138,17 +141,19 @@ struct TerminalKeyDeliverySwiftPMTests {
     let result = registry.sendKey(key, to: paneContentID)
 
     #expect(
-      result == .unavailable(
-        paneContentID,
-        reason: "Terminal pane is unavailable.",
-        diagnosticCode: "terminal_key_pane_unavailable"
-      )
+      result
+        == .unavailable(
+          paneContentID,
+          reason: "Terminal pane is unavailable.",
+          diagnosticCode: "terminal_key_pane_unavailable"
+        )
     )
   }
 
   @Test func registryReturnsUnavailableWhenTerminalIsNotRunning() throws {
     let adapter = RecordingKeyDeliveryTerminalRuntimeAdapter()
-    adapter.prepareResults["terminal-pending-key"] = .prepared("terminal-pending-key", state: .pendingSurface)
+    adapter.prepareResults["terminal-pending-key"] = .prepared(
+      "terminal-pending-key", state: .pendingSurface)
     let registry = TerminalRuntimeRegistry(adapter: adapter)
     let request = localLaunchRequest(paneContentID: "terminal-pending-key")
     let key = try #require(InputKeyStroke("down"))
@@ -158,11 +163,12 @@ struct TerminalKeyDeliverySwiftPMTests {
     let result = registry.sendKey(key, to: request.paneContentID)
 
     #expect(
-      result == .unavailable(
-        request.paneContentID,
-        reason: "Terminal is not running.",
-        diagnosticCode: "terminal_key_not_running"
-      )
+      result
+        == .unavailable(
+          request.paneContentID,
+          reason: "Terminal is not running.",
+          diagnosticCode: "terminal_key_not_running"
+        )
     )
     #expect(adapter.deliveredKeys.isEmpty)
   }
@@ -177,13 +183,14 @@ struct TerminalKeyDeliverySwiftPMTests {
     let result = adapter.sendKey(key, to: request.paneContentID)
 
     #expect(result == .delivered(request.paneContentID))
-    #expect(adapter.deliveredKeyInputs == [
-      TerminalKeyDeliveryRecord(
-        paneContentID: request.paneContentID,
-        key: key,
-        input: TerminalKeyInputEvent(keyCode: 125)
-      )
-    ])
+    #expect(
+      adapter.deliveredKeyInputs == [
+        TerminalKeyDeliveryRecord(
+          paneContentID: request.paneContentID,
+          key: key,
+          input: TerminalKeyInputEvent(keyCode: 125)
+        )
+      ])
   }
 
   private func localLaunchRequest(
@@ -204,7 +211,7 @@ struct TerminalKeyDeliverySwiftPMTests {
       workspaceTabID: "workspace",
       paneContentID: paneContentID,
       paneIndex: 0,
-      launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
       argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["ssh", "example.com"])
     )
   }
@@ -227,7 +234,8 @@ private final class RecordingKeyDeliveryTerminalRuntimeAdapter: TerminalRuntimeA
     prepareResults[request.paneContentID] ?? .running(request.paneContentID)
   }
 
-  func sendKey(_ key: InputKeyStroke, to paneContentID: PaneContentID) -> TerminalKeyDeliveryResult {
+  func sendKey(_ key: InputKeyStroke, to paneContentID: PaneContentID) -> TerminalKeyDeliveryResult
+  {
     TerminalKeyInputDelivery.deliver(
       key,
       to: paneContentID,

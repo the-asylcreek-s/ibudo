@@ -20,6 +20,42 @@ enum SSHRemoteShellIntegrationBootstrap {
     return SSHRemoteHelperProcessRequest(role: .bootstrap, shellCommand: command)
   }
 
+  static let readinessFunction = """
+    integration_ready() {
+      uid=$(id -u) || return 1
+      integration="$home/.ibudo/shell-integration"
+      lock="$home/.ibudo/.shell-integration-bootstrap.lock"
+      [ ! -e "$lock" ] && [ ! -L "$lock" ] || return 1
+      for checked in "$home/.ibudo" "$home/.ibudo/bin" "$home/.ibudo/bin/ibudo-remote" "$home/.ibudo/bin/ibudo-remote/$version" "$directory" "$integration"; do
+        [ -d "$checked" ] && [ ! -L "$checked" ] || return 1
+        mode=$(find "$checked" -prune -type d -user "$uid" -perm 0700 -exec printf x \\;) || return 1
+        [ "$mode" = x ] || return 1
+      done
+      reporter="$directory/ibudo-remote-$digest"
+      for checked in "$installed" "$reporter"; do
+        [ -f "$checked" ] && [ ! -L "$checked" ] && [ -x "$checked" ] || return 1
+        mode=$(find "$checked" -prune -type f -user "$uid" -perm 0755 -exec printf x \\;) || return 1
+        [ "$mode" = x ] || return 1
+      done
+      actual=$("$reporter" self-check --format json 2>/dev/null; status=$?; printf '__ibudo_status_%s' "$status")
+      expected="$expected_self_check
+    __ibudo_status_0"
+      [ "$actual" = "$expected" ] || return 1
+      for shell in bash zsh session; do
+        target="$integration/ibudo.$shell"
+        [ -f "$target" ] && [ ! -L "$target" ] || return 1
+        mode=$(find "$target" -prune -type f -user "$uid" -perm 0600 -exec printf x \\;) || return 1
+        [ "$mode" = x ] || return 1
+        size=$(wc -c < "$target") || return 1
+        [ "$size" -le 65536 ] || return 1
+        rendered=$(printf '%s\\0%s\\0' "$shell" "$reporter" | "$reporter" internal-render-shell-integration 2>/dev/null; status=$?; printf '__ibudo_status_%s' "$status")
+        case "$rendered" in *__ibudo_status_0) ;; *) return 1 ;; esac
+        printf '%s' "${rendered%__ibudo_status_0}" | cmp - "$target" >/dev/null 2>&1 || return 1
+      done
+      [ ! -e "$lock" ] && [ ! -L "$lock" ]
+    }
+    """
+
   private static let script = """
     set -f
     directory="$HOME/.ibudo/bin/ibudo-remote/$1/$2"
@@ -29,10 +65,13 @@ enum SSHRemoteShellIntegrationBootstrap {
     integration="$HOME/.ibudo/shell-integration"
     bash_target="$integration/ibudo.bash"
     zsh_target="$integration/ibudo.zsh"
+    session_target="$integration/ibudo.session"
     bash_temp="$integration/.ibudo.bash-$5.tmp"
     zsh_temp="$integration/.ibudo.zsh-$5.tmp"
+    session_temp="$integration/.ibudo.session-$5.tmp"
     bash_backup="$integration/.ibudo.bash-$5.old"
     zsh_backup="$integration/.ibudo.zsh-$5.old"
+    session_backup="$integration/.ibudo.session-$5.old"
     lock="$HOME/.ibudo/.shell-integration-bootstrap.lock"
     lock_nonce=$5
     lock_identity="$lock_nonce:$$"
@@ -41,8 +80,10 @@ enum SSHRemoteShellIntegrationBootstrap {
     expected_self_check=$4
     had_bash=0
     had_zsh=0
+    had_session=0
     installed_bash=0
     installed_zsh=0
+    installed_session=0
     created_reporter=0
     created_integration=0
     commit_started=0
@@ -117,12 +158,13 @@ enum SSHRemoteShellIntegrationBootstrap {
         cleanup_acquiring_lock
       elif [ "$lock_owned" -eq 1 ]; then
         if [ "$transaction_committed" -eq 0 ]; then
-          rm -f "$reporter_temp" "$bash_temp" "$zsh_temp"
+          rm -f "$reporter_temp" "$bash_temp" "$zsh_temp" "$session_temp"
           if [ "$commit_started" -eq 1 ]; then
             if [ "$had_bash" -eq 1 ]; then rm -f "$bash_target"; mv -f "$bash_backup" "$bash_target"; elif [ "$installed_bash" -eq 1 ]; then rm -f "$bash_target"; fi
             if [ "$had_zsh" -eq 1 ]; then rm -f "$zsh_target"; mv -f "$zsh_backup" "$zsh_target"; elif [ "$installed_zsh" -eq 1 ]; then rm -f "$zsh_target"; fi
+            if [ "$had_session" -eq 1 ]; then rm -f "$session_target"; mv -f "$session_backup" "$session_target"; elif [ "$installed_session" -eq 1 ]; then rm -f "$session_target"; fi
           fi
-          rm -f "$bash_backup" "$zsh_backup"
+          rm -f "$bash_backup" "$zsh_backup" "$session_backup"
           if [ "$created_reporter" -eq 1 ] && [ -f "$reporter" ] && [ ! -L "$reporter" ]; then
             actual=$("$reporter" self-check --format json; status=$?; printf '__ibudo_status_%s' "$status")
             expected="$expected_self_check
@@ -199,7 +241,7 @@ enum SSHRemoteShellIntegrationBootstrap {
     fi
     mode=$(find "$integration" -prune -type d -user "$uid" -perm 0700 -exec printf x \\;) || exit 1
     [ "$mode" = x ] || exit 1
-    for target in "$bash_target" "$zsh_target"; do
+    for target in "$bash_target" "$zsh_target" "$session_target"; do
       if [ -e "$target" ] || [ -L "$target" ]; then
         [ -f "$target" ] && [ ! -L "$target" ] || exit 1
         mode=$(find "$target" -prune -type f -user "$uid" -perm 0600 -exec printf x \\;) || exit 1
@@ -210,15 +252,20 @@ enum SSHRemoteShellIntegrationBootstrap {
     chmod 600 "$bash_temp" || exit 1
     printf 'zsh\\0%s\\0' "$reporter" | "$reporter" internal-render-shell-integration > "$zsh_temp" || exit 1
     chmod 600 "$zsh_temp" || exit 1
+    printf 'session\\0%s\\0' "$reporter" | "$reporter" internal-render-shell-integration > "$session_temp" || exit 1
+    chmod 600 "$session_temp" || exit 1
     commit_started=1
     if [ -e "$bash_target" ]; then mv "$bash_target" "$bash_backup" || exit 1; had_bash=1; fi
     if [ -e "$zsh_target" ]; then mv "$zsh_target" "$zsh_backup" || exit 1; had_zsh=1; fi
+    if [ -e "$session_target" ]; then mv "$session_target" "$session_backup" || exit 1; had_session=1; fi
     mv "$bash_temp" "$bash_target" || exit 1
     installed_bash=1
     mv "$zsh_temp" "$zsh_target" || exit 1
     installed_zsh=1
+    mv "$session_temp" "$session_target" || exit 1
+    installed_session=1
     commit_started=0
-    rm -f "$bash_backup" "$zsh_backup"
+    rm -f "$bash_backup" "$zsh_backup" "$session_backup"
     transaction_committed=1
     release_lock || exit 1
     trap - 0 1 2 3 15
@@ -232,13 +279,32 @@ extension SSHRemoteHelperBootstrapCoordinator {
     expected: SSHRemoteHelperExpectation,
     nonce: String
   ) async {
-    guard
-      let request = try? SSHRemoteShellIntegrationBootstrap.request(
-        selection: selection,
-        canonicalSelfCheck: expected.canonicalSelfCheck,
-        nonce: nonce
-      )
-    else { return }
-    guard let output = try? await executor.run(request), output.stdout.isEmpty else { return }
+    let start = ContinuousClock.now
+    diagnosticHandler(
+      SSHRemoteCapabilityDiagnosticEvent(
+        operation: .installShellIntegration, role: .bootstrap, state: .bootstrapping,
+        result: .started))
+    do {
+      try Task.checkCancellation()
+      let request = try SSHRemoteShellIntegrationBootstrap.request(
+        selection: selection, canonicalSelfCheck: expected.canonicalSelfCheck, nonce: nonce)
+      let output = try await executor.run(request)
+      try Task.checkCancellation()
+      guard output.stdout.isEmpty else {
+        throw SSHRemoteHelperBootstrapError.preHandshakeUnavailable
+      }
+      diagnosticHandler(
+        SSHRemoteCapabilityDiagnosticEvent(
+          operation: .installShellIntegration, role: .bootstrap, state: .bootstrapping,
+          result: .succeeded, durationMilliseconds: Self.elapsedMilliseconds(since: start)))
+    } catch {
+      let cancelled = error is CancellationError || Task.isCancelled
+      diagnosticHandler(
+        SSHRemoteCapabilityDiagnosticEvent(
+          operation: .installShellIntegration, role: .bootstrap, state: .bootstrapping,
+          result: cancelled ? .cancelled : .failed,
+          diagnostic: cancelled ? nil : Self.diagnostic(for: Self.bootstrapError(for: error)),
+          durationMilliseconds: Self.elapsedMilliseconds(since: start)))
+    }
   }
 }

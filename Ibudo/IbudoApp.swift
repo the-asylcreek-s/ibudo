@@ -25,7 +25,6 @@ struct IbudoApp: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
   private let windowAppearanceController: WindowAppearanceController
   @MainActor private let snippetEditIntentState: SnippetsPanelEditIntentState
-  @MainActor private let sshPickerIntentState: SSHPickerIntentState
   @MainActor private let sshProfilesPanelState: SSHProfilesPanelState
   @MainActor private let sshProfileActionPresentationState: SSHProfileActionPresentationState
   @MainActor private let sshImportPreviewState: SSHImportPreviewState
@@ -70,8 +69,6 @@ struct IbudoApp: App {
     self.windowAppearanceController = windowAppearanceController
     let snippetEditIntentState = SnippetsPanelEditIntentState()
     self.snippetEditIntentState = snippetEditIntentState
-    let sshPickerIntentState = SSHPickerIntentState()
-    self.sshPickerIntentState = sshPickerIntentState
     let sshProfilesPanelState = SSHProfilesPanelState()
     self.sshProfilesPanelState = sshProfilesPanelState
     let sshProfilesInvalidationState = SSHProfilesRuntimeInvalidationState()
@@ -191,9 +188,6 @@ struct IbudoApp: App {
         },
         openSnippetCreateEditor: {
           snippetEditIntentState.openCreate()
-        },
-        openSSHPicker: {
-          sshPickerIntentState.open()
         },
         importOpenSSHConfig: { context in
           guard RuntimeLaunchBootstrap.isMainWindowSSHImportContext(context) else {
@@ -943,7 +937,6 @@ struct IbudoApp: App {
         },
         focusTransitionCoordinator: runtime?.focusTransitionCoordinator,
         snippetEditIntentState: snippetEditIntentState,
-        sshPickerIntentState: sshPickerIntentState,
         sshProfileActionPresentationState: sshProfileActionPresentationState,
         sshImportPreviewState: sshImportPreviewState,
         cancelSSHImport: { sshImportCoordinator?.cancel() },

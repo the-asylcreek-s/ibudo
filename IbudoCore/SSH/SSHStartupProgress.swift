@@ -1,0 +1,141 @@
+import Foundation
+
+public enum SSHStartupStage: Int, Sendable, Equatable, CaseIterable {
+  case connecting
+  case checkingEnvironment
+  case installingIntegration
+  case startingServices
+  case enablingDirectoryTracking
+}
+
+public enum SSHStartupFailure: Sendable, Equatable {
+  case connectionFailed
+  case connectionEnded
+  case connectionCancelled
+  case remoteServicesUnavailable(SSHRemoteCapabilityDiagnostic?)
+  case remoteServicesDegraded(SSHRemoteCapabilityDiagnostic?)
+  case remoteServicesEnded
+}
+
+public enum SSHStartupPhase: Sendable, Equatable {
+  case running(SSHStartupStage)
+  case ready
+  case directoryTrackingInactive
+  case stopped(SSHStartupFailure)
+}
+
+public enum SSHStartupEvent: Sendable, Equatable {
+  case checkingEnvironment
+  case environmentChecked
+  case installingIntegration
+  case integrationInstalled
+  case startingServices
+  case helperReady
+  case directoryTrackingAccepted
+  case directoryTrackingCleared
+  case activationDeadline
+  case stopped(SSHStartupFailure)
+}
+
+public struct SSHStartupProgress: Sendable, Equatable {
+  public static let activationTimeout: TimeInterval = 30
+  public let paneContentID: PaneContentID
+  public let processGeneration: SSHProcessGeneration
+  public private(set) var capabilityGeneration: SSHCapabilityConnectionGeneration?
+  public let startedAt: Date
+  public private(set) var helperReadyAt: Date?
+  public private(set) var settledAt: Date?
+  public private(set) var phase: SSHStartupPhase = .running(.connecting)
+  public private(set) var completedStages: [SSHStartupStage] = []
+  public private(set) var hasReportedDirectory = false
+
+  public init(
+    paneContentID: PaneContentID,
+    processGeneration: SSHProcessGeneration,
+    capabilityGeneration: SSHCapabilityConnectionGeneration? = nil,
+    startedAt: Date = Date()
+  ) {
+    self.paneContentID = paneContentID
+    self.processGeneration = processGeneration
+    self.capabilityGeneration = capabilityGeneration
+    self.startedAt = startedAt
+  }
+
+  public var isRunning: Bool {
+    if case .running = phase { return true }
+    return false
+  }
+
+  public mutating func attachCapabilityGeneration(_ generation: SSHCapabilityConnectionGeneration) {
+    guard capabilityGeneration == nil else { return }
+    capabilityGeneration = generation
+  }
+
+  public mutating func apply(
+    _ event: SSHStartupEvent,
+    processGeneration: SSHProcessGeneration,
+    capabilityGeneration: SSHCapabilityConnectionGeneration?,
+    at now: Date = Date()
+  ) {
+    guard self.processGeneration == processGeneration,
+      self.capabilityGeneration == capabilityGeneration
+    else { return }
+    if case .stopped = phase {
+      if case .stopped(let reason) = event,
+        reason == .connectionFailed || reason == .connectionEnded || reason == .connectionCancelled
+      {
+        phase = .stopped(reason)
+        settledAt = now
+      }
+      return
+    }
+    switch event {
+    case .checkingEnvironment:
+      advance(to: .checkingEnvironment)
+    case .environmentChecked:
+      complete(.connecting)
+      complete(.checkingEnvironment)
+    case .installingIntegration:
+      advance(to: .installingIntegration)
+    case .integrationInstalled:
+      complete(.installingIntegration)
+    case .startingServices:
+      advance(to: .startingServices)
+    case .helperReady:
+      guard helperReadyAt == nil else { return }
+      helperReadyAt = now
+      complete(.startingServices)
+      advance(to: .enablingDirectoryTracking)
+    case .directoryTrackingAccepted:
+      guard helperReadyAt != nil, phase != .ready else { return }
+      hasReportedDirectory = true
+      complete(.enablingDirectoryTracking)
+      phase = .ready
+      settledAt = now
+    case .directoryTrackingCleared:
+      guard phase == .ready else { return }
+      phase = .directoryTrackingInactive
+      settledAt = now
+    case .activationDeadline:
+      guard let helperReadyAt, isRunning,
+        now.timeIntervalSince(helperReadyAt) >= Self.activationTimeout
+      else { return }
+      phase = .directoryTrackingInactive
+      settledAt = now
+    case .stopped(let reason):
+      phase = .stopped(reason)
+      settledAt = now
+    }
+  }
+
+  private mutating func advance(to stage: SSHStartupStage) {
+    guard case .running(let current) = phase, stage.rawValue >= current.rawValue else { return }
+    phase = .running(stage)
+  }
+
+  private mutating func complete(_ stage: SSHStartupStage) {
+    guard !completedStages.contains(stage) else { return }
+    completedStages.append(stage)
+    completedStages.sort { $0.rawValue < $1.rawValue }
+  }
+}

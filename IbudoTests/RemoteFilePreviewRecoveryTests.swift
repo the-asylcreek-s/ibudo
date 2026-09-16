@@ -9,7 +9,7 @@ import XCTest
 final class RemoteFilePreviewRecoveryTests: XCTestCase {
   func testRecoveryReusesCurrentBindingAndKeepsOldReaderStaleAfterReplacement() async throws {
     let original = try RemoteFileLocation(
-      sourcePaneContentID: "closed", launchIdentity: .manual(.init(rawHost: "book")),
+      sourcePaneContentID: "closed", launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "book"),
       rootPath: "/home", path: "/home/file.txt")
     let recovered = try XCTUnwrap(
       original.reconnecting(
@@ -57,7 +57,7 @@ final class RemoteFilePreviewRecoveryTests: XCTestCase {
 
   func testRecoveryRejectsAmbiguityStaleAndToolTargetsButPrefersOriginalSource() throws {
     let original = try RemoteFileLocation(
-      sourcePaneContentID: "old", launchIdentity: .manual(.init(rawHost: "book")),
+      sourcePaneContentID: "old", launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "book"),
       rootPath: "/home/project", path: "/home/project/file.txt")
     for scenario in ["ambiguous", "stale", "tool", "original"] {
       let first = try XCTUnwrap(
@@ -97,7 +97,7 @@ final class RemoteFilePreviewRecoveryTests: XCTestCase {
   }
 
   func testRetryPersistsNewSourceBeforeReadingAfterOriginalPaneClosed() async throws {
-    let launch = SSHPaneLaunchIdentity.manual(.init(rawHost: "book"))
+    let launch = SSHPaneLaunchIdentity.testProfile(address: "book")
     let original = try RemoteFileLocation(
       sourcePaneContentID: "closed-ssh", launchIdentity: launch,
       rootPath: "/home/project", path: "/home/project/file.txt", sourceName: "Connection")
@@ -172,7 +172,7 @@ final class RemoteFilePreviewRecoveryTests: XCTestCase {
     let tab = try XCTUnwrap(store.selectedTab)
     let pane = try XCTUnwrap(tab.paneContents.first)
     let original = try RemoteFileLocation(
-      sourcePaneContentID: "old", launchIdentity: .manual(.init(rawHost: "book")),
+      sourcePaneContentID: "old", launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "book"),
       rootPath: "/home/project", path: "/home/project/file.txt")
     let recovered = try XCTUnwrap(
       original.reconnecting(
@@ -216,7 +216,7 @@ final class RemoteFilePreviewRecoveryTests: XCTestCase {
     var foreign = update
     foreign.context.location = .remote(
       try RemoteFileLocation(
-        sourcePaneContentID: "foreign", launchIdentity: .manual(.init(rawHost: "other@book")),
+        sourcePaneContentID: "foreign", launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "other@book"),
         rootPath: "/home", path: original.path))
     XCTAssertFalse(apply(foreign, .remote(recovered)))
     preview.kind = .terminal

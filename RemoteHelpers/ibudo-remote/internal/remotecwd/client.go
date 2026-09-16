@@ -173,6 +173,9 @@ func RenderFromStdin(input io.Reader) ([]byte, error) {
 	if err != nil {
 		return nil, errors.New("shell integration unavailable")
 	}
+	if fields[0] == "session" {
+		return RenderSession(fields[1])
+	}
 	return RenderScript(Shell(fields[0]), fields[1])
 }
 

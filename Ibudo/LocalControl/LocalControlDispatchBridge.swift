@@ -23,22 +23,35 @@ typealias LocalControlActionRunner =
     ActionDispatchConfirmation
   ) -> ActionDispatchResult
 
+typealias LocalControlAsyncActionRunner =
+  @MainActor (
+    ActionRequest,
+    ActionContextSnapshot,
+    ActionDispatchConfirmation
+  ) async throws -> ActionDispatchResult
+
 @MainActor
 struct LocalControlDispatchBridge {
   let resolver: LocalControlTargetResolver
   let dispatcher: ActionDispatcher
   private let runAction: LocalControlActionRunner
+  private let runActionAsync: LocalControlAsyncActionRunner
 
   init(
     resolver: LocalControlTargetResolver,
     dispatcher: ActionDispatcher,
-    runAction: LocalControlActionRunner? = nil
+    runAction: LocalControlActionRunner? = nil,
+    runActionAsync: LocalControlAsyncActionRunner? = nil
   ) {
     self.resolver = resolver
     self.dispatcher = dispatcher
     self.runAction =
       runAction ?? { request, context, confirmation in
         dispatcher.dispatch(request, context: context, confirmation: confirmation)
+      }
+    self.runActionAsync =
+      runActionAsync ?? { request, context, confirmation in
+        try await dispatcher.dispatchAsync(request, context: context, confirmation: confirmation)
       }
   }
 
@@ -100,6 +113,29 @@ struct LocalControlDispatchBridge {
         requestID: action.requestID,
         dispatcher: dispatcher,
         context: action.context
+      )
+    }
+  }
+
+  func dispatchAsync(
+    normalizedAction action: LocalControlNormalizedAction,
+    kind: LocalControlActionIntentKind
+  ) async -> LocalControlResponse {
+    guard kind == .run, dispatcher.requiresAsyncDispatch(action.request) else {
+      return dispatch(normalizedAction: action, kind: kind)
+    }
+    do {
+      let result = try await runActionAsync(action.request, action.context, .none)
+      return LocalControlResponse.localControlDispatchResponse(
+        requestID: action.requestID,
+        result: result,
+        canonicalTargetHandles: action.target.canonicalTargetHandles
+      )
+    } catch {
+      return LocalControlResponse.failure(
+        requestID: action.requestID,
+        code: .controlUnavailable,
+        diagnosticCode: error is CancellationError ? "action_cancelled" : "action_dispatch_failed"
       )
     }
   }
@@ -199,7 +235,7 @@ struct LocalControlDispatchBridge {
   private func freshnessRequirement(for actionID: ActionID) -> LocalControlFreshnessRequirement {
     switch dispatcher.registry.canonicalID(for: actionID).rawValue {
     case "workspace_tab.create", "workspace_tab.select", "workspace_tab.rename",
-      "workspace_tab.close", "workspace_tab.goto", "ssh.open_new_pane_modal", "ssh.new_pane",
+      "workspace_tab.close", "workspace_tab.goto", "ssh.connect_profile",
       "diagnostics.copy_action_context":
       .workspaceTab
     default:

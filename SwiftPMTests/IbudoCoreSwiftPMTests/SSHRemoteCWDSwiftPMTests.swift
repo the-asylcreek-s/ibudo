@@ -302,25 +302,25 @@ struct SSHRemoteCWDSwiftPMTests {
 
   @Test
   func snapshotBindsRuntimeAndDerivesTrustedAuthorityFromLaunchIdentity() throws {
-    let manual = Binding(identity: .manual(SSHHostIntent(rawHost: "prod-alias")))
-    let manualSnapshot = SSHRemoteCWDReducer.reduce(
+    let binding = Binding(identity: SSHPaneLaunchIdentity.testProfile(address: "prod.example.com"))
+    let snapshot = SSHRemoteCWDReducer.reduce(
       nil,
-      event: manual.event(
-        reporter: try SSHRemoteCWDReporterInstanceID("manual"),
+      event: binding.event(
+        reporter: try SSHRemoteCWDReporterInstanceID("binding"),
         sequence: 0,
         path: "/srv"
       )
     ).state?.snapshot
-    #expect(manualSnapshot?.paneContentID == manual.paneContentID)
-    #expect(manualSnapshot?.processGeneration == manual.processGeneration)
-    #expect(manualSnapshot?.capabilityConnectionGeneration == manual.capabilityGeneration)
-    #expect(manualSnapshot?.remoteCapabilitySessionID == manual.sessionID)
-    #expect(manualSnapshot?.reporterInstanceID.rawValue == "manual")
-    #expect(manualSnapshot?.reportSequence == 0)
+    #expect(snapshot?.paneContentID == binding.paneContentID)
+    #expect(snapshot?.processGeneration == binding.processGeneration)
+    #expect(snapshot?.capabilityConnectionGeneration == binding.capabilityGeneration)
+    #expect(snapshot?.remoteCapabilitySessionID == binding.sessionID)
+    #expect(snapshot?.reporterInstanceID.rawValue == "binding")
+    #expect(snapshot?.reportSequence == 0)
     #expect(
-      manualSnapshot?.location
+      snapshot?.location
         == RemoteLocation(
-          authority: "prod-alias", path: "/srv", trust: .reported
+          authority: "prod.example.com", path: "/srv", trust: .reported
         ))
 
     let profile = try SSHProfile(
@@ -351,7 +351,7 @@ struct SSHRemoteCWDSwiftPMTests {
     let sessionID = "session-1"
     let identity: SSHPaneLaunchIdentity
 
-    init(identity: SSHPaneLaunchIdentity = .manual(SSHHostIntent(rawHost: "prod"))) {
+    init(identity: SSHPaneLaunchIdentity = SSHPaneLaunchIdentity.testProfile(address: "prod")) {
       self.identity = identity
     }
 

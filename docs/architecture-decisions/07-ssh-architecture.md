@@ -1,5 +1,7 @@
 # SSH Architecture
 
+> **Manual SSH retired:** [The retirement decision](../plans/2026-09-15-manual-ssh-retirement.md) replaces this document's manual picker and host-based creation paths. New managed SSH panes use saved profiles; manual identity/runtime support is removed. Ordinary shell `ssh` and explicit profile import remain available.
+
 > **Partially superseded:** ADR 34 replaces this ADR's protocol-level connection
 > states and background OpenSSH failure classification. ADR 35 replaces credential
 > ownership details, and ADR 36 replaces assisted authentication with explicit

@@ -55,13 +55,14 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     XCTAssertEqual(try harness.sessionStore.currentSessionRows().windows, [])
   }
 
-  func testRuntimeSSHNewPaneDispatchWritesDurableSnapshot() throws {
+  func testRuntimeSSHNewPaneDispatchWritesDurableSnapshot() async throws {
     let database = try StorageTestFixture.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       copyToPasteboard: { _ in },
+      sshCurrentProfileRead: SSHProfileActionFixture.read,
       sessionPersistenceScheduler: TestSessionPersistenceScheduler(),
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
@@ -72,8 +73,8 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
       terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
     )
     XCTAssertNotNil(projection.selectedBonsplitSurface())
-    let request = ActionRequest(id: "ssh.new_pane", payload: ["host": .string("prod")])
-    let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+    let request = SSHProfileActionFixture.request(address: "prod")
+    let result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
       request,
       context: runtime.currentActionContext(focusedWindowID: "window-1"),
       runtime: runtime.commandRoutingRuntime,
@@ -81,7 +82,7 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     )
     runtime.postDispatchObserver?(request, result)
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.new_pane")))
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
     let rows = try SessionStore(database: database).currentSessionRows()
     XCTAssertEqual(rows.paneTabs.count, 2)
     XCTAssertTrue(rows.paneTabs.map(\.kind).contains(PaneKind.sshTerminal.rawValue))

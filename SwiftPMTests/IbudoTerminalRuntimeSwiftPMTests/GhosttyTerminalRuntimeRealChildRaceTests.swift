@@ -136,7 +136,7 @@ private func realChildPreparationRequest(
     workspaceTabID: "tab-ssh-real-child-race",
     paneContentID: paneContentID,
     paneIndex: 0,
-    launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+    launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
     argv: SSHInvocation(executable: executable, arguments: arguments)
   )
 }

@@ -183,11 +183,7 @@ final class SSHCredentialProfilesPanelTests: XCTestCase {
     let dispatcher = ActionDispatcher(
       registry: try ActionRegistry.builtIns(
         sshActions: SSHActionHandlers(
-          profileActions: profileActions,
-          openPicker: {},
-          createPane: { _ in
-            .unavailable(ActionUnavailable(reason: "", diagnosticCode: "test"))
-          })))
+          profileActions: profileActions)))
     let state = SSHProfilesPanelState()
 
     state.dispatch(request, context: ActionContextSnapshot()) { request, context, confirmation in
@@ -632,13 +628,7 @@ final class SSHCredentialProfilesPanelTests: XCTestCase {
       present: { _ in .succeeded })
     let dispatcher = ActionDispatcher(
       registry: try ActionRegistry.builtIns(
-        sshActions: SSHActionHandlers(
-          profileActions: profileActions,
-          openPicker: {},
-          createPane: { _ in
-            .unavailable(
-              ActionUnavailable(reason: "", diagnosticCode: "test"))
-          })))
+        sshActions: SSHActionHandlers(profileActions: profileActions)))
 
     state.dispatch(request, context: ActionContextSnapshot()) { request, context, confirmation in
       dispatcher.dispatch(request, context: context, confirmation: confirmation)

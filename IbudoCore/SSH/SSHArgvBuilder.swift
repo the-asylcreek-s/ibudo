@@ -15,34 +15,8 @@ public struct SSHArgvBuilder: Sendable, Equatable {
     self.executablePath = executablePath
   }
 
-  public func buildInvocation(for intent: SSHHostIntent) throws -> SSHInvocation {
-    try validateHost(intent.rawHost)
-    try validatePort(intent.requestedPort)
-
-    var arguments: [String] = []
-
-    if let requestedUser = intent.requestedUser {
-      arguments.append(contentsOf: ["-l", requestedUser])
-    }
-
-    if let requestedPort = intent.requestedPort {
-      arguments.append(contentsOf: ["-p", String(requestedPort)])
-    }
-
-    for option in intent.requestedOptions {
-      arguments.append(contentsOf: ["-o", option.argumentValue])
-    }
-
-    arguments.append(contentsOf: ["-o", "SendEnv=\(SSHRemoteCWDChannel.environmentName)"])
-    arguments.append(intent.rawHost)
-
-    return SSHInvocation(executable: executablePath, arguments: arguments)
-  }
-
   public func buildInvocation(for identity: SSHPaneLaunchIdentity) throws -> SSHInvocation {
     switch identity {
-    case .manual(let intent):
-      return try buildInvocation(for: intent)
     case .profile(_, _, let snapshot):
       return try buildProfileInvocation(snapshot)
     }
@@ -71,7 +45,6 @@ public struct SSHArgvBuilder: Sendable, Equatable {
       arguments.append(contentsOf: ["-o", "SendEnv=LC_CTYPE"])
     }
     appendSupportedOptions(snapshot.supportedOptions, to: &arguments)
-    arguments.append(contentsOf: ["-o", "SendEnv=\(SSHRemoteCWDChannel.environmentName)"])
     arguments.append(snapshot.address)
     return SSHInvocation(executable: executablePath, arguments: arguments)
   }
@@ -83,8 +56,9 @@ public struct SSHArgvBuilder: Sendable, Equatable {
     if let addKeysToAgent = options.addKeysToAgent {
       arguments.append(contentsOf: ["-o", "AddKeysToAgent=\(addKeysToAgent.rawValue)"])
     }
-    if !options.setEnv.isEmpty {
-      let assignments = options.setEnv.map { assignment in
+    let setEnv = options.setEnv.filter { $0.name != SSHRemoteCWDChannel.environmentName }
+    if !setEnv.isEmpty {
+      let assignments = setEnv.map { assignment in
         let value = "\(assignment.name)=\(assignment.value)"
           .replacingOccurrences(of: "\\", with: "\\\\")
           .replacingOccurrences(of: "\"", with: "\\\"")
@@ -115,21 +89,10 @@ public struct SSHArgvBuilder: Sendable, Equatable {
       throw SSHArgvBuilderError.optionLikeHost(host)
     }
   }
-
-  private func validatePort(_ port: Int?) throws {
-    guard let port else {
-      return
-    }
-
-    guard (1...65_535).contains(port) else {
-      throw SSHArgvBuilderError.invalidPort(port)
-    }
-  }
 }
 
 public enum SSHArgvBuilderError: Error, Sendable, Equatable {
   case emptyHost
   case hostHasBoundaryWhitespace(String)
   case optionLikeHost(String)
-  case invalidPort(Int)
 }

@@ -390,7 +390,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       displayIndex: terminal.displayIndex,
       kind: .sshTerminal,
       sshTerminalContext: SSHTerminalPaneContext(
-        hostIntent: SSHHostIntent(rawHost: "prod"),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod"),
         reportedRemoteCWD: RemoteLocation(
           authority: "prod",
           path: "/srv/app",

@@ -53,6 +53,10 @@ public struct SSHRemoteCWDChannel: Sendable, CustomStringConvertible,
     storage = Storage(secret: secret, locator: locator)
   }
 
+  public var locator: String {
+    storage.locator.map { String(format: "%02x", $0) }.joined()
+  }
+
   public var environmentValue: String {
     "v1.\(Self.encode(storage.secret)).\(Self.encode(storage.locator))"
   }
@@ -524,8 +528,6 @@ public enum SSHRemoteCWDReducer {
 extension SSHPaneLaunchIdentity {
   fileprivate var remoteCWDAuthority: String {
     switch self {
-    case .manual(let intent):
-      return intent.rawHost
     case .profile(_, _, let snapshot):
       let host = snapshot.address.contains(":") ? "[\(snapshot.address)]" : snapshot.address
       let destination = snapshot.username.map { "\($0)@\(host)" } ?? host
