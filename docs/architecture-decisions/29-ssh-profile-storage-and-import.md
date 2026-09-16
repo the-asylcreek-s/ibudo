@@ -155,7 +155,7 @@ The app-global SSH sidebar renders the SQLite-backed profile projection. It supp
 - Search by display name, address, username, imported alias, and tag
 - Favorites, tags, credential-state, and connection-state filters
 - Favorites and recent successful connections
-- Create, edit, duplicate, delete, import, connect, and manual-connect actions
+- Create, edit, duplicate, delete, import and connect actions
 - Loading, empty, no-results, invalid-profile, missing-credential,
   Keychain-unavailable, connecting, connected, failed, and stale-import states
 
@@ -165,8 +165,8 @@ reuse the same app-global model without capturing cwd or remote capability state
 
 Profile connections publish immutable UUID provenance and a complete non-secret
 launch snapshot to the SSH pane boundary. Later remote capability tasks consume that
-snapshot without silently adopting profile edits. Manual picker panes remain equally
-eligible for remote capabilities through their manual launch identity.
+snapshot without silently adopting profile edits. Saved profiles are the sole managed
+SSH launch path; manual picker panes and manual launch identities are removed.
 
 ## Persistence And Privacy
 
@@ -198,8 +198,9 @@ eligible for remote capabilities through their manual launch identity.
 - SFTP and remote Files behavior
 - Connection history beyond last successful connection
 
-ADR 32 defines how profile and manual launch identities feed later remote capability
-channels without changing this task's profile-storage boundary.
+[ADR 32](32-ssh-pane-launch-identity-and-remote-capability-channels.md) defines how
+immutable profile launch identity feeds pane-owned authentication and remote capability
+channels without changing profile-storage ownership.
 
 References:
 

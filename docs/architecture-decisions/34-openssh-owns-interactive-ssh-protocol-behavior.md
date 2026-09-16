@@ -1,8 +1,8 @@
 # OpenSSH Owns Interactive SSH Protocol Behavior
 
-> **Manual panes retired:** [Manual SSH retirement](../plans/2026-09-15-manual-ssh-retirement.md) removes this document's manual-pane path. OpenSSH still owns interactive protocol behavior for saved-profile sessions.
-
-Status: agreed.
+Status: agreed. Updated 2026-09-16 for profile-only panes and pane-owned
+authenticated connections. [ADR 32](32-ssh-pane-launch-identity-and-remote-capability-channels.md)
+defines the current transport, bootstrap and generation-ownership contract.
 
 ## Decision
 
@@ -37,8 +37,11 @@ protocol implementation, which Ibudo has not chosen to do.
   other configured authentication mechanisms.
 - Ibudo does not infer the requested credential from prompt wording.
 - Ibudo does not use an askpass helper or credential broker for the interactive PTY.
-- Profiles may constrain OpenSSH through supported typed configuration, but Ibudo does
-  not claim to observe the resulting authentication state.
+- Profiles constrain OpenSSH through supported typed configuration. Successful
+  `ssh -O check` readiness permits slave processes to use the pane-owned master; it
+  does not expose the authentication method, prompt or trust decision.
+- The master authenticates once through the visible PTY. Helpers wait for that
+  connection instead of independently authenticating or replaying stored credentials.
 - User-initiated credential insertion is defined separately by ADR 36.
 
 ## Evidence-Backed Lifecycle
@@ -54,9 +57,10 @@ cancelled
 launch_failed
 ```
 
-`running` means that the local OpenSSH process is alive. It does not mean DNS resolved,
-the network connected, host trust passed, authentication succeeded, or a remote shell
-started.
+`running` means that the local terminal session process is running. With pane-owned
+connections, that process is the wrapper supervising the OpenSSH master and slave.
+It does not mean DNS resolved, the network connected, host trust passed,
+authentication succeeded or a remote shell started.
 
 OpenSSH commonly reports distinct connection failures through the same process exit
 status. Ibudo therefore preserves terminal output for the user instead of converting
@@ -64,40 +68,54 @@ it into unsupported network, trust, Keychain, credential, or authentication clai
 Locally provable failures, such as process launch failure or user cancellation, remain
 distinct.
 
-## Profile And Manual Panes
+## Saved-profile panes
 
-- Both pane types continue to run system OpenSSH.
-- Profile-backed panes retain their typed `.profile(...)` launch identity and isolated
-  supported configuration.
-- Manual-picker panes retain `.manual(...)` identity and native OpenSSH configuration
-  semantics.
-- Only profile-backed panes are eligible for the credential actions in ADR 36.
-- A plain `ssh` command entered in a local terminal is not an Ibudo-managed SSH pane.
+- All managed SSH panes retain `.profile(...)` identity and isolated typed configuration.
+- Manual-picker panes and their launch identities are removed.
+- A plain `ssh` command entered in a local terminal is not an Ibudo-managed SSH pane
+  and remains ineligible for the credential actions in ADR 36.
 
-## Background Capabilities
+## Background capabilities
 
-Remote capability processes remain separate from the interactive terminal as defined
-by ADR 32. The destination process uses `BatchMode=yes`, `RequestTTY=no`,
-`ControlMaster=no`, and `ControlPath=none`. It receives no stored password or
-passphrase and opens no hidden prompt.
+Remote capability processes remain separate from the interactive slave, but share
+its pane-owned authenticated master as defined in ADR 32. They retain `BatchMode=yes`,
+`RequestTTY=no`, `ControlMaster=no` and `ControlPersist=no`. Their `ControlPath` selects
+the exact private socket for the current terminal process generation, rather than
+`none`. `ProxyCommand=/usr/bin/false` prevents new network authentication if that
+master is unavailable. No other pane's or application's master can be reused.
 
-Destination options do not necessarily control a `ProxyJump` or `ProxyCommand`
-process. A manual configuration whose effective OpenSSH config uses either is
-unsupported for remote capabilities. Supporting isolated proxy chains requires a
-separate design.
+Each readiness check is bounded and cancellable. Time spent waiting for terminal
+trust or authentication interaction does not consume helper setup deadlines.
+Background channels receive no stored password or passphrase and open no hidden
+prompt. Proxy chains and forwarding are outside the saved-profile contract.
 
-If a background process cannot reach the authenticated helper handshake, the remote
-capability becomes unavailable without attributing the cause to trust, transport,
-password, passphrase, keyboard-interactive, or MFA. OpenSSH exposes no structured
-pre-handshake cause through its process exit status. After helper handshake, Ibudo may
-classify helper, protocol, and operation failures from its own typed protocol. The
-interactive terminal remains usable throughout.
+If setup cannot reach the authenticated helper handshake, remote capabilities become
+unavailable without attributing the OpenSSH failure to trust, transport, password,
+passphrase, keyboard-interactive or MFA. After the handshake, typed helper, protocol
+and operation failures may be classified. A helper failure does not itself terminate
+the interactive shell; loss of the shared master affects both terminal and helpers.
+
+## Progress and failure recovery
+
+Process lifecycle remains distinct from capability and directory-tracking progress.
+The status row's Ready state requires an accepted authenticated cwd report. Master
+readiness alone does not establish remote shell or directory readiness. ADR 32 owns
+the observed stages, directory-activation timeout and recovery behavior.
+
+Saved SSH sessions that fail to launch or exit with status 255 retain terminal output
+and recovery controls. Exit 255 is not decoded into an authentication or network
+cause; a remote command can also return that status. The Ghostty integration keeps
+failure output visible without adding an automatic Enter-to-close prompt. Reconnect
+opens a fresh profile connection while the failed terminal stays available. Ordinary
+logout and other exits follow the terminal close policy.
 
 ## Consequences
 
 - Ibudo preserves native OpenSSH compatibility and security-update ownership.
 - Terminal interaction remains truthful even when Ibudo cannot classify its stage.
-- Custom host-trust UI and precise authentication lifecycle projection are excluded.
+- Custom host-trust UI, prompt detection and authentication-method projection are excluded.
+- Master readiness and authenticated helper/cwd evidence can drive progress without
+  claiming protocol events that OpenSSH does not expose.
 - SwiftUI can provide useful profile-aware actions without pretending to own SSH.
 - Background capabilities degrade generically before helper handshake and precisely
   only after Ibudo's typed helper protocol begins.
@@ -109,6 +127,12 @@ interactive terminal remains usable throughout.
 - ADR 30's askpass helper, broker, and authentication-mode observation decisions
 - ADR 31's native trust UI, prompt recognition, and detailed connection lifecycle
 - ADR 32's stored-secret broker capabilities for background channels
+
+## Follow-up evidence
+
+- [Pane-owned authentication](../plans/2026-09-15-ssh-first-authentication.md)
+- [Failure retention and recovery](../plans/2026-09-15-ssh-connection-loss.md)
+- [Profile-only managed SSH](../plans/2026-09-15-manual-ssh-retirement.md)
 
 ## References
 
