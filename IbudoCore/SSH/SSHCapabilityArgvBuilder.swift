@@ -47,40 +47,12 @@ public struct SSHCapabilityArgvBuilder: Sendable, Equatable {
     self.executablePath = executablePath
   }
 
-  public func buildEvaluationInvocation(for launch: ResolvedSSHCapabilityLaunch) throws
-    -> SSHInvocation
-  {
-    guard case .manual(let intent) = launch.launchIdentity,
-      case .manual(let manualConfigFilePath) = launch.destinationSemantics
-    else {
-      throw SSHCapabilityArgvBuilderError.invalidEvaluationRole
-    }
-    try validateHost(intent.rawHost)
-    try validatePath(manualConfigFilePath)
-    try validatePort(intent.requestedPort)
-    var arguments = ["-F", manualConfigFilePath, "-G"]
-    appendIdentityArguments(intent, to: &arguments)
-    arguments.append(intent.rawHost)
-    return SSHInvocation(
-      executable: executablePath,
-      arguments: arguments
-    )
-  }
-
   public func buildDestinationArgv(
     for launch: ResolvedSSHCapabilityLaunch,
     commandKind: SSHCapabilityDestinationCommandKind
   ) throws -> SSHCapabilityDestinationArgv {
     var arguments: [String]
     switch (launch.launchIdentity, launch.destinationSemantics) {
-    case (.manual(let intent), .manual(let manualConfigFilePath)):
-      try validatePath(manualConfigFilePath)
-      try validateHost(intent.rawHost)
-      try validatePort(intent.requestedPort)
-      arguments = ["-F", manualConfigFilePath]
-      appendSafetyOptions(to: &arguments)
-      appendIdentityArguments(intent, to: &arguments)
-      arguments.append(intent.rawHost)
     case (.profile, .profile(let snapshot)):
       try validateHost(snapshot.address)
       arguments = ["-F", "/dev/null"]
@@ -97,8 +69,6 @@ public struct SSHCapabilityArgvBuilder: Sendable, Equatable {
       }
       appendSetEnvironment(snapshot.supportedOptions.setEnv, to: &arguments)
       arguments.append(snapshot.address)
-    default:
-      throw SSHCapabilityArgvBuilderError.invalidResolvedLaunch
     }
     return SSHCapabilityDestinationArgv(
       arguments: arguments,
@@ -128,18 +98,6 @@ public struct SSHCapabilityArgvBuilder: Sendable, Equatable {
     }
   }
 
-  private func appendIdentityArguments(_ intent: SSHHostIntent, to arguments: inout [String]) {
-    if let user = intent.requestedUser {
-      arguments.append(contentsOf: ["-l", user])
-    }
-    if let port = intent.requestedPort {
-      arguments.append(contentsOf: ["-p", String(port)])
-    }
-    for option in intent.requestedOptions {
-      arguments.append(contentsOf: ["-o", option.argumentValue])
-    }
-  }
-
   private func appendSetEnvironment(
     _ assignments: [SSHEnvironmentAssignment],
     to arguments: inout [String]
@@ -161,24 +119,8 @@ public struct SSHCapabilityArgvBuilder: Sendable, Equatable {
       throw SSHCapabilityArgvBuilderError.invalidHost
     }
   }
-
-  private func validatePort(_ port: Int?) throws {
-    guard port.map({ (1...65_535).contains($0) }) ?? true else {
-      throw SSHCapabilityArgvBuilderError.invalidPort
-    }
-  }
-
-  private func validatePath(_ path: String) throws {
-    guard path.hasPrefix("/"), !path.contains("\0"), !path.contains("\n") else {
-      throw SSHCapabilityArgvBuilderError.invalidConfigPath
-    }
-  }
 }
 
 public enum SSHCapabilityArgvBuilderError: Error, Sendable, Equatable {
   case invalidHost
-  case invalidPort
-  case invalidConfigPath
-  case invalidEvaluationRole
-  case invalidResolvedLaunch
 }

@@ -57,21 +57,13 @@ extension TerminalRuntimeBootstrapTests {
     reader.result = .valid(later)
 
     XCTAssertFalse(reader.calledOnMainThread)
-    XCTAssertEqual(
-      adapter.sshPrepareRequests.last?.argv.arguments.prefix(3), ["-tt", "-F", "/dev/null"])
+    XCTAssertNotNil(adapter.sshPrepareRequests.last?.ownedConnection)
     XCTAssertTrue(adapter.sshPrepareCalledOnMainThread)
     let pane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.last?.sshTerminalContext)
     XCTAssertEqual(pane.launchIdentity, try SSHPaneLaunchIdentity(profile: edited))
 
-    _ = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "ssh.new_pane", payload: ["host": .string("manual-host")]),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-    XCTAssertEqual(
-      adapter.sshPrepareRequests.last?.argv.arguments,
-      ["-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL", "manual-host"]
-    )
+
   }
 
   func testOverlappingSameProfileDispatchCancelsStaleInvocationWithoutCrossConsumption()

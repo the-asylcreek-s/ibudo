@@ -12,7 +12,7 @@ import XCTest
 
 @MainActor
 final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
-  func testManualAndProfileRuntimeCompositionProjectsOnlyTrustedRemoteCWD() throws {
+  func testProfileRuntimeCompositionProjectsOnlyTrustedRemoteCWD() throws {
     let profile = try SSHProfileEditableDraft(
       displayName: "Production",
       address: "profile.example.com",
@@ -20,7 +20,7 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
       port: 22
     ).makeProfile(createdAt: .distantPast, updatedAt: .distantPast)
     let identities: [SSHPaneLaunchIdentity] = [
-      .manual(SSHHostIntent(rawHost: "manual.example.com")),
+      SSHPaneLaunchIdentity.testProfile(address: "default.example.com"),
       try SSHPaneLaunchIdentity(profile: profile),
     ]
 
@@ -122,7 +122,7 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
     runtime.terminalRuntimeRegistry.destroy(original.id)
     let requestedPath = "/requested"
     let title = "independent-title"
-    let firstIdentity = SSHPaneLaunchIdentity.manual(SSHHostIntent(rawHost: "first.example"))
+    let firstIdentity = SSHPaneLaunchIdentity.testProfile(address: "first.example")
     let pane = PaneContentRecord(
       id: original.id,
       displayIndex: original.displayIndex,
@@ -187,7 +187,7 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
     await Task.yield()
     XCTAssertNil(runtime.currentActionContext().selectedPane?.resolvedTerminalContext?.ssh.remoteCWD)
 
-    let secondIdentity = SSHPaneLaunchIdentity.manual(SSHHostIntent(rawHost: "second.example"))
+    let secondIdentity = SSHPaneLaunchIdentity.testProfile(address: "second.example")
     let replacementPane = PaneContentRecord(
       id: pane.id,
       displayIndex: pane.displayIndex,
@@ -283,7 +283,7 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
     let requested = "/requested/startup"
     let excludedAuthority = privateSentinels.joined(separator: "/")
     let context = SSHTerminalPaneContext(
-      hostIntent: SSHHostIntent(rawHost: "example.com"),
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
       requestedRemoteCWD: RemoteLocation(
         authority: "example.com", path: requested, trust: .requested),
       reportedRemoteCWD: RemoteLocation(
@@ -364,27 +364,6 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
     XCTAssertEqual(restoredContext.processState, .notStarted)
     XCTAssertEqual(restoredContext.remoteCapabilityState, .notStarted)
     XCTAssertNil(restoredContext.remoteCapabilitySessionID)
-  }
-
-  func testManualSetupDocumentationHasExactGuardedContract() throws {
-    let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-    let documentation = try String(
-      contentsOf: root.appendingPathComponent("docs/ssh-remote-cwd-setup.md"),
-      encoding: .utf8
-    )
-    XCTAssertTrue(documentation.contains("AcceptEnv IBUDO_REMOTE_CWD_CHANNEL"))
-    XCTAssertTrue(
-      documentation.contains(
-        #"[ -r "$HOME/.ibudo/shell-integration/ibudo.bash" ] && . "$HOME/.ibudo/shell-integration/ibudo.bash""#
-      ))
-    XCTAssertTrue(
-      documentation.contains(
-        #"[ -r "$HOME/.ibudo/shell-integration/ibudo.zsh" ] && . "$HOME/.ibudo/shell-integration/ibudo.zsh""#
-      ))
-    XCTAssertTrue(documentation.contains("Users own these configuration edits"))
-    XCTAssertTrue(documentation.contains("Ibudo never edits"))
-    XCTAssertTrue(documentation.contains("leaves trusted remote cwd context unavailable"))
-
   }
 
   func testRemoteCWDTraceAllowsOnlyTypedPathFreeFactsAndCreatesNoActivityEvent() throws {

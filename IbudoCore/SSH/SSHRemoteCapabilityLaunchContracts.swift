@@ -43,8 +43,6 @@ public enum SSHCapabilityAgentAuthenticationPolicy: String, Sendable, Equatable 
 
   public static func resolve(for identity: SSHPaneLaunchIdentity) -> Self {
     switch identity {
-    case .manual(let intent):
-      return intent.agentPolicy == .openSSHDefault ? .allowed : .disabled
     case .profile(_, _, let snapshot):
       return snapshot.authenticationMode == .agentOrDefault ? .allowed : .disabled
     }
@@ -64,7 +62,6 @@ public struct SSHCapabilitySafetyPolicyVersion: Sendable, Equatable, Hashable,
 }
 
 public enum SSHCapabilityDestinationSemantics: Sendable, Equatable {
-  case manual(configFilePath: String)
   case profile(SSHProfileLaunchSnapshot)
 }
 
@@ -95,25 +92,11 @@ public struct ResolvedSSHCapabilityLaunch: Sendable, Equatable {
   public static func resolve(
     paneContentID: PaneContentID,
     connectionGeneration: SSHCapabilityConnectionGeneration,
-    launchIdentity: SSHPaneLaunchIdentity,
-    manualConfigFilePath: String? = nil
+    launchIdentity: SSHPaneLaunchIdentity
   ) throws -> Self {
     let destinationSemantics: SSHCapabilityDestinationSemantics
     switch launchIdentity {
-    case .manual:
-      guard let manualConfigFilePath else {
-        throw ResolvedSSHCapabilityLaunchError.missingManualConfig
-      }
-      guard manualConfigFilePath.hasPrefix("/"), !manualConfigFilePath.contains("\0"),
-        !manualConfigFilePath.contains("\n")
-      else {
-        throw ResolvedSSHCapabilityLaunchError.invalidManualConfigPath
-      }
-      destinationSemantics = .manual(configFilePath: manualConfigFilePath)
     case .profile(_, _, let snapshot):
-      guard manualConfigFilePath == nil else {
-        throw ResolvedSSHCapabilityLaunchError.unexpectedManualConfig
-      }
       destinationSemantics = .profile(snapshot)
     }
 
@@ -125,12 +108,6 @@ public struct ResolvedSSHCapabilityLaunch: Sendable, Equatable {
       agentAuthenticationPolicy: .resolve(for: launchIdentity)
     )
   }
-}
-
-public enum ResolvedSSHCapabilityLaunchError: Error, Sendable, Equatable {
-  case missingManualConfig
-  case unexpectedManualConfig
-  case invalidManualConfigPath
 }
 
 public struct SSHCapabilityEventIdentity: Sendable, Equatable {
@@ -164,27 +141,6 @@ public struct SSHCapabilityProcessIdentity: Sendable, Equatable, Hashable {
 
 public enum SSHCapabilityEnvironmentPolicy {
   public static let systemPath = "/usr/bin:/bin:/usr/sbin:/sbin"
-  private static let appOwnedControlNames: Set<String> = [
-    "IBUDO_WORKSPACE_ID", "IBUDO_WORKSPACE_TAB_ID", "IBUDO_PANE_ID", "IBUDO_PANE_INDEX",
-    "IBUDO_SOCKET_PATH", "IBUDO_APP_BOOT_ID", "IBUDO_LOCAL_CONTROL_SOCKET",
-  ]
-
-  public static func manual(
-    captured: [String: String],
-    agentAuthentication: SSHCapabilityAgentAuthenticationPolicy
-  ) -> [String: String] {
-    var environment = captured.filter { key, _ in
-      !appOwnedControlNames.contains(key)
-        && !(key.hasPrefix("IBUDO_") && key.contains("CREDENTIAL"))
-        && key != "SSH_ASKPASS" && key != "SSH_ASKPASS_REQUIRE"
-    }
-    environment["SSH_ASKPASS_REQUIRE"] = "never"
-    if agentAuthentication == .disabled {
-      environment.removeValue(forKey: "SSH_AUTH_SOCK")
-    }
-    return environment
-  }
-
   public static func profile(
     captured: [String: String],
     agentAuthentication: SSHCapabilityAgentAuthenticationPolicy

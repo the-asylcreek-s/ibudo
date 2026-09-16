@@ -17,10 +17,6 @@ public struct RemoteFileLocation: Sendable, Codable, Equatable, Hashable {
     switch (self.launchIdentity, launchIdentity) {
     case (.profile(let oldID, _, let oldSnapshot), .profile(let newID, _, let newSnapshot)):
       matches = oldID == newID && oldSnapshot == newSnapshot
-    case (.manual(let oldIntent), .manual(let newIntent)):
-      matches = oldIntent == newIntent
-    default:
-      matches = false
     }
     guard matches else { return nil }
     return try? RemoteFileLocation(

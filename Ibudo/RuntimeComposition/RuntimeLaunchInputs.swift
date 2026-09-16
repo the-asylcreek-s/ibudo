@@ -45,7 +45,6 @@ struct RuntimeLaunchInputs {
     let pasteboardCopyResult: @Sendable (String) -> Bool
     let openSnippetEditor: @MainActor @Sendable (Snippet) -> Void
     let openSnippetCreateEditor: @MainActor @Sendable () -> Void
-    let openSSHPicker: @MainActor @Sendable () -> Void
     let importOpenSSHConfig: @MainActor @Sendable (ActionContextSnapshot) -> ActionDispatchResult
     let shellActions: ShellActionHandlers?
     let postDispatchObserver: ActionPostDispatchObserver?
@@ -245,9 +244,6 @@ extension RuntimeLaunchInputs.SSH {
           tab.paneContents.compactMap { pane in
             guard let context = pane.sshTerminalContext else { return nil }
             switch context.launchIdentity {
-            case .manual:
-              return SSHProfilePaneProjectionInput.manual(
-                processState: context.processState)
             case .profile(let profileID, _, _):
               return SSHProfilePaneProjectionInput.profile(
                 profileID: profileID,

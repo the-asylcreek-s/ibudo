@@ -183,9 +183,7 @@ struct SSHSecretInsertionActionSwiftPMTests {
         secretInsertionActions: SSHSecretInsertionActionHandlers(
           availability: { purpose, _, _ in recorder.availability(for: purpose) },
           execute: { purpose, request, _, _, _ in recorder.execute(purpose, request: request) }
-        ),
-        openPicker: {},
-        createPane: { _ in .succeeded }
+        )
       ))
   }
 }

@@ -17,9 +17,11 @@ extension SSHRemoteCWDAcceptanceFixture {
     oldSession.registry.destroy(oldSession.paneID)
     try await waitUntilEnded(paneID: oldSession.paneID, registry: oldSession.registry)
     try await waitForMissingPath(oldIngress)
-    XCTAssertThrowsError(try capability.runIngressExchange(socketURL: oldIngress))
+    XCTAssertThrowsError(
+      try capability.runIngressExchange(
+        socketURL: oldIngress.appendingPathComponent("remote-tool-v1.sock")))
 
-    let adapter = SSHRemoteCWDCapturingTerminalAdapter()
+    let adapter = makeAdapter()
     let database = try StorageTestFixture.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -36,9 +38,7 @@ extension SSHRemoteCWDAcceptanceFixture {
           resolver: SSHCapabilityLaunchResolver(
             argvBuilder: SSHCapabilityArgvBuilder(
               executablePath: self.capability.sshExecutablePath)
-          ),
-          temporaryDirectoryURL: self.capability.temporaryDirectoryURL,
-          systemConfigURL: self.capability.systemConfigURL
+          )
         )
       }
     )
@@ -49,11 +49,8 @@ extension SSHRemoteCWDAcceptanceFixture {
     XCTAssertNil(runtime.terminalRuntimeRegistry.sshRemoteCWDSnapshot(for: pane.id))
     let launch = try XCTUnwrap(adapter.request)
     let newBinding = try XCTUnwrap(runtime.terminalRuntimeRegistry.sshRemoteCWDBindings[pane.id])
-    XCTAssertEqual(
-      launch.childEnvironment[SSHRemoteCWDChannel.environmentName],
-      newBinding.channel.environmentValue
-    )
-    XCTAssertTrue(
+    XCTAssertNil(launch.childEnvironment[SSHRemoteCWDChannel.environmentName])
+    XCTAssertFalse(
       launch.argv.arguments.contains("SendEnv=\(SSHRemoteCWDChannel.environmentName)"),
       launch.argv.arguments.joined(separator: " ")
     )
@@ -86,14 +83,10 @@ extension SSHRemoteCWDAcceptanceFixture {
     XCTAssertNotEqual(newCapability.generation, oldSnapshot.capabilityConnectionGeneration)
     XCTAssertNotEqual(newCapability.sessionID, oldSnapshot.remoteCapabilitySessionID)
 
-    let process = try SSHRemoteCWDInteractiveProcess(
-      invocation: launch.argv,
-      environment: launch.childEnvironment,
-      outputDirectoryURL: capability.temporaryDirectoryURL
-    )
+    let process = try XCTUnwrap(adapter.process, String(describing: adapter.launchError))
     _ = try await process.waitForPattern("[$#] ")
     try process.send(
-      ". \"$HOME/.ibudo/shell-integration/ibudo.bash\"; __ibudo_remote_cwd_last=''; __ibudo_remote_cwd_report\nprintf 'IBUDO_RESTORED_INITIAL channel=%s function=%s\\n' \"${#IBUDO_REMOTE_CWD_CHANNEL}\" \"$(type -t __ibudo_remote_cwd_report)\"\n"
+      "printf 'IBUDO_RESTORED_INITIAL channel=%s function=%s\\n' \"${#IBUDO_REMOTE_CWD_CHANNEL}\" \"$(type -t __ibudo_remote_cwd_report)\"\n"
     )
     let initialOutput = try await process.waitForMarker("IBUDO_RESTORED_INITIAL")
     XCTAssertTrue(
@@ -116,7 +109,7 @@ extension SSHRemoteCWDAcceptanceFixture {
       paneID: pane.id,
       registry: runtime.terminalRuntimeRegistry
     )
-    _ = try process.finish()
+    _ = try await process.finish()
     runtime.terminalRuntimeRegistry.destroy(pane.id)
     try await waitUntilEnded(paneID: pane.id, registry: runtime.terminalRuntimeRegistry)
   }

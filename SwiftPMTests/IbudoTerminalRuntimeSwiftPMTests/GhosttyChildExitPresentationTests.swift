@@ -7,25 +7,25 @@ import Testing
 
 @MainActor
 struct GhosttyChildExitPresentationTests {
-  @Test(arguments: [false, true])
-  func onlySavedSSHOptsIntoHostPresentation(saved: Bool) throws {
+  @Test
+  func savedSSHOptsIntoHostPresentation() throws {
     let factory = RecordingSSHTerminalSessionFactory()
     let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
     let profile = try SSHProfile(
       displayName: "Saved", address: "example.com", createdAt: Date(), updatedAt: Date())
-    let identity = saved
-      ? try SSHPaneLaunchIdentity(profile: profile)
-      : .manual(SSHHostIntent(rawHost: "example.com"))
-    _ = adapter.prepareSSHTerminal(SSHTerminalLaunchRequest(
-      workspaceTabID: "tab", paneContentID: "ssh", paneIndex: 0,
-      launchIdentity: identity, argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: []),
-      generation: SSHProcessGeneration()
-    ))
+    let identity = try SSHPaneLaunchIdentity(profile: profile)
+    _ = adapter.prepareSSHTerminal(
+      SSHTerminalLaunchRequest(
+        workspaceTabID: "tab", paneContentID: "ssh", paneIndex: 0,
+        launchIdentity: identity, argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: []),
+        generation: SSHProcessGeneration()
+      ))
     let handle = try #require(adapter.handles["ssh"])
-    #expect(handle.view.configuration.hostPresentedChildExitCodes == (saved ? [255] : []))
-    _ = adapter.prepare(LocalTerminalLaunchRequest(
-      workspaceTabID: "tab", paneContentID: "local", paneIndex: 1, requestedCWD: "/tmp"
-    ))
+    #expect(handle.view.configuration.hostPresentedChildExitCodes == [255])
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab", paneContentID: "local", paneIndex: 1, requestedCWD: "/tmp"
+      ))
     #expect(adapter.handles["local"]?.view.configuration.hostPresentedChildExitCodes == [])
   }
 
@@ -37,12 +37,13 @@ struct GhosttyChildExitPresentationTests {
       displayName: "Saved", address: "example.com", createdAt: Date(), updatedAt: Date())
     var reports: [TerminalProcessExitReport] = []
     adapter.processExitHandler = { _, report in reports.append(report) }
-    _ = adapter.prepareSSHTerminal(SSHTerminalLaunchRequest(
-      workspaceTabID: "tab", paneContentID: "ssh", paneIndex: 0,
-      launchIdentity: try SSHPaneLaunchIdentity(profile: profile),
-      argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: []),
-      generation: SSHProcessGeneration()
-    ))
+    _ = adapter.prepareSSHTerminal(
+      SSHTerminalLaunchRequest(
+        workspaceTabID: "tab", paneContentID: "ssh", paneIndex: 0,
+        launchIdentity: try SSHPaneLaunchIdentity(profile: profile),
+        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: []),
+        generation: SSHProcessGeneration()
+      ))
     adapter.terminalDidAttachSurface("ssh")
     let handle = try #require(adapter.handles["ssh"])
     let delegate = try #require(handle.delegate)

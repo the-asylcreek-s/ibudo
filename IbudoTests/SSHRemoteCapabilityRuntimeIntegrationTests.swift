@@ -97,7 +97,7 @@ final class SSHRemoteCapabilityRuntimeIntegrationTests: XCTestCase {
     coordinator.start(
       paneContentID: paneID,
       generation: generation,
-      launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
       environment: ["HOME": "/tmp"]
     ) { snapshot in
       probe.record(snapshot.state)
@@ -140,9 +140,7 @@ final class SSHRemoteCapabilityRuntimeIntegrationTests: XCTestCase {
       bundleRootURL: repositoryRoot.appendingPathComponent("Ibudo/remote-helpers"),
       resolver: SSHCapabilityLaunchResolver(
         argvBuilder: SSHCapabilityArgvBuilder(executablePath: executableURL.path)
-      ),
-      temporaryDirectoryURL: root,
-      systemConfigURL: systemConfigURL
+      )
     )
     let environment = [
       "HOME": home.path,
@@ -155,7 +153,7 @@ final class SSHRemoteCapabilityRuntimeIntegrationTests: XCTestCase {
     coordinator.start(
       paneContentID: paneID,
       generation: generation,
-      launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
       environment: environment,
       snapshotHandler: { _ in },
       diagnosticHandler: { event in
@@ -168,13 +166,13 @@ final class SSHRemoteCapabilityRuntimeIntegrationTests: XCTestCase {
     _ = coordinator.end(paneContentID: paneID, generation: generation)
 
     let log = try String(contentsOf: logURL, encoding: .utf8)
-    XCTAssertEqual(log.components(separatedBy: "reserved_set=\n").count - 1, 2)
-    XCTAssertEqual(log.components(separatedBy: "reserved_value=\n").count - 1, 2)
-    XCTAssertEqual(log.components(separatedBy: "unrelated=preserved\n").count - 1, 2)
+    XCTAssertEqual(log.components(separatedBy: "reserved_set=\n").count - 1, 1)
+    XCTAssertEqual(log.components(separatedBy: "reserved_value=\n").count - 1, 1)
+    XCTAssertEqual(log.components(separatedBy: "unrelated=\n").count - 1, 1)
     XCTAssertFalse(log.contains("PUBLIC_DIRECT_CHANNEL_SENTINEL"))
   }
 
-  func testManualAndProfileLaunchesOwnFreshCapabilityGenerationsAndSessions() async throws {
+  func testProfileLaunchesOwnFreshCapabilityGenerationsAndSessions() async throws {
     let runtime = CapabilityRuntimeDouble()
     let adapter = CapabilityTerminalAdapter()
     let registry = TerminalRuntimeRegistry(
@@ -188,7 +186,7 @@ final class SSHRemoteCapabilityRuntimeIntegrationTests: XCTestCase {
       port: 22
     ).makeProfile(createdAt: .distantPast, updatedAt: .distantPast)
     let identities: [SSHPaneLaunchIdentity] = [
-      .manual(SSHHostIntent(rawHost: "manual-host")),
+      SSHPaneLaunchIdentity.testProfile(address: "first-profile"),
       try SSHPaneLaunchIdentity(profile: profile),
     ]
 
@@ -219,7 +217,7 @@ final class SSHRemoteCapabilityRuntimeIntegrationTests: XCTestCase {
     let workspaceStore = WorkspaceStore(paneContentIDGenerator: .deterministic(prefix: "pane"))
     let tabStore = try XCTUnwrap(workspaceStore.selectedWorkspace?.tabStore)
     let created = tabStore.createSSHTerminalPane(
-      hostIntent: SSHHostIntent(rawHost: "example.com"),
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
       in: tabStore.selectedTabID
     )
     guard case .created(let paneID) = created else {
@@ -234,7 +232,7 @@ final class SSHRemoteCapabilityRuntimeIntegrationTests: XCTestCase {
     }
     let request = request(
       paneID: paneID,
-      identity: .manual(SSHHostIntent(rawHost: "example.com"))
+      identity: SSHPaneLaunchIdentity.testProfile(address: "example.com")
     )
 
     _ = registry.prepareSSHTerminal(request)
@@ -309,7 +307,7 @@ final class SSHRemoteCapabilityRuntimeIntegrationTests: XCTestCase {
     _ = registry.prepareSSHTerminal(
       request(
         paneID: firstPaneID,
-        identity: .manual(SSHHostIntent(rawHost: "close-host"))
+        identity: SSHPaneLaunchIdentity.testProfile(address: "close-host")
       ))
     let firstGeneration = try XCTUnwrap(runtime.starts.last?.generation)
     let start = try XCTUnwrap(runtime.starts.last)
@@ -347,7 +345,7 @@ final class SSHRemoteCapabilityRuntimeIntegrationTests: XCTestCase {
     _ = registry.prepareSSHTerminal(
       request(
         paneID: secondPaneID,
-        identity: .manual(SSHHostIntent(rawHost: "exit-host"))
+        identity: SSHPaneLaunchIdentity.testProfile(address: "exit-host")
       ))
     let secondGeneration = try XCTUnwrap(runtime.starts.last?.generation)
     let start = try XCTUnwrap(runtime.starts.last)

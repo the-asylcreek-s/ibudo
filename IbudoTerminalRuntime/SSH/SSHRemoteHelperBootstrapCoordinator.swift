@@ -31,7 +31,6 @@ public struct SSHRemoteHelperSelfCheck: Sendable, Codable, Equatable {
 public enum SSHRemoteHelperBootstrapError: Error, Sendable, Equatable {
   case invalidLocalManifest
   case unsupportedPlatform
-  case manualConfigDrift
   case localProcessLaunchFailure
   case preHandshakeUnavailable
 }
@@ -339,7 +338,8 @@ public struct SSHRemoteHelperBootstrapCoordinator: Sendable {
       let probe = try await runProbe(catalog: catalog)
       let selection = try catalog.select(platform: probe.platform)
       let expected = SSHRemoteHelperExpectation(selection: selection.selection)
-      let compatible = probe.selfCheck == expected.selfCheck && probe.selfCheckOutput == expected.reuseOutput
+      let compatible =
+        probe.selfCheck == expected.selfCheck && probe.selfCheckOutput == expected.reuseOutput
       if !compatible {
         try await install(selection: selection, expected: expected, nonce: nonce)
       }
@@ -375,7 +375,9 @@ public struct SSHRemoteHelperBootstrapCoordinator: Sendable {
     }
   }
 
-  private func runProbe(catalog: SSHRemoteHelperVerifiedCatalog) async throws -> SSHRemoteHelperProbe {
+  private func runProbe(catalog: SSHRemoteHelperVerifiedCatalog) async throws
+    -> SSHRemoteHelperProbe
+  {
     let command = try SSHRemoteHelperProbe.command(
       catalog: catalog, checkIntegration: allowVerifiedIntegrationReuse)
     let output = try await run(
@@ -542,11 +544,6 @@ public struct SSHRemoteHelperBootstrapCoordinator: Sendable {
   static func bootstrapError(for error: Error) -> SSHRemoteHelperBootstrapError {
     if let error = error as? SSHRemoteHelperBootstrapError { return error }
     if error is CancellationError { return .preHandshakeUnavailable }
-    if let error = error as? SSHCapabilityLaunchResolverError,
-      error == .manualConfigDrift
-    {
-      return .manualConfigDrift
-    }
     return .localProcessLaunchFailure
   }
 
@@ -554,7 +551,6 @@ public struct SSHRemoteHelperBootstrapCoordinator: Sendable {
     for error: SSHRemoteHelperBootstrapError
   ) -> SSHRemoteCapabilityDiagnostic {
     switch error {
-    case .manualConfigDrift: .manualConfigDrift
     case .localProcessLaunchFailure: .localProcessLaunchFailure
     case .preHandshakeUnavailable: .preHandshakeUnavailable
     case .invalidLocalManifest: .invalidLocalManifest

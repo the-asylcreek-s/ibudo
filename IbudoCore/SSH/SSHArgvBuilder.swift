@@ -15,34 +15,8 @@ public struct SSHArgvBuilder: Sendable, Equatable {
     self.executablePath = executablePath
   }
 
-  public func buildInvocation(for intent: SSHHostIntent) throws -> SSHInvocation {
-    try validateHost(intent.rawHost)
-    try validatePort(intent.requestedPort)
-
-    var arguments: [String] = []
-
-    if let requestedUser = intent.requestedUser {
-      arguments.append(contentsOf: ["-l", requestedUser])
-    }
-
-    if let requestedPort = intent.requestedPort {
-      arguments.append(contentsOf: ["-p", String(requestedPort)])
-    }
-
-    for option in intent.requestedOptions {
-      arguments.append(contentsOf: ["-o", option.argumentValue])
-    }
-
-    arguments.append(contentsOf: ["-o", "SendEnv=\(SSHRemoteCWDChannel.environmentName)"])
-    arguments.append(intent.rawHost)
-
-    return SSHInvocation(executable: executablePath, arguments: arguments)
-  }
-
   public func buildInvocation(for identity: SSHPaneLaunchIdentity) throws -> SSHInvocation {
     switch identity {
-    case .manual(let intent):
-      return try buildInvocation(for: intent)
     case .profile(_, _, let snapshot):
       return try buildProfileInvocation(snapshot)
     }
@@ -115,21 +89,10 @@ public struct SSHArgvBuilder: Sendable, Equatable {
       throw SSHArgvBuilderError.optionLikeHost(host)
     }
   }
-
-  private func validatePort(_ port: Int?) throws {
-    guard let port else {
-      return
-    }
-
-    guard (1...65_535).contains(port) else {
-      throw SSHArgvBuilderError.invalidPort(port)
-    }
-  }
 }
 
 public enum SSHArgvBuilderError: Error, Sendable, Equatable {
   case emptyHost
   case hostHasBoundaryWhitespace(String)
   case optionLikeHost(String)
-  case invalidPort(Int)
 }

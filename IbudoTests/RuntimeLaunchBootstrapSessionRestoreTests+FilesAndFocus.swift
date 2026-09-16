@@ -5,7 +5,7 @@ import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
-import IbudoTerminalRuntime
+@testable import IbudoTerminalRuntime
 import XCTest
 
 @testable import IbudoAppShell
@@ -348,10 +348,7 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertEqual(harness.adapter.prepareRequests.map(\.paneContentID), ["pane-a", "pane-b"])
     XCTAssertEqual(harness.adapter.sshPrepareRequests.map(\.paneContentID), ["pane-ssh"])
     XCTAssertEqual(harness.adapter.sshPrepareRequests.map(\.workspaceTabID), ["tab-b"])
-    XCTAssertEqual(
-      harness.adapter.sshPrepareRequests.first?.argv.arguments,
-      ["-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL", "prod"]
-    )
+    XCTAssertNotNil(harness.adapter.sshPrepareRequests.first?.ownedConnection)
     let restoredRequest = try XCTUnwrap(harness.adapter.sshPrepareRequests.first)
     let restoredProcess = try XCTUnwrap(
       harness.runtime.terminalRuntimeRegistry.sshProcessSnapshot(for: "pane-ssh")

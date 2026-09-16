@@ -76,23 +76,17 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
   private let bundleRootURL: URL
   private let resolver: SSHCapabilityLaunchResolver
   private let processAdapter: SSHCapabilityProcessAdapter
-  private let temporaryDirectoryURL: URL
-  private let systemConfigURL: URL
   private let lock = NSLock()
   private var entries: [PaneContentID: Entry] = [:]
 
   public init(
     bundleRootURL: URL,
     resolver: SSHCapabilityLaunchResolver = SSHCapabilityLaunchResolver(),
-    processAdapter: SSHCapabilityProcessAdapter = SSHCapabilityProcessAdapter(),
-    temporaryDirectoryURL: URL = FileManager.default.temporaryDirectory,
-    systemConfigURL: URL = URL(filePath: "/etc/ssh/ssh_config")
+    processAdapter: SSHCapabilityProcessAdapter = SSHCapabilityProcessAdapter()
   ) {
     self.bundleRootURL = bundleRootURL
     self.resolver = resolver
     self.processAdapter = processAdapter
-    self.temporaryDirectoryURL = temporaryDirectoryURL
-    self.systemConfigURL = systemConfigURL
   }
 
   public func start(
@@ -344,17 +338,13 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
         paneContentID: paneContentID,
         generation: generation
       )
-      let homeURL = environment["HOME"].map { URL(filePath: $0, directoryHint: .isDirectory) }
       let contract: SSHCapabilityResolvedContract
       do {
         contract = try await resolver.resolve(
           paneContentID: paneContentID,
           generation: generation,
           launchIdentity: launchIdentity,
-          userConfigURL: homeURL?.appending(path: ".ssh/config"),
-          systemConfigURL: systemConfigURL,
-          capturedEnvironment: environment,
-          temporaryDirectoryURL: temporaryDirectoryURL
+          capturedEnvironment: environment
         )
         emitDiagnostic(
           SSHRemoteCapabilityDiagnosticEvent(
@@ -391,7 +381,9 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
       let bootstrap = try await SSHRemoteHelperBootstrapCoordinator(
         bundleRootURL: bundleRootURL,
         executor: executor,
-        allowVerifiedIntegrationReuse: { if case .profile = launchIdentity { true } else { false } }(),
+        allowVerifiedIntegrationReuse: {
+          if case .profile = launchIdentity { true } else { false }
+        }(),
         diagnosticHandler: { [weak self] event in
           self?.acceptHelperDiagnosticEvent(
             event,
@@ -641,16 +633,6 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
 
   static func diagnostic(for error: Error) -> SSHRemoteCapabilityDiagnostic {
     switch error {
-    case SSHCapabilityLaunchResolverError.unsupportedMatchExec:
-      return .unsupportedMatchExec
-    case SSHCapabilityLaunchResolverError.unsupportedDynamicInclude:
-      return .unsupportedDynamicInclude
-    case SSHCapabilityLaunchResolverError.unsupportedDynamicMatch:
-      return .unsupportedDynamicMatch
-    case SSHCapabilityLaunchResolverError.effectiveProxyUnsupported:
-      return .unsupportedProxyConfiguration
-    case SSHCapabilityLaunchResolverError.manualConfigDrift:
-      return .manualConfigDrift
     case SSHCapabilityLaunchResolverError.generationAlreadyResolved,
       SSHCapabilityLaunchResolverError.generationIdentityMismatch,
       SSHCapabilityLaunchResolverError.generationEnded:
@@ -659,8 +641,6 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
       return .invalidLocalManifest
     case SSHRemoteHelperBootstrapError.unsupportedPlatform:
       return .unsupportedPlatform
-    case SSHRemoteHelperBootstrapError.manualConfigDrift:
-      return .manualConfigDrift
     case SSHRemoteHelperBootstrapError.localProcessLaunchFailure:
       return .localProcessLaunchFailure
     case SSHRemoteHelperBootstrapError.preHandshakeUnavailable:

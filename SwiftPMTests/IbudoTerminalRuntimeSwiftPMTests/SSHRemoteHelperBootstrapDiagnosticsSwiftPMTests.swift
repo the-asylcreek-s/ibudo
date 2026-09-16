@@ -27,8 +27,6 @@ import Testing
       paneContentID: "spawn-failure",
       generation: generation,
       launchIdentity: SSHPaneLaunchIdentity(profile: profile),
-      userConfigURL: nil,
-      systemConfigURL: nil,
       capturedEnvironment: [:]
     )
     let executor = SSHRemoteHelperAdapterExecutor(
@@ -58,7 +56,6 @@ import Testing
 
   @Test func localPreparationFactsMapWithoutExposingThrownErrors() {
     let cases: [(any Error, SSHRemoteHelperBootstrapError)] = [
-      (SSHCapabilityLaunchResolverError.manualConfigDrift, .manualConfigDrift),
       (SSHCapabilityArgvBuilderError.invalidHost, .localProcessLaunchFailure),
       (SSHCapabilityStreamingProcessError.spawnFailed, .localProcessLaunchFailure),
       (SSHCapabilitySpawnAuthorizationError.alreadyConsumed, .localProcessLaunchFailure),

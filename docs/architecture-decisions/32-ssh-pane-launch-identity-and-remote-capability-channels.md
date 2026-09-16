@@ -1,5 +1,7 @@
 # SSH Pane Launch Identity And Remote Capability Channels
 
+> **Manual identity retired:** [Manual SSH retirement](../plans/2026-09-15-manual-ssh-retirement.md) removes the manual variant and legacy host-intent decoding. Saved profile identity encoding is unchanged. Saved profiles now use pane-owned authentication shared by their terminal and helper connections.
+
 > **Partially superseded:** ADR 34 supersedes this ADR's stored-secret broker, typed
 > pre-handshake failure classification, observable trust-change triggers, and
 > unconditional cross-hop ControlMaster isolation. Pane launch identity, destination

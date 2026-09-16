@@ -21,26 +21,11 @@ enum SSHRemoteCWDAcceptanceShell: CaseIterable {
 
   var startupFileName: String {
     switch self {
-    case .bash: ".bashrc"
+    case .bash: ".bash_profile"
     case .zsh: ".zshrc"
     }
   }
 
-  var integrationFileName: String {
-    switch self {
-    case .bash: "ibudo.bash"
-    case .zsh: "ibudo.zsh"
-    }
-  }
-
-  func remoteCommand(home: String) -> String {
-    switch self {
-    case .bash:
-      "cd '\(home)' && HOME='\(home)' /bin/bash --noprofile --rcfile '\(home)/.bashrc' -i"
-    case .zsh:
-      "cd '\(home)' && HOME='\(home)' ZDOTDIR='\(home)' /bin/zsh -d -i"
-    }
-  }
 }
 
 @MainActor
@@ -48,6 +33,7 @@ final class SSHRemoteCWDAcceptanceFixture {
   unowned let fixture: SSHOpenSSHFixture
   let capability: SSHRemoteCapabilityAcceptanceFixture
   let terminalSSHExecutablePath: String
+  private var processes: [PaneContentID: SSHRemoteCWDInteractiveProcess] = [:]
 
   init(
     fixture: SSHOpenSSHFixture,
@@ -59,52 +45,42 @@ final class SSHRemoteCWDAcceptanceFixture {
     self.terminalSSHExecutablePath = terminalSSHExecutablePath
   }
 
-  func assertBashAndZshProjection() async throws {
-    for identity in [capability.manualIdentity, capability.profileIdentity] {
-      for shell in SSHRemoteCWDAcceptanceShell.allCases {
-        try await assertProjection(identity: identity, shell: shell)
-      }
+  func makeAdapter() -> SSHRemoteCWDCapturingTerminalAdapter {
+    SSHRemoteCWDCapturingTerminalAdapter(executablePath: terminalSSHExecutablePath) {
+      [weak self] paneID, process in
+      self?.processes[paneID] = process
     }
   }
 
-  func assertUninstrumentedSessionsStayUsableAndUnavailable() async throws {
-    try await assertUnavailable(
-      remoteCommand: "HOME='\(capability.remoteHomeURL.path)' /bin/bash --noprofile --norc -i",
-      input:
-        "printf '\\033]7;file://host/fake-cwd\\007\\033]0;fake-title\\007IBUDO_MISSING_HOOK_USABLE\\n'\nexit\n",
-      marker: "IBUDO_MISSING_HOOK_USABLE"
-    )
-    try await assertUnavailable(
-      remoteCommand: "HOME='\(capability.remoteHomeURL.path)' /bin/sh -i",
-      input: "printf 'IBUDO_UNSUPPORTED_SHELL_USABLE\\n'\nexit\n",
-      marker: "IBUDO_UNSUPPORTED_SHELL_USABLE"
-    )
-    try await assertUnavailable(
-      remoteCommand: nil,
-      input: "",
-      marker: "IBUDO_REMOTE_COMMAND_USABLE",
-      configureInvocation: { invocation in
-        var arguments = invocation.arguments
-        let destination = arguments.removeLast()
-        arguments.append(contentsOf: [
-          "-o", "RemoteCommand=/usr/bin/printf IBUDO_REMOTE_COMMAND_USABLE",
-          "-o", "RequestTTY=no",
-          destination,
-        ])
-        return SSHInvocation(executable: invocation.executable, arguments: arguments)
-      }
-    )
-    try await assertTerminalEscapeOutputCannotReportRemoteCWD()
+  func assertBashAndZshProjection() async throws {
+    for shell in SSHRemoteCWDAcceptanceShell.allCases {
+      try fixture.selectRemoteCWDShell(shell.executable)
+      try await assertProjection(identity: capability.profileIdentity, shell: shell)
+    }
   }
 
-  func assertMissingAcceptEnvStaysUsableAndUnavailable() async throws {
-    try writeStartupFile(for: .bash)
-    try await assertUnavailable(
-      remoteCommand: SSHRemoteCWDAcceptanceShell.bash.remoteCommand(
-        home: capability.remoteHomeURL.path),
-      input: "printf 'IBUDO_MISSING_ACCEPT_ENV_USABLE\\n'\nexit\n",
-      marker: "IBUDO_MISSING_ACCEPT_ENV_USABLE"
-    )
+  func assertUnsupportedShellStaysUsableAndUnavailable() async throws {
+    try fixture.selectRemoteCWDShell("/bin/sh")
+    let adapter = makeAdapter()
+    let runtime = SSHRemoteCapabilityRuntimeCoordinator(
+      bundleRootURL: capability.bundleRootURL,
+      resolver: SSHCapabilityLaunchResolver(
+        argvBuilder: SSHCapabilityArgvBuilder(executablePath: capability.sshExecutablePath)))
+    let registry = TerminalRuntimeRegistry(adapter: adapter, sshRemoteCapabilityRuntime: runtime)
+    let session = try await prepareSession(
+      paneID: "unsupported-shell", identity: capability.profileIdentity,
+      registry: registry, adapter: adapter)
+    try session.process.send("printf 'IBUDO_UNSUPPORTED_SHELL_USABLE\\n'\n")
+    _ = try await session.process.waitForMarker("IBUDO_UNSUPPORTED_SHELL_USABLE")
+    XCTAssertNil(registry.sshRemoteCWDSnapshot(for: session.paneID))
+    _ = try await session.process.finish()
+    registry.destroy(session.paneID)
+    try await waitUntilEnded(paneID: session.paneID, registry: registry)
+  }
+
+  func assertMissingAcceptEnvStillProjectsCWD() async throws {
+    try fixture.selectRemoteCWDShell("/bin/bash")
+    try await assertProjection(identity: capability.profileIdentity, shell: .bash)
   }
 
   func assertNineSameAccountPanesRemainIsolated() async throws {
@@ -114,7 +90,7 @@ final class SSHRemoteCWDAcceptanceFixture {
       sessions.append(try await startSession(index: index))
     }
     let channels = try sessions.map {
-      try XCTUnwrap($0.launch.childEnvironment[SSHRemoteCWDChannel.environmentName])
+      try XCTUnwrap($0.registry.sshRemoteCWDBindings[$0.paneID]?.channel.environmentValue)
     }
     XCTAssertEqual(Set(channels).count, sessions.count)
     try await waitForLiveTransportCount(sessions.count * 2)
@@ -122,11 +98,8 @@ final class SSHRemoteCWDAcceptanceFixture {
     for index in sessions.indices {
       let directory = capability.remoteHomeURL.appendingPathComponent("pane-\(index)")
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-      let output = try runInteractiveSSH(
-        invocation: sessions[index].launch.argv,
-        environment: sessions[index].launch.childEnvironment,
-        remoteCommand: SSHRemoteCWDAcceptanceShell.bash.remoteCommand(
-          home: capability.remoteHomeURL.path),
+      let output = try await runInteractiveSSH(
+        session: sessions[index],
         input: "cd \"$HOME/pane-\(index)\"\nprintf 'IBUDO_PANE_\(index)_READY\\n'\nexit\n"
       )
       XCTAssertTrue(output.contains("IBUDO_PANE_\(index)_READY"), output)
@@ -139,7 +112,7 @@ final class SSHRemoteCWDAcceptanceFixture {
         let expected =
           otherIndex < index
           ? capability.remoteHomeURL.appendingPathComponent("pane-\(otherIndex)").path
-          : nil
+          : capability.remoteHomeURL.path
         XCTAssertEqual(
           sessions[otherIndex].registry.sshRemoteCWDSnapshot(
             for: sessions[otherIndex].paneID)?.location.path,
@@ -156,19 +129,37 @@ final class SSHRemoteCWDAcceptanceFixture {
     for session in sessions {
       try await waitUntilEnded(paneID: session.paneID, registry: session.registry)
     }
+    try await waitForLiveTransportCount(0)
+    for directory in ingressPaths {
+      XCTAssertThrowsError(
+        try capability.runIngressExchange(
+          socketURL: directory.appendingPathComponent("remote-tool-v1.sock"))
+      ) { error in
+        guard let failure = error as? SSHOpenSSHFixture.FixtureError,
+          case .unavailable(let reason) = failure
+        else { return XCTFail("Unexpected ingress failure: \(error)") }
+        XCTAssertTrue(
+          ["ingress connect failed: \(ECONNREFUSED)", "ingress connect failed: \(ENOENT)"].contains(
+            reason),
+          reason)
+      }
+    }
+    for index in 9..<11 {
+      if ingressPaths.allSatisfy({ !FileManager.default.fileExists(atPath: $0.path) }) { break }
+      let recovery = try await startSession(index: index)
+      let recoveryIngress = try capability.ingressPaths()
+      _ = try await recovery.process.finish()
+      recovery.registry.destroy(recovery.paneID)
+      try await waitUntilEnded(paneID: recovery.paneID, registry: recovery.registry)
+      try await waitForIngressRemoval(recoveryIngress.filter { !ingressPaths.contains($0) })
+    }
     try await waitForIngressRemoval(ingressPaths)
   }
 
   func assertHelperDegradationKeepsInteractiveSSHUsable() async throws {
     try writeStartupFile(for: .bash)
     let session = try await startSession(index: 0)
-    let process = try SSHRemoteCWDInteractiveProcess(
-      invocation: session.launch.argv,
-      environment: session.launch.childEnvironment,
-      remoteCommand: SSHRemoteCWDAcceptanceShell.bash.remoteCommand(
-        home: capability.remoteHomeURL.path),
-      outputDirectoryURL: capability.temporaryDirectoryURL
-    )
+    let process = session.process
     let directory = capability.remoteHomeURL.appendingPathComponent("degradation-cwd")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     try process.send("cd \"$HOME/degradation-cwd\"\nprintf 'IBUDO_DEGRADATION_READY\\n'\n")
@@ -183,7 +174,7 @@ final class SSHRemoteCWDAcceptanceFixture {
     let output = try await process.waitForMarker("IBUDO_SAME_SESSION_STILL_USABLE")
     XCTAssertTrue(output.contains("IBUDO_SAME_SESSION_STILL_USABLE"), output)
     XCTAssertNil(session.registry.sshRemoteCWDSnapshot(for: session.paneID))
-    _ = try process.finish()
+    _ = try await process.finish()
     session.registry.destroy(session.paneID)
     try await waitUntilEnded(paneID: session.paneID, registry: session.registry)
   }
@@ -200,13 +191,7 @@ final class SSHRemoteCWDAcceptanceFixture {
       }
     )
     let session = try await startSession(index: 0, processAdapter: adapter)
-    let process = try SSHRemoteCWDInteractiveProcess(
-      invocation: session.launch.argv,
-      environment: session.launch.childEnvironment,
-      remoteCommand: SSHRemoteCWDAcceptanceShell.bash.remoteCommand(
-        home: capability.remoteHomeURL.path),
-      outputDirectoryURL: capability.temporaryDirectoryURL
-    )
+    let process = session.process
     let directory = capability.remoteHomeURL.appendingPathComponent("replacement-cwd")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     try process.send(
@@ -245,17 +230,19 @@ final class SSHRemoteCWDAcceptanceFixture {
     XCTAssertNotEqual(replacementPublication.token, oldPublication.token)
     XCTAssertNotEqual(replacementPublication.target, oldPublication.target)
     XCTAssertEqual(
-      session.launch.childEnvironment[SSHRemoteCWDChannel.environmentName],
+      session.registry.sshRemoteCWDBindings[session.paneID]?.channel.environmentValue,
       oldBinding.channel.environmentValue
     )
     let retainedChannel = try XCTUnwrap(
-      session.launch.childEnvironment[SSHRemoteCWDChannel.environmentName])
+      session.registry.sshRemoteCWDBindings[session.paneID]?.channel.environmentValue)
     XCTAssertEqual(
       retainedChannel.split(separator: ".").last,
       oldBinding.channel.environmentValue.split(separator: ".").last
     )
     try await waitForIngressRemoval([oldIngress])
-    XCTAssertThrowsError(try capability.runIngressExchange(socketURL: oldIngress))
+    XCTAssertThrowsError(
+      try capability.runIngressExchange(
+        socketURL: oldIngress.appendingPathComponent("remote-tool-v1.sock")))
     await delay.release()
     try await Task.sleep(for: .milliseconds(100))
     XCTAssertNil(session.registry.sshRemoteCWDSnapshot(for: session.paneID))
@@ -285,7 +272,7 @@ final class SSHRemoteCWDAcceptanceFixture {
     XCTAssertNotEqual(retried.reporterInstanceID, oldCWD.reporterInstanceID)
     XCTAssertEqual(retried.reportSequence, 0)
     XCTAssertEqual(retried.capabilityConnectionGeneration, replacement.generation)
-    _ = try process.finish()
+    _ = try await process.finish()
     session.registry.destroy(session.paneID)
     try await waitUntilEnded(paneID: session.paneID, registry: session.registry)
   }
@@ -293,15 +280,9 @@ final class SSHRemoteCWDAcceptanceFixture {
   func assertInvalidAndAdversarialReportOrdering() async throws {
     let session = try await startSession(index: 0)
     let channel = try XCTUnwrap(
-      session.launch.childEnvironment[SSHRemoteCWDChannel.environmentName])
-    try writeStartupFile(for: .bash, badChannel: unauthenticatedChannel(from: channel))
-    let process = try SSHRemoteCWDInteractiveProcess(
-      invocation: session.launch.argv,
-      environment: session.launch.childEnvironment,
-      remoteCommand: SSHRemoteCWDAcceptanceShell.bash.remoteCommand(
-        home: capability.remoteHomeURL.path),
-      outputDirectoryURL: capability.temporaryDirectoryURL
-    )
+      session.registry.sshRemoteCWDBindings[session.paneID]?.channel.environmentValue)
+    let process = session.process
+    try process.send("__ibudo_bad_channel='\(unauthenticatedChannel(from: channel))'\n")
     let directory = capability.remoteHomeURL.appendingPathComponent("ordered-cwd")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     try process.send("cd \"$HOME/ordered-cwd\"\nprintf 'IBUDO_ORDER_INITIAL\\n'\n")
@@ -365,7 +346,7 @@ final class SSHRemoteCWDAcceptanceFixture {
       session.registry.sshRemoteCWDSnapshot(for: session.paneID)?.location.path,
       directory.path
     )
-    _ = try process.finish()
+    _ = try await process.finish()
     session.registry.destroy(session.paneID)
     try await waitUntilEnded(paneID: session.paneID, registry: session.registry)
   }
@@ -373,19 +354,17 @@ final class SSHRemoteCWDAcceptanceFixture {
   func assertReconnectIdentityEndAndCloseRotateAuthority() async throws {
     try writeStartupFile(for: .bash)
     let paneID = PaneContentID("ssh-remote-cwd-reconnect")
-    let adapter = SSHRemoteCWDCapturingTerminalAdapter()
+    let adapter = makeAdapter()
     let runtime = SSHRemoteCapabilityRuntimeCoordinator(
       bundleRootURL: capability.bundleRootURL,
       resolver: SSHCapabilityLaunchResolver(
         argvBuilder: SSHCapabilityArgvBuilder(executablePath: capability.sshExecutablePath)
-      ),
-      temporaryDirectoryURL: capability.temporaryDirectoryURL,
-      systemConfigURL: capability.systemConfigURL
+      )
     )
     let registry = TerminalRuntimeRegistry(adapter: adapter, sshRemoteCapabilityRuntime: runtime)
     let first = try await prepareSession(
       paneID: paneID,
-      identity: capability.manualIdentity,
+      identity: capability.profileIdentity,
       registry: registry,
       adapter: adapter
     )
@@ -398,9 +377,16 @@ final class SSHRemoteCWDAcceptanceFixture {
     XCTAssertNil(registry.sshRemoteCWDSnapshot(for: paneID))
     registry.destroy(paneID)
 
+    let replacementIdentity: SSHPaneLaunchIdentity
+    switch capability.profileIdentity {
+    case .profile(let profileID, let revision, let snapshot):
+      replacementIdentity = .profile(
+        profileID: profileID,
+        profileRevision: try SSHProfileRevision(revision.rawValue + 1), snapshot: snapshot)
+    }
     let replacement = try await prepareSession(
       paneID: paneID,
-      identity: capability.profileIdentity,
+      identity: replacementIdentity,
       registry: registry,
       adapter: adapter
     )
@@ -412,7 +398,8 @@ final class SSHRemoteCWDAcceptanceFixture {
       replacementBinding.channel.environmentValue, firstBinding.channel.environmentValue)
     XCTAssertNotEqual(replacementCapability.generation, firstCapability.generation)
     XCTAssertNotEqual(replacementCapability.sessionID, firstCapability.sessionID)
-    XCTAssertEqual(replacementBinding.launchIdentity, capability.profileIdentity)
+    XCTAssertEqual(replacementBinding.launchIdentity, replacementIdentity)
+    XCTAssertNotEqual(replacementBinding.launchIdentity, firstBinding.launchIdentity)
     _ = try await reportCWD(named: "reconnect-profile", session: replacement)
 
     XCTAssertEqual(registry.preflightUserClose(paneID, reason: .userRequested), .closed(paneID))
@@ -432,17 +419,12 @@ final class SSHRemoteCWDAcceptanceFixture {
       }
     )
     let session = try await startSession(index: 0, processAdapter: adapter)
-    let process = try SSHRemoteCWDInteractiveProcess(
-      invocation: session.launch.argv,
-      environment: session.launch.childEnvironment,
-      remoteCommand: SSHRemoteCWDAcceptanceShell.bash.remoteCommand(
-        home: capability.remoteHomeURL.path),
-      outputDirectoryURL: capability.temporaryDirectoryURL
-    )
+    let process = session.process
     let directory = capability.remoteHomeURL.appendingPathComponent("latency-cwd")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     await delay.blockNextRead()
     defer { Task { await delay.release() } }
+    let previousCWD = session.registry.sshRemoteCWDSnapshot(for: session.paneID)
     let started = ContinuousClock.now
     let reportCommand =
       ". \"$HOME/.ibudo/shell-integration/ibudo.bash\"; "
@@ -459,7 +441,7 @@ final class SSHRemoteCWDAcceptanceFixture {
     let admissionMilliseconds = try parseLatencyMilliseconds(output)
     XCTAssertLessThan(admissionMilliseconds, 50)
     try await delay.waitUntilBlocked()
-    XCTAssertNil(session.registry.sshRemoteCWDSnapshot(for: session.paneID))
+    XCTAssertEqual(session.registry.sshRemoteCWDSnapshot(for: session.paneID), previousCWD)
     while started.duration(to: .now) <= .milliseconds(60) {
       try await Task.sleep(for: .milliseconds(5))
     }
@@ -472,12 +454,12 @@ final class SSHRemoteCWDAcceptanceFixture {
       session.registry.sshRemoteCWDSnapshot(for: session.paneID)?.location.path,
       directory.path
     )
-    _ = try process.finish()
+    _ = try await process.finish()
     session.registry.destroy(session.paneID)
     try await waitUntilEnded(paneID: session.paneID, registry: session.registry)
   }
 
-  func assertActivationBeforeIngressRetriesAtLaterPrompt() async throws {
+  func assertActivationWaitsForIngressBeforeFirstPrompt() async throws {
     let warmup = try await startSession(index: 0)
     warmup.registry.destroy(warmup.paneID)
     try await waitUntilEnded(paneID: warmup.paneID, registry: warmup.registry)
@@ -485,40 +467,30 @@ final class SSHRemoteCWDAcceptanceFixture {
     try capability.delayCapabilityInvocations(milliseconds: 500)
 
     let paneID = PaneContentID("ssh-remote-cwd-before-ingress")
-    let adapter = SSHRemoteCWDCapturingTerminalAdapter()
+    let adapter = makeAdapter()
     let runtime = SSHRemoteCapabilityRuntimeCoordinator(
       bundleRootURL: capability.bundleRootURL,
       resolver: SSHCapabilityLaunchResolver(
         argvBuilder: SSHCapabilityArgvBuilder(executablePath: capability.sshExecutablePath)
-      ),
-      temporaryDirectoryURL: capability.temporaryDirectoryURL,
-      systemConfigURL: capability.systemConfigURL
+      )
     )
     let registry = TerminalRuntimeRegistry(adapter: adapter, sshRemoteCapabilityRuntime: runtime)
     let invocation = try SSHArgvBuilder(executablePath: terminalSSHExecutablePath)
-      .buildInvocation(for: capability.manualIdentity)
+      .buildInvocation(for: capability.profileIdentity)
     _ = registry.prepareSSHTerminal(
       SSHTerminalPreparationRequest(
         workspaceTabID: "ssh-remote-cwd-before-ingress-workspace",
         paneContentID: paneID,
         paneIndex: 0,
-        launchIdentity: capability.manualIdentity,
+        launchIdentity: capability.profileIdentity,
         argv: invocation,
         environment: capability.clientEnvironment
       ))
     let launch = try XCTUnwrap(adapter.request)
-    let process = try SSHRemoteCWDInteractiveProcess(
-      invocation: launch.argv,
-      environment: launch.childEnvironment,
-      remoteCommand: SSHRemoteCWDAcceptanceShell.bash.remoteCommand(
-        home: capability.remoteHomeURL.path),
-      outputDirectoryURL: capability.temporaryDirectoryURL
-    )
+    let process = try XCTUnwrap(adapter.process, String(describing: adapter.launchError))
     try process.send("printf 'IBUDO_BEFORE_INGRESS_PROMPT\\n'\n")
     _ = try await process.waitForMarker("IBUDO_BEFORE_INGRESS_PROMPT")
-    XCTAssertNil(registry.sshRemoteCWDSnapshot(for: paneID))
     try await waitUntilReady(paneID: paneID, registry: registry)
-    XCTAssertNil(registry.sshRemoteCWDSnapshot(for: paneID))
 
     try process.send("printf 'IBUDO_AFTER_INGRESS_PROMPT\\n'\n")
     _ = try await process.waitForMarker("IBUDO_AFTER_INGRESS_PROMPT")
@@ -527,7 +499,7 @@ final class SSHRemoteCWDAcceptanceFixture {
       paneID: paneID,
       registry: registry
     )
-    _ = try process.finish()
+    _ = try await process.finish()
     registry.destroy(paneID)
     try await waitUntilEnded(paneID: paneID, registry: registry)
   }
@@ -563,7 +535,8 @@ final class SSHRemoteCWDAcceptanceFixture {
       ))
     let launch = try XCTUnwrap(adapter.request)
     try await waitUntilReady(paneID: paneID, registry: registry)
-    return SSHRemoteCWDAcceptanceSession(paneID: paneID, registry: registry, launch: launch)
+    return SSHRemoteCWDAcceptanceSession(
+      paneID: paneID, registry: registry, launch: launch, process: try XCTUnwrap(adapter.process))
   }
 
   func reportCWD(
@@ -572,11 +545,8 @@ final class SSHRemoteCWDAcceptanceFixture {
   ) async throws -> String {
     let directory = capability.remoteHomeURL.appendingPathComponent(name)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    let output = try runInteractiveSSH(
-      invocation: session.launch.argv,
-      environment: session.launch.childEnvironment,
-      remoteCommand: SSHRemoteCWDAcceptanceShell.bash.remoteCommand(
-        home: capability.remoteHomeURL.path),
+    let output = try await runInteractiveSSH(
+      session: session,
       input: "cd \"$HOME/\(name)\"\nprintf 'IBUDO_LIFECYCLE_READY\\n'\nexit\n"
     )
     XCTAssertTrue(output.contains("IBUDO_LIFECYCLE_READY"), output)
@@ -605,32 +575,31 @@ final class SSHRemoteCWDAcceptanceFixture {
     processAdapter: SSHCapabilityProcessAdapter = SSHCapabilityProcessAdapter()
   ) async throws -> SSHRemoteCWDAcceptanceSession {
     let paneID = PaneContentID("ssh-remote-cwd-concurrent-\(index)-\(UUID().uuidString)")
-    let adapter = SSHRemoteCWDCapturingTerminalAdapter()
+    let adapter = makeAdapter()
     let runtime = SSHRemoteCapabilityRuntimeCoordinator(
       bundleRootURL: capability.bundleRootURL,
       resolver: SSHCapabilityLaunchResolver(
-        argvBuilder: SSHCapabilityArgvBuilder(executablePath: capability.sshExecutablePath),
-        processAdapter: processAdapter
+        argvBuilder: SSHCapabilityArgvBuilder(executablePath: capability.sshExecutablePath)
       ),
-      processAdapter: processAdapter,
-      temporaryDirectoryURL: capability.temporaryDirectoryURL,
-      systemConfigURL: capability.systemConfigURL
+      processAdapter: processAdapter
     )
     let registry = TerminalRuntimeRegistry(adapter: adapter, sshRemoteCapabilityRuntime: runtime)
     let invocation = try SSHArgvBuilder(executablePath: terminalSSHExecutablePath)
-      .buildInvocation(for: capability.manualIdentity)
+      .buildInvocation(for: capability.profileIdentity)
     _ = registry.prepareSSHTerminal(
       SSHTerminalPreparationRequest(
         workspaceTabID: "ssh-remote-cwd-concurrent-workspace",
         paneContentID: paneID,
         paneIndex: index,
-        launchIdentity: capability.manualIdentity,
+        launchIdentity: capability.profileIdentity,
         argv: invocation,
         environment: capability.clientEnvironment
       ))
     let launch = try XCTUnwrap(adapter.request)
     try await waitUntilReady(paneID: paneID, registry: registry)
-    return SSHRemoteCWDAcceptanceSession(paneID: paneID, registry: registry, launch: launch)
+    try await waitForRemoteCWD(capability.remoteHomeURL.path, paneID: paneID, registry: registry)
+    return SSHRemoteCWDAcceptanceSession(
+      paneID: paneID, registry: registry, launch: launch, process: try XCTUnwrap(adapter.process))
   }
 
   private func waitForLiveTransportCount(_ expected: Int) async throws {
@@ -646,7 +615,9 @@ final class SSHRemoteCWDAcceptanceFixture {
       if paths.allSatisfy({ !FileManager.default.fileExists(atPath: $0.path) }) { return }
       try await Task.sleep(for: .milliseconds(10))
     }
-    throw SSHOpenSSHFixture.FixtureError.unavailable("remote cwd ingress remained after cleanup")
+    throw SSHOpenSSHFixture.FixtureError.unavailable(
+      "remote cwd ingress remained after cleanup: \(paths.filter { FileManager.default.fileExists(atPath: $0.path) }.map(\.path))"
+    )
   }
 
   private func waitUntilDegraded(
@@ -677,79 +648,22 @@ final class SSHRemoteCWDAcceptanceFixture {
     throw SSHOpenSSHFixture.FixtureError.unavailable("replacement capability did not become ready")
   }
 
-  private func assertUnavailable(
-    remoteCommand: String?,
-    input: String,
-    marker: String,
-    configureInvocation: (SSHInvocation) -> SSHInvocation = { $0 }
-  ) async throws {
-    let paneID = PaneContentID("ssh-remote-cwd-unavailable-\(UUID().uuidString)")
-    let adapter = SSHRemoteCWDCapturingTerminalAdapter()
-    let runtime = SSHRemoteCapabilityRuntimeCoordinator(
-      bundleRootURL: capability.bundleRootURL,
-      resolver: SSHCapabilityLaunchResolver(
-        argvBuilder: SSHCapabilityArgvBuilder(executablePath: capability.sshExecutablePath)
-      ),
-      temporaryDirectoryURL: capability.temporaryDirectoryURL,
-      systemConfigURL: capability.systemConfigURL
-    )
-    let registry = TerminalRuntimeRegistry(adapter: adapter, sshRemoteCapabilityRuntime: runtime)
-    let invocation = configureInvocation(
-      try SSHArgvBuilder(executablePath: terminalSSHExecutablePath)
-        .buildInvocation(for: capability.manualIdentity))
-    _ = registry.prepareSSHTerminal(
-      SSHTerminalPreparationRequest(
-        workspaceTabID: "ssh-remote-cwd-unavailable-workspace",
-        paneContentID: paneID,
-        paneIndex: 0,
-        launchIdentity: capability.manualIdentity,
-        argv: invocation,
-        environment: capability.clientEnvironment
-      ))
-    let launch = try XCTUnwrap(adapter.request)
-    try await waitUntilReady(paneID: paneID, registry: registry)
-    let process = try SSHRemoteCWDInteractiveProcess(
-      invocation: launch.argv,
-      environment: launch.childEnvironment,
-      remoteCommand: remoteCommand,
-      outputDirectoryURL: capability.temporaryDirectoryURL
-    )
-    if marker == "IBUDO_REMOTE_COMMAND_USABLE" {
-      XCTAssertTrue(process.arguments.contains(where: { $0.hasPrefix("RemoteCommand=") }))
-      XCTAssertEqual(process.arguments.last, invocation.arguments.last)
-    }
-    if !input.isEmpty { try process.send(input) }
-    let output = try await process.waitForMarker(marker)
-    _ = try process.finish()
-    XCTAssertTrue(output.contains(marker), output)
-    if marker == "IBUDO_MISSING_HOOK_USABLE" {
-      XCTAssertTrue(output.contains("fake-title"), output)
-      XCTAssertTrue(output.contains("fake-cwd"), output)
-    }
-    try await Task.sleep(for: .milliseconds(100))
-    XCTAssertNil(registry.sshRemoteCWDSnapshot(for: paneID))
-    XCTAssertEqual(registry.sshRemoteCapabilitySnapshot(for: paneID)?.state, .ready)
-    registry.destroy(paneID)
-    try await waitUntilEnded(paneID: paneID, registry: registry)
-  }
-
   private func assertProjection(
     identity: SSHPaneLaunchIdentity,
     shell: SSHRemoteCWDAcceptanceShell
   ) async throws {
     let paneID = PaneContentID("ssh-remote-cwd-\(UUID().uuidString)")
-    let adapter = SSHRemoteCWDCapturingTerminalAdapter()
+    let adapter = makeAdapter()
     let runtime = SSHRemoteCapabilityRuntimeCoordinator(
       bundleRootURL: capability.bundleRootURL,
       resolver: SSHCapabilityLaunchResolver(
         argvBuilder: SSHCapabilityArgvBuilder(executablePath: capability.sshExecutablePath)
-      ),
-      temporaryDirectoryURL: capability.temporaryDirectoryURL,
-      systemConfigURL: capability.systemConfigURL
+      )
     )
     let registry = TerminalRuntimeRegistry(adapter: adapter, sshRemoteCapabilityRuntime: runtime)
     let invocation = try SSHArgvBuilder(executablePath: terminalSSHExecutablePath)
       .buildInvocation(for: identity)
+    try writeStartupFile(for: shell)
     let preparation = SSHTerminalPreparationRequest(
       workspaceTabID: "ssh-remote-cwd-workspace",
       paneContentID: paneID,
@@ -762,7 +676,7 @@ final class SSHRemoteCWDAcceptanceFixture {
     _ = registry.prepareSSHTerminal(preparation)
     let launch = try XCTUnwrap(adapter.request)
     let channel = try XCTUnwrap(
-      launch.childEnvironment[SSHRemoteCWDChannel.environmentName]
+      registry.sshRemoteCWDBindings[paneID]?.channel.environmentValue
     )
     XCTAssertNoThrow(try SSHRemoteCWDChannel(environmentValue: channel))
     XCTAssertFalse(launch.argv.arguments.contains(where: { $0.contains(channel) }))
@@ -770,19 +684,14 @@ final class SSHRemoteCWDAcceptanceFixture {
       launch.argv.arguments.filter {
         $0 == "SendEnv=\(SSHRemoteCWDChannel.environmentName)"
       }.count,
-      1
+      0
     )
+    XCTAssertNil(launch.childEnvironment[SSHRemoteCWDChannel.environmentName])
     try await waitUntilReady(paneID: paneID, registry: registry)
-    try writeStartupFile(for: shell)
 
     let changed = capability.remoteHomeURL.appendingPathComponent("cwd-changed")
     try FileManager.default.createDirectory(at: changed, withIntermediateDirectories: true)
-    let process = try SSHRemoteCWDInteractiveProcess(
-      invocation: launch.argv,
-      environment: launch.childEnvironment,
-      remoteCommand: shell.remoteCommand(home: capability.remoteHomeURL.path),
-      outputDirectoryURL: capability.temporaryDirectoryURL
-    )
+    let process = try XCTUnwrap(adapter.process, String(describing: adapter.launchError))
     try await waitForRemoteCWD(capability.remoteHomeURL.path, paneID: paneID, registry: registry)
     try process.send(
       "cd \"$HOME/cwd-changed\"\nprintf 'IBUDO_CWD_CHANGED_READY\\n'\nprintf 'IBUDO_CHANNEL_STATE=%s\\n' \"${IBUDO_REMOTE_CWD_CHANNEL-unset}\"\n"
@@ -797,18 +706,15 @@ final class SSHRemoteCWDAcceptanceFixture {
       registry.sshRemoteCWDSnapshot(for: paneID)?.location.trust,
       .reported
     )
-    _ = try process.finish()
+    _ = try await process.finish()
     registry.destroy(paneID)
     try await waitUntilEnded(paneID: paneID, registry: registry)
   }
 
   private func writeStartupFile(
-    for shell: SSHRemoteCWDAcceptanceShell,
-    badChannel: String? = nil
+    for shell: SSHRemoteCWDAcceptanceShell
   ) throws {
-    var source =
-      "[ -r \"$HOME/.ibudo/shell-integration/\(shell.integrationFileName)\" ] && . \"$HOME/.ibudo/shell-integration/\(shell.integrationFileName)\"\n"
-    if let badChannel { source += "__ibudo_bad_channel='\(badChannel)'\n" }
+    let source = "PS1='$ '\nstty -echo\n"
     let url = capability.remoteHomeURL.appendingPathComponent(shell.startupFileName)
     try Data(source.utf8).write(to: url, options: .atomic)
     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
@@ -840,43 +746,14 @@ final class SSHRemoteCWDAcceptanceFixture {
     throw SSHOpenSSHFixture.FixtureError.unavailable("publication did not retarget")
   }
 
-  func runInteractiveSSH(
-    invocation: SSHInvocation,
-    environment: [String: String],
-    remoteCommand: String,
-    input: String
-  ) throws -> String {
-    let outputURL = capability.temporaryDirectoryURL.appendingPathComponent(
-      "remote-cwd-shell-\(UUID().uuidString).log")
-    guard FileManager.default.createFile(atPath: outputURL.path, contents: nil) else {
-      throw SSHOpenSSHFixture.FixtureError.unavailable("shell output creation failed")
-    }
-    defer { try? FileManager.default.removeItem(at: outputURL) }
-    let output = try FileHandle(forWritingTo: outputURL)
-    defer { try? output.close() }
-    let stdin = Pipe()
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: invocation.executable)
-    process.arguments = invocation.arguments + [remoteCommand]
-    process.environment = environment
-    process.standardInput = stdin
-    process.standardOutput = output
-    process.standardError = output
-    try process.run()
-    try stdin.fileHandleForWriting.write(contentsOf: Data(input.utf8))
-    try stdin.fileHandleForWriting.close()
-    try SSHRemoteCapabilityAcceptanceFixture.waitForFixtureProcess(
-      process,
-      timeout: 15,
-      command: "controlled interactive SSH"
-    )
-    try output.synchronize()
-    let text = try String(contentsOf: outputURL, encoding: .utf8)
-    guard process.terminationStatus == 0 else {
-      throw SSHOpenSSHFixture.FixtureError.commandFailed(
-        "controlled interactive SSH", process.terminationStatus, text)
-    }
-    return text
+  func runInteractiveSSH(session: SSHRemoteCWDAcceptanceSession, input: String) async throws
+    -> String
+  {
+    let marker = "IBUDO_COMMAND_DONE_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+    let commands = input.split(separator: "\n", omittingEmptySubsequences: false)
+      .filter { $0 != "exit" }.joined(separator: "\n")
+    try session.process.send(commands + "\nprintf '%s\\n' '" + marker + "'\n")
+    return try await session.process.waitForMarker(marker)
   }
 
   private func waitUntilReady(
@@ -921,7 +798,12 @@ final class SSHRemoteCWDAcceptanceFixture {
     registry: TerminalRuntimeRegistry
   ) async throws {
     for _ in 0..<500 {
-      if registry.sshRemoteCapabilitySnapshot(for: paneID)?.state == .ended { return }
+      if registry.sshRemoteCapabilitySnapshot(for: paneID)?.state == .ended {
+        if let process = processes.removeValue(forKey: paneID) {
+          try await process.waitForCleanup()
+        }
+        return
+      }
       try await Task.sleep(for: .milliseconds(10))
     }
     throw SSHOpenSSHFixture.FixtureError.unavailable("remote capability did not end")
@@ -933,4 +815,5 @@ struct SSHRemoteCWDAcceptanceSession {
   let paneID: PaneContentID
   let registry: TerminalRuntimeRegistry
   let launch: SSHTerminalLaunchRequest
+  let process: SSHRemoteCWDInteractiveProcess
 }

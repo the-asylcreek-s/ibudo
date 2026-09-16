@@ -473,6 +473,7 @@ targets:
           - ChipSearchFieldTests.swift
           - GitHubCreatePullRequestKeyboardTests.swift
           - GitFoundationProcessExecutorEnvironmentTests.swift
+          - LocalControlSSHProfileDispatchTests.swift
           - LocalControlEndpointTests.swift
           - LocalControlEndpointTests+ActionRouting.swift
           - LocalControlEndpointTests+EndpointContracts.swift
@@ -488,7 +489,6 @@ targets:
           - GitPanelRemotePickerStateTests.swift
           - GitPanelRemoteSyncHostedTests.swift
           - GitPanelRemoteSyncTests.swift
-          - SSHRemoteCWDSetupGuideTests.swift
           - SSHRemoteCapabilityRuntimeIntegrationTests.swift
           - GitPanelBranchPickerTests.swift
           - GitBranchInputHostedAppTests.swift
@@ -603,7 +603,6 @@ targets:
           - SSHProfilesPrivacyAcceptanceTests.swift
           - SSHProfilesPrivacyAcceptanceSentinels.swift
           - SSHOpenSSHAcceptanceTests.swift
-          - SSHRemoteCapabilityConfigRaceOpenSSHAcceptanceTests.swift
           - SSHRemoteCapabilityOpenSSHAcceptanceTests.swift
           - SSHRemoteCapabilityRegistryOpenSSHAcceptanceTests.swift
           - SSHRemoteCWDOpenSSHAcceptanceTests.swift
@@ -740,6 +739,7 @@ targets:
       - IbudoTests/GitPanelViewTests+HistoryStash.swift
       - IbudoTests/GitPanelViewTests+GitHub.swift
       - IbudoTests/GitFoundationProcessExecutorEnvironmentTests.swift
+      - IbudoTests/LocalControlSSHProfileDispatchTests.swift
       - IbudoTests/LocalControlEndpointTests.swift
       - IbudoTests/LocalControlEndpointTests+ActionRouting.swift
       - IbudoTests/LocalControlEndpointTests+EndpointContracts.swift
@@ -858,7 +858,6 @@ targets:
       - IbudoTests/SSH09RuntimeIntegrationTests.swift
       - IbudoTests/SSHRemoteCapabilityRuntimeIntegrationTests.swift
       - IbudoTests/StatusBarTests.swift
-      - IbudoTests/SSHRemoteCWDSetupGuideTests.swift
       - IbudoTests/SSHRemoteCWDCompositionBindingTests.swift
       - IbudoTests/SSHRemoteCWDRuntimeIntegrationTests.swift
       - IbudoTests/RemoteToolTraceRecordingTests.swift
@@ -977,7 +976,6 @@ targets:
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TestSupport/SessionRestoreFixture.swift
       - IbudoTests/SSHOpenSSHAcceptanceTests.swift
-      - IbudoTests/SSHRemoteCapabilityConfigRaceOpenSSHAcceptanceTests.swift
       - IbudoTests/SSHRemoteCapabilityOpenSSHAcceptanceTests.swift
       - IbudoTests/SSHRemoteCapabilityRegistryOpenSSHAcceptanceTests.swift
       - IbudoTests/SSHRemoteCWDOpenSSHAcceptanceTests.swift

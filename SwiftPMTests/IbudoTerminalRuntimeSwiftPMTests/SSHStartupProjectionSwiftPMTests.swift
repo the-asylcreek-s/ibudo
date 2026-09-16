@@ -89,20 +89,9 @@ struct SSHStartupProjectionSwiftPMTests {
     #expect(registry.sshStartupProgress(for: request.paneContentID) == replacement)
   }
 
-  @Test func manualSSHHasNoStartupProjection() throws {
-    let registry = TerminalRuntimeRegistry(
-      adapter: CWDRecordingTerminalAdapter(),
-      sshRemoteCapabilityRuntime: CWDRecordingCapabilityRuntime())
-    let request = try request(manual: true)
-    _ = registry.prepareSSHTerminal(request)
-    #expect(registry.sshStartupProgress(for: request.paneContentID) == nil)
-  }
-
-  private func request(manual: Bool = false) throws -> SSHTerminalPreparationRequest {
+  private func request() throws -> SSHTerminalPreparationRequest {
     let identity: SSHPaneLaunchIdentity =
-      manual
-      ? .manual(SSHHostIntent(rawHost: "example.com"))
-      : try SSHPaneLaunchIdentity(
+      try SSHPaneLaunchIdentity(
         profile: SSHProfile(
           displayName: "Example", address: "example.com", createdAt: Date(), updatedAt: Date()))
     return SSHTerminalPreparationRequest(

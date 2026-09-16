@@ -2,12 +2,6 @@ import Foundation
 import IbudoCore
 
 extension BuiltInActions {
-  private static let sshNewPanePayloadSchema = ActionPayloadSchema(fields: [
-    "host": ActionPayloadField(.string),
-    "user": ActionPayloadField(.string, required: false),
-    "port": ActionPayloadField(.number, required: false),
-  ])
-
   private static let sshConnectProfilePayloadSchema = ActionPayloadSchema(fields: [
     "profile_id": ActionPayloadField(.string)
   ])
@@ -96,15 +90,6 @@ extension BuiltInActions {
         recordsActivity: true,
         availability: actions.profileActions.availability,
         handler: actions.profileActions.editProfile
-      ),
-      descriptor(
-        id: "ssh.view_remote_cwd_setup_guide",
-        title: "View Remote Cwd Setup Guide",
-        category: .ssh,
-        context: .workspace,
-        payloadSchema: sshProfileIDPayloadSchema,
-        availability: actions.profileActions.availability,
-        handler: actions.profileActions.openRemoteCWDSetupGuide
       ),
       descriptor(
         id: "ssh.update_profile",
@@ -210,14 +195,6 @@ extension BuiltInActions {
         handler: { request, context, _ in actions.importOpenSSHConfig(request, context) }
       ),
       descriptor(
-        id: "ssh.open_new_pane_modal",
-        title: "Open New SSH Pane Modal",
-        category: .ssh,
-        context: .workspaceTab,
-        availability: actions.openNewPaneModalAvailability,
-        handler: { request, context, _ in actions.openNewPaneModal(request, context) }
-      ),
-      descriptor(
         id: "ssh.connect_profile",
         title: "Connect SSH Profile",
         category: .ssh,
@@ -233,16 +210,6 @@ extension BuiltInActions {
           }
         },
         handler: { request, context, _ in actions.connectProfile(request, context) }
-      ),
-      descriptor(
-        id: "ssh.new_pane",
-        title: "New SSH Pane",
-        category: .ssh,
-        context: .workspaceTab,
-        payloadSchema: sshNewPanePayloadSchema,
-        sideEffects: [.mutatesSession],
-        availability: actions.newPaneAvailability,
-        handler: { request, context, _ in actions.newPane(request, context) }
       ),
     ]
   }

@@ -44,7 +44,7 @@ struct RemoteFilePreviewContractSwiftPMTests {
     #expect(
       original.reconnecting(
         sourcePaneContentID: "new",
-        launchIdentity: .manual(.init(rawHost: "other@book")), rootPath: "/") == nil)
+        launchIdentity: .testProfile(address: "other@book"), rootPath: "/") == nil)
   }
 
   @Test func sourceNameSurvivesRestoreWithoutChangingRemoteIdentity() throws {
@@ -68,7 +68,8 @@ struct RemoteFilePreviewContractSwiftPMTests {
   {
     try RemoteFileLocation(
       sourcePaneContentID: source,
-      launchIdentity: .manual(SSHHostIntent(rawHost: "book")), rootPath: "/project", path: path)
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "book"), rootPath: "/project",
+      path: path)
   }
 
   @Test func legacyLocalEncodingRemainsCompatible() throws {

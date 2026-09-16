@@ -50,3 +50,39 @@ enum StorageTestFixture {
     return database
   }
 }
+
+extension SSHPaneLaunchIdentity {
+  static func testProfile(
+    address: String = "prod",
+    username: String? = nil,
+    port: UInt16? = nil
+  ) -> Self {
+    try! Self(
+      profile: SSHProfile(
+        id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
+        displayName: address, address: address, username: username, port: port,
+        createdAt: .distantPast, updatedAt: .distantPast))
+  }
+}
+
+enum SSHProfileActionFixture {
+  static let profiles: [SSHProfile] = ["prod", "first", "second", "127.0.0.1"].enumerated().map {
+    index, address in
+    try! SSHProfile(
+      id: UUID(uuidString: "00000000-0000-0000-0000-00000000000\(index + 1)")!,
+      displayName: address, address: address,
+      username: address == "127.0.0.1" ? "debug-user" : nil,
+      port: address == "127.0.0.1" ? 1 : nil,
+      createdAt: .distantPast, updatedAt: .distantPast)
+  }
+
+  static func read(_ id: UUID) -> SSHProfileReadResult? {
+    profiles.first { $0.id == id }.map(SSHProfileReadResult.valid)
+  }
+
+  static func request(address: String = "prod") -> ActionRequest {
+    let profile = profiles.first { $0.address == address }!
+    return ActionRequest(
+      id: "ssh.connect_profile", payload: ["profile_id": .string(profile.id.uuidString)])
+  }
+}

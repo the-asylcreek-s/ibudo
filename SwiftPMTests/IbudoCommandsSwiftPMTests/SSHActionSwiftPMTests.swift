@@ -19,9 +19,7 @@ struct SSHActionSwiftPMTests {
             : .unavailable(
               ActionUnavailable(reason: "No active workspace tab.", diagnosticCode: "missing_tab"))
         },
-        importOpenSSHConfig: recorder.importOpenSSHConfig,
-        openPicker: recorder.openPicker,
-        createPane: recorder.createPane
+        importOpenSSHConfig: recorder.importOpenSSHConfig
       )
     )
     let descriptor = try #require(registry.descriptor(for: "ssh.import_openssh_config"))
@@ -35,47 +33,26 @@ struct SSHActionSwiftPMTests {
       dispatcher.dispatch(request, context: activeContext)
         == .succeeded(ActionDispatchReceipt(actionID: "ssh.import_openssh_config")))
     #expect(recorder.importContexts == [activeContext])
-    #expect(!recorder.didOpenPicker)
-    #expect(recorder.createdIntents.isEmpty)
   }
 
-  @Test func descriptorsSplitModalOpeningFromDirectPaneCreation() throws {
-    let registry = try ActionRegistry.builtIns(
-      sshActions: SSHActionHandlers(
-        openPicker: {},
-        createPane: { _ in .succeeded }
-      )
-    )
-    let newPane = try #require(registry.descriptor(for: "ssh.new_pane"))
-    let openModal = try #require(registry.descriptor(for: "ssh.open_new_pane_modal"))
-    let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
-
-    let rows = source.rows(context: RootSearchContext.empty)
-
-    #expect(newPane.title == "New SSH Pane")
-    #expect(newPane.category == .ssh)
-    #expect(newPane.context == .workspaceTab)
-    #expect(Set(newPane.payloadSchema.fields.keys) == ["host", "user", "port"])
-    #expect(newPane.payloadSchema.fields["host"]?.isRequired == true)
-    #expect(newPane.payloadSchema.fields["user"]?.isRequired == false)
-    #expect(newPane.payloadSchema.fields["port"]?.isRequired == false)
-
-    #expect(openModal.title == "Open New SSH Pane Modal")
-    #expect(openModal.category == .ssh)
-    #expect(openModal.context == .workspaceTab)
-    #expect(openModal.payloadSchema == .empty)
-    #expect(openModal.sideEffects.isEmpty)
-    #expect(!rows.contains { $0.actionID == "ssh.new_pane" })
-    #expect(rows.contains { $0.actionID == "ssh.open_new_pane_modal" })
-    Self.assertValid(registry.validate(ActionRequest(id: "ssh.open_new_pane_modal")))
+  @Test func retiredManualActionsAreUnavailable() throws {
+    let registry = try ActionRegistry.builtIns()
+    let rows = ActionRootSearchSource(registry: registry, shortcutLabels: [:]).rows(context: .empty)
+    for actionID in ["ssh.new_pane", "ssh.open_new_pane_modal", "ssh.view_remote_cwd_setup_guide"]
+      as [ActionID]
+    {
+      #expect(registry.descriptor(for: actionID) == nil)
+      #expect(!rows.contains { $0.actionID == actionID })
+      #expect(
+        !ActionDispatcher(registry: registry).canDispatch(
+          ActionRequest(id: actionID), context: .init()))
+    }
   }
 
   @Test func connectProfileDescriptorRequiresOnlyProfileIDAndStaysOutOfGenericSearch() throws {
     let registry = try ActionRegistry.builtIns(
       sshActions: SSHActionHandlers(
         resolveProfileIdentity: { _ in nil },
-        openPicker: {},
-        createPane: { _ in .succeeded },
         createPaneIdentity: { _, _ in .succeeded }
       )
     )
@@ -89,7 +66,6 @@ struct SSHActionSwiftPMTests {
     #expect(Set(descriptor.payloadSchema.fields.keys) == ["profile_id"])
     #expect(descriptor.payloadSchema.fields["profile_id"]?.isRequired == true)
     #expect(!rows.contains { $0.actionID == "ssh.connect_profile" })
-    #expect(rows.contains { $0.actionID == "ssh.open_new_pane_modal" })
   }
 
   @Test func connectProfileReResolvesCurrentProfileAndCreatesImmutableIdentity() async throws {
@@ -99,8 +75,6 @@ struct SSHActionSwiftPMTests {
     recorder.profileIdentity = try SSHPaneLaunchIdentity(profile: current)
     let handlers = SSHActionHandlers(
       resolveProfileIdentity: recorder.resolveProfileIdentity,
-      openPicker: {},
-      createPane: { _ in .succeeded },
       createPaneIdentity: recorder.createPane
     )
 
@@ -128,8 +102,6 @@ struct SSHActionSwiftPMTests {
     recorder.profileIdentity = try SSHPaneLaunchIdentity(profile: current)
     let handlers = SSHActionHandlers(
       resolveProfileIdentity: recorder.resolveProfileIdentity,
-      openPicker: {},
-      createPane: { _ in .succeeded },
       createPaneIdentity: recorder.createPane
     )
     let dispatcher = ActionDispatcher(
@@ -155,20 +127,23 @@ struct SSHActionSwiftPMTests {
     var created = false
     let unavailableHandlers = SSHActionHandlers(
       resolveProfileIdentity: { _ in nil },
-      openPicker: {},
-      createPane: { _ in .succeeded },
-      createPaneIdentity: { _, _ in created = true; return .succeeded }
+      createPaneIdentity: { _, _ in
+        created = true
+        return .succeeded
+      }
     )
     let request = ActionRequest(
       id: "ssh.connect_profile",
       payload: ["profile_id": .string(profileID.uuidString)]
     )
     let unavailablePreparation = try await unavailableHandlers.prepareConnectProfile(request)
-    guard case .unavailable(let unavailable) = unavailableHandlers.connectPreparedProfile(
-      unavailablePreparation,
-      request,
-      ActionContextSnapshot()
-    ) else {
+    guard
+      case .unavailable(let unavailable) = unavailableHandlers.connectPreparedProfile(
+        unavailablePreparation,
+        request,
+        ActionContextSnapshot()
+      )
+    else {
       Issue.record("Expected unavailable profile")
       return
     }
@@ -176,16 +151,17 @@ struct SSHActionSwiftPMTests {
     #expect(!created)
 
     let failedHandlers = SSHActionHandlers(
-      resolveProfileIdentity: { _ in throw CancellationError() },
-      openPicker: {},
-      createPane: { _ in .succeeded }
+      resolveProfileIdentity: { _ in throw CancellationError() }
+
     )
     let failedPreparation = try await failedHandlers.prepareConnectProfile(request)
-    guard case .failed(let lookupFailure) = failedHandlers.connectPreparedProfile(
-      failedPreparation,
-      request,
-      ActionContextSnapshot()
-    ) else {
+    guard
+      case .failed(let lookupFailure) = failedHandlers.connectPreparedProfile(
+        failedPreparation,
+        request,
+        ActionContextSnapshot()
+      )
+    else {
       Issue.record("Expected lookup failure")
       return
     }
@@ -193,21 +169,26 @@ struct SSHActionSwiftPMTests {
 
     let handlers = SSHActionHandlers(
       resolveProfileIdentity: {
-        _ in Issue.record("Malformed payload must not resolve"); return nil
+        _ in
+        Issue.record("Malformed payload must not resolve")
+        return nil
       },
-      openPicker: {},
-      createPane: { _ in .succeeded },
-      createPaneIdentity: { _, _ in Issue.record("Malformed payload must not create"); return .succeeded }
+      createPaneIdentity: { _, _ in
+        Issue.record("Malformed payload must not create")
+        return .succeeded
+      }
     )
     let invalidPayloads: [[String: ActionPayload]] = [
       [:],
       ["profile_id": .string("not-a-uuid")],
     ]
     for payload in invalidPayloads {
-      guard case .failed(let failure) = handlers.connectProfile(
-        ActionRequest(id: "ssh.connect_profile", payload: payload),
-        ActionContextSnapshot()
-      ) else {
+      guard
+        case .failed(let failure) = handlers.connectProfile(
+          ActionRequest(id: "ssh.connect_profile", payload: payload),
+          ActionContextSnapshot()
+        )
+      else {
         Issue.record("Expected payload failure")
         continue
       }
@@ -228,8 +209,6 @@ struct SSHActionSwiftPMTests {
     let recorder = SSHActionRecorder()
     let handlers = SSHActionHandlers(
       resolveProfileIdentity: resolver.resolve,
-      openPicker: {},
-      createPane: { _ in .succeeded },
       createPaneIdentity: recorder.createPane
     )
     let request = ActionRequest(
@@ -265,10 +244,11 @@ struct SSHActionSwiftPMTests {
 
     #expect(resultA == .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
     #expect(resultB == .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
-    #expect(recorder.createdIdentities == [
-      try SSHPaneLaunchIdentity(profile: revisionB),
-      try SSHPaneLaunchIdentity(profile: revisionA),
-    ])
+    #expect(
+      recorder.createdIdentities == [
+        try SSHPaneLaunchIdentity(profile: revisionB),
+        try SSHPaneLaunchIdentity(profile: revisionA),
+      ])
     guard case .unavailable(let unavailable) = repeatedResult else {
       Issue.record("Expected consumed preparation to be unavailable")
       return
@@ -276,166 +256,11 @@ struct SSHActionSwiftPMTests {
     #expect(unavailable.diagnosticCode == "ssh_profile_unavailable")
   }
 
-  @Test func missingHostFailsWithoutOpeningPickerOrCreatingPane() {
-    let recorder = SSHActionRecorder()
-    let handlers = SSHActionHandlers(
-      openPicker: recorder.openPicker,
-      createPane: recorder.createPane
-    )
-
-    let result = handlers.newPane(ActionRequest(id: "ssh.new_pane"), ActionContextSnapshot())
-
-    guard case .failed(let failure) = result else {
-      Issue.record("Expected failure, got \(result)")
-      return
-    }
-    #expect(failure.diagnostic.domain == .ssh)
-    #expect(failure.diagnostic.diagnosticCode == "ssh_invalid_host")
-    #expect(!recorder.didOpenPicker)
-    #expect(recorder.createdIntents.isEmpty)
-  }
-
-  @Test func openNewPaneModalOpensPickerWithoutCreatingPane() {
-    let recorder = SSHActionRecorder()
-    let handlers = SSHActionHandlers(
-      openPicker: recorder.openPicker,
-      createPane: recorder.createPane
-    )
-
-    let result = handlers.openNewPaneModal(
-      ActionRequest(id: "ssh.open_new_pane_modal"),
-      ActionContextSnapshot()
-    )
-
-    #expect(result == .succeeded(ActionDispatchReceipt(actionID: "ssh.open_new_pane_modal")))
-    #expect(recorder.didOpenPicker)
-    #expect(recorder.createdIntents.isEmpty)
-  }
-
-  @Test func validPayloadCreatesPaneWithoutOpeningPicker() {
-    let recorder = SSHActionRecorder()
-    let handlers = SSHActionHandlers(
-      openPicker: recorder.openPicker,
-      createPane: recorder.createPane
-    )
-
-    let result = handlers.newPane(
-      ActionRequest(
-        id: "ssh.new_pane",
-        payload: [
-          "host": .string("prod"),
-          "user": .string("deploy"),
-          "port": .number(2222),
-        ]),
-      ActionContextSnapshot()
-    )
-
-    #expect(result == .succeeded(ActionDispatchReceipt(actionID: "ssh.new_pane")))
-    #expect(!recorder.didOpenPicker)
-    #expect(recorder.createdIntents == [
-      SSHHostIntent(
-        rawHost: "prod",
-        requestedUser: "deploy",
-        requestedPort: 2222
-      )
-    ])
-  }
-
-  @Test func invalidHostFailsBeforeCreatingPane() {
-    let recorder = SSHActionRecorder()
-    let handlers = SSHActionHandlers(
-      openPicker: recorder.openPicker,
-      createPane: recorder.createPane
-    )
-
-    let result = handlers.newPane(
-      ActionRequest(id: "ssh.new_pane", payload: ["host": .string("-oProxyCommand=bad")]),
-      ActionContextSnapshot()
-    )
-
-    guard case .failed(let failure) = result else {
-      Issue.record("Expected failure, got \(result)")
-      return
-    }
-    #expect(!recorder.didOpenPicker)
-    #expect(recorder.createdIntents.isEmpty)
-    #expect(failure.diagnostic.domain == .ssh)
-    #expect(failure.diagnostic.diagnosticCode == "ssh_invalid_host")
-  }
-
-  @Test func hostWithBoundaryWhitespaceFailsBeforeCreatingPane() {
-    let recorder = SSHActionRecorder()
-    let handlers = SSHActionHandlers(
-      openPicker: recorder.openPicker,
-      createPane: recorder.createPane
-    )
-
-    let result = handlers.newPane(
-      ActionRequest(id: "ssh.new_pane", payload: ["host": .string(" prod ")]),
-      ActionContextSnapshot()
-    )
-
-    guard case .failed(let failure) = result else {
-      Issue.record("Expected failure, got \(result)")
-      return
-    }
-    #expect(!recorder.didOpenPicker)
-    #expect(recorder.createdIntents.isEmpty)
-    #expect(failure.diagnostic.domain == .ssh)
-    #expect(failure.diagnostic.diagnosticCode == "ssh_invalid_host")
-  }
-
-  @Test func invalidPortFailsBeforeCreatingPane() {
-    let recorder = SSHActionRecorder()
-    let handlers = SSHActionHandlers(
-      openPicker: {},
-      createPane: recorder.createPane
-    )
-
-    let result = handlers.newPane(
-      ActionRequest(
-        id: "ssh.new_pane",
-        payload: ["host": .string("prod"), "port": .number(70_000)]
-      ),
-      ActionContextSnapshot()
-    )
-
-    guard case .failed(let failure) = result else {
-      Issue.record("Expected failure, got \(result)")
-      return
-    }
-    #expect(recorder.createdIntents.isEmpty)
-    #expect(failure.diagnostic.domain == .ssh)
-    #expect(failure.diagnostic.diagnosticCode == "ssh_invalid_port")
-  }
-
-  @Test func hugePortFailsBeforeCreatingPane() {
-    let recorder = SSHActionRecorder()
-    let handlers = SSHActionHandlers(
-      openPicker: {},
-      createPane: recorder.createPane
-    )
-
-    let result = handlers.newPane(
-      ActionRequest(
-        id: "ssh.new_pane",
-        payload: ["host": .string("prod"), "port": .number(Double.greatestFiniteMagnitude)]
-      ),
-      ActionContextSnapshot()
-    )
-
-    guard case .failed(let failure) = result else {
-      Issue.record("Expected failure, got \(result)")
-      return
-    }
-    #expect(recorder.createdIntents.isEmpty)
-    #expect(failure.diagnostic.domain == .ssh)
-    #expect(failure.diagnostic.diagnosticCode == "ssh_invalid_port")
-  }
 }
 
-private extension SSHActionSwiftPMTests {
-  static func profile(id: UUID, revision: UInt64, address: String) throws -> SSHProfile {
+extension SSHActionSwiftPMTests {
+  fileprivate static func profile(id: UUID, revision: UInt64, address: String) throws -> SSHProfile
+  {
     try SSHProfile(
       id: id,
       profileRevision: revision,
@@ -450,8 +275,6 @@ private extension SSHActionSwiftPMTests {
 
 private final class SSHActionRecorder: @unchecked Sendable {
   private let lock = NSLock()
-  private(set) var didOpenPicker = false
-  private(set) var createdIntents: [SSHHostIntent] = []
   private(set) var importContexts: [ActionContextSnapshot] = []
   private var storedResolvedIDs: [UUID] = []
   private var storedProfileIdentity: SSHPaneLaunchIdentity?
@@ -461,15 +284,6 @@ private final class SSHActionRecorder: @unchecked Sendable {
   var profileIdentity: SSHPaneLaunchIdentity? {
     get { lock.withLock { storedProfileIdentity } }
     set { lock.withLock { storedProfileIdentity = newValue } }
-  }
-
-  func openPicker() {
-    didOpenPicker = true
-  }
-
-  func createPane(_ intent: SSHHostIntent) -> SSHPaneCreationResult {
-    createdIntents.append(intent)
-    return .succeeded
   }
 
   func createPane(
@@ -535,8 +349,8 @@ private final class ControlledSSHIdentityResolver: @unchecked Sendable {
   }
 }
 
-private extension SSHActionSwiftPMTests {
-  static func assertValid(_ result: ActionRequestValidationResult) {
+extension SSHActionSwiftPMTests {
+  fileprivate static func assertValid(_ result: ActionRequestValidationResult) {
     switch result {
     case .valid:
       break

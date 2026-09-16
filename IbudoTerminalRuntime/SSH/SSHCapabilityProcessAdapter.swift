@@ -11,7 +11,6 @@ private struct SSHCapabilityProcessInvocation: @unchecked Sendable {
   let stdoutLimit: Int
   let stderrLimit: Int
   let stdin: Data?
-  let snapshotLease: SSHManualConfigGraphLease?
 
 }
 
@@ -22,7 +21,6 @@ private struct SSHCapabilityStreamingProcessInvocation: @unchecked Sendable {
   let identity: SSHCapabilityProcessIdentity
   let handshakeDeadline: Duration
   let stderrLimit: Int
-  let snapshotLease: SSHManualConfigGraphLease?
 
 }
 
@@ -94,7 +92,7 @@ public struct SSHCapabilityProcessAdapter: Sendable {
       try await withCheckedThrowingContinuation { continuation in
         DispatchQueue.global(qos: .utility).async {
           do {
-            let lease = try prepared.authorization.consume()
+            try prepared.authorization.consume()
             let invocation = SSHCapabilityProcessInvocation(
               executablePath: prepared.executablePath,
               arguments: prepared.arguments,
@@ -103,10 +101,8 @@ public struct SSHCapabilityProcessAdapter: Sendable {
               deadline: prepared.deadline,
               stdoutLimit: prepared.stdoutLimit,
               stderrLimit: prepared.stderrLimit,
-              stdin: stdin,
-              snapshotLease: lease
+              stdin: stdin
             )
-            defer { invocation.snapshotLease?.release() }
             let result = try Self.runBlocking(
               invocation,
               terminationGrace: terminationGrace,
@@ -114,7 +110,6 @@ public struct SSHCapabilityProcessAdapter: Sendable {
               onGroupRelinquished: onGroupRelinquished,
               onDescriptorCreationBoundary: onDescriptorCreationBoundary
             )
-            invocation.snapshotLease?.release()
             continuation.resume(
               returning: result)
           } catch {
@@ -147,8 +142,7 @@ public struct SSHCapabilityProcessAdapter: Sendable {
           deadline: deadline,
           stdoutLimit: stdoutLimit,
           stderrLimit: stderrLimit,
-          stdin: stdin,
-          snapshotLease: nil
+          stdin: stdin
         ))
     }
 
@@ -167,15 +161,13 @@ public struct SSHCapabilityProcessAdapter: Sendable {
           environment: environment,
           identity: identity,
           handshakeDeadline: handshakeDeadline,
-          stderrLimit: stderrLimit,
-          snapshotLease: nil
+          stderrLimit: stderrLimit
         ))
     }
   #endif
 
   private func run(_ invocation: SSHCapabilityProcessInvocation) async -> SSHCapabilityProcessResult
   {
-    defer { invocation.snapshotLease?.release() }
     let ownership = ProcessOwnership(signalObserver: signalObserver)
     return await withTaskCancellationHandler {
       await withCheckedContinuation { continuation in
@@ -219,7 +211,7 @@ public struct SSHCapabilityProcessAdapter: Sendable {
       guard prepared.identity.role == .primary || prepared.identity.role == .filesystem else {
         throw SSHCapabilityStreamingProcessError.invalidRole
       }
-      let lease = try prepared.authorization.consume()
+      try prepared.authorization.consume()
       let invocation = SSHCapabilityStreamingProcessInvocation(
         executablePath: prepared.executablePath,
         arguments: prepared.arguments,
@@ -227,15 +219,9 @@ public struct SSHCapabilityProcessAdapter: Sendable {
         identity: prepared.identity,
         handshakeDeadline: SSHCapabilityProcessDeadline.streamingHandshake(
           for: prepared.identity.role),
-        stderrLimit: prepared.stderrLimit,
-        snapshotLease: lease
+        stderrLimit: prepared.stderrLimit
       )
-      do {
-        return try startStreamingNow(invocation, ownership: ownership)
-      } catch {
-        invocation.snapshotLease?.release()
-        throw error
-      }
+      return try startStreamingNow(invocation, ownership: ownership)
     } onCancel: {
       ownership.cancel()
     }
@@ -266,7 +252,6 @@ public struct SSHCapabilityProcessAdapter: Sendable {
         ownership: ownership
       )
       Self.closePipe([spawned.stdinWrite, spawned.stdoutRead, spawned.stderrRead])
-      invocation.snapshotLease?.release()
       throw CancellationError()
     }
     let process = SSHCapabilityStreamingProcess(
@@ -275,7 +260,6 @@ public struct SSHCapabilityProcessAdapter: Sendable {
       terminationGrace: terminationGrace,
       handshakeDeadline: invocation.handshakeDeadline,
       stderrLimit: invocation.stderrLimit,
-      snapshotLease: invocation.snapshotLease,
       ownership: ownership,
       onGroupRelinquished: onGroupRelinquished,
       onHandshakeDeadlineDecision: onHandshakeDeadlineDecision,

@@ -528,8 +528,6 @@ public enum SSHRemoteCWDReducer {
 extension SSHPaneLaunchIdentity {
   fileprivate var remoteCWDAuthority: String {
     switch self {
-    case .manual(let intent):
-      return intent.rawHost
     case .profile(_, _, let snapshot):
       let host = snapshot.address.contains(":") ? "[\(snapshot.address)]" : snapshot.address
       let destination = snapshot.username.map { "\($0)@\(host)" } ?? host

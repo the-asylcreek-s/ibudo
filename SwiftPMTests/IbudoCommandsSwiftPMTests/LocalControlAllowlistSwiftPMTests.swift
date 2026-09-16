@@ -5,6 +5,22 @@ import Testing
 
 struct LocalControlAllowlistSwiftPMTests {
   @Test
+  func profileConnectionReplacesManualCreation() throws {
+    let registry = try ActionRegistry.builtIns()
+    #expect(
+      LocalControlActionAllowlist.decision(for: "ssh.connect_profile", registry: registry)
+        == .allowed(canonicalID: "ssh.connect_profile"))
+    for actionID in ["ssh.new_pane", "ssh.open_new_pane_modal"] as [ActionID] {
+      #expect(!LocalControlActionAllowlist.allowedActionIDs.contains(actionID))
+      guard case .rejected = LocalControlActionAllowlist.decision(for: actionID, registry: registry)
+      else {
+        Issue.record("Retired manual creation action was allowed")
+        continue
+      }
+    }
+  }
+
+  @Test
   func includedActionIDsAreAcceptedWhenRegistered() throws {
     let registry = try ActionRegistry(
       descriptors: LocalControlActionAllowlist.allowedActionIDs.map { Self.descriptor(id: $0) }

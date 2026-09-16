@@ -34,7 +34,7 @@ struct GhosttyTerminalRuntimeSPMTests {
     #expect(states == [.notStarted, .launching, .running, .exited])
   }
 
-  @Test func realFactoryReportsMissingExecutableAsLaunchFailedBeforeRunning() throws {
+  @Test func profileWrapperReportsMissingExecutableExit() async throws {
     let adapter = GhosttyTerminalRuntimeAdapter()
     let registry = TerminalRuntimeRegistry(adapter: adapter)
     let paneID = PaneContentID("pane-ssh-real-missing")
@@ -50,10 +50,13 @@ struct GhosttyTerminalRuntimeSPMTests {
     _ = registry.prepareSSHTerminal(request)
     adapter.terminalDidAttachSurface(paneID)
 
+    for _ in 0..<100 where registry.sshProcessSnapshot(for: paneID)?.state != .exited {
+      try await Task.sleep(for: .milliseconds(10))
+    }
     let snapshot = try #require(registry.sshProcessSnapshot(for: paneID))
-    #expect(snapshot.state == .launchFailed)
-    #expect(snapshot.launchFailureCode == .executableUnavailable)
-    #expect(states == [.notStarted, .launching, .launchFailed])
+    #expect(snapshot.state == .exited)
+    #expect(snapshot.exitDisposition == .exitStatus(127))
+    #expect(states == [.notStarted, .launching, .running, .exited])
   }
 
   @Test func failedExecReapingWaitsOffMainAndCompletes() async throws {
@@ -71,7 +74,7 @@ struct GhosttyTerminalRuntimeSPMTests {
       workspaceTabID: "tab-ssh-off-main-reap",
       paneContentID: "pane-ssh-off-main-reap",
       paneIndex: 0,
-      launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
       argv: SSHInvocation(executable: "/definitely/missing/ibudo-ssh-test", arguments: []),
       generation: SSHProcessGeneration()
     )
@@ -143,7 +146,7 @@ struct GhosttyTerminalRuntimeSPMTests {
       workspaceTabID: "tab-ssh",
       paneContentID: paneID,
       paneIndex: 1,
-      launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
       argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
       environment: ["TERM": "xterm-256color"],
       profileID: "ssh-default",
@@ -178,7 +181,7 @@ struct GhosttyTerminalRuntimeSPMTests {
         workspaceTabID: "tab-ssh",
         paneContentID: paneID,
         paneIndex: 1,
-        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
         argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
         generation: SSHProcessGeneration()
       )
@@ -197,7 +200,7 @@ struct GhosttyTerminalRuntimeSPMTests {
         workspaceTabID: "tab-ssh",
         paneContentID: paneID,
         paneIndex: 1,
-        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
         argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
         generation: SSHProcessGeneration()
       )
@@ -224,7 +227,7 @@ struct GhosttyTerminalRuntimeSPMTests {
         workspaceTabID: "tab-ssh",
         paneContentID: paneID,
         paneIndex: 1,
-        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
         argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
         generation: SSHProcessGeneration()
       )
@@ -259,7 +262,7 @@ struct GhosttyTerminalRuntimeSPMTests {
         workspaceTabID: "tab-ssh",
         paneContentID: paneID,
         paneIndex: 1,
-        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
         argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
         generation: SSHProcessGeneration()
       )
@@ -292,7 +295,7 @@ struct GhosttyTerminalRuntimeSPMTests {
         workspaceTabID: "tab-ssh",
         paneContentID: paneID,
         paneIndex: 1,
-        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
         argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
         generation: SSHProcessGeneration()
       )
@@ -325,7 +328,7 @@ struct GhosttyTerminalRuntimeSPMTests {
         workspaceTabID: "tab-ssh",
         paneContentID: paneID,
         paneIndex: 1,
-        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
         argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
         generation: SSHProcessGeneration()
       )
@@ -364,7 +367,7 @@ struct GhosttyTerminalRuntimeSPMTests {
         workspaceTabID: "tab-ssh",
         paneContentID: paneID,
         paneIndex: 1,
-        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
         argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
         generation: SSHProcessGeneration()
       )
@@ -400,7 +403,7 @@ struct GhosttyTerminalRuntimeSPMTests {
         workspaceTabID: "tab-ssh",
         paneContentID: paneID,
         paneIndex: 1,
-        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
         argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
         generation: SSHProcessGeneration()
       )
@@ -436,7 +439,7 @@ struct GhosttyTerminalRuntimeSPMTests {
         workspaceTabID: "tab-ssh",
         paneContentID: paneID,
         paneIndex: 1,
-        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
         argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
         generation: SSHProcessGeneration()
       )
@@ -476,7 +479,7 @@ struct GhosttyTerminalRuntimeSPMTests {
         workspaceTabID: "tab-ssh",
         paneContentID: paneID,
         paneIndex: 1,
-        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
         argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
         generation: SSHProcessGeneration()
       )
@@ -597,7 +600,7 @@ struct GhosttyTerminalRuntimeSPMTests {
         workspaceTabID: "tab-ssh",
         paneContentID: paneID,
         paneIndex: 1,
-        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
         argv: SSHInvocation(
           executable: "/definitely/missing/ibudo-ssh-test",
           arguments: ["example.com"]

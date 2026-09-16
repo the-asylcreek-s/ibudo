@@ -276,7 +276,7 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
     adapter.startHostManagedSSH(for: request.paneContentID)
     adapter.simulateSSHExit(
       request.paneContentID,
-      report: .statusOnly(.exited(code: 255))
+      report: .statusOnly(.exited(code: 42))
     )
     await Task.yield()
 
@@ -461,7 +461,7 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
     )
     adapter.simulateSSHExit(
       request.paneContentID,
-      report: .statusOnly(.exited(code: 255))
+      report: .statusOnly(.exited(code: 42))
     )
     await Task.yield()
     await runtime.commandPaletteController.waitForPendingSearchForTesting()

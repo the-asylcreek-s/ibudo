@@ -400,7 +400,7 @@ extension WorkspaceTabStoreSwiftPMTests {
       defaultTerminalCWD: "/local"
     )
     let result = store.createSSHTerminalPane(
-      hostIntent: SSHHostIntent(rawHost: "build-box", requestedUser: "deploy")
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "build-box", username: "deploy")
     )
     guard case .created(let paneID) = result else {
       Issue.record("Expected SSH pane creation, got \(result)")

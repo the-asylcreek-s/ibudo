@@ -127,7 +127,7 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
       await RemoteFileTreeLoader.list(target: target, request: request) { _, _ in
         .list([.init(name: "readme.txt", kind: .file, size: 4)])
       }
-    }, launchIdentity: { _ in .manual(SSHHostIntent(rawHost: "example.invalid")) },
+    }, launchIdentity: { _ in SSHPaneLaunchIdentity.testProfile(address: "example.invalid") },
       previewLocation: { $0 == "preview-a" ? captured : nil },
       sourceContext: { $0 == "source" ? context.lastTerminalLikePane : nil })
     await store.reconcileSelectedTab(context: context, liveTabIDs: ["tab"])
@@ -208,7 +208,7 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
         remoteConnectionGeneration: SSHCapabilityConnectionGeneration(),
         remoteCapabilitySessionID: helper, remoteSession: nil, remoteTool: nil,
         registrationGeneration: nil, localToolInstanceID: nil),
-      launchIdentity: .manual(SSHHostIntent(rawHost: "example.invalid")))
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.invalid"))
   }
 
   @MainActor

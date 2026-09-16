@@ -1,5 +1,7 @@
 # SSH Profile Storage And Import
 
+> **Launch entrypoints updated:** [Manual SSH retirement](../plans/2026-09-15-manual-ssh-retirement.md) makes saved profiles the sole managed-SSH launch path. Native configuration remains an import source and can be used by ordinary shell SSH commands.
+
 > **Partially superseded:** ADR 34 supersedes this ADR's connection-state projection,
 > and ADR 35 supersedes its credential-link shape. Profile links now assign a purpose
 > to a credential UUID, and UI state cannot claim remote connection or authentication

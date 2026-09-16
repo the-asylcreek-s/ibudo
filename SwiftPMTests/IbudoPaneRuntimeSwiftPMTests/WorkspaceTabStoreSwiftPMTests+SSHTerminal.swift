@@ -15,10 +15,10 @@ struct WorkspaceTabStoreSSHTerminalSwiftPMTests {
     let selectedTabID = try #require(store.selectedTab?.id)
 
     let result = store.createSSHTerminalPane(
-      hostIntent: SSHHostIntent(
-        rawHost: "build-box",
-        requestedUser: "deploy",
-        requestedPort: 2222
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(
+        address: "build-box",
+        username: "deploy",
+        port: 2222
       ),
       now: Date(timeIntervalSince1970: 20)
     )
@@ -33,13 +33,13 @@ struct WorkspaceTabStoreSSHTerminalSwiftPMTests {
     #expect(tab.id == selectedTabID)
     #expect(pane.kind == .sshTerminal)
     #expect(pane.terminalContext == nil)
-    guard case .manual(let capturedIntent) = pane.sshTerminalContext?.launchIdentity else {
-      Issue.record("Expected a manual SSH launch")
+    guard case .profile(_, _, let capturedIntent) = pane.sshTerminalContext?.launchIdentity else {
+      Issue.record("Expected a saved profile SSH launch")
       return
     }
-    #expect(capturedIntent.rawHost == "build-box")
-    #expect(capturedIntent.requestedUser == "deploy")
-    #expect(capturedIntent.requestedPort == 2222)
+    #expect(capturedIntent.address == "build-box")
+    #expect(capturedIntent.username == "deploy")
+    #expect(capturedIntent.port == 2222)
     #expect(pane.fallbackTitle == "ssh build-box")
     #expect(tab.layoutState.slotRecords.flatMap(\.contentIDs).contains(paneID))
     #expect(tab.focusState.selectedPaneContentID == paneID)
@@ -53,7 +53,7 @@ struct WorkspaceTabStoreSSHTerminalSwiftPMTests {
     )
     guard
       case .created(let paneID) = store.createSSHTerminalPane(
-        hostIntent: SSHHostIntent(rawHost: "build-box")
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "build-box")
       )
     else {
       Issue.record("Expected SSH pane creation")
@@ -74,7 +74,7 @@ struct WorkspaceTabStoreSSHTerminalSwiftPMTests {
     )
     guard
       case .created(let paneID) = store.createSSHTerminalPane(
-        hostIntent: SSHHostIntent(rawHost: "build-box")
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "build-box")
       )
     else {
       Issue.record("Expected SSH pane creation")

@@ -107,6 +107,7 @@ extension RuntimeLaunchBootstrapTests {
       database: database,
       runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
       copyToPasteboard: { _ in },
+      sshCurrentProfileRead: SSHProfileActionFixture.read,
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       terminalRuntimeAdapterFactory: { _, _, _ in adapter }
     )

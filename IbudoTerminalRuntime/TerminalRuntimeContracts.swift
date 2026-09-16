@@ -108,15 +108,10 @@ public struct SSHTerminalLaunchRequest: Equatable, Sendable, CustomStringConvert
     ownedConnection: SSHOwnedConnection? = nil
   ) {
     let environment = Self.environmentWithoutRemoteCWDChannel(preparation.environment)
-    var childEnvironment = environment
+    let childEnvironment = environment
     var argv = preparation.argv
-    switch preparation.launchIdentity {
-    case .manual:
-      childEnvironment[SSHRemoteCWDChannel.environmentName] = remoteCWDChannel.environmentValue
-    case .profile:
-      argv = SSHSessionLauncher.invocation(argv, locator: remoteCWDChannel.locator)
-      if let ownedConnection { argv = ownedConnection.invocation(session: argv) }
-    }
+    argv = SSHSessionLauncher.invocation(argv, locator: remoteCWDChannel.locator)
+    if let ownedConnection { argv = ownedConnection.invocation(session: argv) }
     self.init(
       workspaceTabID: preparation.workspaceTabID,
       paneContentID: preparation.paneContentID,

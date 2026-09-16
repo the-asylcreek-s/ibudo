@@ -1,103 +1,86 @@
-import Darwin
 import Foundation
+import GhosttyTerminal
 import IbudoCore
+import XCTest
 
+@testable import IbudoTerminalRuntime
+
+@MainActor
 final class SSHRemoteCWDInteractiveProcess {
-  private let process: Process
-  private let input: FileHandle
-  private let output: FileHandle
-  private let outputURL: URL
+  private let factory = SSHOpenSSHCapturingSessionFactory(cleanupWaitAttempts: 500)
+  private let outputBridge = BoundedSSHTerminalOutputBridge(deliver: { _ in true })
+  private(set) var exitReport: TerminalProcessExitReport?
+  let arguments: [String]
 
-  init(
-    invocation: SSHInvocation,
-    environment: [String: String],
-    remoteCommand: String? = nil,
-    outputDirectoryURL: URL
-  ) throws {
-    outputURL = outputDirectoryURL.appendingPathComponent(
-      "remote-cwd-interactive-\(UUID().uuidString).log")
-    guard FileManager.default.createFile(atPath: outputURL.path, contents: nil) else {
-      throw SSHOpenSSHFixture.FixtureError.unavailable("interactive output creation failed")
-    }
-    output = try FileHandle(forWritingTo: outputURL)
-    let pipe = Pipe()
-    input = pipe.fileHandleForWriting
-    process = Process()
-    process.executableURL = URL(fileURLWithPath: invocation.executable)
-    process.arguments = invocation.arguments + (remoteCommand.map { [$0] } ?? [])
-    process.environment = environment
-    process.standardInput = pipe
-    process.standardOutput = output
-    process.standardError = output
-    try process.run()
+  init(request: SSHTerminalLaunchRequest, executablePath: String) throws {
+    let invocation = SSHInvocation(
+      executable: request.argv.executable,
+      arguments: request.argv.arguments.map {
+        $0.replacingOccurrences(of: "'/usr/bin/ssh'", with: "'\(executablePath)'")
+      })
+    arguments = invocation.arguments
+    let controlled = SSHTerminalLaunchRequest(
+      workspaceTabID: request.workspaceTabID, paneContentID: request.paneContentID,
+      paneIndex: request.paneIndex, launchIdentity: request.launchIdentity,
+      argv: invocation, environment: request.environment,
+      childEnvironment: request.childEnvironment, generation: request.generation)
+    _ = try factory.startSession(
+      for: controlled,
+      terminalSession: InMemoryTerminalSession(write: { _ in }, resize: { _ in }),
+      outputBridge: outputBridge,
+      onExec: {}, onExit: { [weak self] in self?.exitReport = $0 })
   }
 
-  var arguments: [String] { process.arguments ?? [] }
-
-  var isRunning: Bool { process.isRunning }
-
-  deinit {
-    if process.isRunning {
-      _ = Darwin.kill(process.processIdentifier, SIGKILL)
-      process.waitUntilExit()
-    }
-    try? input.close()
-    try? output.close()
-    try? FileManager.default.removeItem(at: outputURL)
-  }
+  var isRunning: Bool { !factory.didExit }
 
   func send(_ source: String) throws {
-    try input.write(contentsOf: Data(source.utf8))
+    guard isRunning, factory.terminalSession != nil else {
+      throw SSHOpenSSHFixture.FixtureError.unavailable("interactive session ended")
+    }
+    factory.writeInput(Data(source.utf8))
   }
 
   func waitForMarker(_ marker: String) async throws -> String {
-    for _ in 0..<500 {
-      try output.synchronize()
-      let text = try String(contentsOf: outputURL, encoding: .utf8)
-      if text.contains(marker) { return text }
-      if !process.isRunning {
-        throw SSHOpenSSHFixture.FixtureError.commandFailed(
-          "controlled interactive SSH", process.terminationStatus, text)
-      }
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    throw SSHOpenSSHFixture.FixtureError.unavailable("interactive marker did not appear")
+    try await waitForOutput { $0.contains(marker) }
   }
 
   func waitForPattern(_ pattern: String) async throws -> String {
     let expression = try NSRegularExpression(pattern: pattern)
-    for _ in 0..<500 {
-      try output.synchronize()
-      let text = try String(contentsOf: outputURL, encoding: .utf8)
-      let range = NSRange(text.startIndex..<text.endIndex, in: text)
-      if expression.firstMatch(in: text, range: range) != nil { return text }
-      if !process.isRunning {
-        throw SSHOpenSSHFixture.FixtureError.commandFailed(
-          "controlled interactive SSH", process.terminationStatus, text)
+    return try await waitForOutput {
+      expression.firstMatch(in: $0, range: NSRange($0.startIndex..<$0.endIndex, in: $0)) != nil
+    }
+  }
+
+  private func waitForOutput(_ predicate: (String) -> Bool) async throws -> String {
+    for _ in 0..<3_500 {
+      let text = factory.capturedOutput
+      if predicate(text) { return text }
+      guard isRunning else {
+        throw SSHOpenSSHFixture.FixtureError.unavailable("interactive session ended: \(text)")
       }
       try await Task.sleep(for: .milliseconds(10))
     }
-    throw SSHOpenSSHFixture.FixtureError.unavailable("interactive pattern did not appear")
+    throw SSHOpenSSHFixture.FixtureError.unavailable(
+      "interactive output unavailable: \(factory.capturedOutput)")
   }
 
-  func finish() throws -> String {
-    if process.isRunning {
+  func finish() async throws -> String {
+    if isRunning {
       try send("exit\n")
-      try input.close()
-      try SSHRemoteCapabilityAcceptanceFixture.waitForFixtureProcess(
-        process,
-        timeout: 15,
-        command: "controlled interactive SSH"
-      )
+      for _ in 0..<500 where isRunning { try await Task.sleep(for: .milliseconds(10)) }
     }
-    try output.synchronize()
-    let text = try String(contentsOf: outputURL, encoding: .utf8)
-    guard process.terminationStatus == 0 else {
-      throw SSHOpenSSHFixture.FixtureError.commandFailed(
-        "controlled interactive SSH", process.terminationStatus, text)
+    let exitedNormally = !isRunning && exitReport?.status == .exited(code: 0)
+    try await factory.stopAndWait()
+    guard exitedNormally else {
+      throw SSHOpenSSHFixture.FixtureError.unavailable(
+        "interactive session did not exit successfully: \(factory.capturedOutput)")
     }
-    try output.close()
-    try? FileManager.default.removeItem(at: outputURL)
-    return text
+    return factory.capturedOutput
+  }
+
+  func waitForCleanup() async throws { try await factory.stopAndWait() }
+
+  func close() {
+    factory.requestStop()
   }
 }

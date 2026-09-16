@@ -374,7 +374,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       displayIndex: 0,
       kind: .sshTerminal,
       sshTerminalContext: SSHTerminalPaneContext(
-        hostIntent: SSHHostIntent(rawHost: "prod"),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod"),
         reportedRemoteCWD: RemoteLocation(authority: "prod", path: "/srv/app", trust: .reported)
       ),
       fallbackTitle: "ssh prod"
@@ -653,7 +653,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       displayIndex: 0,
       kind: .sshTerminal,
       sshTerminalContext: SSHTerminalPaneContext(
-        hostIntent: SSHHostIntent(rawHost: "prod"),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod"),
         reportedRemoteCWD: RemoteLocation(authority: "prod", path: "/srv/app", trust: .reported)
       ),
       fallbackTitle: "ssh prod"

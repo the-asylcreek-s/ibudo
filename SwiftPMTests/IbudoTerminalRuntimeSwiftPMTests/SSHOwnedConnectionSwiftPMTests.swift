@@ -30,7 +30,7 @@ struct SSHOwnedConnectionSwiftPMTests {
     defer { resolver.endGeneration(paneContentID: "owned", generation: generation) }
     let contract = try await resolver.resolve(
       paneContentID: "owned", generation: generation, launchIdentity: profileIdentity(),
-      userConfigURL: nil, systemConfigURL: nil, capturedEnvironment: [:])
+      capturedEnvironment: [:])
     for kind in SSHCapabilityDestinationCommandKind.allCases {
       let original = try contract.prepareDestination(commandKind: kind)
       let reused = original.reusing(connection)
@@ -86,7 +86,8 @@ struct SSHOwnedConnectionSwiftPMTests {
     connection.close()
     let deadline = ContinuousClock.now.advanced(by: .seconds(2))
     while FileManager.default.fileExists(atPath: connection.directoryURL.path)
-      && ContinuousClock.now < deadline {
+      && ContinuousClock.now < deadline
+    {
       try await Task.sleep(for: .milliseconds(20))
     }
     let process = Process()

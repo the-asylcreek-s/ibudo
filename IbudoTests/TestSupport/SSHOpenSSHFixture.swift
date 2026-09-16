@@ -134,7 +134,7 @@ final class SSHOpenSSHFixture {
     try setPermissions(remoteHomeURL.appendingPathComponent("tmp"), mode: 0o700)
     try safeWrite(
       Data(
-        "#!/bin/sh\nHOME='\(remoteHomeURL.path)'\nTMPDIR='\(ingressAliasURL.path)'\nexport HOME TMPDIR\nif [ -n \"${SSH_ORIGINAL_COMMAND-}\" ]; then exec /bin/sh -c \"$SSH_ORIGINAL_COMMAND\"; fi\ncd \"$HOME\" || exit 1\nexec /bin/bash --noprofile --rcfile \"$HOME/.bashrc\" -i\n"
+        "#!/bin/sh\nHOME='\(remoteHomeURL.path)'\nTMPDIR='\(ingressAliasURL.path)'\nexport HOME TMPDIR\nif [ -r \"$HOME/.acceptance-shell\" ]; then SHELL=$(cat \"$HOME/.acceptance-shell\"); export SHELL; fi\ncd \"$HOME\" || exit 1\nif [ -n \"${SSH_ORIGINAL_COMMAND-}\" ]; then exec /bin/sh -c \"$SSH_ORIGINAL_COMMAND\"; fi\ncd \"$HOME\" || exit 1\nexec /bin/bash --noprofile --rcfile \"$HOME/.bashrc\" -i\n"
           .utf8
       ),
       to: forceCommandURL,
@@ -300,9 +300,16 @@ final class SSHOpenSSHFixture {
   }
 
   func ingressSocketURL(for directory: URL) throws -> URL {
-    try validateExistingDescendant(directory)
-    return ingressAliasURL.appendingPathComponent(directory.lastPathComponent)
-      .appendingPathComponent("remote-tool-v1.sock")
+    let socket = directory.appendingPathComponent("remote-tool-v1.sock")
+    let namespace = remoteHomeURL.appendingPathComponent(".ibudo/remote-cwd-v1")
+    let publications = try FileManager.default.contentsOfDirectory(
+      at: namespace, includingPropertiesForKeys: nil)
+    let published = try publications.contains { publication in
+      let fields = try String(contentsOf: publication, encoding: .utf8).split(separator: "\n")
+      return fields.count == 3 && fields[0] == "v1" && fields[1] == socket.path
+    }
+    guard published else { throw FixtureError.unsafePath(socket.path) }
+    return socket
   }
 
   private func removeIngressAlias() throws {
@@ -480,7 +487,6 @@ final class SSHOpenSSHFixture {
     environment["DISPLAY"] = "SSH_REMOTE_CAPABILITY_SHOULD_NOT_ENABLE_ASKPASS"
     return SSHRemoteCapabilityAcceptanceFixture(
       fixture: self,
-      manualIdentity: .manual(SSHHostIntent(rawHost: "ssh-remote-capability-loopback")),
       profileIdentity: try SSHPaneLaunchIdentity(profile: profile),
       clientEnvironment: environment,
       bundleRootURL: repositoryRootURL.appendingPathComponent("Ibudo/remote-helpers"),
@@ -495,9 +501,10 @@ final class SSHOpenSSHFixture {
 
   @MainActor
   func makeRemoteCWDAcceptanceFixture(
-    acceptEnvironment: Bool = true
+    acceptEnvironment: Bool = false
   ) throws -> SSHRemoteCWDAcceptanceFixture {
     enableRemoteCapabilityIsolation()
+    try selectRemoteCWDShell("/bin/bash")
     if acceptEnvironment { enableRemoteCWDAcceptEnv() }
     try startDaemon(hostKey: .a)
     try writeKnownHost(.a)
@@ -505,7 +512,7 @@ final class SSHOpenSSHFixture {
     let terminalSSHURL = rootURL.appendingPathComponent("remote-cwd-ssh")
     try safeWrite(
       Data(
-        "#!/bin/sh\nexec /usr/bin/ssh -F '\(capability.userConfigURL.path)' -o UserKnownHostsFile='\(knownHostsURL.path)' -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes \"$@\"\n"
+        "#!/bin/sh\nexec /usr/bin/ssh -F /dev/null -o UserKnownHostsFile='\(knownHostsURL.path)' -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes \"$@\"\n"
           .utf8
       ),
       to: terminalSSHURL,
@@ -516,6 +523,12 @@ final class SSHOpenSSHFixture {
       capability: capability,
       terminalSSHExecutablePath: terminalSSHURL.path
     )
+  }
+
+  func selectRemoteCWDShell(_ executable: String) throws {
+    try safeWrite(
+      Data(executable.utf8), to: remoteHomeURL.appendingPathComponent(".acceptance-shell"),
+      mode: 0o600)
   }
 
   func safetySnapshot(invocation: SSHInvocation) -> [String] {

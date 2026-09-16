@@ -357,18 +357,8 @@ extension SSHRemoteCapabilityAcceptanceFixture {
 
 extension SSHRemoteCWDAcceptanceFixture {
   func assertReporterTimeoutAfterAdmissionRetriesUnchangedCWD() async throws {
-    let startup =
-      "[ -r \"$HOME/.ibudo/shell-integration/ibudo.bash\" ] && . \"$HOME/.ibudo/shell-integration/ibudo.bash\"\n"
-    try Data(startup.utf8).write(
-      to: capability.remoteHomeURL.appendingPathComponent(".bashrc"), options: .atomic)
     let session = try await startSession(index: 0)
-    let process = try SSHRemoteCWDInteractiveProcess(
-      invocation: session.launch.argv,
-      environment: session.launch.childEnvironment,
-      remoteCommand: SSHRemoteCWDAcceptanceShell.bash.remoteCommand(
-        home: capability.remoteHomeURL.path),
-      outputDirectoryURL: capability.temporaryDirectoryURL
-    )
+    let process = session.process
     try process.send("PROMPT_COMMAND=; printf 'IBUDO_TIMEOUT_BASELINE\\n'\n")
     _ = try await process.waitForMarker("IBUDO_TIMEOUT_BASELINE")
     try await waitForRemoteCWD(
@@ -436,13 +426,14 @@ extension SSHRemoteCWDAcceptanceFixture {
     XCTAssertEqual(retried.reporterInstanceID, first.reporterInstanceID)
     XCTAssertEqual(retried.reportSequence, first.reportSequence)
 
-    try process.send("PROMPT_COMMAND=; exit\n")
-    _ = try process.finish()
+    try process.send("PROMPT_COMMAND=; printf IBUDO_PROXY_STOP_READY\\n\n")
+    _ = try await process.waitForMarker("IBUDO_PROXY_STOP_READY")
     try await Task.sleep(for: .milliseconds(120))
     try proxy.stop()
     XCTAssertFalse(FileManager.default.fileExists(atPath: proxy.socketURL.path))
     XCTAssertFalse(FileManager.default.fileExists(atPath: proxy.socketDirectoryURL.path))
     XCTAssertEqual(try Data(contentsOf: proxy.publicationURL), proxy.originalPublication)
+    _ = try await process.finish()
     session.registry.destroy(session.paneID)
     try await waitUntilEnded(paneID: session.paneID, registry: session.registry)
     try await waitForRemoval(proxy.publicationURL)

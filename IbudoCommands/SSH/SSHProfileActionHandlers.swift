@@ -13,7 +13,6 @@ public enum SSHProfileActionPresentationRequest: Sendable, Equatable {
     profileID: UUID,
     invalidRowToken: SSHInvalidProfileDeletionToken
   )
-  case remoteCWDSetup(SSHRemoteCWDSetupProfileSnapshot)
 }
 
 public enum SSHProfileCredentialDeletionTarget: Sendable, Equatable {
@@ -26,7 +25,6 @@ public struct SSHProfileActionHandlers: Sendable {
   public let openCreateProfile: ActionHandler
   public let createProfile: ActionHandler
   public let editProfile: ActionHandler
-  public let openRemoteCWDSetupGuide: ActionHandler
   public let updateProfile: ActionHandler
   public let recoverProfile: ActionHandler
   public let duplicateProfile: ActionHandler
@@ -113,9 +111,6 @@ public struct SSHProfileActionHandlers: Sendable {
     }
     self.editProfile = { request, _, confirmation in
       Self.edit(request, confirmation: confirmation, dependencies: dependencies)
-    }
-    self.openRemoteCWDSetupGuide = { request, _, confirmation in
-      Self.openRemoteCWDSetupGuide(request, confirmation: confirmation, dependencies: dependencies)
     }
     self.updateProfile = { request, _, confirmation in
       Self.update(request, confirmation: confirmation, dependencies: dependencies)
@@ -305,28 +300,6 @@ extension SSHProfileActionHandlers {
           dependencies: dependencies
         )
       }
-    } catch {
-      return actionFailure(request.id, error)
-    }
-  }
-
-  fileprivate static func openRemoteCWDSetupGuide(
-    _ request: ActionRequest,
-    confirmation: ActionDispatchConfirmation,
-    dependencies: Dependencies
-  ) -> ActionDispatchResult {
-    guard confirmation == .none else { return invalidConfirmation(request.id) }
-    do {
-      let profileID = try actionProfileID(from: request)
-      guard case .valid(let profile)? = try dependencies.readProfile(profileID),
-        profile.id == profileID
-      else { return missingFailure(request.id) }
-      return presentationEffectResult(
-        request.id,
-        dependencies.present(
-          .remoteCWDSetup(SSHRemoteCWDSetupProfileSnapshot(profile: profile))),
-        success: succeeded(request.id)
-      )
     } catch {
       return actionFailure(request.id, error)
     }

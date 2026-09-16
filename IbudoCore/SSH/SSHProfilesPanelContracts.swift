@@ -138,7 +138,6 @@ public struct SSHProfilePanelFilter: Sendable, Equatable {
 }
 
 public enum SSHProfilePaneProjectionInput: Sendable, Equatable {
-  case manual(processState: SSHProcessState)
   case profile(profileID: UUID, processState: SSHProcessState)
 }
 

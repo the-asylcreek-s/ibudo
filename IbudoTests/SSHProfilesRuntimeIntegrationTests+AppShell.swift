@@ -856,9 +856,7 @@ extension SSHProfilesRuntimeIntegrationTests {
     return ActionDispatcher(
       registry: try ActionRegistry.builtIns(
         sshActions: SSHActionHandlers(
-          profileActions: profileActions,
-          openPicker: {},
-          createPane: { _ in .succeeded }
+          profileActions: profileActions
         )
       )
     )

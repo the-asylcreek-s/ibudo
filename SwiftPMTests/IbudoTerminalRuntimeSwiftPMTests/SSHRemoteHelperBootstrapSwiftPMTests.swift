@@ -931,13 +931,11 @@ actor RecordingBootstrapExecutor: SSHRemoteHelperProcessExecuting {
 }
 
 enum BootstrapExecutionFailure: CaseIterable {
-  case manualConfigDrift
   case localProcessLaunchFailure
   case remoteUnavailable
 
   var bootstrapError: SSHRemoteHelperBootstrapError {
     switch self {
-    case .manualConfigDrift: .manualConfigDrift
     case .localProcessLaunchFailure: .localProcessLaunchFailure
     case .remoteUnavailable: .preHandshakeUnavailable
     }

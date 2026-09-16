@@ -61,18 +61,13 @@ extension TerminalRuntimeClosePolicyTests {
     XCTAssertEqual(adapter.destroyedPaneContentIDs, destroyedBeforeExit + ["pane-1"])
   }
 
-  func testSavedSSHOrdinaryExitsAndManualSSHFailureStillClose() throws {
-    for code: Int32 in [0, 42, 255] {
+  func testSavedSSHOrdinaryExitsStillClose() throws {
+    for code: Int32 in [0, 42] {
       let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
       let runtime = try Self.runtime(adapter: adapter)
       let surface = try Self.selectedSurface(runtime)
       XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
-      if code == 255 {
-        runtime.terminalRuntimeRegistry.destroy("pane-1")
-        try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)
-      } else {
-        try Self.prepareSavedSSHPane(in: runtime)
-      }
+      try Self.prepareSavedSSHPane(in: runtime)
       let destroyedBeforeExit = adapter.destroyedPaneContentIDs
 
       runtime.terminalProcessDidExit("pane-1", status: .exited(code: code))

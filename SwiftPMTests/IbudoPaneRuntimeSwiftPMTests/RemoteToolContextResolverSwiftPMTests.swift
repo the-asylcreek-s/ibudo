@@ -126,7 +126,7 @@ struct RemoteToolContextResolverSwiftPMTests {
         address: address, revision: 1,
         registrations: registrations, receivedAt: receivedAt ?? now), for: "pane")
     let context = SSHTerminalPaneContext(
-      hostIntent: SSHHostIntent(rawHost: "server"),
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "server"),
       requestedRemoteCWD: .init(authority: "server", path: "/requested", trust: .requested),
       reportedRemoteCWD: shell.map { .init(authority: "server", path: $0, trust: .reported) },
       remoteCapabilitySessionID: session, remoteCapabilityState: .ready)

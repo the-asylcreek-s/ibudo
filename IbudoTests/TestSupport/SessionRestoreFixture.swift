@@ -414,7 +414,7 @@ enum SessionRestoreFixture {
     programTitle: String? = nil
   ) -> SSHTerminalPaneContext {
     SSHTerminalPaneContext(
-      hostIntent: SSHHostIntent(rawHost: rawHost),
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: rawHost),
       requestedRemoteCWD: requestedRemoteCWD,
       reportedRemoteCWD: reportedRemoteCWD,
       remoteCapabilitySessionID: remoteCapabilitySessionID,

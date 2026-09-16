@@ -63,11 +63,11 @@ extension SessionSnapshotProjectionTests {
     XCTAssertEqual(snapshot.paneTabs.first?.kind, PaneKind.sshTerminal.rawValue)
     XCTAssertEqual(payload.kind, PaneKind.sshTerminal.rawValue)
     XCTAssertNil(payload.terminalContext)
-    guard case .manual(let hostIntent) = payload.sshTerminalContext?.launchIdentity else {
-      XCTFail("Expected persisted manual SSH launch identity")
+    guard case .profile(_, _, let snapshot) = payload.sshTerminalContext?.launchIdentity else {
+      XCTFail("Expected persisted SSH profile identity")
       return
     }
-    XCTAssertEqual(hostIntent.rawHost, "prod")
+    XCTAssertEqual(snapshot.address, "prod")
     XCTAssertEqual(payload.sshTerminalContext?.requestedRemoteCWD?.path, "/srv/app")
     XCTAssertNil(payload.sshTerminalContext?.reportedRemoteCWD)
     XCTAssertNil(payload.sshTerminalContext?.remoteCapabilitySessionID)

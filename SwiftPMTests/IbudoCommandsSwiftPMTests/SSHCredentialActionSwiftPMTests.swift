@@ -213,9 +213,8 @@ struct SSHCredentialActionSwiftPMTests {
       refresh: { .succeeded },
       present: { _ in .succeeded })
     let actions = SSHActionHandlers(
-      profileActions: profileActions,
-      openPicker: {},
-      createPane: { _ in .unavailable(ActionUnavailable(reason: "", diagnosticCode: "")) })
+      profileActions: profileActions
+    )
     let dispatcher = ActionDispatcher(
       registry: try ActionRegistry.builtIns(shellActions: .unavailable, sshActions: actions))
     let request = ActionRequest(

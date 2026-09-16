@@ -228,19 +228,20 @@ extension RuntimeLaunchBootstrapTests {
     )
   }
 
-  func testInputSendKeyDispatchesToFocusedSSHTerminalRuntime() throws {
+  func testInputSendKeyDispatchesToFocusedSSHTerminalRuntime() async throws {
     let adapter = RecordingRuntimeMetadataTerminalAdapter()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: Self.migratedDatabase(),
       runtimeTraceRecorder: Self.testTraceRecorder(),
       copyToPasteboard: { _ in },
+      sshCurrentProfileRead: SSHProfileActionFixture.read,
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       terminalRuntimeAdapterFactory: { _, _, _ in adapter }
     )
 
-    _ = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "ssh.new_pane", payload: ["host": .string("prod")]),
+    _ = try await runtime.actionDispatcher.dispatchAsync(
+      SSHProfileActionFixture.request(address: "prod"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
     let sshPane = try XCTUnwrap(

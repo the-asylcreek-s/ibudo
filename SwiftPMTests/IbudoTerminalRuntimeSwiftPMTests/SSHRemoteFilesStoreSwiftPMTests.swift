@@ -91,7 +91,7 @@ import Testing
       try await fixture.store.readRemoteFiles(
         target: fixture.target, request: request,
         processGeneration: fixture.process,
-        launchIdentity: .manual(SSHHostIntent(rawHost: "changed.example")))
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "changed.example"))
     }
     #expect(await fixture.io.requestIDs.isEmpty)
     await fixture.store.end()
@@ -110,7 +110,7 @@ import Testing
     let io: ScriptedTransportIO
     let target: TerminalContextTarget
     let process = SSHProcessGeneration()
-    let identity = SSHPaneLaunchIdentity.manual(SSHHostIntent(rawHost: "example.com"))
+    let identity = SSHPaneLaunchIdentity.testProfile(address: "example.com")
     init() async throws {
       let transport = TransportFixture()
       let primaryIO = ScriptedTransportIO(role: .primary, pid: 701, ingressAvailable: false)

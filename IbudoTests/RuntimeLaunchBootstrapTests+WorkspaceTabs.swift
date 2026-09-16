@@ -307,31 +307,28 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(adapter.destroyedPaneContentIDs, ["pane-1", "pane-2"])
   }
 
-  func testWorkspaceTabCloseCollectsEveryConfirmationBeforeMutation() throws {
+  func testWorkspaceTabCloseCollectsEveryConfirmationBeforeMutation() async throws {
     let adapter = WorkspaceTabCloseOrderingTerminalAdapter()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: Self.migratedDatabase(),
       runtimeTraceRecorder: Self.testTraceRecorder(),
       copyToPasteboard: { _ in },
+      sshCurrentProfileRead: SSHProfileActionFixture.read,
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       terminalRuntimeAdapterFactory: { _, _, _ in adapter }
     )
     let firstContext = runtime.currentActionContext(focusedWindowID: "window-1")
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "ssh.new_pane", payload: ["host": .string("first")]),
+    let profileLaunchResult1 = try await runtime.actionDispatcher.dispatchAsync(
+        SSHProfileActionFixture.request(address: "first"),
         context: firstContext
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "ssh.new_pane"))
-    )
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "ssh.new_pane", payload: ["host": .string("second")]),
+      )
+    XCTAssertEqual(profileLaunchResult1, .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
+    let profileLaunchResult2 = try await runtime.actionDispatcher.dispatchAsync(
+        SSHProfileActionFixture.request(address: "second"),
         context: runtime.currentActionContext(focusedWindowID: "window-1")
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "ssh.new_pane"))
-    )
+      )
+    XCTAssertEqual(profileLaunchResult2, .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
     let tabID = runtime.workspaceTabStore.selectedTabID
     let tab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
     let sshPaneIDs = tab.paneContents.filter { $0.kind == .sshTerminal }.map(\.id)
@@ -412,7 +409,7 @@ extension RuntimeLaunchBootstrapTests {
     )
   }
 
-  func testWorkspaceTabCloseRepreflightsPaneWhenSSHStateChangesDuringConfirmation() throws {
+  func testWorkspaceTabCloseRepreflightsPaneWhenSSHStateChangesDuringConfirmation() async throws {
     let adapter = WorkspaceTabCloseOrderingTerminalAdapter()
     adapter.automaticallyReportsSSHExecSuccess = false
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -420,24 +417,21 @@ extension RuntimeLaunchBootstrapTests {
       database: Self.migratedDatabase(),
       runtimeTraceRecorder: Self.testTraceRecorder(),
       copyToPasteboard: { _ in },
+      sshCurrentProfileRead: SSHProfileActionFixture.read,
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       terminalRuntimeAdapterFactory: { _, _, _ in adapter }
     )
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "ssh.new_pane", payload: ["host": .string("first")]),
+    let profileLaunchResult1 = try await runtime.actionDispatcher.dispatchAsync(
+        SSHProfileActionFixture.request(address: "first"),
         context: runtime.currentActionContext(focusedWindowID: "window-1")
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "ssh.new_pane"))
-    )
+      )
+    XCTAssertEqual(profileLaunchResult1, .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
     adapter.automaticallyReportsSSHExecSuccess = true
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "ssh.new_pane", payload: ["host": .string("second")]),
+    let profileLaunchResult2 = try await runtime.actionDispatcher.dispatchAsync(
+        SSHProfileActionFixture.request(address: "second"),
         context: runtime.currentActionContext(focusedWindowID: "window-1")
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "ssh.new_pane"))
-    )
+      )
+    XCTAssertEqual(profileLaunchResult2, .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
     let tabID = runtime.workspaceTabStore.selectedTabID
     let tab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
     let sshPaneIDs = tab.paneContents.filter { $0.kind == .sshTerminal }.map(\.id)

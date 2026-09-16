@@ -8,7 +8,12 @@ import Testing
 
 @MainActor
 extension GhosttyTerminalRuntimeSPMTests {
-  @Test func testSSHRemoteCWDChannelReachesRealChildWithoutEnteringGhosttyFacts() async throws {
+  @Test func testSSHRemoteCWDChannelStaysOutOfRealChildAndGhosttyFacts() async throws {
+    let executable = FileManager.default.temporaryDirectory.appendingPathComponent(
+      UUID().uuidString)
+    try Data("#!/bin/sh\ntest -z \"$IBUDO_REMOTE_CWD_CHANNEL\"\n".utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    defer { try? FileManager.default.removeItem(at: executable) }
     let adapter = GhosttyTerminalRuntimeAdapter()
     let registry = TerminalRuntimeRegistry(adapter: adapter)
     let paneID = PaneContentID("pane-ssh-real-private-cwd-channel")
@@ -21,14 +26,8 @@ extension GhosttyTerminalRuntimeSPMTests {
         workspaceTabID: "tab-ssh-real-private-cwd-channel",
         paneContentID: paneID,
         paneIndex: 0,
-        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
-        argv: SSHInvocation(
-          executable: "/bin/sh",
-          arguments: [
-            "-c",
-            "case \"$IBUDO_REMOTE_CWD_CHANNEL\" in v1.*.*) test \"$IBUDO_REMOTE_CWD_CHANNEL\" != \"stale-caller-channel-real-pty\" ;; *) exit 1 ;; esac",
-          ]
-        ),
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "example.com"),
+        argv: SSHInvocation(executable: executable.path, arguments: []),
         environment: [
           "VISIBLE_CALLER_VALUE": "visible",
           SSHRemoteCWDChannel.environmentName: staleChannel,

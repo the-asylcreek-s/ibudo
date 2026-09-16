@@ -121,7 +121,6 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
       .profile(profileID: profile.id, processState: .launching),
       .profile(profileID: profile.id, processState: .running),
       .profile(profileID: invalidID, processState: .exited),
-      .manual(processState: .running),
     ])
 
     let projection = try XCTUnwrap(store.panelProjection)
@@ -635,7 +634,7 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
     withExtendedLifetime(publicationObservation) {}
   }
 
-  func testAcceptedProfileRecencySuccessRefreshesWhileManualAndUnavailableDoNotRecord()
+  func testAcceptedProfileRecencySuccessRefreshesWhileUnavailableDoesNotRecord()
     async throws
   {
     let profile = try Self.profile(name: "Recency Success")
@@ -662,15 +661,6 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
       recency.attempts, [SSHProfilesLaunchAttempt(profileID: profile.id, at: timestamp)])
     XCTAssertEqual(loader.callCount, 2)
 
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "ssh.new_pane", payload: ["host": .string("manual.example.com")]),
-        context: runtime.currentActionContext(focusedWindowID: "window-1")
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "ssh.new_pane"))
-    )
-    scheduler.runAll()
-    XCTAssertEqual(recency.attempts.count, 1)
 
     reader.result = nil
     try await Self.connect(profile, in: runtime)
@@ -721,12 +711,6 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
     XCTAssertFalse(diagnosticText.contains(profile.id.uuidString))
     XCTAssertFalse(diagnosticText.contains(profile.displayName))
 
-    _ = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "ssh.new_pane", payload: ["host": .string("manual.example.com")]),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
-    )
-    scheduler.runAll()
-    XCTAssertEqual(recency.attempts.count, 1)
 
     reader.result = nil
     try await Self.connect(profile, in: runtime)

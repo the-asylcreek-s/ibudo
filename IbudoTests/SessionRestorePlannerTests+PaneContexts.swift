@@ -54,11 +54,11 @@ extension SessionRestorePlannerTests {
     let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
     XCTAssertEqual(pane.kind, .sshTerminal)
     XCTAssertNil(pane.terminalContext)
-    guard case .manual(let hostIntent) = pane.sshTerminalContext?.launchIdentity else {
-      XCTFail("Expected restored manual SSH launch identity")
+    guard case .profile(_, _, let snapshot) = pane.sshTerminalContext?.launchIdentity else {
+      XCTFail("Expected restored SSH profile identity")
       return
     }
-    XCTAssertEqual(hostIntent.rawHost, "prod")
+    XCTAssertEqual(snapshot.address, "prod")
     XCTAssertEqual(pane.sshTerminalContext?.requestedRemoteCWD?.path, "/srv/app")
     XCTAssertNil(pane.sshTerminalContext?.reportedRemoteCWD)
     XCTAssertNil(pane.sshTerminalContext?.remoteCapabilitySessionID)
@@ -558,7 +558,7 @@ extension SessionRestorePlannerTests {
     let tabID = WorkspaceTabID("tab-a")
     let missingContextPaneID = PaneContentID("pane-ssh-missing")
     let invalidContextPaneID = PaneContentID("pane-ssh-invalid")
-    let rows = try SessionRestoreFixture.rows(
+    var rows = try SessionRestoreFixture.rows(
       tabs: [SessionRestoreFixture.tabPayload(id: tabID, focusedPaneID: missingContextPaneID)],
       panes: [
         SessionRestoreFixture.panePayload(
@@ -573,7 +573,7 @@ extension SessionRestorePlannerTests {
           tabID: tabID,
           kind: .sshTerminal,
           terminalContext: nil,
-          sshTerminalContext: SessionRestoreFixture.sshTerminalContext(rawHost: "-bad")
+          sshTerminalContext: SessionRestoreFixture.sshTerminalContext(rawHost: "invalid.example")
         ),
       ],
       layouts: [
@@ -584,6 +584,13 @@ extension SessionRestorePlannerTests {
         )
       ]
     )
+
+    let row = rows.paneTabs[1]
+    rows.paneTabs[1] = SessionPaneTabRow(
+      id: row.id, workspaceTabID: row.workspaceTabID, position: row.position,
+      kind: row.kind,
+      payload: row.payload.replacingOccurrences(of: "invalid.example", with: "-bad"),
+      updatedAt: row.updatedAt)
 
     let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
 

@@ -1,5 +1,7 @@
 # OpenSSH Owns Interactive SSH Protocol Behavior
 
+> **Manual panes retired:** [Manual SSH retirement](../plans/2026-09-15-manual-ssh-retirement.md) removes this document's manual-pane path. OpenSSH still owns interactive protocol behavior for saved-profile sessions.
+
 Status: agreed.
 
 ## Decision

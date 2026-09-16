@@ -52,15 +52,6 @@ extension WorkspaceTabStore {
 
   @discardableResult
   public func createSSHTerminalPane(
-    hostIntent: SSHHostIntent,
-    in tabID: WorkspaceTabID? = nil,
-    now: Date = Date()
-  ) -> WorkspaceTabSSHTerminalCreateResult {
-    createSSHTerminalPane(launchIdentity: .manual(hostIntent), in: tabID, now: now)
-  }
-
-  @discardableResult
-  public func createSSHTerminalPane(
     launchIdentity: SSHPaneLaunchIdentity,
     in tabID: WorkspaceTabID? = nil,
     now: Date = Date()
@@ -298,13 +289,6 @@ extension WorkspaceTabStore {
       if let recent = matches.first(where: { $0.id == paneID }) { return recent }
     }
     return matches.first
-  }
-
-  public func reserveSSHTerminalPaneContent(
-    hostIntent: SSHHostIntent,
-    in tabID: WorkspaceTabID? = nil
-  ) -> PaneContentRecord? {
-    reserveSSHTerminalPaneContent(launchIdentity: .manual(hostIntent), in: tabID)
   }
 
   public func reserveSSHTerminalPaneContent(
