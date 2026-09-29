@@ -24,6 +24,11 @@ struct SSHProfileRecoveryRawEditor {
   var setEnv: [SSHProfileRecoveryEnvironmentValue]?
   var permitLocalCommand: SSHYesNo?
   var localCommand: String?
+  var proxyCommand: String?
+  var connectTimeout: UInt32?
+  var strictHostKeyChecking: SSHStrictHostKeyChecking?
+  var userKnownHostsFile: String?
+  var logLevel: SSHLogLevel?
   var markers: [SSHProfileRecoveryFieldMarker]
 }
 
@@ -101,6 +106,15 @@ enum SSHProfileRecoveryCodec {
             && !$0.contains("\0")
         },
         markers: &markers),
+      proxyCommand: try classifyText(raw.proxyCommand, field: .proxyCommand,
+        invalidReason: .invalidSupportedOption,
+        isValid: { (try? SSHProfileOptions(proxyCommand: $0)) != nil }, markers: &markers),
+      connectTimeout: raw.connectTimeout,
+      strictHostKeyChecking: raw.strictHostKeyChecking,
+      userKnownHostsFile: try classifyText(raw.userKnownHostsFile, field: .userKnownHostsFile,
+        invalidReason: .invalidSupportedOption,
+        isValid: { (try? SSHProfileOptions(userKnownHostsFile: $0)) != nil }, markers: &markers),
+      logLevel: raw.logLevel,
       fieldMarkers: markers)
   }
 

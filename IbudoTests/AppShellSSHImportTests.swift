@@ -455,12 +455,31 @@ final class AppShellSSHImportTests: XCTestCase {
     XCTAssertFalse(String(describing: diagnostic).contains("/private/"))
   }
 
-  func testLocalCommandAcknowledgementCopyStatesExecutionRisk() {
+  func testExecutableCommandAcknowledgementCopyStatesExecutionRisk() {
     let copy = SSHImportPreviewView.executableRiskAcknowledgement
 
     XCTAssertTrue(copy.contains("LocalCommand"))
-    XCTAssertTrue(copy.contains("executes a local shell command"))
-    XCTAssertTrue(copy.contains("after connection"))
+    XCTAssertTrue(copy.contains("ProxyCommand"))
+    XCTAssertTrue(copy.contains("locally before connection"))
+    XCTAssertTrue(copy.contains("locally after connection"))
+  }
+
+  func testProxyCommandImportRequiresExplicitSelectionAndAcknowledgement() throws {
+    let profile = try SSHProfile(
+      displayName: "Proxy host", address: "host",
+      supportedOptions: SSHProfileOptions(proxyCommand: "coder ssh --stdio %h"),
+      createdAt: .now, updatedAt: .now)
+    let preview = try SSHImportPreview(outcomes: [
+      .warned(try SSHImportWarnedCandidate(
+        profile: profile, reasonCodes: [.proxyCommandExecution]))
+    ])
+    let state = SSHImportPreviewState()
+    state.present(preview)
+    XCTAssertTrue(state.selectedProfiles.isEmpty)
+    XCTAssertFalse(state.setWarnedSelected(profile.id, selected: true))
+    state.setExecutableRiskAcknowledged(profile.id, acknowledged: true)
+    XCTAssertTrue(state.setWarnedSelected(profile.id, selected: true))
+    XCTAssertEqual(state.selectedProfiles.map(\.id), [profile.id])
   }
 
   func testPreviewDefaultsAcceptedOnWarnedOffAndRejectedNeverSelectable() throws {

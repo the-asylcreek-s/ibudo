@@ -531,7 +531,8 @@ extension SSHPaneLaunchIdentity {
     case .profile(_, _, let snapshot):
       let host = snapshot.address.contains(":") ? "[\(snapshot.address)]" : snapshot.address
       let destination = snapshot.username.map { "\($0)@\(host)" } ?? host
-      return snapshot.port == 22 ? destination : "\(destination):\(snapshot.port)"
+      guard let port = snapshot.port, port != 22 else { return destination }
+      return "\(destination):\(port)"
     }
   }
 }

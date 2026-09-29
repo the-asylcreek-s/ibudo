@@ -117,7 +117,8 @@ struct SSHProfileActionSwiftPMTests {
       Set(wireDraft.keys) == [
         "display_name", "address", "username", "port", "identity_file_paths", "tags",
         "is_favorite", "identities_only", "add_keys_to_agent", "set_env",
-        "permit_local_command", "local_command",
+        "permit_local_command", "local_command", "proxy_command", "connect_timeout",
+        "strict_host_key_checking", "user_known_hosts_file", "log_level",
       ]
     )
 

@@ -97,6 +97,7 @@ public enum SSHImportReasonCode: String, Sendable, Codable, Equatable, Hashable 
   case invalidSetEnv = "invalid_set_env"
   case unsupportedOption = "unsupported_option"
   case localCommandExecution = "local_command_execution"
+  case proxyCommandExecution = "proxy_command_execution"
   case includeUnavailable = "include_unavailable"
   case resourceLimitExceeded = "resource_limit_exceeded"
 }
@@ -124,7 +125,7 @@ public struct SSHImportAcceptedCandidate: Sendable, Codable, Equatable {
   public let selectedByDefault: Bool
 
   public init(profile: SSHProfile) throws {
-    guard profile.supportedOptions.localCommand == nil else {
+    guard profile.supportedOptions.localCommand == nil, profile.supportedOptions.proxyCommand == nil else {
       throw SSHImportContractValidationError.executableProfileMustBeWarned
     }
     self.profile = profile
@@ -147,9 +148,12 @@ public struct SSHImportWarnedCandidate: Sendable, Codable, Equatable {
     reasonCodes: [SSHImportReasonCode],
     selectedByDefault: Bool = false
   ) throws {
-    guard profile.supportedOptions.permitLocalCommand == .yes,
-      profile.supportedOptions.localCommand != nil,
-      reasonCodes.contains(.localCommandExecution),
+    let localCommand = profile.supportedOptions.permitLocalCommand == .yes
+      && profile.supportedOptions.localCommand != nil
+    let proxyCommand = profile.supportedOptions.proxyCommand != nil
+    guard (localCommand || proxyCommand),
+      (localCommand == reasonCodes.contains(.localCommandExecution)),
+      (proxyCommand == reasonCodes.contains(.proxyCommandExecution)),
       !selectedByDefault
     else {
       throw SSHImportContractValidationError.warnedProfileMustEnableLocalCommand

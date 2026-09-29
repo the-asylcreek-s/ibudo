@@ -84,6 +84,11 @@ enum SSHProfileRecoveryReader {
       let localCommand = try editorText(
         "local_command", maxBytes: SSHProfileLimits.maxLocalCommandUTF8ByteCount,
         field: .localCommand, invalidReason: .invalidLocalCommandPolicy, required: false)
+      let proxyCommand = try editorText("proxy_command", maxBytes: SSHProfileLimits.maxProxyCommandUTF8ByteCount, field: .proxyCommand, invalidReason: .invalidSupportedOption, required: false)
+      let connectTimeout = try editorConnectTimeout()
+      let strictHostKeyChecking = try editorEnum("strict_host_key_checking", as: SSHStrictHostKeyChecking.self, field: .strictHostKeyChecking)
+      let userKnownHostsFile = try editorText("user_known_hosts_file", maxBytes: SSHProfileLimits.maxKnownHostsPathUTF8ByteCount, field: .userKnownHostsFile, invalidReason: .invalidSupportedOption, required: false)
+      let logLevel = try editorEnum("log_level", as: SSHLogLevel.self, field: .logLevel)
       let authenticationMode = try editorAuthenticationMode()
 
       let preserved = SSHProfilePreservedValues(
@@ -107,6 +112,8 @@ enum SSHProfileRecoveryReader {
         setEnv: environment,
         permitLocalCommand: permitLocalCommand,
         localCommand: localCommand,
+        proxyCommand: proxyCommand, connectTimeout: connectTimeout, strictHostKeyChecking: strictHostKeyChecking,
+        userKnownHostsFile: userKnownHostsFile, logLevel: logLevel,
         markers: markers)
 
       if markers.isEmpty,
@@ -131,6 +138,8 @@ enum SSHProfileRecoveryReader {
           environment: environment,
           permitLocalCommand: permitLocalCommand,
           localCommand: localCommand,
+          proxyCommand: proxyCommand, connectTimeout: connectTimeout, strictHostKeyChecking: strictHostKeyChecking,
+          userKnownHostsFile: userKnownHostsFile, logLevel: logLevel,
           preserved: preserved)
       {
         _ = current
@@ -153,6 +162,8 @@ enum SSHProfileRecoveryReader {
       environment: [SSHProfileRecoveryEnvironmentValue],
       permitLocalCommand: SSHYesNo?,
       localCommand: String?,
+      proxyCommand: String?, connectTimeout: UInt32?, strictHostKeyChecking: SSHStrictHostKeyChecking?,
+      userKnownHostsFile: String?, logLevel: SSHLogLevel?,
       preserved: SSHProfilePreservedValues
     ) throws -> SSHProfile {
       try SSHProfile(
@@ -171,7 +182,9 @@ enum SSHProfileRecoveryReader {
             try SSHEnvironmentAssignment(name: $0.name, value: $0.value)
           },
           permitLocalCommand: permitLocalCommand,
-          localCommand: localCommand),
+          localCommand: localCommand,
+          proxyCommand: proxyCommand, connectTimeout: connectTimeout, strictHostKeyChecking: strictHostKeyChecking,
+          userKnownHostsFile: userKnownHostsFile, logLevel: logLevel),
         credentialLinks: preserved.credentialLinks,
         tags: tags,
         isFavorite: favorite,
@@ -235,6 +248,20 @@ enum SSHProfileRecoveryReader {
         try markAuthenticationModeInvalid()
         return nil
       }
+      return value
+    }
+
+    mutating func editorConnectTimeout() throws -> UInt32? {
+      let metadata = try scalarMetadata("connect_timeout")
+      guard metadata.storageClass != "null" else { return nil }
+      guard metadata.storageClass == "integer",
+        let raw = try Int64.fetchOne(database, sql: "SELECT connect_timeout FROM ssh_profiles WHERE id = ?", arguments: [id.uuidString]),
+        let value = UInt32(exactly: raw), value <= SSHProfileLimits.maxConnectTimeout
+      else {
+        try markUnavailable(.connectTimeout, reason: .invalidSupportedOption)
+        return nil
+      }
+      observe(.recoveryScalar(column: "connect_timeout", byteCount: Int(metadata.byteCount ?? 0)))
       return value
     }
 

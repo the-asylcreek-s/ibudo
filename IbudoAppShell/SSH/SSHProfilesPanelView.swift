@@ -310,7 +310,7 @@ private struct SSHProfilePanelRow: View {
 
   private var endpoint: String {
     let host = row.profile.username.map { "\($0)@\(row.profile.address)" } ?? row.profile.address
-    return "\(host):\(row.profile.port ?? 22)"
+    return row.profile.port.map { "\(host):\($0)" } ?? host
   }
 
   private var tags: some View {

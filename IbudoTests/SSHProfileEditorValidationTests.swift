@@ -7,19 +7,18 @@ import XCTest
 
 @MainActor
 final class SSHProfileEditorValidationTests: XCTestCase {
-  func testFormDefaultsPortTo22() {
-    XCTAssertEqual(SSHProfileEditorForm().port, "22")
+  func testFormLeavesPortUnset() {
+    XCTAssertEqual(SSHProfileEditorForm().port, "")
   }
 
-  func testEditorAllowsMissingUsernameAndRequiresPort() throws {
+  func testEditorAllowsMissingUsernameAndPort() throws {
     var form = SSHProfileEditorForm()
     form.displayName = "Production"
     form.address = "prod.example"
 
     XCTAssertNil(try form.validatedDraft().username)
-
-    form.port = ""
-
+    XCTAssertNil(try form.validatedDraft().port)
+    form.port = "0"
     XCTAssertThrowsError(try form.validatedDraft()) { error in
       XCTAssertEqual(error as? SSHProfileValidationError, .invalidPort)
     }
@@ -35,6 +34,61 @@ final class SSHProfileEditorValidationTests: XCTestCase {
     form.username = ""
 
     XCTAssertNil(try form.validatedDraft().username)
+  }
+
+  func testEditorAndRecoveryPreserveUnsetPort() throws {
+    let draft = try SSHProfileEditableDraft(displayName: "Alias", address: "ibudo-test-alias")
+    XCTAssertNil(try SSHProfileEditorForm(draft: draft).validatedDraft().port)
+    let profile = try draft.makeProfile(createdAt: .now, updatedAt: .now)
+    XCTAssertNil(try SSHProfileEditorForm(profile: profile).validatedDraft().port)
+    let recovery = try SSHProfileRecoveryEditorValues(
+      displayName: "Alias", address: "ibudo-test-alias")
+    XCTAssertNil(try SSHProfileEditorForm(recoveryValues: recovery).validatedDraft().port)
+  }
+
+  func testEditorRoundTripsResolvedOptionsThroughOrdinaryEdit() throws {
+    let draft = try SSHProfileEditableDraft(
+      displayName: "Coder", address: "main.workspace.owner.coder",
+      username: "coder", port: 22,
+      proxyCommand: #"/usr/bin/coder ssh --stdio %h"#,
+      connectTimeout: 0,
+      strictHostKeyChecking: .yes,
+      userKnownHostsFile: "/tmp/known hosts",
+      logLevel: .error)
+    var form = SSHProfileEditorForm(draft: draft)
+    XCTAssertEqual(try form.validatedDraft(), draft)
+    form.displayName = "Renamed"
+    let edited = try form.validatedDraft()
+    XCTAssertEqual(edited.proxyCommand, draft.proxyCommand)
+    XCTAssertEqual(edited.connectTimeout, 0)
+    XCTAssertEqual(edited.strictHostKeyChecking, .yes)
+    XCTAssertEqual(edited.userKnownHostsFile, "/tmp/known hosts")
+    XCTAssertEqual(edited.logLevel, .error)
+    let profile = try edited.makeProfile(createdAt: .now, updatedAt: .now)
+    XCTAssertEqual(try SSHProfileEditorForm(profile: profile).validatedDraft(), edited)
+  }
+
+  func testRecoveryEditorRetainsSupportedOptions() throws {
+    let values = try SSHProfileRecoveryEditorValues(
+      displayName: "Recovered", address: "host", port: 22,
+      proxyCommand: "coder ssh --stdio %h", connectTimeout: 0,
+      strictHostKeyChecking: .acceptNew,
+      userKnownHostsFile: "~/.ssh/known_hosts", logLevel: .debug2)
+    let recovered = try SSHProfileEditorForm(recoveryValues: values).validatedDraft()
+    XCTAssertEqual(recovered.proxyCommand, values.proxyCommand)
+    XCTAssertEqual(recovered.connectTimeout, values.connectTimeout)
+    XCTAssertEqual(recovered.strictHostKeyChecking, values.strictHostKeyChecking)
+    XCTAssertEqual(recovered.userKnownHostsFile, values.userKnownHostsFile)
+    XCTAssertEqual(recovered.logLevel, values.logLevel)
+  }
+
+  func testEditorBoundsTimeoutAndCommand() throws {
+    var form = SSHProfileEditorForm(displayName: "One", address: "host")
+    form.connectTimeout = "3601"
+    XCTAssertThrowsError(try form.validatedDraft())
+    form.connectTimeout = ""
+    form.proxyCommand = String(repeating: "x", count: SSHProfileLimits.maxProxyCommandLength + 1)
+    XCTAssertThrowsError(try form.validatedDraft())
   }
 
   func testEditorRejectsMalformedUsername() {

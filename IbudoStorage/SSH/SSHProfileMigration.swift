@@ -76,3 +76,16 @@ extension DatabaseMigration {
     ]
   )
 }
+
+extension DatabaseMigration {
+  public static let sshProfileTransportOptions = DatabaseMigration(
+    version: 11,
+    identifier: "011_ssh_profile_transport_options",
+    statements: [
+      "ALTER TABLE ssh_profiles ADD COLUMN proxy_command TEXT",
+      "ALTER TABLE ssh_profiles ADD COLUMN connect_timeout INTEGER",
+      "ALTER TABLE ssh_profiles ADD COLUMN strict_host_key_checking TEXT",
+      "ALTER TABLE ssh_profiles ADD COLUMN user_known_hosts_file TEXT",
+      "ALTER TABLE ssh_profiles ADD COLUMN log_level TEXT",
+    ])
+}

@@ -7,6 +7,27 @@ import Testing
 
 @Suite("SSHOwnedConnectionSwiftPMTests")
 struct SSHOwnedConnectionSwiftPMTests {
+  @Test func coderProxyRunsOnlyOnOwnedMaster() throws {
+    let command = "/opt/homebrew/bin/coder ssh --stdio %h"
+    let profile = try SSHProfile(
+      displayName: "Coder", address: "workspace.coder",
+      supportedOptions: SSHProfileOptions(proxyCommand: command),
+      createdAt: .distantPast, updatedAt: .distantPast)
+    let base = try SSHArgvBuilder().buildInvocation(for: SSHPaneLaunchIdentity(profile: profile))
+    let connection = try SSHOwnedConnection(base: base)
+    defer { connection.close() }
+    #expect(!base.arguments.contains("-F"))
+    #expect(connection.slaveArguments(base.arguments).starts(with: ["-F", "/dev/null"]))
+    #expect(connection.checkInvocation.arguments.starts(with: ["-F", "/dev/null"]))
+    #expect(option("ProxyCommand", in: base.arguments) == command)
+    #expect(option("ProxyCommand", in: connection.slaveArguments(base.arguments)) == "/usr/bin/false")
+    let wrapper = connection.invocation(session: base)
+    let script = try #require(wrapper.arguments.last)
+    let ownerLine = try #require(script.split(separator: "\n").first { $0.contains("</dev/tty &") })
+    #expect(!ownerLine.contains("-F"))
+    #expect(script.contains("ProxyCommand=\(command)"))
+  }
+
   @Test func privateDirectoriesAreFreshAndFitOpenSSHSocketLimit() throws {
     let first = try connection()
     let second = try connection()
@@ -43,6 +64,54 @@ struct SSHOwnedConnectionSwiftPMTests {
       #expect(reused.environment["SSH_ASKPASS_REQUIRE"] == "never")
       #expect(original.reusing(nil) === original)
     }
+  }
+
+  @Test func ownedMasterKeepsIdentityFilesButSlavesDoNotReadThem() async throws {
+    let identityFiles = ["~/.ssh/id_rsa", "~/.ssh/id_ed25519"]
+    let profile = try SSHProfile(
+      displayName: "Example", address: "example.com", username: "remote", port: 2200,
+      identityFileReferences: try identityFiles.map(SSHIdentityFileReference.init(path:)),
+      createdAt: .distantPast, updatedAt: .distantPast)
+    let launchIdentity = try SSHPaneLaunchIdentity(profile: profile)
+    let base = try SSHArgvBuilder().buildInvocation(for: launchIdentity)
+    let connection = try SSHOwnedConnection(base: base)
+    defer { connection.close() }
+    #expect(base.arguments.filter { $0 == "-i" }.count == identityFiles.count)
+
+    let resolver = SSHCapabilityLaunchResolver()
+    let generation = SSHCapabilityConnectionGeneration()
+    defer { resolver.endGeneration(paneContentID: "identity-reuse", generation: generation) }
+    let contract = try await resolver.resolve(
+      paneContentID: "identity-reuse", generation: generation,
+      launchIdentity: launchIdentity, capturedEnvironment: [:])
+    for kind in SSHCapabilityDestinationCommandKind.allCases {
+      let reused = try contract.prepareDestination(commandKind: kind).reusing(connection)
+      #expect(!reused.arguments.contains("-i"))
+      #expect(reused.arguments.contains("remote"))
+      #expect(reused.arguments.contains("2200"))
+      #expect(reused.arguments.contains("example.com"))
+      #expect(option("ControlPath", in: reused.arguments) == connection.socketPath)
+      #expect(option("ProxyCommand", in: reused.arguments) == "/usr/bin/false")
+    }
+    let session = connection.slaveArguments(base.arguments)
+    #expect(!session.contains("-i"))
+    #expect(session.contains("remote"))
+    #expect(session.contains("2200"))
+  }
+
+  @Test func slaveIdentityRemovalPreservesOtherValuesAndRemoteCommand() throws {
+    let connection = try connection()
+    defer { connection.close() }
+    let arguments = [
+      "-tt", "-F", "/dev/null", "-l", "-i", "-p", "2200", "-i", "/keys/id",
+      "-o", "SetEnv=LABEL=-i", "example.com", "-i",
+    ]
+    let reused = connection.slaveArguments(arguments)
+    #expect(reused.starts(with: ["-F", "/dev/null"]))
+    #expect(reused.suffix(arguments.count - 4) == [
+      "-tt", "-l", "-i", "-p", "2200",
+      "-o", "SetEnv=LABEL=-i", "example.com", "-i",
+    ])
   }
 
   @Test func authenticationWaitDoesNotPublishProbeOrFailure() async throws {
@@ -116,6 +185,59 @@ struct SSHOwnedConnectionSwiftPMTests {
     #expect(script.contains("exit \"$result\""))
     #expect(script.contains("trap cleanup EXIT"))
     #expect(!script.contains("ControlPersist=yes"))
+  }
+
+  @Test func interactiveSessionReadsSSHConfigWithoutOpeningForwardings() throws {
+    let connection = try connection()
+    defer { connection.close() }
+    let session = SSHInvocation(executable: "/usr/bin/ssh", arguments: ["-tt", "mini"])
+    let wrapper = connection.invocation(session: session)
+    let script = try #require(wrapper.arguments.last)
+    let sessionLine = try #require(script.split(separator: "\n").first { $0.contains("'-tt'") })
+    #expect(!sessionLine.contains("'-F' '/dev/null'"))
+    #expect(sessionLine.contains("'ClearAllForwardings=yes'"))
+    #expect(sessionLine.contains("'ProxyCommand=/usr/bin/false'"))
+    #expect(sessionLine.contains("'PermitLocalCommand=no'"))
+    #expect(connection.slaveArguments(session.arguments).starts(with: ["-F", "/dev/null"]))
+  }
+
+  @Test func interactiveSessionUsesOpenSSHSetEnvWithPrivateConnectionGuards() throws {
+    let connection = try connection()
+    defer { connection.close() }
+    let config = FileManager.default.temporaryDirectory
+      .appending(path: "ibudo-ssh-config-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: config) }
+    try """
+      Host fixture-host
+        HostName example.invalid
+        User fixture-user
+        Port 2222
+        SetEnv TERM=xterm-256color
+        ProxyCommand /usr/bin/true
+        PermitLocalCommand yes
+        LocalCommand /usr/bin/true
+        LocalForward 127.0.0.1:18080 127.0.0.1:80
+      """.write(to: config, atomically: true, encoding: .utf8)
+
+    let process = Process()
+    process.executableURL = URL(filePath: "/usr/bin/ssh")
+    process.arguments = ["-F", config.path, "-G"] + connection.sessionArguments(["fixture-host"])
+    let output = Pipe()
+    process.standardOutput = output
+    process.standardError = FileHandle.nullDevice
+    try process.run()
+    let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    process.waitUntilExit()
+
+    #expect(process.terminationStatus == 0)
+    #expect(text.contains("setenv TERM=xterm-256color\n"))
+    #expect(text.contains("hostname example.invalid\n"))
+    #expect(text.contains("user fixture-user\n"))
+    #expect(text.contains("port 2222\n"))
+    #expect(text.contains("clearallforwardings yes\n"))
+    #expect(!text.contains("localforward "))
+    #expect(text.contains("proxycommand /usr/bin/false\n"))
+    #expect(text.contains("permitlocalcommand no\n"))
   }
 
   private func connection() throws -> SSHOwnedConnection {

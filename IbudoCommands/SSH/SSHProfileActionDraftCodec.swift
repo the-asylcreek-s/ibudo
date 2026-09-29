@@ -29,6 +29,7 @@ enum SSHProfileActionDraftCodec {
     "set_env",
     "permit_local_command",
     "local_command",
+    "proxy_command", "connect_timeout", "strict_host_key_checking", "user_known_hosts_file", "log_level",
   ]
   private static let environmentKeys: Set<String> = ["name", "value"]
 
@@ -48,6 +49,11 @@ enum SSHProfileActionDraftCodec {
         "set_env": draft.setEnv.map { ["name": $0.name, "value": $0.value] },
         "permit_local_command": draft.permitLocalCommand?.rawValue ?? NSNull(),
         "local_command": draft.localCommand ?? NSNull(),
+        "proxy_command": draft.proxyCommand ?? NSNull(),
+        "connect_timeout": draft.connectTimeout.map { Int($0) } ?? NSNull(),
+        "strict_host_key_checking": draft.strictHostKeyChecking?.rawValue ?? NSNull(),
+        "user_known_hosts_file": draft.userKnownHostsFile ?? NSNull(),
+        "log_level": draft.logLevel?.rawValue ?? NSNull(),
       ] as [String: Any],
     ]
     let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
@@ -107,7 +113,12 @@ enum SSHProfileActionDraftCodec {
           in: draft,
           as: SSHYesNo.self
         ),
-        localCommand: try optionalString("local_command", in: draft)
+        localCommand: try optionalString("local_command", in: draft),
+        proxyCommand: try optionalString("proxy_command", in: draft),
+        connectTimeout: try optionalConnectTimeout(in: draft),
+        strictHostKeyChecking: try optionalEnum("strict_host_key_checking", in: draft, as: SSHStrictHostKeyChecking.self),
+        userKnownHostsFile: try optionalString("user_known_hosts_file", in: draft),
+        logLevel: try optionalEnum("log_level", in: draft, as: SSHLogLevel.self)
       )
     } catch let error as SSHProfileActionDraftCodecError {
       throw error
@@ -164,6 +175,16 @@ enum SSHProfileActionDraftCodec {
       throw SSHProfileActionDraftCodecError.malformed
     }
     return port
+  }
+
+  private static func optionalConnectTimeout(in object: [String: Any]) throws -> UInt32? {
+    guard let value = object["connect_timeout"] else { return nil }
+    if value is NSNull { return nil }
+    guard let integer = integer(value), let timeout = UInt32(exactly: integer),
+      timeout <= SSHProfileLimits.maxConnectTimeout else {
+      throw SSHProfileActionDraftCodecError.malformed
+    }
+    return timeout
   }
 
   private static func strings(

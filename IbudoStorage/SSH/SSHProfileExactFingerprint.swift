@@ -35,7 +35,8 @@ enum SSHProfileExactFingerprint {
   private static let parentColumns = [
     "id", "profile_revision", "display_name", "address", "username", "port",
     "authentication_mode", "identities_only", "add_keys_to_agent",
-    "permit_local_command", "local_command", "is_favorite", "source_id",
+    "permit_local_command", "local_command", "proxy_command", "connect_timeout",
+    "strict_host_key_checking", "user_known_hosts_file", "log_level", "is_favorite", "source_id",
     "source_host_selector", "source_declaration_start_line", "source_declaration_end_line",
     "source_kind", "source_importer_version", "created_at", "updated_at",
     "last_successful_connection_at", "last_launch_attempt_at",

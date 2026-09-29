@@ -15,7 +15,7 @@ struct SSHProfileRootSearchSourceSwiftPMTests {
     #expect(row.id == "ssh-profile:\(profile.id.uuidString)")
     #expect(row.kind == .ssh)
     #expect(row.title == "Connect to #Production")
-    #expect(row.subtitle == "deploy@prod.example.com:22")
+    #expect(row.subtitle == "deploy@prod.example.com")
     #expect(row.typeLabel == "SSH")
     #expect(row.actionID == nil)
     #expect(row.primaryAction.title == "Connect")

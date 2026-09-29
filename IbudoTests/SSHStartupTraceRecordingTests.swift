@@ -10,10 +10,17 @@ import XCTest
 
 @MainActor
 final class SSHStartupTraceRecordingTests: XCTestCase {
-  func testStartupTraceFiltersPrivateDataAndCreatesNoActivity() throws {
+  func testStartupWarningPersistsOnlyAllowedDataAndTraceCorrelation() throws {
     let sink = RuntimeTraceLineSink()
     let secret = "PRIVATE_STARTUP_SENTINEL"
-    let store = ActivityEventStore(database: try StorageTestFixture.migratedDatabase())
+    let databaseURL = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString).appendingPathExtension("sqlite")
+    defer { try? FileManager.default.removeItem(at: databaseURL) }
+    let database = try AppDatabase.open(at: databaseURL)
+    _ = try MigrationRunner(migrations: [
+      .initialSchema, .commandUsageSchema, .activityEventsSchema,
+    ]).migrate(database)
+    let store = ActivityEventStore(database: database)
     let event = TerminalRuntimeTraceEvent(
       name: "terminal.ssh.startup_transition", workspaceTabID: "workspace", paneContentID: "pane",
       requestedCWD: secret, reportedCWD: secret, effectiveCWD: secret, state: .running,
@@ -37,7 +44,96 @@ final class SSHStartupTraceRecordingTests: XCTestCase {
         "ssh_startup_reason": "activation_timeout", "ssh_startup_elapsed_ms": "31000",
       ])
     XCTAssertFalse(String(describing: record).contains(secret))
-    XCTAssertTrue(try store.recent(limit: 10).isEmpty)
+    let first = try XCTUnwrap(store.recent(limit: 10).first?.draft)
+    XCTAssertEqual(first.category, .ssh)
+    XCTAssertEqual(first.eventType, "ssh.startup.warning")
+    XCTAssertEqual(first.severity, .warning)
+    XCTAssertEqual(first.status, .failed)
+    XCTAssertEqual(first.summary, "SSH directory tracking did not activate")
+    XCTAssertEqual(first.diagnosticCode, "activation_timeout")
+    XCTAssertEqual(first.recovery, .retryable)
+    XCTAssertEqual(first.durationMS, 31_000)
+    XCTAssertEqual(first.metadata, [
+      "ssh_startup_phase": .string("directory_tracking_inactive"),
+      "ssh_startup_reason": .string("activation_timeout"),
+    ])
+    XCTAssertEqual(first.context.workspaceTabID?.rawValue, "workspace")
+    XCTAssertEqual(first.context.paneID?.rawValue, "pane")
+    XCTAssertEqual(first.context.paneKind, .sshTerminal)
+    XCTAssertEqual(first.context.scopeType, .pane)
+    XCTAssertEqual(first.context.scopeID, "pane")
+    XCTAssertEqual(first.traceID, record["traceId"] as? String)
+    XCTAssertEqual(first.spanID, record["spanId"] as? String)
+    XCTAssertNotNil(first.traceID)
+    XCTAssertNotNil(first.spanID)
+    XCTAssertFalse(String(describing: first).contains(secret))
+
+    try database.close()
+    let reopened = try AppDatabase.open(at: databaseURL)
+    defer { try? reopened.close() }
+    let persisted = try XCTUnwrap(ActivityEventStore(database: reopened).recent(limit: 10).first?.draft)
+    XCTAssertEqual(persisted, first)
+  }
+
+  func testStartupWarningsOnlyForFinalActionableOutcomes() throws {
+    let store = ActivityEventStore(database: try StorageTestFixture.migratedDatabase())
+    for (phase, reason) in [
+      ("directory_tracking_inactive", "activation_timeout"),
+      ("stopped", "remote_services_unavailable"),
+      ("stopped", "remote_services_degraded"),
+    ] {
+      TerminalRuntimeBootstrap.recordTraceEvent(
+        TerminalRuntimeTraceEvent(
+          name: "terminal.ssh.startup_transition", paneContentID: "pane", state: .running,
+          metadataAttributes: [
+            "ssh_startup_phase": phase, "ssh_startup_reason": reason,
+            "ssh_startup_elapsed_ms": "42",
+          ]),
+        runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }), activityEventStore: store)
+    }
+    let records = try store.recent(limit: 10).map(\.draft)
+    XCTAssertEqual(records.count, 3)
+    XCTAssertEqual(Set(records.compactMap(\.diagnosticCode)), Set([
+      "activation_timeout", "remote_services_unavailable", "remote_services_degraded",
+    ]))
+    XCTAssertTrue(records.allSatisfy { $0.severity == .warning && $0.status == .failed })
+
+    for (phase, reason) in [
+      ("connecting", "started"), ("ready", "directory_tracking_accepted"),
+      ("stopped", "connection_cancelled"), ("stopped", "connection_ended"),
+      ("stopped", "connection_failed"), ("ready", "activation_timeout"),
+      ("directory_tracking_inactive", "remote_services_degraded"),
+      ("PRIVATE_PHASE", "activation_timeout"),
+      ("stopped", "PRIVATE_REASON"),
+    ] {
+      TerminalRuntimeBootstrap.recordTraceEvent(
+        TerminalRuntimeTraceEvent(
+          name: "terminal.ssh.startup_transition", paneContentID: "pane", state: .running,
+          metadataAttributes: [
+            "ssh_startup_phase": phase, "ssh_startup_reason": reason,
+            "ssh_startup_elapsed_ms": "42",
+          ]),
+        runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }), activityEventStore: store)
+    }
+    for malformedDuration in [nil, "-1", "300001", "nan"] as [String?] {
+      var attributes = [
+        "ssh_startup_phase": "stopped",
+        "ssh_startup_reason": "remote_services_unavailable",
+      ]
+      attributes["ssh_startup_elapsed_ms"] = malformedDuration
+      TerminalRuntimeBootstrap.recordTraceEvent(
+        TerminalRuntimeTraceEvent(
+          name: "terminal.ssh.startup_transition", paneContentID: "pane", state: .running,
+          metadataAttributes: attributes),
+        runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }), activityEventStore: store)
+    }
+    let persisted = try store.recent(limit: 10).map(\.draft)
+    XCTAssertEqual(persisted.count, 7)
+    XCTAssertEqual(persisted.filter { $0.durationMS == nil }.count, 4)
+    XCTAssertTrue(persisted.filter { $0.durationMS == nil }.allSatisfy {
+      $0.diagnosticCode == "remote_services_unavailable"
+        && $0.metadata["ssh_startup_phase"] == .string("stopped")
+    })
   }
 
   func testStartupTraceRejectsUnknownValuesAndInvalidDurations() throws {

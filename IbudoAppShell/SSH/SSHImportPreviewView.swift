@@ -3,7 +3,7 @@ import SwiftUI
 
 public struct SSHImportPreviewView: View {
   public static let executableRiskAcknowledgement =
-    "I understand LocalCommand executes a local shell command after connection."
+    "I understand ProxyCommand runs locally before connection and LocalCommand can run locally after connection."
 
   @Bindable private var state: SSHImportPreviewState
   private let cancel: () -> Void

@@ -474,3 +474,13 @@ No new trust dialog or status chrome is required for `ssh.09`.
 - <https://man.openbsd.org/sshd#SSH_KNOWN_HOSTS_FILE_FORMAT>
 - <https://www.rfc-editor.org/rfc/rfc4253#section-1>
 - <https://www.rfc-editor.org/rfc/rfc4252#section-11>
+
+## Supersession: saved profile invocation (2026-09-29)
+
+The manual/profile split, profile `-F /dev/null` argv, and synthesized port `22`
+above describe the earlier implementation. Manual Connect has since been retired.
+A saved profile now uses normal OpenSSH configuration for its initial master and
+interactive session. Explicit typed fields override configuration; unset username
+and port inherit it, and blank port remains unset in the snapshot. An older
+explicit port `22` still decodes as an override. Helpers, checks, and close commands
+retain private-socket isolation and `-F /dev/null`. See the [completion evidence](2026-09-29-openssh-profile-compatibility-completion.md).

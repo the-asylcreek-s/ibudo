@@ -5,6 +5,28 @@ import Testing
 
 @Suite("SSH profile action codec and confirmation acceptance")
 struct SSHProfileActionCodecConfirmationSwiftPMTests {
+  @Test("coder options round trip through draft payload and bind confirmation")
+  func coderOptionsBindConfirmation() throws {
+    let command = "/opt/homebrew/bin/coder --global-config \"/Users/me/Library/Application Support/coderv2\" ssh --stdio %h"
+    let first = try SSHProfileEditableDraft(
+      displayName: "Coder", address: "workspace.coder", proxyCommand: command,
+      connectTimeout: 0, strictHostKeyChecking: .no,
+      userKnownHostsFile: "/dev/null", logLevel: .error)
+    let decoded = try SSHProfileActionDraftCodec.decode(SSHProfileActionDraftCodec.encode(first))
+    #expect(decoded == first)
+    let id = SSHProfileActionConfirmation.commandID(actionID: "ssh.create_profile", draft: first)
+    let variants = try [
+      SSHProfileEditableDraft(displayName: "Coder", address: "workspace.coder", proxyCommand: "coder ssh --stdio %h", connectTimeout: 0, strictHostKeyChecking: .no, userKnownHostsFile: "/dev/null", logLevel: .error),
+      SSHProfileEditableDraft(displayName: "Coder", address: "workspace.coder", proxyCommand: command, connectTimeout: 1, strictHostKeyChecking: .no, userKnownHostsFile: "/dev/null", logLevel: .error),
+      SSHProfileEditableDraft(displayName: "Coder", address: "workspace.coder", proxyCommand: command, connectTimeout: 0, strictHostKeyChecking: .yes, userKnownHostsFile: "/dev/null", logLevel: .error),
+      SSHProfileEditableDraft(displayName: "Coder", address: "workspace.coder", proxyCommand: command, connectTimeout: 0, strictHostKeyChecking: .no, userKnownHostsFile: "/other", logLevel: .error),
+      SSHProfileEditableDraft(displayName: "Coder", address: "workspace.coder", proxyCommand: command, connectTimeout: 0, strictHostKeyChecking: .no, userKnownHostsFile: "/dev/null", logLevel: .quiet),
+    ]
+    for variant in variants {
+      #expect(SSHProfileActionConfirmation.commandID(actionID: "ssh.create_profile", draft: variant) != id)
+    }
+  }
+
   @Test("draft byte limit is enforced before JSON decoding")
   func byteLimitPrecedesJSONDecoding() {
     let oversizedMalformed = String(

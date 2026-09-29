@@ -98,7 +98,7 @@ public struct SSHProfileEditorView: View {
           text: $editor.form.username,
           field: .username)
         editorField(
-          "Port", text: $editor.form.port, field: .port, required: true)
+          "Port", text: $editor.form.port, field: .port)
       }
       if let credentials = editor.credentials {
         SSHCredentialProfileEditorView(state: credentials)
@@ -132,9 +132,26 @@ public struct SSHProfileEditorView: View {
         "PermitLocalCommand", selection: $editor.form.permitLocalCommand)
       editorField(
         "LocalCommand", text: $editor.form.localCommand, field: .localCommand)
+      editorField("ProxyCommand", text: $editor.form.proxyCommand, field: .proxyCommand)
+      editorField(
+        "ConnectTimeout (seconds, 0-3600)",
+        text: $editor.form.connectTimeout, field: .connectTimeout)
+      optionalStrictHostKeyCheckingPicker
+      editorField(
+        "UserKnownHostsFile (one path)",
+        text: $editor.form.userKnownHostsFile, field: .userKnownHostsFile)
+      optionalLogLevelPicker
       if editor.form.permitLocalCommand == .yes && !editor.form.localCommand.isEmpty {
         Label(
           "OpenSSH can run this command locally after connection. Saving requires confirmation.",
+          systemImage: "exclamationmark.triangle"
+        )
+        .font(AppChromeStyle.bodyFont(size: 11))
+        .foregroundStyle(IbudoTheme.accent)
+      }
+      if !editor.form.proxyCommand.isEmpty {
+        Label(
+          "ProxyCommand runs locally before connection. Saving requires confirmation.",
           systemImage: "exclamationmark.triangle"
         )
         .font(AppChromeStyle.bodyFont(size: 11))
@@ -336,6 +353,39 @@ public struct SSHProfileEditorView: View {
     }
   }
 
+  private var optionalStrictHostKeyCheckingPicker: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text("StrictHostKeyChecking")
+        .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
+      Picker("", selection: $editor.form.strictHostKeyChecking) {
+        Text("Default").tag(SSHStrictHostKeyChecking?.none)
+        Text("Yes").tag(SSHStrictHostKeyChecking?.some(.yes))
+        Text("No").tag(SSHStrictHostKeyChecking?.some(.no))
+        Text("Ask").tag(SSHStrictHostKeyChecking?.some(.ask))
+        Text("Accept new").tag(SSHStrictHostKeyChecking?.some(.acceptNew))
+        Text("Off").tag(SSHStrictHostKeyChecking?.some(.off))
+      }
+      .labelsHidden()
+    }
+  }
+
+  private var optionalLogLevelPicker: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text("LogLevel")
+        .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
+      Picker("", selection: $editor.form.logLevel) {
+        Text("Default").tag(SSHLogLevel?.none)
+        ForEach(
+          [SSHLogLevel.quiet, .fatal, .error, .info, .verbose, .debug, .debug1, .debug2, .debug3],
+          id: \.rawValue
+        ) { level in
+          Text(level.rawValue.uppercased()).tag(SSHLogLevel?.some(level))
+        }
+      }
+      .labelsHidden()
+    }
+  }
+
   private func reorderButtons(
     index: Int,
     count: Int,
@@ -391,4 +441,5 @@ public struct SSHProfileEditorView: View {
       editor.failureMessage = "Review the highlighted fields."
     }
   }
+
 }

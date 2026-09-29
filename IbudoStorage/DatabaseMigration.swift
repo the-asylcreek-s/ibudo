@@ -29,6 +29,7 @@ public struct DatabaseMigration: Equatable, Sendable {
     .sshProfileLaunchAttemptSchema,
     .sshCredentialSchema,
     .sshCredentialFixedPolicyCleanup,
+    .sshProfileTransportOptions,
   ]
 }
 

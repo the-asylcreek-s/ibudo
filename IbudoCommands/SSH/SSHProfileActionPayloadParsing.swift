@@ -83,7 +83,12 @@ extension SSHProfileActionHandlers {
       addKeysToAgent: profile.supportedOptions.addKeysToAgent,
       setEnv: profile.supportedOptions.setEnv,
       permitLocalCommand: profile.supportedOptions.permitLocalCommand,
-      localCommand: profile.supportedOptions.localCommand
+      localCommand: profile.supportedOptions.localCommand,
+      proxyCommand: profile.supportedOptions.proxyCommand,
+      connectTimeout: profile.supportedOptions.connectTimeout,
+      strictHostKeyChecking: profile.supportedOptions.strictHostKeyChecking,
+      userKnownHostsFile: profile.supportedOptions.userKnownHostsFile,
+      logLevel: profile.supportedOptions.logLevel
     )
   }
 }

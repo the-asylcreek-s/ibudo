@@ -79,3 +79,11 @@ interpret status `255` or terminal text as a typed network-disconnect result.
   green.
 - A live acceptance check should confirm that an unresponsive profile session
   exits without keyboard input within the expected bounded window.
+
+## Supersession: configuration boundary (2026-09-29)
+
+The keepalive values above remain in use. The claim that profile panes continue
+to start with `-F /dev/null` is historical: the initial master and interactive
+session now read normal OpenSSH configuration. Helper, check, and close processes
+retain `-F /dev/null` with the pane's private control socket. See the
+[completion evidence](2026-09-29-openssh-profile-compatibility-completion.md).
