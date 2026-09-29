@@ -900,19 +900,6 @@ extension SSHRemoteHelperBootstrapCoordinator {
       fi
     done
 
-    for candidate in "$active_platform"/ibudo-upload-* "$active_platform"/.ibudo-success-*.tmp; do
-      [ "$removed" -lt 8 ] || break
-      [ -f "$candidate" ] && [ ! -L "$candidate" ] || continue
-      name=${candidate##*/}
-      case "$name" in
-        ibudo-upload-*) nonce=${name#ibudo-upload-} ;;
-        .ibudo-success-*.tmp) nonce=${name#.ibudo-success-}; nonce=${nonce%.tmp} ;;
-        *) continue ;;
-      esac
-      safe_nonce "$nonce" || continue
-      rm -f "$candidate" && removed=$((removed + 1))
-    done
-
     for path in "$root"/* "$root"/.[!.]* "$root"/..?*; do
       [ "$removed" -lt 8 ] || break
       exists "$path" || continue

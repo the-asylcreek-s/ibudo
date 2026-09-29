@@ -5,7 +5,58 @@ import Testing
 @Suite("SSHPaneLaunchIdentitySwiftPMTests")
 struct SSHPaneLaunchIdentitySwiftPMTests {
   @Test
-  func profileSnapshotMaterializesDefaultsWithoutCopyingNonLaunchFields() throws {
+  func knownHostsPathWithSpacesSurvivesOpenSSHOptionParsing() throws {
+    for path in [
+      "~/Library/Application Support/known_hosts",
+      "~/Library/App\" x/known_hosts",
+      "~/Library/App\\ x/known_hosts",
+      "~/a'b/known_hosts",
+    ] {
+      let profile = try SSHProfile(
+        displayName: "Coder", address: "example.com",
+        supportedOptions: SSHProfileOptions(userKnownHostsFile: path),
+        createdAt: .distantPast, updatedAt: .distantPast)
+      let invocation = try SSHArgvBuilder().buildInvocation(
+        for: SSHPaneLaunchIdentity(profile: profile))
+      let process = Process()
+      process.executableURL = URL(fileURLWithPath: invocation.executable)
+      process.arguments = ["-F", "/dev/null"] + Array(invocation.arguments.dropLast())
+        + ["-vvv", "-o", "ProxyCommand=/usr/bin/false", profile.address]
+      let errors = Pipe()
+      process.standardInput = FileHandle.nullDevice
+      process.standardOutput = FileHandle.nullDevice
+      process.standardError = errors
+      try process.run()
+      process.waitUntilExit()
+      let output = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+      let displayedPath = path.replacingOccurrences(of: "\\", with: "\\\\")
+      #expect(output.contains("expanded UserKnownHostsFile '\(displayedPath)' ->"))
+    }
+  }
+
+  @Test
+  func coderOptionsReachMasterInvocationAndSnapshotRoundTrip() throws {
+    let command = "/opt/homebrew/bin/coder --global-config \"/Users/me/Library/Application Support/coderv2\" ssh --stdio %h"
+    let profile = try SSHProfile(
+      displayName: "Coder", address: "workspace.coder",
+      supportedOptions: SSHProfileOptions(
+        proxyCommand: command, connectTimeout: 0, strictHostKeyChecking: .no,
+        userKnownHostsFile: "/dev/null", logLevel: .error),
+      createdAt: .distantPast, updatedAt: .distantPast)
+    let identity = try SSHPaneLaunchIdentity(profile: profile)
+    let decoded = try JSONDecoder().decode(
+      SSHPaneLaunchIdentity.self, from: JSONEncoder().encode(identity))
+    #expect(decoded == identity)
+    let arguments = try SSHArgvBuilder().buildInvocation(for: decoded).arguments
+    #expect(arguments.contains("ProxyCommand=\(command)"))
+    #expect(arguments.contains("ConnectTimeout=0"))
+    #expect(arguments.contains("StrictHostKeyChecking=no"))
+    #expect(arguments.contains("UserKnownHostsFile=/dev/null"))
+    #expect(arguments.contains("LogLevel=error"))
+  }
+
+  @Test
+  func profileSnapshotPreservesUnsetValuesWithoutCopyingNonLaunchFields() throws {
     let profileID = try #require(UUID(uuidString: "A6C24E85-1D43-4B74-915E-2C8993F9A103"))
     let credentialID = try #require(UUID(uuidString: "5BF10DAB-C605-4D69-85A9-F11B034008EB"))
     let createdAt = Date(timeIntervalSince1970: 1_700_000_000)
@@ -51,7 +102,7 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
     #expect(revision.rawValue == 7)
     #expect(snapshot.address == "prod.example.com")
     #expect(snapshot.username == nil)
-    #expect(snapshot.port == 22)
+    #expect(snapshot.port == nil)
     #expect(snapshot.authenticationMode == .interactive)
     #expect(snapshot.identityFileReferences.map(\.path) == ["~/.ssh/prod"])
     #expect(snapshot.supportedOptions == expectedOptions)
@@ -107,7 +158,6 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
 
     #expect(
       invocation.arguments == [
-        "-F", "/dev/null",
         "-o", "ServerAliveInterval=15",
         "-o", "ServerAliveCountMax=5",
         "-l", "deploy",
@@ -125,7 +175,7 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
   }
 
   @Test
-  func profileInvocationMaterializesDefaultPortWithoutInventingUsername() throws {
+  func profileInvocationLeavesUsernameAndPortToOpenSSH() throws {
     let profile = try SSHProfile(
       displayName: "Production",
       address: "prod.example.com",
@@ -139,14 +189,13 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
 
     #expect(
       invocation.arguments == [
-        "-F", "/dev/null",
         "-o", "ServerAliveInterval=15",
         "-o", "ServerAliveCountMax=5",
-        "-p", "22",
         "-o", "SendEnv=LC_CTYPE",
         "prod.example.com",
       ])
     #expect(!invocation.arguments.contains("-l"))
+    #expect(!invocation.arguments.contains("-p"))
   }
 
   @Test func profileInvocationDropsReservedChannelSetEnv() throws {

@@ -54,11 +54,41 @@ final class SSHOwnedConnection: @unchecked Sendable, Equatable {
   }
 
   func slaveArguments(_ arguments: [String]) -> [String] {
+    ["-F", "/dev/null"] + privateConnectionArguments + reusableArguments(arguments)
+  }
+
+  func sessionArguments(_ arguments: [String]) -> [String] {
+    ["-o", "ClearAllForwardings=yes"] + privateConnectionArguments + reusableArguments(arguments)
+  }
+
+  private var privateConnectionArguments: [String] {
     [
       "-o", "ControlPath=\(socketPath)", "-o", "ControlMaster=no", "-o", "ControlPersist=no",
       "-o", "ProxyCommand=/usr/bin/false", "-o", "ProxyJump=none", "-o", "PermitLocalCommand=no",
     ]
-      + arguments
+  }
+
+  private func reusableArguments(_ arguments: [String]) -> [String] {
+    var reusableArguments: [String] = []
+    var index = 0
+    while index < arguments.count {
+      switch arguments[index] {
+      case "-i" where index + 1 < arguments.count:
+        index += 2
+      case "-F" where index + 1 < arguments.count:
+        index += 2
+      case let option where ["-o", "-l", "-p"].contains(option) && index + 1 < arguments.count:
+        reusableArguments.append(contentsOf: arguments[index...index + 1])
+        index += 2
+      case "-tt", "-T":
+        reusableArguments.append(arguments[index])
+        index += 1
+      default:
+        reusableArguments.append(contentsOf: arguments[index...])
+        index = arguments.count
+      }
+    }
+    return reusableArguments
   }
 
   var checkInvocation: SSHInvocation {
@@ -72,7 +102,7 @@ final class SSHOwnedConnection: @unchecked Sendable, Equatable {
       executable: base.executable,
       arguments: ["-M", "-N", "-S", socketPath, "-o", "ControlPersist=no"] + base.arguments)
     let slave = SSHInvocation(
-      executable: session.executable, arguments: slaveArguments(session.arguments))
+      executable: session.executable, arguments: sessionArguments(session.arguments))
     let script = """
       owner= session= check=
       cleanup() {

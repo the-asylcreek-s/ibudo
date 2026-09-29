@@ -191,8 +191,8 @@ extension SSHProfileActionHandlers {
       return .requiresConfirmation(
         ActionConfirmationPrompt(
           id: id,
-          title: "Confirm local command",
-          message: "This profile can run a local command. Confirm this exact change.",
+          title: "Confirm SSH command",
+          message: "LocalCommand or ProxyCommand can run a command on this Mac. Confirm this exact change.",
           destructive: false
         )
       )

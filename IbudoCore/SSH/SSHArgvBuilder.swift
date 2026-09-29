@@ -27,14 +27,15 @@ public struct SSHArgvBuilder: Sendable, Equatable {
     try validateHost(snapshot.address)
 
     var arguments = [
-      "-F", "/dev/null",
       "-o", "ServerAliveInterval=15",
       "-o", "ServerAliveCountMax=5",
     ]
     if let username = snapshot.username {
       arguments.append(contentsOf: ["-l", username])
     }
-    arguments.append(contentsOf: ["-p", String(snapshot.port)])
+    if let port = snapshot.port {
+      arguments.append(contentsOf: ["-p", String(port)])
+    }
     for identityFile in snapshot.identityFileReferences {
       arguments.append(contentsOf: ["-i", identityFile.path])
     }
@@ -71,6 +72,28 @@ public struct SSHArgvBuilder: Sendable, Equatable {
     }
     if let localCommand = options.localCommand {
       arguments.append(contentsOf: ["-o", "LocalCommand=\(localCommand)"])
+    }
+    if let proxyCommand = options.proxyCommand {
+      arguments.append(contentsOf: ["-o", "ProxyCommand=\(proxyCommand)"])
+    }
+    if let connectTimeout = options.connectTimeout {
+      arguments.append(contentsOf: ["-o", "ConnectTimeout=\(connectTimeout)"])
+    }
+    if let strictHostKeyChecking = options.strictHostKeyChecking {
+      arguments.append(contentsOf: ["-o", "StrictHostKeyChecking=\(strictHostKeyChecking.rawValue)"])
+    }
+    if let userKnownHostsFile = options.userKnownHostsFile {
+      let needsQuotes = userKnownHostsFile.contains {
+        $0.isWhitespace || $0 == "\"" || $0 == "'" || $0 == "\\"
+      }
+      let escaped = userKnownHostsFile
+        .replacingOccurrences(of: "\\", with: "\\\\")
+        .replacingOccurrences(of: "\"", with: "\\\"")
+      let path = needsQuotes ? "\"\(escaped)\"" : userKnownHostsFile
+      arguments.append(contentsOf: ["-o", "UserKnownHostsFile=\(path)"])
+    }
+    if let logLevel = options.logLevel {
+      arguments.append(contentsOf: ["-o", "LogLevel=\(logLevel.rawValue)"])
     }
   }
 

@@ -8,6 +8,40 @@ import Testing
 @Suite("SSHProfileStore recovery")
 struct SSHProfileRecoveryStoreSwiftPMTests {
   @Test
+  func recoveryRetainsCoderOptionsAndFingerprintChangesWithProxyCommand() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let store = SSHProfileStore(database: database)
+    let profile = try SSHProfile(
+      displayName: "Coder", address: "workspace.coder",
+      supportedOptions: SSHProfileOptions(
+        proxyCommand: "coder ssh --stdio %h", connectTimeout: 0,
+        strictHostKeyChecking: .no, userKnownHostsFile: "/dev/null", logLevel: .error),
+      createdAt: .distantPast, updatedAt: .distantPast)
+    try store.insert(profile: profile)
+    try database.queue.write { db in
+      try db.execute(sql: "UPDATE ssh_profiles SET address = '' WHERE id = ?", arguments: [profile.id.uuidString])
+    }
+    guard case .available(let first) = try store.recoveryIntent(id: profile.id) else {
+      Issue.record("Invalid profile was not recoverable")
+      return
+    }
+    #expect(first.values.proxyCommand == "coder ssh --stdio %h")
+    #expect(first.values.connectTimeout == 0)
+    #expect(first.values.strictHostKeyChecking == .no)
+    #expect(first.values.userKnownHostsFile == "/dev/null")
+    #expect(first.values.logLevel == .error)
+    try database.queue.write { db in
+      try db.execute(sql: "UPDATE ssh_profiles SET proxy_command = 'coder ssh --stdio --disable-autostart=true %h' WHERE id = ?", arguments: [profile.id.uuidString])
+    }
+    guard case .available(let second) = try store.recoveryIntent(id: profile.id) else {
+      Issue.record("Changed profile was not recoverable")
+      return
+    }
+    #expect(first.token != second.token)
+    #expect(second.values.proxyCommand == "coder ssh --stdio --disable-autostart=true %h")
+  }
+
+  @Test
   func recoveryBoundsAreEnforcedBeforeOversizedValuesOrCollectionsAreFetched() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let profileID = UUID()

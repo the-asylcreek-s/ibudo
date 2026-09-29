@@ -926,4 +926,22 @@ struct SSHProfileContractSwiftPMTests {
   func emptyProfileOptionsIsCanonicalAndNonthrowing() throws {
     #expect(SSHProfileOptions.empty == (try SSHProfileOptions()))
   }
+
+  @Test
+  func coderTransportOptionsRoundTripAndRejectUnsafeValues() throws {
+    let command = "/opt/homebrew/bin/coder --global-config \"/Users/me/Library/Application Support/coderv2\" ssh --stdio --disable-autostart=true --hostname-suffix coder %h"
+    let options = try SSHProfileOptions(
+      proxyCommand: command, connectTimeout: 0, strictHostKeyChecking: .no,
+      userKnownHostsFile: "/dev/null", logLevel: .error)
+    #expect(try JSONDecoder().decode(SSHProfileOptions.self, from: JSONEncoder().encode(options)) == options)
+    #expect(options.proxyCommand == command)
+    #expect(options.connectTimeout == 0)
+    #expect(throws: SSHProfileValidationError.invalidSupportedOption) {
+      try SSHProfileOptions(proxyCommand: "coder ssh\nrm -rf /", connectTimeout: 0)
+    }
+    #expect(throws: SSHProfileValidationError.invalidSupportedOption) {
+      try SSHProfileOptions(connectTimeout: SSHProfileLimits.maxConnectTimeout + 1)
+    }
+    #expect(try JSONDecoder().decode(SSHProfileOptions.self, from: Data("{}".utf8)) == .empty)
+  }
 }

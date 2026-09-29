@@ -7,6 +7,51 @@ import Testing
 
 @Suite("SSHProfileStore mutations")
 struct SSHProfileMutationStoreSwiftPMTests {
+  @Test func unsetPortRemainsUnsetAfterCreateAndRead() throws {
+    let store = SSHProfileStore(database: try StorageTestFixture.migratedDatabase())
+    let draft = try SSHProfileEditableDraft(displayName: "Alias", address: "ibudo-test-alias")
+    let created = try succeeded(try store.createProfile(draft: draft))
+    #expect(created.port == nil)
+    guard case .valid(let saved) = try store.profile(id: created.id) else {
+      Issue.record("Created profile was not readable")
+      return
+    }
+    #expect(saved.port == nil)
+    #expect(try SSHProfileLaunchSnapshot(profile: saved).port == nil)
+  }
+
+  @Test
+  func coderTransportOptionsSurviveCreateUpdateAndDuplicate() throws {
+    let store = SSHProfileStore(database: try StorageTestFixture.migratedDatabase())
+    let command = "/opt/homebrew/bin/coder --global-config \"/Users/me/Library/Application Support/coderv2\" ssh --stdio %h"
+    let originalDraft = try SSHProfileEditableDraft(
+      displayName: "Coder", address: "workspace.coder", proxyCommand: command,
+      connectTimeout: 0, strictHostKeyChecking: .no,
+      userKnownHostsFile: "/dev/null", logLevel: .error)
+    let created = try succeeded(try store.createProfile(draft: originalDraft))
+    guard case .valid(let savedCreate) = try store.profile(id: created.id) else {
+      Issue.record("Created Coder profile was not readable")
+      return
+    }
+    #expect(savedCreate.supportedOptions == created.supportedOptions)
+    #expect(created.supportedOptions.proxyCommand == command)
+    let changedDraft = try SSHProfileEditableDraft(
+      displayName: "Coder renamed", address: "workspace.coder", proxyCommand: command,
+      connectTimeout: 0, strictHostKeyChecking: .no,
+      userKnownHostsFile: "/dev/null", logLevel: .quiet)
+    let changed = try succeeded(try store.updateProfile(
+      id: created.id, expectedRevision: SSHProfileRevision(created.profileRevision), draft: changedDraft))
+    #expect(changed.supportedOptions.logLevel == .quiet)
+    guard case .valid(let savedUpdate) = try store.profile(id: changed.id) else {
+      Issue.record("Updated Coder profile was not readable")
+      return
+    }
+    #expect(savedUpdate.supportedOptions == changed.supportedOptions)
+    let duplicate = try succeeded(try store.duplicateProfile(
+      sourceID: changed.id, expectedRevision: SSHProfileRevision(changed.profileRevision)))
+    #expect(duplicate.supportedOptions == changed.supportedOptions)
+  }
+
   @Test
   func createPersistsCompleteDraftWithFreshIdentityAndNoPreservedMetadata() throws {
     let database = try StorageTestFixture.migratedDatabase()

@@ -532,7 +532,8 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
       .compactMap { $0 }
       .first { !$0.isEmpty }
       ?? "C.UTF-8"
-    environment["TERM"] = environment["TERM"] ?? "xterm-256color"
+    let terminalType = environment["TERM"] ?? ""
+    environment["TERM"] = terminalType.isEmpty ? "xterm-256color" : terminalType
     environment["COLORTERM"] = environment["COLORTERM"] ?? "truecolor"
     environment["TERM_PROGRAM"] = environment["TERM_PROGRAM"] ?? "ghostty"
     return environment

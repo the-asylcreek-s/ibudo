@@ -3,7 +3,7 @@ import Foundation
 public struct SSHProfileLaunchSnapshot: Sendable, Codable, Equatable {
   public let address: String
   public let username: String?
-  public let port: UInt16
+  public let port: UInt16?
   public let authenticationMode: SSHAuthenticationMode
   public let identityFileReferences: [SSHIdentityFileReference]
   public let supportedOptions: SSHProfileOptions
@@ -12,7 +12,7 @@ public struct SSHProfileLaunchSnapshot: Sendable, Codable, Equatable {
     try self.init(
       address: profile.address,
       username: profile.username,
-      port: profile.port ?? 22,
+      port: profile.port,
       authenticationMode: profile.authenticationMode,
       identityFileReferences: profile.identityFileReferences,
       supportedOptions: profile.supportedOptions
@@ -22,7 +22,7 @@ public struct SSHProfileLaunchSnapshot: Sendable, Codable, Equatable {
   private init(
     address: String,
     username: String?,
-    port: UInt16,
+    port: UInt16?,
     authenticationMode: SSHAuthenticationMode,
     identityFileReferences: [SSHIdentityFileReference],
     supportedOptions: SSHProfileOptions
@@ -79,7 +79,7 @@ public struct SSHProfileLaunchSnapshot: Sendable, Codable, Equatable {
     try self.init(
       address: container.decode(String.self, forKey: .address),
       username: container.decodeIfPresent(String.self, forKey: .username),
-      port: container.decode(UInt16.self, forKey: .port),
+      port: container.decodeIfPresent(UInt16.self, forKey: .port),
       authenticationMode: container.decode(SSHAuthenticationMode.self, forKey: .authenticationMode),
       identityFileReferences: container.decode(
         [SSHIdentityFileReference].self,

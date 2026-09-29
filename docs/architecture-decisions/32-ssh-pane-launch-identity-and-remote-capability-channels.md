@@ -188,3 +188,22 @@ production action-dispatch recorder.
 - [Startup presentation](../plans/2026-09-14-ssh-startup-progress.md)
 - [Failed-session recovery](../plans/2026-09-15-ssh-connection-loss.md)
 - [Manual retirement and trace verification](../plans/2026-09-15-manual-ssh-retirement.md)
+
+## Supersession: profile launch and startup events (2026-09-29)
+
+The profile connection no longer starts with `-F /dev/null`. Its initial master
+reads normal OpenSSH configuration, while explicit saved fields remain fixed in the
+pane's launch snapshot and override configuration on the command line. The
+interactive slave also reads normal configuration, including `SetEnv`; it reuses
+the private socket, omits identity-file arguments, disables proxy and local-command
+execution, and clears forwardings. Helper slaves, master checks, and close commands
+keep `-F /dev/null`, the same owner-only socket, and fail-closed guards. Typed
+`ProxyCommand` is now supported for the initial connection, while `ProxyJump` and
+forwarding remain outside the typed editor. No Coder-specific path was added.
+
+The 2026-09-29 observability follow-up adds Activity records for the actionable
+startup reasons `activation_timeout`, `remote_services_unavailable`, and
+`remote_services_degraded`. Ordinary phase transitions, authentication waiting,
+and routine Files operations remain trace-only. This narrows the earlier blanket
+trace-only startup statement without changing the visible readiness contract or
+claiming that process liveness proves authentication. See the [completion evidence](../specs/2026-09-29-openssh-profile-compatibility-completion.md).

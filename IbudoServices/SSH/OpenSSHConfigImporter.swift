@@ -349,7 +349,9 @@ private struct Evaluator {
     var hostName: String?, user: String?, port: UInt16?
     var identities: [String] = [], setEnv: [SSHEnvironmentAssignment] = []
     var identitiesOnly: SSHYesNo?, addKeys: SSHAddKeysToAgentValue?
-    var permit: SSHYesNo?, command: String?
+    var permit: SSHYesNo?, command: String?, proxyCommand: String?
+    var connectTimeout: UInt32?, strictHostKeyChecking: SSHStrictHostKeyChecking?
+    var userKnownHostsFile: String?, logLevel: SSHLogLevel?
     var seen: Set<String> = []
     var spans: [SSHSourceSpan] = []
     for line in block.directives where line.keyword != "include" {
@@ -378,6 +380,18 @@ private struct Evaluator {
       case "permitlocalcommand": permit = yesNo(line.values, reasons: &reasons)
       case "localcommand":
         if line.remainder.isEmpty || hasLocalCommandExpansion(line.remainder) { reasons.append(.localCommandExecution) } else { command = line.remainder }
+      case "proxycommand":
+        if line.remainder.isEmpty { reasons.append(.unsupportedOption) } else { proxyCommand = line.remainder }
+      case "connecttimeout":
+        if line.values.count == 1, let value = UInt32(line.values[0]), value <= SSHProfileLimits.maxConnectTimeout { connectTimeout = value } else { reasons.append(.unsupportedOption) }
+      case "stricthostkeychecking":
+        if line.values.count == 1 { strictHostKeyChecking = SSHStrictHostKeyChecking(rawValue: line.values[0].lowercased()) }
+        if strictHostKeyChecking == nil { reasons.append(.unsupportedOption) }
+      case "userknownhostsfile":
+        userKnownHostsFile = literal(line.values, reason: .unsupportedOption, into: &reasons)
+      case "loglevel":
+        if line.values.count == 1 { logLevel = SSHLogLevel(rawValue: line.values[0].lowercased()) }
+        if logLevel == nil { reasons.append(.unsupportedOption) }
       default: reasons.append(.unsupportedOption)
       }
     }
@@ -385,13 +399,18 @@ private struct Evaluator {
     reasons = unique(reasons)
     if !reasons.isEmpty { try appendRejection(try blockSpan(block), reasons); return }
     do {
-      let options = try SSHProfileOptions(identitiesOnly: identitiesOnly, addKeysToAgent: addKeys, setEnv: setEnv, permitLocalCommand: permit, localCommand: command)
+      let options = try SSHProfileOptions(identitiesOnly: identitiesOnly, addKeysToAgent: addKeys, setEnv: setEnv, permitLocalCommand: permit, localCommand: command, proxyCommand: proxyCommand, connectTimeout: connectTimeout, strictHostKeyChecking: strictHostKeyChecking, userKnownHostsFile: userKnownHostsFile, logLevel: logLevel)
       let declaration = try blockSpan(block)
       let provenance = try SSHProfileSourceProvenance(sourceID: declaration.sourceID, hostSelector: selector, declaration: declaration, contributingSpans: spans, importerVersion: OpenSSHConfigImporter.importerVersion)
       let input = try SSHImportCandidateInput(hostSelector: selector, hostName: hostName, user: user, port: port, identityFilePaths: identities, options: options, provenance: provenance)
       profileOrdinal += 1
       let profile = try input.makeProfile(id: stableID(provenance, ordinal: profileOrdinal), commitTimestamp: Date(timeIntervalSince1970: 0))
-      outcomes.append(command == nil ? .accepted(try SSHImportAcceptedCandidate(profile: profile)) : .warned(try SSHImportWarnedCandidate(profile: profile, reasonCodes: [.localCommandExecution])))
+      var executionReasons: [SSHImportReasonCode] = []
+      if command != nil { executionReasons.append(.localCommandExecution) }
+      if proxyCommand != nil { executionReasons.append(.proxyCommandExecution) }
+      outcomes.append(executionReasons.isEmpty
+        ? .accepted(try SSHImportAcceptedCandidate(profile: profile))
+        : .warned(try SSHImportWarnedCandidate(profile: profile, reasonCodes: executionReasons)))
     } catch { try appendRejection(try blockSpan(block), [.unsupportedOption]) }
   }
 

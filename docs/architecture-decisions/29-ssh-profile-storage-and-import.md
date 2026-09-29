@@ -207,3 +207,30 @@ References:
 - <https://support.termius.com/hc/en-us/articles/4402480134169-Termius-Security-Overview>
 - <https://termius.com/vault>
 - <https://man.openbsd.org/ssh_config>
+
+## Supersession: normal OpenSSH configuration on Connect (2026-09-29)
+
+The isolated profile launch, fixed import-only configuration, and deferred
+`ProxyCommand` statements above describe the earlier design. The current saved
+profile still stores explicit fields in SQLite, but OpenSSH reads normal user and
+system configuration when the initial master connects. Explicit profile fields
+become command-line options; unset username and port inherit configuration. A blank
+port stays unset through the editor, storage, and launch snapshot. An older snapshot
+with an explicit port of `22` keeps that override.
+
+The typed editor and static importer now also support `ProxyCommand`,
+`ConnectTimeout`, `StrictHostKeyChecking`, one `UserKnownHostsFile`, and `LogLevel`.
+Executable local commands require the existing acknowledgement. Import remains a
+nonexecuting preview of supported literal blocks and never changes source files.
+There is no Load from SSH config action, runtime `ssh -G` resolver, new parser, or
+Coder-specific launch path. OpenSSH evaluates matching aliases, `Include`, and
+`Match` rules at connection time, including commands those rules may execute.
+An imported profile retains its stored fields when the source disappears, but an
+inherited setting may then disappear from a future connection.
+
+The interactive session also reads normal OpenSSH configuration, including
+`SetEnv`, through the pane's private master socket. It omits identity-file
+arguments, disables proxy and local-command execution, and clears configured
+forwardings. Helpers, master checks, and close commands still use `-F /dev/null`,
+the owner-only socket, and fail-closed guards. The existing keepalive and `LC_CTYPE`
+transport policy remains. See the [completion evidence](../specs/2026-09-29-openssh-profile-compatibility-completion.md).

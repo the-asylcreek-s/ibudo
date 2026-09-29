@@ -60,7 +60,9 @@ public struct SSHCapabilityArgvBuilder: Sendable, Equatable {
       if let user = snapshot.username {
         arguments.append(contentsOf: ["-l", user])
       }
-      arguments.append(contentsOf: ["-p", String(snapshot.port)])
+      if let port = snapshot.port {
+        arguments.append(contentsOf: ["-p", String(port)])
+      }
       for identityFile in snapshot.identityFileReferences {
         arguments.append(contentsOf: ["-i", identityFile.path])
       }

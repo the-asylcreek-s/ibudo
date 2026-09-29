@@ -41,17 +41,27 @@ import Testing
     }
   }
 
-  @Test func rejectsCompleteBlockContainingUnsupportedDirective() async throws {
+  @Test func warnsForLiteralProxyCommandAndImportsBoundedTransportOptions() async throws {
     try await withFixture("""
-      Host bad
-        HostName bad.example.com
-        ProxyCommand nc gateway 22
-        User ignored
+      Host workspace.coder
+        ProxyCommand /opt/homebrew/bin/coder --global-config "/Users/me/Library/Application Support/coderv2" ssh --stdio %h
+        ConnectTimeout 0
+        StrictHostKeyChecking no
+        UserKnownHostsFile /dev/null
+        LogLevel ERROR
       Host good
         HostName good.example.com
       """) { url in
       let preview = await OpenSSHConfigImporter().preview(rootURL: url)
-      #expect(preview.outcomes.rejected.count == 1)
+      let warned = try #require(preview.outcomes.warned.first)
+      let options = warned.profile.supportedOptions
+      #expect(options.proxyCommand?.contains("\"/Users/me/Library/Application Support/coderv2\"") == true)
+      #expect(options.connectTimeout == 0)
+      #expect(options.strictHostKeyChecking == .no)
+      #expect(options.userKnownHostsFile == "/dev/null")
+      #expect(options.logLevel == .error)
+      #expect(warned.reasonCodes == [.proxyCommandExecution])
+      #expect(!warned.selectedByDefault)
       #expect(preview.outcomes.accepted.map(\.displayName) == ["good"])
     }
   }

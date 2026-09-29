@@ -59,6 +59,10 @@ enum SSHProfileRowCodec {
     ("add_keys_to_agent", SSHProfileLimits.maxAddKeysToAgentRawUTF8ByteCount, true),
     ("permit_local_command", SSHProfileLimits.maxYesNoOptionRawUTF8ByteCount, true),
     ("local_command", SSHProfileLimits.maxLocalCommandUTF8ByteCount, true),
+    ("proxy_command", SSHProfileLimits.maxProxyCommandUTF8ByteCount, true),
+    ("strict_host_key_checking", SSHProfileLimits.maxYesNoOptionRawUTF8ByteCount, true),
+    ("user_known_hosts_file", SSHProfileLimits.maxKnownHostsPathUTF8ByteCount, true),
+    ("log_level", SSHProfileLimits.maxYesNoOptionRawUTF8ByteCount, true),
     ("source_id", SSHSourceProvenanceLimits.maxSourceIDUTF8ByteCount, true),
     ("source_host_selector", SSHSourceProvenanceLimits.maxHostSelectorUTF8ByteCount, true),
     ("source_kind", SSHSourceProvenanceLimits.maxSourceKindRawUTF8ByteCount, true),
@@ -141,7 +145,12 @@ enum SSHProfileRowCodec {
         row["permit_local_command"] as String?,
         as: SSHYesNo.self,
         error: .invalidSupportedOption),
-      localCommand: row["local_command"])
+      localCommand: row["local_command"],
+      proxyCommand: row["proxy_command"],
+      connectTimeout: try optionalConnectTimeout(row["connect_timeout"] as Int64?),
+      strictHostKeyChecking: try optionalEnum(row["strict_host_key_checking"] as String?, as: SSHStrictHostKeyChecking.self, error: .invalidSupportedOption),
+      userKnownHostsFile: row["user_known_hosts_file"],
+      logLevel: try optionalEnum(row["log_level"] as String?, as: SSHLogLevel.self, error: .invalidSupportedOption))
     return try SSHProfile(
       id: id,
       profileRevision: try unsigned(row["profile_revision"] as Int64, error: .invalidRevision),
@@ -210,7 +219,12 @@ enum SSHProfileRowCodec {
       addKeysToAgent: profile.supportedOptions.addKeysToAgent,
       setEnv: profile.supportedOptions.setEnv,
       permitLocalCommand: profile.supportedOptions.permitLocalCommand,
-      localCommand: profile.supportedOptions.localCommand)
+      localCommand: profile.supportedOptions.localCommand,
+      proxyCommand: profile.supportedOptions.proxyCommand,
+      connectTimeout: profile.supportedOptions.connectTimeout,
+      strictHostKeyChecking: profile.supportedOptions.strictHostKeyChecking,
+      userKnownHostsFile: profile.supportedOptions.userKnownHostsFile,
+      logLevel: profile.supportedOptions.logLevel)
   }
 
   private static func parentSelectSQL(whereClause: String) -> String {
@@ -220,7 +234,7 @@ enum SSHProfileRowCodec {
     return """
       SELECT
         \(textColumns),
-        profile_revision, port, is_favorite,
+        profile_revision, port, connect_timeout, is_favorite,
         source_declaration_start_line, source_declaration_end_line, source_importer_version,
         created_at, updated_at, last_successful_connection_at, last_launch_attempt_at
       FROM ssh_profiles \(whereClause)
@@ -247,11 +261,12 @@ enum SSHProfileRowCodec {
       sql: """
         INSERT INTO ssh_profiles (
           id, profile_revision, display_name, address, username, port, authentication_mode,
-          identities_only, add_keys_to_agent, permit_local_command, local_command, is_favorite,
+          identities_only, add_keys_to_agent, permit_local_command, local_command,
+          proxy_command, connect_timeout, strict_host_key_checking, user_known_hosts_file, log_level, is_favorite,
           source_id, source_host_selector, source_declaration_start_line,
           source_declaration_end_line, source_kind, source_importer_version,
           created_at, updated_at, last_successful_connection_at, last_launch_attempt_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
       arguments: [
         profile.id.uuidString,
@@ -265,6 +280,11 @@ enum SSHProfileRowCodec {
         profile.supportedOptions.addKeysToAgent?.rawValue,
         profile.supportedOptions.permitLocalCommand?.rawValue,
         profile.supportedOptions.localCommand,
+        profile.supportedOptions.proxyCommand,
+        profile.supportedOptions.connectTimeout.map { Int64($0) },
+        profile.supportedOptions.strictHostKeyChecking?.rawValue,
+        profile.supportedOptions.userKnownHostsFile,
+        profile.supportedOptions.logLevel?.rawValue,
         profile.isFavorite,
         provenance?.sourceID,
         provenance?.hostSelector,
@@ -314,7 +334,9 @@ enum SSHProfileRowCodec {
         UPDATE ssh_profiles SET
           profile_revision = ?, display_name = ?, address = ?, username = ?, port = ?,
           authentication_mode = ?, identities_only = ?, add_keys_to_agent = ?,
-          permit_local_command = ?, local_command = ?, is_favorite = ?, updated_at = ?
+          permit_local_command = ?, local_command = ?, proxy_command = ?, connect_timeout = ?,
+          strict_host_key_checking = ?, user_known_hosts_file = ?, log_level = ?,
+          is_favorite = ?, updated_at = ?
         WHERE id = ?
         """,
       arguments: [
@@ -328,6 +350,11 @@ enum SSHProfileRowCodec {
         profile.supportedOptions.addKeysToAgent?.rawValue,
         profile.supportedOptions.permitLocalCommand?.rawValue,
         profile.supportedOptions.localCommand,
+        profile.supportedOptions.proxyCommand,
+        profile.supportedOptions.connectTimeout.map { Int64($0) },
+        profile.supportedOptions.strictHostKeyChecking?.rawValue,
+        profile.supportedOptions.userKnownHostsFile,
+        profile.supportedOptions.logLevel?.rawValue,
         profile.isFavorite,
         profile.updatedAt.timeIntervalSince1970,
         profile.id.uuidString,
@@ -438,6 +465,14 @@ enum SSHProfileRowCodec {
     return try requiredEnum(value, as: type, error: error)
   }
 
+  private static func optionalConnectTimeout(_ raw: Int64?) throws -> UInt32? {
+    guard let raw else { return nil }
+    guard let value = UInt32(exactly: raw), value <= SSHProfileLimits.maxConnectTimeout else {
+      throw SSHProfileValidationError.invalidSupportedOption
+    }
+    return value
+  }
+
   private static func port(_ value: Int64?) throws -> UInt16? {
     guard let value else { return nil }
     guard let port = UInt16(exactly: value), port > 0 else {
@@ -485,6 +520,7 @@ enum SSHProfileRowCodec {
     where !hasStorage(row, column, allowed: [.int64, .double]) {
       return .invalidTimestampOrder
     }
+    if !hasStorage(row, "connect_timeout", allowed: [.null, .int64]) { return .invalidSupportedOption }
     for column in ["last_successful_connection_at", "last_launch_attempt_at"]
     where !hasStorage(row, column, allowed: [.null, .int64, .double]) {
       return .invalidTimestampOrder
@@ -499,6 +535,7 @@ enum SSHProfileRowCodec {
     case "source_id", "source_host_selector", "source_kind": .invalidSourceProvenance
     case "username": .invalidUsername
     case "local_command": .invalidLocalCommandPolicy
+    case "proxy_command", "strict_host_key_checking", "user_known_hosts_file", "log_level": .invalidSupportedOption
     case "identities_only", "add_keys_to_agent", "permit_local_command":
       .invalidSupportedOption
     default: .valueTooLong

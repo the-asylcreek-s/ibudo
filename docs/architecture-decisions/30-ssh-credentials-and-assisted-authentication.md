@@ -176,3 +176,13 @@ References:
 - <https://man.openbsd.org/ssh>
 - <https://developer.apple.com/documentation/security/keychain-services>
 - <https://developer.apple.com/documentation/xpc>
+
+## Supersession: profile configuration (2026-09-29)
+
+This ADR already records the later authentication and credential decisions above.
+Its further claim that structured profiles use `-F /dev/null` is also superseded.
+The initial authenticated master now reads normal OpenSSH configuration, with
+explicit typed profile fields passed as command-line overrides. Unset fields inherit
+OpenSSH values. Background helpers still use `-F /dev/null` and the pane's private
+master socket; they cannot start a separate authentication. See [ADR 29](29-ssh-profile-storage-and-import.md#supersession-normal-openssh-configuration-on-connect-2026-09-29)
+and the [completion evidence](../specs/2026-09-29-openssh-profile-compatibility-completion.md).

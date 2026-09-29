@@ -650,4 +650,13 @@ struct GhosttyTerminalRuntimeSPMTests {
     #expect(environment["IBUDO_PANE_ID"] == "pane-1")
   }
 
+  @Test func testHostManagedSSHLaunchEnvironmentFillsEmptyTerminalType() {
+    let environment = FoundationHostManagedSSHTerminalSession.launchEnvironment(
+      processEnvironment: ["TERM": ""],
+      overrides: [:]
+    )
+
+    #expect(environment["TERM"] == "xterm-256color")
+  }
+
 }

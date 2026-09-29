@@ -117,6 +117,11 @@ private struct Frames {
     }
     append(draft.permitLocalCommand?.rawValue)
     append(draft.localCommand)
+    append(draft.proxyCommand)
+    append(draft.connectTimeout.map(String.init))
+    append(draft.strictHostKeyChecking?.rawValue)
+    append(draft.userKnownHostsFile)
+    append(draft.logLevel?.rawValue)
   }
 
   private mutating func append(_ values: [String]) {
