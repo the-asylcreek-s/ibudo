@@ -155,7 +155,8 @@ struct GitRepositoryWatchContractSwiftPMTests {
       source: .changesPane(changes)
     )
 
-    #expect(Set(GitRepositoryRefreshTrigger.allCases) == [.context, .watcher, .manual, .mutation])
+    #expect(
+      Set(GitRepositoryRefreshTrigger.allCases) == [.context, .discovery, .watcher, .manual, .mutation])
     #expect(sidebar.repoRoot == "/tmp/project")
     #expect(sidebar.workspaceID == WorkspaceID("workspace"))
     #expect(sidebar.terminalProviderGeneration == 9)

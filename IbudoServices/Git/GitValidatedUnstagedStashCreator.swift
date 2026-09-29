@@ -43,21 +43,6 @@ final class GitValidatedUnstagedStashCreator: @unchecked Sendable {
       )
     }
 
-    let temporaryDirectory = FileManager.default.temporaryDirectory
-      .appendingPathComponent("ibudo-stash-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(
-      at: temporaryDirectory,
-      withIntermediateDirectories: false,
-      attributes: [.posixPermissions: 0o700]
-    )
-    defer { try? FileManager.default.removeItem(at: temporaryDirectory) }
-    let patchURL = temporaryDirectory.appendingPathComponent("unstaged.patch")
-    try patch.write(to: patchURL, options: .atomic)
-    try FileManager.default.setAttributes(
-      [.posixPermissions: 0o600],
-      ofItemAtPath: patchURL.path
-    )
-
     let stashCreateArguments = Self.stashCreateArguments(message: message)
     let created = try await read(
       repoRoot: repoRoot,
@@ -88,7 +73,8 @@ final class GitValidatedUnstagedStashCreator: @unchecked Sendable {
     let oldStash = try await currentStashObjectID(repoRoot: repoRoot, requestID: requestID)
     _ = try await read(
       repoRoot: repoRoot,
-      arguments: ["apply", "--reverse", "--check", patchURL.path],
+      arguments: ["apply", "--reverse", "--check", "-"],
+      standardInput: .data(patch),
       requestID: requestID,
       stdoutLimit: 128
     )
@@ -99,7 +85,7 @@ final class GitValidatedUnstagedStashCreator: @unchecked Sendable {
 
     let updateResult = await commandRunner.run(
       GitCommandRequest(
-        repoRoot: repoRoot,
+        repoRoot: repoRoot, repositoryID: commandRunner.repositoryID(forRoot: repoRoot),
         arguments: Self.updateRefArguments(
           stashObjectID: stashObjectID,
           oldStash: oldStash,
@@ -108,7 +94,7 @@ final class GitValidatedUnstagedStashCreator: @unchecked Sendable {
         timeout: timeout,
         requestID: requestID
       ))
-    if !updateResult.didStart {
+    if !updateResult.didStart && !updateResult.outcomeUncertain {
       throw Self.classifiedPrecommandError(updateResult, repoRoot: repoRoot)
     }
     guard updateResult.succeeded else {
@@ -117,12 +103,14 @@ final class GitValidatedUnstagedStashCreator: @unchecked Sendable {
 
     let applyResult = await commandRunner.run(
       GitCommandRequest(
-        repoRoot: repoRoot,
-        arguments: ["apply", "--reverse", patchURL.path],
+        repoRoot: repoRoot, repositoryID: commandRunner.repositoryID(forRoot: repoRoot),
+        arguments: ["apply", "--reverse", "-"],
+        standardInput: .data(patch),
         timeout: timeout,
         requestID: requestID
       ))
-    return startedCompletion(result: applyResult, repoRoot: repoRoot)
+    return startedCompletion(
+      result: applyResult, repoRoot: repoRoot, commandStartObserved: updateResult.didStart || applyResult.didStart)
   }
 
   private func readTopology(
@@ -191,13 +179,13 @@ final class GitValidatedUnstagedStashCreator: @unchecked Sendable {
   ) async throws -> GitObjectID? {
     let result = await commandRunner.run(
       GitCommandRequest(
-        repoRoot: repoRoot,
+        repoRoot: repoRoot, repositoryID: commandRunner.repositoryID(forRoot: repoRoot),
         arguments: ["rev-parse", "--verify", "--quiet", "refs/stash"],
         timeout: timeout,
         requestID: requestID,
         stdoutLimit: 128
       ))
-    if result.exitCode == 1, result.didStart, !result.timedOut, !result.cancelled {
+    if result.exitCode == 1, result.didStart, !result.outcomeUncertain, !result.timedOut, !result.cancelled {
       return nil
     }
     guard result.succeeded, !result.stdoutTruncated else {
@@ -209,13 +197,15 @@ final class GitValidatedUnstagedStashCreator: @unchecked Sendable {
   private func read(
     repoRoot: String,
     arguments: [String],
+    standardInput: GitProcessStandardInput = .closed,
     requestID: GitRequestID,
     stdoutLimit: Int
   ) async throws -> Data {
     let result = await commandRunner.run(
       GitCommandRequest(
-        repoRoot: repoRoot,
+        repoRoot: repoRoot, repositoryID: commandRunner.repositoryID(forRoot: repoRoot),
         arguments: arguments,
+        standardInput: standardInput,
         timeout: timeout,
         requestID: requestID,
         stdoutLimit: stdoutLimit
@@ -228,7 +218,8 @@ final class GitValidatedUnstagedStashCreator: @unchecked Sendable {
 
   private func startedCompletion(
     result: GitCommandResult,
-    repoRoot: String
+    repoRoot: String,
+    commandStartObserved: Bool? = nil
   ) -> GitOperationCompletion {
     if result.succeeded {
       return GitOperationCompletion(
@@ -240,7 +231,8 @@ final class GitValidatedUnstagedStashCreator: @unchecked Sendable {
     diagnostics?.recordCommandFailure(error)
     return GitOperationCompletion(
       refreshDomains: Self.refreshDomains,
-      commandStartedDisposition: .failed(error)
+      commandStartedDisposition: .failed(error),
+      commandStartObserved: commandStartObserved ?? result.didStart, outcomeUncertain: result.outcomeUncertain
     )
   }
 
@@ -291,6 +283,9 @@ final class GitValidatedUnstagedStashCreator: @unchecked Sendable {
     _ result: GitCommandResult,
     repoRoot: String
   ) -> GitContractError {
+    if result.outcomeUncertain {
+      return GitErrorClassifier.uncertainOutcome(repoRoot: repoRoot, family: .stash)
+    }
     if result.cancelled {
       return precommandError(
         repoRoot: repoRoot, code: .cancelled,

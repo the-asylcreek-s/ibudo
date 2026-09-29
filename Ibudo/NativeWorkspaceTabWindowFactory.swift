@@ -117,6 +117,9 @@ func nativeWorkspaceTabGitPanelTransientState(
     }
   )
   return GitPanelTransientState(
+    repositoryCandidates: model.repositoryCandidates,
+    repositoryDiscoveryPath: model.discoveryContext?.path,
+    repositoryStatuses: model.executionRuntime?.repositoryStatuses.summaries ?? [:],
     commitDraft: model.commitDraft,
     pendingRowOperations: model.pendingRowOperations.mapValues {
       GitPanelPendingRowOperation(rawValue: $0.rawValue) ?? .stage
@@ -190,6 +193,10 @@ func nativeGitHubPullRequestsProjection(
   _ model: GitFocusedRepoRuntimeModel
 ) -> GitPanelPullRequestsProjection {
   let projection = model.gitHubProjection
+  if case .ssh = model.executionBundle?.repositoryID.endpoint ?? model.state.resolvedContext?.repositoryID.endpoint {
+    return GitPanelPullRequestsProjection(access: .remoteUnavailable, current: .accepted(nil), list: .notLoaded,
+      createEligible: false)
+  }
   let repository = projection.repository
   let access: GitPanelPullRequestAccess
   if case .unavailable(let unavailable) = model.state,
@@ -585,6 +592,8 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
       updateGitPanelInteraction: { interaction in
         let context = currentActionContext()
         switch interaction {
+        case .selectRepository(let repositoryID, let capturedContext):
+          Task { await request.runtime.selectGitRepository(repositoryID, context: capturedContext) }
         case .selectTab(let tab):
           request.runtime.selectGitPanelTab(tab, context: context)
         case .selectPath(let path):

@@ -93,7 +93,7 @@ extension GitRemoteSyncService {
     action: GitRemoteSyncAction,
     successCode: String
   ) -> GitRemoteSyncServiceResult {
-    guard result.didStart else {
+    guard result.didStart || result.outcomeUncertain else {
       return notStarted(
         outcome: result.cancelled ? .cancelled : .notApplied(.rejected),
         code: result.cancelled ? "git_remote_sync_cancelled" : "git_remote_sync_not_started",
@@ -112,6 +112,12 @@ extension GitRemoteSyncService {
     action: GitRemoteSyncAction,
     defaultCode: String
   ) -> GitRemoteSyncServiceResult {
+    if result.outcomeUncertain {
+      return started(
+        action: action, outcome: .unresolved, code: "git_remote_outcome_uncertain",
+        message: "Git completion was lost. Refresh repository state before another operation.",
+        commandStartDisposition: result.didStart ? .started : .possiblyDispatched)
+    }
     if result.cancelled {
       return started(
         action: action, outcome: .cancelled, code: "git_remote_sync_cancelled",
@@ -155,13 +161,17 @@ extension GitRemoteSyncService {
     localObjectID: GitObjectID,
     before: GitRemoteRefReadOutcome,
     after: GitRemoteRefReadOutcome,
-    process _: GitCommandResult,
+    process: GitCommandResult,
     porcelain _: GitPushPorcelainOutcome
   ) -> GitRemoteSyncServiceResult {
     if case .present(_, let objectID) = after, objectID == localObjectID {
       return started(
         action: action, outcome: .succeeded, code: "git_remote_push_applied",
-        message: "The exact remote branch now matches the captured local object.")
+        message: "The exact remote branch now matches the captured local object.",
+        commandStartDisposition: process.outcomeUncertain && !process.didStart ? .possiblyDispatched : .started)
+    }
+    if process.outcomeUncertain {
+      return startedFromFailure(process, action: action, defaultCode: "git_remote_push_unresolved")
     }
     if action.isPublish, case .absent = before, case .absent = after {
       return started(
@@ -228,10 +238,11 @@ extension GitRemoteSyncService {
     outcome: GitRemoteSyncOutcome,
     code: String,
     message: String,
-    reconciliationEvidence: GitRemoteSyncReconciliationEvidence = .none
+    reconciliationEvidence: GitRemoteSyncReconciliationEvidence = .none,
+    commandStartDisposition: GitRemoteSyncCommandStartDisposition = .started
   ) -> GitRemoteSyncServiceResult {
     GitRemoteSyncServiceResult(
-      commandStartDisposition: .started, outcome: outcome,
+      commandStartDisposition: commandStartDisposition, outcome: outcome,
       diagnosticCode: code, diagnosticMessage: String(message.prefix(512)),
       localRefreshEffect: GitRemoteSyncPolicy.localRefreshEffect(afterStarting: action),
       gitHubRefreshEffect: GitRemoteSyncPolicy.gitHubRefreshEffect(for: action, outcome: outcome),
@@ -264,7 +275,7 @@ extension GitRemoteSyncService {
   static func queueDisposition(
     _ result: GitRemoteSyncServiceResult
   ) -> GitCommandStartedDisposition? {
-    guard result.commandStartDisposition == .started else { return nil }
+    guard result.commandStartDisposition != .notStarted else { return nil }
     if result.outcome == .succeeded { return .succeeded }
     return .failed(
       GitContractError(

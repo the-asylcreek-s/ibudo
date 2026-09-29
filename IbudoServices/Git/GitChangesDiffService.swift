@@ -26,7 +26,15 @@ public final class GitChangesDiffService: @unchecked Sendable {
     self.renderPolicy = renderPolicy
   }
 
+  private func validate(_ repositoryID: GitRepositoryID) throws {
+    guard commandRunner.boundRepositoryID == nil
+      ? repositoryID.endpoint == .local
+      : commandRunner.boundRepositoryID == repositoryID
+    else { throw GitChangesDiffError.commandFailed }
+  }
+
   public func acquire(_ request: GitChangesDiffRequest) async throws -> GitChangesDiffSnapshot {
+    try validate(request.repositoryID)
     guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
     var files: [DiffFile] = []
     if request.sourceMode == .staged {
@@ -35,7 +43,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
     }
     if request.sourceMode == .workingTree {
       files += try await acquireLane(.unstaged, stagedBase: nil, request: request)
-      files += try loadUntrackedFiles(request)
+      files += try await loadUntrackedFiles(request)
     }
     files = addStatusFallbacks(to: files, request: request)
     guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
@@ -66,7 +74,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
       fileRail: railAndActions.rail
     )
     return GitChangesDiffSnapshot(
-      repoRoot: request.repoRoot,
+      repoRoot: request.repoRoot, repositoryID: request.repositoryID,
       sourceMode: request.sourceMode,
       requestID: request.requestID,
       statusIdentity: request.statusIdentity,
@@ -79,6 +87,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
   public func acquireMetadata(_ request: GitChangesDiffRequest) async throws
     -> GitChangesDiffSnapshot
   {
+    try validate(request.repositoryID)
     let statsByPath = try await acquireMetadataStats(request)
     let files = request.workingTree.changedFiles.enumerated().compactMap { index, status in
       metadataFile(
@@ -110,7 +119,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
       fileRail: railAndActions.rail
     )
     return GitChangesDiffSnapshot(
-      repoRoot: request.repoRoot,
+      repoRoot: request.repoRoot, repositoryID: request.repositoryID,
       sourceMode: request.sourceMode,
       requestID: request.requestID,
       statusIdentity: request.statusIdentity,
@@ -124,6 +133,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
     _ request: GitChangesDiffRequest,
     path: RepositoryRelativePath
   ) async throws -> DiffFile {
+    try validate(request.repositoryID)
     guard
       let status = request.workingTree.changedFiles.first(where: { changedFile in
         shouldInclude(changedFile, mode: request.sourceMode)
@@ -134,8 +144,8 @@ public final class GitChangesDiffService: @unchecked Sendable {
     }
 
     if status.status == .untracked || status.unstagedState == .untracked {
-      return try untrackedLoader.load(
-        repoRoot: request.repoRoot,
+      return try await untrackedLoader.load(
+        repositoryID: request.repositoryID,
         path: status.path,
         generation: request.generation,
         fileIndex: request.workingTree.changedFiles.firstIndex(of: status) ?? 0
@@ -174,7 +184,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
   ) async throws -> [DiffFile] {
     let result = await commandRunner.run(
       GitCommandRequest(
-        repoRoot: request.repoRoot,
+        repoRoot: request.repoRoot, repositoryID: request.repositoryID,
         arguments: arguments(for: lane, stagedBase: stagedBase, paths: paths),
         timeout: timeout,
         requestID: request.requestID,
@@ -268,7 +278,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
       let stagedBase = lane == .staged ? try await resolveStagedBase(request) : nil
       let result = await commandRunner.run(
         GitCommandRequest(
-          repoRoot: request.repoRoot,
+          repoRoot: request.repoRoot, repositoryID: request.repositoryID,
           arguments: statisticsArguments(for: lane, stagedBase: stagedBase),
           timeout: timeout,
           requestID: request.requestID,
@@ -284,8 +294,8 @@ public final class GitChangesDiffService: @unchecked Sendable {
     if request.sourceMode == .workingTree {
       for status in includedStatuses
       where status.status == .untracked || status.unstagedState == .untracked {
-        statsByPath[status.path] = try untrackedLoader.statistics(
-          repoRoot: request.repoRoot,
+        statsByPath[status.path] = try await untrackedLoader.statistics(
+          repositoryID: request.repositoryID,
           path: status.path)
       }
     }
@@ -357,7 +367,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
   private func resolveStagedBase(_ request: GitChangesDiffRequest) async throws -> String {
     let head = await commandRunner.run(
       GitCommandRequest(
-        repoRoot: request.repoRoot,
+        repoRoot: request.repoRoot, repositoryID: request.repositoryID,
         arguments: ["rev-parse", "--verify", "HEAD^{commit}"],
         timeout: timeout,
         requestID: request.requestID,
@@ -371,7 +381,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
 
     let symbolicHead = await commandRunner.run(
       GitCommandRequest(
-        repoRoot: request.repoRoot,
+        repoRoot: request.repoRoot, repositoryID: request.repositoryID,
         arguments: ["symbolic-ref", "-q", "HEAD"],
         timeout: timeout,
         requestID: request.requestID,
@@ -386,7 +396,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
 
     let referenceState = await commandRunner.run(
       GitCommandRequest(
-        repoRoot: request.repoRoot,
+        repoRoot: request.repoRoot, repositoryID: request.repositoryID,
         arguments: ["show-ref", "--verify", "--quiet", reference],
         timeout: timeout,
         requestID: request.requestID,
@@ -399,7 +409,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
 
     let emptyTree = await commandRunner.run(
       GitCommandRequest(
-        repoRoot: request.repoRoot,
+        repoRoot: request.repoRoot, repositoryID: request.repositoryID,
         arguments: ["hash-object", "-t", "tree", "/dev/null"],
         timeout: timeout,
         requestID: request.requestID,
@@ -436,14 +446,14 @@ public final class GitChangesDiffService: @unchecked Sendable {
     return value
   }
 
-  private func loadUntrackedFiles(_ request: GitChangesDiffRequest) throws -> [DiffFile] {
+  private func loadUntrackedFiles(_ request: GitChangesDiffRequest) async throws -> [DiffFile] {
     var files: [DiffFile] = []
     for (index, status) in request.workingTree.changedFiles.enumerated() {
       guard status.status == .untracked || status.unstagedState == .untracked else { continue }
       guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
       files.append(
-        try untrackedLoader.load(
-          repoRoot: request.repoRoot,
+        try await untrackedLoader.load(
+          repositoryID: request.repositoryID,
           path: status.path,
           generation: request.generation,
           fileIndex: index))
@@ -624,7 +634,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
     GitChangesFileAction(
       actionID: id,
       operation: operation,
-      repoRoot: request.repoRoot,
+      repoRoot: request.repoRoot, repositoryID: request.repositoryID,
       paneContentID: request.paneContentID,
       documentID: request.documentID,
       generation: request.generation,

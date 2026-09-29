@@ -141,6 +141,7 @@ public enum GitRepositoryWatchSignal: Sendable, Equatable, Hashable {
 
 public enum GitRepositoryRefreshTrigger: String, Sendable, Equatable, Hashable, CaseIterable {
   case context
+  case discovery
   case watcher
   case manual
   case mutation
@@ -176,8 +177,9 @@ public struct GitSidebarRefreshReceipt: Sendable, Equatable, Hashable {
     repositoryID: GitRepositoryID,
     repoRoot: String
   ) throws {
-    let repoRoot = try GitRepositoryWatchLayout.validateRepositoryRoot(repoRoot)
-    guard repoRoot == repositoryID.root else {
+    guard repoRoot.hasPrefix("/"), !repoRoot.contains("\0"),
+      GitRepositoryPath.normalizedRoot(repoRoot, endpoint: repositoryID.endpoint) == repositoryID.root
+    else {
       throw GitRepositoryWatchContractError.repositoryMismatch
     }
     self.workspaceID = workspaceID

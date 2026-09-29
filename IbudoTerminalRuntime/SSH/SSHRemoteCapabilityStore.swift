@@ -41,6 +41,10 @@ public actor SSHRemoteCapabilityStore {
   internal let generation: SSHCapabilityConnectionGeneration
   private let remoteCWDChannel: SSHRemoteCWDChannel
   internal let launchIdentity: SSHPaneLaunchIdentity?
+  internal var gitFactory: (@Sendable () async throws -> SSHRemoteGitTransport)?
+  internal var gitRepositories: [String: (binding: GitRemoteRepositoryBinding, receipt: GitRemoteExecutionReceipt, channelRevision: UInt64)] = [:]
+  internal var gitStart: Task<SSHRemoteGitTransport, Error>?
+  internal var gitChannelRevision: UInt64 = 0
   private let primary: SSHRemoteCapabilityProtocolTransport
   internal let filesystem: SSHRemoteCapabilityProtocolTransport
   private let snapshotHandler: @Sendable (SSHRemoteCapabilitySnapshot) -> Void
@@ -139,6 +143,17 @@ public actor SSHRemoteCapabilityStore {
       buildDigest: bootstrapResult.selection.selection.sha256,
       io: bootstrapResult.filesystem
     )
+    if let startGit = bootstrapResult.startGit {
+      gitFactory = {
+        let io = try await startGit()
+        let transport = SSHRemoteGitTransport(
+          paneContentID: paneContentID, generation: generation,
+          platform: bootstrapResult.selection.selection.platform,
+          buildDigest: bootstrapResult.selection.selection.sha256, io: io)
+        try await transport.start()
+        return transport
+      }
+    }
     markTransportsReady = { await bootstrapResult.markTransportsReady() }
     snapshot = SSHRemoteCapabilitySnapshot(
       paneContentID: paneContentID,
@@ -306,7 +321,7 @@ public actor SSHRemoteCapabilityStore {
         payload: payload,
         deadline: deadline
       )
-    case .remoteTool:
+    case .git, .remoteTool:
       throw RemoteCapabilityFrameValidationError.channelNotAllowed
     case .filesystem:
       return try await filesystem.request(
@@ -341,6 +356,7 @@ public actor SSHRemoteCapabilityStore {
     remoteToolIngressAvailable = false
     await primary.end()
     await filesystem.end()
+    await endGit()
   }
 
   public func end() async {
@@ -354,6 +370,7 @@ public actor SSHRemoteCapabilityStore {
     async let primaryEnd: Void = primary.gracefulEnd(deadline: .seconds(1))
     async let filesystemEnd: Void = filesystem.end()
     _ = await (primaryEnd, filesystemEnd)
+    await endGit()
   }
 
   public func performRemoteToolAction(_ action: RemoteToolActionRequest) async throws {

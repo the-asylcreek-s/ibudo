@@ -25,6 +25,7 @@ public enum GitCapturedDiffError: Error, Sendable, Equatable {
 }
 
 public struct GitCapturedDiffRequest: Sendable, Equatable {
+  public let repositoryID: GitRepositoryID
   public let repoRoot: String
   public let requestID: GitRequestID
   public let documentID: String
@@ -33,12 +34,14 @@ public struct GitCapturedDiffRequest: Sendable, Equatable {
 
   public init(
     repoRoot: String,
+    repositoryID: GitRepositoryID? = nil,
     requestID: GitRequestID,
     documentID: String,
     generation: Int,
     source: GitCapturedDiffSource
   ) {
-    self.repoRoot = GitRepositoryPath.canonicalRoot(repoRoot)
+    self.repositoryID = repositoryID ?? GitRepositoryID(root: repoRoot)
+    self.repoRoot = self.repositoryID.root
     self.requestID = requestID
     self.documentID = documentID
     self.generation = generation
@@ -47,6 +50,7 @@ public struct GitCapturedDiffRequest: Sendable, Equatable {
 }
 
 public struct GitCapturedDiffSnapshot: Sendable, Equatable {
+  public let repositoryID: GitRepositoryID
   public let repoRoot: String
   public let requestID: GitRequestID
   public let source: GitCapturedDiffSource
@@ -55,12 +59,14 @@ public struct GitCapturedDiffSnapshot: Sendable, Equatable {
 
   public init(
     repoRoot: String,
+    repositoryID: GitRepositoryID? = nil,
     requestID: GitRequestID,
     source: GitCapturedDiffSource,
     classification: GitUnifiedPatchClassification,
     document: DiffDocument
   ) {
-    self.repoRoot = GitRepositoryPath.canonicalRoot(repoRoot)
+    self.repositoryID = repositoryID ?? GitRepositoryID(root: repoRoot)
+    self.repoRoot = self.repositoryID.root
     self.requestID = requestID
     self.source = source
     self.classification = classification

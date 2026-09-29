@@ -181,7 +181,7 @@ func (scheduler *outboundScheduler) next() (outboundItem, bool) {
 	scheduler.mu.Lock()
 	defer scheduler.mu.Unlock()
 	controlQueue := scheduler.queues[protocol.ControlChannel]
-	hasNonControl := len(scheduler.queues[protocol.RemoteToolChannel]) > 0 || len(scheduler.queues[protocol.FilesystemChannel]) > 0
+	hasNonControl := len(scheduler.queues[protocol.RemoteToolChannel]) > 0 || len(scheduler.queues[protocol.FilesystemChannel]) > 0 || len(scheduler.queues[protocol.GitChannel]) > 0
 	if len(controlQueue) > 0 && (scheduler.controlBurst < maximumControlBurst || !hasNonControl) {
 		scheduler.queues[protocol.ControlChannel] = controlQueue[1:]
 		scheduler.controlBurst++
@@ -193,6 +193,7 @@ func (scheduler *outboundScheduler) next() (outboundItem, bool) {
 	if scheduler.nextNonControl == protocol.FilesystemChannel {
 		channels[1] = protocol.RemoteToolChannel
 	}
+	channels = append(channels, protocol.GitChannel)
 	for _, channel := range channels {
 		if queue := scheduler.queues[channel]; len(queue) > 0 {
 			scheduler.queues[channel] = queue[1:]

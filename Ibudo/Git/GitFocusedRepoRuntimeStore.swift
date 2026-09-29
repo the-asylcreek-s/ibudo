@@ -12,25 +12,26 @@ typealias GitFocusedRepoCoordinatedMutationBoundary =
 @MainActor
 @Observable
 final class GitFocusedRepoRuntimeStore {
+  @ObservationIgnored var executionRuntime: GitRepositoryExecutionRuntime?
   var models: [WorkspaceTabID: GitFocusedRepoRuntimeModel] = [:]
   var remoteSyncProjections: [GitRepositoryID: GitRemoteSyncProjection] = [:]
   var stashMutationOwnership = GitStashMutationOwnership()
   var stashMutationModelOwners: [GitOperationID: Set<WorkspaceTabID>] = [:]
   var issuedStashConfirmations: [String: GitFocusedRepoIssuedStashConfirmation] = [:]
   var followedWorkspaceTabID: WorkspaceTabID?
-  @ObservationIgnored private let resolver: GitFocusedRepoRuntimeResolver
-  @ObservationIgnored private let cacheLookup: GitFocusedRepoRuntimeCacheLookup
-  @ObservationIgnored private let refresher: GitFocusedRepoRuntimeRefresher
+  @ObservationIgnored let resolver: GitFocusedRepoRuntimeResolver
+  @ObservationIgnored let cacheLookup: GitFocusedRepoRuntimeCacheLookup
+  @ObservationIgnored let refresher: GitFocusedRepoRuntimeRefresher
   @ObservationIgnored let coordinatedRefresh: GitFocusedRepoCoordinatedRefresh?
   @ObservationIgnored let beginCoordinatedMutation: GitFocusedRepoCoordinatedMutationBoundary?
   @ObservationIgnored let endCoordinatedMutation: GitFocusedRepoCoordinatedMutationBoundary?
-  @ObservationIgnored private let stageFile: GitFocusedRepoRuntimeFileMutation
-  @ObservationIgnored private let unstageFile: GitFocusedRepoRuntimeFileMutation
-  @ObservationIgnored private let stageFiles: GitFocusedRepoRuntimeFileBatchMutation
-  @ObservationIgnored private let unstageFiles: GitFocusedRepoRuntimeFileBatchMutation
-  @ObservationIgnored private let stageAll: GitFocusedRepoRuntimeBulkMutation
-  @ObservationIgnored private let unstageAll: GitFocusedRepoRuntimeBulkMutation
-  @ObservationIgnored private let commit: GitFocusedRepoRuntimeCommitMutation
+  @ObservationIgnored let stageFile: GitFocusedRepoRuntimeFileMutation
+  @ObservationIgnored let unstageFile: GitFocusedRepoRuntimeFileMutation
+  @ObservationIgnored let stageFiles: GitFocusedRepoRuntimeFileBatchMutation
+  @ObservationIgnored let unstageFiles: GitFocusedRepoRuntimeFileBatchMutation
+  @ObservationIgnored let stageAll: GitFocusedRepoRuntimeBulkMutation
+  @ObservationIgnored let unstageAll: GitFocusedRepoRuntimeBulkMutation
+  @ObservationIgnored let commit: GitFocusedRepoRuntimeCommitMutation
   @ObservationIgnored private let stashMutationService: GitStashMutationService?
   @ObservationIgnored let branchWorkflowCoordinator: GitBranchWorkflowCoordinator?
   @ObservationIgnored let traceRecorder: RuntimeTraceRecorder?
@@ -362,7 +363,7 @@ final class GitFocusedRepoRuntimeStore {
     guard let model = currentActionModel(context: context) else {
       return .unavailable(GitActionHandlers.missingResolvedRepo())
     }
-    guard stashMutationService != nil else {
+    guard (model.executionBundle?.stash ?? stashMutationService) != nil else {
       return .unavailable(GitActionHandlers.unavailableRuntime())
     }
     guard let resolved = model.state.resolvedContext else {
@@ -385,7 +386,7 @@ final class GitFocusedRepoRuntimeStore {
   ) async -> GitActionResult {
     guard let model = currentActionModel(context: context),
       let resolved = model.state.resolvedContext,
-      let stashMutationService
+      let stashMutationService = model.executionBundle?.stash ?? stashMutationService
     else {
       return .unavailable(GitActionHandlers.missingResolvedRepo())
     }
@@ -444,13 +445,16 @@ final class GitFocusedRepoRuntimeStore {
     context: ActionContextSnapshot,
     confirmation: ActionDispatchConfirmation
   ) async -> ActionDispatchResult {
+    let confirmedService: GitStashMutationService?
+    if case .confirmed(let id) = confirmation { confirmedService = issuedStashConfirmations[id]?.service }
+    else { confirmedService = nil }
     guard let model = currentActionModel(context: context),
       let resolved = model.state.resolvedContext,
-      let stashMutationService
+      let stashMutationService = confirmedService ?? model.executionBundle?.stash ?? stashMutationService
     else {
       if case .confirmed(let id) = confirmation {
-        issuedStashConfirmations[id] = nil
-        _ = await self.stashMutationService?.cancelConfirmation(
+        let issued = issuedStashConfirmations.removeValue(forKey: id)
+        _ = await (issued?.service ?? self.stashMutationService)?.cancelConfirmation(
           GitStashConfirmationID(rawValue: id)
         )
       }
@@ -591,8 +595,8 @@ final class GitFocusedRepoRuntimeStore {
   }
 
   func cancelStashConfirmation(_ id: String) async {
-    issuedStashConfirmations[id] = nil
-    _ = await stashMutationService?.cancelConfirmation(
+    let issued = issuedStashConfirmations.removeValue(forKey: id)
+    _ = await (issued?.service ?? stashMutationService)?.cancelConfirmation(
       GitStashConfirmationID(rawValue: id)
     )
   }
@@ -768,7 +772,8 @@ final class GitFocusedRepoRuntimeStore {
         )
       }
       return .failed(stashFailure(actionID: actionID, error: error))
-    case .commandStarted(let disposition, let refreshDomains):
+    case .commandStarted(let disposition, let refreshDomains),
+      .possiblyDispatched(let disposition, let refreshDomains):
       let effect = GitRefreshRoutingPolicy.effect(
         for: refreshDomains,
         operationID: operationID,
@@ -803,7 +808,7 @@ final class GitFocusedRepoRuntimeStore {
             operationID: operationID,
             evidence: evidence,
             context: resolved,
-            confirmationPhase: "command_started",
+            confirmationPhase: result.commandStarted ? "command_started" : "possibly_dispatched",
             refreshSlices: [.workingTree, .stash],
             result: "refresh_not_accepted",
             diagnosticCode: error.diagnosticCode
@@ -818,7 +823,7 @@ final class GitFocusedRepoRuntimeStore {
           operationID: operationID,
           evidence: evidence,
           context: resolved,
-          confirmationPhase: "command_started",
+          confirmationPhase: result.commandStarted ? "command_started" : "possibly_dispatched",
           refreshSlices: [.workingTree, .stash],
           result: "succeeded",
           diagnosticCode: nil
@@ -839,7 +844,7 @@ final class GitFocusedRepoRuntimeStore {
           operationID: operationID,
           evidence: evidence,
           context: resolved,
-          confirmationPhase: "command_started",
+          confirmationPhase: result.commandStarted ? "command_started" : "possibly_dispatched",
           refreshSlices: [.workingTree, .stash],
           result: error.code == .cancelled ? "cancelled" : "failed",
           diagnosticCode: error.diagnosticCode
@@ -850,149 +855,6 @@ final class GitFocusedRepoRuntimeStore {
         return .failed(stashFailure(actionID: actionID, error: error))
       }
     }
-  }
-
-  func reconcileSelectedTab(
-    context: ActionContextSnapshot,
-    liveTabIDs: Set<WorkspaceTabID>
-  ) async -> Bool {
-    closeRemovedModels(liveTabIDs: liveTabIDs)
-
-    guard
-      let workspaceID = context.workspace?.id,
-      let workspaceTabID = context.workspaceTab?.id
-    else {
-      return false
-    }
-
-    if followedWorkspaceTabID != workspaceTabID {
-      if let previousModel = followedWorkspaceTabID.flatMap({ models[$0] }) {
-        previousModel.invalidateStashOperationPresentationOwnership()
-        previousModel.invalidateBranchActionContextEpoch()
-      }
-      followedWorkspaceTabID = workspaceTabID
-    }
-    let model = model(workspaceID: workspaceID, workspaceTabID: workspaceTabID)
-    guard
-      let target = target(from: context, workspaceID: workspaceID, workspaceTabID: workspaceTabID)
-    else {
-      model.markUnavailable(
-        unavailableReason(from: context),
-        workspaceID: workspaceID,
-        workspaceTabID: workspaceTabID
-      )
-      return false
-    }
-
-    let accepted = await model.retargetAndResolve(target)
-    reprojectRemoteSync(model)
-    if let repositoryID = model.state.resolvedContext?.repositoryID,
-      let operationID = stashMutationOwnership.operationID(for: repositoryID),
-      model.mutationCoordinator.beginStashMutation(operationID)
-    {
-      model.beginStashOperation(operationID)
-      stashMutationModelOwners[operationID, default: []].insert(workspaceTabID)
-    }
-    if !model.isRetargeting,
-      let repositoryID = model.state.resolvedContext?.repositoryID,
-      let operationID = branchWorkflowCoordinator?.operationID(for: repositoryID)
-    {
-      model.beginBranchOperation(operationID)
-    }
-    return accepted
-  }
-
-  private func model(
-    workspaceID: WorkspaceID,
-    workspaceTabID: WorkspaceTabID
-  ) -> GitFocusedRepoRuntimeModel {
-    if let model = models[workspaceTabID] {
-      return model
-    }
-    let model = GitFocusedRepoRuntimeModel(
-      workspaceID: workspaceID,
-      workspaceTabID: workspaceTabID,
-      resolver: resolver,
-      cacheLookup: cacheLookup,
-      refresher: refresher,
-      coordinatedRefresh: coordinatedRefresh,
-      beginCoordinatedMutation: beginCoordinatedMutation,
-      endCoordinatedMutation: endCoordinatedMutation,
-      stageFile: stageFile,
-      unstageFile: unstageFile,
-      stageFiles: stageFiles,
-      unstageFiles: unstageFiles,
-      stageAll: stageAll,
-      unstageAll: unstageAll,
-      commit: commit,
-      traceRecorder: traceRecorder,
-      recordActivity: recordActivity
-    )
-    models[workspaceTabID] = model
-    return model
-  }
-
-  private func closeRemovedModels(liveTabIDs: Set<WorkspaceTabID>) {
-    for tabID in models.keys where !liveTabIDs.contains(tabID) {
-      models[tabID]?.close()
-      models[tabID] = nil
-    }
-  }
-
-  private func target(
-    from context: ActionContextSnapshot,
-    workspaceID: WorkspaceID,
-    workspaceTabID: WorkspaceTabID
-  ) -> GitFocusedRepoTarget? {
-    guard
-      let pane = context.lastTerminalLikePane,
-      let resolved = pane.resolvedTerminalContext
-    else {
-      return nil
-    }
-    guard resolved.paneKind != .sshTerminal, resolved.remoteCWD == nil else {
-      return nil
-    }
-    guard let localCWD = resolved.localCWD else {
-      return nil
-    }
-
-    return GitFocusedRepoTarget(
-      workspaceID: workspaceID,
-      workspaceTabID: workspaceTabID,
-      sourcePaneContentID: pane.id,
-      sourcePaneTitle: boundedSourceTitle(pane.sourcePaneTitle),
-      sourcePaneIndex: pane.sourcePaneIndex ?? 0,
-      localCWD: localCWD,
-      cwdSource: resolved.cwdSource,
-      terminalProviderGeneration: resolved.providerGeneration
-    )
-  }
-
-  private func boundedSourceTitle(_ title: String?) -> String {
-    guard let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty
-    else {
-      return ""
-    }
-    return String(trimmed.prefix(80))
-  }
-
-  private func unavailableReason(
-    from context: ActionContextSnapshot
-  ) -> GitFocusedRepoUnavailableReason {
-    guard let pane = context.lastTerminalLikePane else {
-      return .noTerminalContext
-    }
-    guard let resolved = pane.resolvedTerminalContext else {
-      return .noTerminalContext
-    }
-    if resolved.paneKind == .sshTerminal || resolved.remoteCWD != nil {
-      return .remoteGitUnavailable
-    }
-    if resolved.localCWD == nil {
-      return .noLocalCWD
-    }
-    return .noTerminalContext
   }
 
 }

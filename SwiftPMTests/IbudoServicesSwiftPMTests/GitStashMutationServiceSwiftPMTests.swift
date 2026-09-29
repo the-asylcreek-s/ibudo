@@ -756,6 +756,7 @@ struct GitStashMutationServiceSwiftPMTests {
       (.updatePrelaunchFailure, false),
       (.updateStartedFailure, true),
       (.postUpdateApplyPrelaunchFailure, true),
+      (.postUpdateApplyUncertain, true),
     ]
 
     for (mode, expectsRefresh) in cases {
@@ -781,9 +782,9 @@ struct GitStashMutationServiceSwiftPMTests {
       #expect(result.commandStarted == expectsRefresh)
       #expect(result.refreshDomains == (expectsRefresh ? [.branch, .status, .stash] : []))
       switch result {
-      case .refused(let error), .commandStarted(.failed(let error), _):
+      case .refused(let error), .commandStarted(.failed(let error), _), .possiblyDispatched(.failed(let error), _):
         #expect(error.code == .gitUnavailable || error.code == .commandFailed)
-      case .commandStarted(.succeeded, _):
+      case .commandStarted(.succeeded, _), .possiblyDispatched(.succeeded, _):
         Issue.record("Expected boundary failure for \(mode)")
       }
     }

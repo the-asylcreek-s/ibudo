@@ -44,6 +44,7 @@ public enum SSHRemoteCapabilityDiagnosticOperation: String, Sendable, CaseIterab
   case bootstrapHelper = "bootstrap_helper"
   case startPrimaryTransport = "start_primary_transport"
   case startFilesystemTransport = "start_filesystem_transport"
+  case startGitTransport = "start_git_transport"
   case cleanupHelper = "cleanup_helper"
   case sessionTransition = "session_transition"
 }
@@ -226,7 +227,7 @@ public struct SSHRemoteHelperAdapterExecutor: SSHRemoteHelperProcessExecuting {
   public func start(_ request: SSHRemoteHelperProcessRequest) async throws
     -> any SSHRemoteHelperStreamingHandle
   {
-    guard request.role == .primary || request.role == .filesystem else {
+    guard request.role == .primary || request.role == .filesystem || request.role == .git else {
       throw SSHRemoteHelperBootstrapError.preHandshakeUnavailable
     }
     do {
@@ -247,6 +248,7 @@ public struct SSHRemoteHelperAdapterExecutor: SSHRemoteHelperProcessExecuting {
     case .cleanup: kind = .cleanup
     case .primary: kind = .primary
     case .filesystem: kind = .filesystem
+    case .git: kind = .git
     }
     return try contract.prepareDestination(commandKind: kind)
       .reusing(ownedConnection)
@@ -258,18 +260,21 @@ public final class SSHRemoteHelperBootstrapResult: @unchecked Sendable {
   public let selection: SSHRemoteHelperVerifiedArtifact
   public let primary: any SSHRemoteHelperStreamingHandle
   public let filesystem: any SSHRemoteHelperStreamingHandle
+  let startGit: (@Sendable () async throws -> any SSHRemoteHelperStreamingHandle)?
   private let onTransportsReady: @Sendable () async -> Void
 
   fileprivate init(
     selection: SSHRemoteHelperVerifiedArtifact,
     primary: any SSHRemoteHelperStreamingHandle,
     filesystem: any SSHRemoteHelperStreamingHandle,
-    readiness: SSHRemoteHelperReadinessContinuation
+    readiness: SSHRemoteHelperReadinessContinuation,
+    startGit: @escaping @Sendable () async throws -> any SSHRemoteHelperStreamingHandle
   ) {
     self.selection = selection
     self.primary = primary
     self.filesystem = filesystem
     onTransportsReady = { await readiness.markReady() }
+    self.startGit = startGit
   }
 
   init(
@@ -282,6 +287,7 @@ public final class SSHRemoteHelperBootstrapResult: @unchecked Sendable {
     self.primary = primary
     self.filesystem = filesystem
     self.onTransportsReady = onTransportsReady
+    startGit = nil
   }
 
   public func markTransportsReady() async {
@@ -370,7 +376,8 @@ public struct SSHRemoteHelperBootstrapCoordinator: Sendable {
         selection: selection,
         primary: primary,
         filesystem: filesystem,
-        readiness: readiness
+        readiness: readiness,
+        startGit: { try await startTransport(.git, expected: expected) }
       )
     } catch let error as SSHRemoteHelperBootstrapError {
       throw error
@@ -465,13 +472,13 @@ public struct SSHRemoteHelperBootstrapCoordinator: Sendable {
     _ transport: RemoteCapabilityTransport,
     expected: SSHRemoteHelperExpectation
   ) async throws -> any SSHRemoteHelperStreamingHandle {
-    let role: SSHCapabilityProcessRole = transport == .primary ? .primary : .filesystem
+    let role: SSHCapabilityProcessRole = transport == .primary ? .primary : (transport == .git ? .git : .filesystem)
     let command = try SSHRemoteHelperShellCommand(
       script: Self.transportScript,
       arguments: [expected.appVersion, expected.platform.rawValue, transport.rawValue]
     )
     let operation: SSHRemoteCapabilityDiagnosticOperation =
-      role == .primary ? .startPrimaryTransport : .startFilesystemTransport
+      role == .primary ? .startPrimaryTransport : (role == .git ? .startGitTransport : .startFilesystemTransport)
     return try await start(
       SSHRemoteHelperProcessRequest(role: role, shellCommand: command),
       operation: operation

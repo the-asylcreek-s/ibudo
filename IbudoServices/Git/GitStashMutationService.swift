@@ -97,6 +97,16 @@ public enum GitStashMutationResult: Sendable, Equatable {
     refreshDomains: Set<GitOperationRefreshDomain>
   )
 
+  case possiblyDispatched(
+    GitCommandStartedDisposition,
+    refreshDomains: Set<GitOperationRefreshDomain>
+  )
+
+  public var mayHaveMutated: Bool {
+    if case .refused = self { return false }
+    return true
+  }
+
   public var commandStarted: Bool {
     if case .commandStarted = self { return true }
     return false
@@ -106,7 +116,7 @@ public enum GitStashMutationResult: Sendable, Equatable {
     switch self {
     case .refused:
       []
-    case .commandStarted(_, let refreshDomains):
+    case .commandStarted(_, let refreshDomains), .possiblyDispatched(_, let refreshDomains):
       refreshDomains
     }
   }
@@ -148,7 +158,7 @@ public final class GitStashMutationService: @unchecked Sendable {
   public func prepare(_ request: GitStashActionRequest) async throws
     -> GitStashActionPreflight
   {
-    let request = request.withRepoRoot(try Self.validatedRepoRoot(request.repoRoot))
+    let request = request.withRepoRoot(try validatedRepoRoot(request.repoRoot))
     let observation = try await preflightObserver.observe(
       repoRoot: request.repoRoot, requestID: request.requestID)
     try await validateObject(request)
@@ -183,8 +193,8 @@ public final class GitStashMutationService: @unchecked Sendable {
     authorization: @escaping @Sendable () async -> Bool = { true }
   ) async -> GitStashMutationResult {
     do {
-      let request = request.withRepoRoot(try Self.validatedRepoRoot(request.repoRoot))
-      let operationRequest = Self.operationRequest(
+      let request = request.withRepoRoot(try validatedRepoRoot(request.repoRoot))
+      let operationRequest = operationRequest(
         repoRoot: request.repoRoot,
         operationID: request.operationID,
         requestID: request.requestID
@@ -218,7 +228,7 @@ public final class GitStashMutationService: @unchecked Sendable {
         }
         let result = await commandRunner.run(
           GitCommandRequest(
-            repoRoot: context.request.repoRoot,
+            repoRoot: context.request.repoRoot, repositoryID: commandRunner.repositoryID(forRoot: context.request.repoRoot),
             arguments: try Self.createArguments(
               target: request.target,
               message: request.message,
@@ -252,7 +262,7 @@ public final class GitStashMutationService: @unchecked Sendable {
     authorization: @escaping @Sendable () async -> Bool = { true }
   ) async -> GitStashMutationResult {
     do {
-      let request = request.withRepoRoot(try Self.validatedRepoRoot(request.repoRoot))
+      let request = request.withRepoRoot(try validatedRepoRoot(request.repoRoot))
       if confirmationID == nil {
         if request.action == .drop {
           return .refused(Self.confirmationRequired(repoRoot: request.repoRoot))
@@ -265,7 +275,7 @@ public final class GitStashMutationService: @unchecked Sendable {
           return .refused(Self.confirmationRequired(repoRoot: request.repoRoot))
         }
       }
-      let operationRequest = Self.operationRequest(
+      let operationRequest = operationRequest(
         repoRoot: request.repoRoot,
         operationID: request.operationID,
         requestID: request.requestID
@@ -304,7 +314,8 @@ public final class GitStashMutationService: @unchecked Sendable {
           }
           let decision = await confirmationAuthority.consume(
             confirmationID,
-            matching: Self.confirmationBinding(request: request, observation: observation)
+            matching: Self.confirmationBinding(request: request, observation: observation,
+      repositoryID: commandRunner.repositoryID(forRoot: request.repoRoot))
           )
           try Self.validateConfirmation(decision, repoRoot: context.request.repoRoot)
         } else if requiresConfirmation {
@@ -317,7 +328,7 @@ public final class GitStashMutationService: @unchecked Sendable {
 
         let result = await commandRunner.run(
           GitCommandRequest(
-            repoRoot: context.request.repoRoot,
+            repoRoot: context.request.repoRoot, repositoryID: commandRunner.repositoryID(forRoot: context.request.repoRoot),
             arguments: Self.actionArguments(action: request.action, selector: request.selector),
             timeout: timeout,
             requestID: request.requestID
@@ -422,22 +433,24 @@ public final class GitStashMutationService: @unchecked Sendable {
     request: GitStashActionRequest,
     observation: GitStashPreflightObservation
   ) -> GitStashConfirmationBinding {
-    Self.confirmationBinding(request: request, observation: observation)
+    Self.confirmationBinding(request: request, observation: observation,
+      repositoryID: commandRunner.repositoryID(forRoot: request.repoRoot))
   }
 
   private static func confirmationBinding(
     request: GitStashActionRequest,
-    observation: GitStashPreflightObservation
+    observation: GitStashPreflightObservation,
+    repositoryID: GitRepositoryID
   ) -> GitStashConfirmationBinding {
     GitStashConfirmationBinding(
-      repositoryID: GitRepositoryID(root: request.repoRoot),
+      repositoryID: repositoryID,
       action: request.action,
       stashObjectID: request.objectID,
       stateGeneration: observation.stateGeneration
     )
   }
 
-  private static func operationRequest(
+  private func operationRequest(
     repoRoot: String,
     operationID: GitOperationID,
     requestID: GitRequestID
@@ -446,6 +459,7 @@ public final class GitStashMutationService: @unchecked Sendable {
       operationID: operationID,
       family: .stash,
       repoRoot: repoRoot,
+      repositoryID: commandRunner.repositoryID(forRoot: repoRoot),
       requestID: requestID,
       retrySuitability: .notRetryable
     )
@@ -559,7 +573,7 @@ public final class GitStashMutationService: @unchecked Sendable {
     repoRoot: String,
     diagnostics: GitDiagnostics?
   ) throws -> GitOperationCompletion {
-    if !result.didStart {
+    if !result.didStart && !result.outcomeUncertain {
       let error = commandError(result, repoRoot: repoRoot)
       diagnostics?.recordCommandFailure(error)
       throw error
@@ -574,7 +588,8 @@ public final class GitStashMutationService: @unchecked Sendable {
     }
     return GitOperationCompletion(
       refreshDomains: refreshDomains,
-      commandStartedDisposition: disposition
+      commandStartedDisposition: disposition,
+      commandStartObserved: result.didStart, outcomeUncertain: result.outcomeUncertain
     )
   }
 
@@ -587,18 +602,21 @@ public final class GitStashMutationService: @unchecked Sendable {
           message: "Stash command did not start."
         ))
     }
+    if completion.outcomeUncertain, completion.commandStartObserved == false {
+      return .possiblyDispatched(disposition, refreshDomains: completion.refreshDomains)
+    }
     return .commandStarted(disposition, refreshDomains: completion.refreshDomains)
   }
 
-  private static func validatedRepoRoot(_ repoRoot: String) throws -> String {
+  private func validatedRepoRoot(_ repoRoot: String) throws -> String {
     guard !repoRoot.isEmpty, (repoRoot as NSString).isAbsolutePath else {
-      throw refusal(
+      throw Self.refusal(
         repoRoot: nil,
         code: "git_repo_root_invalid",
         message: "Git stash mutation requires an absolute repository root."
       )
     }
-    return GitRepositoryPath.canonicalRoot(repoRoot)
+    return commandRunner.repositoryID(forRoot: repoRoot).root
   }
 
   private static func commandError(
@@ -607,6 +625,9 @@ public final class GitStashMutationService: @unchecked Sendable {
   ) -> GitContractError {
     let code: GitErrorCode
     let diagnosticCode: String
+    if result.outcomeUncertain {
+      return GitErrorClassifier.uncertainOutcome(repoRoot: repoRoot, family: .stash)
+    }
     if result.cancelled {
       code = .cancelled
       diagnosticCode = "git_stash_cancelled"
@@ -742,7 +763,7 @@ private struct GitCommandStashPreflightObserver: GitStashPreflightObserving {
   {
     let result = await commandRunner.run(
       GitCommandRequest(
-        repoRoot: repoRoot,
+        repoRoot: repoRoot, repositoryID: commandRunner.repositoryID(forRoot: repoRoot),
         arguments: [
           "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all",
           "--ignored=matching",
@@ -837,7 +858,7 @@ private struct GitCommandStashPreflightObserver: GitStashPreflightObserving {
   ) async throws -> Data {
     let result = await commandRunner.run(
       GitCommandRequest(
-        repoRoot: repoRoot,
+        repoRoot: repoRoot, repositoryID: commandRunner.repositoryID(forRoot: repoRoot),
         arguments: arguments,
         timeout: timeout,
         requestID: requestID,
@@ -881,6 +902,9 @@ private struct GitCommandStashPreflightObserver: GitStashPreflightObserving {
     let code: GitErrorCode
     let diagnosticCode: String
     let message: String
+    if result.outcomeUncertain {
+      return GitErrorClassifier.uncertainOutcome(repoRoot: repoRoot, family: .stash)
+    }
     if result.cancelled {
       code = .cancelled
       diagnosticCode = "git_stash_preflight_cancelled"

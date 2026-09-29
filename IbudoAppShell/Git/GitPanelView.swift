@@ -3,22 +3,6 @@ import IbudoCommands
 import IbudoCore
 import SwiftUI
 
-private final class GitPanelWindowReference {
-  weak var window: NSWindow?
-
-  init(_ window: NSWindow) {
-    self.window = window
-  }
-}
-
-private final class GitPanelBranchButtonReference {
-  weak var button: GitBranchButtonView?
-
-  init(_ button: GitBranchButtonView) {
-    self.button = button
-  }
-}
-
 struct GitPanelView: View {
   let model: GitPanelModel
   let dispatch: (ActionRequest) -> ActionDispatchResult
@@ -63,18 +47,11 @@ struct GitPanelView: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      GitPanelHeader(
-        model: model,
-        dispatch: dispatch,
-        currentActionContext: currentActionContext,
-        dispatchBranchAction: dispatchBranchAction,
-        dispatchRemoteSyncAction: dispatchRemoteSyncAction
-      )
-
       if model.showsCommitControls {
         GitPanelTabs(selectedTab: model.selectedTab) { tab in
           updateInteraction(.selectTab(tab))
         }
+        GitPanelActionRow(model: model, dispatch: dispatch)
       }
 
       switch model.selectedTab {
@@ -127,16 +104,27 @@ struct GitPanelView: View {
         }
       }
 
-      if model.showsCommitControls {
-        GitPanelActionRow(model: model, dispatch: dispatch)
-        GitPanelCommitBox(
-          model: model,
-          dispatch: dispatch,
-          updateCommitDraft: updateCommitDraft
-        )
-        .padding(.horizontal, AppChromeStyle.innerPadding)
-        .padding(.top, 12)
-        .padding(.bottom, 20)
+      if model.branchPicker.identity != nil {
+        VStack(spacing: 0) {
+          GitPanelHeader(
+            model: model,
+            currentActionContext: currentActionContext,
+            dispatchBranchAction: dispatchBranchAction,
+            dispatchRemoteSyncAction: dispatchRemoteSyncAction,
+            updateInteraction: updateInteraction
+          )
+          if model.showsCommitControls {
+            GitPanelCommitBox(
+              model: model,
+              dispatch: dispatch,
+              updateCommitDraft: updateCommitDraft
+            )
+            .padding(.horizontal, AppChromeStyle.innerPadding)
+            .padding(.bottom, 10)
+          }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .overlay(alignment: .top) { SeparatorLine(axis: .horizontal) }
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -147,244 +135,6 @@ struct GitPanelView: View {
       return
     }
     proxy.scrollTo(anchor, anchor: .top)
-  }
-}
-
-private struct GitPanelHeader: View {
-  let model: GitPanelModel
-  let dispatch: (ActionRequest) -> ActionDispatchResult
-  let currentActionContext: () -> ActionContextSnapshot
-  let dispatchBranchAction: GitBranchPickerDispatch
-  let dispatchRemoteSyncAction: GitPanelRemoteSyncDispatch
-  @State private var isBranchPickerPresented = false
-  @State private var branchPickerSession: GitBranchPickerSession?
-  @State private var resolvedWindow: GitPanelWindowReference?
-  @State private var branchButton: GitPanelBranchButtonReference?
-
-  var body: some View {
-    VStack(spacing: 8) {
-      HStack(spacing: 8) {
-        Text(model.title)
-          .font(AppChromeStyle.titleFont(size: 13))
-          .foregroundStyle(AppChromeStyle.primaryText)
-          .lineLimit(1)
-          .truncationMode(.middle)
-
-        Spacer(minLength: 0)
-
-        Button {
-          if let request = model.request(for: "git.refresh") {
-            _ = dispatch(request)
-          }
-        } label: {
-          Image(systemName: "arrow.clockwise")
-            .symbolEffect(.rotate, isActive: model.isWorkingTreeRefreshing)
-            .frame(width: 20, height: 20)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(AppChromeStyle.secondaryText)
-        .disabled(model.request(for: "git.refresh") == nil)
-        .help("Refresh Git")
-        .accessibilityLabel("Refresh Git")
-        .pointingHandCursor()
-
-        Menu {
-          ForEach(model.rows) { row in
-            Button("\(row.label): \(row.value)") {}
-              .disabled(true)
-          }
-          if let rootTrustTitle = model.rootTrustTitle {
-            Button("Trust: \(rootTrustTitle)") {}
-              .disabled(true)
-          }
-          if let prTitle = model.prTitle, let prStateTitle = model.prStateTitle {
-            Divider()
-            Button("\(prTitle): \(prStateTitle)") {}
-              .disabled(true)
-          }
-        } label: {
-          Image(systemName: "ellipsis")
-            .frame(width: 20, height: 20)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .foregroundStyle(AppChromeStyle.secondaryText)
-        .help("Repository details")
-        .accessibilityLabel("Repository details")
-        .pointingHandCursor()
-      }
-
-      HStack(spacing: 8) {
-        GitBranchButton(
-          title: model.branchTitle ?? "Branches",
-          isEnabled: model.branchPicker.repositoryID != nil,
-          resolve: { button in
-            if branchButton?.button !== button {
-              branchButton = GitPanelBranchButtonReference(button)
-            }
-            if let window = button.window, resolvedWindow?.window !== window {
-              resolvedWindow = GitPanelWindowReference(window)
-            }
-          }
-        ) {
-          if isBranchPickerPresented {
-            isBranchPickerPresented = false
-            branchPickerSession = nil
-          } else if let identity = model.branchPicker.identity {
-            let context = currentActionContext()
-            guard identity.matches(context) else { return }
-            let focusOrigin: GitPanelFocusOrigin?
-            if let window = resolvedWindow?.window, let button = branchButton?.button {
-              _ = window.makeFirstResponder(button)
-              focusOrigin = GitPanelFocusOrigin(
-                window: window,
-                responder: button
-              )
-            } else {
-              focusOrigin = nil
-            }
-            branchPickerSession = GitBranchPickerSession(
-              identity: identity,
-              context: context,
-              focusOrigin: focusOrigin
-            )
-            isBranchPickerPresented = true
-          }
-        }
-        .fixedSize()
-        .popover(isPresented: $isBranchPickerPresented, arrowEdge: .bottom) {
-          if let branchPickerSession {
-            GitBranchPicker(
-              model: model.branchPicker,
-              session: branchPickerSession,
-              dispatch: dispatchBranchAction,
-              close: {
-                isBranchPickerPresented = false
-                self.branchPickerSession = nil
-              }
-            )
-            .id(branchPickerSession.identity)
-          }
-        }
-        .onChange(of: isBranchPickerPresented) { _, presented in
-          if !presented {
-            branchPickerSession = nil
-          }
-        }
-        .onChange(of: model.branchPicker.identity) { _, identity in
-          if let branchPickerSession,
-            identity != nil,
-            identity != branchPickerSession.identity
-          {
-            isBranchPickerPresented = false
-            self.branchPickerSession = nil
-          } else if identity == nil && !retainsUnavailableBranchPicker {
-            isBranchPickerPresented = false
-            self.branchPickerSession = nil
-          }
-        }
-        .onChange(of: model.branchPicker.state) { _, _ in
-          if model.branchPicker.identity == nil && !retainsUnavailableBranchPicker {
-            isBranchPickerPresented = false
-            branchPickerSession = nil
-          }
-        }
-        Spacer(minLength: 0)
-
-        HStack(spacing: 7) {
-          if model.additions > 0 {
-            Text("+\(model.additions)")
-              .foregroundStyle(Color(hex: IbudoTheme.paletteHex(at: 14)))
-          }
-          if model.deletions > 0 {
-            Text("−\(model.deletions)")
-              .foregroundStyle(Color(hex: IbudoTheme.paletteHex(at: 9)))
-          }
-        }
-        .font(AppChromeStyle.bodyFont(size: 11))
-      }
-
-      if let remoteSync = model.remoteSync {
-        GitPanelRemoteSyncRow(
-          model: remoteSync,
-          currentActionContext: currentActionContext,
-          dispatchCaptured: dispatchRemoteSyncAction)
-      }
-    }
-    .padding(AppChromeStyle.innerPadding)
-    .background(
-      WindowAccessor { window in
-        resolvedWindow = GitPanelWindowReference(window)
-      }
-    )
-  }
-
-  private var retainsUnavailableBranchPicker: Bool {
-    model.branchPicker.state == .repositoryUnavailable
-      || model.branchPicker.state == .remoteUnavailable
-  }
-}
-
-private struct GitBranchButton: NSViewRepresentable {
-  let title: String
-  let isEnabled: Bool
-  let resolve: (GitBranchButtonView) -> Void
-  let activate: () -> Void
-
-  func makeNSView(context: Context) -> GitBranchButtonView {
-    let button = GitBranchButtonView()
-    configure(button)
-    DispatchQueue.main.async { resolve(button) }
-    return button
-  }
-
-  func updateNSView(_ button: GitBranchButtonView, context: Context) {
-    configure(button)
-  }
-
-  private func configure(_ button: GitBranchButtonView) {
-    button.title = title
-    button.image = NSImage(
-      systemSymbolName: "arrow.trianglehead.branch",
-      accessibilityDescription: nil
-    )
-    button.imagePosition = .imageLeading
-    button.isBordered = false
-    button.isEnabled = isEnabled
-    button.setAccessibilityLabel("Choose Git branch")
-    button.activate = activate
-  }
-}
-
-final class GitBranchButtonView: NSButton {
-  var activate: () -> Void = {}
-
-  override init(frame frameRect: NSRect) {
-    super.init(frame: frameRect)
-    font = IbudoTheme.uiFont(size: 12)
-    contentTintColor = IbudoTheme.nsForeground.withAlphaComponent(0.62)
-    target = self
-    action = #selector(runAction)
-    setButtonType(.momentaryPushIn)
-  }
-
-  required init?(coder: NSCoder) {
-    nil
-  }
-
-  override func keyDown(with event: NSEvent) {
-    if event.charactersIgnoringModifiers == " "
-      || event.charactersIgnoringModifiers == "\r"
-    {
-      performClick(nil)
-      return
-    }
-    super.keyDown(with: event)
-  }
-
-  @objc private func runAction() {
-    activate()
   }
 }
 
@@ -555,10 +305,9 @@ private struct GitPanelCommitBox: View {
         .accessibilityLabel("Commit message")
       }
       .frame(minHeight: 64, alignment: .topLeading)
-      .background(AppChromeStyle.regionRaisedFill)
-      .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
 
       HStack(spacing: 7) {
+        Spacer(minLength: 0)
         Button {
           if let request = model.request(for: "git.commit") {
             _ = dispatch(request)
@@ -566,7 +315,7 @@ private struct GitPanelCommitBox: View {
         } label: {
           Text("Commit")
             .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 12)
             .frame(height: AppChromeStyle.controlHeight)
             .contentShape(Rectangle())
         }
@@ -587,28 +336,11 @@ private struct GitPanelCommitBox: View {
         .accessibilityLabel("Commit")
         .pointingHandCursor()
 
-        Menu {
-          Button("No additional commit modes") {}
-            .disabled(true)
-        } label: {
-          Image(systemName: "chevron.down")
-            .frame(width: AppChromeStyle.controlHeight, height: AppChromeStyle.controlHeight)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .frame(width: AppChromeStyle.controlHeight, height: AppChromeStyle.controlHeight)
-        .foregroundStyle(AppChromeStyle.secondaryText)
-        .background(AppChromeStyle.selectedTabFill)
-        .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
-        .overlay {
-          RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius)
-            .stroke(AppChromeStyle.selectedTabStroke, lineWidth: 1)
-        }
-        .help("Additional commit modes")
-        .accessibilityLabel("Additional commit modes")
-        .pointingHandCursor()
       }
+      .padding(8)
     }
+    .background(AppChromeStyle.regionRaisedFill)
+    .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
   }
 }
 

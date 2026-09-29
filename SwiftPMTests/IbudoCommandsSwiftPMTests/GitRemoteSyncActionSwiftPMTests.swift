@@ -232,6 +232,38 @@ struct GitRemoteSyncActionSwiftPMTests {
     }
   }
 
+  @MainActor @Test
+  func remoteRepositoryReachesValidatedRuntimeForEveryNetworkAction() async throws {
+    let profile = try SSHProfileEditableDraft(displayName: "remote", address: "remote.invalid")
+      .makeProfile(createdAt: .distantPast, updatedAt: .distantPast)
+    let id = GitRepositoryID(root: "/repo", endpoint: .ssh(try SSHPaneLaunchIdentity(profile: profile)))
+    let context = ActionContextSnapshot(selectedPane: Self.remoteContext.selectedPane,
+      lastTerminalLikePane: Self.remoteContext.lastTerminalLikePane,
+      repo: RepoActionContext(root: id.root, repositoryID: id, branch: "main", contextGeneration: 4))
+    var dispatched: [GitRemoteSyncAction] = []
+    let handlers = GitRemoteSyncActionHandlers(resolve: { request, _ in
+      switch request.id.rawValue {
+      case "git.fetch": .accepted(.fetch(try! GitRemoteName("origin")))
+      case "git.pull": .accepted(.pull)
+      case "git.push": .accepted(.push)
+      default: .accepted(.publish(try! GitRemoteName("origin")))
+      }
+    }, dispatch: { action, captured in
+      #expect(captured.repo?.repositoryID == id)
+      dispatched.append(action)
+      return .succeeded
+    })
+    let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns(remoteSyncActions: handlers))
+    for actionID in ["git.fetch", "git.pull", "git.push", "git.publish"] as [ActionID] {
+      let result = try await dispatcher.dispatchAsync(ActionRequest(id: actionID), context: context)
+      guard case .succeeded = result else { Issue.record("Remote action did not reach runtime"); continue }
+    }
+    #expect(dispatched.count == 4)
+    let staleLocal = ActionContextSnapshot(selectedPane: context.selectedPane, repo: Self.localContext.repo)
+    #expect(dispatcher.availability(ActionRequest(id: "git.push"), context: staleLocal)
+      == .unavailable(GitRemoteSyncActionHandlers.remoteContext()))
+  }
+
   private static func remotePayload(_ request: ActionRequest) -> String? {
     guard case .string(let value) = request.payload["remote"] else { return nil }
     return value

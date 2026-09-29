@@ -630,6 +630,7 @@ final class ChangesPaneRuntimeHarness {
   var capturedAcquisitionRequests: [GitCapturedDiffRequest] { capturedAcquisitionProbe.requests }
   private(set) var fileAcquisitionRequests: [(GitChangesDiffRequest, RepositoryRelativePath)] = []
   private(set) var copiedText: [String] = []
+  var mutationCompletion = GitOperationCompletion(refreshDomains: [.status])
   private(set) var fileActionFailureCount = 0
   private(set) var acquisitionFailureCount = 0
   private(set) var diagnostics: [ChangesPaneRuntimeDiagnostic] = []
@@ -646,6 +647,7 @@ final class ChangesPaneRuntimeHarness {
 
   func makeModel(
     repoRoot: String,
+    repositoryID: GitRepositoryID? = nil,
     selectedFile: String? = nil,
     stagedPaths: Set<String> = [],
     capturedSource: CapturedDiffSource = .workingTree(.workingTree),
@@ -664,6 +666,7 @@ final class ChangesPaneRuntimeHarness {
       paneID: "changes-pane", sessionFactory: sessionFactory)
     let context = ChangesPaneContext(
       repoRoot: repoRoot,
+      repositoryID: repositoryID,
       sourceWorkspaceID: "workspace",
       sourceWorkspaceTabID: "tab",
       sourcePaneContentID: "terminal",
@@ -725,7 +728,7 @@ final class ChangesPaneRuntimeHarness {
           try await withCheckedThrowingContinuation { continuation in
             Task { @MainActor [weak self] in self?.mutationContinuations.append(continuation) }
           }
-          return GitOperationCompletion(refreshDomains: [.status])
+          return await MainActor.run { self?.mutationCompletion ?? GitOperationCompletion(refreshDomains: [.status]) }
         },
         sharedRefreshBridge: bridge,
         submitSharedRefresh: { [weak self] repositoryID, effect in
@@ -844,6 +847,7 @@ final class ChangesPaneRuntimeHarness {
     }
     return GitChangesDiffSnapshot(
       repoRoot: request.repoRoot,
+      repositoryID: request.repositoryID,
       sourceMode: request.sourceMode,
       requestID: request.requestID,
       statusIdentity: GitChangesStatusIdentity("status-\(generation)"),

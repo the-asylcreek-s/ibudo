@@ -3,7 +3,9 @@ import IbudoServices
 
 extension GitFocusedRepoTarget {
   func hasSameRetargetIdentity(as other: GitFocusedRepoTarget) -> Bool {
-    workspaceID == other.workspaceID
+    endpoint == other.endpoint
+      && executionID == other.executionID
+      && workspaceID == other.workspaceID
       && workspaceTabID == other.workspaceTabID
       && sourcePaneContentID == other.sourcePaneContentID
       && localCWD == other.localCWD
@@ -21,6 +23,19 @@ extension GitFocusedRepoPathKind {
       self = .directory
     case .file:
       self = .file
+    }
+  }
+}
+
+extension GitFocusedRepoRuntimeModel {
+  func selectRepository(_ repositoryID: GitRepositoryID) async {
+    guard repositoryCandidates.contains(repositoryID), let discoveryContext,
+      let executionRuntime, let context = state.resolvedContext, let target else { return }
+    traceAction("git.repository.selected", actionID: "git.refresh", rowPath: nil)
+    executionRuntime.select(repositoryID, in: discoveryContext, tabID: context.workspaceTabID)
+    invalidateBranchActionContextEpoch()
+    if await retargetAndResolve(target, selecting: repositoryID) {
+      refreshFromUserAction()
     }
   }
 }

@@ -15,6 +15,7 @@ extension ChangesPaneRuntimeModel {
       snapshot.document.files[index].loadState == .unloaded
     else { return false }
 
+    let dependencies = currentDiffDependencies ?? dependencies
     replaceFile(at: index, with: loadingFile(from: snapshot.document.files[index]), render: false)
     fileDiffTasks[path] = Task { @MainActor [weak self] in
       guard let self else { return }

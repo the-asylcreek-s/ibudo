@@ -777,7 +777,7 @@ final class GitPanelViewTests: XCTestCase {
 
   func testUnavailableStatesExposeExpectedMessagesWithoutActions() {
     let cases: [(GitFocusedRepoUnavailableReason, String, String?)] = [
-      (.notARepository, "No repository", "Current local folder is not in a Git repository."),
+      (.notARepository, "No repository", "Current folder is not in a Git repository."),
       (.noLocalCWD, "Local folder unavailable", "The focused local terminal has no folder yet."),
       (
         .remoteGitUnavailable, "Remote Git unavailable",

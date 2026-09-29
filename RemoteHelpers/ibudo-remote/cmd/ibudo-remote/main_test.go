@@ -33,7 +33,7 @@ func TestExecutableSelfCheckIdentityDigestAndExactCLI(t *testing.T) {
 	if err := json.Unmarshal(output, &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.HelperName != "ibudo-remote" || result.HelperVersion != "0.1.0" || result.ProtocolVersion != 1 || result.BuildDigest != hex.EncodeToString(digest[:]) {
+	if result.HelperName != "ibudo-remote" || result.HelperVersion != "0.2.0" || result.ProtocolVersion != 1 || result.BuildDigest != hex.EncodeToString(digest[:]) {
 		t.Fatalf("self-check=%+v", result)
 	}
 	for _, arguments := range [][]string{{}, {"self-check"}, {"self-check", "--format", "text"}, {"serve", "--stdio", "--transport", "other"}, {"serve", "--stdio", "--transport", "primary", "extra"}} {

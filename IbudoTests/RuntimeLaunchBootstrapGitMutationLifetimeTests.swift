@@ -3,12 +3,111 @@ import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoServices
+import Observation
 import XCTest
+import os
 
 @testable import IbudoAppShell
 
 @MainActor
 extension RuntimeLaunchBootstrapGitContextTests {
+  func testMutationCompletionInvalidatesNativePanelAfterReadbackWithoutAnotherRefresh()
+    async throws
+  {
+    for operation in [GitFocusedRepoRowOperation.stage, .unstage] {
+      for scope in ["file", "folder", "bulk"] {
+        let label = "\(operation.rawValue) \(scope)"
+        let repo = try makeGitRepository()
+        defer { try? FileManager.default.removeItem(at: repo) }
+        let paths = ["Sources/first.swift", "Sources/second.swift"]
+        let initialFiles = paths.map {
+          GitChangedFile(
+            path: $0,
+            stagedState: operation == .unstage ? .modified : .none,
+            unstagedState: operation == .stage ? .modified : .none,
+            bucket: operation == .stage ? .unstaged : .staged
+          )
+        }
+        let completedFiles = initialFiles.enumerated().map { index, file in
+          if scope == "file", index != 0 { return file }
+          return GitChangedFile(
+            path: file.path,
+            stagedState: operation == .stage ? .modified : .none,
+            unstagedState: operation == .unstage ? .modified : .none,
+            bucket: operation == .stage ? .staged : .unstaged
+          )
+        }
+        let refresher = RecordingGitRefreshService(
+          snapshots: [
+            snapshot(repoRoot: canonicalPath(repo), files: initialFiles),
+            snapshot(repoRoot: canonicalPath(repo), files: completedFiles),
+          ]
+        )
+        let runtime = try makeRuntime(
+          defaultTerminalCWD: repo.path,
+          gitRepositoryRefresh: { request in await refresher.refresh(request) }
+        )
+        await runtime.reconcileGitFocusedRepoRuntime()
+        let model = try focusedGitModel(in: runtime)
+        let coordinator = model.mutationCoordinator
+        let context = try resolvedContext(in: runtime)
+        let tabID = runtime.workspaceTabStore.selectedTabID
+        let startInvalidated = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+          _ = nativeWorkspaceTabGitPanelTransientState(tabID: tabID, runtime: runtime)
+        } onChange: {
+          startInvalidated.withLock { $0 = true }
+        }
+        let preparation: GitFocusedRepoMutationPreparation
+        switch scope {
+        case "file":
+          preparation = coordinator.prepareFile(
+            context: context, path: paths[0], operation: operation
+          )
+        case "folder":
+          preparation = coordinator.prepareFolder(
+            context: context, path: "Sources",
+            sectionID: "tracked", operation: operation
+          )
+        default:
+          preparation = coordinator.prepareBulk(context: context, operation: operation)
+        }
+        guard case .started(let mutation) = preparation else {
+          XCTFail("Expected mutation to start: \(label)")
+          continue
+        }
+        XCTAssertTrue(startInvalidated.withLock { $0 }, label)
+
+        await model.refreshAfterMutation(
+          mutation, completion: GitOperationCompletion(refreshDomains: [.status])
+        )
+        XCTAssertEqual(
+          model.state.resolvedContext?.snapshot?.workingTree.changedFiles, completedFiles, label
+        )
+        let invalidated = OSAllocatedUnfairLock(initialState: false)
+        let pending = withObservationTracking {
+          nativeWorkspaceTabGitPanelTransientState(tabID: tabID, runtime: runtime)
+        } onChange: {
+          invalidated.withLock { $0 = true }
+        }
+        XCTAssertEqual(pending.isBulkOperationPending, scope == "bulk", label)
+        XCTAssertEqual(
+          Set(pending.pendingRowOperations.keys),
+          scope == "bulk" ? [] : Set(scope == "file" ? [paths[0]] : paths), label
+        )
+
+        coordinator.finish(mutation)
+
+        XCTAssertTrue(invalidated.withLock { $0 }, label)
+        let completed = nativeWorkspaceTabGitPanelTransientState(tabID: tabID, runtime: runtime)
+        XCTAssertFalse(completed.isBulkOperationPending, label)
+        XCTAssertTrue(completed.pendingRowOperations.isEmpty, label)
+        let requests = await refresher.requests()
+        XCTAssertEqual(requests.count, 2, label)
+      }
+    }
+  }
+
   func testSuccessfulMutationRefreshesCapturedRepoAfterSidebarRetargetOrClose() async throws {
     for transition in SidebarMutationLifetimeTransition.allCases {
       let originalRepo = try makeGitRepository()

@@ -7,6 +7,9 @@ enum GitBranchCommandErrorClassifier {
     arguments: [String],
     repoRoot: String
   ) -> GitContractError {
+    if result.outcomeUncertain {
+      return GitErrorClassifier.uncertainOutcome(repoRoot: repoRoot, family: .branch)
+    }
     let stderr = result.stderrPreview.lowercased()
     let classification: (GitErrorCode, String, String)
     if result.cancelled {

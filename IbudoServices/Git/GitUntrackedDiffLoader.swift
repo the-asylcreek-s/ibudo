@@ -2,7 +2,71 @@ import Foundation
 import IbudoCore
 
 public struct GitUntrackedDiffLoader: Sendable {
-  public init() {}
+  private let files: any GitRepositoryFiles
+
+  public init(files: any GitRepositoryFiles = GitLocalRepositoryFiles()) {
+    self.files = files
+  }
+
+  public func load(
+    repositoryID: GitRepositoryID, path rawPath: String, generation: Int, fileIndex: Int
+  ) async throws -> DiffFile {
+    guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
+    let fileID = "unstaged:\(generation):untracked:\(fileIndex)"
+    guard let path = RepositoryRelativePath(rawValue: rawPath) else {
+      return fallback(fileID: fileID, path: "unavailable-untracked-file", reason: "invalid_path")
+    }
+    do {
+      let info = try await files.stat(repositoryID: repositoryID, path: path.value)
+      guard info.kind == .regular else {
+        return fallback(fileID: fileID, path: path.value, reason: info.kind == .symlink ? "symlink" : "unavailable")
+      }
+      var data = Data()
+      while true {
+        guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
+        let chunk = try await files.read(
+          repositoryID: repositoryID, path: path.value, offset: Int64(data.count),
+          maxBytes: GitRemoteLimits.chunkBytes)
+        if chunk.isEmpty { break }
+        data.append(chunk)
+      }
+      return render(data: data, path: path.value, fileID: fileID)
+    } catch is CancellationError {
+      throw GitChangesDiffError.cancelled
+    } catch GitChangesDiffError.cancelled {
+      throw GitChangesDiffError.cancelled
+    } catch {
+      return fallback(fileID: fileID, path: path.value, reason: "unavailable")
+    }
+  }
+
+  func statistics(repositoryID: GitRepositoryID, path: String) async throws -> DiffStats {
+    guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
+    let empty = DiffStats(additions: 0, deletions: 0)
+    do {
+      guard try await files.stat(repositoryID: repositoryID, path: path).kind == .regular else { return empty }
+      var offset: Int64 = 0
+      var additions = 0
+      var lastByte: UInt8?
+      while true {
+        guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
+        let chunk = try await files.read(
+          repositoryID: repositoryID, path: path, offset: offset, maxBytes: GitRemoteLimits.chunkBytes)
+        if chunk.isEmpty { break }
+        if chunk.contains(0) { return empty }
+        additions += chunk.filter { $0 == 10 }.count
+        offset += Int64(chunk.count)
+        lastByte = chunk.last
+      }
+      if let lastByte, lastByte != 10 { additions += 1 }
+      return DiffStats(additions: additions, deletions: 0)
+    } catch is CancellationError {
+      throw GitChangesDiffError.cancelled
+    } catch GitChangesDiffError.cancelled {
+      throw GitChangesDiffError.cancelled
+    } catch { return empty }
+  }
+
 
   public func load(
     repoRoot: String,
@@ -36,10 +100,14 @@ public struct GitUntrackedDiffLoader: Sendable {
       return fallback(fileID: fileID, path: path.value, reason: "unavailable")
     }
     guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
+    return render(data: data, path: path.value, fileID: fileID)
+  }
+
+  private func render(data: Data, path: String, fileID: String) -> DiffFile {
     guard let source = String(data: data, encoding: .utf8),
       !source.contains("\0")
     else {
-      return fallback(fileID: fileID, path: path.value, reason: "binary")
+      return fallback(fileID: fileID, path: path, reason: "binary")
     }
     let sourceLines = source.split(separator: "\n", omittingEmptySubsequences: false)
     let lines =
@@ -58,11 +126,11 @@ public struct GitUntrackedDiffLoader: Sendable {
     }
     return DiffFile(
       fileID: fileID,
-      displayPath: path.value,
+      displayPath: path,
       oldDisplayPath: nil,
       status: .added,
       stats: DiffStats(additions: diffLines.count, deletions: 0),
-      language: fileURL.pathExtension.isEmpty ? nil : fileURL.pathExtension.lowercased(),
+      language: (path as NSString).pathExtension.isEmpty ? nil : (path as NSString).pathExtension.lowercased(),
       isBinary: false,
       isGenerated: false,
       sizeClass: .renderable,

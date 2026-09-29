@@ -101,9 +101,10 @@ public struct ChangesPaneContext: Sendable, Codable, Equatable {
     rendererRestoreState: ChangesPaneRendererRestoreState = ChangesPaneRendererRestoreState(),
     capturedSource: CapturedDiffSource? = nil
   ) {
-    let canonicalRoot = GitRepositoryPath.canonicalRoot(repoRoot)
+    let identity = repositoryID ?? GitRepositoryID(root: repoRoot)
+    let canonicalRoot = identity.root
     self.repoRoot = canonicalRoot
-    self.repositoryID = GitRepositoryID(root: canonicalRoot)
+    self.repositoryID = identity
     self.sourceWorkspaceID = sourceWorkspaceID
     self.sourceWorkspaceTabID = sourceWorkspaceTabID
     self.sourcePaneContentID = sourcePaneContentID
@@ -131,6 +132,7 @@ public struct ChangesPaneContext: Sendable, Codable, Equatable {
   public func replacingSelectedFile(_ selectedFile: String?) -> Self {
     Self(
       repoRoot: repoRoot,
+      repositoryID: repositoryID,
       sourceWorkspaceID: sourceWorkspaceID,
       sourceWorkspaceTabID: sourceWorkspaceTabID,
       sourcePaneContentID: sourcePaneContentID,
@@ -173,6 +175,7 @@ public struct ChangesPaneContext: Sendable, Codable, Equatable {
   ) -> Self {
     Self(
       repoRoot: repoRoot,
+      repositoryID: repositoryID,
       sourceWorkspaceID: sourceWorkspaceID,
       sourceWorkspaceTabID: sourceWorkspaceTabID,
       sourcePaneContentID: sourcePaneContentID,

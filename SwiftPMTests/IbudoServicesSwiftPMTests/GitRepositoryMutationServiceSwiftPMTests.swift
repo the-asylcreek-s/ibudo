@@ -347,13 +347,16 @@ struct GitRepositoryMutationServiceSwiftPMTests {
     }
 
     do {
-      _ = try await service.stageFile(
+      let completion = try await service.stageFile(
         repoRoot: repo.root.path,
         file: GitChangedFile(path: "fail.txt"),
         operationID: GitOperationID("pending-failure")
       )
-      Issue.record("Expected stage failure")
-    } catch let error as GitContractError {
+      guard case .failed(let error) = completion.commandStartedDisposition else {
+        Issue.record("Expected stage failure with refresh")
+        return
+      }
+      #expect(completion.refreshDomains == [.status])
       #expect(error.operationFamily == .stage)
       #expect(error.repoRoot == repo.canonicalRoot)
       #expect(error.retrySuitability == .retryable)

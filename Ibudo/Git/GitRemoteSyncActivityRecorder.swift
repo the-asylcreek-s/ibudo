@@ -34,7 +34,7 @@ struct GitRemoteSyncActivityRecorder: Sendable {
     if let diagnosticCode { attributes["diagnostic.code"] = .string(diagnosticCode) }
     attributes["outcome"] = .string(outcome.map(Self.outcomeName) ?? "pending")
     attributes["command.start_disposition"] = .string(
-      commandStartDisposition == .started ? "started" : "not_started")
+      commandStartDisposition?.rawValue ?? "not_started")
     if let refreshSlices {
       attributes["refresh.domains"] = .string(
         refreshSlices.map(\.rawValue).sorted().joined(separator: ","))

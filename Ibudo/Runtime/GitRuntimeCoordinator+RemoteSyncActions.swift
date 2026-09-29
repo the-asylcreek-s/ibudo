@@ -52,9 +52,11 @@ extension GitRuntimeCoordinator {
     else {
       return .unavailable(GitRemoteSyncActionHandlers.unavailableRuntime())
     }
+    let bundle = model.executionBundle?.receipt != nil ? model.executionBundle : nil
+    let authorityAcquirer = bundle?.remoteSyncAuthority ?? acquireRemoteSyncAuthority
     let authority: GitRemoteSyncAuthority
     do {
-      authority = try await acquireRemoteSyncAuthority.acquire(
+      authority = try await authorityAcquirer.acquire(
         repoRoot: captured.repoRoot,
         contextGeneration: captured.contextGeneration,
         requestID: GitRequestID(UUID().uuidString))
@@ -80,7 +82,7 @@ extension GitRuntimeCoordinator {
         workspaceTabID: live.workspaceTabID,
         sourcePaneContentID: live.sourcePaneContentID,
         authority: authority,
-        action: action))
+        action: action, bundle: bundle, executionRuntime: gitFocusedRepoRuntimeStore.executionRuntime))
     guard admission.accepted else {
       return .unavailable(unavailableAdmission(admission.outcome))
     }

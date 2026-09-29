@@ -79,9 +79,9 @@ struct GitRemoteSyncLifecycle: Sendable {
       .init(
         phase: result.succeeded ? .commandCompleted : .commandFailed,
         startedAt: startedAt, command: command,
-        commandStartDisposition: result.didStart ? .started : .notStarted,
+        commandStartDisposition: result.didStart ? .started : result.outcomeUncertain ? .possiblyDispatched : .notStarted,
         processOutcome: outcome,
-        diagnosticCode: result.didStart
+        diagnosticCode: result.outcomeUncertain ? "git_remote_outcome_uncertain" : result.didStart
           ? "git_remote_process_\(outcome.rawValue)" : "git_remote_process_not_started"))
   }
 }

@@ -1,0 +1,117 @@
+import Foundation
+import IbudoCore
+
+public struct GitRepositoryFileInfo: Sendable, Equatable {
+  public enum Kind: Sendable { case regular, symlink, unavailable }
+  public let kind: Kind
+  public let size: Int64
+
+  public init(kind: Kind, size: Int64 = 0) {
+    self.kind = kind
+    self.size = size
+  }
+}
+
+public protocol GitRepositoryFiles: Sendable {
+  func stat(repositoryID: GitRepositoryID, path: String) async throws -> GitRepositoryFileInfo
+  func read(repositoryID: GitRepositoryID, path: String, offset: Int64, maxBytes: Int) async throws -> Data
+  func markerExists(
+    repositoryID: GitRepositoryID, marker: GitRemoteAdministrativeMarker, requestID: GitRequestID
+  ) async throws -> Bool
+}
+
+public struct GitLocalRepositoryFiles: GitRepositoryFiles {
+  private let commandRunner: any GitCommandRunning
+
+  public init(commandRunner: any GitCommandRunning = GitProcessCommandRunner()) {
+    self.commandRunner = commandRunner
+  }
+
+  public func stat(repositoryID: GitRepositoryID, path: String) async throws -> GitRepositoryFileInfo {
+    let url = try fileURL(repositoryID: repositoryID, path: path)
+    let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+    return GitRepositoryFileInfo(
+      kind: values.isSymbolicLink == true ? .symlink : values.isRegularFile == true ? .regular : .unavailable,
+      size: Int64(values.fileSize ?? 0))
+  }
+
+  public func read(
+    repositoryID: GitRepositoryID, path: String, offset: Int64, maxBytes: Int
+  ) async throws -> Data {
+    guard offset >= 0, maxBytes > 0 else { throw GitRemoteTransportError.invalidRepository }
+    let url = try fileURL(repositoryID: repositoryID, path: path)
+    let info = try await stat(repositoryID: repositoryID, path: path)
+    guard info.kind == .regular else { throw GitRemoteTransportError.invalidRepository }
+    let handle = try FileHandle(forReadingFrom: url)
+    defer { try? handle.close() }
+    try handle.seek(toOffset: UInt64(offset))
+    return try handle.read(upToCount: min(maxBytes, GitRemoteLimits.chunkBytes)) ?? Data()
+  }
+
+  public func markerExists(
+    repositoryID: GitRepositoryID, marker: GitRemoteAdministrativeMarker, requestID: GitRequestID
+  ) async throws -> Bool {
+    try validate(repositoryID)
+    let result = await commandRunner.run(GitCommandRequest(
+      repoRoot: repositoryID.root, repositoryID: repositoryID,
+      arguments: ["rev-parse", "--git-path", marker.rawValue], standardInput: .closed,
+      timeout: 5, requestID: requestID))
+    guard result.succeeded, !result.stdoutTruncated,
+      let output = String(data: result.stdout, encoding: .utf8)
+    else { throw GitRemoteTransportError.unavailable }
+    let path = output.trimmingCharacters(in: .newlines)
+    guard !path.isEmpty, !path.contains("\n"), !path.contains("\0") else {
+      throw GitRemoteTransportError.invalidRepository
+    }
+    let url = URL(fileURLWithPath: path, relativeTo: URL(fileURLWithPath: repositoryID.root, isDirectory: true))
+    return FileManager.default.fileExists(atPath: url.standardized.path)
+  }
+
+  private func validate(_ repositoryID: GitRepositoryID) throws {
+    guard repositoryID.endpoint == .local,
+      commandRunner.boundRepositoryID == nil || commandRunner.boundRepositoryID == repositoryID
+    else { throw GitRemoteTransportError.invalidRepository }
+  }
+
+  private func fileURL(repositoryID: GitRepositoryID, path: String) throws -> URL {
+    try validate(repositoryID)
+    guard let relative = RepositoryRelativePath(rawValue: path) else {
+      throw GitRemoteTransportError.invalidRepository
+    }
+    let root = URL(fileURLWithPath: repositoryID.root).resolvingSymlinksInPath().standardizedFileURL
+    let candidate = root.appendingPathComponent(relative.value).standardizedFileURL
+    let resolvedParent = candidate.deletingLastPathComponent().resolvingSymlinksInPath()
+    guard resolvedParent.path == root.path || resolvedParent.path.hasPrefix(root.path + "/") else {
+      throw GitRemoteTransportError.invalidRepository
+    }
+    return candidate
+  }
+}
+
+extension GitRemoteRepositoryFiles: GitRepositoryFiles {
+  public func stat(repositoryID: GitRepositoryID, path: String) async throws -> GitRepositoryFileInfo {
+    try validate(repositoryID)
+    let result = try await stat(path: path)
+    return GitRepositoryFileInfo(
+      kind: result.kind == "file" ? .regular : result.kind == "symlink" ? .symlink : .unavailable,
+      size: result.size ?? 0)
+  }
+
+  public func read(
+    repositoryID: GitRepositoryID, path: String, offset: Int64, maxBytes: Int
+  ) async throws -> Data {
+    try validate(repositoryID)
+    return try await read(path: path, offset: offset, maxBytes: maxBytes).data ?? Data()
+  }
+
+  public func markerExists(
+    repositoryID: GitRepositoryID, marker: GitRemoteAdministrativeMarker, requestID: GitRequestID
+  ) async throws -> Bool {
+    try validate(repositoryID)
+    return try await markerExists(marker)
+  }
+
+  private func validate(_ identity: GitRepositoryID) throws {
+    guard identity == repositoryID else { throw GitRemoteTransportError.invalidRepository }
+  }
+}

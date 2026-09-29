@@ -5,7 +5,6 @@ extension GitFocusedRepoRuntimeStore {
   func publishRemoteSync(
     repositoryID: GitRepositoryID, projection: GitRemoteSyncProjection
   ) {
-    let repositoryID = GitRepositoryID(root: repositoryID.root)
     remoteSyncProjections[repositoryID] = projection
     for model in models.values { reprojectRemoteSync(model) }
   }
@@ -18,7 +17,7 @@ extension GitFocusedRepoRuntimeStore {
   func currentRemoteSyncProjection(
     repositoryID: GitRepositoryID
   ) -> GitRemoteSyncProjection? {
-    remoteSyncProjections[GitRepositoryID(root: repositoryID.root)]
+    remoteSyncProjections[repositoryID]
   }
 
   func currentRemoteSyncContextGeneration(
@@ -28,7 +27,7 @@ extension GitFocusedRepoRuntimeStore {
       let model = models[followedWorkspaceTabID],
       !model.isRetargeting,
       let context = model.state.resolvedContext,
-      context.repositoryID == GitRepositoryID(root: repositoryID.root)
+      context.repositoryID == repositoryID
     else { return nil }
     return context.contextGeneration
   }
@@ -45,7 +44,7 @@ extension GitFocusedRepoRuntimeStore {
       && context.workspaceTabID == executionContext.workspaceTabID
       && context.sourcePaneContentID == executionContext.sourcePaneContentID
       && context.contextGeneration == executionContext.contextGeneration
-      && context.repositoryID == GitRepositoryID(root: repositoryID.root)
+      && context.repositoryID == repositoryID
   }
 
   func reprojectRemoteSync(_ model: GitFocusedRepoRuntimeModel) {

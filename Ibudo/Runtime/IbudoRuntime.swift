@@ -489,7 +489,8 @@ extension IbudoRuntime {
       context: currentActionContextSnapshot()
     )
     if let tabID = currentActionContextSnapshot().workspaceTab?.id,
-      let context = gitFocusedRepoRuntimeStore.model(for: tabID)?.state.resolvedContext
+      let context = gitFocusedRepoRuntimeStore.model(for: tabID)?.state.resolvedContext,
+      context.repositoryID.endpoint == .local
     {
       _ = gitHubWorkflowCoordinator.captureLocalContext(context)
     }
@@ -499,6 +500,14 @@ extension IbudoRuntime {
     Task { @MainActor in
       await reconcileGitFocusedRepoRuntime()
     }
+  }
+
+  func selectGitRepository(_ repositoryID: GitRepositoryID, context: ActionContextSnapshot) async {
+    guard let tabID = context.workspaceTab?.id,
+      let model = gitFocusedRepoRuntimeStore.model(for: tabID),
+      gitFocusedRepoRuntimeStore.actionContext(context, matches: model) else { return }
+    await model.selectRepository(repositoryID)
+    await reconcileGitFocusedRepoRuntime()
   }
 
   func selectGitPanelTab(_ tab: GitPanelTab, context: ActionContextSnapshot) {

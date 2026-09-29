@@ -155,6 +155,7 @@ public struct TerminalLikeActionContext: Equatable, Sendable {
 }
 
 public struct RepoActionContext: Equatable, Sendable {
+  public let repositoryID: GitRepositoryID
   public let root: String
   public let branch: String?
   public let contextGeneration: Int?
@@ -164,13 +165,15 @@ public struct RepoActionContext: Equatable, Sendable {
 
   public init(
     root: String,
+    repositoryID: GitRepositoryID? = nil,
     branch: String? = nil,
     contextGeneration: Int? = nil,
     hasStagedChanges: Bool = false,
     hasUnstagedChanges: Bool = false,
     selectedTarget: String? = nil
   ) {
-    self.root = root
+    self.repositoryID = repositoryID ?? GitRepositoryID(root: root)
+    self.root = repositoryID?.root ?? root
     self.branch = branch
     self.contextGeneration = contextGeneration
     self.hasStagedChanges = hasStagedChanges

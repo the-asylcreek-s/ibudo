@@ -1,3 +1,4 @@
+import Foundation
 import IbudoCore
 import Testing
 
@@ -48,45 +49,60 @@ struct GitBranchActionSwiftPMTests {
     }
   }
 
-  @Test
-  func handlersDispatchTypedTargetsWithCapturedContext() async throws {
+  @Test(arguments: ["local", "one.invalid", "two.invalid"])
+  func handlersDispatchTypedTargetsWithCapturedContext(host: String) async throws {
+    let endpoint: GitRepositoryEndpoint
+    if host == "local" { endpoint = .local }
+    else {
+      let profile = try SSHProfileEditableDraft(displayName: "fixture", address: host)
+        .makeProfile(createdAt: .distantPast, updatedAt: .distantPast)
+      endpoint = .ssh(try SSHPaneLaunchIdentity(profile: profile))
+    }
+    let repositoryID = GitRepositoryID(root: "/repo", endpoint: endpoint)
     var calls: [String] = []
     let actions = GitBranchActionHandlers(
       openRenameCurrentBranchModal: { target, context in
+        #expect(target.repositoryID == repositoryID)
         calls.append(
           "open-rename:\(target.repositoryID.root):\(target.fullRefName):\(context.repo?.contextGeneration ?? -1)"
         )
         return .succeeded
       },
       openCheckoutRemoteBranchModal: { target, context in
+        #expect(target.repositoryID == repositoryID)
         calls.append(
           "open-checkout:\(target.repositoryID.root):\(target.fullRefName):\(target.proposedLocalName):\(context.repo?.contextGeneration ?? -1)"
         )
         return .succeeded
       },
       createBranch: { target, context in
+        #expect(target.repositoryID == repositoryID)
         calls.append(
           "create:\(target.repositoryID.root):\(target.name):\(context.repo?.contextGeneration ?? -1)"
         )
         return .succeeded
       },
       renameCurrentBranch: { target, context in
+        #expect(target.repositoryID == repositoryID)
         calls.append(
           "rename:\(target.currentFullRefName):\(target.newName):\(context.repo?.contextGeneration ?? -1)"
         )
         return .succeeded
       },
       checkoutRemoteBranch: { target, context in
+        #expect(target.repositoryID == repositoryID)
         calls.append(
           "checkout:\(target.remoteFullRefName):\(target.localName):\(context.repo?.contextGeneration ?? -1)"
         )
         return .succeeded
       },
       switchBranch: { target, context in
+        #expect(target.repositoryID == repositoryID)
         calls.append("switch:\(target.fullRefName):\(context.repo?.contextGeneration ?? -1)")
         return .succeeded
       },
       deleteBranch: { target, context, confirmation in
+        #expect(target.repositoryID == repositoryID)
         calls.append(
           "delete:\(target.fullRefName):\(target.objectID.rawValue):\(context.repo?.contextGeneration ?? -1):\(confirmation)"
         )
@@ -99,7 +115,7 @@ struct GitBranchActionSwiftPMTests {
         gitBranchActions: actions
       ))
     let context = ActionContextSnapshot(
-      repo: RepoActionContext(root: "/repo", branch: "main", contextGeneration: 41)
+      repo: RepoActionContext(root: "/repo", repositoryID: repositoryID, branch: "main", contextGeneration: 41)
     )
     let requests = [
       ActionRequest(

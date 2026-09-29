@@ -13,13 +13,16 @@ public final class GitRemoteSyncAuthorityService: GitRemoteSyncAuthorityAcquirin
   @unchecked Sendable
 {
   private let commandRunner: GitCommandRunning
+  private let files: any GitRepositoryFiles
   private let timeout: TimeInterval
 
   public init(
-    commandRunner: GitCommandRunning = GitProcessCommandRunner(), timeout: TimeInterval = 5
+    commandRunner: GitCommandRunning = GitProcessCommandRunner(),
+    files: (any GitRepositoryFiles)? = nil, timeout: TimeInterval = 5
   ) {
     self.commandRunner = commandRunner
     self.timeout = timeout
+    self.files = files ?? GitLocalRepositoryFiles(commandRunner: commandRunner)
   }
 
   public func acquire(
@@ -96,11 +99,12 @@ public final class GitRemoteSyncAuthorityService: GitRemoteSyncAuthorityAcquirin
     requestID: GitRequestID
   ) async throws -> GitPullContinuationObservation {
     let repositoryID = try await readRepositoryID(repoRoot: repoRoot, requestID: requestID)
-    async let mergePath = gitPath("MERGE_HEAD", repoRoot: repositoryID.root, requestID: requestID)
-    async let rebaseMergePath = gitPath(
-      "rebase-merge", repoRoot: repositoryID.root, requestID: requestID)
-    async let rebaseApplyPath = gitPath(
-      "rebase-apply", repoRoot: repositoryID.root, requestID: requestID)
+    async let merge = files.markerExists(
+      repositoryID: repositoryID, marker: .mergeHead, requestID: requestID)
+    async let rebaseMerge = files.markerExists(
+      repositoryID: repositoryID, marker: .rebaseMerge, requestID: requestID)
+    async let rebaseApply = files.markerExists(
+      repositoryID: repositoryID, marker: .rebaseApply, requestID: requestID)
     let status = await run(
       repoRoot: repositoryID.root, requestID: requestID,
       arguments: ["status", "--porcelain=v2", "-z", "--untracked-files=no"])
@@ -108,12 +112,11 @@ public final class GitRemoteSyncAuthorityService: GitRemoteSyncAuthorityAcquirin
       throw readError(
         repoRoot: repositoryID.root, message: "Pull continuation status is unavailable.")
     }
-    let paths = try await (mergePath, rebaseMergePath, rebaseApplyPath)
+    let markers = try await (merge, rebaseMerge, rebaseApply)
     let conflicts = try parsePullStatus(status.stdout, repoRoot: repositoryID.root)
     return GitPullContinuationObservation(
-      mergeInProgress: FileManager.default.fileExists(atPath: paths.0),
-      rebaseInProgress: FileManager.default.fileExists(atPath: paths.1)
-        || FileManager.default.fileExists(atPath: paths.2),
+      mergeInProgress: markers.0,
+      rebaseInProgress: markers.1 || markers.2,
       hasConflicts: conflicts)
   }
 
@@ -125,8 +128,8 @@ public final class GitRemoteSyncAuthorityService: GitRemoteSyncAuthorityAcquirin
     guard result.succeeded, !result.stdoutTruncated,
       let root = line(result.stdout), !root.isEmpty
     else { throw readError(repoRoot: repoRoot, message: "Repository identity is unavailable.") }
-    let repositoryID = GitRepositoryID(root: root)
-    guard repositoryID == GitRepositoryID(root: repoRoot) else {
+    let repositoryID = commandRunner.repositoryID(forRoot: root)
+    guard repositoryID == commandRunner.repositoryID(forRoot: repoRoot) else {
       throw readError(repoRoot: repoRoot, message: "Repository identity changed.")
     }
     return repositoryID
@@ -159,7 +162,7 @@ public final class GitRemoteSyncAuthorityService: GitRemoteSyncAuthorityAcquirin
     let trackingObjectID: GitObjectID?
     if trackingResult.succeeded, !trackingResult.stdoutTruncated {
       trackingObjectID = try parseObjectID(trackingResult.stdout, repoRoot: repoRoot)
-    } else if trackingResult.exitCode == 1, !trackingResult.timedOut, !trackingResult.cancelled {
+    } else if trackingResult.exitCode == 1, !trackingResult.outcomeUncertain, !trackingResult.timedOut, !trackingResult.cancelled {
       trackingObjectID = nil
     } else {
       throw readError(repoRoot: repoRoot, message: "Upstream tracking identity is unavailable.")
@@ -169,21 +172,6 @@ public final class GitRemoteSyncAuthorityService: GitRemoteSyncAuthorityAcquirin
       remoteFullRef: remoteRef,
       remoteTrackingFullRef: trackingRef,
       remoteTrackingObjectID: trackingObjectID)
-  }
-
-  private func gitPath(_ marker: String, repoRoot: String, requestID: GitRequestID) async throws
-    -> String
-  {
-    let result = await run(
-      repoRoot: repoRoot, requestID: requestID,
-      arguments: ["rev-parse", "--git-path", marker])
-    guard result.succeeded, !result.stdoutTruncated, let path = line(result.stdout), !path.isEmpty,
-      path.utf8.count <= GitRemoteSyncParser.maximumRefLength
-    else { throw readError(repoRoot: repoRoot, message: "Git operation state is unavailable.") }
-    return URL(
-      fileURLWithPath: path,
-      relativeTo: URL(fileURLWithPath: repoRoot, isDirectory: true)
-    ).standardized.path
   }
 
   private func readObjectID(
@@ -205,7 +193,7 @@ public final class GitRemoteSyncAuthorityService: GitRemoteSyncAuthorityAcquirin
     if result.succeeded, !result.stdoutTruncated {
       return try parseObjectID(result.stdout, repoRoot: repoRoot)
     }
-    if attached, result.exitCode == 1, !result.timedOut, !result.cancelled {
+    if attached, result.exitCode == 1, !result.outcomeUncertain, !result.timedOut, !result.cancelled {
       return nil
     }
     throw readError(repoRoot: repoRoot, message: "Current HEAD object is unavailable.")
@@ -218,7 +206,7 @@ public final class GitRemoteSyncAuthorityService: GitRemoteSyncAuthorityAcquirin
     if result.succeeded {
       return try parseFullRef(result.stdout, repoRoot: repoRoot)
     }
-    if result.exitCode == 1, !result.timedOut, !result.cancelled {
+    if result.exitCode == 1, !result.outcomeUncertain, !result.timedOut, !result.cancelled {
       return nil
     }
     throw readError(repoRoot: repoRoot, message: "Current HEAD identity is unavailable.")
@@ -277,7 +265,7 @@ public final class GitRemoteSyncAuthorityService: GitRemoteSyncAuthorityAcquirin
   ) async -> GitCommandResult {
     await commandRunner.run(
       GitCommandRequest(
-        repoRoot: repoRoot, arguments: arguments, standardInput: .closed,
+        repoRoot: repoRoot, repositoryID: commandRunner.repositoryID(forRoot: repoRoot), arguments: arguments, standardInput: .closed,
         timeout: timeout, requestID: requestID,
         stdoutLimit: GitRemoteSyncParser.maximumOutputBytes,
         stderrLimit: GitRemoteSyncParser.maximumOutputBytes))

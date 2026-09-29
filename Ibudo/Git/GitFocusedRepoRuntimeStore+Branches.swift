@@ -49,7 +49,7 @@ extension GitFocusedRepoRuntimeStore {
     guard let model = currentActionModel(context: context),
       let resolved = model.state.resolvedContext,
       context.repo?.contextGeneration == resolved.contextGeneration,
-      let target = rejectedBranchTarget(request),
+      let target = rejectedBranchTarget(request, context: context),
       target.repositoryID == resolved.repositoryID
     else {
       return
@@ -257,6 +257,9 @@ extension GitFocusedRepoRuntimeStore {
     branchOperationLifetimes[operationID] = lifetime
     model.prepareBranchSubmission(target: target, capturedContext: context)
     projectBranchOperation(operationID, repositoryID: resolved.repositoryID)
+    let boundService = model.executionBundle?.mutation
+    executionRuntime?.bindOperation(operationID, bundle: model.executionBundle)
+    defer { executionRuntime?.bindOperation(operationID, bundle: nil) }
     await beginCoordinatedMutation?(resolved.repositoryID, operationID)
     defer {
       coordinator.release(resolved.repositoryID, operationID: operationID)
@@ -269,6 +272,7 @@ extension GitFocusedRepoRuntimeStore {
       target,
       repoRoot: resolved.repoRoot,
       operationID: operationID,
+      boundService: boundService,
       authorization: branchAuthorization(
         workspaceTabID: resolved.workspaceTabID,
         repositoryID: resolved.repositoryID,
@@ -320,7 +324,8 @@ extension GitFocusedRepoRuntimeStore {
         refreshSlices: branchRefusalSlices(error)
       )
       return .failed(branchFailure(actionID: actionID, error: error))
-    case .commandStarted(let disposition, let refreshDomains):
+    case .commandStarted(let disposition, let refreshDomains),
+      .possiblyDispatched(let disposition, let refreshDomains):
       let slices = GitRefreshRoutingPolicy.effect(
         for: refreshDomains,
         operationID: operationID,
@@ -418,7 +423,7 @@ extension GitFocusedRepoRuntimeStore {
       )
     }
     return await coordinatedRefresh(
-      GitRepositoryID(root: repositoryID.root),
+      repositoryID,
       GitRepositoryRefreshEffect(
         repositorySlices: slices,
         invalidatesActiveDiffs: slices.contains(.workingTree),
@@ -440,7 +445,7 @@ extension GitFocusedRepoRuntimeStore {
     message: String
   ) {
     for model in models.values
-    where model.state.resolvedContext?.repositoryID == GitRepositoryID(root: repositoryID.root) {
+    where model.state.resolvedContext?.repositoryID == repositoryID {
       model.publishBranchFailure(
         operationID: operationID,
         actionID: actionID,
@@ -458,7 +463,7 @@ extension GitFocusedRepoRuntimeStore {
     message: String
   ) {
     for model in models.values
-    where model.state.resolvedContext?.repositoryID == GitRepositoryID(root: repositoryID.root) {
+    where model.state.resolvedContext?.repositoryID == repositoryID {
       model.publishBranchReconciliationFailure(
         operationID: operationID,
         actionID: actionID,
@@ -474,7 +479,7 @@ extension GitFocusedRepoRuntimeStore {
   ) -> GitFocusedRepoRuntimeModel? {
     guard let model = currentActionModel(context: context),
       let resolved = model.state.resolvedContext,
-      resolved.repositoryID == GitRepositoryID(root: repositoryID.root),
+      resolved.repositoryID == repositoryID,
       context.repo?.contextGeneration == resolved.contextGeneration
     else {
       return nil
@@ -494,7 +499,7 @@ extension GitFocusedRepoRuntimeStore {
       else {
         return false
       }
-      return context.repositoryID == GitRepositoryID(root: repositoryID.root)
+      return context.repositoryID == repositoryID
         && context.contextGeneration == contextGeneration
     }
   }
@@ -504,7 +509,7 @@ extension GitFocusedRepoRuntimeStore {
     repositoryID: GitRepositoryID
   ) {
     for model in models.values
-    where model.state.resolvedContext?.repositoryID == GitRepositoryID(root: repositoryID.root) {
+    where model.state.resolvedContext?.repositoryID == repositoryID {
       model.beginBranchOperation(operationID)
     }
   }
@@ -609,9 +614,9 @@ extension GitFocusedRepoRuntimeStore {
     }
   }
 
-  private func rejectedBranchTarget(_ request: ActionRequest) -> GitBranchWorkflowTarget? {
-    guard case .string(let root) = request.payload["repository_id"] else { return nil }
-    let repositoryID = GitRepositoryID(root: root)
+  private func rejectedBranchTarget(_ request: ActionRequest, context: ActionContextSnapshot) -> GitBranchWorkflowTarget? {
+    guard case .string(let root) = request.payload["repository_id"], let repositoryID = context.repo?.repositoryID,
+      GitRepositoryID(root: root, endpoint: repositoryID.endpoint) == repositoryID else { return nil }
     switch request.id.rawValue {
     case GitBranchActionID.createBranch.rawValue:
       guard case .string(let name) = request.payload["name"] else { return nil }

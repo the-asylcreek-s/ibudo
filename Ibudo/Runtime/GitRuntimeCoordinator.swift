@@ -13,6 +13,7 @@ final class GitRuntimeCoordinator {
   typealias StashObjectIDResolver =
     @Sendable (String, String, GitRequestID) async throws -> GitObjectID
 
+  private var latestFocusedContext: ActionContextSnapshot?
   private let workspaceStore: WorkspaceStore
   let gitFocusedRepoRuntimeStore: GitFocusedRepoRuntimeStore
   private let refreshCoordinator: GitRefreshCoordinator
@@ -104,6 +105,7 @@ final class GitRuntimeCoordinator {
     }
     return RepoActionContext(
       root: context.repoRoot,
+      repositoryID: context.repositoryID,
       branch: context.snapshot?.branch.currentName,
       contextGeneration: context.contextGeneration,
       hasStagedChanges: context.snapshot?.workingTree.hasStagedChanges ?? false,
@@ -125,9 +127,10 @@ final class GitRuntimeCoordinator {
       resolved.workspaceID == context.workspaceID,
       resolved.workspaceTabID == context.workspaceTabID,
       resolved.paneContentID == context.sourcePaneContentID,
-      resolved.paneKind != .sshTerminal,
-      resolved.remoteCWD == nil,
-      resolved.localCWD == context.localCWD,
+      (resolved.remoteCWD?.path ?? resolved.localCWD) == context.localCWD,
+      let model = gitFocusedRepoRuntimeStore.model(for: context.workspaceTabID),
+      gitFocusedRepoRuntimeStore.executionRuntime?.matches(model, context: resolved)
+        ?? (resolved.paneKind != .sshTerminal),
       resolved.cwdSource == context.cwdSource,
       resolved.providerGeneration == context.terminalProviderGeneration
     else {
@@ -137,13 +140,20 @@ final class GitRuntimeCoordinator {
   }
 
   func reconcileFocusedRepoRuntime(context: ActionContextSnapshot) async {
+    latestFocusedContext = context
+    gitFocusedRepoRuntimeStore.executionRuntime?.beginFollowing(tabID: context.workspaceTab?.id)
+    let liveTabs = workspaceStore.workspaces.flatMap { $0.tabStore.tabs }
+    gitFocusedRepoRuntimeStore.executionRuntime?.retain(
+      tabs: Set(liveTabs.map(\.id)), panes: Set(liveTabs.flatMap { $0.paneContents.map(\.id) }))
     let didResolveNewContext = await gitFocusedRepoRuntimeStore.reconcileSelectedTab(
       context: context,
       liveTabIDs: Set(workspaceStore.workspaces.flatMap { $0.tabStore.tabs.map(\.id) })
     )
-    guard gitFocusedRepoRuntimeStore.usesCoordinatedRefresh else {
+    guard let context = latestFocusedContext, gitFocusedRepoRuntimeStore.usesCoordinatedRefresh else {
       return
     }
+    gitFocusedRepoRuntimeStore.executionRuntime?.followRepositoryStatuses(
+      tabID: context.workspaceTab?.id, polls: context.activePanelMode == .git)
     var demands: Set<GitRepositoryDemand> = []
     let sidebarDemand = gitFocusedRepoRuntimeStore.sidebarDemand(context: context)
     if let sidebar = sidebarDemand {
@@ -164,9 +174,10 @@ final class GitRuntimeCoordinator {
       demands,
       presentedSlices: presentedSlices
     )
-    if didResolveNewContext, sidebarDemand == nil,
+    guard let currentContext = latestFocusedContext else { return }
+    if didResolveNewContext, gitFocusedRepoRuntimeStore.sidebarDemand(context: currentContext) == nil,
       let oneShot = gitFocusedRepoRuntimeStore.sidebarDemand(
-        context: context,
+        context: currentContext,
         requiresVisiblePanel: false
       ),
       case .sidebar(let receipt) = oneShot.source
@@ -181,6 +192,8 @@ final class GitRuntimeCoordinator {
   }
 
   func stopRefreshRuntime() async {
+    latestFocusedContext = nil
+    gitFocusedRepoRuntimeStore.executionRuntime?.beginFollowing(tabID: nil)
     await refreshCoordinator.stop()
   }
 
@@ -314,11 +327,14 @@ final class GitRuntimeCoordinator {
       case .commit:
         resolvedStashObjectID = nil
       case .stash(let ref, _):
-        resolvedStashObjectID = try await (stashObjectIDResolver ?? resolveStashObjectID)(
-          initialContext.repoRoot,
-          ref,
-          GitRequestID(UUID().uuidString)
-        )
+        if stashObjectIDResolver == nil,
+          let bundle = gitFocusedRepoRuntimeStore.model(for: workspaceTabID)?.executionBundle {
+          resolvedStashObjectID = try await bundle.capturedDiff.resolveStashObjectID(
+            repoRoot: initialContext.repoRoot, selector: ref, requestID: GitRequestID(UUID().uuidString))
+        } else {
+          resolvedStashObjectID = try await (stashObjectIDResolver ?? resolveStashObjectID)(
+            initialContext.repoRoot, ref, GitRequestID(UUID().uuidString))
+        }
       }
     } catch {
       await requestCapturedSliceRefresh(.stash, repositoryID: initialContext.repositoryID)
@@ -628,6 +644,7 @@ final class GitRuntimeCoordinator {
   ) -> ChangesPaneContext {
     ChangesPaneContext(
       repoRoot: existing.repoRoot,
+      repositoryID: existing.repositoryID,
       sourceWorkspaceID: existing.sourceWorkspaceID,
       sourceWorkspaceTabID: existing.sourceWorkspaceTabID,
       sourcePaneContentID: existing.sourcePaneContentID,
@@ -782,7 +799,7 @@ final class GitRuntimeCoordinator {
     }
     if let resolvedContext {
       attributes["pane.id"] = .string(resolvedContext.sourcePaneContentID.rawValue)
-      if let providerGeneration = resolvedContext.terminalProviderGeneration {
+      if resolvedContext.repositoryID.endpoint == .local, let providerGeneration = resolvedContext.terminalProviderGeneration {
         attributes["provider.generation"] = .number(Double(providerGeneration))
       }
       attributes["repository.identity"] = .string(
@@ -792,7 +809,7 @@ final class GitRuntimeCoordinator {
     } else if let pane = actionContext?.lastTerminalLikePane {
       attributes["pane.id"] = .string(pane.id.rawValue)
       if let resolved = pane.resolvedTerminalContext {
-        if let providerGeneration = resolved.providerGeneration {
+        if resolved.paneKind != .sshTerminal, let providerGeneration = resolved.providerGeneration {
           attributes["provider.generation"] = .number(Double(providerGeneration))
         }
       }

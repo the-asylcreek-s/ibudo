@@ -89,7 +89,7 @@ public struct GitBranchActionHandlers: Sendable {
           return .unavailable(unavailable)
         }
       }
-      guard let target = Self.deleteTarget(request) else {
+      guard let target = Self.deleteTarget(request, context) else {
         return .unavailable(Self.missingTarget())
       }
       return await deleteBranch(target, context, confirmation)
@@ -127,8 +127,7 @@ public struct GitBranchActionHandlers: Sendable {
       return .unavailable(missingTarget())
     }
     guard
-      GitRepositoryPath.canonicalRoot(repositoryID)
-        == GitRepositoryPath.canonicalRoot(repo.root)
+      GitRepositoryID(root: repositoryID, endpoint: repo.repositoryID.endpoint) == repo.repositoryID
     else {
       return .unavailable(repositoryMismatch())
     }
@@ -138,7 +137,7 @@ public struct GitBranchActionHandlers: Sendable {
     if refKindIsInvalid(request) {
       return .unavailable(wrongRefKind())
     }
-    guard validTarget(request) else {
+    guard validTarget(request, context) else {
       return .unavailable(missingTarget())
     }
     return .available
@@ -246,7 +245,7 @@ public struct GitBranchActionHandlers: Sendable {
 
   private static func presentationAction<Target: Sendable>(
     availability: @escaping ActionAvailabilityEvaluator,
-    target: @escaping @Sendable (ActionRequest) -> Target?,
+    target: @escaping @Sendable (ActionRequest, ActionContextSnapshot) -> Target?,
     operation:
       @escaping @MainActor @Sendable (Target, ActionContextSnapshot) -> GitActionResult
   ) -> ActionHandler {
@@ -254,7 +253,7 @@ public struct GitBranchActionHandlers: Sendable {
       if let rejection = rejection(availability(request, context)) {
         return rejection
       }
-      guard let target = target(request) else {
+      guard let target = target(request, context) else {
         return .unavailable(missingTarget())
       }
       guard Thread.isMainThread else {
@@ -271,7 +270,7 @@ public struct GitBranchActionHandlers: Sendable {
 
   private static func mutationAction<Target: Sendable>(
     availability: @escaping ActionAvailabilityEvaluator,
-    target: @escaping @Sendable (ActionRequest) -> Target?,
+    target: @escaping @Sendable (ActionRequest, ActionContextSnapshot) -> Target?,
     mutationUnavailable:
       @escaping @MainActor @Sendable (
         ActionRequest, ActionContextSnapshot, ActionUnavailable
@@ -287,15 +286,15 @@ public struct GitBranchActionHandlers: Sendable {
         mutationUnavailable(request, context, unavailable)
         return .unavailable(unavailable)
       }
-      guard let target = target(request) else {
+      guard let target = target(request, context) else {
         return .unavailable(missingTarget())
       }
       return dispatch(request.id, await operation(target, context))
     }
   }
 
-  private static func createTarget(_ request: ActionRequest) -> GitCreateBranchTarget? {
-    guard let repositoryID = repositoryID(request),
+  private static func createTarget(_ request: ActionRequest, _ context: ActionContextSnapshot) -> GitCreateBranchTarget? {
+    guard let repositoryID = repositoryID(request, context),
       let name = stringPayload("name", request)
     else {
       return nil
@@ -303,8 +302,8 @@ public struct GitBranchActionHandlers: Sendable {
     return GitCreateBranchTarget(repositoryID: repositoryID, name: name)
   }
 
-  private static func currentTarget(_ request: ActionRequest) -> GitCurrentBranchTarget? {
-    guard let repositoryID = repositoryID(request),
+  private static func currentTarget(_ request: ActionRequest, _ context: ActionContextSnapshot) -> GitCurrentBranchTarget? {
+    guard let repositoryID = repositoryID(request, context),
       let fullRefName = localRefPayload("current_full_ref_name", request)
     else {
       return nil
@@ -312,8 +311,8 @@ public struct GitBranchActionHandlers: Sendable {
     return GitCurrentBranchTarget(repositoryID: repositoryID, fullRefName: fullRefName)
   }
 
-  private static func renameTarget(_ request: ActionRequest) -> GitRenameCurrentBranchTarget? {
-    guard let repositoryID = repositoryID(request),
+  private static func renameTarget(_ request: ActionRequest, _ context: ActionContextSnapshot) -> GitRenameCurrentBranchTarget? {
+    guard let repositoryID = repositoryID(request, context),
       let fullRefName = localRefPayload("current_full_ref_name", request),
       let newName = stringPayload("new_name", request)
     else {
@@ -326,8 +325,8 @@ public struct GitBranchActionHandlers: Sendable {
     )
   }
 
-  private static func remotePresentationTarget(_ request: ActionRequest) -> GitRemoteBranchTarget? {
-    guard let repositoryID = repositoryID(request),
+  private static func remotePresentationTarget(_ request: ActionRequest, _ context: ActionContextSnapshot) -> GitRemoteBranchTarget? {
+    guard let repositoryID = repositoryID(request, context),
       let fullRefName = remoteRefPayload("remote_full_ref_name", request),
       let proposedLocalName = stringPayload("proposed_local_name", request)
     else {
@@ -341,9 +340,9 @@ public struct GitBranchActionHandlers: Sendable {
   }
 
   private static func remoteCheckoutTarget(
-    _ request: ActionRequest
+    _ request: ActionRequest, _ context: ActionContextSnapshot
   ) -> GitRemoteBranchCheckoutTarget? {
-    guard let repositoryID = repositoryID(request),
+    guard let repositoryID = repositoryID(request, context),
       let fullRefName = remoteRefPayload("remote_full_ref_name", request),
       let localName = stringPayload("local_name", request)
     else {
@@ -356,8 +355,8 @@ public struct GitBranchActionHandlers: Sendable {
     )
   }
 
-  private static func localTarget(_ request: ActionRequest) -> GitLocalBranchTarget? {
-    guard let repositoryID = repositoryID(request),
+  private static func localTarget(_ request: ActionRequest, _ context: ActionContextSnapshot) -> GitLocalBranchTarget? {
+    guard let repositoryID = repositoryID(request, context),
       let fullRefName = localRefPayload("full_ref_name", request)
     else {
       return nil
@@ -365,8 +364,8 @@ public struct GitBranchActionHandlers: Sendable {
     return GitLocalBranchTarget(repositoryID: repositoryID, fullRefName: fullRefName)
   }
 
-  private static func deleteTarget(_ request: ActionRequest) -> GitLocalBranchDeleteTarget? {
-    guard let repositoryID = repositoryID(request),
+  private static func deleteTarget(_ request: ActionRequest, _ context: ActionContextSnapshot) -> GitLocalBranchDeleteTarget? {
+    guard let repositoryID = repositoryID(request, context),
       let fullRefName = localRefPayload("full_ref_name", request),
       let rawObjectID = stringPayload("object_id", request),
       let objectID = try? GitObjectID(rawObjectID)
@@ -380,22 +379,22 @@ public struct GitBranchActionHandlers: Sendable {
     )
   }
 
-  private static func validTarget(_ request: ActionRequest) -> Bool {
+  private static func validTarget(_ request: ActionRequest, _ context: ActionContextSnapshot) -> Bool {
     switch request.id.rawValue {
     case GitBranchActionID.createBranch.rawValue:
-      createTarget(request) != nil
+      createTarget(request, context) != nil
     case GitBranchActionID.openRenameCurrentBranchModal.rawValue:
-      currentTarget(request) != nil
+      currentTarget(request, context) != nil
     case GitBranchActionID.renameCurrentBranch.rawValue:
-      renameTarget(request) != nil
+      renameTarget(request, context) != nil
     case GitBranchActionID.openCheckoutRemoteBranchModal.rawValue:
-      remotePresentationTarget(request) != nil
+      remotePresentationTarget(request, context) != nil
     case GitBranchActionID.checkoutRemoteBranch.rawValue:
-      remoteCheckoutTarget(request) != nil
+      remoteCheckoutTarget(request, context) != nil
     case GitBranchActionID.switchBranch.rawValue:
-      localTarget(request) != nil
+      localTarget(request, context) != nil
     case GitBranchActionID.deleteBranch.rawValue:
-      deleteTarget(request) != nil
+      deleteTarget(request, context) != nil
     default:
       false
     }
@@ -470,8 +469,10 @@ public struct GitBranchActionHandlers: Sendable {
     return !value.hasPrefix(prefix)
   }
 
-  private static func repositoryID(_ request: ActionRequest) -> GitRepositoryID? {
-    stringPayload("repository_id", request).map(GitRepositoryID.init(root:))
+  private static func repositoryID(_ request: ActionRequest, _ context: ActionContextSnapshot) -> GitRepositoryID? {
+    guard let root = stringPayload("repository_id", request), let repositoryID = context.repo?.repositoryID,
+      GitRepositoryID(root: root, endpoint: repositoryID.endpoint) == repositoryID else { return nil }
+    return repositoryID
   }
 
   private static func localRefPayload(_ key: String, _ request: ActionRequest) -> String? {

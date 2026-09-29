@@ -843,6 +843,8 @@ struct IbudoApp: App {
           }
           let context = currentActionContext()
           switch interaction {
+          case .selectRepository(let repositoryID, let capturedContext):
+            Task { await runtime.selectGitRepository(repositoryID, context: capturedContext) }
           case .selectTab(let tab):
             runtime.selectGitPanelTab(tab, context: context)
           case .selectPath(let path):

@@ -2,6 +2,7 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoServices
+import Observation
 
 typealias GitFocusedRepoRuntimeActivityRecorder =
   @MainActor @Sendable (ActivityEventDraft) -> Void
@@ -224,6 +225,7 @@ private struct GitFocusedRepoPendingBulkOperation {
 }
 
 @MainActor
+@Observable
 final class GitFocusedRepoMutationCoordinator {
   private let stageFile: GitFocusedRepoRuntimeFileMutation
   private let unstageFile: GitFocusedRepoRuntimeFileMutation
@@ -434,8 +436,9 @@ final class GitFocusedRepoMutationCoordinator {
     return .started(.commit(mutation))
   }
 
-  func execute(_ mutation: GitFocusedRepoMutation) async -> GitFocusedRepoMutationExecution {
+  func execute(_ mutation: GitFocusedRepoMutation, bundle: GitRepositoryServiceBundle? = nil) async -> GitFocusedRepoMutationExecution {
     do {
+      if let bundle { return .succeeded(try await bundle.execute(mutation)) }
       let completion: GitOperationCompletion
       switch mutation {
       case .file(let mutation):
@@ -768,24 +771,32 @@ extension GitFocusedRepoRuntimeModel {
       return .unavailable(unavailable)
     case .started(let mutation):
       publishMutationRequested(mutation)
+      let bundle = executionBundle
       Task { @MainActor in
-        await performMutation(mutation)
+        await performMutation(mutation, bundle: bundle)
       }
       return .succeeded
     }
   }
 
-  private func performMutation(_ mutation: GitFocusedRepoMutation) async {
+  private func performMutation(_ mutation: GitFocusedRepoMutation, bundle: GitRepositoryServiceBundle?) async {
     if mutation.requiresPreExecutionContextCheck, !mutationIsCurrent(mutation) {
       publishStaleMutation(mutation)
       return
     }
+    executionRuntime?.bindOperation(mutation.operationID, bundle: bundle)
+    defer { executionRuntime?.bindOperation(mutation.operationID, bundle: nil) }
     await beginCoordinatedMutation?(mutation.context.repositoryID, mutation.operationID)
-    let execution = await mutationCoordinator.execute(mutation)
+    let execution = await mutationCoordinator.execute(mutation, bundle: bundle)
+    recordRemoteMutation(mutation, execution: execution)
     switch execution {
     case .succeeded(let completion):
       if mutationIsCurrent(mutation) {
-        publishSuccessfulMutation(mutation)
+        if case .failed(let error) = completion.commandStartedDisposition {
+          publishFailedMutation(mutation, error: error)
+        } else {
+          publishSuccessfulMutation(mutation)
+        }
       } else {
         publishStaleMutation(mutation)
       }

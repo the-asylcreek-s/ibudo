@@ -28,6 +28,10 @@ public final class GitCapturedDiffService: @unchecked Sendable {
   public func acquire(_ request: GitCapturedDiffRequest) async throws
     -> GitCapturedDiffSnapshot
   {
+    guard commandRunner.boundRepositoryID == nil
+      ? request.repositoryID.endpoint == .local
+      : commandRunner.boundRepositoryID == request.repositoryID
+    else { throw GitCapturedDiffError.objectUnavailable }
     guard !Task.isCancelled else { throw GitCapturedDiffError.cancelled }
     let parents = try await validatedParents(
       repoRoot: request.repoRoot,
@@ -100,7 +104,7 @@ public final class GitCapturedDiffService: @unchecked Sendable {
       fileRail: rail
     )
     return GitCapturedDiffSnapshot(
-      repoRoot: request.repoRoot,
+      repoRoot: request.repoRoot, repositoryID: request.repositoryID,
       requestID: request.requestID,
       source: request.source,
       classification: parsed.classification,
@@ -117,7 +121,7 @@ public final class GitCapturedDiffService: @unchecked Sendable {
       throw GitCapturedDiffError.objectUnavailable
     }
     let output = try await run(
-      repoRoot: GitRepositoryPath.canonicalRoot(repoRoot),
+      repoRoot: commandRunner.repositoryID(forRoot: repoRoot).root,
       arguments: ["rev-parse", "--verify", "\(selector)^{commit}"],
       requestID: requestID,
       stdoutLimit: 128,
@@ -138,7 +142,7 @@ public final class GitCapturedDiffService: @unchecked Sendable {
     objectID: GitObjectID,
     requestID: GitRequestID
   ) async throws -> GitStashEntry? {
-    let canonicalRoot = GitRepositoryPath.canonicalRoot(repoRoot)
+    let canonicalRoot = commandRunner.repositoryID(forRoot: repoRoot).root
     let output = try await run(
       repoRoot: canonicalRoot,
       arguments: [
@@ -233,7 +237,7 @@ public final class GitCapturedDiffService: @unchecked Sendable {
   ) async throws -> Data {
     let result = await commandRunner.run(
       GitCommandRequest(
-        repoRoot: repoRoot,
+        repoRoot: repoRoot, repositoryID: commandRunner.repositoryID(forRoot: repoRoot),
         arguments: arguments,
         timeout: timeout,
         requestID: requestID,

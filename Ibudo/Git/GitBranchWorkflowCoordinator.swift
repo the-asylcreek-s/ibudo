@@ -42,22 +42,20 @@ final class GitBranchWorkflowCoordinator {
   }
 
   func isPending(_ repositoryID: GitRepositoryID) -> Bool {
-    operations[canonical(repositoryID)] != nil
+    operations[repositoryID] != nil
   }
 
   func operationID(for repositoryID: GitRepositoryID) -> GitOperationID? {
-    operations[canonical(repositoryID)]
+    operations[repositoryID]
   }
 
   func claim(_ repositoryID: GitRepositoryID, operationID: GitOperationID) -> Bool {
-    let repositoryID = canonical(repositoryID)
     guard operations[repositoryID] == nil else { return false }
     operations[repositoryID] = operationID
     return true
   }
 
   func release(_ repositoryID: GitRepositoryID, operationID: GitOperationID) {
-    let repositoryID = canonical(repositoryID)
     guard operations[repositoryID] == operationID else { return }
     operations[repositoryID] = nil
   }
@@ -71,7 +69,7 @@ final class GitBranchWorkflowCoordinator {
     let id = UUID().uuidString
     let binding = GitBranchDeleteConfirmationBinding(
       id: id,
-      repositoryID: canonical(target.repositoryID),
+      repositoryID: target.repositoryID,
       fullRefName: target.fullRefName,
       objectID: target.objectID,
       actionID: actionID,
@@ -90,7 +88,7 @@ final class GitBranchWorkflowCoordinator {
     contextGeneration: Int
   ) -> Bool {
     guard let binding = confirmations.removeValue(forKey: id) else { return false }
-    return binding.repositoryID == canonical(target.repositoryID)
+    return binding.repositoryID == target.repositoryID
       && binding.fullRefName == target.fullRefName
       && binding.objectID == target.objectID
       && binding.actionID == actionID
@@ -110,8 +108,10 @@ final class GitBranchWorkflowCoordinator {
     _ target: GitBranchWorkflowTarget,
     repoRoot: String,
     operationID: GitOperationID,
+    boundService: GitRepositoryMutationService? = nil,
     authorization: @escaping @Sendable () async -> Bool
   ) async -> GitBranchMutationResult {
+    let mutationService = boundService ?? mutationService
     let requestID = GitRequestID(UUID().uuidString)
     switch target {
     case .create(let target):
@@ -157,7 +157,4 @@ final class GitBranchWorkflowCoordinator {
     }
   }
 
-  private func canonical(_ repositoryID: GitRepositoryID) -> GitRepositoryID {
-    GitRepositoryID(root: repositoryID.root)
-  }
 }

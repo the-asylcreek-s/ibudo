@@ -147,6 +147,15 @@ public actor SSHRemoteCapabilityProtocolTransport {
 
   @discardableResult
   public func start() async throws -> [SSHRemoteHelperCapability] {
+    try await start(readFrames: true)
+  }
+
+  func startGit() async throws {
+    guard transport == .git else { throw SSHRemoteCapabilityTransportError.invalidRole }
+    _ = try await start(readFrames: false)
+  }
+
+  private func start(readFrames: Bool) async throws -> [SSHRemoteHelperCapability] {
     guard !started, !closed, Self.role(io.role, matches: transport),
       let clientHello, clientHello.validationError == nil, sessionSecret?.count == 32
     else {
@@ -194,7 +203,7 @@ public actor SSHRemoteCapabilityProtocolTransport {
       }
       releaseHandshakeMaterial()
       started = true
-      readerTask = Task { [weak self] in await self?.readFrames() }
+      if readFrames { readerTask = Task { [weak self] in await self?.readFrames() } }
       return hello.supportedCapabilities
     } catch let transportError as SSHRemoteCapabilityTransportError {
       releaseHandshakeMaterial()
@@ -807,6 +816,7 @@ public actor SSHRemoteCapabilityProtocolTransport {
   ) -> Bool {
     (role == .primary && transport == .primary)
       || (role == .filesystem && transport == .filesystem)
+      || (role == .git && transport == .git)
   }
 
   private static func diagnostic(for error: Error) -> SSHRemoteCapabilityDiagnostic {
