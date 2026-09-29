@@ -30,6 +30,12 @@ enum ActivityLaunchRecorder {
     )
   }
 
+  static func isRemoteGit(_ context: ActionContextSnapshot, actionID: ActionID?) -> Bool {
+    guard actionID?.rawValue.hasPrefix("git.") == true else { return false }
+    if case .ssh = context.repo?.repositoryID.endpoint { return true }
+    return context.lastTerminalLikePane?.resolvedTerminalContext?.paneKind == .sshTerminal
+  }
+
   private static func isGitRemoteAction(_ actionID: ActionID) -> Bool {
     switch actionID.rawValue {
     case "git.fetch", "git.pull", "git.push", "git.publish": true
@@ -51,8 +57,8 @@ enum ActivityLaunchRecorder {
       eventType: "command.dispatch.failed",
       severity: severity(for: failure.diagnostic.severity),
       status: .failed,
-      summary: failure.message,
-      message: failure.diagnostic.message,
+      summary: isRemoteGit(context, actionID: failure.diagnostic.actionID) ? "Git operation failed." : failure.message,
+      message: isRemoteGit(context, actionID: failure.diagnostic.actionID) ? "Git operation failed." : failure.diagnostic.message,
       actionID: failure.diagnostic.actionID,
       diagnosticCode: failure.diagnostic.diagnosticCode,
       recovery: failure.diagnostic.recovery,
@@ -75,7 +81,7 @@ enum ActivityLaunchRecorder {
       return ActivityEventDraft(
         id: id, occurredAt: occurredAt, category: .git,
         eventType: "git.remote.not_applied", severity: .warning, status: .blocked,
-        summary: reason, actionID: actionID, diagnosticCode: diagnosticCode,
+        summary: isRemoteGit(context, actionID: actionID) ? "Git operation is unavailable." : reason, actionID: actionID, diagnosticCode: diagnosticCode,
         recovery: .needsUserAction,
         context: ActivityEventContext(scopeType: .action, scopeID: actionID.rawValue),
         traceID: traceContext?.traceID, spanID: traceContext?.spanID)
@@ -87,7 +93,7 @@ enum ActivityLaunchRecorder {
       eventType: "command.dispatch.unavailable",
       severity: .warning,
       status: .blocked,
-      summary: reason,
+      summary: isRemoteGit(context, actionID: actionID) ? "Git operation is unavailable." : reason,
       actionID: actionID,
       diagnosticCode: diagnosticCode,
       recovery: .needsUserAction,
@@ -112,8 +118,8 @@ enum ActivityLaunchRecorder {
       eventType: "command.dispatch.requires_confirmation",
       severity: .warning,
       status: .blocked,
-      summary: prompt.title,
-      message: prompt.message,
+      summary: isRemoteGit(context, actionID: actionID) ? "Git confirmation required." : prompt.title,
+      message: isRemoteGit(context, actionID: actionID) ? nil : prompt.message,
       actionID: actionID,
       diagnosticCode: "requires_confirmation",
       recovery: .needsUserAction,
@@ -303,6 +309,14 @@ enum ActivityLaunchRecorder {
     for context: ActionContextSnapshot,
     actionID: ActionID? = nil
   ) -> ActivityEventContext {
+    let hasRemoteRepository = context.repo.map { $0.repositoryID.endpoint != .local } ?? false
+    if hasRemoteRepository || isRemoteGit(context, actionID: actionID) {
+      return ActivityEventContext(
+        workspaceID: context.workspace?.id, workspaceTabID: context.workspaceTab?.id,
+        paneID: context.commandDeliveryTargetPane?.id ?? context.lastTerminalLikePane?.id,
+        paneKind: context.commandDeliveryTargetPane?.kind,
+        scopeType: .action, scopeID: actionID?.rawValue)
+    }
     let targetPane = context.commandDeliveryTargetPane
     let workspaceTab = context.workspaceTab
     let usesTabScope = actionID?.rawValue.hasPrefix("workspace_tab.") == true

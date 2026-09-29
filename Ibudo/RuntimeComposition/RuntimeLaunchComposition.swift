@@ -20,7 +20,8 @@ enum RuntimeLaunchComposition {
       RemoteFilesRuntimeComposition.configure(
         filesPreviewTree, registry: terminal.registryAssembly.registry, foundation: foundation)
       let git = GitRuntimeComposition.makeAssembly(
-        inputs: inputs.git, presentation: inputs.presentation, foundation: foundation)
+        inputs: inputs.git, presentation: inputs.presentation, foundation: foundation,
+        terminalRegistry: terminal.registryAssembly.registry)
       let filesRuntime = FilesRuntimeComposition.makeSearchWatchAssembly(
         inputs: FilesRuntimeComposition.SearchWatchInputs(
           database: inputs.core.database,

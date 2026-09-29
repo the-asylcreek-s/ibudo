@@ -34,6 +34,7 @@ public enum SSHCapabilityProcessRole: String, Sendable, Codable, Equatable, Hash
   case cleanup
   case primary
   case filesystem
+  case git
 }
 
 public enum SSHCapabilityAgentAuthenticationPolicy: String, Sendable, Equatable {

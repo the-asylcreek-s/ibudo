@@ -69,7 +69,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let runtime = try makeRuntime(
       defaultTerminalCWD: repo.path,
       gitRepositoryCacheLookup: { root in
-        guard GitRepositoryPath.canonicalRoot(root) == repoRoot else {
+        guard root == GitRepositoryID(root: repoRoot) else {
           return nil
         }
         return GitRepositoryStoreModel(

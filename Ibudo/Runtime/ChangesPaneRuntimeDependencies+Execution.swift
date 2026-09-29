@@ -1,0 +1,110 @@
+import Foundation
+import IbudoCore
+import IbudoServices
+
+extension ChangesPaneRuntimeDependencies {
+  @MainActor
+  func bindingExecution(for paneID: PaneContentID, context: ChangesPaneContext) -> Self {
+    guard let bindExecution else { return self }
+    let initialBundle = bindExecution(paneID, context)
+    let resolve: @MainActor @Sendable () async -> GitRepositoryServiceBundle? = {
+      if let resolveExecution { return await resolveExecution(paneID) }
+      return bindExecution(paneID, context)
+    }
+    guard initialBundle != nil || context.repositoryID.endpoint != .local else { return self }
+    return usingExecution(for: paneID, context: context, resolve: resolve, bindRefresh: { operationID, receipt in
+      let captured = if let operationID { operationExecution?(operationID) }
+        else { bindExecution(paneID, context) }
+      let binding = ChangesPaneRefreshExecution {
+        if let receipt { return captured?.receipt == receipt ? captured : nil }
+        if operationID != nil { return captured }
+        return await resolve()
+      }
+      return usingExecution(for: paneID, context: context, resolve: { await binding.resolve() })
+    })
+  }
+
+  @MainActor
+  private func usingExecution(
+    for paneID: PaneContentID, context: ChangesPaneContext,
+    resolve: @escaping @MainActor @Sendable () async -> GitRepositoryServiceBundle?,
+    bindRefresh: (@MainActor @Sendable (GitOperationID?, GitRemoteExecutionReceipt?) -> Self)? = nil
+  ) -> Self {
+    let failureRecorder: RecordFileActionFailure
+    if context.repositoryID.endpoint == .local { failureRecorder = recordFileActionFailure }
+    else { failureRecorder = {} }
+    return Self(
+      fileOperationBoundary: fileOperationBoundary, recordRemoteFileMutation: recordRemoteFileMutation,
+      bindRefreshExecution: bindRefresh,
+      refreshStatus: { root, operationID in
+        guard let bundle = await resolve(), await executionIsCurrent(bundle), bundle.repositoryID == context.repositoryID else { throw GitRemoteTransportError.staleContext }
+        let outcome = await bundle.refresh.refresh(repoRoot: root, slices: [.workingTree], operationID: operationID)
+        if let error = outcome.error { throw error }
+        guard await executionIsCurrent(bundle) else { throw GitRemoteTransportError.staleContext }
+        guard let snapshot = outcome.snapshot else { throw GitChangesDiffError.commandFailed }
+        return snapshot
+      },
+      acquireDiff: { request in
+        guard let bundle = await resolve(), await executionIsCurrent(bundle) else { throw GitRemoteTransportError.staleContext }
+        let result = try await bundle.changesDiff.acquireMetadata(request)
+        guard await executionIsCurrent(bundle) else { throw GitRemoteTransportError.staleContext }
+        return result
+      },
+      acquireCapturedDiff: { request in
+        guard let bundle = await resolve(), await executionIsCurrent(bundle) else { throw GitRemoteTransportError.staleContext }
+        let result = try await bundle.capturedDiff.acquire(request)
+        guard await executionIsCurrent(bundle) else { throw GitRemoteTransportError.staleContext }
+        return result
+      },
+      validateCapturedContext: { request in
+        guard let bundle = await resolve(), executionIsCurrent(bundle), request.repositoryID == bundle.repositoryID else { return false }
+        do { _ = try await bundle.files.markerExists(repositoryID: bundle.repositoryID, marker: .mergeHead, requestID: GitRequestID(UUID().uuidString)); return executionIsCurrent(bundle) }
+        catch { return false }
+      },
+      resolveCurrentStashEntry: { root, objectID, requestID in
+        guard let bundle = await resolve(), await executionIsCurrent(bundle) else { throw GitRemoteTransportError.staleContext }
+        let entry = try await bundle.capturedDiff.currentStashEntry(repoRoot: root, objectID: objectID, requestID: requestID)
+        guard await executionIsCurrent(bundle) else { throw GitRemoteTransportError.staleContext }
+        return entry
+      },
+      acquireFileDiff: { request, path in
+        guard let bundle = await resolve(), await executionIsCurrent(bundle) else { throw GitRemoteTransportError.staleContext }
+        let result = try await bundle.changesDiff.acquireFile(request, path: path)
+        guard await executionIsCurrent(bundle) else { throw GitRemoteTransportError.staleContext }
+        return result
+      },
+      mutateFile: { action, operationID, requestID in
+        guard let bundle = await resolve(), await executionIsCurrent(bundle), action.repositoryID == bundle.repositoryID else { throw GitRemoteTransportError.staleContext }
+        await fileOperationBoundary(operationID, bundle)
+        switch action.operation {
+        case .stage:
+          return try await bundle.mutation.stageFile(repoRoot: action.repoRoot, file: action.status,
+            operationID: operationID, requestID: requestID)
+        case .unstage:
+          return try await bundle.mutation.unstageFile(repoRoot: action.repoRoot, file: action.status,
+            operationID: operationID, requestID: requestID)
+        }
+      },
+      sharedRefreshBridge: sharedRefreshBridge, reconcileSharedDemands: reconcileSharedDemands,
+      submitSharedRefresh: submitSharedRefresh, copyText: copyText,
+      recordFileActionFailure: failureRecorder, recordAcquisitionFailure: recordAcquisitionFailure,
+      recordCapturedUserRead: recordCapturedUserRead, recordDiagnostic: recordDiagnostic)
+  }
+}
+
+@MainActor
+private final class ChangesPaneRefreshExecution {
+  private let acquire: @MainActor @Sendable () async -> GitRepositoryServiceBundle?
+  private var task: Task<GitRepositoryServiceBundle?, Never>?
+
+  init(acquire: @escaping @MainActor @Sendable () async -> GitRepositoryServiceBundle?) {
+    self.acquire = acquire
+  }
+
+  func resolve() async -> GitRepositoryServiceBundle? {
+    if let task { return await task.value }
+    let task = Task { await acquire() }
+    self.task = task
+    return await task.value
+  }
+}

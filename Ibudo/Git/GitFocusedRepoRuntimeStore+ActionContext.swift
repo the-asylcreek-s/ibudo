@@ -10,7 +10,7 @@ extension GitFocusedRepoRuntimeStore {
       let repo = actionContext.repo,
       sourceActionContext(actionContext, matches: model),
       let context = model.state.resolvedContext,
-      GitRepositoryPath.canonicalRoot(repo.root) == context.repoRoot,
+      repo.repositoryID == context.repositoryID,
       repo.contextGeneration == context.contextGeneration
     else {
       return false
@@ -32,9 +32,8 @@ extension GitFocusedRepoRuntimeStore {
       resolved.workspaceID == context.workspaceID,
       resolved.workspaceTabID == context.workspaceTabID,
       resolved.paneContentID == context.sourcePaneContentID,
-      resolved.paneKind != .sshTerminal,
-      resolved.remoteCWD == nil,
-      resolved.localCWD == context.localCWD,
+      (resolved.remoteCWD?.path ?? resolved.localCWD) == context.localCWD,
+      executionRuntime?.matches(model, context: resolved) ?? (resolved.paneKind != .sshTerminal),
       resolved.cwdSource == context.cwdSource,
       resolved.providerGeneration == context.terminalProviderGeneration
     else {

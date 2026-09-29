@@ -602,7 +602,7 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
           generation: generation
         )
         transition = .helperStartBegan(paneContentID: paneContentID, generation: generation)
-      case .none:
+      case .git, .none:
         transition = nil
       }
       if let transition {

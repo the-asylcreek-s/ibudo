@@ -6,7 +6,7 @@ typealias GitFocusedRepoRuntimeResolver =
 typealias GitFocusedRepoRuntimeRefresher =
   @Sendable (GitFocusedRepoRuntimeRefreshRequest) async -> GitRepositoryRefreshOutcome
 typealias GitFocusedRepoRuntimeCacheLookup =
-  @Sendable (String) async -> GitRepositoryStoreModel?
+  @Sendable (GitRepositoryID) async -> GitRepositoryStoreModel?
 typealias GitFocusedRepoRefreshResolution =
   @MainActor @Sendable (Set<GitRepositoryRefreshSlice>) -> Void
 typealias GitFocusedRepoCoordinatedRefresh =

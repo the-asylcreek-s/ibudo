@@ -8,6 +8,8 @@ struct GitRemoteSyncWorkflowRequest: Sendable {
   let sourcePaneContentID: PaneContentID
   let authority: GitRemoteSyncAuthority
   let action: GitRemoteSyncAction
+  var bundle: GitRepositoryServiceBundle? = nil
+  var executionRuntime: GitRepositoryExecutionRuntime? = nil
 
   var executionContext: GitRemoteSyncExecutionContext {
     GitRemoteSyncExecutionContext(
@@ -64,6 +66,7 @@ final class GitRemoteSyncWorkflowCoordinator {
     ) -> Void
   typealias ClearProjections = @MainActor () -> Void
 
+  var refreshWithOperation: (@MainActor (GitRepositoryID, GitRemoteSyncLocalRefreshEffect, GitOperationID) async -> GitRemoteSyncRefreshAcceptance)?
   private let execute: Execute
   private let currentGeneration: CurrentGeneration
   private let refresh: Refresh
@@ -133,7 +136,7 @@ final class GitRemoteSyncWorkflowCoordinator {
   }
 
   func start(_ request: GitRemoteSyncWorkflowRequest) -> GitRemoteSyncWorkflowAdmission {
-    let repositoryID = GitRepositoryID(root: request.authority.repositoryID.root)
+    let repositoryID = request.authority.repositoryID
     let operationID = GitOperationID(UUID().uuidString)
     activityRecorder?.trace(
       "git.remote.requested", operationID: operationID,
@@ -174,11 +177,19 @@ final class GitRemoteSyncWorkflowCoordinator {
     projections[repositoryID] = projection
     notify(repositoryID, projection)
     let requestID = GitRequestID(UUID().uuidString)
+    request.executionRuntime?.bindOperation(operationID, bundle: request.bundle)
     tasks[repositoryID] = Task { [weak self] in
+      defer { request.executionRuntime?.bindOperation(operationID, bundle: nil) }
       guard let self else { return }
-      let result = await self.execute(
-        request.action, request.authority, request.executionContext,
-        operationID, requestID)
+      let result: GitRemoteSyncServiceResult
+      if let bundle = request.bundle {
+        result = await bundle.remoteSync.execute(
+          action: request.action, capturedAuthority: request.authority,
+          operationID: operationID, requestID: requestID, executionContext: request.executionContext,
+          lifecycleObserver: self.activityRecorder?.lifecycleObserver(operationID: operationID, action: request.action))
+      } else {
+        result = await self.execute(request.action, request.authority, request.executionContext, operationID, requestID)
+      }
       await self.complete(
         request: request, operationID: operationID, result: result,
         startedAt: startedAt)
@@ -200,7 +211,7 @@ final class GitRemoteSyncWorkflowCoordinator {
   }
 
   func projection(for repositoryID: GitRepositoryID) -> GitRemoteSyncProjection? {
-    projections[GitRepositoryID(root: repositoryID.root)]
+    projections[repositoryID]
   }
 
   func waitForIdle() async {
@@ -228,20 +239,21 @@ final class GitRemoteSyncWorkflowCoordinator {
     result: GitRemoteSyncServiceResult,
     startedAt: Date?
   ) async {
-    let repositoryID = GitRepositoryID(root: request.authority.repositoryID.root)
+    let repositoryID = request.authority.repositoryID
     guard projections[repositoryID]?.pending?.operationID == operationID else { return }
     let outcome = result.outcome
     var presentationOutcome = outcome
     var refreshAcceptance: GitRemoteSyncRefreshAcceptance?
     var diagnosticCode = result.diagnosticCode
     var diagnosticMessage = result.diagnosticMessage
-    if result.commandStartDisposition == .started, let effect = result.localRefreshEffect {
+    if result.commandStartDisposition != .notStarted, let effect = result.localRefreshEffect {
       activityRecorder?.trace(
         "git.remote.refresh_requested", operationID: operationID,
         action: request.action, status: .succeeded,
         refreshSlices: effect.repositorySlices, outcome: result.outcome,
         commandStartDisposition: result.commandStartDisposition)
-      refreshAcceptance = await refresh(repositoryID, effect)
+      if let refreshWithOperation { refreshAcceptance = await refreshWithOperation(repositoryID, effect, operationID) }
+      else { refreshAcceptance = await refresh(repositoryID, effect) }
       if refreshAcceptance?.accepted != true {
         presentationOutcome = .needsUserAction
         diagnosticCode = "git_remote_refresh_reconciliation_failed"

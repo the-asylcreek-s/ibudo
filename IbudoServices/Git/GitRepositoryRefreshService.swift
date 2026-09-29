@@ -37,14 +37,20 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     self.beforeStoreAcceptance = beforeStoreAcceptance
   }
 
+  public func cachedModel(for repositoryID: GitRepositoryID) async -> GitRepositoryStoreModel? {
+    await repositoryStore.model(for: repositoryID)
+  }
+
   public func cachedModel(for repoRoot: String) async -> GitRepositoryStoreModel? {
-    await repositoryStore.model(for: repoRoot)
+    await repositoryStore.model(for: commandRunner.repositoryID(forRoot: repoRoot))
   }
 
   public func refresh(
     request: GitCoalescedRefreshRequest
   ) async -> GitRepositoryRefreshOutcome {
-    guard request.ownershipLease.claimAcquisitionStart() else {
+    guard request.acquisition.repositoryID == commandRunner.repositoryID(forRoot: request.acquisition.repositoryID.root),
+      commandRunner.boundRepositoryID == nil || commandRunner.boundRepositoryID == request.acquisition.repositoryID,
+      request.ownershipLease.claimAcquisitionStart() else {
       return await rejectedOutcome(for: request)
     }
     let operationID =
@@ -69,6 +75,19 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     diffSource: String? = nil,
     ownershipLease: GitRefreshOwnershipLease? = nil
   ) async -> GitRepositoryRefreshOutcome {
+    let repositoryID = commandRunner.repositoryID(forRoot: repoRoot)
+    if let boundID = commandRunner.boundRepositoryID, boundID != repositoryID {
+      let model = await repositoryStore.model(for: repositoryID)
+      return GitRepositoryRefreshOutcome(
+        request: GitRefreshRequest(
+          repoRoot: repositoryID.root, repositoryID: repositoryID,
+          requestID: GitRequestID(UUID().uuidString), refreshGeneration: 0),
+        snapshot: model?.currentSnapshot, model: model,
+        error: GitContractError(
+          code: .staleResult, repoRoot: repositoryID.root, operationFamily: .refresh,
+          diagnosticCode: "git_refresh_repository_mismatch", retrySuitability: .notRetryable,
+          message: "The repository does not match this service binding."))
+    }
     let orderedSlices = GitRepositoryRefreshSlice.allCases.filter(slices.contains)
     var latestOutcome: GitRepositoryRefreshOutcome?
     var firstFailure: GitRepositoryRefreshOutcome?
@@ -76,7 +95,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     for slice in orderedSlices {
       let sliceSet: Set<GitRepositoryRefreshSlice> = [slice]
       let request = await repositoryStore.beginRefresh(
-        repoRoot: repoRoot,
+        repositoryID: commandRunner.repositoryID(forRoot: repoRoot),
         slices: sliceSet,
         operationID: slice == .workingTree ? operationID : nil,
         workspaceID: workspaceID,
@@ -105,12 +124,12 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
       if outcome.error != nil, firstFailure == nil {
         firstFailure = outcome
       }
-      if slice == .workingTree, outcome.error != nil {
+      if outcome.error?.code == .cancelled || (slice == .workingTree && outcome.error != nil) {
         return outcome
       }
     }
 
-    if let firstFailure, let model = await repositoryStore.model(for: repoRoot) {
+    if let firstFailure, let model = await repositoryStore.model(for: commandRunner.repositoryID(forRoot: repoRoot)) {
       return GitRepositoryRefreshOutcome(
         request: firstFailure.request,
         snapshot: model.currentSnapshot,
@@ -122,12 +141,12 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
       return latestOutcome
     }
 
-    let request = await repositoryStore.beginRefresh(repoRoot: repoRoot, slices: [])
+    let request = await repositoryStore.beginRefresh(repositoryID: commandRunner.repositoryID(forRoot: repoRoot), slices: [])
     return await repositoryStore.completeRefresh(
       request: request,
       result: .success(
         GitRepositorySnapshot(
-          repositoryID: GitRepositoryID(root: request.repoRoot),
+          repositoryID: request.repositoryID,
           displayName: URL(fileURLWithPath: request.repoRoot).lastPathComponent,
           availability: GitRepositoryAvailability(state: .available)
         )
@@ -142,11 +161,11 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
   ) async -> GitRepositoryRefreshOutcome {
     guard outcome.error?.code == .staleResult else { return outcome }
     let snapshot = await repositoryStore.successfulSnapshotAfterSupersededRefresh(
-      repoRoot: outcome.request.repoRoot,
+      repositoryID: outcome.request.repositoryID,
       slice: slice,
       afterGeneration: outcome.request.refreshGeneration)
     guard let snapshot,
-      let model = await repositoryStore.model(for: outcome.request.repoRoot)
+      let model = await repositoryStore.model(for: outcome.request.repositoryID)
     else { return outcome }
     return GitRepositoryRefreshOutcome(
       request: outcome.request,
@@ -207,7 +226,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
 
     return .success(
       GitRepositorySnapshot(
-        repositoryID: GitRepositoryID(root: repoRoot),
+        repositoryID: commandRunner.repositoryID(forRoot: repoRoot),
         displayName: URL(fileURLWithPath: repoRoot).lastPathComponent,
         branch: branch,
         branches: branches,
@@ -602,7 +621,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
   ) async -> Result<Data, GitContractError> {
     let result = await commandRunner.run(
       GitCommandRequest(
-        repoRoot: repoRoot,
+        repoRoot: repoRoot, repositoryID: commandRunner.repositoryID(forRoot: repoRoot),
         arguments: arguments,
         timeout: timeout,
         requestID: requestID
@@ -638,9 +657,9 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
   ) async -> OptionalReadResult {
     let result = await commandRunner.run(
       GitCommandRequest(
-        repoRoot: repoRoot, arguments: arguments, timeout: timeout, requestID: requestID))
+        repoRoot: repoRoot, repositoryID: commandRunner.repositoryID(forRoot: repoRoot), arguments: arguments, timeout: timeout, requestID: requestID))
     if result.succeeded { return .success(result.stdout) }
-    if result.exitCode == 1, !result.timedOut, !result.cancelled { return .exitOne }
+    if result.exitCode == 1, !result.outcomeUncertain, !result.timedOut, !result.cancelled { return .exitOne }
     return .failure(commandError(result, repoRoot: repoRoot, family: family))
   }
 
@@ -696,6 +715,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     return GitErrorClassifier.readFailure(
       repoRoot: repoRoot,
       operationFamily: family,
+      endpoint: commandRunner.boundRepositoryID?.endpoint ?? .local,
       result: result
     )
   }
@@ -732,10 +752,10 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     for request: GitCoalescedRefreshRequest
   ) async -> GitRepositoryRefreshOutcome {
     let repoRoot = request.acquisition.repositoryID.root
-    let model = await repositoryStore.model(for: repoRoot)
+    let model = await repositoryStore.model(for: request.acquisition.repositoryID)
     return GitRepositoryRefreshOutcome(
       request: GitRefreshRequest(
-        repoRoot: repoRoot,
+        repoRoot: repoRoot, repositoryID: request.acquisition.repositoryID,
         requestID: GitRequestID(UUID().uuidString),
         refreshGeneration: request.acquisition.generation
       ),

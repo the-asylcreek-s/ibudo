@@ -100,10 +100,17 @@ public actor GitRemoteSyncService {
     executionContext: GitRemoteSyncExecutionContext?,
     lifecycle: GitRemoteSyncLifecycle
   ) async -> GitRemoteSyncServiceResult {
+    guard capturedAuthority.repositoryID == commandRunner.repositoryID(forRoot: capturedAuthority.repositoryID.root),
+      commandRunner.boundRepositoryID == nil || commandRunner.boundRepositoryID == capturedAuthority.repositoryID
+    else {
+      return Self.notStarted(
+        outcome: .stale, code: "git_remote_sync_repository_mismatch",
+        message: "The captured repository does not match this service binding.")
+    }
     let resultBox = GitRemoteSyncResultBox()
     let request = GitOperationRequest(
       operationID: operationID, family: .remote,
-      repoRoot: capturedAuthority.repositoryID.root, requestID: requestID,
+      repoRoot: capturedAuthority.repositoryID.root, repositoryID: capturedAuthority.repositoryID, requestID: requestID,
       retrySuitability: .notRetryable)
     do {
       _ = try await operationQueue.enqueue(request) { [self] operation in
@@ -228,9 +235,12 @@ public actor GitRemoteSyncService {
       repoRoot: repoRoot, requestID: requestID,
       arguments: ["pull", "--no-edit", operands.remote.rawValue, destination.rawValue],
       command: .pull, lifecycle: lifecycle)
-    guard result.didStart else {
+    guard result.didStart || result.outcomeUncertain else {
       return Self.classifySimple(
         result, action: .pull, successCode: "git_remote_pull_succeeded")
+    }
+    if result.outcomeUncertain {
+      return Self.startedFromFailure(result, action: .pull, defaultCode: "git_remote_pull_unresolved")
     }
     guard let observer = pullContinuationObserver else {
       return Self.started(
@@ -338,7 +348,7 @@ public actor GitRemoteSyncService {
     let porcelain = GitRemoteSyncParser.pushPorcelain(
       pushResult.stdout, source: source, destination: destination)
     let reconciled: GitRemoteSyncServiceResult
-    if !pushResult.cancelled, !pushResult.timedOut, !pushResult.stdoutTruncated,
+    if !pushResult.outcomeUncertain, !pushResult.cancelled, !pushResult.timedOut, !pushResult.stdoutTruncated,
       let definitive = Self.classifyDefinitivePushPorcelain(
         action: action, porcelain: porcelain)
     {
@@ -378,7 +388,8 @@ public actor GitRemoteSyncService {
         code: "git_remote_publish_upstream_mismatch",
         message:
           "The remote branch was observed, but the exact local upstream binding is unresolved.",
-        reconciliationEvidence: .completed)
+        reconciliationEvidence: .completed,
+        commandStartDisposition: reconciled.commandStartDisposition)
     }
     return reconciled
   }
@@ -443,7 +454,7 @@ public actor GitRemoteSyncService {
     let startedAt = Date()
     let result = await commandRunner.run(
       GitCommandRequest(
-        repoRoot: repoRoot, arguments: arguments, standardInput: .closed,
+        repoRoot: repoRoot, repositoryID: commandRunner.repositoryID(forRoot: repoRoot), arguments: arguments, standardInput: .closed,
         timeout: networkTimeout, requestID: requestID,
         stdoutLimit: GitRemoteSyncParser.maximumOutputBytes,
         stderrLimit: GitRemoteSyncParser.maximumOutputBytes),
@@ -459,7 +470,7 @@ public actor GitRemoteSyncService {
     let startedAt = Date()
     let commandRunner = commandRunner
     let request = GitCommandRequest(
-      repoRoot: repoRoot, arguments: arguments, standardInput: .closed,
+      repoRoot: repoRoot, repositoryID: commandRunner.repositoryID(forRoot: repoRoot), arguments: arguments, standardInput: .closed,
       timeout: networkTimeout, requestID: requestID,
       stdoutLimit: GitRemoteSyncParser.maximumOutputBytes,
       stderrLimit: GitRemoteSyncParser.maximumOutputBytes)

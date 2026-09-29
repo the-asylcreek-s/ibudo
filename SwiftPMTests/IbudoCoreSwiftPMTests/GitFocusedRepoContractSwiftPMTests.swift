@@ -105,17 +105,17 @@ struct GitFocusedRepoContractSwiftPMTests {
   }
 
   @Test
-  func changesPaneContextDerivesRepositoryIDFromCanonicalRepoRoot() {
+  func changesPaneContextUsesExplicitRepositoryIdentityAndItsCanonicalRoot() {
     let context = ChangesPaneContext(
       repoRoot: "/Users/asyl/project/./",
-      repositoryID: GitRepositoryID(root: "/Users/asyl/other-project"),
+      repositoryID: GitRepositoryID(root: "/Users/asyl/other-project/./"),
       sourceWorkspaceID: "workspace-1",
       sourceWorkspaceTabID: "tab-1",
       sourcePaneContentID: "pane-1"
     )
 
-    #expect(context.repoRoot == "/Users/asyl/project")
-    #expect(context.repositoryID == GitRepositoryID(root: "/Users/asyl/project"))
+    #expect(context.repoRoot == "/Users/asyl/other-project")
+    #expect(context.repositoryID == GitRepositoryID(root: "/Users/asyl/other-project"))
   }
 
   @Test

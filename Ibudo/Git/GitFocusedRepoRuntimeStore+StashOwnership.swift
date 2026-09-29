@@ -1,7 +1,9 @@
 import IbudoCore
 import IbudoPaneRuntime
+import IbudoServices
 
 struct GitFocusedRepoIssuedStashConfirmation {
+  let service: GitStashMutationService
   let action: GitStashActionKind
   let target: GitFocusedRepoStashActionTarget
 }
@@ -13,7 +15,6 @@ extension GitFocusedRepoRuntimeStore {
     model _: GitFocusedRepoRuntimeModel,
     repositoryID: GitRepositoryID
   ) -> Bool {
-    let repositoryID = GitRepositoryID(root: repositoryID.root)
     guard stashMutationOwnership.claim(repositoryID, operationID: operationID) else {
       return false
     }
@@ -46,7 +47,6 @@ extension GitFocusedRepoRuntimeStore {
     model _: GitFocusedRepoRuntimeModel,
     repositoryID: GitRepositoryID
   ) {
-    let repositoryID = GitRepositoryID(root: repositoryID.root)
     stashMutationOwnership.release(repositoryID, operationID: operationID)
     let tabIDs = stashMutationModelOwners.removeValue(forKey: operationID) ?? []
     for tabID in tabIDs {
@@ -65,6 +65,8 @@ extension GitFocusedRepoRuntimeStore {
     guard beginStashMutation(operationID, model: model, repositoryID: repositoryID) else {
       return unavailable()
     }
+    executionRuntime?.bindOperation(operationID, bundle: model.executionBundle)
+    defer { executionRuntime?.bindOperation(operationID, bundle: nil) }
     await beginCoordinatedMutation?(repositoryID, operationID)
     let result = await operation()
     await endCoordinatedMutation?(repositoryID, operationID)

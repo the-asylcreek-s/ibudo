@@ -14,7 +14,7 @@ import (
 const (
 	ProtocolVersion                      = 1
 	HelperName                           = "ibudo-remote"
-	HelperVersion                        = "0.1.0"
+	HelperVersion                        = "0.2.0"
 	HandshakeBytes                       = 32
 	MaximumFrameBytes                    = 1024 * 1024
 	MaximumTextFieldBytes                = 256
@@ -29,6 +29,7 @@ const (
 type Capability string
 
 const (
+	GitTransport        Capability = "git.transport"
 	Control             Capability = "control"
 	FilesystemTransport Capability = "filesystem.transport"
 	RemoteToolIngress   Capability = "remote_tool.ingress"
@@ -37,6 +38,7 @@ const (
 type Transport string
 
 const (
+	Git        Transport = "git"
 	Primary    Transport = "primary"
 	Filesystem Transport = "filesystem"
 )
@@ -44,6 +46,7 @@ const (
 type Channel string
 
 const (
+	GitChannel        Channel = "git"
 	ControlChannel    Channel = "control"
 	FilesystemChannel Channel = "filesystem"
 	RemoteToolChannel Channel = "remote_tool"
@@ -190,13 +193,13 @@ func validateFrame(frame Frame, transport Transport, enforceTransport bool) erro
 	if !validText(frame.RequestID) {
 		return errors.New("invalid request ID")
 	}
-	if frame.Channel != ControlChannel && frame.Channel != FilesystemChannel && frame.Channel != RemoteToolChannel {
+	if frame.Channel != ControlChannel && frame.Channel != FilesystemChannel && frame.Channel != RemoteToolChannel && frame.Channel != GitChannel {
 		return errors.New("unknown channel")
 	}
 	if frame.MessageKind != RequestKind && frame.MessageKind != ResponseKind && frame.MessageKind != EventKind && frame.MessageKind != ErrorKind && frame.MessageKind != CancellationKind {
 		return errors.New("unknown message kind")
 	}
-	if enforceTransport && ((transport == Primary && frame.Channel == FilesystemChannel) || (transport == Filesystem && frame.Channel != FilesystemChannel)) {
+	if enforceTransport && ((transport == Primary && frame.Channel != ControlChannel && frame.Channel != RemoteToolChannel) || (transport == Filesystem && frame.Channel != FilesystemChannel) || (transport == Git && frame.Channel != GitChannel)) {
 		return errors.New("channel not allowed")
 	}
 	return nil
@@ -216,7 +219,7 @@ func validText(value string) bool {
 	return len(value) > 0 && len(value) <= MaximumTextFieldBytes && !strings.ContainsAny(value, "\x00\n")
 }
 func validCapability(value Capability) bool {
-	return value == Control || value == FilesystemTransport || value == RemoteToolIngress
+	return value == Control || value == FilesystemTransport || value == RemoteToolIngress || value == GitTransport
 }
 func isLowerSHA256(value string) bool {
 	if len(value) != 64 {

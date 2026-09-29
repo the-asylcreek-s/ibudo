@@ -35,38 +35,27 @@ final class GitPanelRemoteSyncHostedTests: XCTestCase {
     defer { fixture.window.close() }
 
     let fetch = try await button("git.remote.fetch", in: fixture.window)
-    let pull = try await button("git.remote.pull", in: fixture.window)
-    let push = try await button("git.remote.push", in: fixture.window)
-    XCTAssertNil(findButton("git.remote.publish", in: fixture.window))
+    let menu = try await button("git.remote.menu", in: fixture.window)
     XCTAssertEqual(fetch.accessibilityLabel(), "Fetch")
-    XCTAssertEqual(pull.accessibilityLabel(), "Pull 7")
-    XCTAssertEqual(push.accessibilityLabel(), "Push 5")
-    XCTAssertEqual(fetch.title, "")
-    XCTAssertEqual(pull.title, "")
-    XCTAssertEqual(push.title, "")
-    XCTAssertNil(fetch.image)
-    XCTAssertNil(pull.image)
-    XCTAssertNil(push.image)
-    XCTAssertFalse(try XCTUnwrap(fetch.accessibilityHelp()).isEmpty)
+    XCTAssertEqual(menu.accessibilityLabel(), "Git network actions")
+    XCTAssertNil(findButton("git.remote.pull", in: fixture.window))
+    XCTAssertNil(findButton("git.remote.push", in: fixture.window))
     let fetchFrame = fetch.convert(fetch.bounds, to: fixture.host)
-    let pullFrame = pull.convert(pull.bounds, to: fixture.host)
-    let pushFrame = push.convert(push.bounds, to: fixture.host)
-    XCTAssertLessThan(fetchFrame.minX, pullFrame.minX)
-    XCTAssertLessThan(pullFrame.minX, pushFrame.minX)
-    XCTAssertEqual(fetchFrame.minX, fixture.host.bounds.minX, accuracy: 1)
-    XCTAssertEqual(pushFrame.maxX, fixture.host.bounds.maxX, accuracy: 1)
-    XCTAssertEqual(fetchFrame.maxX, pullFrame.minX, accuracy: 1)
-    XCTAssertEqual(pullFrame.maxX, pushFrame.minX, accuracy: 1)
-    XCTAssertEqual(fetchFrame.width, pullFrame.width, accuracy: 1)
-    XCTAssertEqual(pullFrame.width, pushFrame.width, accuracy: 1)
-    XCTAssertNil(findStaticText("Sync", in: fixture.host))
+    let menuFrame = menu.convert(menu.bounds, to: fixture.host)
+    XCTAssertLessThan(fetchFrame.minX, menuFrame.minX)
+    XCTAssertEqual(menuFrame.maxX, fixture.host.bounds.maxX, accuracy: 1)
 
     postPointerClick(fetch, in: fixture.window)
     try await waitUntil { requests.count == 1 }
     XCTAssertEqual(requests, [ActionRequest(id: "git.fetch")])
 
-    XCTAssertTrue(fixture.window.makeFirstResponder(push))
-    push.keyDown(with: keyEvent(" ", keyCode: 49, in: fixture.window))
+    let push = try await menuButton("git.remote.push", in: fixture.window)
+    let pull = try await button(inAnyWindow: "git.remote.pull.menu")
+    XCTAssertEqual(pull.accessibilityLabel(), "Pull 7")
+    XCTAssertEqual(push.accessibilityLabel(), "Push 5")
+    let menuWindow = try XCTUnwrap(push.window)
+    XCTAssertTrue(menuWindow.makeFirstResponder(push))
+    push.keyDown(with: keyEvent(" ", keyCode: 49, in: menuWindow))
     try await waitUntil { requests.count == 2 }
     XCTAssertEqual(requests.last, ActionRequest(id: "git.push"))
   }
@@ -90,8 +79,8 @@ final class GitPanelRemoteSyncHostedTests: XCTestCase {
     defer { fixture.window.close() }
 
     let fetchButton = try await button("git.remote.fetch", in: fixture.window)
-    let pullButton = try await button("git.remote.pull", in: fixture.window)
-    let pushButton = try await button("git.remote.push", in: fixture.window)
+    let pullButton = try await menuButton("git.remote.pull", in: fixture.window)
+    let pushButton = try await button(inAnyWindow: "git.remote.push.menu")
     let fetch = try XCTUnwrap(fetchButton as? GitPanelRemoteSyncButtonView)
     let pull = try XCTUnwrap(pullButton as? GitPanelRemoteSyncButtonView)
     let push = try XCTUnwrap(pushButton as? GitPanelRemoteSyncButtonView)
@@ -128,8 +117,6 @@ final class GitPanelRemoteSyncHostedTests: XCTestCase {
     defer { fixture.window.close() }
 
     let fetch = try await button("git.remote.fetch", in: fixture.window)
-    let publishButton = try await button("git.remote.publish", in: fixture.window)
-    XCTAssertNotNil(publishButton)
     XCTAssertNil(findButton("git.remote.push", in: fixture.window))
 
     postPointerClick(fetch, in: fixture.window)
@@ -150,9 +137,10 @@ final class GitPanelRemoteSyncHostedTests: XCTestCase {
       requests.last,
       ActionRequest(id: "git.fetch", payload: ["remote": .string("--all")]))
 
-    let publish = try await button("git.remote.publish", in: fixture.window)
-    XCTAssertTrue(fixture.window.makeFirstResponder(publish))
-    publish.keyDown(with: keyEvent("\r", keyCode: 36, in: fixture.window))
+    let publish = try await menuButton("git.remote.publish", in: fixture.window)
+    let menuWindow = try XCTUnwrap(publish.window)
+    XCTAssertTrue(menuWindow.makeFirstResponder(publish))
+    publish.keyDown(with: keyEvent("\r", keyCode: 36, in: menuWindow))
     let evil = try await button(inAnyWindow: "git.remote.picker.publish.2")
     XCTAssertEqual(requests.count, 1)
     postPointerClick(evil, in: try XCTUnwrap(evil.window))
@@ -181,8 +169,8 @@ final class GitPanelRemoteSyncHostedTests: XCTestCase {
     container.addSubview(priorResponder)
     fixture.window.makeKeyAndOrderFront(nil)
     XCTAssertTrue(fixture.window.makeFirstResponder(priorResponder))
-    let publish = try await button("git.remote.publish", in: fixture.window)
-    postPointerClick(publish, in: fixture.window)
+    let publish = try await menuButton("git.remote.publish", in: fixture.window)
+    postPointerClick(publish, in: try XCTUnwrap(publish.window))
     let first = try await button(inAnyWindow: "git.remote.picker.publish.0")
     let second = try await button(inAnyWindow: "git.remote.picker.publish.1")
     let pickerWindow = try XCTUnwrap(first.window)
@@ -201,7 +189,8 @@ final class GitPanelRemoteSyncHostedTests: XCTestCase {
     fixture.window.sendEvent(keyEvent("x", keyCode: 7, in: fixture.window))
     XCTAssertEqual(priorResponder.keys, ["x"])
 
-    postPointerClick(publish, in: fixture.window)
+    let reopenedPublish = try await menuButton("git.remote.publish", in: fixture.window)
+    postPointerClick(reopenedPublish, in: try XCTUnwrap(reopenedPublish.window))
     let reopenedFirst = try await button(inAnyWindow: "git.remote.picker.publish.0")
     let reopenedWindow = try XCTUnwrap(reopenedFirst.window)
     try await settle()
@@ -272,19 +261,11 @@ final class GitPanelRemoteSyncHostedTests: XCTestCase {
       })
     defer { fixture.window.close() }
 
-    for identifier in ["git.remote.fetch", "git.remote.pull", "git.remote.push"] {
+    for identifier in ["git.remote.fetch", "git.remote.menu"] {
       postPointerClick(try await button(identifier, in: fixture.window), in: fixture.window)
       try await settle()
     }
-    state.model = model(
-      root: "/repo-a", generation: 1, remotes: [remote],
-      hasTrackingAuthority: false,
-      availability: GitRemoteSyncActionAvailability(
-        fetch: .available(.fetch(remote)), pull: .unavailable(.noUpstream),
-        push: .unavailable(.noUpstream), publish: .available(.publish(remote))))
-    postPointerClick(
-      try await button("git.remote.publish", in: fixture.window), in: fixture.window)
-    try await settle()
+    XCTAssertNil(findButton(inAnyWindow: "git.remote.fetch.menu"))
 
     XCTAssertTrue(capturedDispatches.isEmpty)
   }
@@ -368,6 +349,12 @@ final class GitPanelRemoteSyncHostedTests: XCTestCase {
         id: "pane", sourcePaneTitle: "Terminal", sourcePaneIndex: 0,
         localCWD: root),
       repo: RepoActionContext(root: root, contextGeneration: generation))
+  }
+
+  private func menuButton(_ identifier: String, in window: NSWindow) async throws -> NSButton {
+    if let existing = findButton(inAnyWindow: identifier + ".menu") { return existing }
+    postPointerClick(try await button("git.remote.menu", in: window), in: window)
+    return try await button(inAnyWindow: identifier + ".menu")
   }
 
   private func button(_ identifier: String, in window: NSWindow) async throws -> NSButton {

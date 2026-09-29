@@ -1,0 +1,132 @@
+import Foundation
+@_spi(SSHCapabilityLifecycle) import IbudoCore
+
+extension SSHRemoteCapabilityStore: GitRemoteTransporting {
+  public func performGit(
+    _ request: GitRemoteRequest, receipt: GitRemoteExecutionReceipt,
+    input: Data, onStart: @escaping @Sendable () -> Void
+  ) async throws -> GitRemoteResponse {
+    let revision = remoteFilesContextRevision
+    try validateGit(receipt, revision: revision)
+    let (transport, channelRevision) = try await gitConnection()
+    try validateGit(receipt, revision: revision)
+    guard request.method != .discover || request.cwd == receipt.terminalTarget.path else {
+      throw GitRemoteTransportError.staleContext
+    }
+    guard gitChannelRevision == channelRevision else { throw GitRemoteTransportError.staleContext }
+    var request = request
+    if request.method != .discover {
+      guard let token = request.repository, let binding = gitRepositories[token],
+        binding.binding.root == request.root, binding.receipt == receipt
+      else { throw GitRemoteTransportError.invalidRepository }
+      if binding.channelRevision != channelRevision {
+        var discovery = GitRemoteRequest(method: .discover)
+        discovery.cwd = receipt.terminalTarget.path
+        let response = try await performGit(discovery, receipt: receipt, input: Data(), onStart: {})
+        guard response.result.exitCode == 0,
+          response.result.repositories?.contains(where: { $0.token == token }) == true,
+          let renewed = gitRepositories[token], renewed.channelRevision == channelRevision,
+          gitChannelRevision == channelRevision else { throw GitRemoteTransportError.invalidRepository }
+        try validateGit(receipt, revision: revision)
+        request.repository = renewed.binding.token
+      } else { request.repository = binding.binding.token }
+    }
+    let response: GitRemoteResponse
+    do { response = try await transport.perform(request, input: input, onStart: onStart) }
+    catch {
+      if await transport.isClosed, gitChannelRevision == channelRevision { gitStart = nil }
+      throw error
+    }
+    do { try validateGit(receipt, revision: revision) }
+    catch {
+      if response.result.didStart {
+        throw GitRemoteTransportError.interrupted(didStart: true, dispatched: true)
+      }
+      throw GitRemoteTransportError.staleContext
+    }
+    guard request.method == .discover else { return response }
+    gitRepositories = gitRepositories.filter {
+      (try? validateGit($0.value.receipt, revision: revision)) != nil
+    }
+    var result = response.result
+    result.repositories = result.repositories?.map { binding in
+      let token = gitRepositories.first {
+        $0.value.binding.root == binding.root && $0.value.receipt == receipt
+      }?.key ?? UUID().uuidString
+      gitRepositories[token] = (binding, receipt, channelRevision)
+      return GitRemoteRepositoryBinding(root: binding.root, token: token)
+    }
+    return GitRemoteResponse(result: result, stdout: response.stdout, stderr: response.stderr)
+  }
+
+  private func gitConnection() async throws -> (SSHRemoteGitTransport, UInt64) {
+    if let task = gitStart {
+      let revision = gitChannelRevision
+      let transport = try await task.value
+      let closed = await transport.isClosed
+      guard revision == gitChannelRevision else { throw GitRemoteTransportError.staleContext }
+      if !closed { return (transport, revision) }
+      gitStart = nil
+    }
+    guard let gitFactory else { throw GitRemoteTransportError.unavailable }
+    gitChannelRevision &+= 1
+    let revision = gitChannelRevision
+    let task = Task { try await gitFactory() }
+    gitStart = task
+    do {
+      let transport = try await task.value
+      guard revision == gitChannelRevision else { throw GitRemoteTransportError.staleContext }
+      return (transport, revision)
+    } catch {
+      if revision == gitChannelRevision { gitStart = nil }
+      throw GitRemoteTransportError.unavailable
+    }
+  }
+
+  private func validateGit(_ receipt: GitRemoteExecutionReceipt, revision: UInt64) throws {
+    guard case .ssh(let identity) = receipt.endpoint, let path = receipt.terminalTarget.path,
+      identity == launchIdentity, snapshot.state == .ready, !generation.isEnded,
+      remoteFilesContextRevision == revision,
+      receipt.terminalTarget.paneContentID == paneContentID,
+      receipt.terminalTarget.remoteConnectionGeneration == generation,
+      receipt.terminalTarget.remoteCapabilitySessionID == snapshot.sessionID,
+      SSHRemoteFilesContextValidation.accepts(
+        target: receipt.terminalTarget, root: path, processGeneration: processGeneration,
+        launchIdentity: identity, cwd: remoteCWDSnapshot, tools: remoteToolBridge?.snapshot)
+    else { throw GitRemoteTransportError.staleContext }
+  }
+
+  func endGit() async {
+    let task = gitStart
+    gitStart = nil
+    gitChannelRevision &+= 1
+    gitRepositories.removeAll()
+    task?.cancel()
+    if let transport = try? await task?.value { await transport.end() }
+  }
+}
+
+extension SSHRemoteCapabilityRuntimeCoordinator {
+  public func gitTransport(
+    receipt: GitRemoteExecutionReceipt, processGeneration: SSHProcessGeneration
+  ) throws -> any GitRemoteTransporting {
+    guard case .ssh(let identity) = receipt.endpoint else { throw GitRemoteTransportError.unavailable }
+    return try remoteFilesStore(
+      target: receipt.terminalTarget, processGeneration: processGeneration, launchIdentity: identity)
+  }
+}
+
+extension TerminalRuntimeRegistry {
+  public func captureGitExecution(
+    context: ResolvedTerminalContextSnapshot
+  ) throws -> (GitRemoteExecutionReceipt, any GitRemoteTransporting, @MainActor () -> Bool) {
+    let target = context.contextTarget
+    let source = try captureRemotePreviewSource(target: target)
+    guard let binding = sshRemoteCWDBindings[target.paneContentID],
+      let receipt = GitRemoteExecutionReceipt(endpoint: .ssh(binding.launchIdentity), terminalTarget: target),
+      let coordinator = sshRemoteCapabilityRuntime as? SSHRemoteCapabilityRuntimeCoordinator
+    else { throw GitRemoteTransportError.unavailable }
+    let transport = try coordinator.gitTransport(receipt: receipt, processGeneration: binding.processGeneration)
+    return (receipt, transport, { [weak self] in self?.isCurrentRemotePreviewSource(source) == true })
+  }
+}

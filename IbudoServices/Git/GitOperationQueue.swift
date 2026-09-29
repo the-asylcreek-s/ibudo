@@ -9,19 +9,26 @@ public enum GitCommandStartedDisposition: Sendable, Codable, Equatable {
 public struct GitOperationCompletion: Sendable, Codable, Equatable {
   public let refreshDomains: Set<GitOperationRefreshDomain>
   public let commandStartedDisposition: GitCommandStartedDisposition?
+  public let commandStartObserved: Bool?
+  public let outcomeUncertain: Bool
 
   public init(
     refreshDomains: Set<GitOperationRefreshDomain> = [],
-    commandStartedDisposition: GitCommandStartedDisposition? = nil
+    commandStartedDisposition: GitCommandStartedDisposition? = nil,
+    commandStartObserved: Bool? = nil,
+    outcomeUncertain: Bool = false
   ) {
     self.refreshDomains = refreshDomains
     self.commandStartedDisposition = commandStartedDisposition
+    self.commandStartObserved = commandStartObserved
+    self.outcomeUncertain = outcomeUncertain
   }
 }
 
 public struct GitOperationRequest: Sendable, Codable, Equatable {
   public let operationID: GitOperationID
   public let family: GitOperationFamily
+  public let repositoryID: GitRepositoryID
   public let repoRoot: String
   public let requestID: GitRequestID?
   public let retrySuitability: GitRetrySuitability
@@ -30,15 +37,33 @@ public struct GitOperationRequest: Sendable, Codable, Equatable {
     operationID: GitOperationID,
     family: GitOperationFamily,
     repoRoot: String,
+    repositoryID: GitRepositoryID? = nil,
     requestID: GitRequestID? = nil,
     retrySuitability: GitRetrySuitability = .notRetryable
   ) {
     self.operationID = operationID
     self.family = family
-    self.repoRoot = GitRepositoryPath.canonicalRoot(repoRoot)
+    self.repositoryID = repositoryID ?? GitRepositoryID(root: repoRoot)
+    self.repoRoot = self.repositoryID.root
     self.requestID = requestID
     self.retrySuitability = retrySuitability
   }
+  private enum CodingKeys: String, CodingKey {
+    case operationID, family, repoRoot, repositoryID, requestID, retrySuitability
+  }
+
+  public init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(
+      operationID: try values.decode(GitOperationID.self, forKey: .operationID),
+      family: try values.decode(GitOperationFamily.self, forKey: .family),
+      repoRoot: try values.decode(String.self, forKey: .repoRoot),
+      repositoryID: try values.decodeIfPresent(GitRepositoryID.self, forKey: .repositoryID),
+      requestID: try values.decodeIfPresent(GitRequestID.self, forKey: .requestID),
+      retrySuitability: try values.decode(GitRetrySuitability.self, forKey: .retrySuitability)
+    )
+  }
+
 }
 
 public struct GitOperationContext: Sendable, Equatable {
@@ -62,7 +87,7 @@ public actor GitOperationQueue {
   }
 
   private var pendingByID: [GitOperationID: GitPendingOperation] = [:]
-  private var repoTails: [String: RepoTail] = [:]
+  private var repoTails: [GitRepositoryID: RepoTail] = [:]
   private let repositoryStore: GitRepositoryStore?
   private let clock: Clock
   private let beforeStartGateOpen: @Sendable () async -> Void
@@ -110,11 +135,12 @@ public actor GitOperationQueue {
       family: request.family,
       requestID: request.requestID,
       repoRoot: request.repoRoot,
+      repositoryID: request.repositoryID,
       startedAt: clock(),
       retrySuitability: request.retrySuitability
     )
     pendingByID[pending.id] = pending
-    let previousTail = repoTails[request.repoRoot]?.task
+    let previousTail = repoTails[request.repositoryID]?.task
     let context = GitOperationContext(request: request, pendingOperation: pending)
     let startGate = OperationStartGate()
     let execution = Task {
@@ -128,7 +154,7 @@ public actor GitOperationQueue {
     let tailTask = Task {
       _ = try? await execution.value
     }
-    repoTails[request.repoRoot] = RepoTail(token: tailToken, task: tailTask)
+    repoTails[request.repositoryID] = RepoTail(token: tailToken, task: tailTask)
 
     if let repositoryStore {
       await repositoryStore.recordPendingOperation(pending)
@@ -138,13 +164,13 @@ public actor GitOperationQueue {
 
     do {
       let completion = try await execution.value
-      await finishPendingOperation(pending, repoRoot: request.repoRoot, tailToken: tailToken)
+      await finishPendingOperation(pending, repositoryID: request.repositoryID, tailToken: tailToken)
       return completion
     } catch let error as GitContractError {
-      await finishPendingOperation(pending, repoRoot: request.repoRoot, tailToken: tailToken)
+      await finishPendingOperation(pending, repositoryID: request.repositoryID, tailToken: tailToken)
       throw error
     } catch {
-      await finishPendingOperation(pending, repoRoot: request.repoRoot, tailToken: tailToken)
+      await finishPendingOperation(pending, repositoryID: request.repositoryID, tailToken: tailToken)
       throw GitErrorClassifier.operationFailure(error, request: request)
     }
   }
@@ -156,25 +182,28 @@ public actor GitOperationQueue {
       )
     }
     guard let repoRoot else { return operations }
-    let normalizedRoot = GitRepositoryPath.canonicalRoot(repoRoot)
-    return operations.filter { $0.repoRoot == normalizedRoot }
+    return operations.filter { $0.repositoryID == GitRepositoryID(root: repoRoot) }
+  }
+
+  public func pendingOperations(repositoryID: GitRepositoryID) -> [GitPendingOperation] {
+    pendingOperations().filter { $0.repositoryID == repositoryID }
   }
 
   private func finishPendingOperation(
     _ operation: GitPendingOperation,
-    repoRoot: String,
+    repositoryID: GitRepositoryID,
     tailToken: UUID
   ) async {
     if operation.repoRoot != nil, let repositoryStore {
       await repositoryStore.clearPendingOperation(operation)
     }
     pendingByID[operation.id] = nil
-    clearRepoTail(repoRoot: repoRoot, token: tailToken)
+    clearRepoTail(repositoryID: repositoryID, token: tailToken)
   }
 
-  private func clearRepoTail(repoRoot: String, token: UUID) {
-    guard repoTails[repoRoot]?.token == token else { return }
-    repoTails[repoRoot] = nil
+  private func clearRepoTail(repositoryID: GitRepositoryID, token: UUID) {
+    guard repoTails[repositoryID]?.token == token else { return }
+    repoTails[repositoryID] = nil
   }
 }
 

@@ -7,7 +7,7 @@ extension ChangesPaneRefreshTrigger {
     switch trigger {
     case .manual: self = .userAction
     case .mutation: self = .mutation
-    case .context, .watcher: self = .automaticRestore
+    case .context, .discovery, .watcher: self = .automaticRestore
     }
   }
 }
@@ -149,7 +149,8 @@ extension ChangesPaneRuntimeModel {
     startRefresh(
       operationID: trigger == .mutation ? outcome.request.operationID : nil,
       trigger: ChangesPaneRefreshTrigger(trigger),
-      acceptedStatus: status
+      acceptedStatus: status,
+      executionReceipt: outcome.executionReceipt
     )
   }
 
@@ -162,6 +163,7 @@ extension ChangesPaneRuntimeModel {
     fileDiffTasks.values.forEach { $0.cancel() }
     fileDiffTasks.removeAll()
     currentDiffRequest = nil
+    currentDiffDependencies = nil
     pendingProjectionTask?.cancel()
     cancelPendingFileUpdateTasks()
   }
@@ -185,7 +187,7 @@ extension ChangesPaneRuntimeModel {
       diagnosticCode: diagnosticCode)
     presentationState = pendingFileOperations.isEmpty ? .failure : .pending
     publishProjection()
-    if trigger == .manual || trigger == .mutation {
+    if trigger == .manual || (trigger == .mutation && capturedRepositoryID.endpoint == .local) {
       dependencies.recordAcquisitionFailure()
     }
   }
@@ -196,8 +198,9 @@ enum ChangesPaneRefreshTrigger {
   case userAction
   case mutation
 
-  var recordsFailureActivity: Bool {
-    switch self {
+  func recordsFailureActivity(for repositoryID: GitRepositoryID) -> Bool {
+    if repositoryID.endpoint != .local, self == .mutation { return false }
+    return switch self {
     case .automaticRestore: false
     case .userAction, .mutation: true
     }

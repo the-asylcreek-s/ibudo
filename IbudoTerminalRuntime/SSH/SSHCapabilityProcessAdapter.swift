@@ -208,7 +208,7 @@ public struct SSHCapabilityProcessAdapter: Sendable {
     let ownership = ProcessOwnership(signalObserver: signalObserver)
     return try await withTaskCancellationHandler {
       try Task.checkCancellation()
-      guard prepared.identity.role == .primary || prepared.identity.role == .filesystem else {
+      guard prepared.identity.role == .primary || prepared.identity.role == .filesystem || prepared.identity.role == .git else {
         throw SSHCapabilityStreamingProcessError.invalidRole
       }
       try prepared.authorization.consume()
@@ -231,7 +231,7 @@ public struct SSHCapabilityProcessAdapter: Sendable {
     _ invocation: SSHCapabilityStreamingProcessInvocation,
     ownership: ProcessOwnership
   ) throws -> SSHCapabilityStreamingProcess {
-    guard invocation.identity.role == .primary || invocation.identity.role == .filesystem else {
+    guard invocation.identity.role == .primary || invocation.identity.role == .filesystem || invocation.identity.role == .git else {
       throw SSHCapabilityStreamingProcessError.invalidRole
     }
     let spawned = try Self.spawn(
@@ -598,7 +598,7 @@ public struct SSHCapabilityProcessAdapter: Sendable {
 
 public enum SSHCapabilityProcessDeadline {
   static func streamingHandshake(for role: SSHCapabilityProcessRole) -> Duration {
-    precondition(role == .primary || role == .filesystem)
+    precondition(role == .primary || role == .filesystem || role == .git)
     return .seconds(10)
   }
 
@@ -607,7 +607,7 @@ public enum SSHCapabilityProcessDeadline {
     case .probe: .seconds(15)
     case .upload: .seconds(120)
     case .bootstrap: .seconds(20)
-    case .primary, .filesystem: .seconds(10)
+    case .primary, .filesystem, .git: .seconds(10)
     case .cleanup: .seconds(10)
     }
   }

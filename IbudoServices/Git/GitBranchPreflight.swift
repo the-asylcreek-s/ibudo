@@ -1,28 +1,6 @@
 import Foundation
 import IbudoCore
 
-public enum GitBranchMutationResult: Sendable, Equatable {
-  case refused(GitContractError)
-  case commandStarted(
-    GitCommandStartedDisposition,
-    refreshDomains: Set<GitOperationRefreshDomain>
-  )
-
-  public var commandStarted: Bool {
-    if case .commandStarted = self { return true }
-    return false
-  }
-
-  public var refreshDomains: Set<GitOperationRefreshDomain> {
-    switch self {
-    case .refused:
-      []
-    case .commandStarted(_, let refreshDomains):
-      refreshDomains
-    }
-  }
-}
-
 extension GitRepositoryMutationService {
   public func switchBranch(
     repoRoot: String,
@@ -170,7 +148,7 @@ extension GitRepositoryMutationService {
   ) async -> GitBranchMutationResult {
     let canonicalRoot: String
     do {
-      canonicalRoot = try GitBranchLivePreflight.validatedRoot(repoRoot)
+      canonicalRoot = try GitBranchLivePreflight.validatedRoot(repoRoot, endpoint: commandRunner.boundRepositoryID?.endpoint ?? .local)
     } catch let error as GitContractError {
       return .refused(error)
     } catch {
@@ -181,6 +159,7 @@ extension GitRepositoryMutationService {
       operationID: operationID,
       family: .branch,
       repoRoot: canonicalRoot,
+      repositoryID: commandRunner.repositoryID(forRoot: canonicalRoot),
       requestID: requestID,
       retrySuitability: .notRetryable
     )
@@ -205,32 +184,45 @@ extension GitRepositoryMutationService {
           repositoryID: repositoryID,
           intent: intent
         )
+        var commandStarted = false
         for arguments in commands {
           guard await authorization() else {
-            throw GitBranchLivePreflight.refusal(
+            let error = GitBranchLivePreflight.refusal(
               repoRoot: context.request.repoRoot,
               code: "git_branch_authorization_stale",
-              message: "The authorized repository changed before Git could start."
-            )
+              message: "The authorized repository changed before Git could start.")
+            if commandStarted {
+              return GitOperationCompletion(
+                refreshDomains: [.branch, .status, .history], commandStartedDisposition: .failed(error),
+                commandStartObserved: true)
+            }
+            throw error
           }
           let result = await commandRunner.run(
             GitBranchCommandRequest.make(
+              commandRunner: commandRunner,
               repoRoot: context.request.repoRoot,
               arguments: arguments,
               timeout: timeout,
               requestID: requestID
             ))
-          if let error = try Self.branchCommandFailure(
-            result: result,
-            intent: intent,
-            arguments: arguments,
-            repoRoot: context.request.repoRoot,
-            diagnostics: diagnostics
-          ) {
+          let error: GitContractError?
+          do {
+            error = try Self.branchCommandFailure(
+              result: result, intent: intent, arguments: arguments,
+              repoRoot: context.request.repoRoot, diagnostics: diagnostics)
+          } catch let failure as GitContractError where commandStarted {
+            return GitOperationCompletion(
+              refreshDomains: [.branch, .status, .history], commandStartedDisposition: .failed(failure),
+              commandStartObserved: true)
+          }
+          if let error {
             return GitOperationCompletion(
               refreshDomains: [.branch, .status, .history],
-              commandStartedDisposition: .failed(error))
+              commandStartedDisposition: .failed(error),
+              commandStartObserved: commandStarted || result.didStart, outcomeUncertain: result.outcomeUncertain)
           }
+          commandStarted = commandStarted || result.didStart
         }
         return GitOperationCompletion(
           refreshDomains: [.branch, .status, .history],
@@ -243,6 +235,9 @@ extension GitRepositoryMutationService {
             code: "git_branch_command_not_started",
             message: "The branch command did not start."
           ))
+      }
+      if completion.outcomeUncertain, completion.commandStartObserved == false {
+        return .possiblyDispatched(disposition, refreshDomains: completion.refreshDomains)
       }
       return .commandStarted(disposition, refreshDomains: completion.refreshDomains)
     } catch let error as GitContractError {
@@ -264,7 +259,7 @@ extension GitRepositoryMutationService {
     repoRoot: String,
     diagnostics: GitDiagnostics?
   ) throws -> GitContractError? {
-    guard result.didStart else {
+    guard result.didStart || result.outcomeUncertain else {
       let error = GitBranchCommandErrorClassifier.error(
         result,
         intent: intent,
@@ -318,6 +313,7 @@ enum GitBranchMutationIntent: Sendable {
 
 private enum GitBranchCommandRequest {
   static func make(
+    commandRunner: any GitCommandRunning,
     repoRoot: String,
     arguments: [String],
     timeout: TimeInterval,
@@ -325,6 +321,7 @@ private enum GitBranchCommandRequest {
   ) -> GitCommandRequest {
     GitCommandRequest(
       repoRoot: repoRoot,
+      repositoryID: commandRunner.repositoryID(forRoot: repoRoot),
       arguments: arguments,
       environmentOverrides: [
         "GIT_NO_LAZY_FETCH": "1",
@@ -349,11 +346,11 @@ private struct GitBranchLivePreflight: Sendable {
   let requestID: GitRequestID
   let timeout: TimeInterval
 
-  static func validatedRoot(_ root: String) throws -> String {
+  static func validatedRoot(_ root: String, endpoint: GitRepositoryEndpoint) throws -> String {
     guard !root.isEmpty, (root as NSString).isAbsolutePath else {
       throw invalidRootError
     }
-    return GitRepositoryPath.canonicalRoot(root)
+    return GitRepositoryPath.normalizedRoot(root, endpoint: endpoint)
   }
 
   func commands(
@@ -400,7 +397,7 @@ private struct GitBranchLivePreflight: Sendable {
   }
 
   private func validateRepository(_ repositoryID: GitRepositoryID) async throws {
-    guard repositoryID.root == repoRoot else {
+    guard repositoryID == commandRunner.repositoryID(forRoot: repoRoot) else {
       throw Self.refusal(
         repoRoot: repoRoot,
         code: "git_branch_repository_mismatch",
@@ -417,7 +414,8 @@ private struct GitBranchLivePreflight: Sendable {
       )
     }
     let liveRoot = Self.lineTerminatedString(result.stdout)
-    guard Self.comparableRoot(liveRoot) == Self.comparableRoot(repoRoot) else {
+    guard GitRepositoryPath.normalizedRoot(liveRoot, endpoint: repositoryID.endpoint)
+      == GitRepositoryPath.normalizedRoot(repoRoot, endpoint: repositoryID.endpoint) else {
       throw Self.refusal(
         repoRoot: repoRoot,
         code: "git_branch_repository_changed",
@@ -585,7 +583,7 @@ private struct GitBranchLivePreflight: Sendable {
         message: "A symbolic remote branch cannot be checked out."
       )
     }
-    guard result.exitCode == 1, !result.timedOut, !result.cancelled else {
+    guard result.exitCode == 1, !result.outcomeUncertain, !result.timedOut, !result.cancelled else {
       throw Self.readError(
         result,
         repoRoot: repoRoot,
@@ -646,7 +644,7 @@ private struct GitBranchLivePreflight: Sendable {
       authoritativeResult = .accepted(
         emittedName: Self.lineTerminatedString(result.stdout)
       )
-    } else if result.didStart, result.exitCode != 127, !result.timedOut, !result.cancelled {
+    } else if result.didStart, result.exitCode != 127, !result.outcomeUncertain, !result.timedOut, !result.cancelled {
       authoritativeResult = .rejected
     } else {
       authoritativeResult = .failed
@@ -759,7 +757,7 @@ private struct GitBranchLivePreflight: Sendable {
     if result.succeeded {
       return Self.lineTerminatedString(result.stdout)
     }
-    if result.exitCode == 1, !result.timedOut, !result.cancelled {
+    if result.exitCode == 1, !result.outcomeUncertain, !result.timedOut, !result.cancelled {
       return nil
     }
     throw Self.readError(
@@ -775,7 +773,7 @@ private struct GitBranchLivePreflight: Sendable {
     guard let worktreePath = branch.checkedOutWorktreePath else {
       return
     }
-    guard GitRepositoryPath.canonicalRoot(worktreePath) == repoRoot else {
+    guard commandRunner.repositoryID(forRoot: worktreePath).root == repoRoot else {
       throw Self.refusal(
         repoRoot: repoRoot,
         code: "git_branch_other_worktree",
@@ -873,6 +871,7 @@ private struct GitBranchLivePreflight: Sendable {
   private func run(_ arguments: [String]) async -> GitCommandResult {
     await commandRunner.run(
       GitBranchCommandRequest.make(
+              commandRunner: commandRunner,
         repoRoot: repoRoot,
         arguments: arguments,
         timeout: timeout,
@@ -953,16 +952,8 @@ private struct GitBranchLivePreflight: Sendable {
     return value
   }
 
-  private static func comparableRoot(_ root: String) -> String {
-    let standardizedRoot = URL(fileURLWithPath: root).standardizedFileURL.path
-    if standardizedRoot == "/private/var" || standardizedRoot.hasPrefix("/private/var/") {
-      return String(standardizedRoot.dropFirst("/private".count))
-    }
-    return standardizedRoot
-  }
-
   private static func isMissingRef(_ result: GitCommandResult) -> Bool {
-    guard result.didStart, !result.timedOut, !result.cancelled else { return false }
+    guard result.didStart, !result.outcomeUncertain, !result.timedOut, !result.cancelled else { return false }
     return result.exitCode == 1
       || (result.exitCode == 128
         && result.stderrPreview.lowercased().contains("not a valid ref"))

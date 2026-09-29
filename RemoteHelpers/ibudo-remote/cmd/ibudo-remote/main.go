@@ -159,7 +159,7 @@ func run(arguments []string) error {
 		_, err = fmt.Fprint(os.Stdout, file)
 		return err
 	}
-	return errors.New("usage: ibudo-remote self-check --format json | ibudo-remote serve --stdio --transport primary|filesystem")
+	return errors.New("usage: ibudo-remote self-check --format json | ibudo-remote serve --stdio --transport primary|filesystem|git")
 }
 
 func executableDigest() (string, error) {

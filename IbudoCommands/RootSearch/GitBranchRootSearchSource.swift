@@ -16,7 +16,7 @@ public struct GitBranchRootSearchSource: Sendable {
         _, _ in .available
       }
   ) {
-    self.repositoryID = GitRepositoryID(root: repositoryID.root)
+    self.repositoryID = repositoryID
     self.branches = branches
     self.status = status
     self.availability = availability

@@ -218,11 +218,11 @@ public actor GitRefreshCoalescer {
     self.scheduler = scheduler
     self.materializedSlices =
       materializedSlices ?? { repositoryID in
-        await repositoryStore.materializedSlices(for: repositoryID.root)
+        await repositoryStore.materializedSlices(for: repositoryID)
       }
     self.invalidate =
       invalidate ?? { slices, repositoryID in
-        await repositoryStore.invalidate(slices: slices, repoRoot: repositoryID.root)
+        await repositoryStore.invalidate(slices: slices, repositoryID: repositoryID)
       }
     self.beforeAcquisition = beforeAcquisition
     self.allowsWatcherBranch = allowsWatcherBranch
@@ -251,7 +251,6 @@ public actor GitRefreshCoalescer {
     repositoryID: GitRepositoryID,
     operationID: GitOperationID
   ) {
-    let repositoryID = GitRepositoryID(root: repositoryID.root)
     var state = states[repositoryID] ?? RepositoryState()
     state.activeMutationIDs.insert(operationID)
     state.postMutationQuiet = false
@@ -268,7 +267,6 @@ public actor GitRefreshCoalescer {
     repositoryID: GitRepositoryID,
     operationID: GitOperationID
   ) async {
-    let repositoryID = GitRepositoryID(root: repositoryID.root)
     guard var state = states[repositoryID] else { return }
     state.activeMutationIDs.remove(operationID)
     states[repositoryID] = state

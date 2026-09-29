@@ -15,7 +15,7 @@ extension RuntimeLaunchBootstrapTests {
     let runtime = try makeRuntime(
       defaultTerminalCWD: repoRoot,
       gitRepositoryCacheLookup: { root in
-        root == repoRoot ? model : nil
+        root == GitRepositoryID(root: repoRoot) ? model : nil
       },
       gitRepositoryRefresh: { request in
         paletteBranchOutcome(request: request, model: model)
@@ -104,7 +104,7 @@ extension RuntimeLaunchBootstrapTests {
     let runtime = try makeRuntime(
       defaultTerminalCWD: repoRoot,
       gitRepositoryCacheLookup: { root in
-        root == repoRoot ? cachedModel : nil
+        root == GitRepositoryID(root: repoRoot) ? cachedModel : nil
       },
       gitRepositoryRefresh: { request in
         GitRepositoryRefreshOutcome(
@@ -200,7 +200,7 @@ extension RuntimeLaunchBootstrapTests {
     let runtime = try makeRuntime(
       defaultTerminalCWD: repoRoot,
       gitRepositoryCacheLookup: { root in
-        root == repoRoot ? initialModel : nil
+        root == GitRepositoryID(root: repoRoot) ? initialModel : nil
       },
       gitRepositoryRefresh: { request in
         paletteBranchOutcome(request: request, model: refreshModel.current())
@@ -256,8 +256,8 @@ extension RuntimeLaunchBootstrapTests {
     let firstRoot = canonicalPath(firstRepository)
     let secondRoot = canonicalPath(secondRepository)
     let models = [
-      firstRoot: try paletteBranchModel(repoRoot: firstRoot, branchName: "first-topic"),
-      secondRoot: try paletteBranchModel(repoRoot: secondRoot, branchName: "second-topic"),
+      GitRepositoryID(root: firstRoot): try paletteBranchModel(repoRoot: firstRoot, branchName: "first-topic"),
+      GitRepositoryID(root: secondRoot): try paletteBranchModel(repoRoot: secondRoot, branchName: "second-topic"),
     ]
     let runtime = try makeRuntime(
       defaultTerminalCWD: firstRoot,
@@ -265,7 +265,7 @@ extension RuntimeLaunchBootstrapTests {
       gitRepositoryRefresh: { request in
         paletteBranchOutcome(
           request: request,
-          model: models[GitRepositoryPath.canonicalRoot(request.repoRoot)]
+          model: models[GitRepositoryID(root: request.repoRoot)]
         )
       }
     )

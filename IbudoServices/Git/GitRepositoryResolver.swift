@@ -38,11 +38,13 @@ public struct GitRepositoryResolution: Sendable, Equatable {
   public static func resolved(
     root: String,
     originalPath: String? = nil,
-    pathKind: GitRepositoryResolvedPathKind? = nil
+    pathKind: GitRepositoryResolvedPathKind? = nil,
+    endpoint: GitRepositoryEndpoint = .local
   ) -> GitRepositoryResolution {
-    let canonicalRoot = GitRepositoryPath.canonicalRoot(root)
+    let identity = GitRepositoryID(root: root, endpoint: endpoint)
+    let canonicalRoot = identity.root
     return GitRepositoryResolution(
-      repositoryID: GitRepositoryID(root: canonicalRoot),
+      repositoryID: identity,
       repoRoot: canonicalRoot,
       originalPath: originalPath,
       pathKind: pathKind,

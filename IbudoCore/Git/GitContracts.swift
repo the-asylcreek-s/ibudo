@@ -1,19 +1,5 @@
 import Foundation
 
-public enum GitRepositoryPath {
-  public static func canonicalRoot(_ repoRoot: String) -> String {
-    URL(fileURLWithPath: repoRoot).resolvingSymlinksInPath().standardizedFileURL.path
-  }
-}
-
-public struct GitRepositoryID: Sendable, Codable, Equatable, Hashable {
-  public let root: String
-
-  public init(root: String) {
-    self.root = GitRepositoryPath.canonicalRoot(root)
-  }
-}
-
 public struct GitRequestID: Sendable, Codable, Equatable, Hashable {
   public let rawValue: String
 
@@ -172,6 +158,7 @@ public enum GitErrorCode: String, Sendable, Codable, CaseIterable {
 }
 
 public struct GitRefreshRequest: Sendable, Codable, Equatable {
+  public let repositoryID: GitRepositoryID
   public let repoRoot: String
   public let requestID: GitRequestID
   public let refreshGeneration: Int
@@ -184,6 +171,7 @@ public struct GitRefreshRequest: Sendable, Codable, Equatable {
 
   public init(
     repoRoot: String,
+    repositoryID: GitRepositoryID? = nil,
     requestID: GitRequestID,
     refreshGeneration: Int,
     operationID: GitOperationID? = nil,
@@ -193,7 +181,8 @@ public struct GitRefreshRequest: Sendable, Codable, Equatable {
     panelMode: String? = nil,
     diffSource: String? = nil
   ) {
-    self.repoRoot = GitRepositoryPath.canonicalRoot(repoRoot)
+    self.repositoryID = repositoryID ?? GitRepositoryID(root: repoRoot)
+    self.repoRoot = self.repositoryID.root
     self.requestID = requestID
     self.refreshGeneration = refreshGeneration
     self.operationID = operationID
@@ -202,6 +191,26 @@ public struct GitRefreshRequest: Sendable, Codable, Equatable {
     self.paneContentID = paneContentID
     self.panelMode = panelMode
     self.diffSource = diffSource
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case repoRoot, repositoryID, requestID, refreshGeneration, operationID, workspaceID, workspaceTabID, paneContentID, panelMode, diffSource
+  }
+
+  public init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(
+      repoRoot: try values.decode(String.self, forKey: .repoRoot),
+      repositoryID: try values.decodeIfPresent(GitRepositoryID.self, forKey: .repositoryID),
+      requestID: try values.decode(GitRequestID.self, forKey: .requestID),
+      refreshGeneration: try values.decode(Int.self, forKey: .refreshGeneration),
+      operationID: try values.decodeIfPresent(GitOperationID.self, forKey: .operationID),
+      workspaceID: try values.decodeIfPresent(WorkspaceID.self, forKey: .workspaceID),
+      workspaceTabID: try values.decodeIfPresent(WorkspaceTabID.self, forKey: .workspaceTabID),
+      paneContentID: try values.decodeIfPresent(PaneContentID.self, forKey: .paneContentID),
+      panelMode: try values.decodeIfPresent(String.self, forKey: .panelMode),
+      diffSource: try values.decodeIfPresent(String.self, forKey: .diffSource)
+    )
   }
 }
 
@@ -443,6 +452,7 @@ public struct GitPendingOperation: Sendable, Codable, Equatable {
   public let id: GitOperationID
   public let family: GitOperationFamily
   public let requestID: GitRequestID?
+  public let repositoryID: GitRepositoryID?
   public let repoRoot: String?
   public let startedAt: Date?
   public let retrySuitability: GitRetrySuitability
@@ -452,15 +462,34 @@ public struct GitPendingOperation: Sendable, Codable, Equatable {
     family: GitOperationFamily,
     requestID: GitRequestID? = nil,
     repoRoot: String? = nil,
+    repositoryID: GitRepositoryID? = nil,
     startedAt: Date? = nil,
     retrySuitability: GitRetrySuitability = .retryable
   ) {
     self.id = id
     self.family = family
     self.requestID = requestID
-    self.repoRoot = repoRoot.map(GitRepositoryPath.canonicalRoot)
+    self.repositoryID = repositoryID ?? repoRoot.map { GitRepositoryID(root: $0) }
+    self.repoRoot = self.repositoryID?.root
     self.startedAt = startedAt
     self.retrySuitability = retrySuitability
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id, family, requestID, repoRoot, repositoryID, startedAt, retrySuitability
+  }
+
+  public init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(
+      id: try values.decode(GitOperationID.self, forKey: .id),
+      family: try values.decode(GitOperationFamily.self, forKey: .family),
+      requestID: try values.decodeIfPresent(GitRequestID.self, forKey: .requestID),
+      repoRoot: try values.decodeIfPresent(String.self, forKey: .repoRoot),
+      repositoryID: try values.decodeIfPresent(GitRepositoryID.self, forKey: .repositoryID),
+      startedAt: try values.decodeIfPresent(Date.self, forKey: .startedAt),
+      retrySuitability: try values.decode(GitRetrySuitability.self, forKey: .retrySuitability)
+    )
   }
 }
 

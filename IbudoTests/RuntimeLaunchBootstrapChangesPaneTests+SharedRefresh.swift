@@ -4,6 +4,30 @@ import XCTest
 
 @MainActor
 extension RuntimeLaunchBootstrapChangesPaneTests {
+  func testUncertainFileActionReportsFailureAndRefreshes() async throws {
+    let harness = ChangesPaneRuntimeHarness()
+    harness.mutationCompletion = GitOperationCompletion(
+      refreshDomains: [.status],
+      commandStartedDisposition: .failed(GitErrorClassifier.uncertainOutcome(repoRoot: "/captured/repo", family: .stage)),
+      commandStartObserved: false, outcomeUncertain: true)
+    let model = harness.makeModel(repoRoot: "/captured/repo")
+    defer { model.cancel(); harness.cancelAll() }
+    model.load()
+    await harness.waitForAcquisitionCount(1)
+    let snapshot = harness.snapshot(generation: 1, paths: ["One.swift"], includeStageAction: true)
+    harness.completeNext(with: snapshot)
+    await harness.waitUntil { model.presentationState == .ready }
+    let actionID = try XCTUnwrap(snapshot.document.fileRail?.rows.first?.stageActionID)
+    XCTAssertTrue(model.invokeFileAction(actionID))
+    await harness.waitForMutation()
+    harness.completeMutation()
+    await harness.waitForAcquisitionCount(2)
+    await harness.waitUntil { harness.fileActionFailureCount == 1 }
+    XCTAssertEqual(model.inlineFailure?.diagnosticCode, "git_outcome_uncertain")
+    XCTAssertTrue(harness.diagnostics.contains { $0.phase == .fileAction && $0.result == .failed })
+    XCTAssertFalse(harness.diagnostics.contains { $0.phase == .fileAction && $0.result == .succeeded })
+  }
+
   func testFileActionMarksPendingAndRefreshesAfterSuccess() async throws {
     let harness = ChangesPaneRuntimeHarness()
     let model = harness.makeModel(repoRoot: "/captured/repo")

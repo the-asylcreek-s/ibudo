@@ -42,6 +42,7 @@ extension GitFocusedRepoRuntimeStore {
       }
       if preflight.requiresConfirmation, let confirmationID = preflight.confirmationID {
         issuedStashConfirmations[confirmationID.rawValue] = GitFocusedRepoIssuedStashConfirmation(
+          service: service,
           action: request.action,
           target: target
         )
