@@ -285,8 +285,8 @@ public struct LocalToolIntegrationInstaller: Sendable {
   }
 }
 
-private struct LocalToolIntegrationTreeSnapshot: Equatable {
-  private struct Entry: Equatable {
+struct LocalToolIntegrationTreeSnapshot: Equatable {
+  struct Entry: Equatable {
     enum Kind: Equatable {
       case directory
       case file
@@ -298,7 +298,7 @@ private struct LocalToolIntegrationTreeSnapshot: Equatable {
     let executable: Bool
   }
 
-  private let entries: [Entry]
+  let entries: [Entry]
 
   init(rootURL: URL, fileManager: FileManager = .default) throws {
     guard try Self.itemType(at: rootURL, fileManager: fileManager) == .typeDirectory else {

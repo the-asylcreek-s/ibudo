@@ -61,17 +61,29 @@ channel is available.
 
 ## Remote SSH tools
 
-Configure the same canonical plugins on the remote host. Enable the SSH shell
-integration in the remote shell startup file, then open a fresh Ibudo SSH pane:
+Each managed SSH connection installs or refreshes the bundled canonical plugins on
+the remote host before starting remote services:
 
-```sh
-[ -r "$HOME/.ibudo/shell-integration/ibudo.zsh" ] &&
-  . "$HOME/.ibudo/shell-integration/ibudo.zsh"
+```text
+~/.ibudo/integrations/ibudo.nvim
+~/.ibudo/integrations/ibudo-tmux
 ```
 
-For Bash, use `ibudo.bash` in the appropriate interactive startup file.
-The SSH server must also accept `IBUDO_REMOTE_CWD_CHANNEL` through its `AcceptEnv`
-configuration. The SSH profile's Remote Cwd Setup Guide covers this prerequisite.
+These paths are the same on Linux and macOS and contain no version component.
+Both Ibudo and IbudoDebug use these canonical remote paths. The connecting app's
+bundled files determine their contents; local release/debug isolation is unchanged.
+The helper compares file contents and executable permissions, reuses matching trees,
+and replaces changed trees while removing stale files. Concurrent installations
+are serialized, and an interrupted replacement is recovered on the next attempt.
+
+Configure Neovim and tmux once using the release-path examples above. Ibudo deploys
+the files but does not edit tool configuration or reload running tools. Start a new
+tool or explicitly reload its configuration after an update. A reconnect also
+retries a failed installation. Plugin installation failures appear in SSH startup
+details and do not prevent the terminal or remote file services from working.
+
+Managed SSH sessions activate shell integration through their session launcher.
+They do not require manual shell startup sourcing or SSH `AcceptEnv` changes.
 
 Run ordinary `tmux` and `nvim`. The tmux plugin starts remote context publication
 from its existing hooks. The Neovim plugin selects the remote bridge automatically;

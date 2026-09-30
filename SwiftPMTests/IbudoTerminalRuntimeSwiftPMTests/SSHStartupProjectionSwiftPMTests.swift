@@ -117,6 +117,39 @@ struct SSHStartupProjectionSwiftPMTests {
     #expect(traces.count == countBeforeStaleCallback)
   }
 
+  @Test func shellReuseAndToolResultsAreReportedIndependently() throws {
+    let registry = TerminalRuntimeRegistry(
+      adapter: CWDRecordingTerminalAdapter(),
+      sshRemoteCapabilityRuntime: CWDRecordingCapabilityRuntime())
+    let request = try request()
+    _ = registry.prepareSSHTerminal(request)
+    registry.updateSSHStartupDiagnostic(
+      SSHRemoteCapabilityDiagnosticEvent(
+        operation: .bootstrapHelper, role: .bootstrap, state: .bootstrapping, result: .succeeded),
+      for: request.paneContentID)
+    #expect(registry.sshStartupProgress(for: request.paneContentID)?.completedStages.isEmpty == true)
+    registry.updateSSHStartupDiagnostic(
+      SSHRemoteCapabilityDiagnosticEvent(
+        operation: .installShellIntegration, role: nil, state: .bootstrapping, result: .reused),
+      for: request.paneContentID)
+    let shell = try #require(registry.sshStartupProgress(for: request.paneContentID))
+    #expect(shell.completedStages.contains(.installingIntegration))
+    #expect(shell.toolIntegrationStatus == nil)
+    for (result, status) in [
+      (SSHRemoteCapabilityDiagnosticResult.started, SSHToolIntegrationStatus.installing),
+      (.succeeded, .installed), (.reused, .reused), (.failed, .failed), (.cancelled, .failed),
+    ] {
+      registry.updateSSHStartupDiagnostic(
+        SSHRemoteCapabilityDiagnosticEvent(
+          operation: .installToolIntegrations, role: .bootstrap, state: .bootstrapping, result: result),
+        for: request.paneContentID)
+      let progress = try #require(registry.sshStartupProgress(for: request.paneContentID))
+      #expect(progress.toolIntegrationStatus == status)
+      #expect(progress.completedStages == shell.completedStages)
+      #expect(progress.isRunning)
+    }
+  }
+
   @Test func elapsedTimeIsBounded() {
     let now = Date()
     let progress = SSHStartupProgress(

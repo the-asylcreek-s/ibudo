@@ -17,6 +17,7 @@ import (
 	"ibudo-remote/internal/remotecwd"
 	"ibudo-remote/internal/remotetool"
 	"ibudo-remote/internal/server"
+	"ibudo-remote/internal/toolintegration"
 )
 
 func main() {
@@ -53,6 +54,20 @@ func run(arguments []string) error {
 	}
 	if len(arguments) == 4 && arguments[0] == "serve" && arguments[1] == "--stdio" && arguments[2] == "--transport" {
 		return server.Serve(os.Stdout, os.Stdin, server.Options{Transport: protocol.Transport(arguments[3]), Platform: platform, BuildDigest: digest})
+	}
+	if len(arguments) == 1 && arguments[0] == "internal-install-tool-integrations" {
+		home, err := remotecwd.UserHome()
+		if err != nil {
+			return errors.New("tool integrations unavailable")
+		}
+		result, err := toolintegration.Install(os.Stdin, home)
+		if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintln(os.Stdout, result); err != nil {
+			return errors.New("tool integrations unavailable")
+		}
+		return nil
 	}
 	if len(arguments) == 1 && arguments[0] == "internal-render-shell-integration" {
 		script, err := remotecwd.RenderFromStdin(os.Stdin)

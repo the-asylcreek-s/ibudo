@@ -143,6 +143,13 @@ commands. Explicit app actions still route through the action dispatcher.
 
 - The remote host uses the same canonical tmux and Neovim plugins as local sessions.
 - The SSH bridge deploys a verified, content-addressed `ibudo-remote` helper.
+- Each managed SSH bootstrap also deploys the app's bundled canonical plugins to
+  `~/.ibudo/integrations/ibudo.nvim` and `~/.ibudo/integrations/ibudo-tmux` on Linux
+  and macOS. Both app channels use these stable remote paths. Matching contents
+  are reused; changed trees are replaced under an installation lock with recovery
+  for interrupted replacement. The configured paths never include a version.
+- Plugin deployment is best effort, with startup details reporting failure. It
+  does not reload running tools or make terminal availability depend on plugins.
 - Remote user configuration is not edited automatically.
 - tmux may bootstrap the integration into an active server through its existing
   hook/script mechanism without mutating `.tmux.conf`.
