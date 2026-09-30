@@ -6,6 +6,20 @@ public protocol SSHRemoteFilesRuntimeManaging: Sendable {
     target: TerminalContextTarget, request: SSHRemoteFilesRequest,
     processGeneration: SSHProcessGeneration, launchIdentity: SSHPaneLaunchIdentity
   ) async throws -> SSHRemoteFilesResponse
+  func readCapturedRemoteFiles(
+    target: TerminalContextTarget, request: SSHRemoteFilesRequest, root: String,
+    processGeneration: SSHProcessGeneration, launchIdentity: SSHPaneLaunchIdentity
+  ) async throws -> SSHRemoteFilesResponse
+
+}
+
+extension SSHRemoteFilesRuntimeManaging {
+  public func readCapturedRemoteFiles(
+    target: TerminalContextTarget, request: SSHRemoteFilesRequest, root: String,
+    processGeneration: SSHProcessGeneration, launchIdentity: SSHPaneLaunchIdentity
+  ) async throws -> SSHRemoteFilesResponse {
+    throw SSHRemoteFilesError.unavailable
+  }
 }
 
 extension SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteFilesRuntimeManaging {
@@ -19,6 +33,16 @@ extension SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteFilesRuntimeManaging {
       target: target, request: request,
       processGeneration: processGeneration, launchIdentity: launchIdentity)
   }
+  public func readCapturedRemoteFiles(
+    target: TerminalContextTarget, request: SSHRemoteFilesRequest, root: String,
+    processGeneration: SSHProcessGeneration, launchIdentity: SSHPaneLaunchIdentity
+  ) async throws -> SSHRemoteFilesResponse {
+    let store = try remoteFilesStore(
+      target: target, processGeneration: processGeneration, launchIdentity: launchIdentity)
+    return try await store.readRemoteFiles(target: target, request: request,
+      processGeneration: processGeneration, launchIdentity: launchIdentity, capturedRoot: root)
+  }
+
 }
 
 enum SSHRemoteFilesContextValidation {
@@ -81,11 +105,11 @@ extension SSHRemoteCapabilityStore {
     target: TerminalContextTarget, request: SSHRemoteFilesRequest,
     processGeneration expectedProcess: SSHProcessGeneration,
     launchIdentity expectedIdentity: SSHPaneLaunchIdentity,
-    deadline: Duration = .seconds(30)
+    capturedRoot: String? = nil, deadline: Duration = .seconds(30)
   ) async throws -> SSHRemoteFilesResponse {
     let contextRevision = remoteFilesContextRevision
     func validate(afterRequest: Bool, acceptingFailure: Bool = false) throws {
-      guard remoteFilesContextRevision == contextRevision else {
+      guard capturedRoot != nil || remoteFilesContextRevision == contextRevision else {
         throw SSHRemoteFilesError.staleContext
       }
       guard !generation.isEnded, generation == target.remoteConnectionGeneration,
@@ -96,8 +120,12 @@ extension SSHRemoteCapabilityStore {
       guard snapshot.state == .ready else {
         throw afterRequest ? SSHRemoteFilesError.helperFailure : .unavailable
       }
-      guard snapshot.sessionID == target.remoteCapabilitySessionID,
-        SSHRemoteFilesContextValidation.accepts(
+      guard snapshot.sessionID == target.remoteCapabilitySessionID else { throw SSHRemoteFilesError.staleContext }
+      if let capturedRoot {
+        guard SSHRemoteFilesRequest.pathsEqual(capturedRoot, request.root) else { throw SSHRemoteFilesError.staleContext }
+        return
+      }
+      guard SSHRemoteFilesContextValidation.accepts(
           target: target, root: request.root, processGeneration: processGeneration,
           launchIdentity: expectedIdentity, cwd: remoteCWDSnapshot,
           tools: remoteToolBridge?.snapshot)

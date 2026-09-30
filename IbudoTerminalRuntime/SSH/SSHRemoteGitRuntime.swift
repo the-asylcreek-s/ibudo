@@ -10,18 +10,19 @@ extension SSHRemoteCapabilityStore: GitRemoteTransporting {
     try validateGit(receipt, revision: revision)
     let (transport, channelRevision) = try await gitConnection()
     try validateGit(receipt, revision: revision)
-    guard request.method != .discover || request.cwd == receipt.terminalTarget.path else {
+    guard request.method != .discover || request.cwd == (receipt.repositoryRoot ?? receipt.terminalTarget.path) else {
       throw GitRemoteTransportError.staleContext
     }
     guard gitChannelRevision == channelRevision else { throw GitRemoteTransportError.staleContext }
     var request = request
     if request.method != .discover {
+      if let root = receipt.repositoryRoot, root != request.root { throw GitRemoteTransportError.invalidRepository }
       guard let token = request.repository, let binding = gitRepositories[token],
-        binding.binding.root == request.root, binding.receipt == receipt
+        binding.binding.root == request.root, binding.receipt.hasSameConnection(as: receipt)
       else { throw GitRemoteTransportError.invalidRepository }
       if binding.channelRevision != channelRevision {
         var discovery = GitRemoteRequest(method: .discover)
-        discovery.cwd = receipt.terminalTarget.path
+        discovery.cwd = receipt.repositoryRoot ?? receipt.terminalTarget.path
         let response = try await performGit(discovery, receipt: receipt, input: Data(), onStart: {})
         guard response.result.exitCode == 0,
           response.result.repositories?.contains(where: { $0.token == token }) == true,
@@ -51,9 +52,11 @@ extension SSHRemoteCapabilityStore: GitRemoteTransporting {
     var result = response.result
     result.repositories = result.repositories?.map { binding in
       let token = gitRepositories.first {
-        $0.value.binding.root == binding.root && $0.value.receipt == receipt
+        $0.value.binding.root == binding.root && $0.value.receipt.hasSameConnection(as: receipt)
       }?.key ?? UUID().uuidString
-      gitRepositories[token] = (binding, receipt, channelRevision)
+      let boundReceipt = GitRemoteExecutionReceipt(endpoint: receipt.endpoint,
+        terminalTarget: receipt.terminalTarget, repositoryRoot: binding.root)!
+      gitRepositories[token] = (binding, boundReceipt, channelRevision)
       return GitRemoteRepositoryBinding(root: binding.root, token: token)
     }
     return GitRemoteResponse(result: result, stdout: response.stdout, stderr: response.stderr)
@@ -84,12 +87,15 @@ extension SSHRemoteCapabilityStore: GitRemoteTransporting {
   }
 
   private func validateGit(_ receipt: GitRemoteExecutionReceipt, revision: UInt64) throws {
-    guard case .ssh(let identity) = receipt.endpoint, let path = receipt.terminalTarget.path,
+    guard case .ssh(let identity) = receipt.endpoint,
       identity == launchIdentity, snapshot.state == .ready, !generation.isEnded,
-      remoteFilesContextRevision == revision,
       receipt.terminalTarget.paneContentID == paneContentID,
       receipt.terminalTarget.remoteConnectionGeneration == generation,
-      receipt.terminalTarget.remoteCapabilitySessionID == snapshot.sessionID,
+      receipt.terminalTarget.remoteCapabilitySessionID == snapshot.sessionID
+    else { throw GitRemoteTransportError.staleContext }
+    // Bound repositories outlive the shell directory used to discover them.
+    if receipt.repositoryRoot != nil { return }
+    guard let path = receipt.terminalTarget.path, remoteFilesContextRevision == revision,
       SSHRemoteFilesContextValidation.accepts(
         target: receipt.terminalTarget, root: path, processGeneration: processGeneration,
         launchIdentity: identity, cwd: remoteCWDSnapshot, tools: remoteToolBridge?.snapshot)
@@ -121,7 +127,7 @@ extension TerminalRuntimeRegistry {
     context: ResolvedTerminalContextSnapshot
   ) throws -> (GitRemoteExecutionReceipt, any GitRemoteTransporting, @MainActor () -> Bool) {
     let target = context.contextTarget
-    let source = try captureRemotePreviewSource(target: target)
+    let source = try captureRemoteResourceSource(target: target, root: target.path ?? "/")
     guard let binding = sshRemoteCWDBindings[target.paneContentID],
       let receipt = GitRemoteExecutionReceipt(endpoint: .ssh(binding.launchIdentity), terminalTarget: target),
       let coordinator = sshRemoteCapabilityRuntime as? SSHRemoteCapabilityRuntimeCoordinator

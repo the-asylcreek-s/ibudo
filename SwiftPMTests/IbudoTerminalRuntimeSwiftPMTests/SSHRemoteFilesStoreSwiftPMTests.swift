@@ -65,6 +65,30 @@ import Testing
     await fixture.store.end()
   }
 
+  @Test(arguments: [false, true])
+  func savedRootSurvivesDirectoryChangesButNotEndedSession(endSession: Bool) async throws {
+    let fixture = try await Fixture()
+    let request = try SSHRemoteFilesRequest(method: .stat, root: "/saved", path: "/saved/file")
+    let task = Task {
+      try await fixture.store.readRemoteFiles(target: fixture.target, request: request,
+        processGeneration: fixture.process, launchIdentity: fixture.identity, capturedRoot: "/saved")
+    }
+    while await fixture.io.requestIDs.isEmpty { await Task.yield() }
+    try await fixture.store.installFilesToolForTesting(target: fixture.target, registrationGeneration: 2)
+    if endSession {
+      await fixture.store.end()
+      await #expect(throws: SSHRemoteFilesError.staleContext) { try await task.value }
+    } else {
+      let id = try #require(await fixture.io.requestIDs.first)
+      let frame = RemoteCapabilityFrame(protocolVersion: 1, channel: .filesystem,
+        requestID: .init(rawValue: id), sequence: 1, messageKind: .response,
+        payload: Data("{\"kind\":\"file\",\"size\":2}".utf8))
+      await fixture.io.enqueue(try JSONEncoder().encode(frame) + Data([10]))
+      #expect(try await task.value == .stat(.init(kind: .file, size: 2)))
+      await fixture.store.end()
+    }
+  }
+
   @Test func deadlineAndCancellationUseTypedResults() async throws {
     let fixture = try await Fixture()
     await #expect(throws: SSHRemoteFilesError.deadline) {

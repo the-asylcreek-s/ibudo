@@ -297,6 +297,39 @@ import Testing
     await #expect(throws: SSHRemoteFilesError.staleContext) { try await task.value }
   }
 
+  @Test(arguments: ["cwd", "process", "connection", "profile", "focus"])
+  func savedResourceReadIgnoresCWDButRejectsConnectionAndFocusChanges(change: String) async throws {
+    let fixture = try Fixture()
+    let focus = PreviewFocus()
+    let source = try fixture.registry.captureRemoteResourceSource(target: fixture.target, root: "/saved")
+    let request = try SSHRemoteFilesRequest(method: .stat, root: "/saved", path: "/saved/file")
+    let task = Task {
+      try await fixture.registry.readCapturedRemotePreview(target: fixture.target, request: request,
+        authorization: .init(previewPaneContentID: "preview", sourceLaunchIdentity: fixture.authorization(focus: focus).sourceLaunchIdentity,
+          sourceIdentity: source, focusRevision: focus.revision,
+          currentFocusRevision: { _ in focus.revision }))
+    }
+    await fixture.runtime.waitForRequest()
+    let pane = fixture.target.paneContentID
+    switch change {
+    case "cwd": fixture.installTool(cwd: "/unrelated")
+    case "process": _ = fixture.registry.sshProcessLifecycleStore.beginGeneration(for: pane)
+    case "connection": fixture.registry.sshRemoteCapabilityGenerations[pane] = .init()
+    case "profile":
+      let binding = try #require(fixture.registry.sshRemoteCWDBindings[pane])
+      fixture.registry.sshRemoteCWDBindings[pane] = .init(processGeneration: binding.processGeneration,
+        channel: binding.channel, launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "other"), capabilityEnvironment: [:])
+    default: focus.revision += 1
+    }
+    await fixture.runtime.finish(fails: false)
+    if change == "cwd" {
+      #expect(try await task.value == .list([]))
+      #expect(fixture.registry.isCurrentRemotePreviewSource(source))
+    } else {
+      await #expect(throws: SSHRemoteFilesError.staleContext) { try await task.value }
+    }
+  }
+
   @Test func selectedFilesRejectUnselectedOwnerBeforeDispatch() async throws {
     let fixture = try Fixture()
     let source = try fixture.registry.captureRemotePreviewSource(target: fixture.target)
@@ -433,6 +466,13 @@ private actor FilesRuntime: SSHRemoteCapabilityRuntimeManaging, SSHRemoteFilesRu
   ) async throws -> SSHRemoteFilesResponse {
     requests += 1
     return try await withCheckedThrowingContinuation { continuation = $0 }
+  }
+  func readCapturedRemoteFiles(
+    target: TerminalContextTarget, request: SSHRemoteFilesRequest, root: String,
+    processGeneration: SSHProcessGeneration, launchIdentity: SSHPaneLaunchIdentity
+  ) async throws -> SSHRemoteFilesResponse {
+    try await readRemoteFiles(target: target, request: request,
+      processGeneration: processGeneration, launchIdentity: launchIdentity)
   }
   func waitForRequest() async { while continuation == nil { await Task.yield() } }
   func finish(error: SSHRemoteFilesError) {

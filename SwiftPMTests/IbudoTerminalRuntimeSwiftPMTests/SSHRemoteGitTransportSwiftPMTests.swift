@@ -168,6 +168,68 @@ import Testing
     await store.end()
   }
 
+  @Test func capturedRepositorySurvivesCWDChangeAndChannelRenewal() async throws {
+    let fixture = TransportFixture()
+    let primaryIO = ScriptedTransportIO(role: .primary, pid: 1101, automaticHandshakeDigest: fixture.digest)
+    let filesIO = ScriptedTransportIO(role: .filesystem, pid: 1102, automaticHandshakeDigest: fixture.digest)
+    let profile = try SSHProfileEditableDraft(displayName: "test", address: "test.invalid")
+      .makeProfile(createdAt: .distantPast, updatedAt: .distantPast)
+    let identity = try SSHPaneLaunchIdentity(profile: profile)
+    let store = SSHRemoteCapabilityStore(
+      paneContentID: fixture.paneContentID, generation: fixture.generation, launchIdentity: identity,
+      primary: fixture.transport(.primary, io: primaryIO), filesystem: fixture.transport(.filesystem, io: filesIO),
+      sessionIdentifier: { "git-session" })
+    try await store.start()
+    let session = RemoteToolSessionAddress(
+      remoteCapabilitySessionID: "git-session", paneContentID: fixture.paneContentID.rawValue,
+      connectionGeneration: "tools")
+    let address = RemoteToolContextAddress(session: session, toolKind: .nvim, toolInstanceID: "editor", toolGeneration: 1)
+    let target = TerminalContextTarget(
+      locality: .remote, paneContentID: fixture.paneContentID, cwdSource: .nvimPlugin, path: "/project",
+      remoteConnectionGeneration: fixture.generation, remoteCapabilitySessionID: "git-session",
+      remoteSession: session, remoteTool: address, registrationGeneration: 1, localToolInstanceID: nil)
+    let receipt = try #require(GitRemoteExecutionReceipt(endpoint: .ssh(identity), terminalTarget: target))
+    let io = GitWireIO(mode: .echo)
+    let recoveredIO = GitWireIO(mode: .echo, token: "renewed")
+    let channels = [io, recoveredIO] + (2..<7).map { GitWireIO(mode: .echo, token: "renewed-\($0)") }
+    let starts = StartCounter()
+    try await store.installGitFixture(target: target) {
+      starts.record()
+      let transport = SSHRemoteGitTransport(
+        paneContentID: fixture.paneContentID, generation: fixture.generation,
+        platform: .linuxAMD64, buildDigest: fixture.digest, io: channels[starts.count - 1])
+      try await transport.start()
+      return transport
+    }
+    #expect(starts.count == 0)
+    var discover = GitRemoteRequest(method: .discover)
+    discover.cwd = "/project"
+    let response = try await store.performGit(discover, receipt: receipt, input: Data(), onStart: {})
+    let binding = try #require(response.result.repositories?.first)
+    let captured = try #require(GitRemoteExecutionReceipt(endpoint: receipt.endpoint,
+      terminalTarget: receipt.terminalTarget, repositoryRoot: "/project"))
+    await store.clearGitFixtureContext()
+    var command = GitRemoteRequest(method: .run)
+    command.repository = binding.token
+    command.root = "/project"
+    _ = try await store.performGit(command, receipt: captured, input: Data(), onStart: {})
+    await store.closeGitFixtureChannel()
+    _ = try await store.performGit(command, receipt: captured, input: Data(), onStart: {})
+    #expect(await recoveredIO.discoveryPaths == ["/project"])
+    await #expect(throws: GitRemoteTransportError.staleContext) {
+      try await store.performGit(discover, receipt: receipt, input: Data(), onStart: {})
+    }
+    var wrongRoot = discover
+    wrongRoot.cwd = "/other"
+    await #expect(throws: GitRemoteTransportError.staleContext) {
+      try await store.performGit(wrongRoot, receipt: captured, input: Data(), onStart: {})
+    }
+    await store.end()
+    await #expect(throws: GitRemoteTransportError.staleContext) {
+      try await store.performGit(command, receipt: captured, input: Data(), onStart: {})
+    }
+  }
+
   private func makeTransport(
     _ io: GitWireIO, generation: SSHCapabilityConnectionGeneration = .init()
   ) -> SSHRemoteGitTransport {
@@ -199,6 +261,7 @@ private actor GitWireIO: SSHRemoteHelperStreamingHandle {
   private var expectedInput = 0
   private(set) var maximumFrameSize = 0
   private(set) var requestCount = 0
+  private(set) var discoveryPaths: [String] = []
 
   init(mode: Mode, token: String = "verified") { self.mode = mode; self.token = token }
 
@@ -225,6 +288,7 @@ private actor GitWireIO: SSHRemoteHelperStreamingHandle {
       let decoded = try JSONDecoder().decode(GitRemoteRequest.self, from: frame.payload)
       expectedInput = decoded.inputBytes ?? 0
       if decoded.method == .discover {
+        discoveryPaths.append(decoded.cwd ?? "")
         try emit(.response, sequence: 1, payload: Data(
           #"{"repositories":[{"root":"/project","token":"\#(token)"}],"exitCode":0,"didStart":false,"timedOut":false,"cancelled":false,"stdoutTruncated":false,"stderrTruncated":false}"#.utf8))
         return

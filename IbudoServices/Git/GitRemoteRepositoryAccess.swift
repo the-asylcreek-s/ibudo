@@ -16,6 +16,21 @@ public actor GitRemoteRepositoryDiscoveryBackend: GitRepositoryDiscoveryBackend 
     return repositories.first { $0.root == repositoryID.root }
   }
 
+  public func bindCapturedRepository(_ repositoryID: GitRepositoryID, requestID: GitRequestID) async throws
+    -> GitRemoteRepositoryBinding?
+  {
+    guard repositoryID.endpoint == receipt.endpoint,
+      let captured = GitRemoteExecutionReceipt(endpoint: receipt.endpoint,
+        terminalTarget: receipt.terminalTarget, repositoryRoot: repositoryID.root)
+    else { throw GitRemoteTransportError.staleContext }
+    var request = GitRemoteRequest(method: .discover)
+    request.cwd = repositoryID.root
+    request.correlationID = requestID.rawValue
+    let response = try await transport.performGit(request, receipt: captured, input: Data(), onStart: {})
+    guard response.result.exitCode == 0 else { throw GitRemoteTransportError.unavailable }
+    return response.result.repositories?.first { $0.root == repositoryID.root }
+  }
+
   public func verifiedRepositories(
     in context: GitRepositoryDiscoveryContext, requestID: GitRequestID
   ) async throws -> [GitRepositoryID]? {
