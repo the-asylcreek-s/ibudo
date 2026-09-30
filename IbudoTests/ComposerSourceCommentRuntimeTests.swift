@@ -19,7 +19,7 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
     XCTAssertEqual(addResult, .updated)
     let added = try XCTUnwrap(fixture.comments.first)
     XCTAssertEqual(added.commentText, "explain this")
-    XCTAssertEqual(added.location, fixture.location)
+    XCTAssertEqual(added.location, .local(fixture.location))
     XCTAssertEqual(added.lineRange, try ComposerSourceLineRange(startLine: 1, endLine: 2))
     XCTAssertEqual(added.selectedText, "first\nsecond")
 

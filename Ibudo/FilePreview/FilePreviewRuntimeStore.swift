@@ -1,5 +1,6 @@
 import Foundation
 import IbudoCore
+import IbudoCommands
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import Observation
@@ -20,6 +21,8 @@ struct FilePreviewRuntimeContextUpdate: Equatable, Sendable {
 @Observable
 final class FilePreviewRuntimeStore {
   private var models: [PaneContentID: FilePreviewRuntimeModel] = [:]
+  @ObservationIgnored var openCapturedComment:
+    (@MainActor @Sendable (FilePreviewLocation, ActionContextSnapshot) -> FilePreviewActionResult)?
   @ObservationIgnored var remoteRuntime: RemoteFilePreviewRuntime?
   @ObservationIgnored var recoveryContextUpdateHandler:
     @MainActor (FilePreviewRuntimeContextUpdate, FilePreviewLocation) -> Bool = { _, _ in false }
@@ -59,7 +62,10 @@ final class FilePreviewRuntimeStore {
     let remoteLocations = Set(
       workspaces.flatMap { $0.tabs }.flatMap { $0.paneContents }
         .compactMap { $0.filePreviewContext?.location.remote })
-    remoteRuntime?.retainLocations(remoteLocations)
+    let commentLocations = Set(workspaces.flatMap { $0.tabs }.flatMap {
+      $0.composerState.composerDraft.sourceComments.compactMap { $0.location.remote }
+    })
+    remoteRuntime?.retainLocations(remoteLocations.union(commentLocations))
     var modelsToLoad: [FilePreviewRuntimeModel] = []
 
     for workspace in workspaces {

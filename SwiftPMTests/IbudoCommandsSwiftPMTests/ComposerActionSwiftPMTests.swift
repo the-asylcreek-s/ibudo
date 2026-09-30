@@ -1,5 +1,6 @@
+import Foundation
 import IbudoCommands
-import IbudoCore
+@testable import IbudoCore
 import Testing
 
 struct ComposerActionSwiftPMTests {
@@ -191,6 +192,35 @@ struct ComposerActionSwiftPMTests {
       "Comments:\n- /repo/Sources/App.swift:L7-L9\n  explain this"
     )
     expectEqual(recorder.submissions.first?.submittedDraft, draft)
+  }
+
+  @Test
+  func mixedRemoteSendUsesSnapshotAndRetainsItWhenDeliveryFails() throws {
+    let launch = try SSHPaneLaunchIdentity(profile: SSHProfile(displayName: "Remote", address: "remote.test", createdAt: .distantPast, updatedAt: .distantPast))
+    let location = try RemoteFileLocation(sourcePaneContentID: "ssh", launchIdentity: launch,
+      rootPath: "/repo", path: "/repo/Remote.swift")
+    let target = TerminalContextTarget(locality: .remote, paneContentID: "ssh", cwdSource: .sshRemote,
+      path: "/repo", remoteConnectionGeneration: .init(), remoteCapabilitySessionID: "private-session",
+      remoteSession: nil, remoteTool: nil, registrationGeneration: nil, localToolInstanceID: nil)
+    let remote = try ComposerSourceComment(id: .init("remote"), location: .remote(location),
+      lineRange: .init(startLine: 1, endLine: 1), selectedText: "private source", commentText: "Remote note",
+      remoteTarget: target)
+    for comments in [[remote], [Self.comment(), remote]] {
+      let recorder = Recorder()
+      let draft = ComposerDraft(bodyText: "Review", sourceComments: comments)
+      recorder.state = Self.state(draft: draft)
+      recorder.deliveryResult = .unavailable(.terminalPasteNotRunning)
+      let handlers = Self.handlers(recorder)
+      _ = handlers.send(ActionRequest(id: "composer.send"), Self.context, .none)
+      expectEqual(recorder.state?.draft, draft)
+      expectTrue(recorder.clearedSubmissions.isEmpty)
+      expectEqual(recorder.submissions.last?.renderedText, draft.renderableText)
+      recorder.deliveryResult = .delivered
+      _ = handlers.send(ActionRequest(id: "composer.send"), Self.context, .none)
+      expectEqual(recorder.submissions.last?.submittedDraft, draft)
+      expectEqual(recorder.state?.draft, ComposerDraft())
+      expectTrue(!draft.renderableText.contains("private-session"))
+    }
   }
 
   @Test

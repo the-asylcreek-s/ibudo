@@ -365,6 +365,10 @@ struct IbudoApp: App {
           return result
         }
       )
+      workspaceTabActionContextProjection?.composerCommentSourceIsAvailable = { comment, tabID in
+        initializedRuntime.composerCommentSourceIsAvailable(comment, tabID: tabID)
+      }
+      workspaceTabActionContextProjection?.refresh()
       runtime = initializedRuntime
       let gitBranchInputModalCoordinator = installGitBranchInputModal(
         runtime: initializedRuntime,

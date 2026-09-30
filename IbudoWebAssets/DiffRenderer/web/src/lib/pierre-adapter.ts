@@ -76,6 +76,18 @@ const canRetainCollapsedItem = (current: PierreFile, next: PierreFile) =>
 	current.stats.additions === next.stats.additions &&
 	current.stats.deletions === next.stats.deletions;
 
+const samePresentedFile = (current: PierreFile, next: PierreFile) => {
+	if ((current.loadState && !current.isRevalidating) || (next.loadState && !next.isRevalidating))
+		return false;
+	const currentContent = { ...current };
+	const nextContent = { ...next };
+	delete currentContent.loadState;
+	delete currentContent.isRevalidating;
+	delete nextContent.loadState;
+	delete nextContent.isRevalidating;
+	return JSON.stringify(currentContent) === JSON.stringify(nextContent);
+};
+
 export interface PoolConfiguration {
 	workerFactory: () => Worker;
 	poolSize: number;
@@ -612,7 +624,8 @@ export class PierreRendererAdapter {
 				const previousFile = previousFiles[index];
 				if (!previousFile) continue;
 				if (JSON.stringify(file) === JSON.stringify(previousFile)) continue;
-				if (canRetainCollapsedItem(previousFile, file)) continue;
+				if (canRetainCollapsedItem(previousFile, file) || samePresentedFile(previousFile, file))
+					continue;
 				const item = this.item(file);
 				if (this.view?.updateItem?.(item) !== true) return false;
 			}

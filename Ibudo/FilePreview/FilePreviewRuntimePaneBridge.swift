@@ -154,6 +154,10 @@ struct FilePreviewRuntimePaneBridge: View {
         ),
       composerProjection: composerProjection(request.workspaceTabID),
       sourceCommentActions: sourceCommentActions,
+      remoteCommentTarget: request.paneContent.filePreviewContext?.location.remote.flatMap {
+        runtimeStore.remoteRuntime?.commentTarget(for: $0)
+      },
+      previewRequestID: runtimeStore.model(for: request.paneContentID)?.currentRequestID,
       dispatch: dispatch
     )
   }

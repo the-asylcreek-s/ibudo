@@ -215,18 +215,21 @@ public struct GitRepositoryRefreshOutcome: Sendable, Equatable {
   public let model: GitRepositoryStoreModel?
   public let error: GitContractError?
   public let executionReceipt: GitRemoteExecutionReceipt?
+  public let successfulSlices: Set<GitRepositoryRefreshSlice>
 
   public init(
     request: GitRefreshRequest,
     snapshot: GitRepositorySnapshot?,
     model: GitRepositoryStoreModel?,
     error: GitContractError?,
-    executionReceipt: GitRemoteExecutionReceipt? = nil
+    executionReceipt: GitRemoteExecutionReceipt? = nil,
+    successfulSlices: Set<GitRepositoryRefreshSlice> = []
   ) {
     self.request = request
     self.snapshot = snapshot
     self.model = model
     self.error = error
     self.executionReceipt = executionReceipt
+    self.successfulSlices = successfulSlices
   }
 }

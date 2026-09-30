@@ -484,7 +484,9 @@ extension IbudoRuntime {
   }
 
   func reconcileGitFocusedRepoRuntime() async {
+    diffRuntimeCoordinator.reconcileCommentSources()
     await terminalToolRuntimeCoordinator.preparePanelContext()
+    diffRuntimeCoordinator.reconcileCommentSources()
     await gitRuntimeCoordinator.reconcileFocusedRepoRuntime(
       context: currentActionContextSnapshot()
     )

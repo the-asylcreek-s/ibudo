@@ -12,7 +12,7 @@ extension ChangesPaneRuntimeDependencies {
       return bindExecution(paneID, context)
     }
     guard initialBundle != nil || context.repositoryID.endpoint != .local else { return self }
-    return usingExecution(for: paneID, context: context, resolve: resolve, bindRefresh: { operationID, receipt in
+    return usingExecution(for: paneID, context: context, commentBundle: initialBundle, resolve: resolve, bindRefresh: { operationID, receipt in
       let captured = if let operationID { operationExecution?(operationID) }
         else { bindExecution(paneID, context) }
       let binding = ChangesPaneRefreshExecution {
@@ -20,21 +20,29 @@ extension ChangesPaneRuntimeDependencies {
         if operationID != nil { return captured }
         return await resolve()
       }
-      return usingExecution(for: paneID, context: context, resolve: { await binding.resolve() })
+      return usingExecution(for: paneID, context: context, commentBundle: captured, resolve: { await binding.resolve() })
     })
   }
 
   @MainActor
   private func usingExecution(
     for paneID: PaneContentID, context: ChangesPaneContext,
+    commentBundle: GitRepositoryServiceBundle?,
     resolve: @escaping @MainActor @Sendable () async -> GitRepositoryServiceBundle?,
     bindRefresh: (@MainActor @Sendable (GitOperationID?, GitRemoteExecutionReceipt?) -> Self)? = nil
   ) -> Self {
+    let commentSource = ChangesPaneCommentExecution(bundle: commentBundle)
     let failureRecorder: RecordFileActionFailure
     if context.repositoryID.endpoint == .local { failureRecorder = recordFileActionFailure }
     else { failureRecorder = {} }
     return Self(
       fileOperationBoundary: fileOperationBoundary, recordRemoteFileMutation: recordRemoteFileMutation,
+      commentTarget: { commentSource.bundle?.receipt?.terminalTarget },
+      commentSourceIsCurrent: {
+        guard context.repositoryID.endpoint != .local else { return true }
+        guard let bundle = commentSource.bundle else { return false }
+        return executionIsCurrent(bundle)
+      },
       bindRefreshExecution: bindRefresh,
       refreshStatus: { root, operationID in
         guard let bundle = await resolve(), await executionIsCurrent(bundle), bundle.repositoryID == context.repositoryID else { throw GitRemoteTransportError.staleContext }
@@ -48,12 +56,14 @@ extension ChangesPaneRuntimeDependencies {
         guard let bundle = await resolve(), await executionIsCurrent(bundle) else { throw GitRemoteTransportError.staleContext }
         let result = try await bundle.changesDiff.acquireMetadata(request)
         guard await executionIsCurrent(bundle) else { throw GitRemoteTransportError.staleContext }
+        await commentSource.capture(bundle)
         return result
       },
       acquireCapturedDiff: { request in
         guard let bundle = await resolve(), await executionIsCurrent(bundle) else { throw GitRemoteTransportError.staleContext }
         let result = try await bundle.capturedDiff.acquire(request)
         guard await executionIsCurrent(bundle) else { throw GitRemoteTransportError.staleContext }
+        await commentSource.capture(bundle)
         return result
       },
       validateCapturedContext: { request in
@@ -107,4 +117,11 @@ private final class ChangesPaneRefreshExecution {
     self.task = task
     return await task.value
   }
+}
+
+@MainActor
+private final class ChangesPaneCommentExecution {
+  var bundle: GitRepositoryServiceBundle?
+  init(bundle: GitRepositoryServiceBundle?) { self.bundle = bundle }
+  func capture(_ bundle: GitRepositoryServiceBundle) { self.bundle = bundle }
 }

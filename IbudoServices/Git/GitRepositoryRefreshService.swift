@@ -91,6 +91,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     let orderedSlices = GitRepositoryRefreshSlice.allCases.filter(slices.contains)
     var latestOutcome: GitRepositoryRefreshOutcome?
     var firstFailure: GitRepositoryRefreshOutcome?
+    var successfulSlices: Set<GitRepositoryRefreshSlice> = []
 
     for slice in orderedSlices {
       let sliceSet: Set<GitRepositoryRefreshSlice> = [slice]
@@ -119,7 +120,12 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
         slices: sliceSet,
         ownershipLease: ownershipLease
       )
-      let outcome = await resolvingSupersededRefresh(completedOutcome, slice: slice)
+      let resolved = await resolvingSupersededRefresh(completedOutcome, slice: slice)
+      if resolved.error == nil { successfulSlices.insert(slice) }
+      let outcome = GitRepositoryRefreshOutcome(
+        request: resolved.request, snapshot: resolved.snapshot, model: resolved.model,
+        error: resolved.error, executionReceipt: resolved.executionReceipt,
+        successfulSlices: successfulSlices)
       latestOutcome = outcome
       if outcome.error != nil, firstFailure == nil {
         firstFailure = outcome
@@ -134,7 +140,8 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
         request: firstFailure.request,
         snapshot: model.currentSnapshot,
         model: model,
-        error: firstFailure.error
+        error: firstFailure.error,
+        successfulSlices: successfulSlices
       )
     }
     if let latestOutcome {

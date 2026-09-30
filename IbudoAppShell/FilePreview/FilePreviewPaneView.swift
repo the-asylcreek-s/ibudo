@@ -114,10 +114,14 @@ public struct FilePreviewPaneView: View {
   private let nativeSessionProvider: (PaneContentID) -> FilePreviewNativeSession
   private let dispatchRequest: (ActionRequest) -> ActionDispatchResult
   private let composerProjection: WorkspaceTabComposerProjection?
+  private let previewRequestID: String?
+  private let remoteCommentTarget: TerminalContextTarget?
   private let sourceCommentActions: FilePreviewSourceCommentActions
   @State private var wrapsTextLines = false
   @State private var textPresentationMode = FilePreviewTextPresentationMode.source
   @State private var sourceCommentsPresentation: FilePreviewSourceCommentsPresentation?
+  @State private var sourceCommentsRequestID: String?
+  @State private var sourceCommentsTarget: TerminalContextTarget?
   @State private var sourceCommentsAnchorY: CGFloat?
   @State private var sourceFocusRequestNonce: UInt64 = 0
 
@@ -126,6 +130,8 @@ public struct FilePreviewPaneView: View {
     state: FilePreviewPaneState,
     composerProjection: WorkspaceTabComposerProjection? = nil,
     sourceCommentActions: FilePreviewSourceCommentActions = .unavailable,
+    remoteCommentTarget: TerminalContextTarget? = nil,
+    previewRequestID: String? = nil,
     textPresentationMode: FilePreviewTextPresentationMode = .source,
     wrapsTextLines: Bool = false,
     nativeSessionProvider: @escaping (PaneContentID) -> FilePreviewNativeSession = { _ in
@@ -137,6 +143,8 @@ public struct FilePreviewPaneView: View {
     self.state = state
     self.composerProjection = composerProjection
     self.sourceCommentActions = sourceCommentActions
+    self.remoteCommentTarget = remoteCommentTarget
+    self.previewRequestID = previewRequestID
     self._textPresentationMode = State(initialValue: textPresentationMode)
     self._wrapsTextLines = State(initialValue: wrapsTextLines)
     self.nativeSessionProvider = nativeSessionProvider
@@ -151,6 +159,12 @@ public struct FilePreviewPaneView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(Color.clear)
+    .onChange(of: previewRequestID) { _, _ in
+      closeSourceComments(restoreSourceFocus: false)
+    }
+    .onChange(of: remoteCommentTarget) { _, _ in
+      closeSourceComments(restoreSourceFocus: false)
+    }
     .onChange(of: sourceCommentIdentity) { _, _ in
       sourceCommentsPresentation = nil
       sourceCommentsAnchorY = nil
@@ -309,6 +323,8 @@ public struct FilePreviewPaneView: View {
         guard let location = eligibleSourceLocation,
           let selectedText = content.selectedText(in: selection.lineRange)
         else { return }
+        sourceCommentsTarget = remoteCommentTarget
+        sourceCommentsRequestID = previewRequestID
         sourceCommentsPresentation = .entry(
           location: location,
           entry: FilePreviewSourceCommentEntry(
@@ -328,6 +344,8 @@ public struct FilePreviewPaneView: View {
           return
         }
         guard let location = eligibleSourceLocation else { return }
+        sourceCommentsTarget = remoteCommentTarget
+        sourceCommentsRequestID = previewRequestID
         sourceCommentsPresentation = .management(
           location: location,
           logicalLine: logicalLine
@@ -348,8 +366,9 @@ public struct FilePreviewPaneView: View {
   private var sourceCommentsOverlay: some View {
     GeometryReader { geometry in
       if let currentLocation = eligibleSourceLocation,
-        let sourceCommentsPresentation,
-        sourceCommentsPresentation.location.matchesSameLocalFile(currentLocation)
+        let sourceCommentsPresentation, sourceCommentsTarget == remoteCommentTarget,
+        sourceCommentsRequestID == previewRequestID,
+        sourceCommentsPresentation.location.matchesSameFile(currentLocation)
       {
         Color.clear
           .frame(width: 1, height: 1)
@@ -364,6 +383,8 @@ public struct FilePreviewPaneView: View {
               workspaceTabID: request.workspaceTabID,
               paneContentID: request.paneContentID,
               presentation: sourceCommentsPresentation,
+              remoteTarget: sourceCommentsTarget,
+              previewRequestID: sourceCommentsRequestID,
               comments: comments(for: sourceCommentsPresentation),
               actions: sourceCommentActions,
               close: closeSourceComments
@@ -426,11 +447,12 @@ public struct FilePreviewPaneView: View {
     }
   }
 
-  private var eligibleSourceLocation: LocalFileLocation? {
+  private var eligibleSourceLocation: FilePreviewLocation? {
     guard textPresentationMode == .source,
       case .ready(.text) = state,
       request.kind == .filePreview,
-      let location = request.paneContent.filePreviewContext?.location.local
+      let location = request.paneContent.filePreviewContext?.location,
+      location.remote == nil || remoteCommentTarget != nil
     else {
       return nil
     }
@@ -444,7 +466,8 @@ public struct FilePreviewPaneView: View {
       return []
     }
     return composerProjection?.composerDraft.sourceComments.filter {
-      $0.diffSide == nil && $0.location.matchesSameLocalFile(location)
+      $0.diffSide == nil && $0.location.matchesSameFile(location)
+        && $0.remoteTarget == remoteCommentTarget
     } ?? []
   }
 

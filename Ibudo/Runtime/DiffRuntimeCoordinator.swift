@@ -454,6 +454,10 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     return model
   }
 
+  func reconcileCommentSources() {
+    for model in changesModels.values { model.reconcileCommentSourceAvailability() }
+  }
+
   func ownsCommentEditorKeyEquivalent(_ event: NSEvent) -> Bool {
     changesModels.values.contains { $0.ownsCommentEditorKeyEquivalent(event) }
   }
@@ -612,6 +616,7 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
       pendingCommentReveals.removeValue(forKey: paneID)
       pendingCapturedUserReadIntents.removeValue(forKey: paneID)
     }
+    reconcileCommentSources()
     await reconcileChangesDemands()
     await runtimeStore.reconcile(livePaneIDs: Set(livePaneIDs.map(\.rawValue)))
   }

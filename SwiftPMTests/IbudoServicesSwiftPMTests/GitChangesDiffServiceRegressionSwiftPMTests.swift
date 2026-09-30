@@ -136,6 +136,106 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
     #expect(snapshot.document.fileRail?.rows.map(\.path.value) == ["foo b/image.bin"])
   }
 
+  @Test
+  func fileAndLineIdentitySurviveRefreshAndNeighborReordering() async throws {
+    let repo = try RegressionGitRepository()
+    defer { try? repo.remove() }
+    let path = "dir/café notes.txt"
+    try repo.write(path, Data("old\n".utf8))
+    try repo.write("neighbor.txt", Data("before\n".utf8))
+    try repo.git(["add", "."])
+    try repo.git(["commit", "-m", "Add sources"])
+    try repo.write(path, Data("new\n".utf8))
+    try repo.write("neighbor.txt", Data("after\n".utf8))
+    let file = GitChangedFile(path: path, status: .modified, unstagedState: .modified)
+    let neighbor = GitChangedFile(
+      path: "neighbor.txt", status: .modified, unstagedState: .modified)
+    let first = request(
+      repo: repo, mode: .workingTree, status: .init(changedFiles: [file, neighbor]))
+    let refreshed = request(
+      repo: repo, mode: .workingTree, status: .init(changedFiles: [neighbor, file]),
+      generation: 2)
+    let firstMetadata = try await service.acquireMetadata(first)
+    let refreshedMetadata = try await service.acquireMetadata(refreshed)
+    let firstFile = try await service.acquireFile(
+      first, path: #require(RepositoryRelativePath(rawValue: path)))
+    let refreshedFile = try await service.acquireFile(
+      refreshed, path: #require(RepositoryRelativePath(rawValue: path)))
+
+    #expect(firstMetadata.document.files[0].fileID == refreshedMetadata.document.files[1].fileID)
+    #expect(firstFile.fileID == firstMetadata.document.files[0].fileID)
+    #expect(firstFile.fileID == refreshedFile.fileID)
+    #expect(firstFile.hunks == refreshedFile.hunks)
+    #expect(firstMetadata.document.files[0].fileID != firstMetadata.document.files[1].fileID)
+
+    let selected = try #require(firstFile.hunks?.first?.lines.first { $0.kind == .addition })
+    let anchor = DiffSelectionAnchor(
+      start: DiffLineAnchor(fileID: firstFile.fileID, lineID: selected.lineID, side: .new, offset: 0),
+      end: DiffLineAnchor(fileID: firstFile.fileID, lineID: selected.lineID, side: .new,
+        offset: selected.content.utf16.count))
+    let refreshedDocument = try await service.acquire(refreshed).document
+    #expect(firstFile.hunks == refreshedDocument.files.first { $0.fileID == firstFile.fileID }?.hunks)
+    #expect(ComposerDiffSelection.resolve(anchor, in: refreshedDocument, repoRoot: repo.root.path) != nil)
+
+    try repo.write(path, Data("changed again\n".utf8))
+    let changed = try await service.acquireFile(
+      refreshed, path: #require(RepositoryRelativePath(rawValue: path)))
+    let changedDocument = try await service.acquire(refreshed).document
+    #expect(ComposerDiffSelection.resolve(anchor, in: changedDocument, repoRoot: repo.root.path) == nil)
+    #expect(changed.fileID == firstFile.fileID)
+    #expect(changed.hunks?.first?.hunkID != firstFile.hunks?.first?.hunkID)
+    #expect(changed.hunks?.first?.lines.first?.lineID != firstFile.hunks?.first?.lines.first?.lineID)
+  }
+
+  @Test
+  func untrackedIdentitySurvivesRefreshAndStagedLaneRemainsDistinct() async throws {
+    let repo = try RegressionGitRepository()
+    defer { try? repo.remove() }
+    try repo.write("notes.txt", Data("original\n".utf8))
+    try repo.git(["add", "."])
+    try repo.git(["commit", "-m", "Add source"])
+    try repo.write("notes.txt", Data("staged\n".utf8))
+    try repo.git(["add", "."])
+    try repo.write("notes.txt", Data("working\n".utf8))
+    try repo.write("new:é.txt", Data("untracked\n".utf8))
+    let status = GitWorkingTreeSnapshot(changedFiles: [
+      GitChangedFile(path: "notes.txt", status: .modified,
+        stagedState: .modified, unstagedState: .modified),
+      GitChangedFile(path: "new:é.txt", status: .untracked, unstagedState: .untracked),
+    ])
+    let initial = try await service.acquire(request(repo: repo, mode: .workingTree, status: status))
+    let refreshed = try await service.acquire(
+      request(repo: repo, mode: .workingTree, status: status, generation: 2))
+    #expect(initial.document.files == refreshed.document.files)
+    let staged = try await service.acquire(request(repo: repo, mode: .staged, status: status))
+    #expect(staged.document.files.first?.fileID != initial.document.files.first?.fileID)
+  }
+
+  @Test
+  func renamedFileUsesDestinationIdentityAndRetainsOriginalPath() async throws {
+    let repo = try RegressionGitRepository()
+    defer { try? repo.remove() }
+    try repo.write("old.txt", Data("one\ntwo\nthree\nfour\nfive\n".utf8))
+    try repo.git(["add", "."])
+    try repo.git(["commit", "-m", "Add rename source"])
+    try repo.git(["mv", "old.txt", "renamed.txt"])
+    try repo.write("renamed.txt", Data("one\ntwo\nthree\nfour\nchanged\n".utf8))
+    try repo.git(["add", "."])
+    let status = GitWorkingTreeSnapshot(changedFiles: [
+      GitChangedFile(path: "renamed.txt", oldPath: "old.txt", status: .renamed,
+        stagedState: .renamed, bucket: .staged)
+    ])
+    let first = request(repo: repo, mode: .staged, status: status)
+    let refreshed = request(repo: repo, mode: .staged, status: status, generation: 2)
+    let metadata = try await service.acquireMetadata(first)
+    let loaded = try await service.acquireFile(
+      refreshed, path: #require(RepositoryRelativePath(rawValue: "renamed.txt")))
+    let original = try await service.acquire(first).document.files.first
+    #expect(loaded.fileID == metadata.document.files.first?.fileID)
+    #expect(loaded.oldDisplayPath == "old.txt")
+    #expect(loaded.hunks == original?.hunks)
+  }
+
   private var service: GitChangesDiffService {
     GitChangesDiffService(renderPolicy: Self.policy)
   }
@@ -143,11 +243,12 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
   private func request(
     repo: RegressionGitRepository,
     mode: GitChangesDiffSourceMode,
-    status: GitWorkingTreeSnapshot
+    status: GitWorkingTreeSnapshot,
+    generation: Int = 1
   ) -> GitChangesDiffRequest {
     GitChangesDiffRequest(
       repoRoot: repo.root.path, paneContentID: PaneContentID("pane"),
-      requestID: GitRequestID("request"), documentID: "document", generation: 1,
+      requestID: GitRequestID("request"), documentID: "document", generation: generation,
       sourceMode: mode, workingTree: status,
       statusIdentity: GitChangesStatusIdentity("status"))
   }

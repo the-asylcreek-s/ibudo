@@ -4,6 +4,48 @@ import XCTest
 
 @MainActor
 extension RuntimeLaunchBootstrapChangesPaneTests {
+  func testSharedRefreshAcceptsOnlySuccessfulWorkingTreeSliceDespiteBranchFailure() async throws {
+    for freshWorkingTree in [false, true] {
+      let harness = ChangesPaneRuntimeHarness()
+      let model = harness.makeModel(repoRoot: "/captured/repo", sharedRefresh: true)
+      defer { model.cancel(); harness.cancelAll() }
+      model.setSharedVisibility(true)
+      let demand = try XCTUnwrap(model.sharedRefreshDemand)
+      guard case .changesPane(let receipt) = demand.source else {
+        return XCTFail("Expected Changes receipt.")
+      }
+      let status = harness.statusSnapshot(repoRoot: "/captured/repo")
+      model.acceptSharedRefresh(
+        GitRepositoryRefreshOutcome(
+          request: GitRefreshRequest(
+            repoRoot: "/captured/repo", requestID: GitRequestID("branch-failure"),
+            refreshGeneration: 1),
+          snapshot: status,
+          model: GitRepositoryStoreModel(
+            repoRoot: "/captured/repo", currentSnapshot: status,
+            workingTreeRefresh: GitRepositorySliceRefreshState(
+              freshness: GitRepositoryStoreFreshness(lastKnownGoodUpdatedAt: Date()))),
+          error: GitContractError(
+            code: .commandFailed, repoRoot: "/captured/repo", operationFamily: .branch,
+            diagnosticCode: "git_branch_timeout", retrySuitability: .retryable,
+            message: "Branch refresh timed out."),
+          successfulSlices: freshWorkingTree ? [.workingTree] : []),
+        receipt: receipt, slices: [.branch, .workingTree], trigger: .watcher)
+
+      if freshWorkingTree {
+        XCTAssertNil(model.inlineFailure)
+        guard model.inlineFailure == nil else { continue }
+        await harness.waitForAcquisitionCount(1)
+        harness.completeNext(with: harness.snapshot(generation: model.generation, paths: ["One.swift"]))
+        await harness.waitUntil { model.presentationState == .ready }
+        XCTAssertNil(model.inlineFailure)
+      } else {
+        XCTAssertEqual(model.inlineFailure?.diagnosticCode, "git_branch_timeout")
+        XCTAssertTrue(harness.acquisitionRequests.isEmpty)
+      }
+    }
+  }
+
   func testUncertainFileActionReportsFailureAndRefreshes() async throws {
     let harness = ChangesPaneRuntimeHarness()
     harness.mutationCompletion = GitOperationCompletion(

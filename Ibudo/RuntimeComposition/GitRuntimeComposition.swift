@@ -539,7 +539,8 @@ enum GitRuntimeComposition {
         if let bundle = await executions.bundle(for: request) {
           let outcome = await executions.refresh(request, using: bundle)
           return GitRepositoryRefreshOutcome(request: outcome.request, snapshot: outcome.snapshot,
-            model: outcome.model, error: outcome.error, executionReceipt: bundle.receipt)
+            model: outcome.model, error: outcome.error, executionReceipt: bundle.receipt,
+            successfulSlices: outcome.successfulSlices)
         }
         if request.acquisition.repositoryID.endpoint != .local || request.effect.triggers.contains(.discovery) {
           return await executions.unavailableRefresh(for: request)

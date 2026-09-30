@@ -84,6 +84,7 @@ extension CommandRoutingLaunchBootstrap {
       surfaceRegistry: inputs.foundation.surfaceRegistry,
       runtimeStore: inputs.filesRuntime.previewTree.previewStore,
       workspaceTabStoreForContext: inputs.earlyHandlers.workspaceTabStore)
+    builderInputs.runtimeStore.openCapturedComment = makeFilePreviewCreationHandler(builderInputs)
     return { location, context in
       let location = RemoteFilePreviewSourceNames.resolve(
         location, readProfile: inputs.inputs.ssh.readProfile)
@@ -105,7 +106,11 @@ extension CommandRoutingLaunchBootstrap {
         builderInputs.resolvedWorkspaceStore().workspaces
           .flatMap { $0.tabStore.tabs }.flatMap { $0.paneContents }
           .compactMap { $0.filePreviewContext?.location.remote })
-      remoteRuntime.retainLocations(liveLocations)
+      let commentLocations = Set(builderInputs.resolvedWorkspaceStore().workspaces
+        .flatMap { $0.tabStore.tabs }.flatMap {
+          $0.composerState.composerDraft.sourceComments.compactMap { $0.location.remote }
+        })
+      remoteRuntime.retainLocations(liveLocations.union(commentLocations))
       do {
         try remoteRuntime.capture(location, target: target)
       } catch {

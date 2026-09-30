@@ -406,6 +406,36 @@ describe('renderer request lifecycle', () => {
 		expect(controller.snapshot.files).toHaveLength(0);
 	});
 
+	it('cancels a configured renderer before its first document and accepts its successor', () => {
+		const emitted: RendererEvent[] = [];
+		const controller = new RendererController((event) => emitted.push(event));
+		expect(controller.configure(fixtureRuntimeConfiguration())).toBe(true);
+		expect(emitted.at(-1)?.event).toBe('ready');
+		expect(
+			controller.receive(fixtureRequest('cancelRequest', null, 0, { requestID: 'stale-request' }))
+		).toBe(false);
+		expect(controller.receive(fixtureRequest('completeDocument', null, 0))).toBe(false);
+		expect(controller.receive(fixtureRequest('cancelRequest', null, 0))).toBe(true);
+		expect(controller.receive(fixtureRequest('cancelRequest', null, 1))).toBe(false);
+		expect(controller.receive(begin())).toBe(false);
+		expect(
+			controller.configure(
+				fixtureRuntimeConfiguration({
+					identity: {
+						requestID: 'request-2',
+						paneID: 'pane-1',
+						documentID: 'document-1',
+						generation: 1
+					}
+				})
+			)
+		).toBe(true);
+		expect(controller.receive(begin('current', { requestID: 'request-2' }, 1))).toBe(true);
+		expect(
+			controller.receive(fixtureRequest('completeDocument', null, 2, { requestID: 'request-2' }))
+		).toBe(true);
+	});
+
 	it('tombstones a cancelled request and permits one unseen same-generation successor', () => {
 		const emitted: unknown[] = [];
 		const controller = new RendererController((event) => emitted.push(event));
@@ -1203,4 +1233,40 @@ describe('retained file reload readiness', () => {
 		await new Promise((resolve) => setTimeout(resolve));
 		expect(loads()).toHaveLength(1);
 	});
+});
+
+it('preserves comment order while only one retained file finishes revalidation', () => {
+	const controller = new RendererController(() => undefined);
+	const comments = ['first', 'second'].map((fileID) => ({
+		commentID: fileID,
+		fileID,
+		side: 'new' as const,
+		startLine: 1,
+		endLine: 1,
+		commentText: fileID
+	}));
+	const pane = fixtureChangesPaneProjection({ comments });
+	controller.receive(
+		fixtureRequest(
+			'beginDocument',
+			{ documentMetadata: fixtureMetadata('current', { changesPane: pane }) },
+			0
+		)
+	);
+	controller.snapshot.files = comments.map((comment, index) => ({
+		...normalFixture(),
+		fileID: comment.fileID,
+		collapsed: false,
+		fallbackReason: null,
+		isRevalidating: index === 0,
+		loadState: index === 0 ? 'loading' : null
+	}));
+	controller.receive(
+		fixtureRequest(
+			'updateChangesPane',
+			{ changesPane: { ...pane, revision: 2, comments: [comments[1]] } },
+			1
+		)
+	);
+	expect(controller.snapshot.changesPane?.comments).toEqual(comments);
 });

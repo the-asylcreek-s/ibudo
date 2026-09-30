@@ -395,6 +395,7 @@ targets:
           - CommandRoutingLaunchBootstrapTests+Support.swift
           - CommandRoutingLaunchBootstrapTests+ViewMenu.swift
           - Commands/WorkspaceTabActionTests.swift
+          - ComposerRemoteCommentRuntimeTests.swift
           - ComposerSourceCommentRuntimeTests.swift
           - ComposerSourceCommentSummaryRuntimeTests.swift
           - ComposerSourceCommentRuntimeTestSupport.swift
@@ -731,6 +732,7 @@ targets:
       - IbudoTests/FileTreePanelViewTests+Search.swift
       - IbudoTests/ChipSearchFieldTests.swift
       - IbudoTests/GitHubCreatePullRequestKeyboardTests.swift
+      - IbudoTests/ComposerRemoteCommentRuntimeTests.swift
       - IbudoTests/ComposerSourceCommentRuntimeTests.swift
       - IbudoTests/ComposerSourceCommentSummaryRuntimeTests.swift
       - IbudoTests/ComposerSourceCommentRuntimeTestSupport.swift

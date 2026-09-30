@@ -205,18 +205,21 @@ public struct WorkspaceTabComposerProjection: Equatable, Sendable {
   public let workspaceTabID: WorkspaceTabID
   public let composerDraft: ComposerDraft
   public let presentation: ComposerPresentationState
+  public let unavailableSourceCommentIDs: Set<ComposerSourceCommentID>
   public let targetAvailability: ComposerTargetAvailability
 
   public init(
     workspaceTabID: WorkspaceTabID,
     composerDraft: ComposerDraft,
     presentation: ComposerPresentationState,
-    targetAvailability: ComposerTargetAvailability
+    targetAvailability: ComposerTargetAvailability,
+    unavailableSourceCommentIDs: Set<ComposerSourceCommentID> = []
   ) {
     self.workspaceTabID = workspaceTabID
     self.composerDraft = composerDraft
     self.presentation = presentation
     self.targetAvailability = targetAvailability
+    self.unavailableSourceCommentIDs = unavailableSourceCommentIDs
   }
 }
 
