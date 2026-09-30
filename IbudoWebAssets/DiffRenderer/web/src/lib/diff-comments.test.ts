@@ -38,6 +38,22 @@ const startEdit = (node: HTMLElement) => {
 };
 
 describe('inline diff comments', () => {
+	it('does not redraw unchanged comments when native property order changes', () => {
+		const { comments, changed } = setup();
+		comments.sync([saved]);
+		changed.mockClear();
+		comments.sync([
+			{
+				commentText: saved.commentText,
+				endLine: saved.endLine,
+				startLine: saved.startLine,
+				side: saved.side,
+				fileID: saved.fileID,
+				commentID: saved.commentID
+			}
+		]);
+		expect(changed).not.toHaveBeenCalled();
+	});
 	it('waits for native ack, keeps rejected text, then projects a saved anchored card', () => {
 		const { comments, emitted } = setup();
 		comments.open(anchor, range);

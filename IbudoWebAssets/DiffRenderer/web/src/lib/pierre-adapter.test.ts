@@ -58,6 +58,24 @@ const setup = (
 };
 
 describe('production Pierre adapter', () => {
+	it('retains an expanded item when native file and hunk property order changes', () => {
+		const { adapter, updateItem } = setup();
+		const first = { ...normalFixture(), collapsed: false };
+		adapter.append([first]);
+		const reorder = (value: unknown): unknown => {
+			if (Array.isArray(value)) return value.map(reorder);
+			if (value && typeof value === 'object')
+				return Object.fromEntries(
+					Object.entries(value)
+						.reverse()
+						.map(([key, child]) => [key, reorder(child)])
+				);
+			return value;
+		};
+		expect(adapter.update([reorder(first) as typeof first])).toBe(true);
+		expect(updateItem).not.toHaveBeenCalled();
+	});
+
 	it('feeds controlled selections back to Pierre without recursive notifications', () => {
 		const { adapter, options, view } = setup();
 		adapter.append([normalFixture()]);

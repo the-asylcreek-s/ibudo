@@ -4,6 +4,7 @@ import type {
 	DiffRendererIntent,
 	DiffSelectionAnchor
 } from './renderer';
+import { sameRendererValue } from './renderer-equality';
 
 export type CommentAnchor = Pick<DiffComment, 'fileID' | 'side' | 'startLine' | 'endLine'>;
 export type CommentAnnotation = { kind: 'comments'; key: string };
@@ -52,7 +53,7 @@ export class DiffComments {
 	) {}
 
 	sync(comments: readonly DiffComment[], result?: CommentMutationResult | null) {
-		const previous = JSON.stringify(this.comments);
+		const unchanged = sameRendererValue(this.comments, comments);
 		const affected = new Set([...this.comments, ...comments].map((comment) => comment.fileID));
 		this.comments = comments;
 		let acknowledged = false;
@@ -83,7 +84,7 @@ export class DiffComments {
 			this.pendingDeletes.delete(result.mutationID);
 			acknowledged = true;
 		}
-		if (previous !== JSON.stringify(comments) || acknowledged) this.refresh(affected);
+		if (!unchanged || acknowledged) this.refresh(affected);
 	}
 
 	private closeEditor(key: string, restoreFocus: boolean) {
