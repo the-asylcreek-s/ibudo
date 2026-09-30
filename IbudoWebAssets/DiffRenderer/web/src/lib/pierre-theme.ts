@@ -33,8 +33,11 @@ export const ibudoPierreUnsafeCSS = `
 export const ibudoCodeViewOptions = {
 	diffStyle: 'unified',
 	lineDiffType: 'none',
+	itemMetrics: {
+		diffHeaderHeight: 40
+	},
 	layout: {
-		gap: 4,
+		gap: 12,
 		paddingBottom: 32,
 		paddingTop: 8
 	},

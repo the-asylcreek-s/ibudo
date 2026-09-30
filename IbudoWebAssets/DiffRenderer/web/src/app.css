@@ -267,10 +267,6 @@ select {
 	border-radius: 6px;
 }
 
-.diff-host diffs-container:not(:last-child) {
-	margin-block-end: 0.5rem;
-}
-
 .highlight-fallback {
 	border: 1px solid var(--ibudo-diff-separator);
 	border-radius: 6px;

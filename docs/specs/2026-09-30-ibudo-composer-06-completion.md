@@ -1,6 +1,6 @@
 # Ibudo composer.06 verification
 
-Status: implementation, focused checks, and live comment refresh verification complete. Remaining Changes column layout movement is being investigated separately.
+Status: implementation, focused checks, live comment refresh verification, and Changes row layout follow-up complete.
 
 Scope: remote file-preview and remote Changes comments in the shared composer draft. The existing formatted Copy action is unchanged.
 
@@ -80,3 +80,23 @@ The acceptance capture contains 27 successful Git and Changes refreshes, includi
 The original path concern was resolved without a serialization change: both machines use the same absolute fixture directory, and read-only checks confirmed distinct local and remote contents.
 
 Follow-up evidence is in `.build/verification/composer-06-followup/`. The recording interval includes `git_branch_timeout` in both traces and the existing `git.refresh.automatic.failed` Activity event. No user comment-body matches appeared in the scanned interval. Earlier test logs remain under `.build/verification/composer-06/` and `.build/stable-diff-identity-*.log`.
+
+## Changes row layout follow-up, 2026-09-30
+
+Checkpoint: branch `feat/remote-comments-refresh-stability`, commit `6d13071` (`feat(composer): add remote file and changes comments`). The completion table contains only the evidence path in its final column.
+
+The Sol 6.1 tracing agent and live geometry capture isolated the remaining movement to incorrect renderer measurements. A single expanded file reserved 544 pixels for 540 pixels of content. Its header moved between y=65 and y=69 while the toolbar, outer viewport, and scroll offset stayed fixed. The custom header including its border is 40 pixels high; the renderer assumed 44. An additional CSS margin between files also sat outside the renderer's spacing calculation, accidentally cancelling the error with exactly two files.
+
+The renderer now uses the actual 40-pixel header height and owns the complete 12-pixel file gap. The external margin is removed. This preserves the visible spacing while making estimated and rendered heights agree.
+
+The native hosted regression uses real animation frames and checks the file header, code, comment editor, editor identity, and text across 20 refresh cycles (60 samples). It fails with the old bundle at 544 versus 540 pixels and passes with the corrected bundle. All 200 renderer tests pass; changed-file lint, formatting, bundle manifest verification, and repository file-length lint pass. An independent named reviewer found no shipping blockers.
+
+Evidence is stored under `.build/verification/changes-row-shift/`. The baseline capture includes 60 successful Git and Changes refresh cycles, zero failed traces, no new Activity entries, and no comment sentinel matches in 3,168 scanned traces and Activity.
+
+Live verification on `mini` confirmed zero refresh movement in 206 single-file samples: header y=65, comment y=173, reserved and rendered height 540 pixels. With both files expanded, another 204 samples kept the header at y=65 and comment at y=333, with both heights at 700 pixels. The saved editor retained its text, editing controls, and focus through automatic and explicit refresh. Intentional insertion and expansion of the second file were captured separately from the stable refresh samples.
+
+The acceptance interval was 13:42:30–13:44:22 UTC. Sanitized `live-fixed-*` evidence contains 24 successful Git and Changes refreshes, 48 renderer completions, zero failed traces, no new Activity entries, and zero comment sentinel matches across 1,377 scanned traces and Activity. The temporary geometry probe was removed. The disposable comment was deleted and the remote fixture index restored to its original two untracked files.
+
+A diagnostic launch hung while opening the restored terminal directory under Documents. Direct executable launch from the authorized shell recovered the app without changing permissions or application code. The debug app was rebuilt with normal signing after hosted testing.
+
+The final clean signed Debug build was relaunched, the existing remote Changes pane loaded both fixture files, and both diffs expanded successfully. Its renderer manifest matches the verified source bundle. The separate diagnostic product directory and duplicate verification bundles were removed.
