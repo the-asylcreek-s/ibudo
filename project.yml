@@ -446,6 +446,7 @@ targets:
           - FileWatchProductionSmokeTests.swift
           - GitRepositoryWatchProductionSmokeTests.swift
           - GitRepositoryExecutionRuntimeTests.swift
+          - GitRepositoryExecutionRecoveryTests.swift
           - GitRepositoryStatusRuntimeTests.swift
           - GitRefreshCoordinatorTests.swift
           - GitRefreshCoordinatorTests+QueuedBranch.swift
@@ -900,6 +901,7 @@ targets:
       - IbudoTests/DiffRendererTreesWebKitTests.swift
       - IbudoTests/GitRepositoryWatchProductionSmokeTests.swift
       - IbudoTests/GitRepositoryExecutionRuntimeTests.swift
+      - IbudoTests/GitRepositoryExecutionRecoveryTests.swift
       - IbudoTests/GitRepositoryStatusRuntimeTests.swift
       - IbudoTests/GitRefreshCoordinatorTests.swift
       - IbudoTests/GitRefreshCoordinatorTests+QueuedBranch.swift

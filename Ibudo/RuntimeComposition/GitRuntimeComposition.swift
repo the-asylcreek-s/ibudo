@@ -53,6 +53,30 @@ enum GitRuntimeComposition {
       return foundation.runtimeReference.runtime?.refreshedTerminalLikeContext(
         paneID: paneID, tabID: tabID)?.resolvedTerminalContext
     }
+    executions.remoteRecoveryContexts = { endpoint in
+      foundation.workspaceStore().workspaces.flatMap { workspace in
+        workspace.tabStore.tabs.flatMap { tab in
+          tab.paneContents.compactMap { pane in
+            guard let launch = pane.sshTerminalContext?.launchIdentity,
+              GitRepositoryEndpoint.ssh(launch) == endpoint else { return nil }
+            return foundation.runtimeReference.runtime?.refreshedTerminalLikeContext(
+              paneID: pane.id, tabID: tab.id)?.resolvedTerminalContext
+          }
+        }
+      }
+    }
+    executions.didRecoverCapturedSource = { paneID, _, sourcePaneID in
+      let span = foundation.traceRecorder.startSpan(name: "git.changes_pane.connection_recovered",
+        category: .asyncService, attributes: ["pane.id": .string(paneID.rawValue),
+          "source.pane.id": .string(sourcePaneID.rawValue)])
+      span.finish(status: .succeeded)
+      _ = try? foundation.activityEventStore.append(ActivityEventDraft(
+        category: .git, eventType: "git.changes_pane.connection_recovered", severity: .info, status: .succeeded,
+        summary: "Remote Changes connection recovered.", attentionState: .none,
+        context: ActivityEventContext(paneID: paneID, paneKind: .changes,
+          scopeType: .pane, scopeID: paneID.rawValue),
+        metadata: ["source_pane_id": .string(sourcePaneID.rawValue)]))
+    }
     let refreshService = GitRepositoryRefreshService(repositoryStore: repositoryStore)
     let mutationService =
       inputs.mutationService
@@ -198,10 +222,7 @@ enum GitRuntimeComposition {
     let bindChangesExecution: (@MainActor @Sendable (PaneContentID, ChangesPaneContext) -> GitRepositoryServiceBundle?)?
     if usesBoundExecution {
       bindChangesExecution = { paneID, context in
-        if let bundle = executions.capturedBundle(for: paneID) { return bundle }
-        guard let bundle = executions.captureSource(for: context) else { return nil }
-        executions.capture(bundle, paneID: paneID)
-        return bundle
+        executions.bindCapturedSource(for: context, paneID: paneID)
       }
     } else { bindChangesExecution = nil }
     let changesRuntimeDependencies = ChangesPaneRuntimeDependencies(

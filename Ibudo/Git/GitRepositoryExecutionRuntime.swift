@@ -35,7 +35,10 @@ final class GitRepositoryExecutionRuntime {
   private var selected: [WorkspaceTabID: GitRepositoryDiscoverySelection] = [:]
   private var focused: [WorkspaceTabID: GitRepositoryServiceBundle] = [:]
   private var captured: [PaneContentID: GitRepositoryServiceBundle] = [:]
+  private var capturedContexts: [PaneContentID: ChangesPaneContext] = [:]
+  var didRecoverCapturedSource: @MainActor (PaneContentID, GitRepositoryID, PaneContentID) -> Void = { _, _, _ in }
   var currentRemoteContext: @MainActor (PaneContentID) -> ResolvedTerminalContextSnapshot? = { _ in nil }
+  var remoteRecoveryContexts: @MainActor (GitRepositoryEndpoint) -> [ResolvedTerminalContextSnapshot] = { _ in [] }
   var contextGeneration: GitRemoteSyncService.ContextGeneration = { _ in nil }
   var executionContextMatches: GitRemoteSyncService.ExecutionContextMatches?
 
@@ -290,33 +293,57 @@ final class GitRepositoryExecutionRuntime {
     captured[paneID] = bundle
   }
 
+  func bindCapturedSource(for context: ChangesPaneContext, paneID: PaneContentID) -> GitRepositoryServiceBundle? {
+    capturedContexts[paneID] = context
+    if let bundle = captured[paneID] { return bundle }
+    guard let bundle = captureSource(for: context) else { return nil }
+    capture(bundle, paneID: paneID)
+    return bundle
+  }
+
   func resolveCapturedBundle(for paneID: PaneContentID) async -> GitRepositoryServiceBundle? {
-    guard let original = captured[paneID] else { return nil }
-    if isCurrent(original) { return original }
-    guard let receipt = original.receipt,
-      let context = currentRemoteContext(receipt.terminalTarget.paneContentID),
-      context.paneContentID == receipt.terminalTarget.paneContentID,
+    let original = captured[paneID]
+    if let original, isCurrent(original) { return original }
+    guard let repositoryID = original?.repositoryID ?? capturedContexts[paneID]?.repositoryID,
+      case .ssh = repositoryID.endpoint,
+      let sourcePaneID = original?.receipt?.terminalTarget.paneContentID
+        ?? capturedContexts[paneID]?.sourcePaneContentID else { return nil }
+    let originalContext = currentRemoteContext(sourcePaneID)
+    var candidates = remoteRecoveryContexts(repositoryID.endpoint).filter {
+      $0.paneContentID != sourcePaneID && $0.contextTarget.locality == .remote
+        && $0.contextTarget.remoteTool == nil && $0.cwdSource == .sshRemote
+    }
+    if let originalContext { candidates.insert(originalContext, at: 0) }
+    let sources = candidates.compactMap { context -> (ResolvedTerminalContextSnapshot, String, RemoteSource)? in
+      guard let (id, endpoint) = try? remoteSource(for: context), endpoint == repositoryID.endpoint,
+        let source = self.sources[context.paneContentID]?.1, source.isCurrent(),
+        context.contextTarget.path != nil else { return nil }
+      return (context, id, source)
+    }
+    let preferred = sources.filter { $0.0.paneContentID == sourcePaneID }
+    let eligible = preferred.isEmpty ? sources : preferred
+    guard eligible.count == 1, let (context, sourceID, source) = eligible.first,
       let path = context.contextTarget.path else { return nil }
     do {
-      let (sourceID, endpoint) = try remoteSource(for: context)
-      guard endpoint == original.repositoryID.endpoint,
-        let source = sources[context.paneContentID]?.1 else { return nil }
       let backend = GitRemoteRepositoryDiscoveryBackend(receipt: source.receipt, transport: source.transport)
-      let discoveryContext = GitRepositoryDiscoveryContext(path: path, endpoint: endpoint)
+      let discoveryContext = GitRepositoryDiscoveryContext(path: path, endpoint: repositoryID.endpoint)
       let discovery = try await GitRepositoryDiscoveryService(backend: backend).discover(
         in: discoveryContext,
-        selection: GitRepositoryDiscoverySelection(context: discoveryContext, repositoryID: original.repositoryID),
+        selection: GitRepositoryDiscoverySelection(context: discoveryContext, repositoryID: repositoryID),
         requestID: GitRequestID(UUID().uuidString))
-      guard discovery.repositories.contains(original.repositoryID),
-        let binding = await backend.binding(for: original.repositoryID), source.isCurrent(),
-        sources[context.paneContentID]?.0 == sourceID,
-        let current = captured[paneID] else { return nil }
-      if current !== original { return isCurrent(current) ? current : nil }
+      guard discovery.repositories.contains(repositoryID),
+        let binding = await backend.binding(for: repositoryID), source.isCurrent(),
+        self.sources[context.paneContentID]?.0 == sourceID else { return nil }
+      let current = captured[paneID]
+      if current !== original { return current.flatMap { isCurrent($0) ? $0 : nil } }
+      // Cold restore must still own its context when discovery finishes.
+      guard current != nil || capturedContexts[paneID]?.repositoryID == repositoryID else { return nil }
       let bundle = try GitRepositoryServiceBundle(
-        repositoryID: original.repositoryID, receipt: source.receipt, binding: binding, transport: source.transport,
+        repositoryID: repositoryID, receipt: source.receipt, binding: binding, transport: source.transport,
         repositoryStore: repositoryStore, operationQueue: operationQueue,
         contextGeneration: contextGeneration, executionContextMatches: executionContextMatches)
-      capture(bundle, paneID: paneID)
+      captured[paneID] = bundle
+      didRecoverCapturedSource(paneID, repositoryID, context.paneContentID)
       return bundle
     } catch { return nil }
   }
@@ -362,6 +389,7 @@ final class GitRepositoryExecutionRuntime {
     discoveryRequests = discoveryRequests.filter { tabs.contains($0.key) && panes.contains($0.value.paneID) }
     discoveries = discoveries.filter { tabs.contains($0.key) && panes.contains($0.value.target.sourcePaneContentID) }
     sources = sources.filter { panes.contains($0.key) }
+    capturedContexts = capturedContexts.filter { panes.contains($0.key) }
     captured = captured.filter {
       panes.contains($0.key) || $0.value.receipt.map { panes.contains($0.terminalTarget.paneContentID) } == true
     }
