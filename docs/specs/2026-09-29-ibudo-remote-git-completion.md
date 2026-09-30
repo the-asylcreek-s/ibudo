@@ -56,8 +56,11 @@ Picker selection reuses the latest verified discovery for that tab, validates
 the selected root, and publishes its matching execution bundle and cached status.
 Source changes, tab closure, reconnect, and superseding requests invalidate stale
 work. Ordinary CWD changes still require discovery. A failed Git channel can be
-replaced for a later independent request. Closing a captured pane's original
-source makes it unavailable, even if another same-host terminal remains open.
+replaced for a later independent request. After reconnect or session restore,
+Changes prefers its original source, then can recover through one live shell
+with the identical saved SSH launch identity and a verified matching repository.
+Ambiguous connections and different profiles remain unavailable; the captured
+repository and in-flight operation receipts never follow another source.
 Interrupted mutations are never replayed; uncertain outcomes require readback.
 
 ## Traces and Activity
@@ -66,6 +69,12 @@ Request and operation IDs correlate discovery, selection, command execution,
 refresh, reconciliation, and terminal outcomes. Remote Git/action diagnostics
 omit remote paths, host aliases, launch/session identities, credentials, commit
 messages, payloads, and raw stderr. Failure Activity is deduplicated.
+
+Successful Changes connection recovery emits
+`git.changes_pane.connection_recovered` in traces and Activity, with the Changes
+pane and replacement source pane IDs. IbudoDebug verification covered session
+restore and source closure followed by reconnect at the original directory;
+the existing pane recovered automatically in both cases.
 
 The final broad live audit inspected 5,549 Git/GitHub/action spans and found no
 protected remote values. Twelve tested mutation/network dispatches each produced
