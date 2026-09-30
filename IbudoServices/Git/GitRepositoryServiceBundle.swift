@@ -67,9 +67,10 @@ public final class GitRepositoryServiceBundle: Sendable {
     contextGeneration: @escaping GitRemoteSyncService.ContextGeneration,
     executionContextMatches: GitRemoteSyncService.ExecutionContextMatches? = nil
   ) throws {
-    guard repositoryID == GitRepositoryID(root: binding.root, endpoint: receipt.endpoint) else {
-      throw GitRemoteTransportError.invalidRepository
-    }
+    guard repositoryID == GitRepositoryID(root: binding.root, endpoint: receipt.endpoint),
+      let receipt = GitRemoteExecutionReceipt(endpoint: receipt.endpoint,
+        terminalTarget: receipt.terminalTarget, repositoryRoot: repositoryID.root)
+    else { throw GitRemoteTransportError.invalidRepository }
     self.init(
       repositoryID: repositoryID, receipt: receipt,
       runner: GitRemoteCommandRunner(transport: transport, receipt: receipt, binding: binding),

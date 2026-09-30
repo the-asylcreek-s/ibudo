@@ -76,13 +76,21 @@ public struct GitRepositoryID: Sendable, Codable, Equatable, Hashable {
 public struct GitRemoteExecutionReceipt: Sendable, Equatable {
   public let endpoint: GitRepositoryEndpoint
   public let terminalTarget: TerminalContextTarget
+  public let repositoryRoot: String?
 
-  public init?(endpoint: GitRepositoryEndpoint, terminalTarget: TerminalContextTarget) {
+  public func hasSameConnection(as other: Self) -> Bool {
+    endpoint == other.endpoint && terminalTarget.paneContentID == other.terminalTarget.paneContentID
+      && terminalTarget.remoteConnectionGeneration == other.terminalTarget.remoteConnectionGeneration
+      && terminalTarget.remoteCapabilitySessionID == other.terminalTarget.remoteCapabilitySessionID
+  }
+
+  public init?(endpoint: GitRepositoryEndpoint, terminalTarget: TerminalContextTarget, repositoryRoot: String? = nil) {
     guard case .ssh = endpoint, terminalTarget.locality == .remote,
       terminalTarget.remoteConnectionGeneration != nil,
       terminalTarget.remoteCapabilitySessionID != nil
     else { return nil }
     self.endpoint = endpoint
     self.terminalTarget = terminalTarget
+    self.repositoryRoot = repositoryRoot.map(GitRepositoryPath.lexicalRoot)
   }
 }

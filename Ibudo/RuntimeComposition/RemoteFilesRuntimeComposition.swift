@@ -92,10 +92,9 @@ enum RemoteFilesRuntimeComposition {
     previewStore.remoteRuntime = RemoteFilePreviewRuntime(
       capture: { location, target in
         guard target.paneContentID == location.sourcePaneContentID,
-          target.path == location.rootPath,
           launchIdentity(location.sourcePaneContentID) == location.launchIdentity
         else { throw SSHRemoteFilesError.staleContext }
-        let sourceIdentity = try registry.captureRemotePreviewSource(target: target)
+        let sourceIdentity = try registry.captureRemoteResourceSource(target: target, root: location.rootPath)
         let makeReader: @MainActor (UInt64?) -> RemoteFilePreviewRuntime.Reader = {
           pinnedRevision in
           { request, rpc in
@@ -160,9 +159,8 @@ enum RemoteFilesRuntimeComposition {
                 let target = runtimeReference.runtime?.refreshedTerminalLikeContext(
                   paneID: pane.id, tabID: tab.id)?.resolvedTerminalContext?.contextTarget,
                 target.cwdSource == .sshRemote, target.remoteTool == nil,
-                let root = target.path,
                 let recovered = location.reconnecting(
-                  sourcePaneContentID: pane.id, launchIdentity: launch, rootPath: root)
+                  sourcePaneContentID: pane.id, launchIdentity: launch, rootPath: location.rootPath)
               else { return nil }
               return RemoteFilePreviewRuntime.RecoveryCandidate(location: recovered, target: target)
             }

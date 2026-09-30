@@ -36,17 +36,27 @@ final class GitRepositoryExecutionRecoveryTests: XCTestCase {
     XCTAssertNil(removed)
   }
 
-  func testAmbiguousReplacementDoesNotRebindAndOriginalSourceWinsWhenAvailable() async throws {
+  func testMultipleConnectionsRecoverDeterministicallyAndOriginalSourceWinsWhenAvailable() async throws {
     let fixture = try RecoveryFixture()
     let original = try await fixture.capture()
     fixture.live = [fixture.context(pane: "other"), fixture.context(pane: "replacement")]
-    let ambiguous = await fixture.runtime.resolveCapturedBundle(for: "changes")
-    XCTAssertNil(ambiguous)
-    XCTAssertTrue(fixture.runtime.capturedBundle(for: "changes") === original)
-    fixture.live.append(fixture.context(pane: "source"))
+    let replacement = await fixture.runtime.resolveCapturedBundle(for: "changes")
+    XCTAssertEqual(replacement?.receipt?.terminalTarget.paneContentID, "other")
+    XCTAssertFalse(fixture.runtime.capturedBundle(for: "changes") === original)
+    fixture.live = [fixture.context(pane: "source"), fixture.context(pane: "z-last")]
     let recovered = await fixture.runtime.resolveCapturedBundle(for: "changes")
     XCTAssertEqual(recovered?.receipt?.terminalTarget.paneContentID, "source")
-    XCTAssertEqual(fixture.recoveries, ["source"])
+    XCTAssertEqual(fixture.recoveries, ["other", "source"])
+  }
+
+  func testRecoveryBindsSavedRepositoryFromUnrelatedShellDirectory() async throws {
+    let fixture = try RecoveryFixture()
+    _ = try await fixture.capture()
+    fixture.live = [fixture.context(pane: "replacement", cwd: "/unrelated")]
+    let recovered = await fixture.runtime.resolveCapturedBundle(for: "changes")
+    XCTAssertEqual(recovered?.repositoryID, fixture.changesContext.repositoryID)
+    let cwd = await fixture.transport.lastDiscoveryCWD
+    XCTAssertEqual(cwd, "/work/repo")
   }
 
   func testChangedProfileAndMissingRepositoryCannotReplaceCapturedExecution() async throws {
@@ -64,6 +74,57 @@ final class GitRepositoryExecutionRecoveryTests: XCTestCase {
     let missingRepository = await fixture.runtime.resolveCapturedBundle(for: "changes")
     XCTAssertNil(missingRepository)
     XCTAssertTrue(fixture.runtime.capturedBundle(for: "changes") === original)
+    XCTAssertTrue(fixture.recoveries.isEmpty)
+  }
+
+  func testSharedStatusFromAnotherConnectionUsesSavedRepositoryForReadsOnly() async throws {
+    let fixture = try RecoveryFixture()
+    let bundle = try await fixture.capture()
+    let context = fixture.changesContext
+    let deps = ChangesPaneRuntimeDependencies(
+      executionIsCurrent: { fixture.runtime.isCurrent($0) },
+      operationExecution: { fixture.runtime.operationBundle(for: $0) },
+      resolveExecution: { await fixture.runtime.resolveCapturedBundle(for: $0) },
+      bindExecution: { pane, _ in fixture.runtime.capturedBundle(for: pane) },
+      refreshStatus: { _, _ in throw GitRemoteTransportError.unavailable },
+      acquireDiff: { _ in throw GitRemoteTransportError.unavailable },
+      mutateFile: { _, _, _ in throw GitRemoteTransportError.unavailable })
+      .bindingExecution(for: "changes", context: context)
+    let other = fixture.context(pane: "other", cwd: "/elsewhere")
+    let receipt = try XCTUnwrap(GitRemoteExecutionReceipt(endpoint: fixture.endpoint,
+      terminalTarget: other.contextTarget, repositoryRoot: context.repoRoot))
+    let request = GitChangesDiffRequest(repoRoot: context.repoRoot, repositoryID: context.repositoryID,
+      paneContentID: "changes", requestID: GitRequestID("metadata"), documentID: "document", generation: 1,
+      sourceMode: .workingTree, workingTree: GitWorkingTreeSnapshot(), statusIdentity: GitChangesStatusIdentity("accepted"))
+    let read = try XCTUnwrap(deps.bindRefreshExecution?(nil, receipt))
+    _ = try await read.acquireDiff(request)
+    fixture.runtime.bindOperation(GitOperationID("mutation"), bundle: bundle)
+    let mutation = try XCTUnwrap(deps.bindRefreshExecution?(GitOperationID("mutation"), receipt))
+    do {
+      _ = try await mutation.acquireDiff(request)
+      XCTFail("Mutation readback must stay bound to its original execution")
+    } catch { XCTAssertEqual(error as? GitRemoteTransportError, .staleContext) }
+    let foreign = try XCTUnwrap(GitRemoteExecutionReceipt(endpoint: fixture.endpoint,
+      terminalTarget: other.contextTarget, repositoryRoot: "/different"))
+    let wrong = try XCTUnwrap(deps.bindRefreshExecution?(nil, foreign))
+    do {
+      _ = try await wrong.acquireDiff(request)
+      XCTFail("Another repository cannot authorize a captured read")
+    } catch { XCTAssertEqual(error as? GitRemoteTransportError, .staleContext) }
+  }
+
+  func testClosingChangesWhileRootVerificationIsPendingDiscardsRecovery() async throws {
+    let fixture = try RecoveryFixture()
+    _ = try await fixture.capture()
+    fixture.live = [fixture.context(pane: "source", cwd: "/unrelated")]
+    await fixture.transport.holdNextDiscovery()
+    let task = Task { await fixture.runtime.resolveCapturedBundle(for: "changes") }
+    await fixture.transport.waitForHeldDiscovery()
+    fixture.runtime.retain(tabs: ["tab"], panes: ["source"])
+    await fixture.transport.releaseDiscovery()
+    let recovered = await task.value
+    XCTAssertNil(recovered)
+    XCTAssertNotNil(fixture.runtime.capturedBundle(for: "changes"))
     XCTAssertTrue(fixture.recoveries.isEmpty)
   }
 
@@ -106,11 +167,11 @@ private final class RecoveryFixture {
     endpoint = .ssh(try SSHPaneLaunchIdentity(profile: profile))
     live = [context(pane: "source")]
   }
-  func context(pane: PaneContentID) -> ResolvedTerminalContextSnapshot {
+  func context(pane: PaneContentID, cwd: String = "/work") -> ResolvedTerminalContextSnapshot {
     ResolvedTerminalContextSnapshot(workspaceID: "workspace", workspaceTabID: "tab", paneContentID: pane,
       paneKind: .sshTerminal, resolvedAt: Date(), remoteConnectionGeneration: .init(),
       remoteCapabilitySessionID: UUID().uuidString,
-      remoteCWD: RemoteLocation(authority: "recovery.invalid", path: "/work", trust: .reported), cwdSource: .sshRemote)
+      remoteCWD: RemoteLocation(authority: "recovery.invalid", path: cwd, trust: .reported), cwdSource: .sshRemote)
   }
   var changesContext: ChangesPaneContext {
     ChangesPaneContext(repoRoot: "/work/repo", repositoryID: GitRepositoryID(root: "/work/repo", endpoint: endpoint),
@@ -131,10 +192,22 @@ private final class RecoveryFixture {
 
 private actor RecoveryTransport: GitRemoteTransporting {
   var roots = ["/work/repo"]
+  var lastDiscoveryCWD: String?
+  var holdNext = false
+  var continuation: CheckedContinuation<Void, Never>?
+  func holdNextDiscovery() { holdNext = true }
+  func waitForHeldDiscovery() async { while continuation == nil { await Task.yield() } }
+  func releaseDiscovery() { continuation?.resume(); continuation = nil }
   func setRoots(_ roots: [String]) { self.roots = roots }
   func performGit(_ request: GitRemoteRequest, receipt: GitRemoteExecutionReceipt, input: Data,
     onStart: @escaping @Sendable () -> Void) async throws -> GitRemoteResponse {
-    let result: [String: Any] = ["repositories": roots.map { ["root": $0, "token": $0] },
+    if holdNext {
+      holdNext = false
+      await withCheckedContinuation { continuation = $0 }
+    }
+    lastDiscoveryCWD = request.cwd
+    let visible = request.cwd == "/work" || request.cwd == "/work/repo" ? roots : []
+    let result: [String: Any] = ["repositories": visible.map { ["root": $0, "token": $0] },
       "exitCode": 0, "didStart": false, "timedOut": false, "cancelled": false,
       "stdoutTruncated": false, "stderrTruncated": false]
     return GitRemoteResponse(result: try JSONDecoder().decode(GitRemoteResult.self,

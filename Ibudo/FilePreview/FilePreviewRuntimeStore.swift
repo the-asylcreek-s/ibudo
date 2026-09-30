@@ -145,10 +145,8 @@ final class FilePreviewRuntimeStore {
           model.replaceContext(context)
         }
         traceRecovery("matched")
-      case .unavailable, .ambiguous:
-        let outcome: String
-        if case .ambiguous = recovery { outcome = "ambiguous" } else { outcome = "unavailable" }
-        traceRecovery(outcome)
+      case .unavailable:
+        traceRecovery("unavailable")
         model.invalidateRemoteContext()
         emitContextUpdate(for: model)
         return true

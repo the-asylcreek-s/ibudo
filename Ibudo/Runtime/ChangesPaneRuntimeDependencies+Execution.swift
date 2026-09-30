@@ -16,8 +16,14 @@ extension ChangesPaneRuntimeDependencies {
       let captured = if let operationID { operationExecution?(operationID) }
         else { bindExecution(paneID, context) }
       let binding = ChangesPaneRefreshExecution {
-        if let receipt { return captured?.receipt == receipt ? captured : nil }
-        if operationID != nil { return captured }
+        if operationID != nil {
+          return receipt == nil || captured?.receipt == receipt ? captured : nil
+        }
+        if let receipt {
+          guard receipt.endpoint == context.repositoryID.endpoint,
+            receipt.repositoryRoot == context.repositoryID.root else { return nil }
+        }
+        // Shared status can arrive through another connection to the same repository.
         return await resolve()
       }
       return usingExecution(for: paneID, context: context, commentBundle: captured, resolve: { await binding.resolve() })
