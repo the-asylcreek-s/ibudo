@@ -334,10 +334,21 @@ final class GitRepositoryExecutionRuntime {
   }
 
   func captureSource(for context: ChangesPaneContext) -> GitRepositoryServiceBundle? {
-    guard let bundle = focused[context.sourceWorkspaceTabID], bundle.repositoryID == context.repositoryID,
+    guard let bundle = ([focused[context.sourceWorkspaceTabID]].compactMap { $0 } + Array(captured.values))
+      .first(where: { $0.repositoryID == context.repositoryID
+        && ($0.receipt == nil || $0.receipt?.terminalTarget.paneContentID == context.sourcePaneContentID)
+        && isCurrent($0) }), bundle.repositoryID == context.repositoryID,
       bundle.receipt == nil || bundle.receipt?.terminalTarget.paneContentID == context.sourcePaneContentID,
       isCurrent(bundle) else { return nil }
     return bundle
+  }
+
+  func commentBundle(for comment: ComposerSourceComment) -> GitRepositoryServiceBundle? {
+    guard let repository = comment.diffProvenance?.changesContext?.repositoryID,
+      let target = comment.remoteTarget else { return nil }
+    return (Array(captured.values) + Array(focused.values)).first {
+      $0.repositoryID == repository && $0.receipt?.terminalTarget == target && isCurrent($0)
+    }
   }
 
   func capturedBundle(for paneID: PaneContentID) -> GitRepositoryServiceBundle? { captured[paneID] }
@@ -351,6 +362,8 @@ final class GitRepositoryExecutionRuntime {
     discoveryRequests = discoveryRequests.filter { tabs.contains($0.key) && panes.contains($0.value.paneID) }
     discoveries = discoveries.filter { tabs.contains($0.key) && panes.contains($0.value.target.sourcePaneContentID) }
     sources = sources.filter { panes.contains($0.key) }
-    captured = captured.filter { panes.contains($0.key) }
+    captured = captured.filter {
+      panes.contains($0.key) || $0.value.receipt.map { panes.contains($0.terminalTarget.paneContentID) } == true
+    }
   }
 }

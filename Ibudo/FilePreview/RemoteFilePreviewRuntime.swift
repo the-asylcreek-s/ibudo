@@ -57,6 +57,11 @@ final class RemoteFilePreviewRuntime {
     readers[location]?.binding.isCurrent() ?? false
   }
 
+  func commentTarget(for location: RemoteFileLocation) -> TerminalContextTarget? {
+    guard let captured = readers[location], captured.binding.isCurrent() else { return nil }
+    return captured.target
+  }
+
   func hasInvalidBinding(_ location: RemoteFileLocation) -> Bool {
     guard let binding = readers[location]?.binding else { return false }
     return !binding.isCurrent()

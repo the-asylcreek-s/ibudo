@@ -339,6 +339,7 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
 
     let model = try #require(await store.model(for: repo.root.path))
     #expect(outcome.error?.operationFamily == .branch)
+    #expect(outcome.successfulSlices == [.workingTree])
     #expect(model.currentSnapshot.branches == retainedBranches)
     #expect(model.currentSnapshot.workingTree.hasUnstagedChanges)
     #expect(model.refreshState(for: .branch).state == .failed)
@@ -362,6 +363,7 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
 
     let model = try #require(await store.model(for: repo.root.path))
     #expect(outcome.error?.operationFamily == .status)
+    #expect(!outcome.successfulSlices.contains(.workingTree))
     #expect(model.currentSnapshot.branches.contains { $0.isCurrent })
     #expect(model.currentSnapshot.branch.currentName == "main")
     #expect(model.refreshState(for: .branch).hasSuccessfulValue)
@@ -386,6 +388,7 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
 
     let model = try #require(await store.model(for: repo.root.path))
     #expect(outcome.error?.operationFamily == .history)
+    #expect(outcome.successfulSlices == [.workingTree])
     #expect(model.currentSnapshot.workingTree.hasUnstagedChanges)
     #expect(model.workingTreeRefresh.hasSuccessfulValue)
     #expect(model.workingTreeRefresh.state == .idle)
@@ -664,6 +667,7 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
     #expect(outcome.error?.code == .notARepository)
     #expect(outcome.error?.repoRoot == directory.canonicalPath)
     #expect(outcome.error?.operationFamily == .status)
+    #expect(!outcome.successfulSlices.contains(.workingTree))
     #expect(
       outcome.error?.redactedCommandSummary == "git status repo=\(directory.url.lastPathComponent)")
     #expect(

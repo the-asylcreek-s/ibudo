@@ -349,7 +349,8 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
       guard let runtime, let bundle = await runtime.bundle(for: request) else { return nil }
       let outcome = await runtime.refresh(request, using: bundle)
       return GitRepositoryRefreshOutcome(request: outcome.request, snapshot: outcome.snapshot,
-        model: outcome.model, error: outcome.error, executionReceipt: bundle.receipt)
+        model: outcome.model, error: outcome.error, executionReceipt: bundle.receipt,
+            successfulSlices: outcome.successfulSlices)
     }, didComplete: { [weak runtime] result in
       await runtime?.publishRepositoryStatus(result)
     })

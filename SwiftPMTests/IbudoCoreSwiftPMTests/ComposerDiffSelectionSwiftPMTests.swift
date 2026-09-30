@@ -1,5 +1,5 @@
 import Foundation
-import IbudoCore
+@testable import IbudoCore
 import Testing
 
 @Suite("ComposerDiffSelectionSwiftPMTests")
@@ -142,6 +142,44 @@ struct ComposerDiffSelectionSwiftPMTests {
       ComposerDiffCommentProjection.restoreHints(
         for: comment, in: document(content: "edited"), repoRoot: "/repo") == nil)
     #expect(try comment.updatingCommentText("updated").diffProvenance == comment.diffProvenance)
+  }
+
+  @Test func remoteProjectionKeepsAuthorityAndHistoricalPaths() throws {
+    let launch = SSHPaneLaunchIdentity.testProfile(address: "remote")
+    let repository = GitRepositoryID(root: "/repo", endpoint: .ssh(launch))
+    let target = TerminalContextTarget(locality: .remote, paneContentID: "ssh-a",
+      cwdSource: .sshRemote, path: "/", remoteConnectionGeneration: .init(),
+      remoteCapabilitySessionID: "session", remoteSession: nil, remoteTool: nil,
+      registrationGeneration: nil, localToolInstanceID: nil)
+    let selection = try #require(ComposerDiffSelection.resolve(range(.old), in: document(),
+      repoRoot: repository.root, repositoryID: repository, remoteTarget: target))
+    #expect(selection.location.local == nil)
+    #expect(selection.location.path == "/repo/Old.swift")
+    let comment = try ComposerSourceComment(id: .init("remote"), location: selection.location,
+      lineRange: selection.lineRange, selectedText: selection.selectedText, commentText: "Review",
+      diffSide: .old, diffProvenance: ComposerDiffProvenance(sourceKey: "local",
+        anchor: range(.old), selectedTextDigest: selection.selectedTextDigest,
+        changesContext: ChangesPaneContext(repoRoot: "/repo", repositoryID: repository,
+          sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab", sourcePaneContentID: "ssh-a",
+          selectedFile: "New.swift")), remoteTarget: target)
+    #expect(ComposerDiffCommentProjection.project(comment, in: document(), repoRoot: "/repo",
+      repositoryID: repository, remoteTarget: target) != nil)
+    #expect(ComposerDiffCommentProjection.project(comment, in: document(enabled: false), repoRoot: "/repo",
+      repositoryID: repository, remoteTarget: target) != nil)
+    #expect(ComposerDiffCommentProjection.project(comment, in: document(content: "edited"), repoRoot: "/repo",
+      repositoryID: repository, remoteTarget: target) == nil)
+    #expect(ComposerDiffCommentProjection.project(comment, in: document(), repoRoot: "/repo") == nil)
+    let otherHost = GitRepositoryID(root: "/repo", endpoint: .ssh(.testProfile(address: "other")))
+    #expect(ComposerDiffCommentProjection.project(comment, in: document(), repoRoot: "/repo",
+      repositoryID: otherHost, remoteTarget: target) == nil)
+    let reconnected = TerminalContextTarget(locality: .remote, paneContentID: "ssh-a",
+      cwdSource: .sshRemote, path: "/", remoteConnectionGeneration: .init(),
+      remoteCapabilitySessionID: "session", remoteSession: nil, remoteTool: nil,
+      registrationGeneration: nil, localToolInstanceID: nil)
+    #expect(ComposerDiffCommentProjection.project(comment, in: document(), repoRoot: "/repo",
+      repositoryID: repository, remoteTarget: reconnected) == nil)
+    #expect(ComposerDiffSelection.resolve(range(.old), in: document(), repoRoot: "/repo",
+      repositoryID: repository) == nil)
   }
 
   private func range(_ side: DiffLineSide) -> DiffSelectionAnchor {

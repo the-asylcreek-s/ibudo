@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 public struct ComposerDiffSelection: Equatable, Sendable {
-  public let location: LocalFileLocation
+  public let location: FilePreviewLocation
   public let lineRange: ComposerSourceLineRange
   public let side: DiffLineSide
   public let selectedText: String
@@ -15,14 +15,16 @@ public struct ComposerDiffSelection: Equatable, Sendable {
   public static func resolve(
     _ range: DiffSelectionAnchor,
     in document: DiffDocument,
-    repoRoot: String
+    repoRoot: String,
+    repositoryID: GitRepositoryID? = nil, remoteTarget: TerminalContextTarget? = nil
   ) -> ComposerDiffSelection? {
     guard document.capabilities.commentChip else { return nil }
-    return resolveAnchor(range, in: document, repoRoot: repoRoot)
+    return resolveAnchor(range, in: document, repoRoot: repoRoot, repositoryID: repositoryID, remoteTarget: remoteTarget)
   }
 
   static func resolveAnchor(
-    _ range: DiffSelectionAnchor, in document: DiffDocument, repoRoot: String
+    _ range: DiffSelectionAnchor, in document: DiffDocument, repoRoot: String,
+    repositoryID: GitRepositoryID? = nil, remoteTarget: TerminalContextTarget? = nil
   ) -> ComposerDiffSelection? {
     guard range.start.fileID == range.end.fileID,
       range.start.side == range.end.side,
@@ -53,7 +55,7 @@ public struct ComposerDiffSelection: Equatable, Sendable {
     else { return nil }
     let path = side == .old ? file.oldDisplayPath ?? file.displayPath : file.displayPath
     guard let relativePath = RepositoryRelativePath(rawValue: path),
-      let location = try? LocalFileLocation(path: relativePath.rawValue, rootPath: repoRoot)
+      let location = location(path: relativePath.rawValue, repoRoot: repoRoot, repositoryID: repositoryID, remoteTarget: remoteTarget)
     else { return nil }
     var text = ""
     var digest = SHA256()
@@ -68,5 +70,27 @@ public struct ComposerDiffSelection: Equatable, Sendable {
     return ComposerDiffSelection(
       location: location, lineRange: lineRange, side: side, selectedText: text,
       selectedTextDigest: digest.finalize().map { String(format: "%02x", $0) }.joined())
+  }
+
+  static func location(
+    path: String, repoRoot: String, repositoryID: GitRepositoryID?,
+    remoteTarget: TerminalContextTarget?
+  ) -> FilePreviewLocation? {
+    guard repositoryID == nil || repositoryID?.root == repoRoot,
+      let path = RepositoryRelativePath(rawValue: path)?.rawValue else { return nil }
+    switch repositoryID?.endpoint ?? .local {
+    case .local:
+      guard remoteTarget == nil, let local = try? LocalFileLocation(path: path, rootPath: repoRoot)
+      else { return nil }
+      return .local(local)
+    case .ssh(let launch):
+      guard let target = remoteTarget, target.locality == .remote,
+        target.remoteConnectionGeneration != nil, target.remoteCapabilitySessionID != nil,
+        let remote = try? RemoteFileLocation(sourcePaneContentID: target.paneContentID,
+          launchIdentity: launch, rootPath: repoRoot,
+          path: (repoRoot == "/" ? "/" : repoRoot + "/") + path)
+      else { return nil }
+      return .remote(remote)
+    }
   }
 }

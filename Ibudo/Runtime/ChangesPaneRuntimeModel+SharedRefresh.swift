@@ -129,7 +129,8 @@ extension ChangesPaneRuntimeModel {
       )
       return
     }
-    guard let status = outcome.snapshot, outcome.error == nil else {
+    guard let status = outcome.snapshot,
+      outcome.error == nil || outcome.successfulSlices.contains(.workingTree) else {
       let diagnosticCode = outcome.error?.diagnosticCode ?? "git_changes_refresh_failed"
       recordDiagnostic(
         phase: .sharedStatus,

@@ -121,6 +121,7 @@ extension ChangesPaneRuntimeModel {
     includeFileRail: Bool = true
   ) -> DiffDocument {
     projectionRevision += 1
+    projectedCommentSourceIsCurrent = commentDependencies.commentSourceIsCurrent()
     let projected = ChangesPaneProjectionBuilder.projectedDocument(
       document,
       paneContentID: paneContentID,
@@ -137,6 +138,7 @@ extension ChangesPaneRuntimeModel {
       pendingOperation: orderedPendingFileOperations.first,
       failure: inlineFailure,
       comments: projectedComments(in: document),
+      commentSourceIsCurrent: projectedCommentSourceIsCurrent,
       commentMutationResult: commentMutationResult)
     guard !includeFileRail, let pane = projected.changesPane else { return projected }
     let state = ChangesPaneProjection(

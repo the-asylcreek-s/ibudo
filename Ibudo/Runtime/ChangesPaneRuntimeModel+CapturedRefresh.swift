@@ -151,6 +151,7 @@ extension ChangesPaneRuntimeModel {
           )
           return
         }
+        commentDocumentDependencies = dependencies
         recordCapturedUserRead(
           &userReadIntent,
           requestID: refreshRequestID,

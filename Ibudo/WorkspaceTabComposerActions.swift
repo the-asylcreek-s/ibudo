@@ -86,6 +86,7 @@ func openWorkspaceTabComposerSourceComment(
     let comment = runtime.tabStore(containing: tabID)?.tabs.first(where: { $0.id == tabID })?
       .composerState.composerDraft.sourceComments.first(where: { $0.id == commentID })
   else { return }
+  guard runtime.composerCommentSourceIsAvailable(comment, tabID: tabID) else { return }
   if comment.diffSide != nil {
     guard let store = runtime.tabStore(containing: tabID) else { return }
     _ = openComposerDiffComment(
@@ -99,6 +100,11 @@ func openWorkspaceTabComposerSourceComment(
           paneID, tabID: tabID, context: context, reason: .paneFocusAction)
         runtime.diffRuntimeCoordinator.revealComposerComment(comment, for: paneID)
       })
+    projection?.refresh()
+    return
+  }
+  if comment.location.remote != nil {
+    _ = runtime.filePreviewRuntimeStore.openCapturedComment?(comment.location, context)
     projection?.refresh()
     return
   }
@@ -146,5 +152,20 @@ func openComposerDiffComment(
     return true
   case .invalidContext, .tabNotFound, .layoutRejected:
     return false
+  }
+}
+
+@MainActor
+extension IbudoRuntime {
+  func composerCommentSourceIsAvailable(_ comment: ComposerSourceComment, tabID: WorkspaceTabID) -> Bool {
+    guard let remote = comment.location.remote else { return true }
+    guard let target = comment.remoteTarget,
+      let tab = tabStore(containing: tabID)?.tabs.first(where: { $0.id == tabID }),
+      tab.paneContents.contains(where: { $0.id == remote.sourcePaneContentID && $0.kind == .sshTerminal })
+    else { return false }
+    if comment.diffSide != nil {
+      return gitRuntimeCoordinator.gitFocusedRepoRuntimeStore.executionRuntime?.commentBundle(for: comment) != nil
+    }
+    return filePreviewRuntimeStore.remoteRuntime?.commentTarget(for: remote) == target
   }
 }

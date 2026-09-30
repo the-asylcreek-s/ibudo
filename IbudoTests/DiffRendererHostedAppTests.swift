@@ -9,6 +9,181 @@ import XCTest
 final class DiffRendererHostedAppTests: XCTestCase {
   private static var retainedWindows: [NSWindow] = []
 
+  func testRefreshPreservesDiffAndCommentVerticalPositions() async throws {
+    _ = NSApplication.shared
+    let identity = DiffRendererIdentity(
+      requestID: "geometry-request", paneID: "geometry-pane",
+      documentID: "geometry-document", generation: 1)
+    let catalog = try DiffRendererAssetCatalog(bundle: .main)
+    let shell = DiffRendererWebView(
+      paneID: identity.paneID, rendererIdentity: identity,
+      source: DiffRendererSchemeAssetSource(catalog: catalog))
+    shell.hostView.frame = NSRect(x: 0, y: 0, width: 1800, height: 1200)
+    let window = NSWindow(
+      contentRect: shell.hostView.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    window.animationBehavior = .none
+    window.isReleasedWhenClosed = false
+    window.contentView = shell.hostView
+    Self.retainedWindows.append(window)
+    window.orderFrontRegardless()
+    defer {
+      window.orderOut(nil)
+      window.contentView = nil
+      shell.detach()
+    }
+    let configuration = Task {
+      try await shell.configure(DiffRendererRuntimeConfiguration(
+        identity: identity, workerPoolSize: 2, highlightCacheEntries: 32,
+        renderPolicy: DiffRendererBridgeBudgets.default.renderPolicy))
+    }
+    shell.load()
+    try await configuration.value
+    let file = makeGeometryFile(id: "geometry-file", path: "Sources/App.swift", lane: .unstaged)
+    let fileJSON = String(decoding: try JSONEncoder().encode(file), as: UTF8.self)
+    let result = try await shell.callAsyncJavaScript(
+      """
+      let baseline = null;
+      const samples = [];
+      return await Promise.race([(async () => {
+      const bridge = window.ibudoDiffRenderer;
+      let seed = 42;
+      Math.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+      const identity = {requestID: 'geometry-request', paneID: 'geometry-pane',
+        documentID: 'geometry-document', generation: 1};
+      let sequence = 0;
+      const send = (operation, payload) => {
+        if (!bridge.receive({protocolVersion: 1, ...identity, sequence: sequence++, operation, payload}))
+          throw new Error('Rejected ' + operation);
+      };
+      const frames = async () => {
+        for (let frame = 0; frame < 3; frame++)
+          await new Promise(resolve => requestAnimationFrame(resolve));
+      };
+      const file = \(fileJSON);
+      file.hunks[0].newRange.count = 16;
+      file.hunks[0].header = '@@ -0,0 +1,16 @@';
+      file.hunks[0].lines = Array.from({length: 16}, (_, index) => ({
+        lineID: 'line-' + index, kind: 'addition', oldLineNumber: null,
+        newLineNumber: index + 1, content: 'let value' + index + ' = true'}));
+      const comment = {commentID: 'geometry-comment', fileID: file.fileID, side: 'new',
+        startLine: 1, endLine: 1, commentText: 'Saved comment'};
+      const pane = {protocolVersion: 1, paneContentID: identity.paneID,
+        repositoryID: 'repository', repositoryDisplayLabel: 'ibudo', revision: 1,
+        requestID: identity.requestID, documentID: identity.documentID, generation: 1,
+        sourceMode: 'working_tree', selectedRelativeFile: file.displayPath,
+        phase: 'ready', contentState: 'current',
+        summary: {filesChanged: 1, additions: 1, deletions: 0},
+        fileRail: {rows: [], isVisible: true, filterText: '', selectedPath: null},
+        capabilities: {availableSourceModes: ['working_tree'], canRefresh: true,
+          canRetry: false, canToggleFileRail: true},
+        pendingOperation: null, failure: null, restoreValues: {}, comments: [comment]};
+      const metadata = {documentID: identity.documentID,
+        sourceKey: 'geometry', generation: 1, summary: pane.summary,
+        options: {renderPolicy: {boundedFallbackBytes: 4096},
+          capabilities: {navigation: true, copy: true, fileAction: true,
+            discardHunk: true, commentChip: true}, contentState: 'current'},
+        fallback: null, changesPane: pane};
+      send('beginDocument', {documentMetadata: metadata});
+      send('appendItems', {items: [file]});
+      send('completeDocument', null);
+      const find = selector => {
+        const direct = document.querySelector(selector);
+        if (direct) return direct;
+        for (const host of document.querySelectorAll('diffs-container')) {
+          const found = host.shadowRoot?.querySelector(selector);
+          if (found) return found;
+        }
+        return null;
+      };
+      for (const deadline = performance.now() + 10000; performance.now() < deadline && !find('.diff-file-header');) await frames();
+      const header = find('.diff-file-header');
+      if (!header) throw new Error('File header did not render');
+      for (const header of document.querySelectorAll('.diff-file-header'))
+        if (header.getAttribute('aria-expanded') !== 'true') header.click();
+      for (const deadline = performance.now() + 10000; performance.now() < deadline && !find('textarea');) await frames();
+      const editor = find('textarea');
+      if (!editor) throw new Error('Comment did not render');
+      editor.focus();
+      editor.dispatchEvent(new Event('focus'));
+      editor.value = 'Unsaved edit';
+      editor.dispatchEvent(new Event('input', {bubbles: true}));
+      await frames();
+      const measure = () => {
+        const rect = element => element?.getBoundingClientRect().top ?? null;
+        const targetHeader = [...document.querySelectorAll('.diff-file-header')]
+          .find(header => header.textContent.includes(file.displayPath));
+        const targetContainer = targetHeader?.closest('diffs-container');
+        return {header: rect(targetHeader),
+          row: rect(targetContainer?.shadowRoot?.querySelector('[data-line]')),
+          comment: rect(find('textarea')), toolbar: rect(find('.changes-toolbar')),
+          host: rect(find('.diff-host')), scroll: find('.changes-main').scrollTop,
+          containerHeight: targetContainer?.parentElement?.parentElement?.getBoundingClientRect().height,
+          contentHeight: targetContainer?.parentElement?.getBoundingClientRect().height,
+          text: find('textarea')?.value, sameEditor: find('textarea') === editor};
+      };
+      baseline = measure();
+      for (let cycle = 0; cycle < 20; cycle++) {
+        send('updateChangesPane', {changesPane: {...pane, phase: 'refreshing', revision: ++pane.revision}});
+        await frames();
+        samples.push({cycle, phase: 'refreshing', ...measure()});
+        send('beginFileUpdate', {fileID: file.fileID});
+        send('appendFileUpdate', {fileID: file.fileID, items: [structuredClone(file)]});
+        send('completeFileUpdate', {fileID: file.fileID});
+        await frames();
+        samples.push({cycle, phase: 'hydrated', ...measure()});
+        send('updateChangesPane', {changesPane: {...pane, phase: 'ready', revision: ++pane.revision}});
+        await frames();
+        samples.push({cycle, phase: 'ready', ...measure()});
+      }
+      return JSON.stringify({baseline, samples});
+      })().catch(error => JSON.stringify({error: String(error)})),
+      new Promise(resolve => setTimeout(() => resolve(JSON.stringify({
+        error: 'Geometry timeout'})), 15000))]);
+      """)
+    let json = try XCTUnwrap(result as? String)
+    let data = try XCTUnwrap(json.data(using: .utf8))
+    let measurements = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    XCTAssertNil(measurements["error"], json)
+    let baseline = try XCTUnwrap(measurements["baseline"] as? [String: Any], json)
+    let samples = try XCTUnwrap(measurements["samples"] as? [[String: Any]])
+    XCTAssertEqual(samples.count, 60, json)
+    for sample in [baseline] + samples {
+      let containerHeight = try XCTUnwrap(sample["containerHeight"] as? Double)
+      let contentHeight = try XCTUnwrap(sample["contentHeight"] as? Double)
+      XCTAssertEqual(containerHeight, contentHeight, accuracy: 0.5, "\(sample)")
+      for key in ["header", "row", "comment", "toolbar", "host", "scroll"] {
+        let expected = try XCTUnwrap(baseline[key] as? Double, "Missing baseline \(key)")
+        let actual = try XCTUnwrap(sample[key] as? Double, "Missing sample \(key)")
+        XCTAssertEqual(actual, expected, accuracy: 0.5, "\(key): \(sample)")
+      }
+      XCTAssertEqual(sample["text"] as? String, "Unsaved edit")
+      XCTAssertEqual(sample["sameEditor"] as? Bool, true)
+    }
+  }
+
+  private func makeGeometryFile(
+    id: String,
+    path: String,
+    lane: DiffLaneIdentity,
+    status: DiffFileStatus = .modified
+  ) -> DiffFile {
+    DiffFile(
+      fileID: id, displayPath: path, oldDisplayPath: nil, status: status,
+      stats: DiffStats(additions: 1, deletions: 0), language: "swift", isBinary: false,
+      isGenerated: false, sizeClass: .renderable, sizeReasons: [],
+      hunks: [
+        DiffHunk(
+          hunkID: "hunk-\(id)", header: "@@ -0,0 +1 @@",
+          oldRange: DiffRange(start: 0, count: 0), newRange: DiffRange(start: 1, count: 1),
+          lines: [
+            DiffLine(
+              lineID: "line-\(id)", kind: .addition, oldLineNumber: nil,
+              newLineNumber: 1, content: "let \(id.replacingOccurrences(of: "-", with: "_")) = true"
+            )
+          ])
+      ], fallback: nil, lane: lane)
+  }
+
   func testDebugAppContainsCompleteOfflineRendererCatalog() throws {
     let catalog = try DiffRendererAssetCatalog(bundle: .main)
 

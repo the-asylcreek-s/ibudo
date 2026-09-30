@@ -127,7 +127,7 @@ Status values:
 | `ssh.04` | Remote Files Capability Reads | SSH | Complete | Plan: `docs/plans/2026-09-13-ibudo-ssh-04.md`; Completion: `docs/specs/2026-09-13-ibudo-ssh-04-completion.md` |
 | `file-preview.06` | Remote File Tree And Preview | File Tree and Preview | Complete | [Evidence](2026-09-13-ibudo-file-preview-06-completion.md) |
 | `terminal-context.07` | Remote Nvim To Ibudo File Routing | Terminal Context | Not started |  |
-| `composer.06` | Remote File Preview Selection Chips | Composer | Not started |  |
+| `composer.06` | Remote File And Changes Comments | Composer | Complete | `docs/specs/2026-09-30-ibudo-composer-06-completion.md` |
 | `ports.02` | Ports Panel | Ports | Complete | `docs/plans/2026-09-06-ibudo-ports-02.md`; `docs/specs/2026-09-06-ibudo-ports-02-completion.md` |
 
 ## Layer 7: Hardening, Packaging, Scale

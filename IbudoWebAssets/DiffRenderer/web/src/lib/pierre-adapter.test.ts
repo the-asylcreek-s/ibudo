@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { fixtureMetadata, fixtureRequest, normalFixture } from './fixtures';
+import {
+	fixtureChangesPaneProjection,
+	fixtureMetadata,
+	fixtureRequest,
+	fixtureRuntimeConfiguration,
+	normalFixture
+} from './fixtures';
 import {
 	MAX_RETAINED_FIND_RESULTS,
 	type PierreCodeViewItem,
@@ -200,14 +206,7 @@ describe('production Pierre adapter', () => {
 		expect(
 			adapter.update([{ ...loaded, loadState: 'loading' as const, isRevalidating: true }])
 		).toBe(true);
-		expect(updateItem).toHaveBeenLastCalledWith(
-			expect.objectContaining({
-				id: 'normal-file',
-				collapsed: false,
-				annotations: undefined,
-				fileDiff: expect.objectContaining({ hunks: expect.arrayContaining([expect.anything()]) })
-			})
-		);
+		expect(updateItem).not.toHaveBeenCalled();
 	});
 
 	it('renders a file-level Pierre annotation for non-renderable content', () => {
@@ -750,4 +749,180 @@ describe('drafts in focused file presentation', () => {
 		adapter.replace([second]);
 		expect(open(second.fileID).querySelector('textarea')?.value).toBe('Retain B');
 	});
+});
+
+describe('comment editors during background refresh', () => {
+	it.each([false, true])(
+		'preserves editor DOM, text and focus across metadata reload (saved=%s)',
+		(saved) => {
+			const { adapter, options, updateItem, view } = setup({ canComment: true });
+			const controller = new RendererController(() => undefined);
+			const file = normalFixture();
+			const comment = {
+				commentID: 'saved',
+				fileID: file.fileID,
+				side: 'new' as const,
+				startLine: 1,
+				endLine: 1,
+				commentText: 'Saved text'
+			};
+			const initialComments = saved ? [comment] : [];
+			controller.receive(
+				fixtureRequest(
+					'beginDocument',
+					{
+						documentMetadata: fixtureMetadata('current', {
+							changesPane: fixtureChangesPaneProjection({ comments: initialComments })
+						})
+					},
+					0
+				)
+			);
+			controller.receive(fixtureRequest('appendItems', { items: [file] }, 1));
+			controller.receive(fixtureRequest('completeDocument', null, 2));
+			controller.setFileCollapsed(file.fileID, false);
+			adapter.append(controller.snapshot.files);
+			const sync = () => {
+				adapter.update(controller.snapshot.files);
+				adapter.setCommentScope(
+					`${controller.snapshot.documentID}:${controller.snapshot.sourceKey}`
+				);
+				adapter.setComments(controller.snapshot.changesPane?.comments ?? []);
+				adapter.setCommentEnabled(
+					controller.snapshot.capabilities.commentChip &&
+						controller.snapshot.changesPane?.phase === 'ready'
+				);
+			};
+			sync();
+			if (!saved) {
+				const gutter = options.onGutterUtilityClick as (
+					range: { start: number; end: number; side: 'additions' },
+					context: { item: { id: string } }
+				) => void;
+				gutter({ start: 1, end: 1, side: 'additions' }, { item: { id: file.fileID } });
+			}
+			const annotation = updateItem.mock.lastCall?.[0].annotations?.[0];
+			if (!annotation) throw Error('Missing annotation');
+			const render = options.renderAnnotation as (
+				annotation: NonNullable<PierreCodeViewItem['annotations']>[number]
+			) => HTMLElement;
+			const node = render(annotation);
+			document.body.append(node);
+			const input = node.querySelector('textarea')!;
+			input.focus();
+			input.value = 'Unsaved edit';
+			input.dispatchEvent(new Event('input'));
+			input.setSelectionRange(3, 7);
+			updateItem.mockClear();
+			const assertEditor = () => {
+				expect(node.querySelector('textarea')).toBe(input);
+				expect(input.value).toBe('Unsaved edit');
+				expect(input.readOnly).toBe(false);
+				expect(document.activeElement).toBe(input);
+				expect([input.selectionStart, input.selectionEnd]).toEqual([3, 7]);
+				expect(updateItem).not.toHaveBeenCalled();
+				expect(view.setItems).not.toHaveBeenCalled();
+			};
+			controller.receive(fixtureRequest('cancelRequest', null, 3));
+			const identity = {
+				requestID: 'request-2',
+				paneID: 'pane-1',
+				documentID: 'document-1',
+				generation: 2
+			};
+			controller.configure(fixtureRuntimeConfiguration({ identity }));
+			sync();
+			assertEditor();
+			const refreshing = fixtureChangesPaneProjection({
+				requestID: identity.requestID,
+				generation: 2,
+				comments: [],
+				phase: 'refreshing'
+			});
+			controller.receive(
+				fixtureRequest(
+					'beginDocument',
+					{
+						documentMetadata: fixtureMetadata('current', { generation: 2, changesPane: refreshing })
+					},
+					0,
+					identity
+				)
+			);
+			sync();
+			assertEditor();
+			controller.receive(
+				fixtureRequest(
+					'appendItems',
+					{ items: [{ ...file, hunks: null, loadState: 'unloaded' }] },
+					1,
+					identity
+				)
+			);
+			controller.receive(fixtureRequest('completeDocument', null, 2, identity));
+			sync();
+			assertEditor();
+			controller.receive(
+				fixtureRequest(
+					'updateChangesPane',
+					{ changesPane: { ...refreshing, phase: 'ready', revision: 2 } },
+					3,
+					identity
+				)
+			);
+			sync();
+			assertEditor();
+			controller.receive(
+				fixtureRequest(
+					'updateChangesPane',
+					{
+						changesPane: { ...refreshing, phase: 'ready', revision: 3, comments: initialComments }
+					},
+					4,
+					identity
+				)
+			);
+			controller.receive(fixtureRequest('beginFileUpdate', { fileID: file.fileID }, 5, identity));
+			controller.receive(
+				fixtureRequest('appendFileUpdate', { fileID: file.fileID, items: [file] }, 6, identity)
+			);
+			controller.receive(
+				fixtureRequest('completeFileUpdate', { fileID: file.fileID }, 7, identity)
+			);
+			sync();
+			assertEditor();
+			controller.receive(
+				fixtureRequest(
+					'updateChangesPane',
+					{ changesPane: { ...refreshing, phase: 'ready', revision: 4, comments: [] } },
+					8,
+					identity
+				)
+			);
+			sync();
+			if (saved) expect(node.querySelector('textarea')).toBeNull();
+			else {
+				assertEditor();
+				const nextIdentity = { ...identity, requestID: 'request-3', generation: 3 };
+				controller.configure(fixtureRuntimeConfiguration({ identity: nextIdentity }));
+				controller.receive(
+					fixtureRequest(
+						'beginDocument',
+						{
+							documentMetadata: fixtureMetadata('current', {
+								sourceKey: 'different-source',
+								generation: 3
+							})
+						},
+						0,
+						nextIdentity
+					)
+				);
+				sync();
+				expect(node.querySelector('textarea')).toBeNull();
+			}
+			adapter.release();
+			node.remove();
+		}
+	);
 });

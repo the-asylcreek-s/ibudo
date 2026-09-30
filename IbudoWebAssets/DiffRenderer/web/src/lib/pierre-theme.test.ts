@@ -9,8 +9,11 @@ describe('Ibudo Pierre theme', () => {
 		expect(ibudoCodeViewOptions).toMatchObject({
 			diffStyle: 'unified',
 			lineDiffType: 'none',
+			itemMetrics: {
+				diffHeaderHeight: 40
+			},
 			layout: {
-				gap: 4,
+				gap: 12,
 				paddingBottom: 32,
 				paddingTop: 8
 			},
@@ -59,9 +62,9 @@ describe('Ibudo Pierre theme', () => {
 			expect(ibudoPierreUnsafeCSS).not.toContain(override);
 	});
 
-	it('separates adjacent diff accordions without trailing space', () => {
+	it('lets CodeView account for all spacing between diff accordions', () => {
 		const appCSS = readFileSync(join(process.cwd(), 'src/app.css'), 'utf8');
-		expect(appCSS).toContain('diffs-container:not(:last-child)');
-		expect(appCSS).toContain('margin-block-end: 0.5rem');
+		expect(ibudoCodeViewOptions.layout.gap).toBe(12);
+		expect(appCSS).not.toContain('diffs-container:not(:last-child)');
 	});
 });

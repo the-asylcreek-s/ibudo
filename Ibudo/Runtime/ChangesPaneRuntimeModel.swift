@@ -58,6 +58,8 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   var commentRevealActivationCompleted = false
   var fileDiffTasks: [RepositoryRelativePath: Task<Void, Never>] = [:]
   var currentDiffRequest: GitChangesDiffRequest?
+  var projectedCommentSourceIsCurrent = true
+  var commentDocumentDependencies: ChangesPaneRuntimeDependencies?
   var currentDiffDependencies: ChangesPaneRuntimeDependencies?
   var mutationTasks: [GitOperationID: Task<Void, Never>] = [:]
   var pendingFileOperations: [GitOperationID: GitChangesPendingFileOperation] = [:]
@@ -423,6 +425,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
         guard owns(snapshot: acquiredSnapshot, request: request) else { return }
         currentDiffRequest = request
         currentDiffDependencies = dependencies
+        commentDocumentDependencies = dependencies
         recordDiagnostic(
           phase: .parsingFallback, result: .succeeded,
           requestID: refreshRequestID,

@@ -461,7 +461,7 @@
 				<PierreRenderer
 					files={presentedFiles}
 					comments={snapshot.changesPane?.comments ?? []}
-					commentScope={`${snapshot.documentID}:${snapshot.generation}`}
+					commentScope={`${snapshot.documentID}:${snapshot.sourceKey}`}
 					commentMutationResult={snapshot.changesPane?.commentMutationResult ?? null}
 					canComment={snapshot.capabilities.commentChip &&
 						!snapshot.stale &&

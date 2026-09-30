@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import IbudoCore
 
@@ -45,7 +46,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
       files += try await acquireLane(.unstaged, stagedBase: nil, request: request)
       files += try await loadUntrackedFiles(request)
     }
-    files = addStatusFallbacks(to: files, request: request)
+    files = addStatusFallbacks(to: files, request: request).map(stableFileIdentity)
     guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
 
     let statusFiles = files
@@ -89,12 +90,11 @@ public final class GitChangesDiffService: @unchecked Sendable {
   {
     try validate(request.repositoryID)
     let statsByPath = try await acquireMetadataStats(request)
-    let files = request.workingTree.changedFiles.enumerated().compactMap { index, status in
+    let files = request.workingTree.changedFiles.compactMap { status in
       metadataFile(
         status: status,
         stats: statsByPath[status.path] ?? DiffStats(additions: 0, deletions: 0),
-        request: request,
-        index: index)
+        request: request)
     }
     let railAndActions = try buildFileRail(request: request, files: files)
     let summary = DiffDocumentSummary(
@@ -144,12 +144,12 @@ public final class GitChangesDiffService: @unchecked Sendable {
     }
 
     if status.status == .untracked || status.unstagedState == .untracked {
-      return try await untrackedLoader.load(
+      return stableFileIdentity(try await untrackedLoader.load(
         repositoryID: request.repositoryID,
         path: status.path,
         generation: request.generation,
         fileIndex: request.workingTree.changedFiles.firstIndex(of: status) ?? 0
-      )
+      ))
     }
 
     let lane: DiffLaneIdentity = request.sourceMode == .staged ? .staged : .unstaged
@@ -165,15 +165,15 @@ public final class GitChangesDiffService: @unchecked Sendable {
       $0.displayPath == status.path || $0.oldDisplayPath == status.path
         || $0.displayPath == status.oldPath || $0.oldDisplayPath == status.oldPath
     }) {
-      return file
+      return stableFileIdentity(file)
     }
-    return fallbackFile(
+    return stableFileIdentity(fallbackFile(
       status: status,
       lane: lane,
       generation: request.generation,
       index: request.workingTree.changedFiles.firstIndex(of: status) ?? 0,
       reason: status.status == .conflicted || status.conflict != nil ? "conflict" : "parse_failed"
-    )
+    ))
   }
 
   private func acquireLane(
@@ -237,15 +237,14 @@ public final class GitChangesDiffService: @unchecked Sendable {
   private func metadataFile(
     status: GitChangedFile,
     stats: DiffStats,
-    request: GitChangesDiffRequest,
-    index: Int
+    request: GitChangesDiffRequest
   ) -> DiffFile? {
     guard shouldInclude(status, mode: request.sourceMode),
       RepositoryRelativePath(rawValue: status.path) != nil
     else { return nil }
     let lane: DiffLaneIdentity = request.sourceMode == .staged ? .staged : .unstaged
     return DiffFile(
-      fileID: "\(lane.rawValue):\(request.generation):metadata:\(index)",
+      fileID: stableFileID(lane: lane, path: status.path),
       displayPath: status.path,
       oldDisplayPath: status.oldPath,
       status: diffStatus(status.status),
@@ -260,6 +259,45 @@ public final class GitChangesDiffService: @unchecked Sendable {
       lane: lane,
       loadState: .unloaded
     )
+  }
+
+  private func stableFileID(lane: DiffLaneIdentity, path: String) -> String {
+    "\(lane.rawValue):\(identityDigest([path]))"
+  }
+
+  private func stableFileIdentity(_ file: DiffFile) -> DiffFile {
+    guard let lane = file.lane else { return file }
+    let fileID = stableFileID(lane: lane, path: file.displayPath)
+    let hunks = file.hunks?.map { hunk in
+      let fields = [file.oldDisplayPath ?? "", hunk.header] + hunk.lines.flatMap { line in
+        [line.kind.rawValue, line.oldLineNumber.map(String.init) ?? "",
+          line.newLineNumber.map(String.init) ?? "", line.content]
+      }
+      let hunkID = "\(fileID):hunk:\(identityDigest(fields))"
+      return DiffHunk(
+        hunkID: hunkID, header: hunk.header, oldRange: hunk.oldRange, newRange: hunk.newRange,
+        lines: hunk.lines.enumerated().map { index, line in
+          DiffLine(
+            lineID: "\(hunkID):line:\(index)", kind: line.kind,
+            oldLineNumber: line.oldLineNumber, newLineNumber: line.newLineNumber,
+            content: line.content)
+        })
+    }
+    return DiffFile(
+      fileID: fileID, displayPath: file.displayPath, oldDisplayPath: file.oldDisplayPath,
+      status: file.status, stats: file.stats, language: file.language,
+      isBinary: file.isBinary, isGenerated: file.isGenerated, sizeClass: file.sizeClass,
+      sizeReasons: file.sizeReasons, hunks: hunks, fallback: file.fallback,
+      lane: file.lane, loadState: file.loadState)
+  }
+
+  private func identityDigest(_ fields: [String]) -> String {
+    var digest = SHA256()
+    for field in fields {
+      digest.update(data: Data("\(field.utf8.count):".utf8))
+      digest.update(data: Data(field.utf8))
+    }
+    return digest.finalize().map { String(format: "%02x", $0) }.joined()
   }
 
   private func acquireMetadataStats(

@@ -1156,6 +1156,7 @@ const restoredPresentedFile = (files: ReadonlyMap<string, RendererFileSnapshot>,
 	(file.oldDisplayPath ? files.get(collapseStateKey(file, file.oldDisplayPath)) : undefined);
 
 export interface RendererSnapshot {
+	sourceKey: string | null;
 	requestID: string | null;
 	documentID: string | null;
 	generation: number;
@@ -1242,6 +1243,7 @@ export const validCommentSelection = (
 export class RendererController {
 	readonly model = new NormalizedDiffModel();
 	readonly snapshot: RendererSnapshot = {
+		sourceKey: null,
 		requestID: null,
 		documentID: null,
 		generation: 0,
@@ -1270,6 +1272,7 @@ export class RendererController {
 	private pendingRedeliveryFiles: DiffFile[] | null = null;
 	private hasPresentedDocument = false;
 	private retainsPresentation = false;
+	private authoritativeComments: DiffComment[] = [];
 	private fileUpdate: { fileID: string; fragments: DiffFile[] } | null = null;
 	private interactionRevisions = { selection: 0, filter: 0, sourceMode: 0, visibility: 0 };
 
@@ -1277,6 +1280,35 @@ export class RendererController {
 
 	private get hasVisibleContent() {
 		return this.hasPresentedDocument || this.snapshot.files.length > 0;
+	}
+
+	private updateCommentPresentation(pane: ChangesPaneProjection | null, retain = true) {
+		const previous = retain ? (this.snapshot.changesPane?.comments ?? []) : [];
+		this.authoritativeComments = pane?.comments ?? [];
+		this.snapshot.changesPane = pane ? { ...pane, comments: previous } : null;
+		this.reconcileCommentPresentation();
+	}
+
+	private reconcileCommentPresentation() {
+		const pane = this.snapshot.changesPane;
+		if (!pane) return;
+		const retained = (pane.comments ?? []).filter(
+			(comment) =>
+				!this.authoritativeComments.some((current) => current.commentID === comment.commentID) &&
+				(this.pendingRedeliveryFiles !== null ||
+					this.snapshot.files.some((file) => file.fileID === comment.fileID && file.isRevalidating))
+		);
+		const comments = new Map(
+			[...this.authoritativeComments, ...retained].map((comment) => [comment.commentID, comment])
+		);
+		const previousIDs = new Set((pane.comments ?? []).map((comment) => comment.commentID));
+		this.snapshot.changesPane = {
+			...pane,
+			comments: [
+				...(pane.comments ?? []).flatMap((comment) => comments.get(comment.commentID) ?? []),
+				...this.authoritativeComments.filter((comment) => !previousIDs.has(comment.commentID))
+			]
+		};
 	}
 
 	configure(runtimeConfiguration: unknown) {
@@ -1310,6 +1342,8 @@ export class RendererController {
 			: 'Renderer configured';
 		if (!retainsPresentation) {
 			this.snapshot.files = [];
+			this.snapshot.sourceKey = null;
+			this.authoritativeComments = [];
 			this.snapshot.fileRail = null;
 			this.snapshot.changesPane = null;
 			this.snapshot.capabilities = disabledCapabilities;
@@ -1401,7 +1435,9 @@ export class RendererController {
 				this.snapshot.documentID = metadata.documentID;
 				this.snapshot.generation = metadata.generation;
 				if (!isPresentationRedelivery) this.snapshot.files = [];
-				this.snapshot.changesPane = metadata.changesPane ?? null;
+				const sameSource = this.snapshot.sourceKey === metadata.sourceKey;
+				this.snapshot.sourceKey = metadata.sourceKey;
+				this.updateCommentPresentation(metadata.changesPane ?? null, sameSource);
 				this.snapshot.fileRail =
 					isPresentationRedelivery &&
 					metadata.changesPane !== undefined &&
@@ -1496,6 +1532,7 @@ export class RendererController {
 						.filter((file) => file.loadState === 'unloaded' && !file.collapsed)
 						.map((file) => file.fileID);
 					this.pendingRedeliveryFiles = null;
+					this.reconcileCommentPresentation();
 					this.snapshot.renderRevision += 1;
 					if (!this.snapshot.stale) {
 						this.snapshot.phase = 'rendering';
@@ -1521,7 +1558,7 @@ export class RendererController {
 					return false;
 				const becameReady =
 					this.snapshot.changesPane?.phase !== 'ready' && changesPane.phase === 'ready';
-				this.snapshot.changesPane = changesPane;
+				this.updateCommentPresentation(changesPane);
 				if (becameReady) this.requestExpandedFileDiffs();
 				if (changesPane.fileRail !== undefined)
 					this.snapshot.fileRail = changesPane.fileRail ?? null;
@@ -1559,6 +1596,7 @@ export class RendererController {
 				this.model.clear();
 				if (!this.model.append(files)) return false;
 				this.snapshot.files = files;
+				this.reconcileCommentPresentation();
 				this.snapshot.renderRevision += 1;
 				this.fileUpdate = null;
 				break;
@@ -1881,7 +1919,8 @@ export class RendererController {
 			);
 		}
 		return (
-			this.lifecycle === 'active' &&
+			(this.lifecycle === 'active' ||
+				(this.lifecycle === 'idle' && request.operation === 'cancelRequest')) &&
 			request.requestID === this.identity.requestID &&
 			request.paneID === this.identity.paneID &&
 			request.documentID === this.identity.documentID &&

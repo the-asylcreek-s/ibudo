@@ -124,6 +124,8 @@ struct ChangesPaneRuntimeDependencies: Sendable {
 
   let fileOperationBoundary: @MainActor @Sendable (GitOperationID, GitRepositoryServiceBundle?) -> Void
   let recordRemoteFileMutation: @Sendable (GitChangesFileAction, GitOperationID, GitOperationCompletion?, String?) -> Void
+  let commentTarget: @MainActor @Sendable () -> TerminalContextTarget?
+  let commentSourceIsCurrent: @MainActor @Sendable () -> Bool
   let executionIsCurrent: @MainActor @Sendable (GitRepositoryServiceBundle) -> Bool
   let bindRefreshExecution: (@MainActor @Sendable (GitOperationID?, GitRemoteExecutionReceipt?) -> Self)?
   let operationExecution: (@MainActor @Sendable (GitOperationID) -> GitRepositoryServiceBundle?)?
@@ -148,6 +150,8 @@ struct ChangesPaneRuntimeDependencies: Sendable {
   init(
     fileOperationBoundary: @escaping @MainActor @Sendable (GitOperationID, GitRepositoryServiceBundle?) -> Void = { _, _ in },
     recordRemoteFileMutation: @escaping @Sendable (GitChangesFileAction, GitOperationID, GitOperationCompletion?, String?) -> Void = { _, _, _, _ in },
+    commentTarget: @escaping @MainActor @Sendable () -> TerminalContextTarget? = { nil },
+    commentSourceIsCurrent: @escaping @MainActor @Sendable () -> Bool = { true },
     executionIsCurrent: @escaping @MainActor @Sendable (GitRepositoryServiceBundle) -> Bool = { _ in true },
     bindRefreshExecution: (@MainActor @Sendable (GitOperationID?, GitRemoteExecutionReceipt?) -> Self)? = nil,
     operationExecution: (@MainActor @Sendable (GitOperationID) -> GitRepositoryServiceBundle?)? = nil,
@@ -179,6 +183,8 @@ struct ChangesPaneRuntimeDependencies: Sendable {
     self.fileOperationBoundary = fileOperationBoundary
     self.recordRemoteFileMutation = recordRemoteFileMutation
     self.executionIsCurrent = executionIsCurrent
+    self.commentTarget = commentTarget
+    self.commentSourceIsCurrent = commentSourceIsCurrent
     self.bindExecution = bindExecution
     self.resolveExecution = resolveExecution
     self.bindRefreshExecution = bindRefreshExecution
