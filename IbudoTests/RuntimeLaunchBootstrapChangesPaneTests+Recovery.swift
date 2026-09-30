@@ -111,6 +111,7 @@ final class ChangesPaneRuntimeSession: DiffRendererRuntimeSession {
   private(set) var restoredHints: [DiffRestoreHints] = []
   private var shouldSuspendRender = false
   private var shouldFailRender = false
+  private var shouldFailFileReplacement = false
   private var renderContinuation: CheckedContinuation<Void, Error>?
   private var shouldSuspendChangesPaneUpdate = false
   private var changesPaneUpdateContinuation: CheckedContinuation<Void, Never>?
@@ -142,6 +143,10 @@ final class ChangesPaneRuntimeSession: DiffRendererRuntimeSession {
 
   func replaceFile(_ file: DiffFile, in _: DiffDocument) async throws {
     try Task.checkCancellation()
+    if shouldFailFileReplacement {
+      shouldFailFileReplacement = false
+      throw DiffRendererBridgeError.unavailableDocument
+    }
     replacedFiles.append(file)
   }
 
@@ -151,6 +156,7 @@ final class ChangesPaneRuntimeSession: DiffRendererRuntimeSession {
 
   func suspendNextRender() { shouldSuspendRender = true }
   func failNextRender() { shouldFailRender = true }
+  func failNextFileReplacement() { shouldFailFileReplacement = true }
   func waitUntilRenderSuspends() async {
     while renderContinuation == nil { await Task.yield() }
   }

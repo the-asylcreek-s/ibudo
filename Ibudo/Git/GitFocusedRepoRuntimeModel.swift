@@ -426,13 +426,14 @@ final class GitFocusedRepoRuntimeModel {
     }
   }
 
+  @discardableResult
   func refreshSnapshot(
     kind: RefreshKind,
     operationID: GitOperationID?,
     slices: Set<GitRepositoryRefreshSlice> = [.branch, .workingTree]
-  ) async {
+  ) async -> Bool {
     guard let context = state.resolvedContext else {
-      return
+      return false
     }
     if case .manual = kind {
       traceAction("git.sidebar.refresh_requested", actionID: "git.refresh", rowPath: nil)
@@ -470,6 +471,8 @@ final class GitFocusedRepoRuntimeModel {
       userAction: kind,
       slices: slices
     )
+    return outcome.error == nil && outcome.snapshot != nil
+      && state.resolvedContext?.contextGeneration == generation
   }
 
   private func historyRefreshSlices(
@@ -655,7 +658,15 @@ final class GitFocusedRepoRuntimeModel {
     state = .resolved(updated)
     repositoryModel = outcome.model
     reconcileNativePresentation(with: snapshot)
-    lastInlineFailure = nil
+    switch userAction {
+    case .manual, .mutation:
+      lastInlineFailure = nil
+    case .automatic, .history:
+      if lastInlineFailure?.actionID == "git.refresh"
+        || ["git_mutation_refresh_failed", "git_outcome_uncertain"].contains(lastInlineFailure?.diagnosticCode ?? "") {
+        lastInlineFailure = nil
+      }
+    }
     uncertainFailuresByRepository[context.repositoryID] = nil
     traceAction(
       "git.sidebar.snapshot_refreshed",
@@ -678,11 +689,16 @@ final class GitFocusedRepoRuntimeModel {
     mutationCoordinator.contextIsCurrent(mutation, currentContext: state.resolvedContext)
   }
 
+  func clearSubmittedCommitDraft(_ mutation: GitFocusedRepoMutation) {
+    guard case .commit(let commit) = mutation, let submitted = commit.submittedDraft,
+      submitted.trimmingCharacters(in: .whitespacesAndNewlines) == commit.message,
+      commitDraftsByRepository[commit.context.repositoryID] == submitted else { return }
+    commitDraftsByRepository[commit.context.repositoryID] = ""
+    if state.resolvedContext?.repositoryID == commit.context.repositoryID { commitDraft = "" }
+  }
+
   func publishSuccessfulMutation(_ mutation: GitFocusedRepoMutation) {
-    if mutation.clearsCommitDraft {
-      commitDraft = ""
-      commitDraftsByRepository[mutation.context.repositoryID] = ""
-    }
+    clearSubmittedCommitDraft(mutation)
     traceAction(
       "\(mutation.actionID.rawValue).succeeded",
       actionID: mutation.actionID,
@@ -709,18 +725,34 @@ final class GitFocusedRepoRuntimeModel {
         repositoryID: mutation.context.repositoryID,
         repoRoot: mutation.context.repoRoot
       )
-      _ = await coordinatedRefresh(mutation.context.repositoryID, effect, receipt, { _ in })
+      let acceptance = await coordinatedRefresh(mutation.context.repositoryID, effect, receipt, { _ in })
+      if !acceptance.accepted, acceptance != .superseded {
+        publishMutationRefreshFailure(mutation, completion: completion)
+      }
       return
     }
     let materializedSlices: Set<GitRepositoryRefreshSlice> =
       selectedPanelTab == .history ? [.history, .stash] : []
     let slices = effect.requestedSlices(materializedSlices: materializedSlices)
     guard slices.isEmpty == false else { return }
-    await refreshSnapshot(
+    let refreshed = await refreshSnapshot(
       kind: .mutation(mutation.operationID),
       operationID: mutation.operationID,
       slices: slices
     )
+    if !refreshed { publishMutationRefreshFailure(mutation, completion: completion) }
+  }
+
+  private func publishMutationRefreshFailure(_ mutation: GitFocusedRepoMutation, completion: GitOperationCompletion) {
+    guard mutationIsCurrent(mutation) else { return }
+    if case .failed = completion.commandStartedDisposition { return }
+    let message = "Git completed the operation, but the panel could not refresh."
+    setFailure(actionID: mutation.actionID, eventType: "git.mutation.refresh_failed",
+      diagnosticCode: "git_mutation_refresh_failed", message: message, context: mutation.context,
+      rowPath: mutation.rowPath,
+      recovery: "Refresh Git status to see the result. Do not repeat the operation.")
+    traceAction("git.mutation.refresh_failed", actionID: mutation.actionID,
+      rowPath: mutation.rowPath, diagnosticCode: "git_mutation_refresh_failed")
   }
 
   func matches(_ receipt: GitSidebarRefreshReceipt) -> Bool {
@@ -811,9 +843,15 @@ final class GitFocusedRepoRuntimeModel {
       actionID: mutation.actionID,
       eventType: "\(mutation.actionID.rawValue).failed",
       diagnosticCode: error.diagnosticCode,
-      message: mutation.failureMessage,
+      message: GitDiagnosticText.domainMessage(error.message),
       context: mutation.context,
-      rowPath: mutation.rowPath
+      rowPath: mutation.rowPath,
+      recovery: error.diagnosticCode == "git_outcome_uncertain"
+        ? "Refresh Git status and inspect the result before another operation."
+        : "Resolve the reported issue, refresh Git status, and retry.",
+      activityMessage: error.diagnosticCode == "git_outcome_uncertain"
+        ? "Git completion is uncertain. Refresh repository state before another operation."
+        : mutation.failureMessage
     )
     traceAction(
       "\(mutation.actionID.rawValue).failed",
@@ -844,29 +882,34 @@ final class GitFocusedRepoRuntimeModel {
     diagnosticCode: String,
     message: String,
     context: GitFocusedRepoContext,
-    rowPath: String?
+    rowPath: String?,
+    recovery: String = "Refresh Git status and retry.",
+    activityMessage: String? = nil
   ) {
     lastInlineFailure = GitFocusedRepoInlineFailure(
       actionID: actionID,
       diagnosticCode: diagnosticCode,
       message: message,
-      recovery: "Refresh Git status and retry."
+      recovery: recovery
     )
     if diagnosticCode == "git_outcome_uncertain" {
       uncertainFailuresByRepository[context.repositoryID] = lastInlineFailure
     }
-    guard context.repositoryID.endpoint == .local || actionID == "git.refresh" else { return }
+    let isReadbackFailure = eventType == "git.mutation.refresh_failed"
+    guard context.repositoryID.endpoint == .local || actionID == "git.refresh" || isReadbackFailure else { return }
+    let activityText = context.repositoryID.endpoint == .local || isReadbackFailure
+      ? (activityMessage ?? message) : "Git operation failed."
     recordActivity?(
       ActivityEventDraft(
         category: .git,
         eventType: eventType,
         severity: .error,
         status: .failed,
-        summary: context.repositoryID.endpoint == .local ? message : "Git operation failed.",
-        message: context.repositoryID.endpoint == .local ? message : "Git operation failed.",
+        summary: activityText,
+        message: activityText,
         actionID: actionID,
         diagnosticCode: diagnosticCode,
-        recovery: .retryable,
+        recovery: diagnosticCode == "git_outcome_uncertain" ? .needsUserAction : .retryable,
         attentionState: .unread,
         context: ActivityEventContext(
           workspaceID: context.workspaceID,

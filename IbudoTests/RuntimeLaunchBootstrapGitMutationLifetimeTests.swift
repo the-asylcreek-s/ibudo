@@ -11,6 +11,179 @@ import os
 
 @MainActor
 extension RuntimeLaunchBootstrapGitContextTests {
+  func testCommitCompletionPreservesDraftEditedWhilePending() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let staged = snapshot(repoRoot: canonicalPath(repo), files: [
+      GitChangedFile(path: "README.md", stagedState: .modified, bucket: .staged)
+    ])
+    let refresher = RecordingGitRefreshService(snapshots: [staged])
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repo.path,
+      gitRepositoryRefresh: { await refresher.refresh($0) }
+    )
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let model = try focusedGitModel(in: runtime)
+    model.updateCommitDraft("  first commit  ")
+    guard case .started(let mutation) = model.mutationCoordinator.prepareCommit(
+      context: model.state.resolvedContext, message: model.commitDraft
+    ) else { return XCTFail("Commit should start") }
+    model.updateCommitDraft("next commit")
+    model.publishSuccessfulMutation(mutation)
+    XCTAssertEqual(model.commitDraft, "next commit")
+    model.mutationCoordinator.finish(mutation)
+
+    guard case .started(let unchanged) = model.mutationCoordinator.prepareCommit(
+      context: model.state.resolvedContext, message: model.commitDraft
+    ) else { return XCTFail("Second commit should start") }
+    let target = try XCTUnwrap(model.target)
+    model.markUnavailable(.noTerminalContext, workspaceID: target.workspaceID, workspaceTabID: target.workspaceTabID)
+    model.clearSubmittedCommitDraft(unchanged)
+    _ = await model.retargetAndResolve(target)
+    XCTAssertEqual(model.commitDraft, "")
+  }
+
+  func testMutationFailureShowsSanitizedDetailOnlyInline() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let runtime = try makeRuntime(defaultTerminalCWD: repo.path)
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let model = try focusedGitModel(in: runtime)
+    let context = try resolvedContext(in: runtime)
+    let mutation = GitFocusedRepoMutation.bulk(GitFocusedRepoBulkMutation(
+      context: context, operation: .stage,
+      operationID: GitOperationID("failure-detail"), requestID: GitRequestID("failure-detail")
+    ))
+    let detail = "The index is locked by another Git process. token=private-token-value"
+    model.publishFailedMutation(mutation, error: GitContractError(
+      code: .commandFailed, operationFamily: .stage, diagnosticCode: "git_index_locked",
+      retrySuitability: .retryAfterUserAction, message: detail
+    ))
+    XCTAssertEqual(model.lastInlineFailure?.message, GitDiagnosticText.domainMessage(detail))
+    let events = try runtime.activityEventStore.recent(limit: 10)
+    XCTAssertFalse(events.contains { $0.draft.message?.contains("index is locked") == true })
+    model.publishFailedMutation(mutation, error: GitErrorClassifier.uncertainOutcome(
+      repoRoot: context.repoRoot, family: .stage
+    ))
+    XCTAssertEqual(model.lastInlineFailure?.recovery,
+      "Refresh Git status and inspect the result before another operation.")
+  }
+
+  func testSuccessfulMutationWithFailedReadbackOffersRefreshWithoutReplay() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let refresher = RecordingGitRefreshService(snapshots: [
+      snapshot(repoRoot: canonicalPath(repo), files: [])
+    ])
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repo.path,
+      gitRepositoryRefresh: { await refresher.refresh($0) }
+    )
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let model = try focusedGitModel(in: runtime)
+    let context = try resolvedContext(in: runtime)
+    let mutation = GitFocusedRepoMutation.bulk(GitFocusedRepoBulkMutation(
+      context: context, operation: .stage,
+      operationID: GitOperationID("readback"), requestID: GitRequestID("readback")
+    ))
+    model.publishSuccessfulMutation(mutation)
+    await model.refreshAfterMutation(mutation, completion: GitOperationCompletion(refreshDomains: [.status]))
+    XCTAssertEqual(model.lastInlineFailure?.diagnosticCode, "git_mutation_refresh_failed")
+    XCTAssertEqual(model.lastInlineFailure?.message,
+      "Git completed the operation, but the panel could not refresh.")
+    XCTAssertEqual(model.lastInlineFailure?.recovery,
+      "Refresh Git status to see the result. Do not repeat the operation.")
+    let requests = await refresher.requests()
+    XCTAssertEqual(requests.count, 2)
+  }
+
+  func testSuccessfulMutationWithRejectedCoordinatedReadbackRecordsRefreshFailure() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let runtime = try makeRuntime(defaultTerminalCWD: repo.path)
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let target = try XCTUnwrap(try focusedGitModel(in: runtime).target)
+    let profile = try SSHProfileEditableDraft(
+      displayName: "Private profile", address: "private-host.invalid", username: "private-user"
+    ).makeProfile(id: UUID(), createdAt: .distantPast, updatedAt: .distantPast)
+    let remote = GitRepositoryEndpoint.ssh(try SSHPaneLaunchIdentity(profile: profile))
+    for endpoint in [GitRepositoryEndpoint.local, remote] {
+      for acceptance in [GitFocusedRepoRefreshAcceptance.unavailable, .superseded] {
+        var activity: [ActivityEventDraft] = []
+        let model = GitFocusedRepoRuntimeModel(
+          workspaceID: target.workspaceID, workspaceTabID: target.workspaceTabID,
+          resolver: { path, _ in .resolved(root: path, originalPath: path, pathKind: .repositoryRoot, endpoint: endpoint) },
+          cacheLookup: { _ in nil },
+          refresher: { _ in fatalError("Coordinated refresh must own readback") },
+          coordinatedRefresh: { _, _, _, _ in acceptance },
+          stageFile: { _ in fatalError("Never replay a mutation") },
+          unstageFile: { _ in fatalError("Never replay a mutation") },
+          stageFiles: { _ in fatalError("Never replay a mutation") },
+          unstageFiles: { _ in fatalError("Never replay a mutation") },
+          stageAll: { _ in fatalError("Never replay a mutation") },
+          unstageAll: { _ in fatalError("Never replay a mutation") },
+          commit: { _ in fatalError("Never replay a mutation") },
+          traceRecorder: nil, recordActivity: { activity.append($0) }
+        )
+        _ = await model.retargetAndResolve(target)
+        let context = try XCTUnwrap(model.state.resolvedContext)
+        let mutation = GitFocusedRepoMutation.bulk(GitFocusedRepoBulkMutation(
+          context: context, operation: .stage,
+          operationID: GitOperationID("coordinated-readback"), requestID: GitRequestID("coordinated-readback")
+        ))
+        await model.refreshAfterMutation(mutation, completion: GitOperationCompletion(refreshDomains: [.status]))
+        if acceptance == .superseded {
+          XCTAssertNil(model.lastInlineFailure)
+          XCTAssertTrue(activity.isEmpty)
+          continue
+        }
+        XCTAssertEqual(model.lastInlineFailure?.diagnosticCode, "git_mutation_refresh_failed")
+        XCTAssertTrue(activity.contains { $0.eventType == "git.mutation.refresh_failed" })
+        if endpoint != .local {
+          XCTAssertNil(activity.first?.context.repoPath)
+          XCTAssertEqual(activity.first?.message, "Git completed the operation, but the panel could not refresh.")
+        }
+      }
+    }
+  }
+
+  func testFailedCommitDetailSurvivesReadbackAndAutomaticRefreshUntilManualRefresh() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let staged = snapshot(repoRoot: canonicalPath(repo), files: [
+      GitChangedFile(path: "README.md", stagedState: .modified, bucket: .staged)
+    ])
+    let refresher = RecordingGitRefreshService(snapshots: [staged, staged, staged, staged])
+    let failure = GitContractError(
+      code: .commandFailed, operationFamily: .commit, diagnosticCode: "git_hook_failed",
+      retrySuitability: .retryAfterUserAction, message: "The commit hook rejected the message."
+    )
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repo.path,
+      gitRepositoryRefresh: { await refresher.refresh($0) },
+      gitCommit: { _ in GitOperationCompletion(refreshDomains: [.status], commandStartedDisposition: .failed(failure)) }
+    )
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let model = try focusedGitModel(in: runtime)
+    model.updateCommitDraft("commit draft")
+    XCTAssertEqual(model.commitFromUserAction(message: nil), .succeeded)
+    for _ in 0..<200 {
+      if await refresher.requests().count == 2 { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let failurePublished = await waitUntilGitContext {
+      model.lastInlineFailure?.diagnosticCode == failure.diagnosticCode
+    }
+    XCTAssertTrue(failurePublished)
+    XCTAssertEqual(model.lastInlineFailure?.message, failure.message)
+    XCTAssertEqual(model.commitDraft, "commit draft")
+    await model.refreshSnapshot(kind: .automatic, operationID: nil)
+    XCTAssertEqual(model.lastInlineFailure?.message, failure.message)
+    XCTAssertEqual(try runtime.activityEventStore.recent(limit: 10).filter { $0.draft.eventType == "git.commit.failed" }.count, 1)
+    await model.refreshSnapshot(kind: .manual, operationID: nil)
+    XCTAssertNil(model.lastInlineFailure)
+  }
+
   func testMutationCompletionInvalidatesNativePanelAfterReadbackWithoutAnotherRefresh()
     async throws
   {

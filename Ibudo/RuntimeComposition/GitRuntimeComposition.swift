@@ -848,6 +848,7 @@ extension ChangesPaneRuntimeDiagnostic {
     ]
     if let requestID { attributes["request.id"] = .string(requestID) }
     if let documentID { attributes["document.id"] = .string(documentID) }
+    if let fileIdentity { attributes["file.identity"] = .string(fileIdentity) }
     if let operationFamily {
       attributes["operation.family"] = .string(operationFamily.rawValue)
     }

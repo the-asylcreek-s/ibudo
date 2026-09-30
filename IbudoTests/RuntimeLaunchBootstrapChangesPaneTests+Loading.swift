@@ -221,7 +221,7 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
 
 @MainActor
 extension ChangesPaneRuntimeHarness {
-  func loadedFile(path: String) -> DiffFile {
+  func loadedFile(path: String, content: String = "loaded") -> DiffFile {
     DiffFile(
       fileID: "acquired", displayPath: path, oldDisplayPath: nil,
       status: path == "Two.swift" ? .added : .modified,
@@ -234,7 +234,7 @@ extension ChangesPaneRuntimeHarness {
           lines: [
             DiffLine(
               lineID: "loaded-line", kind: .addition, oldLineNumber: nil,
-              newLineNumber: 1, content: "loaded")
+              newLineNumber: 1, content: content)
           ])
       ], fallback: nil, lane: .unstaged)
   }

@@ -51,6 +51,11 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   var currentSnapshot: GitChangesDiffSnapshot?
   var baseSnapshot: GitChangesDiffSnapshot?
   var refreshTask: Task<Void, Never>?
+  var automaticRefreshTask: Task<Void, Never>?
+  var automaticRefreshID: UUID?
+  var isApplyingAutomaticRefresh = false
+  var deferredFileDiffPaths: Set<RepositoryRelativePath> = []
+  var pendingAutomaticRefresh: ChangesPaneAutomaticRefresh?
   var fileActivationTask: Task<Void, Never>?
   var fileActivationTaskID: UUID?
   private var pendingFileActivations: [String] = []
@@ -319,6 +324,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     guard !isClosed else { return }
     recordDiagnostic(phase: .cleanup, result: .cancelled)
     isClosed = true
+    cancelAutomaticRefresh()
     refreshTask?.cancel()
     refreshTask = nil
     fileActivationTask?.cancel()
@@ -346,6 +352,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   }
 
   deinit {
+    automaticRefreshTask?.cancel()
     refreshTask?.cancel()
     fileActivationTask?.cancel()
     fileActivationTask = nil
@@ -362,6 +369,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     executionReceipt: GitRemoteExecutionReceipt? = nil
   ) {
     guard !isClosed else { return }
+    cancelAutomaticRefresh()
     refreshTask?.cancel()
     fileActivationTask?.cancel()
     fileActivationTask = nil
@@ -459,10 +467,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
         }
         guard owns(snapshot: snapshot, request: request) else { return }
         presentedRequestID = refreshRequestID
-        latestSelectionRevision = 0
-        latestFilterRevision = 0
-        latestSourceModeRevision = 0
-        latestVisibilityRevision = 0
+        resetRendererIntentRevisions()
         accept(snapshot: snapshot, status: status)
         deliverPendingFileActivation()
         recordDiagnostic(
@@ -557,7 +562,8 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     documentID: String? = nil,
     generation: Int? = nil,
     operationFamily: GitOperationFamily? = nil,
-    diagnosticCode: String? = nil
+    diagnosticCode: String? = nil,
+    fileIdentity: String? = nil
   ) {
     dependencies.recordDiagnostic(
       ChangesPaneRuntimeDiagnostic(
@@ -570,7 +576,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
         documentID: documentID ?? lastSafeDocument?.documentID,
         generation: generation ?? self.generation,
         operationFamily: operationFamily,
-        diagnosticCode: diagnosticCode))
+        diagnosticCode: diagnosticCode, fileIdentity: fileIdentity))
   }
 
   func owns(identity: DiffRendererIdentity) -> Bool {
@@ -653,7 +659,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       ChangesPaneRendererRestoreState(values: values))
   }
 
-  private func owns(
+  func owns(
     snapshot: GitChangesDiffSnapshot,
     request: GitChangesDiffRequest
   ) -> Bool {
@@ -665,7 +671,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       && snapshot.document.generation == request.generation
   }
 
-  private func accept(snapshot: GitChangesDiffSnapshot, status: GitRepositorySnapshot) {
+  func accept(snapshot: GitChangesDiffSnapshot, status: GitRepositorySnapshot) {
     let oldPaths = lastSafeDocument?.fileRail?.rows.map(\.path.rawValue) ?? []
     let newPaths = snapshot.document.fileRail?.rows.map(\.path.rawValue) ?? []
     reconcileSelection(oldPaths: oldPaths, newPaths: newPaths)
@@ -677,6 +683,13 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       presentationState = newPaths.isEmpty ? .clean : .ready
       publishProjection()
     }
+  }
+
+  func resetRendererIntentRevisions() {
+    latestSelectionRevision = 0
+    latestFilterRevision = 0
+    latestSourceModeRevision = 0
+    latestVisibilityRevision = 0
   }
 
   func reconcileSelection(oldPaths: [String], newPaths: [String]) {
@@ -902,6 +915,6 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   }
 }
 
-private enum ChangesPaneRuntimeError: Error {
+enum ChangesPaneRuntimeError: Error {
   case unavailableRepository
 }

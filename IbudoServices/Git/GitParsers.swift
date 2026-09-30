@@ -108,7 +108,7 @@ public enum GitStashParser {
   public static func parseStash(
     _ data: Data,
     repoRoot: String?,
-    maximumCount: Int = 20
+    maximumCount: Int? = nil
   ) -> Result<[GitStashEntry], GitContractError> {
     guard let fields = nulFields(data, fieldsPerRecord: 4) else {
       return .failure(parseFailure(repoRoot: repoRoot, message: "Stash output is not valid UTF-8."))
@@ -116,7 +116,7 @@ public enum GitStashParser {
     guard !fields.isEmpty else {
       return .success([])
     }
-    guard fields.count / 4 <= maximumCount else {
+    if let maximumCount, fields.count / 4 > maximumCount {
       return .failure(parseFailure(repoRoot: repoRoot, message: "Stash output exceeds its bound."))
     }
 
