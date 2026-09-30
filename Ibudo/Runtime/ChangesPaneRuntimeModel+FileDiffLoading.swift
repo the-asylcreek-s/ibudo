@@ -5,6 +5,11 @@ import IbudoServices
 extension ChangesPaneRuntimeModel {
   @discardableResult
   func requestFileDiff(_ path: RepositoryRelativePath) -> Bool {
+    if isApplyingAutomaticRefresh,
+      baseSnapshot?.document.files.contains(where: { $0.displayPath == path.rawValue }) == true {
+      deferredFileDiffPaths.insert(path)
+      return true
+    }
     guard isWorkingTreeSource,
       fileDiffTasks[path] == nil,
       let request = currentDiffRequest,
@@ -19,6 +24,11 @@ extension ChangesPaneRuntimeModel {
     replaceFile(at: index, with: loadingFile(from: snapshot.document.files[index]), render: false)
     fileDiffTasks[path] = Task { @MainActor [weak self] in
       guard let self else { return }
+      defer {
+        if owns(generation: request.generation, requestID: request.requestID) {
+          fileDiffTasks[path] = nil
+        }
+      }
       do {
         let acquired = try await dependencies.acquireFileDiff(request, path)
         try Task.checkCancellation()
@@ -29,6 +39,9 @@ extension ChangesPaneRuntimeModel {
           })
         else { return }
         let placeholder = current.document.files[currentIndex]
+        recordDiagnostic(phase: .acquisition, result: .succeeded,
+          requestID: request.requestID, diagnosticCode: "git_changes_file_diff_acquired",
+          fileIdentity: ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: path.rawValue))
         replaceFile(
           at: currentIndex, with: loadedFile(acquired, retaining: placeholder), render: true)
       } catch {
@@ -59,9 +72,6 @@ extension ChangesPaneRuntimeModel {
             : unavailableFile(from: file),
           render: !cancelled)
       }
-      if owns(generation: request.generation, requestID: request.requestID) {
-        fileDiffTasks[path] = nil
-      }
     }
     return true
   }
@@ -83,7 +93,7 @@ extension ChangesPaneRuntimeModel {
     if render { publishFileUpdate(file) }
   }
 
-  private func updatedFileRail(
+  func updatedFileRail(
     _ rail: DiffFileRailSnapshot?,
     with file: DiffFile
   ) -> DiffFileRailSnapshot? {
@@ -114,7 +124,7 @@ extension ChangesPaneRuntimeModel {
       file, hunks: nil, fallback: .unavailable(reason: "Diff unavailable"), loadState: nil)
   }
 
-  private func loadedFile(_ file: DiffFile, retaining placeholder: DiffFile) -> DiffFile {
+  func loadedFile(_ file: DiffFile, retaining placeholder: DiffFile) -> DiffFile {
     DiffFile(
       fileID: placeholder.fileID, displayPath: placeholder.displayPath,
       oldDisplayPath: file.oldDisplayPath, status: file.status, stats: file.stats,

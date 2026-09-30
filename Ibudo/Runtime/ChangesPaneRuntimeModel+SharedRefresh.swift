@@ -147,6 +147,10 @@ extension ChangesPaneRuntimeModel {
       requestID: outcome.request.requestID,
       diagnosticCode: "git_changes_shared_refresh_accepted"
     )
+    if trigger == .watcher, refreshTask != nil || currentDiffRequest != nil {
+      enqueueAutomaticRefresh(status: status, executionReceipt: outcome.executionReceipt)
+      return
+    }
     startRefresh(
       operationID: trigger == .mutation ? outcome.request.operationID : nil,
       trigger: ChangesPaneRefreshTrigger(trigger),
@@ -156,6 +160,7 @@ extension ChangesPaneRuntimeModel {
   }
 
   private func cancelSharedDiffWork() {
+    cancelAutomaticRefresh()
     refreshTask?.cancel()
     refreshTask = nil
     fileActivationTask?.cancel()

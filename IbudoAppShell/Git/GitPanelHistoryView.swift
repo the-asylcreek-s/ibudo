@@ -75,7 +75,7 @@ struct GitPanelHistory: View {
 
   private var historySection: some View {
     VStack(alignment: .leading, spacing: 7) {
-      sectionHeading("History")
+      sectionHeading("Recent History")
       if let message = model.historyRefreshMessage {
         GitPanelSectionRefreshMessage(message: message)
       }

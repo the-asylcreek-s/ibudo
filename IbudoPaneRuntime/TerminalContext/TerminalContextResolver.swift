@@ -76,7 +76,7 @@ public enum TerminalContextResolver {
         workspaceID: workspaceID,
         workspaceTabID: workspaceTabID,
         now: now,
-        providerGeneration: providers.generation,
+        providerGeneration: providers.generation(for: pane.id),
         reason: .unsupportedPaneKind
       )
     }
@@ -122,7 +122,7 @@ public enum TerminalContextResolver {
       paneKind: pane.kind,
       resolvedAt: now,
       localCWD: selected?.0,
-      providerGeneration: providers.generation,
+      providerGeneration: providers.generation(for: pane.id),
       cwdSource: selected?.1 ?? .none,
       providerStatuses: statuses(
         shell: shell,
@@ -172,7 +172,7 @@ public enum TerminalContextResolver {
       remoteConnectionGeneration: pane.sshTerminalContext?.remoteConnectionGeneration,
       remoteCapabilitySessionID: pane.sshTerminalContext?.remoteCapabilitySessionID,
       remoteCWD: ssh.remoteCWD ?? requested,
-      providerGeneration: providers.generation,
+      providerGeneration: providers.generation(for: pane.id),
       cwdSource: ssh.status == .available ? .sshRemote : requested == nil ? .none : .requested,
       providerStatuses: statuses(
         shell: ShellTerminalContextProviderSnapshot(status: .notApplicable),

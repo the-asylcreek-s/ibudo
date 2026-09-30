@@ -16,7 +16,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
   private let diagnostics: GitDiagnostics?
   private let timeout: TimeInterval
   private let maxHistoryCount: Int
-  private let maxStashCount: Int
+  private let maxStashCount: Int?
   private let beforeStoreAcceptance: @Sendable () async -> Void
 
   public init(
@@ -25,7 +25,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     diagnostics: GitDiagnostics? = nil,
     timeout: TimeInterval = 5,
     maxHistoryCount: Int = 50,
-    maxStashCount: Int = 20,
+    maxStashCount: Int? = nil,
     beforeStoreAcceptance: @escaping @Sendable () async -> Void = {}
   ) {
     self.repositoryStore = repositoryStore
@@ -33,7 +33,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     self.diagnostics = diagnostics
     self.timeout = timeout
     self.maxHistoryCount = max(0, maxHistoryCount)
-    self.maxStashCount = max(0, maxStashCount)
+    self.maxStashCount = maxStashCount.map { max(0, $0) }
     self.beforeStoreAcceptance = beforeStoreAcceptance
   }
 
@@ -605,8 +605,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
         "list",
         "-z",
         "--format=\(GitParseFormat.stashPrettyFormat)",
-        "--max-count=\(maxStashCount)",
-      ]
+      ] + (maxStashCount.map { ["--max-count=\($0)"] } ?? [])
     )
     switch result {
     case .success(let output):

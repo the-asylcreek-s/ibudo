@@ -149,10 +149,6 @@ enum GitFocusedRepoMutation {
     isCommit
   }
 
-  var clearsCommitDraft: Bool {
-    isCommit
-  }
-
   var requiresFullContextIdentity: Bool {
     switch self {
     case .file, .fileBatch, .bulk:
@@ -202,6 +198,7 @@ struct GitFocusedRepoBulkMutation {
 }
 
 struct GitFocusedRepoCommitMutation {
+  var submittedDraft: String? = nil
   let context: GitFocusedRepoContext
   let message: String
   let operationID: GitOperationID
@@ -407,7 +404,8 @@ final class GitFocusedRepoMutationCoordinator {
 
   func prepareCommit(
     context: GitFocusedRepoContext?,
-    message: String
+    message: String,
+    draft: String? = nil
   ) -> GitFocusedRepoMutationPreparation {
     guard let context, context.snapshot?.workingTree.hasStagedChanges == true else {
       return .refused(GitActionHandlers.missingStagedChanges())
@@ -424,6 +422,7 @@ final class GitFocusedRepoMutationCoordinator {
     }
     let operationID = GitOperationID(UUID().uuidString)
     let mutation = GitFocusedRepoCommitMutation(
+      submittedDraft: draft ?? message,
       context: context,
       message: trimmedMessage,
       operationID: operationID,
@@ -719,7 +718,8 @@ extension GitFocusedRepoRuntimeModel {
     startMutation(
       mutationCoordinator.prepareCommit(
         context: state.resolvedContext,
-        message: message ?? commitDraft
+        message: message ?? commitDraft,
+        draft: commitDraft
       )
     )
   }
@@ -792,15 +792,21 @@ extension GitFocusedRepoRuntimeModel {
     switch execution {
     case .succeeded(let completion):
       if mutationIsCurrent(mutation) {
-        if case .failed(let error) = completion.commandStartedDisposition {
-          publishFailedMutation(mutation, error: error)
-        } else {
-          publishSuccessfulMutation(mutation)
+        switch completion.commandStartedDisposition {
+        case .failed: break
+        case .succeeded, .none: publishSuccessfulMutation(mutation)
         }
       } else {
+        switch completion.commandStartedDisposition {
+        case .failed: break
+        case .succeeded, .none: clearSubmittedCommitDraft(mutation)
+        }
         publishStaleMutation(mutation)
       }
       await refreshAfterMutation(mutation, completion: completion)
+      if case .failed(let error) = completion.commandStartedDisposition, mutationIsCurrent(mutation) {
+        publishFailedMutation(mutation, error: error)
+      }
       await endCoordinatedMutation?(mutation.context.repositoryID, mutation.operationID)
       mutationCoordinator.finish(mutation)
     case .failed(let error):

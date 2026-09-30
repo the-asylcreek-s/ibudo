@@ -435,6 +435,7 @@ targets:
           - RuntimeLaunchBootstrapChangesPaneTests.swift
           - RuntimeLaunchBootstrapChangesPaneTests+Diagnostics.swift
           - RuntimeLaunchBootstrapChangesPaneTests+Loading.swift
+          - RuntimeLaunchBootstrapChangesPaneTests+Polling.swift
           - RuntimeLaunchBootstrapChangesPaneTests+Recovery.swift
           - RuntimeLaunchBootstrapChangesPaneTests+SharedRefresh.swift
           - RuntimeLaunchBootstrapChangesPaneTests+StateSynchronization.swift
@@ -815,6 +816,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Diagnostics.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Loading.swift
+      - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Polling.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Recovery.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+SharedRefresh.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+StateSynchronization.swift

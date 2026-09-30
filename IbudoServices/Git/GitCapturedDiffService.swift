@@ -3,7 +3,6 @@ import IbudoCore
 
 public final class GitCapturedDiffService: @unchecked Sendable {
   public static let defaultPatchLimit = 8_388_608
-  public static let defaultStashListLimit = 20
 
   private let commandRunner: any GitCommandRunning
   private let parser: GitUnifiedPatchParser
@@ -150,7 +149,6 @@ public final class GitCapturedDiffService: @unchecked Sendable {
         "list",
         "-z",
         "--format=\(GitParseFormat.stashPrettyFormat)",
-        "--max-count=\(Self.defaultStashListLimit)",
       ],
       requestID: requestID,
       stdoutLimit: 262_144,
@@ -158,8 +156,7 @@ public final class GitCapturedDiffService: @unchecked Sendable {
     )
     switch GitStashParser.parseStash(
       output,
-      repoRoot: canonicalRoot,
-      maximumCount: Self.defaultStashListLimit
+      repoRoot: canonicalRoot
     ) {
     case .success(let entries):
       return entries.first { $0.objectID == objectID }

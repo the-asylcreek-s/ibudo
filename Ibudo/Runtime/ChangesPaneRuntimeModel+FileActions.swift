@@ -6,7 +6,8 @@ import IbudoServices
 extension ChangesPaneRuntimeModel {
   @discardableResult
   func invokeFileAction(_ actionID: DiffOpaqueActionID) -> Bool {
-    guard isWorkingTreeSource,
+    guard isWorkingTreeSource, !isApplyingAutomaticRefresh,
+      presentedRequestID == currentSnapshot?.requestID,
       let action = currentSnapshot?.fileActionsByID[actionID],
       action.repositoryID == capturedRepositoryID,
       action.paneContentID == paneContentID,

@@ -438,8 +438,9 @@ struct GitBranchPickerCompletionResolution: Equatable {
       )
     case .unavailable(let unavailable):
       return Self(closesPicker: false, feedback: unavailable.reason)
-    case .requiresConfirmation(let confirmation):
-      return Self(closesPicker: false, feedback: confirmation.message)
+    case .requiresConfirmation:
+      // The native dispatcher already presented the prompt and returns it when cancelled.
+      return Self(closesPicker: false, feedback: nil)
     case .failed(let failure):
       return Self(closesPicker: false, feedback: failure.message)
     }
