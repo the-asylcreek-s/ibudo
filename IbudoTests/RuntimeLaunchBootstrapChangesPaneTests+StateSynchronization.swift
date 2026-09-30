@@ -34,7 +34,7 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
     XCTAssertEqual(session.changesPaneUpdates.count, paneUpdateCount)
   }
 
-  func testTreeSelectionPersistsWithoutRedeliveringOrEchoingRendererState() async throws {
+  func testExplicitFileSelectionActivatesAndReselectsWithoutRedeliveringRendererState() async throws {
     let harness = ChangesPaneRuntimeHarness()
     let model = harness.makeModel(repoRoot: "/captured/repo", selectedFile: "One.swift")
     defer {
@@ -52,6 +52,7 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
     let renderCount = session.renderedDocuments.count
     let restoreCount = session.restoredHints.count
     let paneUpdateCount = session.changesPaneUpdates.count
+    XCTAssertTrue(session.activatedFileIDs.isEmpty)
 
     XCTAssertTrue(
       model.consumeRendererIntent(
@@ -59,8 +60,11 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
           DiffFileSelectionIntent(
             path: try RepositoryRelativePath("Two.swift"), origin: .tree)),
         identity: harness.identity(generation: 1)))
-    try await Task.sleep(for: .milliseconds(50))
+    await harness.waitUntil { session.activatedFileIDs.count == 1 }
+    XCTAssertTrue(model.selectFile(try RepositoryRelativePath("Two.swift"), origin: .native))
+    await harness.waitUntil { session.activatedFileIDs.count == 2 }
 
+    XCTAssertEqual(session.activatedFileIDs, ["file-1-1", "file-1-1"])
     XCTAssertEqual(model.context.selectedFile, "Two.swift")
     XCTAssertEqual(session.renderedDocuments.count, renderCount)
     XCTAssertEqual(session.changesPaneUpdates.count, paneUpdateCount)

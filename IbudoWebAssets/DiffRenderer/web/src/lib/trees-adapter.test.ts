@@ -159,6 +159,37 @@ describe('Trees rail adapter', () => {
 		});
 	});
 
+	it('activates only ordinary clicks on selected file rows and removes the listener on release', () => {
+		const fake = fakeTree();
+		const onSelectFile = vi.fn();
+		const adapter = new TreesRailAdapter({ createTree: fake.createTree, onSelectFile });
+		const host = document.createElement('div');
+		const file = document.createElement('button');
+		file.dataset.itemPath = 'Sources/App.swift';
+		host.append(file);
+		adapter.mount(host, [row()]);
+		adapter.select('Sources/App.swift', 'native');
+		file.click();
+		expect(onSelectFile).toHaveBeenCalledExactlyOnceWith({
+			path: 'Sources/App.swift',
+			origin: 'tree'
+		});
+		file.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }));
+		file.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
+		const menu = document.createElement('button');
+		menu.dataset.type = 'context-menu-trigger';
+		file.append(menu);
+		menu.click();
+		const directory = document.createElement('button');
+		directory.dataset.itemPath = 'Sources';
+		host.append(directory);
+		directory.click();
+		expect(onSelectFile).toHaveBeenCalledOnce();
+		adapter.release();
+		file.click();
+		expect(onSelectFile).toHaveBeenCalledOnce();
+	});
+
 	it('bounds and origin-tags rail-only filtering without changing the diff index', () => {
 		const fake = fakeTree();
 		const onFilterChange = vi.fn();
