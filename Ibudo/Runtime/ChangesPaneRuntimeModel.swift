@@ -187,8 +187,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     guard origin == .tree || origin == .native,
       currentSnapshot?.document.fileRail?.rows.contains(where: { $0.path == path }) == true
     else { return false }
-    guard context.selectedFile != path.rawValue else { return true }
-    focus(path: path.rawValue, hunkID: nil, synchronize: origin == .native)
+    activateFile(path.rawValue)
     return true
   }
 

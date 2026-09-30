@@ -854,7 +854,11 @@ describe('comment editors during background refresh', () => {
 			controller.receive(
 				fixtureRequest(
 					'appendItems',
-					{ items: [{ ...file, hunks: null, loadState: 'unloaded' }] },
+					{
+						items: [
+							{ ...file, hunks: null, stats: { additions: 0, deletions: 0 }, loadState: 'unloaded' }
+						]
+					},
 					1,
 					identity
 				)
@@ -884,10 +888,33 @@ describe('comment editors during background refresh', () => {
 			);
 			controller.receive(fixtureRequest('beginFileUpdate', { fileID: file.fileID }, 5, identity));
 			controller.receive(
-				fixtureRequest('appendFileUpdate', { fileID: file.fileID, items: [file] }, 6, identity)
+				fixtureRequest(
+					'appendFileUpdate',
+					{
+						fileID: file.fileID,
+						items: [
+							{
+								...file,
+								hunks: null,
+								fallback: { type: 'unavailable', reason: 'Diff unavailable' }
+							}
+						]
+					},
+					6,
+					identity
+				)
 			);
 			controller.receive(
 				fixtureRequest('completeFileUpdate', { fileID: file.fileID }, 7, identity)
+			);
+			sync();
+			assertEditor();
+			controller.receive(fixtureRequest('beginFileUpdate', { fileID: file.fileID }, 8, identity));
+			controller.receive(
+				fixtureRequest('appendFileUpdate', { fileID: file.fileID, items: [file] }, 9, identity)
+			);
+			controller.receive(
+				fixtureRequest('completeFileUpdate', { fileID: file.fileID }, 10, identity)
 			);
 			sync();
 			assertEditor();
@@ -895,7 +922,7 @@ describe('comment editors during background refresh', () => {
 				fixtureRequest(
 					'updateChangesPane',
 					{ changesPane: { ...refreshing, phase: 'ready', revision: 4, comments: [] } },
-					8,
+					11,
 					identity
 				)
 			);

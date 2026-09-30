@@ -1270,3 +1270,170 @@ it('preserves comment order while only one retained file finishes revalidation',
 	);
 	expect(controller.snapshot.changesPane?.comments).toEqual(comments);
 });
+
+describe('refresh presentation continuity', () => {
+	const setup = () => {
+		const emitted: RendererEvent[] = [];
+		const controller = new RendererController((event) => emitted.push(event));
+		const file = normalFixture();
+		controller.receive(begin());
+		controller.receive(fixtureRequest('appendItems', { items: [file] }, 1));
+		controller.receive(fixtureRequest('completeDocument', null, 2));
+		controller.receive(fixtureRequest('activateFile', { fileID: file.fileID }, 3));
+		return { controller, file, emitted };
+	};
+	const refresh = (
+		controller: RendererController,
+		file: ReturnType<typeof normalFixture>,
+		sourceKey = 'source-1'
+	) => {
+		controller.receive(
+			fixtureRequest(
+				'beginDocument',
+				{ documentMetadata: fixtureMetadata('current', { sourceKey }) },
+				4
+			)
+		);
+		controller.receive(
+			fixtureRequest(
+				'appendItems',
+				{
+					items: [
+						{
+							...file,
+							fileID: 'refreshed-file',
+							hunks: null,
+							stats: { additions: 0, deletions: 0 },
+							loadState: 'unloaded'
+						}
+					]
+				},
+				5
+			)
+		);
+		controller.receive(fixtureRequest('completeDocument', null, 6));
+	};
+	it('preserves activation and displayed stats while revalidating and honors explicit restore hints', () => {
+		const { controller, file } = setup();
+		const revision = controller.snapshot.fileActivationRevision;
+		refresh(controller, file);
+		expect(controller.snapshot.activatedFileID).toBe('refreshed-file');
+		expect(controller.snapshot.fileActivationRevision).toBe(revision);
+		expect(controller.snapshot.files[0].stats).toEqual(file.stats);
+		controller.receive(
+			fixtureRequest(
+				'restoreHints',
+				{
+					restoreHints: {
+						focusedTarget: { fileID: 'refreshed-file', hunkID: null, lineID: null },
+						selection: null
+					}
+				},
+				7
+			)
+		);
+		expect(controller.snapshot.restoreHints?.focusedTarget?.fileID).toBe('refreshed-file');
+	});
+	it('discards retained content and activation when the source changes', () => {
+		const { controller, file } = setup();
+		refresh(controller, file, 'other-source');
+		expect(controller.snapshot.activatedFileID).toBeNull();
+		expect(controller.snapshot.files[0].hunks).toBeNull();
+		expect(controller.snapshot.files[0].isRevalidating).toBe(false);
+	});
+	it('removes a disappeared file instead of keeping its content or activation', () => {
+		const { controller } = setup();
+		controller.receive(fixtureRequest('beginDocument', { documentMetadata: fixtureMetadata() }, 4));
+		controller.receive(fixtureRequest('completeDocument', null, 5));
+		expect(controller.snapshot.files).toEqual([]);
+		expect(controller.snapshot.activatedFileID).toBeNull();
+	});
+	it('shows genuine initial acquisition failures when no content has been displayed', () => {
+		const controller = new RendererController(() => undefined);
+		const file = normalFixture({ hunks: null, loadState: 'unloaded' });
+		controller.receive(begin());
+		controller.receive(fixtureRequest('appendItems', { items: [file] }, 1));
+		controller.receive(fixtureRequest('completeDocument', null, 2));
+		controller.receive(fixtureRequest('beginFileUpdate', { fileID: file.fileID }, 4));
+		controller.receive(
+			fixtureRequest(
+				'appendFileUpdate',
+				{
+					fileID: file.fileID,
+					items: [
+						{ ...file, hunks: null, fallback: { type: 'unavailable', reason: 'Diff unavailable' } }
+					]
+				},
+				5
+			)
+		);
+		controller.receive(fixtureRequest('completeFileUpdate', { fileID: file.fileID }, 6));
+		expect(controller.snapshot.files[0].hunks).toBeNull();
+		expect(controller.snapshot.files[0].fallback).toEqual({
+			type: 'unavailable',
+			reason: 'Diff unavailable'
+		});
+		expect(controller.snapshot.files[0].isRevalidating).toBe(false);
+	});
+	it('keeps previously displayed content on failed revalidation and replaces it on success', async () => {
+		const { controller, file, emitted } = setup();
+		refresh(controller, file);
+		await new Promise((resolve) => setTimeout(resolve));
+		const loads = () =>
+			emitted.filter(
+				(event) => (event.payload?.intent as { type?: string })?.type === 'requestFileDiff'
+			).length;
+		expect(loads()).toBe(1);
+		const failed = {
+			...file,
+			fileID: 'refreshed-file',
+			hunks: null,
+			fallback: { type: 'unavailable' as const, reason: 'Diff unavailable' }
+		};
+		controller.receive(fixtureRequest('beginFileUpdate', { fileID: failed.fileID }, 7));
+		controller.receive(
+			fixtureRequest('appendFileUpdate', { fileID: failed.fileID, items: [failed] }, 8)
+		);
+		controller.receive(fixtureRequest('completeFileUpdate', { fileID: failed.fileID }, 9));
+		expect(controller.snapshot.files[0].hunks).toEqual(file.hunks);
+		expect(controller.snapshot.files[0].stats).toEqual(file.stats);
+		expect(controller.snapshot.files[0].isRevalidating).toBe(true);
+		expect(controller.snapshot.files[0].loadState).toBeNull();
+		controller.rendererDidCommit({
+			requestID: 'request-1',
+			documentID: 'document-1',
+			generation: 1,
+			revision: controller.snapshot.renderRevision
+		});
+		expect(controller.snapshot.announcement).toContain('showing previous content');
+		await new Promise((resolve) => setTimeout(resolve));
+		expect(loads()).toBe(1);
+		controller.setFileCollapsed(failed.fileID, true);
+		expect(controller.requestFileDiff(failed.fileID)).toBe(false);
+		controller.setFileCollapsed(failed.fileID, false);
+		expect(controller.requestFileDiff(failed.fileID)).toBe(false);
+		expect(loads()).toBe(1);
+		controller.receive(
+			fixtureRequest('beginDocument', { documentMetadata: fixtureMetadata() }, 10)
+		);
+		controller.receive(
+			fixtureRequest(
+				'appendItems',
+				{ items: [{ ...file, fileID: failed.fileID, hunks: null, loadState: 'unloaded' }] },
+				11
+			)
+		);
+		controller.receive(fixtureRequest('completeDocument', null, 12));
+		await new Promise((resolve) => setTimeout(resolve));
+		expect(loads()).toBe(2);
+		expect(controller.snapshot.files[0].stats).toEqual(file.stats);
+		const loaded = { ...file, fileID: failed.fileID, stats: { additions: 7, deletions: 2 } };
+		controller.receive(fixtureRequest('beginFileUpdate', { fileID: failed.fileID }, 13));
+		controller.receive(
+			fixtureRequest('appendFileUpdate', { fileID: failed.fileID, items: [loaded] }, 14)
+		);
+		controller.receive(fixtureRequest('completeFileUpdate', { fileID: failed.fileID }, 15));
+		expect(controller.snapshot.files[0].stats).toEqual(loaded.stats);
+		expect(controller.snapshot.files[0].isRevalidating).toBe(false);
+	});
+});

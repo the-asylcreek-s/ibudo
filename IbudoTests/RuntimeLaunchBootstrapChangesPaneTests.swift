@@ -912,9 +912,9 @@ final class ChangesPaneRuntimeHarness {
     while fileAcquisitionContinuations.count < count { await Task.yield() }
   }
 
-  func completeNextFile(with file: DiffFile) {
+  func completeNextFile(with result: Result<DiffFile, any Error>) {
     guard let index = fileAcquisitionContinuations.firstIndex(where: { $0 != nil }) else { return }
-    fileAcquisitionContinuations[index]?.resume(returning: file)
+    fileAcquisitionContinuations[index]?.resume(with: result)
     fileAcquisitionContinuations[index] = nil
   }
 

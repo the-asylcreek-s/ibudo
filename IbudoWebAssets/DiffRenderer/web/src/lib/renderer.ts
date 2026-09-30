@@ -1378,7 +1378,8 @@ export class RendererController {
 			request.generation === this.identity.generation;
 		const isPresentationRedelivery =
 			request.operation === 'beginDocument' &&
-			(isCurrentDocumentRedelivery || this.retainsPresentation);
+			(isCurrentDocumentRedelivery || this.retainsPresentation) &&
+			this.snapshot.sourceKey === (request.payload?.documentMetadata as DocumentMetadata).sourceKey;
 		if (
 			request.operation === 'appendItems' &&
 			!mergeDiffFiles(
@@ -1445,10 +1446,12 @@ export class RendererController {
 					metadata.changesPane.fileRail === undefined
 						? currentFileRail
 						: (metadata.changesPane?.fileRail ?? metadata.fileRail ?? null);
-				this.snapshot.restoreHints = null;
-				this.snapshot.activatedFileID = null;
-				this.snapshot.fileActivationRevision = 0;
-				if (!isPresentationRedelivery) this.snapshot.renderRevision = 0;
+				if (!isPresentationRedelivery) {
+					this.snapshot.restoreHints = null;
+					this.snapshot.activatedFileID = null;
+					this.snapshot.fileActivationRevision = 0;
+					this.snapshot.renderRevision = 0;
+				}
 				this.resetRenderHandshake();
 				this.lifecycle = 'active';
 				this.applyOptions(metadata.options);
@@ -1502,10 +1505,14 @@ export class RendererController {
 				if (this.pendingRedeliveryFiles !== null) {
 					const files = this.pendingRedeliveryFiles;
 					const presentedFiles = capturePresentedFiles(this.snapshot.files);
+					const activatedFileID = this.snapshot.activatedFileID;
+					this.snapshot.activatedFileID = null;
 					this.model.clear();
 					this.model.append(files);
 					this.snapshot.files = files.map((file) => {
 						const presentedFile = restoredPresentedFile(presentedFiles, file);
+						if (presentedFile?.fileID === activatedFileID)
+							this.snapshot.activatedFileID = file.fileID;
 						const retainsExpandedContent =
 							file.loadState === 'unloaded' &&
 							presentedFile?.collapsed === false &&
@@ -1513,6 +1520,7 @@ export class RendererController {
 						const normalized = {
 							...file,
 							oldDisplayPath: file.oldDisplayPath ?? null,
+							stats: retainsExpandedContent ? presentedFile.stats : file.stats,
 							language: retainsExpandedContent ? presentedFile.language : (file.language ?? null),
 							isBinary: retainsExpandedContent ? presentedFile.isBinary : file.isBinary,
 							isGenerated: retainsExpandedContent ? presentedFile.isGenerated : file.isGenerated,
@@ -1582,6 +1590,13 @@ export class RendererController {
 				if (index < 0) return false;
 				const current = this.snapshot.files[index];
 				const replacement = update.fragments[0];
+				if (current.isRevalidating && replacement.fallback?.type === 'unavailable') {
+					current.loadState = null;
+					this.snapshot.phase = 'degraded';
+					this.snapshot.announcement = 'Diff refresh failed; showing previous content';
+					this.fileUpdate = null;
+					break;
+				}
 				const files = [...this.snapshot.files];
 				files[index] = {
 					...replacement,
@@ -2002,10 +2017,12 @@ export class RendererController {
 			return;
 		if (this.snapshot.stale) this.emitStaleProgress();
 		else {
-			this.snapshot.phase = this.snapshot.files.some((file) => file.fallback !== null)
-				? 'degraded'
-				: 'ready';
-			this.snapshot.announcement = `Ready: ${this.snapshot.files.length} files`;
+			if (this.snapshot.phase !== 'degraded') {
+				this.snapshot.phase = this.snapshot.files.some((file) => file.fallback !== null)
+					? 'degraded'
+					: 'ready';
+				this.snapshot.announcement = `Ready: ${this.snapshot.files.length} files`;
+			}
 			this.emitProgress(
 				this.snapshot.phase,
 				this.snapshot.files.length,
