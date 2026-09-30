@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
+	import { sameRendererValue } from './renderer-equality';
 
 	import {
 		PierreRendererAdapter,
@@ -89,8 +90,8 @@
 		if (!adapter) return;
 		const nextFiles = $state.snapshot(currentFiles);
 		if (retainOnEmpty && nextFiles.length === 0 && deliveredFiles.length > 0) return;
-		const keepsExactPrefix = deliveredFiles.every(
-			(file, index) => JSON.stringify(nextFiles[index]) === JSON.stringify(file)
+		const keepsExactPrefix = deliveredFiles.every((file, index) =>
+			sameRendererValue(nextFiles[index], file)
 		);
 		if (keepsExactPrefix) {
 			const additions = nextFiles.slice(deliveredFiles.length);

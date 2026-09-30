@@ -60,9 +60,9 @@ final class DiffRendererHostedAppTests: XCTestCase {
           await new Promise(resolve => requestAnimationFrame(resolve));
       };
       const file = \(fileJSON);
-      file.hunks[0].newRange.count = 16;
-      file.hunks[0].header = '@@ -0,0 +1,16 @@';
-      file.hunks[0].lines = Array.from({length: 16}, (_, index) => ({
+      file.hunks[0].newRange.count = 120;
+      file.hunks[0].header = '@@ -0,0 +1,120 @@';
+      file.hunks[0].lines = Array.from({length: 120}, (_, index) => ({
         lineID: 'line-' + index, kind: 'addition', oldLineNumber: null,
         newLineNumber: index + 1, content: 'let value' + index + ' = true'}));
       const comment = {commentID: 'geometry-comment', fileID: file.fileID, side: 'new',
@@ -121,13 +121,24 @@ final class DiffRendererHostedAppTests: XCTestCase {
           contentHeight: targetContainer?.parentElement?.getBoundingClientRect().height,
           text: find('textarea')?.value, sameEditor: find('textarea') === editor};
       };
+      const scroller = find('.changes-main');
+      scroller.scrollTop = scroller.scrollHeight;
+      await frames();
       baseline = measure();
+      if (baseline.scroll <= 0) throw new Error('Fixture must scroll to its bottom');
+      const reorder = value => {
+        if (Array.isArray(value)) return value.map(reorder);
+        if (value && typeof value === 'object') return Object.fromEntries(
+          Object.entries(value).reverse().map(([key, child]) => [key, reorder(child)]));
+        return value;
+      };
       for (let cycle = 0; cycle < 20; cycle++) {
+        pane.comments = [reorder(pane.comments[0])];
         send('updateChangesPane', {changesPane: {...pane, phase: 'refreshing', revision: ++pane.revision}});
         await frames();
         samples.push({cycle, phase: 'refreshing', ...measure()});
         send('beginFileUpdate', {fileID: file.fileID});
-        send('appendFileUpdate', {fileID: file.fileID, items: [structuredClone(file)]});
+        send('appendFileUpdate', {fileID: file.fileID, items: [cycle % 2 === 0 ? reorder(file) : structuredClone(file)]});
         send('completeFileUpdate', {fileID: file.fileID});
         await frames();
         samples.push({cycle, phase: 'hydrated', ...measure()});

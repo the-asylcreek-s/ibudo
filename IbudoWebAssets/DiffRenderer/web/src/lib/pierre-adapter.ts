@@ -23,6 +23,7 @@ import {
 	validCommentSelection,
 	validatesUniqueDiffIDs
 } from './renderer';
+import { sameRendererValue } from './renderer-equality';
 
 type PierreFileAnnotation =
 	| CommentAnnotation
@@ -85,7 +86,7 @@ const samePresentedFile = (current: PierreFile, next: PierreFile) => {
 	delete currentContent.isRevalidating;
 	delete nextContent.loadState;
 	delete nextContent.isRevalidating;
-	return JSON.stringify(currentContent) === JSON.stringify(nextContent);
+	return sameRendererValue(currentContent, nextContent);
 };
 
 export interface PoolConfiguration {
@@ -623,7 +624,7 @@ export class PierreRendererAdapter {
 			for (const [index, file] of this.files.entries()) {
 				const previousFile = previousFiles[index];
 				if (!previousFile) continue;
-				if (JSON.stringify(file) === JSON.stringify(previousFile)) continue;
+				if (sameRendererValue(file, previousFile)) continue;
 				if (canRetainCollapsedItem(previousFile, file) || samePresentedFile(previousFile, file))
 					continue;
 				const item = this.item(file);
