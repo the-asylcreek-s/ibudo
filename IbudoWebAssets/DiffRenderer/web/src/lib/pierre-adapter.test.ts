@@ -646,6 +646,46 @@ describe('production Pierre adapter', () => {
 });
 
 describe('comment annotation collapse lifecycle', () => {
+	it('retains annotation identity while focusing, cancelling and updating saved comments', () => {
+		const { adapter, options, updateItem } = setup();
+		const file = { ...normalFixture(), collapsed: false };
+		adapter.append([file]);
+		const comments = [2, 3].map((line) => ({
+			commentID: 'comment-' + line,
+			fileID: file.fileID,
+			side: 'new' as const,
+			startLine: line,
+			endLine: line,
+			commentText: 'Saved ' + line
+		}));
+		adapter.setComments(comments);
+		const annotations = updateItem.mock.lastCall?.[0].annotations;
+		if (!annotations) throw Error('Missing annotations');
+		const render = options.renderAnnotation as (
+			annotation: NonNullable<typeof annotations>[number]
+		) => HTMLElement;
+		const nodes = annotations.map(render);
+		document.body.append(...nodes);
+		for (const node of [...nodes].reverse()) {
+			const input = node.querySelector('textarea');
+			if (!input) throw Error('Missing input');
+			input.focus();
+			expect(input.readOnly).toBe(false);
+			expect(updateItem.mock.lastCall?.[0].annotations).toBe(annotations);
+			[...node.querySelectorAll('button')]
+				.find((button) => button.textContent === 'Cancel')
+				?.click();
+			expect(input.readOnly).toBe(true);
+			expect(updateItem.mock.lastCall?.[0].annotations).toBe(annotations);
+		}
+		adapter.setComments(comments.map((comment) => ({ ...comment, commentText: 'Updated' })));
+		expect(updateItem.mock.lastCall?.[0].annotations).toBe(annotations);
+		expect(nodes[0].querySelector('textarea')?.value).toBe('Updated');
+		adapter.setComments(comments.slice(1));
+		expect(updateItem.mock.lastCall?.[0].annotations).not.toBe(annotations);
+		expect(updateItem.mock.lastCall?.[0].annotations).toHaveLength(1);
+	});
+
 	it('retains saved anchors through header collapse, reopen and file replacement', () => {
 		const { adapter, options, view, updateItem } = setup();
 		const file = { ...normalFixture(), collapsed: false };

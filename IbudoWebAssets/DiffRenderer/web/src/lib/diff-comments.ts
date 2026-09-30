@@ -122,9 +122,11 @@ export class DiffComments {
 	annotations(fileID: string) {
 		const anchors = new Map<string, CommentAnchor>();
 		const active = this.activeEditorKey ? this.editors.get(this.activeEditorKey) : undefined;
-		if (active?.comment.fileID === fileID) anchors.set(keyFor(active.comment), active.comment);
+		if (active?.range && active.comment.fileID === fileID)
+			anchors.set(keyFor(active.comment), active.comment);
 		for (const editor of this.editors.values())
-			if (editor.comment.fileID === fileID) anchors.set(keyFor(editor.comment), editor.comment);
+			if (editor.range && editor.comment.fileID === fileID)
+				anchors.set(keyFor(editor.comment), editor.comment);
 		for (const comment of this.comments)
 			if (comment.fileID === fileID) anchors.set(keyFor(comment), comment);
 		return [...anchors].map(([key, anchor]) => {

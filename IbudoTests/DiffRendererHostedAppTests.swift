@@ -9,7 +9,7 @@ import XCTest
 final class DiffRendererHostedAppTests: XCTestCase {
   private static var retainedWindows: [NSWindow] = []
 
-  func testRefreshPreservesDiffAndCommentVerticalPositions() async throws {
+  func testFocusAndRefreshPreserveWrappedDiffAndCommentPositions() async throws {
     _ = NSApplication.shared
     let identity = DiffRendererIdentity(
       requestID: "geometry-request", paneID: "geometry-pane",
@@ -18,14 +18,14 @@ final class DiffRendererHostedAppTests: XCTestCase {
     let shell = DiffRendererWebView(
       paneID: identity.paneID, rendererIdentity: identity,
       source: DiffRendererSchemeAssetSource(catalog: catalog))
-    shell.hostView.frame = NSRect(x: 0, y: 0, width: 1800, height: 1200)
+    shell.hostView.frame = NSRect(x: 0, y: 0, width: 1000, height: 900)
     let window = NSWindow(
       contentRect: shell.hostView.frame, styleMask: [.borderless], backing: .buffered, defer: false)
     window.animationBehavior = .none
     window.isReleasedWhenClosed = false
     window.contentView = shell.hostView
     Self.retainedWindows.append(window)
-    window.orderFrontRegardless()
+    window.makeKeyAndOrderFront(nil)
     defer {
       window.orderOut(nil)
       window.contentView = nil
@@ -64,9 +64,9 @@ final class DiffRendererHostedAppTests: XCTestCase {
       file.hunks[0].header = '@@ -0,0 +1,120 @@';
       file.hunks[0].lines = Array.from({length: 120}, (_, index) => ({
         lineID: 'line-' + index, kind: 'addition', oldLineNumber: null,
-        newLineNumber: index + 1, content: 'let value' + index + ' = true'}));
+        newLineNumber: index + 1, content: 'let value' + index + ' = ' + 'someLongFunction(argument, anotherArgument) '.repeat(5)}));
       const comment = {commentID: 'geometry-comment', fileID: file.fileID, side: 'new',
-        startLine: 1, endLine: 1, commentText: 'Saved comment'};
+        startLine: 61, endLine: 61, commentText: 'Saved comment'};
       const pane = {protocolVersion: 1, paneContentID: identity.paneID,
         repositoryID: 'repository', repositoryDisplayLabel: 'ibudo', revision: 1,
         requestID: identity.requestID, documentID: identity.documentID, generation: 1,
@@ -103,8 +103,43 @@ final class DiffRendererHostedAppTests: XCTestCase {
       for (const deadline = performance.now() + 10000; performance.now() < deadline && !find('textarea');) await frames();
       const editor = find('textarea');
       if (!editor) throw new Error('Comment did not render');
-      editor.focus();
-      editor.dispatchEvent(new Event('focus'));
+      const scroller = find('.changes-main');
+      scroller.scrollTop += editor.getBoundingClientRect().top - 400;
+      await frames();
+      const focusGeometry = () => ({
+        scroll: scroller.scrollTop,
+        editorTop: editor.getBoundingClientRect().top,
+        threadHeight: editor.closest('.diff-comment-thread').getBoundingClientRect().height,
+        contentHeight: scroller.scrollHeight
+      });
+      const focusBaseline = focusGeometry();
+      const focusSamples = [];
+      const sampleFrames = async phase => {
+        focusSamples.push({phase, ...focusGeometry()});
+        for (let frame = 0; frame < 12; frame++) {
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          focusSamples.push({phase, ...focusGeometry()});
+        }
+      };
+      for (let cycle = 0; cycle < 3; cycle++) {
+        editor.focus();
+        if (editor.readOnly) throw new Error('Focus did not start editing');
+        await sampleFrames('focus-' + cycle);
+        if (cycle < 2) {
+          const cancel = [...editor.closest('article').querySelectorAll('button')]
+            .find(button => button.textContent === 'Cancel');
+          if (!cancel) throw new Error('Cancel did not render');
+          cancel.click();
+          if (!editor.readOnly) throw new Error('Cancel did not end editing');
+          await sampleFrames('cancel-' + cycle);
+        }
+      }
+      for (const sample of focusSamples) {
+        for (const key of Object.keys(focusBaseline)) {
+          if (Math.abs(sample[key] - focusBaseline[key]) > 0.5)
+            throw new Error('Comment focus shifted ' + key + ': ' + JSON.stringify({focusBaseline, focusSamples}));
+        }
+      }
       editor.value = 'Unsaved edit';
       editor.dispatchEvent(new Event('input', {bubbles: true}));
       await frames();
@@ -121,7 +156,6 @@ final class DiffRendererHostedAppTests: XCTestCase {
           contentHeight: targetContainer?.parentElement?.getBoundingClientRect().height,
           text: find('textarea')?.value, sameEditor: find('textarea') === editor};
       };
-      const scroller = find('.changes-main');
       scroller.scrollTop = scroller.scrollHeight;
       await frames();
       baseline = measure();
