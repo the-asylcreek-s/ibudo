@@ -49,6 +49,9 @@ public struct SSHStartupProgressView: View {
           ForEach(progress?.completedStages ?? [], id: \.rawValue) { stage in
             Label(stage.completedTitle, systemImage: "checkmark").foregroundStyle(.secondary)
           }
+          if let status = progress?.toolIntegrationStatus {
+            Label(status.title, systemImage: status.symbol).foregroundStyle(.secondary)
+          }
           Text(guidance).fixedSize(horizontal: false, vertical: true)
           HStack(spacing: 8) {
             Button(openingConnection ? "Opening…" : "Reconnect") {
@@ -138,7 +141,7 @@ extension SSHStartupStage {
     switch self {
     case .connecting: "Remote connection established"
     case .checkingEnvironment: "Remote environment checked"
-    case .installingIntegration: "Ibudo integration installed/updated"
+    case .installingIntegration: "Shell integration ready"
     case .startingServices: "Remote services started"
     case .enablingDirectoryTracking: "Directory tracking enabled"
     }
@@ -156,6 +159,25 @@ extension SSHStartupFailure {
     case .remoteServicesUnavailable: "Remote services unavailable"
     case .remoteServicesDegraded: "Remote services interrupted"
     case .remoteServicesEnded: "Remote services ended"
+    }
+  }
+}
+
+private extension SSHToolIntegrationStatus {
+  var title: String {
+    switch self {
+    case .installing: "Installing Neovim and tmux plugins…"
+    case .installed: "Neovim and tmux plugins installed/updated"
+    case .reused: "Neovim and tmux plugins up to date"
+    case .failed: "Neovim and tmux plugin installation failed. Reconnect to retry."
+    }
+  }
+
+  var symbol: String {
+    switch self {
+    case .installing: "arrow.triangle.2.circlepath"
+    case .installed, .reused: "checkmark"
+    case .failed: "exclamationmark.triangle"
     }
   }
 }

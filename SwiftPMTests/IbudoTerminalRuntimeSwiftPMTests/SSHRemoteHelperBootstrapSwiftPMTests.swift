@@ -111,11 +111,11 @@ final class LockedDiagnosticEvents: @unchecked Sendable {
     await result.markTransportsReady()
 
     #expect(
-      events.values.filter { $0.result == .started }.map(\.role) == [
+      events.values.filter { $0.result == .started && $0.operation != .installToolIntegrations }.map(\.role) == [
         .probe, .upload, .bootstrap, .bootstrap, .primary, .filesystem, .cleanup,
       ])
     #expect(
-      events.values.filter { $0.result == .started }.map(\.operation) == [
+      events.values.filter { $0.result == .started && $0.operation != .installToolIntegrations }.map(\.operation) == [
         .probeHelper, .uploadHelper, .bootstrapHelper, .installShellIntegration,
         .startPrimaryTransport,
         .startFilesystemTransport, .cleanupHelper,
@@ -769,7 +769,7 @@ private final class TemporaryHome: @unchecked Sendable {
   deinit { try? FileManager.default.removeItem(at: url) }
 }
 
-private actor LocalBootstrapExecutor: SSHRemoteHelperProcessExecuting {
+actor LocalBootstrapExecutor: SSHRemoteHelperProcessExecuting {
   private let home: URL
   private let writesStdin: Bool
   private let failAfterSuccessfulRole: SSHCapabilityProcessRole?

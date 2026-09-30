@@ -39,6 +39,7 @@ public enum SSHRemoteCapabilityDiagnosticOperation: String, Sendable, CaseIterab
   case resolveProfileContract = "resolve_profile_contract"
   case waitForAuthentication = "wait_for_authentication"
   case installShellIntegration = "install_shell_integration"
+  case installToolIntegrations = "install_tool_integrations"
   case probeHelper = "probe_helper"
   case uploadHelper = "upload_helper"
   case bootstrapHelper = "bootstrap_helper"
@@ -359,6 +360,9 @@ public struct SSHRemoteHelperBootstrapCoordinator: Sendable {
           SSHRemoteCapabilityDiagnosticEvent(
             operation: .installShellIntegration, role: nil, state: .bootstrapping, result: .reused))
       }
+      await installToolIntegrationsBestEffort(
+        selection: selection.selection,
+        bundledRootURL: bundleRootURL.deletingLastPathComponent().appending(path: "tool-integrations"))
       let primary = try await startTransport(.primary, expected: expected)
       let filesystem: any SSHRemoteHelperStreamingHandle
       do {

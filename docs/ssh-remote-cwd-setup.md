@@ -10,6 +10,13 @@ means Ibudo has received authenticated remote cwd information. If remote service
 are unavailable, expand the details and check the terminal for prompts or errors.
 Reconnect opens a fresh connection.
 
+The same connection installs or refreshes the bundled Neovim and tmux plugins at
+stable paths under `~/.ibudo/integrations/`. SSH startup details report plugin
+installation separately from shell directory tracking. Configure each tool once
+using the [tool integration paths](local-tool-integrations.md#remote-ssh-tools);
+plugin updates do not require changing those paths. Ibudo does not reload running
+tools automatically.
+
 Ibudo never edits shell startup files or SSH server configuration, reloads the SSH
 server, or elevates privileges. When bootstrap cannot complete, the terminal can
 remain usable while trusted remote cwd is unavailable.

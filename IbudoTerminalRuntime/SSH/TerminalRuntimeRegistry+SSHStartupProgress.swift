@@ -85,8 +85,13 @@ extension TerminalRuntimeRegistry {
     case (.uploadHelper, .started), (.bootstrapHelper, .started),
       (.installShellIntegration, .started):
       event = .installingIntegration
-    case (.bootstrapHelper, .succeeded), (.installShellIntegration, .succeeded):
+    case (.installShellIntegration, .succeeded), (.installShellIntegration, .reused):
       event = .integrationInstalled
+    case (.installToolIntegrations, .started): event = .toolIntegration(.installing)
+    case (.installToolIntegrations, .succeeded): event = .toolIntegration(.installed)
+    case (.installToolIntegrations, .reused): event = .toolIntegration(.reused)
+    case (.installToolIntegrations, .failed), (.installToolIntegrations, .cancelled):
+      event = .toolIntegration(.failed)
     case (.startPrimaryTransport, .started), (.startFilesystemTransport, .started):
       event = .startingServices
     default: return
