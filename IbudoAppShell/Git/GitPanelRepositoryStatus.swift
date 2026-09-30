@@ -32,17 +32,14 @@ public enum GitPanelRepositoryStatus: Sendable, Equatable {
     switch self {
     case .unknown: "questionmark"
     case .clean: nil
-    case .conflicted: "exclamationmark.triangle.fill"
-    case .deleted: "minus"
-    case .modified, .added: "circle.fill"
+    case .conflicted, .deleted, .modified, .added: "circle.fill"
     }
   }
 
   var color: Color {
     switch self {
     case .unknown, .clean: AppChromeStyle.tertiaryText
-    case .conflicted, .deleted: Color(hex: IbudoTheme.paletteHex(at: 9))
-    case .modified, .added: IbudoTheme.selectedText
+    case .conflicted, .deleted, .modified, .added: IbudoTheme.selectedText
     }
   }
 }

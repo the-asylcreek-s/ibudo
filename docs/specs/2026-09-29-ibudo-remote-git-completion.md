@@ -22,9 +22,10 @@ disposable repositories under each machine's Documents directory.
   branch, network, and commit controls at the bottom. Branches have a separate
   searchable picker. Existing network actions share a primary button and dropdown;
   the staged-commit button sits in the message area. No new commit modes were added.
-- Picker rows show a yellow dot for added/untracked or modified files, distinct
-  conflict/deletion indicators, and no badge for clean repositories. Unknown or
-  failed status remains explicit; accessibility distinguishes added and modified.
+- Picker rows show a yellow dot for all known uncommitted changes, including
+  added/untracked, modified, deleted, and conflicted files. Clean repositories have
+  no badge; unknown or failed status shows a question mark. Accessibility preserves
+  the detailed status descriptions.
 - Individual-file, folder, and bulk stage/unstage work remotely, including literal
   pathspec handling. Pending controls update after authoritative readback without
   waiting for a later watcher event.
