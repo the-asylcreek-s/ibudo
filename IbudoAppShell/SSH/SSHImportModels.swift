@@ -50,6 +50,21 @@ public struct SSHImportCandidateSummary: Equatable, Sendable {
     if profile.supportedOptions.localCommand != nil {
       parts.append("LocalCommand: present (executes locally)")
     }
+    if profile.supportedOptions.proxyCommand != nil {
+      parts.append("ProxyCommand: present (executes locally)")
+    }
+    if let value = profile.supportedOptions.connectTimeout {
+      parts.append("ConnectTimeout: \(value)s")
+    }
+    if let value = profile.supportedOptions.strictHostKeyChecking {
+      parts.append("StrictHostKeyChecking: \(value.rawValue)")
+    }
+    if profile.supportedOptions.userKnownHostsFile != nil {
+      parts.append("UserKnownHostsFile: present")
+    }
+    if let value = profile.supportedOptions.logLevel {
+      parts.append("LogLevel: \(value.rawValue.uppercased())")
+    }
     self.supportedOptions = String(parts.joined(separator: " · ").prefix(512))
   }
 

@@ -3,6 +3,7 @@ import Foundation
 import IbudoCore
 
 public struct GitCommandRequest: Sendable, Equatable {
+  public let repositoryID: GitRepositoryID
   public let repoRoot: String
   public let arguments: [String]
   public let environmentOverrides: [String: String]
@@ -14,6 +15,7 @@ public struct GitCommandRequest: Sendable, Equatable {
 
   public init(
     repoRoot: String,
+    repositoryID: GitRepositoryID? = nil,
     arguments: [String],
     environmentOverrides: [String: String] = [:],
     standardInput: GitProcessStandardInput = .inherit,
@@ -22,7 +24,8 @@ public struct GitCommandRequest: Sendable, Equatable {
     stdoutLimit: Int = 1_048_576,
     stderrLimit: Int = 65_536
   ) {
-    self.repoRoot = repoRoot
+    self.repositoryID = repositoryID ?? GitRepositoryID(root: repoRoot)
+    self.repoRoot = self.repositoryID.root
     self.arguments = arguments
     self.environmentOverrides = environmentOverrides
     self.standardInput = standardInput
@@ -45,11 +48,12 @@ public struct GitCommandResult: Sendable, Equatable {
   public let timedOut: Bool
   public let cancelled: Bool
   public let didStart: Bool
+  public let outcomeUncertain: Bool
   public let stdoutPreview: String
   public let stderrPreview: String
 
   public var succeeded: Bool {
-    exitCode == 0 && timedOut == false && cancelled == false
+    exitCode == 0 && timedOut == false && cancelled == false && outcomeUncertain == false
   }
 
   public init(
@@ -62,6 +66,7 @@ public struct GitCommandResult: Sendable, Equatable {
     timedOut: Bool = false,
     cancelled: Bool = false,
     didStart: Bool = true,
+    outcomeUncertain: Bool = false,
     stdoutPreview: String = "",
     stderrPreview: String = ""
   ) {
@@ -74,6 +79,7 @@ public struct GitCommandResult: Sendable, Equatable {
     self.timedOut = timedOut
     self.cancelled = cancelled
     self.didStart = didStart
+    self.outcomeUncertain = outcomeUncertain
     self.stdoutPreview = stdoutPreview
     self.stderrPreview = stderrPreview
   }
@@ -120,6 +126,7 @@ public struct GitCommandResult: Sendable, Equatable {
 }
 
 public protocol GitCommandRunning: Sendable {
+  var boundRepositoryID: GitRepositoryID? { get }
   func run(_ request: GitCommandRequest) async -> GitCommandResult
   func run(
     _ request: GitCommandRequest, onStart: @escaping @Sendable () -> Void
@@ -127,6 +134,12 @@ public protocol GitCommandRunning: Sendable {
 }
 
 extension GitCommandRunning {
+  public var boundRepositoryID: GitRepositoryID? { nil }
+
+  public func repositoryID(forRoot root: String) -> GitRepositoryID {
+    GitRepositoryID(root: root, endpoint: boundRepositoryID?.endpoint ?? .local)
+  }
+
   public func run(
     _ request: GitCommandRequest, onStart: @escaping @Sendable () -> Void
   ) async -> GitCommandResult {
@@ -242,6 +255,10 @@ public final class GitProcessCommandRunner: GitCommandRunning, @unchecked Sendab
   public func run(
     _ request: GitCommandRequest, onStart: @escaping @Sendable () -> Void
   ) async -> GitCommandResult {
+    guard request.repositoryID.endpoint == .local else {
+      return GitCommandResult(
+        stdout: Data(), stderr: Data(), exitCode: 126, commandSummary: "git", didStart: false)
+    }
     let arguments = Self.machineReadableArguments(for: request)
     let environment = Self.machineReadableEnvironment(overrides: request.environmentOverrides)
     let invocation = GitProcessInvocation(

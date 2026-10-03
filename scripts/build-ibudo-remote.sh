@@ -74,13 +74,13 @@ find "$stage_root" "$repeat_root" -type d -exec chmod 0755 {} +
 
 manifest="$stage_root/helper-manifest.json"
 {
-  printf '{"format":1,"appVersion":"%s","helperVersion":"0.1.0","protocolVersion":1,"artifacts":[' "$app_version"
+  printf '{"format":1,"appVersion":"%s","helperVersion":"0.2.0","protocolVersion":1,"artifacts":[' "$app_version"
   separator=""
   for platform in linux-amd64 linux-arm64 darwin-arm64; do
     artifact="$stage_root/bin/ibudo-remote/$platform/ibudo-remote"
     size="$(stat -f %z "$artifact")"
     digest="$(shasum -a 256 "$artifact" | awk '{print $1}')"
-    printf '%s{"platform":"%s","path":"bin/ibudo-remote/%s/ibudo-remote","size":%s,"sha256":"%s","executable":true,"capabilities":["control","filesystem.transport","remote_tool.ingress"]}' "$separator" "$platform" "$platform" "$size" "$digest"
+    printf '%s{"platform":"%s","path":"bin/ibudo-remote/%s/ibudo-remote","size":%s,"sha256":"%s","executable":true,"capabilities":["control","filesystem.transport","remote_tool.ingress","git.transport"]}' "$separator" "$platform" "$platform" "$size" "$digest"
     separator=,
   done
   printf ']}\n'

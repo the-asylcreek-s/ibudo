@@ -61,3 +61,14 @@ The obsolete `evaluate_configuration` operation, `evaluation` process role/deadl
 Follow-up verification passed: 92 focused SwiftPM tests, four app-level trace/privacy/Reconnect tests, and the disposable OpenSSH cold/warm capability test. The final Debug build and repository file-length lint passed (zero errors); independent specification and quality reviews approved the change.
 
 A fresh mega-dev pane in IbudoDebug reached Ready with authenticated remote CWD. Its traces recorded authentication in 2,690 ms, verified integration reuse, startup transitions and Ready at 6,600 ms. The current attempt emitted no retired evaluation diagnostic or role. The test pane was closed and the original local pane restored. Regular Ibudo was untouched.
+
+## Supersession: saved profile configuration (2026-09-29)
+
+Manual Connect remains retired, but the statement above that saved profiles retain
+isolated typed configuration is outdated. The initial profile master and
+interactive session now read normal OpenSSH configuration. Explicit typed fields
+override inherited values, including the newly supported `ProxyCommand`.
+Background helpers, master checks, and close commands stay isolated with
+`-F /dev/null` and the pane's private socket. This change does not add a
+Coder-specific launch path or change workspace autostart. See the
+[completion evidence](../specs/2026-09-29-openssh-profile-compatibility-completion.md).

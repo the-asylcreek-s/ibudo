@@ -61,6 +61,11 @@ public enum SSHProfileLimits {
   public static let maxSetEnvEntries = 256
   public static let maxLocalCommandLength = 8_192
   public static let maxLocalCommandUTF8ByteCount = 4 * maxLocalCommandLength
+  public static let maxProxyCommandLength = 8_192
+  public static let maxProxyCommandUTF8ByteCount = 4 * maxProxyCommandLength
+  public static let maxKnownHostsPathLength = 4_096
+  public static let maxKnownHostsPathUTF8ByteCount = 4 * maxKnownHostsPathLength
+  public static let maxConnectTimeout: UInt32 = 3_600
   public static let maxIdentityReferences = 256
   public static let maxCredentialLinks = 256
   public static let maxCredentialIDUTF8ByteCount = 36
@@ -118,6 +123,26 @@ public enum SSHAddKeysToAgentValue: String, Sendable, Codable, Equatable {
   case no
   case ask
   case confirm
+}
+
+public enum SSHStrictHostKeyChecking: String, Sendable, Codable, Equatable {
+  case yes
+  case no
+  case ask
+  case acceptNew = "accept-new"
+  case off
+}
+
+public enum SSHLogLevel: String, Sendable, Codable, Equatable {
+  case quiet
+  case fatal
+  case error
+  case info
+  case verbose
+  case debug
+  case debug1
+  case debug2
+  case debug3
 }
 
 public struct SSHCredentialID: Sendable, Codable, Equatable, Hashable {
@@ -205,6 +230,11 @@ public struct SSHProfileOptions: Sendable, Codable, Equatable {
   public let setEnv: [SSHEnvironmentAssignment]
   public let permitLocalCommand: SSHYesNo?
   public let localCommand: String?
+  public let proxyCommand: String?
+  public let connectTimeout: UInt32?
+  public let strictHostKeyChecking: SSHStrictHostKeyChecking?
+  public let userKnownHostsFile: String?
+  public let logLevel: SSHLogLevel?
 
   public static let empty = SSHProfileOptions(unchecked: ())
 
@@ -214,6 +244,11 @@ public struct SSHProfileOptions: Sendable, Codable, Equatable {
     self.setEnv = []
     self.permitLocalCommand = nil
     self.localCommand = nil
+    self.proxyCommand = nil
+    self.connectTimeout = nil
+    self.strictHostKeyChecking = nil
+    self.userKnownHostsFile = nil
+    self.logLevel = nil
   }
 
   public init(
@@ -221,7 +256,12 @@ public struct SSHProfileOptions: Sendable, Codable, Equatable {
     addKeysToAgent: SSHAddKeysToAgentValue? = nil,
     setEnv: [SSHEnvironmentAssignment] = [],
     permitLocalCommand: SSHYesNo? = nil,
-    localCommand: String? = nil
+    localCommand: String? = nil,
+    proxyCommand: String? = nil,
+    connectTimeout: UInt32? = nil,
+    strictHostKeyChecking: SSHStrictHostKeyChecking? = nil,
+    userKnownHostsFile: String? = nil,
+    logLevel: SSHLogLevel? = nil
   ) throws {
     guard localCommand == nil || permitLocalCommand == .yes,
       localCommand?.contains("\0") != true,
@@ -231,6 +271,10 @@ public struct SSHProfileOptions: Sendable, Codable, Equatable {
     else {
       throw SSHProfileValidationError.invalidLocalCommandPolicy
     }
+    guard connectTimeout.map({ $0 <= SSHProfileLimits.maxConnectTimeout }) ?? true,
+      Self.validText(proxyCommand, maxLength: SSHProfileLimits.maxProxyCommandLength, maxBytes: SSHProfileLimits.maxProxyCommandUTF8ByteCount),
+      Self.validText(userKnownHostsFile, maxLength: SSHProfileLimits.maxKnownHostsPathLength, maxBytes: SSHProfileLimits.maxKnownHostsPathUTF8ByteCount)
+    else { throw SSHProfileValidationError.invalidSupportedOption }
     guard setEnv.count <= SSHProfileLimits.maxSetEnvEntries else {
       throw SSHProfileValidationError.tooManyValues
     }
@@ -239,6 +283,18 @@ public struct SSHProfileOptions: Sendable, Codable, Equatable {
     self.setEnv = setEnv
     self.permitLocalCommand = permitLocalCommand
     self.localCommand = localCommand
+    self.proxyCommand = proxyCommand
+    self.connectTimeout = connectTimeout
+    self.strictHostKeyChecking = strictHostKeyChecking
+    self.userKnownHostsFile = userKnownHostsFile
+    self.logLevel = logLevel
+  }
+
+  private static func validText(_ value: String?, maxLength: Int, maxBytes: Int) -> Bool {
+    guard let value else { return true }
+    return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      && value.count <= maxLength && value.utf8.count <= maxBytes
+      && !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
   }
 
   public init(from decoder: Decoder) throws {
@@ -249,7 +305,12 @@ public struct SSHProfileOptions: Sendable, Codable, Equatable {
         SSHAddKeysToAgentValue.self, forKey: .addKeysToAgent),
       setEnv: container.decodeIfPresent([SSHEnvironmentAssignment].self, forKey: .setEnv) ?? [],
       permitLocalCommand: container.decodeIfPresent(SSHYesNo.self, forKey: .permitLocalCommand),
-      localCommand: container.decodeIfPresent(String.self, forKey: .localCommand)
+      localCommand: container.decodeIfPresent(String.self, forKey: .localCommand),
+      proxyCommand: container.decodeIfPresent(String.self, forKey: .proxyCommand),
+      connectTimeout: container.decodeIfPresent(UInt32.self, forKey: .connectTimeout),
+      strictHostKeyChecking: container.decodeIfPresent(SSHStrictHostKeyChecking.self, forKey: .strictHostKeyChecking),
+      userKnownHostsFile: container.decodeIfPresent(String.self, forKey: .userKnownHostsFile),
+      logLevel: container.decodeIfPresent(SSHLogLevel.self, forKey: .logLevel)
     )
   }
 }

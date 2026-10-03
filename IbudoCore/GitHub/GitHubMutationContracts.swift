@@ -305,7 +305,7 @@ public struct GitHubMergeCleanupBindings: Codable, Equatable, Hashable, Sendable
       switchRemote == nil || switchTarget != nil,
       progress.requested.contains(.deleteRemoteHead) == (remoteHead != nil)
     else { throw GitHubContractValidationError.malformed("mergeCleanupBindings") }
-    self.localRepositoryID = GitRepositoryID(root: localRepositoryID.root)
+    self.localRepositoryID = localRepositoryID
     self.localHead = localHead
     self.switchTarget = switchTarget
     self.switchRemote = switchRemote

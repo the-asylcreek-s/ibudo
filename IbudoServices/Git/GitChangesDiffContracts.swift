@@ -70,6 +70,7 @@ public enum GitChangesFileActionOperation: String, Sendable, Equatable {
 public struct GitChangesFileAction: Sendable, Equatable {
   public let actionID: DiffOpaqueActionID
   public let operation: GitChangesFileActionOperation
+  public let repositoryID: GitRepositoryID
   public let repoRoot: String
   public let paneContentID: PaneContentID
   public let documentID: String
@@ -85,6 +86,7 @@ public struct GitChangesFileAction: Sendable, Equatable {
     actionID: DiffOpaqueActionID,
     operation: GitChangesFileActionOperation,
     repoRoot: String,
+    repositoryID: GitRepositoryID? = nil,
     paneContentID: PaneContentID,
     documentID: String,
     generation: Int,
@@ -97,7 +99,8 @@ public struct GitChangesFileAction: Sendable, Equatable {
   ) {
     self.actionID = actionID
     self.operation = operation
-    self.repoRoot = GitRepositoryPath.canonicalRoot(repoRoot)
+    self.repositoryID = repositoryID ?? GitRepositoryID(root: repoRoot)
+    self.repoRoot = self.repositoryID.root
     self.paneContentID = paneContentID
     self.documentID = documentID
     self.generation = generation
@@ -111,6 +114,7 @@ public struct GitChangesFileAction: Sendable, Equatable {
 }
 
 public struct GitChangesDiffRequest: Sendable, Equatable {
+  public let repositoryID: GitRepositoryID
   public let repoRoot: String
   public let paneContentID: PaneContentID
   public let requestID: GitRequestID
@@ -123,6 +127,7 @@ public struct GitChangesDiffRequest: Sendable, Equatable {
 
   public init(
     repoRoot: String,
+    repositoryID: GitRepositoryID? = nil,
     paneContentID: PaneContentID,
     requestID: GitRequestID,
     documentID: String,
@@ -132,7 +137,8 @@ public struct GitChangesDiffRequest: Sendable, Equatable {
     statusIdentity: GitChangesStatusIdentity,
     pendingOperations: [GitChangesPendingFileOperation] = []
   ) {
-    self.repoRoot = GitRepositoryPath.canonicalRoot(repoRoot)
+    self.repositoryID = repositoryID ?? GitRepositoryID(root: repoRoot)
+    self.repoRoot = self.repositoryID.root
     self.paneContentID = paneContentID
     self.requestID = requestID
     self.documentID = documentID
@@ -145,6 +151,7 @@ public struct GitChangesDiffRequest: Sendable, Equatable {
 }
 
 public struct GitChangesDiffSnapshot: Sendable, Equatable {
+  public let repositoryID: GitRepositoryID
   public let repoRoot: String
   public let sourceMode: GitChangesDiffSourceMode
   public let requestID: GitRequestID
@@ -155,6 +162,7 @@ public struct GitChangesDiffSnapshot: Sendable, Equatable {
 
   public init(
     repoRoot: String,
+    repositoryID: GitRepositoryID? = nil,
     sourceMode: GitChangesDiffSourceMode,
     requestID: GitRequestID,
     statusIdentity: GitChangesStatusIdentity,
@@ -162,7 +170,8 @@ public struct GitChangesDiffSnapshot: Sendable, Equatable {
     document: DiffDocument,
     fileActionsByID: [DiffOpaqueActionID: GitChangesFileAction]
   ) {
-    self.repoRoot = GitRepositoryPath.canonicalRoot(repoRoot)
+    self.repositoryID = repositoryID ?? GitRepositoryID(root: repoRoot)
+    self.repoRoot = self.repositoryID.root
     self.sourceMode = sourceMode
     self.requestID = requestID
     self.statusIdentity = statusIdentity

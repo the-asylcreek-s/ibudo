@@ -449,6 +449,18 @@ final class GitPanelBranchPickerTests: XCTestCase {
     )
   }
 
+  func testCancelledNativeConfirmationKeepsPickerWithoutRepeatingQuestion() {
+    let request = ActionRequest(id: "git.delete_branch")
+    let result = ActionDispatchResult.requiresConfirmation(ActionConfirmationPrompt(
+      id: "cancelled-delete", title: "Delete branch?",
+      message: "Delete branch flow-delete-two?", destructive: true
+    ))
+    XCTAssertEqual(
+      GitBranchPickerCompletionResolution.resolve(request: request, result: result),
+      GitBranchPickerCompletionResolution(closesPicker: false, feedback: nil)
+    )
+  }
+
   func testDirectBranchSwitchesClosePickerImmediatelyAfterDispatch() {
     XCTAssertTrue(
       GitBranchPickerCompletionResolution.closesImmediately(

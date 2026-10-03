@@ -6,22 +6,20 @@ struct GitStashMutationOwnership {
   private var operations: [GitRepositoryID: GitOperationID] = [:]
 
   func isPending(_ repositoryID: GitRepositoryID) -> Bool {
-    operations[GitRepositoryID(root: repositoryID.root)] != nil
+    operations[repositoryID] != nil
   }
 
   func operationID(for repositoryID: GitRepositoryID) -> GitOperationID? {
-    operations[GitRepositoryID(root: repositoryID.root)]
+    operations[repositoryID]
   }
 
   mutating func claim(_ repositoryID: GitRepositoryID, operationID: GitOperationID) -> Bool {
-    let repositoryID = GitRepositoryID(root: repositoryID.root)
     guard operations[repositoryID] == nil else { return false }
     operations[repositoryID] = operationID
     return true
   }
 
   mutating func release(_ repositoryID: GitRepositoryID, operationID: GitOperationID) {
-    let repositoryID = GitRepositoryID(root: repositoryID.root)
     guard operations[repositoryID] == operationID else { return }
     operations[repositoryID] = nil
   }

@@ -318,7 +318,7 @@ public actor GitRefreshDiagnostics {
       attributes["workspace_tab.id"] = .string(bounded(sidebar.workspaceTabID.rawValue))
       attributes["source_pane.id"] = .string(bounded(sidebar.sourcePaneContentID.rawValue))
       attributes["context.generation"] = .number(Double(sidebar.resolvedContextGeneration))
-      if let generation = sidebar.terminalProviderGeneration {
+      if sidebar.repositoryID.endpoint == .local, let generation = sidebar.terminalProviderGeneration {
         attributes["terminal_provider.generation"] = .number(Double(generation))
       }
     }

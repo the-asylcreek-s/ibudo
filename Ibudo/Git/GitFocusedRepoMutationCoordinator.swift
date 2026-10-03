@@ -2,6 +2,7 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoServices
+import Observation
 
 typealias GitFocusedRepoRuntimeActivityRecorder =
   @MainActor @Sendable (ActivityEventDraft) -> Void
@@ -148,10 +149,6 @@ enum GitFocusedRepoMutation {
     isCommit
   }
 
-  var clearsCommitDraft: Bool {
-    isCommit
-  }
-
   var requiresFullContextIdentity: Bool {
     switch self {
     case .file, .fileBatch, .bulk:
@@ -201,6 +198,7 @@ struct GitFocusedRepoBulkMutation {
 }
 
 struct GitFocusedRepoCommitMutation {
+  var submittedDraft: String? = nil
   let context: GitFocusedRepoContext
   let message: String
   let operationID: GitOperationID
@@ -224,6 +222,7 @@ private struct GitFocusedRepoPendingBulkOperation {
 }
 
 @MainActor
+@Observable
 final class GitFocusedRepoMutationCoordinator {
   private let stageFile: GitFocusedRepoRuntimeFileMutation
   private let unstageFile: GitFocusedRepoRuntimeFileMutation
@@ -405,7 +404,8 @@ final class GitFocusedRepoMutationCoordinator {
 
   func prepareCommit(
     context: GitFocusedRepoContext?,
-    message: String
+    message: String,
+    draft: String? = nil
   ) -> GitFocusedRepoMutationPreparation {
     guard let context, context.snapshot?.workingTree.hasStagedChanges == true else {
       return .refused(GitActionHandlers.missingStagedChanges())
@@ -422,6 +422,7 @@ final class GitFocusedRepoMutationCoordinator {
     }
     let operationID = GitOperationID(UUID().uuidString)
     let mutation = GitFocusedRepoCommitMutation(
+      submittedDraft: draft ?? message,
       context: context,
       message: trimmedMessage,
       operationID: operationID,
@@ -434,8 +435,9 @@ final class GitFocusedRepoMutationCoordinator {
     return .started(.commit(mutation))
   }
 
-  func execute(_ mutation: GitFocusedRepoMutation) async -> GitFocusedRepoMutationExecution {
+  func execute(_ mutation: GitFocusedRepoMutation, bundle: GitRepositoryServiceBundle? = nil) async -> GitFocusedRepoMutationExecution {
     do {
+      if let bundle { return .succeeded(try await bundle.execute(mutation)) }
       let completion: GitOperationCompletion
       switch mutation {
       case .file(let mutation):
@@ -716,7 +718,8 @@ extension GitFocusedRepoRuntimeModel {
     startMutation(
       mutationCoordinator.prepareCommit(
         context: state.resolvedContext,
-        message: message ?? commitDraft
+        message: message ?? commitDraft,
+        draft: commitDraft
       )
     )
   }
@@ -768,28 +771,42 @@ extension GitFocusedRepoRuntimeModel {
       return .unavailable(unavailable)
     case .started(let mutation):
       publishMutationRequested(mutation)
+      let bundle = executionBundle
       Task { @MainActor in
-        await performMutation(mutation)
+        await performMutation(mutation, bundle: bundle)
       }
       return .succeeded
     }
   }
 
-  private func performMutation(_ mutation: GitFocusedRepoMutation) async {
+  private func performMutation(_ mutation: GitFocusedRepoMutation, bundle: GitRepositoryServiceBundle?) async {
     if mutation.requiresPreExecutionContextCheck, !mutationIsCurrent(mutation) {
       publishStaleMutation(mutation)
       return
     }
+    executionRuntime?.bindOperation(mutation.operationID, bundle: bundle)
+    defer { executionRuntime?.bindOperation(mutation.operationID, bundle: nil) }
     await beginCoordinatedMutation?(mutation.context.repositoryID, mutation.operationID)
-    let execution = await mutationCoordinator.execute(mutation)
+    let execution = await mutationCoordinator.execute(mutation, bundle: bundle)
+    recordRemoteMutation(mutation, execution: execution)
     switch execution {
     case .succeeded(let completion):
       if mutationIsCurrent(mutation) {
-        publishSuccessfulMutation(mutation)
+        switch completion.commandStartedDisposition {
+        case .failed: break
+        case .succeeded, .none: publishSuccessfulMutation(mutation)
+        }
       } else {
+        switch completion.commandStartedDisposition {
+        case .failed: break
+        case .succeeded, .none: clearSubmittedCommitDraft(mutation)
+        }
         publishStaleMutation(mutation)
       }
       await refreshAfterMutation(mutation, completion: completion)
+      if case .failed(let error) = completion.commandStartedDisposition, mutationIsCurrent(mutation) {
+        publishFailedMutation(mutation, error: error)
+      }
       await endCoordinatedMutation?(mutation.context.repositoryID, mutation.operationID)
       mutationCoordinator.finish(mutation)
     case .failed(let error):

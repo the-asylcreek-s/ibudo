@@ -8,7 +8,7 @@ public enum SSHRemoteHelperPlatform: String, Sendable, Codable, Equatable, CaseI
 
 public struct SSHRemoteHelperManifest: Sendable, Codable, Equatable {
   public static let supportedFormat: UInt16 = 1
-  public static let supportedHelperVersion = "0.1.0"
+  public static let supportedHelperVersion = "0.2.0"
   public static let supportedProtocolVersion: UInt16 = 1
 
   public let format: UInt16

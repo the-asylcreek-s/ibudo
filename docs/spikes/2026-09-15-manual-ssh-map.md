@@ -150,3 +150,13 @@ Those are the older environment-based setup steps, not prerequisites for the new
 3. Define the final transition for persisted manual panes, then remove the manual runtime/config-snapshot machinery and its exclusive tests. Retain shared coverage and update project membership when files are removed.
 
 This simplifies new usage immediately, but only the third step removes the second runtime implementation. Native-config parity would require additional product work; it is not a consequence of the bootstrap already implemented.
+
+## Supersession: native configuration gap (2026-09-29)
+
+This map captured the pre-retirement manual/profile distinction. Manual Connect
+has since been removed. Its claim that saved profiles cannot use native OpenSSH
+configuration or `ProxyCommand` is also outdated: the initial saved-profile master
+and interactive session now read normal configuration, and `ProxyCommand` is typed
+in the editor. The static importer remains a bounded, nonexecuting preview, so its
+supported directives are still narrower than what OpenSSH may evaluate at Connect
+time. See [ADR 29](../architecture-decisions/29-ssh-profile-storage-and-import.md#supersession-normal-openssh-configuration-on-connect-2026-09-29).

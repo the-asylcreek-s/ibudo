@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
+	import { sameRendererValue } from './renderer-equality';
 
 	import {
 		PierreRendererAdapter,
@@ -61,9 +62,11 @@
 	let adapter: PierreRendererPort | null = null;
 	let deliveredFiles: RendererFileSnapshot[] = [];
 	let deliveredRevision = -1;
+	let focusedFile: { path: string; revision: number } | null = null;
 	let fallback = $state<string | null>(null);
 
 	const mountAdapter = () => {
+		focusedFile = null;
 		adapter = createAdapter({
 			canComment: () => canComment,
 			poolSize: runtimeConfiguration.workerPoolSize,
@@ -87,8 +90,8 @@
 		if (!adapter) return;
 		const nextFiles = $state.snapshot(currentFiles);
 		if (retainOnEmpty && nextFiles.length === 0 && deliveredFiles.length > 0) return;
-		const keepsExactPrefix = deliveredFiles.every(
-			(file, index) => JSON.stringify(nextFiles[index]) === JSON.stringify(file)
+		const keepsExactPrefix = deliveredFiles.every((file, index) =>
+			sameRendererValue(nextFiles[index], file)
 		);
 		if (keepsExactPrefix) {
 			const additions = nextFiles.slice(deliveredFiles.length);
@@ -154,7 +157,17 @@
 	});
 
 	$effect(() => {
-		if (focusRevision >= 0 && focusPath && adapter?.focusFile?.(focusPath)) onFocus();
+		const path = focusPath;
+		const revision = focusRevision;
+		if (revision >= 0 && path) {
+			untrack(() => {
+				if (focusedFile?.path === path && focusedFile.revision === revision) return;
+				if (adapter?.focusFile?.(path)) {
+					focusedFile = { path, revision };
+					onFocus();
+				}
+			});
+		}
 	});
 </script>
 

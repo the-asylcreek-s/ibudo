@@ -96,6 +96,7 @@ const directoryPaths = (paths: readonly string[]) => {
 
 export class TreesRailAdapter {
 	private tree: TreesFileTreePort | null = null;
+	private host: HTMLElement | null = null;
 	private rows = new Map<string, DiffFileRailRow>();
 	private released = false;
 	private suppressEvents = false;
@@ -123,6 +124,8 @@ export class TreesRailAdapter {
 		this.tree =
 			this.options.createTree?.(treeOptions) ??
 			(new FileTree(treeOptions) as unknown as TreesFileTreePort);
+		this.host = host;
+		host.addEventListener('click', this.activateSelectedFile, true);
 		this.tree.render({ containerWrapper: host });
 		this.applyRows(currentRows);
 	}
@@ -162,6 +165,8 @@ export class TreesRailAdapter {
 	release() {
 		if (this.released) return;
 		this.released = true;
+		this.host?.removeEventListener('click', this.activateSelectedFile, true);
+		this.host = null;
 		this.releaseActionMenu();
 		this.tree?.cleanUp();
 		this.tree = null;
@@ -191,6 +196,26 @@ export class TreesRailAdapter {
 			}
 		});
 	}
+
+	private activateSelectedFile = (event: MouseEvent) => {
+		if (
+			event.defaultPrevented ||
+			event.button !== 0 ||
+			event.metaKey ||
+			event.ctrlKey ||
+			event.shiftKey ||
+			event.altKey
+		)
+			return;
+		const elements = event
+			.composedPath()
+			.filter((target): target is HTMLElement => target instanceof HTMLElement);
+		if (elements.some((element) => element.dataset.type === 'context-menu-trigger')) return;
+		const path = elements.find((element) => element.dataset.itemPath)?.dataset.itemPath;
+		const selected = this.tree?.getSelectedPaths();
+		if (path && this.rows.has(path) && selected?.length === 1 && selected[0] === path)
+			this.selectionChanged([path]);
+	};
 
 	private selectionChanged(paths: readonly string[]) {
 		if (this.suppressEvents || !this.tree) return;

@@ -20,6 +20,8 @@ public enum GitFocusedRepoPathKind: String, Sendable, Codable, Equatable, CaseIt
 }
 
 public struct GitFocusedRepoTarget: Sendable, Codable, Equatable {
+  public let endpoint: GitRepositoryEndpoint?
+  public let executionID: String?
   public let workspaceID: WorkspaceID
   public let workspaceTabID: WorkspaceTabID
   public let sourcePaneContentID: PaneContentID
@@ -37,8 +39,12 @@ public struct GitFocusedRepoTarget: Sendable, Codable, Equatable {
     sourcePaneIndex: Int,
     localCWD: String,
     cwdSource: TerminalContextCWDSource,
-    terminalProviderGeneration: UInt64? = nil
+    terminalProviderGeneration: UInt64? = nil,
+    endpoint: GitRepositoryEndpoint? = nil,
+    executionID: String? = nil
   ) {
+    self.endpoint = endpoint
+    self.executionID = executionID
     self.workspaceID = workspaceID
     self.workspaceTabID = workspaceTabID
     self.sourcePaneContentID = sourcePaneContentID
@@ -84,7 +90,7 @@ public struct GitFocusedRepoContext: Sendable, Codable, Equatable {
     requestID: GitRequestID,
     contextGeneration: Int
   ) {
-    let canonicalRoot = GitRepositoryPath.canonicalRoot(repoRoot)
+    let canonicalRoot = repositoryID.root
     self.workspaceID = workspaceID
     self.workspaceTabID = workspaceTabID
     self.sourcePaneContentID = sourcePaneContentID
@@ -93,7 +99,7 @@ public struct GitFocusedRepoContext: Sendable, Codable, Equatable {
     self.localCWD = localCWD
     self.cwdSource = cwdSource
     self.terminalProviderGeneration = terminalProviderGeneration
-    self.repositoryID = GitRepositoryID(root: repositoryID.root)
+    self.repositoryID = repositoryID
     self.repoRoot = canonicalRoot
     self.pathKind = pathKind
     self.snapshot = snapshot

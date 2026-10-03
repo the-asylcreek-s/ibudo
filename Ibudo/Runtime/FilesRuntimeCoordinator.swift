@@ -46,6 +46,7 @@ final class FilesRuntimeCoordinator {
     self.fileWatchRefreshCoordinator = fileWatchRefreshCoordinator
     self.sourceCommentRuntimeBridge = FilePreviewSourceCommentRuntimeBridge(
       workspaceStore: workspaceStore,
+      runtimeStore: filePreviewRuntimeStore,
       refreshWorkspaceProjection: refreshWorkspaceProjection,
       sourceCommentIDGenerator: sourceCommentIDGenerator
     )
@@ -433,18 +434,21 @@ final class FilesRuntimeCoordinator {
 
 @MainActor
 final class FilePreviewSourceCommentRuntimeBridge {
+  private let runtimeStore: FilePreviewRuntimeStore?
   private let workspaceStore: WorkspaceStore
   private let refreshWorkspaceProjection: @MainActor () -> Void
   private let sourceCommentIDGenerator: @MainActor () -> ComposerSourceCommentID
 
   init(
     workspaceStore: WorkspaceStore,
+    runtimeStore: FilePreviewRuntimeStore? = nil,
     refreshWorkspaceProjection: @escaping @MainActor () -> Void,
     sourceCommentIDGenerator: @escaping @MainActor () -> ComposerSourceCommentID = {
       ComposerSourceCommentID(UUID().uuidString)
     }
   ) {
     self.workspaceStore = workspaceStore
+    self.runtimeStore = runtimeStore
     self.refreshWorkspaceProjection = refreshWorkspaceProjection
     self.sourceCommentIDGenerator = sourceCommentIDGenerator
   }
@@ -459,10 +463,19 @@ final class FilePreviewSourceCommentRuntimeBridge {
       let tabStore = currentPreviewTabStore(
         workspaceTabID: request.workspaceTabID,
         paneContentID: request.paneContentID,
-        location: request.location
+        location: request.location,
+        remoteTarget: request.remoteTarget,
+        previewRequestID: request.previewRequestID
       )
     else {
       return .stalePreview
+    }
+    if request.location.remote != nil {
+      guard let model = runtimeStore?.model(for: request.paneContentID),
+        case .text(let content) = model.content,
+        IbudoAppShell.FilePreviewTextContent(text: content.text).selectedText(in: request.lineRange)
+          == request.selectedText
+      else { return .stalePreview }
     }
     let comment: ComposerSourceComment
     do {
@@ -471,7 +484,8 @@ final class FilePreviewSourceCommentRuntimeBridge {
         location: request.location,
         lineRange: request.lineRange,
         selectedText: request.selectedText,
-        commentText: request.commentText
+        commentText: request.commentText,
+        remoteTarget: request.remoteTarget
       )
     } catch {
       return .invalidComment
@@ -490,7 +504,9 @@ final class FilePreviewSourceCommentRuntimeBridge {
       let tabStore = currentPreviewTabStore(
         workspaceTabID: request.workspaceTabID,
         paneContentID: request.paneContentID,
-        location: request.location
+        location: request.location,
+        remoteTarget: request.remoteTarget,
+        previewRequestID: request.previewRequestID
       )
     else {
       return .stalePreview
@@ -500,7 +516,8 @@ final class FilePreviewSourceCommentRuntimeBridge {
         request.commentID,
         in: tabStore,
         tabID: request.workspaceTabID,
-        matches: request.location
+        matches: request.location,
+        remoteTarget: request.remoteTarget
       )
     else {
       return .commentNotFound
@@ -520,7 +537,9 @@ final class FilePreviewSourceCommentRuntimeBridge {
       let tabStore = currentPreviewTabStore(
         workspaceTabID: request.workspaceTabID,
         paneContentID: request.paneContentID,
-        location: request.location
+        location: request.location,
+        remoteTarget: request.remoteTarget,
+        previewRequestID: request.previewRequestID
       )
     else {
       return .stalePreview
@@ -530,7 +549,8 @@ final class FilePreviewSourceCommentRuntimeBridge {
         request.commentID,
         in: tabStore,
         tabID: request.workspaceTabID,
-        matches: request.location
+        matches: request.location,
+        remoteTarget: request.remoteTarget
       )
     else {
       return .commentNotFound
@@ -550,15 +570,25 @@ final class FilePreviewSourceCommentRuntimeBridge {
   private func currentPreviewTabStore(
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
-    location: LocalFileLocation
+    location: FilePreviewLocation,
+    remoteTarget: TerminalContextTarget?, previewRequestID: String?
   ) -> WorkspaceTabStore? {
     guard let owner = workspaceStore.workspace(containingTabID: workspaceTabID),
       let tab = owner.tabStore.tabs.first(where: { $0.id == workspaceTabID }),
       let pane = tab.paneContents.first(where: { $0.id == paneContentID }),
       pane.kind == .filePreview,
-      pane.filePreviewContext?.location.matchesSameLocalFile(location) == true
+      pane.filePreviewContext?.location.matchesSameFile(location) == true
     else {
       return nil
+    }
+    if let remote = location.remote {
+      guard let remoteTarget,
+        tab.paneContents.contains(where: { $0.id == remote.sourcePaneContentID && $0.kind == .sshTerminal }),
+        runtimeStore?.remoteRuntime?.commentTarget(for: remote) == remoteTarget,
+        let model = runtimeStore?.model(for: paneContentID), !model.isClosed,
+        previewRequestID != nil, model.currentRequestID == previewRequestID,
+        case .ready(.text, _) = model.state
+      else { return nil }
     }
     return owner.tabStore
   }
@@ -567,11 +597,12 @@ final class FilePreviewSourceCommentRuntimeBridge {
     _ commentID: ComposerSourceCommentID,
     in tabStore: WorkspaceTabStore,
     tabID: WorkspaceTabID,
-    matches location: LocalFileLocation
+    matches location: FilePreviewLocation,
+    remoteTarget: TerminalContextTarget?
   ) -> Bool {
     tabStore.tabs.first(where: { $0.id == tabID })?
       .composerState.composerDraft.sourceComments.contains {
-        $0.id == commentID && $0.location.matchesSameLocalFile(location)
+        $0.id == commentID && $0.location.matchesSameFile(location) && $0.remoteTarget == remoteTarget
       } == true
   }
 

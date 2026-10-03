@@ -66,7 +66,7 @@ with open(manifest_path, "rb") as handle:
 manifest = json.loads(manifest_bytes)
 if set(manifest) != {"format", "appVersion", "helperVersion", "protocolVersion", "artifacts"}:
     raise SystemExit("invalid manifest keys")
-if (manifest["format"], manifest["appVersion"], manifest["helperVersion"], manifest["protocolVersion"]) != (1, app_version, "0.1.0", 1):
+if (manifest["format"], manifest["appVersion"], manifest["helperVersion"], manifest["protocolVersion"]) != (1, app_version, "0.2.0", 1):
     raise SystemExit("invalid manifest identity")
 if len(manifest["artifacts"]) != len(platforms):
     raise SystemExit("invalid artifact count")
@@ -76,7 +76,7 @@ for artifact, platform in zip(manifest["artifacts"], platforms):
     expected_keys = {"platform", "path", "size", "sha256", "executable", "capabilities"}
     if set(artifact) != expected_keys or artifact["platform"] != platform or artifact["path"] != relative:
         raise SystemExit(f"invalid artifact declaration: {platform}")
-    if artifact["capabilities"] != ["control", "filesystem.transport", "remote_tool.ingress"] or artifact["executable"] is not True:
+    if artifact["capabilities"] != ["control", "filesystem.transport", "remote_tool.ingress","git.transport"] or artifact["executable"] is not True:
         raise SystemExit(f"invalid artifact capabilities: {platform}")
     absolute = os.path.join(root, *relative.split("/"))
     if os.path.commonpath((root, absolute)) != root:

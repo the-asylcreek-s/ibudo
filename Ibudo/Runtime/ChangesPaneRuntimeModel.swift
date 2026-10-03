@@ -51,6 +51,11 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   var currentSnapshot: GitChangesDiffSnapshot?
   var baseSnapshot: GitChangesDiffSnapshot?
   var refreshTask: Task<Void, Never>?
+  var automaticRefreshTask: Task<Void, Never>?
+  var automaticRefreshID: UUID?
+  var isApplyingAutomaticRefresh = false
+  var deferredFileDiffPaths: Set<RepositoryRelativePath> = []
+  var pendingAutomaticRefresh: ChangesPaneAutomaticRefresh?
   var fileActivationTask: Task<Void, Never>?
   var fileActivationTaskID: UUID?
   private var pendingFileActivations: [String] = []
@@ -58,7 +63,10 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   var commentRevealActivationCompleted = false
   var fileDiffTasks: [RepositoryRelativePath: Task<Void, Never>] = [:]
   var currentDiffRequest: GitChangesDiffRequest?
-  private var mutationTasks: [GitOperationID: Task<Void, Never>] = [:]
+  var projectedCommentSourceIsCurrent = true
+  var commentDocumentDependencies: ChangesPaneRuntimeDependencies?
+  var currentDiffDependencies: ChangesPaneRuntimeDependencies?
+  var mutationTasks: [GitOperationID: Task<Void, Never>] = [:]
   var pendingFileOperations: [GitOperationID: GitChangesPendingFileOperation] = [:]
   var pendingProjectionTask: Task<Void, Never>?
   var pendingFileUpdateTasks: [String: Task<Void, Never>] = [:]
@@ -102,7 +110,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       for: capturedContext.repoRoot)
     self.handle = handle
     pendingCapturedUserReadIntent = initialUserReadIntent
-    self.dependencies = dependencies
+    self.dependencies = dependencies.bindingExecution(for: paneContentID, context: capturedContext)
     self.contextDidChange = contextDidChange
     hostView = handle.hostView
     stateObservation = handle.observeState { [weak self] state in
@@ -179,99 +187,12 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   }
 
   @discardableResult
-  func invokeFileAction(_ actionID: DiffOpaqueActionID) -> Bool {
-    guard isWorkingTreeSource,
-      let action = currentSnapshot?.fileActionsByID[actionID],
-      action.repoRoot == capturedRepoRoot,
-      action.paneContentID == paneContentID,
-      action.documentID == lastSafeDocument?.documentID,
-      action.generation == generation,
-      statusSnapshot?.workingTree.changedFiles.contains(action.status) == true,
-      action.isEligible,
-      !action.isPending
-    else { return false }
-
-    let operationID = GitOperationID(UUID().uuidString)
-    let mutationRequestID = GitRequestID(UUID().uuidString)
-    pendingFileOperations[operationID] = GitChangesPendingFileOperation(
-      operationID: operationID,
-      family: action.operation.operationFamily,
-      paths: action.relatedPaths.isEmpty ? [action.path] : action.relatedPaths)
-    projectPendingFileOperations(render: true)
-    inlineFailure = nil
-    recordDiagnostic(
-      phase: .fileAction, result: .started, operationFamily: action.operation.operationFamily)
-    let dependencies = dependencies
-    let repositoryID = capturedRepositoryID
-    mutationTasks[operationID] = Task { @MainActor [weak self] in
-      defer { self?.mutationTasks[operationID] = nil }
-      do {
-        let completion = try await dependencies.mutateFile(
-          action, operationID, mutationRequestID)
-        if let self, !self.isClosed,
-          self.pendingFileOperations.removeValue(forKey: operationID) != nil
-        {
-          self.recordDiagnostic(
-            phase: .fileAction, result: .succeeded,
-            operationFamily: action.operation.operationFamily)
-          self.projectPendingFileOperations(render: true)
-        }
-        if let submitSharedRefresh = dependencies.submitSharedRefresh,
-          let bridge = dependencies.sharedRefreshBridge
-        {
-          let effect = GitRefreshRoutingPolicy.effect(
-            for: completion.refreshDomains,
-            operationID: operationID,
-            operationFamily: action.operation.operationFamily
-          )
-          await bridge.prepareForMutation(repositoryID: repositoryID, effect: effect)
-          await submitSharedRefresh(
-            repositoryID,
-            effect
-          )
-        } else if let self, !self.isClosed {
-          self.startRefresh(operationID: operationID, trigger: .userAction)
-        }
-      } catch is CancellationError {
-        guard let self, !self.isClosed else { return }
-        self.recordDiagnostic(
-          phase: .fileAction, result: .cancelled,
-          operationFamily: action.operation.operationFamily)
-      } catch {
-        guard let self, !Task.isCancelled, !self.isClosed else { return }
-        guard self.pendingFileOperations.removeValue(forKey: operationID) != nil else { return }
-        self.projectPendingFileOperations(render: true)
-        self.inlineFailure = ChangesPaneInlineFailure(
-          message: "The file could not be updated.",
-          diagnosticCode: "git_changes_file_action_failed")
-        dependencies.recordFileActionFailure()
-        self.recordDiagnostic(
-          phase: .fileAction, result: .failed,
-          operationFamily: action.operation.operationFamily,
-          diagnosticCode: "git_changes_file_action_failed")
-        self.presentationState =
-          self.pendingFileOperations.isEmpty
-          ? (self.lastSafeDocument == nil ? .failure : .ready) : .pending
-        self.publishProjection()
-      }
-    }
-    return true
-  }
-
-  @discardableResult
-  func invokeSelectedFileAction(_ operation: GitChangesFileActionOperation) -> Bool {
-    guard let action = selectedFileAction(operation) else { return false }
-    return invokeFileAction(action.actionID)
-  }
-
-  @discardableResult
   func selectFile(_ path: RepositoryRelativePath, origin: DiffFileRailSelectionOrigin) -> Bool {
     pendingCommentReveal = nil
     guard origin == .tree || origin == .native,
       currentSnapshot?.document.fileRail?.rows.contains(where: { $0.path == path }) == true
     else { return false }
-    guard context.selectedFile != path.rawValue else { return true }
-    focus(path: path.rawValue, hunkID: nil, synchronize: origin == .native)
+    activateFile(path.rawValue)
     return true
   }
 
@@ -403,6 +324,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     guard !isClosed else { return }
     recordDiagnostic(phase: .cleanup, result: .cancelled)
     isClosed = true
+    cancelAutomaticRefresh()
     refreshTask?.cancel()
     refreshTask = nil
     fileActivationTask?.cancel()
@@ -412,6 +334,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     fileDiffTasks.values.forEach { $0.cancel() }
     fileDiffTasks.removeAll()
     currentDiffRequest = nil
+    currentDiffDependencies = nil
     pendingFileOperations.removeAll()
     pendingProjectionTask?.cancel()
     pendingProjectionTask = nil
@@ -429,6 +352,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   }
 
   deinit {
+    automaticRefreshTask?.cancel()
     refreshTask?.cancel()
     fileActivationTask?.cancel()
     fileActivationTask = nil
@@ -441,9 +365,11 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   func startRefresh(
     operationID: GitOperationID?,
     trigger: ChangesPaneRefreshTrigger,
-    acceptedStatus: GitRepositorySnapshot? = nil
+    acceptedStatus: GitRepositorySnapshot? = nil,
+    executionReceipt: GitRemoteExecutionReceipt? = nil
   ) {
     guard !isClosed else { return }
+    cancelAutomaticRefresh()
     refreshTask?.cancel()
     fileActivationTask?.cancel()
     fileActivationTask = nil
@@ -451,6 +377,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     fileDiffTasks.values.forEach { $0.cancel() }
     fileDiffTasks.removeAll()
     currentDiffRequest = nil
+    currentDiffDependencies = nil
     pendingProjectionTask?.cancel()
     cancelPendingFileUpdateTasks()
     let isInitialLoad = lastSafeDocument == nil
@@ -473,6 +400,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       requestID: refreshRequestID,
       documentID: "changes-document:\(paneContentID.rawValue)",
       generation: refreshGeneration)
+    let dependencies = dependencies.bindRefreshExecution?(operationID, executionReceipt) ?? dependencies
     refreshTask = Task { @MainActor [weak self] in
       guard let self else { return }
       do {
@@ -490,7 +418,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
           throw ChangesPaneRuntimeError.unavailableRepository
         }
         let request = GitChangesDiffRequest(
-          repoRoot: capturedRepoRoot,
+          repoRoot: capturedRepoRoot, repositoryID: capturedRepositoryID,
           paneContentID: paneContentID,
           requestID: refreshRequestID,
           documentID: "changes-document:\(paneContentID.rawValue)",
@@ -503,6 +431,8 @@ final class ChangesPaneRuntimeModel: ObservableObject {
         try Task.checkCancellation()
         guard owns(snapshot: acquiredSnapshot, request: request) else { return }
         currentDiffRequest = request
+        currentDiffDependencies = dependencies
+        commentDocumentDependencies = dependencies
         recordDiagnostic(
           phase: .parsingFallback, result: .succeeded,
           requestID: refreshRequestID,
@@ -530,15 +460,14 @@ final class ChangesPaneRuntimeModel: ObservableObject {
           inlineFailure = ChangesPaneInlineFailure(
             message: "The renderer is unavailable.", diagnosticCode: "renderer_failed")
           presentationState = pendingFileOperations.isEmpty ? .degraded : .pending
-          if trigger.recordsFailureActivity { dependencies.recordAcquisitionFailure() }
+          recordDiagnostic(phase: .refresh, result: .failed, requestID: refreshRequestID,
+            documentID: request.documentID, generation: refreshGeneration, diagnosticCode: "renderer_failed")
+          if trigger.recordsFailureActivity(for: capturedRepositoryID) { dependencies.recordAcquisitionFailure() }
           return
         }
         guard owns(snapshot: snapshot, request: request) else { return }
         presentedRequestID = refreshRequestID
-        latestSelectionRevision = 0
-        latestFilterRevision = 0
-        latestSourceModeRevision = 0
-        latestVisibilityRevision = 0
+        resetRendererIntentRevisions()
         accept(snapshot: snapshot, status: status)
         deliverPendingFileActivation()
         recordDiagnostic(
@@ -597,7 +526,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       message: "Changes could not be refreshed.", diagnosticCode: code)
     presentationState = pendingFileOperations.isEmpty ? .failure : .pending
     publishProjection()
-    if trigger.recordsFailureActivity { dependencies.recordAcquisitionFailure() }
+    if trigger.recordsFailureActivity(for: capturedRepositoryID) { dependencies.recordAcquisitionFailure() }
     recordDiagnostic(
       phase: .acquisition, result: .failed,
       requestID: refreshRequestID,
@@ -617,7 +546,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       diagnosticCode: "git_changes_repository_unavailable")
     presentationState = pendingFileOperations.isEmpty ? .unavailable : .pending
     publishProjection()
-    if trigger.recordsFailureActivity { dependencies.recordAcquisitionFailure() }
+    if trigger.recordsFailureActivity(for: capturedRepositoryID) { dependencies.recordAcquisitionFailure() }
     recordDiagnostic(
       phase: .acquisition, result: .failed,
       requestID: refreshRequestID,
@@ -633,7 +562,8 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     documentID: String? = nil,
     generation: Int? = nil,
     operationFamily: GitOperationFamily? = nil,
-    diagnosticCode: String? = nil
+    diagnosticCode: String? = nil,
+    fileIdentity: String? = nil
   ) {
     dependencies.recordDiagnostic(
       ChangesPaneRuntimeDiagnostic(
@@ -646,17 +576,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
         documentID: documentID ?? lastSafeDocument?.documentID,
         generation: generation ?? self.generation,
         operationFamily: operationFamily,
-        diagnosticCode: diagnosticCode))
-  }
-
-  private func selectedFileAction(
-    _ operation: GitChangesFileActionOperation
-  ) -> GitChangesFileAction? {
-    guard let selectedFile = context.selectedFile else { return nil }
-    return currentSnapshot?.fileActionsByID.values.first {
-      $0.operation == operation && $0.path.rawValue == selectedFile
-        && $0.isEligible && !$0.isPending
-    }
+        diagnosticCode: diagnosticCode, fileIdentity: fileIdentity))
   }
 
   func owns(identity: DiffRendererIdentity) -> Bool {
@@ -739,19 +659,19 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       ChangesPaneRendererRestoreState(values: values))
   }
 
-  private func owns(
+  func owns(
     snapshot: GitChangesDiffSnapshot,
     request: GitChangesDiffRequest
   ) -> Bool {
     owns(generation: request.generation, requestID: request.requestID)
-      && snapshot.repoRoot == capturedRepoRoot
+      && snapshot.repositoryID == capturedRepositoryID
       && snapshot.sourceMode == request.sourceMode
       && snapshot.requestID == request.requestID
       && snapshot.document.documentID == request.documentID
       && snapshot.document.generation == request.generation
   }
 
-  private func accept(snapshot: GitChangesDiffSnapshot, status: GitRepositorySnapshot) {
+  func accept(snapshot: GitChangesDiffSnapshot, status: GitRepositorySnapshot) {
     let oldPaths = lastSafeDocument?.fileRail?.rows.map(\.path.rawValue) ?? []
     let newPaths = snapshot.document.fileRail?.rows.map(\.path.rawValue) ?? []
     reconcileSelection(oldPaths: oldPaths, newPaths: newPaths)
@@ -763,6 +683,13 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       presentationState = newPaths.isEmpty ? .clean : .ready
       publishProjection()
     }
+  }
+
+  func resetRendererIntentRevisions() {
+    latestSelectionRevision = 0
+    latestFilterRevision = 0
+    latestSourceModeRevision = 0
+    latestVisibilityRevision = 0
   }
 
   func reconcileSelection(oldPaths: [String], newPaths: [String]) {
@@ -855,7 +782,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       return GitChangesFileAction(
         actionID: action.actionID,
         operation: action.operation,
-        repoRoot: action.repoRoot,
+        repoRoot: action.repoRoot, repositoryID: action.repositoryID,
         paneContentID: action.paneContentID,
         documentID: action.documentID,
         generation: action.generation,
@@ -883,7 +810,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       capabilities: baseSnapshot.document.capabilities,
       fileRail: projectedRail)
     currentSnapshot = GitChangesDiffSnapshot(
-      repoRoot: baseSnapshot.repoRoot,
+      repoRoot: baseSnapshot.repoRoot, repositoryID: baseSnapshot.repositoryID,
       sourceMode: baseSnapshot.sourceMode,
       requestID: baseSnapshot.requestID,
       statusIdentity: baseSnapshot.statusIdentity,
@@ -944,7 +871,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       retainedSnapshot.document, capabilities: capabilities, fileRail: staleRail)
     let actions = retainedSnapshot.fileActionsByID.mapValues { action in
       GitChangesFileAction(
-        actionID: action.actionID, operation: action.operation, repoRoot: action.repoRoot,
+        actionID: action.actionID, operation: action.operation, repoRoot: action.repoRoot, repositoryID: action.repositoryID,
         paneContentID: action.paneContentID, documentID: action.documentID,
         generation: action.generation, path: action.path, relatedPaths: action.relatedPaths,
         status: action.status, pendingOperationID: action.pendingOperationID,
@@ -982,12 +909,12 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     actions: [DiffOpaqueActionID: GitChangesFileAction]
   ) -> GitChangesDiffSnapshot {
     GitChangesDiffSnapshot(
-      repoRoot: snapshot.repoRoot, sourceMode: snapshot.sourceMode,
+      repoRoot: snapshot.repoRoot, repositoryID: snapshot.repositoryID, sourceMode: snapshot.sourceMode,
       requestID: snapshot.requestID, statusIdentity: snapshot.statusIdentity,
       classification: snapshot.classification, document: document, fileActionsByID: actions)
   }
 }
 
-private enum ChangesPaneRuntimeError: Error {
+enum ChangesPaneRuntimeError: Error {
   case unavailableRepository
 }

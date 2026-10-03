@@ -5,6 +5,11 @@ import IbudoServices
 extension ChangesPaneRuntimeModel {
   @discardableResult
   func requestFileDiff(_ path: RepositoryRelativePath) -> Bool {
+    if isApplyingAutomaticRefresh,
+      baseSnapshot?.document.files.contains(where: { $0.displayPath == path.rawValue }) == true {
+      deferredFileDiffPaths.insert(path)
+      return true
+    }
     guard isWorkingTreeSource,
       fileDiffTasks[path] == nil,
       let request = currentDiffRequest,
@@ -15,9 +20,15 @@ extension ChangesPaneRuntimeModel {
       snapshot.document.files[index].loadState == .unloaded
     else { return false }
 
+    let dependencies = currentDiffDependencies ?? dependencies
     replaceFile(at: index, with: loadingFile(from: snapshot.document.files[index]), render: false)
     fileDiffTasks[path] = Task { @MainActor [weak self] in
       guard let self else { return }
+      defer {
+        if owns(generation: request.generation, requestID: request.requestID) {
+          fileDiffTasks[path] = nil
+        }
+      }
       do {
         let acquired = try await dependencies.acquireFileDiff(request, path)
         try Task.checkCancellation()
@@ -28,23 +39,38 @@ extension ChangesPaneRuntimeModel {
           })
         else { return }
         let placeholder = current.document.files[currentIndex]
+        recordDiagnostic(phase: .acquisition, result: .succeeded,
+          requestID: request.requestID, diagnosticCode: "git_changes_file_diff_acquired",
+          fileIdentity: ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: path.rawValue))
         replaceFile(
           at: currentIndex, with: loadedFile(acquired, retaining: placeholder), render: true)
-      } catch is CancellationError {
       } catch {
+        let cancelled = error is CancellationError || (error as? GitChangesDiffError) == .cancelled
+        let diagnosticCode: String
+        switch error as? GitChangesDiffError {
+        case .cancelled: diagnosticCode = "git_changes_file_diff_cancelled"
+        case .timeout: diagnosticCode = "git_changes_file_diff_timeout"
+        case .commandFailed: diagnosticCode = "git_changes_file_diff_command_failed"
+        default:
+          diagnosticCode = cancelled ? "git_changes_file_diff_cancelled" : "git_changes_file_diff_failed"
+        }
+        recordDiagnostic(
+          phase: .acquisition, result: cancelled ? .cancelled : .failed,
+          requestID: request.requestID, documentID: request.documentID,
+          generation: request.generation, diagnosticCode: diagnosticCode)
         guard owns(generation: request.generation, requestID: request.requestID),
           let current = baseSnapshot,
           let currentIndex = current.document.files.firstIndex(where: {
             $0.displayPath == path.rawValue && $0.loadState == .loading
           })
         else { return }
+        let file = current.document.files[currentIndex]
         replaceFile(
           at: currentIndex,
-          with: unavailableFile(from: current.document.files[currentIndex]),
-          render: true)
-      }
-      if owns(generation: request.generation, requestID: request.requestID) {
-        fileDiffTasks[path] = nil
+          with: cancelled
+            ? replacingFile(file, hunks: nil, fallback: nil, loadState: .unloaded)
+            : unavailableFile(from: file),
+          render: !cancelled)
       }
     }
     return true
@@ -55,17 +81,10 @@ extension ChangesPaneRuntimeModel {
       return
     }
     var files = snapshot.document.files
-    let replacedFile = files[index]
     files[index] = file
-    let summary = DiffDocumentSummary(
-      filesChanged: snapshot.document.summary.filesChanged,
-      additions: snapshot.document.summary.additions - replacedFile.stats.additions
-        + file.stats.additions,
-      deletions: snapshot.document.summary.deletions - replacedFile.stats.deletions
-        + file.stats.deletions)
     let document = DiffDocument(
       documentID: snapshot.document.documentID, sourceKey: snapshot.document.sourceKey,
-      generation: snapshot.document.generation, files: files, summary: summary,
+      generation: snapshot.document.generation, files: files, summary: snapshot.document.summary,
       renderPolicy: snapshot.document.renderPolicy, capabilities: snapshot.document.capabilities,
       fileRail: updatedFileRail(snapshot.document.fileRail, with: file))
     baseSnapshot = replacingSnapshot(
@@ -74,7 +93,7 @@ extension ChangesPaneRuntimeModel {
     if render { publishFileUpdate(file) }
   }
 
-  private func updatedFileRail(
+  func updatedFileRail(
     _ rail: DiffFileRailSnapshot?,
     with file: DiffFile
   ) -> DiffFileRailSnapshot? {
@@ -105,7 +124,7 @@ extension ChangesPaneRuntimeModel {
       file, hunks: nil, fallback: .unavailable(reason: "Diff unavailable"), loadState: nil)
   }
 
-  private func loadedFile(_ file: DiffFile, retaining placeholder: DiffFile) -> DiffFile {
+  func loadedFile(_ file: DiffFile, retaining placeholder: DiffFile) -> DiffFile {
     DiffFile(
       fileID: placeholder.fileID, displayPath: placeholder.displayPath,
       oldDisplayPath: file.oldDisplayPath, status: file.status, stats: file.stats,

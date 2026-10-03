@@ -139,3 +139,15 @@ logout and other exits follow the terminal close policy.
 - <https://man.openbsd.org/ssh>
 - <https://man.openbsd.org/ssh_config>
 - <https://man.openbsd.org/sshd_config>
+
+## Supersession: profile configuration (2026-09-29)
+
+The phrase "isolated typed configuration" and the statement that proxies are
+outside the saved-profile contract are outdated. Saved profile identity and
+OpenSSH ownership of trust and authentication remain. The initial master now
+reads normal OpenSSH configuration with explicit profile fields as command-line
+overrides. Typed `ProxyCommand` is supported. The interactive slave reads normal
+configuration through the private master socket; background helpers remain
+isolated with `-F /dev/null` and fail closed if that master disappears. See
+[ADR 29](29-ssh-profile-storage-and-import.md#supersession-normal-openssh-configuration-on-connect-2026-09-29)
+and the [completion evidence](../specs/2026-09-29-openssh-profile-compatibility-completion.md).

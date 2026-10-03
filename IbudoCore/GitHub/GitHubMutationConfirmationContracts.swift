@@ -46,7 +46,7 @@ public struct GitHubCheckoutConfirmationBinding: Codable, Equatable, Hashable, S
       else { throw GitHubContractValidationError.malformed("localFullRef") }
     }
     self.presentation = presentation
-    self.localRepositoryID = GitRepositoryID(root: localRepositoryID.root)
+    self.localRepositoryID = localRepositoryID
     self.localFullRef = localFullRef
     self.localHeadObjectID = localHeadObjectID
     self.workingTreeDirty = workingTreeDirty

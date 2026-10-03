@@ -88,12 +88,14 @@ public enum SSHRemoteHelperCapability: String, Sendable, Codable, Equatable, Has
 {
   case control
   case filesystemTransport = "filesystem.transport"
+  case gitTransport = "git.transport"
   case remoteToolIngress = "remote_tool.ingress"
 }
 
 public enum RemoteCapabilityTransport: String, Sendable, Codable, Equatable {
   case primary
   case filesystem
+  case git
 }
 
 extension RemoteCapabilityTransport {
@@ -103,6 +105,8 @@ extension RemoteCapabilityTransport {
       [.control, .remoteToolIngress]
     case .filesystem:
       [.filesystemTransport]
+    case .git:
+      [.gitTransport]
     }
   }
 }
@@ -335,6 +339,7 @@ public struct RemoteCapabilityRequestID: Sendable, Codable, Equatable, Hashable,
 public enum RemoteCapabilityChannel: String, Sendable, Codable, Equatable, CaseIterable {
   case control
   case filesystem
+  case git
   case remoteTool = "remote_tool"
 }
 
@@ -579,6 +584,8 @@ public struct RemoteCapabilityFrameValidator: Sendable {
       channel == .control || channel == .remoteTool
     case .filesystem:
       channel == .filesystem
+    case .git:
+      channel == .git
     }
   }
 

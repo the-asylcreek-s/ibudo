@@ -185,8 +185,10 @@ final class GitPanelRemoteSyncButtonView: NSButton {
   }
 
   override func keyDown(with event: NSEvent) {
-    if event.keyCode == 48, let pickerKeyboard {
-      pickerKeyboard.move(from: self, backwards: event.modifierFlags.contains(.shift))
+    if [48, 125, 126].contains(event.keyCode), let pickerKeyboard {
+      pickerKeyboard.move(
+        from: self,
+        backwards: event.keyCode == 126 || (event.keyCode == 48 && event.modifierFlags.contains(.shift)))
       return
     }
     if event.keyCode == 53, let cancelPicker {

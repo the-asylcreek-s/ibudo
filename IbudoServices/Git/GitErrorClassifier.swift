@@ -2,6 +2,13 @@ import Foundation
 import IbudoCore
 
 public enum GitErrorClassifier {
+  public static func uncertainOutcome(repoRoot: String, family: GitOperationFamily) -> GitContractError {
+    GitContractError(
+      code: .commandFailed, repoRoot: repoRoot, operationFamily: family,
+      diagnosticCode: "git_outcome_uncertain", retrySuitability: .notRetryable,
+      message: "Git completion was lost. Refresh repository state before another operation.")
+  }
+
   public static func pathNotAbsolute(originalPath: String) -> GitContractError {
     GitContractError(
       code: .pathNotAbsolute,
@@ -20,7 +27,7 @@ public enum GitErrorClassifier {
       operationFamily: .refresh,
       diagnosticCode: "git_path_missing",
       retrySuitability: .retryAfterUserAction,
-      message: "The local path does not exist."
+      message: "The repository path does not exist."
     )
   }
 
@@ -77,9 +84,10 @@ public enum GitErrorClassifier {
   public static func readFailure(
     repoRoot: String,
     operationFamily: GitOperationFamily,
+    endpoint: GitRepositoryEndpoint = .local,
     result: GitCommandResult
   ) -> GitContractError {
-    if readFailurePathIsMissing(repoRoot: repoRoot, stderr: result.stderrPreview) {
+    if readFailurePathIsMissing(repoRoot: repoRoot, stderr: result.stderrPreview, endpoint: endpoint) {
       return GitContractError(
         code: .pathMissing,
         repoRoot: repoRoot,
@@ -87,7 +95,7 @@ public enum GitErrorClassifier {
         operationFamily: operationFamily,
         diagnosticCode: "git_path_missing",
         retrySuitability: .retryAfterUserAction,
-        message: "The local path does not exist.",
+        message: "The repository path does not exist.",
         redactedCommandSummary: GitDiagnosticText.commandSummary(result.commandSummary)
       )
     }
@@ -95,7 +103,7 @@ public enum GitErrorClassifier {
     if readFailureIsNotRepository(
       result.stderrPreview,
       repoRoot: repoRoot,
-      exitCode: result.exitCode
+      exitCode: result.exitCode, endpoint: endpoint
     ) {
       return GitContractError(
         code: .notARepository,
@@ -104,7 +112,7 @@ public enum GitErrorClassifier {
         operationFamily: operationFamily,
         diagnosticCode: "git_not_a_repository",
         retrySuitability: .notRetryable,
-        message: "The local path is not inside a Git repository.",
+        message: "The path is not inside a Git repository.",
         redactedCommandSummary: GitDiagnosticText.commandSummary(result.commandSummary)
       )
     }
@@ -232,7 +240,7 @@ public enum GitErrorClassifier {
     }
 
     let stderr = result.stderrPreview.lowercased()
-    if readFailureIsNotRepository(stderr, repoRoot: candidateDirectory, exitCode: result.exitCode)
+    if readFailureIsNotRepository(stderr, repoRoot: candidateDirectory, exitCode: result.exitCode, endpoint: .local)
     {
       return GitContractError(
         code: .notARepository,
@@ -241,7 +249,7 @@ public enum GitErrorClassifier {
         operationFamily: .refresh,
         diagnosticCode: "git_not_a_repository",
         retrySuitability: .notRetryable,
-        message: "The local path is not inside a Git repository.",
+        message: "The path is not inside a Git repository.",
         redactedCommandSummary: result.commandSummary
       )
     }
@@ -284,8 +292,8 @@ public enum GitErrorClassifier {
     return "git operation \(scope)"
   }
 
-  private static func readFailurePathIsMissing(repoRoot: String, stderr: String) -> Bool {
-    if FileManager.default.fileExists(atPath: repoRoot) == false {
+  private static func readFailurePathIsMissing(repoRoot: String, stderr: String, endpoint: GitRepositoryEndpoint) -> Bool {
+    if endpoint == .local, FileManager.default.fileExists(atPath: repoRoot) == false {
       return true
     }
 
@@ -297,7 +305,7 @@ public enum GitErrorClassifier {
   private static func readFailureIsNotRepository(
     _ stderr: String,
     repoRoot: String,
-    exitCode: Int32
+    exitCode: Int32, endpoint: GitRepositoryEndpoint
   ) -> Bool {
     let normalized = stderr.lowercased()
     if normalized.contains("not a git repository")
@@ -308,7 +316,7 @@ public enum GitErrorClassifier {
       return true
     }
 
-    return exitCode == 128
+    return endpoint == .local && exitCode == 128
       && normalized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && FileManager.default.fileExists(atPath: URL(fileURLWithPath: repoRoot).appendingPathComponent(".git").path)
         == false

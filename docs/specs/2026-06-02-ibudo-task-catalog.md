@@ -1934,8 +1934,8 @@ Chips clear on send/discard.
 ```
 
 Reference notes: Thelm/Pierre-style diff comments influence the renderer interaction,
-but Ibudo chips remain composer-owned. Remote diff chips depend on a future remote Git
-service and are not part of this task.
+but Ibudo chips remain composer-owned. Remote diff chips are owned by composer.06
+through the completed remote Git service and are not part of this task.
 
 ### browser.03: Browser Pane Actions
 
@@ -2380,35 +2380,41 @@ Unblocks: hardening.03
 Reference notes: ADR 33 keeps remote path routing separate from local nvim RPC and
 from the low-rate bridge transport itself.
 
-### composer.06: Remote File Preview Selection Chips
+### composer.06: Remote File And Changes Comments
 
 Track: Composer
 Size: L
 Technical risk: high
 UX risk: high
 
-Purpose: Create ephemeral composer chips from selected lines in an Ibudo remote file
-preview without converting remote locations into local paths.
+Purpose: Create ephemeral composer comments from selected remote file-preview and
+Changes lines without converting remote locations into local paths.
 
-Explicit prerequisites: Local file-preview chips, remote tool context, and remote file
-tree/preview UI.
+Explicit prerequisites: Local file-preview and diff comments, remote tool context,
+remote file tree/preview UI, and the completed remote Git service.
 
-Depends on: composer.04, terminal-context.06, file-preview.06
+Depends on: composer.04, composer.05, terminal-context.06, file-preview.06;
+completed remote Git work documented in `2026-09-29-ibudo-remote-git-completion.md`.
 
 Exit criteria / evidence:
 
 ```text
 Remote preview selections create chips with typed remote provenance and selected range.
+Remote Changes selections use the existing inline comment workflow with captured repository, source, side, and range.
 Chip identity includes capability session, connection generation, cwd source, and tool generation when present.
 Connection-generation, launch-identity, helper, or tool-generation change marks the chip unavailable.
+Unavailable sources retain captured comments for output and deletion without rebinding to a new source.
+Summary navigation uses the exact captured remote source and never a local path route.
 Chip rendering never reads remote content through local filesystem services.
+The existing shared formatter serializes local and remote comments consistently.
 Chips remain draft-scoped and clear on send/discard.
 ```
 
 Unblocks: hardening.03
 
-Reference notes: Remote diff chips remain deferred until a remote Git/diff service has
-an explicit owner. They are not implied by this file-preview task.
+Reference notes: The user extended this task to remote Changes comments after remote
+Git gained an explicit owner. Clipboard work is excluded because formatted Copy
+already exists. Design: `2026-09-29-ibudo-composer-06-design.md`.
 
 ### ports.02: Ports Panel
 
@@ -2650,7 +2656,7 @@ These tasks are visible but intentionally depend on earlier layers:
 
 ```text
 Remote Git in SSH contexts depends on SSH helper depth and Git service abstraction.
-Remote diff selection chips depend on composer.05 and a defined remote Git/diff service owner.
+Remote diff selection chips are owned by composer.06, using composer.05 and the completed remote Git service.
 Line-level staging depends on stable hunk staging and renderer/native range contracts.
 Full accessibility audit depends on stable surface behavior.
 Process/session restore depends on terminal lifecycle, safety policy, and replay risk decisions.

@@ -24,11 +24,19 @@ public enum SSHStartupPhase: Sendable, Equatable {
   case stopped(SSHStartupFailure)
 }
 
+public enum SSHToolIntegrationStatus: Sendable, Equatable {
+  case installing
+  case installed
+  case reused
+  case failed
+}
+
 public enum SSHStartupEvent: Sendable, Equatable {
   case checkingEnvironment
   case environmentChecked
   case installingIntegration
   case integrationInstalled
+  case toolIntegration(SSHToolIntegrationStatus)
   case startingServices
   case helperReady
   case directoryTrackingAccepted
@@ -48,6 +56,7 @@ public struct SSHStartupProgress: Sendable, Equatable {
   public private(set) var phase: SSHStartupPhase = .running(.connecting)
   public private(set) var completedStages: [SSHStartupStage] = []
   public private(set) var hasReportedDirectory = false
+  public private(set) var toolIntegrationStatus: SSHToolIntegrationStatus?
 
   public init(
     paneContentID: PaneContentID,
@@ -99,6 +108,8 @@ public struct SSHStartupProgress: Sendable, Equatable {
       advance(to: .installingIntegration)
     case .integrationInstalled:
       complete(.installingIntegration)
+    case .toolIntegration(let status):
+      toolIntegrationStatus = status
     case .startingServices:
       advance(to: .startingServices)
     case .helperReady:

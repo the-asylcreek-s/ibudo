@@ -32,6 +32,7 @@ public enum SSHStartupDiagnosticReason: String, CaseIterable, Sendable {
   case environmentChecked = "environment_checked"
   case installingIntegration = "installing_integration"
   case integrationInstalled = "integration_installed"
+  case toolIntegration = "tool_integration"
   case startingServices = "starting_services"
   case helperReady = "helper_ready"
   case directoryTrackingAccepted = "directory_tracking_accepted"
@@ -50,6 +51,7 @@ public enum SSHStartupDiagnosticReason: String, CaseIterable, Sendable {
     case .environmentChecked: self = .environmentChecked
     case .installingIntegration: self = .installingIntegration
     case .integrationInstalled: self = .integrationInstalled
+    case .toolIntegration: self = .toolIntegration
     case .startingServices: self = .startingServices
     case .helperReady: self = .helperReady
     case .directoryTrackingAccepted: self = .directoryTrackingAccepted

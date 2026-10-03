@@ -23,6 +23,7 @@ import {
 	validCommentSelection,
 	validatesUniqueDiffIDs
 } from './renderer';
+import { sameRendererValue } from './renderer-equality';
 
 type PierreFileAnnotation =
 	| CommentAnnotation
@@ -75,6 +76,18 @@ const canRetainCollapsedItem = (current: PierreFile, next: PierreFile) =>
 	current.loadState === next.loadState &&
 	current.stats.additions === next.stats.additions &&
 	current.stats.deletions === next.stats.deletions;
+
+const samePresentedFile = (current: PierreFile, next: PierreFile) => {
+	if ((current.loadState && !current.isRevalidating) || (next.loadState && !next.isRevalidating))
+		return false;
+	const currentContent = { ...current };
+	const nextContent = { ...next };
+	delete currentContent.loadState;
+	delete currentContent.isRevalidating;
+	delete nextContent.loadState;
+	delete nextContent.isRevalidating;
+	return sameRendererValue(currentContent, nextContent);
+};
 
 export interface PoolConfiguration {
 	workerFactory: () => Worker;
@@ -501,12 +514,17 @@ export class PierreRendererAdapter {
 	private active = false;
 	private highlightCompleted = 0;
 	private itemVersions = new Map<string, number>();
+	private itemAnnotations = new Map<
+		string,
+		CodeViewDiffItem<PierreFileAnnotation>['annotations']
+	>();
 	private codeViewOptions: CodeViewOptions<PierreFileAnnotation> | null = null;
 
 	private commentScope: string | null = null;
 	setCommentScope(scope: string) {
 		if (this.commentScope === scope) return;
 		this.commentScope = scope;
+		this.itemAnnotations.clear();
 		this.comments.clear();
 	}
 	private readonly comments = new DiffComments(
@@ -556,7 +574,11 @@ export class PierreRendererAdapter {
 	private item(file: PierreFile) {
 		const item = itemFor(file, this.nextItemVersion(file.fileID));
 		const annotations = [...(item.annotations ?? []), ...this.comments.annotations(file.fileID)];
-		item.annotations = annotations.length ? annotations : undefined;
+		const next = annotations.length ? annotations : undefined;
+		const previous = this.itemAnnotations.get(file.fileID);
+		// Pierre clears measured wrapped-line heights when annotation identity changes.
+		item.annotations = sameRendererValue(previous, next) ? previous : next;
+		this.itemAnnotations.set(file.fileID, item.annotations);
 		return item;
 	}
 
@@ -611,8 +633,9 @@ export class PierreRendererAdapter {
 			for (const [index, file] of this.files.entries()) {
 				const previousFile = previousFiles[index];
 				if (!previousFile) continue;
-				if (JSON.stringify(file) === JSON.stringify(previousFile)) continue;
-				if (canRetainCollapsedItem(previousFile, file)) continue;
+				if (sameRendererValue(file, previousFile)) continue;
+				if (canRetainCollapsedItem(previousFile, file) || samePresentedFile(previousFile, file))
+					continue;
 				const item = this.item(file);
 				if (this.view?.updateItem?.(item) !== true) return false;
 			}
@@ -630,6 +653,7 @@ export class PierreRendererAdapter {
 		if (!this.active || !validatesUniqueDiffIDs([], files)) return false;
 		this.files = structuredClone(files) as PierreFile[];
 		this.itemVersions.clear();
+		this.itemAnnotations.clear();
 		this.index.clear();
 		this.index.append(this.files);
 		this.selection = null;
@@ -791,6 +815,7 @@ export class PierreRendererAdapter {
 		this.comments.clear();
 		this.files = [];
 		this.itemVersions.clear();
+		this.itemAnnotations.clear();
 		this.index.clear();
 		this.findResults = [];
 		this.findQuery = '';

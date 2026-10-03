@@ -992,3 +992,15 @@ Verification must prove:
 
 - <https://man.openbsd.org/ssh>
 - <https://man.openbsd.org/ssh_config>
+
+## Supersession: owned profile connection (2026-09-29)
+
+The separate manual/profile destination processes, manual `ssh -G` evaluation,
+profile-only `-F /dev/null` destination semantics, and claim that profiles cannot
+use `ProxyCommand` above are historical. Manual Connect is retired. The current
+saved profile starts one authenticated private master using normal OpenSSH
+configuration and explicit typed overrides. Its interactive slave reads normal
+configuration while reusing the private socket. Helpers use `-F /dev/null`, that
+socket, and guards against fallback authentication or proxy execution. The static
+importer remains nonexecuting. See [ADR 32](../architecture-decisions/32-ssh-pane-launch-identity-and-remote-capability-channels.md#supersession-profile-launch-and-startup-events-2026-09-29)
+and the [completion evidence](2026-09-29-openssh-profile-compatibility-completion.md).

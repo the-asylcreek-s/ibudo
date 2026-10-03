@@ -42,6 +42,7 @@ enum ChangesPaneProjectionBuilder {
     pendingOperation: GitChangesPendingFileOperation?,
     failure: ChangesPaneInlineFailure?,
     comments: [DiffCommentProjection] = [],
+    commentSourceIsCurrent: Bool = true,
     commentMutationResult: DiffCommentMutationResult? = nil
   ) -> DiffDocument {
     let contentState: DiffRendererContentState =
@@ -88,7 +89,7 @@ enum ChangesPaneProjectionBuilder {
         navigation: document.capabilities.navigation, copy: document.capabilities.copy,
         fileAction: document.capabilities.fileAction,
         discardHunk: document.capabilities.discardHunk,
-        commentChip: document.capabilities.commentChip && phase == .ready),
+        commentChip: document.capabilities.commentChip && phase == .ready && commentSourceIsCurrent),
       fileRail: document.fileRail,
       changesPane: projection)
   }

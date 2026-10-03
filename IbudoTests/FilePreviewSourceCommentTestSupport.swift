@@ -142,7 +142,7 @@ extension FilePreviewSourceCommentTests {
     let submitted = try XCTUnwrap(capturedRequest)
     let stored = try XCTUnwrap(storedComment)
     XCTAssertEqual(submitted.selectedText, selectedLine)
-    XCTAssertEqual(submitted.location, location)
+    XCTAssertEqual(submitted.location, .local(location))
     XCTAssertEqual(submitted.lineRange, try lineRange(1, 1))
     XCTAssertEqual(submitted.commentText, "Review this boundary")
     XCTAssertLessThanOrEqual(
@@ -155,7 +155,7 @@ extension FilePreviewSourceCommentTests {
     )
     XCTAssertTrue(stored.selectedTextWasTruncated)
     XCTAssertEqual(stored.commentText, "Review this boundary")
-    XCTAssertEqual(stored.location, location)
+    XCTAssertEqual(stored.location, .local(location))
     XCTAssertEqual(stored.lineRange, try lineRange(1, 1))
     XCTAssertEqual(dispatchRequestCount, 0)
     XCTAssertEqual(nativeSessionRequestCount, 0)

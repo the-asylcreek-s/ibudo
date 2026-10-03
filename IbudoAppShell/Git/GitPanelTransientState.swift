@@ -37,6 +37,7 @@ public enum GitPanelRefreshPhase: String, Sendable, Equatable {
 }
 
 public enum GitPanelInteraction: Sendable, Equatable {
+  case selectRepository(GitRepositoryID, context: ActionContextSnapshot)
   case selectTab(GitPanelTab)
   case selectPath(String?)
   case setExpandedNodeIDs(Set<String>)
@@ -68,6 +69,9 @@ public struct GitPanelRemoteSyncProjection: Sendable, Equatable {
 }
 
 public struct GitPanelTransientState: Sendable, Equatable {
+  public let repositoryStatuses: [GitRepositoryID: GitPanelRepositoryStatus]
+  public let repositoryCandidates: [GitRepositoryID]
+  public let repositoryDiscoveryPath: String?
   public let commitDraft: String
   public let pendingRowOperations: [String: GitPanelPendingRowOperation]
   public let isBulkOperationPending: Bool
@@ -96,6 +100,9 @@ public struct GitPanelTransientState: Sendable, Equatable {
   public let remoteSyncHasTrackingAuthority: Bool?
 
   public init(
+    repositoryCandidates: [GitRepositoryID] = [],
+    repositoryDiscoveryPath: String? = nil,
+    repositoryStatuses: [GitRepositoryID: GitPanelRepositoryStatus] = [:],
     commitDraft: String = "",
     pendingRowOperations: [String: GitPanelPendingRowOperation] = [:],
     isBulkOperationPending: Bool = false,
@@ -124,6 +131,9 @@ public struct GitPanelTransientState: Sendable, Equatable {
     remoteSyncAvailability: GitRemoteSyncActionAvailability? = nil,
     remoteSyncHasTrackingAuthority: Bool? = nil
   ) {
+    self.repositoryCandidates = repositoryCandidates
+    self.repositoryDiscoveryPath = repositoryDiscoveryPath
+    self.repositoryStatuses = repositoryStatuses
     self.commitDraft = commitDraft
     self.pendingRowOperations = pendingRowOperations
     self.isBulkOperationPending = isBulkOperationPending

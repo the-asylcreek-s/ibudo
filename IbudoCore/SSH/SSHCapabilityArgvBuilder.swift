@@ -7,6 +7,7 @@ public enum SSHCapabilityDestinationCommandKind: String, Sendable, Equatable, Ca
   case cleanup
   case primary
   case filesystem
+  case git
 
   public var role: SSHCapabilityProcessRole {
     switch self {
@@ -16,6 +17,7 @@ public enum SSHCapabilityDestinationCommandKind: String, Sendable, Equatable, Ca
     case .cleanup: .cleanup
     case .primary: .primary
     case .filesystem: .filesystem
+    case .git: .git
     }
   }
 }
@@ -60,7 +62,9 @@ public struct SSHCapabilityArgvBuilder: Sendable, Equatable {
       if let user = snapshot.username {
         arguments.append(contentsOf: ["-l", user])
       }
-      arguments.append(contentsOf: ["-p", String(snapshot.port)])
+      if let port = snapshot.port {
+        arguments.append(contentsOf: ["-p", String(port)])
+      }
       for identityFile in snapshot.identityFileReferences {
         arguments.append(contentsOf: ["-i", identityFile.path])
       }
@@ -81,7 +85,7 @@ public struct SSHCapabilityArgvBuilder: Sendable, Equatable {
     transport: RemoteCapabilityTransport
   ) throws -> SSHInvocation {
     let commandKind: SSHCapabilityDestinationCommandKind =
-      transport == .primary ? .primary : .filesystem
+      transport == .primary ? .primary : (transport == .git ? .git : .filesystem)
     let destination = try buildDestinationArgv(for: launch, commandKind: commandKind)
     let remoteCommand = [
       "ibudo-remote", "serve", "--stdio", "--transport", transport.rawValue,

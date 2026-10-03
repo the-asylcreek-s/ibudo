@@ -7,7 +7,7 @@ extension ChangesPaneRefreshTrigger {
     switch trigger {
     case .manual: self = .userAction
     case .mutation: self = .mutation
-    case .context, .watcher: self = .automaticRestore
+    case .context, .discovery, .watcher: self = .automaticRestore
     }
   }
 }
@@ -129,7 +129,8 @@ extension ChangesPaneRuntimeModel {
       )
       return
     }
-    guard let status = outcome.snapshot, outcome.error == nil else {
+    guard let status = outcome.snapshot,
+      outcome.error == nil || outcome.successfulSlices.contains(.workingTree) else {
       let diagnosticCode = outcome.error?.diagnosticCode ?? "git_changes_refresh_failed"
       recordDiagnostic(
         phase: .sharedStatus,
@@ -146,14 +147,20 @@ extension ChangesPaneRuntimeModel {
       requestID: outcome.request.requestID,
       diagnosticCode: "git_changes_shared_refresh_accepted"
     )
+    if trigger == .watcher, refreshTask != nil || currentDiffRequest != nil {
+      enqueueAutomaticRefresh(status: status, executionReceipt: outcome.executionReceipt)
+      return
+    }
     startRefresh(
       operationID: trigger == .mutation ? outcome.request.operationID : nil,
       trigger: ChangesPaneRefreshTrigger(trigger),
-      acceptedStatus: status
+      acceptedStatus: status,
+      executionReceipt: outcome.executionReceipt
     )
   }
 
   private func cancelSharedDiffWork() {
+    cancelAutomaticRefresh()
     refreshTask?.cancel()
     refreshTask = nil
     fileActivationTask?.cancel()
@@ -162,6 +169,7 @@ extension ChangesPaneRuntimeModel {
     fileDiffTasks.values.forEach { $0.cancel() }
     fileDiffTasks.removeAll()
     currentDiffRequest = nil
+    currentDiffDependencies = nil
     pendingProjectionTask?.cancel()
     cancelPendingFileUpdateTasks()
   }
@@ -185,7 +193,7 @@ extension ChangesPaneRuntimeModel {
       diagnosticCode: diagnosticCode)
     presentationState = pendingFileOperations.isEmpty ? .failure : .pending
     publishProjection()
-    if trigger == .manual || trigger == .mutation {
+    if trigger == .manual || (trigger == .mutation && capturedRepositoryID.endpoint == .local) {
       dependencies.recordAcquisitionFailure()
     }
   }
@@ -196,8 +204,9 @@ enum ChangesPaneRefreshTrigger {
   case userAction
   case mutation
 
-  var recordsFailureActivity: Bool {
-    switch self {
+  func recordsFailureActivity(for repositoryID: GitRepositoryID) -> Bool {
+    if repositoryID.endpoint != .local, self == .mutation { return false }
+    return switch self {
     case .automaticRestore: false
     case .userAction, .mutation: true
     }

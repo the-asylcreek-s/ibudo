@@ -2,9 +2,10 @@ import Foundation
 
 public enum ComposerDiffCommentProjection {
   public static func restoreHints(
-    for comment: ComposerSourceComment, in document: DiffDocument, repoRoot: String
+    for comment: ComposerSourceComment, in document: DiffDocument, repoRoot: String,
+    repositoryID: GitRepositoryID? = nil, remoteTarget: TerminalContextTarget? = nil
   ) -> DiffRestoreHints? {
-    guard let projection = project(comment, in: document, repoRoot: repoRoot),
+    guard let projection = project(comment, in: document, repoRoot: repoRoot, repositoryID: repositoryID, remoteTarget: remoteTarget),
       let file = document.files.first(where: { $0.fileID == projection.fileID }),
       let lines = file.hunks?.flatMap(\.lines),
       let start = lines.first(where: {
@@ -26,15 +27,19 @@ public enum ComposerDiffCommentProjection {
   }
 
   public static func project(
-    _ comment: ComposerSourceComment, in document: DiffDocument, repoRoot: String
+    _ comment: ComposerSourceComment, in document: DiffDocument, repoRoot: String,
+    repositoryID: GitRepositoryID? = nil, remoteTarget: TerminalContextTarget? = nil
   ) -> DiffCommentProjection? {
-    guard let provenance = comment.diffProvenance,
+    guard comment.remoteTarget == remoteTarget,
+      comment.diffProvenance?.changesContext?.repositoryID == nil
+        || comment.diffProvenance?.changesContext?.repositoryID == (repositoryID ?? GitRepositoryID(root: repoRoot)),
+      let provenance = comment.diffProvenance,
       provenance.sourceKey == document.sourceKey, let side = comment.diffSide
     else { return nil }
     let candidates = document.files.compactMap { file -> DiffCommentProjection? in
       guard file.lane == provenance.lane else { return nil }
       let path = side == .old ? file.oldDisplayPath ?? file.displayPath : file.displayPath
-      guard let location = try? LocalFileLocation(path: path, rootPath: repoRoot),
+      guard let location = ComposerDiffSelection.location(path: path, repoRoot: repoRoot, repositoryID: repositoryID, remoteTarget: remoteTarget),
         location == comment.location, let hunks = file.hunks
       else { return nil }
       let lines = hunks.flatMap(\.lines)
@@ -52,7 +57,7 @@ public enum ComposerDiffCommentProjection {
         ))
       guard
         let selection = ComposerDiffSelection.resolveAnchor(
-          anchor, in: document, repoRoot: repoRoot),
+          anchor, in: document, repoRoot: repoRoot, repositoryID: repositoryID, remoteTarget: remoteTarget),
         selection.lineRange == comment.lineRange,
         selection.selectedTextDigest == provenance.selectedTextDigest
       else { return nil }

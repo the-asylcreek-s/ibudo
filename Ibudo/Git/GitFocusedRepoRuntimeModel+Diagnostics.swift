@@ -1,0 +1,172 @@
+import Foundation
+import IbudoCore
+import IbudoDiagnostics
+
+extension GitFocusedRepoRuntimeModel {
+  enum TraceState {
+    case resolving
+    case resolved
+    case unavailable(GitFocusedRepoUnavailableReason)
+    case stale
+
+    var name: String {
+      switch self {
+      case .resolving:
+        "git.focused_repo.resolving"
+      case .resolved:
+        "git.focused_repo.resolved"
+      case .unavailable:
+        "git.focused_repo.unavailable"
+      case .stale:
+        "git.focused_repo.stale_result_discarded"
+      }
+    }
+  }
+
+  func traceState(
+    _ traceState: TraceState,
+    target: GitFocusedRepoTarget?,
+    requestID: GitRequestID?,
+    repoRoot: String?
+  ) {
+    var attributes: [String: RuntimeTraceAttributeValue] = [
+      "panel.mode": .string(PanelModeID.git.rawValue),
+      "workspace.id": .string(workspaceID.rawValue),
+      "workspace_tab.id": .string(workspaceTabID.rawValue),
+    ]
+    if let target {
+      attributes["pane.id"] = .string(target.sourcePaneContentID.rawValue)
+      if target.endpoint == nil || target.endpoint == .local {
+        attributes["cwd.path"] = .string(displayPath(target.localCWD))
+      }
+      attributes["cwd.source"] = .string(target.cwdSource.rawValue)
+      if (target.endpoint == nil || target.endpoint == .local), let providerGeneration = target.terminalProviderGeneration {
+        attributes["provider.generation"] = .number(Double(providerGeneration))
+      }
+    }
+    if let requestID {
+      attributes["request.id"] = .string(requestID.rawValue)
+    }
+    attributes["context.generation"] = .number(Double(contextGeneration))
+    if target?.endpoint == nil || target?.endpoint == .local, let repoRoot {
+      attributes["repo.root"] = .string(displayPath(repoRoot))
+    }
+    if case .unavailable(let reason) = traceState {
+      attributes["diagnostic.code"] = .string(reason.rawValue)
+    }
+    traceRecorder?.startSpan(
+      name: traceState.name,
+      category: .asyncService,
+      attributes: attributes
+    ).finish()
+  }
+
+  func traceAction(
+    _ name: String,
+    actionID: ActionID,
+    rowPath: String?,
+    diagnosticCode: String? = nil,
+    refreshSlices: Set<GitRepositoryRefreshSlice>? = nil,
+    retargetKind: String? = nil,
+    cacheHit: Bool? = nil,
+    retainedStaleData: Bool? = nil,
+    staleResultReason: String? = nil
+  ) {
+    var attributes: [String: RuntimeTraceAttributeValue] = [
+      "action.id": .string(actionID.rawValue),
+      "panel.mode": .string(PanelModeID.git.rawValue),
+      "workspace.id": .string(workspaceID.rawValue),
+      "workspace_tab.id": .string(workspaceTabID.rawValue),
+    ]
+    if let context = state.resolvedContext {
+      attributes["pane.id"] = .string(context.sourcePaneContentID.rawValue)
+      if context.repositoryID.endpoint == .local {
+        attributes["repo.root"] = .string(displayPath(context.repoRoot))
+      }
+      attributes["request.id"] = .string(context.requestID.rawValue)
+      attributes["context.generation"] = .number(Double(context.contextGeneration))
+    }
+    if state.resolvedContext?.repositoryID.endpoint == .local, let rowPath {
+      attributes["file.path"] = .string(String(rowPath.prefix(160)))
+    }
+    if let diagnosticCode {
+      attributes["diagnostic.code"] = .string(diagnosticCode)
+    }
+    if let refreshSlices {
+      attributes["refresh.slices"] = .string(
+        refreshSlices.map(\.rawValue).sorted().joined(separator: ",")
+      )
+      attributes["refresh.mode"] = .string(
+        state.resolvedContext?.snapshot == nil ? "cold_load" : "revalidation"
+      )
+      attributes["cache.hit"] = .bool(repositoryModel != nil)
+      attributes["retargeting"] = .bool(isRetargeting)
+    }
+    if let retargetKind {
+      attributes["retarget.kind"] = .string(retargetKind)
+    }
+    if let cacheHit {
+      attributes["cache.hit"] = .bool(cacheHit)
+    }
+    if let retainedStaleData {
+      attributes["stale_data.retained"] = .bool(retainedStaleData)
+    }
+    if let staleResultReason {
+      attributes["stale_result.reason"] = .string(staleResultReason)
+    }
+    traceRecorder?.startSpan(name: name, category: .action, attributes: attributes)
+      .finish(status: diagnosticCode == nil ? .succeeded : .failed)
+  }
+
+  func displayPath(_ path: String) -> String {
+    let canonical = URL(fileURLWithPath: path).standardizedFileURL.path
+    guard canonical.count > 160 else {
+      return canonical
+    }
+    return "..." + canonical.suffix(157)
+  }
+}
+
+extension GitFocusedRepoRuntimeModel {
+  func recordRemoteMutation(_ mutation: GitFocusedRepoMutation, execution: GitFocusedRepoMutationExecution) {
+    guard mutation.context.repositoryID.endpoint != .local else { return }
+    let error: GitContractError?
+    let commandStarted: Bool
+    let uncertain: Bool
+    switch execution {
+    case .failed(let failure):
+      error = failure
+      commandStarted = false
+      uncertain = false
+    case .succeeded(let completion):
+      if case .failed(let failure) = completion.commandStartedDisposition { error = failure }
+      else { error = nil }
+      commandStarted = completion.commandStartObserved ?? true
+      uncertain = completion.outcomeUncertain
+    }
+    let requestID: GitRequestID
+    switch mutation {
+    case .file(let value): requestID = value.requestID
+    case .fileBatch(let value): requestID = value.requestID
+    case .bulk(let value): requestID = value.requestID
+    case .commit(let value): requestID = value.requestID
+    }
+    let context = mutation.context
+    if uncertain {
+      uncertainFailuresByRepository[context.repositoryID] = GitFocusedRepoInlineFailure(
+        actionID: mutation.actionID, diagnosticCode: "git_outcome_uncertain",
+        message: "The Git operation outcome is unknown.", recovery: "Refresh Git status before another operation.")
+    }
+    recordActivity?(ActivityEventDraft(
+      category: .git, eventType: "\(mutation.actionID.rawValue).\(error == nil ? "succeeded" : "failed")",
+      severity: error == nil ? .info : .error, status: error == nil ? .succeeded : .failed,
+      summary: error == nil ? "Git operation completed." : "Git operation failed.",
+      actionID: mutation.actionID, diagnosticCode: error?.diagnosticCode,
+      recovery: error == nil ? nil : .needsUserAction, attentionState: error == nil ? .none : .unread,
+      context: ActivityEventContext(workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID,
+        paneID: context.sourcePaneContentID, scopeType: .panel, scopeID: PanelModeID.git.rawValue),
+      metadata: ["operation_id": .string(mutation.operationID.rawValue),
+        "request_id": .string(requestID.rawValue),
+        "command_start_observed": .bool(commandStarted), "outcome_uncertain": .bool(uncertain)]))
+  }
+}

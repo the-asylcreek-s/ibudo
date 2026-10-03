@@ -52,7 +52,7 @@ func TestHandshakeMatchesGoldenTranscript(t *testing.T) {
 	if got := CanonicalTranscript(client, hello); !bytes.Equal(got, want) {
 		t.Fatalf("transcript mismatch\n%q\n%q", got, want)
 	}
-	wantMAC, _ := hex.DecodeString("1cff17aefdec20c0d376a6ab037822d3d36c9491a71b6d4dd5ea455e9249c09a")
+	wantMAC, _ := hex.DecodeString("adb6b42af323908208955d82ac7dfacff533fbc784d5f6183bc134070647543d")
 	if !bytes.Equal(hello.ChallengeResponse, wantMAC) {
 		t.Fatalf("HMAC mismatch: %x", hello.ChallengeResponse)
 	}

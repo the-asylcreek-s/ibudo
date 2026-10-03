@@ -924,7 +924,7 @@ private actor CWDTransportIO: SSHRemoteHelperStreamingHandle {
       role == .primary ? [.control, .remoteToolIngress] : [.filesystemTransport]
     var hello = RemoteCapabilityServerHello(
       helperName: "ibudo-remote",
-      helperVersion: "0.1.0",
+      helperVersion: "0.2.0",
       negotiatedProtocolVersion: 1,
       platform: .linuxAMD64,
       buildDigest: digest,

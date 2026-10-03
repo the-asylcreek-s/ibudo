@@ -1,7 +1,12 @@
+import IbudoCore
 import XCTest
 
 @MainActor
 extension ChangesPaneRuntimeHarness {
+  func completeNextFile(with file: DiffFile) {
+    completeNextFile(with: .success(file))
+  }
+
   func waitUntil(
     _ description: String = "Changes pane condition",
     timeout: Duration = .seconds(2),

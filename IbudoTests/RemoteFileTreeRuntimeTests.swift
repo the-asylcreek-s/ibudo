@@ -122,6 +122,7 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
   func testRemoteStoreActionsUseCapturedLocationAndRefuseLocalOpeners() async throws {
     let context = actionContext()
     var captured: RemoteFileLocation?
+    var source = context.lastTerminalLikePane
     let store = FileTreeRuntimeStore(loader: { _ in fatalError("Local loader") }, traceRecorder: nil)
     store.configureRemote(loader: { target, request in
       await RemoteFileTreeLoader.list(target: target, request: request) { _, _ in
@@ -129,7 +130,7 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
       }
     }, launchIdentity: { _ in SSHPaneLaunchIdentity.testProfile(address: "example.invalid") },
       previewLocation: { $0 == "preview-a" ? captured : nil },
-      sourceContext: { $0 == "source" ? context.lastTerminalLikePane : nil })
+      sourceContext: { $0 == "source" ? source : nil })
     await store.reconcileSelectedTab(context: context, liveTabIDs: ["tab"])
     let open = store.openPreview(
       FileTreeActionTarget(actionID: "file_tree.open_preview", path: "/remote-only/readme.txt",
@@ -144,6 +145,9 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
     var previewContext = context
     previewContext.selectedPane = .init(id: "preview-a", index: 1, kind: .filePreview, title: "Preview")
     previewContext.lastTerminalLikePane = .init(id: "other-ssh")
+    var moved = try XCTUnwrap(source?.resolvedTerminalContext)
+    moved.remoteCWD = .init(authority: "example.invalid", path: "/unrelated", trust: .reported)
+    source = .init(id: "source", resolvedTerminalContext: moved)
     await store.reconcileSelectedTab(context: previewContext, liveTabIDs: ["tab"])
     XCTAssertEqual(store.model(for: "tab")?.state.rootContext?.sourcePaneContentID, "source")
     XCTAssertEqual(store.model(for: "tab")?.state.rootContext?.rootPath, "/remote-only")

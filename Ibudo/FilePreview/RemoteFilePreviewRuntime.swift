@@ -20,7 +20,6 @@ final class RemoteFilePreviewRuntime {
   enum Recovery {
     case matched(RemoteFileLocation)
     case unavailable
-    case ambiguous
   }
 
   private var readers: [RemoteFileLocation: (target: TerminalContextTarget, binding: Binding)] = [:]
@@ -57,6 +56,11 @@ final class RemoteFilePreviewRuntime {
     readers[location]?.binding.isCurrent() ?? false
   }
 
+  func commentTarget(for location: RemoteFileLocation) -> TerminalContextTarget? {
+    guard let captured = readers[location], captured.binding.isCurrent() else { return nil }
+    return captured.target
+  }
+
   func hasInvalidBinding(_ location: RemoteFileLocation) -> Bool {
     guard let binding = readers[location]?.binding else { return false }
     return !binding.isCurrent()
@@ -67,7 +71,7 @@ final class RemoteFilePreviewRuntime {
     if isCurrent(location) { return .matched(location) }
     readers[location] = nil
     if let target = restoredShellTarget(location), target.remoteTool == nil,
-      target.cwdSource == .sshRemote, target.path == location.rootPath,
+      target.cwdSource == .sshRemote,
       let binding = try? capture(location, target), binding.isCurrent()
     {
       readers[location] = (target, binding)
@@ -78,16 +82,15 @@ final class RemoteFilePreviewRuntime {
       guard candidate.target.locality == .remote, candidate.target.remoteTool == nil,
         candidate.target.cwdSource == .sshRemote,
         candidate.target.paneContentID == candidate.location.sourcePaneContentID,
-        candidate.target.path == candidate.location.rootPath,
+        candidate.location.rootPath == location.rootPath,
         location.reconnecting(
           sourcePaneContentID: candidate.location.sourcePaneContentID,
-          launchIdentity: candidate.location.launchIdentity, rootPath: candidate.location.rootPath)
+          launchIdentity: candidate.location.launchIdentity, rootPath: location.rootPath)
           == candidate.location
       else { return nil }
       if let existing = readers[candidate.location] {
         if existing.binding.isCurrent() {
-          guard existing.target == candidate.target else { return nil }
-          return (candidate, existing.binding)
+          return (RecoveryCandidate(location: candidate.location, target: existing.target), existing.binding)
         }
       }
       guard let binding = try? capture(candidate.location, candidate.target), binding.isCurrent()
@@ -97,8 +100,9 @@ final class RemoteFilePreviewRuntime {
     let originalSource = matches.filter {
       $0.0.location.sourcePaneContentID == location.sourcePaneContentID
     }
-    let eligible = originalSource.isEmpty ? matches : originalSource
-    guard eligible.count <= 1 else { return .ambiguous }
+    let eligible = (originalSource.isEmpty ? matches : originalSource).sorted {
+      $0.0.location.sourcePaneContentID.rawValue < $1.0.location.sourcePaneContentID.rawValue
+    }
     guard let (candidate, binding) = eligible.first else { return .unavailable }
     readers[candidate.location] = (candidate.target, binding)
     return .matched(candidate.location)
@@ -110,7 +114,10 @@ final class RemoteFilePreviewRuntime {
   ) async throws -> SSHRemoteFilesResponse {
     guard request.method == .list,
       let location = previewRequest.identity.location.remote,
-      let captured = readers[location], captured.target == target,
+      let captured = readers[location],
+      captured.target.paneContentID == target.paneContentID,
+      captured.target.remoteConnectionGeneration == target.remoteConnectionGeneration,
+      captured.target.remoteCapabilitySessionID == target.remoteCapabilitySessionID,
       captured.binding.isCurrent(),
       location.sourcePaneContentID == target.paneContentID,
       SSHRemoteFilesRequest.pathsEqual(location.rootPath, request.root)
@@ -125,7 +132,7 @@ final class RemoteFilePreviewRuntime {
     do {
       if readers[location] == nil {
         guard let target = restoredShellTarget(location), target.remoteTool == nil,
-          target.cwdSource == .sshRemote, target.path == location.rootPath
+          target.cwdSource == .sshRemote
         else { throw SSHRemoteFilesError.unavailable }
         try capture(location, target: target)
       }

@@ -33,6 +33,11 @@ final class GitFocusedRepoRuntimeModel {
   var nativeHistoryTargets: [GitFocusedRepoHistoryActionTarget] = []
   var nativeStashTargets: [GitFocusedRepoStashActionTarget] = []
   var gitHubProjection = GitFocusedRepoGitHubProjection()
+  var uncertainFailuresByRepository: [GitRepositoryID: GitFocusedRepoInlineFailure] = [:]
+  var executionBundle: GitRepositoryServiceBundle?
+  var repositoryCandidates: [GitRepositoryID] = []
+  var discoveryContext: GitRepositoryDiscoveryContext?
+  @ObservationIgnored var executionRuntime: GitRepositoryExecutionRuntime?
   var remoteSyncProjection: GitPanelRemoteSyncProjection?
 
   @ObservationIgnored private let resolver: GitFocusedRepoRuntimeResolver
@@ -42,17 +47,17 @@ final class GitFocusedRepoRuntimeModel {
   @ObservationIgnored let beginCoordinatedMutation: GitFocusedRepoCoordinatedMutationBoundary?
   @ObservationIgnored let endCoordinatedMutation: GitFocusedRepoCoordinatedMutationBoundary?
   @ObservationIgnored let mutationCoordinator: GitFocusedRepoMutationCoordinator
-  @ObservationIgnored private let traceRecorder: RuntimeTraceRecorder?
-  @ObservationIgnored private let recordActivity: GitFocusedRepoRuntimeActivityRecorder?
-  @ObservationIgnored private var target: GitFocusedRepoTarget?
+  @ObservationIgnored let traceRecorder: RuntimeTraceRecorder?
+  @ObservationIgnored let recordActivity: GitFocusedRepoRuntimeActivityRecorder?
+  @ObservationIgnored var target: GitFocusedRepoTarget?
   @ObservationIgnored private var currentRequestID: GitRequestID?
-  @ObservationIgnored private var contextGeneration = 0
-  @ObservationIgnored private var commitDraftsByRepoRoot: [String: String] = [:]
-  @ObservationIgnored private var selectedTabsByRepoRoot: [String: GitFocusedRepoPanelTab] = [:]
-  @ObservationIgnored private var selectedPathsByRepoRoot: [String: String] = [:]
-  @ObservationIgnored private var expandedNodeIDsByRepoRoot: [String: Set<String>] = [:]
-  @ObservationIgnored private var customizedExpansionRepoRoots: Set<String> = []
-  @ObservationIgnored private var scrollAnchorsByRepoRoot: [String: String] = [:]
+  @ObservationIgnored var contextGeneration = 0
+  @ObservationIgnored private var commitDraftsByRepository: [GitRepositoryID: String] = [:]
+  @ObservationIgnored private var selectedTabsByRepository: [GitRepositoryID: GitFocusedRepoPanelTab] = [:]
+  @ObservationIgnored private var selectedPathsByRepository: [GitRepositoryID: String] = [:]
+  @ObservationIgnored private var expandedNodeIDsByRepository: [GitRepositoryID: Set<String>] = [:]
+  @ObservationIgnored private var customizedExpansionRepositories: Set<GitRepositoryID> = []
+  @ObservationIgnored private var scrollAnchorsByRepository: [GitRepositoryID: String] = [:]
   @ObservationIgnored private var activeRefreshSliceCounts: [GitRepositoryRefreshSlice: Int] = [:]
   @ObservationIgnored var nativePresentation = GitFocusedRepoNativePresentation()
   @ObservationIgnored let stashOperationState = GitFocusedRepoStashOperationState()
@@ -107,6 +112,10 @@ final class GitFocusedRepoRuntimeModel {
     self.workspaceID = workspaceID
     self.workspaceTabID = workspaceTabID
     target = nil
+    executionBundle = nil
+    repositoryCandidates = []
+    discoveryContext = nil
+    executionRuntime?.publish(nil, for: workspaceTabID)
     currentRequestID = nil
     mutationCoordinator.reset()
     commitDraft = ""
@@ -130,12 +139,13 @@ final class GitFocusedRepoRuntimeModel {
     currentRequestID = nil
     mutationCoordinator.reset()
     commitDraft = ""
-    commitDraftsByRepoRoot = [:]
-    selectedTabsByRepoRoot = [:]
-    selectedPathsByRepoRoot = [:]
-    expandedNodeIDsByRepoRoot = [:]
-    customizedExpansionRepoRoots = []
-    scrollAnchorsByRepoRoot = [:]
+    commitDraftsByRepository = [:]
+    uncertainFailuresByRepository = [:]
+    selectedTabsByRepository = [:]
+    selectedPathsByRepository = [:]
+    expandedNodeIDsByRepository = [:]
+    customizedExpansionRepositories = []
+    scrollAnchorsByRepository = [:]
     lastInlineFailure = nil
     isRetargeting = false
     repositoryModel = nil
@@ -157,17 +167,17 @@ final class GitFocusedRepoRuntimeModel {
 
   func updateCommitDraft(_ draft: String) {
     commitDraft = draft
-    if let repoRoot = state.resolvedContext?.repoRoot {
-      commitDraftsByRepoRoot[repoRoot] = draft
+    if let repositoryID = state.resolvedContext?.repositoryID {
+      commitDraftsByRepository[repositoryID] = draft
     }
   }
 
   var selectedPanelTab: GitFocusedRepoPanelTab {
     _ = panelPresentationRevision
-    guard let repoRoot = state.resolvedContext?.repoRoot else {
+    guard let repositoryID = state.resolvedContext?.repositoryID else {
       return .changes
     }
-    return selectedTabsByRepoRoot[repoRoot] ?? .changes
+    return selectedTabsByRepository[repositoryID] ?? .changes
   }
 
   var usesCoordinatedRefresh: Bool {
@@ -181,38 +191,38 @@ final class GitFocusedRepoRuntimeModel {
 
   var selectedPanelPath: String? {
     _ = panelPresentationRevision
-    return state.resolvedContext.flatMap { selectedPathsByRepoRoot[$0.repoRoot] }
+    return state.resolvedContext.flatMap { selectedPathsByRepository[$0.repositoryID] }
   }
 
   var expandedPanelNodeIDs: Set<String>? {
     _ = panelPresentationRevision
-    guard let repoRoot = state.resolvedContext?.repoRoot,
-      customizedExpansionRepoRoots.contains(repoRoot)
+    guard let repositoryID = state.resolvedContext?.repositoryID,
+      customizedExpansionRepositories.contains(repositoryID)
     else {
       return nil
     }
-    return expandedNodeIDsByRepoRoot[repoRoot] ?? []
+    return expandedNodeIDsByRepository[repositoryID] ?? []
   }
 
   var panelScrollAnchor: String? {
     _ = panelPresentationRevision
-    return state.resolvedContext.flatMap { scrollAnchorsByRepoRoot[$0.repoRoot] }
+    return state.resolvedContext.flatMap { scrollAnchorsByRepository[$0.repositoryID] }
   }
 
   func selectPanelTab(_ tab: GitFocusedRepoPanelTab) {
-    guard let repoRoot = state.resolvedContext?.repoRoot else {
+    guard let repositoryID = state.resolvedContext?.repositoryID else {
       return
     }
-    if selectedTabsByRepoRoot[repoRoot] != tab {
+    if selectedTabsByRepository[repositoryID] != tab {
       panelPresentationRevision += 1
     }
-    selectedTabsByRepoRoot[repoRoot] = tab
+    selectedTabsByRepository[repositoryID] = tab
     guard tab == .history, coordinatedRefresh == nil else {
       return
     }
     Task { @MainActor in
-      let latestModel = await cacheLookup(repoRoot)
-      guard state.resolvedContext?.repoRoot == repoRoot else { return }
+      let latestModel = await cacheLookup(repositoryID)
+      guard state.resolvedContext?.repositoryID == repositoryID else { return }
       repositoryModel = latestModel ?? repositoryModel
       let slices = historyRefreshSlices(repositoryModel)
       guard slices.isEmpty == false else { return }
@@ -225,26 +235,26 @@ final class GitFocusedRepoRuntimeModel {
   }
 
   func selectPanelPath(_ path: String?) {
-    guard let repoRoot = state.resolvedContext?.repoRoot else {
+    guard let repositoryID = state.resolvedContext?.repositoryID else {
       return
     }
-    if selectedPathsByRepoRoot[repoRoot] != path {
+    if selectedPathsByRepository[repositoryID] != path {
       panelPresentationRevision += 1
     }
-    selectedPathsByRepoRoot[repoRoot] = path
+    selectedPathsByRepository[repositoryID] = path
   }
 
   func setExpandedPanelNodeIDs(_ nodeIDs: Set<String>) {
-    guard let repoRoot = state.resolvedContext?.repoRoot else {
+    guard let repositoryID = state.resolvedContext?.repositoryID else {
       return
     }
-    if !customizedExpansionRepoRoots.contains(repoRoot)
-      || expandedNodeIDsByRepoRoot[repoRoot] != nodeIDs
+    if !customizedExpansionRepositories.contains(repositoryID)
+      || expandedNodeIDsByRepository[repositoryID] != nodeIDs
     {
       panelPresentationRevision += 1
     }
-    customizedExpansionRepoRoots.insert(repoRoot)
-    expandedNodeIDsByRepoRoot[repoRoot] = nodeIDs
+    customizedExpansionRepositories.insert(repositoryID)
+    expandedNodeIDsByRepository[repositoryID] = nodeIDs
   }
 
   func toggleExpandedPanelNodeID(_ nodeID: String, defaultNodeIDs: Set<String>) {
@@ -258,16 +268,18 @@ final class GitFocusedRepoRuntimeModel {
   }
 
   func setPanelScrollAnchor(_ anchor: String?) {
-    guard let repoRoot = state.resolvedContext?.repoRoot else {
+    guard let repositoryID = state.resolvedContext?.repositoryID else {
       return
     }
-    if scrollAnchorsByRepoRoot[repoRoot] != anchor {
+    if scrollAnchorsByRepository[repositoryID] != anchor {
       panelPresentationRevision += 1
     }
-    scrollAnchorsByRepoRoot[repoRoot] = anchor
+    scrollAnchorsByRepository[repositoryID] = anchor
   }
 
-  func retargetAndResolve(_ target: GitFocusedRepoTarget) async -> Bool {
+  func retargetAndResolve(
+    _ target: GitFocusedRepoTarget, selecting repositoryID: GitRepositoryID? = nil
+  ) async -> Bool {
     isClosed = false
     workspaceID = target.workspaceID
     workspaceTabID = target.workspaceTabID
@@ -277,7 +289,7 @@ final class GitFocusedRepoRuntimeModel {
       return false
     }
 
-    let previousRepoRoot = state.resolvedContext?.repoRoot
+    let previousRepositoryID = state.resolvedContext?.repositoryID
     self.target = target
     contextGeneration += 1
     detachBranchProjection()
@@ -296,19 +308,59 @@ final class GitFocusedRepoRuntimeModel {
     }
     traceState(.resolving, target: target, requestID: requestID, repoRoot: nil)
 
-    let result = await resolver(target.localCWD, requestID)
+    let result: GitRepositoryResolution
+    var execution: GitFocusedRepositoryExecution?
+    if let executionRuntime {
+      do {
+        execution = try await executionRuntime.resolve(target, selecting: repositoryID, requestID: requestID)
+        if let repositoryID = execution?.discovery.selectedRepositoryID {
+          let pathKind: GitRepositoryResolvedPathKind?
+          if repositoryID.endpoint == .local {
+            var directory: ObjCBool = false
+            _ = FileManager.default.fileExists(atPath: target.localCWD, isDirectory: &directory)
+            pathKind = GitRepositoryPath.canonicalRoot(target.localCWD) == repositoryID.root
+              ? .repositoryRoot : (directory.boolValue ? .directory : .file)
+          } else { pathKind = nil }
+          result = .resolved(root: repositoryID.root, originalPath: target.localCWD,
+            pathKind: pathKind, endpoint: repositoryID.endpoint)
+        } else {
+          result = .unavailable(error: execution?.discovery.error ?? GitContractError(
+            code: .notARepository, diagnosticCode: "git_not_a_repository",
+            retrySuitability: .retryable, message: "No repository found."))
+        }
+      } catch {
+        result = .unavailable(error: GitContractError(
+          code: .remoteGitUnavailable, diagnosticCode: "git_execution_unavailable",
+          retrySuitability: .retryable, message: "Repository execution is unavailable."))
+      }
+    } else {
+      result = await resolver(target.localCWD, requestID)
+    }
+    guard currentRequestID == requestID else {
+      traceState(.stale, target: target, requestID: requestID, repoRoot: result.repoRoot)
+      return false
+    }
     let cachedModel: GitRepositoryStoreModel? =
-      if let repoRoot = result.repoRoot {
-        await cacheLookup(GitRepositoryPath.canonicalRoot(repoRoot))
+      if let repositoryID = result.repositoryID {
+        await cacheLookup(repositoryID)
       } else {
         nil
       }
+    guard currentRequestID == requestID else { return false }
+    if let bundle = execution?.bundle, executionRuntime?.isCurrent(bundle) == false { return false }
+    if repositoryID != nil, let resolvedRepositoryID = result.repositoryID {
+      selectedTabsByRepository[resolvedRepositoryID] = selectedPanelTab
+    }
+    executionBundle = execution?.bundle
+    repositoryCandidates = execution?.discovery.repositories ?? []
+    discoveryContext = execution?.discovery.context
+    executionRuntime?.publish(executionBundle, for: workspaceTabID)
     let resolved = apply(
       result,
       target: target,
       requestID: requestID,
       contextGeneration: contextGeneration,
-      previousRepoRoot: previousRepoRoot,
+      previousRepositoryID: previousRepositoryID,
       cachedModel: cachedModel
     )
     if resolved, coordinatedRefresh == nil {
@@ -374,13 +426,14 @@ final class GitFocusedRepoRuntimeModel {
     }
   }
 
+  @discardableResult
   func refreshSnapshot(
     kind: RefreshKind,
     operationID: GitOperationID?,
     slices: Set<GitRepositoryRefreshSlice> = [.branch, .workingTree]
-  ) async {
+  ) async -> Bool {
     guard let context = state.resolvedContext else {
-      return
+      return false
     }
     if case .manual = kind {
       traceAction("git.sidebar.refresh_requested", actionID: "git.refresh", rowPath: nil)
@@ -418,6 +471,8 @@ final class GitFocusedRepoRuntimeModel {
       userAction: kind,
       slices: slices
     )
+    return outcome.error == nil && outcome.snapshot != nil
+      && state.resolvedContext?.contextGeneration == generation
   }
 
   private func historyRefreshSlices(
@@ -454,7 +509,7 @@ final class GitFocusedRepoRuntimeModel {
     target: GitFocusedRepoTarget,
     requestID: GitRequestID,
     contextGeneration: Int,
-    previousRepoRoot: String?,
+    previousRepositoryID: GitRepositoryID?,
     cachedModel: GitRepositoryStoreModel?
   ) -> Bool {
     guard
@@ -470,7 +525,7 @@ final class GitFocusedRepoRuntimeModel {
     guard
       result.availability.state == .available,
       let repositoryID = result.repositoryID,
-      let repoRoot = result.repoRoot
+      result.repoRoot != nil
     else {
       let reason =
         result.error?.focusedRepoUnavailableReason
@@ -493,19 +548,19 @@ final class GitFocusedRepoRuntimeModel {
 
     currentRequestID = nil
     isRetargeting = false
-    let canonicalRepoRoot = GitRepositoryPath.canonicalRoot(repoRoot)
-    if previousRepoRoot != canonicalRepoRoot {
-      commitDraft = commitDraftsByRepoRoot[canonicalRepoRoot] ?? ""
+    let canonicalRepoRoot = repositoryID.root
+    if previousRepositoryID != repositoryID {
+      commitDraft = commitDraftsByRepository[repositoryID] ?? ""
     }
     let cachedSnapshot = cachedModel.flatMap { model in
       let snapshot = model.lastKnownGoodSnapshot ?? model.currentSnapshot
       return snapshot.availability.state == .available ? snapshot : nil
     }
     let retainedSnapshot =
-      previousRepoRoot == canonicalRepoRoot
+      previousRepositoryID == repositoryID
       ? state.resolvedContext?.snapshot
       : nil
-    repositoryModel = cachedModel ?? (previousRepoRoot == canonicalRepoRoot ? repositoryModel : nil)
+    repositoryModel = cachedModel ?? (previousRepositoryID == repositoryID ? repositoryModel : nil)
     let context = GitFocusedRepoContext(
       workspaceID: target.workspaceID,
       workspaceTabID: target.workspaceTabID,
@@ -524,13 +579,14 @@ final class GitFocusedRepoRuntimeModel {
       contextGeneration: contextGeneration
     )
     state = .resolved(context)
+    lastInlineFailure = uncertainFailuresByRepository[repositoryID]
     reconcileNativePresentation(with: context.snapshot)
     traceState(.resolved, target: target, requestID: requestID, repoRoot: context.repoRoot)
     traceAction(
       "git.sidebar.retarget_resolved",
       actionID: "git.refresh",
       rowPath: nil,
-      retargetKind: previousRepoRoot == canonicalRepoRoot ? "same_root" : "root_switch",
+      retargetKind: previousRepositoryID == repositoryID ? "same_root" : "root_switch",
       cacheHit: cachedSnapshot != nil,
       retainedStaleData: retainedSnapshot != nil
     )
@@ -543,10 +599,10 @@ final class GitFocusedRepoRuntimeModel {
     userAction: RefreshKind,
     slices: Set<GitRepositoryRefreshSlice>
   ) {
-    guard
+    guard executionBundle.map({ executionRuntime?.isCurrent($0) ?? true }) ?? true,
       let context = state.resolvedContext,
       context.contextGeneration == contextGeneration,
-      GitRepositoryPath.canonicalRoot(outcome.request.repoRoot) == context.repoRoot
+      outcome.request.repositoryID == context.repositoryID
     else {
       traceAction(
         "git.sidebar.stale_result_discarded",
@@ -602,7 +658,16 @@ final class GitFocusedRepoRuntimeModel {
     state = .resolved(updated)
     repositoryModel = outcome.model
     reconcileNativePresentation(with: snapshot)
-    lastInlineFailure = nil
+    switch userAction {
+    case .manual, .mutation:
+      lastInlineFailure = nil
+    case .automatic, .history:
+      if lastInlineFailure?.actionID == "git.refresh"
+        || ["git_mutation_refresh_failed", "git_outcome_uncertain"].contains(lastInlineFailure?.diagnosticCode ?? "") {
+        lastInlineFailure = nil
+      }
+    }
+    uncertainFailuresByRepository[context.repositoryID] = nil
     traceAction(
       "git.sidebar.snapshot_refreshed",
       actionID: "git.refresh",
@@ -624,11 +689,16 @@ final class GitFocusedRepoRuntimeModel {
     mutationCoordinator.contextIsCurrent(mutation, currentContext: state.resolvedContext)
   }
 
+  func clearSubmittedCommitDraft(_ mutation: GitFocusedRepoMutation) {
+    guard case .commit(let commit) = mutation, let submitted = commit.submittedDraft,
+      submitted.trimmingCharacters(in: .whitespacesAndNewlines) == commit.message,
+      commitDraftsByRepository[commit.context.repositoryID] == submitted else { return }
+    commitDraftsByRepository[commit.context.repositoryID] = ""
+    if state.resolvedContext?.repositoryID == commit.context.repositoryID { commitDraft = "" }
+  }
+
   func publishSuccessfulMutation(_ mutation: GitFocusedRepoMutation) {
-    if mutation.clearsCommitDraft {
-      commitDraft = ""
-      commitDraftsByRepoRoot[mutation.context.repoRoot] = ""
-    }
+    clearSubmittedCommitDraft(mutation)
     traceAction(
       "\(mutation.actionID.rawValue).succeeded",
       actionID: mutation.actionID,
@@ -655,18 +725,34 @@ final class GitFocusedRepoRuntimeModel {
         repositoryID: mutation.context.repositoryID,
         repoRoot: mutation.context.repoRoot
       )
-      _ = await coordinatedRefresh(mutation.context.repositoryID, effect, receipt, { _ in })
+      let acceptance = await coordinatedRefresh(mutation.context.repositoryID, effect, receipt, { _ in })
+      if !acceptance.accepted, acceptance != .superseded {
+        publishMutationRefreshFailure(mutation, completion: completion)
+      }
       return
     }
     let materializedSlices: Set<GitRepositoryRefreshSlice> =
       selectedPanelTab == .history ? [.history, .stash] : []
     let slices = effect.requestedSlices(materializedSlices: materializedSlices)
     guard slices.isEmpty == false else { return }
-    await refreshSnapshot(
+    let refreshed = await refreshSnapshot(
       kind: .mutation(mutation.operationID),
       operationID: mutation.operationID,
       slices: slices
     )
+    if !refreshed { publishMutationRefreshFailure(mutation, completion: completion) }
+  }
+
+  private func publishMutationRefreshFailure(_ mutation: GitFocusedRepoMutation, completion: GitOperationCompletion) {
+    guard mutationIsCurrent(mutation) else { return }
+    if case .failed = completion.commandStartedDisposition { return }
+    let message = "Git completed the operation, but the panel could not refresh."
+    setFailure(actionID: mutation.actionID, eventType: "git.mutation.refresh_failed",
+      diagnosticCode: "git_mutation_refresh_failed", message: message, context: mutation.context,
+      rowPath: mutation.rowPath,
+      recovery: "Refresh Git status to see the result. Do not repeat the operation.")
+    traceAction("git.mutation.refresh_failed", actionID: mutation.actionID,
+      rowPath: mutation.rowPath, diagnosticCode: "git_mutation_refresh_failed")
   }
 
   func matches(_ receipt: GitSidebarRefreshReceipt) -> Bool {
@@ -757,9 +843,15 @@ final class GitFocusedRepoRuntimeModel {
       actionID: mutation.actionID,
       eventType: "\(mutation.actionID.rawValue).failed",
       diagnosticCode: error.diagnosticCode,
-      message: mutation.failureMessage,
+      message: GitDiagnosticText.domainMessage(error.message),
       context: mutation.context,
-      rowPath: mutation.rowPath
+      rowPath: mutation.rowPath,
+      recovery: error.diagnosticCode == "git_outcome_uncertain"
+        ? "Refresh Git status and inspect the result before another operation."
+        : "Resolve the reported issue, refresh Git status, and retry.",
+      activityMessage: error.diagnosticCode == "git_outcome_uncertain"
+        ? "Git completion is uncertain. Refresh repository state before another operation."
+        : mutation.failureMessage
     )
     traceAction(
       "\(mutation.actionID.rawValue).failed",
@@ -778,6 +870,9 @@ final class GitFocusedRepoRuntimeModel {
   }
 
   func updateStashInlineFailure(_ failure: GitFocusedRepoInlineFailure?) {
+    if let failure, failure.diagnosticCode == "git_outcome_uncertain", let id = state.resolvedContext?.repositoryID {
+      uncertainFailuresByRepository[id] = failure
+    }
     lastInlineFailure = failure
   }
 
@@ -787,162 +882,54 @@ final class GitFocusedRepoRuntimeModel {
     diagnosticCode: String,
     message: String,
     context: GitFocusedRepoContext,
-    rowPath: String?
+    rowPath: String?,
+    recovery: String = "Refresh Git status and retry.",
+    activityMessage: String? = nil
   ) {
     lastInlineFailure = GitFocusedRepoInlineFailure(
       actionID: actionID,
       diagnosticCode: diagnosticCode,
       message: message,
-      recovery: "Refresh Git status and retry."
+      recovery: recovery
     )
+    if diagnosticCode == "git_outcome_uncertain" {
+      uncertainFailuresByRepository[context.repositoryID] = lastInlineFailure
+    }
+    let isReadbackFailure = eventType == "git.mutation.refresh_failed"
+    guard context.repositoryID.endpoint == .local || actionID == "git.refresh" || isReadbackFailure else { return }
+    let activityText = context.repositoryID.endpoint == .local || isReadbackFailure
+      ? (activityMessage ?? message) : "Git operation failed."
     recordActivity?(
       ActivityEventDraft(
         category: .git,
         eventType: eventType,
         severity: .error,
         status: .failed,
-        summary: message,
-        message: message,
+        summary: activityText,
+        message: activityText,
         actionID: actionID,
         diagnosticCode: diagnosticCode,
-        recovery: .retryable,
+        recovery: diagnosticCode == "git_outcome_uncertain" ? .needsUserAction : .retryable,
         attentionState: .unread,
         context: ActivityEventContext(
           workspaceID: context.workspaceID,
           workspaceTabID: context.workspaceTabID,
           paneID: context.sourcePaneContentID,
-          repoPath: displayPath(context.repoRoot),
+          repoPath: context.repositoryID.endpoint == .local ? displayPath(context.repoRoot) : nil,
           scopeType: .panel,
           scopeID: PanelModeID.git.rawValue
         ),
         metadata: [
-          "repo_root": .string(displayPath(context.repoRoot)),
+          "repo_root": context.repositoryID.endpoint == .local ? .string(displayPath(context.repoRoot)) : .null,
           "request_id": .string(context.requestID.rawValue),
           "context_generation": .number(Double(context.contextGeneration)),
-          "file_path": rowPath.map { .string(String($0.prefix(160))) } ?? .null,
+          "file_path": context.repositoryID.endpoint == .local ? rowPath.map { .string(String($0.prefix(160))) } ?? .null : .null,
         ]
       )
     )
   }
 
-  private enum TraceState {
-    case resolving
-    case resolved
-    case unavailable(GitFocusedRepoUnavailableReason)
-    case stale
 
-    var name: String {
-      switch self {
-      case .resolving:
-        "git.focused_repo.resolving"
-      case .resolved:
-        "git.focused_repo.resolved"
-      case .unavailable:
-        "git.focused_repo.unavailable"
-      case .stale:
-        "git.focused_repo.stale_result_discarded"
-      }
-    }
-  }
-
-  private func traceState(
-    _ traceState: TraceState,
-    target: GitFocusedRepoTarget?,
-    requestID: GitRequestID?,
-    repoRoot: String?
-  ) {
-    var attributes: [String: RuntimeTraceAttributeValue] = [
-      "panel.mode": .string(PanelModeID.git.rawValue),
-      "workspace.id": .string(workspaceID.rawValue),
-      "workspace_tab.id": .string(workspaceTabID.rawValue),
-    ]
-    if let target {
-      attributes["pane.id"] = .string(target.sourcePaneContentID.rawValue)
-      attributes["cwd.path"] = .string(displayPath(target.localCWD))
-      attributes["cwd.source"] = .string(target.cwdSource.rawValue)
-      if let providerGeneration = target.terminalProviderGeneration {
-        attributes["provider.generation"] = .number(Double(providerGeneration))
-      }
-    }
-    if let requestID {
-      attributes["request.id"] = .string(requestID.rawValue)
-    }
-    attributes["context.generation"] = .number(Double(contextGeneration))
-    if let repoRoot {
-      attributes["repo.root"] = .string(displayPath(repoRoot))
-    }
-    if case .unavailable(let reason) = traceState {
-      attributes["diagnostic.code"] = .string(reason.rawValue)
-    }
-    traceRecorder?.startSpan(
-      name: traceState.name,
-      category: .asyncService,
-      attributes: attributes
-    ).finish()
-  }
-
-  private func traceAction(
-    _ name: String,
-    actionID: ActionID,
-    rowPath: String?,
-    diagnosticCode: String? = nil,
-    refreshSlices: Set<GitRepositoryRefreshSlice>? = nil,
-    retargetKind: String? = nil,
-    cacheHit: Bool? = nil,
-    retainedStaleData: Bool? = nil,
-    staleResultReason: String? = nil
-  ) {
-    var attributes: [String: RuntimeTraceAttributeValue] = [
-      "action.id": .string(actionID.rawValue),
-      "panel.mode": .string(PanelModeID.git.rawValue),
-      "workspace.id": .string(workspaceID.rawValue),
-      "workspace_tab.id": .string(workspaceTabID.rawValue),
-    ]
-    if let context = state.resolvedContext {
-      attributes["pane.id"] = .string(context.sourcePaneContentID.rawValue)
-      attributes["repo.root"] = .string(displayPath(context.repoRoot))
-      attributes["request.id"] = .string(context.requestID.rawValue)
-      attributes["context.generation"] = .number(Double(context.contextGeneration))
-    }
-    if let rowPath {
-      attributes["file.path"] = .string(String(rowPath.prefix(160)))
-    }
-    if let diagnosticCode {
-      attributes["diagnostic.code"] = .string(diagnosticCode)
-    }
-    if let refreshSlices {
-      attributes["refresh.slices"] = .string(
-        refreshSlices.map(\.rawValue).sorted().joined(separator: ",")
-      )
-      attributes["refresh.mode"] = .string(
-        state.resolvedContext?.snapshot == nil ? "cold_load" : "revalidation"
-      )
-      attributes["cache.hit"] = .bool(repositoryModel != nil)
-      attributes["retargeting"] = .bool(isRetargeting)
-    }
-    if let retargetKind {
-      attributes["retarget.kind"] = .string(retargetKind)
-    }
-    if let cacheHit {
-      attributes["cache.hit"] = .bool(cacheHit)
-    }
-    if let retainedStaleData {
-      attributes["stale_data.retained"] = .bool(retainedStaleData)
-    }
-    if let staleResultReason {
-      attributes["stale_result.reason"] = .string(staleResultReason)
-    }
-    traceRecorder?.startSpan(name: name, category: .action, attributes: attributes)
-      .finish(status: diagnosticCode == nil ? .succeeded : .failed)
-  }
-
-  private func displayPath(_ path: String) -> String {
-    let canonical = URL(fileURLWithPath: path).standardizedFileURL.path
-    guard canonical.count > 160 else {
-      return canonical
-    }
-    return "..." + canonical.suffix(157)
-  }
 }
 
 extension GitFocusedRepoContext {

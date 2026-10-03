@@ -14,7 +14,7 @@ public struct GitHubCheckoutLiveContext: Equatable, Sendable {
     localHeadObjectID: GitObjectID, workingTreeDirty: Bool
   ) {
     self.presentation = presentation
-    self.localRepositoryID = GitRepositoryID(root: localRepositoryID.root)
+    self.localRepositoryID = localRepositoryID
     self.localFullRef = localFullRef
     self.localHeadObjectID = localHeadObjectID
     self.workingTreeDirty = workingTreeDirty

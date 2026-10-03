@@ -1,5 +1,6 @@
 import { cleanup, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
+import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -641,6 +642,57 @@ describe('diff renderer semantics', () => {
 		).toBeTruthy();
 	});
 
+	it('does not refocus an activated diff during same-source document refresh', async () => {
+		render(Page);
+		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
+		await configureBridge();
+		const bridge = window.ibudoDiffRenderer!;
+		const file = normalFixture();
+		bridge.receive(fixtureRequest('beginDocument', { documentMetadata: fixtureMetadata() }));
+		bridge.receive(fixtureRequest('appendItems', { items: [file] }, 1));
+		bridge.receive(fixtureRequest('completeDocument', null, 2));
+		await waitFor(() => expect(bridge.lifecycleSnapshot().pierreFocusCount).toBeGreaterThan(0));
+		const beforeActivation = bridge.lifecycleSnapshot().pierreFocusCount;
+		bridge.receive(fixtureRequest('activateFile', { fileID: file.fileID }, 3));
+		await waitFor(() =>
+			expect(bridge.lifecycleSnapshot().pierreFocusCount).toBeGreaterThan(beforeActivation)
+		);
+		const focusCount = bridge.lifecycleSnapshot().pierreFocusCount;
+		bridge.receive(fixtureRequest('beginDocument', { documentMetadata: fixtureMetadata() }, 4));
+		await tick();
+		expect(bridge.lifecycleSnapshot().pierreFocusCount).toBe(focusCount);
+		bridge.receive(
+			fixtureRequest(
+				'appendItems',
+				{
+					items: [
+						{ ...file, hunks: null, loadState: 'unloaded', stats: { additions: 0, deletions: 0 } }
+					]
+				},
+				5
+			)
+		);
+		bridge.receive(fixtureRequest('completeDocument', null, 6));
+		await tick();
+		expect(bridge.lifecycleSnapshot().pierreFocusCount).toBe(focusCount);
+		bridge.receive(
+			fixtureRequest(
+				'restoreHints',
+				{
+					restoreHints: {
+						focusedTarget: { fileID: file.fileID, hunkID: null, lineID: 'added-line' },
+						selection: null
+					}
+				},
+				7
+			)
+		);
+		await tick();
+		expect(bridge.lifecycleSnapshot().pierreFocusCount).toBe(focusCount);
+		bridge.receive(fixtureRequest('activateFile', { fileID: file.fileID }, 8));
+		await waitFor(() => expect(bridge.lifecycleSnapshot().pierreFocusCount).toBe(focusCount + 1));
+	});
+
 	it('rejects the removed Combined source mode', async () => {
 		render(Page);
 		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
@@ -657,9 +709,20 @@ describe('diff renderer semantics', () => {
 		).toBe(false);
 	});
 
-	it('presents only the selected collapsed accordion above 20 files', async () => {
+	it('opens the selected drawer file when native confirms activation above 20 files', async () => {
 		const user = userEvent.setup();
-		const postMessage = vi.fn();
+		let sequence = 2;
+		const postMessage = vi.fn((event) => {
+			if (event.payload?.intent?.type === 'selectFile') {
+				window.ibudoDiffRenderer?.receive(
+					fixtureRequest(
+						'activateFile',
+						{ fileID: `file-${event.payload.intent.path.match(/File-(\d+)/)[1]}` },
+						sequence++
+					)
+				);
+			}
+		});
 		window.webkit = { messageHandlers: { ibudoDiffRenderer: { postMessage } } };
 		const page = render(Page);
 		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
@@ -698,6 +761,28 @@ describe('diff renderer semantics', () => {
 
 		await waitFor(() => expect(document.querySelector('file-tree-container')).toBeTruthy());
 		const fileTree = document.querySelector('file-tree-container') as HTMLElement;
+		const selectedFile = await waitFor(() => {
+			const element = fileTree.shadowRoot?.querySelector<HTMLElement>(
+				'[data-item-path="Sources/File-5.swift"]'
+			);
+			expect(element?.getAttribute('aria-selected')).toBe('true');
+			return element!;
+		});
+		await user.click(selectedFile);
+		const expanded = await within(page.container).findByRole('button', {
+			name: 'Collapse diff for Sources/File-5.swift'
+		});
+		expanded.click();
+		await within(page.container).findByRole('button', {
+			name: 'Expand diff for Sources/File-5.swift'
+		});
+		await user.click(selectedFile);
+		await within(page.container).findByRole('button', {
+			name: 'Collapse diff for Sources/File-5.swift'
+		});
+		expect(
+			postMessage.mock.calls.filter(([event]) => event.payload?.intent?.type === 'selectFile')
+		).toHaveLength(2);
 		const nextFile = await waitFor(() => {
 			const element = fileTree.shadowRoot?.querySelector<HTMLElement>(
 				'[data-item-path="Sources/File-8.swift"]'
@@ -709,7 +794,7 @@ describe('diff renderer semantics', () => {
 		await waitFor(() =>
 			expect(
 				within(page.container).getByRole('button', {
-					name: 'Expand diff for Sources/File-8.swift'
+					name: 'Collapse diff for Sources/File-8.swift'
 				})
 			).toBeTruthy()
 		);
@@ -726,7 +811,7 @@ describe('diff renderer semantics', () => {
 						type: 'selectFile',
 						path: 'Sources/File-8.swift',
 						origin: 'tree',
-						revision: 1
+						revision: 3
 					}
 				}
 			})

@@ -11,9 +11,17 @@ public enum FilePreviewSourceCommentMutationResult: Equatable, Sendable {
 }
 
 public struct FilePreviewSourceCommentAddRequest: Sendable {
+  public init(workspaceTabID: WorkspaceTabID, paneContentID: PaneContentID,
+    location: LocalFileLocation, lineRange: ComposerSourceLineRange, selectedText: String, commentText: String) {
+    self.init(workspaceTabID: workspaceTabID, paneContentID: paneContentID,
+      location: .local(location), lineRange: lineRange, selectedText: selectedText, commentText: commentText)
+  }
+
   public let workspaceTabID: WorkspaceTabID
   public let paneContentID: PaneContentID
-  public let location: LocalFileLocation
+  public let location: FilePreviewLocation
+  public let remoteTarget: TerminalContextTarget?
+  public let previewRequestID: String?
   public let lineRange: ComposerSourceLineRange
   public let selectedText: String
   public let commentText: String
@@ -21,7 +29,9 @@ public struct FilePreviewSourceCommentAddRequest: Sendable {
   public init(
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
-    location: LocalFileLocation,
+    location: FilePreviewLocation,
+    remoteTarget: TerminalContextTarget? = nil,
+    previewRequestID: String? = nil,
     lineRange: ComposerSourceLineRange,
     selectedText: String,
     commentText: String
@@ -29,6 +39,8 @@ public struct FilePreviewSourceCommentAddRequest: Sendable {
     self.workspaceTabID = workspaceTabID
     self.paneContentID = paneContentID
     self.location = location
+    self.remoteTarget = remoteTarget
+    self.previewRequestID = previewRequestID
     self.lineRange = lineRange
     self.selectedText = selectedText
     self.commentText = commentText
@@ -36,42 +48,66 @@ public struct FilePreviewSourceCommentAddRequest: Sendable {
 }
 
 public struct FilePreviewSourceCommentEditRequest: Sendable {
+  public init(workspaceTabID: WorkspaceTabID, paneContentID: PaneContentID,
+    location: LocalFileLocation, commentID: ComposerSourceCommentID, commentText: String) {
+    self.init(workspaceTabID: workspaceTabID, paneContentID: paneContentID,
+      location: .local(location), commentID: commentID, commentText: commentText)
+  }
+
   public let workspaceTabID: WorkspaceTabID
   public let paneContentID: PaneContentID
-  public let location: LocalFileLocation
+  public let location: FilePreviewLocation
+  public let remoteTarget: TerminalContextTarget?
+  public let previewRequestID: String?
   public let commentID: ComposerSourceCommentID
   public let commentText: String
 
   public init(
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
-    location: LocalFileLocation,
+    location: FilePreviewLocation,
+    remoteTarget: TerminalContextTarget? = nil,
+    previewRequestID: String? = nil,
     commentID: ComposerSourceCommentID,
     commentText: String
   ) {
     self.workspaceTabID = workspaceTabID
     self.paneContentID = paneContentID
     self.location = location
+    self.remoteTarget = remoteTarget
+    self.previewRequestID = previewRequestID
     self.commentID = commentID
     self.commentText = commentText
   }
 }
 
 public struct FilePreviewSourceCommentDeleteRequest: Sendable {
+  public init(workspaceTabID: WorkspaceTabID, paneContentID: PaneContentID,
+    location: LocalFileLocation, commentID: ComposerSourceCommentID) {
+    self.init(workspaceTabID: workspaceTabID, paneContentID: paneContentID,
+      location: .local(location), commentID: commentID)
+  }
+
   public let workspaceTabID: WorkspaceTabID
   public let paneContentID: PaneContentID
-  public let location: LocalFileLocation
+  public let location: FilePreviewLocation
+  public let remoteTarget: TerminalContextTarget?
+  public let previewRequestID: String?
   public let commentID: ComposerSourceCommentID
 
   public init(
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
-    location: LocalFileLocation,
+    location: FilePreviewLocation,
+    remoteTarget: TerminalContextTarget? = nil,
+    previewRequestID: String? = nil,
     commentID: ComposerSourceCommentID
   ) {
     self.workspaceTabID = workspaceTabID
     self.paneContentID = paneContentID
     self.location = location
+    self.remoteTarget = remoteTarget
+    self.previewRequestID = previewRequestID
     self.commentID = commentID
   }
 }
@@ -123,10 +159,18 @@ public struct FilePreviewSourceCommentEntry: Equatable {
 }
 
 public enum FilePreviewSourceCommentsPresentation: Equatable {
-  case entry(location: LocalFileLocation, entry: FilePreviewSourceCommentEntry)
-  case management(location: LocalFileLocation, logicalLine: Int)
+  case entry(location: FilePreviewLocation, entry: FilePreviewSourceCommentEntry)
+  case management(location: FilePreviewLocation, logicalLine: Int)
 
-  var location: LocalFileLocation {
+  public static func entry(location: LocalFileLocation, entry: FilePreviewSourceCommentEntry) -> Self {
+    .entry(location: .local(location), entry: entry)
+  }
+
+  public static func management(location: LocalFileLocation, logicalLine: Int) -> Self {
+    .management(location: .local(location), logicalLine: logicalLine)
+  }
+
+  var location: FilePreviewLocation {
     switch self {
     case .entry(let location, _), .management(let location, _):
       location
@@ -139,6 +183,8 @@ public struct FilePreviewSourceCommentsView: View {
   let workspaceTabID: WorkspaceTabID
   let paneContentID: PaneContentID
   let presentation: FilePreviewSourceCommentsPresentation
+  let remoteTarget: TerminalContextTarget?
+  let previewRequestID: String?
   let comments: [ComposerSourceComment]
   let actions: FilePreviewSourceCommentActions
   let close: (Bool) -> Void
@@ -152,6 +198,8 @@ public struct FilePreviewSourceCommentsView: View {
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
     presentation: FilePreviewSourceCommentsPresentation,
+    remoteTarget: TerminalContextTarget? = nil,
+    previewRequestID: String? = nil,
     comments: [ComposerSourceComment],
     actions: FilePreviewSourceCommentActions,
     close: @escaping (Bool) -> Void
@@ -159,6 +207,8 @@ public struct FilePreviewSourceCommentsView: View {
     self.workspaceTabID = workspaceTabID
     self.paneContentID = paneContentID
     self.presentation = presentation
+    self.remoteTarget = remoteTarget
+    self.previewRequestID = previewRequestID
     self.comments = comments
     self.actions = actions
     self.close = close
@@ -319,6 +369,8 @@ public struct FilePreviewSourceCommentsView: View {
             workspaceTabID: workspaceTabID,
             paneContentID: paneContentID,
             location: location,
+            remoteTarget: remoteTarget,
+            previewRequestID: previewRequestID,
             lineRange: entry.lineRange,
             selectedText: entry.selectedText,
             commentText: text
@@ -331,6 +383,8 @@ public struct FilePreviewSourceCommentsView: View {
             workspaceTabID: workspaceTabID,
             paneContentID: paneContentID,
             location: presentation.location,
+            remoteTarget: remoteTarget,
+            previewRequestID: previewRequestID,
             commentID: selectedID,
             commentText: text
           )))
@@ -344,6 +398,8 @@ public struct FilePreviewSourceCommentsView: View {
           workspaceTabID: workspaceTabID,
           paneContentID: paneContentID,
           location: presentation.location,
+            remoteTarget: remoteTarget,
+            previewRequestID: previewRequestID,
           commentID: comment.id
         )))
   }

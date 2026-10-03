@@ -111,11 +111,11 @@ final class LockedDiagnosticEvents: @unchecked Sendable {
     await result.markTransportsReady()
 
     #expect(
-      events.values.filter { $0.result == .started }.map(\.role) == [
+      events.values.filter { $0.result == .started && $0.operation != .installToolIntegrations }.map(\.role) == [
         .probe, .upload, .bootstrap, .bootstrap, .primary, .filesystem, .cleanup,
       ])
     #expect(
-      events.values.filter { $0.result == .started }.map(\.operation) == [
+      events.values.filter { $0.result == .started && $0.operation != .installToolIntegrations }.map(\.operation) == [
         .probeHelper, .uploadHelper, .bootstrapHelper, .installShellIntegration,
         .startPrimaryTransport,
         .startFilesystemTransport, .cleanupHelper,
@@ -655,7 +655,7 @@ enum InstalledSelfCheckFault: CaseIterable {
 
   private static func valid(
     digest: String,
-    version: String = "0.1.0",
+    version: String = "0.2.0",
     capabilities: [String] = ["control", "filesystem.transport", "remote_tool.ingress"]
   ) -> String {
     let encoded = capabilities.map { "\"\($0)\"" }.joined(separator: ",")
@@ -702,12 +702,12 @@ final class BundleFixture {
       fault == .invalidManifest
       ? "{}"
       : """
-      {"format":1,"appVersion":"1.0","helperVersion":"0.1.0","protocolVersion":1,"artifacts":[{"platform":"linux-amd64","path":"bin/ibudo-remote/linux-amd64/ibudo-remote","size":\(bytes.count),"sha256":"\(digest)","executable":true,"capabilities":["control","filesystem.transport","remote_tool.ingress"]}]}
+      {"format":1,"appVersion":"1.0","helperVersion":"0.2.0","protocolVersion":1,"artifacts":[{"platform":"linux-amd64","path":"bin/ibudo-remote/linux-amd64/ibudo-remote","size":\(bytes.count),"sha256":"\(digest)","executable":true,"capabilities":["control","filesystem.transport","remote_tool.ingress"]}]}
       """
     try Data(manifest.utf8).write(to: root.appending(path: "helper-manifest.json"))
     selfCheck = SSHRemoteHelperSelfCheck(
       helperName: "ibudo-remote",
-      helperVersion: "0.1.0",
+      helperVersion: "0.2.0",
       protocolVersion: 1,
       platform: .linuxAMD64,
       buildDigest: digest,
@@ -742,14 +742,14 @@ private final class InvalidSelfCheckBundleFixture {
     let bytes = Data(
       """
       #!/bin/sh
-      printf '%s\\n' '{"helperName":"ibudo-remote","helperVersion":"0.1.0","protocolVersion":1,"platform":"darwin-arm64","buildDigest":"0000000000000000000000000000000000000000000000000000000000000000","capabilities":["control","filesystem.transport","remote_tool.ingress"]}'
+      printf '%s\\n' '{"helperName":"ibudo-remote","helperVersion":"0.2.0","protocolVersion":1,"platform":"darwin-arm64","buildDigest":"0000000000000000000000000000000000000000000000000000000000000000","capabilities":["control","filesystem.transport","remote_tool.ingress"]}'
       """.utf8
     )
     try bytes.write(to: artifact)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: artifact.path)
     let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     let manifest = """
-      {"format":1,"appVersion":"1.0","helperVersion":"0.1.0","protocolVersion":1,"artifacts":[{"platform":"darwin-arm64","path":"bin/ibudo-remote/darwin-arm64/ibudo-remote","size":\(bytes.count),"sha256":"\(digest)","executable":true,"capabilities":["control","filesystem.transport","remote_tool.ingress"]}]}
+      {"format":1,"appVersion":"1.0","helperVersion":"0.2.0","protocolVersion":1,"artifacts":[{"platform":"darwin-arm64","path":"bin/ibudo-remote/darwin-arm64/ibudo-remote","size":\(bytes.count),"sha256":"\(digest)","executable":true,"capabilities":["control","filesystem.transport","remote_tool.ingress"]}]}
       """
     try Data(manifest.utf8).write(to: root.appending(path: "helper-manifest.json"))
   }
@@ -769,7 +769,7 @@ private final class TemporaryHome: @unchecked Sendable {
   deinit { try? FileManager.default.removeItem(at: url) }
 }
 
-private actor LocalBootstrapExecutor: SSHRemoteHelperProcessExecuting {
+actor LocalBootstrapExecutor: SSHRemoteHelperProcessExecuting {
   private let home: URL
   private let writesStdin: Bool
   private let failAfterSuccessfulRole: SSHCapabilityProcessRole?

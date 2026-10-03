@@ -30,6 +30,7 @@ final class GitRefreshCoordinator {
     var installEpoch: Int?
   }
 
+  private let remotePollInterval: Duration
   private let resolveLayout: ResolveLayout
   private let startWatching: StartWatching
   private let submit: Submit
@@ -59,8 +60,10 @@ final class GitRefreshCoordinator {
     removeAllDemand: @escaping RemoveAllDemand,
     beginMutationGate: @escaping MutationBoundary = { _, _ in },
     endMutationGate: @escaping MutationBoundary = { _, _ in },
-    diagnostics: GitRefreshDiagnostics = GitRefreshDiagnostics()
+    diagnostics: GitRefreshDiagnostics = GitRefreshDiagnostics(),
+    remotePollInterval: Duration = .seconds(5)
   ) {
+    self.remotePollInterval = remotePollInterval
     self.resolveLayout = resolveLayout
     self.startWatching = startWatching
     self.submit = submit
@@ -72,11 +75,11 @@ final class GitRefreshCoordinator {
 
   func beginMutation(repositoryID: GitRepositoryID, operationID: GitOperationID) async {
     guard isStopped == false else { return }
-    await beginMutationGate(GitRepositoryID(root: repositoryID.root), operationID)
+    await beginMutationGate(repositoryID, operationID)
   }
 
   func endMutation(repositoryID: GitRepositoryID, operationID: GitOperationID) async {
-    await endMutationGate(GitRepositoryID(root: repositoryID.root), operationID)
+    await endMutationGate(repositoryID, operationID)
   }
 
   func reconcile(
@@ -130,7 +133,7 @@ final class GitRefreshCoordinator {
     reconcileEpoch += 1
     let epoch = reconcileEpoch
     let grouped = Dictionary(grouping: demands) { demand in
-      GitRepositoryID(root: demand.repositoryID.root)
+      demand.repositoryID
     }
     let removedRepositoryIDs = Set(repositories.keys).subtracting(grouped.keys)
     for repositoryID in removedRepositoryIDs {
@@ -164,7 +167,7 @@ final class GitRefreshCoordinator {
         || updatedPresentedSlices.subtracting(runtime.presentedSlices).isEmpty == false
       runtime.demands = updatedDemands
       runtime.presentedSlices = updatedPresentedSlices
-      let alreadyWatching = runtime.subscription != nil
+      let alreadyWatching = runtime.subscription != nil || runtime.consumer != nil
       repositories[repositoryID] = runtime
       if alreadyWatching, needsConsumerCatchUp, allowsConsumerCatchUp {
         await submitCatchUp(
@@ -193,7 +196,6 @@ final class GitRefreshCoordinator {
     consumerReceipts: Set<GitRefreshConsumerReceipt>
   ) async {
     guard isStopped == false, slices.isEmpty == false else { return }
-    let repositoryID = GitRepositoryID(root: repositoryID.root)
     immediateSubmissionCounts[repositoryID, default: 0] += 1
     await submit(
       repositoryID,
@@ -213,7 +215,6 @@ final class GitRefreshCoordinator {
     originatingReceipt: GitSidebarRefreshReceipt? = nil
   ) async {
     guard isStopped == false, effect != .none else { return }
-    let repositoryID = GitRepositoryID(root: repositoryID.root)
     immediateSubmissionCounts[repositoryID, default: 0] += 1
     var consumerReceipts = receipts(for: repositoryID)
     if let originatingReceipt {
@@ -288,6 +289,20 @@ final class GitRefreshCoordinator {
       runtime.demands.isEmpty == false,
       runtime.subscription == nil
     else {
+      return
+    }
+    if case .ssh = repositoryID.endpoint {
+      guard runtime.consumer == nil else { return }
+      runtime.consumer = Task { @MainActor [weak self] in
+        while !Task.isCancelled {
+          do { try await Task.sleep(for: self?.remotePollInterval ?? .seconds(5)) } catch { return }
+          guard !Task.isCancelled, let self, let current = self.repositories[repositoryID],
+            !current.demands.isEmpty else { return }
+          await self.submitImmediate(repositoryID: repositoryID, trigger: .watcher,
+            slices: current.presentedSlices, consumerReceipts: Self.receipts(in: current.demands.values))
+        }
+      }
+      repositories[repositoryID] = runtime
       return
     }
     if runtime.isInstalling, runtime.installEpoch != reconcileEpoch {
@@ -707,7 +722,7 @@ final class GitRefreshCoordinator {
   }
 
   func allowsWatcherBranchAcquisition(_ repositoryID: GitRepositoryID) -> Bool {
-    repositories[GitRepositoryID(root: repositoryID.root)]?.demands.values.contains {
+    repositories[repositoryID]?.demands.values.contains {
       if case .sidebar = $0.source { return true }
       return false
     } ?? false

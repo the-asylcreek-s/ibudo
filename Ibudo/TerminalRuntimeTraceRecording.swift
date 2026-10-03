@@ -317,9 +317,64 @@ extension TerminalRuntimeBootstrap {
         spanContext: spanContext,
         activityEventStore: activityEventStore
       )
+    case "terminal.ssh.startup_transition":
+      recordSSHStartupActivity(
+        event,
+        spanContext: spanContext,
+        activityEventStore: activityEventStore
+      )
     default:
       return
     }
+  }
+
+  private static func recordSSHStartupActivity(
+    _ event: TerminalRuntimeTraceEvent,
+    spanContext: RuntimeTraceContext,
+    activityEventStore: ActivityEventStore
+  ) {
+    let attributes = sshStartupTraceAttributes(for: event)
+    guard let phase = attributes["ssh_startup_phase"],
+      let reason = attributes["ssh_startup_reason"]
+    else { return }
+
+    let summary: String
+    switch (phase, reason) {
+    case (SSHStartupDiagnosticPhase.directoryTrackingInactive.rawValue,
+      SSHStartupDiagnosticReason.activationTimeout.rawValue):
+      summary = "SSH directory tracking did not activate"
+    case (SSHStartupDiagnosticPhase.stopped.rawValue,
+      SSHStartupDiagnosticReason.remoteServicesUnavailable.rawValue):
+      summary = "SSH remote services are unavailable"
+    case (SSHStartupDiagnosticPhase.stopped.rawValue,
+      SSHStartupDiagnosticReason.remoteServicesDegraded.rawValue):
+      summary = "SSH remote services degraded"
+    default:
+      return
+    }
+
+    _ = try? activityEventStore.append(
+      ActivityEventDraft(
+        category: .ssh,
+        eventType: "ssh.startup.warning",
+        severity: .warning,
+        status: .failed,
+        summary: summary,
+        diagnosticCode: reason,
+        recovery: .retryable,
+        durationMS: attributes["ssh_startup_elapsed_ms"].flatMap(Int.init),
+        context: ActivityEventContext(
+          workspaceTabID: event.workspaceTabID,
+          paneID: event.paneContentID,
+          paneKind: .sshTerminal,
+          scopeType: .pane,
+          scopeID: event.paneContentID.rawValue
+        ),
+        metadata: ["ssh_startup_phase": .string(phase), "ssh_startup_reason": .string(reason)],
+        traceID: spanContext.traceID,
+        spanID: spanContext.spanID
+      )
+    )
   }
 
   private static func recordTerminalSurfaceFailureActivity(

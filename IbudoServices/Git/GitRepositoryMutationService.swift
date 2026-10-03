@@ -28,7 +28,7 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
     operationID: GitOperationID,
     requestID: GitRequestID? = nil
   ) async throws -> GitOperationCompletion {
-    let canonicalRoot = try Self.validatedRepoRoot(repoRoot, family: .stage)
+    let canonicalRoot = try validatedRepoRoot(repoRoot, family: .stage)
     let pathspecs = try Self.validatedPathspecs(file: file, repoRoot: canonicalRoot, family: .stage)
     return try await runMutation(
       repoRoot: canonicalRoot,
@@ -46,7 +46,7 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
     operationID: GitOperationID,
     requestID: GitRequestID? = nil
   ) async throws -> GitOperationCompletion {
-    let canonicalRoot = try Self.validatedRepoRoot(repoRoot, family: .unstage)
+    let canonicalRoot = try validatedRepoRoot(repoRoot, family: .unstage)
     let pathspecs = try Self.validatedPathspecs(
       file: file, repoRoot: canonicalRoot, family: .unstage)
     return try await runMutation(
@@ -65,7 +65,7 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
     operationID: GitOperationID,
     requestID: GitRequestID? = nil
   ) async throws -> GitOperationCompletion {
-    let canonicalRoot = try Self.validatedRepoRoot(repoRoot, family: .stage)
+    let canonicalRoot = try validatedRepoRoot(repoRoot, family: .stage)
     let pathspecs = try Self.validatedPathspecs(
       files: files, repoRoot: canonicalRoot, family: .stage)
     return try await runMutation(
@@ -84,7 +84,7 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
     operationID: GitOperationID,
     requestID: GitRequestID? = nil
   ) async throws -> GitOperationCompletion {
-    let canonicalRoot = try Self.validatedRepoRoot(repoRoot, family: .unstage)
+    let canonicalRoot = try validatedRepoRoot(repoRoot, family: .unstage)
     let pathspecs = try Self.validatedPathspecs(
       files: files, repoRoot: canonicalRoot, family: .unstage)
     return try await runMutation(
@@ -102,7 +102,7 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
     operationID: GitOperationID,
     requestID: GitRequestID? = nil
   ) async throws -> GitOperationCompletion {
-    let canonicalRoot = try Self.validatedRepoRoot(repoRoot, family: .stage)
+    let canonicalRoot = try validatedRepoRoot(repoRoot, family: .stage)
     return try await runMutation(
       repoRoot: canonicalRoot,
       family: .stage,
@@ -118,7 +118,7 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
     operationID: GitOperationID,
     requestID: GitRequestID? = nil
   ) async throws -> GitOperationCompletion {
-    let canonicalRoot = try Self.validatedRepoRoot(repoRoot, family: .unstage)
+    let canonicalRoot = try validatedRepoRoot(repoRoot, family: .unstage)
     return try await runMutation(
       repoRoot: canonicalRoot,
       family: .unstage,
@@ -135,7 +135,7 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
     operationID: GitOperationID,
     requestID: GitRequestID? = nil
   ) async throws -> GitOperationCompletion {
-    let canonicalRoot = try Self.validatedRepoRoot(repoRoot, family: .commit)
+    let canonicalRoot = try validatedRepoRoot(repoRoot, family: .commit)
     let trimmedMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
     guard trimmedMessage.isEmpty == false else {
       throw Self.contractError(
@@ -168,6 +168,7 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
       operationID: operationID,
       family: family,
       repoRoot: repoRoot,
+      repositoryID: commandRunner.repositoryID(forRoot: repoRoot),
       requestID: requestID,
       retrySuitability: .notRetryable
     )
@@ -176,7 +177,7 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
     return try await operationQueue.enqueue(request) {
       [commandRunner, diagnostics, timeout] context in
       let commandRequest = GitCommandRequest(
-        repoRoot: context.request.repoRoot,
+        repoRoot: context.request.repoRoot, repositoryID: commandRunner.repositoryID(forRoot: context.request.repoRoot),
         arguments: arguments,
         timeout: timeout,
         requestID: requestID
@@ -185,17 +186,23 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
       guard result.succeeded else {
         let error = Self.commandError(result, repoRoot: context.request.repoRoot, family: family)
         diagnostics?.recordCommandFailure(error)
+        if result.didStart || result.outcomeUncertain {
+          return GitOperationCompletion(
+            refreshDomains: refreshDomains, commandStartedDisposition: .failed(error),
+            commandStartObserved: result.didStart, outcomeUncertain: result.outcomeUncertain)
+        }
         throw error
       }
-      return GitOperationCompletion(refreshDomains: refreshDomains)
+      return GitOperationCompletion(
+        refreshDomains: refreshDomains, commandStartedDisposition: .succeeded)
     }
   }
 
-  private static func validatedRepoRoot(_ repoRoot: String, family: GitOperationFamily) throws
+  private func validatedRepoRoot(_ repoRoot: String, family: GitOperationFamily) throws
     -> String
   {
     guard repoRoot.isEmpty == false else {
-      throw contractError(
+      throw Self.contractError(
         repoRoot: nil,
         family: family,
         diagnosticCode: "git_repo_root_invalid",
@@ -204,15 +211,14 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
     }
 
     guard (repoRoot as NSString).isAbsolutePath else {
-      throw contractError(
+      throw Self.contractError(
         repoRoot: nil,
         family: family,
         diagnosticCode: "git_repo_root_invalid",
         message: "Git mutation requires an absolute repository root."
       )
     }
-    let url = URL(fileURLWithPath: repoRoot)
-    return url.resolvingSymlinksInPath().standardizedFileURL.path
+    return commandRunner.repositoryID(forRoot: repoRoot).root
   }
 
   private static func validatedPathspecs(
@@ -287,6 +293,9 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
     repoRoot: String,
     family: GitOperationFamily
   ) -> GitContractError {
+    if result.outcomeUncertain {
+      return GitErrorClassifier.uncertainOutcome(repoRoot: repoRoot, family: family)
+    }
     if result.cancelled {
       return GitContractError(
         code: .cancelled,

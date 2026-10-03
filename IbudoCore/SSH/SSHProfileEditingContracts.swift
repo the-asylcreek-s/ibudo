@@ -23,6 +23,11 @@ public struct SSHProfileEditableDraft: Sendable, Equatable {
   public let setEnv: [SSHEnvironmentAssignment]
   public let permitLocalCommand: SSHYesNo?
   public let localCommand: String?
+  public let proxyCommand: String?
+  public let connectTimeout: UInt32?
+  public let strictHostKeyChecking: SSHStrictHostKeyChecking?
+  public let userKnownHostsFile: String?
+  public let logLevel: SSHLogLevel?
 
   public var authenticationMode: SSHAuthenticationMode {
     switch identityFilePaths.count {
@@ -34,6 +39,10 @@ public struct SSHProfileEditableDraft: Sendable, Equatable {
 
   public var executableLocalCommand: String? {
     permitLocalCommand == .yes ? localCommand : nil
+  }
+
+  public var hasExecutableCommand: Bool {
+    executableLocalCommand != nil || proxyCommand != nil
   }
 
   public init(
@@ -48,7 +57,12 @@ public struct SSHProfileEditableDraft: Sendable, Equatable {
     addKeysToAgent: SSHAddKeysToAgentValue? = nil,
     setEnv: [SSHEnvironmentAssignment] = [],
     permitLocalCommand: SSHYesNo? = nil,
-    localCommand: String? = nil
+    localCommand: String? = nil,
+    proxyCommand: String? = nil,
+    connectTimeout: UInt32? = nil,
+    strictHostKeyChecking: SSHStrictHostKeyChecking? = nil,
+    userKnownHostsFile: String? = nil,
+    logLevel: SSHLogLevel? = nil
   ) throws {
     let identityFileReferences = try identityFilePaths.map(SSHIdentityFileReference.init(path:))
     let supportedOptions = try SSHProfileOptions(
@@ -56,7 +70,12 @@ public struct SSHProfileEditableDraft: Sendable, Equatable {
       addKeysToAgent: addKeysToAgent,
       setEnv: setEnv,
       permitLocalCommand: permitLocalCommand,
-      localCommand: localCommand
+      localCommand: localCommand,
+      proxyCommand: proxyCommand,
+      connectTimeout: connectTimeout,
+      strictHostKeyChecking: strictHostKeyChecking,
+      userKnownHostsFile: userKnownHostsFile,
+      logLevel: logLevel
     )
     let validationProfile = try SSHProfile(
       displayName: displayName,
@@ -85,6 +104,11 @@ public struct SSHProfileEditableDraft: Sendable, Equatable {
     self.setEnv = setEnv
     self.permitLocalCommand = permitLocalCommand
     self.localCommand = localCommand
+    self.proxyCommand = proxyCommand
+    self.connectTimeout = connectTimeout
+    self.strictHostKeyChecking = strictHostKeyChecking
+    self.userKnownHostsFile = userKnownHostsFile
+    self.logLevel = logLevel
   }
 
   public func makeProfile(
@@ -111,7 +135,12 @@ public struct SSHProfileEditableDraft: Sendable, Equatable {
         addKeysToAgent: addKeysToAgent,
         setEnv: setEnv,
         permitLocalCommand: permitLocalCommand,
-        localCommand: localCommand
+        localCommand: localCommand,
+        proxyCommand: proxyCommand,
+        connectTimeout: connectTimeout,
+        strictHostKeyChecking: strictHostKeyChecking,
+        userKnownHostsFile: userKnownHostsFile,
+        logLevel: logLevel
       ),
       credentialLinks: credentialLinks,
       tags: tags,
@@ -215,6 +244,11 @@ public enum SSHProfileEditableField: String, Sendable, Codable, Equatable, Hasha
   case setEnv = "set_env"
   case permitLocalCommand = "permit_local_command"
   case localCommand = "local_command"
+  case proxyCommand = "proxy_command"
+  case connectTimeout = "connect_timeout"
+  case strictHostKeyChecking = "strict_host_key_checking"
+  case userKnownHostsFile = "user_known_hosts_file"
+  case logLevel = "log_level"
 }
 
 public enum SSHProfileRecoveryFieldDisposition: String, Sendable, Codable, Equatable {
@@ -285,6 +319,11 @@ public struct SSHProfileRecoveryEditorValues: Sendable, Equatable {
   public let setEnv: [SSHProfileRecoveryEnvironmentValue]?
   public let permitLocalCommand: SSHYesNo?
   public let localCommand: String?
+  public let proxyCommand: String?
+  public let connectTimeout: UInt32?
+  public let strictHostKeyChecking: SSHStrictHostKeyChecking?
+  public let userKnownHostsFile: String?
+  public let logLevel: SSHLogLevel?
   public let fieldMarkers: [SSHProfileRecoveryFieldMarker]
 
   public init(
@@ -300,6 +339,11 @@ public struct SSHProfileRecoveryEditorValues: Sendable, Equatable {
     setEnv: [SSHProfileRecoveryEnvironmentValue]? = [],
     permitLocalCommand: SSHYesNo? = nil,
     localCommand: String? = nil,
+    proxyCommand: String? = nil,
+    connectTimeout: UInt32? = nil,
+    strictHostKeyChecking: SSHStrictHostKeyChecking? = nil,
+    userKnownHostsFile: String? = nil,
+    logLevel: SSHLogLevel? = nil,
     fieldMarkers: [SSHProfileRecoveryFieldMarker] = []
   ) throws {
     guard fieldMarkers.count <= SSHProfileLimits.maxFieldReasonCodes,
@@ -386,6 +430,23 @@ public struct SSHProfileRecoveryEditorValues: Sendable, Equatable {
       rejectsControlCharacters: false,
       markers: &markers
     )
+    self.proxyCommand = Self.safeText(
+      Self.retained(proxyCommand, field: .proxyCommand, markers: markers),
+      maxLength: SSHProfileLimits.maxProxyCommandLength,
+      maxUTF8ByteCount: SSHProfileLimits.maxProxyCommandUTF8ByteCount,
+      field: .proxyCommand,
+      invalidReason: .invalidSupportedOption,
+      markers: &markers)
+    self.connectTimeout = Self.retained(connectTimeout, field: .connectTimeout, markers: markers)
+    self.strictHostKeyChecking = Self.retained(strictHostKeyChecking, field: .strictHostKeyChecking, markers: markers)
+    self.userKnownHostsFile = Self.safeText(
+      Self.retained(userKnownHostsFile, field: .userKnownHostsFile, markers: markers),
+      maxLength: SSHProfileLimits.maxKnownHostsPathLength,
+      maxUTF8ByteCount: SSHProfileLimits.maxKnownHostsPathUTF8ByteCount,
+      field: .userKnownHostsFile,
+      invalidReason: .invalidSupportedOption,
+      markers: &markers)
+    self.logLevel = Self.retained(logLevel, field: .logLevel, markers: markers)
     guard markers.count <= SSHProfileLimits.maxFieldReasonCodes,
       markers.flatMap(\.reasonCodes).count <= SSHProfileLimits.maxFieldReasonCodes
     else {
@@ -430,6 +491,11 @@ public struct SSHProfileRecoveryEditorValues: Sendable, Equatable {
     case .setEnv: setEnv != nil
     case .permitLocalCommand: permitLocalCommand != nil
     case .localCommand: localCommand != nil
+    case .proxyCommand: proxyCommand != nil
+    case .connectTimeout: connectTimeout != nil
+    case .strictHostKeyChecking: strictHostKeyChecking != nil
+    case .userKnownHostsFile: userKnownHostsFile != nil
+    case .logLevel: logLevel != nil
     }
   }
 
@@ -555,9 +621,10 @@ public enum SSHCommandConfirmationSnapshotInput: Sendable, Equatable {
     case .create(let draft),
       .duplicate(_, let draft),
       .recovery(_, let draft):
-      draft.executableLocalCommand != nil
+      draft.hasExecutableCommand
     case .update(_, let previous, let draft):
-      draft.executableLocalCommand.map { $0 != previous.executableLocalCommand } ?? false
+      (draft.executableLocalCommand.map { $0 != previous.executableLocalCommand } ?? false)
+        || (draft.proxyCommand.map { $0 != previous.proxyCommand } ?? false)
     }
   }
 }

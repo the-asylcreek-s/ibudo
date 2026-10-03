@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import IbudoCore
 
@@ -26,7 +27,15 @@ public final class GitChangesDiffService: @unchecked Sendable {
     self.renderPolicy = renderPolicy
   }
 
+  private func validate(_ repositoryID: GitRepositoryID) throws {
+    guard commandRunner.boundRepositoryID == nil
+      ? repositoryID.endpoint == .local
+      : commandRunner.boundRepositoryID == repositoryID
+    else { throw GitChangesDiffError.commandFailed }
+  }
+
   public func acquire(_ request: GitChangesDiffRequest) async throws -> GitChangesDiffSnapshot {
+    try validate(request.repositoryID)
     guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
     var files: [DiffFile] = []
     if request.sourceMode == .staged {
@@ -35,9 +44,9 @@ public final class GitChangesDiffService: @unchecked Sendable {
     }
     if request.sourceMode == .workingTree {
       files += try await acquireLane(.unstaged, stagedBase: nil, request: request)
-      files += try loadUntrackedFiles(request)
+      files += try await loadUntrackedFiles(request)
     }
-    files = addStatusFallbacks(to: files, request: request)
+    files = addStatusFallbacks(to: files, request: request).map(stableFileIdentity)
     guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
 
     let statusFiles = files
@@ -66,7 +75,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
       fileRail: railAndActions.rail
     )
     return GitChangesDiffSnapshot(
-      repoRoot: request.repoRoot,
+      repoRoot: request.repoRoot, repositoryID: request.repositoryID,
       sourceMode: request.sourceMode,
       requestID: request.requestID,
       statusIdentity: request.statusIdentity,
@@ -79,13 +88,13 @@ public final class GitChangesDiffService: @unchecked Sendable {
   public func acquireMetadata(_ request: GitChangesDiffRequest) async throws
     -> GitChangesDiffSnapshot
   {
+    try validate(request.repositoryID)
     let statsByPath = try await acquireMetadataStats(request)
-    let files = request.workingTree.changedFiles.enumerated().compactMap { index, status in
+    let files = request.workingTree.changedFiles.compactMap { status in
       metadataFile(
         status: status,
         stats: statsByPath[status.path] ?? DiffStats(additions: 0, deletions: 0),
-        request: request,
-        index: index)
+        request: request)
     }
     let railAndActions = try buildFileRail(request: request, files: files)
     let summary = DiffDocumentSummary(
@@ -110,7 +119,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
       fileRail: railAndActions.rail
     )
     return GitChangesDiffSnapshot(
-      repoRoot: request.repoRoot,
+      repoRoot: request.repoRoot, repositoryID: request.repositoryID,
       sourceMode: request.sourceMode,
       requestID: request.requestID,
       statusIdentity: request.statusIdentity,
@@ -124,6 +133,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
     _ request: GitChangesDiffRequest,
     path: RepositoryRelativePath
   ) async throws -> DiffFile {
+    try validate(request.repositoryID)
     guard
       let status = request.workingTree.changedFiles.first(where: { changedFile in
         shouldInclude(changedFile, mode: request.sourceMode)
@@ -134,12 +144,12 @@ public final class GitChangesDiffService: @unchecked Sendable {
     }
 
     if status.status == .untracked || status.unstagedState == .untracked {
-      return try untrackedLoader.load(
-        repoRoot: request.repoRoot,
+      return stableFileIdentity(try await untrackedLoader.load(
+        repositoryID: request.repositoryID,
         path: status.path,
         generation: request.generation,
         fileIndex: request.workingTree.changedFiles.firstIndex(of: status) ?? 0
-      )
+      ))
     }
 
     let lane: DiffLaneIdentity = request.sourceMode == .staged ? .staged : .unstaged
@@ -155,15 +165,15 @@ public final class GitChangesDiffService: @unchecked Sendable {
       $0.displayPath == status.path || $0.oldDisplayPath == status.path
         || $0.displayPath == status.oldPath || $0.oldDisplayPath == status.oldPath
     }) {
-      return file
+      return stableFileIdentity(file)
     }
-    return fallbackFile(
+    return stableFileIdentity(fallbackFile(
       status: status,
       lane: lane,
       generation: request.generation,
       index: request.workingTree.changedFiles.firstIndex(of: status) ?? 0,
       reason: status.status == .conflicted || status.conflict != nil ? "conflict" : "parse_failed"
-    )
+    ))
   }
 
   private func acquireLane(
@@ -174,7 +184,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
   ) async throws -> [DiffFile] {
     let result = await commandRunner.run(
       GitCommandRequest(
-        repoRoot: request.repoRoot,
+        repoRoot: request.repoRoot, repositoryID: request.repositoryID,
         arguments: arguments(for: lane, stagedBase: stagedBase, paths: paths),
         timeout: timeout,
         requestID: request.requestID,
@@ -227,15 +237,14 @@ public final class GitChangesDiffService: @unchecked Sendable {
   private func metadataFile(
     status: GitChangedFile,
     stats: DiffStats,
-    request: GitChangesDiffRequest,
-    index: Int
+    request: GitChangesDiffRequest
   ) -> DiffFile? {
     guard shouldInclude(status, mode: request.sourceMode),
       RepositoryRelativePath(rawValue: status.path) != nil
     else { return nil }
     let lane: DiffLaneIdentity = request.sourceMode == .staged ? .staged : .unstaged
     return DiffFile(
-      fileID: "\(lane.rawValue):\(request.generation):metadata:\(index)",
+      fileID: stableFileID(lane: lane, path: status.path),
       displayPath: status.path,
       oldDisplayPath: status.oldPath,
       status: diffStatus(status.status),
@@ -250,6 +259,45 @@ public final class GitChangesDiffService: @unchecked Sendable {
       lane: lane,
       loadState: .unloaded
     )
+  }
+
+  private func stableFileID(lane: DiffLaneIdentity, path: String) -> String {
+    "\(lane.rawValue):\(identityDigest([path]))"
+  }
+
+  private func stableFileIdentity(_ file: DiffFile) -> DiffFile {
+    guard let lane = file.lane else { return file }
+    let fileID = stableFileID(lane: lane, path: file.displayPath)
+    let hunks = file.hunks?.map { hunk in
+      let fields = [file.oldDisplayPath ?? "", hunk.header] + hunk.lines.flatMap { line in
+        [line.kind.rawValue, line.oldLineNumber.map(String.init) ?? "",
+          line.newLineNumber.map(String.init) ?? "", line.content]
+      }
+      let hunkID = "\(fileID):hunk:\(identityDigest(fields))"
+      return DiffHunk(
+        hunkID: hunkID, header: hunk.header, oldRange: hunk.oldRange, newRange: hunk.newRange,
+        lines: hunk.lines.enumerated().map { index, line in
+          DiffLine(
+            lineID: "\(hunkID):line:\(index)", kind: line.kind,
+            oldLineNumber: line.oldLineNumber, newLineNumber: line.newLineNumber,
+            content: line.content)
+        })
+    }
+    return DiffFile(
+      fileID: fileID, displayPath: file.displayPath, oldDisplayPath: file.oldDisplayPath,
+      status: file.status, stats: file.stats, language: file.language,
+      isBinary: file.isBinary, isGenerated: file.isGenerated, sizeClass: file.sizeClass,
+      sizeReasons: file.sizeReasons, hunks: hunks, fallback: file.fallback,
+      lane: file.lane, loadState: file.loadState)
+  }
+
+  private func identityDigest(_ fields: [String]) -> String {
+    var digest = SHA256()
+    for field in fields {
+      digest.update(data: Data("\(field.utf8.count):".utf8))
+      digest.update(data: Data(field.utf8))
+    }
+    return digest.finalize().map { String(format: "%02x", $0) }.joined()
   }
 
   private func acquireMetadataStats(
@@ -268,7 +316,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
       let stagedBase = lane == .staged ? try await resolveStagedBase(request) : nil
       let result = await commandRunner.run(
         GitCommandRequest(
-          repoRoot: request.repoRoot,
+          repoRoot: request.repoRoot, repositoryID: request.repositoryID,
           arguments: statisticsArguments(for: lane, stagedBase: stagedBase),
           timeout: timeout,
           requestID: request.requestID,
@@ -284,8 +332,8 @@ public final class GitChangesDiffService: @unchecked Sendable {
     if request.sourceMode == .workingTree {
       for status in includedStatuses
       where status.status == .untracked || status.unstagedState == .untracked {
-        statsByPath[status.path] = try untrackedLoader.statistics(
-          repoRoot: request.repoRoot,
+        statsByPath[status.path] = try await untrackedLoader.statistics(
+          repositoryID: request.repositoryID,
           path: status.path)
       }
     }
@@ -357,7 +405,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
   private func resolveStagedBase(_ request: GitChangesDiffRequest) async throws -> String {
     let head = await commandRunner.run(
       GitCommandRequest(
-        repoRoot: request.repoRoot,
+        repoRoot: request.repoRoot, repositoryID: request.repositoryID,
         arguments: ["rev-parse", "--verify", "HEAD^{commit}"],
         timeout: timeout,
         requestID: request.requestID,
@@ -371,7 +419,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
 
     let symbolicHead = await commandRunner.run(
       GitCommandRequest(
-        repoRoot: request.repoRoot,
+        repoRoot: request.repoRoot, repositoryID: request.repositoryID,
         arguments: ["symbolic-ref", "-q", "HEAD"],
         timeout: timeout,
         requestID: request.requestID,
@@ -386,7 +434,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
 
     let referenceState = await commandRunner.run(
       GitCommandRequest(
-        repoRoot: request.repoRoot,
+        repoRoot: request.repoRoot, repositoryID: request.repositoryID,
         arguments: ["show-ref", "--verify", "--quiet", reference],
         timeout: timeout,
         requestID: request.requestID,
@@ -399,7 +447,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
 
     let emptyTree = await commandRunner.run(
       GitCommandRequest(
-        repoRoot: request.repoRoot,
+        repoRoot: request.repoRoot, repositoryID: request.repositoryID,
         arguments: ["hash-object", "-t", "tree", "/dev/null"],
         timeout: timeout,
         requestID: request.requestID,
@@ -436,14 +484,14 @@ public final class GitChangesDiffService: @unchecked Sendable {
     return value
   }
 
-  private func loadUntrackedFiles(_ request: GitChangesDiffRequest) throws -> [DiffFile] {
+  private func loadUntrackedFiles(_ request: GitChangesDiffRequest) async throws -> [DiffFile] {
     var files: [DiffFile] = []
     for (index, status) in request.workingTree.changedFiles.enumerated() {
       guard status.status == .untracked || status.unstagedState == .untracked else { continue }
       guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
       files.append(
-        try untrackedLoader.load(
-          repoRoot: request.repoRoot,
+        try await untrackedLoader.load(
+          repositoryID: request.repositoryID,
           path: status.path,
           generation: request.generation,
           fileIndex: index))
@@ -624,7 +672,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
     GitChangesFileAction(
       actionID: id,
       operation: operation,
-      repoRoot: request.repoRoot,
+      repoRoot: request.repoRoot, repositoryID: request.repositoryID,
       paneContentID: request.paneContentID,
       documentID: request.documentID,
       generation: request.generation,

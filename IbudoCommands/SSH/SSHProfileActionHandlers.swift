@@ -515,7 +515,7 @@ extension SSHProfileActionHandlers {
         )
       }
       let operationID =
-        draft.executableLocalCommand == nil
+        !draft.hasExecutableCommand
         ? nil
         : SSHProfileActionConfirmation.commandID(
           actionID: request.id,
@@ -604,7 +604,7 @@ extension SSHProfileActionHandlers {
         draft: currentDraft
       )
       let operationID =
-        currentDraft.executableLocalCommand == nil
+        !currentDraft.hasExecutableCommand
         ? nil
         : SSHProfileActionConfirmation.commandID(
           actionID: request.id,

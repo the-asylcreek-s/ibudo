@@ -60,9 +60,9 @@ public final class GitHubMergeCleanupLocalAdapter: GitHubMergeCleanupLocalAdapti
     from result: GitBranchMutationResult
   ) -> GitHubMergeCleanupStepResult {
     switch result {
-    case .commandStarted(.succeeded, _):
+    case .commandStarted(.succeeded, _), .possiblyDispatched(.succeeded, _):
       GitHubMergeCleanupStepResult(step: step, status: .completed)
-    case .commandStarted(.failed(let error), _), .refused(let error):
+    case .commandStarted(.failed(let error), _), .possiblyDispatched(.failed(let error), _), .refused(let error):
       GitHubMergeCleanupStepResult(
         step: step, status: .failed, message: error.message,
         diagnosticCode: error.diagnosticCode)

@@ -7,6 +7,32 @@ import XCTest
 
 @MainActor
 final class RemoteFilePreviewRecoveryTests: XCTestCase {
+  func testRecoveryPreservesSavedRootWithMultipleConnectionsAtUnrelatedCWD() throws {
+    let original = try RemoteFileLocation(
+      sourcePaneContentID: "closed", launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "book"),
+      rootPath: "/saved/project", path: "/saved/project/file.txt")
+    let candidates = try ["b", "a"].map { pane -> RemoteFilePreviewRuntime.RecoveryCandidate in
+      let location = try XCTUnwrap(original.reconnecting(
+        sourcePaneContentID: PaneContentID(pane), launchIdentity: original.launchIdentity,
+        rootPath: original.rootPath))
+      let target = ResolvedTerminalContextSnapshot(
+        workspaceID: "w", workspaceTabID: "t", paneContentID: PaneContentID(pane),
+        paneKind: .sshTerminal, resolvedAt: Date(),
+        remoteCWD: .init(authority: "book", path: "/unrelated", trust: .reported), cwdSource: .sshRemote).contextTarget
+      return .init(location: location, target: target)
+    }
+    let runtime = RemoteFilePreviewRuntime(capture: { location, _ in
+      XCTAssertEqual(location.rootPath, original.rootPath)
+      return .init(reader: { _, _ in throw SSHRemoteFilesError.unavailable }, isCurrent: { true })
+    }, restoredShellTarget: { _ in nil }, recoveryCandidates: { _ in candidates })
+    guard case .matched(let recovered) = runtime.prepareRecovery(original) else {
+      return XCTFail("Saved file must recover without a matching shell CWD")
+    }
+    XCTAssertEqual(recovered.sourcePaneContentID, "a")
+    XCTAssertEqual(recovered.rootPath, original.rootPath)
+    XCTAssertEqual(recovered.path, original.path)
+  }
+
   func testRecoveryReusesCurrentBindingAndKeepsOldReaderStaleAfterReplacement() async throws {
     let original = try RemoteFileLocation(
       sourcePaneContentID: "closed", launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "book"),
@@ -55,7 +81,7 @@ final class RemoteFilePreviewRecoveryTests: XCTestCase {
     } catch { XCTAssertEqual(error as? SSHRemoteFilesError, .staleContext) }
   }
 
-  func testRecoveryRejectsAmbiguityStaleAndToolTargetsButPrefersOriginalSource() throws {
+  func testRecoverySelectsMatchingConnectionsAndRejectsStaleAndToolTargets() throws {
     let original = try RemoteFileLocation(
       sourcePaneContentID: "old", launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "book"),
       rootPath: "/home/project", path: "/home/project/file.txt")
@@ -63,10 +89,10 @@ final class RemoteFilePreviewRecoveryTests: XCTestCase {
       let first = try XCTUnwrap(
         original.reconnecting(
           sourcePaneContentID: scenario == "original" ? "old" : "new",
-          launchIdentity: original.launchIdentity, rootPath: "/home"))
+          launchIdentity: original.launchIdentity, rootPath: original.rootPath))
       let second = try XCTUnwrap(
         original.reconnecting(
-          sourcePaneContentID: "second", launchIdentity: original.launchIdentity, rootPath: "/home")
+          sourcePaneContentID: "second", launchIdentity: original.launchIdentity, rootPath: original.rootPath)
       )
       let candidates = [first, second].map { location in
         RemoteFilePreviewRuntime.RecoveryCandidate(
@@ -87,10 +113,9 @@ final class RemoteFilePreviewRecoveryTests: XCTestCase {
         recoveryCandidates: { _ in candidates })
       switch runtime.prepareRecovery(original) {
       case .matched(let location):
-        XCTAssertEqual(scenario, "original")
-        XCTAssertEqual(location.sourcePaneContentID, "old")
-        XCTAssertEqual(location.rootPath, "/home")
-      case .ambiguous: XCTAssertEqual(scenario, "ambiguous")
+        XCTAssertTrue(["original", "ambiguous"].contains(scenario))
+        XCTAssertEqual(location.sourcePaneContentID, scenario == "original" ? "old" : "new")
+        XCTAssertEqual(location.rootPath, original.rootPath)
       case .unavailable: XCTAssertTrue(["stale", "tool"].contains(scenario))
       }
     }
@@ -103,7 +128,7 @@ final class RemoteFilePreviewRecoveryTests: XCTestCase {
       rootPath: "/home/project", path: "/home/project/file.txt", sourceName: "Connection")
     let recovered = try RemoteFileLocation(
       sourcePaneContentID: "new-ssh", launchIdentity: launch,
-      rootPath: "/home", path: original.path, sourceName: original.sourceName)
+      rootPath: original.rootPath, path: original.path, sourceName: original.sourceName)
     let target = ResolvedTerminalContextSnapshot(
       workspaceID: "w", workspaceTabID: "t", paneContentID: "new-ssh", paneKind: .sshTerminal,
       resolvedAt: Date(), remoteCWD: .init(authority: "book", path: "/home", trust: .reported),
@@ -128,7 +153,7 @@ final class RemoteFilePreviewRecoveryTests: XCTestCase {
             readCount += 1
             XCTAssertEqual(updates.last?.context.location, .remote(recovered))
             XCTAssertEqual(request.identity.location, .remote(recovered))
-            XCTAssertEqual(rpc.root, "/home")
+            XCTAssertEqual(rpc.root, original.rootPath)
             XCTAssertEqual(rpc.path, original.path)
             return .read(
               .init(

@@ -550,3 +550,12 @@ Profile metadata, credential references, source content, and executable command 
   identity and isolated typed-option boundaries.
 
 These are implementation and verification risks, not unresolved product decisions.
+
+## Supersession: typed options and import boundary (2026-09-29)
+
+The original allowlist and isolated-profile assumptions above are historical.
+The typed editor and static importer now include `ProxyCommand`, `ConnectTimeout`,
+`StrictHostKeyChecking`, one `UserKnownHostsFile`, and `LogLevel`. Import still
+previews literal blocks without executing configuration commands. Saved profile
+connections now let OpenSSH evaluate normal configuration and apply explicit typed
+fields as overrides. See [ADR 29](../architecture-decisions/29-ssh-profile-storage-and-import.md#supersession-normal-openssh-configuration-on-connect-2026-09-29).

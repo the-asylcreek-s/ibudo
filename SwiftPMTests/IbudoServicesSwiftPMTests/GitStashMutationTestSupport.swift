@@ -101,6 +101,7 @@ struct StashTemporaryGitRepository {
 
 struct StashSynchronousGitCommandRunner: GitCommandRunning {
   func run(_ request: GitCommandRequest) async -> GitCommandResult {
+    if case .data = request.standardInput { return await GitProcessCommandRunner().run(request) }
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
     process.arguments = ["git", "-C", request.repoRoot] + request.arguments
@@ -202,12 +203,14 @@ enum ValidatedBoundaryMode: CustomStringConvertible {
   case updatePrelaunchFailure
   case updateStartedFailure
   case postUpdateApplyPrelaunchFailure
+  case postUpdateApplyUncertain
 
   var description: String {
     switch self {
     case .updatePrelaunchFailure: "update-prelaunch"
     case .updateStartedFailure: "update-started"
     case .postUpdateApplyPrelaunchFailure: "apply-prelaunch"
+    case .postUpdateApplyUncertain: "apply-uncertain"
     }
   }
 }
@@ -265,13 +268,13 @@ actor StashValidatedBoundaryRunner: GitCommandRunning {
         return GitCommandResult(
           stdout: Data(), stderr: Data(), exitCode: 1,
           commandSummary: "git update-ref repo=repo")
-      case .postUpdateApplyPrelaunchFailure:
+      case .postUpdateApplyPrelaunchFailure, .postUpdateApplyUncertain:
         return .succeeded(stdout: Data(), stderr: Data())
       }
     }
     return GitCommandResult(
       stdout: Data(), stderr: Data(), exitCode: 127,
-      commandSummary: "git apply repo=repo", didStart: false)
+      commandSummary: "git apply repo=repo", didStart: false, outcomeUncertain: mode == .postUpdateApplyUncertain)
   }
 
   private func successObject(_ value: String) -> GitCommandResult {

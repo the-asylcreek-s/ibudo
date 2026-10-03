@@ -58,6 +58,7 @@ struct GitPanelModel: Equatable, Sendable {
   let workingTreeRefreshPhase: GitPanelRefreshPhase
   let historyRefreshPhase: GitPanelRefreshPhase
   let stashRefreshPhase: GitPanelRefreshPhase
+  let repositoryPicker: GitPanelRepositoryPickerModel
   let branchPicker: GitBranchPickerModel
   let remoteSync: GitPanelRemoteSyncModel?
 
@@ -72,6 +73,7 @@ struct GitPanelModel: Equatable, Sendable {
       && lhs.workingTreeRefreshPhase == rhs.workingTreeRefreshPhase
       && lhs.historyRefreshPhase == rhs.historyRefreshPhase
       && lhs.stashRefreshPhase == rhs.stashRefreshPhase
+      && lhs.repositoryPicker == rhs.repositoryPicker
       && lhs.branchPicker == rhs.branchPicker
       && lhs.remoteSync == rhs.remoteSync
       && lhs.commitDraft == rhs.commitDraft
@@ -132,6 +134,20 @@ struct GitPanelModel: Equatable, Sendable {
     stashRefreshPhase = transient.stashRefreshPhase
     isStashOperationPending = transient.isStashOperationPending
     branchPicker = GitBranchPickerModel(state: state, transient: transient)
+    let repositoryPickerIdentity = branchPicker.identity.flatMap { identity -> GitBranchPickerIdentity? in
+      let context: GitFocusedRepoContext? = switch state {
+      case .resolved(let context), .refreshFailed(let context, _): context
+      case .resolving, .unavailable: nil
+      }
+      guard let context,
+        transient.repositoryCandidates.contains(identity.repositoryID) else { return nil }
+      let directory = GitRepositoryPath.lexicalRoot(transient.repositoryDiscoveryPath ?? context.localCWD)
+      let parent = "/" + identity.repositoryID.root.split(separator: "/").dropLast().joined(separator: "/")
+      return parent == directory ? identity : nil
+    }
+    repositoryPicker = GitPanelRepositoryPickerModel(
+      identity: repositoryPickerIdentity, candidates: transient.repositoryCandidates,
+      isRetargeting: transient.isRetargeting, statuses: transient.repositoryStatuses)
     var headerBranchTitle: String?
     var headerAheadCount = 0
     var headerBehindCount = 0
@@ -737,7 +753,7 @@ struct GitPanelModel: Equatable, Sendable {
     case .pathNotAbsolute:
       ("Local folder unavailable", "The focused terminal folder is not absolute.")
     case .notARepository:
-      ("No repository", "Current local folder is not in a Git repository.")
+      ("No repository", "Current folder is not in a Git repository.")
     case .gitUnavailable:
       ("Git unavailable", "Local Git is not available for the focused folder.")
     case .repoUnavailable, .staleResult:

@@ -54,6 +54,7 @@ _ibudo_ghostty_precmd() {
     builtin local -i command_status=$?
     builtin emulate -L zsh -o no_warn_create_global -o no_aliases
 
+    builtin print -nru $_ibudo_ghostty_fd $'\e[=0u'
     _ibudo_ghostty_restore_prompt
 
     if (( _ibudo_ghostty_prompt_state == 1 )); then

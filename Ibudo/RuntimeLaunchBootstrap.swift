@@ -812,7 +812,9 @@ extension RuntimeLaunchBootstrap {
     }
 
     let includesRepoPath = GitHistoryStashTracePrivacy.includesRepositoryPath(for: request.id)
-    if let repoPath = context.repo?.root, includesRepoPath {
+    if let repoPath = context.repo?.root, includesRepoPath,
+      context.repo?.repositoryID.endpoint == .local,
+      !ActivityLaunchRecorder.isRemoteGit(context, actionID: request.id) {
       attributes["context.repo_path"] = .string(boundedContextPath(repoPath))
     }
 

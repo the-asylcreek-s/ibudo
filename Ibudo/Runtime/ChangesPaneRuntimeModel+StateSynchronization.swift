@@ -40,16 +40,39 @@ extension ChangesPaneRuntimeModel {
   }
 
   func publishFileUpdate(_ file: DiffFile) {
-    guard let document = lastSafeDocument, presentedRequestID != nil else { return }
+    guard let document = lastSafeDocument, presentedRequestID != nil,
+      let deliveryRequestID = requestID else { return }
+    let deliveryGeneration = generation
     guard pendingFileUpdateTasks[file.fileID] == nil else { return }
     pendingFileUpdateTasks[file.fileID] = Task { @MainActor [weak self] in
       guard let self else { return }
-      defer { pendingFileUpdateTasks[file.fileID] = nil }
+      defer {
+        if owns(generation: deliveryGeneration, requestID: deliveryRequestID) {
+          pendingFileUpdateTasks[file.fileID] = nil
+        }
+      }
+      guard owns(generation: deliveryGeneration, requestID: deliveryRequestID) else { return }
       let projected = projectedDocument(document, includeFileRail: true)
-      try? await handle.updateChangesPane(projected)
-      guard !Task.isCancelled else { return }
-      try? await handle.replaceFile(file, in: projected)
-      guard !Task.isCancelled else { return }
+      do {
+        try await handle.updateChangesPane(projected)
+        try Task.checkCancellation()
+        try await handle.replaceFile(file, in: projected)
+        try Task.checkCancellation()
+        recordDiagnostic(phase: .fileDelivery, result: .succeeded,
+          diagnosticCode: "git_changes_file_diff_delivered",
+          fileIdentity: ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: file.displayPath))
+      } catch {
+        if !Task.isCancelled, owns(generation: deliveryGeneration, requestID: deliveryRequestID) {
+          inlineFailure = ChangesPaneInlineFailure(
+            message: "The diff could not be displayed.", diagnosticCode: "git_changes_file_diff_delivery_failed")
+          presentationState = pendingFileOperations.isEmpty ? .failure : .pending
+          publishProjection()
+        }
+        recordDiagnostic(phase: .fileDelivery, result: Task.isCancelled ? .cancelled : .failed,
+          diagnosticCode: "git_changes_file_diff_delivery_failed",
+          fileIdentity: ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: file.displayPath))
+        return
+      }
       await restorePendingCommentReveal()
     }
   }
@@ -121,6 +144,7 @@ extension ChangesPaneRuntimeModel {
     includeFileRail: Bool = true
   ) -> DiffDocument {
     projectionRevision += 1
+    projectedCommentSourceIsCurrent = commentDependencies.commentSourceIsCurrent()
     let projected = ChangesPaneProjectionBuilder.projectedDocument(
       document,
       paneContentID: paneContentID,
@@ -137,6 +161,7 @@ extension ChangesPaneRuntimeModel {
       pendingOperation: orderedPendingFileOperations.first,
       failure: inlineFailure,
       comments: projectedComments(in: document),
+      commentSourceIsCurrent: projectedCommentSourceIsCurrent,
       commentMutationResult: commentMutationResult)
     guard !includeFileRail, let pane = projected.changesPane else { return projected }
     let state = ChangesPaneProjection(

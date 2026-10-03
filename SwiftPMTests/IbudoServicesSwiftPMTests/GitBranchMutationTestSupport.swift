@@ -10,9 +10,9 @@ extension GitBranchMutationResult {
 
   var diagnosticCode: String? {
     switch self {
-    case .refused(let error), .commandStarted(.failed(let error), _):
+    case .refused(let error), .commandStarted(.failed(let error), _), .possiblyDispatched(.failed(let error), _):
       error.diagnosticCode
-    case .commandStarted(.succeeded, _):
+    case .commandStarted(.succeeded, _), .possiblyDispatched(.succeeded, _):
       nil
     }
   }

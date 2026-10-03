@@ -130,6 +130,11 @@ public struct SSHProfileEditorForm: Equatable, Sendable {
   public var setEnv: [SSHProfileEnvironmentForm]
   public var permitLocalCommand: SSHYesNo?
   public var localCommand: String
+  public var proxyCommand: String
+  public var connectTimeout: String
+  public var strictHostKeyChecking: SSHStrictHostKeyChecking?
+  public var userKnownHostsFile: String
+  public var logLevel: SSHLogLevel?
 
   public var identityFilePaths: [String] {
     get { identityFileRows.map(\.value) }
@@ -145,7 +150,7 @@ public struct SSHProfileEditorForm: Equatable, Sendable {
     displayName: String = "",
     address: String = "",
     username: String = "",
-    port: String = "22",
+    port: String = "",
     identityFilePaths: [String] = [],
     tags: [String] = [],
     isFavorite: Bool = false,
@@ -153,7 +158,12 @@ public struct SSHProfileEditorForm: Equatable, Sendable {
     addKeysToAgent: SSHAddKeysToAgentValue? = nil,
     setEnv: [SSHProfileEnvironmentForm] = [],
     permitLocalCommand: SSHYesNo? = nil,
-    localCommand: String = ""
+    localCommand: String = "",
+    proxyCommand: String = "",
+    connectTimeout: String = "",
+    strictHostKeyChecking: SSHStrictHostKeyChecking? = nil,
+    userKnownHostsFile: String = "",
+    logLevel: SSHLogLevel? = nil
   ) {
     self.displayName = displayName
     self.address = address
@@ -167,13 +177,18 @@ public struct SSHProfileEditorForm: Equatable, Sendable {
     self.setEnv = setEnv
     self.permitLocalCommand = permitLocalCommand
     self.localCommand = localCommand
+    self.proxyCommand = proxyCommand
+    self.connectTimeout = connectTimeout
+    self.strictHostKeyChecking = strictHostKeyChecking
+    self.userKnownHostsFile = userKnownHostsFile
+    self.logLevel = logLevel
   }
 
   public init(draft: SSHProfileEditableDraft) {
     displayName = draft.displayName
     address = draft.address
     username = draft.username ?? ""
-    port = draft.port.map(String.init) ?? "22"
+    port = draft.port.map(String.init) ?? ""
     identityFileRows = draft.identityFilePaths.map { SSHProfileStringForm(value: $0) }
     tagRows = draft.tags.map { SSHProfileStringForm(value: $0) }
     isFavorite = draft.isFavorite
@@ -182,13 +197,18 @@ public struct SSHProfileEditorForm: Equatable, Sendable {
     setEnv = draft.setEnv.map { SSHProfileEnvironmentForm(name: $0.name, value: $0.value) }
     permitLocalCommand = draft.permitLocalCommand
     localCommand = draft.localCommand ?? ""
+    proxyCommand = draft.proxyCommand ?? ""
+    connectTimeout = draft.connectTimeout.map(String.init) ?? ""
+    strictHostKeyChecking = draft.strictHostKeyChecking
+    userKnownHostsFile = draft.userKnownHostsFile ?? ""
+    logLevel = draft.logLevel
   }
 
   public init(profile: SSHProfile) {
     displayName = profile.displayName
     address = profile.address
     username = profile.username ?? ""
-    port = profile.port.map(String.init) ?? "22"
+    port = profile.port.map(String.init) ?? ""
     identityFileRows = profile.identityFileReferences.map {
       SSHProfileStringForm(value: $0.path)
     }
@@ -201,6 +221,11 @@ public struct SSHProfileEditorForm: Equatable, Sendable {
     }
     permitLocalCommand = profile.supportedOptions.permitLocalCommand
     localCommand = profile.supportedOptions.localCommand ?? ""
+    proxyCommand = profile.supportedOptions.proxyCommand ?? ""
+    connectTimeout = profile.supportedOptions.connectTimeout.map(String.init) ?? ""
+    strictHostKeyChecking = profile.supportedOptions.strictHostKeyChecking
+    userKnownHostsFile = profile.supportedOptions.userKnownHostsFile ?? ""
+    logLevel = profile.supportedOptions.logLevel
   }
 
   public init(recoveryValues values: SSHProfileRecoveryEditorValues) {
@@ -208,7 +233,7 @@ public struct SSHProfileEditorForm: Equatable, Sendable {
       displayName: values.displayName ?? "",
       address: values.address ?? "",
       username: values.username ?? "",
-      port: values.port.map(String.init) ?? "22",
+      port: values.port.map(String.init) ?? "",
       identityFilePaths: values.identityFilePaths ?? [],
       tags: values.tags ?? [],
       isFavorite: values.isFavorite ?? false,
@@ -218,13 +243,28 @@ public struct SSHProfileEditorForm: Equatable, Sendable {
         SSHProfileEnvironmentForm(name: $0.name, value: $0.value)
       },
       permitLocalCommand: values.permitLocalCommand,
-      localCommand: values.localCommand ?? ""
+      localCommand: values.localCommand ?? "",
+      proxyCommand: values.proxyCommand ?? "",
+      connectTimeout: values.connectTimeout.map(String.init) ?? "",
+      strictHostKeyChecking: values.strictHostKeyChecking,
+      userKnownHostsFile: values.userKnownHostsFile ?? "",
+      logLevel: values.logLevel
     )
   }
 
   public func validatedDraft() throws -> SSHProfileEditableDraft {
-    guard let parsedPort = UInt16(port), parsedPort > 0 else {
+    guard port.isEmpty || (UInt16(port).map { $0 > 0 } == true) else {
       throw SSHProfileValidationError.invalidPort
+    }
+    let parsedPort = port.isEmpty ? nil : UInt16(port)
+    let parsedTimeout: UInt32?
+    if connectTimeout.isEmpty {
+      parsedTimeout = nil
+    } else {
+      guard let value = UInt32(connectTimeout), value <= SSHProfileLimits.maxConnectTimeout else {
+        throw SSHProfileValidationError.invalidSupportedOption
+      }
+      parsedTimeout = value
     }
     return try SSHProfileEditableDraft(
       displayName: displayName,
@@ -238,7 +278,12 @@ public struct SSHProfileEditorForm: Equatable, Sendable {
       addKeysToAgent: addKeysToAgent,
       setEnv: try setEnv.map { try SSHEnvironmentAssignment(name: $0.name, value: $0.value) },
       permitLocalCommand: permitLocalCommand,
-      localCommand: localCommand.isEmpty ? nil : localCommand
+      localCommand: localCommand.isEmpty ? nil : localCommand,
+      proxyCommand: proxyCommand.isEmpty ? nil : proxyCommand,
+      connectTimeout: parsedTimeout,
+      strictHostKeyChecking: strictHostKeyChecking,
+      userKnownHostsFile: userKnownHostsFile.isEmpty ? nil : userKnownHostsFile,
+      logLevel: logLevel
     )
   }
 }
@@ -319,6 +364,25 @@ public final class SSHProfileEditorState {
   public var fieldErrors: [SSHProfileEditableField: String] {
     if let collectionError = collectionFieldError {
       return [collectionError.field: collectionError.message]
+    }
+    if !form.connectTimeout.isEmpty,
+      UInt32(form.connectTimeout).map({ $0 <= SSHProfileLimits.maxConnectTimeout }) != true
+    {
+      return [.connectTimeout: "Enter 0 through \(SSHProfileLimits.maxConnectTimeout) seconds."]
+    }
+    if !form.proxyCommand.isEmpty,
+      (form.proxyCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        || form.proxyCommand.count > SSHProfileLimits.maxProxyCommandLength
+        || form.proxyCommand.utf8.count > SSHProfileLimits.maxProxyCommandUTF8ByteCount)
+    {
+      return [.proxyCommand: "Enter a command within \(SSHProfileLimits.maxProxyCommandLength) characters."]
+    }
+    if !form.userKnownHostsFile.isEmpty,
+      (form.userKnownHostsFile.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        || form.userKnownHostsFile.count > SSHProfileLimits.maxKnownHostsPathLength
+        || form.userKnownHostsFile.utf8.count > SSHProfileLimits.maxKnownHostsPathUTF8ByteCount)
+    {
+      return [.userKnownHostsFile: "Enter one known-hosts path within \(SSHProfileLimits.maxKnownHostsPathLength) characters."]
     }
     do {
       _ = try form.validatedDraft()

@@ -1,0 +1,402 @@
+import Foundation
+import IbudoCore
+import IbudoServices
+import IbudoTerminalRuntime
+
+struct GitFocusedRepositoryExecution: Sendable {
+  let discovery: GitRepositoryDiscoveryResult
+  let bundle: GitRepositoryServiceBundle?
+}
+
+@MainActor
+final class GitRepositoryExecutionRuntime {
+  struct RemoteSource {
+    let receipt: GitRemoteExecutionReceipt
+    let transport: any GitRemoteTransporting
+    let isCurrent: @MainActor () -> Bool
+  }
+
+  private struct RetainedDiscovery {
+    let target: GitFocusedRepoTarget
+    let result: GitRepositoryDiscoveryResult
+    let remoteBackend: GitRemoteRepositoryDiscoveryBackend?
+  }
+
+  private var followedTabID: WorkspaceTabID?
+  private var discoveryRequests: [WorkspaceTabID: (id: GitRequestID, paneID: PaneContentID)] = [:]
+  private var discoveries: [WorkspaceTabID: RetainedDiscovery] = [:]
+  let repositoryStatuses = GitRepositoryStatusRuntime()
+  private let diagnostics: GitDiagnostics?
+  private var operationBundles: [GitOperationID: GitRepositoryServiceBundle] = [:]
+  private let repositoryStore: GitRepositoryStore
+  private let operationQueue: GitOperationQueue
+  private let captureRemote: @MainActor (ResolvedTerminalContextSnapshot) throws -> RemoteSource
+  private var sources: [PaneContentID: (String, RemoteSource)] = [:]
+  private var selected: [WorkspaceTabID: GitRepositoryDiscoverySelection] = [:]
+  private var focused: [WorkspaceTabID: GitRepositoryServiceBundle] = [:]
+  private var captured: [PaneContentID: GitRepositoryServiceBundle] = [:]
+  private var activeCapturedPaneIDs: Set<PaneContentID> = []
+  private var capturedContexts: [PaneContentID: ChangesPaneContext] = [:]
+  var didRecoverCapturedSource: @MainActor (PaneContentID, GitRepositoryID, PaneContentID) -> Void = { _, _, _ in }
+  var currentRemoteContext: @MainActor (PaneContentID) -> ResolvedTerminalContextSnapshot? = { _ in nil }
+  var remoteRecoveryContexts: @MainActor (GitRepositoryEndpoint) -> [ResolvedTerminalContextSnapshot] = { _ in [] }
+  var contextGeneration: GitRemoteSyncService.ContextGeneration = { _ in nil }
+  var executionContextMatches: GitRemoteSyncService.ExecutionContextMatches?
+
+  init(
+    repositoryStore: GitRepositoryStore, operationQueue: GitOperationQueue,
+    diagnostics: GitDiagnostics? = nil,
+    captureRemote: @escaping @MainActor (ResolvedTerminalContextSnapshot) throws -> RemoteSource
+  ) {
+    self.diagnostics = diagnostics
+    self.repositoryStore = repositoryStore
+    self.operationQueue = operationQueue
+    self.captureRemote = captureRemote
+    repositoryStatuses.isCurrent = { [weak self] in
+      guard let self, let target = repositoryStatuses.target,
+        followedTabID == target.workspaceTabID,
+        let retained = discoveries[target.workspaceTabID],
+        retained.target.hasSameRetargetIdentity(as: target) else { return false }
+      guard target.endpoint != nil && target.endpoint != .local else { return true }
+      return sources[target.sourcePaneContentID]?.0 == target.executionID
+        && sources[target.sourcePaneContentID]?.1.isCurrent() == true
+    }
+  }
+
+  func remoteSource(for context: ResolvedTerminalContextSnapshot) throws -> (String, GitRepositoryEndpoint) {
+    if let source = sources[context.paneContentID],
+      source.1.receipt.terminalTarget == context.contextTarget, source.1.isCurrent()
+    { return (source.0, source.1.receipt.endpoint) }
+    let source = try captureRemote(context)
+    let id = UUID().uuidString
+    sources[context.paneContentID] = (id, source)
+    return (id, source.receipt.endpoint)
+  }
+
+  func isCurrent(_ bundle: GitRepositoryServiceBundle) -> Bool {
+    guard let receipt = bundle.receipt else { return true }
+    guard let source = sources[receipt.terminalTarget.paneContentID]?.1,
+      source.receipt.hasSameConnection(as: receipt) else { return false }
+    return source.isCurrent()
+  }
+
+  func matches(_ model: GitFocusedRepoRuntimeModel, context: ResolvedTerminalContextSnapshot) -> Bool {
+    guard let bundle = model.executionBundle else { return context.paneKind != .sshTerminal }
+    guard let receipt = bundle.receipt else { return context.paneKind != .sshTerminal }
+    return receipt.terminalTarget == context.contextTarget
+      && sources[context.paneContentID]?.1.receipt.hasSameConnection(as: receipt) == true
+      && sources[context.paneContentID]?.1.isCurrent() == true
+  }
+
+  func resolve(
+    _ target: GitFocusedRepoTarget, selecting repositoryID: GitRepositoryID? = nil, requestID: GitRequestID
+  ) async throws
+    -> GitFocusedRepositoryExecution
+  {
+    beginFollowing(tabID: target.workspaceTabID)
+    let context = GitRepositoryDiscoveryContext(path: target.localCWD, endpoint: target.endpoint ?? .local)
+    if selected[target.workspaceTabID]?.context != context { selected[target.workspaceTabID] = nil }
+    discoveryRequests[target.workspaceTabID] = (requestID, target.sourcePaneContentID)
+    defer {
+      if discoveryRequests[target.workspaceTabID]?.id == requestID { discoveryRequests[target.workspaceTabID] = nil }
+    }
+    if let repositoryID,
+      let execution = try await resolveSelection(repositoryID, target: target, requestID: requestID) {
+      return execution
+    }
+    if discoveryRequests[target.workspaceTabID]?.id == requestID {
+      discoveries[target.workspaceTabID] = nil
+      repositoryStatuses.stop()
+    }
+    let discovery: GitRepositoryDiscoveryResult
+    var remoteBackend: GitRemoteRepositoryDiscoveryBackend?
+    let bundle: GitRepositoryServiceBundle?
+    if case .ssh = context.endpoint {
+      guard let (id, source) = sources[target.sourcePaneContentID],
+        id == target.executionID, source.isCurrent()
+      else { throw GitRemoteTransportError.staleContext }
+      let backend = GitRemoteRepositoryDiscoveryBackend(receipt: source.receipt, transport: source.transport)
+      remoteBackend = backend
+      discovery = try await GitRepositoryDiscoveryService(backend: backend).discover(
+        in: context, selection: selected[target.workspaceTabID], requestID: requestID)
+      guard source.isCurrent(), sources[target.sourcePaneContentID]?.0 == id else {
+        throw GitRemoteTransportError.staleContext
+      }
+      if let repositoryID = discovery.selectedRepositoryID, let binding = await backend.binding(for: repositoryID) {
+        bundle = try GitRepositoryServiceBundle(
+          repositoryID: repositoryID, receipt: source.receipt, binding: binding, transport: source.transport,
+          repositoryStore: repositoryStore, operationQueue: operationQueue,
+          contextGeneration: contextGeneration, executionContextMatches: executionContextMatches)
+      } else { bundle = nil }
+    } else {
+      discovery = try await GitRepositoryDiscoveryService().discover(
+        in: context, selection: selected[target.workspaceTabID], requestID: requestID)
+      bundle = try discovery.selectedRepositoryID.map {
+        try GitRepositoryServiceBundle(
+          localRepositoryID: $0, repositoryStore: repositoryStore, operationQueue: operationQueue, diagnostics: diagnostics,
+          contextGeneration: contextGeneration, executionContextMatches: executionContextMatches)
+      }
+    }
+    if let bundle, !isCurrent(bundle) { throw GitRemoteTransportError.staleContext }
+    if discoveryRequests[target.workspaceTabID]?.id == requestID,
+      discovery.error == nil, !discovery.repositories.isEmpty {
+      discoveries[target.workspaceTabID] = RetainedDiscovery(
+        target: target, result: discovery, remoteBackend: remoteBackend)
+      if followedTabID == target.workspaceTabID { repositoryStatuses.discover(discovery, target: target) }
+    }
+    return GitFocusedRepositoryExecution(discovery: discovery, bundle: bundle)
+  }
+
+  private func resolveSelection(
+    _ repositoryID: GitRepositoryID, target: GitFocusedRepoTarget, requestID: GitRequestID
+  ) async throws -> GitFocusedRepositoryExecution? {
+    guard let retained = discoveries[target.workspaceTabID],
+      retained.target.hasSameRetargetIdentity(as: target),
+      retained.result.repositories.contains(repositoryID) else { return nil }
+    guard let bundle = try await discoveredBundle(repositoryID, retained: retained) else { return nil }
+    guard isCurrent(bundle) else { throw GitRemoteTransportError.staleContext }
+    let validation = await bundle.commandRunner.run(GitCommandRequest(
+      repoRoot: repositoryID.root, repositoryID: repositoryID,
+      arguments: ["rev-parse", "--path-format=absolute", "--show-toplevel"], timeout: 3, requestID: requestID))
+    guard isCurrent(bundle) else { throw GitRemoteTransportError.staleContext }
+    guard validation.succeeded, !validation.stdoutTruncated,
+      let root = String(data: validation.stdout, encoding: .utf8)?.trimmingCharacters(in: .newlines),
+      root.hasPrefix("/"), GitRepositoryID(root: root, endpoint: repositoryID.endpoint) == repositoryID
+    else { return nil }
+    let selection = GitRepositoryDiscoverySelection(context: retained.result.context, repositoryID: repositoryID)
+    return GitFocusedRepositoryExecution(discovery: GitRepositoryDiscoveryResult(
+      context: retained.result.context, repositories: retained.result.repositories, selection: selection), bundle: bundle)
+  }
+
+  private func discoveredBundle(
+    _ repositoryID: GitRepositoryID, retained: RetainedDiscovery
+  ) async throws -> GitRepositoryServiceBundle? {
+    let target = retained.target
+    let bundle: GitRepositoryServiceBundle
+    if let backend = retained.remoteBackend {
+      guard let (id, source) = sources[target.sourcePaneContentID],
+        id == target.executionID, source.isCurrent() else { throw GitRemoteTransportError.staleContext }
+      guard let binding = await backend.binding(for: repositoryID) else { return nil }
+      bundle = try GitRepositoryServiceBundle(
+        repositoryID: repositoryID, receipt: source.receipt, binding: binding, transport: source.transport,
+        repositoryStore: repositoryStore, operationQueue: operationQueue,
+        contextGeneration: contextGeneration, executionContextMatches: executionContextMatches)
+    } else {
+      bundle = try GitRepositoryServiceBundle(
+        localRepositoryID: repositoryID, repositoryStore: repositoryStore, operationQueue: operationQueue,
+        diagnostics: diagnostics, contextGeneration: contextGeneration, executionContextMatches: executionContextMatches)
+    }
+    return bundle
+  }
+
+  func refresh(
+    _ request: GitCoalescedRefreshRequest, using bundle: GitRepositoryServiceBundle
+  ) async -> GitRepositoryRefreshOutcome {
+    guard request.effect.triggers == [.discovery], request.consumerReceipts.isEmpty else {
+      return await bundle.refresh.refresh(request: request)
+    }
+    let target = repositoryStatuses.target
+    let service = GitRepositoryRefreshService(
+      repositoryStore: repositoryStore, commandRunner: bundle.commandRunner,
+      diagnostics: bundle.repositoryID.endpoint == .local ? diagnostics : nil,
+      beforeStoreAcceptance: { [weak self] in
+        await MainActor.run {
+          guard let self, let target,
+            self.repositoryStatuses.target?.hasSameRetargetIdentity(as: target) == true,
+            self.repositoryStatuses.contains(bundle.repositoryID), self.isCurrent(bundle) else {
+            request.ownershipLease.cancel()
+            return
+          }
+        }
+      })
+    return await service.refresh(request: request)
+  }
+
+  func publishRepositoryStatus(_ result: GitCoalescedRefreshResult) {
+    if let receipt = result.outcome?.executionReceipt {
+      guard let source = sources[receipt.terminalTarget.paneContentID]?.1,
+        source.receipt.hasSameConnection(as: receipt), source.isCurrent() else { return }
+    } else if result.request.acquisition.repositoryID.endpoint != .local { return }
+    repositoryStatuses.update(result.outcome?.model)
+  }
+
+  func beginFollowing(tabID: WorkspaceTabID?) {
+    guard followedTabID != tabID else { return }
+    if let previous = followedTabID { discoveryRequests[previous] = nil }
+    followedTabID = tabID
+    repositoryStatuses.stop()
+  }
+
+  func followRepositoryStatuses(tabID: WorkspaceTabID?, polls: Bool) {
+    guard followedTabID == tabID else { return }
+    if repositoryStatuses.target?.workspaceTabID != tabID { repositoryStatuses.stop() }
+    if let tabID, let retained = discoveries[tabID], repositoryStatuses.target == nil,
+      polls, let bundle = focused[tabID], isCurrent(bundle) {
+      repositoryStatuses.discover(retained.result, target: retained.target)
+      repositoryStatuses.select(bundle.repositoryID)
+    }
+    repositoryStatuses.follow(tabID: tabID, polls: polls)
+  }
+
+  func publish(_ bundle: GitRepositoryServiceBundle?, for tabID: WorkspaceTabID) {
+    focused[tabID] = bundle
+    if bundle == nil {
+      discoveryRequests[tabID] = nil
+      discoveries[tabID] = nil
+    }
+    if bundle == nil, repositoryStatuses.target?.workspaceTabID == tabID {
+      repositoryStatuses.stop()
+    }
+  }
+
+  func select(_ repositoryID: GitRepositoryID, in context: GitRepositoryDiscoveryContext, tabID: WorkspaceTabID) {
+    selected[tabID] = GitRepositoryDiscoverySelection(context: context, repositoryID: repositoryID)
+    if repositoryStatuses.target?.workspaceTabID == tabID { repositoryStatuses.select(repositoryID) }
+  }
+
+  func operationBundle(for id: GitOperationID) -> GitRepositoryServiceBundle? { operationBundles[id] }
+
+  func bindOperation(_ id: GitOperationID, bundle: GitRepositoryServiceBundle?) { operationBundles[id] = bundle }
+
+  func bundle(for request: GitCoalescedRefreshRequest) async -> GitRepositoryServiceBundle? {
+    let id = request.acquisition.repositoryID
+    for operationID in request.effect.operationIDs.sorted(by: { $0.rawValue < $1.rawValue }) {
+      if let bundle = operationBundles[operationID], bundle.repositoryID == id { return bundle }
+    }
+    if id.endpoint != .local, request.effect.triggers.contains(.mutation) { return nil }
+    for receipt in request.consumerReceipts {
+      let bundle: GitRepositoryServiceBundle?
+      switch receipt {
+      case .sidebar(let sidebar):
+        let candidate = focused[sidebar.workspaceTabID]
+        bundle = candidate?.receipt == nil || candidate?.receipt?.terminalTarget.paneContentID == sidebar.sourcePaneContentID
+          ? candidate : nil
+      case .changesPane(let changes): bundle = await resolveCapturedBundle(for: changes.paneContentID)
+      }
+      if let bundle, bundle.repositoryID == id, isCurrent(bundle) { return bundle }
+    }
+    if request.effect.triggers.contains(.discovery), repositoryStatuses.contains(id),
+      let target = repositoryStatuses.target, let retained = discoveries[target.workspaceTabID],
+      let bundle = try? await discoveredBundle(id, retained: retained), isCurrent(bundle),
+      repositoryStatuses.contains(id), repositoryStatuses.target?.hasSameRetargetIdentity(as: target) == true {
+      repositoryStatuses.own(request)
+      return bundle
+    }
+    return nil
+  }
+
+  func capture(_ bundle: GitRepositoryServiceBundle, paneID: PaneContentID) {
+    if let original = captured[paneID] {
+      guard original.repositoryID == bundle.repositoryID,
+        original.receipt?.terminalTarget.paneContentID == bundle.receipt?.terminalTarget.paneContentID,
+        isCurrent(bundle) else { return }
+    }
+    captured[paneID] = bundle
+    activeCapturedPaneIDs.insert(paneID)
+  }
+
+  func bindCapturedSource(for context: ChangesPaneContext, paneID: PaneContentID) -> GitRepositoryServiceBundle? {
+    activeCapturedPaneIDs.insert(paneID)
+    capturedContexts[paneID] = context
+    if let bundle = captured[paneID] { return bundle }
+    guard let bundle = captureSource(for: context) else { return nil }
+    capture(bundle, paneID: paneID)
+    return bundle
+  }
+
+  func resolveCapturedBundle(for paneID: PaneContentID) async -> GitRepositoryServiceBundle? {
+    guard activeCapturedPaneIDs.contains(paneID) else { return nil }
+    let original = captured[paneID]
+    if let original, isCurrent(original) { return original }
+    guard let repositoryID = original?.repositoryID ?? capturedContexts[paneID]?.repositoryID,
+      case .ssh = repositoryID.endpoint,
+      let sourcePaneID = original?.receipt?.terminalTarget.paneContentID
+        ?? capturedContexts[paneID]?.sourcePaneContentID else { return nil }
+    let originalContext = currentRemoteContext(sourcePaneID)
+    var candidates = remoteRecoveryContexts(repositoryID.endpoint).filter {
+      $0.paneContentID != sourcePaneID && $0.contextTarget.locality == .remote
+        && $0.contextTarget.remoteTool == nil && $0.cwdSource == .sshRemote
+    }
+    if let originalContext { candidates.insert(originalContext, at: 0) }
+    let sources = candidates.compactMap { context -> (ResolvedTerminalContextSnapshot, String, RemoteSource)? in
+      guard let (id, endpoint) = try? remoteSource(for: context), endpoint == repositoryID.endpoint,
+        let source = self.sources[context.paneContentID]?.1, source.isCurrent(),
+        context.contextTarget.path != nil else { return nil }
+      return (context, id, source)
+    }
+    let ordered = sources.sorted {
+      if ($0.0.paneContentID == sourcePaneID) != ($1.0.paneContentID == sourcePaneID) {
+        return $0.0.paneContentID == sourcePaneID
+      }
+      return $0.0.paneContentID.rawValue < $1.0.paneContentID.rawValue
+    }
+    for (context, sourceID, source) in ordered {
+      do {
+        let backend = GitRemoteRepositoryDiscoveryBackend(receipt: source.receipt, transport: source.transport)
+        guard let binding = try await backend.bindCapturedRepository(
+          repositoryID, requestID: GitRequestID(UUID().uuidString)), source.isCurrent(),
+          self.sources[context.paneContentID]?.0 == sourceID else { continue }
+        guard activeCapturedPaneIDs.contains(paneID) else { return nil }
+        let current = captured[paneID]
+        if current !== original { return current.flatMap { isCurrent($0) ? $0 : nil } }
+        guard current != nil || capturedContexts[paneID]?.repositoryID == repositoryID else { return nil }
+        let bundle = try GitRepositoryServiceBundle(
+          repositoryID: repositoryID, receipt: source.receipt, binding: binding, transport: source.transport,
+          repositoryStore: repositoryStore, operationQueue: operationQueue,
+          contextGeneration: contextGeneration, executionContextMatches: executionContextMatches)
+        captured[paneID] = bundle
+        didRecoverCapturedSource(paneID, repositoryID, context.paneContentID)
+        return bundle
+      } catch { continue }
+    }
+    return nil
+  }
+
+  func unavailableRefresh(for request: GitCoalescedRefreshRequest) async -> GitRepositoryRefreshOutcome {
+    let id = request.acquisition.repositoryID
+    let model = await repositoryStore.model(for: id)
+    return GitRepositoryRefreshOutcome(
+      request: GitRefreshRequest(repoRoot: id.root, repositoryID: id,
+        requestID: GitRequestID(UUID().uuidString), refreshGeneration: request.acquisition.generation),
+      snapshot: model?.currentSnapshot, model: model,
+      error: GitContractError(code: .remoteGitUnavailable, diagnosticCode: "git_execution_unavailable",
+        retrySuitability: .retryAfterUserAction,
+        message: "The captured remote Git connection is unavailable."))
+  }
+
+  func captureSource(for context: ChangesPaneContext) -> GitRepositoryServiceBundle? {
+    guard let bundle = ([focused[context.sourceWorkspaceTabID]].compactMap { $0 } + Array(captured.values))
+      .first(where: { $0.repositoryID == context.repositoryID
+        && ($0.receipt == nil || $0.receipt?.terminalTarget.paneContentID == context.sourcePaneContentID)
+        && isCurrent($0) }), bundle.repositoryID == context.repositoryID,
+      bundle.receipt == nil || bundle.receipt?.terminalTarget.paneContentID == context.sourcePaneContentID,
+      isCurrent(bundle) else { return nil }
+    return bundle
+  }
+
+  func commentBundle(for comment: ComposerSourceComment) -> GitRepositoryServiceBundle? {
+    guard let repository = comment.diffProvenance?.changesContext?.repositoryID,
+      let target = comment.remoteTarget else { return nil }
+    return (Array(captured.values) + Array(focused.values)).first {
+      $0.repositoryID == repository && $0.receipt?.terminalTarget == target && isCurrent($0)
+    }
+  }
+
+  func capturedBundle(for paneID: PaneContentID) -> GitRepositoryServiceBundle? { captured[paneID] }
+
+  func retain(tabs: Set<WorkspaceTabID>, panes: Set<PaneContentID>) {
+    if let target = repositoryStatuses.target,
+      !tabs.contains(target.workspaceTabID) || !panes.contains(target.sourcePaneContentID)
+        || !repositoryStatuses.isCurrent() { repositoryStatuses.stop() }
+    focused = focused.filter { tabs.contains($0.key) }
+    selected = selected.filter { tabs.contains($0.key) }
+    discoveryRequests = discoveryRequests.filter { tabs.contains($0.key) && panes.contains($0.value.paneID) }
+    discoveries = discoveries.filter { tabs.contains($0.key) && panes.contains($0.value.target.sourcePaneContentID) }
+    sources = sources.filter { panes.contains($0.key) }
+    capturedContexts = capturedContexts.filter { panes.contains($0.key) }
+    activeCapturedPaneIDs.formIntersection(panes)
+    captured = captured.filter {
+      panes.contains($0.key) || $0.value.receipt.map { panes.contains($0.terminalTarget.paneContentID) } == true
+    }
+  }
+}

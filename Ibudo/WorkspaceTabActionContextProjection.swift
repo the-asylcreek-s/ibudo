@@ -297,6 +297,9 @@ public final class WorkspaceTabActionContextProjection {
   public private(set) var selectedComposerProjection: WorkspaceTabComposerProjection?
   public private(set) var viewMenuAvailabilityRevision = 0
   private var composerProjectionRevision = 0
+  var composerCommentSourceIsAvailable: @MainActor (ComposerSourceComment, WorkspaceTabID) -> Bool = {
+    comment, _ in comment.location.remote == nil
+  }
   private let selectedTabStore: @MainActor () -> WorkspaceTabStore
   private let tabStoreForTab: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?
   private let selectedWorkspaceContext: @MainActor () -> WorkspaceActionContext?
@@ -499,7 +502,10 @@ public final class WorkspaceTabActionContextProjection {
       workspaceTabID: tab.id,
       composerDraft: tab.composerState.composerDraft,
       presentation: tab.composerState.presentation,
-      targetAvailability: workspaceTabStore.composerTargetAvailability(for: tabID)
+      targetAvailability: workspaceTabStore.composerTargetAvailability(for: tabID),
+      unavailableSourceCommentIDs: Set(tab.composerState.composerDraft.sourceComments.filter {
+        !composerCommentSourceIsAvailable($0, tabID)
+      }.map(\.id))
     )
   }
 
@@ -628,7 +634,7 @@ public final class WorkspaceTabActionContextProjection {
     let activeTabIDs = Set(workspaceTabStore.tabs.map(\.id))
     bonsplitSurfaceRegistry.transitionSelection(to: selectedTabID, activeTabIDs: activeTabIDs)
     model = workspaceTabStore.workspaceTabStripModel()
-    selectedComposerProjection = workspaceTabStore.selectedTabComposerProjection
+    selectedComposerProjection = composerProjection(for: workspaceTabStore.selectedTabID)
     workspaceSwitcherModel = workspaceSwitcherModelProvider()
   }
 }

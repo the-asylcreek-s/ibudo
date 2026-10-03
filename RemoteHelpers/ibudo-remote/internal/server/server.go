@@ -34,7 +34,7 @@ func SelfCheck(goos, goarch, digest string) (SelfCheckResult, error) {
 	if err != nil {
 		return SelfCheckResult{}, err
 	}
-	return SelfCheckResult{protocol.HelperName, protocol.HelperVersion, protocol.ProtocolVersion, platform, digest, []protocol.Capability{protocol.Control, protocol.FilesystemTransport, protocol.RemoteToolIngress}}, nil
+	return SelfCheckResult{protocol.HelperName, protocol.HelperVersion, protocol.ProtocolVersion, platform, digest, []protocol.Capability{protocol.Control, protocol.FilesystemTransport, protocol.RemoteToolIngress, protocol.GitTransport}}, nil
 }
 
 type Options struct {
@@ -93,6 +93,8 @@ func Serve(output io.Writer, input io.Reader, options Options) error {
 	capabilities := []protocol.Capability{protocol.FilesystemTransport}
 	if options.Transport == protocol.Primary {
 		capabilities = []protocol.Capability{protocol.Control, protocol.RemoteToolIngress}
+	} else if options.Transport == protocol.Git {
+		capabilities = []protocol.Capability{protocol.GitTransport}
 	} else if options.Transport != protocol.Filesystem {
 		return errors.New("invalid transport")
 	}
@@ -165,6 +167,9 @@ func Serve(output io.Writer, input io.Reader, options Options) error {
 	}
 	readerTask := startFrameReaderTask(ownedInput)
 	defer readerTask.stop(writeTimeout)
+	if options.Transport == protocol.Git {
+		return serveGit(readerTask, writer)
+	}
 	if options.Transport == protocol.Filesystem {
 		return serveFilesystem(readerTask, writer, state, remotefs.Execute)
 	}

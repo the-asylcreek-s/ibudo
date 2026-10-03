@@ -103,12 +103,13 @@ extension ChangesPaneRuntimeModel {
     publishProjection(includeFileRail: true)
 
     let request = GitCapturedDiffRequest(
-      repoRoot: capturedRepoRoot,
+      repoRoot: capturedRepoRoot, repositoryID: capturedRepositoryID,
       requestID: refreshRequestID,
       documentID: "changes-document:\(paneContentID.rawValue)",
       generation: refreshGeneration,
       source: source
     )
+    let dependencies = dependencies.bindRefreshExecution?(nil, nil) ?? dependencies
     refreshTask = Task { @MainActor [weak self] in
       guard let self else { return }
       do {
@@ -150,6 +151,7 @@ extension ChangesPaneRuntimeModel {
           )
           return
         }
+        commentDocumentDependencies = dependencies
         recordCapturedUserRead(
           &userReadIntent,
           requestID: refreshRequestID,
@@ -217,7 +219,7 @@ extension ChangesPaneRuntimeModel {
         )
         presentationState = unavailable ? .unavailable : .failure
         publishProjection()
-        if !isUserRead, effectiveTrigger.recordsFailureActivity {
+        if !isUserRead, effectiveTrigger.recordsFailureActivity(for: capturedRepositoryID) {
           dependencies.recordAcquisitionFailure()
         }
       }
@@ -267,7 +269,7 @@ extension ChangesPaneRuntimeModel {
     request: GitCapturedDiffRequest
   ) -> Bool {
     owns(generation: request.generation, requestID: request.requestID)
-      && snapshot.repoRoot == capturedRepoRoot
+      && snapshot.repositoryID == capturedRepositoryID
       && snapshot.source == request.source
       && snapshot.requestID == request.requestID
       && snapshot.document.documentID == request.documentID
@@ -279,7 +281,7 @@ extension ChangesPaneRuntimeModel {
     _ snapshot: GitCapturedDiffSnapshot
   ) -> GitChangesDiffSnapshot {
     GitChangesDiffSnapshot(
-      repoRoot: snapshot.repoRoot,
+      repoRoot: snapshot.repoRoot, repositoryID: snapshot.repositoryID,
       sourceMode: context.diffMode.gitChangesSourceMode,
       requestID: snapshot.requestID,
       statusIdentity: GitChangesStatusIdentity(snapshot.requestID.rawValue),
@@ -298,6 +300,7 @@ extension ChangesPaneRuntimeModel {
     fileDiffTasks.values.forEach { $0.cancel() }
     fileDiffTasks.removeAll()
     currentDiffRequest = nil
+    currentDiffDependencies = nil
     pendingProjectionTask?.cancel()
     cancelPendingFileUpdateTasks()
   }

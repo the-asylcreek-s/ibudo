@@ -395,6 +395,7 @@ targets:
           - CommandRoutingLaunchBootstrapTests+Support.swift
           - CommandRoutingLaunchBootstrapTests+ViewMenu.swift
           - Commands/WorkspaceTabActionTests.swift
+          - ComposerRemoteCommentRuntimeTests.swift
           - ComposerSourceCommentRuntimeTests.swift
           - ComposerSourceCommentSummaryRuntimeTests.swift
           - ComposerSourceCommentRuntimeTestSupport.swift
@@ -434,6 +435,7 @@ targets:
           - RuntimeLaunchBootstrapChangesPaneTests.swift
           - RuntimeLaunchBootstrapChangesPaneTests+Diagnostics.swift
           - RuntimeLaunchBootstrapChangesPaneTests+Loading.swift
+          - RuntimeLaunchBootstrapChangesPaneTests+Polling.swift
           - RuntimeLaunchBootstrapChangesPaneTests+Recovery.swift
           - RuntimeLaunchBootstrapChangesPaneTests+SharedRefresh.swift
           - RuntimeLaunchBootstrapChangesPaneTests+StateSynchronization.swift
@@ -444,6 +446,9 @@ targets:
           - SSHSecretInsertionEvidenceRuntimeFixture.swift
           - FileWatchProductionSmokeTests.swift
           - GitRepositoryWatchProductionSmokeTests.swift
+          - GitRepositoryExecutionRuntimeTests.swift
+          - GitRepositoryExecutionRecoveryTests.swift
+          - GitRepositoryStatusRuntimeTests.swift
           - GitRefreshCoordinatorTests.swift
           - GitRefreshCoordinatorTests+QueuedBranch.swift
           - GitRefreshCoordinatorTests+WatchLifecycle.swift
@@ -489,6 +494,7 @@ targets:
           - GitPanelViewTests.swift
           - GitPanelRemotePickerStateTests.swift
           - GitPanelRemoteSyncHostedTests.swift
+          - GitPanelRepositoryPickerHostedTests.swift
           - GitPanelRemoteSyncTests.swift
           - SSHRemoteCapabilityRuntimeIntegrationTests.swift
           - GitPanelBranchPickerTests.swift
@@ -728,6 +734,7 @@ targets:
       - IbudoTests/FileTreePanelViewTests+Search.swift
       - IbudoTests/ChipSearchFieldTests.swift
       - IbudoTests/GitHubCreatePullRequestKeyboardTests.swift
+      - IbudoTests/ComposerRemoteCommentRuntimeTests.swift
       - IbudoTests/ComposerSourceCommentRuntimeTests.swift
       - IbudoTests/ComposerSourceCommentSummaryRuntimeTests.swift
       - IbudoTests/ComposerSourceCommentRuntimeTestSupport.swift
@@ -809,6 +816,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Diagnostics.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Loading.swift
+      - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Polling.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Recovery.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+SharedRefresh.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+StateSynchronization.swift
@@ -894,6 +902,9 @@ targets:
       - IbudoTests/DiffRendererChangesHostedWebKitTests.swift
       - IbudoTests/DiffRendererTreesWebKitTests.swift
       - IbudoTests/GitRepositoryWatchProductionSmokeTests.swift
+      - IbudoTests/GitRepositoryExecutionRuntimeTests.swift
+      - IbudoTests/GitRepositoryExecutionRecoveryTests.swift
+      - IbudoTests/GitRepositoryStatusRuntimeTests.swift
       - IbudoTests/GitRefreshCoordinatorTests.swift
       - IbudoTests/GitRefreshCoordinatorTests+QueuedBranch.swift
       - IbudoTests/GitRefreshCoordinatorTests+WatchLifecycle.swift
@@ -1047,6 +1058,7 @@ targets:
       - IbudoTests/ChangesPaneHostedAppTests.swift
       - IbudoTests/GitBranchInputHostedAppTests.swift
       - IbudoTests/GitPanelRemoteSyncHostedTests.swift
+      - IbudoTests/GitPanelRepositoryPickerHostedTests.swift
       - IbudoTests/GitBranchModalSessionHostedAppTests.swift
       - IbudoTests/GitBranchPickerDeferredPresentationHostedAppTests.swift
       - IbudoTests/GitBranchInputShutdownHostedAppTests.swift

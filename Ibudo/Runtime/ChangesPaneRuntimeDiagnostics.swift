@@ -3,6 +3,7 @@ import IbudoCore
 import IbudoServices
 
 enum ChangesPaneRuntimeDiagnosticPhase: String, Sendable, Equatable {
+  case fileDelivery = "file_delivery"
   case acquisition
   case sharedStatus = "shared_status"
   case parsingFallback = "parsing_fallback"
@@ -44,6 +45,7 @@ struct ChangesPaneRuntimeDiagnostic: Sendable, Equatable, CustomStringConvertibl
   let generation: Int
   let operationFamily: GitOperationFamily?
   let diagnosticCode: String?
+  let fileIdentity: String?
 
   init(
     phase: ChangesPaneRuntimeDiagnosticPhase,
@@ -55,7 +57,8 @@ struct ChangesPaneRuntimeDiagnostic: Sendable, Equatable, CustomStringConvertibl
     documentID: String?,
     generation: Int,
     operationFamily: GitOperationFamily? = nil,
-    diagnosticCode: String? = nil
+    diagnosticCode: String? = nil,
+    fileIdentity: String? = nil
   ) {
     self.phase = phase
     self.result = result
@@ -67,6 +70,7 @@ struct ChangesPaneRuntimeDiagnostic: Sendable, Equatable, CustomStringConvertibl
     self.generation = generation
     self.operationFamily = operationFamily
     self.diagnosticCode = diagnosticCode
+    self.fileIdentity = fileIdentity
   }
 
   var description: String {

@@ -7,6 +7,24 @@ struct SSHProfileEditingContractSwiftPMTests {
   private let timestamp = Date(timeIntervalSince1970: 1_700_000_000)
 
   @Test
+  func proxyCommandRequiresAcknowledgementWhenIntroducedOrChanged() throws {
+    let plain = try SSHProfileEditableDraft(displayName: "Coder", address: "workspace.coder")
+    let first = try SSHProfileEditableDraft(
+      displayName: "Coder", address: "workspace.coder", proxyCommand: "coder ssh --stdio %h")
+    let changed = try SSHProfileEditableDraft(
+      displayName: "Coder", address: "workspace.coder",
+      proxyCommand: "coder ssh --stdio --disable-autostart=true %h")
+    let revision = try SSHProfileRevision(1)
+    #expect(SSHCommandConfirmationSnapshotInput.create(draft: first).requiresAcknowledgement)
+    #expect(SSHCommandConfirmationSnapshotInput.update(
+      expectedRevision: revision, previous: plain, draft: first).requiresAcknowledgement)
+    #expect(SSHCommandConfirmationSnapshotInput.update(
+      expectedRevision: revision, previous: first, draft: changed).requiresAcknowledgement)
+    #expect(!SSHCommandConfirmationSnapshotInput.update(
+      expectedRevision: revision, previous: first, draft: first).requiresAcknowledgement)
+  }
+
+  @Test
   func launchAttemptRecencyIsBackwardCompatibleAndFinite() throws {
     let legacy = """
       {

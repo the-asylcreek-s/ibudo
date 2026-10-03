@@ -142,6 +142,7 @@ public struct GitRemoteSyncAuthority: Sendable, Codable, Equatable {
 
 public enum GitRemoteSyncCommandStartDisposition: String, Sendable, Codable, Equatable, Hashable {
   case notStarted = "not_started"
+  case possiblyDispatched = "possibly_dispatched"
   case started
 }
 
