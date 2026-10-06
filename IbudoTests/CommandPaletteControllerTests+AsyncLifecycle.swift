@@ -94,23 +94,80 @@ extension CommandPaletteControllerTests {
     XCTAssertTrue(controller.isOpen)
   }
 
-  func testEmptyQueryRemainsSynchronousWhenAsyncSearchIsConfigured() async {
+  func testEmptyOpenYieldsToFieldTaskAndTypingSupersedesPendingOpen() async {
     let search = PendingCommandPaletteLifecycleSearch()
-    let initial = Self.row(actionID: "test.initial")
+    var synchronousCalls = 0
     let controller = CommandPaletteController(
-      searchRows: { _ in [RootSearchSection(title: "Results", rows: [initial])] },
+      searchRows: { _ in synchronousCalls += 1; return [] },
       searchRowsAsync: { query, trigger in
         await search.sections(for: query.rawValue, trigger: trigger)
       },
       dispatch: { request, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) },
       recordUsage: { _ in }
     )
-
     controller.open(context: ActionContextSnapshot())
+    XCTAssertTrue(controller.isOpen)
+    XCTAssertTrue(controller.hasPendingSearch)
+    XCTAssertTrue(controller.flatRows.isEmpty)
+    XCTAssertEqual(synchronousCalls, 0)
+    let openStarted = await search.waitUntilRequested("", count: 1)
+    XCTAssertTrue(openStarted)
+    let triggers = await search.triggers(for: "")
+    XCTAssertEqual(triggers, [.open])
 
-    XCTAssertEqual(controller.selectedRow?.id, initial.id)
-    let requestCount = await search.requestCount
-    XCTAssertEqual(requestCount, 0)
+    let fieldTask = Task { @MainActor in controller.updateQuery("typed") }
+    await fieldTask.value
+    XCTAssertEqual(controller.query, "typed")
+    let inputStarted = await search.waitUntilRequested("typed", count: 1)
+    XCTAssertTrue(inputStarted)
+    await search.resolveNext("", rows: [Self.row(actionID: "test.stale")])
+    await search.resolveNext("typed", rows: [Self.row(actionID: "test.current")])
+    await controller.waitForPendingSearchForTesting()
+    XCTAssertEqual(controller.selectedRow?.id, Self.row(actionID: "test.current").id)
+    XCTAssertEqual(synchronousCalls, 0)
+  }
+
+  func testEmptyOpenQueuedReturnSurvivesSourceRefresh() async {
+    let search = PendingCommandPaletteLifecycleSearch()
+    var dispatched: ActionID?
+    let controller = asyncLifecycleController(search: search) { dispatched = $0.id }
+    controller.open(context: ActionContextSnapshot())
+    let started = await search.waitUntilRequested("", count: 1)
+    XCTAssertTrue(started)
+    controller.runSelected()
+    controller.refreshResultsIfOpen()
+    let refreshed = await search.waitUntilRequested("", count: 2)
+    XCTAssertTrue(refreshed)
+    await search.resolveNext("", rows: [Self.row(actionID: "test.stale")])
+    await search.resolveNext("", rows: [Self.row(actionID: "test.current")])
+    await controller.waitForPendingSearchForTesting()
+    XCTAssertEqual(dispatched, "test.current")
+    XCTAssertFalse(controller.isOpen)
+  }
+
+  func testEmptyOpenCannotPublishAfterCloseReopenAndContextChange() async {
+    let search = PendingCommandPaletteLifecycleSearch()
+    var dispatched: ActionID?
+    let controller = asyncLifecycleController(search: search) { dispatched = $0.id }
+    controller.open(context: ActionContextSnapshot(focusedWindowID: "old"))
+    let started = await search.waitUntilRequested("", count: 1)
+    XCTAssertTrue(started)
+    controller.runSelected()
+    controller.close()
+    controller.open(context: ActionContextSnapshot(focusedWindowID: "old"))
+    let reopened = await search.waitUntilRequested("", count: 2)
+    XCTAssertTrue(reopened)
+    controller.runSelected()
+    controller.refreshResultsIfOpen(replacingContext: ActionContextSnapshot(focusedWindowID: "new"))
+    let replaced = await search.waitUntilRequested("", count: 3)
+    XCTAssertTrue(replaced)
+    await search.resolveNext("", rows: [Self.row(actionID: "test.closed")])
+    await search.resolveNext("", rows: [Self.row(actionID: "test.replaced")])
+    await search.resolveNext("", rows: [Self.row(actionID: "test.current")])
+    await controller.waitForPendingSearchForTesting()
+    XCTAssertEqual(controller.selectedRow?.id, Self.row(actionID: "test.current").id)
+    XCTAssertNil(dispatched)
+    XCTAssertEqual(controller.openedContext?.focusedWindowID, "new")
   }
 
   private func asyncLifecycleController(

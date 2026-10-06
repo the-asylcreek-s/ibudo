@@ -283,6 +283,7 @@ public final class CommandPaletteController {
     query = ""
     selectedIndex = 0
     feedback = nil
+    results = RootSearchResult(sections: [])
     refresh(trigger: .open)
   }
 

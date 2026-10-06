@@ -744,6 +744,7 @@ extension RuntimeLaunchBootstrapTests {
     await fulfillment(of: [loadCompleted], timeout: 10)
     await runtime.waitForPendingCommandUsageLoad()
 
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertEqual(runtime.commandPaletteController.results.sections.first?.title, "Recent")
     XCTAssertEqual(
       runtime.commandPaletteController.results.sections.first?.rows.first?.actionID,
@@ -783,6 +784,7 @@ extension RuntimeLaunchBootstrapTests {
 
     runtime.commandPaletteController.open(context: ActionContextSnapshot())
 
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertEqual(runtime.commandPaletteController.results.sections.first?.title, "Recent")
     XCTAssertEqual(
       runtime.commandPaletteController.results.sections.first?.rows.first?.actionID,

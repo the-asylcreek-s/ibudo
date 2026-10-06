@@ -342,7 +342,28 @@ public struct GitBranchRowPolicy: Sendable, Equatable {
     case .remoteTracking:
       remotePolicy(
         for: branch,
-        branches: branches,
+        derivedState: GitBranchPolicy.derivedLocalState(for: branch, among: branches),
+        localBranch: { ref in branches.first { $0.kind == .local && $0.fullRefName == ref } },
+        status: status,
+        repositoryID: repositoryID
+      )
+    }
+  }
+
+  public static func policy(
+    for branch: GitBranchEntry,
+    index: GitBranchPolicyIndex,
+    status: GitBranchSnapshot,
+    repositoryID: GitRepositoryID
+  ) -> Self {
+    switch branch.kind {
+    case .local:
+      localPolicy(for: branch, status: status, repositoryID: repositoryID)
+    case .remoteTracking:
+      remotePolicy(
+        for: branch,
+        derivedState: index.derivedLocalState(for: branch),
+        localBranch: { index.localBranch(fullRefName: $0) },
         status: status,
         repositoryID: repositoryID
       )
@@ -395,7 +416,8 @@ public struct GitBranchRowPolicy: Sendable, Equatable {
 
   private static func remotePolicy(
     for branch: GitBranchEntry,
-    branches: [GitBranchEntry],
+    derivedState: GitDerivedLocalBranchState,
+    localBranch: (String) -> GitBranchEntry?,
     status: GitBranchSnapshot,
     repositoryID: GitRepositoryID
   ) -> Self {
@@ -406,7 +428,7 @@ public struct GitBranchRowPolicy: Sendable, Equatable {
         proposedLocalName: branch.localName
       )
     )
-    switch GitBranchPolicy.derivedLocalState(for: branch, among: branches) {
+    switch derivedState {
     case .free:
       return Self(
         availability: .available,
@@ -421,9 +443,7 @@ public struct GitBranchRowPolicy: Sendable, Equatable {
       )
     case .sameUpstream(let localFullRefName):
       guard
-        let local = branches.first(where: {
-          $0.kind == .local && $0.fullRefName == localFullRefName
-        })
+        let local = localBranch(localFullRefName)
       else {
         return Self(
           availability: .unavailable,

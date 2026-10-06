@@ -63,9 +63,7 @@ extension CommandPaletteController {
 
   func refresh(trigger: CommandPaletteSearchTrigger) {
     let query = RootSearchQuery(query)
-    guard let searchRowsAsync = searchState.searchRowsAsync,
-      !query.rawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    else {
+    guard let searchRowsAsync = searchState.searchRowsAsync else {
       cancelPendingSearch()
       searchState.generation += 1
       searchState.acceptedGeneration = searchState.generation
@@ -91,6 +89,7 @@ extension CommandPaletteController {
       searchState.pendingPrimaryActivation = nil
     }
     searchState.task = Task { @MainActor [weak self] in
+      guard !Task.isCancelled else { return }
       let sections = await searchRowsAsync(query, trigger)
       guard let self else {
         return

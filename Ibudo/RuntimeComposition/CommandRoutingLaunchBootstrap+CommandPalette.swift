@@ -224,7 +224,7 @@ extension CommandRoutingLaunchBootstrap {
     let trace: CommandPaletteTraceDependencies
     let actionSource: ActionRootSearchSource
     let tmuxSource: TmuxRootSearchSource
-    let searchEngine: RootSearchEngine
+    let branchCache = CommandPaletteGitBranchCache()
 
     init(
       inputs: CommandPaletteControllerInputs,
@@ -243,12 +243,11 @@ extension CommandRoutingLaunchBootstrap {
         }
       )
       tmuxSource = TmuxRootSearchSource()
-      searchEngine = RootSearchEngine()
     }
 
     func makeController() -> CommandPaletteController {
       CommandPaletteController(
-        searchRows: searchRows,
+        searchRows: { _ in [] },
         searchRowsAsync: searchRowsAsync,
         dispatchWithConfirmation: dispatchWithConfirmation,
         needsDispatchContextPreflight: { request, context in
@@ -326,36 +325,13 @@ extension CommandRoutingLaunchBootstrap {
       )
     }
 
-    private func searchRows(_ query: RootSearchQuery) -> [RootSearchSection] {
-      let span = trace.runtimeTraceRecorder.startSpan(
-        name: query.rawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-          ? "palette.search.initial"
-          : "palette.search.preliminary",
-        category: .action,
-        attributes: ["query.length": .number(Double(query.rawValue.count))]
-      )
-      let capturedContext = refreshedRemoteToolSearchContext(
-        inputs.controllerReference.controller?.openedContext ?? ActionContextSnapshot())
-      let context = rootSearchContext(capturedContext)
-      inputs.usageScoreCache.warmIfNeeded()
-      let rows = nonFileRows(capturedContext: capturedContext, searchContext: context)
-      let sections = searchEngine.search(
-        query,
-        rows: rows,
-        usage: inputs.usageScoreCache.scores,
-        context: context,
-        limit: 50
-      ).sections
-      finishSearchSpan(span, sections: sections)
-      return sections
-    }
-
     private func searchRowsAsync(
       _ query: RootSearchQuery,
       trigger: CommandPaletteSearchTrigger
     ) async -> [RootSearchSection] {
+      guard !Task.isCancelled else { return [] }
       let span = trace.runtimeTraceRecorder.startSpan(
-        name: "palette.search",
+        name: query.normalized.isEmpty ? "palette.search.initial" : "palette.search",
         category: .action,
         attributes: [
           "query.length": .number(Double(query.rawValue.count)),
@@ -368,30 +344,52 @@ extension CommandRoutingLaunchBootstrap {
         inputs.controllerReference.controller?.openedContext ?? ActionContextSnapshot())
       let context = rootSearchContext(capturedContext)
       inputs.usageScoreCache.warmIfNeeded()
-      let nonFileRows = nonFileRows(capturedContext: capturedContext, searchContext: context)
+      let nonFileRows = nonFileRows(searchContext: context)
+      let githubRows = githubRows(capturedContext: capturedContext, searchContext: context)
+      let branchInput = CommandPaletteGitBranchInput.capture(
+        runtime: inputs.runtimeReference.runtime, context: capturedContext)
       let fileSnapshot = capturedContext.workspaceTab.flatMap {
         inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: $0.id)
       }
       let snapshotMilliseconds = milliseconds(from: snapshotStart, to: clock.now)
 
       do {
+        try Task.checkCancellation()
+        let preparationCount = branchCache.preparationCount
+        let branchPreparationStart = clock.now
+        let branchSnapshot = try await branchCache.snapshot(for: branchInput)
+        let branchPreparationMilliseconds = milliseconds(from: branchPreparationStart, to: clock.now)
         let evaluation = try await CommandPaletteRootSearchEvaluator().evaluate(
           CommandPaletteRootSearchSnapshot(
             query: query,
             context: context,
-            nonFileRows: nonFileRows,
+            nonFileRows: nonFileRows + (branchSnapshot?.candidates ?? []) + githubRows,
             usage: inputs.usageScoreCache.scores,
             fileRoot: fileSnapshot?.root,
             fileRecords: fileSnapshot?.records ?? []
           ))
+        try Task.checkCancellation()
+        guard branchInput == CommandPaletteGitBranchInput.capture(
+          runtime: inputs.runtimeReference.runtime, context: capturedContext)
+        else { throw CancellationError() }
+        let materializeStart = clock.now
+        let sections = CommandPaletteGitBranchCache.materialize(
+          evaluation.sections, snapshot: branchSnapshot, context: capturedContext,
+          availability: { request, context in
+            trace.commandRoutingRuntime.dispatcher.availability(request, context: context)
+          })
         finishSearchSpan(
           span,
-          sections: evaluation.sections,
+          sections: sections,
           result: "evaluated",
           snapshotMilliseconds: snapshotMilliseconds,
-          evaluation: evaluation
+          evaluation: evaluation,
+          branchCacheHit: branchCache.preparationCount == preparationCount,
+          branchCandidateCount: branchSnapshot?.candidates.count ?? 0,
+          branchPreparationMilliseconds: branchPreparationMilliseconds,
+          branchMaterializeMilliseconds: milliseconds(from: materializeStart, to: clock.now)
         )
-        return evaluation.sections
+        return sections
       } catch is CancellationError {
         finishSearchSpan(
           span,
@@ -425,7 +423,6 @@ extension CommandRoutingLaunchBootstrap {
     }
 
     private func nonFileRows(
-      capturedContext: ActionContextSnapshot,
       searchContext: RootSearchContext
     ) -> [RootSearchRow] {
       actionSource.rows(context: searchContext)
@@ -434,8 +431,6 @@ extension CommandRoutingLaunchBootstrap {
         + SnippetRootSearchSource(snippets: snippets()).rows(context: searchContext)
         + SSHProfileRootSearchSource(profiles: inputs.sshProfilesProvider()).rows(
           context: searchContext)
-        + branchRows(capturedContext: capturedContext, searchContext: searchContext)
-        + githubRows(capturedContext: capturedContext, searchContext: searchContext)
     }
 
     private func rootSearchContext(_ capturedContext: ActionContextSnapshot) -> RootSearchContext {
@@ -451,35 +446,6 @@ extension CommandRoutingLaunchBootstrap {
 
     private func snippets() -> [Snippet] {
       inputs.snippetsProvider()
-    }
-
-    private func branchRows(
-      capturedContext: ActionContextSnapshot,
-      searchContext: RootSearchContext
-    ) -> [RootSearchRow] {
-      guard let runtime = inputs.runtimeReference.runtime,
-        let model = runtime.gitFocusedRepoRuntimeStore.currentActionModel(
-          context: capturedContext
-        ),
-        let resolved = model.state.resolvedContext,
-        let repositoryModel = model.repositoryModel,
-        repositoryModel.repoRoot == resolved.repoRoot,
-        repositoryModel.branchRefresh.hasSuccessfulValue
-      else {
-        return []
-      }
-      let snapshot = repositoryModel.currentSnapshot
-      return GitBranchRootSearchSource(
-        repositoryID: resolved.repositoryID,
-        branches: snapshot.branches,
-        status: snapshot.branch,
-        availability: { request, context in
-          trace.commandRoutingRuntime.dispatcher.availability(
-            request,
-            context: context
-          )
-        }
-      ).rows(context: searchContext)
     }
 
     private func githubRows(
@@ -501,32 +467,26 @@ extension CommandRoutingLaunchBootstrap {
 
     private func finishSearchSpan(
       _ span: RuntimeTraceSpan,
-      sections: [RootSearchSection]
-    ) {
-      let rowCount = sections.reduce(0) { count, section in
-        count + section.rows.count
-      }
-      span.finish(
-        status: .succeeded,
-        attributes: [
-          "palette.section_count": .number(Double(sections.count)),
-          "palette.row_count": .number(Double(rowCount)),
-        ]
-      )
-    }
-
-    private func finishSearchSpan(
-      _ span: RuntimeTraceSpan,
       sections: [RootSearchSection],
       result: String,
       snapshotMilliseconds: Double,
-      evaluation: CommandPaletteRootSearchEvaluation?
+      evaluation: CommandPaletteRootSearchEvaluation?,
+      branchCacheHit: Bool = false,
+      branchCandidateCount: Int = 0,
+      branchPreparationMilliseconds: Double = 0,
+      branchMaterializeMilliseconds: Double = 0
     ) {
       let rowCount = sections.reduce(0) { $0 + $1.rows.count }
       span.finish(
         status: result == "failed" ? .failed : .succeeded,
         attributes: [
           "search.result": .string(result),
+          "search.branch_cache_hit": .bool(branchCacheHit),
+          "search.branch_candidate_count": .number(Double(branchCandidateCount)),
+          "search.branch_prepare_ms": .number(branchPreparationMilliseconds),
+          "search.branch_materialized_count": .number(Double(
+            sections.flatMap(\.rows).filter { $0.kind == .gitBranch }.count)),
+          "search.branch_materialize_ms": .number(branchMaterializeMilliseconds),
           "search.snapshot_ms": .number(snapshotMilliseconds),
           "search.file_ms": .number(evaluation?.fileMilliseconds ?? 0),
           "search.rank_ms": .number(evaluation?.rankMilliseconds ?? 0),

@@ -266,6 +266,7 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
       ActionRequest(id: "command_palette.open"),
       context: ActionContextSnapshot(focusedWindowID: "window-1")
     )
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.updateQuery("copy")
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.runSelected()
@@ -278,10 +279,12 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
       named: "palette.search.initial"
     )
     let initialAttributes = try XCTUnwrap(initialSearch["attributes"] as? [String: Any])
-    XCTAssertEqual(
-      Set(initialAttributes.keys),
-      ["query.length", "palette.section_count", "palette.row_count"]
-    )
+    XCTAssertTrue(
+      ["open", "source_refresh"].contains(initialAttributes["search.trigger"] as? String ?? ""))
+    XCTAssertTrue(
+      ["evaluated", "cancelled"].contains(initialAttributes["search.result"] as? String ?? ""))
+    XCTAssertNotNil(initialAttributes["search.snapshot_ms"] as? Double)
+    XCTAssertNotNil(initialAttributes["search.rank_ms"] as? Double)
     let search = try Self.parseTraceObject(from: lines.lines, named: "palette.search")
     let searchAttributes = try XCTUnwrap(search["attributes"] as? [String: Any])
     XCTAssertEqual(
@@ -295,6 +298,11 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
         "search.rank_ms",
         "search.file_record_count",
         "search.result_count",
+        "search.branch_cache_hit",
+        "search.branch_candidate_count",
+        "search.branch_prepare_ms",
+        "search.branch_materialized_count",
+        "search.branch_materialize_ms",
       ]
     )
     XCTAssertEqual(searchAttributes["query.length"] as? Double, 4)

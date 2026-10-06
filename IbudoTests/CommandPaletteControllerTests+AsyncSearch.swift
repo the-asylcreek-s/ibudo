@@ -68,6 +68,10 @@ extension CommandPaletteControllerTests {
     )
 
     controller.open(context: ActionContextSnapshot())
+    let openStarted = await search.waitUntilRequested("")
+    XCTAssertTrue(openStarted)
+    await search.resolve("", rows: [initial])
+    await controller.waitForPendingSearchForTesting()
     controller.updateQuery("first")
 
     XCTAssertEqual(controller.query, "first")
