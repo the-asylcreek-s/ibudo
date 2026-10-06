@@ -284,6 +284,110 @@ final class CommandPaletteOverlayTests: XCTestCase {
     XCTAssertNil(controller.actionListRenderModel)
   }
 
+  func testInitialFocusAcceptsContainingWindowAfterPreviousResponderResigns() {
+    let (window, field) = makeRealFocusWindow()
+    let previousResponder = NSTextView(frame: window.frame)
+    window.contentView?.addSubview(previousResponder)
+    XCTAssertTrue(window.makeFirstResponder(previousResponder))
+    XCTAssertTrue(window.firstResponder === previousResponder)
+
+    field.requestInitialFocus()
+    XCTAssertTrue(window.makeFirstResponder(nil))
+    XCTAssertTrue(window.firstResponder === window)
+    drainQueuedFocus()
+
+    XCTAssertNotNil(field.currentEditor())
+    XCTAssertTrue(window.firstResponder === field.currentEditor())
+  }
+
+  func testExplicitParentFocusAcceptsWindowAfterChildEditorDetaches() {
+    let (window, field) = makeRealFocusWindow()
+    field.requestInitialFocus()
+    drainQueuedFocus()
+    XCTAssertNotNil(field.currentEditor())
+    XCTAssertTrue(window.firstResponder === field.currentEditor())
+
+    let child = CommandPaletteNSTextField(frame: field.frame)
+    window.contentView?.addSubview(child)
+    XCTAssertTrue(window.makeFirstResponder(child))
+    XCTAssertNotNil(child.currentEditor())
+    XCTAssertTrue(window.firstResponder === child.currentEditor())
+    field.requestFocus()
+    child.removeFromSuperview()
+    XCTAssertTrue(window.firstResponder === window)
+    drainQueuedFocus()
+
+    XCTAssertNotNil(field.currentEditor())
+    XCTAssertTrue(window.firstResponder === field.currentEditor())
+  }
+
+  func testQueuedFocusPreservesNewOwnerOfSharedFieldEditor() throws {
+    let (window, field) = makeRealFocusWindow()
+    let previousControl = NSTextField(frame: field.frame)
+    let chosenControl = NSTextField(frame: field.frame)
+    window.contentView?.addSubview(previousControl)
+    window.contentView?.addSubview(chosenControl)
+    XCTAssertTrue(window.makeFirstResponder(previousControl))
+    let editor = try XCTUnwrap(previousControl.currentEditor() as? NSTextView)
+    XCTAssertTrue(editor.delegate === previousControl)
+
+    field.requestFocus()
+    XCTAssertTrue(window.makeFirstResponder(chosenControl))
+    XCTAssertTrue(window.firstResponder === editor)
+    XCTAssertTrue(editor.delegate === chosenControl)
+    drainQueuedFocus()
+
+    XCTAssertTrue(window.firstResponder === editor)
+    XCTAssertTrue(editor.delegate === chosenControl)
+    XCTAssertNil(field.currentEditor())
+  }
+
+  func testQueuedFocusCannotFollowFieldToAnotherWindow() {
+    let (window, field) = makeRealFocusWindow()
+    let (otherWindow, _) = makeRealFocusWindow()
+    field.requestFocus()
+    field.removeFromSuperview()
+    otherWindow.contentView?.addSubview(field)
+    XCTAssertTrue(otherWindow.firstResponder === otherWindow)
+    drainQueuedFocus()
+
+    XCTAssertTrue(field.window === otherWindow)
+    XCTAssertTrue(otherWindow.firstResponder === otherWindow)
+    XCTAssertNil(field.currentEditor())
+    withExtendedLifetime(window) {}
+  }
+
+  func testWindowHandoffDoesNotReviveInactiveRequest() {
+    let (window, field) = makeRealFocusWindow()
+    let previousResponder = NSTextView(frame: window.frame)
+    window.contentView?.addSubview(previousResponder)
+    XCTAssertTrue(window.makeFirstResponder(previousResponder))
+    field.requestInitialFocus()
+    XCTAssertTrue(window.makeFirstResponder(nil))
+    field.isFocusActive = false
+    field.isFocusActive = true
+    drainQueuedFocus()
+
+    XCTAssertTrue(window.firstResponder === window)
+    XCTAssertNil(field.currentEditor())
+  }
+
+  private func makeRealFocusWindow() -> (NSWindow, CommandPaletteNSTextField) {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 200, height: 44),
+      styleMask: [], backing: .buffered, defer: false)
+    window.contentView = NSView(frame: window.frame)
+    let field = CommandPaletteNSTextField(frame: window.frame)
+    window.contentView?.addSubview(field)
+    return (window, field)
+  }
+
+  private func drainQueuedFocus() {
+    var drained = false
+    DispatchQueue.main.async { drained = true }
+    XCTAssertTrue(waitUntil { drained })
+  }
+
   func testSearchFieldRetriesInitialFocusUntilAccepted() {
     let window = TrackingWindow(
       contentRect: NSRect(x: 0, y: 0, width: 200, height: 44),
@@ -383,10 +487,22 @@ final class CommandPaletteOverlayTests: XCTestCase {
     let field = CommandPaletteNSTextField()
     window.contentView = NSView(frame: window.frame)
     window.contentView?.addSubview(field)
+    var records: [(String, [String: RuntimeTraceAttributeValue])] = []
+    let previousRecorder = CommandPaletteFocusDiagnostics.recordLifecycle
+    CommandPaletteFocusDiagnostics.recordLifecycle = { records.append(($0, $1)) }
+    defer { CommandPaletteFocusDiagnostics.recordLifecycle = previousRecorder }
     field.requestFocus()
     _ = window.makeFirstResponder(NSTextField())
     RunLoop.main.run(until: Date().addingTimeInterval(0.01))
     XCTAssertEqual(window.firstResponderRequests, 1)
+    let scheduled = records.first { $0.0 == "scheduled" }?.1
+    let rejected = records.first { $0.0 == "execution_rejected" }?.1
+    XCTAssertNotNil(scheduled)
+    XCTAssertEqual(rejected?["focus.rejection"], .string("responder_changed"))
+    XCTAssertEqual(rejected?["focus.field.id"], scheduled?["focus.field.id"])
+    XCTAssertEqual(rejected?["focus.expected.responder_identity"], scheduled?["focus.current.responder_identity"])
+    XCTAssertNotEqual(rejected?["focus.current.responder_identity"], rejected?["focus.expected.responder_identity"])
+    XCTAssertNotNil(rejected?["focus.queued_ms"])
   }
 
   func testDetachedRequestDoesNotReplaceResponderChosenAfterAttachment() {
