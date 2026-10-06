@@ -12,32 +12,31 @@ struct CommandPaletteSourceIdentity: Hashable {
 @MainActor
 final class CommandPaletteSearchSources {
   private(set) var generation = 0
-  private var query: String?
   private var context: ActionContextSnapshot?
   private var identity: CommandPaletteSourceIdentity?
   var branches: GitBranchSearchSnapshot?
   var files: [RootSearchRow] = []
   var publishedSlowRows: [RootSearchRow] = []
 
-  func retainedRows(
-    query: RootSearchQuery, context: ActionContextSnapshot, identity: CommandPaletteSourceIdentity
+  // The caller re-filters this bounded cache for every new query.
+  func retainedCandidates(
+    context: ActionContextSnapshot, identity: CommandPaletteSourceIdentity
   ) -> [RootSearchRow] {
-    guard self.query == query.normalized, self.context == context, self.identity == identity else {
+    guard self.context == context, self.identity == identity else {
       return []
     }
     return publishedSlowRows
   }
 
   func begin(
-    query: RootSearchQuery, context: ActionContextSnapshot, identity: CommandPaletteSourceIdentity
+    context: ActionContextSnapshot, identity: CommandPaletteSourceIdentity
   ) -> Int {
     generation += 1
-    if self.query != query.normalized || self.context != context || self.identity != identity {
+    if self.context != context || self.identity != identity {
       branches = nil
       files = []
       publishedSlowRows = []
     }
-    self.query = query.normalized
     self.context = context
     self.identity = identity
     return generation

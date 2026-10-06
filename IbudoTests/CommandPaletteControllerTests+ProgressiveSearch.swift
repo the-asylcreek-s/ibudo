@@ -5,6 +5,36 @@ import XCTest
 
 @MainActor
 extension CommandPaletteControllerTests {
+  func testNonemptyQueryKeepsResultsHeaderUntilAllSourcesFinishEmpty() async {
+    let search = ProgressivePaletteTestSearch()
+    let controller = CommandPaletteController(
+      searchRows: { _ in [] }, searchRowsAsync: search.run,
+      dispatch: { request, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) },
+      recordUsage: { _ in })
+    controller.open(context: ActionContextSnapshot())
+    XCTAssertTrue(controller.results.sections.isEmpty)
+    controller.updateQuery("unmatched")
+    XCTAssertEqual(controller.results.sections.map(\.title), ["Results"])
+    let started = await search.waitForRequests(1)
+    XCTAssertTrue(started)
+    XCTAssertTrue(search.requests[0].publish([], "files"))
+    XCTAssertEqual(controller.results.sections.map(\.title), ["Results"])
+    XCTAssertTrue(controller.flatRows.isEmpty)
+    controller.updateQuery("still unmatched")
+    let replacementStarted = await search.waitForRequests(2)
+    XCTAssertTrue(replacementStarted)
+    search.finish(0)
+    await Task.yield()
+    XCTAssertEqual(controller.results.sections.map(\.title), ["Results"])
+    XCTAssertFalse(search.requests[0].publish([], "git"))
+    XCTAssertTrue(search.requests[1].publish([], "git"))
+    XCTAssertEqual(controller.results.sections.map(\.title), ["Results"])
+    search.finishAll()
+    await controller.waitForPendingSearchForTesting()
+    XCTAssertTrue(controller.results.sections.isEmpty)
+    XCTAssertFalse(controller.hasPendingSearch)
+  }
+
   func testClearingQueryRestoresReadyRowsBeforeEnrichmentAndClickDispatches() async {
     let search = ProgressivePaletteTestSearch()
     let recent = Self.row(actionID: "test.recent")
@@ -81,8 +111,11 @@ extension CommandPaletteControllerTests {
     var dispatched: ActionID?
     let controller = progressiveController(search: search, rows: []) { dispatched = $0 }
     controller.open(context: ActionContextSnapshot())
+    controller.updateQuery("file")
     let started = await search.waitForRequests(1)
     XCTAssertTrue(started)
+    XCTAssertTrue(search.requests[0].publish([], "git"))
+    XCTAssertEqual(controller.results.sections.map(\.title), ["Results"])
     controller.runSelected()
     XCTAssertNil(dispatched)
     XCTAssertTrue(search.publish(0, rows: [row], phase: "files"))

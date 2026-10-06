@@ -22,8 +22,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     let captured = refreshedRemoteToolSearchContext(
       inputs.controllerReference.controller?.openedContext ?? ActionContextSnapshot())
     let context = rootSearchContext(captured)
-    let retained = searchSources.retainedRows(
-      query: query, context: captured, identity: sourceIdentity())
+    let retained = searchSources.retainedCandidates(
+      context: captured, identity: sourceIdentity())
     let sections = RootSearchEngine().search(
       query,
       rows: nonFileRows(searchContext: context)
@@ -72,7 +72,7 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       inputs.controllerReference.controller?.openedContext ?? ActionContextSnapshot())
     let context = rootSearchContext(captured)
     let identity = sourceIdentity()
-    let generation = searchSources.begin(query: query, context: captured, identity: identity)
+    let generation = searchSources.begin(context: captured, identity: identity)
     let ready = nonFileRows(searchContext: context)
     let github = githubRows(capturedContext: captured, searchContext: context)
     let usage = inputs.usageScoreCache.scores

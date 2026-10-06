@@ -106,7 +106,9 @@ extension CommandPaletteController {
     let start = clock.now
     // The provider includes retained enrichment; the controller never merges prior-query rows.
     let ready = searchRows(query)
-    publishSearchSections(ready, preservingSelection: retaining)
+    publishSearchSections(
+      ready, preservingSelection: retaining,
+      pending: searchState.searchRowsAsync != nil && !query.normalized.isEmpty)
     searchState.trace(trigger, "ready", "published", flatRows.count, searchMilliseconds(start))
     if searchState.pendingPrimaryActivation, selectedRow != nil {
       searchState.pendingPrimaryActivation = false
@@ -131,7 +133,8 @@ extension CommandPaletteController {
             searchMilliseconds(start))
           return false
         }
-        publishSearchSections(sections, preservingSelection: true)
+        publishSearchSections(
+          sections, preservingSelection: true, pending: !query.normalized.isEmpty)
         searchState.trace(trigger, phase, "published", flatRows.count, searchMilliseconds(start))
         if searchState.pendingPrimaryActivation, selectedRow != nil {
           searchState.pendingPrimaryActivation = false
@@ -141,13 +144,16 @@ extension CommandPaletteController {
       }
       guard let self, searchState.generation == generation else { return }
       searchState.task = nil
+      if !query.normalized.isEmpty, flatRows.isEmpty {
+        publishSearchSections([], preservingSelection: true)
+      }
       searchState.pendingPrimaryActivation = false
       searchState.trace(trigger, "complete", "completed", flatRows.count, searchMilliseconds(start))
     }
   }
 
   private func publishSearchSections(
-    _ sections: [RootSearchSection], preservingSelection: Bool
+    _ sections: [RootSearchSection], preservingSelection: Bool, pending: Bool = false
   ) {
     let previousID = preservingSelection && searchState.hasUserSelection ? selectedRow?.id : nil
     let rows = sections.flatMap(\.rows)
@@ -155,7 +161,9 @@ extension CommandPaletteController {
     let retainedIndex = previousID.flatMap { id in rows.firstIndex { $0.id == id } }
     if previousID != nil && retainedIndex == nil { searchState.hasUserSelection = false }
     selectedIndex = retainedIndex ?? 0
-    results = RootSearchResult(sections: sections)
+    results = RootSearchResult(
+      sections: pending && sections.isEmpty
+        ? [RootSearchSection(title: "Results", rows: [])] : sections)
   }
 
   private func searchMilliseconds(_ start: ContinuousClock.Instant) -> Double {
