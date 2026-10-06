@@ -13,6 +13,7 @@ struct AppShellView: View {
   private let removeAllComposerSourceComments: (WorkspaceTabID) -> Void
   private let dispatchComposerAction: (ActionRequest) -> ActionDispatchResult
   private let recordComposerFocusTrace: ComposerFocusTraceRecorder
+  private let leaderKeyIsPending: () -> Bool
   private let currentActionContext: () -> ActionContextSnapshot
   private let currentBonsplitSurface: () -> BonsplitWorkspaceTabSurface?
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
@@ -93,6 +94,7 @@ struct AppShellView: View {
     }
     self.recordComposerFocusTrace = { _, _ in }
     self.currentActionContext = { ActionContextSnapshot() }
+    self.leaderKeyIsPending = { false }
     self.currentBonsplitSurface = { nil }
     self.workspaceTabStripModel = { .placeholder }
     self.rightSidebarState = { RightSidebarPresentationState() }
@@ -184,6 +186,7 @@ struct AppShellView: View {
 
   init(
     currentActionContext: @escaping () -> ActionContextSnapshot,
+    leaderKeyIsPending: @escaping () -> Bool = { false },
     composerProjection: @escaping () -> WorkspaceTabComposerProjection? = { nil },
     updateComposerDraft: @escaping (String) -> Void = { _ in },
     removeComposerSourceComment: @escaping (WorkspaceTabID, ComposerSourceCommentID) -> Void = {
@@ -321,6 +324,7 @@ struct AppShellView: View {
     commandPaletteController: CommandPaletteController? = nil
   ) {
     self.currentActionContext = currentActionContext
+    self.leaderKeyIsPending = leaderKeyIsPending
     self.composerProjection = composerProjection
     self.updateComposerDraft = updateComposerDraft
     self.removeComposerSourceComment = removeComposerSourceComment
@@ -510,7 +514,8 @@ struct AppShellView: View {
       StatusBarView(
         modes: sidebarModes,
         activeMode: statusBarActiveMode,
-        selectMode: selectSidebarMode
+        selectMode: selectSidebarMode,
+        leaderKeyIsPending: leaderKeyIsPending
       )
       .frame(height: AppChromeStyle.statusBarHeight)
     }

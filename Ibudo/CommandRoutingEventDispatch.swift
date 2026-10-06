@@ -4,6 +4,7 @@ import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
+import Observation
 
 @MainActor
 protocol CommandRoutingLeaderTimeoutHandle: AnyObject, Sendable {
@@ -17,12 +18,19 @@ protocol CommandRoutingLeaderTimeoutScheduling: AnyObject, Sendable {
 }
 
 @MainActor
+@Observable
 final class CommandRoutingLeaderRoutingState: @unchecked Sendable {
   private var session = LeaderRoutingSession()
   private var pendingRouteContext: ShortcutRouteContext?
   private var timeoutHandle: CommandRoutingLeaderTimeoutHandle?
   private var timeoutGeneration = 0
   private var lifecycleObservers: [NSObjectProtocol] = []
+
+  func isPending(in windowID: String?) -> Bool {
+    guard let windowID else { return false }
+    return session.pendingState != nil
+      && pendingRouteContext?.actionContext.focusedWindowID == windowID
+  }
 
   func route(router: ShortcutRouter, event: ShortcutKeyEvent, context: ShortcutRouteContext)
     -> ShortcutRouteResult

@@ -37,6 +37,7 @@ struct SSHStartupProgressSwiftPMTests {
     #expect(progress.phase == .ready)
     apply(.directoryTrackingCleared, to: &progress, at: 151)
     #expect(progress.phase == .directoryTrackingInactive)
+    #expect(progress.elapsed(at: Date(timeIntervalSince1970: 200)) == 150)
     #expect(progress.hasReportedDirectory)
   }
 
@@ -71,6 +72,65 @@ struct SSHStartupProgressSwiftPMTests {
     #expect(replacement.helperReadyAt == nil)
     #expect(replacement.settledAt == nil)
     #expect(!replacement.hasReportedDirectory)
+    #expect(replacement.settledAt == nil)
+    #expect(replacement.elapsed(at: Date(timeIntervalSince1970: 42)) == 2)
+  }
+
+  @Test func readyDurationSurvivesDirectoryLossAndConnectionEnd() {
+    var progress = fixture()
+    apply(.helperReady, to: &progress, at: 2)
+    apply(.directoryTrackingAccepted, to: &progress, at: 3)
+    #expect(!progress.isRunning)
+    #expect(progress.elapsed(at: Date(timeIntervalSince1970: 20)) == 3)
+    apply(.directoryTrackingCleared, to: &progress, at: 21)
+    apply(.directoryTrackingAccepted, to: &progress, at: 22)
+    apply(.stopped(.remoteServicesEnded), to: &progress, at: 25)
+    apply(.stopped(.connectionEnded), to: &progress, at: 30)
+    #expect(progress.phase == .stopped(.connectionEnded))
+    #expect(progress.elapsed(at: Date(timeIntervalSince1970: 40)) == 3)
+  }
+
+  @Test(arguments: [SSHStartupFailure.remoteServicesUnavailable(nil),
+                    .remoteServicesDegraded(.deadline), .remoteServicesEnded])
+  func helperFailureFreezesStartupDuration(reason: SSHStartupFailure) {
+    var progress = fixture()
+    apply(.stopped(reason), to: &progress, at: 5)
+    #expect(!progress.isRunning)
+    #expect(progress.elapsed(at: Date(timeIntervalSince1970: 20)) == 5)
+    apply(.stopped(.connectionEnded), to: &progress, at: 30)
+    #expect(progress.phase == .stopped(.connectionEnded))
+    #expect(progress.elapsed(at: Date(timeIntervalSince1970: 40)) == 5)
+  }
+
+  @Test(arguments: [SSHStartupFailure.connectionFailed, .connectionEnded, .connectionCancelled])
+  func transportEndFreezesElapsedExactlyOnce(reason: SSHStartupFailure) {
+    var progress = fixture()
+    apply(.stopped(reason), to: &progress, at: 10)
+    #expect(progress.elapsed(at: Date(timeIntervalSince1970: 20)) == 10)
+    apply(.stopped(reason), to: &progress, at: 30)
+    apply(.stopped(.connectionCancelled), to: &progress, at: 40)
+    #expect(progress.phase == .stopped(reason))
+    #expect(progress.elapsed(at: Date(timeIntervalSince1970: 50)) == 10)
+  }
+
+  @Test func helperReplacementPreservesDurationAndRejectsOldGeneration() throws {
+    var progress = fixture()
+    apply(.helperReady, to: &progress, at: 2)
+    apply(.directoryTrackingAccepted, to: &progress, at: 3)
+    let completed = progress
+    progress.attachCapabilityGeneration(SSHCapabilityConnectionGeneration())
+    let replacement = progress
+    #expect(progress.helperReadyAt == nil)
+    #expect(progress.completedStages.isEmpty)
+    progress.apply(
+      .stopped(.remoteServicesEnded), processGeneration: completed.processGeneration,
+      capabilityGeneration: completed.capabilityGeneration, at: Date(timeIntervalSince1970: 20))
+    #expect(progress == replacement)
+    apply(.helperReady, to: &progress, at: 21)
+    apply(.directoryTrackingAccepted, to: &progress, at: 22)
+    progress.attachCapabilityGeneration(try #require(progress.capabilityGeneration))
+    #expect(progress.phase == .ready)
+    #expect(progress.elapsed(at: Date(timeIntervalSince1970: 40)) == 3)
   }
 
   private func fixture() -> SSHStartupProgress {

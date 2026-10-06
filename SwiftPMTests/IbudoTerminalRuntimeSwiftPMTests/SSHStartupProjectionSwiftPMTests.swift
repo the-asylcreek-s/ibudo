@@ -105,6 +105,8 @@ struct SSHStartupProjectionSwiftPMTests {
     #expect(registry.replaceSSHRemoteCapability(for: request.paneContentID))
     let replacement = try #require(registry.sshStartupProgress(for: request.paneContentID))
     #expect(replacement.capabilityGeneration != generation)
+    #expect(replacement.startedAt == initial.startedAt)
+    #expect(replacement.settledAt == nil)
     #expect(replacement.completedStages.isEmpty)
     #expect(replacement.helperReadyAt == nil)
     let countBeforeStaleCallback = traces.count
@@ -115,6 +117,33 @@ struct SSHStartupProjectionSwiftPMTests {
       installing, paneContentID: request.paneContentID, generation: generation)
     #expect(registry.sshStartupProgress(for: request.paneContentID) == replacement)
     #expect(traces.count == countBeforeStaleCallback)
+  }
+
+  @Test func helperReplacementKeepsCompletedConnectionDuration() throws {
+    let registry = TerminalRuntimeRegistry(
+      adapter: CWDRecordingTerminalAdapter(),
+      sshRemoteCapabilityRuntime: CWDRecordingCapabilityRuntime())
+    let request = try request()
+    _ = registry.prepareSSHTerminal(request)
+    let initial = try #require(registry.sshStartupProgress(for: request.paneContentID))
+    registry.applySSHStartupEvent(
+      .helperReady, for: request.paneContentID, at: initial.startedAt.addingTimeInterval(2))
+    registry.applySSHStartupEvent(
+      .directoryTrackingAccepted, for: request.paneContentID,
+      at: initial.startedAt.addingTimeInterval(3))
+    #expect(registry.replaceSSHRemoteCapability(for: request.paneContentID))
+    registry.applySSHStartupEvent(
+      .helperReady, for: request.paneContentID, at: initial.startedAt.addingTimeInterval(20))
+    registry.applySSHStartupEvent(
+      .directoryTrackingAccepted, for: request.paneContentID,
+      at: initial.startedAt.addingTimeInterval(21))
+    registry.applySSHStartupEvent(
+      .stopped(.connectionEnded), for: request.paneContentID,
+      at: initial.startedAt.addingTimeInterval(30))
+    let ended = try #require(registry.sshStartupProgress(for: request.paneContentID))
+    #expect(ended.phase == .stopped(.connectionEnded))
+    #expect(ended.startedAt == initial.startedAt)
+    #expect(ended.elapsed(at: initial.startedAt.addingTimeInterval(40)) == 3)
   }
 
   @Test func shellReuseAndToolResultsAreReportedIndependently() throws {
