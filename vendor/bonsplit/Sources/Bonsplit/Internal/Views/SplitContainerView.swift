@@ -77,7 +77,8 @@ private final class DebugSplitView: ThemedSplitView {
 /// SwiftUI wrapper around NSSplitView for native split behavior
 struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentable {
     @Bindable var splitState: SplitState
-    let controller: SplitViewController
+    let bonsplitController: BonsplitController
+    private var controller: SplitViewController { bonsplitController.internalController }
     let appearance: BonsplitConfiguration.Appearance
     let contentBuilder: (TabItem, PaneID) -> Content
     let emptyPaneBuilder: (PaneID) -> EmptyContent
@@ -423,7 +424,7 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
         case .pane(let paneState):
             PaneContainerView(
                 pane: paneState,
-                controller: controller,
+                bonsplitController: bonsplitController,
                 contentBuilder: contentBuilder,
                 emptyPaneBuilder: emptyPaneBuilder,
                 showSplitButtons: showSplitButtons,
@@ -432,7 +433,7 @@ struct SplitContainerView<Content: View, EmptyContent: View>: NSViewRepresentabl
         case .split(let nestedSplitState):
             SplitContainerView(
                 splitState: nestedSplitState,
-                controller: controller,
+                bonsplitController: bonsplitController,
                 appearance: appearance,
                 contentBuilder: contentBuilder,
                 emptyPaneBuilder: emptyPaneBuilder,

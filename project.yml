@@ -379,6 +379,7 @@ targets:
           - ActivityLaunchRecorderTests.swift
           - AppBundleExportTests.swift
           - AppShellBonsplitFocusRealizationTests.swift
+          - AppShellBonsplitVisibilityTests.swift
           - AppShellWorkspaceTabIntegrationTests.swift
           - AppShellWorkspaceTabIntegrationTests+WorkspaceSwitcher.swift
           - AppShellSSHImportTests.swift
@@ -711,6 +712,7 @@ targets:
       - IbudoTests/AppShellWorkspaceTabIntegrationTests.swift
       - IbudoTests/AppShellWorkspaceTabIntegrationTests+WorkspaceSwitcher.swift
       - IbudoTests/AppShellBonsplitFocusRealizationTests.swift
+      - IbudoTests/AppShellBonsplitVisibilityTests.swift
       - IbudoTests/AppShellSSHImportTests.swift
       - IbudoTests/FilePreviewLocalServiceTests.swift
       - IbudoTests/FilePreviewSourceCommentTests.swift

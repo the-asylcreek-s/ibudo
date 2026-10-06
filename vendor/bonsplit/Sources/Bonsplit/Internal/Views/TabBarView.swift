@@ -58,8 +58,8 @@ struct TabContextMenuState {
 
 /// Tab bar view with scrollable tabs, drag/drop support, and split buttons
 struct TabBarView: View {
-  @Environment(BonsplitController.self) private var controller
-  @Environment(SplitViewController.self) private var splitViewController
+  let controller: BonsplitController
+  private var splitViewController: SplitViewController { controller.internalController }
 
   @Bindable var pane: PaneState
   let isFocused: Bool
