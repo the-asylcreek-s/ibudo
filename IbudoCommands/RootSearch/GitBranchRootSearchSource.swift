@@ -31,39 +31,43 @@ public struct GitBranchRootSearchSource: Sendable {
       return []
     }
 
+    let index = GitBranchPolicyIndex(branches: branches, checkCancellation: {})
     return branches.map { branch in
       let policy = GitBranchRowPolicy.policy(
         for: branch,
-        branches: branches,
+        index: index,
         status: status,
         repositoryID: repositoryID
       )
-      return RootSearchRow(
-        id: "git-branch:\(branch.fullRefName)",
-        kind: .gitBranch,
-        title: branch.remoteQualifiedDisplayName,
-        subtitle: subtitle(branch),
-        category: ActionCategory.git.rawValue,
-        typeLabel: RootSearchResultKind.gitBranch.typeLabel,
-        actionID: nil,
-        context: .gitPanel,
-        shortcutLabel: nil,
-        primaryAction: primaryAction(
-          policy.primary,
-          context: context.capturedActionContext
-        ),
-        secondaryActions: secondaryActions(
-          policy.secondary,
-          context: context.capturedActionContext
-        ),
-        searchableText: [
-          branch.displayName,
-          branch.remoteQualifiedDisplayName,
-          branch.upstreamDisplayName,
-          branch.upstreamFullRefName,
-        ].compactMap { $0 }.joined(separator: " ")
-      )
+      return row(for: branch, policy: policy, context: context.capturedActionContext)
     }
+  }
+
+  func row(
+    for branch: GitBranchEntry,
+    policy: GitBranchRowPolicy?,
+    context: ActionContextSnapshot
+  ) -> RootSearchRow {
+    RootSearchRow(
+      id: "git-branch:\(branch.fullRefName)",
+      kind: .gitBranch,
+      title: branch.remoteQualifiedDisplayName,
+      subtitle: subtitle(branch),
+      category: ActionCategory.git.rawValue,
+      typeLabel: RootSearchResultKind.gitBranch.typeLabel,
+      actionID: nil,
+      context: .gitPanel,
+      shortcutLabel: nil,
+      primaryAction: policy.map { primaryAction($0.primary, context: context) }
+        ?? unavailablePrimaryAction(),
+      secondaryActions: policy.map { secondaryActions($0.secondary, context: context) } ?? [],
+      searchableText: [
+        branch.displayName,
+        branch.remoteQualifiedDisplayName,
+        branch.upstreamDisplayName,
+        branch.upstreamFullRefName,
+      ].compactMap { $0 }.joined(separator: " ")
+    )
   }
 
   private func subtitle(_ branch: GitBranchEntry) -> String {

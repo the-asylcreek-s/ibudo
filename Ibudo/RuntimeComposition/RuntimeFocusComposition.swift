@@ -57,6 +57,11 @@ enum RuntimeFocusComposition {
           )
         }
       }
+      CommandPaletteFocusDiagnostics.recordLifecycle = { event, attributes in
+        runtimeTraceRecorder.startSpan(
+          name: "palette.focus.\(event)", category: .palette, attributes: attributes
+        ).finish(status: .succeeded)
+      }
       CommandPaletteFocusDiagnostics.recordFirstResponderRequest = { attributes, status in
         focusTraceRecorder.recordFirstResponderRequest(attributes: attributes, status: status)
       }

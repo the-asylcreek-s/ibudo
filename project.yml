@@ -379,6 +379,8 @@ targets:
           - ActivityLaunchRecorderTests.swift
           - AppBundleExportTests.swift
           - AppShellBonsplitFocusRealizationTests.swift
+          - AppShellBonsplitVisibilityTests.swift
+          - GhosttyHostResizeOrderingTests.swift
           - AppShellWorkspaceTabIntegrationTests.swift
           - AppShellWorkspaceTabIntegrationTests+WorkspaceSwitcher.swift
           - AppShellSSHImportTests.swift
@@ -573,6 +575,8 @@ targets:
           - RuntimeLaunchBootstrapTmuxTests+Support.swift
           - RuntimeLaunchBootstrapTests+CommandPalette.swift
           - RuntimeLaunchBootstrapTests+CommandPaletteBranches.swift
+          - CommandPaletteRootSearchEvaluatorTests.swift
+          - CommandPaletteGitBranchCacheTests.swift
           - RuntimeLaunchBootstrapTests+CommandPaletteRelease.swift
           - RuntimeLaunchBootstrapSnippetsTests.swift
           - RuntimeLaunchBootstrapTests+NewTerminalPane.swift
@@ -709,6 +713,8 @@ targets:
       - IbudoTests/AppShellWorkspaceTabIntegrationTests.swift
       - IbudoTests/AppShellWorkspaceTabIntegrationTests+WorkspaceSwitcher.swift
       - IbudoTests/AppShellBonsplitFocusRealizationTests.swift
+      - IbudoTests/AppShellBonsplitVisibilityTests.swift
+      - IbudoTests/GhosttyHostResizeOrderingTests.swift
       - IbudoTests/AppShellSSHImportTests.swift
       - IbudoTests/FilePreviewLocalServiceTests.swift
       - IbudoTests/FilePreviewSourceCommentTests.swift
@@ -839,6 +845,8 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapTmuxTests+Support.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+CommandPalette.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+CommandPaletteBranches.swift
+      - IbudoTests/CommandPaletteRootSearchEvaluatorTests.swift
+      - IbudoTests/CommandPaletteGitBranchCacheTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+CommandPaletteRelease.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+NewTerminalPane.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+PaneNavigationAcceptance.swift

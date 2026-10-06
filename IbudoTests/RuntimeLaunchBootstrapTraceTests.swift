@@ -262,10 +262,12 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
       copyToPasteboard: { _ in }
     )
 
+    await runtime.waitForPendingCommandUsageLoad()
     let openResult = runtime.commandRoutingRuntime.dispatcher.dispatch(
       ActionRequest(id: "command_palette.open"),
       context: ActionContextSnapshot(focusedWindowID: "window-1")
     )
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.updateQuery("copy")
     await runtime.commandPaletteController.waitForPendingSearchForTesting()
     runtime.commandPaletteController.runSelected()
@@ -278,10 +280,12 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
       named: "palette.search.initial"
     )
     let initialAttributes = try XCTUnwrap(initialSearch["attributes"] as? [String: Any])
-    XCTAssertEqual(
-      Set(initialAttributes.keys),
-      ["query.length", "palette.section_count", "palette.row_count"]
-    )
+    XCTAssertTrue(
+      ["open", "source_refresh"].contains(initialAttributes["search.trigger"] as? String ?? ""))
+    XCTAssertTrue(
+      ["completed", "cancelled", "discarded"].contains(initialAttributes["search.result"] as? String ?? ""))
+    XCTAssertNotNil(initialAttributes["search.snapshot_ms"] as? Double)
+    XCTAssertNotNil(initialAttributes["search.rank_ms"] as? Double)
     let search = try Self.parseTraceObject(from: lines.lines, named: "palette.search")
     let searchAttributes = try XCTUnwrap(search["attributes"] as? [String: Any])
     XCTAssertEqual(
@@ -295,6 +299,11 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
         "search.rank_ms",
         "search.file_record_count",
         "search.result_count",
+        "search.branch_cache_hit",
+        "search.branch_candidate_count",
+        "search.branch_prepare_ms",
+        "search.branch_materialized_count",
+        "search.branch_materialize_ms",
       ]
     )
     XCTAssertEqual(searchAttributes["query.length"] as? Double, 4)
@@ -305,6 +314,48 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     XCTAssertFalse(serializedSearch.contains("\"copy\""))
     XCTAssertFalse(serializedSearch.contains("diagnostics.copy_action_context"))
     XCTAssertFalse(serializedSearch.contains("Copy Action Context"))
+    let objects = try lines.lines.map { line in
+      try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+    }
+    let publications = objects.enumerated().filter {
+      $0.element["name"] as? String == "palette.search.publication"
+    }
+    let ready = try XCTUnwrap(publications.first {
+      let attributes = $0.element["attributes"] as? [String: Any]
+      return attributes?["search.phase"] as? String == "ready"
+        && attributes?["search.trigger"] as? String == "open"
+    })
+    let readyAttributes = try XCTUnwrap(ready.element["attributes"] as? [String: Any])
+    XCTAssertEqual(Set(readyAttributes.keys), [
+      "search.trigger", "search.phase", "search.result", "search.result_count", "search.elapsed_ms",
+    ])
+    XCTAssertEqual(readyAttributes["search.result"] as? String, "published")
+    XCTAssertGreaterThan(try XCTUnwrap(readyAttributes["search.result_count"] as? Double), 0)
+    XCTAssertGreaterThanOrEqual(try XCTUnwrap(readyAttributes["search.elapsed_ms"] as? Double), 0)
+    let openIndex = try XCTUnwrap(objects.firstIndex { $0["name"] as? String == "palette.open" })
+    XCTAssertLessThan(ready.offset, openIndex)
+    let inputIndex = try XCTUnwrap(publications.first {
+      let attributes = $0.element["attributes"] as? [String: Any]
+      return attributes?["search.phase"] as? String == "ready"
+        && attributes?["search.trigger"] as? String == "input"
+    }?.offset)
+    let enriched = publications.filter {
+      let attributes = $0.element["attributes"] as? [String: Any]
+      return ["git", "files"].contains(attributes?["search.phase"] as? String ?? "")
+        && attributes?["search.result"] as? String == "published"
+        && $0.offset > openIndex && $0.offset < inputIndex
+    }
+    XCTAssertEqual(Set(enriched.compactMap {
+      ($0.element["attributes"] as? [String: Any])?["search.phase"] as? String
+    }), ["git", "files"])
+    for publication in enriched { XCTAssertGreaterThan(publication.offset, openIndex) }
+    for publication in publications {
+      let data = try JSONSerialization.data(withJSONObject: publication.element)
+      let serialized = String(decoding: data, as: UTF8.self)
+      XCTAssertFalse(serialized.contains("\"copy\""))
+      XCTAssertFalse(serialized.contains("diagnostics.copy_action_context"))
+      XCTAssertFalse(serialized.contains("Copy Action Context"))
+    }
     _ = try Self.parseTraceObject(from: lines.lines, named: "palette.dispatch_selected")
     _ = try Self.parseTraceObject(from: lines.lines, named: "storage.command_usage.record_use")
   }

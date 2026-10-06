@@ -196,7 +196,7 @@ extension CommandRoutingLaunchBootstrap {
     }
   }
 
-  private struct CommandPaletteTraceDependencies {
+  struct CommandPaletteTraceDependencies {
     let commandRoutingRuntime: CommandRoutingRuntime
     let activityEventStore: ActivityEventStore
     let runtimeTraceRecorder: RuntimeTraceRecorder
@@ -204,7 +204,7 @@ extension CommandRoutingLaunchBootstrap {
   }
 
   @MainActor
-  private struct CommandPaletteControllerInputs {
+  struct CommandPaletteControllerInputs {
     let registry: ActionRegistry
     let controllerReference: CommandPaletteControllerReference
     let runtimeReference: RuntimeReference
@@ -219,12 +219,13 @@ extension CommandRoutingLaunchBootstrap {
   }
 
   @MainActor
-  private struct ControllerBuilder {
+  struct ControllerBuilder {
     let inputs: CommandPaletteControllerInputs
     let trace: CommandPaletteTraceDependencies
     let actionSource: ActionRootSearchSource
     let tmuxSource: TmuxRootSearchSource
-    let searchEngine: RootSearchEngine
+    let branchCache = CommandPaletteGitBranchCache()
+    let searchSources = CommandPaletteSearchSources()
 
     init(
       inputs: CommandPaletteControllerInputs,
@@ -243,13 +244,14 @@ extension CommandRoutingLaunchBootstrap {
         }
       )
       tmuxSource = TmuxRootSearchSource()
-      searchEngine = RootSearchEngine()
     }
 
     func makeController() -> CommandPaletteController {
       CommandPaletteController(
-        searchRows: searchRows,
+        searchRows: readySections,
         searchRowsAsync: searchRowsAsync,
+        searchSourceIdentity: { sourceIdentity() },
+        searchTrace: recordSearchPublication,
         dispatchWithConfirmation: dispatchWithConfirmation,
         needsDispatchContextPreflight: { request, context in
           trace.commandRoutingRuntime.dispatcher.requiresAsyncDispatch(request)
@@ -324,225 +326,6 @@ extension CommandRoutingLaunchBootstrap {
         },
         recordUsage: inputs.usageScoreCache.record
       )
-    }
-
-    private func searchRows(_ query: RootSearchQuery) -> [RootSearchSection] {
-      let span = trace.runtimeTraceRecorder.startSpan(
-        name: query.rawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-          ? "palette.search.initial"
-          : "palette.search.preliminary",
-        category: .action,
-        attributes: ["query.length": .number(Double(query.rawValue.count))]
-      )
-      let capturedContext = refreshedRemoteToolSearchContext(
-        inputs.controllerReference.controller?.openedContext ?? ActionContextSnapshot())
-      let context = rootSearchContext(capturedContext)
-      inputs.usageScoreCache.warmIfNeeded()
-      let rows = nonFileRows(capturedContext: capturedContext, searchContext: context)
-      let sections = searchEngine.search(
-        query,
-        rows: rows,
-        usage: inputs.usageScoreCache.scores,
-        context: context,
-        limit: 50
-      ).sections
-      finishSearchSpan(span, sections: sections)
-      return sections
-    }
-
-    private func searchRowsAsync(
-      _ query: RootSearchQuery,
-      trigger: CommandPaletteSearchTrigger
-    ) async -> [RootSearchSection] {
-      let span = trace.runtimeTraceRecorder.startSpan(
-        name: "palette.search",
-        category: .action,
-        attributes: [
-          "query.length": .number(Double(query.rawValue.count)),
-          "search.trigger": .string(trigger.rawValue),
-        ]
-      )
-      let clock = ContinuousClock()
-      let snapshotStart = clock.now
-      let capturedContext = refreshedRemoteToolSearchContext(
-        inputs.controllerReference.controller?.openedContext ?? ActionContextSnapshot())
-      let context = rootSearchContext(capturedContext)
-      inputs.usageScoreCache.warmIfNeeded()
-      let nonFileRows = nonFileRows(capturedContext: capturedContext, searchContext: context)
-      let fileSnapshot = capturedContext.workspaceTab.flatMap {
-        inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: $0.id)
-      }
-      let snapshotMilliseconds = milliseconds(from: snapshotStart, to: clock.now)
-
-      do {
-        let evaluation = try await CommandPaletteRootSearchEvaluator().evaluate(
-          CommandPaletteRootSearchSnapshot(
-            query: query,
-            context: context,
-            nonFileRows: nonFileRows,
-            usage: inputs.usageScoreCache.scores,
-            fileRoot: fileSnapshot?.root,
-            fileRecords: fileSnapshot?.records ?? []
-          ))
-        finishSearchSpan(
-          span,
-          sections: evaluation.sections,
-          result: "evaluated",
-          snapshotMilliseconds: snapshotMilliseconds,
-          evaluation: evaluation
-        )
-        return evaluation.sections
-      } catch is CancellationError {
-        finishSearchSpan(
-          span,
-          sections: [],
-          result: "cancelled",
-          snapshotMilliseconds: snapshotMilliseconds,
-          evaluation: nil
-        )
-        return []
-      } catch {
-        finishSearchSpan(
-          span,
-          sections: [],
-          result: "failed",
-          snapshotMilliseconds: snapshotMilliseconds,
-          evaluation: nil
-        )
-        return []
-      }
-    }
-
-    private func refreshedRemoteToolSearchContext(_ captured: ActionContextSnapshot)
-      -> ActionContextSnapshot
-    {
-      guard let paneID = RemoteToolPaletteContext.owningPaneID(in: captured) else {
-        return captured
-      }
-      let current = inputs.runtimeReference.runtime?.terminalContextProviderSnapshot()
-        .remoteToolProvider(for: paneID)
-      return RemoteToolPaletteContext.refreshing(captured, current: current)
-    }
-
-    private func nonFileRows(
-      capturedContext: ActionContextSnapshot,
-      searchContext: RootSearchContext
-    ) -> [RootSearchRow] {
-      actionSource.rows(context: searchContext)
-        + tmuxSource.rows(context: searchContext)
-        + RemoteToolRootSearchSource().rows(context: searchContext)
-        + SnippetRootSearchSource(snippets: snippets()).rows(context: searchContext)
-        + SSHProfileRootSearchSource(profiles: inputs.sshProfilesProvider()).rows(
-          context: searchContext)
-        + branchRows(capturedContext: capturedContext, searchContext: searchContext)
-        + githubRows(capturedContext: capturedContext, searchContext: searchContext)
-    }
-
-    private func rootSearchContext(_ capturedContext: ActionContextSnapshot) -> RootSearchContext {
-      RootSearchContext(
-        capturedActionContext: capturedContext,
-        activeContexts: CommandPaletteSurfaceContextDeriver.activeContexts(
-          capturedOwner: inputs.controllerReference.controller?.openedCapturedOwner,
-          context: capturedContext
-        ),
-        paletteOpen: inputs.controllerReference.controller?.isOpen == true
-      )
-    }
-
-    private func snippets() -> [Snippet] {
-      inputs.snippetsProvider()
-    }
-
-    private func branchRows(
-      capturedContext: ActionContextSnapshot,
-      searchContext: RootSearchContext
-    ) -> [RootSearchRow] {
-      guard let runtime = inputs.runtimeReference.runtime,
-        let model = runtime.gitFocusedRepoRuntimeStore.currentActionModel(
-          context: capturedContext
-        ),
-        let resolved = model.state.resolvedContext,
-        let repositoryModel = model.repositoryModel,
-        repositoryModel.repoRoot == resolved.repoRoot,
-        repositoryModel.branchRefresh.hasSuccessfulValue
-      else {
-        return []
-      }
-      let snapshot = repositoryModel.currentSnapshot
-      return GitBranchRootSearchSource(
-        repositoryID: resolved.repositoryID,
-        branches: snapshot.branches,
-        status: snapshot.branch,
-        availability: { request, context in
-          trace.commandRoutingRuntime.dispatcher.availability(
-            request,
-            context: context
-          )
-        }
-      ).rows(context: searchContext)
-    }
-
-    private func githubRows(
-      capturedContext: ActionContextSnapshot,
-      searchContext: RootSearchContext
-    ) -> [RootSearchRow] {
-      guard searchContext.activeContexts.contains(.gitPanel),
-        let projection = inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore
-          .currentActionGitHubProjection(context: capturedContext)
-      else { return [] }
-      return GitHubActionRootSearchSource(
-        repositoryTargetID: projection.repositoryTargetID,
-        currentPullRequestTargetID: projection.currentPullRequestTargetID,
-        availability: { request, context in
-          trace.commandRoutingRuntime.dispatcher.availability(request, context: context)
-        }
-      ).rows(context: searchContext)
-    }
-
-    private func finishSearchSpan(
-      _ span: RuntimeTraceSpan,
-      sections: [RootSearchSection]
-    ) {
-      let rowCount = sections.reduce(0) { count, section in
-        count + section.rows.count
-      }
-      span.finish(
-        status: .succeeded,
-        attributes: [
-          "palette.section_count": .number(Double(sections.count)),
-          "palette.row_count": .number(Double(rowCount)),
-        ]
-      )
-    }
-
-    private func finishSearchSpan(
-      _ span: RuntimeTraceSpan,
-      sections: [RootSearchSection],
-      result: String,
-      snapshotMilliseconds: Double,
-      evaluation: CommandPaletteRootSearchEvaluation?
-    ) {
-      let rowCount = sections.reduce(0) { $0 + $1.rows.count }
-      span.finish(
-        status: result == "failed" ? .failed : .succeeded,
-        attributes: [
-          "search.result": .string(result),
-          "search.snapshot_ms": .number(snapshotMilliseconds),
-          "search.file_ms": .number(evaluation?.fileMilliseconds ?? 0),
-          "search.rank_ms": .number(evaluation?.rankMilliseconds ?? 0),
-          "search.file_record_count": .number(Double(evaluation?.fileRecordCount ?? 0)),
-          "search.result_count": .number(Double(rowCount)),
-        ]
-      )
-    }
-
-    private func milliseconds(
-      from start: ContinuousClock.Instant,
-      to end: ContinuousClock.Instant
-    ) -> Double {
-      let components = start.duration(to: end).components
-      return Double(components.seconds) * 1_000
-        + Double(components.attoseconds) / 1_000_000_000_000_000
     }
 
     private func dispatchWithConfirmation(

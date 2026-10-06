@@ -522,8 +522,8 @@ extension RuntimeLaunchBootstrapTests {
     let current = RootSearchRowFixture.action(actionID: "test.current")
     let controller = CommandPaletteController(
       searchRows: { _ in [] },
-      searchRowsAsync: { query, trigger in
-        await search.sections(for: query.rawValue, trigger: trigger)
+      searchRowsAsync: { query, trigger, publish in
+        _ = publish(await search.sections(for: query.rawValue, trigger: trigger), "complete")
       },
       dispatch: { request, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) },
       recordUsage: { _ in }
@@ -678,11 +678,13 @@ extension RuntimeLaunchBootstrapTests {
     )
 
     runtime.commandPaletteController.open(context: ActionContextSnapshot())
+    XCTAssertFalse(runtime.commandPaletteController.flatRows.isEmpty)
     await fulfillment(of: [loadStarted], timeout: 10)
     runtime.commandPaletteController.updateQuery("copy")
 
     XCTAssertTrue(loader.isWaitingForRelease)
     XCTAssertEqual(runtime.commandPaletteController.query, "copy")
+    XCTAssertFalse(runtime.commandPaletteController.flatRows.isEmpty)
     loader.release()
     await fulfillment(of: [loadCompleted], timeout: 10)
     await runtime.waitForPendingCommandUsageLoad()
@@ -783,6 +785,7 @@ extension RuntimeLaunchBootstrapTests {
 
     runtime.commandPaletteController.open(context: ActionContextSnapshot())
 
+    await runtime.commandPaletteController.waitForPendingSearchForTesting()
     XCTAssertEqual(runtime.commandPaletteController.results.sections.first?.title, "Recent")
     XCTAssertEqual(
       runtime.commandPaletteController.results.sections.first?.rows.first?.actionID,
