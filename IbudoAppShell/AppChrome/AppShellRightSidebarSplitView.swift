@@ -197,20 +197,14 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
       self.minimumSidebarWidth = minimumSidebarWidth
       self.idealSidebarWidth = idealSidebarWidth
       self.maximumSidebarWidth = maximumSidebarWidth
-      if sidebarHost.isHidden == isSidebarPresented {
-        sidebarHost.isHidden = !isSidebarPresented
-        isImmediatelyCollapsed = !isSidebarPresented
-        if isSidebarPresented { didApplyInitialDivider = false }
-        splitView.adjustSubviews()
-      }
+      setSidebarPresented(isSidebarPresented)
       needsLayout = true
       applyInitialDividerIfPossible()
     }
 
     func collapseSidebar() -> Bool {
       guard !isImmediatelyCollapsed, bounds.width > 0 else { return false }
-      isImmediatelyCollapsed = true
-      splitView.setPosition(bounds.width, ofDividerAt: 0)
+      setSidebarPresented(false)
       splitView.layoutSubtreeIfNeeded()
       splitView.needsDisplay = true
       splitView.displayIfNeeded()
@@ -219,13 +213,27 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
 
     func restoreSidebar() -> Bool {
       guard isImmediatelyCollapsed, bounds.width > 0 else { return false }
-      isImmediatelyCollapsed = false
-      didApplyInitialDivider = false
+      setSidebarPresented(true)
       applyInitialDividerIfPossible()
       splitView.layoutSubtreeIfNeeded()
       splitView.needsDisplay = true
       splitView.displayIfNeeded()
       return true
+    }
+
+    private func setSidebarPresented(_ isPresented: Bool) {
+      guard isImmediatelyCollapsed == isPresented else { return }
+      isImmediatelyCollapsed = !isPresented
+      if isPresented {
+        splitView.addArrangedSubview(sidebarHost)
+        splitView.setHoldingPriority(.defaultHigh, forSubviewAt: 1)
+        didApplyInitialDivider = false
+      } else {
+        // A hidden arranged subview still leaves NSSplitView's divider attached.
+        sidebarHost.removeFromSuperview()
+      }
+      splitView.adjustSubviews()
+      needsLayout = true
     }
 
     override func layout() {
