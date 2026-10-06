@@ -587,9 +587,18 @@ struct StatusBarView: View {
   let modes: [RightSidebarModeDescriptor]
   let activeMode: RightSidebarModeDescriptor?
   let selectMode: (RightSidebarModeDescriptor) -> Void
+  var leaderKeyIsPending: () -> Bool = { false }
 
   var body: some View {
     HStack(spacing: 10) {
+      if leaderKeyIsPending() {
+        Text("Leader…")
+          .foregroundStyle(IbudoTheme.accent)
+          .accessibilityLabel("Leader key active; waiting for next key")
+          .accessibilityIdentifier("status-leader-pending")
+          .help("Leader key active; waiting for next key")
+      }
+
       Spacer(minLength: 0)
 
       ForEach(modes) { mode in

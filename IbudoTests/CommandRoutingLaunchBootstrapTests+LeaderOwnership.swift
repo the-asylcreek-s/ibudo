@@ -5,11 +5,109 @@ import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoStorage
+import Observation
 import XCTest
 
 @testable import IbudoAppShell
 
 extension CommandRoutingLaunchBootstrapTests {
+  func testLeaderPresentationObservesRealRoutingAndBelongsToItsWindow() throws {
+    let runtime = try leaderPresentationRuntime()
+    let state = runtime.leaderRoutingState
+    let context = ShortcutRouteContext(
+      activeContexts: [.workspace], actionContext: ActionContextSnapshot(focusedWindowID: "window-1"))
+    let leader = ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false)
+    let prefix = ShortcutKeyEvent(shortcut: Shortcut("g"), isTextInput: true)
+    let changes = DispatchCounter()
+    withObservationTracking {
+      XCTAssertFalse(state.isPending(in: "window-1"))
+    } onChange: {
+      changes.increment()
+    }
+    _ = state.previewRoute(router: runtime.router, event: leader, context: context)
+    XCTAssertEqual(changes.count, 0)
+    XCTAssertFalse(state.isPending(in: "window-1"))
+    _ = state.route(router: runtime.router, event: leader, context: context)
+    XCTAssertEqual(changes.count, 1)
+    XCTAssertTrue(state.isPending(in: "window-1"))
+    XCTAssertFalse(state.isPending(in: "window-2"))
+    XCTAssertFalse(state.isPending(in: nil))
+    _ = state.route(router: runtime.router, event: prefix, context: context)
+    XCTAssertTrue(state.isPending(in: "window-1"))
+    withObservationTracking {
+      XCTAssertTrue(state.isPending(in: "window-1"))
+    } onChange: {
+      changes.increment()
+    }
+    _ = state.previewRoute(router: runtime.router, event: prefix, context: context)
+    XCTAssertEqual(changes.count, 1)
+    XCTAssertTrue(state.isPending(in: "window-1"))
+    let completed = state.route(router: runtime.router, event: prefix, context: context)
+    XCTAssertEqual(completed.decision, .dispatch(ActionRequest(id: "pane.focus_right"), context.actionContext))
+    XCTAssertFalse(state.isPending(in: "window-1"))
+    XCTAssertEqual(changes.count, 2)
+  }
+
+  func testLeaderPresentationClearsForEscapeUnmatchedTimeoutAndChangedContext() throws {
+    let runtime = try leaderPresentationRuntime()
+    let state = runtime.leaderRoutingState
+    let context = ShortcutRouteContext(
+      activeContexts: [.workspace], actionContext: ActionContextSnapshot(focusedWindowID: "window-1"))
+    for ending in ["escape", "z", "timeout", "context"] {
+      _ = state.route(
+        router: runtime.router,
+        event: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false), context: context)
+      XCTAssertTrue(state.isPending(in: "window-1"))
+      switch ending {
+      case "timeout":
+        _ = state.timeout(router: runtime.router, actionContext: context.actionContext)
+      case "context":
+        _ = state.cancelPendingIfContextChanged(
+          router: runtime.router,
+          context: ShortcutRouteContext(
+            activeContexts: [.workspace],
+            actionContext: ActionContextSnapshot(focusedWindowID: "window-2")))
+      default:
+        _ = state.route(
+          router: runtime.router,
+          event: ShortcutKeyEvent(shortcut: Shortcut(ending), isTextInput: ending != "escape"),
+          context: context)
+      }
+      XCTAssertFalse(state.isPending(in: "window-1"), ending)
+      XCTAssertFalse(state.isPending(in: "window-2"), ending)
+    }
+  }
+
+  func testLeaderPresentationClearsOnApplicationAndKeyWindowCancellation() throws {
+    let runtime = try leaderPresentationRuntime()
+    let state = runtime.leaderRoutingState
+    state.installLifecycleCancellation(router: runtime.router)
+    let context = ShortcutRouteContext(
+      activeContexts: [.workspace], actionContext: ActionContextSnapshot(focusedWindowID: "window-1"))
+    for notification in [NSApplication.didResignActiveNotification, NSWindow.didBecomeKeyNotification] {
+      _ = state.route(
+        router: runtime.router,
+        event: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false), context: context)
+      XCTAssertTrue(state.isPending(in: "window-1"))
+      NotificationCenter.default.post(name: notification, object: NSApp)
+      XCTAssertFalse(state.isPending(in: "window-1"))
+    }
+  }
+
+  private func leaderPresentationRuntime() throws -> CommandRoutingRuntime {
+    let actionID = ActionID("pane.focus_right")
+    let keymap = IbudoKeymap(bindingEntries: [
+      .leader(LeaderKeymapBinding(
+        context: .workspace, sequence: LeaderSequence(keys: ["g", "g"]),
+        value: .action(actionID, payload: [:])))
+    ])
+    return CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: keymap),
+      registry: try ActionRegistry(descriptors: [
+        actionDescriptor(id: actionID, counter: DispatchCounter(), context: .workspace)
+      ]))
+  }
+
   func testLeaderStaleFocusCancellationRoutesCurrentTerminalKey() throws {
     let counter = DispatchCounter()
     let scheduler = ManualLeaderTimeoutScheduler()

@@ -546,6 +546,7 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
     rootView: MainWindowView(
       commandPaletteController: request.runtime.commandPaletteController,
       currentActionContext: currentActionContext,
+      leaderKeyIsPending: request.runtime.commandRoutingRuntime.leaderRoutingState.isPending(in:),
       composerProjection: composerProjection,
       updateComposerDraft: updateComposerDraft,
       removeComposerSourceComment: { tabID, commentID in
