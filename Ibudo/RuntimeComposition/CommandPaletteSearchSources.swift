@@ -1,0 +1,98 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+
+/// Revisions are checked on publication; only a change of location invalidates retained rows.
+struct CommandPaletteSourceIdentity: Hashable {
+  let repository: GitRepositoryID?
+  let fileRootPath: String?
+  let filePane: PaneContentID?
+}
+
+@MainActor
+final class CommandPaletteSearchSources {
+  private(set) var generation = 0
+  private var query: String?
+  private var context: ActionContextSnapshot?
+  private var identity: CommandPaletteSourceIdentity?
+  var branches: GitBranchSearchSnapshot?
+  var files: [RootSearchRow] = []
+  var publishedSlowRows: [RootSearchRow] = []
+
+  func retainedRows(
+    query: RootSearchQuery, context: ActionContextSnapshot, identity: CommandPaletteSourceIdentity
+  ) -> [RootSearchRow] {
+    guard self.query == query.normalized, self.context == context, self.identity == identity else {
+      return []
+    }
+    return publishedSlowRows
+  }
+
+  func begin(
+    query: RootSearchQuery, context: ActionContextSnapshot, identity: CommandPaletteSourceIdentity
+  ) -> Int {
+    generation += 1
+    if self.query != query.normalized || self.context != context || self.identity != identity {
+      branches = nil
+      files = []
+      publishedSlowRows = []
+    }
+    self.query = query.normalized
+    self.context = context
+    self.identity = identity
+    return generation
+  }
+  static func enrich(
+    git: @escaping @Sendable () async throws -> GitBranchSearchSnapshot?,
+    files: @escaping @Sendable () async throws -> [RootSearchRow],
+    receive: @MainActor (CommandPaletteSourceCompletion) async -> Bool
+  ) async {
+    await withTaskGroup(of: CommandPaletteSourceCompletion.self) { group in
+      group.addTask {
+        let start = ContinuousClock().now
+        do {
+          let snapshot = try await git()
+          try Task.checkCancellation()
+          return .git(snapshot, elapsed(since: start))
+        } catch is CancellationError {
+          return .cancelled("git")
+        } catch { return .failed("git") }
+      }
+      group.addTask {
+        let start = ContinuousClock().now
+        do {
+          let rows = try await files()
+          try Task.checkCancellation()
+          return .files(rows, elapsed(since: start))
+        } catch is CancellationError {
+          return .cancelled("files")
+        } catch { return .failed("files") }
+      }
+      for await completion in group {
+        if !(await receive(completion)) { group.cancelAll() }
+      }
+    }
+  }
+
+  private nonisolated static func elapsed(since start: ContinuousClock.Instant) -> Double {
+    let duration = start.duration(to: ContinuousClock().now).components
+    return Double(duration.seconds) * 1_000 + Double(duration.attoseconds) / 1e15
+  }
+
+}
+
+/// Each source finishes independently. Failed sources leave their accepted rows intact.
+enum CommandPaletteSourceCompletion: Sendable {
+  case git(GitBranchSearchSnapshot?, Double)
+  case files([RootSearchRow], Double)
+  case failed(String)
+  case cancelled(String)
+
+  var phase: String {
+    switch self {
+    case .git: "git"
+    case .files: "files"
+    case .failed(let phase), .cancelled(let phase): phase
+    }
+  }
+}

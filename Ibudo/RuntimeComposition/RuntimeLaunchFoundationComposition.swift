@@ -72,6 +72,7 @@ enum RuntimeLaunchFoundationComposition {
       runtimeTraceRecorder: traceRecorder,
       usageScores: inputs.core.usageScores
     )
+    usageScoreCache.warmIfNeeded()
     let controllerReference = CommandPaletteControllerReference()
     let runtimeReference = RuntimeReference()
     let persistenceDiagnosticReference = SessionPersistenceDiagnosticReference()

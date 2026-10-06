@@ -99,8 +99,8 @@ extension CommandPaletteControllerTests {
     var synchronousCalls = 0
     let controller = CommandPaletteController(
       searchRows: { _ in synchronousCalls += 1; return [] },
-      searchRowsAsync: { query, trigger in
-        await search.sections(for: query.rawValue, trigger: trigger)
+      searchRowsAsync: { query, trigger, publish in
+        _ = publish(await search.sections(for: query.rawValue, trigger: trigger), "complete")
       },
       dispatch: { request, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) },
       recordUsage: { _ in }
@@ -109,7 +109,7 @@ extension CommandPaletteControllerTests {
     XCTAssertTrue(controller.isOpen)
     XCTAssertTrue(controller.hasPendingSearch)
     XCTAssertTrue(controller.flatRows.isEmpty)
-    XCTAssertEqual(synchronousCalls, 0)
+    XCTAssertEqual(synchronousCalls, 1)
     let openStarted = await search.waitUntilRequested("", count: 1)
     XCTAssertTrue(openStarted)
     let triggers = await search.triggers(for: "")
@@ -124,7 +124,7 @@ extension CommandPaletteControllerTests {
     await search.resolveNext("typed", rows: [Self.row(actionID: "test.current")])
     await controller.waitForPendingSearchForTesting()
     XCTAssertEqual(controller.selectedRow?.id, Self.row(actionID: "test.current").id)
-    XCTAssertEqual(synchronousCalls, 0)
+    XCTAssertEqual(synchronousCalls, 2)
   }
 
   func testEmptyOpenQueuedReturnSurvivesSourceRefresh() async {
@@ -176,8 +176,8 @@ extension CommandPaletteControllerTests {
   ) -> CommandPaletteController {
     CommandPaletteController(
       searchRows: { _ in [] },
-      searchRowsAsync: { query, trigger in
-        await search.sections(for: query.rawValue, trigger: trigger)
+      searchRowsAsync: { query, trigger, publish in
+        _ = publish(await search.sections(for: query.rawValue, trigger: trigger), "complete")
       },
       dispatch: { request, _ in
         onDispatch(request)

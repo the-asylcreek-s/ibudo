@@ -6,13 +6,39 @@ import XCTest
 
 @MainActor
 extension CommandPaletteControllerTests {
+  func testReadyRowsAreVisibleAndExecutableWhileEnrichmentIsBlocked() async {
+    let search = PendingCommandPaletteSearch()
+    let recent = Self.row(actionID: "test.recent")
+    var dispatched: ActionID?
+    let controller = CommandPaletteController(
+      searchRows: { _ in [RootSearchSection(title: "Recents", rows: [recent])] },
+      searchRowsAsync: { query, trigger, publish in
+        _ = publish(await search.sections(for: query.rawValue, trigger: trigger), "complete")
+      },
+      dispatch: { request, _ in
+        dispatched = request.id
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      },
+      recordUsage: { _ in }
+    )
+    controller.open(context: ActionContextSnapshot())
+    XCTAssertEqual(controller.selectedRow?.id, recent.id)
+    let started = await search.waitUntilRequested("")
+    XCTAssertTrue(started)
+    controller.runSelected()
+    XCTAssertEqual(dispatched, "test.recent")
+    await search.resolve("", rows: [])
+  }
+
   func testSourceRefreshPreservesActionListUntilChangedActionsArePublished() async {
     let search = PendingCommandPaletteSearch()
     let row = Self.snippetLikeRow()
+    var accepted: [RootSearchSection] = []
     let controller = CommandPaletteController(
-      searchRows: { _ in [] },
-      searchRowsAsync: { query, trigger in
-        await search.sections(for: query.rawValue, trigger: trigger)
+      searchRows: { _ in accepted },
+      searchRowsAsync: { query, trigger, publish in
+        let sections = await search.sections(for: query.rawValue, trigger: trigger)
+        if publish(sections, "complete") { accepted = sections }
       },
       dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "snippet.copy")) },
       recordUsage: { _ in }
@@ -62,7 +88,9 @@ extension CommandPaletteControllerTests {
     let second = Self.row(actionID: "test.second")
     let controller = CommandPaletteController(
       searchRows: { _ in [RootSearchSection(title: "Results", rows: [initial])] },
-      searchRowsAsync: { query, _ in await search.sections(for: query.rawValue) },
+      searchRowsAsync: { query, _, publish in
+        _ = publish(await search.sections(for: query.rawValue), "complete")
+      },
       dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "test.dispatch")) },
       recordUsage: { _ in }
     )
@@ -92,13 +120,15 @@ extension CommandPaletteControllerTests {
     XCTAssertTrue(secondPublished)
   }
 
-  func testAsyncSearchRetainsAcceptedRowsUntilNextResultIsReady() async {
+  func testDifferentQueryClearsAcceptedRowsBeforeNextResultIsReady() async {
     let search = PendingCommandPaletteSearch()
     let first = Self.row(actionID: "test.first")
     let second = Self.row(actionID: "test.second")
     let controller = CommandPaletteController(
       searchRows: { _ in [] },
-      searchRowsAsync: { query, _ in await search.sections(for: query.rawValue) },
+      searchRowsAsync: { query, _, publish in
+        _ = publish(await search.sections(for: query.rawValue), "complete")
+      },
       dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "test.dispatch")) },
       recordUsage: { _ in }
     )
@@ -115,7 +145,7 @@ extension CommandPaletteControllerTests {
     let secondStarted = await search.waitUntilRequested("second")
     XCTAssertTrue(secondStarted)
 
-    XCTAssertEqual(controller.selectedRow?.id, first.id)
+    XCTAssertNil(controller.selectedRow)
 
     await search.resolve("second", rows: [second])
     let secondPublished = await waitUntil { controller.selectedRow?.id == second.id }
@@ -128,7 +158,9 @@ extension CommandPaletteControllerTests {
     let redundant = Self.row(actionID: "test.redundant")
     let controller = CommandPaletteController(
       searchRows: { _ in [] },
-      searchRowsAsync: { query, _ in await search.sections(for: query.rawValue) },
+      searchRowsAsync: { query, _, publish in
+        _ = publish(await search.sections(for: query.rawValue), "complete")
+      },
       dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "test.dispatch")) },
       recordUsage: { _ in }
     )
@@ -157,9 +189,13 @@ extension CommandPaletteControllerTests {
     let search = PendingCommandPaletteSearch()
     let first = Self.row(actionID: "test.first")
     let second = Self.row(actionID: "test.second")
+    var accepted: [RootSearchSection] = []
     let controller = CommandPaletteController(
-      searchRows: { _ in [] },
-      searchRowsAsync: { query, _ in await search.sections(for: query.rawValue) },
+      searchRows: { _ in accepted },
+      searchRowsAsync: { query, _, publish in
+        let sections = await search.sections(for: query.rawValue)
+        if publish(sections, "complete") { accepted = sections }
+      },
       dispatch: { _, _ in
         .unavailable(
           ActionUnavailable(reason: "Action unavailable.", diagnosticCode: "action_unavailable"))
@@ -185,6 +221,8 @@ extension CommandPaletteControllerTests {
     XCTAssertEqual(controller.selectedRow?.id, second.id)
     let redundantRequestCount = await search.requestCount(for: "connect ")
     XCTAssertEqual(redundantRequestCount, 0)
+    controller.close()
+    await search.resolve("connect", rows: [first, second])
   }
 
   func testEquivalentQueryAllowsPendingSearchToPublish() async {
@@ -193,7 +231,9 @@ extension CommandPaletteControllerTests {
     let redundant = Self.row(actionID: "test.redundant")
     let controller = CommandPaletteController(
       searchRows: { _ in [] },
-      searchRowsAsync: { query, _ in await search.sections(for: query.rawValue) },
+      searchRowsAsync: { query, _, publish in
+        _ = publish(await search.sections(for: query.rawValue), "complete")
+      },
       dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "test.dispatch")) },
       recordUsage: { _ in }
     )
@@ -226,7 +266,9 @@ extension CommandPaletteControllerTests {
     var dispatchedActionID: ActionID?
     let controller = CommandPaletteController(
       searchRows: { _ in [] },
-      searchRowsAsync: { query, _ in await search.sections(for: query.rawValue) },
+      searchRowsAsync: { query, _, publish in
+        _ = publish(await search.sections(for: query.rawValue), "complete")
+      },
       dispatch: { request, _ in
         dispatchedActionID = request.id
         return .succeeded(ActionDispatchReceipt(actionID: request.id))
@@ -256,7 +298,9 @@ extension CommandPaletteControllerTests {
     var dispatchedActionID: ActionID?
     let controller = CommandPaletteController(
       searchRows: { _ in [] },
-      searchRowsAsync: { query, _ in await search.sections(for: query.rawValue) },
+      searchRowsAsync: { query, _, publish in
+        _ = publish(await search.sections(for: query.rawValue), "complete")
+      },
       dispatch: { request, _ in
         dispatchedActionID = request.id
         return .succeeded(ActionDispatchReceipt(actionID: request.id))
@@ -288,7 +332,9 @@ extension CommandPaletteControllerTests {
     var dispatchedActionID: ActionID?
     let controller = CommandPaletteController(
       searchRows: { _ in [] },
-      searchRowsAsync: { query, _ in await search.sections(for: query.rawValue) },
+      searchRowsAsync: { query, _, publish in
+        _ = publish(await search.sections(for: query.rawValue), "complete")
+      },
       dispatch: { request, _ in
         dispatchedActionID = request.id
         return .succeeded(ActionDispatchReceipt(actionID: request.id))
@@ -317,7 +363,9 @@ extension CommandPaletteControllerTests {
     var dispatchedActionID: ActionID?
     let controller = CommandPaletteController(
       searchRows: { _ in [] },
-      searchRowsAsync: { query, _ in await search.sections(for: query.rawValue) },
+      searchRowsAsync: { query, _, publish in
+        _ = publish(await search.sections(for: query.rawValue), "complete")
+      },
       dispatch: { request, _ in
         dispatchedActionID = request.id
         return .succeeded(ActionDispatchReceipt(actionID: request.id))
@@ -352,8 +400,8 @@ extension CommandPaletteControllerTests {
     var dispatchedActionID: ActionID?
     let controller = CommandPaletteController(
       searchRows: { _ in [] },
-      searchRowsAsync: { query, trigger in
-        await search.sections(for: query.rawValue, trigger: trigger)
+      searchRowsAsync: { query, trigger, publish in
+        _ = publish(await search.sections(for: query.rawValue, trigger: trigger), "complete")
       },
       dispatch: { request, _ in
         dispatchedActionID = request.id
@@ -412,7 +460,9 @@ extension CommandPaletteControllerTests {
     let second = Self.row(actionID: "test.second")
     let controller = CommandPaletteController(
       searchRows: { _ in [] },
-      searchRowsAsync: { query, _ in await search.sections(for: query.rawValue) },
+      searchRowsAsync: { query, _, publish in
+        _ = publish(await search.sections(for: query.rawValue), "complete")
+      },
       dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "test.dispatch")) },
       recordUsage: { _ in }
     )

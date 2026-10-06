@@ -61,10 +61,10 @@ public final class CommandPaletteController {
       }
     }
   }
-  public private(set) var selectedIndex = 0 {
+  public internal(set) var selectedIndex = 0 {
     didSet { syncRenderModel() }
   }
-  public private(set) var openedContext: ActionContextSnapshot?
+  public internal(set) var openedContext: ActionContextSnapshot?
   public internal(set) var results = RootSearchResult(sections: []) {
     didSet {
       indexedResults = CommandPaletteIndexedResults(sections: results.sections)
@@ -136,6 +136,8 @@ public final class CommandPaletteController {
   public init(
     searchRows: @escaping @MainActor (RootSearchQuery) -> [RootSearchSection],
     searchRowsAsync: CommandPaletteAsyncSearch? = nil,
+    searchSourceIdentity: @escaping @MainActor () -> AnyHashable? = { nil },
+    searchTrace: @escaping CommandPaletteSearchTrace = { _, _, _, _, _ in },
     dispatch: @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult,
     needsDispatchContextPreflight:
       @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> Bool = { _, _ in false },
@@ -161,7 +163,8 @@ public final class CommandPaletteController {
     recordUsage: @escaping @MainActor (ActionID) -> Void
   ) {
     self.searchRows = searchRows
-    searchState = CommandPaletteSearchState(searchRowsAsync: searchRowsAsync)
+    searchState = CommandPaletteSearchState(
+      searchRowsAsync: searchRowsAsync, sourceIdentity: searchSourceIdentity, trace: searchTrace)
     self.dispatch = { request, context, _ in
       dispatch(request, context)
     }
@@ -186,6 +189,8 @@ public final class CommandPaletteController {
   public init(
     searchRows: @escaping @MainActor (RootSearchQuery) -> [RootSearchSection],
     searchRowsAsync: CommandPaletteAsyncSearch? = nil,
+    searchSourceIdentity: @escaping @MainActor () -> AnyHashable? = { nil },
+    searchTrace: @escaping CommandPaletteSearchTrace = { _, _, _, _, _ in },
     dispatchWithConfirmation:
       @escaping @MainActor (
         ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation
@@ -228,7 +233,8 @@ public final class CommandPaletteController {
     recordUsage: @escaping @MainActor (ActionID) -> Void
   ) {
     self.searchRows = searchRows
-    searchState = CommandPaletteSearchState(searchRowsAsync: searchRowsAsync)
+    searchState = CommandPaletteSearchState(
+      searchRowsAsync: searchRowsAsync, sourceIdentity: searchSourceIdentity, trace: searchTrace)
     self.dispatch = dispatchWithConfirmation
     self.needsDispatchContextPreflight = needsDispatchContextPreflight
     self.dispatchContextPreflight = dispatchContextPreflight
@@ -312,17 +318,6 @@ public final class CommandPaletteController {
     }
   }
 
-  public func refreshResultsIfOpen(replacingContext context: ActionContextSnapshot) {
-    guard isOpen else {
-      return
-    }
-    if openedContext != context {
-      closeActionList()
-    }
-    openedContext = context
-    refresh(trigger: .sourceRefresh)
-  }
-
   public func updateQuery(_ value: String) {
     let previousSearchIdentity = RootSearchQuery(query).normalized
     query = value
@@ -339,6 +334,7 @@ public final class CommandPaletteController {
     guard !isActionListOpen else {
       return
     }
+    pinSearchSelection()
     let rows = flatRows
     guard !rows.isEmpty else {
       selectedIndex = 0
@@ -360,6 +356,7 @@ public final class CommandPaletteController {
     guard !isActionListOpen else {
       return
     }
+    pinSearchSelection()
     let previousIndex = selectedIndex
     let nextIndex = commandPaletteSelectionIndex(
       currentIndex: selectedIndex,
@@ -388,6 +385,7 @@ public final class CommandPaletteController {
     guard !queuePrimaryActivationForPendingSearch() else {
       return
     }
+    pinSearchSelection()
     guard let action = selectedRow?.primaryAction else {
       return
     }
@@ -709,6 +707,7 @@ public final class CommandPaletteController {
   }
 
   public func openActionList() {
+    pinSearchSelection()
     guard !isActionListOpen else {
       return
     }
@@ -960,6 +959,7 @@ public final class CommandPaletteController {
     self.query = query
     self.selectedIndex = selectedIndex
     self.results = results
+    resumeSearchAfterFailedDispatch()
   }
 
   private func syncRenderModel() {

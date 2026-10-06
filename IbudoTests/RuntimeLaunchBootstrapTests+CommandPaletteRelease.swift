@@ -28,7 +28,7 @@ extension RuntimeLaunchBootstrapTests {
     var store: FileSearchRuntimeStore? = harness.store()
     var controller: CommandPaletteController? = CommandPaletteController(
       searchRows: { _ in [] },
-      searchRowsAsync: { _, _ in [] },
+      searchRowsAsync: { _, _, publish in _ = publish([], "complete") },
       dispatch: { request, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) },
       recordUsage: { _ in }
     )

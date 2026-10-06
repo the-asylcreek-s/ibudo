@@ -52,7 +52,7 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
     )
   }
 
-  private func fileRows(
+  func fileRows(
     _ snapshot: CommandPaletteRootSearchSnapshot
   ) async throws -> [RootSearchRow] {
     guard !snapshot.query.normalized.isEmpty, let root = snapshot.fileRoot else {
