@@ -15,7 +15,8 @@ public struct GitBranchPolicyIndex: Sendable {
     try self.init(branches: branches, checkCancellation: { try Task.checkCancellation() })
   }
 
-  init(branches: [GitBranchEntry], checkCancellation: () throws -> Void) throws {
+  /// Pass a nonthrowing check for synchronous projections that must finish even in a cancelled task.
+  public init(branches: [GitBranchEntry], checkCancellation: () throws -> Void) rethrows {
     var names: [String: Local] = [:]
     var refs: [String: GitBranchEntry] = [:]
     var descendants: [String: Local] = [:]

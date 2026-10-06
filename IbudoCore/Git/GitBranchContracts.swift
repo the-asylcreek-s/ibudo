@@ -332,26 +332,6 @@ public struct GitBranchRowPolicy: Sendable, Equatable {
 
   public static func policy(
     for branch: GitBranchEntry,
-    branches: [GitBranchEntry],
-    status: GitBranchSnapshot,
-    repositoryID: GitRepositoryID
-  ) -> Self {
-    switch branch.kind {
-    case .local:
-      localPolicy(for: branch, status: status, repositoryID: repositoryID)
-    case .remoteTracking:
-      remotePolicy(
-        for: branch,
-        derivedState: GitBranchPolicy.derivedLocalState(for: branch, among: branches),
-        localBranch: { ref in branches.first { $0.kind == .local && $0.fullRefName == ref } },
-        status: status,
-        repositoryID: repositoryID
-      )
-    }
-  }
-
-  public static func policy(
-    for branch: GitBranchEntry,
     index: GitBranchPolicyIndex,
     status: GitBranchSnapshot,
     repositoryID: GitRepositoryID

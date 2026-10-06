@@ -31,10 +31,11 @@ public struct GitBranchRootSearchSource: Sendable {
       return []
     }
 
+    let index = GitBranchPolicyIndex(branches: branches, checkCancellation: {})
     return branches.map { branch in
       let policy = GitBranchRowPolicy.policy(
         for: branch,
-        branches: branches,
+        index: index,
         status: status,
         repositoryID: repositoryID
       )

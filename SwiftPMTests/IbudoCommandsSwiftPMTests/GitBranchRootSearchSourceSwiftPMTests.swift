@@ -6,6 +6,24 @@ struct GitBranchRootSearchSourceSwiftPMTests {
   private let repositoryID = GitRepositoryID(root: "/repo")
 
   @Test
+  func largeSynchronousProjectionPreservesRowsInCancelledTask() async throws {
+    let branches = try (0..<1692).map { index in
+      try remote(index.isMultiple(of: 2) ? "origin" : "upstream", "topic/\(index)", objectID: "a")
+    }
+    let source = source(branches: branches)
+    let context = context()
+    let task = Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      return source.rows(context: context)
+    }
+    let rows = await task.value
+    #expect(rows.map(\.id) == branches.map { "git-branch:\($0.fullRefName)" })
+    #expect(rows.allSatisfy { $0.primaryAction.actionID == "git.checkout_remote_branch" })
+    #expect(rows.allSatisfy { $0.secondaryActions.first?.actionID == "git.open_checkout_remote_branch_modal" })
+    #expect(self.source(branches: []).rows(context: context).isEmpty)
+  }
+
+  @Test
   func rowsExposeExactTypedIdentitySearchAndActionPayloads() throws {
     let current = try local(
       "main",

@@ -7,7 +7,7 @@ struct GitBranchSearchSnapshotSwiftPMTests {
   private let repositoryID = GitRepositoryID(root: "/repo")
 
   @Test
-  func indexedPolicyMatchesLegacyIncludingHierarchyOrderAndWorktrees() throws {
+  func indexedDerivedStateMatchesLegacyIncludingHierarchyOrderAndWorktrees() throws {
     let branches = try [
       branch("foo/bar"), branch("foo"), branch("foo/bar/baz"),
       branch("main", upstream: "refs/remotes/origin/main"),
@@ -20,19 +20,9 @@ struct GitBranchSearchSnapshotSwiftPMTests {
     ]
     for ordered in [branches, Array(branches.reversed())] {
       let index = try GitBranchPolicyIndex(branches: ordered)
-      for detached in [false, true] {
-        let status = GitBranchSnapshot(currentName: "main", isDetached: detached)
-        for entry in ordered {
-          #expect(
-            GitBranchRowPolicy.policy(
-              for: entry, index: index, status: status, repositoryID: repositoryID)
-              == GitBranchRowPolicy.policy(
-                for: entry, branches: ordered, status: status, repositoryID: repositoryID))
-          if entry.kind == .remoteTracking {
-            #expect(index.derivedLocalState(for: entry)
-              == GitBranchPolicy.derivedLocalState(for: entry, among: ordered))
-          }
-        }
+      for entry in ordered where entry.kind == .remoteTracking {
+        #expect(index.derivedLocalState(for: entry)
+          == GitBranchPolicy.derivedLocalState(for: entry, among: ordered))
       }
     }
   }
