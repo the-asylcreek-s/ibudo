@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"net"
 	"time"
 )
@@ -51,7 +52,7 @@ func (s *Service) Handle(c *net.UnixConn, line []byte, reader *bufio.Reader) boo
 	if json.NewEncoder(c).Encode(Challenge{address, challenge, channel.ServerProof(hello.ClientChallenge, challenge)}) != nil {
 		return true
 	}
-	line, err := reader.ReadSlice('\n')
+	line, err := readSubmission(reader)
 	if err != nil {
 		return true
 	}
@@ -69,6 +70,9 @@ func (s *Service) Handle(c *net.UnixConn, line []byte, reader *bufio.Reader) boo
 	if submission.Request.Address.SessionAddress != address {
 		return true
 	}
+	if submission.Request.Method == CommentMethod {
+		_ = c.SetDeadline(time.Now().Add(6 * time.Second))
+	}
 	result, err := s.Apply(submission.Request)
 	reply := Reply{Result: result}
 	if err != nil {
@@ -76,4 +80,21 @@ func (s *Service) Handle(c *net.UnixConn, line []byte, reader *bufio.Reader) boo
 	}
 	_ = json.NewEncoder(c).Encode(reply)
 	return true
+}
+
+func readSubmission(reader *bufio.Reader) ([]byte, error) {
+	var line []byte
+	for {
+		fragment, err := reader.ReadSlice('\n')
+		if len(line)+len(fragment) > MaximumCommentBytes {
+			return nil, errors.New("invalid_tool_message")
+		}
+		line = append(line, fragment...)
+		if err == nil {
+			return line, nil
+		}
+		if err != bufio.ErrBufferFull {
+			return nil, err
+		}
+	}
 }

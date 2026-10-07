@@ -351,7 +351,7 @@ extension LocalControlIntent: Decodable {
         ) ?? [:]
       self = .action(
         actionKind,
-        ActionRequest(id: ActionID(actionID), payload: try payload.actionPayload())
+        ActionRequest(id: ActionID(actionID), payload: try payload.actionPayload(actionID: actionID))
       )
       return
     }
@@ -373,6 +373,7 @@ extension LocalControlIntent {
       return true
     case .action(_, let request):
       return request.id == "tool.nvim.open_file" || request.id == "tool.nvim.open_file_in_ibudo"
+        || request.id == "tool.nvim.add_comment"
     case .endpoint:
       return false
     }
@@ -836,7 +837,7 @@ private enum LocalControlActionPayloadValue: Decodable {
       self = .string(
         try LocalControlStringBounds.validate(
           value,
-          maxLength: LocalControlIntent.maxPayloadStringLength,
+          maxLength: NvimAddCommentRequest.selectedTextUTF8ByteLimit,
           allowEmpty: true
         )
       )
@@ -860,12 +861,23 @@ private enum LocalControlActionPayloadValue: Decodable {
 }
 
 extension Dictionary where Key == String, Value == LocalControlActionPayloadValue {
-  fileprivate func actionPayload() throws -> [String: ActionPayload] {
+  fileprivate func actionPayload(actionID: String) throws -> [String: ActionPayload] {
     try reduce(into: [:]) { payload, element in
       let key = try LocalControlStringBounds.validate(
         element.key,
         maxLength: LocalControlIntent.maxPayloadKeyLength
       )
+      if case .string(let value) = element.value {
+        let limit: Int
+        if actionID == "tool.nvim.add_comment", key == "selected_text" {
+          limit = NvimAddCommentRequest.selectedTextUTF8ByteLimit
+        } else if actionID == "tool.nvim.add_comment", key == "comment_text" {
+          limit = NvimAddCommentRequest.commentTextUTF8ByteLimit
+        } else {
+          limit = LocalControlIntent.maxPayloadStringLength
+        }
+        _ = try LocalControlStringBounds.validate(value, maxLength: limit, allowEmpty: true)
+      }
       payload[key] = element.value.actionPayloadValue()
     }
   }

@@ -174,6 +174,44 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     XCTAssertFalse(lines.joined.contains(repoPath))
   }
 
+  func testLocalCommentDispatchTracesOmitRepositoryAndPayloadPaths() async throws {
+    let commandRouting = try Self.commandRoutingWithUnavailableCopyAction()
+    let repoPath = "/private/comment-observability-repository"
+    let request = ActionRequest(id: "tool.nvim.add_comment", payload: [
+      "path": .string(repoPath + "/source.swift"),
+      "selected_text": .string("private selected code"),
+      "comment_text": .string("private comment body"),
+    ])
+    let context = ActionContextSnapshot(
+      focusedWindowID: "origin-window",
+      workspaceTab: WorkspaceTabContext(id: "origin-tab", index: 0, title: ""),
+      deliveryTargetPane: PaneActionContext(id: "origin-pane", index: 0, kind: .terminal, title: ""),
+      repo: RepoActionContext(root: repoPath))
+    for asynchronous in [false, true] {
+      let lines = TraceTestLineSink()
+      let tracing = ActionDispatchTraceContext(
+        runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
+        recorder: InMemoryLifecycleRecorder())
+      if asynchronous {
+        _ = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
+          request, context: context, runtime: commandRouting, source: "local_control", tracing: tracing)
+      } else {
+        _ = RuntimeLaunchBootstrap.dispatchWithTrace(
+          request, context: context, runtime: commandRouting, source: "local_control", tracing: tracing)
+      }
+      let record = try Self.parseTraceObject(from: lines.lines, named: "action.dispatch")
+      let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
+      XCTAssertEqual(attributes["action.id"] as? String, "tool.nvim.add_comment")
+      XCTAssertEqual(attributes["action.source"] as? String, "local_control")
+      XCTAssertEqual(attributes["context.workspace_tab_id"] as? String, "origin-tab")
+      XCTAssertEqual(attributes["context.pane_id"] as? String, "origin-pane")
+      XCTAssertNil(attributes["context.repo_path"])
+      for privateValue in [repoPath, "source.swift", "private selected code", "private comment body"] {
+        XCTAssertFalse(lines.joined.contains(privateValue))
+      }
+    }
+  }
+
   func testPrivateGitActionDispatchSpansOmitAbsoluteRepositoryPath() throws {
     let commandRouting = try Self.commandRoutingWithUnavailableCopyAction()
     let lines = TraceTestLineSink()

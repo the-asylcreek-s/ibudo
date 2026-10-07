@@ -10,6 +10,7 @@ public enum RemoteToolBridgeDiagnosticOperation: String, Sendable, CaseIterable 
   case invalidate
   case selectTmux = "tmux_select"
   case openNvim = "nvim_open"
+  case nvimComment = "nvim_comment"
 }
 
 public enum RemoteToolBridgeDiagnosticResult: String, Sendable, CaseIterable {
@@ -43,6 +44,10 @@ public enum RemoteToolBridgeDiagnosticReason: String, Sendable, CaseIterable {
   case tmuxUnavailable = "tmux_unavailable"
   case unsupportedMethod = "unsupported_method"
   case actionCompleted = "action_completed"
+  case staleToolContext = "stale_tool_context"
+  case invalidNvimComment = "invalid_nvim_comment"
+  case nvimCommentIDCollision = "nvim_comment_id_collision"
+  case acknowledgementFailed = "acknowledgement_failed"
   case deadline
   case unavailable
 }
@@ -54,14 +59,17 @@ public struct RemoteToolBridgeDiagnosticEvent: Sendable, Equatable {
   public let result: RemoteToolBridgeDiagnosticResult
   public let reason: RemoteToolBridgeDiagnosticReason?
   public let toolKind: RemoteToolKind?
+  public let requestID: String?
   public let count: Int?
   public let durationMilliseconds: Int?
 
   public init(
     operation: RemoteToolBridgeDiagnosticOperation,
     result: RemoteToolBridgeDiagnosticResult, reason: RemoteToolBridgeDiagnosticReason? = nil,
-    toolKind: RemoteToolKind? = nil, count: Int? = nil, durationMilliseconds: Int? = nil
+    toolKind: RemoteToolKind? = nil, count: Int? = nil, durationMilliseconds: Int? = nil,
+    requestID: String? = nil
   ) {
+    self.requestID = requestID.map { String($0.prefix(128)) }
     self.operation = operation
     self.result = result
     self.reason = reason
@@ -77,6 +85,7 @@ public struct RemoteToolBridgeDiagnosticEvent: Sendable, Equatable {
       "remote_tool_operation": operation.rawValue,
       "remote_tool_result": result.rawValue,
     ]
+    if let requestID { values["request.id"] = requestID }
     if let reason { values["diagnostic.code"] = reason.rawValue }
     if let toolKind { values["remote_tool_kind"] = toolKind.rawValue }
     if let count { values["remote_tool_count"] = String(count) }

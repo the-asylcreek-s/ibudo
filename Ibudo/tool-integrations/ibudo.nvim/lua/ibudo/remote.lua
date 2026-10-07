@@ -134,6 +134,62 @@ local function report(session)
   vim.fn.chanclose(job, "stdin")
 end
 
+function M.capture_comment_transport()
+  local session = active
+  if not session then return nil, "remote Neovim registration unavailable." end
+  -- Finish the current report and publish this buffer before capturing its owner.
+  if session.job and not vim.wait(2000, function() return not session.job end, 10) then
+    return nil, "remote context report is still pending."
+  end
+  report(session)
+  if not vim.wait(2000, function() return not session.job end, 10)
+    or active ~= session or not session.registration then
+    return nil, "remote Neovim registration unavailable."
+  end
+  local registration = vim.deepcopy(session.registration)
+  return function(payload, callback)
+    if session.job and not vim.wait(2000, function() return not session.job end, 10) then
+      callback(false, "remote context report is still pending.")
+      return
+    end
+    if active ~= session or not session.registration
+      or session.registration.registrationID ~= registration.registrationID then
+      callback(false, "remote Neovim owner changed; capture the comment again.")
+      return
+    end
+    session.sequence = session.sequence + 1
+    local request = {
+      method = "tool.nvim.comment", address = registration.address,
+      registrationID = registration.registrationID,
+      registrationGeneration = registration.registrationGeneration,
+      capabilityID = registration.capabilityID, sequence = session.sequence,
+      comment = payload,
+    }
+    local output, errors = {}, {}
+    local job = vim.fn.jobstart({ session.helper, "internal-tool-report" }, {
+      stdout_buffered = true, stderr_buffered = true,
+      on_stdout = function(_, lines) output = lines end,
+      on_stderr = function(_, lines) errors = lines end,
+      on_exit = function(_, code)
+        vim.schedule(function()
+          session.job = nil
+          local ok, value = pcall(vim.json.decode, table.concat(output, "\n"))
+          local accepted = code == 0 and ok and type(value) == "table" and value.status == "ok"
+          callback(accepted, accepted and nil or table.concat(errors, " "))
+        end)
+      end,
+    })
+    if job <= 0 then
+      session.sequence = session.sequence - 1
+      callback(false, "remote comment helper could not start.")
+      return
+    end
+    session.job = job
+    vim.fn.chansend(job, vim.json.encode(request))
+    vim.fn.chanclose(job, "stdin")
+  end
+end
+
 function M.setup(helper)
   if active then
     return

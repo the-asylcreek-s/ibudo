@@ -12,6 +12,8 @@ import (
 )
 
 const MaximumBytes = 32768
+const MaximumCommentBytes = 512 * 1024
+const CommentMethod = "tool.nvim.comment"
 
 type SessionAddress struct {
 	RemoteCapabilitySessionID string `json:"remoteCapabilitySessionID"`
@@ -61,7 +63,17 @@ type Configuration struct {
 	Address SessionAddress `json:"address"`
 	Channel string         `json:"channel"`
 }
+type Comment struct {
+	CommentID    string `json:"comment_id"`
+	Path         string `json:"path"`
+	StartLine    int    `json:"start_line"`
+	EndLine      int    `json:"end_line"`
+	SelectedText string `json:"selected_text"`
+	CommentText  string `json:"comment_text"`
+}
+
 type Request struct {
+	Comment                *Comment `json:"comment,omitempty"`
 	ForegroundProcessID    int      `json:"foregroundProcessID,omitempty"`
 	ProcessID              int      `json:"processID,omitempty"`
 	TmuxPaneID             string   `json:"tmuxPaneID,omitempty"`
@@ -85,8 +97,19 @@ type Request struct {
 }
 
 func Decode(data []byte, value any) error {
-	if len(data) == 0 || len(data) > MaximumBytes {
+	if len(data) == 0 || len(data) > MaximumCommentBytes {
 		return errors.New("invalid_tool_message")
+	}
+	if len(data) > MaximumBytes {
+		var envelope struct {
+			Method  string `json:"method"`
+			Request *struct {
+				Method string `json:"method"`
+			} `json:"request"`
+		}
+		if json.Unmarshal(data, &envelope) != nil || (envelope.Method != CommentMethod && (envelope.Request == nil || envelope.Request.Method != CommentMethod)) {
+			return errors.New("invalid_tool_message")
+		}
 	}
 	if err := uniqueJSON(data); err != nil {
 		return err
@@ -116,6 +139,8 @@ func validateKeys(data []byte, method string) error {
 		}
 	}
 	switch method {
+	case CommentMethod:
+		add("registrationID", "registrationGeneration", "capabilityID", "sequence", "comment")
 	case "tool.register":
 		add("cwd", "tmux", "socketPath", "clientID", "rpcPath", "processID", "foregroundProcessID", "tmuxPaneID", "currentFile", "buffers")
 	case "tool.context.update":

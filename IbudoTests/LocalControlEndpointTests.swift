@@ -454,6 +454,31 @@ final class LocalControlEndpointTests: XCTestCase {
     XCTAssertTrue(trace.contains("\"control.error_code\":\"unauthorized_source\""))
   }
 
+  func testSocketResponseWriteFailureRecordsSafeCorrelatedDiagnostic() async throws {
+    let directory = try LocalControlEndpointTestDirectory()
+    let socketPath = directory.url.appendingPathComponent("write.sock").path
+    let recorded = expectation(description: "write failure recorded")
+    let server = LocalControlSocketServer(
+      socketPath: socketPath,
+      configureAcceptedClient: { descriptor in
+        var value: Int32 = 1
+        _ = setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &value, socklen_t(MemoryLayout.size(ofValue: value)))
+        shutdown(descriptor, SHUT_WR)
+      },
+      rejectionRecorder: { response in
+        XCTAssertEqual(response.requestID, "accepted-comment")
+        XCTAssertEqual(response.error?.diagnosticCode, "response_write_failed")
+        XCTAssertNil(response.error?.detail)
+        recorded.fulfill()
+      }
+    ) { _ in LocalControlResponse.success(requestID: "accepted-comment").encoded() }
+    try await server.start()
+    defer { server.stop() }
+    _ = try? await LocalControlSocketServer.sendOneRequest(
+      to: socketPath, request: Self.appPingRequest())
+    await fulfillment(of: [recorded], timeout: 2)
+  }
+
   func testSocketReadDeadlineIsOverallNotPerChunk() async throws {
     let directory = try LocalControlEndpointTestDirectory()
     let socketPath = directory.url.appendingPathComponent("c.sock").path

@@ -3,6 +3,7 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
+import IbudoStorage
 @_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
 import XCTest
 
@@ -275,6 +276,86 @@ extension LocalControlEndpointTests {
 }
 
 extension LocalControlEndpointTests {
+  func testNvimCommentIgnoresGlobalRevisionAndKeepsCapturedDestination() throws {
+    let fixture = LocalControlEndpointFixture()
+    fixture.recordNvimProvider(Self.freshNvimProvider(cwd: "/workspace/project"), for: "pane-one-a-1")
+    let capturedAddress = fixture.validPaneAddress()
+    var dispatched: [ActionRequest] = []
+    var endpoint = fixture.endpoint(
+      dispatcher: ActionDispatcher(registry: Self.nvimPreviewActionRegistry()),
+      runAction: { request, context, _ in
+        dispatched.append(request)
+        XCTAssertEqual(context.deliveryTargetPane?.id, "pane-one-a-1")
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      })
+    var failureCount = 0
+    endpoint.nvimLifecycle.commentFailure = { _, _ in failureCount += 1 }
+    _ = fixture.workspaceStore.selectedWorkspace?.tabStore.selectTab("tab-one-b")
+    var changed = Self.freshNvimProvider(cwd: "/workspace/project")
+    changed.currentFilePath = "/workspace/project/other.swift"
+    fixture.recordNvimProvider(changed, for: "pane-one-a-1")
+    for address in [capturedAddress, capturedAddress.filter { $0.key != "context_generation" }] {
+      fixture.identity.advanceContextGeneration()
+      let response = try fixture.response(from: endpoint, request: Self.nvimActionRequest(
+        fixture: fixture, address: address, actionID: "tool.nvim.add_comment",
+        path: "/workspace/project/captured.swift", requestID: "captured-comment"))
+      XCTAssertTrue(response.ok, "\(String(describing: response.error))")
+      XCTAssertEqual(response.target?["workspace_tab"], "tab:tab-one-a")
+    }
+    XCTAssertEqual(dispatched.count, 2)
+    XCTAssertEqual(failureCount, 0)
+    XCTAssertEqual(dispatched.first, dispatched.last)
+    XCTAssertEqual(fixture.workspaceStore.selectedWorkspace?.tabStore.selectedTabID, "tab-one-b")
+  }
+
+  func testNvimCommentStillRejectsInvalidBootDestinationAndOwner() throws {
+    let fixture = LocalControlEndpointFixture()
+    fixture.recordNvimProvider(Self.freshNvimProvider(cwd: "/workspace/project"), for: "pane-one-a-1")
+    var dispatched = false
+    var endpoint = fixture.endpoint(
+      dispatcher: ActionDispatcher(registry: Self.nvimPreviewActionRegistry()),
+      runAction: { request, _, _ in
+        dispatched = true
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      })
+    var failures: [LocalControlResponse] = []
+    let activityStore = ActivityEventStore(database: try StorageTestFixture.migratedDatabase())
+    endpoint.nvimLifecycle.commentFailure = { request, response in
+      failures.append(response)
+      NvimCommentActivityRecorder.recordLocalFailure(
+        request: request, response: response, workspaceStore: fixture.workspaceStore,
+        activityEventStore: activityStore)
+    }
+    let address = fixture.validPaneAddress().filter { $0.key != "context_generation" }
+    for change in [
+      ["app_boot_id": "old-boot"],
+      ["workspace_tab": "tab:missing", "origin_workspace_tab": "tab:missing"],
+      ["pane": "pane:missing", "origin_pane": "pane:missing"],
+    ] {
+      let response = try fixture.response(from: endpoint, request: Self.nvimActionRequest(
+        fixture: fixture, address: address.merging(change) { _, new in new },
+        actionID: "tool.nvim.add_comment", path: "/workspace/project/captured.swift", requestID: "invalid"))
+      XCTAssertFalse(response.ok)
+    }
+    var replacement = Self.freshNvimProvider(cwd: "/workspace/project")
+    replacement.instanceID = "replacement"
+    fixture.recordNvimProvider(replacement, for: "pane-one-a-1")
+    let response = try fixture.response(from: endpoint, request: Self.nvimActionRequest(
+      fixture: fixture, address: address, actionID: "tool.nvim.add_comment",
+      path: "/workspace/project/captured.swift", requestID: "old-owner"))
+    XCTAssertEqual(response.error?.diagnosticCode, "nvim_instance_mismatch")
+    XCTAssertFalse(dispatched)
+    XCTAssertEqual(failures.count, 4)
+    let events = try activityStore.recent(limit: 10)
+    XCTAssertEqual(events.count, 4)
+    XCTAssertEqual(events.first?.draft.context.paneID, "pane-one-a-1")
+    XCTAssertEqual(events.first?.draft.context.workspaceTabID, "tab-one-a")
+    XCTAssertFalse(String(describing: events).contains("captured.swift"))
+    let traces = fixture.traceLines.lines.joined(separator: "\n")
+    XCTAssertTrue(traces.contains("tool.nvim.add_comment"))
+    XCTAssertFalse(traces.contains("captured.swift"))
+  }
+
   private static func nvimActionRequest(
     fixture: LocalControlEndpointFixture,
     source: [String: Any] = ["kind": "helper", "tool": "nvim", "instance_id": "nvim-1"],
@@ -302,6 +383,8 @@ extension LocalControlEndpointTests {
 
   private static func nvimPreviewActionRegistry() -> ActionRegistry {
     try! ActionRegistry(descriptors: [
+      LocalControlEndpointFixture.descriptor(
+        id: "tool.nvim.add_comment", fields: ["path": ActionPayloadField(.string)]),
       LocalControlEndpointFixture.descriptor(
         id: "tool.nvim.open_file",
         fields: [

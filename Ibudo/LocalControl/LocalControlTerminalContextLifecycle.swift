@@ -6,6 +6,7 @@ import IbudoPaneRuntime
 
 @MainActor
 struct LocalControlNvimProviderLifecycle {
+  var commentFailure: @MainActor (LocalControlRequest, LocalControlResponse) -> Void = { _, _ in }
   var tmuxIdentityValidator = LocalControlNvimTmuxIdentityValidator()
   var register: @MainActor (NvimTerminalContextProviderSnapshot, PaneContentID) -> Bool = { _, _ in
     false
@@ -552,10 +553,17 @@ extension LocalControlEndpoint {
         instanceID: instanceID,
         surfaceIdentity: surfaceIdentity
       )
-      guard nvimLifecycle.update(provider, paneID) else {
+      var previous = nvimLifecycle.provider(surfaceIdentity, paneID)
+      let wasExpired = previous.staleAfter.map { identity.now().timeIntervalSince1970 > $0 } ?? true
+      guard nvimLifecycle.update(provider, paneID) || previous == provider else {
         return nvimInstanceMismatch(request: request, target: target)
       }
-      identity.recordContextMutation(from: workspaceStore)
+      // Prompt windows can restore the same buffer; renewed freshness is not a context change.
+      previous.lastSeenAt = provider.lastSeenAt
+      previous.staleAfter = provider.staleAfter
+      if wasExpired || previous != provider {
+        identity.recordContextMutation(from: workspaceStore)
+      }
       recordNvimUpdated(
         provider: provider,
         payload: payload,
