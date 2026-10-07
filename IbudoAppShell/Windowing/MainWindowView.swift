@@ -337,6 +337,8 @@ public struct MainWindowView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .toolbar(removing: .title)
+    // Keep SwiftUI from mirroring scroll content behind our app-managed titlebar.
+    .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
     .containerBackground(.clear, for: .window)
     .background {
       WindowAccessor { window in
