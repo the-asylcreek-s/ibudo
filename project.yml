@@ -488,6 +488,7 @@ targets:
           - LocalControlEndpointTests+HelperActionsAndRuntime.swift
           - LocalControlEndpointTests+NvimIdentityValidation.swift
           - LocalControlEndpointTests+NvimLifecycle.swift
+          - LocalControlEndpointTests+NvimUpdateGeneration.swift
           - LocalControlEndpointTests+RecoveryTracing.swift
           - LocalControlEndpointTests+Support.swift
           - LocalControlEndpointTests+TargetResolution.swift
@@ -560,6 +561,8 @@ targets:
           - RuntimeLaunchBootstrapDiffRendererTests+RestoreHints.swift
           - DiffRendererHostedAppTests.swift
           - ChangesPaneHostedAppTests.swift
+          - NvimRemoteSourceCommentAcceptanceTests.swift
+          - NvimSourceCommentHostedTests.swift
           - RuntimeLaunchBootstrapNvimTests.swift
           - RuntimeLaunchBootstrapNvimTests+OpenFile.swift
           - RuntimeLaunchBootstrapNvimTests+OpenInIbudo.swift
@@ -760,6 +763,7 @@ targets:
       - IbudoTests/LocalControlEndpointTests+HelperActionsAndRuntime.swift
       - IbudoTests/LocalControlEndpointTests+NvimIdentityValidation.swift
       - IbudoTests/LocalControlEndpointTests+NvimLifecycle.swift
+      - IbudoTests/LocalControlEndpointTests+NvimUpdateGeneration.swift
       - IbudoTests/LocalControlEndpointTests+RecoveryTracing.swift
       - IbudoTests/LocalControlEndpointTests+Support.swift
       - IbudoTests/LocalControlEndpointTests+TargetResolution.swift
@@ -1000,6 +1004,7 @@ targets:
       - IbudoTests/SSHRemoteCapabilityOpenSSHAcceptanceTests.swift
       - IbudoTests/SSHRemoteCapabilityRegistryOpenSSHAcceptanceTests.swift
       - IbudoTests/SSHRemoteCWDOpenSSHAcceptanceTests.swift
+      - IbudoTests/NvimRemoteSourceCommentAcceptanceTests.swift
       - IbudoTests/SSHRemoteFilesOpenSSHAcceptanceTests.swift
       - IbudoTests/SSHRemoteCWDReceiptDelayProxyTests.swift
       - IbudoTests/TestSupport/SSHOpenSSHFixture.swift
@@ -1062,6 +1067,7 @@ targets:
       - IbudoTests/ConfigurationLaunchBootstrapTests.swift
       - IbudoTests/Diagnostics/DiagnosticLifecycleRecorderTests.swift
       - IbudoTests/AppBundleExportTests.swift
+      - IbudoTests/NvimSourceCommentHostedTests.swift
       - IbudoTests/DiffRendererHostedAppTests.swift
       - IbudoTests/ChangesPaneHostedAppTests.swift
       - IbudoTests/GitBranchInputHostedAppTests.swift
@@ -1223,6 +1229,8 @@ schemes:
       environmentVariables:
         IBUDO_SSH09_ACCEPTANCE: "$(IBUDO_SSH09_ACCEPTANCE)"
         IBUDO_SSH_REMOTE_CAPABILITY_ACCEPTANCE: "$(IBUDO_SSH_REMOTE_CAPABILITY_ACCEPTANCE)"
+        IBUDO_NVIM_COMMENT_RESOURCE_ROOT: "$(IBUDO_NVIM_COMMENT_RESOURCE_ROOT)"
+        IBUDO_NVIM_COMMENT_RESOURCE_DIGEST: "$(IBUDO_NVIM_COMMENT_RESOURCE_DIGEST)"
         IBUDO_SSH_REMOTE_CWD_ACCEPTANCE: "$(IBUDO_SSH_REMOTE_CWD_ACCEPTANCE)"
         IBUDO_SSH_REMOTE_FILES_ACCEPTANCE: "$(IBUDO_SSH_REMOTE_FILES_ACCEPTANCE)"
         IBUDO_REAL_FILE_WATCHER_SMOKE: "$(IBUDO_REAL_FILE_WATCHER_SMOKE)"

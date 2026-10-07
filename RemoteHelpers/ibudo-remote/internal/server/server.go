@@ -351,6 +351,7 @@ type ingressBridge struct {
 	mu               sync.Mutex
 	connections      map[*ingressClient]bool
 	pending          map[string]*ingressClient
+	commentWaiters   map[string]chan protocol.Frame
 	closed           bool
 	handshakeTimeout time.Duration
 	idleTimeout      time.Duration
@@ -397,7 +398,9 @@ func newIngressBridge(entry *ingress.Entry, writer *outboundScheduler, state *pr
 	}
 	bridge := &ingressBridge{entry: entry, writer: writer, state: state, connections: map[*ingressClient]bool{}, pending: map[string]*ingressClient{}, handshakeTimeout: handshakeTimeout, idleTimeout: idleTimeout, responseTimeout: responseTimeout}
 	bridge.remoteCWD = remotecwd.NewService(namespace, entry.Path, bridge.enqueueRemoteCWDEvent)
+	bridge.commentWaiters = map[string]chan protocol.Frame{}
 	bridge.remoteTools = remotetool.New(bridge.enqueueRemoteToolSnapshot)
+	bridge.remoteTools.SetCommentForwarder(bridge.forwardComment)
 	return bridge
 }
 
@@ -465,6 +468,12 @@ func (bridge *ingressBridge) routeResponse(frame protocol.Frame) error {
 		}
 		return err
 	}
+	if waiter := bridge.commentWaiters[frame.RequestID]; waiter != nil {
+		delete(bridge.commentWaiters, frame.RequestID)
+		bridge.mu.Unlock()
+		waiter <- frame
+		return nil
+	}
 	client := bridge.pending[frame.RequestID]
 	if client == nil {
 		bridge.mu.Unlock()
@@ -513,6 +522,11 @@ func (bridge *ingressBridge) close() {
 		return
 	}
 	bridge.closed = true
+	for id, waiter := range bridge.commentWaiters {
+		bridge.state.AbandonRemote(id)
+		close(waiter)
+	}
+	bridge.commentWaiters = map[string]chan protocol.Frame{}
 	connections := make([]*ingressClient, 0, len(bridge.connections))
 	for client := range bridge.connections {
 		connections = append(connections, client)

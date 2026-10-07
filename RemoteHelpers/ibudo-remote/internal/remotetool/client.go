@@ -25,7 +25,7 @@ func DeriveChannel(value string) (string, error) {
 	return "v1." + base64.RawURLEncoding.EncodeToString(hash[:]) + "." + parts[2], nil
 }
 func Report(input io.Reader, output io.Writer, home, channelValue string) error {
-	data, err := io.ReadAll(io.LimitReader(input, MaximumBytes+1))
+	data, err := io.ReadAll(io.LimitReader(input, MaximumCommentBytes+1))
 	if err != nil {
 		return errors.New("tool_unavailable")
 	}
@@ -73,6 +73,9 @@ func Send(home, channelValue string, request Request) (json.RawMessage, error) {
 	if request.Address.SessionAddress == (SessionAddress{}) {
 		request.Address.SessionAddress = server.Address
 	}
+	if request.Method == CommentMethod {
+		_ = c.SetDeadline(time.Now().Add(7 * time.Second))
+	}
 	if json.NewEncoder(c).Encode(Submission{channel.ClientProof(challenge, server.ServerChallenge), request}) != nil {
 		return nil, errors.New("tool_unavailable")
 	}
@@ -91,7 +94,7 @@ func Send(home, channelValue string, request Request) (json.RawMessage, error) {
 		return nil, ErrDuplicateOwner
 	}
 	if reply.Code != "" {
-		return nil, errors.New("tool_unavailable")
+		return nil, errors.New(reply.Code)
 	}
 
 	return reply.Result, nil

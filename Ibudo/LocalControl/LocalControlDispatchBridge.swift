@@ -234,6 +234,8 @@ struct LocalControlDispatchBridge {
 
   private func freshnessRequirement(for actionID: ActionID) -> LocalControlFreshnessRequirement {
     switch dispatcher.registry.canonicalID(for: actionID).rawValue {
+    case "tool.nvim.add_comment":
+      .paneTargetCurrentAppBoot
     case "workspace_tab.create", "workspace_tab.select", "workspace_tab.rename",
       "workspace_tab.close", "workspace_tab.goto", "ssh.connect_profile",
       "diagnostics.copy_action_context":

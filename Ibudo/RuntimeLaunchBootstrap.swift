@@ -811,7 +811,8 @@ extension RuntimeLaunchBootstrap {
       attributes["context.pane_id"] = .string(paneID.rawValue)
     }
 
-    let includesRepoPath = GitHistoryStashTracePrivacy.includesRepositoryPath(for: request.id)
+    let includesRepoPath = request.id != "tool.nvim.add_comment"
+      && GitHistoryStashTracePrivacy.includesRepositoryPath(for: request.id)
     if let repoPath = context.repo?.root, includesRepoPath,
       context.repo?.repositoryID.endpoint == .local,
       !ActivityLaunchRecorder.isRemoteGit(context, actionID: request.id) {

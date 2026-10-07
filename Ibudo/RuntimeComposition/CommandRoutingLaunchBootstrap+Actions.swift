@@ -454,6 +454,19 @@ extension CommandRoutingLaunchBootstrap {
           }
           return runtime.openFilePreviewFromRegisteredNvim(request, context: context)
         }
+      },
+      addComment: { request, context in
+        guard Thread.isMainThread else {
+          return .failed(nvimFailure("tool.nvim.add_comment", code: "nvim_off_main_thread"))
+        }
+        return MainActor.assumeIsolated {
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(nvimUnavailable("nvim_instance_missing"))
+          }
+          let result = runtime.terminalToolRuntimeCoordinator.addCommentFromRegisteredNvim(request, context: context)
+          if case .succeeded = result { runtime.workspaceProjectionInvalidationObserver?() }
+          return result
+        }
       }
     )
   }

@@ -67,6 +67,7 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
     var pendingRemoteToolDiagnostics: [RemoteToolBridgeDiagnosticEvent]
     var remoteToolRevision: UInt64
     var remoteToolSnapshot: RemoteToolProviderSnapshot?
+    var remoteCommentHandler: RemoteNvimCommentHandler?
     var remoteToolHandler: (@Sendable (UInt64, RemoteToolProviderSnapshot?) -> Void)?
     var snapshot: SSHRemoteCapabilitySnapshot
     var task: Task<Void, Never>?
@@ -139,6 +140,7 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
         pendingRemoteToolDiagnostics: [],
         remoteToolRevision: 0,
         remoteToolSnapshot: nil,
+        remoteCommentHandler: nil,
         remoteToolHandler: nil,
         snapshot: snapshot,
         task: nil,
@@ -207,6 +209,30 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
         event: .owningEnded(paneContentID: paneContentID, generation: generation)
       ) ?? current
     return ended
+  }
+
+  public func bindRemoteCommentHandler(
+    for paneContentID: PaneContentID, generation: SSHCapabilityConnectionGeneration,
+    handler: @escaping RemoteNvimCommentHandler
+  ) {
+    lock.withLock {
+      if entries[paneContentID]?.generation == generation {
+        entries[paneContentID]?.remoteCommentHandler = handler
+      }
+    }
+  }
+
+  private func receiveRemoteComment(
+    _ request: RemoteNvimCommentRequest, paneContentID: PaneContentID,
+    generation: SSHCapabilityConnectionGeneration
+  ) async -> RemoteNvimCommentResult {
+    let handler = lock.withLock { () -> RemoteNvimCommentHandler? in
+      guard entries[paneContentID]?.generation == generation, !generation.isEnded else {
+        return nil
+      }
+      return entries[paneContentID]?.remoteCommentHandler
+    }
+    return await handler?(request) ?? .rejected("stale_tool_identity")
   }
 
   public func bindRemoteToolTransitionHandler(
@@ -430,6 +456,10 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
           )
         }
       ).start()
+      let commentDiagnosticSink = lock.withLock {
+        entries[paneContentID]?.generation == generation
+          ? entries[paneContentID]?.remoteToolDiagnosticHandler : nil
+      }
       let store = SSHRemoteCapabilityStore(
         paneContentID: paneContentID,
         processGeneration: processGeneration,
@@ -446,10 +476,19 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
             generation: generation
           )
         },
+        remoteCommentHandler: { [weak self] request in
+          await self?.receiveRemoteComment(
+            request, paneContentID: paneContentID, generation: generation)
+            ?? .rejected("tool_unavailable")
+        },
         remoteToolHandler: { [weak self] snapshot in
           self?.acceptRemoteTools(snapshot, paneContentID: paneContentID, generation: generation)
         },
         remoteToolDiagnosticHandler: { [weak self] event in
+          if event.operation == .nvimComment, let commentDiagnosticSink {
+            commentDiagnosticSink(event)
+            return
+          }
           self?.acceptRemoteToolDiagnostic(
             event, paneContentID: paneContentID, generation: generation)
         }
@@ -780,6 +819,11 @@ extension TerminalRuntimeRegistry {
       )
     }
     if let toolRuntime = runtime as? any SSHRemoteToolRuntimeManaging {
+      toolRuntime.bindRemoteCommentHandler(for: paneContentID, generation: generation) {
+        [weak self] request in
+        await self?.receiveRemoteComment(request, generation: generation)
+          ?? .rejected("tool_unavailable")
+      }
       toolRuntime.bindRemoteToolDiagnosticHandler(for: paneContentID, generation: generation) {
         [weak self] event in
         Task { @MainActor [weak self] in

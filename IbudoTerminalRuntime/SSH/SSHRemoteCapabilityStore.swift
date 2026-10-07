@@ -42,7 +42,11 @@ public actor SSHRemoteCapabilityStore {
   private let remoteCWDChannel: SSHRemoteCWDChannel
   internal let launchIdentity: SSHPaneLaunchIdentity?
   internal var gitFactory: (@Sendable () async throws -> SSHRemoteGitTransport)?
-  internal var gitRepositories: [String: (binding: GitRemoteRepositoryBinding, receipt: GitRemoteExecutionReceipt, channelRevision: UInt64)] = [:]
+  internal var gitRepositories:
+    [String: (
+      binding: GitRemoteRepositoryBinding, receipt: GitRemoteExecutionReceipt,
+      channelRevision: UInt64
+    )] = [:]
   internal var gitStart: Task<SSHRemoteGitTransport, Error>?
   internal var gitChannelRevision: UInt64 = 0
   private let primary: SSHRemoteCapabilityProtocolTransport
@@ -60,12 +64,24 @@ public actor SSHRemoteCapabilityStore {
   private var remoteCWDConfigurationEpoch: UInt64 = 0
   private var acceptsRemoteCWDEvents = false
   private var remoteCWDRevision: UInt64 = 0
+  private let remoteCommentHandler: RemoteNvimCommentHandler
   private let remoteToolHandler: @Sendable (RemoteToolProviderSnapshot?) -> Void
   internal var remoteFilesContextRevision: UInt64 = 0
   internal var remoteToolBridge: RemoteToolBridge?
   private var remoteToolExpiryTask: Task<Void, Never>?
   private let remoteToolDiagnosticHandler: @Sendable (RemoteToolBridgeDiagnosticEvent) -> Void
   private var remoteToolDiagnostics = RemoteToolDiagnosticLifecycle()
+
+  private func receiveRemoteComment(_ request: RemoteNvimCommentRequest) async
+    -> RemoteNvimCommentResult
+  {
+    guard !generation.isEnded, snapshot.state == .ready,
+      let tools = remoteToolBridge?.snapshot, tools.isFresh(at: Date()),
+      tools.address == request.address.session,
+      tools.registrations.contains(where: request.matches), !Task.isCancelled
+    else { return .rejected("stale_tool_identity") }
+    return await remoteCommentHandler(request)
+  }
 
   public init(
     paneContentID: PaneContentID,
@@ -78,6 +94,8 @@ public actor SSHRemoteCapabilityStore {
     sessionIdentifier: @escaping @Sendable () -> String = { UUID().uuidString },
     snapshotHandler: @escaping @Sendable (SSHRemoteCapabilitySnapshot) -> Void = { _ in },
     remoteCWDHandler: @escaping @Sendable (SSHRemoteCWDStoreTransition) -> Void = { _ in },
+    remoteCommentHandler: @escaping RemoteNvimCommentHandler = { _ in .rejected("tool_unavailable")
+    },
     remoteToolHandler: @escaping @Sendable (RemoteToolProviderSnapshot?) -> Void = { _ in },
     remoteToolDiagnosticHandler: @escaping @Sendable (RemoteToolBridgeDiagnosticEvent) -> Void = {
       _ in
@@ -94,6 +112,7 @@ public actor SSHRemoteCapabilityStore {
     self.snapshotHandler = snapshotHandler
     self.remoteCWDHandler = remoteCWDHandler
     self.remoteToolHandler = remoteToolHandler
+    self.remoteCommentHandler = remoteCommentHandler
     self.remoteToolDiagnosticHandler = remoteToolDiagnosticHandler
     markTransportsReady = nil
     snapshot = SSHRemoteCapabilitySnapshot(
@@ -112,6 +131,8 @@ public actor SSHRemoteCapabilityStore {
     sessionIdentifier: @escaping @Sendable () -> String = { UUID().uuidString },
     snapshotHandler: @escaping @Sendable (SSHRemoteCapabilitySnapshot) -> Void = { _ in },
     remoteCWDHandler: @escaping @Sendable (SSHRemoteCWDStoreTransition) -> Void = { _ in },
+    remoteCommentHandler: @escaping RemoteNvimCommentHandler = { _ in .rejected("tool_unavailable")
+    },
     remoteToolHandler: @escaping @Sendable (RemoteToolProviderSnapshot?) -> Void = { _ in },
     remoteToolDiagnosticHandler: @escaping @Sendable (RemoteToolBridgeDiagnosticEvent) -> Void = {
       _ in
@@ -125,6 +146,7 @@ public actor SSHRemoteCapabilityStore {
     self.snapshotHandler = snapshotHandler
     self.remoteCWDHandler = remoteCWDHandler
     self.remoteToolHandler = remoteToolHandler
+    self.remoteCommentHandler = remoteCommentHandler
     self.remoteToolDiagnosticHandler = remoteToolDiagnosticHandler
     self.sessionIdentifier = sessionIdentifier
     primary = SSHRemoteCapabilityProtocolTransport(
@@ -212,7 +234,11 @@ public actor SSHRemoteCapabilityStore {
         do {
           try await primary.configureRemoteTools(
             address: address, channel: remoteCWDChannel,
-            eventHandler: { [weak self] payload in await self?.receiveRemoteTools(payload) }
+            eventHandler: { [weak self] payload in await self?.receiveRemoteTools(payload) },
+            commentHandler: { [weak self] request in
+              await self?.receiveRemoteComment(request) ?? .rejected("tool_unavailable")
+            },
+            commentDiagnosticHandler: remoteToolDiagnosticHandler
           )
           if snapshot.state == .ready, !generation.isEnded {
             remoteToolHandler(remoteToolBridge?.snapshot)

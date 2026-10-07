@@ -34,6 +34,7 @@ public final class TerminalRuntimeRegistry {
   internal var remoteToolPublicationRevisions: [PaneContentID: UInt64] = [:]
   internal var remoteToolTransitionRevisions: [PaneContentID: UInt64] = [:]
   internal var remoteToolSnapshots: [PaneContentID: RemoteToolProviderSnapshot] = [:]
+  internal var remoteCommentHandler: (@MainActor (RemoteNvimCommentRequest) -> RemoteNvimCommentResult)?
   internal var remoteToolTransitionHandler:
     (@MainActor (PaneContentID, RemoteToolProviderSnapshot?) -> Void)?
   internal var sshRemoteCWDSnapshots: [PaneContentID: SSHRemoteCWDSnapshot] = [:]
