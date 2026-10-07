@@ -2,6 +2,10 @@ import Foundation
 import IbudoCore
 
 extension BuiltInActions {
+  private static let composerCommentPayloadSchema = ActionPayloadSchema(fields: [
+    "workspace_tab_id": ActionPayloadField(.string), "comment_id": ActionPayloadField(.string),
+  ])
+
   static func composerDescriptors(actions: ComposerActionHandlers) -> [ActionDescriptor] {
     [
       descriptor(
@@ -39,10 +43,11 @@ extension BuiltInActions {
       ),
       descriptor(
         id: "composer.copy",
-        title: "Copy Formatted Composer Text",
+        title: "Copy Composer",
         category: .composer,
-        context: .composer,
+        context: .workspaceTab,
         sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
         availability: actions.copyAvailability,
         handler: actions.copy
       ),
@@ -50,10 +55,22 @@ extension BuiltInActions {
         id: "composer.clear",
         title: "Clear Composer",
         category: .composer,
-        context: .composer,
+        context: .workspaceTab,
+        sideEffects: [.mutatesSession],
+        recordsActivity: true,
         availability: actions.clearAvailability,
         handler: actions.clear
       ),
+      descriptor(
+        id: "composer.comment.open", title: "Open Source", category: .composer,
+        context: .workspaceTab, payloadSchema: composerCommentPayloadSchema,
+        recordsActivity: true, availability: actions.comments.openAvailability,
+        handler: actions.comments.open),
+      descriptor(
+        id: "composer.comment.delete", title: "Delete Comment", category: .composer,
+        context: .workspaceTab, payloadSchema: composerCommentPayloadSchema,
+        sideEffects: [.mutatesSession], recordsActivity: true,
+        availability: actions.comments.deleteAvailability, handler: actions.comments.delete),
     ]
   }
 }

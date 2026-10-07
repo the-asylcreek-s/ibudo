@@ -1,3 +1,4 @@
+import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
@@ -74,22 +75,28 @@ func removeWorkspaceTabComposerSourceComment(
 }
 
 @MainActor
+@discardableResult
 func openWorkspaceTabComposerSourceComment(
   tabID: WorkspaceTabID,
   commentID: ComposerSourceCommentID,
   runtime: IbudoRuntime?,
   projection: WorkspaceTabActionContextProjection?
-) {
+) -> ComposerActionUpdateResult {
   guard let runtime,
-    let context = projection?.actionContext(tabID: tabID, focusedWindowID: nil),
+    let context = projection?.actionContext(tabID: tabID, focusedWindowID: nil)
+      ?? runtime.actionContext(tabID: tabID, focusedWindowID: nil),
     context.workspaceTab?.id == tabID,
     let comment = runtime.tabStore(containing: tabID)?.tabs.first(where: { $0.id == tabID })?
       .composerState.composerDraft.sourceComments.first(where: { $0.id == commentID })
-  else { return }
-  guard runtime.composerCommentSourceIsAvailable(comment, tabID: tabID) else { return }
+  else { return .unavailable(ComposerCommentActionHandlers.missingComment) }
+  guard runtime.composerCommentSourceIsAvailable(comment, tabID: tabID) else {
+    return .unavailable(ComposerCommentActionHandlers.missingSource)
+  }
   if comment.diffSide != nil {
-    guard let store = runtime.tabStore(containing: tabID) else { return }
-    _ = openComposerDiffComment(
+    guard let store = runtime.tabStore(containing: tabID) else {
+      return .unavailable(ComposerCommentActionHandlers.missingComment)
+    }
+    let opened = openComposerDiffComment(
       commentID: commentID, tabID: tabID, store: store,
       openPane: { capturedContext in
         runtime.gitRuntimeCoordinator.createOrFocusChangesPane(
@@ -101,19 +108,29 @@ func openWorkspaceTabComposerSourceComment(
         runtime.diffRuntimeCoordinator.revealComposerComment(comment, for: paneID)
       })
     projection?.refresh()
-    return
+    return opened ? .updated : .unavailable(ComposerCommentActionHandlers.missingSource)
   }
+  let result: ComposerActionUpdateResult
   if comment.location.remote != nil {
-    _ = runtime.filePreviewRuntimeStore.openCapturedComment?(comment.location, context)
-    projection?.refresh()
-    return
+    switch runtime.filePreviewRuntimeStore.openCapturedComment?(comment.location, context) {
+    case .succeeded: result = .updated
+    case .unavailable, nil: result = .unavailable(ComposerCommentActionHandlers.missingSource)
+    case .failed: result = .failed(composerSourceOpenFailure())
+    }
+  } else {
+    var payload: [String: ActionPayload] = ["path": .string(comment.location.path)]
+    if let root = comment.location.rootPath { payload["root_path"] = .string(root) }
+    let request = ActionRequest(id: "file_preview.open", payload: payload)
+    let dispatched = runtime.actionDispatcher.dispatch(request, context: context)
+    runtime.postDispatchObserver?(request, dispatched)
+    switch dispatched {
+    case .succeeded: result = .updated
+    case .failed: result = .failed(composerSourceOpenFailure())
+    case .unavailable, .requiresConfirmation: result = .unavailable(ComposerCommentActionHandlers.missingSource)
+    }
   }
-  var payload: [String: ActionPayload] = ["path": .string(comment.location.path)]
-  if let root = comment.location.rootPath { payload["root_path"] = .string(root) }
-  let request = ActionRequest(id: "file_preview.open", payload: payload)
-  let result = runtime.actionDispatcher.dispatch(request, context: context)
-  runtime.postDispatchObserver?(request, result)
   projection?.refresh()
+  return result
 }
 
 @MainActor
@@ -168,4 +185,12 @@ extension IbudoRuntime {
     }
     return filePreviewRuntimeStore.remoteRuntime?.commentTarget(for: remote) == target
   }
+}
+
+private func composerSourceOpenFailure() -> ActionDispatchFailure {
+  ActionDispatchFailure(
+    message: "Comment source could not be opened.",
+    diagnostic: ActionDispatchDiagnostic(
+      actionID: "composer.comment.open", domain: .system, severity: .error, recovery: .retryable,
+      message: "Comment source could not be opened.", diagnosticCode: "composer_comment_open_failed"))
 }

@@ -576,6 +576,7 @@ targets:
           - RuntimeLaunchBootstrapTmuxTests+Lifecycle.swift
           - RuntimeLaunchBootstrapTmuxTests+SelectionRouting.swift
           - RuntimeLaunchBootstrapTmuxTests+Support.swift
+          - ComposerPaletteRuntimeTests.swift
           - RuntimeLaunchBootstrapTests+CommandPalette.swift
           - RuntimeLaunchBootstrapTests+CommandPaletteBranches.swift
           - CommandPaletteRootSearchEvaluatorTests.swift
@@ -847,6 +848,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapTmuxTests+Lifecycle.swift
       - IbudoTests/RuntimeLaunchBootstrapTmuxTests+SelectionRouting.swift
       - IbudoTests/RuntimeLaunchBootstrapTmuxTests+Support.swift
+      - IbudoTests/ComposerPaletteRuntimeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+CommandPalette.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+CommandPaletteBranches.swift
       - IbudoTests/CommandPaletteRootSearchEvaluatorTests.swift
