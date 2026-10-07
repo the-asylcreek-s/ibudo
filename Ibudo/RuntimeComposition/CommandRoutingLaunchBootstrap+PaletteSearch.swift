@@ -217,11 +217,22 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     searchContext: RootSearchContext
   ) -> [RootSearchRow] {
     actionSource.rows(context: searchContext)
+      + composerRows(context: searchContext)
       + tmuxSource.rows(context: searchContext)
       + RemoteToolRootSearchSource().rows(context: searchContext)
       + SnippetRootSearchSource(snippets: snippets()).rows(context: searchContext)
       + SSHProfileRootSearchSource(profiles: inputs.sshProfilesProvider()).rows(
         context: searchContext)
+  }
+
+  func composerRows(context: RootSearchContext) -> [RootSearchRow] {
+    guard let runtime = inputs.runtimeReference.runtime,
+      let tabID = context.capturedActionContext.workspaceTab?.id,
+      let tab = runtime.tabStore(containing: tabID)?.tabs.first(where: { $0.id == tabID })
+    else { return [] }
+    return ComposerRootSearchSource().rows(
+      tabID: tabID, comments: tab.composerState.composerDraft.sourceComments, context: context,
+      sourceAvailable: { runtime.composerCommentSourceIsAvailable($0, tabID: tabID) })
   }
 
   func rootSearchContext(_ capturedContext: ActionContextSnapshot) -> RootSearchContext {

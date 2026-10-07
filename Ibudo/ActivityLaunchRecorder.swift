@@ -166,6 +166,9 @@ enum ActivityLaunchRecorder {
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared
   ) -> Error? {
+    if let draft = ComposerActionReporting.activity(result, request: request, context: context, trace: traceContext) {
+      return append(draft, store: store, runtimeTraceRecorder: runtimeTraceRecorder, recorder: recorder)
+    }
     let draft: ActivityEventDraft
     switch result {
     case .succeeded:

@@ -5,6 +5,7 @@ import IbudoCore
 public final class WorkspaceTabStore {
   public internal(set) var tabs: [WorkspaceTabRecord]
   public private(set) var selectedTabID: WorkspaceTabID
+  internal var composerDraftObservers: [UUID: (WorkspaceTabID) -> Void] = [:]
   internal var composerCommentObservers: [UUID: (WorkspaceTabID) -> Void] = [:]
   internal weak var lifecycleRecorder: WorkspaceTabLifecycleRecording?
   internal weak var paneLifecycleRecorder: PaneContentLifecycleRecording?

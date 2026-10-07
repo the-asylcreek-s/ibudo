@@ -69,6 +69,7 @@ extension CommandRoutingLaunchBootstrap {
       dependencies.inputs.ssh.observeProfileChanges([.databaseSnapshot]) { [weak controller] in
         controller?.refreshResultsIfOpen()
       }
+    ComposerPaletteObservation(controller: controller, runtimeReference: runtimeReference).start()
     GitBranchPaletteObservation(
       controller: controller,
       runtimeReference: runtimeReference
@@ -347,6 +348,8 @@ extension CommandRoutingLaunchBootstrap {
         : ActionDispatchTraceContext(
           runtimeTraceRecorder: trace.runtimeTraceRecorder,
           recorder: inputs.recorder,
+          attributes: ComposerActionReporting.attributes(
+            request, context: context, runtime: inputs.runtimeReference.runtime),
           appendActivity: recordDispatchActivity)
       let result = trace.commandRoutingRuntime
         .dispatchSuppressingActionMediatedObservations(request) {
@@ -362,7 +365,8 @@ extension CommandRoutingLaunchBootstrap {
       if !isSecretInsertion {
         trace.postDispatchObserver?(request, result)
       }
-      selectionSpan?.finish(status: result.traceStatus, attributes: result.traceAttributes)
+      selectionSpan?.finish(status: result.traceStatus, attributes: ComposerActionReporting.contains(request.id)
+        ? ComposerActionReporting.resultAttributes(result) : result.traceAttributes)
       return result
     }
 
@@ -389,6 +393,8 @@ extension CommandRoutingLaunchBootstrap {
         : ActionDispatchTraceContext(
           runtimeTraceRecorder: trace.runtimeTraceRecorder,
           recorder: inputs.recorder,
+          attributes: ComposerActionReporting.attributes(
+            request, context: context, runtime: inputs.runtimeReference.runtime),
           appendActivity: recordDispatchActivity)
       do {
         let result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
@@ -402,7 +408,8 @@ extension CommandRoutingLaunchBootstrap {
         if !isSecretInsertion {
           trace.postDispatchObserver?(request, result)
         }
-        selectionSpan?.finish(status: result.traceStatus, attributes: result.traceAttributes)
+        selectionSpan?.finish(status: result.traceStatus, attributes: ComposerActionReporting.contains(request.id)
+        ? ComposerActionReporting.resultAttributes(result) : result.traceAttributes)
         return result
       } catch is CancellationError {
         selectionSpan?.cancel()

@@ -5,6 +5,24 @@ import Testing
 
 struct ComposerActionSwiftPMTests {
   @Test
+  func paletteDraftCommandsWorkOutsideComposerAndHideEmptyDrafts() throws {
+    let recorder = Recorder()
+    let registry = try ActionRegistry.builtIns(composerActions: Self.handlers(recorder))
+    let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
+    let context = RootSearchContext(
+      capturedActionContext: Self.context, activeContexts: [.workspaceTab], paletteOpen: true)
+    for draft in [ComposerDraft(), ComposerDraft(bodyText: " \n\t"),
+                  ComposerDraft(bodyText: "body"), ComposerDraft(sourceComments: [Self.comment()])] {
+      recorder.state = Self.state(draft: draft)
+      let ids = Set(source.rows(context: context).compactMap(\.actionID))
+      #expect(ids.contains("composer.copy") == draft.hasAuthorContent)
+      #expect(ids.contains("composer.clear") == draft.hasAuthorContent)
+      #expect((Self.handlers(recorder).clearAvailability(
+        ActionRequest(id: "composer.clear"), Self.context) == .available) == draft.hasAuthorContent)
+    }
+  }
+
+  @Test
   func defaultRuntimeIsUnavailableForEveryComposerAction() throws {
     let registry = try ActionRegistry.builtIns(composerActions: .unavailable)
     let dispatcher = ActionDispatcher(registry: registry)

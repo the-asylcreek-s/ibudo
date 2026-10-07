@@ -52,6 +52,7 @@ public enum ComposerSendDeliveryResult: Equatable, Sendable {
 }
 
 public struct ComposerActionHandlers: Sendable {
+  public var comments: ComposerCommentActionHandlers = .unavailable
   public let toggleAvailability: ActionAvailabilityEvaluator
   public let toggle: ActionHandler
   public let expandAvailability: ActionAvailabilityEvaluator
@@ -191,13 +192,12 @@ public struct ComposerActionHandlers: Sendable {
       return .succeeded(ActionDispatchReceipt(actionID: request.id))
     }
 
-    clearAvailability = { _, context in
-      Self.composerScopedAvailability(selectedStateForContext(context))
-    }
+    clearAvailability = copyAvailability
     clear = { request, context, _ in
       guard let state = selectedStateForContext(context) else {
         return .unavailable(Self.noWorkspaceTab())
       }
+      guard state.draft.hasAuthorContent else { return .unavailable(Self.emptyDraft()) }
 
       return Self.dispatchResult(
         clearDraft(state.workspaceTabID),

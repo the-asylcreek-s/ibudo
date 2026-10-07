@@ -2,6 +2,20 @@ import Foundation
 import IbudoCore
 
 extension WorkspaceTabStore {
+  public func observeComposerDraft(_ observer: @escaping (WorkspaceTabID) -> Void) -> UUID {
+    let token = UUID()
+    composerDraftObservers[token] = observer
+    return token
+  }
+
+  public func removeComposerDraftObserver(_ token: UUID) {
+    composerDraftObservers.removeValue(forKey: token)
+  }
+
+  private func publishComposerDraft(for id: WorkspaceTabID) {
+    for observer in Array(composerDraftObservers.values) { observer(id) }
+  }
+
   public func observeComposerComments(_ observer: @escaping (WorkspaceTabID) -> Void) -> UUID {
     let token = UUID()
     composerCommentObservers[token] = observer
@@ -13,6 +27,7 @@ extension WorkspaceTabStore {
   }
 
   private func publishComposerComments(for id: WorkspaceTabID) {
+    publishComposerDraft(for: id)
     for observer in Array(composerCommentObservers.values) { observer(id) }
   }
 
@@ -52,6 +67,7 @@ extension WorkspaceTabStore {
       isVisible: false,
       drawerState: isExpanded ? .expanded : .compact
     )
+    publishComposerDraft(for: id)
   }
 
   public func composerTargetAvailability(
@@ -72,6 +88,7 @@ extension WorkspaceTabStore {
 
     tabs[index].composerState.composerDraft.bodyText = bodyText
     tabs[index].composerState.presentation.sendError = nil
+    publishComposerDraft(for: id)
     return .updated(id)
   }
 
@@ -215,6 +232,7 @@ extension WorkspaceTabStore {
 
     if tabs[index].composerState.composerDraft.bodyText == submittedBody {
       tabs[index].composerState.composerDraft.bodyText = ""
+      publishComposerDraft(for: id)
     }
     return .updated(id)
   }
