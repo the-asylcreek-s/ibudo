@@ -48,7 +48,7 @@ extension CommandPaletteOverlayTests {
         control,
         textView: textView,
         doCommandBy: #selector(NSResponder.moveDown(_:))))
-    XCTAssertFalse(
+    XCTAssertTrue(
       coordinator.control(
         control,
         textView: textView,
@@ -146,7 +146,7 @@ extension CommandPaletteOverlayTests {
         control,
         textView: textView,
         doCommandBy: #selector(NSResponder.moveDown(_:))))
-    XCTAssertFalse(
+    XCTAssertTrue(
       coordinator.control(
         control,
         textView: textView,
@@ -493,96 +493,6 @@ extension CommandPaletteOverlayTests {
       intents.map(navigationIntentName),
       ["pageUp", "pageDown", "first", "last"]
     )
-  }
-
-  func testActionListMonitorHandlesApprovedModifiedArrowsExactlyOnce() throws {
-    var intents: [CommandPaletteNavigationIntent] = []
-    let field = CommandPaletteActionListNSTextField()
-    field.onNavigation = { intents.append($0) }
-    let cases: [(String, NSEvent.ModifierFlags, UInt16)] = [
-      ("\u{F700}", [.function, .numericPad, .option], 126),
-      ("\u{F701}", [.function, .numericPad, .option], 125),
-      ("\u{F700}", [.function, .numericPad, .command], 126),
-      ("\u{F701}", [.function, .numericPad, .command], 125),
-    ]
-
-    for (characters, modifiers, keyCode) in cases {
-      let event = try keyDown(
-        characters: characters,
-        modifierFlags: modifiers,
-        keyCode: keyCode
-      )
-      XCTAssertNil(
-        field.handleMonitoredKeyDown(
-          event,
-          ownsFieldEditor: true,
-          isEventWindow: true
-        )
-      )
-    }
-
-    XCTAssertEqual(
-      intents.map(navigationIntentName),
-      ["pageUp", "pageDown", "first", "last"]
-    )
-  }
-
-  func testActionListMonitorRequiresOwnedFieldEditorAndEventWindow() throws {
-    var callbackCount = 0
-    let field = CommandPaletteActionListNSTextField()
-    field.onNavigation = { _ in callbackCount += 1 }
-    let event = try keyDown(
-      characters: "\u{F701}",
-      modifierFlags: [.function, .numericPad, .option],
-      keyCode: 125
-    )
-
-    XCTAssertTrue(
-      field.handleMonitoredKeyDown(
-        event,
-        ownsFieldEditor: false,
-        isEventWindow: true
-      ) === event
-    )
-    XCTAssertTrue(
-      field.handleMonitoredKeyDown(
-        event,
-        ownsFieldEditor: true,
-        isEventWindow: false
-      ) === event
-    )
-    XCTAssertEqual(callbackCount, 0)
-  }
-
-  func testActionListMonitorPassesThroughUnapprovedKeys() throws {
-    var callbackCount = 0
-    let field = CommandPaletteActionListNSTextField()
-    field.onNavigation = { _ in callbackCount += 1 }
-    let events = try [
-      keyDown(characters: "\u{F701}", modifierFlags: [.function, .numericPad], keyCode: 125),
-      keyDown(
-        characters: "\u{F701}",
-        modifierFlags: [.function, .numericPad, .option, .command],
-        keyCode: 125
-      ),
-      keyDown(
-        characters: "\u{F72D}",
-        modifierFlags: [.function, .numericPad],
-        keyCode: 121
-      ),
-      keyDown(characters: "k", modifierFlags: [.command], keyCode: 40),
-    ]
-
-    for event in events {
-      XCTAssertTrue(
-        field.handleMonitoredKeyDown(
-          event,
-          ownsFieldEditor: true,
-          isEventWindow: true
-        ) === event
-      )
-    }
-    XCTAssertEqual(callbackCount, 0)
   }
 
   func testActionListSearchFieldDoesNotConsumeUnrelatedKeyEquivalents() throws {

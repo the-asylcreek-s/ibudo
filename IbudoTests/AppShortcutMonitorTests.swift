@@ -8,6 +8,41 @@ import XCTest
 
 @MainActor
 final class AppShortcutMonitorTests: XCTestCase {
+  func testInstalledMonitorConsumesEventBeforeWindowDelivery() throws {
+    let application = NSApplication.shared
+    let window = MonitorDeliveryWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let event = try XCTUnwrap(NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [], timestamp: 123,
+      windowNumber: window.windowNumber, context: nil, characters: "x",
+      charactersIgnoringModifiers: "x", isARepeat: false, keyCode: 7))
+    var routed = 0
+    var leaked = 0
+    let observe: (NSEvent) -> NSEvent? = { event in
+      if routed > 0 { leaked += 1 }
+      return event
+    }
+    let firstObserver = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: observe)
+    defer { if let firstObserver { NSEvent.removeMonitor(firstObserver) } }
+    let monitor = AppShortcutMonitor { _, _ in
+      routed += 1
+      return .handled(.commandPalette)
+    }
+    monitor.install()
+    defer { monitor.uninstall() }
+
+    let lastObserver = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: observe)
+    defer { if let lastObserver { NSEvent.removeMonitor(lastObserver) } }
+    application.sendEvent(event)
+
+    XCTAssertEqual(routed, 1)
+    XCTAssertEqual(leaked, 0)
+    XCTAssertEqual(window.deliveries, 0)
+  }
+
   func testDispatchDecisionConsumesEvent() throws {
     let event = try keyDown(characters: "p", keyCode: 35, modifiers: .command)
     let monitor = AppShortcutMonitor { _, _ in
@@ -334,7 +369,11 @@ final class AppShortcutMonitorTests: XCTestCase {
 
   func testRouteContextDiagnosticsDoNotReportPaneFocusWhilePaletteOwnsFocus() throws {
     let firstResponder = TerminalTextInputResponder()
-    let event = try keyDown(characters: "x", keyCode: 7)
+    let window = NSWindow()
+    let host = CommandPaletteKeyboardHostView()
+    host.isOpen = { true }
+    window.contentView = host
+    let event = try keyDown(characters: "x", keyCode: 7, windowNumber: window.windowNumber)
     let actionContext = ActionContextSnapshot(
       focusedWindowID: "window-1",
       keyboardOwnerPane: PaneActionContext(
@@ -474,7 +513,8 @@ final class AppShortcutMonitorTests: XCTestCase {
   private func keyDown(
     characters: String,
     keyCode: UInt16,
-    modifiers: NSEvent.ModifierFlags = []
+    modifiers: NSEvent.ModifierFlags = [],
+    windowNumber: Int = 0
   ) throws -> NSEvent {
     try XCTUnwrap(
       NSEvent.keyEvent(
@@ -482,7 +522,7 @@ final class AppShortcutMonitorTests: XCTestCase {
         location: .zero,
         modifierFlags: modifiers,
         timestamp: 0,
-        windowNumber: 0,
+        windowNumber: windowNumber,
         context: nil,
         characters: characters,
         charactersIgnoringModifiers: characters,
@@ -617,5 +657,13 @@ private final class PaneOwnedRouteTextInputView: NSView, @preconcurrency NSTextI
 
   func characterIndex(for _: NSPoint) -> Int {
     0
+  }
+}
+
+@MainActor
+private final class MonitorDeliveryWindow: NSWindow {
+  var deliveries = 0
+  override func sendEvent(_ event: NSEvent) {
+    if event.type == .keyDown { deliveries += 1 }
   }
 }

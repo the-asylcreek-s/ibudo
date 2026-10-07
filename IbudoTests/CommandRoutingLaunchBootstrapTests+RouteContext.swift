@@ -33,6 +33,10 @@ extension CommandRoutingLaunchBootstrapTests {
       lastTerminalLikePane: TerminalLikeActionContext(id: "pane-2")
     )
 
+    let window = NSWindow()
+    let host = CommandPaletteKeyboardHostView()
+    host.isOpen = { true }
+    window.contentView = host
     AppShellRouteContextProvider.isCommandPaletteOpen = { true }
     AppShellRouteContextProvider.isComposerFocused = { false }
     let previousFocusTransitionCoordinator = AppShellRouteContextProvider.focusTransitionCoordinator
@@ -48,7 +52,7 @@ extension CommandRoutingLaunchBootstrapTests {
     }
 
     let context = AppShellRouteContextProvider.routeContext(
-      for: keyEvent(characters: "x", modifierFlags: [], keyCode: 7, timestamp: 88.5),
+      for: keyEvent(characters: "x", modifierFlags: [], keyCode: 7, windowNumber: window.windowNumber, timestamp: 88.5),
       currentActionContext: { actionContext },
       firstResponder: firstResponder,
       focusedWindowID: "window-1",

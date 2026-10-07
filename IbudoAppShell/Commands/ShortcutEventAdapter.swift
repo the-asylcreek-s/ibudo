@@ -59,16 +59,13 @@ public enum ShortcutEventAdapter {
 
   private static func isPlainTextInput(_ event: NSEvent) -> Bool {
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-      .subtracting([.shift, .option])
-    guard flags.isEmpty, let characters = event.characters, characters.unicodeScalars.count == 1
-    else {
+      .subtracting([.shift, .option, .capsLock, .function, .numericPad])
+    guard flags.isEmpty, let characters = event.characters, !characters.isEmpty else {
       return false
     }
-
-    guard let scalar = characters.unicodeScalars.first else {
-      return false
+    return characters.unicodeScalars.allSatisfy { scalar in
+      scalar.value >= 32 && scalar.value != 127 && !(0xF700...0xF8FF).contains(scalar.value)
     }
-    return scalar.value >= 32 && scalar.value != 127 && !(0xF700...0xF8FF).contains(scalar.value)
   }
 
 }

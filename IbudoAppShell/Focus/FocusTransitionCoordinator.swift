@@ -579,11 +579,13 @@ public final class FocusTransitionCoordinator {
     let firstResponderIsComposer = FocusResponderAdapter.isComposerTextInput(firstResponder)
     let modalState: ShortcutModalState =
       actionContext.modalState == nil && !windowHasModalSurface ? .inactive : .active
+    let paletteOpen = CommandPaletteKeyboardInput.owns(event.window)
     let owner = currentOwner(
       actionContext: actionContext,
       firstResponderIsComposer: firstResponderIsComposer,
       firstResponderIsNativeTextInput: firstResponderIsNativeTextInput,
-      modalActive: modalState == .active
+      modalActive: modalState == .active,
+      paletteOpen: paletteOpen
     )
     actionContext = actionContext.clearingKeyboardOwner(unless: owner)
     actionContext.composerFocused = owner == .composer
@@ -595,9 +597,10 @@ public final class FocusTransitionCoordinator {
         composerFocused: owner == .composer
       ),
       modalState: modalState,
-      commandPaletteOpen: diagnostics.commandPaletteOpen(),
+      commandPaletteOpen: paletteOpen,
       composerFocused: owner == .composer,
-      nativeTextInputFocused: owner == .nativeTextInput,
+      nativeTextInputFocused: owner == .nativeTextInput
+        || CommandPaletteKeyboardInput.hasActiveEditor(in: event.window),
       firstResponderHasMarkedText: ShortcutEventAdapter.responderHasMarkedText(firstResponder),
       paneKeyboardFocused: owner == .terminal || owner == .pane,
       terminalFocused: owner == .terminal,
@@ -837,9 +840,10 @@ extension FocusTransitionCoordinator {
     actionContext: ActionContextSnapshot,
     firstResponderIsComposer: Bool,
     firstResponderIsNativeTextInput: Bool,
-    modalActive: Bool
+    modalActive: Bool,
+    paletteOpen: Bool? = nil
   ) -> FocusTransitionOwner {
-    if diagnostics.commandPaletteOpen() {
+    if paletteOpen ?? diagnostics.commandPaletteOpen() {
       return .commandPalette
     }
     if firstResponderIsComposer || isComposerFocused() {

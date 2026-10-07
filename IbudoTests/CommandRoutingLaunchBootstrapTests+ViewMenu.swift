@@ -887,13 +887,13 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertNil(IbudoApp.keyboardMenuShortcutEvent(from: event))
   }
 
-  func testKeyboardMenuShortcutOnlySuppressesMenuActionForDispatchDecision() {
+  func testKeyboardMenuShortcutSuppressesDispatchedAndConsumedDecisions() {
     XCTAssertTrue(
       IbudoApp.keyboardMenuShortcutSuppressesMenuAction(
         for: .dispatch(ActionRequest(id: "command_palette.open"), ActionContextSnapshot())
       )
     )
-    XCTAssertFalse(
+    XCTAssertTrue(
       IbudoApp.keyboardMenuShortcutSuppressesMenuAction(for: .handled(.commandPalette))
     )
     XCTAssertFalse(

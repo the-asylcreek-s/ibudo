@@ -267,6 +267,12 @@ public struct CommandPaletteOverlay: View {
   }
 
   public var body: some View {
+    ZStack { paletteContent }
+      .background(CommandPaletteKeyboardHost(controller: controller))
+  }
+
+  @ViewBuilder
+  private var paletteContent: some View {
     if controller.isOpen {
       GeometryReader { geometry in
         ZStack {

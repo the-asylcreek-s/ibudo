@@ -620,13 +620,13 @@ struct ShortcutRouterSwiftPMTests {
   }
 
   @Test
-  func paletteStatePassesTextInputWhenInputIsNotYetFocused() throws {
+  func paletteStateConsumesTextInputWhenInputIsNotYetFocused() throws {
     expectEqual(
       try defaultRouter().route(
         ShortcutKeyEvent(shortcut: Shortcut("a"), isTextInput: true),
         context: .paletteOpen
       ),
-      .appKitPassthrough
+      .handled(.commandPalette)
     )
   }
 
@@ -639,6 +639,26 @@ struct ShortcutRouterSwiftPMTests {
       ),
       .nativeInputPassthrough
     )
+  }
+
+  @Test
+  func paletteBlocksBackgroundShortcutsAndPreservesSystemCommands() throws {
+    let router = try defaultRouter()
+    for context in [ShortcutRouteContext.paletteOpen, .paletteOpenInputFocused] {
+      for shortcut in ["cmd-p", "cmd-,", "cmd-t", "cmd-w", "cmd-return",
+        "cmd-r", "tab", "shift-tab", "cmd-shift-p"] {
+        expectEqual(router.route(ShortcutKeyEvent(shortcut: Shortcut(shortcut), isTextInput: false),
+          context: context), .handled(.commandPalette), shortcut)
+      }
+      for shortcut in ["ctrl-a", "ctrl-e", "ctrl-1", "ctrl-,"] {
+        expectEqual(router.route(ShortcutKeyEvent(shortcut: Shortcut(shortcut), isTextInput: false),
+          context: context), context.nativeTextInputFocused ? .nativeInputPassthrough : .handled(.commandPalette), shortcut)
+      }
+      for shortcut in ["cmd-q", "cmd-h", "cmd-option-h", "cmd-m"] {
+        expectEqual(router.route(ShortcutKeyEvent(shortcut: Shortcut(shortcut), isTextInput: false),
+          context: context), .appKitPassthrough, shortcut)
+      }
+    }
   }
 
   func defaultRouter() throws -> ShortcutRouter {
