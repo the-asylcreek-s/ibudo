@@ -55,6 +55,7 @@ Routing model:
 - If the next key cannot match any active leader sequence, cancel and swallow the pending leader sequence.
 - `escape` cancels pending leader state.
 - Focus changes, modal state, command-palette takeover, native input takeover, or active context changes cancel pending leader state.
+- Palette takeover is evaluated in the actual presenting window, even before its editor acquires focus. Pending timeout callbacks refresh that window's routing context and retain generation-based cancellation; they cannot dispatch a background action after takeover. The palette permits native quit, hide, hide others, and minimize but does not permit settings or new leader sequences.
 
 Ambiguity rules:
 

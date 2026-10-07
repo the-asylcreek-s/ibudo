@@ -144,6 +144,8 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
       }
 
       switch commandSelector {
+      case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
+        return true
       case #selector(NSResponder.cancelOperation(_:)):
         parent.onEscape()
         return true
@@ -246,6 +248,8 @@ public struct CommandPaletteActionListSearchField: NSViewRepresentable {
       }
 
       switch commandSelector {
+      case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
+        return true
       case #selector(NSResponder.cancelOperation(_:)):
         parent.onEscape()
         return true
@@ -260,6 +264,7 @@ public struct CommandPaletteActionListSearchField: NSViewRepresentable {
 }
 
 class CommandPaletteFocusableNSTextField: NSTextField {
+  var onNavigation: (CommandPaletteNavigationIntent) -> Void = { _ in }
   private var requestedInitialFocus = false
   private var focusRequestPending = false
   private var pendingFocusIsInitial = true
@@ -504,7 +509,6 @@ class CommandPaletteFocusableNSTextField: NSTextField {
 final class CommandPaletteNSTextField: CommandPaletteFocusableNSTextField {
   var onSubmit: () -> Void = {}
   var onEscape: () -> Void = {}
-  var onNavigation: (CommandPaletteNavigationIntent) -> Void = { _ in }
   var onActions: () -> Void = {}
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -522,31 +526,6 @@ final class CommandPaletteNSTextField: CommandPaletteFocusableNSTextField {
 }
 
 final class CommandPaletteActionListNSTextField: CommandPaletteFocusableNSTextField {
-  var onNavigation: (CommandPaletteNavigationIntent) -> Void = { _ in }
-  private var keyDownMonitor: Any?
-
-  deinit {
-    removeKeyDownMonitor()
-  }
-
-  override func viewDidMoveToWindow() {
-    super.viewDidMoveToWindow()
-    removeKeyDownMonitor()
-    guard window != nil else {
-      return
-    }
-    keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-      guard let self, let window = self.window else {
-        return event
-      }
-      let editor = self.currentEditor()
-      return self.handleMonitoredKeyDown(
-        event,
-        ownsFieldEditor: editor != nil && window.firstResponder === editor,
-        isEventWindow: event.window === window
-      )
-    }
-  }
 
   override func applyThemeStyling() {
     font = IbudoTheme.uiFont(
@@ -572,28 +551,6 @@ final class CommandPaletteActionListNSTextField: CommandPaletteFocusableNSTextFi
     onNavigation(intent)
     return true
   }
-
-  func handleMonitoredKeyDown(
-    _ event: NSEvent,
-    ownsFieldEditor: Bool,
-    isEventWindow: Bool
-  ) -> NSEvent? {
-    guard ownsFieldEditor, isEventWindow,
-      let intent = commandPaletteModifiedNavigationIntent(for: event)
-    else {
-      return event
-    }
-    onNavigation(intent)
-    return nil
-  }
-
-  private func removeKeyDownMonitor() {
-    guard let keyDownMonitor else {
-      return
-    }
-    NSEvent.removeMonitor(keyDownMonitor)
-    self.keyDownMonitor = nil
-  }
 }
 
 private func commandPaletteModifiedNavigationIntent(
@@ -601,7 +558,7 @@ private func commandPaletteModifiedNavigationIntent(
 ) -> CommandPaletteNavigationIntent? {
   let modifiers = event.modifierFlags
     .intersection(.deviceIndependentFlagsMask)
-    .subtracting([.function, .numericPad])
+    .subtracting([.capsLock, .function, .numericPad])
   guard modifiers == [.option] || modifiers == [.command] else {
     return nil
   }
@@ -626,7 +583,7 @@ private func commandPaletteNavigationIntent(
   }
 }
 
-private func commandPaletteNavigationIntent(
+func commandPaletteNavigationIntent(
   for event: NSEvent
 ) -> CommandPaletteNavigationIntent? {
   guard event.type == .keyDown else {
@@ -634,7 +591,7 @@ private func commandPaletteNavigationIntent(
   }
   let modifiers = event.modifierFlags
     .intersection(.deviceIndependentFlagsMask)
-    .subtracting([.function, .numericPad])
+    .subtracting([.capsLock, .function, .numericPad])
   switch (event.charactersIgnoringModifiers, modifiers) {
   case ("\u{F700}", []):
     return .previous

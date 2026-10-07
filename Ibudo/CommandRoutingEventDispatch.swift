@@ -240,14 +240,16 @@ private struct KeyboardMenuFallbackIdentity: Hashable {
 private final class KeyboardMenuFallbackSuppressor {
   private let limit: Int
   private var handled = Set<KeyboardMenuFallbackIdentity>()
+  private var paletteHandled = Set<KeyboardMenuFallbackIdentity>()
   private var orderedHandled = [KeyboardMenuFallbackIdentity]()
 
   init(limit: Int = 32) {
     self.limit = limit
   }
 
-  func recordHandled(_ event: NSEvent) {
+  func recordHandled(_ event: NSEvent, paletteOwned: Bool) {
     guard let identity = KeyboardMenuFallbackIdentity(event: event) else { return }
+    if paletteOwned { paletteHandled.insert(identity) }
     if !handled.insert(identity).inserted {
       return
     }
@@ -258,6 +260,7 @@ private final class KeyboardMenuFallbackSuppressor {
       let obsolete = orderedHandled.prefix(removeCount)
       for identity in obsolete {
         handled.remove(identity)
+        paletteHandled.remove(identity)
       }
       orderedHandled.removeFirst(removeCount)
     }
@@ -268,7 +271,13 @@ private final class KeyboardMenuFallbackSuppressor {
     return handled.contains(identity)
   }
 
+  func paletteConsumed(_ event: NSEvent) -> Bool {
+    guard let identity = KeyboardMenuFallbackIdentity(event: event) else { return false }
+    return paletteHandled.contains(identity)
+  }
+
   func reset() {
+    paletteHandled.removeAll()
     handled.removeAll()
     orderedHandled.removeAll()
   }
@@ -317,7 +326,8 @@ extension CommandRoutingLaunchBootstrap {
       }
     },
     makeMonitor: CommandRoutingMonitorFactory = { route, eventFilter in
-      AppShortcutMonitor(route: route, eventFilter: eventFilter)
+      AppShortcutMonitor(route: route, eventFilter: eventFilter,
+        handleUnadapted: dispatchUnadaptedPaletteEvent)
     },
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
     recordActivity: @escaping CommandRoutingActivityRecorder = { _ in },
@@ -356,7 +366,7 @@ extension CommandRoutingLaunchBootstrap {
           postDispatchObserver: postDispatchObserver
         )
       },
-      eventFilter
+      { event in paletteAlreadyConsumed(event) || eventFilter(event) }
     )
 
     monitor.install()
@@ -376,8 +386,19 @@ extension CommandRoutingLaunchBootstrap {
   }
 
   @MainActor
-  static func recordKeyboardMenuFallbackHandled(_ event: NSEvent) {
-    keyboardMenuFallbackSuppressor.recordHandled(event)
+  static func recordKeyboardMenuFallbackHandled(_ event: NSEvent, paletteOwned: Bool = false) {
+    keyboardMenuFallbackSuppressor.recordHandled(event, paletteOwned: paletteOwned)
+  }
+
+  static func dispatchUnadaptedPaletteEvent(_ event: NSEvent) -> Bool {
+    if paletteAlreadyConsumed(event) { return true }
+    guard event.type == .keyDown, CommandPaletteKeyboardInput.owns(event.window) else { return false }
+    recordKeyboardMenuFallbackHandled(event, paletteOwned: true)
+    return CommandPaletteKeyboardInput.handleUnadapted(event)
+  }
+
+  static func paletteAlreadyConsumed(_ event: NSEvent) -> Bool {
+    keyboardMenuFallbackSuppressor.paletteConsumed(event)
   }
 
   @MainActor

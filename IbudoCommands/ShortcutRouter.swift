@@ -222,6 +222,28 @@ public struct ShortcutRouter: Sendable {
     _ event: ShortcutKeyEvent,
     context: ShortcutRouteContext
   ) -> ShortcutRouteDecision {
+    if context.commandPaletteOpen {
+      if StandardMacCommand(shortcut: event.shortcut) != nil {
+        return .appKitPassthrough
+      }
+      if context.nativeTextInputFocused && context.firstResponderHasMarkedText {
+        return .nativeInputPassthrough
+      }
+      if event.shortcut == Shortcut("tab") || event.shortcut == Shortcut("shift-tab") {
+        return .handled(.commandPalette)
+      }
+      if context.nativeTextInputFocused
+        && (event.isTextInput
+          || Self.commandPaletteHandledShortcuts.contains(event.shortcut)
+          || Self.nativeInputOwns(event)
+          || (event.shortcut.normalized.split(separator: "-").contains("ctrl")
+            && !event.shortcut.normalized.split(separator: "-").contains("cmd")))
+      {
+        return .nativeInputPassthrough
+      }
+      return .handled(.commandPalette)
+    }
+
     if context.shortcutRecorderActive {
       return .handled(.shortcutRecorder)
     }
@@ -233,24 +255,6 @@ public struct ShortcutRouter: Sendable {
       return Self.modalPassthroughDecision(event, context: context)
     }
 
-    if context.commandPaletteOpen {
-      if context.nativeTextInputFocused
-        && (event.isTextInput
-          || Self.commandPaletteHandledShortcuts.contains(event.shortcut)
-          || Self.nativeInputOwns(event))
-      {
-        return .nativeInputPassthrough
-      }
-
-      if event.isTextInput {
-        return .appKitPassthrough
-      }
-
-      if Self.commandPaletteOwns(event) {
-        return .handled(.commandPalette)
-      }
-      return .appKitPassthrough
-    }
 
     if context.firstResponderHasMarkedText {
       return .nativeInputPassthrough
@@ -295,6 +299,14 @@ public struct ShortcutRouter: Sendable {
     preLeaderDecision: ShortcutRouteDecision,
     session: inout LeaderRoutingSession
   ) -> ShortcutRouteResult {
+    if context.commandPaletteOpen {
+      session.clearPending()
+      return ShortcutRouteResult(
+        decision: preLeaderDecision,
+        effects: [.cancelLeaderTimeout]
+      )
+    }
+
     if context.firstResponderHasMarkedText || (context.nativeTextInputFocused && !context.composerFocused) {
       session.clearPending()
       return ShortcutRouteResult(
@@ -469,10 +481,6 @@ public struct ShortcutRouter: Sendable {
     event.isTextInput
       || nativeInputOwnedShortcuts.contains(event.shortcut)
       || isOptionTextInputShortcut(event.shortcut)
-  }
-
-  private static func commandPaletteOwns(_ event: ShortcutKeyEvent) -> Bool {
-    commandPaletteHandledShortcuts.contains(event.shortcut)
   }
 
   private static func isOptionTextInputShortcut(_ shortcut: Shortcut) -> Bool {

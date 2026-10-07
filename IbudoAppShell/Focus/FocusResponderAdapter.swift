@@ -2,6 +2,15 @@ import AppKit
 
 @MainActor
 enum FocusResponderAdapter {
+  static func paletteEditor(in window: NSWindow?) -> NSTextView? {
+    guard let window, let editor = window.firstResponder as? NSTextView,
+      editor.isFieldEditor,
+      let field = fieldEditorOwner(for: editor, in: window) as? CommandPaletteFocusableNSTextField,
+      field.isFocusActive, field.window === window, field.currentEditor() === editor
+    else { return nil }
+    return editor
+  }
+
   static func isNativeTextInput(_ responder: NSResponder?) -> Bool {
     guard responder is NSTextInputClient else {
       return false

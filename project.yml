@@ -396,6 +396,7 @@ targets:
           - CommandRoutingLaunchBootstrapTests+Runtime.swift
           - CommandRoutingLaunchBootstrapTests+Support.swift
           - CommandRoutingLaunchBootstrapTests+ViewMenu.swift
+          - CommandRoutingLaunchBootstrapTests+PaletteIsolation.swift
           - Commands/WorkspaceTabActionTests.swift
           - ComposerRemoteCommentRuntimeTests.swift
           - ComposerSourceCommentRuntimeTests.swift
@@ -1065,6 +1066,7 @@ targets:
       - IbudoTests/CommandRoutingLaunchBootstrapTests.swift
       - IbudoTests/CommandRoutingLaunchBootstrapTests+Support.swift
       - IbudoTests/CommandRoutingLaunchBootstrapTests+ViewMenu.swift
+      - IbudoTests/CommandRoutingLaunchBootstrapTests+PaletteIsolation.swift
       - IbudoTests/Commands/WorkspaceTabActionTests.swift
       - IbudoTests/ConfigurationLaunchBootstrapTests.swift
       - IbudoTests/Diagnostics/DiagnosticLifecycleRecorderTests.swift
