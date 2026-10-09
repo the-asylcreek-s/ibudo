@@ -871,11 +871,6 @@ extension TerminalRuntimeRegistry {
     return true
   }
 
-  internal func endSSHProcessRemoteCapability(for paneContentID: PaneContentID) {
-    sshRemoteCWDBindings.removeValue(forKey: paneContentID)?.ownedConnection?.close()
-    endSSHRemoteCapability(for: paneContentID)
-  }
-
   internal func endSSHRemoteCapability(for paneContentID: PaneContentID) {
     if sshRemoteCapabilityGenerations[paneContentID] != nil {
       recordRemoteToolDiagnosticTrace(

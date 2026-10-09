@@ -368,6 +368,7 @@ struct IbudoApp: App {
         initializedRuntime.composerCommentSourceIsAvailable(comment, tabID: tabID)
       }
       workspaceTabActionContextProjection?.refresh()
+      initializedRuntime.installImagePaste { workspaceTabActionContextProjection?.refresh() }
       runtime = initializedRuntime
       let gitBranchInputModalCoordinator = installGitBranchInputModal(
         runtime: initializedRuntime,
@@ -709,6 +710,7 @@ struct IbudoApp: App {
           dispatchWorkspaceTabAction: dispatchWorkspaceTabAction
         )
         appDelegate.observeMainWindow(window)
+        runtime?.registerImagePasteWindow(window)
         let commandPaletteController = runtime?.commandPaletteController
         AppShellRouteContextProvider.isCommandPaletteOpen = {
           commandPaletteController?.isOpen == true
@@ -788,6 +790,7 @@ struct IbudoApp: App {
         commandPaletteController: runtime?.commandPaletteController,
         currentActionContext: currentActionContext,
         sidebarActionContext: { runtime?.currentActionContextSnapshot(focusedWindowID: "main-window") ?? ActionContextSnapshot() },
+        imagePastePresentation: runtime?.imagePasteOwner?.presentation,
         leaderKeyIsPending: { runtime?.commandRoutingRuntime.leaderRoutingState.isPending(in: $0) ?? false },
         composerProjection: composerProjection,
         updateComposerDraft: updateComposerDraft,
@@ -953,7 +956,7 @@ struct IbudoApp: App {
         refreshSnippets: { runtime?.refreshSnippets() },
         refreshSSHProfiles: { sshProfileSearchRuntime?.refresh() },
         portsPanelController: runtime?.portsPanelController ?? PortsPanelController(),
-        makeDiagnosticsController: { runtime?.makeActivityDiagnosticsPanelController() ?? ActivityDiagnosticsPanelController() },
+        makeDiagnosticsControllerForWindow: { runtime?.imagePasteActivityPanel(windowID: $0) ?? ActivityDiagnosticsPanelController() },
         refreshTitlebarTitleVisibility: windowAppearanceController.refreshTitlebarTitleVisibility,
         onWindowResolved: onWindowResolved
       )
@@ -970,31 +973,4 @@ struct IbudoApp: App {
       InspectorCommands()
     }
   }
-}
-
-extension SSHProfileEditorCredentialSaveRequest {
-  func coordinationRequest() throws -> SSHCredentialProfileSaveRequest {
-    let operation: SSHCredentialProfileOperation
-    switch self.operation {
-    case .create(let draft):
-      operation = .create(draft)
-    case .update(let profileID, let expectedRevision, let draft):
-      operation = .update(
-        profileID: profileID,
-        expectedRevision: expectedRevision,
-        draft: draft)
-    }
-    return try SSHCredentialProfileSaveRequest(
-      operation: operation,
-      credentials: credentials,
-      administratorUsesLogin: administratorUsesLogin)
-  }
-}
-
-private func failedSSHCredentialResult() -> SSHCredentialCoordinationResult {
-  try! SSHCredentialCoordinationResult(
-    outcome: .failed,
-    profileLinksCommitted: false,
-    touchedPurposes: [],
-    purposeOutcomes: [])
 }

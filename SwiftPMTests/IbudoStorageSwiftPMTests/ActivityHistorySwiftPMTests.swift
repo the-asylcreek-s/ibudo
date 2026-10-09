@@ -62,6 +62,45 @@ struct ActivityHistorySwiftPMTests {
     #expect(try store.count() == 2)
   }
 
+  @Test func revealObservesAnOlderOperationAndUpdatesItsSinglePersistedRow() async throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    defer { try? database.close() }
+    let store = ActivityEventStore(database: database)
+    let time = Date().addingTimeInterval(-300)
+    _ = try store.append(.init(id: "paste", occurredAt: time, category: .ssh,
+      eventType: "ssh.image_paste.captured", severity: .info, status: .started,
+      summary: "Pasting image", context: .init(workspaceTabID: "tab", paneID: "pane"),
+      metadata: ["operation_id": .string("paste"), "phase": .string("captured")]))
+    _ = try store.append((0..<120).map { index in
+      .init(id: "newer-\(index)", occurredAt: time.addingTimeInterval(Double(index + 1)),
+        category: .system, eventType: "test", severity: .info, status: .succeeded, summary: "Newer")
+    })
+    #expect(try store.recent(limit: 100).allSatisfy { $0.draft.id != "paste" })
+    var iterator = store.observeHistory(limit: 101, includingEventID: "paste").makeAsyncIterator()
+    let first = try #require(try await iterator.next())
+    #expect(first.count == 102)
+    #expect(first.last?.draft.status == .started)
+    let path = "/tmp/ibudo-paste-20261009-120000-AbCd012345/image.png"
+    _ = try store.reclassify(.init(eventID: "paste", expectedCategory: .ssh,
+      eventType: "ssh.image_paste.failed", severity: .error, status: .failed,
+      summary: "Image uploaded but not pasted", diagnosticCode: "image_paste_delivery_failed",
+      metadata: ["operation_id": .string("paste"), "phase": .string("failed"),
+        "image_paste_remote_path": .string(path)],
+      message: "Copy the retained remote path. Authorization: Bearer privateToken",
+      recovery: .needsUserAction, durationMS: 234))
+    let updated = try #require(try await iterator.next()?.last)
+    #expect(updated.draft.id == "paste")
+    #expect(updated.draft.status == .failed)
+    #expect(updated.draft.durationMS == 234)
+    #expect(updated.draft.recovery == .needsUserAction)
+    #expect(updated.draft.context.paneID == "pane")
+    #expect(updated.draft.message?.contains("privateToken") == false)
+    #expect(ActivityHistoryEntry(record: updated).retainedRemotePath == path)
+    #expect(try store.count() == 121)
+    var normal = store.observeHistory(limit: 101).makeAsyncIterator()
+    #expect(try await normal.next()?.count == 101)
+  }
+
   @Test func closedDatabaseFailsRatherThanReturningEmptyHistory() async throws {
     let database = try StorageTestFixture.migratedDatabase()
     let store = ActivityEventStore(database: database)

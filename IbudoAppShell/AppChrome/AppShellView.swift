@@ -13,6 +13,9 @@ struct AppShellView: View {
   private let removeAllComposerSourceComments: (WorkspaceTabID) -> Void
   private let dispatchComposerAction: (ActionRequest) -> ActionDispatchResult
   private let recordComposerFocusTrace: ComposerFocusTraceRecorder
+  private let imagePasteProgress: () -> ImagePasteProgress
+  private let consumeImagePasteActivityEvent: (ImagePasteActivityRequest) -> Void
+  private let imagePasteActivityEvent: () -> ImagePasteActivityRequest?
   private let leaderKeyIsPending: () -> Bool
   let sidebarActionContext: () -> ActionContextSnapshot
   private let currentActionContext: () -> ActionContextSnapshot
@@ -97,6 +100,9 @@ struct AppShellView: View {
     self.recordComposerFocusTrace = { _, _ in }
     self.sidebarActionContext = { ActionContextSnapshot() }
     self.currentActionContext = { ActionContextSnapshot() }
+    self.imagePasteProgress = { ImagePasteProgress() }
+    self.imagePasteActivityEvent = { nil }
+    self.consumeImagePasteActivityEvent = { _ in }
     self.leaderKeyIsPending = { false }
     self.currentBonsplitSurface = { nil }
     self.workspaceTabStripModel = { .placeholder }
@@ -191,6 +197,9 @@ struct AppShellView: View {
   init(
     currentActionContext: @escaping () -> ActionContextSnapshot,
     sidebarActionContext: (() -> ActionContextSnapshot)? = nil,
+    imagePasteProgress: @escaping () -> ImagePasteProgress = { ImagePasteProgress() },
+    imagePasteActivityEvent: @escaping () -> ImagePasteActivityRequest? = { nil },
+    consumeImagePasteActivityEvent: @escaping (ImagePasteActivityRequest) -> Void = { _ in },
     leaderKeyIsPending: @escaping () -> Bool = { false },
     composerProjection: @escaping () -> WorkspaceTabComposerProjection? = { nil },
     updateComposerDraft: @escaping (String) -> Void = { _ in },
@@ -331,6 +340,9 @@ struct AppShellView: View {
   ) {
     self.sidebarActionContext = sidebarActionContext ?? currentActionContext
     self.currentActionContext = currentActionContext
+    self.imagePasteProgress = imagePasteProgress
+    self.imagePasteActivityEvent = imagePasteActivityEvent
+    self.consumeImagePasteActivityEvent = consumeImagePasteActivityEvent
     self.leaderKeyIsPending = leaderKeyIsPending
     self.composerProjection = composerProjection
     self.updateComposerDraft = updateComposerDraft
@@ -523,9 +535,20 @@ struct AppShellView: View {
         modes: sidebarModes,
         activeMode: statusBarActiveMode,
         selectMode: selectSidebarMode,
-        leaderKeyIsPending: leaderKeyIsPending
+        leaderKeyIsPending: leaderKeyIsPending,
+        imagePasteProgress: imagePasteProgress
       )
       .frame(height: AppChromeStyle.statusBarHeight)
+      .onChange(of: imagePasteActivityEvent(), initial: true) { _, eventID in
+        guard let eventID, let mode = sidebarModes.first(where: { $0.id == .activity }) else { return }
+        rightSidebarSplitController.restoreSidebar()
+        activeSidebarMode = mode
+        inspectorPresented = true
+        sidebarPresentationRevision += 1
+        makeDiagnosticsController().revealEvent(id: eventID.eventID)
+        consumeImagePasteActivityEvent(eventID)
+        recordRightSidebarPresentation(isRightSidebarPresented)
+      }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }

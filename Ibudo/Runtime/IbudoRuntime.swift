@@ -14,6 +14,9 @@ import SwiftUI
 
 @MainActor
 final class IbudoRuntime {
+  let imagePasteWindows = NSHashTable<NSWindow>.weakObjects()
+  var imagePasteOwner: SSHImagePasteOwner?
+  var imagePasteActivityPanels: [String: ActivityDiagnosticsPanelController] = [:]
   lazy var activityDiagnostics = makeActivityDiagnosticsOwner()
   var diagnosticsStorageMetadata: (recovery: DatabaseRecoveryState, pending: [Int])?
   var diagnosticsWriter: RuntimeTraceFileWriter?

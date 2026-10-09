@@ -23,6 +23,23 @@ final class IbudoGhosttyTerminalView: TerminalView {
     fatalError("init(coder:) has not been implemented")
   }
 
+  override func keyDown(with event: NSEvent) {
+    guard !Self.hostKeyEquivalentPolicy.shouldDeferToHost(event) else { return }
+    if Self.isImagePasteKey(event), adapter?.imagePasteHandler?(paneContentID) == true { return }
+    super.keyDown(with: event)
+  }
+
+  override func paste(_ sender: Any?) {
+    if adapter?.imagePasteHandler?(paneContentID) == true { return }
+    super.paste(sender)
+  }
+
+  static func isImagePasteKey(_ event: NSEvent) -> Bool {
+    event.type == .keyDown
+      && event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command
+      && event.charactersIgnoringModifiers?.lowercased() == "v"
+  }
+
   override func viewDidMoveToWindow() {
     performSurfaceCreationOperation {
       super.viewDidMoveToWindow()

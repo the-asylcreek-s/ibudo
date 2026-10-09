@@ -24,7 +24,7 @@ final class ActivityDiagnosticsPanelTests: XCTestCase {
     let controller = ActivityDiagnosticsPanelController(read: {
       diagnosticsReads += 1
       return value
-    }, observeEvents: { limit, receive in requestedLimits.append(limit); receive(entries) })
+    }, observeEvents: { limit, _, receive in requestedLimits.append(limit); receive(entries) })
     controller.openActivity()
     await controller.watchEvents()
     XCTAssertEqual(diagnosticsReads, 0)
@@ -44,12 +44,85 @@ final class ActivityDiagnosticsPanelTests: XCTestCase {
     XCTAssertEqual(controller.eventLimit, 100)
   }
 
+  func testRevealIncludesAndExpandsOlderEventAndCopiesExactMetadataPath() async {
+    let path = "/tmp/ibudo-paste-20261009-120000-AbCd012345/image.png"
+    let older = ActivityHistoryEntry(record: .init(draft: .init(id: "older", category: .ssh,
+      eventType: "ssh.image_paste.failed", severity: .error, status: .failed,
+      summary: "Image paste failed", message: "A display message is not a copy source",
+      metadata: ["image_paste_remote_path": .string(path)])))
+    let recent = (0..<101).map { index in
+      ActivityHistoryEntry(record: .init(draft: .init(id: "recent-\(index)", category: .system,
+        eventType: "test", severity: .info, status: .succeeded, summary: "Recent")))
+    }
+    var copied: [String] = []
+    var requestedIDs: [String?] = []
+    var copySucceeded = true
+    let controller = ActivityDiagnosticsPanelController(copy: {
+      copied.append($0); return copySucceeded
+    }, observeEvents: { _, id, receive in
+      requestedIDs.append(id)
+      receive(recent + (id == "older" ? [older] : []))
+    })
+    controller.navigate(toDiagnostics: true)
+    controller.revealEvent(id: "older")
+    controller.openActivity()
+    await controller.watchEvents()
+    XCTAssertEqual(requestedIDs, ["older"])
+    XCTAssertFalse(controller.showsDiagnostics)
+    XCTAssertTrue(controller.expandedEventIDs.contains("older"))
+    XCTAssertEqual(controller.events.count, 101)
+    XCTAssertEqual(controller.events.last, older)
+    XCTAssertTrue(controller.hasOlderEvents)
+    controller.copyRetainedRemotePath(eventID: "older")
+    XCTAssertEqual(copied, [path])
+    XCTAssertEqual(controller.historyMessage, "Remote path copied.")
+    copySucceeded = false
+    controller.copyRetainedRemotePath(eventID: "older")
+    XCTAssertEqual(controller.historyMessage, "Could not copy remote path. Try again.")
+    controller.copyRetainedRemotePath(eventID: "recent-0")
+    XCTAssertEqual(copied.count, 2)
+    controller.setEventExpanded(false, id: "older")
+    XCTAssertFalse(controller.expandedEventIDs.contains("older"))
+    let previousRequest = controller.revealRequest
+    controller.revealEvent(id: "older")
+    XCTAssertGreaterThan(controller.revealRequest, previousRequest)
+    XCTAssertTrue(controller.expandedEventIDs.contains("older"))
+  }
+
+  func testRevealScrollConsumptionSurvivesHistoryRecreationAndAllowsExplicitRepeat() async {
+    let entry = ActivityHistoryEntry(record: .init(draft: .init(id: "paste", category: .ssh,
+      eventType: "ssh.image_paste.failed", severity: .error, status: .failed, summary: "Paste failed")))
+    let controller = ActivityDiagnosticsPanelController(observeEvents: { _, _, receive in receive([entry]) })
+    controller.revealEvent(id: entry.id)
+    XCTAssertNil(controller.consumeRevealScrollTarget(), "Wait until the requested row exists")
+    await controller.watchEvents()
+    XCTAssertEqual(ActivityHistoryView(controller: controller).controller.consumeRevealScrollTarget(), entry.id)
+    controller.navigate(toDiagnostics: true)
+    controller.navigate(toDiagnostics: false)
+    let recreatedHistory = ActivityHistoryView(controller: controller)
+    XCTAssertNil(recreatedHistory.controller.consumeRevealScrollTarget())
+    await controller.watchEvents()
+    XCTAssertNil(controller.consumeRevealScrollTarget(), "Live updates must not repeat the scroll")
+    controller.revealEvent(id: entry.id)
+    XCTAssertEqual(recreatedHistory.controller.consumeRevealScrollTarget(), entry.id)
+    XCTAssertNil(controller.consumeRevealScrollTarget())
+  }
+
+  func testRevealOfPrunedEventReportsUnavailableWithoutSubstitutingAnotherEvent() async {
+    let controller = ActivityDiagnosticsPanelController(observeEvents: { _, _, receive in receive([]) })
+    controller.revealEvent(id: "pruned")
+    await controller.watchEvents()
+    XCTAssertEqual(controller.revealedEventID, "pruned")
+    XCTAssertTrue(controller.events.isEmpty)
+    XCTAssertEqual(controller.historyMessage, "This activity event is no longer available.")
+  }
+
   func testHistoryFailureKeepsPriorRowsAndRetryClearsStaleState() async {
     enum Failure: Error { case privateText }
     var fail = false
     let entry = ActivityHistoryEntry(record: .init(draft: .init(category: .git,
       eventType: "git.refresh", severity: .error, status: .failed, summary: "Git refresh failed")))
-    let controller = ActivityDiagnosticsPanelController(observeEvents: { _, receive in
+    let controller = ActivityDiagnosticsPanelController(observeEvents: { _, _, receive in
       if fail { throw Failure.privateText }
       receive([entry])
     })
@@ -62,7 +135,7 @@ final class ActivityDiagnosticsPanelTests: XCTestCase {
     fail = false
     await controller.watchEvents()
     XCTAssertNil(controller.eventsError)
-    let empty = ActivityDiagnosticsPanelController(observeEvents: { _, _ in throw Failure.privateText })
+    let empty = ActivityDiagnosticsPanelController(observeEvents: { _, _, _ in throw Failure.privateText })
     await empty.watchEvents()
     XCTAssertEqual(empty.eventsError, "Could not read activity. Retry to try again.")
   }
@@ -70,7 +143,7 @@ final class ActivityDiagnosticsPanelTests: XCTestCase {
   func testHiddenHistoryDiscardsSuspendedUpdates() async {
     var receive: (@MainActor ([ActivityHistoryEntry]) -> Void)?
     var pending: CheckedContinuation<Void, Never>?
-    let controller = ActivityDiagnosticsPanelController(observeEvents: { _, callback in
+    let controller = ActivityDiagnosticsPanelController(observeEvents: { _, _, callback in
       receive = callback
       await withCheckedContinuation { pending = $0 }
     })

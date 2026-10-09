@@ -31,4 +31,19 @@ struct ActivityHistoryEntrySwiftPMTests {
     #expect(event.status == .recovered)
     #expect(event.recovery == .autoRecovered)
   }
+
+  @Test func onlyValidatedUploadMetadataBecomesAnExactCopyTarget() {
+    let path = "/tmp/ibudo-paste-20261009-120000-AbCd012345/image.png"
+    func entry(_ value: String) -> ActivityHistoryEntry {
+      ActivityHistoryEntry(record: .init(draft: .init(category: .ssh,
+        eventType: "ssh.image_paste.failed", severity: .error, status: .failed,
+        summary: "Image paste failed", message: "Truncated or redacted display text",
+        metadata: ["image_paste_remote_path": .string(value)])))
+    }
+    #expect(entry(path).retainedRemotePath == path)
+    for invalid in [path + "\n", path + "; command", "/tmp/image.png", "token=private", String(repeating: "x", count: 300)] {
+      #expect(entry(invalid).retainedRemotePath == nil)
+    }
+  }
+
 }

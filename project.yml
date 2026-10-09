@@ -406,6 +406,7 @@ targets:
           - ComposerSourceCommentsViewTests.swift
           - ConfigurationLaunchBootstrapTests.swift
           - Diagnostics/ActivityDiagnosticsOwnerTests.swift
+          - Diagnostics/SSHImagePasteOwnerTests.swift
           - Diagnostics/DiagnosticLifecycleRecorderTests.swift
           - RuntimeLaunchBootstrapGitRemoteSyncDispatchTests.swift
           - RuntimeLaunchBootstrapGitRemoteSyncTests.swift
@@ -716,6 +717,7 @@ targets:
       - IbudoTests/CommandRoutingLaunchBootstrapTests+Runtime.swift
       - IbudoTests/CommandRoutingLaunchBootstrapTests+Support.swift
       - IbudoTests/Diagnostics/ActivityDiagnosticsOwnerTests.swift
+      - IbudoTests/Diagnostics/SSHImagePasteOwnerTests.swift
       - IbudoTests/ActivityLaunchRecorderTests.swift
       - IbudoTests/AppShellWorkspaceTabIntegrationTests.swift
       - IbudoTests/AppShellWorkspaceTabIntegrationTests+WorkspaceSwitcher.swift

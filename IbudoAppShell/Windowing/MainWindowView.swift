@@ -15,6 +15,7 @@ private final class MainWindowReference {
 
 public struct MainWindowView: View {
   private let commandPaletteController: CommandPaletteController?
+  private let imagePastePresentation: ImagePastePresentation?
   private let leaderKeyIsPending: (String?) -> Bool
   let sidebarActionContext: () -> ActionContextSnapshot
   private let currentActionContext: () -> ActionContextSnapshot
@@ -75,6 +76,7 @@ public struct MainWindowView: View {
   private let confirmSSHImport: SSHImportConfirmation
   private let refreshSnippets: () -> Void
   private let refreshSSHProfiles: () -> Void
+  private let makeDiagnosticsControllerForWindow: ((String) -> ActivityDiagnosticsPanelController)?
   private let makeDiagnosticsController: () -> ActivityDiagnosticsPanelController
   private let portsPanelController: PortsPanelController
   private let refreshTitlebarTitleVisibility: (NSWindow?) -> Void
@@ -87,6 +89,7 @@ public struct MainWindowView: View {
     commandPaletteController: CommandPaletteController? = nil,
     currentActionContext: @escaping () -> ActionContextSnapshot = { ActionContextSnapshot() },
     sidebarActionContext: (() -> ActionContextSnapshot)? = nil,
+    imagePastePresentation: ImagePastePresentation? = nil,
     leaderKeyIsPending: @escaping (String?) -> Bool = { _ in false },
     composerProjection: @escaping () -> WorkspaceTabComposerProjection? = { nil },
     updateComposerDraft: @escaping (String) -> Void = { _ in },
@@ -221,12 +224,14 @@ public struct MainWindowView: View {
     refreshSSHProfiles: @escaping () -> Void = {},
     portsPanelController: PortsPanelController = PortsPanelController(),
     makeDiagnosticsController: @escaping () -> ActivityDiagnosticsPanelController = { ActivityDiagnosticsPanelController() },
+    makeDiagnosticsControllerForWindow: ((String) -> ActivityDiagnosticsPanelController)? = nil,
     refreshTitlebarTitleVisibility: @escaping (NSWindow?) -> Void = { _ in },
     onWindowResolved: @escaping (NSWindow) -> Void
   ) {
     self.commandPaletteController = commandPaletteController
     self.sidebarActionContext = sidebarActionContext ?? currentActionContext
     self.currentActionContext = currentActionContext
+    self.imagePastePresentation = imagePastePresentation
     self.leaderKeyIsPending = leaderKeyIsPending
     self.composerProjection = composerProjection
     self.updateComposerDraft = updateComposerDraft
@@ -270,10 +275,15 @@ public struct MainWindowView: View {
     self.confirmSSHImport = confirmSSHImport
     self.refreshSnippets = refreshSnippets
     self.refreshSSHProfiles = refreshSSHProfiles
+    self.makeDiagnosticsControllerForWindow = makeDiagnosticsControllerForWindow
     self.makeDiagnosticsController = makeDiagnosticsController
     self.portsPanelController = portsPanelController
     self.refreshTitlebarTitleVisibility = refreshTitlebarTitleVisibility
     self.onWindowResolved = onWindowResolved
+  }
+
+  private var imagePasteWindowID: String {
+    resolvedWindow?.window.map { String($0.windowNumber) } ?? ""
   }
 
   public var body: some View {
@@ -285,6 +295,11 @@ public struct MainWindowView: View {
         AppShellView(
           currentActionContext: currentActionContext,
           sidebarActionContext: sidebarActionContext,
+          imagePasteProgress: { imagePastePresentation?.progress[imagePasteWindowID] ?? ImagePasteProgress() },
+          imagePasteActivityEvent: { imagePastePresentation?.activityEvent[imagePasteWindowID] },
+          consumeImagePasteActivityEvent: {
+            imagePastePresentation?.consumeActivityRequest($0, windowID: imagePasteWindowID)
+          },
           leaderKeyIsPending: {
             leaderKeyIsPending(FocusResponderAdapter.windowID(for: resolvedWindow?.window))
           },
@@ -331,7 +346,9 @@ public struct MainWindowView: View {
           refreshSnippets: refreshSnippets,
           refreshSSHProfiles: refreshSSHProfiles,
           portsPanelController: portsPanelController,
-          makeDiagnosticsController: makeDiagnosticsController,
+          makeDiagnosticsController: {
+            makeDiagnosticsControllerForWindow?(imagePasteWindowID) ?? makeDiagnosticsController()
+          },
           onSidebarPresentationChanged: scheduleTitlebarTitleVisibilityRefresh,
           workspaceTabLeadingInset: workspaceTabLeadingInset,
           showsWorkspaceTabStrip: false,

@@ -60,7 +60,7 @@ final class ActivityDiagnosticsOwner {
                    "activity.count": .number(Double(count)),
                    "duration_ms": .number(Double(durationMilliseconds))])
     span.finish(status: succeeded ? .succeeded : .failed)
-    guard !succeeded, !reportedHistoryReadFailure else { return }
+    guard action == "read", !succeeded, !reportedHistoryReadFailure else { return }
     reportedHistoryReadFailure = true
     appendActivity(ActivityEventDraft(category: .storage, eventType: "activity.history.read_failed",
       severity: .error, status: .failed, summary: "Activity history could not be read.",
