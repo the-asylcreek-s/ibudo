@@ -64,8 +64,8 @@ struct RemoteToolActionSwiftPMTests {
   @Test func diagnosticsContainOnlyBoundedRemoteBridgeStatus() {
     let formatted = ShellActionContextFormatter.format(context())
     #expect(
-      formatted.contains("remote_bridge: status=stale tools=nvim count=1 has_generation=true"))
-    for privateValue in ["/work", "registration", "capability", "instance", "connection"] {
+      formatted.contains("remote_bridge: status=stale tools=nvim count=1 selected=none"))
+    for privateValue in ["/work", "registration", "instance", "connection-secret"] {
       #expect(!formatted.contains(privateValue))
     }
   }

@@ -1,0 +1,98 @@
+import SwiftUI
+
+struct ActivityDiagnosticsPanelView: View {
+  @State private var controller: ActivityDiagnosticsPanelController
+  @State private var refreshTask: Task<Void, Never>?
+
+  init(makeController: () -> ActivityDiagnosticsPanelController) {
+    _controller = State(initialValue: makeController())
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Picker("Activity view", selection: Binding(
+        get: { controller.showsDiagnostics },
+        set: { controller.navigate(toDiagnostics: $0) }
+      )) {
+        Text("Activity").tag(false)
+        Text("Diagnostics").tag(true)
+      }
+      .pickerStyle(.segmented)
+      .labelsHidden()
+      .accessibilityIdentifier("activity.navigation")
+      if controller.showsDiagnostics {
+        diagnostics
+      } else {
+        ActivityHistoryView(controller: controller)
+      }
+    }
+    .padding(12)
+    .accessibilityIdentifier("activity.panel")
+    .onAppear { controller.openActivity() }
+    .onDisappear {
+      refreshTask?.cancel()
+      controller.deactivate()
+    }
+  }
+
+  private var diagnostics: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Text("Diagnostics").font(.headline)
+        Spacer()
+        Button("Refresh", systemImage: "arrow.clockwise") {
+          refreshTask?.cancel()
+          refreshTask = Task { await controller.refresh() }
+        }
+        .labelStyle(.iconOnly)
+        .accessibilityIdentifier("diagnostics.refresh")
+        .help("Refresh diagnostics")
+        Button("Copy report", systemImage: "doc.on.doc") { controller.copyReport() }
+          .labelStyle(.iconOnly)
+          .disabled(controller.snapshot == nil)
+          .accessibilityIdentifier("diagnostics.copy")
+          .help("Copy report")
+      }
+      Text("App-wide diagnostics").font(.caption).foregroundStyle(.secondary)
+      if controller.isRefreshing { ProgressView("Reading diagnostics…").controlSize(.small) }
+      if let message = controller.message {
+        Text(message).font(.caption).accessibilityIdentifier("diagnostics.feedback")
+      }
+      if let snapshot = controller.snapshot {
+        Text("Captured \(snapshot.capturedAt.formatted(date: .abbreviated, time: .standard))")
+          .font(.caption).foregroundStyle(.secondary)
+        ScrollView {
+          VStack(alignment: .leading, spacing: 14) {
+            ForEach(ActivityDiagnosticsReportFormatter.sections(snapshot), id: \.title) { section in
+              ActivityDiagnosticsSectionView(section: section)
+            }
+          }
+        }
+      } else if !controller.isRefreshing {
+        Text("No report captured. Refresh to read diagnostics.").foregroundStyle(.secondary)
+      }
+      Spacer(minLength: 0)
+    }
+    .accessibilityIdentifier("diagnostics.panel")
+    .task { await controller.activate() }
+    .onDisappear { refreshTask?.cancel() }
+  }
+}
+
+private struct ActivityDiagnosticsSectionView: View {
+  let section: ActivityDiagnosticsReportFormatter.Section
+  @State private var expanded = false
+
+  var body: some View {
+    DisclosureGroup(section.title, isExpanded: $expanded) {
+      VStack(alignment: .leading, spacing: 5) {
+        ForEach(Array(section.lines.enumerated()), id: \.offset) { _, line in
+          Text(line).font(.system(size: 11)).frame(maxWidth: .infinity, alignment: .leading)
+        }
+      }
+      .textSelection(.enabled)
+      .padding(.top, 6)
+    }
+    .accessibilityIdentifier("diagnostics.section.\(section.title)")
+  }
+}

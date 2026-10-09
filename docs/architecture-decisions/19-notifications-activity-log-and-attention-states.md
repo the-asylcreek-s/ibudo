@@ -6,7 +6,7 @@ Decision:
 - Notifications are explicit attention requests.
 - Notifications are not general error reporting.
 - Activity log is diagnostic-only.
-- Activity log is not a normal right-sidebar panel.
+- The existing Activity right-sidebar mode shows app-wide event history by default, with diagnostics available as a secondary view in the same sidebar.
 - Activity log is not a normal pane.
 - Attention state is the current visual state attached to panes, workspace tabs, and the dock badge.
 
@@ -16,7 +16,7 @@ Systems:
 | --- | --- | --- |
 | Notifications | Explicit attention requests from terminal/SSH OSC or `ibudo notify` socket/CLI | Notifications right-sidebar mode |
 | Attention state | Current visual state on panes, workspace tabs, and dock badge | Pane ring, pane tab badge, workspace tab dot, dock badge |
-| Activity log | Debug/diagnostic timeline | Diagnostics/settings/export only |
+| Activity log | Debug/diagnostic timeline | Activity diagnostics sidebar; diagnostic copy/export entry points |
 
 Notification producers:
 
@@ -171,8 +171,8 @@ Activity log:
 - Activity log persists across app restarts.
 - Keep at most 10,000 entries by default.
 - Delete entries older than 30 days by default.
-- Activity log is a global store with context filters.
-- Activity log is not exposed as a normal panel/pane.
+- Activity log is a global store. The Activity diagnostics sidebar presents app-wide data without workspace, tab, or pane selectors.
+- Activity is diagnostic-only and does not become a normal pane or follow terminal cwd.
 - Diagnostics can expose Open Diagnostics, Export Activity Log, Copy Recent Activity, and Clear Activity Log.
 
 Activity entry shape:

@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import IbudoCore
 
 public struct DatabaseSummary: Equatable, Sendable {
   public let databaseURL: URL
@@ -10,25 +11,8 @@ public struct DatabaseSummary: Equatable, Sendable {
   public let recoveryState: DatabaseRecoveryState
 }
 
-public struct DatabaseSummaryStore {
-  public static let defaultKnownTables = [
-    "schema_migrations",
-    "storage_recovery_events",
-    "session_windows",
-    "session_workspaces",
-    "session_workspace_tabs",
-    "session_pane_tabs",
-    "session_layout_snapshots",
-    "snippets",
-    "activity_events",
-    "notification_records",
-    "command_usage",
-    "recent_locations",
-    "git_repo_cache",
-    "github_cache",
-    "file_tree_index",
-    "search_records",
-  ]
+public struct DatabaseSummaryStore: Sendable {
+  public static let defaultKnownTables = DatabaseDiagnosticsReport.knownTables
 
   private let database: AppDatabase
 
@@ -56,6 +40,26 @@ public struct DatabaseSummaryStore {
         rowCounts: rowCounts,
         recoveryState: recoveryState
       )
+    }
+  }
+
+  public func diagnostics(
+    recoveryState: DatabaseRecoveryState,
+    pendingMigrationVersions: [Int]? = nil
+  ) async throws -> DatabaseDiagnosticsReport {
+    try await database.queue.read { db in
+      let versions = try Int.fetchAll(db, sql: "SELECT version FROM schema_migrations ORDER BY version")
+      let recovery: DiagnosticDatabaseRecoveryState
+      switch recoveryState {
+      case .opened: recovery = .opened
+      case .recovered: recovery = .recovered
+      }
+      return DatabaseDiagnosticsReport(
+        schemaVersion: versions.max() ?? 0,
+        appliedMigrationVersions: versions,
+        pendingMigrationVersions: pendingMigrationVersions,
+        rowCounts: try rowCounts(in: db, knownTables: Self.defaultKnownTables),
+        recoveryState: recovery)
     }
   }
 

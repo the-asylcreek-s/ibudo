@@ -95,9 +95,9 @@ struct RightSidebarModeDescriptor: Equatable, Identifiable {
       id: .activity,
       label: "Activity",
       symbolName: "waveform.path.ecg",
-      contextStrategy: .workspace,
-      unavailableTitle: "Diagnostics store pending",
-      unavailableDetail: "Activity events arrive after diagnostics storage exists.",
+      contextStrategy: .appGlobal,
+      unavailableTitle: "Activity diagnostics",
+      unavailableDetail: "Read app-wide diagnostic state.",
       minimumWidth: 260,
       defaultWidth: 320,
       maximumWidth: 420

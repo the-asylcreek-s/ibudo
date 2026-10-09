@@ -9,14 +9,12 @@ import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
 import SwiftUI
-
 struct SSHCredentialProductionCompositionInstallation {
   let runtime: SSHCredentialRuntimeComposition
   let saveAuthorizationBridge:
     SSHCredentialSaveAuthorizationBridge<SSHProfileEditorCredentialSaveRequest>
   let startupRepairTask: Task<SSHCredentialCoordinationResult, Never>
 }
-
 @main
 struct IbudoApp: App {
   @MainActor static private(set) var sshCredentialProductionComposition:
@@ -264,6 +262,7 @@ struct IbudoApp: App {
             .updatePaneContent(paneContent)
         }
       )
+      initializedRuntime.installActivityDiagnostics(storage: storage, writer: diagnosticsRuntime.writer, restorePlan: restorePlan)
       workspaceTabActionContextProjection = WorkspaceTabActionContextProjection(
         selectedTabStore: { initializedRuntime.selectedWorkspaceTabStore },
         tabStoreForTab: { initializedRuntime.tabStore(containing: $0) },
@@ -788,6 +787,7 @@ struct IbudoApp: App {
       MainWindowView(
         commandPaletteController: runtime?.commandPaletteController,
         currentActionContext: currentActionContext,
+        sidebarActionContext: { runtime?.currentActionContextSnapshot(focusedWindowID: "main-window") ?? ActionContextSnapshot() },
         leaderKeyIsPending: { runtime?.commandRoutingRuntime.leaderRoutingState.isPending(in: $0) ?? false },
         composerProjection: composerProjection,
         updateComposerDraft: updateComposerDraft,
@@ -953,6 +953,7 @@ struct IbudoApp: App {
         refreshSnippets: { runtime?.refreshSnippets() },
         refreshSSHProfiles: { sshProfileSearchRuntime?.refresh() },
         portsPanelController: runtime?.portsPanelController ?? PortsPanelController(),
+        makeDiagnosticsController: { runtime?.makeActivityDiagnosticsPanelController() ?? ActivityDiagnosticsPanelController() },
         refreshTitlebarTitleVisibility: windowAppearanceController.refreshTitlebarTitleVisibility,
         onWindowResolved: onWindowResolved
       )

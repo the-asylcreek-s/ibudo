@@ -79,9 +79,9 @@ Panels are sidebar/tool surfaces. Contextual panels retarget from the last focus
 
 ## Diagnostic Surfaces
 
-Activity Log is a local diagnostic record, not a normal pane or daily sidebar panel.
+Activity Log is a local diagnostic record. The existing Activity right-sidebar mode shows readable app-wide history of meaningful operations, failures and recovery. A secondary diagnostics view contains action/terminal context, database summary, recent failures and service health.
 
-It may be opened from diagnostics, settings, or command palette actions. It records important operations, failures, recovery events, and diagnostic context. It should not become a general activity feed, audit feed, or ordinary cockpit panel.
+This diagnostic surface does not become a pane, follow terminal cwd, or introduce workspace/tab/pane selectors. It records important operations, failures, recovery events, and diagnostic context, rather than a general activity or audit feed. See the [diagnostics panel design](2026-10-07-ibudo-activity-diagnostics-03-design.md).
 
 ## Boundary Rules
 

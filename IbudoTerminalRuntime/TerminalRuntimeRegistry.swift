@@ -40,6 +40,7 @@ public final class TerminalRuntimeRegistry {
   internal var sshRemoteCWDSnapshots: [PaneContentID: SSHRemoteCWDSnapshot] = [:]
   internal var sshRemoteCWDTransitionRevisions: [PaneContentID: UInt64] = [:]
   internal var pendingSSHRemoteCWDTransitions: [PaneContentID: PendingSSHRemoteCWDTransition] = [:]
+  internal var remoteToolDiagnosticHistory = RemoteToolDiagnosticHistory()
   internal var entries: [PaneContentID: Entry] = [:]
   internal var hostViews: [PaneContentID: NSView] = [:]
   internal var remoteFilesFocusRevision: UInt64 = 0

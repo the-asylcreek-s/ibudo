@@ -546,6 +546,7 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
     rootView: MainWindowView(
       commandPaletteController: request.runtime.commandPaletteController,
       currentActionContext: currentActionContext,
+      sidebarActionContext: currentActionContext,
       leaderKeyIsPending: request.runtime.commandRoutingRuntime.leaderRoutingState.isPending(in:),
       composerProjection: composerProjection,
       updateComposerDraft: updateComposerDraft,
@@ -645,6 +646,7 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
       dispatchGitBranchAction: dispatchGitBranchAction,
       dispatchGitRemoteSyncAction: dispatchGitRemoteSyncAction,
       focusTransitionCoordinator: request.runtime.focusTransitionCoordinator,
+      makeDiagnosticsController: { request.runtime.makeActivityDiagnosticsPanelController() },
       onWindowResolved: { window in
         request.nativeWindowCoordinator.register(window, tabID: request.workspaceTabID)
         request.windowAppearanceController.apply(
