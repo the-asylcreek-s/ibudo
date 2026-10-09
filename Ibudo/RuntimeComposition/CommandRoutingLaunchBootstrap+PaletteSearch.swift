@@ -1,0 +1,311 @@
+import Foundation
+import IbudoAppShell
+import IbudoCommands
+import IbudoCore
+import IbudoDiagnostics
+import IbudoServices
+
+@MainActor
+extension CommandRoutingLaunchBootstrap.ControllerBuilder {
+  func sourceIdentity() -> CommandPaletteSourceIdentity {
+    let context = inputs.controllerReference.controller?.openedContext ?? ActionContextSnapshot()
+    let repository = inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore
+      .currentActionModel(context: context)?.state.resolvedContext?.repositoryID
+    let root = context.workspaceTab.flatMap {
+      inputs.fileSearchRuntimeStore.model(for: $0.id)?.rootIdentity
+    }
+    return CommandPaletteSourceIdentity(
+      repository: repository, fileRootPath: root?.rootPath, filePane: root?.sourcePaneContentID)
+  }
+
+  func readySections(_ query: RootSearchQuery) -> [RootSearchSection] {
+    let captured = refreshedRemoteToolSearchContext(
+      inputs.controllerReference.controller?.openedContext ?? ActionContextSnapshot())
+    let context = rootSearchContext(captured)
+    let retained = searchSources.retainedCandidates(
+      context: captured, identity: sourceIdentity())
+    let sections = RootSearchEngine().search(
+      query,
+      rows: nonFileRows(searchContext: context)
+        + retained.filter { $0.kind == .gitBranch }
+        + githubRows(capturedContext: captured, searchContext: context)
+        + retained.filter { $0.kind == .file },
+      usage: inputs.usageScoreCache.scores, context: context, limit: 50
+    ).sections
+    return CommandPaletteGitBranchCache.materialize(
+      sections, snapshot: searchSources.branches, context: captured,
+      availability: { request, context in
+        trace.commandRoutingRuntime.dispatcher.availability(request, context: context)
+      })
+  }
+
+  func recordSearchPublication(
+    trigger: CommandPaletteSearchTrigger, phase: String, result: String, count: Int,
+    elapsed: Double
+  ) {
+    trace.runtimeTraceRecorder.startSpan(
+      name: "palette.search.publication", category: .action,
+      attributes: [
+        "search.trigger": .string(trigger.rawValue), "search.phase": .string(phase),
+        "search.result": .string(result), "search.result_count": .number(Double(count)),
+        "search.elapsed_ms": .number(elapsed),
+      ]
+    ).finish(status: .succeeded)
+  }
+
+  func searchRowsAsync(
+    _ query: RootSearchQuery, trigger: CommandPaletteSearchTrigger,
+    publish: @escaping CommandPaletteSearchPublication
+  ) async {
+    guard !Task.isCancelled else { return }
+    let span = trace.runtimeTraceRecorder.startSpan(
+      name: query.normalized.isEmpty ? "palette.search.initial" : "palette.search",
+      category: .action,
+      attributes: [
+        "query.length": .number(Double(query.rawValue.count)),
+        "search.trigger": .string(trigger.rawValue),
+      ]
+    )
+    let clock = ContinuousClock()
+    let start = clock.now
+    let captured = refreshedRemoteToolSearchContext(
+      inputs.controllerReference.controller?.openedContext ?? ActionContextSnapshot())
+    let context = rootSearchContext(captured)
+    let identity = sourceIdentity()
+    let generation = searchSources.begin(context: captured, identity: identity)
+    let ready = nonFileRows(searchContext: context)
+    let github = githubRows(capturedContext: captured, searchContext: context)
+    let usage = inputs.usageScoreCache.scores
+    let branchInput = CommandPaletteGitBranchInput.capture(
+      runtime: inputs.runtimeReference.runtime, context: captured)
+    let fileSnapshot = captured.workspaceTab.flatMap {
+      inputs.fileSearchRuntimeStore.currentRootSearchSnapshot(for: $0.id)
+    }
+    let snapshot = CommandPaletteRootSearchSnapshot(
+      query: query, context: context, nonFileRows: [], usage: usage,
+      fileRoot: fileSnapshot?.root, fileRecords: fileSnapshot?.records ?? [])
+    let snapshotMilliseconds = milliseconds(from: start, to: clock.now)
+    let preparationCount = branchCache.preparationCount
+    var finalSections: [RootSearchSection] = []
+    var fileMilliseconds = 0.0
+    var rankMilliseconds = 0.0
+    var branchMilliseconds = 0.0
+    var materializeMilliseconds = 0.0
+    var outcome = "completed"
+    let branchCache = self.branchCache
+    await CommandPaletteSearchSources.enrich(
+      git: { try await branchCache.snapshot(for: branchInput) },
+      files: { try await CommandPaletteRootSearchEvaluator().fileRows(snapshot) }
+    ) { completion in
+      @MainActor func discard() {
+        outcome = "discarded"
+        recordSearchPublication(
+          trigger: trigger, phase: completion.phase, result: "discarded", count: 0,
+          elapsed: milliseconds(from: start, to: clock.now))
+      }
+      guard !Task.isCancelled, searchSources.generation == generation,
+        sourceIdentity() == identity
+      else {
+        discard()
+        return false
+      }
+      switch completion {
+      case .cancelled, .failed:
+        let result: String
+        if case .failed = completion { result = "failed" } else { result = "cancelled" }
+        outcome = result
+        recordSearchPublication(
+          trigger: trigger, phase: completion.phase, result: result,
+          count: 0, elapsed: milliseconds(from: start, to: clock.now))
+        return true
+      case .git(let branches, let duration):
+        guard
+          branchInput
+            == CommandPaletteGitBranchInput.capture(
+              runtime: inputs.runtimeReference.runtime, context: captured)
+        else {
+          discard()
+          return true
+        }
+        searchSources.branches = branches
+        branchMilliseconds = duration
+      case .files(let rows, let duration):
+        let root = captured.workspaceTab.flatMap {
+          inputs.fileSearchRuntimeStore.model(for: $0.id)?.rootIdentity
+        }
+        guard root == fileSnapshot?.root else {
+          discard()
+          return true
+        }
+        searchSources.files = rows
+        fileMilliseconds = duration
+      }
+      let rows = ready + (searchSources.branches?.candidates ?? []) + github + searchSources.files
+      let rankStart = clock.now
+      let rankTask = Task.detached(priority: Task.currentPriority) {
+        try Task.checkCancellation()
+        return RootSearchEngine().search(
+          query, rows: rows, usage: usage, context: context, limit: 50
+        ).sections
+      }
+      let sections = await withTaskCancellationHandler {
+        try? await rankTask.value
+      } onCancel: {
+        rankTask.cancel()
+      }
+      rankMilliseconds += milliseconds(from: rankStart, to: clock.now)
+      let sourceIsCurrent: Bool
+      if completion.phase == "git" {
+        sourceIsCurrent =
+          branchInput
+          == CommandPaletteGitBranchInput.capture(
+            runtime: inputs.runtimeReference.runtime, context: captured)
+      } else {
+        sourceIsCurrent =
+          captured.workspaceTab.flatMap {
+            inputs.fileSearchRuntimeStore.model(for: $0.id)?.rootIdentity
+          } == fileSnapshot?.root
+      }
+      guard let sections, !Task.isCancelled, searchSources.generation == generation,
+        sourceIdentity() == identity, sourceIsCurrent
+      else {
+        discard()
+        return true
+      }
+      let materializeStart = clock.now
+      let materialized = CommandPaletteGitBranchCache.materialize(
+        sections, snapshot: searchSources.branches, context: captured,
+        availability: { request, context in
+          trace.commandRoutingRuntime.dispatcher.availability(request, context: context)
+        })
+      materializeMilliseconds += milliseconds(from: materializeStart, to: clock.now)
+      if publish(materialized, completion.phase) {
+        finalSections = materialized
+        searchSources.publishedSlowRows = materialized.flatMap(\.rows).filter {
+          $0.kind == .gitBranch || $0.kind == .file
+        }
+      } else {
+        outcome = "discarded"
+        return false
+      }
+      return true
+    }
+    finishSearchSpan(
+      span, sections: finalSections, result: outcome,
+      snapshotMilliseconds: snapshotMilliseconds,
+      evaluation: CommandPaletteRootSearchEvaluation(
+        sections: finalSections, fileMilliseconds: fileMilliseconds,
+        rankMilliseconds: rankMilliseconds, fileRecordCount: snapshot.fileRecords.count),
+      branchCacheHit: branchCache.preparationCount == preparationCount,
+      branchCandidateCount: searchSources.branches?.candidates.count ?? 0,
+      branchPreparationMilliseconds: branchMilliseconds,
+      branchMaterializeMilliseconds: materializeMilliseconds)
+  }
+
+  func refreshedRemoteToolSearchContext(_ captured: ActionContextSnapshot)
+    -> ActionContextSnapshot
+  {
+    guard let paneID = RemoteToolPaletteContext.owningPaneID(in: captured) else {
+      return captured
+    }
+    let current = inputs.runtimeReference.runtime?.terminalContextProviderSnapshot()
+      .remoteToolProvider(for: paneID)
+    return RemoteToolPaletteContext.refreshing(captured, current: current)
+  }
+
+  func nonFileRows(
+    searchContext: RootSearchContext
+  ) -> [RootSearchRow] {
+    actionSource.rows(context: searchContext)
+      + composerRows(context: searchContext)
+      + tmuxSource.rows(context: searchContext)
+      + RemoteToolRootSearchSource().rows(context: searchContext)
+      + SnippetRootSearchSource(snippets: snippets()).rows(context: searchContext)
+      + SSHProfileRootSearchSource(profiles: inputs.sshProfilesProvider()).rows(
+        context: searchContext)
+  }
+
+  func composerRows(context: RootSearchContext) -> [RootSearchRow] {
+    guard let runtime = inputs.runtimeReference.runtime,
+      let tabID = context.capturedActionContext.workspaceTab?.id,
+      let tab = runtime.tabStore(containing: tabID)?.tabs.first(where: { $0.id == tabID })
+    else { return [] }
+    return ComposerRootSearchSource().rows(
+      tabID: tabID, comments: tab.composerState.composerDraft.sourceComments, context: context,
+      sourceAvailable: { runtime.composerCommentSourceIsAvailable($0, tabID: tabID) })
+  }
+
+  func rootSearchContext(_ capturedContext: ActionContextSnapshot) -> RootSearchContext {
+    RootSearchContext(
+      capturedActionContext: capturedContext,
+      activeContexts: CommandPaletteSurfaceContextDeriver.activeContexts(
+        capturedOwner: inputs.controllerReference.controller?.openedCapturedOwner,
+        context: capturedContext
+      ),
+      paletteOpen: inputs.controllerReference.controller?.isOpen == true
+    )
+  }
+
+  func snippets() -> [Snippet] {
+    inputs.snippetsProvider()
+  }
+
+  func githubRows(
+    capturedContext: ActionContextSnapshot,
+    searchContext: RootSearchContext
+  ) -> [RootSearchRow] {
+    guard searchContext.activeContexts.contains(.gitPanel),
+      let projection = inputs.runtimeReference.runtime?.gitFocusedRepoRuntimeStore
+        .currentActionGitHubProjection(context: capturedContext)
+    else { return [] }
+    return GitHubActionRootSearchSource(
+      repositoryTargetID: projection.repositoryTargetID,
+      currentPullRequestTargetID: projection.currentPullRequestTargetID,
+      availability: { request, context in
+        trace.commandRoutingRuntime.dispatcher.availability(request, context: context)
+      }
+    ).rows(context: searchContext)
+  }
+
+  func finishSearchSpan(
+    _ span: RuntimeTraceSpan,
+    sections: [RootSearchSection],
+    result: String,
+    snapshotMilliseconds: Double,
+    evaluation: CommandPaletteRootSearchEvaluation?,
+    branchCacheHit: Bool = false,
+    branchCandidateCount: Int = 0,
+    branchPreparationMilliseconds: Double = 0,
+    branchMaterializeMilliseconds: Double = 0
+  ) {
+    let rowCount = sections.reduce(0) { $0 + $1.rows.count }
+    span.finish(
+      status: result == "failed" ? .failed : .succeeded,
+      attributes: [
+        "search.result": .string(result),
+        "search.branch_cache_hit": .bool(branchCacheHit),
+        "search.branch_candidate_count": .number(Double(branchCandidateCount)),
+        "search.branch_prepare_ms": .number(branchPreparationMilliseconds),
+        "search.branch_materialized_count": .number(
+          Double(
+            sections.flatMap(\.rows).filter { $0.kind == .gitBranch }.count)),
+        "search.branch_materialize_ms": .number(branchMaterializeMilliseconds),
+        "search.snapshot_ms": .number(snapshotMilliseconds),
+        "search.file_ms": .number(evaluation?.fileMilliseconds ?? 0),
+        "search.rank_ms": .number(evaluation?.rankMilliseconds ?? 0),
+        "search.file_record_count": .number(Double(evaluation?.fileRecordCount ?? 0)),
+        "search.result_count": .number(Double(rowCount)),
+      ]
+    )
+  }
+
+  func milliseconds(
+    from start: ContinuousClock.Instant,
+    to end: ContinuousClock.Instant
+  ) -> Double {
+    let components = start.duration(to: end).components
+    return Double(components.seconds) * 1_000
+      + Double(components.attoseconds) / 1_000_000_000_000_000
+  }
+
+}

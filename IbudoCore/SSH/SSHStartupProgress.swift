@@ -75,8 +75,21 @@ public struct SSHStartupProgress: Sendable, Equatable {
     return false
   }
 
+  public func elapsed(at now: Date) -> TimeInterval {
+    max(0, (settledAt ?? now).timeIntervalSince(startedAt))
+  }
+
   public mutating func attachCapabilityGeneration(_ generation: SSHCapabilityConnectionGeneration) {
-    guard capabilityGeneration == nil else { return }
+    guard capabilityGeneration != generation else { return }
+    if capabilityGeneration != nil {
+      let settledAt = hasReportedDirectory ? self.settledAt : nil
+      let hasReportedDirectory = self.hasReportedDirectory
+      self = SSHStartupProgress(
+        paneContentID: paneContentID, processGeneration: processGeneration, startedAt: startedAt)
+      // Replacing remote services does not start a new SSH connection.
+      self.settledAt = settledAt
+      self.hasReportedDirectory = hasReportedDirectory
+    }
     capabilityGeneration = generation
   }
 
@@ -89,12 +102,17 @@ public struct SSHStartupProgress: Sendable, Equatable {
     guard self.processGeneration == processGeneration,
       self.capabilityGeneration == capabilityGeneration
     else { return }
+    switch phase {
+    case .stopped(.connectionFailed), .stopped(.connectionEnded), .stopped(.connectionCancelled):
+      return
+    default: break
+    }
     if case .stopped = phase {
       if case .stopped(let reason) = event,
         reason == .connectionFailed || reason == .connectionEnded || reason == .connectionCancelled
       {
         phase = .stopped(reason)
-        settledAt = now
+        settledAt = settledAt ?? now
       }
       return
     }
@@ -119,23 +137,24 @@ public struct SSHStartupProgress: Sendable, Equatable {
       advance(to: .enablingDirectoryTracking)
     case .directoryTrackingAccepted:
       guard helperReadyAt != nil, phase != .ready else { return }
+      if !hasReportedDirectory { settledAt = now }
       hasReportedDirectory = true
       complete(.enablingDirectoryTracking)
       phase = .ready
-      settledAt = now
+      settledAt = settledAt ?? now
     case .directoryTrackingCleared:
       guard phase == .ready else { return }
       phase = .directoryTrackingInactive
-      settledAt = now
+      settledAt = settledAt ?? now
     case .activationDeadline:
       guard let helperReadyAt, isRunning,
         now.timeIntervalSince(helperReadyAt) >= Self.activationTimeout
       else { return }
       phase = .directoryTrackingInactive
-      settledAt = now
+      settledAt = settledAt ?? now
     case .stopped(let reason):
       phase = .stopped(reason)
-      settledAt = now
+      settledAt = settledAt ?? now
     }
   }
 

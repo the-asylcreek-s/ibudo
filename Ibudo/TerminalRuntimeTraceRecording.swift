@@ -134,6 +134,12 @@ extension TerminalRuntimeBootstrap {
     String]
   {
     var attributes: [String: String] = [:]
+    if event.metadataAttributes["remote_tool_operation"] == "nvim_comment" {
+      attributes["transport"] = "remote"
+      attributes["pane_content_id"] = event.paneContentID.rawValue
+      if let tab = event.workspaceTabID { attributes["workspace_tab_id"] = tab.rawValue }
+      if let id = event.metadataAttributes["request.id"] { attributes["request.id"] = String(id.prefix(128)) }
+    }
     copyAllowedValue(
       from: event, key: "remote_tool_operation",
       allowed: Set(RemoteToolBridgeDiagnosticOperation.allCases.map(\.rawValue)), into: &attributes)
@@ -287,6 +293,9 @@ extension TerminalRuntimeBootstrap {
     activityEventStore: ActivityEventStore
   ) {
     switch event.name {
+    case "terminal.ssh.remote_tool_operation":
+      NvimCommentActivityRecorder.recordRemoteFailure(
+        event, activityEventStore: activityEventStore, spanContext: spanContext)
     case "terminal.lifecycle.surface_failed":
       recordTerminalSurfaceFailureActivity(
         event,

@@ -785,10 +785,10 @@ struct IbudoApp: App {
           postDispatchObserver: runtime?.postDispatchObserver
         )
       }
-
       MainWindowView(
         commandPaletteController: runtime?.commandPaletteController,
         currentActionContext: currentActionContext,
+        leaderKeyIsPending: { runtime?.commandRoutingRuntime.leaderRoutingState.isPending(in: $0) ?? false },
         composerProjection: composerProjection,
         updateComposerDraft: updateComposerDraft,
         removeComposerSourceComment: { tabID, commentID in

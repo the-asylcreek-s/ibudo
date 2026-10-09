@@ -55,9 +55,9 @@ Responder order:
 
 | Order | Responder | Responsibility |
 | --- | --- | --- |
-| 1 | Shortcut recorder | Captures new shortcut recordings |
-| 2 | Modal responder | Handles active modal-specific keys |
-| 3 | Command palette responder | Handles palette navigation, submit, dismiss, and text editing |
+| 1 | Command palette responder | Owns keyboard input in its host window, except native system commands |
+| 2 | Shortcut recorder | Captures new shortcut recordings |
+| 3 | Modal responder | Handles active modal-specific keys |
 | 4 | Composer responder | Handles composer editing and submit shortcuts |
 | 5 | Native input responder | Preserves focused input editing behavior |
 | 6 | App action responder | Dispatches available Ibudo actions |
@@ -67,9 +67,11 @@ Responder order:
 Routing rule:
 
 ```text
-if shortcut recorder active:
+if palette open in event window:
+  palette owns key, except native system commands
+else if shortcut recorder active:
   recorder owns key
-else if modal/palette/composer owns key:
+else if modal/composer owns key:
   dispatch to that surface
 else if focused input should receive key:
   pass to input
@@ -174,6 +176,12 @@ Shortcut hints:
 - Hints should be local to the visible surface rather than a global overlay dump.
 
 Command palette integration:
+
+- An open palette owns keyboard input in its presenting window, including the gap before its search field becomes first responder. Detached and unrelated windows retain their own routing.
+- Only the active root or nested action-list field editor receives native text, selection, deletion, clipboard, undo/redo, Option/dead-key, and IME input. Tab and Shift-Tab remain within the palette.
+- Palette navigation, Return, Escape, and Command-K stay local. Repeated opening shortcuts, settings, workspace actions, remappings, and leader sequences are consumed without menu fallback. Native quit, hide, hide others, minimize, and OS app switching remain available.
+- Installed monitors preserve consumed events as `nil`. Native equivalents and duplicate menu delivery cannot replay them into workspace controls. Underlying forms and diff-comment shortcuts do not outrank palette ownership.
+- Explicitly selected actions keep the existing close-before-dispatch, confirmation, focus restoration, and async-error reopening lifecycle. Keyboard isolation does not prohibit action dispatch.
 
 - The command palette reads from `ActionRegistry`.
 - Search results include action title, category, and shortcut hint.

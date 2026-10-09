@@ -34,13 +34,7 @@ extension TerminalRuntimeRegistry {
   ) {
     guard var progress = sshStartupProgressSnapshots[paneContentID] else { return }
     sshStartupDeadlineTasks.removeValue(forKey: paneContentID)?.cancel()
-    if progress.capabilityGeneration != nil {
-      progress = SSHStartupProgress(
-        paneContentID: paneContentID, processGeneration: progress.processGeneration,
-        capabilityGeneration: generation)
-    } else {
-      progress.attachCapabilityGeneration(generation)
-    }
+    progress.attachCapabilityGeneration(generation)
     publishSSHStartupProgress(progress, reason: .capabilityRestarted)
   }
 

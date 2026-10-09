@@ -28,7 +28,8 @@ final class LocalControlSocketServer: @unchecked Sendable {
   typealias Handler = @Sendable (Data) async throws -> Data
   typealias RejectionRecorder = @Sendable (LocalControlResponse) async -> Void
 
-  static let maxRequestBytes = 64 * 1024
+  // Bounded source comments can expand sixfold when JSON escapes control characters.
+  static let maxRequestBytes = 512 * 1024
   static let maxResponseBytes = 64 * 1024
 
   let socketPath: String
@@ -220,7 +221,13 @@ final class LocalControlSocketServer: @unchecked Sendable {
       response = await socketFailure(code: .controlUnavailable)
     }
 
-    try? Self.writeAll(response.prefix(Self.maxResponseBytes), to: fileDescriptor)
+    do {
+      try Self.writeAll(response.prefix(Self.maxResponseBytes), to: fileDescriptor)
+    } catch {
+      await rejectionRecorder(.failure(
+        requestID: (try? JSONDecoder().decode(LocalControlResponse.self, from: response))?.requestID,
+        code: .controlUnavailable, diagnosticCode: "response_write_failed"))
+    }
     shutdown(fileDescriptor, SHUT_RDWR)
   }
 

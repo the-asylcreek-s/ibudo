@@ -15,6 +15,7 @@ private final class MainWindowReference {
 
 public struct MainWindowView: View {
   private let commandPaletteController: CommandPaletteController?
+  private let leaderKeyIsPending: (String?) -> Bool
   private let currentActionContext: () -> ActionContextSnapshot
   private let composerProjection: () -> WorkspaceTabComposerProjection?
   private let updateComposerDraft: (String) -> Void
@@ -83,6 +84,7 @@ public struct MainWindowView: View {
   public init(
     commandPaletteController: CommandPaletteController? = nil,
     currentActionContext: @escaping () -> ActionContextSnapshot = { ActionContextSnapshot() },
+    leaderKeyIsPending: @escaping (String?) -> Bool = { _ in false },
     composerProjection: @escaping () -> WorkspaceTabComposerProjection? = { nil },
     updateComposerDraft: @escaping (String) -> Void = { _ in },
     removeComposerSourceComment: @escaping (WorkspaceTabID, ComposerSourceCommentID) -> Void = {
@@ -220,6 +222,7 @@ public struct MainWindowView: View {
   ) {
     self.commandPaletteController = commandPaletteController
     self.currentActionContext = currentActionContext
+    self.leaderKeyIsPending = leaderKeyIsPending
     self.composerProjection = composerProjection
     self.updateComposerDraft = updateComposerDraft
     self.removeComposerSourceComment = removeComposerSourceComment
@@ -275,6 +278,9 @@ public struct MainWindowView: View {
 
         AppShellView(
           currentActionContext: currentActionContext,
+          leaderKeyIsPending: {
+            leaderKeyIsPending(FocusResponderAdapter.windowID(for: resolvedWindow?.window))
+          },
           composerProjection: composerProjection,
           updateComposerDraft: updateComposerDraft,
           removeComposerSourceComment: removeComposerSourceComment,
@@ -331,6 +337,8 @@ public struct MainWindowView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .toolbar(removing: .title)
+    // Keep SwiftUI from mirroring scroll content behind our app-managed titlebar.
+    .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
     .containerBackground(.clear, for: .window)
     .background {
       WindowAccessor { window in

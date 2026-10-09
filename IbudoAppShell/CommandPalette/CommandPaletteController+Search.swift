@@ -8,39 +8,64 @@ public enum CommandPaletteSearchTrigger: String, Sendable {
   case sourceRefresh = "source_refresh"
 }
 
-public typealias CommandPaletteAsyncSearch =
-  @MainActor (RootSearchQuery, CommandPaletteSearchTrigger) async -> [RootSearchSection]
+/// Replaces the complete current-query snapshot. A failed source must not publish an empty success.
+public typealias CommandPaletteSearchPublication =
+  @MainActor ([RootSearchSection], String) -> Bool
 
-@MainActor
-private struct CommandPalettePendingPrimaryActivation {
-  var generation: Int
-  let searchIdentity: String
-  let sessionGeneration: Int
+public typealias CommandPaletteAsyncSearch =
+  @MainActor (
+    RootSearchQuery, CommandPaletteSearchTrigger,
+    @escaping CommandPaletteSearchPublication
+  ) async -> Void
+
+public typealias CommandPaletteSearchTrace =
+  @MainActor (CommandPaletteSearchTrigger, String, String, Int, Double) -> Void
+
+private struct CommandPaletteSearchIdentity: Equatable {
+  let query: String
+  let session: Int
   let context: ActionContextSnapshot?
+  let source: AnyHashable?
 }
 
 @MainActor
 final class CommandPaletteSearchState {
   let searchRowsAsync: CommandPaletteAsyncSearch?
+  let sourceIdentity: @MainActor () -> AnyHashable?
+  let trace: CommandPaletteSearchTrace
   var task: Task<Void, Never>?
   var generation = 0
-  var acceptedGeneration = 0
-  fileprivate var pendingPrimaryActivation: CommandPalettePendingPrimaryActivation?
+  var hasUserSelection = false
+  fileprivate var identity: CommandPaletteSearchIdentity?
+  fileprivate var pendingPrimaryActivation = false
 
-  init(searchRowsAsync: CommandPaletteAsyncSearch?) {
+  init(
+    searchRowsAsync: CommandPaletteAsyncSearch?,
+    sourceIdentity: @escaping @MainActor () -> AnyHashable?,
+    trace: @escaping CommandPaletteSearchTrace
+  ) {
     self.searchRowsAsync = searchRowsAsync
+    self.sourceIdentity = sourceIdentity
+    self.trace = trace
   }
 
-  deinit {
-    task?.cancel()
-  }
+  deinit { task?.cancel() }
 }
 
 extension CommandPaletteController {
   public func refreshResultsIfOpen() {
+    guard isOpen else { return }
+    refresh(trigger: .sourceRefresh)
+  }
+
+  public func refreshResultsIfOpen(replacingContext context: ActionContextSnapshot) {
     guard isOpen else {
       return
     }
+    if openedContext != context {
+      closeActionList()
+    }
+    openedContext = context
     refresh(trigger: .sourceRefresh)
   }
 
@@ -57,119 +82,136 @@ extension CommandPaletteController {
     }
   }
 
-  var hasPendingSearch: Bool {
-    searchState.task != nil && searchState.acceptedGeneration != searchState.generation
+  var hasPendingSearch: Bool { searchState.task != nil && flatRows.isEmpty }
+
+  private var currentSearchIdentity: CommandPaletteSearchIdentity {
+    CommandPaletteSearchIdentity(
+      query: RootSearchQuery(query).normalized, session: paletteSessionGeneration,
+      context: openedContext, source: searchState.sourceIdentity())
   }
 
   func refresh(trigger: CommandPaletteSearchTrigger) {
     let query = RootSearchQuery(query)
-    guard let searchRowsAsync = searchState.searchRowsAsync,
-      !query.rawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    else {
-      cancelPendingSearch()
-      searchState.generation += 1
-      searchState.acceptedGeneration = searchState.generation
-      results = RootSearchResult(sections: searchRows(query))
-      return
-    }
-
-    let sessionGeneration = paletteSessionGeneration
-    let context = openedContext
-    let pendingActivation = searchState.pendingPrimaryActivation
+    let identity = currentSearchIdentity
+    let retaining = trigger == .sourceRefresh && searchState.identity == identity
     searchState.task?.cancel()
     searchState.generation += 1
     let generation = searchState.generation
-    if trigger == .sourceRefresh,
-      var pendingActivation,
-      pendingActivation.searchIdentity == query.normalized,
-      pendingActivation.sessionGeneration == sessionGeneration,
-      pendingActivation.context == context
-    {
-      pendingActivation.generation = generation
-      searchState.pendingPrimaryActivation = pendingActivation
-    } else {
-      searchState.pendingPrimaryActivation = nil
+    if !retaining {
+      searchState.pendingPrimaryActivation = false
+      searchState.hasUserSelection = false
+    }
+    searchState.identity = identity
+    let clock = ContinuousClock()
+    let start = clock.now
+    // The provider includes retained enrichment; the controller never merges prior-query rows.
+    let ready = searchRows(query)
+    publishSearchSections(
+      ready, preservingSelection: retaining,
+      pending: searchState.searchRowsAsync != nil && !query.normalized.isEmpty)
+    searchState.trace(trigger, "ready", "published", flatRows.count, searchMilliseconds(start))
+    if searchState.pendingPrimaryActivation, selectedRow != nil {
+      searchState.pendingPrimaryActivation = false
+      runSelected()
+      guard isOpen, searchState.generation == generation, currentSearchIdentity == identity else {
+        return
+      }
+    }
+    guard let searchRowsAsync = searchState.searchRowsAsync else {
+      searchState.task = nil
+      return
     }
     searchState.task = Task { @MainActor [weak self] in
-      let sections = await searchRowsAsync(query, trigger)
-      guard let self else {
-        return
-      }
-      defer {
-        if searchState.generation == generation {
-          searchState.task = nil
+      guard !Task.isCancelled else { return }
+      await searchRowsAsync(query, trigger) { [weak self] sections, phase in
+        guard let self else { return false }
+        guard !Task.isCancelled, isOpen, searchState.generation == generation,
+          currentSearchIdentity == identity
+        else {
+          searchState.trace(
+            trigger, phase, "discarded", sections.flatMap(\.rows).count,
+            searchMilliseconds(start))
+          return false
         }
+        publishSearchSections(
+          sections, preservingSelection: true, pending: !query.normalized.isEmpty)
+        searchState.trace(trigger, phase, "published", flatRows.count, searchMilliseconds(start))
+        if searchState.pendingPrimaryActivation, selectedRow != nil {
+          searchState.pendingPrimaryActivation = false
+          runSelected()
+        }
+        return true
       }
-      guard !Task.isCancelled,
-        isOpen,
-        searchState.generation == generation,
-        paletteSessionGeneration == sessionGeneration,
-        RootSearchQuery(self.query).normalized == query.normalized,
-        openedContext == context
-      else {
-        return
+      guard let self, searchState.generation == generation else { return }
+      searchState.task = nil
+      if !query.normalized.isEmpty, flatRows.isEmpty {
+        publishSearchSections([], preservingSelection: true)
       }
-
-      results = RootSearchResult(sections: sections)
-      searchState.acceptedGeneration = generation
-      guard searchState.pendingPrimaryActivation?.generation == generation else {
-        return
-      }
-      searchState.pendingPrimaryActivation = nil
-      runSelected()
+      searchState.pendingPrimaryActivation = false
+      searchState.trace(trigger, "complete", "completed", flatRows.count, searchMilliseconds(start))
     }
+  }
+
+  private func publishSearchSections(
+    _ sections: [RootSearchSection], preservingSelection: Bool, pending: Bool = false
+  ) {
+    let previousID = preservingSelection && searchState.hasUserSelection ? selectedRow?.id : nil
+    let rows = sections.flatMap(\.rows)
+    // Set the new index before results validates the captured action list.
+    let retainedIndex = previousID.flatMap { id in rows.firstIndex { $0.id == id } }
+    if previousID != nil && retainedIndex == nil { searchState.hasUserSelection = false }
+    selectedIndex = retainedIndex ?? 0
+    results = RootSearchResult(
+      sections: pending && sections.isEmpty
+        ? [RootSearchSection(title: "Results", rows: [])] : sections)
+  }
+
+  private func searchMilliseconds(_ start: ContinuousClock.Instant) -> Double {
+    let duration = start.duration(to: ContinuousClock().now).components
+    return Double(duration.seconds) * 1_000 + Double(duration.attoseconds) / 1e15
+  }
+
+  func resumeSearchAfterFailedDispatch() {
+    guard searchState.searchRowsAsync != nil else { return }
+    searchState.identity = currentSearchIdentity
+    searchState.hasUserSelection = true
+    refresh(trigger: .sourceRefresh)
+  }
+
+  func pinSearchSelection() {
+    if selectedRow != nil { searchState.hasUserSelection = true }
   }
 
   func cancelPendingSearch() {
     searchState.task?.cancel()
     searchState.task = nil
     searchState.generation += 1
-    searchState.acceptedGeneration = searchState.generation
-    searchState.pendingPrimaryActivation = nil
+    searchState.identity = nil
+    searchState.hasUserSelection = false
+    searchState.pendingPrimaryActivation = false
   }
 
-  func cancelPendingPrimaryActivation() {
-    searchState.pendingPrimaryActivation = nil
-  }
+  func cancelPendingPrimaryActivation() { searchState.pendingPrimaryActivation = false }
 
   func queuePrimaryActivationForPendingSearch() -> Bool {
-    guard hasPendingSearch else {
-      return false
-    }
-    searchState.pendingPrimaryActivation = CommandPalettePendingPrimaryActivation(
-      generation: searchState.generation,
-      searchIdentity: RootSearchQuery(query).normalized,
-      sessionGeneration: paletteSessionGeneration,
-      context: openedContext
-    )
+    guard hasPendingSearch else { return false }
+    searchState.pendingPrimaryActivation = true
     return true
   }
 
   public func runRow(at index: Int, renderedRowID: String) {
-    guard !hasPendingSearch,
-      flatRows.indices.contains(index),
-      flatRows[index].id == renderedRowID
-    else {
-      return
-    }
+    guard flatRows.indices.contains(index), flatRows[index].id == renderedRowID else { return }
     moveSelection(index - selectedIndex)
     runSelected()
   }
 
   func waitForPendingSearchForTesting() async {
     for _ in 0..<100 {
-      guard let task = searchState.task else {
-        return
-      }
+      guard let task = searchState.task else { return }
       await task.value
     }
   }
 
-  public var flatRows: [RootSearchRow] {
-    indexedResults.flatRows
-  }
-
-  public var selectedRow: RootSearchRow? {
-    renderModel.selectedRow
-  }
+  public var flatRows: [RootSearchRow] { indexedResults.flatRows }
+  public var selectedRow: RootSearchRow? { renderModel.selectedRow }
 }

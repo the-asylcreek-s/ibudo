@@ -147,10 +147,9 @@ struct PaneDropInteractionContainer<Content: View, DropLayer: View>: View {
 
 /// Container for a single pane with its tab bar and content area
 struct PaneContainerView<Content: View, EmptyContent: View>: View {
-  @Environment(BonsplitController.self) private var bonsplitController
-
   @Bindable var pane: PaneState
-  @Bindable var controller: SplitViewController
+  let bonsplitController: BonsplitController
+  private var controller: SplitViewController { bonsplitController.internalController }
   let contentBuilder: (TabItem, PaneID) -> Content
   let emptyPaneBuilder: (PaneID) -> EmptyContent
   var showSplitButtons: Bool = true
@@ -178,6 +177,7 @@ struct PaneContainerView<Content: View, EmptyContent: View>: View {
     VStack(spacing: 0) {
       // Tab bar
       TabBarView(
+        controller: bonsplitController,
         pane: pane,
         isFocused: isFocused,
         showSplitButtons: showSplitButtons

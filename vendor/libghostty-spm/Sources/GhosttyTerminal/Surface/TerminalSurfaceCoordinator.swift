@@ -205,7 +205,9 @@ final class TerminalSurfaceCoordinator {
 
         lastMetrics = metrics
         TerminalDebugLog.log(.metrics, "sync updated \(metrics.debugSummary)")
-        configuration.inMemorySession?.updateViewport(surfaceSize)
+        // Host resize callbacks must wait for Ghostty's queued terminal resize so
+        // immediate CSI size queries cannot report the previous grid.
+        configuration.inMemorySession?.updateCellMetrics(surfaceSize)
         if let delegate = delegate as? any TerminalSurfaceGridResizeDelegate {
             delegate.terminalDidResize(surfaceSize)
         } else if let delegate = delegate as? any TerminalSurfaceResizeDelegate {

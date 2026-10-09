@@ -14,15 +14,18 @@ typealias ActionDispatchActivityAppender = (
 struct ActionDispatchTraceContext {
   let runtimeTraceRecorder: RuntimeTraceRecorder?
   let recorder: AppLifecycleRecording
+  let attributes: [String: RuntimeTraceAttributeValue]
   let appendActivity: ActionDispatchActivityAppender
 
   init(
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
+    attributes: [String: RuntimeTraceAttributeValue] = [:],
     appendActivity: @escaping ActionDispatchActivityAppender = { _, _, _, _ in nil }
   ) {
     self.runtimeTraceRecorder = runtimeTraceRecorder
     self.recorder = recorder
+    self.attributes = attributes
     self.appendActivity = appendActivity
   }
 }

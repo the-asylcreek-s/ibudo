@@ -610,6 +610,8 @@ actor ScriptedTransportIO: SSHRemoteHelperStreamingHandle {
   private let respondsToShutdown: Bool
   private let preHelloFailure: PreHelloFailure?
   private let acceptsHandshake: Bool
+  private var failNextWrite = false
+  func failNextFrameWrite() { failNextWrite = true }
   private var shouldBlockFrameWrite: Bool
   private var shouldBlockHealthResponse: Bool
   private var healthResponseGate: CheckedContinuation<Void, Never>?
@@ -731,6 +733,7 @@ actor ScriptedTransportIO: SSHRemoteHelperStreamingHandle {
     guard let line = data.split(separator: 0x0A).first,
       let frame = try? JSONDecoder().decode(RemoteCapabilityFrame.self, from: line)
     else { return }
+    if failNextWrite { failNextWrite = false; throw ScriptedReadError() }
     requestIDs.append(frame.requestID.rawValue)
     messageKinds.append(frame.messageKind)
     observedProcessIDs.append(processID)
@@ -764,6 +767,8 @@ actor ScriptedTransportIO: SSHRemoteHelperStreamingHandle {
       guard respondsToShutdown else { return }
       shutdownAcknowledged = true
       responsePayload = Data("{\"status\":\"shutting_down\"}".utf8)
+    } else if (try? JSONSerialization.jsonObject(with: frame.payload) as? [String: Any])?["method"] as? String == "control.configure_remote_tools" {
+      responsePayload = Data(#"{"status":"configured"}"#.utf8)
     } else {
       responsePayload = Data("ok".utf8)
     }

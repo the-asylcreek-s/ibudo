@@ -25,6 +25,9 @@ public enum CommandPaletteShortcuts {
 
 public enum CommandPaletteFocusDiagnostics {
   @MainActor
+  public static var recordLifecycle: (String, [String: RuntimeTraceAttributeValue]) -> Void = { _, _ in }
+
+  @MainActor
   public static var recordFirstResponderRequest:
     ([String: RuntimeTraceAttributeValue], RuntimeTraceStatus) -> Void = { _, _ in }
 }
@@ -141,6 +144,8 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
       }
 
       switch commandSelector {
+      case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
+        return true
       case #selector(NSResponder.cancelOperation(_:)):
         parent.onEscape()
         return true
@@ -243,6 +248,8 @@ public struct CommandPaletteActionListSearchField: NSViewRepresentable {
       }
 
       switch commandSelector {
+      case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
+        return true
       case #selector(NSResponder.cancelOperation(_:)):
         parent.onEscape()
         return true
@@ -257,19 +264,26 @@ public struct CommandPaletteActionListSearchField: NSViewRepresentable {
 }
 
 class CommandPaletteFocusableNSTextField: NSTextField {
+  var onNavigation: (CommandPaletteNavigationIntent) -> Void = { _ in }
   private var requestedInitialFocus = false
   private var focusRequestPending = false
   private var pendingFocusIsInitial = true
   private var hasAttachedToWindow = false
   private var focusGeneration = 0
+  private let focusDiagnosticID = UUID().uuidString
+  private var lastRequestRejection: String?
   var isFocusActive = true {
     didSet {
-      if isFocusActive != oldValue { invalidateFocusRequests() }
+      if isFocusActive != oldValue {
+        recordFocusLifecycle("active_changed")
+        invalidateFocusRequests()
+      }
     }
   }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    recordFocusLifecycle(window == nil ? "detached" : "attached")
     guard window != nil else {
       if hasAttachedToWindow { invalidateFocusRequests() }
       return
@@ -284,6 +298,8 @@ class CommandPaletteFocusableNSTextField: NSTextField {
   private func invalidateFocusRequests() {
     focusGeneration += 1
     focusRequestPending = false
+    lastRequestRejection = nil
+    recordFocusLifecycle("invalidated")
   }
 
   func applyThemeStyling() {
@@ -300,9 +316,26 @@ class CommandPaletteFocusableNSTextField: NSTextField {
   }
 
   private func requestFocus(onlyIfInitial: Bool, attemptsRemaining: Int) {
-    guard isFocusActive, attemptsRemaining > 0,
-      !(onlyIfInitial && (requestedInitialFocus || focusRequestPending))
-    else { return }
+    let rejection: String?
+    if !isFocusActive { rejection = "inactive" }
+    else if attemptsRemaining <= 0 { rejection = "attempts_exhausted" }
+    else if onlyIfInitial && requestedInitialFocus { rejection = "initial_already_accepted" }
+    else if onlyIfInitial && focusRequestPending { rejection = "initial_pending" }
+    else { rejection = nil }
+    if let rejection {
+      // SwiftUI asks for initial focus on every update. Record each stable rejection once.
+      let rejectionKey = "\(onlyIfInitial):\(rejection)"
+      if lastRequestRejection != rejectionKey {
+        recordFocusLifecycle("request_rejected", attributes: [
+          "focus.request.initial": .bool(onlyIfInitial),
+          "focus.rejection": .string(rejection),
+          "focus.attempts_remaining": .number(Double(attemptsRemaining)),
+        ])
+        lastRequestRejection = rejectionKey
+      }
+      return
+    }
+    recordFocusLifecycle("requested", attributes: ["focus.request.initial": .bool(onlyIfInitial)])
     invalidateFocusRequests()
     enqueueFocus(
       onlyIfInitial: onlyIfInitial, attemptsRemaining: attemptsRemaining,
@@ -310,26 +343,63 @@ class CommandPaletteFocusableNSTextField: NSTextField {
   }
 
   private func enqueueFocus(onlyIfInitial: Bool, attemptsRemaining: Int, generation: Int) {
-    guard attemptsRemaining > 0 else { return }
+    guard attemptsRemaining > 0 else {
+      recordFocusLifecycle("retry_exhausted", attributes: ["focus.request.initial": .bool(onlyIfInitial)])
+      return
+    }
     focusRequestPending = true
     pendingFocusIsInitial = onlyIfInitial
     let expectedWindow = window
     let expectedResponder = window?.firstResponder
     let expectedEditorOwner = (expectedResponder as? NSTextView)?.delegate
+    let scheduledAt = ProcessInfo.processInfo.systemUptime
+    var scheduled = focusLifecycleAttributes()
+    scheduled["focus.request.initial"] = .bool(onlyIfInitial)
+    scheduled["focus.scheduled_generation"] = .number(Double(generation))
+    scheduled["focus.attempts_remaining"] = .number(Double(attemptsRemaining))
+    scheduled.merge(Self.responderAttributes(
+      window: expectedWindow, responder: expectedResponder, prefix: "expected"), uniquingKeysWith: { _, new in new })
+    CommandPaletteFocusDiagnostics.recordLifecycle("scheduled", scheduled)
+    let scheduledAttributes = scheduled
     DispatchQueue.main.async {
       [weak self, weak expectedWindow, weak expectedResponder, weak expectedEditorOwner] in
-      guard let self, self.isFocusActive, self.focusGeneration == generation else { return }
+      var execution = scheduledAttributes
+      execution["focus.queued_ms"] = .number((ProcessInfo.processInfo.systemUptime - scheduledAt) * 1_000)
+      guard let self else {
+        execution["focus.rejection"] = .string("field_released")
+        CommandPaletteFocusDiagnostics.recordLifecycle("execution_rejected", execution)
+        return
+      }
+      self.recordFocusLifecycle("executing", attributes: execution)
+      guard self.isFocusActive, self.focusGeneration == generation else {
+        execution["focus.rejection"] = .string(self.isFocusActive ? "generation_changed" : "inactive")
+        self.recordFocusLifecycle("execution_rejected", attributes: execution)
+        return
+      }
       self.focusRequestPending = false
       guard let window = self.window else {
+        execution["focus.rejection"] = .string("window_missing_retry")
+        self.recordFocusLifecycle("execution_rejected", attributes: execution)
         self.enqueueFocus(
           onlyIfInitial: onlyIfInitial, attemptsRemaining: attemptsRemaining - 1,
           generation: generation)
         return
       }
+      // AppKit returns focus to the containing window when the previous input resigns or detaches.
       guard let expectedWindow, window === expectedWindow,
-        window.firstResponder === expectedResponder,
-        (window.firstResponder as? NSTextView)?.delegate === expectedEditorOwner
-      else { return }
+        window.firstResponder === window
+          || (window.firstResponder === expectedResponder
+            && (window.firstResponder as? NSTextView)?.delegate === expectedEditorOwner)
+      else {
+        let rejection: String
+        if expectedWindow == nil { rejection = "expected_window_missing" }
+        else if window !== expectedWindow { rejection = "window_changed" }
+        else if window.firstResponder !== expectedResponder { rejection = "responder_changed" }
+        else { rejection = "editor_owner_changed" }
+        execution["focus.rejection"] = .string(rejection)
+        self.recordFocusLifecycle("execution_rejected", attributes: execution)
+        return
+      }
       let focusAccepted =
         self.currentEditor() != nil
         && window.firstResponder === self.currentEditor()
@@ -361,7 +431,7 @@ class CommandPaletteFocusableNSTextField: NSTextField {
     actualFirstResponder: NSResponder?,
     window: NSWindow
   ) -> [String: RuntimeTraceAttributeValue] {
-    [
+    focusLifecycleAttributes().merging([
       "focus.reason": .string(
         onlyIfInitial ? "command_palette_initial_focus" : "command_palette_focus"
       ),
@@ -390,6 +460,48 @@ class CommandPaletteFocusableNSTextField: NSTextField {
       "route.terminal_focused": .null,
       "route.modal_active": .null,
       "diagnostic.code": .null,
+    ], uniquingKeysWith: { _, new in new })
+  }
+
+  private func recordFocusLifecycle(
+    _ event: String, attributes: [String: RuntimeTraceAttributeValue] = [:]
+  ) {
+    CommandPaletteFocusDiagnostics.recordLifecycle(
+      event, attributes.merging(focusLifecycleAttributes(), uniquingKeysWith: { _, current in current }))
+  }
+
+  private func focusLifecycleAttributes() -> [String: RuntimeTraceAttributeValue] {
+    var attributes: [String: RuntimeTraceAttributeValue] = [
+      "focus.field.id": .string(focusDiagnosticID),
+      "focus.field.class": .string(String(describing: type(of: self))),
+      "focus.active": .bool(isFocusActive),
+      "focus.initial_accepted": .bool(requestedInitialFocus),
+      "focus.pending": .bool(focusRequestPending),
+      "focus.pending_initial": .bool(pendingFocusIsInitial),
+      "focus.generation": .number(Double(focusGeneration)),
+    ]
+    attributes.merge(Self.responderAttributes(
+      window: window, responder: window?.firstResponder, prefix: "current"), uniquingKeysWith: { _, new in new })
+    return attributes
+  }
+
+  private static func responderAttributes(
+    window: NSWindow?, responder: NSResponder?, prefix: String
+  ) -> [String: RuntimeTraceAttributeValue] {
+    let owner = (responder as? NSTextView)?.delegate
+    func identity(_ object: AnyObject?) -> RuntimeTraceAttributeValue {
+      object.map { .string(String(describing: ObjectIdentifier($0))) } ?? .null
+    }
+    func className(_ object: AnyObject?) -> RuntimeTraceAttributeValue {
+      object.map { .string(String(describing: type(of: $0))) } ?? .null
+    }
+    return [
+      "focus.\(prefix).window": window.map { .number(Double($0.windowNumber)) } ?? .null,
+      "focus.\(prefix).window_identity": identity(window),
+      "focus.\(prefix).responder_identity": identity(responder),
+      "focus.\(prefix).responder_class": className(responder),
+      "focus.\(prefix).editor_owner_identity": identity(owner),
+      "focus.\(prefix).editor_owner_class": className(owner),
     ]
   }
 }
@@ -397,7 +509,6 @@ class CommandPaletteFocusableNSTextField: NSTextField {
 final class CommandPaletteNSTextField: CommandPaletteFocusableNSTextField {
   var onSubmit: () -> Void = {}
   var onEscape: () -> Void = {}
-  var onNavigation: (CommandPaletteNavigationIntent) -> Void = { _ in }
   var onActions: () -> Void = {}
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -415,31 +526,6 @@ final class CommandPaletteNSTextField: CommandPaletteFocusableNSTextField {
 }
 
 final class CommandPaletteActionListNSTextField: CommandPaletteFocusableNSTextField {
-  var onNavigation: (CommandPaletteNavigationIntent) -> Void = { _ in }
-  private var keyDownMonitor: Any?
-
-  deinit {
-    removeKeyDownMonitor()
-  }
-
-  override func viewDidMoveToWindow() {
-    super.viewDidMoveToWindow()
-    removeKeyDownMonitor()
-    guard window != nil else {
-      return
-    }
-    keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-      guard let self, let window = self.window else {
-        return event
-      }
-      let editor = self.currentEditor()
-      return self.handleMonitoredKeyDown(
-        event,
-        ownsFieldEditor: editor != nil && window.firstResponder === editor,
-        isEventWindow: event.window === window
-      )
-    }
-  }
 
   override func applyThemeStyling() {
     font = IbudoTheme.uiFont(
@@ -465,28 +551,6 @@ final class CommandPaletteActionListNSTextField: CommandPaletteFocusableNSTextFi
     onNavigation(intent)
     return true
   }
-
-  func handleMonitoredKeyDown(
-    _ event: NSEvent,
-    ownsFieldEditor: Bool,
-    isEventWindow: Bool
-  ) -> NSEvent? {
-    guard ownsFieldEditor, isEventWindow,
-      let intent = commandPaletteModifiedNavigationIntent(for: event)
-    else {
-      return event
-    }
-    onNavigation(intent)
-    return nil
-  }
-
-  private func removeKeyDownMonitor() {
-    guard let keyDownMonitor else {
-      return
-    }
-    NSEvent.removeMonitor(keyDownMonitor)
-    self.keyDownMonitor = nil
-  }
 }
 
 private func commandPaletteModifiedNavigationIntent(
@@ -494,7 +558,7 @@ private func commandPaletteModifiedNavigationIntent(
 ) -> CommandPaletteNavigationIntent? {
   let modifiers = event.modifierFlags
     .intersection(.deviceIndependentFlagsMask)
-    .subtracting([.function, .numericPad])
+    .subtracting([.capsLock, .function, .numericPad])
   guard modifiers == [.option] || modifiers == [.command] else {
     return nil
   }
@@ -519,7 +583,7 @@ private func commandPaletteNavigationIntent(
   }
 }
 
-private func commandPaletteNavigationIntent(
+func commandPaletteNavigationIntent(
   for event: NSEvent
 ) -> CommandPaletteNavigationIntent? {
   guard event.type == .keyDown else {
@@ -527,7 +591,7 @@ private func commandPaletteNavigationIntent(
   }
   let modifiers = event.modifierFlags
     .intersection(.deviceIndependentFlagsMask)
-    .subtracting([.function, .numericPad])
+    .subtracting([.capsLock, .function, .numericPad])
   switch (event.charactersIgnoringModifiers, modifiers) {
   case ("\u{F700}", []):
     return .previous

@@ -88,6 +88,10 @@ struct LocalControlEndpoint {
         targetHandles = result.targetHandles
       }
     }
+    if case .action(.run, let action) = request.intent,
+      action.id == "tool.nvim.add_comment", !response.ok {
+      nvimLifecycle.commentFailure(request, response)
+    }
     traceRecorder.recordRequest(request: request, response: response, targetHandles: targetHandles)
     return response.encoded()
   }
@@ -129,6 +133,10 @@ struct LocalControlEndpoint {
         response = result.response
         targetHandles = result.targetHandles
       }
+    }
+    if case .action(.run, let action) = request.intent,
+      action.id == "tool.nvim.add_comment", !response.ok {
+      nvimLifecycle.commentFailure(request, response)
     }
     traceRecorder.recordRequest(request: request, response: response, targetHandles: targetHandles)
     return response.encoded()
@@ -366,7 +374,7 @@ struct LocalControlEndpoint {
     request: LocalControlRequest,
     action: LocalControlNormalizedAction
   ) -> LocalControlRequestError? {
-    guard ["tool.nvim.open_file", "tool.nvim.open_file_in_ibudo"].contains(action.request.id)
+    guard ["tool.nvim.open_file", "tool.nvim.open_file_in_ibudo", "tool.nvim.add_comment"].contains(action.request.id)
     else {
       return nil
     }

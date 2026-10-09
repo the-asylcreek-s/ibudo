@@ -30,18 +30,19 @@ type entry struct {
 	expires             time.Time
 }
 type Service struct {
-	mu          sync.Mutex
-	address     SessionAddress
-	channel     remotecwd.Channel
-	configured  bool
-	entries     map[string]*entry
-	generations map[string]uint64
-	generation  uint64
-	revision    uint64
-	enqueue     func(Snapshot) bool
-	now         func() time.Time
-	done        chan struct{}
-	closeOnce   sync.Once
+	mu             sync.Mutex
+	address        SessionAddress
+	channel        remotecwd.Channel
+	configured     bool
+	entries        map[string]*entry
+	generations    map[string]uint64
+	generation     uint64
+	revision       uint64
+	enqueue        func(Snapshot) bool
+	now            func() time.Time
+	done           chan struct{}
+	closeOnce      sync.Once
+	forwardComment func(Request) (any, error)
 }
 
 func New(enqueue func(Snapshot) bool) *Service {
@@ -150,6 +151,12 @@ func (s *Service) Current() Snapshot {
 	return s.publish()
 }
 func (s *Service) Apply(r Request) (any, error) {
+	if r.Method == CommentMethod {
+		return s.comment(r)
+	}
+	if r.Comment != nil {
+		return nil, errors.New("invalid_tool_message")
+	}
 	pid := r.ProcessID
 	uiPID := r.ForegroundProcessID
 	if r.Method != "tool.register" {

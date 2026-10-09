@@ -24,6 +24,7 @@ public struct NvimOpenInIbudoRequest: Equatable, Sendable {
 }
 
 public struct NvimActionHandlers: Sendable {
+  public let addComment: @Sendable (NvimAddCommentRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let openFileAvailability: ActionAvailabilityEvaluator
   public let openFile: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let openFileInIbudoAvailability: ActionAvailabilityEvaluator
@@ -67,8 +68,12 @@ public struct NvimActionHandlers: Sendable {
     openFileInIbudoAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     openFileInIbudo:
       @escaping @Sendable (NvimOpenInIbudoRequest, ActionContextSnapshot) ->
-      ActionDispatchResult
+      ActionDispatchResult,
+    addComment: @escaping @Sendable (NvimAddCommentRequest, ActionContextSnapshot) -> ActionDispatchResult = { _, _ in
+      .unavailable(ActionUnavailable(reason: "Nvim comments unavailable.", diagnosticCode: "nvim_instance_missing"))
+    }
   ) {
+    self.addComment = addComment
     self.openFileAvailability = openFileAvailability
     self.openFile = { request, context in
       do {
@@ -132,7 +137,7 @@ public struct NvimActionHandlers: Sendable {
         availability: actions.openFileInIbudoAvailability,
         handler: { request, context, _ in actions.openFileInIbudo(request, context) }
       ),
-    ]
+    ] + [commentDescriptor(actions: actions)]
   }
 
   private static func openFileRequest(from request: ActionRequest) throws -> NvimOpenFileRequest {

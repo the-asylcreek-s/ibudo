@@ -3,7 +3,7 @@ import AppKit
 
 /// Recursively renders a split node (pane or split)
 struct SplitNodeView<Content: View, EmptyContent: View>: View {
-    @Environment(SplitViewController.self) private var controller
+    let bonsplitController: BonsplitController
 
     let node: SplitNode
     let contentBuilder: (TabItem, PaneID) -> Content
@@ -20,6 +20,7 @@ struct SplitNodeView<Content: View, EmptyContent: View>: View {
         case .pane(let paneState):
             // Wrap in NSHostingController for proper layout constraints
             SinglePaneWrapper(
+                bonsplitController: bonsplitController,
                 pane: paneState,
                 contentBuilder: contentBuilder,
                 emptyPaneBuilder: emptyPaneBuilder,
@@ -30,7 +31,7 @@ struct SplitNodeView<Content: View, EmptyContent: View>: View {
         case .split(let splitState):
             SplitContainerView(
                 splitState: splitState,
-                controller: controller,
+                bonsplitController: bonsplitController,
                 appearance: appearance,
                 contentBuilder: contentBuilder,
                 emptyPaneBuilder: emptyPaneBuilder,
@@ -51,7 +52,8 @@ class PaneDragContainerView: NSView {
 
 /// Wrapper that uses NSHostingController for proper AppKit layout constraints
 struct SinglePaneWrapper<Content: View, EmptyContent: View>: NSViewRepresentable {
-    @Environment(SplitViewController.self) private var controller
+    let bonsplitController: BonsplitController
+    private var controller: SplitViewController { bonsplitController.internalController }
 
     let pane: PaneState
     let contentBuilder: (TabItem, PaneID) -> Content
@@ -62,7 +64,7 @@ struct SinglePaneWrapper<Content: View, EmptyContent: View>: NSViewRepresentable
     func makeNSView(context: Context) -> NSView {
         let paneView = PaneContainerView(
             pane: pane,
-            controller: controller,
+            bonsplitController: bonsplitController,
             contentBuilder: contentBuilder,
             emptyPaneBuilder: emptyPaneBuilder,
             showSplitButtons: showSplitButtons,
@@ -102,7 +104,7 @@ struct SinglePaneWrapper<Content: View, EmptyContent: View>: NSViewRepresentable
 
         let paneView = PaneContainerView(
             pane: pane,
-            controller: controller,
+            bonsplitController: bonsplitController,
             contentBuilder: contentBuilder,
             emptyPaneBuilder: emptyPaneBuilder,
             showSplitButtons: showSplitButtons,

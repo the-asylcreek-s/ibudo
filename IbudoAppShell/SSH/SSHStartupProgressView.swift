@@ -33,7 +33,7 @@ public struct SSHStartupProgressView: View {
         Text(title).lineLimit(1).help(title)
         Spacer(minLength: 4)
         if let progress {
-          if progress.isRunning {
+          if progress.settledAt == nil {
             TimelineView(.periodic(from: .now, by: 1)) { timeline in
               elapsed(progress, at: timeline.date)
             }
@@ -115,9 +115,10 @@ public struct SSHStartupProgressView: View {
   }
 
   private func elapsed(_ progress: SSHStartupProgress, at date: Date) -> some View {
-    Text("\(max(0, Int(date.timeIntervalSince(progress.startedAt))))s")
+    Text("\(Int(progress.elapsed(at: date)))s")
       .monospacedDigit().foregroundStyle(.secondary)
-      .accessibilityLabel("Elapsed time")
+      .accessibilityLabel("Connection startup time")
+      .accessibilityValue("\(Int(progress.elapsed(at: date))) seconds")
   }
 
   private func resetDetails() {

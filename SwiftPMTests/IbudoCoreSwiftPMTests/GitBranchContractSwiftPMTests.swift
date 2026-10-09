@@ -206,7 +206,7 @@ struct GitBranchContractSwiftPMTests {
 
     let currentPolicy = GitBranchRowPolicy.policy(
       for: current,
-      branches: [current, available, otherWorktree],
+      index: try GitBranchPolicyIndex(branches: [current, available, otherWorktree]),
       status: snapshot,
       repositoryID: repositoryID
     )
@@ -224,7 +224,7 @@ struct GitBranchContractSwiftPMTests {
 
     let availablePolicy = GitBranchRowPolicy.policy(
       for: available,
-      branches: [current, available, otherWorktree],
+      index: try GitBranchPolicyIndex(branches: [current, available, otherWorktree]),
       status: snapshot,
       repositoryID: repositoryID
     )
@@ -251,7 +251,7 @@ struct GitBranchContractSwiftPMTests {
 
     let linkedPolicy = GitBranchRowPolicy.policy(
       for: otherWorktree,
-      branches: [current, available, otherWorktree],
+      index: try GitBranchPolicyIndex(branches: [current, available, otherWorktree]),
       status: snapshot,
       repositoryID: repositoryID
     )
@@ -265,7 +265,7 @@ struct GitBranchContractSwiftPMTests {
     let branch = try local("main", isCurrent: true)
     let policy = GitBranchRowPolicy.policy(
       for: branch,
-      branches: [branch],
+      index: try GitBranchPolicyIndex(branches: [branch]),
       status: GitBranchSnapshot(isDetached: true),
       repositoryID: repositoryID
     )
@@ -283,7 +283,7 @@ struct GitBranchContractSwiftPMTests {
 
     let free = GitBranchRowPolicy.policy(
       for: remote,
-      branches: [remote],
+      index: try GitBranchPolicyIndex(branches: [remote]),
       status: GitBranchSnapshot(currentName: "main"),
       repositoryID: repositoryID
     )
@@ -311,7 +311,7 @@ struct GitBranchContractSwiftPMTests {
 
     let same = GitBranchRowPolicy.policy(
       for: remote,
-      branches: [remote, direct],
+      index: try GitBranchPolicyIndex(branches: [remote, direct]),
       status: GitBranchSnapshot(currentName: "main"),
       repositoryID: repositoryID
     )
@@ -328,7 +328,7 @@ struct GitBranchContractSwiftPMTests {
 
     let current = GitBranchRowPolicy.policy(
       for: remote,
-      branches: [remote, direct],
+      index: try GitBranchPolicyIndex(branches: [remote, direct]),
       status: GitBranchSnapshot(currentName: "topic"),
       repositoryID: repositoryID
     )
@@ -343,7 +343,7 @@ struct GitBranchContractSwiftPMTests {
     )
     let otherWorktree = GitBranchRowPolicy.policy(
       for: remote,
-      branches: [remote, occupied],
+      index: try GitBranchPolicyIndex(branches: [remote, occupied]),
       status: GitBranchSnapshot(currentName: "main"),
       repositoryID: repositoryID
     )
@@ -355,7 +355,7 @@ struct GitBranchContractSwiftPMTests {
 
     let conflicting = GitBranchRowPolicy.policy(
       for: remote,
-      branches: [remote, conflict],
+      index: try GitBranchPolicyIndex(branches: [remote, conflict]),
       status: GitBranchSnapshot(currentName: "main"),
       repositoryID: repositoryID
     )

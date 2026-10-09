@@ -539,7 +539,7 @@ final class BonsplitTests: XCTestCase {
         controller.delegate = spy
 
         let hostingView = NSHostingView(
-            rootView: TabBarView(pane: pane, isFocused: true, showSplitButtons: false)
+            rootView: TabBarView(controller: controller, pane: pane, isFocused: true, showSplitButtons: false)
                 .environment(controller)
                 .environment(controller.internalController)
         )

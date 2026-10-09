@@ -2,7 +2,8 @@ import SwiftUI
 
 /// Main container view that renders the entire split tree (internal implementation)
 struct SplitViewContainer<Content: View, EmptyContent: View>: View {
-    @Environment(SplitViewController.self) private var controller
+    let bonsplitController: BonsplitController
+    private var controller: SplitViewController { bonsplitController.internalController }
 
     let contentBuilder: (TabItem, PaneID) -> Content
     let emptyPaneBuilder: (PaneID) -> EmptyContent
@@ -40,6 +41,7 @@ struct SplitViewContainer<Content: View, EmptyContent: View>: View {
     private var splitNodeContent: some View {
         let nodeToRender = controller.zoomedNode ?? controller.rootNode
         SplitNodeView(
+            bonsplitController: bonsplitController,
             node: nodeToRender,
             contentBuilder: contentBuilder,
             emptyPaneBuilder: emptyPaneBuilder,

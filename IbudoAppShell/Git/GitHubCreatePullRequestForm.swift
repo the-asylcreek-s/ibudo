@@ -754,7 +754,8 @@ final class GitHubCreatePullRequestTabFocusMonitor {
   }
 
   func handle(_ event: NSEvent) -> NSEvent? {
-    guard event.keyCode == 48, let window, event.window === window else { return event }
+    guard event.keyCode == 48, let window, event.window === window,
+      !CommandPaletteKeyboardInput.owns(window) else { return event }
     let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
     let editor = window.firstResponder as? NSTextView
     guard modifiers.isEmpty || modifiers == .shift, editor?.hasMarkedText() != true else {

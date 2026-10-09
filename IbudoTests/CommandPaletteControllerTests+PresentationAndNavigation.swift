@@ -331,6 +331,7 @@ extension CommandPaletteControllerTests {
       dispatchPaneFocus: { _, _ in
         .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
       },
+      terminalRuntimeFocusedPaneID: { "pane-1" },
       traceRecorder: recorder
     )
     let controller = CommandPaletteController(

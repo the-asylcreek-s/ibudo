@@ -132,7 +132,9 @@ public enum AppShellRouteContextProvider {
         firstResponderIsComposer: firstResponderIsComposer,
         firstResponderIsNativeTextInput: firstResponderIsNativeTextInput,
         firstResponderHasMarkedText: firstResponderHasMarkedText,
-        windowHasModalSurface: windowHasModalSurface
+        windowHasModalSurface: windowHasModalSurface,
+        paletteOpen: CommandPaletteKeyboardInput.owns(event.window),
+        paletteEditorFocused: CommandPaletteKeyboardInput.hasActiveEditor(in: event.window)
       )
     recordRouteContextDiagnostics(
       diagnosticAttributes(
@@ -151,25 +153,27 @@ public enum AppShellRouteContextProvider {
     firstResponderIsComposer: Bool,
     firstResponderIsNativeTextInput: Bool,
     firstResponderHasMarkedText: Bool,
-    windowHasModalSurface: Bool
+    windowHasModalSurface: Bool,
+    paletteOpen: Bool,
+    paletteEditorFocused: Bool
   ) -> ShortcutRouteContext {
     let modalState: ShortcutModalState =
       actionContext.modalState == nil && !windowHasModalSurface ? .inactive : .active
     let composerFocused = firstResponderIsComposer || isComposerFocused()
     let terminalFocused =
-      !isCommandPaletteOpen()
+      !paletteOpen
       && !composerFocused
       && modalState == .inactive
       && !firstResponderIsNativeTextInput
       && actionContext.keyboardOwnerPane?.kind.isTerminalLike == true
     let paneKeyboardFocused =
-      !isCommandPaletteOpen()
+      !paletteOpen
       && !composerFocused
       && modalState == .inactive
       && !firstResponderIsNativeTextInput
       && actionContext.keyboardOwnerPane != nil
     let nativeTextInputFocused =
-      !isCommandPaletteOpen()
+      !paletteOpen
       && !composerFocused
       && modalState == .inactive
       && firstResponderIsNativeTextInput
@@ -181,9 +185,9 @@ public enum AppShellRouteContextProvider {
     return ShortcutRouteContext(
       activeContexts: activeContexts(for: routedActionContext, composerFocused: composerFocused),
       modalState: modalState,
-      commandPaletteOpen: isCommandPaletteOpen(),
+      commandPaletteOpen: paletteOpen,
       composerFocused: composerFocused,
-      nativeTextInputFocused: nativeTextInputFocused,
+      nativeTextInputFocused: paletteEditorFocused || nativeTextInputFocused,
       firstResponderHasMarkedText: firstResponderHasMarkedText,
       paneKeyboardFocused: paneKeyboardFocused,
       terminalFocused: terminalFocused,

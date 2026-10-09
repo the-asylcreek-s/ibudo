@@ -704,7 +704,8 @@ extension RuntimeLaunchBootstrap {
       ? tracing.runtimeTraceRecorder?.startSpan(
         name: "action.dispatch",
         category: .action,
-        attributes: dispatchSpanAttributes(request: request, source: source, context: context))
+        attributes: dispatchSpanAttributes(request: request, source: source, context: context)
+          .merging(tracing.attributes, uniquingKeysWith: { _, new in new }))
       : nil
     let result =
       perform?()
@@ -747,7 +748,8 @@ extension RuntimeLaunchBootstrap {
       ? tracing.runtimeTraceRecorder?.startSpan(
         name: "action.dispatch",
         category: .action,
-        attributes: dispatchSpanAttributes(request: request, source: source, context: context))
+        attributes: dispatchSpanAttributes(request: request, source: source, context: context)
+          .merging(tracing.attributes, uniquingKeysWith: { _, new in new }))
       : nil
 
     do {
@@ -811,7 +813,9 @@ extension RuntimeLaunchBootstrap {
       attributes["context.pane_id"] = .string(paneID.rawValue)
     }
 
-    let includesRepoPath = GitHistoryStashTracePrivacy.includesRepositoryPath(for: request.id)
+    let includesRepoPath = !ComposerActionReporting.contains(request.id)
+      && request.id != "tool.nvim.add_comment"
+      && GitHistoryStashTracePrivacy.includesRepositoryPath(for: request.id)
     if let repoPath = context.repo?.root, includesRepoPath,
       context.repo?.repositoryID.endpoint == .local,
       !ActivityLaunchRecorder.isRemoteGit(context, actionID: request.id) {
@@ -939,7 +943,8 @@ extension RuntimeLaunchBootstrap {
     request: ActionRequest,
     context: ActionContextSnapshot
   ) -> [String: RuntimeTraceAttributeValue] {
-    traceAttributes(for: result).merging(
+    (ComposerActionReporting.contains(request.id)
+      ? ComposerActionReporting.resultAttributes(result) : traceAttributes(for: result)).merging(
       browserDispatchTraceAttributes(request: request, context: context, result: result),
       uniquingKeysWith: { _, browserTarget in browserTarget })
   }

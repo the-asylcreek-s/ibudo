@@ -98,6 +98,20 @@ import Testing
     #expect(trace.metadataAttributes["diagnostic.code"] == "heartbeat_expired")
   }
 
+  @MainActor @Test func commentCompletionSurvivesRemovedConnectionGeneration() {
+    var traces: [TerminalRuntimeTraceEvent] = []
+    let registry = TerminalRuntimeRegistry(
+      adapter: RecordingTerminalRuntimeAdapter(), traceRecorder: { traces.append($0) })
+    let generation = SSHCapabilityConnectionGeneration()
+    registry.recordRemoteToolDiagnostic(
+      .init(operation: .nvimComment, result: .unavailable, reason: .acknowledgementFailed,
+            requestID: "pending-comment"),
+      paneContentID: "origin-pane", generation: generation)
+    #expect(traces.count == 1)
+    #expect(traces.first?.paneContentID == "origin-pane")
+    #expect(traces.first?.metadataAttributes["request.id"] == "pending-comment")
+  }
+
   @Test func storeEmitsActionFailureDurationAndDistinctInvalidationCauses() async throws {
     let recorder = RemoteToolDiagnosticRecorder()
     let generation = SSHCapabilityConnectionGeneration()

@@ -6,6 +6,41 @@ import XCTest
 
 @MainActor
 final class GitPanelBranchPickerTests: XCTestCase {
+  func testLargeProjectionPreservesAllRemoteActions() throws {
+    let branches = try [pickerBranch("refs/heads/main", "main", .local)]
+      + (0..<1691).map { index in
+        let remote = index.isMultiple(of: 2) ? "origin" : "upstream"
+        return try pickerBranch(
+          "refs/remotes/\(remote)/topic/\(index)", "topic/\(index)",
+          .remoteTracking, remote: remote)
+      }
+    let context = pickerContext(branch: GitBranchSnapshot(currentName: "main"), branches: branches)
+    let start = ProcessInfo.processInfo.systemUptime
+    let model = GitBranchPickerModel(state: .resolved(context))
+    print("Branch picker projection: \(branches.count) branches in \(ProcessInfo.processInfo.systemUptime - start)s")
+    XCTAssertEqual(model.rows.count, branches.count)
+    XCTAssertEqual(model.rows.first?.title, "main")
+    XCTAssertEqual(Set(model.rows.map(\.id)), Set(branches.map(\.fullRefName)))
+    for row in model.rows.dropFirst() {
+      XCTAssertEqual(row.primaryRequest?.id, "git.checkout_remote_branch")
+      XCTAssertEqual(row.primaryRequest?.payload["remote_full_ref_name"], .string(row.id))
+      XCTAssertEqual(row.secondaryRequest?.id, "git.open_checkout_remote_branch_modal")
+    }
+  }
+
+  func testSynchronousProjectionSurvivesCancelledTask() async throws {
+    let context = pickerContext(
+      branch: GitBranchSnapshot(),
+      branches: [try pickerBranch("refs/remotes/origin/topic", "topic", .remoteTracking, remote: "origin")])
+    let task = Task { @MainActor in
+      withUnsafeCurrentTask { $0?.cancel() }
+      return GitBranchPickerModel(state: .resolved(context)).rows
+    }
+    let rows = await task.value
+    XCTAssertEqual(rows.count, 1)
+    XCTAssertEqual(rows.first?.primaryRequest?.id, "git.checkout_remote_branch")
+  }
+
   func testRowsPutCurrentFirstThenSortIntegratedLocalAndRemoteNames() throws {
     let model = GitBranchPickerModel(
       state: .resolved(

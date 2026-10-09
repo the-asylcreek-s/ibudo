@@ -266,7 +266,7 @@ enum CommandRoutingLaunchBootstrap {
     if case .dispatch = decision {
       return true
     }
-    if case .handled(.leader) = decision {
+    if case .handled = decision {
       return true
     }
     return false
@@ -349,7 +349,7 @@ enum CommandRoutingLaunchBootstrap {
     postDispatchObserver: ActionPostDispatchObserver? = nil
   ) -> Bool {
     guard let keyEvent = ShortcutEventAdapter.keyEvent(from: event) else {
-      return false
+      return dispatchUnadaptedPaletteEvent(event)
     }
 
     return dispatchNativeKeyEquivalent(
@@ -381,7 +381,9 @@ enum CommandRoutingLaunchBootstrap {
     confirmAction: @escaping CommandRoutingConfirmationRequester = { _, _, _ in false },
     postDispatchObserver: ActionPostDispatchObserver? = nil
   ) -> ShortcutRouteDecision {
-    if keyEvent.shortcut == Shortcut("cmd-return"), runtime.diffCommentKeyboardOwnership.owns(event)
+    if paletteAlreadyConsumed(event) { return .handled(.commandPalette) }
+    if !routeContext.commandPaletteOpen,
+      keyEvent.shortcut == Shortcut("cmd-return"), runtime.diffCommentKeyboardOwnership.owns(event)
     {
       return .appKitPassthrough
     }
@@ -404,8 +406,15 @@ enum CommandRoutingLaunchBootstrap {
     )
 
     let decision = result.decision
-    if case .handled(.leader) = decision {
-      recordKeyboardMenuFallbackHandled(event)
+    // Modal default/cancel controls still need AppKit delivery after routing blocks workspace actions.
+    if decision == .handled(.modal) { return .appKitPassthrough }
+    if routeContext.commandPaletteOpen, decision == .nativeInputPassthrough {
+      recordKeyboardMenuFallbackHandled(event, paletteOwned: true)
+      CommandPaletteKeyboardInput.deliver(event)
+      return .handled(.commandPalette)
+    }
+    if case .handled = decision {
+      recordKeyboardMenuFallbackHandled(event, paletteOwned: routeContext.commandPaletteOpen)
       return decision
     }
 

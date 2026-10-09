@@ -276,6 +276,10 @@ import SwiftUI
     }
 
     fileprivate func dispatchKeyboardMenuShortcutIfPresent() -> Bool {
+      if let event = NSApp.currentEvent, event.type == .keyDown,
+        CommandPaletteKeyboardInput.owns(event.window),
+        ShortcutEventAdapter.keyEvent(from: event) == nil
+      { return true }
       guard let runtime else {
         return false
       }
@@ -317,7 +321,7 @@ import SwiftUI
       if case .dispatch = decision {
         return true
       }
-      if case .handled(.leader) = decision {
+      if case .handled = decision {
         return true
       }
       return false

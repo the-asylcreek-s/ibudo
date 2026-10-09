@@ -43,6 +43,15 @@ final class AppShellShortcutEventAdapterTests: XCTestCase {
     )
   }
 
+  func testCapsLockAndComposedPrintableTextRemainNativeInput() throws {
+    for (characters, modifiers) in [("A", NSEvent.ModifierFlags.capsLock),
+      ("e\u{301}", NSEvent.ModifierFlags()), ("1", NSEvent.ModifierFlags.numericPad)] {
+      let event = try keyDown(characters: characters, charactersIgnoringModifiers: "a",
+        keyCode: 0, modifiers: modifiers)
+      XCTAssertTrue(try XCTUnwrap(ShortcutEventAdapter.keyEvent(from: event)).isTextInput)
+    }
+  }
+
   func testOptionPrintableCharacterIsTextInput() throws {
     let event = try keyDown(
       characters: "´",

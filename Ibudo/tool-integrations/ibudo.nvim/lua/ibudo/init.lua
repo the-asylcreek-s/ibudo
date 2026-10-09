@@ -3,6 +3,7 @@ local M = {}
 local uv = vim.uv or vim.loop
 local recovery_module = require("ibudo.recovery")
 local remote_module = require("ibudo.remote")
+local comments = require("ibudo.comments")
 local remote_loaded = false
 local state = {
   loaded = false,
@@ -198,7 +199,7 @@ local function socket_roundtrip(payload, callback, route)
   local route_revision = route and route.route_revision or state.route_revision
   if not socket_path or socket_path == "" then
     vim.schedule(function()
-      if not route_is_current(route, route_revision) then
+      if not (route and route.deliver_stale_response) and not route_is_current(route, route_revision) then
         return
       end
       callback(false, nil, "Ibudo endpoint unavailable.", "transport")
@@ -230,7 +231,7 @@ local function socket_roundtrip(payload, callback, route)
       pipe:close()
     end
     vim.schedule(function()
-      if not route_is_current(route, route_revision) then
+      if not (route and route.deliver_stale_response) and not route_is_current(route, route_revision) then
         return
       end
       if not route then
@@ -851,6 +852,37 @@ function M.open_selection()
   open_in_ibudo(visual_selection(), "selection", true)
 end
 
+local function capture_comment_transport()
+  if not state.loaded or not state.context_generation or state.lifecycle_suspended then
+    return nil, "comment endpoint is not registered."
+  end
+  local route = {}
+  for _, key in ipairs({ "socket_path", "app_boot_id", "workspace_id", "workspace_tab_id", "pane_id",
+    "route_revision" }) do
+    route[key] = state[key]
+  end
+  route.deliver_stale_response = true
+  local envelope = action_request("tool.nvim.add_comment", {})
+  envelope.address.context_generation = nil
+  return function(payload, callback)
+    if not route_is_current(route, route.route_revision) then
+      callback(false, "captured comment owner is no longer available")
+      return
+    end
+    local captured = vim.deepcopy(envelope)
+    captured.intent.payload = payload
+    socket_roundtrip(captured, function(ok, _, message) callback(ok, message) end, route)
+  end
+end
+
+function M.comment_operator()
+  return comments.comment_operator()
+end
+
+function M.comment_line()
+  return comments.comment_line()
+end
+
 function M.setup()
   if state.loaded then
     return
@@ -858,6 +890,7 @@ function M.setup()
   local remote_helper = remote_module.helper()
   if remote_helper then
     remote_module.setup(remote_helper)
+    comments.setup({ capture = remote_module.capture_comment_transport })
     remote_loaded = true
     state.loaded = true
     return
@@ -900,10 +933,12 @@ function M.setup()
   vim.api.nvim_create_user_command("IbudoOpenUnderCursor", M.open_under_cursor, {})
   vim.api.nvim_create_user_command("IbudoOpenSelection", M.open_selection, { range = true })
 
+  comments.setup({ capture = capture_comment_transport })
   begin_initial_registration()
 end
 
 function M.unload()
+  comments.unload()
   if remote_loaded then
     remote_module.unload()
     remote_loaded = false

@@ -226,7 +226,7 @@ extension CommandRoutingLaunchBootstrap {
       let terminalRuntimeRegistry = terminal.registryAssembly.registry
       let runtimeTraceRecorder = foundation.traceRecorder
       let runtimeReference = foundation.runtimeReference
-      return .storeBacked(
+      var actions = ComposerActionHandlers.storeBacked(
         storeProvider: { resolvedWorkspaceStore().selectedTabStore },
         storeProviderForContext: workspaceTabStoreForContext,
         storeProviderForTabID: { tabID in
@@ -272,6 +272,8 @@ extension CommandRoutingLaunchBootstrap {
           )
         }
       )
+      actions.comments = .runtimeBacked(runtimeReference: runtimeReference)
+      return actions
     }
 
     private func makeInputActions() -> InputSendKeyActionHandlers {

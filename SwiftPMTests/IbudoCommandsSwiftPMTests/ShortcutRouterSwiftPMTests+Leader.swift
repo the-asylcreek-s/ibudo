@@ -235,6 +235,40 @@ extension ShortcutRouterSwiftPMTests {
     )
   }
 
+  @Test(arguments: ["cmd-q", "cmd-h", "cmd-option-h", "cmd-m"], [false, true])
+  func pendingLeaderPreservesPaletteSystemCommands(
+    shortcut: String,
+    hasMarkedText: Bool
+  ) throws {
+    let router = try leaderRouter()
+    var session = LeaderRoutingSession()
+    let started = router.route(
+      ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
+      context: .leaderWorkspace,
+      session: &session
+    )
+    expectEqual(started.effects, [.scheduleLeaderTimeout])
+    try #require(session.pendingState != nil)
+
+    let context = ShortcutRouteContext(
+      activeContexts: [.commandPalette, .workspace],
+      commandPaletteOpen: true,
+      nativeTextInputFocused: true,
+      firstResponderHasMarkedText: hasMarkedText,
+      actionContext: ActionContextSnapshot()
+    )
+    let result = router.route(
+      ShortcutKeyEvent(shortcut: Shortcut(shortcut), isTextInput: false),
+      context: context,
+      session: &session
+    )
+
+    expectEqual(result.decision, .appKitPassthrough)
+    expectEqual(result.effects, [.cancelLeaderTimeout])
+    expectEqual(result.pendingState, nil)
+    expectEqual(session.pendingState, nil)
+  }
+
   @Test
   func pendingLeaderCancelsWhenComposerTakesOver() throws {
     let router = try leaderRouter()

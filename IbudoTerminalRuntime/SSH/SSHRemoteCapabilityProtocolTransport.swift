@@ -23,6 +23,7 @@ public actor SSHRemoteCapabilityProtocolTransport {
   private struct OutboundFrame {
     let data: Data
     let token: RemoteCapabilityQueueToken
+    var commentResult: RemoteToolBridgeDiagnosticEvent? = nil
   }
 
   private struct BufferedRemoteCWDEvent {
@@ -63,10 +64,14 @@ public actor SSHRemoteCapabilityProtocolTransport {
   private var closureDiagnostic: SSHRemoteCapabilityDiagnostic?
   private var input = Data()
   private var writing = false
+  private var inFlightCommentResult: RemoteToolBridgeDiagnosticEvent?
   private var closed = false
   private var started = false
   private var controlBurst = 0
   private var releasedSecretWasZeroed = false
+  private var commentDiagnosticHandler: (@Sendable (RemoteToolBridgeDiagnosticEvent) -> Void)?
+  private var remoteCommentHandler: RemoteNvimCommentHandler?
+  private var remoteCommentTasks: [RemoteCapabilityRequestID: Task<Void, Never>] = [:]
   private var remoteToolEventHandler: (@Sendable (Data) async -> Void)?
   private var activeRemoteCWDConfiguration: ActiveRemoteCWDConfiguration?
   private var candidateRemoteCWDConfiguration: CandidateRemoteCWDConfiguration?
@@ -238,10 +243,14 @@ public actor SSHRemoteCapabilityProtocolTransport {
   public func configureRemoteTools(
     address: RemoteToolSessionAddress,
     channel: SSHRemoteCWDChannel,
-    eventHandler: @escaping @Sendable (Data) async -> Void
+    eventHandler: @escaping @Sendable (Data) async -> Void,
+    commentHandler: RemoteNvimCommentHandler? = nil,
+    commentDiagnosticHandler: (@Sendable (RemoteToolBridgeDiagnosticEvent) -> Void)? = nil
   ) async throws {
     guard transport == .primary else { throw RemoteToolBridgeError.unavailable }
     remoteToolEventHandler = eventHandler
+    remoteCommentHandler = commentHandler
+    self.commentDiagnosticHandler = commentDiagnosticHandler
     struct Configuration: Encodable {
       let method = "control.configure_remote_tools"
       let address: RemoteToolSessionAddress
@@ -262,6 +271,7 @@ public actor SSHRemoteCapabilityProtocolTransport {
       else { throw RemoteToolBridgeError.unavailable }
     } catch {
       remoteToolEventHandler = nil
+      remoteCommentHandler = nil
       throw error
     }
   }
@@ -565,10 +575,28 @@ public actor SSHRemoteCapabilityProtocolTransport {
       throw error
     }
     if transport == .primary, frame.channel == .remoteTool, frame.messageKind == .request {
-      try enqueueUnsupportedMethod(for: frame)
+      if let handler = remoteCommentHandler,
+        let request = try? RemoteNvimCommentRequest.decode(frame.payload)
+      {
+        remoteCommentTasks[frame.requestID] = Task { [weak self] in
+          let result = await handler(request)
+          guard !Task.isCancelled else { return }
+          await self?.finishRemoteComment(frame, result: result)
+        }
+      } else {
+        do { try enqueueRemoteToolResponse(for: frame, result: .rejected("unsupported_method")) }
+        catch {
+          recordCommentDeliveryFailure(requestID: frame.requestID.rawValue)
+          throw error
+        }
+      }
       return
     }
     if transport == .primary, frame.channel == .remoteTool, frame.messageKind == .cancellation {
+      if let task = remoteCommentTasks.removeValue(forKey: frame.requestID) {
+        task.cancel()
+        recordCommentDeliveryFailure(requestID: frame.requestID.rawValue)
+      }
       validator.complete(requestID: frame.requestID)
       return
     }
@@ -691,17 +719,41 @@ public actor SSHRemoteCapabilityProtocolTransport {
     candidateRemoteCWDConfiguration = nil
   }
 
-  private func enqueueUnsupportedMethod(for request: RemoteCapabilityFrame) throws {
-    let payload = try JSONEncoder().encode([
-      "code": "unsupported_method",
-      "message": "method is not supported",
-    ])
+  private func finishRemoteComment(
+    _ request: RemoteCapabilityFrame, result: RemoteNvimCommentResult
+  ) {
+    guard remoteCommentTasks.removeValue(forKey: request.requestID) != nil, !closed else { return }
+    do { try enqueueRemoteToolResponse(for: request, result: result) } catch {
+      recordCommentDeliveryFailure(requestID: request.requestID.rawValue)
+      close(with: error)
+    }
+  }
+
+  private func recordCommentDeliveryFailure(requestID: String?) {
+    commentDiagnosticHandler?(.init(
+      operation: .nvimComment, result: .unavailable, reason: .acknowledgementFailed,
+      toolKind: .nvim, requestID: requestID))
+  }
+
+  private func enqueueRemoteToolResponse(
+    for request: RemoteCapabilityFrame, result: RemoteNvimCommentResult
+  ) throws {
+    let payload: Data
+    let kind: RemoteCapabilityMessageKind
+    switch result {
+    case .accepted:
+      payload = try JSONEncoder().encode(["status": "ok"])
+      kind = .response
+    case .rejected(let code):
+      payload = try JSONEncoder().encode(["code": String(code.prefix(128))])
+      kind = .error
+    }
     let response = RemoteCapabilityFrame(
       protocolVersion: 1,
       channel: .remoteTool,
       requestID: request.requestID,
       sequence: request.sequence + 1,
-      messageKind: .error,
+      messageKind: kind,
       payload: payload
     )
     let data = try Self.encodeLine(response)
@@ -723,7 +775,18 @@ public actor SSHRemoteCapabilityProtocolTransport {
       throw RemoteCapabilityFrameValidationError.queueExhausted
     }
     validator.complete(requestID: request.requestID)
-    queues[.remoteTool, default: []].append(OutboundFrame(data: data, token: token))
+    let reason: RemoteToolBridgeDiagnosticReason
+    let outcome: RemoteToolBridgeDiagnosticResult
+    switch result {
+    case .accepted: outcome = .accepted; reason = .actionCompleted
+    case .rejected(let code):
+      outcome = .rejected
+      reason = RemoteToolBridgeDiagnosticReason(rawValue: code) ?? .actionRejected
+    }
+    queues[.remoteTool, default: []].append(OutboundFrame(
+      data: data, token: token, commentResult: .init(
+        operation: .nvimComment, result: outcome, reason: reason, toolKind: .nvim,
+        requestID: request.requestID.rawValue)))
     scheduleWriter()
   }
 
@@ -735,9 +798,13 @@ public actor SSHRemoteCapabilityProtocolTransport {
 
   private func drainOutbound() async {
     while !closed, let outbound = nextOutbound() {
+      inFlightCommentResult = outbound.commentResult
       do {
         try await io.write(outbound.data)
+        guard !closed else { return }
         if let error = validator.dequeue(outbound.token) { throw error }
+        inFlightCommentResult = nil
+        if let event = outbound.commentResult { commentDiagnosticHandler?(event) }
       } catch {
         close(with: error)
         return
@@ -784,6 +851,8 @@ public actor SSHRemoteCapabilityProtocolTransport {
   private func close(with error: Error) {
     guard !closed else { return }
     closed = true
+    if let event = inFlightCommentResult { recordCommentDeliveryFailure(requestID: event.requestID) }
+    inFlightCommentResult = nil
     let diagnostic = Self.diagnostic(for: error)
     closureDiagnostic = diagnostic
     readerTask?.cancel()
@@ -792,7 +861,16 @@ public actor SSHRemoteCapabilityProtocolTransport {
     deadlineTasks.removeAll()
     for request in pending.values { request.continuation.resume(throwing: error) }
     pending.removeAll()
+    for frame in queues.values.flatMap({ $0 }) {
+      if let event = frame.commentResult { recordCommentDeliveryFailure(requestID: event.requestID) }
+    }
     queues.removeAll()
+    for (id, task) in remoteCommentTasks {
+      task.cancel()
+      recordCommentDeliveryFailure(requestID: id.rawValue)
+    }
+    remoteCommentTasks.removeAll()
+    remoteCommentHandler = nil
     discardRemoteCWD()
     releaseHandshakeMaterial()
     io.cancel()

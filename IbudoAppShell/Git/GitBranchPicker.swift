@@ -273,12 +273,13 @@ struct GitBranchPickerModel: Sendable, Equatable {
     mutationsEnabled: Bool
   ) -> [GitBranchPickerRow] {
     guard let repositoryID else { return [] }
+    let index = GitBranchPolicyIndex(branches: branches, checkCancellation: {})
     return branches.sorted {
       branchOrder($0, $1, status: status)
     }.map { branch in
       let policy = GitBranchRowPolicy.policy(
         for: branch,
-        branches: branches,
+        index: index,
         status: status,
         repositoryID: repositoryID
       )

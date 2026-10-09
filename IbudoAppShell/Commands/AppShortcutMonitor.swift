@@ -5,6 +5,7 @@ import IbudoCommands
 public final class AppShortcutMonitor {
   private let route: (NSEvent, ShortcutKeyEvent) -> ShortcutRouteDecision
   private let eventFilter: (NSEvent) -> Bool
+  private let handleUnadapted: @MainActor (NSEvent) -> Bool
   private var keyMonitor: LocalEventMonitor?
 
   public var isInstalled: Bool {
@@ -13,10 +14,12 @@ public final class AppShortcutMonitor {
 
   public init(
     route: @escaping (NSEvent, ShortcutKeyEvent) -> ShortcutRouteDecision,
-    eventFilter: @escaping (NSEvent) -> Bool = { _ in true }
+    eventFilter: @escaping (NSEvent) -> Bool = { _ in true },
+    handleUnadapted: @escaping @MainActor (NSEvent) -> Bool = CommandPaletteKeyboardInput.handleUnadapted
   ) {
     self.route = route
     self.eventFilter = eventFilter
+    self.handleUnadapted = handleUnadapted
   }
 
   public func install() {
@@ -25,17 +28,18 @@ public final class AppShortcutMonitor {
     }
 
     keyMonitor = LocalEventMonitor(matching: .keyDown) { [weak self] event in
-      self?.handle(event) ?? event
+      guard let self else { return event }
+      return self.handle(event)
     }
   }
 
   func handle(_ event: NSEvent) -> NSEvent? {
-    guard eventFilter(event) else {
+    guard eventFilter(event) || CommandPaletteKeyboardInput.owns(event.window) else {
       return event
     }
 
     guard let keyEvent = ShortcutEventAdapter.keyEvent(from: event) else {
-      return event
+      return handleUnadapted(event) ? nil : event
     }
 
     switch route(event, keyEvent) {

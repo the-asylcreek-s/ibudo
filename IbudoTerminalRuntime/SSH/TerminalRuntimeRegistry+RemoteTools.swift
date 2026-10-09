@@ -12,10 +12,37 @@ public protocol SSHRemoteToolRuntimeManaging: Sendable {
     generation: SSHCapabilityConnectionGeneration,
     handler: @escaping @Sendable (RemoteToolBridgeDiagnosticEvent) -> Void
   )
+  func bindRemoteCommentHandler(
+    for paneContentID: PaneContentID, generation: SSHCapabilityConnectionGeneration,
+    handler: @escaping RemoteNvimCommentHandler)
   func performRemoteToolAction(_ action: RemoteToolActionRequest) async throws
 }
 
+extension SSHRemoteToolRuntimeManaging {
+  public func bindRemoteCommentHandler(
+    for paneContentID: PaneContentID, generation: SSHCapabilityConnectionGeneration,
+    handler: @escaping RemoteNvimCommentHandler
+  ) {}
+}
+
 extension TerminalRuntimeRegistry {
+  public func bindRemoteCommentHandler(
+    _ handler: @escaping @MainActor (RemoteNvimCommentRequest) -> RemoteNvimCommentResult
+  ) {
+    remoteCommentHandler = handler
+  }
+
+  internal func receiveRemoteComment(
+    _ request: RemoteNvimCommentRequest, generation: SSHCapabilityConnectionGeneration
+  ) -> RemoteNvimCommentResult {
+    let paneID = PaneContentID(request.address.paneContentID)
+    guard !Task.isCancelled, sshRemoteCapabilityGenerations[paneID] == generation,
+      !generation.isEnded, let tools = remoteToolSnapshots[paneID], tools.isFresh(at: Date()),
+      tools.address == request.address.session, tools.registrations.contains(where: request.matches)
+    else { return .rejected("stale_tool_identity") }
+    return remoteCommentHandler?(request) ?? .rejected("tool_unavailable")
+  }
+
   public func bindRemoteToolTransitionHandler(
     _ handler: (@MainActor (PaneContentID, RemoteToolProviderSnapshot?) -> Void)?
   ) {

@@ -38,7 +38,10 @@ public struct BonsplitView<Content: View, EmptyContent: View>: View {
     }
 
     public var body: some View {
+        // Keep the owner and its pane tree together when SwiftUI reuses a native host.
+        // Inherited environment values can still name the previous controller during a swap.
         SplitViewContainer(
+            bonsplitController: controller,
             contentBuilder: { tabItem, paneId in
                 contentBuilder(Tab(from: tabItem), PaneID(id: paneId.id))
             },

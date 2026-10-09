@@ -55,6 +55,7 @@ public enum LocalControlActionAllowlist {
     "diagnostics.copy_action_context",
     "tool.nvim.open_file",
     "tool.nvim.open_file_in_ibudo",
+    "tool.nvim.add_comment",
   ]
 
   public static let allowedEndpointIntents: [LocalControlEndpointIntent] = [
