@@ -14,6 +14,9 @@ import SwiftUI
 
 @MainActor
 final class IbudoRuntime {
+  lazy var activityDiagnostics = makeActivityDiagnosticsOwner()
+  var diagnosticsStorageMetadata: (recovery: DatabaseRecoveryState, pending: [Int])?
+  var diagnosticsWriter: RuntimeTraceFileWriter?
   let configuration: ConfigurationBootstrapResult?
   let database: AppDatabase
   let activityEventStore: ActivityEventStore

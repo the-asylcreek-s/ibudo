@@ -254,20 +254,40 @@ public struct ActivityEventStore: Sendable {
     }
 
     return try database.queue.read { db in
-      let filtered = FilterQuery(filter: filter)
-      let queryArguments = StatementArguments(filtered.values + ["\(limit)"])
-
-      return try Row.fetchAll(
-        db,
-        sql: """
-          SELECT * FROM activity_events
-          \(filtered.whereSQL)
-          ORDER BY occurred_at DESC, id DESC
-          LIMIT ?
-          """,
-        arguments: queryArguments
-      ).map(Self.record(from:))
+      try Self.recent(in: db, limit: limit, filter: filter)
     }
+  }
+
+  /// Internal sidebar history. Expanding the prefix keeps live updates and older rows consistent.
+  public func observeHistory(limit: Int) -> AsyncValueObservation<[ActivityEventRecord]> {
+    ValueObservation.tracking { db in
+      try Self.recent(in: db, limit: max(1, limit), filter: ActivityEventFilter())
+    }.removeDuplicates().values(in: database.queue, bufferingPolicy: .bufferingNewest(1))
+  }
+
+  public func failedDiagnostics() async throws -> [FailedActivityDiagnosticsReport] {
+    try await database.queue.read { db in
+      try Self.recent(
+        in: db, limit: FailedActivityDiagnosticsReport.maximumCount,
+        filter: ActivityEventFilter(status: .failed)
+      ).map(FailedActivityDiagnosticsReport.init(event:))
+    }
+  }
+
+  private static func recent(in db: Database, limit: Int, filter: ActivityEventFilter) throws
+    -> [ActivityEventRecord]
+  {
+    let filtered = FilterQuery(filter: filter)
+    return try Row.fetchAll(
+      db,
+      sql: """
+        SELECT * FROM activity_events
+        \(filtered.whereSQL)
+        ORDER BY occurred_at DESC, id DESC
+        LIMIT ?
+        """,
+      arguments: StatementArguments(filtered.values + ["\(limit)"])
+    ).map(Self.record(from:))
   }
 
   public func count(filter: ActivityEventFilter = ActivityEventFilter()) throws -> Int {

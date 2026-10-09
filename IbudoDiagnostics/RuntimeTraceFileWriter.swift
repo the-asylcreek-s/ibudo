@@ -13,6 +13,9 @@ public final class RuntimeTraceFileWriter: @unchecked Sendable {
   private var pendingLines: [String] = []
   private var flushScheduled = false
   private var droppedLineCount = 0
+  private var cumulativeDroppedLineCount = 0
+  private var writeState: RuntimeTraceWriterHealth.WriteState = .unknown
+  private var lastFailure: RuntimeTraceWriterHealth.Failure?
   private var flushSuspendedForTesting = false
 
   public init(
@@ -32,6 +35,7 @@ public final class RuntimeTraceFileWriter: @unchecked Sendable {
       let removedCount = pendingLines.count - limits.pendingLineLimit + 1
       pendingLines.removeFirst(removedCount)
       droppedLineCount += removedCount
+      cumulativeDroppedLineCount += removedCount
     }
     pendingLines.append(line)
     if flushSuspendedForTesting {
@@ -61,6 +65,22 @@ public final class RuntimeTraceFileWriter: @unchecked Sendable {
     if !suspended {
       scheduleFlushIfNeeded()
     }
+  }
+
+  public func healthSnapshot() -> RuntimeTraceWriterHealth {
+    lock.lock()
+    defer { lock.unlock() }
+    return RuntimeTraceWriterHealth(
+      writeState: writeState, pendingLineCount: pendingLines.count,
+      flushScheduled: flushScheduled, cumulativeDroppedLineCount: cumulativeDroppedLineCount,
+      lastFailure: lastFailure)
+  }
+
+  private func recordFailure(_ failure: RuntimeTraceWriterHealth.Failure) {
+    lock.lock()
+    lastFailure = failure
+    if failure == .write { writeState = .failed }
+    lock.unlock()
   }
 
   public func backlogSnapshotForTesting() -> (pending: Int, dropped: Int) {
@@ -95,6 +115,7 @@ public final class RuntimeTraceFileWriter: @unchecked Sendable {
         try fileManager.removeItem(at: file.url)
       }
     } catch {
+      recordFailure(.prune)
       runtimeTraceFileWriterLogger.warning("runtime_trace.prune.failed \(String(describing: error), privacy: .private)")
     }
   }
@@ -106,6 +127,7 @@ public final class RuntimeTraceFileWriter: @unchecked Sendable {
         try fileManager.removeItem(at: file.url)
       }
     } catch {
+      recordFailure(.prune)
       runtimeTraceFileWriterLogger.warning("runtime_trace.prune.failed \(String(describing: error), privacy: .private)")
     }
   }
@@ -167,7 +189,11 @@ public final class RuntimeTraceFileWriter: @unchecked Sendable {
         try handle.write(contentsOf: data)
         currentSize += UInt64(data.count)
       }
+      lock.lock()
+      writeState = .available
+      lock.unlock()
     } catch {
+      recordFailure(.write)
       runtimeTraceFileWriterLogger.warning("runtime_trace.write.failed \(String(describing: error), privacy: .private)")
     }
   }

@@ -49,6 +49,11 @@ public struct RightSidebarPresentationState: Equatable, Sendable {
     isVisible && activeMode == .git && renderedMode == .git
   }
 
+  public func rendersActivityPanel(activeMode renderedMode: PanelModeID, isInspectorPresented: Bool) -> Bool {
+    // Activity uses local presentation; the runtime sidebar may still point at another mode.
+    isInspectorPresented && renderedMode == .activity
+  }
+
   public func rendersSSHPanel(activeMode renderedMode: PanelModeID) -> Bool {
     isVisible && activeMode == .ssh && renderedMode == .ssh
   }

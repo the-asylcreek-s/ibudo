@@ -1,0 +1,131 @@
+import IbudoCore
+import SwiftUI
+
+struct ActivityHistoryView: View {
+  let controller: ActivityDiagnosticsPanelController
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Text("All activity").font(.headline)
+        Spacer()
+        Button("Refresh", systemImage: "arrow.clockwise") { controller.refreshEvents() }
+          .labelStyle(.iconOnly)
+          .help("Refresh activity")
+          .accessibilityIdentifier("activity.refresh")
+      }
+      if let error = controller.eventsError {
+        VStack(alignment: .leading, spacing: 4) {
+          Text(error).font(.caption).foregroundStyle(.secondary)
+          Button("Retry") { controller.refreshEvents() }
+        }.accessibilityIdentifier("activity.error")
+      }
+      if controller.isReadingEvents {
+        ProgressView("Reading activity…").controlSize(.small)
+      }
+      if controller.events.isEmpty && !controller.isReadingEvents && controller.eventsError == nil {
+        ContentUnavailableView("No activity yet", systemImage: "clock",
+          description: Text("App activity will appear here as it happens."))
+      } else {
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(controller.events) { event in
+              ActivityHistoryRow(event: event)
+              Divider()
+            }
+            if controller.hasOlderEvents {
+              Button("Load older activity") { controller.refreshEvents(loadOlder: true) }
+                .disabled(controller.isReadingEvents)
+                .frame(maxWidth: .infinity).padding(.vertical, 12)
+                .accessibilityIdentifier("activity.older")
+            }
+          }
+        }
+      }
+      Spacer(minLength: 0)
+    }
+    .accessibilityIdentifier("activity.history")
+    .task(id: controller.eventRequest) { await controller.watchEvents() }
+  }
+}
+
+private struct ActivityHistoryRow: View {
+  let event: ActivityHistoryEntry
+  @State private var expanded = false
+
+  var body: some View {
+    DisclosureGroup(isExpanded: $expanded) {
+      VStack(alignment: .leading, spacing: 7) {
+        if let message = event.message, !message.isEmpty { Text(message) }
+        if let recovery = event.recovery { detail("Recovery", recoveryText(recovery)) }
+        if let code = event.diagnosticCode { detail("Diagnostic code", code) }
+        if let duration = event.durationMS { detail("Duration", "\(duration) ms") }
+        detail("Time", event.occurredAt.formatted(date: .complete, time: .complete))
+        if !event.eventType.isEmpty { detail("Event", event.eventType) }
+        if let action = event.action { detail("Action", action) }
+      }
+      .font(.caption)
+      .textSelection(.enabled)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.top, 6)
+    } label: {
+      HStack(alignment: .top, spacing: 8) {
+        Image(systemName: outcome.symbol).foregroundStyle(outcome.color)
+          .accessibilityHidden(true).frame(width: 16)
+        VStack(alignment: .leading, spacing: 4) {
+          Text(event.summary.isEmpty ? "Activity recorded" : event.summary)
+            .font(.callout).fixedSize(horizontal: false, vertical: true)
+          HStack(spacing: 5) {
+            Text(outcome.label)
+            Text("·")
+            Text(category)
+            Spacer(minLength: 4)
+            Text(event.occurredAt, format: .relative(presentation: .named, unitsStyle: .wide))
+          }.font(.caption2).foregroundStyle(.secondary)
+        }
+      }
+    }
+    .padding(.vertical, 10)
+    .accessibilityIdentifier("activity.event.\(event.id)")
+  }
+
+  private func detail(_ label: String, _ value: String) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Text(label).foregroundStyle(.secondary)
+      Text(value).fixedSize(horizontal: false, vertical: true)
+    }
+  }
+
+  private var outcome: (label: String, symbol: String, color: Color) {
+    switch event.status {
+    case .started: ("Started", "circle.dotted", .secondary)
+    case .succeeded: ("Succeeded", "checkmark.circle", .green)
+    case .failed: ("Failed", "xmark.circle", .red)
+    case .blocked: ("Blocked", "pause.circle", .orange)
+    case .recovered: ("Recovered", "arrow.trianglehead.clockwise", .green)
+    }
+  }
+
+  private var category: String {
+    switch event.category {
+    case .ssh: "SSH"
+    case .github: "GitHub"
+    case .git: "Git"
+    case .fileTree: "Files"
+    case .remoteHelper: "Remote helper"
+    case .keymap: "Keyboard"
+    case .config: "Configuration"
+    default: event.category.rawValue.capitalized
+    }
+  }
+
+  private func recoveryText(_ recovery: RecoveryKind) -> String {
+    switch recovery {
+    case .retryable: "You can retry this operation."
+    case .needsUserAction: "Action is required to continue."
+    case .degraded: "The operation is running with reduced functionality."
+    case .autoRecovered: "Ibudo recovered automatically."
+    case .fatal: "The operation could not recover."
+    }
+  }
+}

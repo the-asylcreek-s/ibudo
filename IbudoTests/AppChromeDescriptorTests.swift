@@ -52,7 +52,7 @@ final class AppChromeDescriptorTests: XCTestCase {
     XCTAssertEqual(strategies[.git], .terminalLike)
     XCTAssertEqual(strategies[.snippets], .appGlobal)
     XCTAssertEqual(strategies[.ports], .localMachine)
-    XCTAssertEqual(strategies[.activity], .workspace)
+    XCTAssertEqual(strategies[.activity], .appGlobal)
     XCTAssertEqual(strategies[.ssh], .appGlobal)
   }
 
@@ -61,8 +61,37 @@ final class AppChromeDescriptorTests: XCTestCase {
 
     XCTAssertEqual(
       modes.filter(\.closesWhenReselected).map(\.id),
-      [.files, .git, .snippets, .ssh]
+      [.files, .git, .snippets, .ports, .ssh]
     )
+  }
+
+  func testActivityLocalSelectionRendersWhenRuntimeSidebarIsHiddenOrShowsAnotherMode() throws {
+    for runtimeVisible in [false, true] {
+      let runtime = RightSidebarPresentationState(activeMode: .files, isVisible: runtimeVisible)
+      // The heartbeat selects Activity locally without dispatching a runtime sidebar toggle.
+      let presented = try XCTUnwrap(runtime.presentedMode(localMode: .activity, localInspectorPresented: true))
+      XCTAssertEqual(presented, .activity)
+      XCTAssertTrue(runtime.isInspectorPresented(localInspectorPresented: true, localMode: .activity))
+      XCTAssertTrue(runtime.rendersActivityPanel(activeMode: presented, isInspectorPresented: true))
+      XCTAssertFalse(runtime.rendersActivityPanel(activeMode: presented, isInspectorPresented: false))
+      XCTAssertFalse(runtime.rendersActivityPanel(activeMode: .files, isInspectorPresented: true))
+      XCTAssertFalse(runtime.rendersActivityPanel(activeMode: .ports, isInspectorPresented: true))
+    }
+  }
+
+  @MainActor
+  func testSidebarBookkeepingUsesPassiveContextWithoutReadingActionContext() {
+    var activeReads = 0
+    var passiveReads = 0
+    let action = { activeReads += 1; return ActionContextSnapshot() }
+    let passive = { passiveReads += 1; return ActionContextSnapshot(focusedWindowID: "observed") }
+    let window = MainWindowView(currentActionContext: action, sidebarActionContext: passive,
+      onWindowResolved: { _ in })
+    let shell = AppShellView(currentActionContext: action, sidebarActionContext: window.sidebarActionContext)
+    XCTAssertEqual(shell.sidebarActionContext().focusedWindowID, "observed")
+    XCTAssertEqual(shell.sidebarActionContext().focusedWindowID, "observed")
+    XCTAssertEqual(passiveReads, 2)
+    XCTAssertEqual(activeReads, 0)
   }
 
   func testRightSidebarWidthBoundsAreDesktopSized() {

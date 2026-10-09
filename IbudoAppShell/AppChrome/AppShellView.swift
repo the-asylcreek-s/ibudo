@@ -14,6 +14,7 @@ struct AppShellView: View {
   private let dispatchComposerAction: (ActionRequest) -> ActionDispatchResult
   private let recordComposerFocusTrace: ComposerFocusTraceRecorder
   private let leaderKeyIsPending: () -> Bool
+  let sidebarActionContext: () -> ActionContextSnapshot
   private let currentActionContext: () -> ActionContextSnapshot
   private let currentBonsplitSurface: () -> BonsplitWorkspaceTabSurface?
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
@@ -62,6 +63,7 @@ struct AppShellView: View {
   private let confirmSSHImport: SSHImportConfirmation
   private let refreshSnippets: () -> Void
   private let refreshSSHProfiles: () -> Void
+  private let makeDiagnosticsController: () -> ActivityDiagnosticsPanelController
   private let portsPanelController: PortsPanelController
   private let onSidebarPresentationChanged: () -> Void
   private let workspaceTabLeadingInset: CGFloat
@@ -93,6 +95,7 @@ struct AppShellView: View {
       )
     }
     self.recordComposerFocusTrace = { _, _ in }
+    self.sidebarActionContext = { ActionContextSnapshot() }
     self.currentActionContext = { ActionContextSnapshot() }
     self.leaderKeyIsPending = { false }
     self.currentBonsplitSurface = { nil }
@@ -175,6 +178,7 @@ struct AppShellView: View {
     self.confirmSSHImport = { _ in .failure(.confirmationFailed) }
     self.refreshSnippets = {}
     self.refreshSSHProfiles = {}
+    self.makeDiagnosticsController = { ActivityDiagnosticsPanelController() }
     self.portsPanelController = PortsPanelController()
     self.onSidebarPresentationChanged = {}
     self.workspaceTabLeadingInset = AppChromeStyle.windowControlsReservedWidth
@@ -186,6 +190,7 @@ struct AppShellView: View {
 
   init(
     currentActionContext: @escaping () -> ActionContextSnapshot,
+    sidebarActionContext: (() -> ActionContextSnapshot)? = nil,
     leaderKeyIsPending: @escaping () -> Bool = { false },
     composerProjection: @escaping () -> WorkspaceTabComposerProjection? = { nil },
     updateComposerDraft: @escaping (String) -> Void = { _ in },
@@ -314,6 +319,7 @@ struct AppShellView: View {
     refreshSnippets: @escaping () -> Void = {},
     refreshSSHProfiles: @escaping () -> Void = {},
     portsPanelController: PortsPanelController = PortsPanelController(),
+    makeDiagnosticsController: @escaping () -> ActivityDiagnosticsPanelController = { ActivityDiagnosticsPanelController() },
     onSidebarPresentationChanged: @escaping () -> Void = {},
     fileTreePanelViewState: FileTreePanelViewState = FileTreePanelViewState(),
     snippetsPanelState: SnippetsPanelState = SnippetsPanelState(),
@@ -323,6 +329,7 @@ struct AppShellView: View {
     composerFocusRequests: ComposerFocusRequestTracker = ComposerFocusRequestTracker(),
     commandPaletteController: CommandPaletteController? = nil
   ) {
+    self.sidebarActionContext = sidebarActionContext ?? currentActionContext
     self.currentActionContext = currentActionContext
     self.leaderKeyIsPending = leaderKeyIsPending
     self.composerProjection = composerProjection
@@ -367,6 +374,7 @@ struct AppShellView: View {
     self.confirmSSHImport = confirmSSHImport
     self.refreshSnippets = refreshSnippets
     self.refreshSSHProfiles = refreshSSHProfiles
+    self.makeDiagnosticsController = makeDiagnosticsController
     self.portsPanelController = portsPanelController
     self.onSidebarPresentationChanged = onSidebarPresentationChanged
     _fileTreePanelViewState = State(initialValue: fileTreePanelViewState)
@@ -527,6 +535,7 @@ struct AppShellView: View {
       modes: sidebarModes,
       activeMode: presentedSidebarMode,
       sidebarPresentation: rightSidebarState(),
+      isInspectorPresented: isRightSidebarPresented,
       fileTreeModel: FileTreePanelModel(presentation: fileTreePanelPresentation()),
       fileTreeState: $fileTreePanelViewState,
       selectFileTreeEntry: selectFileTreeEntry,
@@ -549,7 +558,8 @@ struct AppShellView: View {
       dispatchSSHAction: dispatchSSHAction,
       dispatchAsyncSSHAction: dispatchAsyncSSHAction,
       refreshSSHProfiles: refreshSSHProfiles,
-      portsPanelController: portsPanelController
+      portsPanelController: portsPanelController,
+      makeDiagnosticsController: makeDiagnosticsController
     )
     .frame(maxHeight: .infinity)
     .background(AppChromeStyle.regionSunkenFill)
@@ -875,15 +885,15 @@ struct AppShellView: View {
   private func syncRightSidebarPresentationForSelectedTab() {
     let isPresented = isRightSidebarPresented
     rightSidebarWasPresented = isPresented
-    rightSidebarOpenedContext = isPresented ? currentActionContext() : nil
+    rightSidebarOpenedContext = isPresented ? sidebarActionContext() : nil
   }
 
   private func recordRightSidebarPresentation(_ isPresented: Bool) {
     if isPresented && !rightSidebarWasPresented {
-      rightSidebarOpenedContext = currentActionContext()
+      rightSidebarOpenedContext = sidebarActionContext()
     } else if !isPresented && rightSidebarWasPresented {
       let openedContext = rightSidebarOpenedContext
-      let currentContext = currentActionContext()
+      let currentContext = sidebarActionContext()
       rightSidebarOpenedContext = nil
       if let openedContext {
         rightSidebarFocusRestorer.restorePaneFocusAfterSidebarClose(

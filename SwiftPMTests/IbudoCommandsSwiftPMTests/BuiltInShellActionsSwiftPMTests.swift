@@ -72,7 +72,7 @@ struct BuiltInShellActionsSwiftPMTests {
     let text = ShellActionContextFormatter.format(
       ActionContextSnapshot(focusedWindowID: "window-1"))
 
-    expectTrue(text.contains("window: window-1"))
+    expectTrue(text.contains("window: present=true"))
     expectLessThan(text.count, 4_000)
   }
 
@@ -85,9 +85,9 @@ struct BuiltInShellActionsSwiftPMTests {
     let text = ShellActionContextFormatter.format(context)
 
     expectTrue(text.contains("workspace:"))
-    expectTrue(text.contains("workspace-1"))
-    expectTrue(text.contains("2"))
-    expectTrue(text.contains("Feature"))
+    expectFalse(text.contains("workspace-1"))
+    expectTrue(text.contains("workspace: present=true"))
+    expectFalse(text.contains("Feature"))
   }
 
   @Test
@@ -105,6 +105,7 @@ struct BuiltInShellActionsSwiftPMTests {
           paneContentID: "pane-1",
           paneKind: .terminal,
           resolvedAt: Date(timeIntervalSince1970: 1),
+          providerStatuses: [.init(kind: .tmux, status: .available)],
           tmux: TmuxTerminalContextProviderSnapshot(
             status: .available,
             activeSessionID: "$1",
@@ -125,14 +126,14 @@ struct BuiltInShellActionsSwiftPMTests {
 
     let text = ShellActionContextFormatter.format(context)
 
-    expectTrue(text.contains("tmux: status=available"))
-    expectTrue(text.contains("active_session=$1"))
-    expectTrue(text.contains("active_window=@2"))
-    expectTrue(text.contains("active_pane=%3"))
-    expectTrue(text.contains("current_command=zsh"))
-    expectTrue(text.contains("pane_pid=4321"))
-    expectTrue(text.contains("diagnostics=tmux_client_identity_unavailable"))
-    expectTrue(text.contains(String(longPath.prefix(TerminalContextProviderDetailLimits.maxStringLength))))
+    expectTrue(text.contains("provider: tmux status=available"))
+    expectFalse(text.contains("active_session=$1"))
+    expectFalse(text.contains("active_window=@2"))
+    expectFalse(text.contains("active_pane=%3"))
+    expectFalse(text.contains("current_command=zsh"))
+    expectFalse(text.contains("pane_pid=4321"))
+    expectFalse(text.contains("diagnostics=tmux_client_identity_unavailable"))
+    expectFalse(text.contains(String(longPath.prefix(TerminalContextProviderDetailLimits.maxStringLength))))
     expectFalse(text.contains(longPath))
   }
 
@@ -149,8 +150,9 @@ struct BuiltInShellActionsSwiftPMTests {
 
     let text = ShellActionContextFormatter.format(context)
 
-    expectTrue(text.contains("repo: root_name=project-secret"))
-    expectTrue(text.contains("branch=feature/tmux"))
+    expectTrue(text.contains("repo: present=true"))
+    expectFalse(text.contains("project-secret"))
+    expectFalse(text.contains("branch=feature/tmux"))
     expectTrue(text.contains("staged=true"))
     expectFalse(text.contains("/Users/asyl/private/client/project-secret"))
     expectFalse(text.contains("/Users/asyl/private/client"))

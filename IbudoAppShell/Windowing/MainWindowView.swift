@@ -16,6 +16,7 @@ private final class MainWindowReference {
 public struct MainWindowView: View {
   private let commandPaletteController: CommandPaletteController?
   private let leaderKeyIsPending: (String?) -> Bool
+  let sidebarActionContext: () -> ActionContextSnapshot
   private let currentActionContext: () -> ActionContextSnapshot
   private let composerProjection: () -> WorkspaceTabComposerProjection?
   private let updateComposerDraft: (String) -> Void
@@ -74,6 +75,7 @@ public struct MainWindowView: View {
   private let confirmSSHImport: SSHImportConfirmation
   private let refreshSnippets: () -> Void
   private let refreshSSHProfiles: () -> Void
+  private let makeDiagnosticsController: () -> ActivityDiagnosticsPanelController
   private let portsPanelController: PortsPanelController
   private let refreshTitlebarTitleVisibility: (NSWindow?) -> Void
   private let onWindowResolved: (NSWindow) -> Void
@@ -84,6 +86,7 @@ public struct MainWindowView: View {
   public init(
     commandPaletteController: CommandPaletteController? = nil,
     currentActionContext: @escaping () -> ActionContextSnapshot = { ActionContextSnapshot() },
+    sidebarActionContext: (() -> ActionContextSnapshot)? = nil,
     leaderKeyIsPending: @escaping (String?) -> Bool = { _ in false },
     composerProjection: @escaping () -> WorkspaceTabComposerProjection? = { nil },
     updateComposerDraft: @escaping (String) -> Void = { _ in },
@@ -217,10 +220,12 @@ public struct MainWindowView: View {
     refreshSnippets: @escaping () -> Void = {},
     refreshSSHProfiles: @escaping () -> Void = {},
     portsPanelController: PortsPanelController = PortsPanelController(),
+    makeDiagnosticsController: @escaping () -> ActivityDiagnosticsPanelController = { ActivityDiagnosticsPanelController() },
     refreshTitlebarTitleVisibility: @escaping (NSWindow?) -> Void = { _ in },
     onWindowResolved: @escaping (NSWindow) -> Void
   ) {
     self.commandPaletteController = commandPaletteController
+    self.sidebarActionContext = sidebarActionContext ?? currentActionContext
     self.currentActionContext = currentActionContext
     self.leaderKeyIsPending = leaderKeyIsPending
     self.composerProjection = composerProjection
@@ -265,6 +270,7 @@ public struct MainWindowView: View {
     self.confirmSSHImport = confirmSSHImport
     self.refreshSnippets = refreshSnippets
     self.refreshSSHProfiles = refreshSSHProfiles
+    self.makeDiagnosticsController = makeDiagnosticsController
     self.portsPanelController = portsPanelController
     self.refreshTitlebarTitleVisibility = refreshTitlebarTitleVisibility
     self.onWindowResolved = onWindowResolved
@@ -278,6 +284,7 @@ public struct MainWindowView: View {
 
         AppShellView(
           currentActionContext: currentActionContext,
+          sidebarActionContext: sidebarActionContext,
           leaderKeyIsPending: {
             leaderKeyIsPending(FocusResponderAdapter.windowID(for: resolvedWindow?.window))
           },
@@ -324,6 +331,7 @@ public struct MainWindowView: View {
           refreshSnippets: refreshSnippets,
           refreshSSHProfiles: refreshSSHProfiles,
           portsPanelController: portsPanelController,
+          makeDiagnosticsController: makeDiagnosticsController,
           onSidebarPresentationChanged: scheduleTitlebarTitleVisibilityRefresh,
           workspaceTabLeadingInset: workspaceTabLeadingInset,
           showsWorkspaceTabStrip: false,
