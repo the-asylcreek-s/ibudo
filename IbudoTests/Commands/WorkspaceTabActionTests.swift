@@ -7,6 +7,54 @@ import XCTest
 
 @MainActor
 final class WorkspaceTabActionTests: XCTestCase {
+  func testActivityActionsShareSidebarStateAndExplicitRevealStaysOpen() throws {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let dispatcher = try workspaceTabDispatcher(store: store)
+    let actions: [(ActionID, PanelModeID, Bool)] = [
+      ("workspace_tab.toggle_files_sidebar", .files, true),
+      ("workspace_tab.toggle_activity_sidebar", .activity, true),
+      ("workspace_tab.toggle_activity_sidebar", .activity, false),
+      ("workspace_tab.toggle_activity_sidebar", .activity, true),
+      ("workspace_tab.show_activity_sidebar", .activity, true),
+      ("workspace_tab.show_activity_sidebar", .activity, true),
+      ("workspace_tab.toggle_files_sidebar", .files, true),
+      ("workspace_tab.show_activity_sidebar", .activity, true),
+    ]
+    for (id, mode, visible) in actions {
+      XCTAssertEqual(dispatcher.dispatch(ActionRequest(id: id), context: ActionContextSnapshot()),
+        .succeeded(ActionDispatchReceipt(actionID: id)))
+      XCTAssertEqual(store.selectedTab?.sidebarState.activeMode, mode)
+      XCTAssertEqual(store.selectedTab?.sidebarState.isVisible, visible)
+    }
+    _ = store.createTab()
+    XCTAssertFalse(try XCTUnwrap(store.selectedTab).sidebarState.isVisible)
+    _ = dispatcher.dispatch(ActionRequest(id: "workspace_tab.toggle_files_sidebar"),
+      context: ActionContextSnapshot())
+    _ = store.selectTab("tab-1")
+    XCTAssertEqual(store.selectedTab?.sidebarState.activeMode, .activity)
+    XCTAssertEqual(store.selectedTab?.sidebarState.isVisible, true)
+  }
+
+  func testActivityRevealUsesCapturedTabAndNotifiesOnlyWhenPresentationChanges() throws {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    var changedTabs: [WorkspaceTabID] = []
+    let registry = try ActionRegistry.builtIns(workspaceTabActions: .storeBacked(
+      store, onSidebarChanged: { tabID, _ in changedTabs.append(tabID) }))
+    let dispatcher = ActionDispatcher(registry: registry)
+    _ = store.createTab()
+    let context = ActionContextSnapshot(
+      workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "Tab 1"))
+    for _ in 0..<2 {
+      XCTAssertEqual(dispatcher.dispatch(ActionRequest(id: "workspace_tab.show_activity_sidebar"),
+        context: context),
+        .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.show_activity_sidebar")))
+    }
+    XCTAssertEqual(store.selectedTabID, "tab-2")
+    XCTAssertEqual(store.selectedTab?.sidebarState.isVisible, false)
+    XCTAssertEqual(store.tabs.first { $0.id == "tab-1" }?.sidebarState.activeMode, .activity)
+    XCTAssertEqual(changedTabs, ["tab-1"])
+  }
+
   func testBuiltInRegistryContainsWorkspaceTabActions() throws {
     let registry = try ActionRegistry.builtIns()
 

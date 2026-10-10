@@ -85,6 +85,15 @@ extension WorkspaceTabActionHandlers {
         storeProviderForContext: storeProviderForContext,
         onSidebarChanged: onSidebarChanged
       ),
+      activitySidebarAvailability: { _, _ in .available },
+      toggleActivitySidebar: activitySidebarHandler(
+        storeProvider, storeProviderForContext: storeProviderForContext,
+        show: false, onSidebarChanged: onSidebarChanged
+      ),
+      showActivitySidebar: activitySidebarHandler(
+        storeProvider, storeProviderForContext: storeProviderForContext,
+        show: true, onSidebarChanged: onSidebarChanged
+      ),
       toggleSSHSidebarAvailability: { _, _ in .available },
       toggleSSHSidebar: toggleSSHSidebarHandler(
         storeProvider,
@@ -354,6 +363,34 @@ extension WorkspaceTabActionHandlers {
         let tabID = context.workspaceTab?.id ?? store.selectedTabID
         let previousSidebarState = store.tabs.first { $0.id == tabID }?.sidebarState
         store.toggleSidebarMode(.git, for: tabID)
+        if store.tabs.first(where: { $0.id == tabID })?.sidebarState != previousSidebarState {
+          onSidebarChanged?(tabID, context)
+        }
+        return succeeded(request.id)
+      }
+    }
+  }
+
+  private static func activitySidebarHandler(
+    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
+    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
+    show: Bool,
+    onSidebarChanged: WorkspaceTabSidebarChangedHandler?
+  ) -> ActionHandler {
+    { request, context, _ in
+      guard Thread.isMainThread else {
+        return offMainThreadFailure(actionID: request.id)
+      }
+      return MainActor.assumeIsolated {
+        let store = resolvedStore(
+          storeProvider, storeProviderForContext: storeProviderForContext, context: context)
+        let tabID = context.workspaceTab?.id ?? store.selectedTabID
+        let previousSidebarState = store.tabs.first { $0.id == tabID }?.sidebarState
+        if show {
+          store.showSidebarMode(.activity, for: tabID)
+        } else {
+          store.toggleSidebarMode(.activity, for: tabID)
+        }
         if store.tabs.first(where: { $0.id == tabID })?.sidebarState != previousSidebarState {
           onSidebarChanged?(tabID, context)
         }

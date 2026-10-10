@@ -56,27 +56,22 @@ final class AppChromeDescriptorTests: XCTestCase {
     XCTAssertEqual(strategies[.ssh], .appGlobal)
   }
 
-  func testOnlyToggleBackedSidebarModesCloseWhenReselected() {
+  func testAllFooterSidebarModesCloseWhenReselected() {
     let modes = RightSidebarModeDescriptor.defaultModes
 
     XCTAssertEqual(
       modes.filter(\.closesWhenReselected).map(\.id),
-      [.files, .git, .snippets, .ports, .ssh]
+      [.files, .git, .snippets, .ports, .activity, .ssh]
     )
   }
 
-  func testActivityLocalSelectionRendersWhenRuntimeSidebarIsHiddenOrShowsAnotherMode() throws {
-    for runtimeVisible in [false, true] {
-      let runtime = RightSidebarPresentationState(activeMode: .files, isVisible: runtimeVisible)
-      // The heartbeat selects Activity locally without dispatching a runtime sidebar toggle.
-      let presented = try XCTUnwrap(runtime.presentedMode(localMode: .activity, localInspectorPresented: true))
-      XCTAssertEqual(presented, .activity)
-      XCTAssertTrue(runtime.isInspectorPresented(localInspectorPresented: true, localMode: .activity))
-      XCTAssertTrue(runtime.rendersActivityPanel(activeMode: presented, isInspectorPresented: true))
-      XCTAssertFalse(runtime.rendersActivityPanel(activeMode: presented, isInspectorPresented: false))
-      XCTAssertFalse(runtime.rendersActivityPanel(activeMode: .files, isInspectorPresented: true))
-      XCTAssertFalse(runtime.rendersActivityPanel(activeMode: .ports, isInspectorPresented: true))
-    }
+  func testActivityRendersOnlyWhenRuntimeSelectsAndShowsIt() {
+    XCTAssertTrue(RightSidebarPresentationState(activeMode: .activity, isVisible: true)
+      .rendersActivityPanel(activeMode: .activity))
+    XCTAssertFalse(RightSidebarPresentationState(activeMode: .activity, isVisible: false)
+      .rendersActivityPanel(activeMode: .activity))
+    XCTAssertFalse(RightSidebarPresentationState(activeMode: .files, isVisible: true)
+      .rendersActivityPanel(activeMode: .activity))
   }
 
   @MainActor
@@ -109,31 +104,23 @@ final class AppChromeDescriptorTests: XCTestCase {
 
     XCTAssertNil(
       modes.statusBarActiveMode(
-        sidebarPresentation: RightSidebarPresentationState(activeMode: .files, isVisible: false),
-        localMode: .files,
-        localInspectorPresented: false
+        sidebarPresentation: RightSidebarPresentationState(activeMode: .files, isVisible: false)
       )?.id
     )
     XCTAssertEqual(
       modes.statusBarActiveMode(
-        sidebarPresentation: RightSidebarPresentationState(activeMode: .files, isVisible: true),
-        localMode: .files,
-        localInspectorPresented: false
+        sidebarPresentation: RightSidebarPresentationState(activeMode: .files, isVisible: true)
       )?.id,
       .files
     )
     XCTAssertNil(
       modes.statusBarActiveMode(
-        sidebarPresentation: RightSidebarPresentationState(activeMode: .files, isVisible: false),
-        localMode: .git,
-        localInspectorPresented: true
+        sidebarPresentation: RightSidebarPresentationState(activeMode: .files, isVisible: false)
       )?.id
     )
     XCTAssertEqual(
       modes.statusBarActiveMode(
-        sidebarPresentation: RightSidebarPresentationState(activeMode: .git, isVisible: true),
-        localMode: .git,
-        localInspectorPresented: true
+        sidebarPresentation: RightSidebarPresentationState(activeMode: .git, isVisible: true)
       )?.id,
       .git
     )

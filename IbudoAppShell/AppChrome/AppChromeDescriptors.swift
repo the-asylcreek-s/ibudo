@@ -39,10 +39,8 @@ struct RightSidebarModeDescriptor: Equatable, Identifiable {
 
   var closesWhenReselected: Bool {
     switch id {
-    case .files, .git, .snippets, .ssh, .ports:
+    case .files, .git, .snippets, .ssh, .ports, .activity:
       true
-    case .activity:
-      false
     }
   }
 
@@ -120,15 +118,9 @@ struct RightSidebarModeDescriptor: Equatable, Identifiable {
 
 extension Collection where Element == RightSidebarModeDescriptor {
   func statusBarActiveMode(
-    sidebarPresentation: RightSidebarPresentationState,
-    localMode: RightSidebarModeID,
-    localInspectorPresented: Bool
+    sidebarPresentation: RightSidebarPresentationState
   ) -> RightSidebarModeDescriptor? {
-    guard
-      let activeModeID = sidebarPresentation.presentedMode(
-        localMode: localMode,
-        localInspectorPresented: localInspectorPresented
-      )
+    guard let activeModeID = sidebarPresentation.presentedMode
     else {
       return nil
     }
