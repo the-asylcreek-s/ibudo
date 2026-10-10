@@ -594,9 +594,16 @@ struct StatusBarView: View {
   let activeMode: RightSidebarModeDescriptor?
   let selectMode: (RightSidebarModeDescriptor) -> Void
   var leaderKeyIsPending: () -> Bool = { false }
+  var imagePasteProgress: () -> ImagePasteProgress = { ImagePasteProgress() }
 
   var body: some View {
     HStack(spacing: 10) {
+      let progress = imagePasteProgress()
+      if progress.isActive {
+        ProgressView().controlSize(.mini)
+        Text("Images: \(progress.running) running, \(progress.queued) queued")
+          .accessibilityIdentifier("status-image-paste-progress")
+      }
       if leaderKeyIsPending() {
         Text("Leader…")
           .foregroundStyle(IbudoTheme.accent)

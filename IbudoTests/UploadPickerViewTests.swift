@@ -1,0 +1,174 @@
+import AppKit
+import IbudoCore
+import SwiftUI
+import XCTest
+
+@testable import IbudoAppShell
+
+@MainActor
+final class UploadPickerViewTests: XCTestCase {
+  func testUploadMoreKeepsScrolledTreeVisibleDuringAndAfterRefresh() async throws {
+    let names =
+      (0..<120).map { "file-\($0)" }
+      + (0..<35).map { ".hidden-\($0)" }
+      + ["build", "dist", "vendor", "target", "node_modules"]
+    let entries = names.map {
+      UploadPickerEntry(path: "/local/" + $0, name: $0, isDirectory: false, size: 12)
+    }
+    let listing = UploadPickerDelayedListing(entries: entries)
+    let model = UploadPickerModel(
+      originWindowID: nil, home: { _, _ in "/remote" },
+      list: { _, endpoint, _ in endpoint == .local ? await listing.list() : [] },
+      transfer: { file, destination, _, _, _, _ in
+        SSHFileUploadResult(
+          outcome: .skipped, basename: file.name, path: destination + "/" + file.name, bytes: 0)
+      })
+    model.source.root = "/local"
+    model.source.filters = FileTreeFilters(showHiddenDotfiles: true, showStaticNoise: true)
+    model.source.children["/local"] = entries
+    model.sessions = [UploadPickerSession(id: PaneContentID("test"), label: "Test")]
+    model.target.endpoint = .remote(PaneContentID("test"))
+    model.target.folder = "/remote"
+    model.target.root = "/remote"
+    model.target.filters = FileTreeFilters(showHiddenDotfiles: true, showStaticNoise: true)
+    model.target.children["/remote"] = entries.map {
+      UploadPickerEntry(
+        path: "/remote/" + $0.name, name: $0.name, isDirectory: false, size: $0.size)
+    }
+    model.selected = [entries[0].path: entries[0]]
+    let host = NSHostingView(rootView: UploadPickerView(model: model))
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 920, height: 620),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderFront(nil)
+    defer { window.close() }
+    try await settle(host)
+    if let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+      host.cacheDisplay(in: host.bounds, to: bitmap)
+      let image = NSImage(cgImage: try XCTUnwrap(bitmap.cgImage), size: host.bounds.size)
+      let attachment = XCTAttachment(image: image)
+      attachment.name = "Copy files full modal"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    let scrolls = descendants(host).compactMap { $0 as? NSScrollView }
+    let scroll = try XCTUnwrap(
+      scrolls.first {
+        host.convert($0.bounds, from: $0).midX < host.bounds.midX
+      })
+    let document = try XCTUnwrap(scroll.documentView)
+    scroll.contentView.scroll(
+      to: NSPoint(x: 0, y: document.frame.height - scroll.contentSize.height - 40))
+    scroll.reflectScrolledClipView(scroll.contentView)
+    try await settle(host)
+    XCTAssertGreaterThan(scroll.contentView.bounds.minY, 1000)
+    let initialHeight = document.frame.height
+    let initialPixels = capture(scroll, name: "before")
+    XCTAssertGreaterThan(initialPixels, 100)
+    model.upload()
+    for _ in 0..<1000 where model.running { await Task.yield() }
+    XCTAssertFalse(model.results.isEmpty)
+    try await settle(host)
+    await listing.delayNext()
+    let reset = Task { await model.uploadMore() }
+    for _ in 0..<1000 {
+      if await listing.waiting { break }
+      await Task.yield()
+    }
+    let waiting = await listing.waiting
+    XCTAssertTrue(waiting)
+    try await settle(host)
+    XCTAssertGreaterThan(capture(scroll, name: "refreshing"), 100)
+    XCTAssertEqual(model.source.children["/local"]?.count, entries.count)
+    XCTAssertGreaterThan(document.frame.height, scroll.contentSize.height)
+    XCTAssertFalse(document.visibleRect.isEmpty)
+    await listing.resume()
+    await reset.value
+    try await settle(host)
+    XCTAssertEqual(model.source.children["/local"]?.count, entries.count)
+    XCTAssertFalse(document.visibleRect.isEmpty)
+    XCTAssertLessThan(scroll.contentView.bounds.minY, document.frame.maxY)
+    XCTAssertEqual(document.frame.height, initialHeight, accuracy: 2)
+    XCTAssertGreaterThan(capture(scroll, name: "after"), initialPixels / 2)
+    model.source.filters = FileTreeFilters()
+    try await settle(host)
+    XCTAssertEqual(model.source.visible("/local").count, 120)
+    XCTAssertGreaterThan(capture(scroll, name: "filtered"), 100)
+    let remoteScroll = try XCTUnwrap(
+      scrolls.first {
+        host.convert($0.bounds, from: $0).midX > host.bounds.midX
+      })
+    let remoteDocument = try XCTUnwrap(remoteScroll.documentView)
+    remoteScroll.contentView.scroll(
+      to: NSPoint(
+        x: 0, y: remoteDocument.frame.height - remoteScroll.contentSize.height - 40))
+    remoteScroll.reflectScrolledClipView(remoteScroll.contentView)
+    try await settle(host)
+    XCTAssertGreaterThan(remoteScroll.contentView.bounds.minY, 1000)
+    model.target.filters = FileTreeFilters()
+    try await settle(host)
+    XCTAssertEqual(model.target.visible("/remote").count, 120)
+    XCTAssertGreaterThan(capture(remoteScroll, name: "remote-filtered"), 100)
+    XCTAssertEqual(
+      host.convert(scroll.bounds, from: scroll).minY,
+      host.convert(remoteScroll.bounds, from: remoteScroll).minY, accuracy: 1)
+    XCTAssertEqual(scroll.bounds.height, remoteScroll.bounds.height, accuracy: 1)
+  }
+
+  private func capture(_ scroll: NSScrollView, name: String) -> Int {
+    print(
+      "Upload viewport \(name): clip=\(scroll.contentView.bounds) document=\(scroll.documentView?.frame ?? .zero) visible=\(scroll.documentView?.visibleRect ?? .zero)"
+    )
+    if let bitmap = scroll.bitmapImageRepForCachingDisplay(in: scroll.bounds) {
+      scroll.cacheDisplay(in: scroll.bounds, to: bitmap)
+      let attachment = XCTAttachment(
+        image: NSImage(cgImage: bitmap.cgImage!, size: scroll.bounds.size))
+      attachment.name = "Upload viewport " + name
+      attachment.lifetime = .keepAlways
+      add(attachment)
+      var visiblePixels = 0
+      for y in stride(from: 0, to: bitmap.pixelsHigh, by: 2) {
+        for x in stride(from: 0, to: bitmap.pixelsWide, by: 2) {
+          if let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
+            color.alphaComponent > 0.5,
+            max(color.redComponent, color.greenComponent, color.blueComponent) > 0.4
+          {
+            visiblePixels += 1
+          }
+        }
+      }
+      return visiblePixels
+    }
+    XCTFail("Could not capture the picker viewport")
+    return 0
+  }
+
+  private func descendants(_ view: NSView) -> [NSView] {
+    view.subviews.flatMap { [$0] + descendants($0) }
+  }
+  private func settle(_ host: NSView) async throws {
+    try await Task.sleep(for: .milliseconds(150))
+    host.layoutSubtreeIfNeeded()
+    host.displayIfNeeded()
+  }
+}
+
+private actor UploadPickerDelayedListing {
+  let entries: [UploadPickerEntry]
+  var delayed = false
+  var continuation: CheckedContinuation<Void, Never>?
+  var waiting: Bool { continuation != nil }
+  init(entries: [UploadPickerEntry]) { self.entries = entries }
+  func delayNext() { delayed = true }
+  func list() async -> [UploadPickerEntry] {
+    if delayed { await withCheckedContinuation { continuation = $0 } }
+    return entries
+  }
+  func resume() {
+    delayed = false
+    continuation?.resume()
+    continuation = nil
+  }
+}

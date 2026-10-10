@@ -187,6 +187,22 @@ extension CommandRoutingLaunchBootstrap {
           return .succeeded(ActionDispatchReceipt(actionID: request.id))
         }
       },
+      uploadFilesAvailability: { _, _ in
+        guard Thread.isMainThread else { return .unavailable(uploadFilesUnavailable) }
+        return MainActor.assumeIsolated {
+          terminal.registryAssembly.registry.uploadSessionOptions().isEmpty
+            ? .unavailable(uploadFilesUnavailable) : .available
+        }
+      },
+      uploadFiles: { request, context, _ in
+        guard Thread.isMainThread else { return .unavailable(uploadFilesUnavailable) }
+        return MainActor.assumeIsolated {
+          guard foundation.runtimeReference.runtime?.openUploadPicker(
+            context: context, request: request) == true
+          else { return .unavailable(uploadFilesUnavailable) }
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        }
+      },
       profileActions: profileActions,
       secretInsertionActions: secretInsertionActions,
       createPaneIdentity: { identity, context in
@@ -211,6 +227,11 @@ extension CommandRoutingLaunchBootstrap {
       }
     )
   }
+
+  private nonisolated static let uploadFilesUnavailable = ActionUnavailable(
+    reason: "Connect to a managed SSH session to copy files.",
+    diagnosticCode: "ssh_upload_requires_managed_session"
+  )
 
   private nonisolated static let remoteHelperRetryUnavailable = ActionUnavailable(
     reason: "Select an SSH pane whose remote helper needs retrying.",

@@ -20,6 +20,9 @@ struct ActivityHistoryView: View {
           Button("Retry") { controller.refreshEvents() }
         }.accessibilityIdentifier("activity.error")
       }
+      if let message = controller.historyMessage {
+        Text(message).font(.caption).accessibilityIdentifier("activity.feedback")
+      }
       if controller.isReadingEvents {
         ProgressView("Reading activity…").controlSize(.small)
       }
@@ -27,19 +30,28 @@ struct ActivityHistoryView: View {
         ContentUnavailableView("No activity yet", systemImage: "clock",
           description: Text("App activity will appear here as it happens."))
       } else {
-        ScrollView {
-          LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(controller.events) { event in
-              ActivityHistoryRow(event: event)
-              Divider()
-            }
-            if controller.hasOlderEvents {
-              Button("Load older activity") { controller.refreshEvents(loadOlder: true) }
-                .disabled(controller.isReadingEvents)
-                .frame(maxWidth: .infinity).padding(.vertical, 12)
-                .accessibilityIdentifier("activity.older")
+        ScrollViewReader { proxy in
+          ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+              ForEach(controller.events) { event in
+                ActivityHistoryRow(event: event, expanded: Binding(
+                  get: { controller.expandedEventIDs.contains(event.id) },
+                  set: { controller.setEventExpanded($0, id: event.id) }
+                ), copyRemotePath: { controller.copyRetainedRemotePath(eventID: event.id) })
+                  .id(event.id)
+                Divider()
+              }
+              if controller.hasOlderEvents {
+                Button("Load older activity") { controller.refreshEvents(loadOlder: true) }
+                  .disabled(controller.isReadingEvents)
+                  .frame(maxWidth: .infinity).padding(.vertical, 12)
+                  .accessibilityIdentifier("activity.older")
+              }
             }
           }
+          .onChange(of: controller.events) { _, _ in scrollToRevealedEvent(proxy) }
+          .onChange(of: controller.revealRequest) { _, _ in scrollToRevealedEvent(proxy) }
+          .onAppear { scrollToRevealedEvent(proxy) }
         }
       }
       Spacer(minLength: 0)
@@ -47,16 +59,27 @@ struct ActivityHistoryView: View {
     .accessibilityIdentifier("activity.history")
     .task(id: controller.eventRequest) { await controller.watchEvents() }
   }
+
+  private func scrollToRevealedEvent(_ proxy: ScrollViewProxy) {
+    guard let id = controller.consumeRevealScrollTarget() else { return }
+    proxy.scrollTo(id, anchor: .top)
+  }
 }
 
 private struct ActivityHistoryRow: View {
   let event: ActivityHistoryEntry
-  @State private var expanded = false
+  @Binding var expanded: Bool
+  let copyRemotePath: () -> Void
 
   var body: some View {
     DisclosureGroup(isExpanded: $expanded) {
       VStack(alignment: .leading, spacing: 7) {
         if let message = event.message, !message.isEmpty { Text(message) }
+        if let path = event.retainedRemotePath {
+          detail(event.eventType == "ssh.file_upload" ? "Copied file path" : "Uploaded image path", path)
+          Button(event.retainedPathIsLocal ? "Copy local path" : "Copy remote path", systemImage: "doc.on.doc", action: copyRemotePath)
+            .accessibilityIdentifier("activity.copy-remote-path.\(event.id)")
+        }
         if let recovery = event.recovery { detail("Recovery", recoveryText(recovery)) }
         if let code = event.diagnosticCode { detail("Diagnostic code", code) }
         if let duration = event.durationMS { detail("Duration", "\(duration) ms") }

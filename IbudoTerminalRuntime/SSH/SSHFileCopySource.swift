@@ -1,0 +1,98 @@
+import Darwin
+import Foundation
+import IbudoCore
+
+public struct SSHRemoteCopyFile: Sendable {
+  public let path: String
+  public let size: Int64
+  public let revision: String
+  public let session: SSHCapturedUploadSession
+  public var basename: String { (path as NSString).lastPathComponent }
+}
+
+public enum SSHFileCopySource: Sendable {
+  case local(SSHLocalUploadFile)
+  case remote(SSHRemoteCopyFile)
+
+  public var basename: String {
+    switch self {
+    case .local(let file): file.basename
+    case .remote(let file): file.basename
+    }
+  }
+  public var size: Int64 {
+    switch self {
+    case .local(let file): file.size
+    case .remote(let file): file.size
+    }
+  }
+}
+
+public enum SSHFileCopyDestination: Sendable {
+  case local(SSHLocalCopyFolder)
+  case remote(path: String, session: SSHCapturedUploadSession)
+}
+
+/// Readers retain metadata and request at most one bounded chunk at a time.
+struct SSHFileCopyReader: Sendable {
+  let basename: String
+  let size: Int64
+  let validate: @Sendable () async throws -> Void
+  let readChunk: @Sendable (Int64, Int) async throws -> Data
+
+  func read(offset: Int64, maxBytes: Int) async throws -> Data {
+    guard offset >= 0, offset <= size, maxBytes > 0,
+      maxBytes <= SSHFileUploadTransfer.chunkSize
+    else { throw SSHFileUploadError.protocolFailure }
+    let count = min(maxBytes, Int(clamping: size - offset))
+    let bytes = try await readChunk(offset, max(1, count))
+    guard bytes.count == count else { throw SSHFileUploadError.sourceChanged }
+    return bytes
+  }
+
+  static func local(_ file: SSHLocalUploadFile) -> Self {
+    Self(
+      basename: file.basename, size: file.size,
+      validate: {
+        let descriptor = try file.openValidated()
+        close(descriptor)
+      },
+      readChunk: { offset, count in
+        let descriptor = try file.openValidated()
+        defer { close(descriptor) }
+        var bytes = [UInt8](repeating: 0, count: count)
+        var received = 0
+        while received < count {
+          let result = bytes.withUnsafeMutableBytes {
+            pread(descriptor, $0.baseAddress!.advanced(by: received), count - received,
+                  offset + Int64(received))
+          }
+          if result < 0, errno == EINTR { continue }
+          guard result > 0 else { throw SSHFileUploadError.sourceChanged }
+          received += result
+        }
+        try file.validate(descriptor)
+        return Data(bytes)
+      })
+  }
+}
+
+// Keep filesystem and transport details out of persisted copy errors.
+extension SSHFileCopySource {
+  static func normalizedError(_ error: Error) -> SSHFileUploadError {
+    if let error = error as? SSHFileUploadError { return error }
+    switch SSHRemoteFilesContextValidation.error(error) {
+    case .cancelled: return .cancelled
+    case .deadline: return .idleTimeout
+    case .staleContext: return .staleSession
+    case .unavailable, .helperFailure: return .helperUnavailable
+    case .protocolFailure: return .protocolFailure
+    case .readFailure(let failure):
+      switch failure {
+      case .fileChanged: return .sourceChanged
+      case .isDirectory, .invalidPath: return .sourceNotRegular
+      default: return .sourceUnavailable
+      }
+    }
+  }
+}

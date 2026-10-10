@@ -11,6 +11,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
   public private(set) var isRefreshing: Bool
   public private(set) var compactFailure: FileTreePanelCompactFailure?
   public private(set) var remoteHelperRetryAvailable = false
+  public private(set) var uploadProfileID: UUID?
 
   public init(
     state: FileTreePanelState = FileTreePanelState(
@@ -57,6 +58,16 @@ public struct FileTreePanelModel: Equatable, Sendable {
     self.isRefreshing = presentation.isRefreshing
     self.compactFailure = presentation.compactFailure
     self.remoteHelperRetryAvailable = presentation.remoteHelperRetryAvailable
+    self.uploadProfileID = presentation.uploadProfileID
+  }
+
+  public var uploadRequest: ActionRequest? {
+    guard let root = state.rootContext, root.isRemote, let uploadProfileID else { return nil }
+    return ActionRequest(id: "ssh.upload_files", payload: [
+      "pane_id": .string(root.sourcePaneContentID.rawValue),
+      "profile_id": .string(uploadProfileID.uuidString),
+      "destination": .string(root.rootPath),
+    ])
   }
 
   public var remoteRecoveryRequest: ActionRequest? {

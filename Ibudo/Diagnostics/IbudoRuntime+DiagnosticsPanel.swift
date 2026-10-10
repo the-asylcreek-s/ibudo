@@ -12,8 +12,8 @@ extension IbudoRuntime {
       recordOpen: { owner.recordOpen() },
       recordRefresh: { owner.recordRefresh(snapshot: $0, durationMilliseconds: $1) },
       recordCopy: { owner.recordCopy(succeeded: $0, durationMilliseconds: $1) },
-      observeEvents: { [activityEventStore] limit, receive in
-        for try await records in activityEventStore.observeHistory(limit: limit) {
+      observeEvents: { [activityEventStore] limit, revealID, receive in
+        for try await records in activityEventStore.observeHistory(limit: limit, includingEventID: revealID) {
           try Task.checkCancellation()
           receive(records.map(ActivityHistoryEntry.init(record:)))
         }

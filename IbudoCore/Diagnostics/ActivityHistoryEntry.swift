@@ -11,6 +11,8 @@ public struct ActivityHistoryEntry: Identifiable, Equatable, Sendable {
   public let diagnosticCode: String?
   public let recovery: RecoveryKind?
   public let durationMS: Int?
+  public let retainedRemotePath: String?
+  public let retainedPathIsLocal: Bool
   public let eventType: String
   public let action: String?
 
@@ -29,6 +31,18 @@ public struct ActivityHistoryEntry: Identifiable, Equatable, Sendable {
     diagnosticCode = draft.diagnosticCode.map { text($0, limit: 160) }
     recovery = draft.recovery
     durationMS = draft.durationMS.map { max(0, $0) }
+    // Only the acknowledged generated upload path is an actionable Copy target.
+    if case .string(let path) = draft.metadata["image_paste_remote_path"],
+      path.utf8.count < 256,
+      path.range(of: #"\A/tmp/ibudo-paste-[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{10}/image\.png\z"#,
+        options: .regularExpression) != nil
+    {
+      retainedRemotePath = path
+    } else {
+      retainedRemotePath = UploadedFileRetainedPath.path(in: draft)
+    }
+    retainedPathIsLocal = draft.eventType == "ssh.file_upload"
+      && draft.metadata["upload_destination_kind"] == .string("local")
     eventType = text(draft.eventType, limit: 160)
     action = draft.actionID.map { text($0.rawValue, limit: 160) }
   }

@@ -311,7 +311,8 @@ extension CommandRoutingLaunchBootstrap {
           }
         },
         transfersFocusAfterSuccessfulDispatch: { request in
-          request.id.rawValue == GitBranchActionID.openRenameCurrentBranchModal.rawValue
+          request.id.rawValue == "ssh.upload_files"
+            || request.id.rawValue == GitBranchActionID.openRenameCurrentBranchModal.rawValue
             || request.id.rawValue
               == GitBranchActionID.openCheckoutRemoteBranchModal.rawValue
         },

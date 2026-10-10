@@ -15,9 +15,14 @@ public final class ActivityDiagnosticsPanelController {
   public private(set) var hasOlderEvents = false
   public private(set) var eventLimit = 100
   public private(set) var eventRequest = 0
+  public private(set) var revealedEventID: String?
+  public private(set) var revealRequest = 0
+  public private(set) var expandedEventIDs: Set<String> = []
+  public private(set) var historyMessage: String?
   public var showsDiagnostics = false
-  private let observeEvents: @MainActor (Int, @escaping @MainActor ([ActivityHistoryEntry]) -> Void) async throws -> Void
+  private let observeEvents: @MainActor (Int, String?, @escaping @MainActor ([ActivityHistoryEntry]) -> Void) async throws -> Void
   private let recordEvents: @MainActor (String, Bool, Int, Int) -> Void
+  private var scrolledRevealRequest: Int?
   private var eventRevision = 0
   private var revision = 0
   private let read: @MainActor () async throws -> ActivityDiagnosticsSnapshot
@@ -32,7 +37,7 @@ public final class ActivityDiagnosticsPanelController {
     recordOpen: @escaping @MainActor () -> Void = {},
     recordRefresh: @escaping @MainActor (ActivityDiagnosticsSnapshot, Int) -> Void = { _, _ in },
     recordCopy: @escaping @MainActor (Bool, Int) -> Void = { _, _ in },
-    observeEvents: @escaping @MainActor (Int, @escaping @MainActor ([ActivityHistoryEntry]) -> Void) async throws -> Void = { _, receive in receive([]) },
+    observeEvents: @escaping @MainActor (Int, String?, @escaping @MainActor ([ActivityHistoryEntry]) -> Void) async throws -> Void = { _, _, receive in receive([]) },
     recordEvents: @escaping @MainActor (String, Bool, Int, Int) -> Void = { _, _, _, _ in }
   ) {
     self.observeEvents = observeEvents
@@ -51,6 +56,37 @@ public final class ActivityDiagnosticsPanelController {
     recordEvents("open", true, 0, 0)
   }
 
+  public func revealEvent(id: String) {
+    eventRevision += 1
+    revealedEventID = id
+    expandedEventIDs.insert(id)
+    showsDiagnostics = false
+    historyMessage = nil
+    revealRequest += 1
+    eventRequest += 1
+    recordEvents("reveal", true, 0, 0)
+  }
+
+  public func consumeRevealScrollTarget() -> String? {
+    guard scrolledRevealRequest != revealRequest,
+      let id = revealedEventID, events.contains(where: { $0.id == id })
+    else { return nil }
+    scrolledRevealRequest = revealRequest
+    return id
+  }
+
+  public func setEventExpanded(_ expanded: Bool, id: String) {
+    if expanded { expandedEventIDs.insert(id) } else { expandedEventIDs.remove(id) }
+  }
+
+  public func copyRetainedRemotePath(eventID: String) {
+    guard let path = events.first(where: { $0.id == eventID })?.retainedRemotePath else { return }
+    let started = Date()
+    let succeeded = copy(path)
+    historyMessage = succeeded ? "Remote path copied." : "Could not copy remote path. Try again."
+    recordEvents("copy_remote_path", succeeded, 1, Self.elapsed(started))
+  }
+
   public func navigate(toDiagnostics: Bool) {
     showsDiagnostics = toDiagnostics
     recordEvents(toDiagnostics ? "diagnostics" : "history", true, events.count, 0)
@@ -67,14 +103,22 @@ public final class ActivityDiagnosticsPanelController {
     let request = eventRevision
     let started = Date()
     let limit = eventLimit
+    let revealID = revealedEventID
     isReadingEvents = true
     eventsError = nil
     var received = false
     defer { if eventRevision == request { isReadingEvents = false } }
     do {
-      try await observeEvents(limit + 1) { [weak self] entries in
+      try await observeEvents(limit + 1, revealID) { [weak self] entries in
         guard let self, self.eventRevision == request, !Task.isCancelled else { return }
         self.events = Array(entries.prefix(limit))
+        if let revealID {
+          if let revealed = entries.first(where: { $0.id == revealID }) {
+            if !self.events.contains(where: { $0.id == revealID }) { self.events.append(revealed) }
+          } else {
+            self.historyMessage = "This activity event is no longer available."
+          }
+        }
         self.hasOlderEvents = entries.count > limit
         self.isReadingEvents = false
         self.eventsError = nil

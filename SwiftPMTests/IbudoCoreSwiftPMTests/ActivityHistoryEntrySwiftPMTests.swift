@@ -31,4 +31,49 @@ struct ActivityHistoryEntrySwiftPMTests {
     #expect(event.status == .recovered)
     #expect(event.recovery == .autoRecovered)
   }
+
+  @Test func onlyValidatedUploadMetadataBecomesAnExactCopyTarget() {
+    let path = "/tmp/ibudo-paste-20261009-120000-AbCd012345/image.png"
+    func entry(_ value: String) -> ActivityHistoryEntry {
+      ActivityHistoryEntry(record: .init(draft: .init(category: .ssh,
+        eventType: "ssh.image_paste.failed", severity: .error, status: .failed,
+        summary: "Image paste failed", message: "Truncated or redacted display text",
+        metadata: ["image_paste_remote_path": .string(value)])))
+    }
+    #expect(entry(path).retainedRemotePath == path)
+    for invalid in [path + "\n", path + "; command", "/tmp/image.png", "token=private", String(repeating: "x", count: 300)] {
+      #expect(entry(invalid).retainedRemotePath == nil)
+    }
+  }
+
+  @Test func retainedCopyPathsPreserveLegacyRowsAndDestinationKind() {
+    let path = "/destination/notes with spaces.txt"
+    for isLocal: Bool? in [nil, true, false] {
+      var metadata = UploadedFileRetainedPath.metadata(path: path, destinationIsLocal: isLocal)
+      metadata["upload_outcome"] = .string("uploaded")
+      func entry() -> ActivityHistoryEntry {
+        ActivityHistoryEntry(record: .init(draft: .init(category: .ssh,
+          eventType: "ssh.file_upload", severity: .info, status: .succeeded,
+          summary: "File copied", metadata: metadata)))
+      }
+      #expect(entry().retainedRemotePath == path)
+      #expect(entry().retainedPathIsLocal == (isLocal == true))
+      let key = isLocal == nil ? "upload_remote_path" : "upload_path"
+      metadata[key] = .string("/destination/changed.txt")
+      #expect(entry().retainedRemotePath == nil)
+      metadata[key] = .string(path)
+      metadata["upload_outcome"] = .string("unconfirmed")
+      #expect(entry().retainedRemotePath == nil)
+    }
+  }
+
+  @Test func localDestinationNeverUsesLegacyRemotePath() {
+    var metadata = UploadedFileRetainedPath.metadata(path: "/remote/notes.txt")
+    metadata["upload_outcome"] = .string("uploaded")
+    metadata["upload_destination_kind"] = .string("local")
+    let draft = ActivityEventDraft(category: .ssh, eventType: "ssh.file_upload", severity: .info,
+      status: .succeeded, summary: "File copied", metadata: metadata)
+    #expect(UploadedFileRetainedPath.path(in: draft) == nil)
+  }
+
 }

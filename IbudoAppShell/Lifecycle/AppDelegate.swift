@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+  private let imagePasteNotifications: ImagePasteNotificationService?
   private let recorder: AppLifecycleRecording
   private let shouldActivateApplication: () -> Bool
   private let activateApplication: () -> Void
@@ -25,12 +26,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
       NSApp.reply(toApplicationShouldTerminate: $0)
     }
   ) {
+    self.imagePasteNotifications = shouldActivateApplication() ? .shared : nil
     self.recorder = recorder
     self.shouldActivateApplication = shouldActivateApplication
     self.activateApplication = activateApplication
     self.configureMainMenu = configureMainMenu
     self.replyToApplicationShouldTerminate = replyToApplicationShouldTerminate
     super.init()
+    imagePasteNotifications?.install()
   }
 
   public func applicationDidFinishLaunching(_ notification: Notification) {

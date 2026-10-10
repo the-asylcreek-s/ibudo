@@ -1,0 +1,344 @@
+import AppKit
+import IbudoCore
+import SwiftUI
+
+public struct UploadPickerView: View {
+  @Bindable private var model: UploadPickerModel
+  @State private var showSelection = false
+  public init(model: UploadPickerModel) { self.model = model }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack {
+        Text("Copy files").font(IbudoTheme.swiftUIFont(size: 18, weight: .semibold))
+        Spacer()
+        Text(model.direction).foregroundStyle(.secondary)
+      }
+      HStack(alignment: .top, spacing: 0) {
+        sourcePane.frame(maxWidth: .infinity)
+        Divider().padding(.horizontal, 12)
+        destinationPane.frame(maxWidth: .infinity)
+      }.frame(maxHeight: .infinity)
+      Divider()
+      if model.localOnly {
+        Text("Choose an SSH session on either side to copy files.").foregroundStyle(.secondary)
+      }
+      if model.running {
+        HStack {
+          ProgressView().controlSize(.small)
+          Text(
+            model.cancelling
+              ? "Cancelling…"
+              : (model.finalizing ? "Finalizing \(model.currentName)…" : model.currentName))
+          Spacer()
+          Text(
+            "\(model.completedCount)/\(model.batchCount) · \(size(model.transferred)) / \(size(model.batchBytes))"
+          )
+        }
+        ProgressView(value: Double(model.transferred), total: Double(max(1, model.batchBytes)))
+      }
+      if !model.results.isEmpty {
+        results
+      }
+      HStack {
+        Text(model.target.folder.isEmpty ? "Choose a destination" : "To: \(model.target.folder)")
+          .lineLimit(2).textSelection(.enabled).foregroundStyle(.secondary)
+        Spacer()
+        if model.running {
+          Button("Cancel", action: model.cancel).disabled(model.cancelling)
+        } else if model.results.isEmpty {
+          Button("Cancel", action: model.close).keyboardShortcut(.cancelAction)
+          Button("Copy", action: model.upload).disabled(!model.canUpload).keyboardShortcut(
+            .defaultAction)
+        } else {
+          if !model.retryable.isEmpty {
+            Button("Retry failed", action: model.retryFailed)
+          }
+          Button("Copy more") {
+            showSelection = false
+            Task { await model.uploadMore() }
+          }
+          Button("Done", action: model.close).keyboardShortcut(.defaultAction)
+        }
+      }
+    }
+    .disabled(model.resetting)
+    .padding(18).frame(minWidth: 860, minHeight: 560)
+    .font(IbudoTheme.swiftUIFont(size: 12))
+    .foregroundStyle(IbudoTheme.foreground).tint(IbudoTheme.accent)
+    .background(IbudoTheme.background).preferredColorScheme(.dark)
+    .task {
+      model.source.load(model.source.root)
+      if model.target.endpoint == .local { model.target.load(model.target.root) }
+    }
+  }
+
+  private var sourcePane: some View {
+    @Bindable var source = model.source
+    return VStack(alignment: .leading, spacing: 8) {
+      browserControls(model.source, isSource: true)
+      filterButtons($source.filters)
+      ScrollView {
+        VStack(alignment: .leading, spacing: 1) {
+          if let error = model.source.error {
+            Text(error).foregroundStyle(.orange)
+            Button("Retry") { model.chooseSource(model.source.endpoint) }
+          } else {
+            sourceRows(model.source.root, depth: 0)
+          }
+        }
+      }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(IbudoTheme.foreground.opacity(0.025))
+      selectionSummary.frame(height: 28)
+    }.disabled(model.running || !model.results.isEmpty)
+  }
+
+  private var destinationPane: some View {
+    @Bindable var target = model.target
+    return VStack(alignment: .leading, spacing: 8) {
+      browserControls(model.target, isSource: false)
+      filterButtons($target.filters)
+      ScrollView {
+        VStack(alignment: .leading, spacing: 1) {
+          if let error = model.target.error {
+            Text(error).foregroundStyle(.orange)
+            Button("Retry") { model.chooseDestination(model.target.endpoint) }
+          } else {
+            destinationRows(model.target.root, depth: 0)
+          }
+        }
+      }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(IbudoTheme.foreground.opacity(0.025))
+      Picker("If file exists", selection: $model.collisionPolicy) {
+        Text("Keep both").tag(SSHFileUploadCollisionPolicy.keepBoth)
+        Text("Replace").tag(SSHFileUploadCollisionPolicy.replace)
+        Text("Skip").tag(SSHFileUploadCollisionPolicy.skip)
+      }.frame(height: 28)
+    }.disabled(model.running || !model.results.isEmpty)
+  }
+
+  private func browserControls(_ browser: UploadPickerBrowser, isSource: Bool) -> some View {
+    @Bindable var browser = browser
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Text(isSource ? "SOURCE:" : "DESTINATION:").foregroundStyle(.secondary).fixedSize()
+        Picker(
+          isSource ? "Source" : "Destination",
+          selection: Binding(
+            get: { browser.endpoint },
+            set: { endpoint in
+              if isSource {
+                model.chooseSource(endpoint)
+              } else {
+                model.chooseDestination(endpoint)
+              }
+            }
+          )
+        ) {
+          Text("This Mac").tag(UploadPickerEndpoint.local)
+          ForEach(model.sessions) { session in
+            Text(session.label).tag(UploadPickerEndpoint.remote(session.id))
+          }
+        }.labelsHidden()
+      }.frame(height: 28)
+      HStack {
+        Button {
+          browser.choose(browser.endpoint)
+        } label: {
+          Image(systemName: "house")
+        }
+        .help("Home")
+        Button {
+          browser.navigate(parent(browser.root))
+        } label: {
+          Image(systemName: "arrow.up")
+        }
+        .help("Parent folder")
+        TextField(isSource ? "Source folder" : "Destination folder", text: $browser.root)
+          .onSubmit { browser.navigate(browser.root) }
+      }.disabled(browser.error != nil)
+    }
+  }
+
+  private var selectionSummary: some View {
+    HStack {
+      Button("\(model.selected.count) selected · \(size(model.selectedBytes))") {
+        showSelection.toggle()
+      }
+      .popover(isPresented: $showSelection) {
+        ScrollView {
+          VStack(alignment: .leading) {
+            ForEach(model.selected.values.sorted { $0.path < $1.path }) { file in
+              HStack {
+                Text(file.path).textSelection(.enabled)
+                Button("Remove") { model.selected[file.path] = nil }
+              }
+            }
+          }.padding()
+        }.frame(width: 550, height: 240)
+      }
+      Spacer()
+
+    }
+  }
+
+  private func sourceRows(_ path: String, depth: Int) -> AnyView {
+    AnyView(
+      VStack(alignment: .leading, spacing: 1) {
+        if let error = model.source.errors[path] {
+          Text(error).foregroundStyle(.orange)
+          Button("Retry folder") { model.source.load(path) }
+        } else if let children = model.source.children[path] {
+          let entries = model.source.visible(path)
+          ForEach(entries) { entry in
+            Button {
+              if entry.isDirectory {
+                model.source.expand(entry.path)
+              } else {
+                model.select(
+                  entry, visible: model.source.flattened(model.source.root),
+                  event: NSApp.currentEvent)
+              }
+            } label: {
+              HStack(spacing: 6) {
+                Image(
+                  systemName: entry.isDirectory
+                    ? (model.source.expanded.contains(entry.path)
+                      ? "chevron.down" : "chevron.right")
+                    : "doc"
+                )
+                .frame(width: 14)
+                Text(entry.name).lineLimit(1)
+                Spacer(minLength: 4)
+                if !entry.isDirectory { Text(size(entry.size)).foregroundStyle(.secondary) }
+              }
+              .padding(.leading, CGFloat(depth * 14 + 6)).padding(.trailing, 6).frame(height: 26)
+              .background(
+                model.selected[entry.path] == nil ? Color.clear : IbudoTheme.accent.opacity(0.3)
+              )
+              .contentShape(Rectangle())
+            }.buttonStyle(.plain)
+              .accessibilityAddTraits(model.selected[entry.path] == nil ? [] : .isSelected)
+            if entry.isDirectory && model.source.expanded.contains(entry.path) {
+              sourceRows(entry.path, depth: depth + 1)
+            }
+          }
+          if entries.isEmpty {
+            Text(children.isEmpty ? "Empty folder" : "No files match these filters")
+              .foregroundStyle(.secondary).padding(6)
+          }
+        } else {
+          ProgressView().controlSize(.small)
+        }
+      })
+  }
+
+  private func destinationRows(_ path: String, depth: Int) -> AnyView {
+    AnyView(
+      VStack(alignment: .leading, spacing: 1) {
+        if let error = model.target.errors[path] {
+          Text(error).foregroundStyle(.orange)
+          Button("Retry folder") { model.target.navigate(path) }
+        } else if let children = model.target.children[path] {
+          let entries = model.target.visible(path)
+          ForEach(entries) { entry in
+            if entry.isDirectory {
+              Button {
+                model.target.expand(entry.path)
+              } label: {
+                HStack(spacing: 6) {
+                  Image(
+                    systemName: model.target.expanded.contains(entry.path)
+                      ? "chevron.down" : "chevron.right"
+                  ).frame(width: 14)
+                  Image(systemName: "folder")
+                  Text(entry.name).lineLimit(1)
+                  Spacer()
+                }.padding(.leading, CGFloat(depth * 14 + 6)).frame(height: 26)
+                  .background(
+                    model.target.folder == entry.path ? IbudoTheme.accent.opacity(0.3) : .clear)
+              }.buttonStyle(.plain)
+              if model.target.expanded.contains(entry.path) {
+                destinationRows(entry.path, depth: depth + 1)
+              }
+            } else {
+              HStack(spacing: 6) {
+                Image(systemName: "doc").frame(width: 14)
+                Text(entry.name).lineLimit(1)
+                Spacer(minLength: 4)
+                Text(size(entry.size)).foregroundStyle(.secondary)
+              }.padding(.leading, CGFloat(depth * 14 + 6)).padding(.trailing, 6)
+                .frame(height: 26).foregroundStyle(.secondary)
+            }
+          }
+          if entries.isEmpty {
+            Text(children.isEmpty ? "Empty folder" : "No files match these filters")
+              .foregroundStyle(.secondary).padding(6)
+          }
+        } else if !path.isEmpty {
+          ProgressView().controlSize(.small)
+        }
+      })
+  }
+
+  private var results: some View {
+    let uploaded = model.results.filter { $0.result?.outcome == .uploaded }.count
+    let skipped = model.results.filter { $0.result?.outcome == .skipped }.count
+    let failures = model.results.filter { $0.error != nil }
+    let cancelled = failures.filter { $0.error == .cancelled }.count
+    return VStack(alignment: .leading, spacing: 6) {
+      Text(
+        "\(uploaded) copied · \(skipped) skipped · \(failures.count - cancelled) failed · \(cancelled) cancelled"
+      )
+      .foregroundStyle(.secondary)
+      if !failures.isEmpty {
+        ScrollViewReader { proxy in
+          ScrollView {
+            LazyVStack(alignment: .leading, spacing: 5) {
+              ForEach(failures) { result in
+                HStack(alignment: .top) {
+                  Text(result.source.name).lineLimit(1).frame(maxWidth: 220, alignment: .leading)
+                  Text(result.error?.uploadPickerMessage ?? "Copy failed")
+                    .foregroundStyle(.orange).textSelection(.enabled)
+                  Spacer(minLength: 0)
+                }.id(result.attemptID).padding(3)
+                  .background(
+                    model.revealedAttemptID == result.attemptID
+                      ? IbudoTheme.accent.opacity(0.25) : .clear)
+              }
+            }
+          }.frame(maxHeight: 110)
+            .onChange(of: model.revealedAttemptID, initial: true) { _, id in
+              if let id { proxy.scrollTo(id, anchor: .center) }
+            }
+        }
+      }
+    }
+  }
+  private func filterButtons(_ filters: Binding<FileTreeFilters>) -> some View {
+    HStack(spacing: 6) {
+      FileTreePanelFilterButton(
+        title: "Dot", isActive: filters.wrappedValue.showHiddenDotfiles
+      ) { filters.wrappedValue.showHiddenDotfiles.toggle() }
+      FileTreePanelFilterButton(
+        title: "Noise", isActive: filters.wrappedValue.showStaticNoise
+      ) { filters.wrappedValue.showStaticNoise.toggle() }
+      Spacer(minLength: 0)
+    }
+  }
+  private func parent(_ path: String) -> String {
+    (path as NSString).deletingLastPathComponent.isEmpty
+      ? "/" : (path as NSString).deletingLastPathComponent
+  }
+  private func size(_ bytes: Int64) -> String {
+    ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+  }
+}
+
+extension UploadPickerModel {
+  func select(_ entry: UploadPickerEntry, visible: [UploadPickerEntry], event: NSEvent?) {
+    let flags = event?.modifierFlags ?? []
+    select(
+      entry, visible: visible, command: flags.contains(.command), shift: flags.contains(.shift))
+  }
+}

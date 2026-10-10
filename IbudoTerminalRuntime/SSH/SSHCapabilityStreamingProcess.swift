@@ -45,6 +45,10 @@ public final class SSHCapabilityStreamingProcess: @unchecked Sendable {
 
   public func write(_ data: Data) async throws { try await state.write(data) }
 
+  public func write(_ data: Data, progress: @escaping @Sendable (Int) -> Void) async throws {
+    try await state.write(data, progress: progress)
+  }
+
   public func read(maxBytes: Int) async throws -> Data? {
     try await state.read(maxBytes: maxBytes)
   }
@@ -142,11 +146,11 @@ private final class SSHCapabilityStreamingProcessState: @unchecked Sendable {
     return accepted
   }
 
-  func write(_ data: Data) async throws {
+  func write(_ data: Data, progress: @escaping @Sendable (Int) -> Void = { _ in }) async throws {
     guard lock.withLock({ result == nil && !cancelled }) else {
       throw SSHCapabilityStreamingProcessError.stdinClosed
     }
-    try await stdin.write(data)
+    try await stdin.write(data, progress: progress)
   }
 
   func read(maxBytes: Int) async throws -> Data? {
@@ -343,10 +347,10 @@ private final class SSHCapabilityStreamingStdin: @unchecked Sendable {
 
   deinit { closeSynchronously() }
 
-  func write(_ data: Data) async throws {
+  func write(_ data: Data, progress: @escaping @Sendable (Int) -> Void = { _ in }) async throws {
     try Task.checkCancellation()
     try await withCheckedThrowingContinuation { continuation in
-      queue.async { continuation.resume(with: Result { try self.writeSynchronously(data) }) }
+      queue.async { continuation.resume(with: Result { try self.writeSynchronously(data, progress: progress) }) }
     }
   }
 
@@ -361,7 +365,7 @@ private final class SSHCapabilityStreamingStdin: @unchecked Sendable {
 
   func closeSynchronously() { queue.sync { closeDescriptor() } }
 
-  private func writeSynchronously(_ data: Data) throws {
+  private func writeSynchronously(_ data: Data, progress: @Sendable (Int) -> Void) throws {
     guard let descriptor else { throw SSHCapabilityStreamingProcessError.stdinClosed }
     var offset = 0
     while offset < data.count {
@@ -370,6 +374,7 @@ private final class SSHCapabilityStreamingStdin: @unchecked Sendable {
       }
       if written > 0 {
         offset += written
+        progress(offset)
       } else if written < 0, errno == EINTR {
         continue
       } else if written < 0, errno == EAGAIN || errno == EWOULDBLOCK {

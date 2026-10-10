@@ -1,0 +1,235 @@
+import AppKit
+import IbudoAppShell
+import IbudoCore
+import IbudoDiagnostics
+import IbudoStorage
+import IbudoTerminalRuntime
+import UserNotifications
+import XCTest
+
+@MainActor
+final class SSHImagePasteOwnerTests: XCTestCase {
+  @MainActor
+  private final class NotificationFake {
+    var status: UNAuthorizationStatus = .authorized
+    var permissionRequests = 0
+    var requests: [UNNotificationRequest] = []
+    var failSend = false
+    enum Failure: Error { case send }
+    lazy var service = ImagePasteNotificationService(client: ImagePasteNotificationClient(
+      authorization: { self.status },
+      requestAuthorization: { self.permissionRequests += 1; self.status = .denied; return false },
+      add: { request in
+        if self.failSend { throw Failure.send }
+        self.requests.append(request)
+      }))
+  }
+
+  func testActivityPresentationConsumesOnlyTheHandledRequest() {
+    let state = ImagePastePresentation()
+    let first = ImagePasteActivityRequest(eventID: "same-event")
+    let second = ImagePasteActivityRequest(eventID: "same-event")
+    state.activityEvent["1"] = second
+    state.consumeActivityRequest(first, windowID: "1")
+    XCTAssertEqual(state.activityEvent["1"], second)
+    state.consumeActivityRequest(second, windowID: "1")
+    XCTAssertNil(state.activityEvent["1"])
+    state.activityEvent["1"] = first
+    XCTAssertNotNil(state.activityEvent["1"], "An explicit second click can reveal the same event again")
+  }
+
+  func testUnsupportedImageFailureExplainsPNGRequirement() throws {
+    let store = try makeStore()
+    let owner = makeOwner(store: store, fake: NotificationFake())
+    let captured = event(UUID(), .captured)
+    owner.receive(captured)
+    owner.receive(SSHImagePasteEvent(operationID: captured.operationID, origin: captured.origin,
+      phase: .failed, byteCount: 0, capturedAt: captured.capturedAt, occurredAt: Date(),
+      diagnosticCode: "image_paste_unsupported_image"))
+    let draft = try XCTUnwrap(store.recent(limit: 1).first?.draft)
+    XCTAssertEqual(draft.summary, "Image paste failed")
+    XCTAssertEqual(draft.message, "Clipboard image does not provide PNG data.")
+  }
+
+  func testSuccessPolicyUsesWindowAndTabButNotPane() {
+    XCTAssertFalse(SSHImagePasteOwner.shouldNotifySuccess(appActive: true, windowVisible: true,
+      windowSelected: true, tabSelected: true))
+    for flags in [(false, true, true, true), (true, false, true, true),
+                  (true, true, false, true), (true, true, true, false)] {
+      XCTAssertTrue(SSHImagePasteOwner.shouldNotifySuccess(appActive: flags.0,
+        windowVisible: flags.1, windowSelected: flags.2, tabSelected: flags.3))
+    }
+  }
+
+  func testProgressAggregatesAcrossTabsAndClearsTerminalOutcomes() throws {
+    let fake = NotificationFake()
+    let store = try makeStore()
+    let owner = makeOwner(store: store, fake: fake)
+    let first = UUID(), second = UUID(), other = UUID()
+    owner.receive(event(first, .captured))
+    owner.receive(event(first, .uploading))
+    owner.receive(event(second, .captured, tab: "tab-b"))
+    owner.receive(event(second, .queued, tab: "tab-b"))
+    owner.receive(event(other, .captured, window: "2"))
+    XCTAssertEqual(owner.presentation.progress["1"], ImagePasteProgress(running: 1, queued: 1))
+    XCTAssertEqual(owner.presentation.progress["2"], ImagePasteProgress(queued: 1))
+    owner.receive(event(first, .succeeded))
+    owner.receive(event(second, .cancelled, tab: "tab-b"))
+    owner.receive(event(other, .failed, window: "2"))
+    XCTAssertTrue(owner.presentation.progress.isEmpty)
+  }
+
+  func testActivityKeepsOneRowWithTimingsCorrelationAndRetainedPathOnlyOnFailure() throws {
+    let store = try makeStore()
+    let owner = makeOwner(store: store, fake: NotificationFake())
+    let id = UUID()
+    for phase: SSHImagePastePhase in [.captured, .queued, .uploading, .acknowledged, .delivering, .failed] {
+      owner.receive(event(id, phase, path: [.acknowledged, .delivering, .failed].contains(phase) ? path : nil))
+    }
+    let records = try store.recent(limit: 100)
+    XCTAssertEqual(records.count, 1)
+    let draft = try XCTUnwrap(records.first?.draft)
+    XCTAssertEqual(draft.id, id.uuidString)
+    XCTAssertEqual(draft.summary, "Image uploaded; path could not be pasted")
+    XCTAssertEqual(draft.context.paneID?.rawValue, "pane-a")
+    XCTAssertEqual(draft.context.workspaceTabID?.rawValue, "tab-a")
+    XCTAssertEqual(draft.context.workspaceID?.rawValue, "workspace-a")
+    XCTAssertEqual(draft.metadata["image_paste_bytes"], .number(123))
+    XCTAssertNotNil(draft.metadata["image_paste_uploading_ms"])
+    XCTAssertNotNil(draft.metadata["image_paste_process_generation"])
+    XCTAssertNotNil(draft.traceID)
+    XCTAssertNotNil(draft.durationMS)
+    XCTAssertEqual(ActivityHistoryEntry(record: records[0]).retainedRemotePath, path)
+
+    let success = UUID()
+    owner.receive(event(success, .captured))
+    owner.receive(event(success, .succeeded, path: path))
+    let successRow = try XCTUnwrap(store.recent(limit: 100).first { $0.draft.id == success.uuidString })
+    XCTAssertNil(successRow.draft.metadata["image_paste_remote_path"])
+    XCTAssertEqual(successRow.draft.status, .succeeded)
+  }
+
+  func testPermissionDenialDoesNotDelayActivityOrProgressAndLaterAllowWorks() async throws {
+    let fake = NotificationFake()
+    fake.status = .notDetermined
+    let store = try makeStore()
+    let owner = makeOwner(store: store, fake: fake)
+    let id = UUID()
+    owner.receive(event(id, .captured))
+    owner.receive(event(id, .failed))
+    XCTAssertTrue(owner.presentation.progress.isEmpty)
+    XCTAssertEqual(try store.recent(limit: 1).first?.draft.status, .failed)
+    await fake.service.notify(eventID: id.uuidString, failed: true, uploaded: false)
+    XCTAssertEqual(fake.permissionRequests, 1)
+    XCTAssertTrue(fake.requests.isEmpty)
+    fake.status = .authorized
+    await fake.service.notify(eventID: UUID().uuidString, failed: true, uploaded: false)
+    XCTAssertEqual(fake.requests.count, 1)
+    XCTAssertEqual(fake.permissionRequests, 1)
+  }
+
+  func testFailuresHaveDistinctNativeRequestsAndMinimalIdentifiers() async {
+    let fake = NotificationFake()
+    let first = UUID().uuidString, second = UUID().uuidString
+    await fake.service.notify(eventID: first, failed: true, uploaded: true)
+    await fake.service.notify(eventID: second, failed: true, uploaded: false)
+    XCTAssertEqual(Set(fake.requests.map(\.identifier)).count, 2)
+    XCTAssertNil(fake.requests.first?.trigger)
+    XCTAssertEqual(fake.requests.first?.content.userInfo["image_paste_event_id"] as? String, first)
+    XCTAssertEqual(fake.requests.first?.content.userInfo.count, 2)
+    XCTAssertTrue(fake.requests.first?.content.body.contains("path could not be pasted") == true)
+  }
+
+  func testEarlyResponseWaitsForOwnerBindingAndWindowReadiness() throws {
+    let fake = NotificationFake()
+    let id = UUID().uuidString
+    fake.service.receive(.init(eventID: id, failed: true))
+    var navigated: [String] = []
+    var ready = false
+    let owner = makeOwner(store: try makeStore(), fake: fake, navigate: { origin, eventID, failed in
+      XCTAssertNil(origin, "A notification from a previous launch must use Activity fallback")
+      XCTAssertTrue(failed)
+      guard ready else { return false }
+      navigated.append(eventID)
+      return true
+    })
+    XCTAssertTrue(navigated.isEmpty)
+    owner.bindNotifications()
+    XCTAssertTrue(navigated.isEmpty)
+    ready = true
+    owner.retryPendingResponses()
+    owner.retryPendingResponses()
+    XCTAssertEqual(navigated, [id])
+  }
+
+  func testResponsePreservesCapturedOriginAfterSelectionChanges() throws {
+    let fake = NotificationFake()
+    let window: NSWindow? = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+    window?.isReleasedWhenClosed = false
+    let captured = SSHImagePasteOwner.Origin(window: window, workspaceID: WorkspaceID(rawValue: "original"),
+      eventOrigin: event(UUID(), .captured).origin)
+    var navigated: SSHImagePasteOwner.Origin?
+    let owner = SSHImagePasteOwner(store: try makeStore(), trace: RuntimeTraceRecorder(lineSink: { _ in }),
+      notifications: fake.service, capture: { _ in captured }, isOriginSelected: { _ in false },
+      navigate: { origin, _, _ in navigated = origin; return true })
+    owner.bindNotifications()
+    let id = UUID()
+    owner.receive(event(id, .captured))
+    owner.receive(event(id, .failed))
+    fake.service.receive(.init(eventID: id.uuidString, failed: true))
+    XCTAssertTrue(navigated === captured)
+    XCTAssertTrue(navigated?.window === window)
+    window?.close()
+  }
+
+  func testClosedOriginFallsBackToRegisteredWindowAndExactActivityController() throws {
+    let runtime = try RuntimeLaunchBootstrapTests.runtime()
+    let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    runtime.registerImagePasteWindow(window)
+    let eventID = UUID().uuidString
+    let captured = SSHImagePasteOwner.Origin(window: nil, workspaceID: WorkspaceID(rawValue: "closed"),
+      eventOrigin: event(UUID(), .captured).origin)
+    var refreshed = false
+    XCTAssertTrue(runtime.revealImagePaste(origin: captured, eventID: eventID, failed: true,
+      refreshSelection: { refreshed = true }))
+    XCTAssertFalse(refreshed, "A closed origin must not select another pane")
+    let controller = runtime.imagePasteActivityPanel(windowID: String(window.windowNumber))
+    XCTAssertEqual(controller.revealedEventID, eventID)
+    XCTAssertTrue(controller.expandedEventIDs.contains(eventID))
+    XCTAssertFalse(controller === runtime.imagePasteActivityPanel(windowID: "another-window"))
+  }
+
+  func testNotificationDeliveryFailureIsObservable() async {
+    let fake = NotificationFake()
+    fake.failSend = true
+    var outcomes: [String] = []
+    fake.service.recordOutcome = { outcome, _ in outcomes.append(outcome) }
+    await fake.service.notify(eventID: UUID().uuidString, failed: true, uploaded: false)
+    XCTAssertTrue(outcomes.contains("notification_failed"))
+  }
+
+  private let path = "/tmp/ibudo-paste-20261009-123456-Ab12Cd34Ef/image.png"
+  private let generation = SSHProcessGeneration()
+  private func event(_ id: UUID, _ phase: SSHImagePastePhase, window: String = "1",
+                     tab: String = "tab-a", path: String? = nil) -> SSHImagePasteEvent {
+    SSHImagePasteEvent(operationID: id,
+      origin: SSHImagePasteOrigin(paneContentID: PaneContentID(rawValue: "pane-a"),
+        processGeneration: generation, workspaceTabID: WorkspaceTabID(rawValue: tab), windowID: window),
+      phase: phase, byteCount: 123, capturedAt: Date().addingTimeInterval(-1), occurredAt: Date(),
+      remotePath: path, diagnosticCode: phase == .failed ? "image_paste_delivery_failed" : nil)
+  }
+  private func makeStore() throws -> ActivityEventStore {
+    ActivityEventStore(database: try RuntimeLaunchBootstrapTests.migratedDatabase())
+  }
+  private func makeOwner(store: ActivityEventStore, fake: NotificationFake,
+                        navigate: @escaping (SSHImagePasteOwner.Origin?, String, Bool) -> Bool = { _, _, _ in true })
+    -> SSHImagePasteOwner {
+    SSHImagePasteOwner(store: store, trace: RuntimeTraceRecorder(lineSink: { _ in }),
+      notifications: fake.service,
+      capture: { SSHImagePasteOwner.Origin(window: nil,
+        workspaceID: WorkspaceID(rawValue: "workspace-a"), eventOrigin: $0) },
+      isOriginSelected: { _ in true }, navigate: navigate)
+  }
+}

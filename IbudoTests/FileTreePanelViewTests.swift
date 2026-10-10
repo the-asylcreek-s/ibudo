@@ -8,6 +8,25 @@ import XCTest
 
 @MainActor
 final class FileTreePanelViewTests: XCTestCase {
+  func testUploadRequestRequiresManagedProfileAndBindsRepresentedPaneAndFolder() throws {
+    var state = try panelState(rootPath: "/project")
+    var presentation = FileTreePanelPresentation(
+      state: state, searchSnapshot: nil, isRefreshing: false, compactFailure: nil)
+    let profile = UUID()
+    presentation.uploadProfileID = profile
+    XCTAssertNil(FileTreePanelModel(presentation: presentation).uploadRequest)
+    state.rootContext?.isRemote = true
+    presentation = FileTreePanelPresentation(
+      state: state, searchSnapshot: nil, isRefreshing: false, compactFailure: nil)
+    XCTAssertNil(FileTreePanelModel(presentation: presentation).uploadRequest)
+    presentation.uploadProfileID = profile
+    let request = try XCTUnwrap(FileTreePanelModel(presentation: presentation).uploadRequest)
+    XCTAssertEqual(request.id, "ssh.upload_files")
+    XCTAssertEqual(request.payload["profile_id"], .string(profile.uuidString))
+    XCTAssertEqual(request.payload["pane_id"], .string(try XCTUnwrap(state.rootContext).sourcePaneContentID.rawValue))
+    XCTAssertEqual(request.payload["destination"], .string("/project"))
+  }
+
   func testRemoteRecoveryRequestRequiresUnavailableStateAndActionAvailability() {
     var presentation = FileTreePanelPresentation(
       state: .init(directoryState: .unavailable(.remoteUnavailable)),

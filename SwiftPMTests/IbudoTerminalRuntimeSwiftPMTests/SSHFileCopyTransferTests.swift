@@ -1,0 +1,200 @@
+import CryptoKit
+import Darwin
+import Foundation
+import IbudoCore
+@testable import IbudoTerminalRuntime
+import Testing
+
+@Suite struct SSHFileCopyTransferTests {
+  @Test func downloadsZeroBinaryAndUnicodeWithBoundedReads() async throws {
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder.url) }
+    for (name, bytes) in [("empty", Data()), ("日本語.bin", Data((0..<180_007).map { UInt8($0 % 256) }))] {
+      let reader = CopyReaderFixture(bytes: bytes, name: name)
+      let result = try await SSHFileDownloadTransfer.copy(reader.source, to: folder)
+      #expect(result.outcome == .uploaded)
+      #expect(result.bytes == Int64(bytes.count))
+      #expect(try Data(contentsOf: URL(filePath: result.path)) == bytes)
+      #expect(await reader.maximumRequested <= 65_536)
+      #expect(await reader.validations == 2)
+      let attributes = try FileManager.default.attributesOfItem(atPath: result.path)
+      #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+    }
+    #expect(try partials(folder).isEmpty)
+  }
+
+  @Test func relayIsBoundedAndPreservesRemoteCommitUncertainty() async throws {
+    let reader = CopyReaderFixture(bytes: Data(repeating: 237, count: 180_007))
+    let handle = UploadTestHandle()
+    let result = try await SSHFileUploadTransfer.upload(reader.source, destination: "/remote", handle: handle)
+    #expect(result.bytes == 180_007)
+    #expect(handle.body == Data(repeating: 237, count: 180_007))
+    #expect(await reader.maximumRequested == 65_536)
+    #expect(handle.maximumConcurrentWrites == 1)
+    #expect(handle.commitHash == SHA256.hash(data: handle.body).map { String(format: "%02x", $0) }.joined())
+    await #expect(throws: SSHFileUploadError.unconfirmed) {
+      try await SSHFileUploadTransfer.upload(
+        reader.source, destination: "/remote", handle: UploadTestHandle(mode: .missingResult))
+    }
+  }
+
+  @Test func malformedShortAndChangedSourcesNeverPublishOrCommit() async throws {
+    for mode in [CopyReaderFixture.Mode.short, .oversized, .changed, .finalChanged] {
+      let folder = try temporaryFolder()
+      defer { try? FileManager.default.removeItem(at: folder.url) }
+      let reader = CopyReaderFixture(bytes: Data(repeating: 42, count: 70_000), mode: mode)
+      await #expect(throws: SSHFileUploadError.sourceChanged) {
+        try await SSHFileDownloadTransfer.copy(reader.source, to: folder)
+      }
+      #expect(try FileManager.default.contentsOfDirectory(atPath: folder.url.path).isEmpty)
+      let relay = CopyReaderFixture(bytes: Data(repeating: 42, count: 70_000), mode: mode)
+      let handle = UploadTestHandle()
+      await #expect(throws: SSHFileUploadError.sourceChanged) {
+        try await SSHFileUploadTransfer.upload(relay.source, destination: "/remote", handle: handle)
+      }
+      #expect(handle.commitHash == nil)
+      #expect(handle.cancelled)
+    }
+  }
+
+  @Test func activeReadsDoNotUseWholeTransferDeadline() async throws {
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder.url) }
+    let source = CopyReaderFixture(bytes: Data(repeating: 42, count: 655_360), mode: .slow)
+    let start = ContinuousClock.now
+    _ = try await SSHFileDownloadTransfer.copy(
+      source.source, to: folder, idleTimeout: .milliseconds(150))
+    #expect(start.duration(to: .now) > .milliseconds(150))
+  }
+
+  @Test func localCollisionPoliciesAndSymlinks() async throws {
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder.url) }
+    let original = folder.url.appendingPathComponent("日本語.bin")
+    try Data("original".utf8).write(to: original)
+    let source = CopyReaderFixture(bytes: Data("new".utf8), name: "日本語.bin")
+    let kept = try await SSHFileDownloadTransfer.copy(source.source, to: folder)
+    #expect(kept.basename == "日本語 (1).bin")
+    #expect(try Data(contentsOf: original) == Data("original".utf8))
+    let skipped = try await SSHFileDownloadTransfer.copy(source.source, to: folder, collisionPolicy: .skip)
+    #expect(skipped.outcome == .skipped)
+    #expect(try Data(contentsOf: original) == Data("original".utf8))
+    let replaced = try await SSHFileDownloadTransfer.copy(source.source, to: folder, collisionPolicy: .replace)
+    #expect(replaced.basename == "日本語.bin")
+    #expect(try Data(contentsOf: original) == Data("new".utf8))
+    let target = folder.url.appendingPathComponent("target")
+    try Data("untouched".utf8).write(to: target)
+    try FileManager.default.removeItem(at: original)
+    try FileManager.default.createSymbolicLink(at: original, withDestinationURL: target)
+    _ = try await SSHFileDownloadTransfer.copy(source.source, to: folder, collisionPolicy: .replace)
+    #expect(try Data(contentsOf: target) == Data("untouched".utf8))
+    #expect(try Data(contentsOf: original) == Data("new".utf8))
+    try FileManager.default.removeItem(at: original)
+    try FileManager.default.createDirectory(at: original, withIntermediateDirectories: false)
+    await #expect(throws: SSHFileUploadError.remote("destination_is_directory")) {
+      try await SSHFileDownloadTransfer.copy(source.source, to: folder, collisionPolicy: .replace)
+    }
+    #expect(try partials(folder).isEmpty)
+  }
+
+  @Test func cancellationAndIdleTimeoutCleanOnlyOwnedPartial() async throws {
+    for timeout in [false, true] {
+      let folder = try temporaryFolder()
+      defer { try? FileManager.default.removeItem(at: folder.url) }
+      let unrelated = folder.url.appendingPathComponent(".ibudo-copy-unrelated.partial")
+      try Data("keep".utf8).write(to: unrelated)
+      let source = CopyReaderFixture(bytes: Data(repeating: 1, count: 70_000), mode: .stall)
+      let task = Task {
+        try await SSHFileDownloadTransfer.copy(
+          source.source, to: folder, idleTimeout: timeout ? .milliseconds(80) : .seconds(10))
+      }
+      if !timeout {
+        while await source.reads == 0 { await Task.yield() }
+        task.cancel()
+      }
+      await #expect(throws: timeout ? SSHFileUploadError.idleTimeout : .cancelled) { try await task.value }
+      #expect(try FileManager.default.contentsOfDirectory(atPath: folder.url.path) == [unrelated.lastPathComponent])
+    }
+  }
+
+  @Test func staleDestinationAndStaleSourceCannotPublish() async throws {
+    let folder = try temporaryFolder()
+    let moved = folder.url.appendingPathExtension("moved")
+    defer {
+      try? FileManager.default.removeItem(at: folder.url)
+      try? FileManager.default.removeItem(at: moved)
+    }
+    let source = CopyReaderFixture(bytes: Data(repeating: 1, count: 70_000))
+    await #expect(throws: SSHFileUploadError.destinationUnavailable) {
+      try await SSHFileDownloadTransfer.copy(source.source, to: folder, finalizing: {
+        try? FileManager.default.moveItem(at: folder.url, to: moved)
+        try? FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: false)
+      })
+    }
+    #expect(try FileManager.default.contentsOfDirectory(atPath: moved.path).isEmpty)
+    let stale = SSHFileCopyReader(basename: "file", size: 1, validate: {
+      throw SSHFileUploadError.staleSession
+    }, readChunk: { _, _ in Data([1]) })
+    let fresh = try SSHLocalCopyFolder.capture(folder.url)
+    await #expect(throws: SSHFileUploadError.staleSession) {
+      try await SSHFileDownloadTransfer.copy(stale, to: fresh)
+    }
+  }
+
+  @Test func localWriterRejectsTamperingAndByteMismatch() throws {
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder.url) }
+    let writer = try SSHLocalCopyWriter(folder: folder)
+    try writer.write(Data("good".utf8))
+    #expect(throws: SSHFileUploadError.writeFailed) { try writer.verify(expectedSize: 5) }
+    let partial = try #require(try partials(folder).first)
+    let file = try FileHandle(forWritingTo: folder.url.appendingPathComponent(partial))
+    try file.write(contentsOf: Data("evil".utf8))
+    try file.close()
+    #expect(throws: SSHFileUploadError.checksumMismatch) { try writer.verify(expectedSize: 4) }
+  }
+
+  private func temporaryFolder() throws -> SSHLocalCopyFolder {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("copy-test-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+    return try SSHLocalCopyFolder.capture(url)
+  }
+
+  private func partials(_ folder: SSHLocalCopyFolder) throws -> [String] {
+    try FileManager.default.contentsOfDirectory(atPath: folder.url.path).filter { $0.hasSuffix(".partial") }
+  }
+}
+
+private actor CopyReaderFixture {
+  enum Mode { case normal, short, oversized, changed, finalChanged, stall, slow }
+  let bytes: Data
+  let name: String
+  let mode: Mode
+  var maximumRequested = 0
+  var validations = 0
+  var reads = 0
+  init(bytes: Data, name: String = "file", mode: Mode = .normal) {
+    self.bytes = bytes
+    self.name = name
+    self.mode = mode
+  }
+  nonisolated var source: SSHFileCopyReader {
+    .init(basename: name, size: Int64(bytes.count), validate: { try await self.validate() },
+          readChunk: { try await self.read(offset: $0, count: $1) })
+  }
+  func validate() throws {
+    validations += 1
+    if mode == .finalChanged, validations > 1 { throw SSHFileUploadError.sourceChanged }
+  }
+  func read(offset: Int64, count: Int) async throws -> Data {
+    reads += 1
+    maximumRequested = max(maximumRequested, count)
+    if mode == .slow { try await Task.sleep(for: .milliseconds(30)) }
+    if mode == .stall { try await Task.sleep(for: .seconds(10)) }
+    if mode == .changed { throw SSHFileUploadError.sourceChanged }
+    var result = Data(bytes.dropFirst(Int(offset)).prefix(count))
+    if mode == .short { result = Data(result.dropLast()) }
+    if mode == .oversized { result.append(1) }
+    return result
+  }
+}
