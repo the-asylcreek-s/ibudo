@@ -79,6 +79,24 @@ extension BuiltInActions {
         handler: actions.toggleGitSidebar
       ),
       descriptor(
+        id: "workspace_tab.toggle_activity_sidebar",
+        title: "Toggle Activity Sidebar",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        sideEffects: [.mutatesSession],
+        availability: actions.activitySidebarAvailability,
+        handler: actions.toggleActivitySidebar
+      ),
+      descriptor(
+        id: "workspace_tab.show_activity_sidebar",
+        title: "Show Activity Sidebar",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        sideEffects: [.mutatesSession],
+        availability: actions.activitySidebarAvailability,
+        handler: actions.showActivitySidebar
+      ),
+      descriptor(
         id: "workspace_tab.toggle_ssh_sidebar",
         title: "Toggle SSH Sidebar",
         category: .workspaceTab,

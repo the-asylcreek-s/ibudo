@@ -407,6 +407,7 @@ enum RuntimePersistenceReconciliationPolicy {
     "workspace_tab.create", "workspace_tab.select", "workspace_tab.close",
     "workspace_tab.toggle_files_sidebar", "workspace_tab.toggle_snippets_sidebar",
     "workspace_tab.toggle_git_sidebar", "workspace_tab.toggle_ssh_sidebar",
+    "workspace_tab.toggle_activity_sidebar", "workspace_tab.show_activity_sidebar",
     "workspace_tab.toggle_ports_sidebar", "workspace_tab.goto",
   ]
 

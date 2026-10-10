@@ -203,6 +203,8 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
       ("snippets sidebar", "workspace_tab.toggle_snippets_sidebar", .snippets),
       ("files sidebar", "workspace_tab.toggle_files_sidebar", .files),
       ("Git sidebar", "workspace_tab.toggle_git_sidebar", .git),
+      ("Activity sidebar toggle", "workspace_tab.toggle_activity_sidebar", .activity),
+      ("Activity sidebar reveal", "workspace_tab.show_activity_sidebar", .activity),
     ]
 
     for testCase in cases {

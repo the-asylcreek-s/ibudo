@@ -123,14 +123,8 @@ final class PortsPanelControllerTests: XCTestCase {
       RightSidebarModeDescriptor.defaultModes.first { $0.id == .ports })
     XCTAssertTrue(descriptor.closesWhenReselected)
     let state = RightSidebarPresentationState(activeMode: .ports, isVisible: true)
-    let transition = state.runtimeModeSelectionTransition(
-      for: .ports, localMode: .ports, localInspectorPresented: false)
-    XCTAssertTrue(transition.dispatchesRuntimeToggle)
-    XCTAssertFalse(transition.localInspectorPresented)
-    XCTAssertEqual(state.presentedMode(localMode: .ports, localInspectorPresented: false), .ports)
-    XCTAssertNil(
-      RightSidebarPresentationState(activeMode: .ports, isVisible: false)
-        .presentedMode(localMode: .ports, localInspectorPresented: false))
+    XCTAssertEqual(state.presentedMode, .ports)
+    XCTAssertNil(RightSidebarPresentationState(activeMode: .ports, isVisible: false).presentedMode)
   }
 
   func testCopyConfirmationDisappearsAfterTwoSeconds() async throws {

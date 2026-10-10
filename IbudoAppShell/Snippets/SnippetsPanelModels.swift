@@ -9,25 +9,6 @@ public enum SnippetsPanelLoadState: Equatable, Sendable {
   case failed(String)
 }
 
-public struct RightSidebarRuntimeModeSelectionTransition: Equatable, Sendable {
-  public let localMode: PanelModeID
-  public let localInspectorPresented: Bool
-  public let dispatchesRuntimeToggle: Bool
-
-  public init(
-    localMode: PanelModeID,
-    localInspectorPresented: Bool,
-    dispatchesRuntimeToggle: Bool
-  ) {
-    self.localMode = localMode
-    self.localInspectorPresented = localInspectorPresented
-    self.dispatchesRuntimeToggle = dispatchesRuntimeToggle
-  }
-}
-
-public typealias RightSidebarSnippetsSelectionTransition =
-  RightSidebarRuntimeModeSelectionTransition
-
 public struct RightSidebarPresentationState: Equatable, Sendable {
   public var activeMode: PanelModeID
   public var isVisible: Bool
@@ -49,73 +30,16 @@ public struct RightSidebarPresentationState: Equatable, Sendable {
     isVisible && activeMode == .git && renderedMode == .git
   }
 
-  public func rendersActivityPanel(activeMode renderedMode: PanelModeID, isInspectorPresented: Bool) -> Bool {
-    // Activity uses local presentation; the runtime sidebar may still point at another mode.
-    isInspectorPresented && renderedMode == .activity
+  public func rendersActivityPanel(activeMode renderedMode: PanelModeID) -> Bool {
+    isVisible && activeMode == .activity && renderedMode == .activity
   }
 
   public func rendersSSHPanel(activeMode renderedMode: PanelModeID) -> Bool {
     isVisible && activeMode == .ssh && renderedMode == .ssh
   }
 
-  public func isInspectorPresented(
-    localInspectorPresented: Bool,
-    localMode: PanelModeID
-  ) -> Bool {
-    presentedMode(localMode: localMode, localInspectorPresented: localInspectorPresented) != nil
-  }
-
-  public func presentedMode(
-    localMode: PanelModeID,
-    localInspectorPresented: Bool
-  ) -> PanelModeID? {
-    if localInspectorPresented {
-      if localMode == .snippets || localMode == .git {
-        return isVisible ? activeMode : nil
-      }
-      return localMode
-    }
-
-    return isVisible ? activeMode : nil
-  }
-
-  public func snippetsSelectionTransition(
-    localMode: PanelModeID,
-    localInspectorPresented: Bool
-  ) -> RightSidebarSnippetsSelectionTransition {
-    runtimeModeSelectionTransition(
-      for: .snippets,
-      localMode: localMode,
-      localInspectorPresented: localInspectorPresented
-    )
-  }
-
-  public func filesSelectionTransition(
-    localMode: PanelModeID,
-    localInspectorPresented: Bool
-  ) -> RightSidebarRuntimeModeSelectionTransition {
-    runtimeModeSelectionTransition(
-      for: .files,
-      localMode: localMode,
-      localInspectorPresented: localInspectorPresented
-    )
-  }
-
-  public func runtimeModeSelectionTransition(
-    for mode: PanelModeID,
-    localMode: PanelModeID,
-    localInspectorPresented: Bool
-  ) -> RightSidebarRuntimeModeSelectionTransition {
-    let modeIsMasked =
-      isVisible && activeMode == mode
-      && presentedMode(localMode: localMode, localInspectorPresented: localInspectorPresented)
-        != mode
-
-    return RightSidebarRuntimeModeSelectionTransition(
-      localMode: mode,
-      localInspectorPresented: false,
-      dispatchesRuntimeToggle: !modeIsMasked
-    )
+  public var presentedMode: PanelModeID? {
+    isVisible ? activeMode : nil
   }
 }
 

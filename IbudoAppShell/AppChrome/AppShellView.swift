@@ -73,8 +73,6 @@ struct AppShellView: View {
   private let showsWorkspaceTabStrip: Bool
   private let rightSidebarMaximumWidthBudget: CGFloat?
   private let composerFocusRequests: ComposerFocusRequestTracker
-  @State private var inspectorPresented = false
-  @State private var activeSidebarMode = RightSidebarModeDescriptor.defaultMode
   @State private var fileTreePanelViewState = FileTreePanelViewState()
   @State private var snippetsPanelState = SnippetsPanelState()
   @State private var sidebarPresentationRevision = 0
@@ -540,10 +538,10 @@ struct AppShellView: View {
       )
       .frame(height: AppChromeStyle.statusBarHeight)
       .onChange(of: imagePasteActivityEvent(), initial: true) { _, eventID in
-        guard let eventID, let mode = sidebarModes.first(where: { $0.id == .activity }) else { return }
+        guard let eventID else { return }
+        guard case .succeeded = dispatchWorkspaceTabAction(
+          ActionRequest(id: "workspace_tab.show_activity_sidebar")) else { return }
         rightSidebarSplitController.restoreSidebar()
-        activeSidebarMode = mode
-        inspectorPresented = true
         sidebarPresentationRevision += 1
         makeDiagnosticsController().revealEvent(id: eventID.eventID)
         consumeImagePasteActivityEvent(eventID)
@@ -802,32 +800,18 @@ struct AppShellView: View {
 
   private var isRightSidebarPresented: Bool {
     _ = sidebarPresentationRevision
-    return rightSidebarState().isInspectorPresented(
-      localInspectorPresented: inspectorPresented,
-      localMode: activeSidebarMode.id
-    )
+    return rightSidebarState().isVisible
   }
 
   private var presentedSidebarMode: RightSidebarModeDescriptor {
     _ = sidebarPresentationRevision
-    if let presentedModeID = rightSidebarState().presentedMode(
-      localMode: activeSidebarMode.id,
-      localInspectorPresented: inspectorPresented
-    ),
-      let mode = sidebarModes.first(where: { $0.id == presentedModeID })
-    {
-      return mode
-    }
-    return activeSidebarMode
+    return sidebarModes.first { $0.id == rightSidebarState().activeMode }
+      ?? RightSidebarModeDescriptor.defaultMode
   }
 
   private var statusBarActiveMode: RightSidebarModeDescriptor? {
     _ = sidebarPresentationRevision
-    return sidebarModes.statusBarActiveMode(
-      sidebarPresentation: rightSidebarState(),
-      localMode: activeSidebarMode.id,
-      localInspectorPresented: inspectorPresented
-    )
+    return sidebarModes.statusBarActiveMode(sidebarPresentation: rightSidebarState())
   }
 
   private func selectSidebarMode(_ mode: RightSidebarModeDescriptor) {
@@ -847,60 +831,16 @@ struct AppShellView: View {
   }
 
   private func performSidebarModeSelection(_ mode: RightSidebarModeDescriptor) {
-    if mode.id == .files {
-      let transition = rightSidebarState().filesSelectionTransition(
-        localMode: activeSidebarMode.id,
-        localInspectorPresented: inspectorPresented
-      )
-      if transition.dispatchesRuntimeToggle {
-        FilesSidebarEntrypoint().toggle(dispatch: dispatchWorkspaceTabAction)
-      }
-      activeSidebarMode = sidebarModes.first(where: { $0.id == transition.localMode }) ?? mode
-      inspectorPresented = transition.localInspectorPresented
-      sidebarPresentationRevision += 1
-      recordRightSidebarPresentation(isRightSidebarPresented)
-      return
+    let actionID: ActionID
+    switch mode.id {
+    case .files: actionID = "workspace_tab.toggle_files_sidebar"
+    case .git: actionID = "workspace_tab.toggle_git_sidebar"
+    case .snippets: actionID = "workspace_tab.toggle_snippets_sidebar"
+    case .ports: actionID = "workspace_tab.toggle_ports_sidebar"
+    case .activity: actionID = "workspace_tab.toggle_activity_sidebar"
+    case .ssh: actionID = "workspace_tab.toggle_ssh_sidebar"
     }
-
-    if mode.id == .snippets {
-      let transition = rightSidebarState().snippetsSelectionTransition(
-        localMode: activeSidebarMode.id,
-        localInspectorPresented: inspectorPresented
-      )
-      if transition.dispatchesRuntimeToggle {
-        SnippetsSidebarEntrypoint().toggle(dispatch: dispatchWorkspaceTabAction)
-      }
-      activeSidebarMode = sidebarModes.first(where: { $0.id == transition.localMode }) ?? mode
-      inspectorPresented = transition.localInspectorPresented
-      sidebarPresentationRevision += 1
-      recordRightSidebarPresentation(isRightSidebarPresented)
-      return
-    }
-
-    if mode.id == .git || mode.id == .ssh || mode.id == .ports {
-      let transition = rightSidebarState().runtimeModeSelectionTransition(
-        for: mode.id,
-        localMode: activeSidebarMode.id,
-        localInspectorPresented: inspectorPresented
-      )
-      if transition.dispatchesRuntimeToggle {
-        if mode.id == .git {
-          GitSidebarEntrypoint().toggle(dispatch: dispatchWorkspaceTabAction)
-        } else if mode.id == .ports {
-          _ = dispatchWorkspaceTabAction(ActionRequest(id: "workspace_tab.toggle_ports_sidebar"))
-        } else {
-          SSHSidebarEntrypoint().toggle(dispatch: dispatchWorkspaceTabAction)
-        }
-      }
-      activeSidebarMode = sidebarModes.first(where: { $0.id == transition.localMode }) ?? mode
-      inspectorPresented = transition.localInspectorPresented
-      sidebarPresentationRevision += 1
-      recordRightSidebarPresentation(isRightSidebarPresented)
-      return
-    }
-
-    activeSidebarMode = mode
-    inspectorPresented = true
+    _ = dispatchWorkspaceTabAction(ActionRequest(id: actionID))
     sidebarPresentationRevision += 1
     recordRightSidebarPresentation(isRightSidebarPresented)
   }

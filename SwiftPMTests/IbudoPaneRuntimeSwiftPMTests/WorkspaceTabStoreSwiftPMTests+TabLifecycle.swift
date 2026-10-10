@@ -4,6 +4,27 @@ import Foundation
 import Testing
 
 extension WorkspaceTabStoreSwiftPMTests {
+  @Test func activitySharesSidebarTransitionsAndTabOwnership() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    store.toggleSidebarMode(.files, for: "tab-1")
+    for visible in [true, false, true, false] {
+      store.toggleSidebarMode(.activity, for: "tab-1")
+      expectEqual(store.selectedTab?.sidebarState.activeMode, .activity)
+      expectEqual(store.selectedTab?.sidebarState.isVisible, visible)
+    }
+    store.showSidebarMode(.activity, for: "tab-1")
+    expectEqual(store.showSidebarMode(.activity, for: "tab-1"), false)
+    expectEqual(store.selectedTab?.sidebarState.isVisible, true)
+    _ = store.createTab()
+    expectEqual(store.selectedTab?.sidebarState.isVisible, false)
+    store.toggleSidebarMode(.files, for: "tab-2")
+    _ = store.selectTab("tab-1")
+    expectEqual(store.selectedTab?.sidebarState.activeMode, .activity)
+    store.toggleSidebarMode(.files, for: "tab-1")
+    expectEqual(store.selectedTab?.sidebarState.activeMode, .files)
+    expectEqual(store.selectedTab?.sidebarState.isVisible, true)
+  }
+
   @Test func testDefaultStoreCreatesOneSelectedWorkspaceTab() {
     let store = WorkspaceTabStore()
 

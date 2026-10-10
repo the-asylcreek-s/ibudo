@@ -561,7 +561,7 @@ struct RightSidebarView: View {
       {
         PortsPanelView(controller: portsPanelController)
       } else if sidebarPresentation.rendersActivityPanel(
-        activeMode: activeMode.id, isInspectorPresented: isInspectorPresented)
+        activeMode: activeMode.id)
       {
         ActivityDiagnosticsPanelView(makeController: makeDiagnosticsController)
       } else if sidebarPresentation.rendersSSHPanel(activeMode: activeMode.id) {
