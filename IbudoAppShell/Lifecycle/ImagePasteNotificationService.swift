@@ -37,8 +37,11 @@ public struct ImagePasteNotificationClient {
 @MainActor
 public final class ImagePasteNotificationService: NSObject, UNUserNotificationCenterDelegate {
   public static let shared = ImagePasteNotificationService(client: .system)
-  private let client: ImagePasteNotificationClient
-  private var permission: Task<Bool, Never>?
+  let client: ImagePasteNotificationClient
+  var permission: Task<Bool, Never>?
+  public var recordUploadOutcome: (String, String?) -> Void = { _, _ in }
+  var uploadResponseHandler: ((FileUploadNotificationResponse) -> Void)?
+  var pendingUploadResponses: [FileUploadNotificationResponse] = []
   public var recordOutcome: (String, String?) -> Void = { _, _ in }
   private var responseHandler: ((ImagePasteNotificationResponse) -> Void)?
   private var pendingResponses: [ImagePasteNotificationResponse] = []
@@ -48,20 +51,24 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
   public func install() { UNUserNotificationCenter.current().delegate = self }
 
   public func preparePermission(eventID: String? = nil) {
+    preparePermission(eventID: eventID, record: recordOutcome)
+  }
+
+  func preparePermission(eventID: String?, record: @escaping (String, String?) -> Void) {
     guard permission == nil else { return }
-    permission = Task { [client, weak self] in
+    permission = Task { [client] in
       let allowed: Bool
       switch await client.authorization() {
       case .notDetermined:
         do { allowed = try await client.requestAuthorization() }
         catch {
-          self?.recordOutcome("permission_failed", eventID)
+          record("permission_failed", eventID)
           return false
         }
       case .authorized, .provisional: allowed = true
       default: allowed = false
       }
-      self?.recordOutcome(allowed ? "permission_allowed" : "permission_denied", eventID)
+      record(allowed ? "permission_allowed" : "permission_denied", eventID)
       return allowed
     }
   }
@@ -104,7 +111,8 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
     let isImagePaste = notification.request.content.userInfo["image_paste_event_id"] is String
-    completionHandler(isImagePaste ? [.banner, .list] : [])
+    let isUpload = Self.uploadResponse(notification.request.content) != nil
+    completionHandler(isImagePaste || isUpload ? [.banner, .list] : [])
   }
 
   public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
@@ -115,6 +123,10 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
        UUID(uuidString: id) != nil {
       let failed = response.notification.request.content.userInfo["image_paste_failed"] as? Bool ?? true
       Task { @MainActor [weak self] in self?.receive(.init(eventID: id, failed: failed)) }
+    }
+    if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+       let upload = Self.uploadResponse(response.notification.request.content) {
+      Task { @MainActor [weak self] in self?.receiveUpload(upload) }
     }
     completionHandler()
   }

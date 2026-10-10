@@ -1,0 +1,27 @@
+import Foundation
+
+public enum SSHFileUploadCollisionPolicy: String, Codable, Sendable, CaseIterable {
+  case keepBoth, replace, skip
+}
+
+public enum SSHFileUploadError: Error, Sendable, Equatable {
+  case sourceUnavailable, sourceNotRegular, sourceChanged
+  case invalidDestination, helperUnavailable, staleSession
+  case protocolFailure, idleTimeout, cancelled, unconfirmed
+  case remote(String)
+}
+
+public struct SSHFileUploadResult: Sendable, Equatable {
+  public enum Outcome: String, Codable, Sendable { case uploaded, skipped }
+  public let outcome: Outcome
+  public let basename: String
+  public let path: String
+  public let bytes: Int64
+
+  public init(outcome: Outcome, basename: String, path: String, bytes: Int64) {
+    self.outcome = outcome
+    self.basename = basename
+    self.path = path
+    self.bytes = bytes
+  }
+}

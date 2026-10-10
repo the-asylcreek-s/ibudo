@@ -1,0 +1,206 @@
+import IbudoAppShell
+import IbudoCore
+import IbudoDiagnostics
+import IbudoStorage
+import UserNotifications
+import XCTest
+
+@MainActor
+final class UploadActivityOwnerTests: XCTestCase {
+  @MainActor
+  private final class Fake {
+    var status: UNAuthorizationStatus = .authorized
+    var requests: [UNNotificationRequest] = []
+    lazy var service = ImagePasteNotificationService(client: .init(
+      authorization: { self.status }, requestAuthorization: { self.status = .denied; return false },
+      add: { self.requests.append($0) }))
+  }
+  private final class TraceLines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+    func append(_ line: String) { lock.lock(); defer { lock.unlock() }; lines.append(line) }
+    var text: String { lock.lock(); defer { lock.unlock() }; return lines.joined() }
+  }
+  private let picker = UUID(), batch = UUID(), file = UUID()
+  private func event(_ phase: UploadPickerObservation.Phase, _ attempt: UUID,
+                     duration: Double = 0, result: SSHFileUploadResult? = nil,
+                     error: SSHFileUploadError? = nil) -> UploadPickerObservation {
+    .init(phase: phase, pickerID: picker, batchID: batch, fileID: file, attemptID: attempt,
+      session: PaneContentID(rawValue: "pane"), sessionLabel: "Server", originWindowID: "12",
+      basename: "notes.txt", expectedBytes: 42, bytesTransferred: 42, batchTotalBytes: 42,
+      batchTransferredBytes: 42, batchFileCount: 1, batchCompletedCount: phase == .outcome ? 1 : 0,
+      destination: "/remote", result: result, error: error, duration: duration)
+  }
+  private func make(_ fake: Fake, visible: Bool = true,
+                    trace: RuntimeTraceRecorder = RuntimeTraceRecorder(lineSink: { _ in }),
+                    reveal: @escaping (UUID, UUID, UUID) -> Bool = { _, _, _ in false },
+                    activity: @escaping (String?, String) -> Bool = { _, _ in true }) throws
+    -> (UploadActivityOwner, ActivityEventStore) {
+    let store = ActivityEventStore(database: try RuntimeLaunchBootstrapTests.migratedDatabase())
+    let owner = UploadActivityOwner(store: store, trace: trace,
+      notifications: fake.service, resultIsVisible: { _, _ in visible }, reveal: reveal, revealActivity: activity)
+    owner.bindNotifications()
+    return (owner, store)
+  }
+  private func drain() async { for _ in 0..<30 { await Task.yield() } }
+
+  func testLifecycleRetryIdentityAndBoundedProgress() throws {
+    let (owner, store) = try make(Fake())
+    let first = UUID(), retry = UUID()
+    owner.receive(event(.batchStarted, first))
+    owner.receive(event(.attemptStarted, first))
+    owner.receive(event(.progress, first, duration: 0.1))
+    owner.receive(event(.progress, first, duration: 0.2))
+    XCTAssertEqual(try store.event(id: first.uuidString)?.draft.durationMS, 100)
+    owner.receive(event(.outcome, first, error: .idleTimeout))
+    owner.receive(event(.batchEnded, first))
+    owner.receive(event(.batchStarted, retry))
+    owner.receive(event(.attemptStarted, retry))
+    owner.receive(event(.outcome, retry, result: .init(outcome: .uploaded, basename: "notes.txt", path: "/remote/notes.txt", bytes: 42)))
+    owner.receive(event(.batchEnded, retry))
+    let records = try store.recent(limit: 10)
+    XCTAssertEqual(records.count, 2)
+    for record in records {
+      XCTAssertEqual(record.draft.metadata["upload_file_id"], .string(file.uuidString))
+      XCTAssertEqual(record.draft.metadata["upload_batch_id"], .string(batch.uuidString))
+      XCTAssertNotNil(record.draft.traceID)
+    }
+    let success = try XCTUnwrap(store.event(id: retry.uuidString))
+    XCTAssertEqual(ActivityHistoryEntry(record: success).retainedRemotePath, "/remote/notes.txt")
+  }
+
+  func testKnownRemoteErrorIsReadableAndUnknownTextIsNotPersisted() throws {
+    let lines = TraceLines()
+    let (owner, store) = try make(Fake(), trace: RuntimeTraceRecorder(lineSink: lines.append))
+    let known = UUID(), unknown = UUID()
+    for (id, error) in [(known, SSHFileUploadError.remote("create_failed")),
+                        (unknown, .remote("private-command --password top-secret"))] {
+      owner.receive(event(.attemptStarted, id))
+      owner.receive(event(.outcome, id, error: error))
+    }
+    let expected = "Could not create a file in this folder. Check write permission."
+    XCTAssertEqual(SSHFileUploadError.remote("create_failed").uploadPickerMessage, expected)
+    let knownRecord = try XCTUnwrap(store.event(id: known.uuidString)?.draft)
+    XCTAssertEqual(knownRecord.message, expected)
+    XCTAssertEqual(knownRecord.diagnosticCode, "file_upload_create_failed")
+    XCTAssertEqual(knownRecord.metadata["upload_error_code"], .string("create_failed"))
+    let unknownRecord = try XCTUnwrap(store.event(id: unknown.uuidString)?.draft)
+    XCTAssertEqual(unknownRecord.message, "The remote upload could not be completed.")
+    XCTAssertEqual(unknownRecord.diagnosticCode, "file_upload_remote")
+    XCTAssertNil(unknownRecord.metadata["upload_error_code"])
+    XCTAssertTrue(lines.text.contains("create_failed"))
+    XCTAssertFalse(lines.text.contains("private-command"))
+    XCTAssertFalse(lines.text.contains("top-secret"))
+    XCTAssertNil(SSHFileUploadError.remote("private-command --password top-secret").uploadProtocolErrorCode)
+  }
+
+  func testNotificationPolicyUniqueFailuresAndCancellation() async throws {
+    let fake = Fake()
+    let (owner, _) = try make(fake)
+    for error: SSHFileUploadError? in [nil, .idleTimeout, .protocolFailure, .cancelled, .unconfirmed] {
+      let id = UUID()
+      owner.receive(event(.attemptStarted, id))
+      owner.receive(event(.outcome, id,
+        result: error == nil ? .init(outcome: .uploaded, basename: "notes.txt", path: "/remote/notes.txt", bytes: 42) : nil,
+        error: error))
+    }
+    await drain()
+    XCTAssertEqual(fake.requests.count, 3)
+    XCTAssertTrue(fake.requests.allSatisfy { $0.content.body.hasPrefix("notes.txt\n") })
+    XCTAssertEqual(Set(fake.requests.map(\.identifier)).count, 3)
+    XCTAssertTrue(fake.requests.contains { $0.content.title == "Upload confirmation unavailable" })
+    let background = Fake()
+    let (other, _) = try make(background, visible: false)
+    let id = UUID()
+    other.receive(event(.attemptStarted, id))
+    other.receive(event(.outcome, id, result: .init(outcome: .uploaded, basename: "notes.txt", path: "/remote/notes.txt", bytes: 42)))
+    await drain()
+    XCTAssertEqual(background.requests.count, 1)
+  }
+
+  func testDeniedPermissionDoesNotBlockActivityAndPreservesImageHandler() async throws {
+    let fake = Fake()
+    fake.status = .notDetermined
+    var imageResponses = 0
+    fake.service.bindResponseHandler { _ in imageResponses += 1 }
+    let (owner, store) = try make(fake)
+    let id = UUID()
+    owner.receive(event(.attemptStarted, id))
+    owner.receive(event(.outcome, id, error: .unconfirmed))
+    await drain()
+    let record = try XCTUnwrap(store.event(id: id.uuidString))
+    XCTAssertEqual(record.draft.status, .blocked)
+    XCTAssertNil(ActivityHistoryEntry(record: record).retainedRemotePath)
+    XCTAssertTrue(fake.requests.isEmpty)
+    fake.service.receive(.init(eventID: UUID().uuidString, failed: true))
+    XCTAssertEqual(imageResponses, 1)
+  }
+
+  func testNotificationServiceBuffersBeforeOwnerBinding() {
+    let fake = Fake()
+    let response = FileUploadNotificationResponse(eventID: UUID().uuidString)
+    fake.service.receiveUpload(response)
+    var received: [FileUploadNotificationResponse] = []
+    fake.service.bindUploadResponseHandler { received.append($0) }
+    XCTAssertEqual(received, [response])
+    fake.service.bindUploadResponseHandler { received.append($0) }
+    XCTAssertEqual(received, [response])
+  }
+
+  func testBufferedClickMatchesAttemptThenFallsBackToPersistedOrigin() throws {
+    let fake = Fake()
+    let id = UUID()
+    var available = false
+    var revealed: [String] = []
+    let (owner, store) = try make(fake, activity: { window, event in
+      guard available else { return false }
+      revealed.append("\(window ?? "nil")/\(event)")
+      return true
+    })
+    owner.receive(event(.attemptStarted, id))
+    owner.receive(event(.outcome, id, error: .idleTimeout))
+    fake.service.receiveUpload(.init(eventID: id.uuidString))
+    XCTAssertTrue(revealed.isEmpty)
+    available = true
+    owner.retryPendingResponses()
+    XCTAssertEqual(revealed, ["12/\(id.uuidString)"])
+    var matched = false
+    let reopened = UploadActivityOwner(store: store, trace: RuntimeTraceRecorder(lineSink: { _ in }),
+      notifications: fake.service, resultIsVisible: { _, _ in false },
+      reveal: { picker, batch, attempt in
+        matched = picker == self.picker && batch == self.batch && attempt == id
+        return matched
+      }, revealActivity: { _, _ in XCTFail("Matching result must be revealed"); return true })
+    reopened.bindNotifications()
+    fake.service.receiveUpload(.init(eventID: id.uuidString))
+    XCTAssertTrue(matched)
+  }
+
+  func testRetainedPathDigestRejectsAlteredBytesAndWrongOutcome() throws {
+    let store = ActivityEventStore(database: try RuntimeLaunchBootstrapTests.migratedDatabase())
+    var metadata = UploadedFileRetainedPath.metadata(path: "/remote/original.txt")
+    metadata["upload_outcome"] = .string("uploaded")
+    metadata["upload_remote_path"] = .string("/remote/changed.txt")
+    let altered = try store.append(.init(category: .ssh, eventType: "ssh.file_upload",
+      severity: .info, status: .succeeded, summary: "File uploaded", metadata: metadata))
+    XCTAssertNil(ActivityHistoryEntry(record: altered).retainedRemotePath)
+    metadata = UploadedFileRetainedPath.metadata(path: "/remote/original.txt")
+    metadata["upload_outcome"] = .string("unconfirmed")
+    let unknown = try store.append(.init(category: .ssh, eventType: "ssh.file_upload",
+      severity: .warning, status: .blocked, summary: "Confirmation unavailable", metadata: metadata))
+    XCTAssertNil(ActivityHistoryEntry(record: unknown).retainedRemotePath)
+  }
+
+  func testRetainedPathRejectsRedactedTruncatedOrUnconfirmedValues() throws {
+    let store = ActivityEventStore(database: try RuntimeLaunchBootstrapTests.migratedDatabase())
+    for path in ["/remote/notes with space.txt", "/remote/token=supersecret.txt", "/remote/" + String(repeating: "x", count: 2100)] {
+      var metadata = UploadedFileRetainedPath.metadata(path: path)
+      metadata["upload_outcome"] = .string("uploaded")
+      let record = try store.append(.init(category: .ssh, eventType: "ssh.file_upload",
+        severity: .info, status: .succeeded, summary: "File uploaded", metadata: metadata))
+      let retained = ActivityHistoryEntry(record: record).retainedRemotePath
+      if let retained { XCTAssertEqual(Array(retained.utf8), Array(path.utf8)) }
+      if path.count > 2000 { XCTAssertNil(retained) }
+    }
+  }
+}

@@ -24,6 +24,8 @@ final class SSHOwnedConnection: @unchecked Sendable, Equatable {
     }
   }
 
+  var isClosed: Bool { lock.withLock { ended } }
+
   static func == (lhs: SSHOwnedConnection, rhs: SSHOwnedConnection) -> Bool { lhs === rhs }
 
   deinit { close() }

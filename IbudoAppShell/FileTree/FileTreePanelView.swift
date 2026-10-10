@@ -146,6 +146,7 @@ struct FileTreePanelView: View {
         moveSearchSelection: moveSearchSelection,
         submitSearchSelection: submitSearchSelection,
         refresh: { _ = dispatch(model.refreshRequest()) },
+        upload: { if let request = model.uploadRequest { _ = dispatch(request) } },
         toggleDotfiles: { _ = dispatch(model.toggleDotfilesRequest()) },
         toggleNoise: { _ = dispatch(model.toggleNoiseRequest()) }
       )
@@ -229,6 +230,7 @@ private struct FileTreePanelToolbar: View {
   let moveSearchSelection: (Int) -> Void
   let submitSearchSelection: () -> Void
   let refresh: () -> Void
+  let upload: () -> Void
   let toggleDotfiles: () -> Void
   let toggleNoise: () -> Void
 
@@ -265,6 +267,17 @@ private struct FileTreePanelToolbar: View {
           .foregroundStyle(.orange)
           .accessibilityLabel(failure.title)
           .help("\(failure.detail) Retry")
+          .pointingHandCursor()
+        }
+
+        if model.uploadRequest != nil {
+          Button(action: upload) {
+            Image(systemName: "square.and.arrow.up")
+              .frame(width: 20, height: 20)
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel("Upload files")
+          .help("Upload files to this SSH session")
           .pointingHandCursor()
         }
 
@@ -475,7 +488,7 @@ private struct FileTreePanelSearchRowView: View {
   }
 }
 
-private struct FileTreePanelFilterButton: View {
+struct FileTreePanelFilterButton: View {
   let title: String
   let isActive: Bool
   let action: () -> Void

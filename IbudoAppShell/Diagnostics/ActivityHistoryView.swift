@@ -76,7 +76,7 @@ private struct ActivityHistoryRow: View {
       VStack(alignment: .leading, spacing: 7) {
         if let message = event.message, !message.isEmpty { Text(message) }
         if let path = event.retainedRemotePath {
-          detail("Uploaded image path", path)
+          detail(event.eventType == "ssh.file_upload" ? "Uploaded file path" : "Uploaded image path", path)
           Button("Copy remote path", systemImage: "doc.on.doc", action: copyRemotePath)
             .accessibilityIdentifier("activity.copy-remote-path.\(event.id)")
         }

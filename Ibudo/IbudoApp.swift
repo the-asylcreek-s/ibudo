@@ -393,6 +393,7 @@ struct IbudoApp: App {
           if shouldTerminate {
             sshProfileRuntimeViewObservation.cancel()
             gitBranchInputModalCoordinator.shutdown()
+            await initializedRuntime.uploadPickerCoordinator?.shutdown()
           }
           return shouldTerminate
         }
@@ -967,6 +968,7 @@ struct IbudoApp: App {
         newTabMenuButton
         openBrowserMenuButton
         commandPaletteMenuButton
+        uploadFilesMenuButton
         Divider()
         viewMenuCommands
       }

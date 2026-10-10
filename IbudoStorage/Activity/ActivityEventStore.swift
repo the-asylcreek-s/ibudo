@@ -255,6 +255,13 @@ public struct ActivityEventStore: Sendable {
     }
   }
 
+  public func event(id: String) throws -> ActivityEventRecord? {
+    try database.queue.read { db in
+      try Row.fetchOne(db, sql: "SELECT * FROM activity_events WHERE id = ?", arguments: [id])
+        .map { try Self.record(from: $0) }
+    }
+  }
+
   public func recent(limit: Int, filter: ActivityEventFilter = ActivityEventFilter()) throws
     -> [ActivityEventRecord]
   {

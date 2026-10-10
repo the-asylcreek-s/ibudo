@@ -38,7 +38,7 @@ public struct ActivityHistoryEntry: Identifiable, Equatable, Sendable {
     {
       retainedRemotePath = path
     } else {
-      retainedRemotePath = nil
+      retainedRemotePath = UploadedFileRetainedPath.path(in: draft)
     }
     eventType = text(draft.eventType, limit: 160)
     action = draft.actionID.map { text($0.rawValue, limit: 160) }

@@ -55,7 +55,7 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
   SSHRemoteToolRuntimeManaging,
   @unchecked Sendable
 {
-  private struct Entry {
+  internal struct Entry {
     let processGeneration: SSHProcessGeneration
     let generation: SSHCapabilityConnectionGeneration
     let remoteCWDChannel: SSHRemoteCWDChannel
@@ -77,8 +77,8 @@ public final class SSHRemoteCapabilityRuntimeCoordinator: SSHRemoteCapabilityBin
   private let bundleRootURL: URL
   private let resolver: SSHCapabilityLaunchResolver
   private let processAdapter: SSHCapabilityProcessAdapter
-  private let lock = NSLock()
-  private var entries: [PaneContentID: Entry] = [:]
+  internal let lock = NSLock()
+  internal var entries: [PaneContentID: Entry] = [:]
 
   public init(
     bundleRootURL: URL,

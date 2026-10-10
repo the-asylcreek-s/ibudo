@@ -1,0 +1,155 @@
+import AppKit
+import IbudoAppShell
+import IbudoCommands
+import IbudoCore
+import IbudoTerminalRuntime
+import XCTest
+
+@MainActor
+final class UploadPickerCoordinatorTests: XCTestCase {
+  func testNewBatchRecapturesChangedLocalFileThroughModelReset() async throws {
+    let folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+      .appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let url = folder.appendingPathComponent("same.txt")
+    try Data("old".utf8).write(to: url)
+    let files = UploadPickerLocalFiles()
+    let first = try await files.list(folder.path)
+    let sourcePath = try XCTUnwrap(first.first).path
+    let oldSource = try await files.source(sourcePath)
+    var sizes: [Int64] = []
+    let model = UploadPickerModel(
+      originWindowID: nil, listLocal: { try await files.list($0) },
+      resetLocalSources: { await files.reset() }, selectSession: { _ in "/remote" },
+      listRemote: { _ in [] },
+      transfer: { entry, destination, _, _, _, _ in
+        let source = try await files.source(entry.path)
+        sizes.append(source.size)
+        return SSHFileUploadResult(
+          outcome: .uploaded, basename: source.basename,
+          path: destination + "/" + source.basename, bytes: source.size)
+      })
+    model.localRoot = folder.path
+    model.chooseSession(PaneContentID("managed"))
+    for _ in 0..<100 where model.remoteChildren["/remote"] == nil { await Task.yield() }
+    model.selected = [sourcePath: try XCTUnwrap(first.first)]
+    model.upload()
+    for _ in 0..<100 where model.running { await Task.yield() }
+    try Data("changed contents".utf8).write(to: url)
+    _ = try await files.list(folder.path)
+    let retainedSource = try await files.source(sourcePath)
+    XCTAssertEqual(retainedSource, oldSource)
+    await model.uploadMore()
+    for _ in 0..<1000 where model.localChildren[folder.path] == nil { await Task.yield() }
+    let refreshed = try XCTUnwrap(model.localChildren[folder.path]?.first)
+    let newSource = try await files.source(sourcePath)
+    XCTAssertNotEqual(oldSource, newSource)
+    XCTAssertEqual(refreshed.size, 16)
+    model.select(refreshed, visible: [refreshed], command: false, shift: false)
+    model.upload()
+    for _ in 0..<100 where model.running { await Task.yield() }
+    XCTAssertEqual(sizes, [3, 16])
+  }
+
+  func testFolderUploadTraceIdentifiesRepresentedTargetSeparatelyFromFocus() {
+    let profile = UUID().uuidString
+    let attributes = RuntimeLaunchBootstrap.dispatchSpanAttributes(
+      request: ActionRequest(id: "ssh.upload_files", payload: [
+        "pane_id": .string("represented"), "profile_id": .string(profile),
+      ]), source: "file_tree", context: ActionContextSnapshot(deliveryTargetPane: PaneActionContext(
+        id: PaneContentID("focused"), index: 0, kind: .terminal, title: "Focused")))
+    XCTAssertEqual(attributes["context.pane_id"], .string("focused"))
+    XCTAssertEqual(attributes["target.pane_id"], .string("represented"))
+    XCTAssertEqual(attributes["target.ssh_profile_id"], .string(profile))
+  }
+
+  func testUnavailableExplicitTargetDoesNotFallBackToFocusedPane() throws {
+    _ = NSApplication.shared
+    let parent = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    parent.isReleasedWhenClosed = false
+    let target = try XCTUnwrap(UploadPickerTarget(request: ActionRequest(
+      id: "ssh.upload_files", payload: [
+        "pane_id": .string("represented"), "profile_id": .string(UUID().uuidString),
+        "destination": .string("/project"),
+      ])))
+    let context = ActionContextSnapshot(deliveryTargetPane: PaneActionContext(
+      id: PaneContentID("focused"), index: 0, kind: .terminal, title: "Focused"))
+    let coordinator = UploadPickerCoordinator(
+      registry: TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter()))
+    var finished = false
+    coordinator.present(context: context, parent: parent, target: target, finishFocus: { finished = true })
+    XCTAssertNil(coordinator.panel)
+    XCTAssertTrue(finished)
+    XCTAssertEqual(target.paneID, PaneContentID("represented"))
+    XCTAssertEqual(target.destination, "/project")
+    XCTAssertNil(UploadPickerTarget(request: ActionRequest(
+      id: "ssh.upload_files", payload: ["pane_id": .string("represented")])))
+  }
+
+  func testNativeSheetOwnsModalRouteAndRestoresResponder() async throws {
+    _ = NSApplication.shared
+    let parent = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    parent.isReleasedWhenClosed = false
+    let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 120, height: 24))
+    parent.contentView?.addSubview(input)
+    parent.makeKeyAndOrderFront(nil)
+    parent.makeFirstResponder(input)
+    let coordinator = UploadPickerCoordinator(
+      registry: TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter()))
+    var restored = false
+    coordinator.present(
+      context: ActionContextSnapshot(), parent: parent, finishFocus: { restored = true })
+    let panel = try XCTUnwrap(coordinator.panel)
+    XCTAssertTrue(parent.attachedSheet === panel)
+    XCTAssertTrue(coordinator.isVisible)
+    XCTAssertTrue(coordinator.reveal(pickerID: try XCTUnwrap(coordinator.model).id))
+    XCTAssertFalse(coordinator.reveal(pickerID: UUID()))
+    XCTAssertFalse(
+      coordinator.reveal(pickerID: try XCTUnwrap(coordinator.model).id, batchID: UUID()))
+    XCTAssertFalse(
+      coordinator.reveal(pickerID: try XCTUnwrap(coordinator.model).id, attemptID: UUID()))
+    let model = try XCTUnwrap(coordinator.model)
+    let batch = model.batchID
+    model.sessionID = PaneContentID("session")
+    model.destination = "/remote"
+    model.remoteChildren["/remote"] = []
+    model.selected = ["/a": UploadPickerEntry(path: "/a", name: "a", isDirectory: false, size: 1)]
+    model.upload()
+    for _ in 0..<1000 where model.running { await Task.yield() }
+    XCTAssertTrue(coordinator.reveal(pickerID: model.id, batchID: batch))
+    await model.uploadMore()
+    XCTAssertFalse(coordinator.reveal(pickerID: model.id, batchID: batch))
+    XCTAssertTrue(coordinator.reveal(pickerID: model.id, batchID: model.batchID))
+    coordinator.close()
+    for _ in 0..<100 where coordinator.panel != nil { await Task.yield() }
+    XCTAssertTrue(restored)
+    XCTAssertNil(coordinator.model)
+    parent.orderOut(nil)
+  }
+
+  func testExternalSheetDismissalCleansReferencesAndAllowsFreshPicker() async throws {
+    _ = NSApplication.shared
+    let parent = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    parent.isReleasedWhenClosed = false
+    parent.makeKeyAndOrderFront(nil)
+    let coordinator = UploadPickerCoordinator(
+      registry: TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter()))
+    coordinator.present(context: ActionContextSnapshot(), parent: parent)
+    let firstID = try XCTUnwrap(coordinator.model).id
+    parent.endSheet(try XCTUnwrap(coordinator.panel))
+    for _ in 0..<100 where coordinator.panel != nil { await Task.yield() }
+    XCTAssertNil(coordinator.panel)
+    coordinator.present(context: ActionContextSnapshot(), parent: parent)
+    XCTAssertNotEqual(coordinator.model?.id, firstID)
+    await coordinator.shutdown()
+    for _ in 0..<100 where coordinator.panel != nil { await Task.yield() }
+    parent.orderOut(nil)
+  }
+}

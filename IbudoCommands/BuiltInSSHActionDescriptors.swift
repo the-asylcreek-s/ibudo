@@ -52,6 +52,19 @@ extension BuiltInActions {
   static func sshDescriptors(actions: SSHActionHandlers) -> [ActionDescriptor] {
     [
       descriptor(
+        id: "ssh.upload_files",
+        title: "Upload files…",
+        category: .ssh,
+        context: .workspace,
+        payloadSchema: ActionPayloadSchema(fields: [
+          "pane_id": ActionPayloadField(.string, required: false),
+          "profile_id": ActionPayloadField(.string, required: false),
+          "destination": ActionPayloadField(.string, required: false),
+        ]),
+        availability: { _, _ in .available },
+        handler: actions.uploadFiles
+      ),
+      descriptor(
         id: "ssh.retry_remote_helper",
         title: "Retry Remote Helper",
         category: .ssh,

@@ -187,6 +187,15 @@ extension CommandRoutingLaunchBootstrap {
           return .succeeded(ActionDispatchReceipt(actionID: request.id))
         }
       },
+      uploadFiles: { request, context, _ in
+        guard Thread.isMainThread else { return .unavailable(remoteHelperRetryUnavailable) }
+        return MainActor.assumeIsolated {
+          guard foundation.runtimeReference.runtime?.openUploadPicker(
+            context: context, request: request) == true
+          else { return .unavailable(remoteHelperRetryUnavailable) }
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        }
+      },
       profileActions: profileActions,
       secretInsertionActions: secretInsertionActions,
       createPaneIdentity: { identity, context in

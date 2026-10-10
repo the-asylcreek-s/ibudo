@@ -111,6 +111,7 @@ public struct FileTreePanelCompactFailure: Equatable, Sendable {
 
 public struct FileTreePanelPresentation: Equatable, Sendable {
   public var remoteHelperRetryAvailable = false
+  public var uploadProfileID: UUID?
   public let state: FileTreePanelState
   public let searchSnapshot: FileTreePanelSearchSnapshot?
   public let isRefreshing: Bool

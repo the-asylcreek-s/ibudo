@@ -15,6 +15,7 @@ extension IbudoRuntime {
   func registerImagePasteWindow(_ window: NSWindow) {
     imagePasteWindows.add(window)
     imagePasteOwner?.retryPendingResponses()
+    uploadActivityOwner?.retryPendingResponses()
   }
 
   func installImagePaste(refreshSelection: @escaping () -> Void) {
@@ -41,6 +42,7 @@ extension IbudoRuntime {
       })
     imagePasteOwner = owner
     owner.bindNotifications()
+    installUploadActivity()
     terminalRuntimeRegistry.bindImagePasteObserver { [weak owner] in owner?.receive($0) }
   }
 

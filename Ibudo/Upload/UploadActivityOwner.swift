@@ -1,0 +1,179 @@
+import Foundation
+import IbudoAppShell
+import IbudoCore
+import IbudoDiagnostics
+import IbudoStorage
+
+@MainActor
+final class UploadActivityOwner {
+  private struct Attempt {
+    let span: RuntimeTraceSpan
+    var lastProgress: TimeInterval = -1
+  }
+  private struct Batch {
+    let span: RuntimeTraceSpan
+    var failed = false
+    var cancelled = false
+  }
+  private let store: ActivityEventStore
+  private let trace: RuntimeTraceRecorder
+  private let notifications: ImagePasteNotificationService
+  private let resultIsVisible: (UUID, UUID) -> Bool
+  private let reveal: (UUID, UUID, UUID) -> Bool
+  private let revealActivity: (String?, String) -> Bool
+  private var attempts: [UUID: Attempt] = [:]
+  private var batches: [UUID: Batch] = [:]
+  private var pending: [FileUploadNotificationResponse] = []
+
+  init(store: ActivityEventStore, trace: RuntimeTraceRecorder,
+       notifications: ImagePasteNotificationService,
+       resultIsVisible: @escaping (UUID, UUID) -> Bool,
+       reveal: @escaping (UUID, UUID, UUID) -> Bool,
+       revealActivity: @escaping (String?, String) -> Bool) {
+    self.store = store
+    self.trace = trace
+    self.notifications = notifications
+    self.resultIsVisible = resultIsVisible
+    self.reveal = reveal
+    self.revealActivity = revealActivity
+  }
+
+  func bindNotifications() {
+    notifications.recordUploadOutcome = { [weak self] outcome, eventID in
+      self?.trace.startSpan(name: "ssh.file_upload.\(outcome)", category: .externalOperation,
+        attributes: eventID.map { ["attempt_id": .string($0)] } ?? [:])
+        .finish(status: outcome.hasSuffix("failed") ? .failed : .succeeded)
+    }
+    notifications.bindUploadResponseHandler { [weak self] in self?.respond($0) }
+  }
+
+  func receive(_ event: UploadPickerObservation) {
+    let attributes = attributes(event)
+    if event.phase == .batchStarted {
+      batches[event.batchID] = Batch(span: trace.startSpan(name: "ssh.file_upload.batch",
+        category: .externalOperation, attributes: attributes))
+      return
+    }
+    if event.phase == .batchEnded {
+      if let batch = batches.removeValue(forKey: event.batchID) {
+        if batch.cancelled && !batch.failed { batch.span.cancel() }
+        else { batch.span.finish(status: batch.failed ? .failed : .succeeded, attributes: attributes) }
+      }
+      return
+    }
+    guard let id = event.attemptID else { return }
+    if event.phase == .attemptStarted {
+      let span = trace.startSpan(name: "ssh.file_upload.attempt", category: .externalOperation,
+        attributes: attributes, parent: batches[event.batchID]?.span.context)
+      attempts[id] = Attempt(span: span)
+      notifications.prepareUploadPermission(eventID: id.uuidString)
+      do {
+        _ = try store.append(ActivityEventDraft(id: id.uuidString, category: .ssh,
+          eventType: "ssh.file_upload", severity: .info, status: .started, summary: "Uploading file",
+          context: ActivityEventContext(paneID: event.session, paneKind: .sshTerminal,
+            scopeType: .pane, scopeID: event.session.rawValue),
+          traceID: span.context.traceID, spanID: span.context.spanID))
+      } catch { persistenceFailed(id) }
+    }
+    guard var attempt = attempts[id] else { return }
+    if event.phase == .progress {
+      guard event.duration - attempt.lastProgress >= 1 else { return }
+      attempt.lastProgress = event.duration
+    }
+    let outcome = event.error.map(errorCode) ?? event.result?.outcome.rawValue
+    let finished = event.phase == .outcome
+    let cancelled = event.error == .cancelled
+    let unconfirmed = event.error == .unconfirmed
+    let failed = event.error != nil && !cancelled && !unconfirmed
+    var metadata = metadata(event)
+    metadata["upload_outcome"] = outcome.map(ActivityMetadataValue.string)
+    if let result = event.result, result.outcome == .uploaded {
+      metadata.merge(UploadedFileRetainedPath.metadata(path: result.path)) { _, new in new }
+    }
+    let summary = unconfirmed ? "Upload confirmation unavailable" : cancelled ? "File upload cancelled"
+      : failed ? "File upload failed" : outcome == "uploaded" ? "File uploaded"
+      : outcome == "skipped" ? "File skipped" : event.phase == .finalizing ? "Finalizing upload" : "Uploading file"
+    do {
+      _ = try store.reclassify(ActivityEventReclassification(eventID: id.uuidString,
+        expectedCategory: .ssh, eventType: "ssh.file_upload",
+        severity: failed ? .error : unconfirmed ? .warning : .info,
+        status: unconfirmed || cancelled ? .blocked : failed ? .failed : finished ? .succeeded : .started,
+        summary: event.basename.map { "\(summary): \($0)" } ?? summary, diagnosticCode: event.error.map { "file_upload_\(errorCode($0))" },
+        metadata: metadata,
+        message: unconfirmed ? "The file may have been published. Check the destination before retrying."
+          : event.error?.uploadPickerMessage, durationMS: Int(max(0, event.duration) * 1_000)))
+    } catch { persistenceFailed(id) }
+    trace.startSpan(name: "ssh.file_upload.\(phase(event))", category: .externalOperation,
+      attributes: attributes, parent: attempt.span.context).finish(status: failed ? .failed : .succeeded)
+    attempts[id] = finished ? nil : attempt
+    guard finished else { return }
+    if cancelled { attempt.span.cancel(); batches[event.batchID]?.cancelled = true }
+    else {
+      attempt.span.finish(status: failed || unconfirmed ? .failed : .succeeded, attributes: attributes)
+      if failed || unconfirmed { batches[event.batchID]?.failed = true }
+    }
+    if !cancelled && (failed || unconfirmed || !resultIsVisible(event.pickerID, event.batchID)) {
+      Task { [notifications] in await notifications.notifyUpload(eventID: id.uuidString, outcome: outcome ?? "failed", basename: event.basename) }
+    }
+  }
+
+  func retryPendingResponses() {
+    let responses = pending
+    pending.removeAll()
+    responses.forEach(respond)
+  }
+  private func respond(_ response: FileUploadNotificationResponse) {
+    guard let record = try? store.event(id: response.eventID), record.draft.eventType == "ssh.file_upload" else {
+      if !revealActivity(nil, response.eventID) { pending.append(response) }
+      return
+    }
+    let metadata = record.draft.metadata
+    func string(_ key: String) -> String? {
+      if case .string(let value) = metadata[key] { return value }
+      return nil
+    }
+    if let picker = string("upload_picker_id").flatMap(UUID.init(uuidString:)),
+      let batch = string("upload_batch_id").flatMap(UUID.init(uuidString:)),
+      let attempt = UUID(uuidString: response.eventID), reveal(picker, batch, attempt) { return }
+    if !revealActivity(string("upload_window_id"), response.eventID) { pending.append(response) }
+  }
+  private func persistenceFailed(_ id: UUID) {
+    trace.startSpan(name: "ssh.file_upload.activity_write_failed", category: .storage,
+      attributes: ["attempt_id": .string(id.uuidString)]).finish(status: .failed)
+  }
+  private func phase(_ event: UploadPickerObservation) -> String { String(describing: event.phase) }
+  private func errorCode(_ error: SSHFileUploadError) -> String {
+    if case .remote = error { return error.uploadProtocolErrorCode ?? "remote" }
+    return String(describing: error)
+  }
+  private func metadata(_ event: UploadPickerObservation) -> [String: ActivityMetadataValue] {
+    var values: [String: ActivityMetadataValue] = [
+      "upload_picker_id": .string(event.pickerID.uuidString), "upload_batch_id": .string(event.batchID.uuidString),
+      "upload_phase": .string(phase(event)), "upload_bytes": .number(Double(event.bytesTransferred)),
+      "upload_expected_bytes": .number(Double(event.expectedBytes)),
+      "upload_batch_bytes": .number(Double(event.batchTransferredBytes)),
+      "upload_batch_total_bytes": .number(Double(event.batchTotalBytes)),
+      "upload_batch_file_count": .number(Double(event.batchFileCount)),
+      "upload_batch_completed_count": .number(Double(event.batchCompletedCount)),
+      "upload_destination": .string(event.destination), "upload_session_label": .string(event.sessionLabel)]
+    values["upload_error_code"] = event.error?.uploadProtocolErrorCode.map(ActivityMetadataValue.string)
+    values["upload_file_id"] = event.fileID.map { .string($0.uuidString) }
+    values["upload_attempt_id"] = event.attemptID.map { .string($0.uuidString) }
+    values["upload_window_id"] = event.originWindowID.map(ActivityMetadataValue.string)
+    values["upload_basename"] = event.basename.map(ActivityMetadataValue.string)
+    return values
+  }
+  private func attributes(_ event: UploadPickerObservation) -> [String: RuntimeTraceAttributeValue] {
+    var values: [String: RuntimeTraceAttributeValue] = [
+      "picker_id": .string(event.pickerID.uuidString), "batch_id": .string(event.batchID.uuidString),
+      "pane_id": .string(event.session.rawValue), "phase": .string(phase(event)),
+      "bytes": .number(Double(event.bytesTransferred)), "expected_bytes": .number(Double(event.expectedBytes)),
+      "batch_bytes": .number(Double(event.batchTransferredBytes)),
+      "batch_total_bytes": .number(Double(event.batchTotalBytes)), "duration_ms": .number(event.duration * 1_000)]
+    values["error_code"] = event.error?.uploadProtocolErrorCode.map(RuntimeTraceAttributeValue.string)
+    values["attempt_id"] = event.attemptID.map { .string($0.uuidString) }
+    values["file_id"] = event.fileID.map { .string($0.uuidString) }
+    values["outcome"] = (event.error.map(errorCode) ?? event.result?.outcome.rawValue).map(RuntimeTraceAttributeValue.string)
+    return values
+  }
+}

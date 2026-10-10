@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -9,8 +10,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"runtime"
 	"strconv"
+	"syscall"
 	"time"
 
 	"ibudo-remote/internal/protocol"
@@ -18,6 +21,7 @@ import (
 	"ibudo-remote/internal/remotetool"
 	"ibudo-remote/internal/server"
 	"ibudo-remote/internal/toolintegration"
+	"ibudo-remote/internal/upload"
 )
 
 func main() {
@@ -37,6 +41,39 @@ func main() {
 }
 
 func run(arguments []string) error {
+	if len(arguments) == 1 && arguments[0] == "internal-upload" {
+		// A pollable copy lets cancellation interrupt a blocked stdin read.
+		fd, err := syscall.Dup(int(os.Stdin.Fd()))
+		if err != nil {
+			return errors.New("input_unavailable")
+		}
+		if err := syscall.SetNonblock(fd, true); err != nil {
+			_ = syscall.Close(fd)
+			return errors.New("input_unavailable")
+		}
+		input := os.NewFile(uintptr(fd), "upload-input")
+		defer input.Close()
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGPIPE)
+		defer stop()
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
+			select {
+			case <-ctx.Done():
+				_ = input.Close()
+			case <-done:
+			}
+		}()
+		return upload.Run(ctx, input, os.Stdout)
+	}
+	if len(arguments) == 1 && arguments[0] == "internal-upload-home" {
+		home, err := remotecwd.UserHome()
+		if err != nil {
+			return errors.New("home_unavailable")
+		}
+		return upload.Home(os.Stdout, home)
+	}
+
 	digest, err := executableDigest()
 	if err != nil {
 		return err
