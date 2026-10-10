@@ -61,7 +61,7 @@ extension BuiltInActions {
           "profile_id": ActionPayloadField(.string, required: false),
           "destination": ActionPayloadField(.string, required: false),
         ]),
-        availability: { _, _ in .available },
+        availability: actions.uploadFilesAvailability,
         handler: actions.uploadFiles
       ),
       descriptor(

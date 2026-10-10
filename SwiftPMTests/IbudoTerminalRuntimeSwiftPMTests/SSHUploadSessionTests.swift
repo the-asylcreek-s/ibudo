@@ -5,6 +5,35 @@ import XCTest
 
 @MainActor
 final class SSHUploadSessionTests: XCTestCase {
+  func testUploadOptionsRequireRunningManagedSessionRegardlessOfFocus() throws {
+    let registry = TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter())
+    let pane: PaneContentID = "upload-session"
+    XCTAssertTrue(registry.uploadSessionOptions().isEmpty)
+    let process = registry.sshProcessLifecycleStore.beginGeneration(for: pane)
+    registry.sshProcessLifecycleStore.apply(
+      .execSucceeded, paneContentID: pane, generation: process.generation)
+    registry.entries[pane] = Entry(paneContentID: pane, state: .running, isSSH: true)
+    registry.sshRemoteCWDBindings[pane] = .init(
+      processGeneration: process.generation,
+      channel: SSHRemoteCWDChannel(), launchIdentity: .testProfile(address: "example.invalid"),
+      capabilityEnvironment: [:], ownedConnection: nil)
+    XCTAssertTrue(registry.uploadSessionOptions().isEmpty)
+
+    let connection = try SSHOwnedConnection(
+      base: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.invalid"]))
+    defer { connection.close() }
+    registry.sshRemoteCWDBindings[pane]?.ownedConnection = connection
+    registry.focusedPaneContentID = "local-pane"
+    XCTAssertEqual(registry.uploadSessionOptions().map(\.paneContentID), [pane])
+
+    registry.sshProcessLifecycleStore.cancel(paneContentID: pane, generation: process.generation)
+    XCTAssertTrue(registry.uploadSessionOptions().isEmpty)
+    let replacement = registry.sshProcessLifecycleStore.beginGeneration(for: pane)
+    registry.sshProcessLifecycleStore.apply(
+      .execSucceeded, paneContentID: pane, generation: replacement.generation)
+    XCTAssertTrue(registry.uploadSessionOptions().isEmpty)
+  }
+
   func testCapturedSessionSurvivesFocusAndRejectsConnectionReplacementAndClose() throws {
     let registry = TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter())
     let pane: PaneContentID = "upload-session"
@@ -51,6 +80,7 @@ final class SSHUploadSessionTests: XCTestCase {
     XCTAssertThrowsError(try registry.validateUploadSession(captured))
     registry.sshRemoteCWDBindings[pane]?.ownedConnection = connection
     connection.close()
+    XCTAssertTrue(registry.uploadSessionOptions().isEmpty)
     XCTAssertThrowsError(try registry.validateUploadSession(captured))
     registry.sshProcessLifecycleStore.cancel(paneContentID: pane, generation: process.generation)
     XCTAssertThrowsError(try registry.validateUploadSession(captured))

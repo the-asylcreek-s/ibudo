@@ -5,6 +5,56 @@ import Testing
 
 @MainActor
 struct SSHActionSwiftPMTests {
+  @Test func copyFilesWithoutRuntimeIsUnavailableAndAbsentFromPalette() throws {
+    let registry = try ActionRegistry.builtIns()
+    let request = ActionRequest(id: "ssh.upload_files")
+    let descriptor = try #require(registry.descriptor(for: request.id))
+    #expect(descriptor.availability(request, .init()) == .unavailable(
+      ActionUnavailable(reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime")))
+    #expect(!ActionDispatcher(registry: registry).canDispatch(request, context: .init()))
+    #expect(!ActionRootSearchSource(registry: registry, shortcutLabels: [:])
+      .rows(context: .empty).contains { $0.actionID == request.id })
+  }
+
+  @Test(arguments: [false, true])
+  func copyFilesPaletteAndDispatchUseSessionAvailability(hasSession: Bool) throws {
+    let registry = try ActionRegistry.builtIns(
+      sshActions: SSHActionHandlers(
+        uploadFilesAvailability: { _, _ in
+          hasSession ? .available : .unavailable(
+            ActionUnavailable(reason: "Connect to a managed SSH session to copy files.",
+                              diagnosticCode: "ssh_upload_requires_managed_session"))
+        },
+        uploadFiles: { request, _, _ in
+          #expect(hasSession)
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        }
+      ))
+    let request = ActionRequest(id: "ssh.upload_files")
+    let descriptor = try #require(registry.descriptor(for: request.id))
+    #expect(descriptor.context == .workspace)
+    let localPane = PaneActionContext(id: "local-pane", index: 0, kind: .terminal, title: "Local")
+    let context = ActionContextSnapshot(
+      workspace: WorkspaceActionContext(id: "workspace", index: 0, name: "Workspace"),
+      keyboardOwnerPane: localPane, selectedPane: localPane, deliveryTargetPane: localPane)
+    let searchContext = RootSearchContext(
+      capturedActionContext: context, activeContexts: [.workspace], paletteOpen: true)
+    let dispatcher = ActionDispatcher(registry: registry)
+    #expect(dispatcher.canDispatch(request, context: context) == hasSession)
+    #expect(ActionRootSearchSource(registry: registry, shortcutLabels: [:])
+      .rows(context: searchContext).contains { $0.actionID == request.id } == hasSession)
+    let result = dispatcher.dispatch(request, context: context)
+    if hasSession {
+      #expect(result == .succeeded(ActionDispatchReceipt(actionID: request.id)))
+    } else {
+      guard case .unavailable(let unavailable) = result else {
+        Issue.record("Copy files must reject dispatch without a managed session")
+        return
+      }
+      #expect(unavailable.diagnosticCode == "ssh_upload_requires_managed_session")
+    }
+  }
+
   @Test func importOpenSSHConfigIsPayloadFreeWorkspaceActionRoutedThroughActiveTab() throws {
     let recorder = SSHActionRecorder()
     let activeContext = ActionContextSnapshot(
