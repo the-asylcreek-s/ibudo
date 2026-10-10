@@ -20,9 +20,9 @@ final class UploadPickerCoordinatorTests: XCTestCase {
     let oldSource = try await files.source(sourcePath)
     var sizes: [Int64] = []
     let model = UploadPickerModel(
-      originWindowID: nil, listLocal: { try await files.list($0) },
-      resetLocalSources: { await files.reset() }, selectSession: { _ in "/remote" },
-      listRemote: { _ in [] },
+      originWindowID: nil, home: { _, _ in "/remote" },
+      list: { _, endpoint, path in endpoint == .local ? try await files.list(path) : [] },
+      resetSources: { await files.reset() },
       transfer: { entry, destination, _, _, _, _ in
         let source = try await files.source(entry.path)
         sizes.append(source.size)
@@ -30,9 +30,9 @@ final class UploadPickerCoordinatorTests: XCTestCase {
           outcome: .uploaded, basename: source.basename,
           path: destination + "/" + source.basename, bytes: source.size)
       })
-    model.localRoot = folder.path
-    model.chooseSession(PaneContentID("managed"))
-    for _ in 0..<100 where model.remoteChildren["/remote"] == nil { await Task.yield() }
+    model.source.root = folder.path
+    model.chooseDestination(.remote(PaneContentID("managed")))
+    for _ in 0..<100 where model.target.children["/remote"] == nil { await Task.yield() }
     model.selected = [sourcePath: try XCTUnwrap(first.first)]
     model.upload()
     for _ in 0..<100 where model.running { await Task.yield() }
@@ -41,8 +41,8 @@ final class UploadPickerCoordinatorTests: XCTestCase {
     let retainedSource = try await files.source(sourcePath)
     XCTAssertEqual(retainedSource, oldSource)
     await model.uploadMore()
-    for _ in 0..<1000 where model.localChildren[folder.path] == nil { await Task.yield() }
-    let refreshed = try XCTUnwrap(model.localChildren[folder.path]?.first)
+    for _ in 0..<1000 where model.source.children[folder.path] == nil { await Task.yield() }
+    let refreshed = try XCTUnwrap(model.source.children[folder.path]?.first)
     let newSource = try await files.source(sourcePath)
     XCTAssertNotEqual(oldSource, newSource)
     XCTAssertEqual(refreshed.size, 16)
@@ -55,10 +55,14 @@ final class UploadPickerCoordinatorTests: XCTestCase {
   func testFolderUploadTraceIdentifiesRepresentedTargetSeparatelyFromFocus() {
     let profile = UUID().uuidString
     let attributes = RuntimeLaunchBootstrap.dispatchSpanAttributes(
-      request: ActionRequest(id: "ssh.upload_files", payload: [
-        "pane_id": .string("represented"), "profile_id": .string(profile),
-      ]), source: "file_tree", context: ActionContextSnapshot(deliveryTargetPane: PaneActionContext(
-        id: PaneContentID("focused"), index: 0, kind: .terminal, title: "Focused")))
+      request: ActionRequest(
+        id: "ssh.upload_files",
+        payload: [
+          "pane_id": .string("represented"), "profile_id": .string(profile),
+        ]), source: "file_tree",
+      context: ActionContextSnapshot(
+        deliveryTargetPane: PaneActionContext(
+          id: PaneContentID("focused"), index: 0, kind: .terminal, title: "Focused")))
     XCTAssertEqual(attributes["context.pane_id"], .string("focused"))
     XCTAssertEqual(attributes["target.pane_id"], .string("represented"))
     XCTAssertEqual(attributes["target.ssh_profile_id"], .string(profile))
@@ -70,23 +74,30 @@ final class UploadPickerCoordinatorTests: XCTestCase {
       contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
       styleMask: [.titled], backing: .buffered, defer: false)
     parent.isReleasedWhenClosed = false
-    let target = try XCTUnwrap(UploadPickerTarget(request: ActionRequest(
-      id: "ssh.upload_files", payload: [
-        "pane_id": .string("represented"), "profile_id": .string(UUID().uuidString),
-        "destination": .string("/project"),
-      ])))
-    let context = ActionContextSnapshot(deliveryTargetPane: PaneActionContext(
-      id: PaneContentID("focused"), index: 0, kind: .terminal, title: "Focused"))
+    let target = try XCTUnwrap(
+      UploadPickerTarget(
+        request: ActionRequest(
+          id: "ssh.upload_files",
+          payload: [
+            "pane_id": .string("represented"), "profile_id": .string(UUID().uuidString),
+            "destination": .string("/project"),
+          ])))
+    let context = ActionContextSnapshot(
+      deliveryTargetPane: PaneActionContext(
+        id: PaneContentID("focused"), index: 0, kind: .terminal, title: "Focused"))
     let coordinator = UploadPickerCoordinator(
       registry: TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter()))
     var finished = false
-    coordinator.present(context: context, parent: parent, target: target, finishFocus: { finished = true })
+    coordinator.present(
+      context: context, parent: parent, target: target, finishFocus: { finished = true })
     XCTAssertNil(coordinator.panel)
     XCTAssertTrue(finished)
     XCTAssertEqual(target.paneID, PaneContentID("represented"))
     XCTAssertEqual(target.destination, "/project")
-    XCTAssertNil(UploadPickerTarget(request: ActionRequest(
-      id: "ssh.upload_files", payload: ["pane_id": .string("represented")])))
+    XCTAssertNil(
+      UploadPickerTarget(
+        request: ActionRequest(
+          id: "ssh.upload_files", payload: ["pane_id": .string("represented")])))
   }
 
   func testNativeSheetOwnsModalRouteAndRestoresResponder() async throws {
@@ -115,9 +126,9 @@ final class UploadPickerCoordinatorTests: XCTestCase {
       coordinator.reveal(pickerID: try XCTUnwrap(coordinator.model).id, attemptID: UUID()))
     let model = try XCTUnwrap(coordinator.model)
     let batch = model.batchID
-    model.sessionID = PaneContentID("session")
-    model.destination = "/remote"
-    model.remoteChildren["/remote"] = []
+    model.target.endpoint = .remote(PaneContentID("session"))
+    model.target.folder = "/remote"
+    model.target.children["/remote"] = []
     model.selected = ["/a": UploadPickerEntry(path: "/a", name: "a", isDirectory: false, size: 1)]
     model.upload()
     for _ in 0..<1000 where model.running { await Task.yield() }

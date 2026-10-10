@@ -1,8 +1,9 @@
 import AppKit
-@testable import IbudoAppShell
 import IbudoCore
 import IbudoTerminalRuntime
 import XCTest
+
+@testable import IbudoAppShell
 
 @MainActor
 final class UploadPickerModelTests: XCTestCase {
@@ -26,12 +27,19 @@ final class UploadPickerModelTests: XCTestCase {
       }
   ) -> UploadPickerModel {
     UploadPickerModel(
-      originWindowID: "window", listLocal: listLocal, selectSession: home,
-      listRemote: listRemote, transfer: transfer)
+      originWindowID: "window",
+      home: { _, endpoint in
+        if let pane = endpoint.paneID { return try await home(pane) }
+        return "/local"
+      },
+      list: { _, endpoint, path in
+        if endpoint == .local { return try await listLocal(path) }
+        return try await listRemote(path)
+      }, transfer: transfer)
   }
   private func ready(_ model: UploadPickerModel) async {
-    model.chooseSession(pane)
-    for _ in 0..<100 where model.remoteChildren["/remote"] == nil { await Task.yield() }
+    model.chooseDestination(.remote(pane))
+    for _ in 0..<100 where model.target.children["/remote"] == nil { await Task.yield() }
   }
   private func finish(_ model: UploadPickerModel) async {
     for _ in 0..<1000 where model.running { await Task.yield() }
@@ -40,12 +48,12 @@ final class UploadPickerModelTests: XCTestCase {
   func testUploadMoreClearsBatchAndKeepsBrowsingStateWithFreshIdentities() async throws {
     let model = model()
     await ready(model)
-    model.localRoot = "/local"
-    model.localExpanded = ["/local/folder"]
-    model.remoteExpanded = ["/remote/folder"]
+    model.source.root = "/local"
+    model.source.expanded = ["/local/folder"]
+    model.target.expanded = ["/remote/folder"]
     model.collisionPolicy = .replace
-    model.localFilters.showHiddenDotfiles = true
-    model.remoteFilters.showStaticNoise = true
+    model.source.filters.showHiddenDotfiles = true
+    model.target.filters.showStaticNoise = true
     model.selected = ["/a": entry("/a")]
     model.upload()
     await finish(model)
@@ -54,15 +62,15 @@ final class UploadPickerModelTests: XCTestCase {
     model.revealedAttemptID = oldResult.attemptID
     await model.uploadMore()
     XCTAssertNotEqual(model.batchID, oldBatch)
-    XCTAssertEqual(model.sessionID, pane)
-    XCTAssertEqual(model.localRoot, "/local")
-    XCTAssertEqual(model.localExpanded, ["/local/folder"])
-    XCTAssertEqual(model.remoteRoot, "/remote")
-    XCTAssertEqual(model.destination, "/remote")
-    XCTAssertEqual(model.remoteExpanded, ["/remote/folder"])
+    XCTAssertEqual(model.target.endpoint.paneID, pane)
+    XCTAssertEqual(model.source.root, "/local")
+    XCTAssertEqual(model.source.expanded, ["/local/folder"])
+    XCTAssertEqual(model.target.root, "/remote")
+    XCTAssertEqual(model.target.folder, "/remote")
+    XCTAssertEqual(model.target.expanded, ["/remote/folder"])
     XCTAssertEqual(model.collisionPolicy, .replace)
-    XCTAssertEqual(model.localFilters, FileTreeFilters(showHiddenDotfiles: true))
-    XCTAssertEqual(model.remoteFilters, FileTreeFilters(showStaticNoise: true))
+    XCTAssertEqual(model.source.filters, FileTreeFilters(showHiddenDotfiles: true))
+    XCTAssertEqual(model.target.filters, FileTreeFilters(showStaticNoise: true))
     XCTAssertTrue(model.selected.isEmpty)
     XCTAssertTrue(model.results.isEmpty)
     XCTAssertNil(model.revealedAttemptID)
@@ -84,22 +92,24 @@ final class UploadPickerModelTests: XCTestCase {
   func testIndependentFiltersApplyBothPoliciesToFilesAndFolders() {
     let model = model()
     let names = ["source.swift", ".env", ".git", ".DS_Store", "node_modules", "dist", "vendor"]
-    let entries = names.map { entry("/folder/" + $0, directory: [".git", "node_modules", "dist", "vendor"].contains($0)) }
-    model.localChildren["/folder"] = entries
-    model.remoteChildren["/folder"] = entries
+    let entries = names.map {
+      entry("/folder/" + $0, directory: [".git", "node_modules", "dist", "vendor"].contains($0))
+    }
+    model.source.children["/folder"] = entries
+    model.target.children["/folder"] = entries
     for (dot, noise, expected) in [
       (false, false, ["source.swift"]),
       (true, false, ["source.swift", ".env"]),
       (false, true, ["source.swift", "node_modules", "dist", "vendor"]),
       (true, true, names),
     ] {
-      model.localFilters = FileTreeFilters(showHiddenDotfiles: dot, showStaticNoise: noise)
-      XCTAssertEqual(model.visibleLocalEntries("/folder").map(\.name), expected)
-      XCTAssertEqual(model.visibleRemoteEntries("/folder").map(\.name), ["source.swift"])
+      model.source.filters = FileTreeFilters(showHiddenDotfiles: dot, showStaticNoise: noise)
+      XCTAssertEqual(model.source.visible("/folder").map(\.name), expected)
+      XCTAssertEqual(model.target.visible("/folder").map(\.name), ["source.swift"])
     }
-    model.remoteFilters = FileTreeFilters(showHiddenDotfiles: true)
-    XCTAssertEqual(model.visibleRemoteEntries("/folder").map(\.name), ["source.swift", ".env"])
-    XCTAssertEqual(model.visibleLocalEntries("/folder").map(\.name), names)
+    model.target.filters = FileTreeFilters(showHiddenDotfiles: true)
+    XCTAssertEqual(model.target.visible("/folder").map(\.name), ["source.swift", ".env"])
+    XCTAssertEqual(model.source.visible("/folder").map(\.name), names)
   }
 
   func testFilteredRecursiveShiftRangeExcludesHiddenRowsAndRetainsExplicitSelections() {
@@ -110,14 +120,14 @@ final class UploadPickerModelTests: XCTestCase {
     let folder = entry("/local/src", directory: true)
     let nested = entry("/local/src/b")
     let last = entry("/local/z")
-    model.localChildren["/local"] = [first, hidden, noise, folder, last]
-    model.localChildren[noise.path] = [entry(noise.path + "/package.js")]
-    model.localChildren[folder.path] = [entry(folder.path + "/.secret"), nested]
-    model.localExpanded = [noise.path, folder.path]
-    model.localFilters.showHiddenDotfiles = true
-    model.select(hidden, visible: model.flattenedLocal("/local"), command: true, shift: false)
-    model.localFilters.showHiddenDotfiles = false
-    let visible = model.flattenedLocal("/local")
+    model.source.children["/local"] = [first, hidden, noise, folder, last]
+    model.source.children[noise.path] = [entry(noise.path + "/package.js")]
+    model.source.children[folder.path] = [entry(folder.path + "/.secret"), nested]
+    model.source.expanded = [noise.path, folder.path]
+    model.source.filters.showHiddenDotfiles = true
+    model.select(hidden, visible: model.source.flattened("/local"), command: true, shift: false)
+    model.source.filters.showHiddenDotfiles = false
+    let visible = model.source.flattened("/local")
     XCTAssertEqual(visible.map(\.path), [first.path, folder.path, nested.path, last.path])
     model.select(first, visible: visible, command: false, shift: false)
     model.select(last, visible: visible, command: false, shift: true)
@@ -129,8 +139,8 @@ final class UploadPickerModelTests: XCTestCase {
     let listings = DeferredLocalListings()
     let model = model(listLocal: { _ in try await listings.next() })
     await ready(model)
-    model.localRoot = "/local"
-    model.localChildren["/local"] = [entry("/local/old")]
+    model.source.root = "/local"
+    model.source.children["/local"] = [entry("/local/old")]
     model.selected = ["/a": entry("/a")]
     model.upload()
     await finish(model)
@@ -138,18 +148,18 @@ final class UploadPickerModelTests: XCTestCase {
     while await listings.count < 1 { await Task.yield() }
     XCTAssertTrue(model.resetting)
     XCTAssertFalse(model.canUpload)
-    XCTAssertEqual(model.localChildren["/local"]?.map(\.name), ["old"])
+    XCTAssertEqual(model.source.children["/local"]?.map(\.name), ["old"])
     await listings.fail(0)
     await reset.value
     XCTAssertFalse(model.resetting)
-    XCTAssertNil(model.localChildren["/local"])
-    XCTAssertNotNil(model.localErrors["/local"])
-    model.loadLocal("/local")
+    XCTAssertNil(model.source.children["/local"])
+    XCTAssertNotNil(model.source.errors["/local"])
+    model.source.load("/local")
     while await listings.count < 2 { await Task.yield() }
     await listings.succeed(1, entries: [entry("/local/new")])
-    for _ in 0..<100 where model.localChildren["/local"] == nil { await Task.yield() }
-    XCTAssertEqual(model.localChildren["/local"]?.map(\.name), ["new"])
-    XCTAssertNil(model.localErrors["/local"])
+    for _ in 0..<100 where model.source.children["/local"] == nil { await Task.yield() }
+    XCTAssertEqual(model.source.children["/local"]?.map(\.name), ["new"])
+    XCTAssertNil(model.source.errors["/local"])
   }
 
   func testUploadMoreAndSessionChangeCannotRetargetRunningBatch() async {
@@ -166,25 +176,25 @@ final class UploadPickerModelTests: XCTestCase {
     model.upload()
     for _ in 0..<100 where completion == nil { await Task.yield() }
     await model.uploadMore()
-    model.chooseSession(PaneContentID("other"))
+    model.chooseDestination(.remote(PaneContentID("other")))
     XCTAssertTrue(model.running)
     XCTAssertEqual(model.batchID, batch)
-    XCTAssertEqual(model.sessionID, pane)
+    XCTAssertEqual(model.target.endpoint.paneID, pane)
     XCTAssertFalse(model.selected.isEmpty)
     completion?.resume()
     await finish(model)
     await model.uploadMore()
-    model.chooseSession(PaneContentID("other"))
-    XCTAssertEqual(model.sessionID, PaneContentID("other"))
+    model.chooseDestination(.remote(PaneContentID("other")))
+    XCTAssertEqual(model.target.endpoint.paneID, PaneContentID("other"))
   }
 
   func testInitialDestinationUsesRepresentedRemoteFolder() async {
     let model = model()
-    model.chooseSession(pane, initialDestination: "/remote/project")
-    for _ in 0..<100 where model.remoteChildren["/remote/project"] == nil { await Task.yield() }
-    XCTAssertEqual(model.remoteRoot, "/remote/project")
-    XCTAssertEqual(model.destination, "/remote/project")
-    XCTAssertNotNil(model.remoteChildren["/remote/project"])
+    model.chooseDestination(.remote(pane), initialFolder: "/remote/project")
+    for _ in 0..<100 where model.target.children["/remote/project"] == nil { await Task.yield() }
+    XCTAssertEqual(model.target.root, "/remote/project")
+    XCTAssertEqual(model.target.folder, "/remote/project")
+    XCTAssertNotNil(model.target.children["/remote/project"])
   }
 
   func testSelectionAcrossFoldersWithCommandAndShiftExcludesDirectories() {
@@ -249,7 +259,7 @@ final class UploadPickerModelTests: XCTestCase {
     XCTAssertEqual(model.results.compactMap { $0.result?.path }, ["/remote/b"])
     let first = model.results.first { $0.source.name == "a" }!
     fail = false
-    model.destination = "/changed"
+    model.target.folder = "/changed"
     model.collisionPolicy = .replace
     model.retryFailed()
     await finish(model)
@@ -288,14 +298,14 @@ final class UploadPickerModelTests: XCTestCase {
       if pane == oldPane { return await withCheckedContinuation { old = $0 } }
       return "/remote"
     })
-    model.chooseSession(oldPane)
+    model.chooseDestination(.remote(oldPane))
     for _ in 0..<100 where old == nil { await Task.yield() }
-    model.chooseSession(pane)
-    for _ in 0..<100 where model.destination != "/remote" { await Task.yield() }
+    model.chooseDestination(.remote(pane))
+    for _ in 0..<100 where model.target.folder != "/remote" { await Task.yield() }
     old?.resume(returning: "/old")
     for _ in 0..<10 { await Task.yield() }
-    XCTAssertEqual(model.destination, "/remote")
-    XCTAssertNil(model.remoteChildren["/old"])
+    XCTAssertEqual(model.target.folder, "/remote")
+    XCTAssertNil(model.target.children["/old"])
   }
   func testCompletedResultRemainsAccessibleWhileNextFileUploads() async throws {
     let model = model(transfer: { file, destination, _, _, _, _ in
@@ -333,14 +343,14 @@ final class UploadPickerModelTests: XCTestCase {
     await ready(model)
     model.selected = ["/a": entry("/a"), "/b": entry("/b")]
     model.upload()
-    model.destination = "/elsewhere"
+    model.target.folder = "/elsewhere"
     await finish(model)
-    for _ in 0..<100 where model.remoteChildren["/remote"]?.isEmpty != false { await Task.yield() }
+    for _ in 0..<100 where model.target.children["/remote"]?.isEmpty != false { await Task.yield() }
     XCTAssertEqual(listed, ["/remote", "/remote"])
-    XCTAssertEqual(model.remoteChildren["/remote"]?.map(\.path), [remoteFile.path])
-    XCTAssertEqual(model.remoteChildren["/remote"]?.first?.isDirectory, false)
-    XCTAssertEqual(model.destination, "/elsewhere")
-    XCTAssertEqual(model.remoteRoot, "/remote")
+    XCTAssertEqual(model.target.children["/remote"]?.map(\.path), [remoteFile.path])
+    XCTAssertEqual(model.target.children["/remote"]?.first?.isDirectory, false)
+    XCTAssertEqual(model.target.folder, "/elsewhere")
+    XCTAssertEqual(model.target.root, "/remote")
     XCTAssertEqual(model.results.filter { $0.error != nil }.count, 1)
   }
 
@@ -378,12 +388,12 @@ final class UploadPickerModelTests: XCTestCase {
     await finish(model)
     for _ in 0..<100 where refresh == nil { await Task.yield() }
     XCTAssertNotNil(refresh)
-    model.sessionID = PaneContentID("replacement")
-    model.destination = "/replacement"
+    model.target.endpoint = .remote(PaneContentID("replacement"))
+    model.target.folder = "/replacement"
     refresh?.resume(returning: [entry("/remote/a")])
     for _ in 0..<10 { await Task.yield() }
-    XCTAssertEqual(model.remoteChildren["/remote"]?.count, 0)
-    XCTAssertEqual(model.destination, "/replacement")
+    XCTAssertEqual(model.target.children["/remote"]?.count, 0)
+    XCTAssertEqual(model.target.folder, "/replacement")
   }
 
   func testChangedSessionDuringUploadDoesNotStartRefresh() async {
@@ -404,7 +414,7 @@ final class UploadPickerModelTests: XCTestCase {
     model.selected = ["/a": entry("/a")]
     model.upload()
     for _ in 0..<100 where completion == nil { await Task.yield() }
-    model.sessionID = PaneContentID("replacement")
+    model.target.endpoint = .remote(PaneContentID("replacement"))
     completion?.resume()
     await finish(model)
     for _ in 0..<10 { await Task.yield() }
@@ -416,29 +426,30 @@ final class UploadPickerModelTests: XCTestCase {
     let model = model(listRemote: { _ in
       try await withCheckedThrowingContinuation { pending.append($0) }
     })
+    model.target.endpoint = .remote(pane)
     let newest = entry("/remote/newest", directory: true)
-    model.navigateRemote("/remote")
+    model.target.navigate("/remote")
     for _ in 0..<100 where pending.count < 1 { await Task.yield() }
-    model.navigateRemote("/remote")
+    model.target.navigate("/remote")
     for _ in 0..<100 where pending.count < 2 { await Task.yield() }
     pending[1].resume(returning: [newest])
-    for _ in 0..<100 where model.remoteChildren["/remote"] == nil { await Task.yield() }
+    for _ in 0..<100 where model.target.children["/remote"] == nil { await Task.yield() }
     pending[0].resume(throwing: SSHFileUploadError.remote("invalid_header"))
     for _ in 0..<10 { await Task.yield() }
-    XCTAssertEqual(model.remoteChildren["/remote"]?.map(\.path), [newest.path])
-    XCTAssertNil(model.remoteErrors["/remote"])
+    XCTAssertEqual(model.target.children["/remote"]?.map(\.path), [newest.path])
+    XCTAssertNil(model.target.errors["/remote"])
 
-    model.navigateRemote("/remote")
+    model.target.navigate("/remote")
     for _ in 0..<100 where pending.count < 3 { await Task.yield() }
-    model.navigateRemote("/remote")
+    model.target.navigate("/remote")
     for _ in 0..<100 where pending.count < 4 { await Task.yield() }
     pending[3].resume(throwing: SSHFileUploadError.remote("destination_unavailable"))
-    for _ in 0..<100 where model.remoteErrors["/remote"] == nil { await Task.yield() }
+    for _ in 0..<100 where model.target.errors["/remote"] == nil { await Task.yield() }
     pending[2].resume(returning: [newest])
     for _ in 0..<10 { await Task.yield() }
-    XCTAssertNil(model.remoteChildren["/remote"])
+    XCTAssertNil(model.target.children["/remote"])
     XCTAssertEqual(
-      model.remoteErrors["/remote"],
+      model.target.errors["/remote"],
       "The destination folder is unavailable. Check that it exists and is accessible.")
   }
 
@@ -446,16 +457,16 @@ final class UploadPickerModelTests: XCTestCase {
     let listings = DeferredLocalListings()
     let model = model(listLocal: { _ in try await listings.next() })
     let newest = entry("/local/newest")
-    model.loadLocal("/local")
+    model.source.load("/local")
     while await listings.count < 1 { await Task.yield() }
-    model.loadLocal("/local")
+    model.source.load("/local")
     while await listings.count < 2 { await Task.yield() }
     await listings.succeed(1, entries: [newest])
-    for _ in 0..<100 where model.localChildren["/local"] == nil { await Task.yield() }
+    for _ in 0..<100 where model.source.children["/local"] == nil { await Task.yield() }
     await listings.fail(0)
     for _ in 0..<10 { await Task.yield() }
-    XCTAssertEqual(model.localChildren["/local"]?.map(\.path), [newest.path])
-    XCTAssertNil(model.localErrors["/local"])
+    XCTAssertEqual(model.source.children["/local"]?.map(\.path), [newest.path])
+    XCTAssertNil(model.source.errors["/local"])
   }
 
   func testCancellationStopsActiveAndPendingAndShutdownWaits() async {

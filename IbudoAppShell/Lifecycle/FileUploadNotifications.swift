@@ -32,17 +32,17 @@ extension ImagePasteNotificationService {
     content.categoryIdentifier = "file-upload"
     switch outcome {
     case "uploaded":
-      content.title = "File uploaded"
-      content.body = "Open the upload result or Activity to copy its remote path."
+      content.title = "File copied"
+      content.body = "Open the copy result or Activity for details."
     case "skipped":
       content.title = "File skipped"
       content.body = "A file already exists at the destination."
     case "unconfirmed":
-      content.title = "Upload confirmation unavailable"
+      content.title = "Copy confirmation unavailable"
       content.body = "The file may have been published. Check the destination before retrying."
     default:
-      content.title = "File upload failed"
-      content.body = "Open the upload result or Activity for details."
+      content.title = "File copy failed"
+      content.body = "Open the copy result or Activity for details."
     }
     if let basename {
       let name = SensitiveDataRedaction().sanitizeNotificationText(

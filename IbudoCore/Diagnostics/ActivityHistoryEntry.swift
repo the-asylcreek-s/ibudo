@@ -12,6 +12,7 @@ public struct ActivityHistoryEntry: Identifiable, Equatable, Sendable {
   public let recovery: RecoveryKind?
   public let durationMS: Int?
   public let retainedRemotePath: String?
+  public let retainedPathIsLocal: Bool
   public let eventType: String
   public let action: String?
 
@@ -40,6 +41,8 @@ public struct ActivityHistoryEntry: Identifiable, Equatable, Sendable {
     } else {
       retainedRemotePath = UploadedFileRetainedPath.path(in: draft)
     }
+    retainedPathIsLocal = draft.eventType == "ssh.file_upload"
+      && draft.metadata["upload_destination_kind"] == .string("local")
     eventType = text(draft.eventType, limit: 160)
     action = draft.actionID.map { text($0.rawValue, limit: 160) }
   }

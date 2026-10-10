@@ -376,6 +376,7 @@ targets:
     sources:
       - path: IbudoTests
         excludes:
+          - CopyPickerEndpointTests.swift
           - UploadPickerCoordinatorTests.swift
           - UploadPickerModelTests.swift
           - UploadPickerViewTests.swift
@@ -702,6 +703,7 @@ targets:
     type: bundle.unit-test
     platform: macOS
     sources:
+      - IbudoTests/CopyPickerEndpointTests.swift
       - IbudoTests/UploadPickerCoordinatorTests.swift
       - IbudoTests/UploadPickerModelTests.swift
       - IbudoTests/UploadPickerViewTests.swift

@@ -10,16 +10,19 @@ public struct UploadPickerView: View {
   public var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack {
-        Text("Upload files").font(IbudoTheme.swiftUIFont(size: 18, weight: .semibold))
+        Text("Copy files").font(IbudoTheme.swiftUIFont(size: 18, weight: .semibold))
         Spacer()
-        Text("Local → SSH").foregroundStyle(.secondary)
+        Text(model.direction).foregroundStyle(.secondary)
       }
       HStack(alignment: .top, spacing: 0) {
-        localPane.frame(maxWidth: .infinity)
+        sourcePane.frame(maxWidth: .infinity)
         Divider().padding(.horizontal, 12)
-        remotePane.frame(maxWidth: .infinity)
+        destinationPane.frame(maxWidth: .infinity)
       }.frame(maxHeight: .infinity)
       Divider()
+      if model.localOnly {
+        Text("Choose an SSH session on either side to copy files.").foregroundStyle(.secondary)
+      }
       if model.running {
         HStack {
           ProgressView().controlSize(.small)
@@ -38,20 +41,20 @@ public struct UploadPickerView: View {
         results
       }
       HStack {
-        Text(model.destination.isEmpty ? "Choose a destination" : "To: \(model.destination)")
+        Text(model.target.folder.isEmpty ? "Choose a destination" : "To: \(model.target.folder)")
           .lineLimit(2).textSelection(.enabled).foregroundStyle(.secondary)
         Spacer()
         if model.running {
           Button("Cancel", action: model.cancel).disabled(model.cancelling)
         } else if model.results.isEmpty {
           Button("Cancel", action: model.close).keyboardShortcut(.cancelAction)
-          Button("Upload", action: model.upload).disabled(!model.canUpload).keyboardShortcut(
+          Button("Copy", action: model.upload).disabled(!model.canUpload).keyboardShortcut(
             .defaultAction)
         } else {
           if !model.retryable.isEmpty {
             Button("Retry failed", action: model.retryFailed)
           }
-          Button("Upload more") {
+          Button("Copy more") {
             showSelection = false
             Task { await model.uploadMore() }
           }
@@ -64,91 +67,97 @@ public struct UploadPickerView: View {
     .font(IbudoTheme.swiftUIFont(size: 12))
     .foregroundStyle(IbudoTheme.foreground).tint(IbudoTheme.accent)
     .background(IbudoTheme.background).preferredColorScheme(.dark)
-    .task { model.loadLocal(model.localRoot) }
+    .task {
+      model.source.load(model.source.root)
+      if model.target.endpoint == .local { model.target.load(model.target.root) }
+    }
   }
 
-  private var localPane: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text("LOCAL FILES").foregroundStyle(.secondary).frame(height: 28)
-      HStack {
-        Button {
-          model.navigateLocal(FileManager.default.homeDirectoryForCurrentUser.path)
-        } label: {
-          Image(systemName: "house")
-        }
-        .help("Home")
-        Button {
-          model.navigateLocal(parent(model.localRoot))
-        } label: {
-          Image(systemName: "arrow.up")
-        }
-        .help("Parent folder")
-        TextField("Local folder", text: $model.localRoot).onSubmit {
-          model.navigateLocal(model.localRoot)
-        }
-      }
-      filterButtons($model.localFilters)
+  private var sourcePane: some View {
+    @Bindable var source = model.source
+    return VStack(alignment: .leading, spacing: 8) {
+      browserControls(model.source, isSource: true)
+      filterButtons($source.filters)
       ScrollView {
         VStack(alignment: .leading, spacing: 1) {
-          localRows(model.localRoot, depth: 0)
+          if let error = model.source.error {
+            Text(error).foregroundStyle(.orange)
+            Button("Retry") { model.chooseSource(model.source.endpoint) }
+          } else {
+            sourceRows(model.source.root, depth: 0)
+          }
         }
-      }.frame(maxHeight: .infinity).background(IbudoTheme.foreground.opacity(0.025))
+      }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(IbudoTheme.foreground.opacity(0.025))
       selectionSummary.frame(height: 28)
     }.disabled(model.running || !model.results.isEmpty)
   }
 
-  private var remotePane: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack {
-        Text("REMOTE DESTINATION:").foregroundStyle(.secondary).fixedSize()
-        Picker(
-          "Session",
-          selection: Binding(
-            get: { model.sessionID }, set: { if let id = $0 { model.chooseSession(id) } })
-        ) {
-          Text("Choose SSH session").tag(Optional<PaneContentID>.none)
-          ForEach(model.sessions) { session in Text(session.label).tag(Optional(session.id)) }
-        }.labelsHidden()
-      }.frame(height: 28)
-      HStack {
-        Button {
-          if let id = model.sessionID { model.chooseSession(id) }
-        } label: {
-          Image(systemName: "house")
-        }
-        .help("Remote home")
-        Button {
-          model.navigateRemote(parent(model.remoteRoot))
-        } label: {
-          Image(systemName: "arrow.up")
-        }
-        .help("Parent folder")
-        TextField("Remote folder", text: $model.remoteRoot).onSubmit {
-          model.navigateRemote(model.remoteRoot)
-        }
-      }.disabled(model.sessionID == nil || model.sessionError != nil)
-      filterButtons($model.remoteFilters)
+  private var destinationPane: some View {
+    @Bindable var target = model.target
+    return VStack(alignment: .leading, spacing: 8) {
+      browserControls(model.target, isSource: false)
+      filterButtons($target.filters)
       ScrollView {
         VStack(alignment: .leading, spacing: 1) {
-          if let error = model.sessionError {
+          if let error = model.target.error {
             Text(error).foregroundStyle(.orange)
-            Button("Retry") { if let id = model.sessionID { model.chooseSession(id) } }
-          } else if model.sessions.isEmpty {
-            Text(
-              "No active managed SSH sessions. Open an SSH connection, then reopen Upload files."
-            )
-            .foregroundStyle(.secondary)
+            Button("Retry") { model.chooseDestination(model.target.endpoint) }
           } else {
-            remoteRows(model.remoteRoot, depth: 0)
+            destinationRows(model.target.root, depth: 0)
           }
         }
-      }.frame(maxHeight: .infinity).background(IbudoTheme.foreground.opacity(0.025))
+      }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(IbudoTheme.foreground.opacity(0.025))
       Picker("If file exists", selection: $model.collisionPolicy) {
         Text("Keep both").tag(SSHFileUploadCollisionPolicy.keepBoth)
         Text("Replace").tag(SSHFileUploadCollisionPolicy.replace)
         Text("Skip").tag(SSHFileUploadCollisionPolicy.skip)
       }.frame(height: 28)
     }.disabled(model.running || !model.results.isEmpty)
+  }
+
+  private func browserControls(_ browser: UploadPickerBrowser, isSource: Bool) -> some View {
+    @Bindable var browser = browser
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Text(isSource ? "SOURCE:" : "DESTINATION:").foregroundStyle(.secondary).fixedSize()
+        Picker(
+          isSource ? "Source" : "Destination",
+          selection: Binding(
+            get: { browser.endpoint },
+            set: { endpoint in
+              if isSource {
+                model.chooseSource(endpoint)
+              } else {
+                model.chooseDestination(endpoint)
+              }
+            }
+          )
+        ) {
+          Text("This Mac").tag(UploadPickerEndpoint.local)
+          ForEach(model.sessions) { session in
+            Text(session.label).tag(UploadPickerEndpoint.remote(session.id))
+          }
+        }.labelsHidden()
+      }.frame(height: 28)
+      HStack {
+        Button {
+          browser.choose(browser.endpoint)
+        } label: {
+          Image(systemName: "house")
+        }
+        .help("Home")
+        Button {
+          browser.navigate(parent(browser.root))
+        } label: {
+          Image(systemName: "arrow.up")
+        }
+        .help("Parent folder")
+        TextField(isSource ? "Source folder" : "Destination folder", text: $browser.root)
+          .onSubmit { browser.navigate(browser.root) }
+      }.disabled(browser.error != nil)
+    }
   }
 
   private var selectionSummary: some View {
@@ -173,27 +182,29 @@ public struct UploadPickerView: View {
     }
   }
 
-  private func localRows(_ path: String, depth: Int) -> AnyView {
+  private func sourceRows(_ path: String, depth: Int) -> AnyView {
     AnyView(
       VStack(alignment: .leading, spacing: 1) {
-        if let error = model.localErrors[path] {
+        if let error = model.source.errors[path] {
           Text(error).foregroundStyle(.orange)
-          Button("Retry folder") { model.loadLocal(path) }
-        } else if let children = model.localChildren[path] {
-          let entries = model.visibleLocalEntries(path)
+          Button("Retry folder") { model.source.load(path) }
+        } else if let children = model.source.children[path] {
+          let entries = model.source.visible(path)
           ForEach(entries) { entry in
             Button {
               if entry.isDirectory {
-                model.expandLocal(entry.path)
+                model.source.expand(entry.path)
               } else {
                 model.select(
-                  entry, visible: model.flattenedLocal(model.localRoot), event: NSApp.currentEvent)
+                  entry, visible: model.source.flattened(model.source.root),
+                  event: NSApp.currentEvent)
               }
             } label: {
               HStack(spacing: 6) {
                 Image(
                   systemName: entry.isDirectory
-                    ? (model.localExpanded.contains(entry.path) ? "chevron.down" : "chevron.right")
+                    ? (model.source.expanded.contains(entry.path)
+                      ? "chevron.down" : "chevron.right")
                     : "doc"
                 )
                 .frame(width: 14)
@@ -208,8 +219,8 @@ public struct UploadPickerView: View {
               .contentShape(Rectangle())
             }.buttonStyle(.plain)
               .accessibilityAddTraits(model.selected[entry.path] == nil ? [] : .isSelected)
-            if entry.isDirectory && model.localExpanded.contains(entry.path) {
-              localRows(entry.path, depth: depth + 1)
+            if entry.isDirectory && model.source.expanded.contains(entry.path) {
+              sourceRows(entry.path, depth: depth + 1)
             }
           }
           if entries.isEmpty {
@@ -222,22 +233,22 @@ public struct UploadPickerView: View {
       })
   }
 
-  private func remoteRows(_ path: String, depth: Int) -> AnyView {
+  private func destinationRows(_ path: String, depth: Int) -> AnyView {
     AnyView(
       VStack(alignment: .leading, spacing: 1) {
-        if let error = model.remoteErrors[path] {
+        if let error = model.target.errors[path] {
           Text(error).foregroundStyle(.orange)
-          Button("Retry folder") { model.navigateRemote(path) }
-        } else if let children = model.remoteChildren[path] {
-          let entries = model.visibleRemoteEntries(path)
+          Button("Retry folder") { model.target.navigate(path) }
+        } else if let children = model.target.children[path] {
+          let entries = model.target.visible(path)
           ForEach(entries) { entry in
             if entry.isDirectory {
               Button {
-                model.expandRemote(entry.path)
+                model.target.expand(entry.path)
               } label: {
                 HStack(spacing: 6) {
                   Image(
-                    systemName: model.remoteExpanded.contains(entry.path)
+                    systemName: model.target.expanded.contains(entry.path)
                       ? "chevron.down" : "chevron.right"
                   ).frame(width: 14)
                   Image(systemName: "folder")
@@ -245,10 +256,10 @@ public struct UploadPickerView: View {
                   Spacer()
                 }.padding(.leading, CGFloat(depth * 14 + 6)).frame(height: 26)
                   .background(
-                    model.destination == entry.path ? IbudoTheme.accent.opacity(0.3) : .clear)
+                    model.target.folder == entry.path ? IbudoTheme.accent.opacity(0.3) : .clear)
               }.buttonStyle(.plain)
-              if model.remoteExpanded.contains(entry.path) {
-                remoteRows(entry.path, depth: depth + 1)
+              if model.target.expanded.contains(entry.path) {
+                destinationRows(entry.path, depth: depth + 1)
               }
             } else {
               HStack(spacing: 6) {
@@ -277,7 +288,7 @@ public struct UploadPickerView: View {
     let cancelled = failures.filter { $0.error == .cancelled }.count
     return VStack(alignment: .leading, spacing: 6) {
       Text(
-        "\(uploaded) uploaded · \(skipped) skipped · \(failures.count - cancelled) failed · \(cancelled) cancelled"
+        "\(uploaded) copied · \(skipped) skipped · \(failures.count - cancelled) failed · \(cancelled) cancelled"
       )
       .foregroundStyle(.secondary)
       if !failures.isEmpty {
@@ -287,7 +298,7 @@ public struct UploadPickerView: View {
               ForEach(failures) { result in
                 HStack(alignment: .top) {
                   Text(result.source.name).lineLimit(1).frame(maxWidth: 220, alignment: .leading)
-                  Text(result.error?.uploadPickerMessage ?? "Upload failed")
+                  Text(result.error?.uploadPickerMessage ?? "Copy failed")
                     .foregroundStyle(.orange).textSelection(.enabled)
                   Spacer(minLength: 0)
                 }.id(result.attemptID).padding(3)

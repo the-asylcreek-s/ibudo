@@ -75,7 +75,7 @@ public actor SSHRemoteCapabilityProtocolTransport {
   private var remoteToolEventHandler: (@Sendable (Data) async -> Void)?
   private var activeRemoteCWDConfiguration: ActiveRemoteCWDConfiguration?
   private var candidateRemoteCWDConfiguration: CandidateRemoteCWDConfiguration?
-  private var ignoredLateResponseIDs: Set<RemoteCapabilityRequestID> = []
+  private var ignoredLateResponses: [RemoteCapabilityRequestID: RemoteCapabilityChannel] = [:]
   private var remoteCWDEventRequestIDs: Set<RemoteCapabilityRequestID> = []
   private var remoteCWDEventRequestIDOrder: [RemoteCapabilityRequestID] = []
 
@@ -420,8 +420,11 @@ public actor SSHRemoteCapabilityProtocolTransport {
     deadlineTasks.removeValue(forKey: requestID)?.cancel()
     validator.cancel(requestID: requestID)
     request.continuation.resume(throwing: CancellationError())
+    // The helper may have queued a terminal reply before receiving our cancellation.
+    if request.channel == .filesystem || !request.deadlineFailureClosesTransport {
+      ignoredLateResponses[requestID] = request.channel
+    }
     guard request.deadlineFailureClosesTransport else {
-      ignoredLateResponseIDs.insert(requestID)
       return
     }
     let cancellation = RemoteCapabilityFrame(
@@ -558,11 +561,11 @@ public actor SSHRemoteCapabilityProtocolTransport {
       return
     }
     if frame.protocolVersion == 1,
-      frame.channel == .control,
+      ignoredLateResponses[frame.requestID] == frame.channel,
       frame.sequence == 1,
-      frame.messageKind == .response || frame.messageKind == .error,
-      ignoredLateResponseIDs.remove(frame.requestID) != nil
+      frame.messageKind == .response || frame.messageKind == .error
     {
+      ignoredLateResponses.removeValue(forKey: frame.requestID)
       return
     }
     if let error = validator.accept(
@@ -844,7 +847,7 @@ public actor SSHRemoteCapabilityProtocolTransport {
     pending[requestID] = nil
     deadlineTasks[requestID] = nil
     validator.complete(requestID: requestID)
-    ignoredLateResponseIDs.insert(requestID)
+    ignoredLateResponses[requestID] = request.channel
     request.continuation.resume(throwing: RemoteCapabilityFrameValidationError.deadline)
   }
 

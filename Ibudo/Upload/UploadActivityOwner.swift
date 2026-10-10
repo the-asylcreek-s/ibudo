@@ -69,7 +69,7 @@ final class UploadActivityOwner {
       notifications.prepareUploadPermission(eventID: id.uuidString)
       do {
         _ = try store.append(ActivityEventDraft(id: id.uuidString, category: .ssh,
-          eventType: "ssh.file_upload", severity: .info, status: .started, summary: "Uploading file",
+          eventType: "ssh.file_upload", severity: .info, status: .started, summary: "Copying file",
           context: ActivityEventContext(paneID: event.session, paneKind: .sshTerminal,
             scopeType: .pane, scopeID: event.session.rawValue),
           traceID: span.context.traceID, spanID: span.context.spanID))
@@ -88,11 +88,11 @@ final class UploadActivityOwner {
     var metadata = metadata(event)
     metadata["upload_outcome"] = outcome.map(ActivityMetadataValue.string)
     if let result = event.result, result.outcome == .uploaded {
-      metadata.merge(UploadedFileRetainedPath.metadata(path: result.path)) { _, new in new }
+      metadata.merge(UploadedFileRetainedPath.metadata(path: result.path, destinationIsLocal: event.destinationEndpoint.endpoint == .local)) { _, new in new }
     }
-    let summary = unconfirmed ? "Upload confirmation unavailable" : cancelled ? "File upload cancelled"
-      : failed ? "File upload failed" : outcome == "uploaded" ? "File uploaded"
-      : outcome == "skipped" ? "File skipped" : event.phase == .finalizing ? "Finalizing upload" : "Uploading file"
+    let summary = unconfirmed ? "Copy confirmation unavailable" : cancelled ? "File copy cancelled"
+      : failed ? "File copy failed" : outcome == "uploaded" ? "File copied"
+      : outcome == "skipped" ? "File skipped" : event.phase == .finalizing ? "Finalizing copy" : "Copying file"
     do {
       _ = try store.reclassify(ActivityEventReclassification(eventID: id.uuidString,
         expectedCategory: .ssh, eventType: "ssh.file_upload",
@@ -155,13 +155,24 @@ final class UploadActivityOwner {
       "upload_batch_total_bytes": .number(Double(event.batchTotalBytes)),
       "upload_batch_file_count": .number(Double(event.batchFileCount)),
       "upload_batch_completed_count": .number(Double(event.batchCompletedCount)),
-      "upload_destination": .string(event.destination), "upload_session_label": .string(event.sessionLabel)]
+      "upload_destination": .string(redacted(event.destination)), "upload_session_label": .string(redacted(event.sessionLabel))]
     values["upload_error_code"] = event.error?.uploadProtocolErrorCode.map(ActivityMetadataValue.string)
     values["upload_file_id"] = event.fileID.map { .string($0.uuidString) }
     values["upload_attempt_id"] = event.attemptID.map { .string($0.uuidString) }
     values["upload_window_id"] = event.originWindowID.map(ActivityMetadataValue.string)
     values["upload_basename"] = event.basename.map(ActivityMetadataValue.string)
+    for (side, endpoint) in [("source", event.sourceEndpoint), ("destination", event.destinationEndpoint)] {
+      let prefix = "upload_\(side)_"
+      values[prefix + "kind"] = .string(endpoint.endpoint.kind.rawValue)
+      values[prefix + "label"] = .string(redacted(endpoint.label))
+      values[prefix + "path"] = .string(redacted(endpoint.path))
+      values[prefix + "pane_id"] = endpoint.endpoint.paneID.map { .string($0.rawValue) }
+      values[prefix + "profile_id"] = endpoint.profileID.map { .string($0.uuidString) }
+    }
     return values
+  }
+  private func redacted(_ value: String) -> String {
+    SensitiveDataRedaction().sanitizeNotificationText(value, maxLength: 2_000)
   }
   private func attributes(_ event: UploadPickerObservation) -> [String: RuntimeTraceAttributeValue] {
     var values: [String: RuntimeTraceAttributeValue] = [
@@ -174,6 +185,13 @@ final class UploadActivityOwner {
     values["attempt_id"] = event.attemptID.map { .string($0.uuidString) }
     values["file_id"] = event.fileID.map { .string($0.uuidString) }
     values["outcome"] = (event.error.map(errorCode) ?? event.result?.outcome.rawValue).map(RuntimeTraceAttributeValue.string)
+    for (side, endpoint) in [("source", event.sourceEndpoint), ("destination", event.destinationEndpoint)] {
+      values[side + "_kind"] = .string(endpoint.endpoint.kind.rawValue)
+      values[side + "_label"] = .string(redacted(endpoint.label))
+      values[side + "_path"] = .string(redacted(endpoint.path))
+      values[side + "_pane_id"] = endpoint.endpoint.paneID.map { .string($0.rawValue) }
+      values[side + "_profile_id"] = endpoint.profileID.map { .string($0.uuidString) }
+    }
     return values
   }
 }

@@ -66,7 +66,7 @@ extension IbudoRuntime {
 #if !IBUDO_COMPONENT_TESTS
   extension IbudoApp {
     var uploadFilesMenuButton: some View {
-      Button("Upload files…") {
+      Button("Copy files…") {
         guard let runtime else { return }
         runtime.openUploadPicker(context: AppShellRouteContextProvider.currentActionContext())
       }.disabled(runtime == nil)

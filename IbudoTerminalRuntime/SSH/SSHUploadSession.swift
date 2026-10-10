@@ -57,6 +57,9 @@ extension TerminalRuntimeRegistry {
   }
 
   public func validateUploadSession(_ session: SSHCapturedUploadSession) throws {
+    guard !session.generation.isEnded, !session.connection.isClosed else {
+      throw SSHFileUploadError.staleSession
+    }
     let current = try captureUploadSession(session.option.paneContentID)
     guard current.connection === session.connection,
       current.processGeneration == session.processGeneration,
@@ -110,7 +113,7 @@ extension TerminalRuntimeRegistry {
       }, progress: progress, finalizing: finalizing)
   }
 
-  private func uploadStore(_ session: SSHCapturedUploadSession) throws -> SSHRemoteCapabilityStore {
+  func uploadStore(_ session: SSHCapturedUploadSession) throws -> SSHRemoteCapabilityStore {
     guard let runtime = sshRemoteCapabilityRuntime as? SSHRemoteCapabilityRuntimeCoordinator else {
       throw SSHFileUploadError.helperUnavailable
     }
@@ -133,7 +136,7 @@ extension SSHRemoteCapabilityRuntimeCoordinator {
 }
 
 extension SSHRemoteCapabilityStore {
-  private func validateUpload(_ session: SSHCapturedUploadSession) throws {
+  func validateUpload(_ session: SSHCapturedUploadSession) throws {
     guard !generation.isEnded, generation == session.generation,
       paneContentID == session.option.paneContentID,
       processGeneration == session.processGeneration, launchIdentity == session.launchIdentity,

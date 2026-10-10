@@ -182,7 +182,7 @@ final class SSHFileUploadTransferTests: XCTestCase {
   }
 }
 
-private final class UploadTestHandle: SSHRemoteHelperStreamingHandle, @unchecked Sendable {
+final class UploadTestHandle: SSHRemoteHelperStreamingHandle, @unchecked Sendable {
   enum Mode {
     case errorMissingBytes, errorNonzeroBytes, errorExtraField, validError, normalizedName,
       normalizedPath

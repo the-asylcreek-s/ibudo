@@ -15,6 +15,22 @@ public enum SSHFileUploadTransfer {
     progress: @escaping @Sendable (Int64) async -> Void = { _ in },
     finalizing: @escaping @Sendable () async -> Void = {}
   ) async throws -> SSHFileUploadResult {
+    try await upload(
+      SSHFileCopyReader.local(source), destination: destination, operationID: operationID,
+      collisionPolicy: collisionPolicy, handle: handle, idleTimeout: idleTimeout,
+      finalizationTimeout: finalizationTimeout, validateSession: validateSession,
+      progress: progress, finalizing: finalizing)
+  }
+
+  static func upload(
+    _ source: SSHFileCopyReader, destination: String, operationID: UUID = UUID(),
+    collisionPolicy: SSHFileUploadCollisionPolicy = .keepBoth,
+    handle: any SSHRemoteHelperStreamingHandle,
+    idleTimeout: Duration = .seconds(30), finalizationTimeout: Duration = .seconds(30),
+    validateSession: @escaping @Sendable () async throws -> Void = {},
+    progress: @escaping @Sendable (Int64) async -> Void = { _ in },
+    finalizing: @escaping @Sendable () async -> Void = {}
+  ) async throws -> SSHFileUploadResult {
     let state = UploadProgressClock()
     defer { handle.cancel() }
     return try await withTaskCancellationHandler {
@@ -54,7 +70,7 @@ public enum SSHFileUploadTransfer {
   }
 
   private static func perform(
-    _ source: SSHLocalUploadFile, destination: String, operationID: String,
+    _ source: SSHFileCopyReader, destination: String, operationID: String,
     collisionPolicy: SSHFileUploadCollisionPolicy,
     handle: any SSHRemoteHelperStreamingHandle, state: UploadProgressClock,
     validateSession: @Sendable () async throws -> Void,
@@ -65,8 +81,7 @@ public enum SSHFileUploadTransfer {
     }
     try await validateSession()
     try Task.checkCancellation()
-    let descriptor = try source.openValidated()
-    defer { close(descriptor) }
+    try await source.validate()
     let header = Header(
       operationID: operationID, destination: destination, basename: source.basename,
       expectedSize: source.size, collisionPolicy: collisionPolicy)
@@ -78,27 +93,25 @@ public enum SSHFileUploadTransfer {
     state.touch()
     var digest = SHA256()
     var sent: Int64 = 0
-    var buffer = [UInt8](repeating: 0, count: chunkSize)
     while sent < source.size {
       try Task.checkCancellation()
       try await validateSession()
-      let count = Darwin.read(descriptor, &buffer, min(chunkSize, Int(source.size - sent)))
-      if count < 0, errno == EINTR { continue }
-      guard count > 0 else { throw SSHFileUploadError.sourceChanged }
-      let chunk = Data(buffer.prefix(count))
+      let chunk = try await source.read(offset: sent, maxBytes: chunkSize)
+      state.touch()
+      let count = chunk.count
       digest.update(data: chunk)
       try await handle.write(chunk, progress: { _ in state.touch() })
       sent += Int64(count)
       state.touch()
       await progress(sent)
     }
-    try source.validate(descriptor)
+    try await source.validate()
     try await validateSession()
     try Task.checkCancellation()
     let hash = digest.finalize().map { String(format: "%02x", $0) }.joined()
     // Once commit writing starts, cancellation or a lost reply can no longer prove non-publication.
     await finalizing()
-    try source.validate(descriptor)
+    try await source.validate()
     try await validateSession()
     try Task.checkCancellation()
     state.beginCommit()
@@ -151,7 +164,7 @@ public enum SSHFileUploadTransfer {
     return name.utf8.elementsEqual((String(scalars) + suffix + extensionPart).utf8)
   }
 
-  private static func validBasename(_ name: String) -> Bool {
+  static func validBasename(_ name: String) -> Bool {
     !name.isEmpty && name.utf8.count <= 255 && name != "." && name != ".."
       && !name.contains("/")
       && !name.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
@@ -233,7 +246,7 @@ public enum SSHFileUploadTransfer {
   }
 }
 
-private final class UploadProgressClock: @unchecked Sendable {
+final class UploadProgressClock: @unchecked Sendable {
   private let lock = NSLock()
   private var lastProgress = ContinuousClock.now
   private var commit = false

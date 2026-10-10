@@ -276,8 +276,8 @@ private struct FileTreePanelToolbar: View {
               .frame(width: 20, height: 20)
           }
           .buttonStyle(.plain)
-          .accessibilityLabel("Upload files")
-          .help("Upload files to this SSH session")
+          .accessibilityLabel("Copy files")
+          .help("Copy files to this SSH session")
           .pointingHandCursor()
         }
 

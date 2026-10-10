@@ -46,4 +46,34 @@ struct ActivityHistoryEntrySwiftPMTests {
     }
   }
 
+  @Test func retainedCopyPathsPreserveLegacyRowsAndDestinationKind() {
+    let path = "/destination/notes with spaces.txt"
+    for isLocal: Bool? in [nil, true, false] {
+      var metadata = UploadedFileRetainedPath.metadata(path: path, destinationIsLocal: isLocal)
+      metadata["upload_outcome"] = .string("uploaded")
+      func entry() -> ActivityHistoryEntry {
+        ActivityHistoryEntry(record: .init(draft: .init(category: .ssh,
+          eventType: "ssh.file_upload", severity: .info, status: .succeeded,
+          summary: "File copied", metadata: metadata)))
+      }
+      #expect(entry().retainedRemotePath == path)
+      #expect(entry().retainedPathIsLocal == (isLocal == true))
+      let key = isLocal == nil ? "upload_remote_path" : "upload_path"
+      metadata[key] = .string("/destination/changed.txt")
+      #expect(entry().retainedRemotePath == nil)
+      metadata[key] = .string(path)
+      metadata["upload_outcome"] = .string("unconfirmed")
+      #expect(entry().retainedRemotePath == nil)
+    }
+  }
+
+  @Test func localDestinationNeverUsesLegacyRemotePath() {
+    var metadata = UploadedFileRetainedPath.metadata(path: "/remote/notes.txt")
+    metadata["upload_outcome"] = .string("uploaded")
+    metadata["upload_destination_kind"] = .string("local")
+    let draft = ActivityEventDraft(category: .ssh, eventType: "ssh.file_upload", severity: .info,
+      status: .succeeded, summary: "File copied", metadata: metadata)
+    #expect(UploadedFileRetainedPath.path(in: draft) == nil)
+  }
+
 }
