@@ -25,6 +25,44 @@ final class SSHImagePasteOwnerTests: XCTestCase {
       }))
   }
 
+  private final class TraceLines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+    func append(_ line: String) { lock.lock(); defer { lock.unlock() }; lines.append(line) }
+    var snapshot: [String] { lock.lock(); defer { lock.unlock() }; return lines }
+  }
+
+  func testClipboardMetadataSurvivesActivityAndTraceSerializationForSuccessAndRejection() throws {
+    for conversion in [SSHImagePasteClipboardMetadata.Conversion.convertedToPNG, .unsupported] {
+      let store = try makeStore()
+      let lines = TraceLines()
+      let owner = makeOwner(store: store, fake: NotificationFake(),
+        trace: RuntimeTraceRecorder(lineSink: lines.append))
+      let captured = event(UUID(), .captured)
+      let metadata = SSHImagePasteClipboardMetadata(offeredTypes: ["public.tiff"],
+        sourceType: conversion == .convertedToPNG ? "public.tiff" : nil, conversion: conversion)
+      for phase: SSHImagePastePhase in [.captured, conversion == .unsupported ? .failed : .succeeded] {
+        owner.receive(SSHImagePasteEvent(operationID: captured.operationID, origin: captured.origin,
+          phase: phase, byteCount: 0, capturedAt: captured.capturedAt, occurredAt: Date(),
+          diagnosticCode: conversion == .unsupported ? "image_paste_unsupported_image" : nil,
+          clipboardMetadata: metadata))
+      }
+      let draft = try XCTUnwrap(store.recent(limit: 1).first?.draft)
+      XCTAssertEqual(draft.metadata["image_paste_offered_types"], .string("public.tiff"))
+      XCTAssertEqual(draft.metadata["image_paste_conversion"], .string(conversion.rawValue))
+      let records = try lines.snapshot.map {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])
+      }
+      XCTAssertEqual(records.count, 3)
+      for record in records {
+        let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
+        XCTAssertEqual(attributes["clipboard_offered_types"] as? String, "public.tiff")
+        XCTAssertEqual(attributes["clipboard_conversion"] as? String, conversion.rawValue)
+        XCTAssertEqual(attributes["clipboard_source_type"] as? String, metadata.sourceType)
+      }
+    }
+  }
+
   func testActivityPresentationConsumesOnlyTheHandledRequest() {
     let state = ImagePastePresentation()
     let first = ImagePasteActivityRequest(eventID: "same-event")
@@ -38,7 +76,7 @@ final class SSHImagePasteOwnerTests: XCTestCase {
     XCTAssertNotNil(state.activityEvent["1"], "An explicit second click can reveal the same event again")
   }
 
-  func testUnsupportedImageFailureExplainsPNGRequirement() throws {
+  func testUnsupportedImageFailureExplainsConversionFailure() throws {
     let store = try makeStore()
     let owner = makeOwner(store: store, fake: NotificationFake())
     let captured = event(UUID(), .captured)
@@ -48,7 +86,7 @@ final class SSHImagePasteOwnerTests: XCTestCase {
       diagnosticCode: "image_paste_unsupported_image"))
     let draft = try XCTUnwrap(store.recent(limit: 1).first?.draft)
     XCTAssertEqual(draft.summary, "Image paste failed")
-    XCTAssertEqual(draft.message, "Clipboard image does not provide PNG data.")
+    XCTAssertEqual(draft.message, "Clipboard image could not be decoded or converted to PNG.")
   }
 
   func testSuccessPolicyUsesWindowAndTabButNotPane() {
@@ -95,6 +133,9 @@ final class SSHImagePasteOwnerTests: XCTestCase {
     XCTAssertEqual(draft.context.workspaceTabID?.rawValue, "tab-a")
     XCTAssertEqual(draft.context.workspaceID?.rawValue, "workspace-a")
     XCTAssertEqual(draft.metadata["image_paste_bytes"], .number(123))
+    XCTAssertEqual(draft.metadata["image_paste_offered_types"], .string("public.tiff"))
+    XCTAssertEqual(draft.metadata["image_paste_source_type"], .string("public.tiff"))
+    XCTAssertEqual(draft.metadata["image_paste_conversion"], .string("converted_to_png"))
     XCTAssertNotNil(draft.metadata["image_paste_uploading_ms"])
     XCTAssertNotNil(draft.metadata["image_paste_process_generation"])
     XCTAssertNotNil(draft.traceID)
@@ -107,6 +148,7 @@ final class SSHImagePasteOwnerTests: XCTestCase {
     let successRow = try XCTUnwrap(store.recent(limit: 100).first { $0.draft.id == success.uuidString })
     XCTAssertNil(successRow.draft.metadata["image_paste_remote_path"])
     XCTAssertEqual(successRow.draft.status, .succeeded)
+    XCTAssertEqual(successRow.draft.metadata["image_paste_conversion"], .string("converted_to_png"))
   }
 
   func testPermissionDenialDoesNotDelayActivityOrProgressAndLaterAllowWorks() async throws {
@@ -218,15 +260,17 @@ final class SSHImagePasteOwnerTests: XCTestCase {
       origin: SSHImagePasteOrigin(paneContentID: PaneContentID(rawValue: "pane-a"),
         processGeneration: generation, workspaceTabID: WorkspaceTabID(rawValue: tab), windowID: window),
       phase: phase, byteCount: 123, capturedAt: Date().addingTimeInterval(-1), occurredAt: Date(),
-      remotePath: path, diagnosticCode: phase == .failed ? "image_paste_delivery_failed" : nil)
+      remotePath: path, diagnosticCode: phase == .failed ? "image_paste_delivery_failed" : nil,
+      clipboardMetadata: .init(offeredTypes: ["public.tiff"], sourceType: "public.tiff", conversion: .convertedToPNG))
   }
   private func makeStore() throws -> ActivityEventStore {
     ActivityEventStore(database: try RuntimeLaunchBootstrapTests.migratedDatabase())
   }
   private func makeOwner(store: ActivityEventStore, fake: NotificationFake,
+                        trace: RuntimeTraceRecorder = RuntimeTraceRecorder(lineSink: { _ in }),
                         navigate: @escaping (SSHImagePasteOwner.Origin?, String, Bool) -> Bool = { _, _, _ in true })
     -> SSHImagePasteOwner {
-    SSHImagePasteOwner(store: store, trace: RuntimeTraceRecorder(lineSink: { _ in }),
+    SSHImagePasteOwner(store: store, trace: trace,
       notifications: fake.service,
       capture: { SSHImagePasteOwner.Origin(window: nil,
         workspaceID: WorkspaceID(rawValue: "workspace-a"), eventOrigin: $0) },

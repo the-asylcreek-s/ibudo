@@ -19,6 +19,30 @@ public enum SSHImagePastePhase: String, Sendable {
   case captured, queued, uploading, acknowledged, delivering, succeeded, failed, cancelled
 }
 
+public struct SSHImagePasteClipboardMetadata: Sendable, Equatable {
+  public enum Conversion: String, Sendable {
+    case originalPNG = "original_png"
+    case convertedToPNG = "converted_to_png"
+    case unsupported
+  }
+  public let offeredTypes: String
+  public let sourceType: String?
+  public let conversion: Conversion
+
+  public init(offeredTypes: [String], sourceType: String? = nil, conversion: Conversion) {
+    self.offeredTypes = offeredTypes.prefix(8).map(Self.sanitizeType).joined(separator: ",")
+    self.sourceType = sourceType.map(Self.sanitizeType)
+    self.conversion = conversion
+  }
+
+  private static func sanitizeType(_ value: String) -> String {
+    let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_")
+    return String(String.UnicodeScalarView(value.unicodeScalars.prefix(96).map {
+      allowed.contains($0) ? $0 : "_"
+    }))
+  }
+}
+
 public struct SSHImagePasteEvent: Sendable {
   public let operationID: UUID
   public let origin: SSHImagePasteOrigin
@@ -28,9 +52,11 @@ public struct SSHImagePasteEvent: Sendable {
   public let occurredAt: Date
   public let remotePath: String?
   public let diagnosticCode: String?
+  public let clipboardMetadata: SSHImagePasteClipboardMetadata?
   public init(operationID: UUID, origin: SSHImagePasteOrigin, phase: SSHImagePastePhase,
               byteCount: Int, capturedAt: Date, occurredAt: Date,
-              remotePath: String? = nil, diagnosticCode: String? = nil) {
+              remotePath: String? = nil, diagnosticCode: String? = nil,
+              clipboardMetadata: SSHImagePasteClipboardMetadata? = nil) {
     self.operationID = operationID
     self.origin = origin
     self.phase = phase
@@ -39,6 +65,7 @@ public struct SSHImagePasteEvent: Sendable {
     self.occurredAt = occurredAt
     self.remotePath = remotePath
     self.diagnosticCode = diagnosticCode
+    self.clipboardMetadata = clipboardMetadata
   }
 }
 
@@ -49,6 +76,7 @@ final class SSHImagePasteCoordinator {
     let id = UUID()
     let origin: SSHImagePasteOrigin
     let bytes: Data
+    let clipboardMetadata: SSHImagePasteClipboardMetadata?
     let capturedAt = Date()
     let upload: Upload
     let isCurrent: @MainActor () -> Bool
@@ -59,20 +87,21 @@ final class SSHImagePasteCoordinator {
   private var active: [PaneContentID: (Operation, Task<Void, Never>)] = [:]
 
   func enqueue(
-    origin: SSHImagePasteOrigin, bytes: Data, upload: @escaping Upload,
+    origin: SSHImagePasteOrigin, bytes: Data,
+    clipboardMetadata: SSHImagePasteClipboardMetadata? = nil, upload: @escaping Upload,
     isCurrent: @escaping @MainActor () -> Bool, deliver: @escaping @MainActor (String) -> Bool
   ) {
     let operation = Operation(
-      origin: origin, bytes: bytes, upload: upload, isCurrent: isCurrent, deliver: deliver)
+      origin: origin, bytes: bytes, clipboardMetadata: clipboardMetadata, upload: upload, isCurrent: isCurrent, deliver: deliver)
     emit(operation, .captured)
     queues[origin.paneContentID, default: []].append(operation)
     emit(operation, .queued)
     startNext(origin.paneContentID)
   }
 
-  func reject(origin: SSHImagePasteOrigin) {
+  func reject(origin: SSHImagePasteOrigin, clipboardMetadata: SSHImagePasteClipboardMetadata? = nil) {
     let operation = Operation(
-      origin: origin, bytes: Data(), upload: { _, _, _ in "" }, isCurrent: { true },
+      origin: origin, bytes: Data(), clipboardMetadata: clipboardMetadata, upload: { _, _, _ in "" }, isCurrent: { true },
       deliver: { _ in false })
     emit(operation, .captured)
     emit(operation, .failed, code: SSHImagePasteError.unsupportedImage.rawValue)
@@ -126,6 +155,6 @@ final class SSHImagePasteCoordinator {
       SSHImagePasteEvent(
         operationID: operation.id, origin: operation.origin, phase: phase,
         byteCount: operation.bytes.count, capturedAt: operation.capturedAt, occurredAt: Date(),
-        remotePath: path, diagnosticCode: code))
+        remotePath: path, diagnosticCode: code, clipboardMetadata: operation.clipboardMetadata))
   }
 }

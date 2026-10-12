@@ -89,6 +89,11 @@ final class SSHImagePasteOwner {
     operation.metadata["image_paste_process_generation"] = .string(String(describing: event.origin.processGeneration))
     operation.metadata["image_paste_\(event.phase.rawValue)_ms"] = .number(elapsed)
     operation.metadata["image_paste_window_id"] = event.origin.windowID.map(ActivityMetadataValue.string)
+    if let clipboard = event.clipboardMetadata {
+      operation.metadata["image_paste_offered_types"] = .string(clipboard.offeredTypes)
+      operation.metadata["image_paste_source_type"] = clipboard.sourceType.map(ActivityMetadataValue.string)
+      operation.metadata["image_paste_conversion"] = .string(clipboard.conversion.rawValue)
+    }
     var phaseAttributes = attributes(event)
     phaseAttributes["elapsed_ms"] = .number(elapsed)
     phaseAttributes["previous_phase_ms"] = .number(phaseDuration)
@@ -112,7 +117,7 @@ final class SSHImagePasteOwner {
         status: failed ? .failed : finished ? .succeeded : .started, summary: summary,
         diagnosticCode: event.diagnosticCode ?? (event.phase == .cancelled ? "image_paste_cancelled" : nil),
         metadata: operation.metadata,
-        message: unsupported ? "Clipboard image does not provide PNG data."
+        message: unsupported ? "Clipboard image could not be decoded or converted to PNG."
           : uploaded ? "The image remains on the remote host. Copy its path from this event." : nil,
         durationMS: Int(elapsed)))
     } catch { recordPersistenceFailure(event) }
@@ -163,6 +168,11 @@ final class SSHImagePasteOwner {
     values["workspace_tab_id"] = event.origin.workspaceTabID.map { .string($0.rawValue) }
     values["window_id"] = event.origin.windowID.map(RuntimeTraceAttributeValue.string)
     values["diagnostic_code"] = event.diagnosticCode.map(RuntimeTraceAttributeValue.string)
+    if let clipboard = event.clipboardMetadata {
+      values["clipboard_offered_types"] = .string(clipboard.offeredTypes)
+      values["clipboard_source_type"] = clipboard.sourceType.map(RuntimeTraceAttributeValue.string)
+      values["clipboard_conversion"] = .string(clipboard.conversion.rawValue)
+    }
     return values
   }
 

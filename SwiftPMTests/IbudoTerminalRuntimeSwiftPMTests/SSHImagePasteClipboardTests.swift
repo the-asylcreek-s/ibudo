@@ -11,25 +11,98 @@ final class SSHImagePasteClipboardTests: XCTestCase {
     defer { board.releaseGlobally() }
     let bytes = Data([137, 80, 78, 71, 0, 255, 10, 13])
     board.setData(bytes, forType: .png)
+    board.setData(try bitmap().representation(using: .tiff, properties: [:]), forType: .tiff)
     board.setString("original", forType: .string)
     let change = board.changeCount
+    let metadata = SSHImagePasteClipboardMetadata(offeredTypes: board.types!.map(\.rawValue),
+      sourceType: NSPasteboard.PasteboardType.png.rawValue, conversion: .originalPNG)
     let captured = SSHImagePasteClipboard.capture(board)
-    XCTAssertEqual(captured, .png(bytes))
+    XCTAssertEqual(captured, .png(bytes, metadata))
     XCTAssertEqual(board.changeCount, change)
     XCTAssertEqual(board.string(forType: .string), "original")
     board.clearContents()
     board.setString("later", forType: .string)
-    XCTAssertEqual(captured, .png(bytes))
+    XCTAssertEqual(captured, .png(bytes, metadata))
   }
 
-  func testTextPassesThroughAndUnsupportedImageIsRecognizedWithoutConversion() {
+  func testTextAndFileURLsPassThroughAndMalformedImageIsRejectedWithoutMutation() {
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }
     board.setString("text", forType: .string)
     XCTAssertEqual(SSHImagePasteClipboard.capture(board), .none)
     board.clearContents()
+    board.setString("file:///tmp/private.png", forType: .fileURL)
+    XCTAssertEqual(SSHImagePasteClipboard.capture(board), .none)
+    board.clearContents()
     board.setData(Data([1, 2]), forType: .tiff)
-    XCTAssertEqual(SSHImagePasteClipboard.capture(board), .unsupported)
+    let change = board.changeCount
+    XCTAssertEqual(SSHImagePasteClipboard.capture(board), .unsupported(.init(
+      offeredTypes: board.types!.map(\.rawValue), conversion: .unsupported)))
+    XCTAssertEqual(board.changeCount, change)
+    XCTAssertEqual(board.data(forType: .tiff), Data([1, 2]))
+  }
+
+  func testTIFFConversionPreservesPixelDimensionsColorsAndAlpha() throws {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let original = try bitmap()
+    let tiff = try XCTUnwrap(original.representation(using: .tiff, properties: [:]))
+    board.setData(tiff, forType: .tiff)
+    let change = board.changeCount
+    let offeredTypes = SSHImagePasteClipboardMetadata(offeredTypes: board.types!.map(\.rawValue),
+      conversion: .convertedToPNG).offeredTypes
+    guard case .png(let data, let metadata) = SSHImagePasteClipboard.capture(board) else {
+      return XCTFail("TIFF must be converted")
+    }
+    let decoded = try XCTUnwrap(NSBitmapImageRep(data: data))
+    XCTAssertEqual(Array(data.prefix(8)), [137, 80, 78, 71, 13, 10, 26, 10])
+    XCTAssertEqual(decoded.pixelsWide, 4)
+    XCTAssertEqual(decoded.pixelsHigh, 2)
+    XCTAssertTrue(decoded.hasAlpha)
+    for x in 0..<4 {
+      var actual = [Int](repeating: 0, count: 4)
+      decoded.getPixel(&actual, atX: x, y: 0)
+      XCTAssertEqual(actual, [x * 85, 128, 64, x == 0 ? 0 : x == 1 ? 128 : 255])
+    }
+    XCTAssertEqual(metadata.conversion, .convertedToPNG)
+    XCTAssertEqual(metadata.offeredTypes, offeredTypes)
+    XCTAssertEqual(metadata.sourceType, "public.tiff")
+    XCTAssertEqual(board.changeCount, change)
+    XCTAssertEqual(board.data(forType: .tiff), tiff)
+    XCTAssertNil(board.data(forType: .png))
+    board.clearContents()
+    board.setString("later", forType: .string)
+    XCTAssertEqual(metadata.offeredTypes, offeredTypes)
+  }
+
+  func testMalformedRepresentationDoesNotHideUsableJPEG() throws {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    board.setData(Data([1, 2]), forType: .tiff)
+    let jpeg = try XCTUnwrap(bitmap().representation(using: .jpeg, properties: [:]))
+    board.setData(jpeg, forType: .init("public.jpeg"))
+    guard case .png(let data, let metadata) = SSHImagePasteClipboard.capture(board) else {
+      return XCTFail("JPEG must be converted")
+    }
+    let decoded = try XCTUnwrap(NSBitmapImageRep(data: data))
+    XCTAssertEqual(decoded.pixelsWide, 4)
+    XCTAssertEqual(decoded.pixelsHigh, 2)
+    XCTAssertEqual(metadata.sourceType, "public.jpeg")
+    XCTAssertEqual(metadata.conversion, .convertedToPNG)
+  }
+
+  private func bitmap() throws -> NSBitmapImageRep {
+    let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 2,
+      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+      colorSpaceName: .calibratedRGB, bitmapFormat: .alphaNonpremultiplied, bytesPerRow: 0, bitsPerPixel: 0))
+    bitmap.size = NSSize(width: 2, height: 1)
+    for y in 0..<2 {
+      for x in 0..<4 {
+        var pixel = [x * 85, 128, 64, x == 0 ? 0 : x == 1 ? 128 : 255]
+        bitmap.setPixel(&pixel, atX: x, y: y)
+      }
+    }
+    return bitmap
   }
 
   func testOnlyExactCommandVPasteEventIsEligible() throws {

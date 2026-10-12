@@ -124,6 +124,41 @@ final class SSHImagePasteCoordinatorTests: XCTestCase {
     }
   }
 
+  func testClipboardMetadataSurvivesSuccessUploadFailureAndRejection() async {
+    let metadata = SSHImagePasteClipboardMetadata(offeredTypes: ["public.tiff"],
+      sourceType: "public.tiff", conversion: .convertedToPNG)
+    for fails in [false, true] {
+      let coordinator = SSHImagePasteCoordinator()
+      var events: [SSHImagePasteEvent] = []
+      coordinator.observer = { events.append($0) }
+      coordinator.enqueue(origin: origin("a"), bytes: Data([1]), clipboardMetadata: metadata,
+        upload: { _, _, _ in
+          if fails { throw SSHImagePasteError.uploadFailed }
+          return "/remote/image.png"
+        }, isCurrent: { true }, deliver: { _ in true })
+      await settle()
+      XCTAssertEqual(events.last?.phase, fails ? .failed : .succeeded)
+      XCTAssertTrue(events.allSatisfy { $0.clipboardMetadata == metadata })
+    }
+    let coordinator = SSHImagePasteCoordinator()
+    var events: [SSHImagePasteEvent] = []
+    coordinator.observer = { events.append($0) }
+    let rejected = SSHImagePasteClipboardMetadata(offeredTypes: ["public.tiff"], conversion: .unsupported)
+    coordinator.reject(origin: origin("a"), clipboardMetadata: rejected)
+    XCTAssertEqual(events.map(\.phase), [.captured, .failed])
+    XCTAssertTrue(events.allSatisfy { $0.clipboardMetadata == rejected && $0.byteCount == 0 })
+  }
+
+  func testClipboardMetadataBoundsAndSanitizesFormatNames() {
+    let metadata = SSHImagePasteClipboardMetadata(
+      offeredTypes: Array(repeating: "public.tiff\n" + String(repeating: "x", count: 200), count: 20),
+      sourceType: "public.tiff\n\t", conversion: .unsupported)
+    XCTAssertEqual(metadata.offeredTypes.split(separator: ",").count, 8)
+    XCTAssertLessThanOrEqual(metadata.offeredTypes.count, 775)
+    XCTAssertFalse(metadata.offeredTypes.contains("\n"))
+    XCTAssertEqual(metadata.sourceType, "public.tiff__")
+  }
+
   private func origin(_ pane: PaneContentID) -> SSHImagePasteOrigin {
     SSHImagePasteOrigin(
       paneContentID: pane, processGeneration: SSHProcessGeneration(), workspaceTabID: "tab",
