@@ -5,6 +5,7 @@ import IbudoCore
 final class SSHOwnedConnection: @unchecked Sendable, Equatable {
   let directoryURL: URL
   let socketPath: String
+  private let imagePasteEligibility = SSHCapabilityGenerationEligibility()
   private let base: SSHInvocation
   private let lock = NSLock()
   private var ended = false
@@ -23,11 +24,14 @@ final class SSHOwnedConnection: @unchecked Sendable, Equatable {
     }
   }
 
+  var isClosed: Bool { lock.withLock { ended } }
+
   static func == (lhs: SSHOwnedConnection, rhs: SSHOwnedConnection) -> Bool { lhs === rhs }
 
   deinit { close() }
 
   func close() {
+    imagePasteEligibility.end()
     let shouldClose = lock.withLock {
       guard !ended else { return false }
       ended = true
@@ -51,6 +55,21 @@ final class SSHOwnedConnection: @unchecked Sendable, Equatable {
         }
       } catch { try? FileManager.default.removeItem(at: directory) }
     }
+  }
+
+  func imagePasteDestination(
+    paneContentID: PaneContentID, environment: [String: String], command: String
+  ) -> SSHCapabilityPreparedDestination {
+    SSHCapabilityPreparedDestination(
+      executablePath: base.executable,
+      arguments: slaveArguments(["-T", "-o", "BatchMode=yes"] + base.arguments) + [command],
+      environment: SSHCapabilityEnvironmentPolicy.profile(
+        captured: environment, agentAuthentication: .disabled),
+      identity: SSHCapabilityProcessIdentity(
+        paneContentID: paneContentID, generation: SSHCapabilityConnectionGeneration(), role: .upload
+      ),
+      deadline: .seconds(30), stdoutLimit: 256, stderrLimit: 1024,
+      authorization: SSHCapabilitySpawnAuthorization(eligibility: imagePasteEligibility))
   }
 
   func slaveArguments(_ arguments: [String]) -> [String] {

@@ -13,7 +13,11 @@ struct AppShellView: View {
   private let removeAllComposerSourceComments: (WorkspaceTabID) -> Void
   private let dispatchComposerAction: (ActionRequest) -> ActionDispatchResult
   private let recordComposerFocusTrace: ComposerFocusTraceRecorder
+  private let imagePasteProgress: () -> ImagePasteProgress
+  private let consumeImagePasteActivityEvent: (ImagePasteActivityRequest) -> Void
+  private let imagePasteActivityEvent: () -> ImagePasteActivityRequest?
   private let leaderKeyIsPending: () -> Bool
+  let sidebarActionContext: () -> ActionContextSnapshot
   private let currentActionContext: () -> ActionContextSnapshot
   private let currentBonsplitSurface: () -> BonsplitWorkspaceTabSurface?
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
@@ -62,14 +66,13 @@ struct AppShellView: View {
   private let confirmSSHImport: SSHImportConfirmation
   private let refreshSnippets: () -> Void
   private let refreshSSHProfiles: () -> Void
+  private let makeDiagnosticsController: () -> ActivityDiagnosticsPanelController
   private let portsPanelController: PortsPanelController
   private let onSidebarPresentationChanged: () -> Void
   private let workspaceTabLeadingInset: CGFloat
   private let showsWorkspaceTabStrip: Bool
   private let rightSidebarMaximumWidthBudget: CGFloat?
   private let composerFocusRequests: ComposerFocusRequestTracker
-  @State private var inspectorPresented = false
-  @State private var activeSidebarMode = RightSidebarModeDescriptor.defaultMode
   @State private var fileTreePanelViewState = FileTreePanelViewState()
   @State private var snippetsPanelState = SnippetsPanelState()
   @State private var sidebarPresentationRevision = 0
@@ -93,7 +96,11 @@ struct AppShellView: View {
       )
     }
     self.recordComposerFocusTrace = { _, _ in }
+    self.sidebarActionContext = { ActionContextSnapshot() }
     self.currentActionContext = { ActionContextSnapshot() }
+    self.imagePasteProgress = { ImagePasteProgress() }
+    self.imagePasteActivityEvent = { nil }
+    self.consumeImagePasteActivityEvent = { _ in }
     self.leaderKeyIsPending = { false }
     self.currentBonsplitSurface = { nil }
     self.workspaceTabStripModel = { .placeholder }
@@ -175,6 +182,7 @@ struct AppShellView: View {
     self.confirmSSHImport = { _ in .failure(.confirmationFailed) }
     self.refreshSnippets = {}
     self.refreshSSHProfiles = {}
+    self.makeDiagnosticsController = { ActivityDiagnosticsPanelController() }
     self.portsPanelController = PortsPanelController()
     self.onSidebarPresentationChanged = {}
     self.workspaceTabLeadingInset = AppChromeStyle.windowControlsReservedWidth
@@ -186,6 +194,10 @@ struct AppShellView: View {
 
   init(
     currentActionContext: @escaping () -> ActionContextSnapshot,
+    sidebarActionContext: (() -> ActionContextSnapshot)? = nil,
+    imagePasteProgress: @escaping () -> ImagePasteProgress = { ImagePasteProgress() },
+    imagePasteActivityEvent: @escaping () -> ImagePasteActivityRequest? = { nil },
+    consumeImagePasteActivityEvent: @escaping (ImagePasteActivityRequest) -> Void = { _ in },
     leaderKeyIsPending: @escaping () -> Bool = { false },
     composerProjection: @escaping () -> WorkspaceTabComposerProjection? = { nil },
     updateComposerDraft: @escaping (String) -> Void = { _ in },
@@ -314,6 +326,7 @@ struct AppShellView: View {
     refreshSnippets: @escaping () -> Void = {},
     refreshSSHProfiles: @escaping () -> Void = {},
     portsPanelController: PortsPanelController = PortsPanelController(),
+    makeDiagnosticsController: @escaping () -> ActivityDiagnosticsPanelController = { ActivityDiagnosticsPanelController() },
     onSidebarPresentationChanged: @escaping () -> Void = {},
     fileTreePanelViewState: FileTreePanelViewState = FileTreePanelViewState(),
     snippetsPanelState: SnippetsPanelState = SnippetsPanelState(),
@@ -323,7 +336,11 @@ struct AppShellView: View {
     composerFocusRequests: ComposerFocusRequestTracker = ComposerFocusRequestTracker(),
     commandPaletteController: CommandPaletteController? = nil
   ) {
+    self.sidebarActionContext = sidebarActionContext ?? currentActionContext
     self.currentActionContext = currentActionContext
+    self.imagePasteProgress = imagePasteProgress
+    self.imagePasteActivityEvent = imagePasteActivityEvent
+    self.consumeImagePasteActivityEvent = consumeImagePasteActivityEvent
     self.leaderKeyIsPending = leaderKeyIsPending
     self.composerProjection = composerProjection
     self.updateComposerDraft = updateComposerDraft
@@ -367,6 +384,7 @@ struct AppShellView: View {
     self.confirmSSHImport = confirmSSHImport
     self.refreshSnippets = refreshSnippets
     self.refreshSSHProfiles = refreshSSHProfiles
+    self.makeDiagnosticsController = makeDiagnosticsController
     self.portsPanelController = portsPanelController
     self.onSidebarPresentationChanged = onSidebarPresentationChanged
     _fileTreePanelViewState = State(initialValue: fileTreePanelViewState)
@@ -515,9 +533,20 @@ struct AppShellView: View {
         modes: sidebarModes,
         activeMode: statusBarActiveMode,
         selectMode: selectSidebarMode,
-        leaderKeyIsPending: leaderKeyIsPending
+        leaderKeyIsPending: leaderKeyIsPending,
+        imagePasteProgress: imagePasteProgress
       )
       .frame(height: AppChromeStyle.statusBarHeight)
+      .onChange(of: imagePasteActivityEvent(), initial: true) { _, eventID in
+        guard let eventID else { return }
+        guard case .succeeded = dispatchWorkspaceTabAction(
+          ActionRequest(id: "workspace_tab.show_activity_sidebar")) else { return }
+        rightSidebarSplitController.restoreSidebar()
+        sidebarPresentationRevision += 1
+        makeDiagnosticsController().revealEvent(id: eventID.eventID)
+        consumeImagePasteActivityEvent(eventID)
+        recordRightSidebarPresentation(isRightSidebarPresented)
+      }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
@@ -527,6 +556,7 @@ struct AppShellView: View {
       modes: sidebarModes,
       activeMode: presentedSidebarMode,
       sidebarPresentation: rightSidebarState(),
+      isInspectorPresented: isRightSidebarPresented,
       fileTreeModel: FileTreePanelModel(presentation: fileTreePanelPresentation()),
       fileTreeState: $fileTreePanelViewState,
       selectFileTreeEntry: selectFileTreeEntry,
@@ -549,7 +579,8 @@ struct AppShellView: View {
       dispatchSSHAction: dispatchSSHAction,
       dispatchAsyncSSHAction: dispatchAsyncSSHAction,
       refreshSSHProfiles: refreshSSHProfiles,
-      portsPanelController: portsPanelController
+      portsPanelController: portsPanelController,
+      makeDiagnosticsController: makeDiagnosticsController
     )
     .frame(maxHeight: .infinity)
     .background(AppChromeStyle.regionSunkenFill)
@@ -769,32 +800,18 @@ struct AppShellView: View {
 
   private var isRightSidebarPresented: Bool {
     _ = sidebarPresentationRevision
-    return rightSidebarState().isInspectorPresented(
-      localInspectorPresented: inspectorPresented,
-      localMode: activeSidebarMode.id
-    )
+    return rightSidebarState().isVisible
   }
 
   private var presentedSidebarMode: RightSidebarModeDescriptor {
     _ = sidebarPresentationRevision
-    if let presentedModeID = rightSidebarState().presentedMode(
-      localMode: activeSidebarMode.id,
-      localInspectorPresented: inspectorPresented
-    ),
-      let mode = sidebarModes.first(where: { $0.id == presentedModeID })
-    {
-      return mode
-    }
-    return activeSidebarMode
+    return sidebarModes.first { $0.id == rightSidebarState().activeMode }
+      ?? RightSidebarModeDescriptor.defaultMode
   }
 
   private var statusBarActiveMode: RightSidebarModeDescriptor? {
     _ = sidebarPresentationRevision
-    return sidebarModes.statusBarActiveMode(
-      sidebarPresentation: rightSidebarState(),
-      localMode: activeSidebarMode.id,
-      localInspectorPresented: inspectorPresented
-    )
+    return sidebarModes.statusBarActiveMode(sidebarPresentation: rightSidebarState())
   }
 
   private func selectSidebarMode(_ mode: RightSidebarModeDescriptor) {
@@ -814,60 +831,16 @@ struct AppShellView: View {
   }
 
   private func performSidebarModeSelection(_ mode: RightSidebarModeDescriptor) {
-    if mode.id == .files {
-      let transition = rightSidebarState().filesSelectionTransition(
-        localMode: activeSidebarMode.id,
-        localInspectorPresented: inspectorPresented
-      )
-      if transition.dispatchesRuntimeToggle {
-        FilesSidebarEntrypoint().toggle(dispatch: dispatchWorkspaceTabAction)
-      }
-      activeSidebarMode = sidebarModes.first(where: { $0.id == transition.localMode }) ?? mode
-      inspectorPresented = transition.localInspectorPresented
-      sidebarPresentationRevision += 1
-      recordRightSidebarPresentation(isRightSidebarPresented)
-      return
+    let actionID: ActionID
+    switch mode.id {
+    case .files: actionID = "workspace_tab.toggle_files_sidebar"
+    case .git: actionID = "workspace_tab.toggle_git_sidebar"
+    case .snippets: actionID = "workspace_tab.toggle_snippets_sidebar"
+    case .ports: actionID = "workspace_tab.toggle_ports_sidebar"
+    case .activity: actionID = "workspace_tab.toggle_activity_sidebar"
+    case .ssh: actionID = "workspace_tab.toggle_ssh_sidebar"
     }
-
-    if mode.id == .snippets {
-      let transition = rightSidebarState().snippetsSelectionTransition(
-        localMode: activeSidebarMode.id,
-        localInspectorPresented: inspectorPresented
-      )
-      if transition.dispatchesRuntimeToggle {
-        SnippetsSidebarEntrypoint().toggle(dispatch: dispatchWorkspaceTabAction)
-      }
-      activeSidebarMode = sidebarModes.first(where: { $0.id == transition.localMode }) ?? mode
-      inspectorPresented = transition.localInspectorPresented
-      sidebarPresentationRevision += 1
-      recordRightSidebarPresentation(isRightSidebarPresented)
-      return
-    }
-
-    if mode.id == .git || mode.id == .ssh || mode.id == .ports {
-      let transition = rightSidebarState().runtimeModeSelectionTransition(
-        for: mode.id,
-        localMode: activeSidebarMode.id,
-        localInspectorPresented: inspectorPresented
-      )
-      if transition.dispatchesRuntimeToggle {
-        if mode.id == .git {
-          GitSidebarEntrypoint().toggle(dispatch: dispatchWorkspaceTabAction)
-        } else if mode.id == .ports {
-          _ = dispatchWorkspaceTabAction(ActionRequest(id: "workspace_tab.toggle_ports_sidebar"))
-        } else {
-          SSHSidebarEntrypoint().toggle(dispatch: dispatchWorkspaceTabAction)
-        }
-      }
-      activeSidebarMode = sidebarModes.first(where: { $0.id == transition.localMode }) ?? mode
-      inspectorPresented = transition.localInspectorPresented
-      sidebarPresentationRevision += 1
-      recordRightSidebarPresentation(isRightSidebarPresented)
-      return
-    }
-
-    activeSidebarMode = mode
-    inspectorPresented = true
+    _ = dispatchWorkspaceTabAction(ActionRequest(id: actionID))
     sidebarPresentationRevision += 1
     recordRightSidebarPresentation(isRightSidebarPresented)
   }
@@ -875,15 +848,15 @@ struct AppShellView: View {
   private func syncRightSidebarPresentationForSelectedTab() {
     let isPresented = isRightSidebarPresented
     rightSidebarWasPresented = isPresented
-    rightSidebarOpenedContext = isPresented ? currentActionContext() : nil
+    rightSidebarOpenedContext = isPresented ? sidebarActionContext() : nil
   }
 
   private func recordRightSidebarPresentation(_ isPresented: Bool) {
     if isPresented && !rightSidebarWasPresented {
-      rightSidebarOpenedContext = currentActionContext()
+      rightSidebarOpenedContext = sidebarActionContext()
     } else if !isPresented && rightSidebarWasPresented {
       let openedContext = rightSidebarOpenedContext
-      let currentContext = currentActionContext()
+      let currentContext = sidebarActionContext()
       rightSidebarOpenedContext = nil
       if let openedContext {
         rightSidebarFocusRestorer.restorePaneFocusAfterSidebarClose(

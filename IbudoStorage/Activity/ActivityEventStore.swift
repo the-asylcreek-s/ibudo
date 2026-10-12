@@ -17,11 +17,15 @@ public struct ActivityEventReclassification: Equatable, Sendable {
   public let summary: String
   public let diagnosticCode: String?
   public let metadata: [String: ActivityMetadataValue]
+  public let message: String?
+  public let recovery: RecoveryKind?
+  public let durationMS: Int?
 
   public init(
     eventID: String, expectedCategory: ActivityEventCategory, eventType: String,
     severity: ActivityEventSeverity, status: ActivityEventStatus, summary: String,
-    diagnosticCode: String? = nil, metadata: [String: ActivityMetadataValue] = [:]
+    diagnosticCode: String? = nil, metadata: [String: ActivityMetadataValue] = [:],
+    message: String? = nil, recovery: RecoveryKind? = nil, durationMS: Int? = nil
   ) {
     self.eventID = eventID
     self.expectedCategory = expectedCategory
@@ -31,6 +35,9 @@ public struct ActivityEventReclassification: Equatable, Sendable {
     self.summary = summary
     self.diagnosticCode = diagnosticCode
     self.metadata = metadata
+    self.message = message
+    self.recovery = recovery
+    self.durationMS = durationMS
   }
 }
 
@@ -161,21 +168,23 @@ public struct ActivityEventStore: Sendable {
           id: existing.id, occurredAt: existing.occurredAt,
           category: update.expectedCategory,
           eventType: update.eventType, severity: update.severity, status: update.status,
-          summary: update.summary, message: existing.message, actionID: existing.actionID,
-          diagnosticCode: update.diagnosticCode, recovery: existing.recovery,
-          durationMS: existing.durationMS, attentionState: existing.attentionState,
+          summary: update.summary, message: update.message ?? existing.message, actionID: existing.actionID,
+          diagnosticCode: update.diagnosticCode, recovery: update.recovery ?? existing.recovery,
+          durationMS: update.durationMS ?? existing.durationMS,
+          attentionState: existing.attentionState,
           context: existing.context, metadata: update.metadata, traceID: existing.traceID,
           spanID: existing.spanID))
       try db.execute(
         sql: """
           UPDATE activity_events
           SET event_type = ?, severity = ?, status = ?, summary = ?, diagnostic_code = ?,
-              metadata = ?
+              metadata = ?, message = ?, recovery = ?, duration_ms = ?
           WHERE id = ? AND category = ?
           """,
         arguments: [
           draft.eventType, draft.severity.rawValue, draft.status.rawValue, draft.summary,
-          draft.diagnosticCode, serializeMetadata(draft.metadata), draft.id,
+          draft.diagnosticCode, serializeMetadata(draft.metadata), draft.message, draft.recovery?.rawValue,
+          draft.durationMS, draft.id,
           update.expectedCategory.rawValue,
         ])
       return try Self.record(from: fetchRow(by: draft.id, in: db))
@@ -246,6 +255,13 @@ public struct ActivityEventStore: Sendable {
     }
   }
 
+  public func event(id: String) throws -> ActivityEventRecord? {
+    try database.queue.read { db in
+      try Row.fetchOne(db, sql: "SELECT * FROM activity_events WHERE id = ?", arguments: [id])
+        .map { try Self.record(from: $0) }
+    }
+  }
+
   public func recent(limit: Int, filter: ActivityEventFilter = ActivityEventFilter()) throws
     -> [ActivityEventRecord]
   {
@@ -254,20 +270,46 @@ public struct ActivityEventStore: Sendable {
     }
 
     return try database.queue.read { db in
-      let filtered = FilterQuery(filter: filter)
-      let queryArguments = StatementArguments(filtered.values + ["\(limit)"])
-
-      return try Row.fetchAll(
-        db,
-        sql: """
-          SELECT * FROM activity_events
-          \(filtered.whereSQL)
-          ORDER BY occurred_at DESC, id DESC
-          LIMIT ?
-          """,
-        arguments: queryArguments
-      ).map(Self.record(from:))
+      try Self.recent(in: db, limit: limit, filter: filter)
     }
+  }
+
+  /// Internal sidebar history. Expanding the prefix keeps live updates and older rows consistent.
+  public func observeHistory(limit: Int, includingEventID: String? = nil) -> AsyncValueObservation<[ActivityEventRecord]> {
+    ValueObservation.tracking { db in
+      var records = try Self.recent(in: db, limit: max(1, limit), filter: ActivityEventFilter())
+      if let id = includingEventID, !records.contains(where: { $0.draft.id == id }),
+        let row = try Row.fetchOne(db, sql: "SELECT * FROM activity_events WHERE id = ?", arguments: [id])
+      {
+        records.append(try Self.record(from: row))
+      }
+      return records
+    }.removeDuplicates().values(in: database.queue, bufferingPolicy: .bufferingNewest(1))
+  }
+
+  public func failedDiagnostics() async throws -> [FailedActivityDiagnosticsReport] {
+    try await database.queue.read { db in
+      try Self.recent(
+        in: db, limit: FailedActivityDiagnosticsReport.maximumCount,
+        filter: ActivityEventFilter(status: .failed)
+      ).map(FailedActivityDiagnosticsReport.init(event:))
+    }
+  }
+
+  private static func recent(in db: Database, limit: Int, filter: ActivityEventFilter) throws
+    -> [ActivityEventRecord]
+  {
+    let filtered = FilterQuery(filter: filter)
+    return try Row.fetchAll(
+      db,
+      sql: """
+        SELECT * FROM activity_events
+        \(filtered.whereSQL)
+        ORDER BY occurred_at DESC, id DESC
+        LIMIT ?
+        """,
+      arguments: StatementArguments(filtered.values + ["\(limit)"])
+    ).map(Self.record(from:))
   }
 
   public func count(filter: ActivityEventFilter = ActivityEventFilter()) throws -> Int {

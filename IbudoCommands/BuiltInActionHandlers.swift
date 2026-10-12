@@ -86,6 +86,9 @@ public struct WorkspaceTabActionHandlers: Sendable {
   public let toggleFilesSidebar: ActionHandler
   public let toggleGitSidebarAvailability: ActionAvailabilityEvaluator
   public let toggleGitSidebar: ActionHandler
+  public let activitySidebarAvailability: ActionAvailabilityEvaluator
+  public let toggleActivitySidebar: ActionHandler
+  public let showActivitySidebar: ActionHandler
   public let toggleSSHSidebarAvailability: ActionAvailabilityEvaluator
   public let toggleSSHSidebar: ActionHandler
   public let togglePortsSidebarAvailability: ActionAvailabilityEvaluator
@@ -122,6 +125,18 @@ public struct WorkspaceTabActionHandlers: Sendable {
     toggleFilesSidebar: @escaping ActionHandler,
     toggleGitSidebarAvailability: @escaping ActionAvailabilityEvaluator,
     toggleGitSidebar: @escaping ActionHandler,
+    activitySidebarAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in
+      .unavailable(ActionUnavailable(reason: "Workspace tab runtime is not available yet.",
+        diagnosticCode: "missing_workspace_tab_runtime"))
+    },
+    toggleActivitySidebar: @escaping ActionHandler = { _, _, _ in
+      .unavailable(ActionUnavailable(reason: "Workspace tab runtime is not available yet.",
+        diagnosticCode: "missing_workspace_tab_runtime"))
+    },
+    showActivitySidebar: @escaping ActionHandler = { _, _, _ in
+      .unavailable(ActionUnavailable(reason: "Workspace tab runtime is not available yet.",
+        diagnosticCode: "missing_workspace_tab_runtime"))
+    },
     toggleSSHSidebarAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in
       .unavailable(
         ActionUnavailable(
@@ -165,6 +180,9 @@ public struct WorkspaceTabActionHandlers: Sendable {
     self.toggleFilesSidebar = toggleFilesSidebar
     self.toggleGitSidebarAvailability = toggleGitSidebarAvailability
     self.toggleGitSidebar = toggleGitSidebar
+    self.activitySidebarAvailability = activitySidebarAvailability
+    self.toggleActivitySidebar = toggleActivitySidebar
+    self.showActivitySidebar = showActivitySidebar
     self.toggleSSHSidebarAvailability = toggleSSHSidebarAvailability
     self.toggleSSHSidebar = toggleSSHSidebar
     self.togglePortsSidebarAvailability = togglePortsSidebarAvailability

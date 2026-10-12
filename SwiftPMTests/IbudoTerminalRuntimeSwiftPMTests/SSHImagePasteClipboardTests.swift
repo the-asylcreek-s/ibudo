@@ -1,0 +1,170 @@
+import AppKit
+import GhosttyTerminal
+import IbudoCore
+@testable import IbudoTerminalRuntime
+import XCTest
+
+@MainActor
+final class SSHImagePasteClipboardTests: XCTestCase {
+  func testCapturePreservesPNGBytesAndClipboardAndSurvivesLaterChanges() throws {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let bytes = Data([137, 80, 78, 71, 0, 255, 10, 13])
+    board.setData(bytes, forType: .png)
+    board.setData(try bitmap().representation(using: .tiff, properties: [:]), forType: .tiff)
+    board.setString("original", forType: .string)
+    let change = board.changeCount
+    let metadata = SSHImagePasteClipboardMetadata(offeredTypes: board.types!.map(\.rawValue),
+      sourceType: NSPasteboard.PasteboardType.png.rawValue, conversion: .originalPNG)
+    let captured = SSHImagePasteClipboard.capture(board)
+    XCTAssertEqual(captured, .png(bytes, metadata))
+    XCTAssertEqual(board.changeCount, change)
+    XCTAssertEqual(board.string(forType: .string), "original")
+    board.clearContents()
+    board.setString("later", forType: .string)
+    XCTAssertEqual(captured, .png(bytes, metadata))
+  }
+
+  func testTextAndPlaintextFileURLsPassThroughAndMalformedImageIsRejectedWithoutMutation() {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    board.setString("text", forType: .string)
+    XCTAssertEqual(SSHImagePasteClipboard.capture(board), .none)
+    board.clearContents()
+    board.setString("file:///tmp/private.png", forType: .string)
+    XCTAssertEqual(SSHImagePasteClipboard.capture(board), .none)
+    board.clearContents()
+    board.setData(Data([1, 2]), forType: .tiff)
+    let change = board.changeCount
+    XCTAssertEqual(SSHImagePasteClipboard.capture(board), .unsupported(.init(
+      offeredTypes: board.types!.map(\.rawValue), conversion: .unsupported)))
+    XCTAssertEqual(board.changeCount, change)
+    XCTAssertEqual(board.data(forType: .tiff), Data([1, 2]))
+  }
+
+  func testTIFFConversionPreservesPixelDimensionsColorsAndAlpha() throws {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let original = try bitmap()
+    let tiff = try XCTUnwrap(original.representation(using: .tiff, properties: [:]))
+    board.setData(tiff, forType: .tiff)
+    let change = board.changeCount
+    let offeredTypes = SSHImagePasteClipboardMetadata(offeredTypes: board.types!.map(\.rawValue),
+      conversion: .convertedToPNG).offeredTypes
+    guard case .png(let data, let metadata) = SSHImagePasteClipboard.capture(board) else {
+      return XCTFail("TIFF must be converted")
+    }
+    let decoded = try XCTUnwrap(NSBitmapImageRep(data: data))
+    XCTAssertEqual(Array(data.prefix(8)), [137, 80, 78, 71, 13, 10, 26, 10])
+    XCTAssertEqual(decoded.pixelsWide, 4)
+    XCTAssertEqual(decoded.pixelsHigh, 2)
+    XCTAssertTrue(decoded.hasAlpha)
+    for x in 0..<4 {
+      var actual = [Int](repeating: 0, count: 4)
+      decoded.getPixel(&actual, atX: x, y: 0)
+      XCTAssertEqual(actual, [x * 85, 128, 64, x == 0 ? 0 : x == 1 ? 128 : 255])
+    }
+    XCTAssertEqual(metadata.conversion, .convertedToPNG)
+    XCTAssertEqual(metadata.offeredTypes, offeredTypes)
+    XCTAssertEqual(metadata.sourceType, "public.tiff")
+    XCTAssertEqual(board.changeCount, change)
+    XCTAssertEqual(board.data(forType: .tiff), tiff)
+    XCTAssertNil(board.data(forType: .png))
+    board.clearContents()
+    board.setString("later", forType: .string)
+    XCTAssertEqual(metadata.offeredTypes, offeredTypes)
+  }
+
+  func testMalformedRepresentationDoesNotHideUsableJPEG() throws {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    board.setData(Data([1, 2]), forType: .tiff)
+    let jpeg = try XCTUnwrap(bitmap().representation(using: .jpeg, properties: [:]))
+    board.setData(jpeg, forType: .init("public.jpeg"))
+    guard case .png(let data, let metadata) = SSHImagePasteClipboard.capture(board) else {
+      return XCTFail("JPEG must be converted")
+    }
+    let decoded = try XCTUnwrap(NSBitmapImageRep(data: data))
+    XCTAssertEqual(decoded.pixelsWide, 4)
+    XCTAssertEqual(decoded.pixelsHigh, 2)
+    XCTAssertEqual(metadata.sourceType, "public.jpeg")
+    XCTAssertEqual(metadata.conversion, .convertedToPNG)
+  }
+
+  private func bitmap() throws -> NSBitmapImageRep {
+    let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 2,
+      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+      colorSpaceName: .calibratedRGB, bitmapFormat: .alphaNonpremultiplied, bytesPerRow: 0, bitsPerPixel: 0))
+    bitmap.size = NSSize(width: 2, height: 1)
+    for y in 0..<2 {
+      for x in 0..<4 {
+        var pixel = [x * 85, 128, 64, x == 0 ? 0 : x == 1 ? 128 : 255]
+        bitmap.setPixel(&pixel, atX: x, y: y)
+      }
+    }
+    return bitmap
+  }
+
+  func testOnlyExactCommandVPasteEventIsEligible() throws {
+    for (modifiers, characters, expected) in [
+      (NSEvent.ModifierFlags.command, "v", true),
+      (.command.union(.capsLock), "V", true),
+      (.command.union(.control), "v", false),
+      (.control, "v", false), (.command.union(.shift), "v", false),
+      (.command.union(.option), "v", false), (.command, "c", false),
+    ] {
+      let event = try XCTUnwrap(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero,
+          modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
+          characters: characters, charactersIgnoringModifiers: characters, isARepeat: false,
+          keyCode: 9))
+      XCTAssertEqual(IbudoGhosttyTerminalView.isImagePasteKey(event), expected)
+    }
+  }
+
+  func testViewRoutesMenuAndCommandPasteAndDefersHostKeys() throws {
+    let adapter = GhosttyTerminalRuntimeAdapter()
+    let view = IbudoGhosttyTerminalView(frame: .zero, paneContentID: "origin", adapter: adapter)
+    let original = IbudoGhosttyTerminalView.hostKeyEquivalentPolicy
+    defer { IbudoGhosttyTerminalView.hostKeyEquivalentPolicy = original }
+    var panes: [PaneContentID] = []
+    adapter.imagePasteHandler = {
+      panes.append($0)
+      return true
+    }
+    let event = try XCTUnwrap(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero,
+        modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil,
+        characters: "v", charactersIgnoringModifiers: "v", isARepeat: false, keyCode: 9))
+    IbudoGhosttyTerminalView.hostKeyEquivalentPolicy = .terminalFirst
+    view.keyDown(with: event)
+    view.paste(nil)
+    XCTAssertEqual(panes, ["origin", "origin"])
+    IbudoGhosttyTerminalView.hostKeyEquivalentPolicy = TerminalHostKeyEquivalentPolicy { _ in true }
+    view.keyDown(with: event)
+    XCTAssertEqual(panes.count, 2)
+  }
+
+  func testRegistryEligibilityAndUnsupportedImageLifecycleAreSynchronous() throws {
+    let adapter = RecordingProcessEvidenceSSHTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    board.setData(Data([1]), forType: .tiff)
+    XCTAssertFalse(registry.captureImagePaste(in: "missing", pasteboard: board))
+    adapter.prepareResult = .running("pane")
+    _ = registry.prepareSSHTerminal(sshLaunchRequest(paneContentID: "pane"))
+    XCTAssertFalse(registry.captureImagePaste(in: "pane", pasteboard: board))
+    let generation = try XCTUnwrap(adapter.sshPrepareRequests.last?.generation)
+    adapter.reportProcessEvidence("pane", generation: generation, evidence: .execSucceeded)
+    var events: [SSHImagePasteEvent] = []
+    registry.bindImagePasteObserver { events.append($0) }
+    XCTAssertTrue(registry.captureImagePaste(in: "pane", pasteboard: board))
+    XCTAssertEqual(events.map(\.phase), [.captured, .failed])
+    XCTAssertEqual(events.last?.diagnosticCode, "image_paste_unsupported_image")
+    XCTAssertEqual(events.last?.origin.processGeneration, generation)
+    registry.endSSHProcessRemoteCapability(for: "pane")
+  }
+}

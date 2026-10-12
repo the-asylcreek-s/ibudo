@@ -1,6 +1,19 @@
 import IbudoCore
 
 extension TerminalRuntimeRegistry {
+  public var remoteToolDiagnostics: [RemoteToolDiagnosticHistory.Entry] {
+    remoteToolDiagnosticHistory.entries
+  }
+
+  /// Current ownership only; ended capability snapshots remain available as historical state.
+  public var activeRemoteCapabilityDiagnosticsCounts: (generations: Int, helperSessions: Int) {
+    let sessions = sshRemoteCapabilityGenerations.filter { paneID, generation in
+      guard let snapshot = sshRemoteCapabilitySnapshots[paneID] else { return false }
+      return snapshot.generation == generation && snapshot.state != .ended && snapshot.sessionID != nil
+    }.count
+    return (sshRemoteCapabilityGenerations.count, sessions)
+  }
+
   internal func recordRemoteToolDiagnostic(
     _ event: RemoteToolBridgeDiagnosticEvent,
     paneContentID: PaneContentID,
@@ -18,6 +31,8 @@ extension TerminalRuntimeRegistry {
   }
 
   internal func recordRemoteToolDiagnosticTrace(_ event: RemoteToolBridgeDiagnosticEvent) {
+    remoteToolDiagnosticHistory.append(
+      event, activeConnectionGenerationCount: sshRemoteCapabilityGenerations.count)
     traceRecorder?(
       TerminalRuntimeTraceEvent(
         name: "terminal.ssh.remote_tool_operation",

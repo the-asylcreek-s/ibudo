@@ -27,6 +27,8 @@ public final class SSHProfileConnectionPreparation: @unchecked Sendable {
 public struct SSHActionHandlers: Sendable {
   public let retryRemoteHelperAvailability: ActionAvailabilityEvaluator
   public let retryRemoteHelper: ActionHandler
+  public let uploadFilesAvailability: ActionAvailabilityEvaluator
+  public let uploadFiles: ActionHandler
   public let profileActions: SSHProfileActionHandlers
   public let secretInsertionActions: SSHSecretInsertionActionHandlers
   public let importOpenSSHConfigAvailability: ActionAvailabilityEvaluator
@@ -69,6 +71,14 @@ public struct SSHActionHandlers: Sendable {
         ActionUnavailable(
           reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
     },
+    uploadFilesAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
+    },
+    uploadFiles: @escaping ActionHandler = { _, _, _ in
+      .unavailable(ActionUnavailable(reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
+    },
     profileActions: SSHProfileActionHandlers = .unavailable,
     secretInsertionActions: SSHSecretInsertionActionHandlers = .unavailable,
     createPaneIdentity:
@@ -81,6 +91,8 @@ public struct SSHActionHandlers: Sendable {
   ) {
     self.retryRemoteHelperAvailability = retryRemoteHelperAvailability
     self.retryRemoteHelper = retryRemoteHelper
+    self.uploadFilesAvailability = uploadFilesAvailability
+    self.uploadFiles = uploadFiles
     self.profileActions = profileActions
     self.secretInsertionActions = secretInsertionActions
     self.prepareConnectProfile = { request in

@@ -174,7 +174,7 @@ Git in SSH context shows remote Git unavailable until remote Git support is expl
 
 If no valid terminal-like context exists, cwd-dependent panels show an explicit unavailable state and offer creation actions such as New Terminal Pane or New SSH Pane.
 
-Activity Log is a diagnostics surface, not a normal sidebar panel. If opened from diagnostics, settings, or the command palette, it uses explicit workspace, pane, repo, cwd, or host filters and does not participate in cwd retargeting.
+The existing Activity sidebar shows app-wide event history with a secondary diagnostics view. It does not participate in cwd retargeting, offer workspace/tab/pane selectors, or become a captured pane. Action-context copying describes the invoking context; the diagnostics store remains global.
 
 ## Capture Rules
 

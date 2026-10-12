@@ -145,7 +145,7 @@
             _ = surface?.performBindingAction("copy_to_clipboard")
         }
 
-        @IBAction func paste(_: Any?) {
+        @IBAction open func paste(_: Any?) {
             if let text = NSPasteboard.general.string(forType: .string) {
                 TerminalDebugLog.log(
                     .input,

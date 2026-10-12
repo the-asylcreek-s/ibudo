@@ -1,5 +1,7 @@
 # Activity Log And Diagnostics Architecture
 
+The [activity-diagnostics.03 design](../specs/2026-10-07-ibudo-activity-diagnostics-03-design.md) places app-wide event history and secondary diagnostics in the existing Activity sidebar. ADR 19 owns current activity retention and notification policy; older descriptions below do not add per-pane activity views or assign archive export to .03.
+
 Decision:
 
 - Ibudo keeps activity logging, diagnostics logging, and user notifications as separate systems.

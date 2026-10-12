@@ -376,6 +376,10 @@ targets:
     sources:
       - path: IbudoTests
         excludes:
+          - CopyPickerEndpointTests.swift
+          - UploadPickerCoordinatorTests.swift
+          - UploadPickerModelTests.swift
+          - UploadPickerViewTests.swift
           - ActivityLaunchRecorderTests.swift
           - AppBundleExportTests.swift
           - AppShellBonsplitFocusRealizationTests.swift
@@ -405,6 +409,9 @@ targets:
           - ComposerSourceCommentProjectionTests.swift
           - ComposerSourceCommentsViewTests.swift
           - ConfigurationLaunchBootstrapTests.swift
+          - Diagnostics/ActivityDiagnosticsOwnerTests.swift
+          - Diagnostics/SSHImagePasteOwnerTests.swift
+          - Diagnostics/UploadActivityOwnerTests.swift
           - Diagnostics/DiagnosticLifecycleRecorderTests.swift
           - RuntimeLaunchBootstrapGitRemoteSyncDispatchTests.swift
           - RuntimeLaunchBootstrapGitRemoteSyncTests.swift
@@ -696,6 +703,10 @@ targets:
     type: bundle.unit-test
     platform: macOS
     sources:
+      - IbudoTests/CopyPickerEndpointTests.swift
+      - IbudoTests/UploadPickerCoordinatorTests.swift
+      - IbudoTests/UploadPickerModelTests.swift
+      - IbudoTests/UploadPickerViewTests.swift
       - IbudoTests/FilePreviewTextScrollTests.swift
       - path: Ibudo
         excludes:
@@ -714,6 +725,9 @@ targets:
       - IbudoTests/CommandRoutingLaunchBootstrapTests+RouteContext.swift
       - IbudoTests/CommandRoutingLaunchBootstrapTests+Runtime.swift
       - IbudoTests/CommandRoutingLaunchBootstrapTests+Support.swift
+      - IbudoTests/Diagnostics/ActivityDiagnosticsOwnerTests.swift
+      - IbudoTests/Diagnostics/SSHImagePasteOwnerTests.swift
+      - IbudoTests/Diagnostics/UploadActivityOwnerTests.swift
       - IbudoTests/ActivityLaunchRecorderTests.swift
       - IbudoTests/AppShellWorkspaceTabIntegrationTests.swift
       - IbudoTests/AppShellWorkspaceTabIntegrationTests+WorkspaceSwitcher.swift

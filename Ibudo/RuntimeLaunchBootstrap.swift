@@ -813,6 +813,15 @@ extension RuntimeLaunchBootstrap {
       attributes["context.pane_id"] = .string(paneID.rawValue)
     }
 
+    if request.id == "ssh.upload_files" {
+      if case .string(let paneID) = request.payload["pane_id"] {
+        attributes["target.pane_id"] = .string(paneID)
+      }
+      if case .string(let profileID) = request.payload["profile_id"] {
+        attributes["target.ssh_profile_id"] = .string(profileID)
+      }
+    }
+
     let includesRepoPath = !ComposerActionReporting.contains(request.id)
       && request.id != "tool.nvim.add_comment"
       && GitHistoryStashTracePrivacy.includesRepositoryPath(for: request.id)

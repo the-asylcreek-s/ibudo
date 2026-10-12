@@ -52,17 +52,41 @@ final class AppChromeDescriptorTests: XCTestCase {
     XCTAssertEqual(strategies[.git], .terminalLike)
     XCTAssertEqual(strategies[.snippets], .appGlobal)
     XCTAssertEqual(strategies[.ports], .localMachine)
-    XCTAssertEqual(strategies[.activity], .workspace)
+    XCTAssertEqual(strategies[.activity], .appGlobal)
     XCTAssertEqual(strategies[.ssh], .appGlobal)
   }
 
-  func testOnlyToggleBackedSidebarModesCloseWhenReselected() {
+  func testAllFooterSidebarModesCloseWhenReselected() {
     let modes = RightSidebarModeDescriptor.defaultModes
 
     XCTAssertEqual(
       modes.filter(\.closesWhenReselected).map(\.id),
-      [.files, .git, .snippets, .ssh]
+      [.files, .git, .snippets, .ports, .activity, .ssh]
     )
+  }
+
+  func testActivityRendersOnlyWhenRuntimeSelectsAndShowsIt() {
+    XCTAssertTrue(RightSidebarPresentationState(activeMode: .activity, isVisible: true)
+      .rendersActivityPanel(activeMode: .activity))
+    XCTAssertFalse(RightSidebarPresentationState(activeMode: .activity, isVisible: false)
+      .rendersActivityPanel(activeMode: .activity))
+    XCTAssertFalse(RightSidebarPresentationState(activeMode: .files, isVisible: true)
+      .rendersActivityPanel(activeMode: .activity))
+  }
+
+  @MainActor
+  func testSidebarBookkeepingUsesPassiveContextWithoutReadingActionContext() {
+    var activeReads = 0
+    var passiveReads = 0
+    let action = { activeReads += 1; return ActionContextSnapshot() }
+    let passive = { passiveReads += 1; return ActionContextSnapshot(focusedWindowID: "observed") }
+    let window = MainWindowView(currentActionContext: action, sidebarActionContext: passive,
+      onWindowResolved: { _ in })
+    let shell = AppShellView(currentActionContext: action, sidebarActionContext: window.sidebarActionContext)
+    XCTAssertEqual(shell.sidebarActionContext().focusedWindowID, "observed")
+    XCTAssertEqual(shell.sidebarActionContext().focusedWindowID, "observed")
+    XCTAssertEqual(passiveReads, 2)
+    XCTAssertEqual(activeReads, 0)
   }
 
   func testRightSidebarWidthBoundsAreDesktopSized() {
@@ -80,31 +104,23 @@ final class AppChromeDescriptorTests: XCTestCase {
 
     XCTAssertNil(
       modes.statusBarActiveMode(
-        sidebarPresentation: RightSidebarPresentationState(activeMode: .files, isVisible: false),
-        localMode: .files,
-        localInspectorPresented: false
+        sidebarPresentation: RightSidebarPresentationState(activeMode: .files, isVisible: false)
       )?.id
     )
     XCTAssertEqual(
       modes.statusBarActiveMode(
-        sidebarPresentation: RightSidebarPresentationState(activeMode: .files, isVisible: true),
-        localMode: .files,
-        localInspectorPresented: false
+        sidebarPresentation: RightSidebarPresentationState(activeMode: .files, isVisible: true)
       )?.id,
       .files
     )
     XCTAssertNil(
       modes.statusBarActiveMode(
-        sidebarPresentation: RightSidebarPresentationState(activeMode: .files, isVisible: false),
-        localMode: .git,
-        localInspectorPresented: true
+        sidebarPresentation: RightSidebarPresentationState(activeMode: .files, isVisible: false)
       )?.id
     )
     XCTAssertEqual(
       modes.statusBarActiveMode(
-        sidebarPresentation: RightSidebarPresentationState(activeMode: .git, isVisible: true),
-        localMode: .git,
-        localInspectorPresented: true
+        sidebarPresentation: RightSidebarPresentationState(activeMode: .git, isVisible: true)
       )?.id,
       .git
     )

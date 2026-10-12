@@ -216,7 +216,7 @@ Resolved points:
 | Composer drafts | Session-only; normal app restart does not restore them. |
 | Composer history | Session-only; normal app restart does not persist it. |
 | Activity retention | Bounded by default at 10,000 entries and 30 days. |
-| Activity Log surface | Diagnostics/debug surface, not a normal daily pane or sidebar panel. |
+| Activity Log surface | App-wide event history and secondary diagnostics in the existing Activity sidebar, not a captured pane or cwd-following panel. |
 | Session restore | SQLite-backed, resettable, and limited to layout/context intent. |
 
 ## Downstream Citation Rules

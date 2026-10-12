@@ -41,6 +41,7 @@ public actor SSHRemoteCapabilityStore {
   internal let generation: SSHCapabilityConnectionGeneration
   private let remoteCWDChannel: SSHRemoteCWDChannel
   internal let launchIdentity: SSHPaneLaunchIdentity?
+  internal var uploadFactory: (@Sendable (SSHUploadHelperCommand) async throws -> any SSHRemoteHelperStreamingHandle)?
   internal var gitFactory: (@Sendable () async throws -> SSHRemoteGitTransport)?
   internal var gitRepositories:
     [String: (
@@ -165,6 +166,7 @@ public actor SSHRemoteCapabilityStore {
       buildDigest: bootstrapResult.selection.selection.sha256,
       io: bootstrapResult.filesystem
     )
+    uploadFactory = bootstrapResult.startUpload
     if let startGit = bootstrapResult.startGit {
       gitFactory = {
         let io = try await startGit()

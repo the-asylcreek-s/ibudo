@@ -501,6 +501,7 @@ struct RightSidebarView: View {
   let modes: [RightSidebarModeDescriptor]
   let activeMode: RightSidebarModeDescriptor
   let sidebarPresentation: RightSidebarPresentationState
+  let isInspectorPresented: Bool
   let fileTreeModel: FileTreePanelModel
   @Binding var fileTreeState: FileTreePanelViewState
   let selectFileTreeEntry: (FileTreeEntryID?) -> Void
@@ -525,6 +526,7 @@ struct RightSidebarView: View {
   let dispatchAsyncSSHAction: SSHProfilesPanelAsyncActionDispatch
   let refreshSSHProfiles: () -> Void
   let portsPanelController: PortsPanelController
+  let makeDiagnosticsController: () -> ActivityDiagnosticsPanelController
   @State private var gitPanelSectionCache = GitPanelSectionProjectionCache()
 
   var body: some View {
@@ -558,6 +560,10 @@ struct RightSidebarView: View {
         && activeMode.id == .ports
       {
         PortsPanelView(controller: portsPanelController)
+      } else if sidebarPresentation.rendersActivityPanel(
+        activeMode: activeMode.id)
+      {
+        ActivityDiagnosticsPanelView(makeController: makeDiagnosticsController)
       } else if sidebarPresentation.rendersSSHPanel(activeMode: activeMode.id) {
         SSHProfilesPanelView(
           model: sshModel,
@@ -588,9 +594,16 @@ struct StatusBarView: View {
   let activeMode: RightSidebarModeDescriptor?
   let selectMode: (RightSidebarModeDescriptor) -> Void
   var leaderKeyIsPending: () -> Bool = { false }
+  var imagePasteProgress: () -> ImagePasteProgress = { ImagePasteProgress() }
 
   var body: some View {
     HStack(spacing: 10) {
+      let progress = imagePasteProgress()
+      if progress.isActive {
+        ProgressView().controlSize(.mini)
+        Text("Pastes: \(progress.running) running, \(progress.queued) queued")
+          .accessibilityIdentifier("status-image-paste-progress")
+      }
       if leaderKeyIsPending() {
         Text("Leader…")
           .foregroundStyle(IbudoTheme.accent)

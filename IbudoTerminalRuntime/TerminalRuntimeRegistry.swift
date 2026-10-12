@@ -14,6 +14,7 @@ struct PendingSSHRemoteCWDTransition {
 
 @MainActor
 public final class TerminalRuntimeRegistry {
+  internal let imagePasteCoordinator = SSHImagePasteCoordinator()
   internal let adapter: TerminalRuntimeAdapter
   internal let pasteboard: TerminalPasteboard
   internal let traceRecorder: TerminalRuntimeTraceRecorder?
@@ -40,6 +41,7 @@ public final class TerminalRuntimeRegistry {
   internal var sshRemoteCWDSnapshots: [PaneContentID: SSHRemoteCWDSnapshot] = [:]
   internal var sshRemoteCWDTransitionRevisions: [PaneContentID: UInt64] = [:]
   internal var pendingSSHRemoteCWDTransitions: [PaneContentID: PendingSSHRemoteCWDTransition] = [:]
+  internal var remoteToolDiagnosticHistory = RemoteToolDiagnosticHistory()
   internal var entries: [PaneContentID: Entry] = [:]
   internal var hostViews: [PaneContentID: NSView] = [:]
   internal var remoteFilesFocusRevision: UInt64 = 0
@@ -84,6 +86,7 @@ public final class TerminalRuntimeRegistry {
     bindSSHProcessEvidenceHandler()
     bindAdapterObservedFocusHandler()
     bindAdapterMetadataHandler()
+    bindImagePasteInput()
   }
 
   public var focusedPaneID: PaneContentID? {
@@ -138,6 +141,7 @@ public final class TerminalRuntimeRegistry {
     bindSSHProcessEvidenceHandler()
     bindAdapterObservedFocusHandler()
     bindAdapterMetadataHandler()
+    bindImagePasteInput()
   }
 
   public func bindProcessExitHandler(

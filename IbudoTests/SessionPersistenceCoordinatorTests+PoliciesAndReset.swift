@@ -276,6 +276,13 @@ extension SessionPersistenceCoordinatorTests {
     XCTAssertEqual(try harness.sessionStore.currentSessionRows().windows, [])
   }
 
+  func testActivitySidebarActionsAreDurableAndReconciled() {
+    for actionID: ActionID in ["workspace_tab.toggle_activity_sidebar", "workspace_tab.show_activity_sidebar"] {
+      XCTAssertTrue(DurableSessionActionPolicy().contains(actionID))
+      XCTAssertTrue(RuntimePersistenceReconciliationPolicy.contains(actionID))
+    }
+  }
+
   func testNewTerminalPaneIsDurableAndReconciled() {
     XCTAssertTrue(DurableSessionActionPolicy().contains("terminal.new_pane"))
     XCTAssertTrue(RuntimePersistenceReconciliationPolicy.contains("terminal.new_pane"))

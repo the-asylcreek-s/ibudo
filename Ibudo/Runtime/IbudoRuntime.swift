@@ -14,6 +14,14 @@ import SwiftUI
 
 @MainActor
 final class IbudoRuntime {
+  let imagePasteWindows = NSHashTable<NSWindow>.weakObjects()
+  var imagePasteOwner: SSHImagePasteOwner?
+  var uploadActivityOwner: UploadActivityOwner?
+  var uploadPickerCoordinator: UploadPickerCoordinator?
+  var imagePasteActivityPanels: [String: ActivityDiagnosticsPanelController] = [:]
+  lazy var activityDiagnostics = makeActivityDiagnosticsOwner()
+  var diagnosticsStorageMetadata: (recovery: DatabaseRecoveryState, pending: [Int])?
+  var diagnosticsWriter: RuntimeTraceFileWriter?
   let configuration: ConfigurationBootstrapResult?
   let database: AppDatabase
   let activityEventStore: ActivityEventStore
@@ -451,6 +459,10 @@ extension IbudoRuntime {
       selectedTabID: workspaceTabStore.selectedTabID
     )
     let context = tabID.flatMap { actionContext(tabID: $0) } ?? currentActionContextSnapshot()
+    if let root = presentation.state.rootContext, root.isRemote {
+      presentation.uploadProfileID = terminalRuntimeRegistry.uploadSessionOptions()
+        .first { $0.id == root.sourcePaneContentID }?.profileID
+    }
     presentation.remoteHelperRetryAvailable = actionDispatcher.canDispatch(
       ActionRequest(id: "ssh.retry_remote_helper"), context: context)
     return presentation

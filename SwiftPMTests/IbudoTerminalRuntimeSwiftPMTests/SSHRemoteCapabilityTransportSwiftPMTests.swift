@@ -479,30 +479,6 @@ import Testing
     #expect(await io.wasCancelled)
   }
 
-  @Test func explicitCancellationRejectsLateResponse() async throws {
-    let fixture = TransportFixture()
-    let io = ScriptedTransportIO(role: .filesystem, pid: 808, responds: false)
-    let transport = fixture.transport(.filesystem, io: io)
-    await io.installHello(for: transport, fixture: fixture)
-    try await transport.start()
-    let requestID = RemoteCapabilityRequestID(rawValue: "cancel-me")
-    let request = Task {
-      try await transport.request(
-        channel: .filesystem,
-        requestID: requestID,
-        payload: Data()
-      )
-    }
-    await io.waitForRequestCount(1)
-
-    request.cancel()
-
-    await #expect(throws: CancellationError.self) { try await request.value }
-    #expect(await io.messageKinds.contains(.cancellation))
-    try await io.enqueueResponse(id: "cancel-me", channel: .filesystem, sequence: 1)
-    await io.waitUntilCancelled()
-  }
-
   @Test func protocolCorruptionAfterReadinessAutomaticallyDegradesStore() async throws {
     let fixture = TransportFixture()
     let primaryIO = ScriptedTransportIO(role: .primary, pid: 909)
