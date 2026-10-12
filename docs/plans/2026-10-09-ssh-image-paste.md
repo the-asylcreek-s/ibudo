@@ -23,6 +23,15 @@
 - One persisted Activity event per operation, updated through phases. Reuse existing Activity panel, add event reveal/expansion and typed Copy path support only. No parallel upload-history panel or new Settings UI. Keep exact copyable path distinct from truncated/redacted display text.
 - Trace capture, queue wait, transfer, remote acknowledgement, delivery and terminal outcomes with operation/pane/session correlation, byte count, timings and diagnostic codes. Never record image bytes, secrets, or raw clipboard content.
 
+## File paste extension (2026-10-12)
+
+- Native clipboard file URLs take precedence over image thumbnails. Each explicit paste captures ordered regular-file metadata; plain text paths and URLs still use ordinary terminal paste. Folders, packages, symbolic links, missing files, and control characters in names are rejected as a whole batch.
+- File batches require the existing remote helper. They reuse its streaming uploader, source validation, checksum acknowledgement, idle timeout, and keep-both collision policy. Raw PNG/TIFF paste retains its existing helper-independent behavior.
+- One private generated temporary directory holds the batch. Originals and clipboard contents stay unchanged. Only a fully acknowledged batch inserts its space-separated shell-quoted paths into the original live session, without Enter.
+- Partial failure or cancellation attempts cleanup of that exact directory. Cleanup failures are diagnosed; disconnected hosts can retain residue. Delivery failure after upload retains the files, with digest-validated Copy paths in Activity. Large or redacted lists fall back to Copy remote directory.
+- Existing event names remain compatible. Activity and traces include content kind, file count, byte count, offered formats, conversion, and normalized error codes. Status says Pastes; notifications use Image, File, or Files as appropriate.
+- Opt-in remote batch check: set `IBUDO_SSH_FILE_PASTE_ACCEPTANCE=1` and `IBUDO_SSH_FILE_PASTE_HELPER` to mini's installed helper absolute path, then run `swift test --no-parallel --filter SSHImagePasteMiniAcceptanceTests/testOwnedSSHFileBatchOnMini`. It checks hashes, permissions, duplicate names, and directory cleanup.
+
 ## Task 1: Terminal capture and transfer
 
 Ownership: vendor AppTerminalView paste visibility; IbudoTerminalRuntime adapters, new cohesive image-paste contracts/coordinator/SSH transfer files, registry lifecycle seams; corresponding SwiftPM tests. Minimal supporting IbudoCore contracts only where dependency direction requires them.

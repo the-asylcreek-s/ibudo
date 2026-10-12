@@ -76,4 +76,25 @@ struct ActivityHistoryEntrySwiftPMTests {
     #expect(UploadedFileRetainedPath.path(in: draft) == nil)
   }
 
+  @Test func filePasteRecoveryRequiresExactBatchDigestAndOwnedDirectory() {
+    let directory = "/tmp/ibudo-paste-20261012-120000-0123456789"
+    let paths = [directory + "/a space.pdf", directory + "/quote'$().zip"]
+    var metadata = FilePasteRetainedPaths.metadata(paths)
+    metadata["paste_content_kind"] = .string("files")
+    func draft(type: String = "ssh.image_paste", status: ActivityEventStatus = .failed) -> ActivityEventDraft {
+      .init(category: .ssh, eventType: type, severity: .error, status: status,
+        summary: "Files uploaded; paths could not be pasted", metadata: metadata)
+    }
+    #expect(FilePasteRetainedPaths.copyText(in: draft()) ==
+      "'" + paths[0] + "' '" + directory + "/quote'\"'\"'$().zip'")
+    #expect(FilePasteRetainedPaths.copyText(in: draft(type: "unrelated")) == nil)
+    #expect(FilePasteRetainedPaths.copyText(in: draft(status: .succeeded)) == nil)
+    metadata["file_paste_paths"] = .string("[\"" + directory + "/changed.pdf\"]")
+    #expect(FilePasteRetainedPaths.copyText(in: draft()) == nil)
+    for invalid in [["/tmp/not-owned/file.pdf"], [directory + "/../file"],
+                    [paths[0], "/tmp/another/file"], [directory + "/line\nbreak"], [String]()] {
+      #expect(FilePasteRetainedPaths.metadata(invalid).isEmpty)
+    }
+  }
+
 }

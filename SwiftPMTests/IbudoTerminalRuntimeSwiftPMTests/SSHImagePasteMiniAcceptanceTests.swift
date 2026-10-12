@@ -4,6 +4,7 @@ import IbudoCore
 @testable import IbudoTerminalRuntime
 import XCTest
 
+@MainActor
 final class SSHImagePasteMiniAcceptanceTests: XCTestCase {
   func testOwnedSSHUploadCancellationAndPersistenceOnMini() async throws {
     let environment = ProcessInfo.processInfo.environment
@@ -75,6 +76,68 @@ final class SSHImagePasteMiniAcceptanceTests: XCTestCase {
       throw error
     }
     try await remove(paths, connection: cleanupConnection, environment: environment)
+  }
+
+  func testOwnedSSHFileBatchOnMini() async throws {
+    let environment = ProcessInfo.processInfo.environment
+    try XCTSkipUnless(environment["IBUDO_SSH_FILE_PASTE_ACCEPTANCE"] == "1",
+      "Opt in to real file-batch uploads on mini")
+    let helper = try XCTUnwrap(environment["IBUDO_SSH_FILE_PASTE_HELPER"],
+      "Set the absolute path of mini's installed ibudo-remote helper")
+    let profile = try SSHProfile(displayName: "mini", address: "mini",
+      createdAt: .distantPast, updatedAt: .distantPast)
+    let base = try SSHArgvBuilder().buildInvocation(for: SSHPaneLaunchIdentity(profile: profile))
+    let connection = try SSHOwnedConnection(base: base)
+    let master = try startMaster(connection, base: base, environment: environment)
+    defer { connection.close(); if master.isRunning { master.terminate() } }
+    try await authenticate(connection, environment: environment)
+    let origin = SSHImagePasteOrigin(paneContentID: "mini-acceptance", processGeneration: .init(),
+      workspaceTabID: nil, windowID: nil)
+    let local = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: local, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: local) }
+    let names = ["résumé space.pdf", "quote'$().zip", "empty.bin"]
+    let bytes = [Data(repeating: 42, count: 2_000_000), Data([0, 255, 10]), Data()]
+    let files = try zip(names, bytes).map { name, data in
+      let url = local.appendingPathComponent(name)
+      try data.write(to: url)
+      return try SSHLocalUploadFile.capture(url)
+    }
+    let directory = try await SSHFilePasteTransfer.create(origin: origin, connection: connection,
+      environment: environment, timestamp: SSHImagePasteTransfer.timestamp(Date()))
+    do {
+      let paths = try await SSHFilePasteTransfer.uploadBatch(files + [files[0]], directory: directory,
+        upload: { file in
+          let prepared = connection.imagePasteDestination(paneContentID: origin.paneContentID,
+            environment: environment, command: SSHImagePasteTransfer.quote(helper) + " internal-upload")
+          return try await SSHFileUploadTransfer.upload(file, destination: directory,
+            handle: SSHCapabilityProcessAdapter().startStreaming(prepared))
+        }, validate: {}, cleanup: {
+          await SSHFilePasteTransfer.cleanup(directory, origin: origin, connection: connection,
+            environment: environment)
+        })
+      XCTAssertEqual(paths.map { ($0 as NSString).lastPathComponent }, names + ["résumé space (1).pdf"])
+      for (path, data) in zip(paths, bytes + [bytes[0]]) {
+        let quoted = SSHImagePasteTransfer.quote(path)
+        let command = "shasum -a 256 " + quoted + " | cut -d ' ' -f 1; "
+          + "if [ $(uname) = Darwin ]; then stat -f '%Lp' "
+          + SSHImagePasteTransfer.quote(directory) + " " + quoted + "; else stat -c '%a' "
+          + SSHImagePasteTransfer.quote(directory) + " " + quoted + "; fi"
+        let result = try await run(command, connection: connection, environment: environment)
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        XCTAssertEqual(String(decoding: result.stdout, as: UTF8.self), hash + "\n700\n600\n")
+      }
+    } catch {
+      _ = await SSHFilePasteTransfer.cleanup(directory, origin: origin, connection: connection,
+        environment: environment)
+      throw error
+    }
+    let cleaned = await SSHFilePasteTransfer.cleanup(directory, origin: origin, connection: connection,
+      environment: environment)
+    XCTAssertTrue(cleaned)
+    let result = try await run("test ! -e " + SSHImagePasteTransfer.quote(directory),
+      connection: connection, environment: environment)
+    XCTAssertEqual(result.exitCode, 0)
   }
 
   private func startMaster(_ connection: SSHOwnedConnection, base: SSHInvocation,

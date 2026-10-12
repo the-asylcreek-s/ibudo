@@ -6,11 +6,30 @@ enum SSHImagePasteClipboard: Equatable {
   case none
   case unsupported(SSHImagePasteClipboardMetadata)
   case png(Data, SSHImagePasteClipboardMetadata)
+  case files([SSHLocalUploadFile], SSHImagePasteClipboardMetadata)
+  case invalidFiles(SSHImagePasteClipboardMetadata, String)
 
   @MainActor
   static func capture(_ pasteboard: NSPasteboard) -> Self {
     let types = pasteboard.types ?? []
     let offeredTypes = types.map(\.rawValue)
+    if types.contains(.fileURL) {
+      let metadata = SSHImagePasteClipboardMetadata(offeredTypes: offeredTypes,
+        sourceType: NSPasteboard.PasteboardType.fileURL.rawValue, conversion: .originalFiles)
+      guard let urls = pasteboard.readObjects(forClasses: [NSURL.self],
+        options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty,
+        urls.count == pasteboard.pasteboardItems?.filter({ $0.types.contains(.fileURL) }).count
+      else { return .invalidFiles(metadata, "file_paste_sourceUnavailable") }
+      do {
+        let files = try urls.map { url in
+          guard SSHFileUploadTransfer.validBasename(url.lastPathComponent),
+            (try? url.resourceValues(forKeys: [.isPackageKey]))?.isPackage != true
+          else { throw SSHFileUploadError.sourceNotRegular }
+          return try SSHLocalUploadFile.capture(url)
+        }
+        return .files(files, metadata)
+      } catch { return .invalidFiles(metadata, SSHImagePasteTransfer.diagnosticCode(error)) }
+    }
     if types.contains(.png), let bytes = pasteboard.data(forType: .png) {
       return .png(bytes, .init(offeredTypes: offeredTypes, sourceType: NSPasteboard.PasteboardType.png.rawValue,
         conversion: .originalPNG))
@@ -58,6 +77,13 @@ extension TerminalRuntimeRegistry {
       return false
     case .unsupported(let capturedMetadata):
       imagePasteCoordinator.reject(origin: origin, clipboardMetadata: capturedMetadata)
+      return true
+    case .invalidFiles(let capturedMetadata, let code):
+      imagePasteCoordinator.reject(origin: origin, clipboardMetadata: capturedMetadata, code: code)
+      return true
+    case .files(let files, let capturedMetadata):
+      enqueueFilePaste(files, metadata: capturedMetadata, origin: origin,
+        connection: connection, environment: binding.capabilityEnvironment)
       return true
     case .png(let captured, let capturedMetadata):
       bytes = captured

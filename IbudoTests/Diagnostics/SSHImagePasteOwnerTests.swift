@@ -252,6 +252,63 @@ final class SSHImagePasteOwnerTests: XCTestCase {
     XCTAssertTrue(outcomes.contains("notification_failed"))
   }
 
+  func testFileBatchUsesFileNounsMetadataAndExactRecoveryWithoutLoggingPaths() async throws {
+    let store = try makeStore()
+    let fake = NotificationFake()
+    let lines = TraceLines()
+    let owner = makeOwner(store: store, fake: fake,
+      trace: RuntimeTraceRecorder(lineSink: lines.append))
+    let captured = event(UUID(), .captured)
+    let paths = ["/tmp/ibudo-paste-20261012-120000-0123456789/a file.pdf",
+      "/tmp/ibudo-paste-20261012-120000-0123456789/quote'$().zip"]
+    for phase: SSHImagePastePhase in [.captured, .failed] {
+      owner.receive(SSHImagePasteEvent(operationID: captured.operationID, origin: captured.origin,
+        phase: phase, byteCount: 42, capturedAt: captured.capturedAt, occurredAt: Date(),
+        remotePath: phase == .failed ? paths[0] : nil,
+        diagnosticCode: phase == .failed ? "image_paste_delivery_failed" : nil,
+        clipboardMetadata: .init(offeredTypes: ["public.file-url"], conversion: .originalFiles),
+        remotePaths: phase == .failed ? paths : [], fileCount: 2))
+    }
+    for _ in 0..<100 { await Task.yield() }
+    let record = try XCTUnwrap(store.recent(limit: 1).first)
+    XCTAssertEqual(record.draft.summary, "Files uploaded; paths could not be pasted")
+    XCTAssertEqual(record.draft.metadata["paste_content_kind"], .string("files"))
+    XCTAssertEqual(record.draft.metadata["paste_file_count"], .number(2))
+    XCTAssertEqual(record.draft.metadata["image_paste_bytes"], .number(42))
+    XCTAssertEqual(ActivityHistoryEntry(record: record).retainedRemotePath,
+      "'" + paths[0] + "' '/tmp/ibudo-paste-20261012-120000-0123456789/quote'\"'\"'$().zip'")
+    XCTAssertFalse(lines.snapshot.joined().contains("a file.pdf"))
+    XCTAssertEqual(fake.requests.first?.content.title, "Files paste failed")
+    await fake.service.notify(eventID: UUID().uuidString, failed: false, uploaded: false, fileCount: 1)
+    XCTAssertEqual(fake.requests.last?.content.title, "File pasted")
+  }
+
+  func testSuccessfulFileActivityHasNoFailureMessageAndLargeRecoveryKeepsDirectory() throws {
+    let directory = "/tmp/ibudo-paste-20261012-120000-0123456789"
+    let paths = (0..<30).map { directory + "/" + String(repeating: "long", count: 30) + "\($0).pdf" }
+    for phase: SSHImagePastePhase in [.succeeded, .failed] {
+      let store = try makeStore()
+      let owner = makeOwner(store: store, fake: NotificationFake())
+      let captured = event(UUID(), .captured)
+      for current in [SSHImagePastePhase.captured, phase] {
+        owner.receive(SSHImagePasteEvent(operationID: captured.operationID, origin: captured.origin,
+          phase: current, byteCount: 42, capturedAt: captured.capturedAt, occurredAt: Date(),
+          remotePath: current == .failed ? paths[0] : nil,
+          clipboardMetadata: .init(offeredTypes: ["public.file-url"], conversion: .originalFiles),
+          remotePaths: current == .failed ? paths : [], fileCount: paths.count))
+      }
+      let record = try XCTUnwrap(store.recent(limit: 1).first)
+      let entry = ActivityHistoryEntry(record: record)
+      if phase == .succeeded {
+        XCTAssertNil(record.draft.message)
+        XCTAssertNil(entry.retainedRemotePath)
+      } else {
+        XCTAssertEqual(entry.retainedRemotePath, directory)
+        XCTAssertTrue(entry.retainedPathIsDirectory)
+      }
+    }
+  }
+
   private let path = "/tmp/ibudo-paste-20261009-123456-Ab12Cd34Ef/image.png"
   private let generation = SSHProcessGeneration()
   private func event(_ id: UUID, _ phase: SSHImagePastePhase, window: String = "1",

@@ -23,6 +23,7 @@ public struct SSHImagePasteClipboardMetadata: Sendable, Equatable {
   public enum Conversion: String, Sendable {
     case originalPNG = "original_png"
     case convertedToPNG = "converted_to_png"
+    case originalFiles = "original_files"
     case unsupported
   }
   public let offeredTypes: String
@@ -50,19 +51,24 @@ public struct SSHImagePasteEvent: Sendable {
   public let byteCount: Int
   public let capturedAt: Date
   public let occurredAt: Date
+  public let remotePaths: [String]
+  public let fileCount: Int
+  public var isFilePaste: Bool { clipboardMetadata?.conversion == .originalFiles }
   public let remotePath: String?
   public let diagnosticCode: String?
   public let clipboardMetadata: SSHImagePasteClipboardMetadata?
   public init(operationID: UUID, origin: SSHImagePasteOrigin, phase: SSHImagePastePhase,
               byteCount: Int, capturedAt: Date, occurredAt: Date,
               remotePath: String? = nil, diagnosticCode: String? = nil,
-              clipboardMetadata: SSHImagePasteClipboardMetadata? = nil) {
+              clipboardMetadata: SSHImagePasteClipboardMetadata? = nil, remotePaths: [String] = [], fileCount: Int = 1) {
     self.operationID = operationID
     self.origin = origin
     self.phase = phase
     self.byteCount = byteCount
     self.capturedAt = capturedAt
     self.occurredAt = occurredAt
+    self.remotePaths = remotePaths
+    self.fileCount = fileCount
     self.remotePath = remotePath
     self.diagnosticCode = diagnosticCode
     self.clipboardMetadata = clipboardMetadata
@@ -75,10 +81,12 @@ final class SSHImagePasteCoordinator {
   struct Operation {
     let id = UUID()
     let origin: SSHImagePasteOrigin
-    let bytes: Data
+    let byteCount: Int
+    let fileCount: Int
     let clipboardMetadata: SSHImagePasteClipboardMetadata?
     let capturedAt = Date()
-    let upload: Upload
+    let upload: @MainActor (String) async throws -> [String]
+    let cleanup: @MainActor ([String]) async -> Bool
     let isCurrent: @MainActor () -> Bool
     let deliver: @MainActor (String) -> Bool
   }
@@ -92,19 +100,38 @@ final class SSHImagePasteCoordinator {
     isCurrent: @escaping @MainActor () -> Bool, deliver: @escaping @MainActor (String) -> Bool
   ) {
     let operation = Operation(
-      origin: origin, bytes: bytes, clipboardMetadata: clipboardMetadata, upload: upload, isCurrent: isCurrent, deliver: deliver)
+      origin: origin, byteCount: bytes.count, fileCount: 1, clipboardMetadata: clipboardMetadata,
+      upload: { timestamp in [try await upload(bytes, origin, timestamp)] }, cleanup: { _ in true },
+      isCurrent: isCurrent, deliver: deliver)
+    enqueue(operation)
+  }
+
+  func enqueueFiles(origin: SSHImagePasteOrigin, files: [SSHLocalUploadFile],
+    clipboardMetadata: SSHImagePasteClipboardMetadata,
+    upload: @escaping @MainActor (String) async throws -> [String],
+    cleanup: @escaping @MainActor ([String]) async -> Bool,
+    isCurrent: @escaping @MainActor () -> Bool, deliver: @escaping @MainActor (String) -> Bool) {
+    enqueue(Operation(origin: origin, byteCount: files.reduce(0) { $0 + Int($1.size) },
+      fileCount: files.count, clipboardMetadata: clipboardMetadata, upload: upload, cleanup: cleanup,
+      isCurrent: isCurrent, deliver: deliver))
+  }
+
+  private func enqueue(_ operation: Operation) {
+    let origin = operation.origin
     emit(operation, .captured)
     queues[origin.paneContentID, default: []].append(operation)
     emit(operation, .queued)
     startNext(origin.paneContentID)
   }
 
-  func reject(origin: SSHImagePasteOrigin, clipboardMetadata: SSHImagePasteClipboardMetadata? = nil) {
+  func reject(origin: SSHImagePasteOrigin, clipboardMetadata: SSHImagePasteClipboardMetadata? = nil,
+    code: String = SSHImagePasteError.unsupportedImage.rawValue) {
     let operation = Operation(
-      origin: origin, bytes: Data(), clipboardMetadata: clipboardMetadata, upload: { _, _, _ in "" }, isCurrent: { true },
+      origin: origin, byteCount: 0, fileCount: 0, clipboardMetadata: clipboardMetadata,
+      upload: { _ in [] }, cleanup: { _ in true }, isCurrent: { true },
       deliver: { _ in false })
     emit(operation, .captured)
-    emit(operation, .failed, code: SSHImagePasteError.unsupportedImage.rawValue)
+    emit(operation, .failed, code: code)
   }
 
   func cancel(_ pane: PaneContentID) {
@@ -118,29 +145,35 @@ final class SSHImagePasteCoordinator {
     queues[pane] = queue.isEmpty ? nil : queue
     let task = Task { [weak self] in
       guard let self else { return }
-      var path: String?
+      var paths: [String] = []
+      var cleanupFailed = false
       do {
         try Task.checkCancellation()
         guard operation.isCurrent() else { throw CancellationError() }
         self.emit(operation, .uploading)
-        let uploadedPath = try await operation.upload(
-          operation.bytes, operation.origin, SSHImagePasteTransfer.timestamp(operation.capturedAt))
-        path = uploadedPath
-        self.emit(operation, .acknowledged, path: path)
+        paths = try await operation.upload(SSHImagePasteTransfer.timestamp(operation.capturedAt))
+        let uploadedPath = operation.clipboardMetadata?.conversion == .originalFiles
+          ? paths.map(SSHImagePasteTransfer.quote).joined(separator: " ") : paths[0]
+        self.emit(operation, .acknowledged, paths: paths)
         try Task.checkCancellation()
         guard operation.isCurrent() else { throw CancellationError() }
-        self.emit(operation, .delivering, path: path)
+        self.emit(operation, .delivering, paths: paths)
         // Observer callbacks may close or replace the originating pane.
         guard operation.isCurrent(), !Task.isCancelled else { throw CancellationError() }
         guard operation.deliver(uploadedPath) else { throw SSHImagePasteError.deliveryFailed }
-        self.emit(operation, .succeeded, path: path)
+        self.emit(operation, .succeeded, paths: paths)
       } catch {
         let cancelled = error is CancellationError || Task.isCancelled || !operation.isCurrent()
+        if cancelled && !paths.isEmpty && operation.clipboardMetadata?.conversion == .originalFiles {
+          cleanupFailed = !(await operation.cleanup(paths))
+          paths = []
+        }
         self.emit(
-          operation, cancelled ? .cancelled : .failed, path: path,
+          operation, cancelled ? .cancelled : .failed, paths: paths,
           code: cancelled
-            ? nil
-            : (error as? SSHImagePasteError)?.rawValue ?? SSHImagePasteError.uploadFailed.rawValue)
+            ? (cleanupFailed || (error as? SSHFilePasteFailure)?.cleanupFailed == true
+              ? "file_paste_cleanup_failed" : nil)
+            : SSHImagePasteTransfer.diagnosticCode(error))
       }
       self.active.removeValue(forKey: pane)
       self.startNext(pane)
@@ -149,12 +182,13 @@ final class SSHImagePasteCoordinator {
   }
 
   private func emit(
-    _ operation: Operation, _ phase: SSHImagePastePhase, path: String? = nil, code: String? = nil
+    _ operation: Operation, _ phase: SSHImagePastePhase, paths: [String] = [], code: String? = nil
   ) {
     observer?(
       SSHImagePasteEvent(
         operationID: operation.id, origin: operation.origin, phase: phase,
-        byteCount: operation.bytes.count, capturedAt: operation.capturedAt, occurredAt: Date(),
-        remotePath: path, diagnosticCode: code, clipboardMetadata: operation.clipboardMetadata))
+        byteCount: operation.byteCount, capturedAt: operation.capturedAt, occurredAt: Date(),
+        remotePath: paths.first, diagnosticCode: code, clipboardMetadata: operation.clipboardMetadata,
+        remotePaths: paths, fileCount: operation.fileCount))
   }
 }

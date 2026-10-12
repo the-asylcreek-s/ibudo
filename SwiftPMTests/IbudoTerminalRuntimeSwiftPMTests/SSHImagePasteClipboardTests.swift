@@ -25,13 +25,13 @@ final class SSHImagePasteClipboardTests: XCTestCase {
     XCTAssertEqual(captured, .png(bytes, metadata))
   }
 
-  func testTextAndFileURLsPassThroughAndMalformedImageIsRejectedWithoutMutation() {
+  func testTextAndPlaintextFileURLsPassThroughAndMalformedImageIsRejectedWithoutMutation() {
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }
     board.setString("text", forType: .string)
     XCTAssertEqual(SSHImagePasteClipboard.capture(board), .none)
     board.clearContents()
-    board.setString("file:///tmp/private.png", forType: .fileURL)
+    board.setString("file:///tmp/private.png", forType: .string)
     XCTAssertEqual(SSHImagePasteClipboard.capture(board), .none)
     board.clearContents()
     board.setData(Data([1, 2]), forType: .tiff)

@@ -73,7 +73,7 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     }
   }
 
-  public func notify(eventID: String, failed: Bool, uploaded: Bool) async {
+  public func notify(eventID: String, failed: Bool, uploaded: Bool, fileCount: Int? = nil) async {
     preparePermission(eventID: eventID)
     _ = await permission?.value
     let authorization = await client.authorization()
@@ -82,11 +82,15 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
       return
     }
     let content = UNMutableNotificationContent()
-    content.title = failed ? "Image paste failed" : "Image pasted"
-    content.body = failed
+    let noun = fileCount.map { $0 == 1 ? "File" : "Files" } ?? "Image"
+    content.title = failed ? "\(noun) paste failed" : "\(noun) pasted"
+    content.body = fileCount == nil ? (failed
       ? (uploaded ? "Image uploaded; path could not be pasted. Open Activity to copy the path."
         : "The image could not be pasted. Open Activity for details.")
-      : "The image path was pasted into its terminal."
+      : "The image path was pasted into its terminal.") : failed
+      ? (uploaded ? "\(noun) uploaded; paths could not be pasted. Open Activity to copy paths."
+        : "\(noun) could not be pasted. Open Activity for details.")
+      : "\(noun) paths were pasted into their terminal."
     content.userInfo = ["image_paste_event_id": eventID, "image_paste_failed": failed]
     do {
       try await client.add(UNNotificationRequest(identifier: "image-paste-\(eventID)", content: content, trigger: nil))
