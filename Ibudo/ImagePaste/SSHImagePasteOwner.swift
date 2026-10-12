@@ -64,6 +64,8 @@ final class SSHImagePasteOwner {
 
   func receive(_ event: SSHImagePasteEvent) {
     let id = event.operationID
+    let noun = event.isFilePaste ? (event.fileCount == 1 ? "File" : "Files") : "Image"
+    let lowerNoun = noun.lowercased()
     if event.phase == .captured {
       let origin = capture(event.origin)
       origins[id.uuidString] = origin
@@ -75,7 +77,7 @@ final class SSHImagePasteOwner {
       do {
         _ = try store.append(ActivityEventDraft(id: id.uuidString, occurredAt: event.capturedAt,
           category: .ssh, eventType: "ssh.image_paste", severity: .info, status: .started,
-          summary: "Pasting image", context: ActivityEventContext(workspaceID: origin.workspaceID,
+          summary: "Pasting \(lowerNoun)", context: ActivityEventContext(workspaceID: origin.workspaceID,
             workspaceTabID: event.origin.workspaceTabID, paneID: event.origin.paneContentID,
             paneKind: .sshTerminal, scopeType: .pane, scopeID: event.origin.paneContentID.rawValue),
           traceID: span.context.traceID, spanID: span.context.spanID))
@@ -85,10 +87,17 @@ final class SSHImagePasteOwner {
     let elapsed = max(0, event.occurredAt.timeIntervalSince(event.capturedAt) * 1_000)
     let phaseDuration = max(0, event.occurredAt.timeIntervalSince(operation.previousAt) * 1_000)
     operation.metadata["image_paste_phase"] = .string(event.phase.rawValue)
+    operation.metadata["paste_content_kind"] = .string(event.isFilePaste ? "files" : "image")
+    operation.metadata["paste_file_count"] = .number(Double(event.fileCount))
     operation.metadata["image_paste_bytes"] = .number(Double(event.byteCount))
     operation.metadata["image_paste_process_generation"] = .string(String(describing: event.origin.processGeneration))
     operation.metadata["image_paste_\(event.phase.rawValue)_ms"] = .number(elapsed)
     operation.metadata["image_paste_window_id"] = event.origin.windowID.map(ActivityMetadataValue.string)
+    if let clipboard = event.clipboardMetadata {
+      operation.metadata["image_paste_offered_types"] = .string(clipboard.offeredTypes)
+      operation.metadata["image_paste_source_type"] = clipboard.sourceType.map(ActivityMetadataValue.string)
+      operation.metadata["image_paste_conversion"] = .string(clipboard.conversion.rawValue)
+    }
     var phaseAttributes = attributes(event)
     phaseAttributes["elapsed_ms"] = .number(elapsed)
     phaseAttributes["previous_phase_ms"] = .number(phaseDuration)
@@ -99,21 +108,25 @@ final class SSHImagePasteOwner {
     let failed = event.phase == .failed || event.phase == .cancelled
     let finished = failed || event.phase == .succeeded
     let uploaded = failed && event.remotePath != nil
-    if uploaded, let path = event.remotePath {
+    if uploaded, event.isFilePaste {
+      operation.metadata.merge(FilePasteRetainedPaths.metadata(event.remotePaths)) { _, new in new }
+    } else if uploaded, let path = event.remotePath {
       operation.metadata["image_paste_remote_path"] = .string(path)
     }
     let unsupported = event.diagnosticCode == "image_paste_unsupported_image"
-    let summary = unsupported ? "Image paste failed" : uploaded ? "Image uploaded; path could not be pasted"
-      : failed ? (event.phase == .cancelled ? "Image paste cancelled" : "Image upload failed")
-      : event.phase == .succeeded ? "Image pasted" : "Pasting image"
+    let summary = unsupported ? "Image paste failed" : uploaded ? (event.isFilePaste ? "\(noun) uploaded; paths could not be pasted" : "Image uploaded; path could not be pasted")
+      : failed ? (event.phase == .cancelled ? "\(noun) paste cancelled" : "\(noun) upload failed")
+      : event.phase == .succeeded ? "\(noun) pasted" : "Pasting \(lowerNoun)"
     do {
       _ = try store.reclassify(ActivityEventReclassification(eventID: id.uuidString,
         expectedCategory: .ssh, eventType: "ssh.image_paste", severity: failed ? .error : .info,
         status: failed ? .failed : finished ? .succeeded : .started, summary: summary,
         diagnosticCode: event.diagnosticCode ?? (event.phase == .cancelled ? "image_paste_cancelled" : nil),
         metadata: operation.metadata,
-        message: unsupported ? "Clipboard image does not provide PNG data."
-          : uploaded ? "The image remains on the remote host. Copy its path from this event." : nil,
+        message: unsupported ? "Clipboard image could not be decoded or converted to PNG."
+          : uploaded ? (event.isFilePaste ? "Uploaded files remain on the remote host. Copy paths or their containing directory from this event."
+            : "The image remains on the remote host. Copy its path from this event.")
+          : failed && event.isFilePaste ? Self.fileFailureMessage(event.diagnosticCode) : nil,
         durationMS: Int(elapsed)))
     } catch { recordPersistenceFailure(event) }
     operation.phase = event.phase
@@ -125,7 +138,7 @@ final class SSHImagePasteOwner {
     else { operation.span.finish(status: failed ? .failed : .succeeded) }
     if failed || !isOriginSelected(operation.origin) {
       Task { [notifications] in
-        await notifications.notify(eventID: id.uuidString, failed: failed, uploaded: uploaded)
+        await notifications.notify(eventID: id.uuidString, failed: failed, uploaded: uploaded, fileCount: event.isFilePaste ? event.fileCount : nil)
       }
     }
   }
@@ -156,6 +169,8 @@ final class SSHImagePasteOwner {
 
   private func attributes(_ event: SSHImagePasteEvent) -> [String: RuntimeTraceAttributeValue] {
     var values: [String: RuntimeTraceAttributeValue] = [
+      "content_kind": .string(event.isFilePaste ? "files" : "image"),
+      "file_count": .number(Double(event.fileCount)),
       "operation_id": .string(event.operationID.uuidString),
       "pane_id": .string(event.origin.paneContentID.rawValue),
       "process_generation": .string(String(describing: event.origin.processGeneration)),
@@ -163,7 +178,22 @@ final class SSHImagePasteOwner {
     values["workspace_tab_id"] = event.origin.workspaceTabID.map { .string($0.rawValue) }
     values["window_id"] = event.origin.windowID.map(RuntimeTraceAttributeValue.string)
     values["diagnostic_code"] = event.diagnosticCode.map(RuntimeTraceAttributeValue.string)
+    if let clipboard = event.clipboardMetadata {
+      values["clipboard_offered_types"] = .string(clipboard.offeredTypes)
+      values["clipboard_source_type"] = clipboard.sourceType.map(RuntimeTraceAttributeValue.string)
+      values["clipboard_conversion"] = .string(clipboard.conversion.rawValue)
+    }
     return values
+  }
+
+  private static func fileFailureMessage(_ code: String?) -> String {
+    switch code {
+    case "file_paste_helperUnavailable": return "File paste requires the remote file helper to be ready."
+    case "file_paste_sourceNotRegular": return "Paste supports regular files only, excluding folders, packages, and symbolic links."
+    case "file_paste_sourceUnavailable": return "A copied file is missing, unreadable, or a symbolic link. Copy regular files and retry."
+    case "file_paste_sourceChanged": return "A copied file changed during transfer. Copy it again and retry."
+    default: return "The file batch could not be pasted. No paths were inserted."
+    }
   }
 
   private func recordPersistenceFailure(_ event: SSHImagePasteEvent) {

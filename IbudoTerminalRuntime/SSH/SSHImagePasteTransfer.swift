@@ -62,7 +62,19 @@ struct SSHImagePasteTransfer {
     return try acknowledgedPath(result.stdout, timestamp: timestamp)
   }
 
-  private static func quote(_ value: String) -> String {
+  static func diagnosticCode(_ error: Error) -> String {
+    if let batch = error as? SSHFilePasteFailure {
+      return diagnosticCode(batch.cause) + (batch.cleanupFailed ? "_cleanup_failed" : "")
+    }
+    if let image = error as? SSHImagePasteError { return image.rawValue }
+    guard let file = error as? SSHFileUploadError else { return SSHImagePasteError.uploadFailed.rawValue }
+    switch file {
+    case .remote: return "file_paste_remote_failure"
+    default: return "file_paste_\(String(describing: file))"
+    }
+  }
+
+  static func quote(_ value: String) -> String {
     "'" + value.replacingOccurrences(of: "'", with: "'\"'\"'") + "'"
   }
 }

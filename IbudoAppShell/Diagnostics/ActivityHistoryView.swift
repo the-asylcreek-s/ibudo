@@ -77,7 +77,8 @@ private struct ActivityHistoryRow: View {
         if let message = event.message, !message.isEmpty { Text(message) }
         if let path = event.retainedRemotePath {
           detail(event.eventType == "ssh.file_upload" ? "Copied file path" : "Uploaded image path", path)
-          Button(event.retainedPathIsLocal ? "Copy local path" : "Copy remote path", systemImage: "doc.on.doc", action: copyRemotePath)
+          Button(event.retainedPathIsDirectory ? "Copy remote directory"
+            : event.retainedPathIsLocal ? "Copy local path" : "Copy remote paths", systemImage: "doc.on.doc", action: copyRemotePath)
             .accessibilityIdentifier("activity.copy-remote-path.\(event.id)")
         }
         if let recovery = event.recovery { detail("Recovery", recoveryText(recovery)) }

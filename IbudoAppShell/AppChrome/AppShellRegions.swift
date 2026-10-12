@@ -601,7 +601,7 @@ struct StatusBarView: View {
       let progress = imagePasteProgress()
       if progress.isActive {
         ProgressView().controlSize(.mini)
-        Text("Images: \(progress.running) running, \(progress.queued) queued")
+        Text("Pastes: \(progress.running) running, \(progress.queued) queued")
           .accessibilityIdentifier("status-image-paste-progress")
       }
       if leaderKeyIsPending() {
