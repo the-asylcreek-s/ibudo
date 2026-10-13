@@ -61,6 +61,30 @@ struct TerminalLifecycleTests {
     }
 
     @Test
+    func `main thread wakeup waits for the calling Ghostty operation to return`() async {
+        let controller = TerminalController()
+        var insideGhosttyCall = true
+        var wakeups = 0
+        controller.shouldProcessWakeup = {
+            #expect(!insideGhosttyCall, "Re-entering Ghostty can deadlock drawing and selection autoscroll")
+            wakeups += 1
+            return false
+        }
+
+        terminalControllerWakeupCallback(userdata: Unmanaged.passUnretained(controller).toOpaque())
+        #expect(wakeups == 0)
+        insideGhosttyCall = false
+
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async {
+                continuation.resume()
+            }
+        }
+        #expect(wakeups == 1)
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test
     func `suspended wakeup does not schedule render`() {
         let controller = TerminalController()
         var wakeups = 0
