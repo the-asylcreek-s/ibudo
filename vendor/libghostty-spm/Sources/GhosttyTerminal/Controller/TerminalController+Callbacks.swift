@@ -17,7 +17,9 @@ private enum TerminalCallbacks {
         guard let userdata else { return }
         let controller = Unmanaged<TerminalController>.fromOpaque(userdata)
             .takeUnretainedValue()
-        terminalRunOnMain {
+        // Ghostty may wake us while drawing holds a lock. Always defer the tick
+        // so processing selection autoscroll cannot re-enter Ghostty under that lock.
+        DispatchQueue.main.async {
             controller.handleWakeup()
         }
     }
