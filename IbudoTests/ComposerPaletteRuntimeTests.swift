@@ -34,13 +34,14 @@ final class ComposerPaletteRuntimeTests: XCTestCase {
     for _ in 0..<5 { await Task.yield() }
     await palette.waitForPendingSearchForTesting()
     XCTAssertTrue(palette.results.sections.flatMap(\.rows).isEmpty)
-    palette.updateQuery("Copy Composer")
+    palette.updateQuery("Composer")
     await palette.waitForPendingSearchForTesting()
     XCTAssertFalse(palette.results.sections.flatMap(\.rows).contains { $0.actionID == "composer.copy" })
     _ = store.updateComposerDraftBody("body sentinel", for: tabID)
     for _ in 0..<5 { await Task.yield() }
     await palette.waitForPendingSearchForTesting()
     XCTAssertTrue(palette.results.sections.flatMap(\.rows).contains { $0.actionID == "composer.copy" })
+    XCTAssertTrue(palette.results.sections.flatMap(\.rows).contains { $0.actionID == "composer.send" })
     _ = store.clearComposerDraft(for: tabID)
     for _ in 0..<5 { await Task.yield() }
     await palette.waitForPendingSearchForTesting()
