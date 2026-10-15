@@ -33,6 +33,7 @@ extension ComposerActionHandlers {
     terminalRuntimeRegistry: TerminalRuntimeRegistry,
     runtimeTraceRecorder: RuntimeTraceRecorder,
     refreshActionProjection: @escaping @MainActor () -> Void,
+    notifySendFailure: @escaping @MainActor (String) -> Void = presentSendFailure,
     claimComposerFocus:
       @escaping @MainActor (
         WorkspaceTabID,
@@ -137,6 +138,13 @@ extension ComposerActionHandlers {
           return NSPasteboard.general.setString(text, forType: .string)
         }
       },
+      onSendFailure: { context, result in
+        mainActorResult(fallback: ()) {
+          reportHiddenSendFailure(result, state: selectedState(
+            in: resolvedStore(storeProvider, storeProviderForContext: storeProviderForContext, context: context),
+            context: context), notify: notifySendFailure)
+        }
+      },
       onToggleOpened: { state, context in
         mainActorResult(fallback: ()) {
           guard let store = storeProviderForTabID(state.workspaceTabID),
@@ -189,7 +197,8 @@ extension ComposerActionHandlers {
     storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
     storeProviderForContext: WorkspaceTabStoreForActionContextProvider? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
-    refreshActionProjection: @escaping @MainActor () -> Void
+    refreshActionProjection: @escaping @MainActor () -> Void,
+    notifySendFailure: @escaping @MainActor (String) -> Void = presentSendFailure
   ) {
     guard request.id == "composer.send" else {
       return
@@ -200,6 +209,7 @@ extension ComposerActionHandlers {
       context: context
     )
     let state = selectedState(in: store, context: context)
+    reportHiddenSendFailure(.unavailable(unavailable), state: state, notify: notifySendFailure)
     if let runtimeTraceRecorder {
       recordComposerSendUnavailableTrace(
         unavailable,
@@ -217,6 +227,35 @@ extension ComposerActionHandlers {
     presentation.sendError = sendError
     if case .updated = store.updateComposerPresentation(presentation, for: state.workspaceTabID) {
       refreshActionProjection()
+    }
+  }
+
+  static func reportHiddenSendFailure(
+    _ result: ActionDispatchResult, state: ComposerActionState?, notify: (String) -> Void
+  ) {
+    guard state?.presentation.isVisible != true else { return }
+    let code: String
+    switch result {
+    case .unavailable(let reason): code = reason.diagnosticCode
+    case .failed(let failure): code = failure.diagnostic.diagnosticCode
+    default: return
+    }
+    let message: String
+    switch code {
+    case "composer_empty_draft": message = "The composer draft is empty."
+    case "no_workspace_tab": message = "The workspace tab is no longer available."
+    case "no_terminal_like_target", "stale_terminal_like_target":
+      message = "Focus an available terminal or SSH pane, then try again. Your draft has been kept."
+    case "terminal_paste_not_running", "missing_composer_runtime", "terminal_paste_unsupported":
+      message = "The paste target is not ready. Your draft has been kept."
+    default: message = "Paste could not be completed. Your draft has been kept. Check the terminal before retrying."
+    }
+    notify(message)
+  }
+
+  static func presentSendFailure(_ message: String) {
+    Task { @MainActor in
+      await ImagePasteNotificationService.shared.notifyComposerFailure(message: message)
     }
   }
 

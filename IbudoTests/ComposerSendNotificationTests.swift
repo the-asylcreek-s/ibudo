@@ -1,0 +1,57 @@
+import IbudoAppShell
+import IbudoCommands
+import IbudoCore
+import UserNotifications
+import XCTest
+
+@MainActor
+final class ComposerSendNotificationTests: XCTestCase {
+  func testHiddenFailuresNotifyWithoutExposingDraftOrRawDiagnosticText() {
+    var state = ComposerActionState(
+      workspaceTabID: "tab", draft: ComposerDraft(bodyText: "private draft"),
+      presentation: ComposerPresentationState(),
+      targetAvailability: .unavailable(.noTerminalLikeTarget))
+    let result = ActionDispatchResult.unavailable(ActionUnavailable(
+      reason: "private path or draft", diagnosticCode: "no_terminal_like_target"))
+    var messages: [String] = []
+    ComposerActionHandlers.reportHiddenSendFailure(result, state: state) { messages.append($0) }
+    XCTAssertEqual(messages, [
+      "Focus an available terminal or SSH pane, then try again. Your draft has been kept."
+    ])
+    state.presentation.isVisible = true
+    ComposerActionHandlers.reportHiddenSendFailure(result, state: state) { messages.append($0) }
+    ComposerActionHandlers.reportHiddenSendFailure(
+      .succeeded(ActionDispatchReceipt(actionID: "composer.send")), state: nil) { messages.append($0) }
+    XCTAssertEqual(messages.count, 1)
+  }
+
+  func testNotificationUsesComposerCategoryAndDoesNotFallBackOnSuccess() async {
+    var requests: [UNNotificationRequest] = []
+    let service = ImagePasteNotificationService(client: .init(
+      authorization: { .authorized }, requestAuthorization: { XCTFail("Already authorized"); return false },
+      add: { requests.append($0) }))
+    await service.notifyComposerFailure(message: "The paste target is not ready.") { _ in
+      XCTFail("Successful notification must not also show an alert")
+    }
+    XCTAssertEqual(requests.count, 1)
+    XCTAssertEqual(requests.first?.content.title, "Send Composer failed")
+    XCTAssertEqual(requests.first?.content.body, "The paste target is not ready.")
+    XCTAssertEqual(requests.first?.content.categoryIdentifier, "composer-send-failure")
+    XCTAssertTrue(requests.first?.content.userInfo.isEmpty == true)
+  }
+
+  func testDeniedPermissionAndNotificationFailureUseVisibleFallback() async {
+    enum Failure: Error { case delivery }
+    for status: UNAuthorizationStatus in [.denied, .authorized] {
+      var messages: [String] = []
+      let service = ImagePasteNotificationService(client: .init(
+        authorization: { status }, requestAuthorization: { false },
+        add: { _ in
+          XCTAssertEqual(status, .authorized)
+          throw Failure.delivery
+        }))
+      await service.notifyComposerFailure(message: "Your draft has been kept.") { messages.append($0) }
+      XCTAssertEqual(messages, ["Your draft has been kept."])
+    }
+  }
+}

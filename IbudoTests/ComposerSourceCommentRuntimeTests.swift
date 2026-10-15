@@ -301,7 +301,8 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
       ["Comments:\n- /repo/Sources/App.swift:L7-L9\n  trace privacy sentinel comment"]
     )
     XCTAssertEqual(harness.currentDraft, ComposerDraft())
-    XCTAssertTrue(harness.currentPresentation.isVisible)
+    XCTAssertTrue(harness.sendFailureMessages.isEmpty)
+    XCTAssertFalse(harness.currentPresentation.isVisible)
     XCTAssertNil(harness.currentPresentation.sendError)
     XCTAssertEqual(harness.focusedPaneIDs, [harness.paneID])
     XCTAssertGreaterThanOrEqual(harness.refreshCount, 2)
@@ -331,6 +332,8 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
       return XCTFail("Expected failed delivery")
     }
     XCTAssertEqual(failure.diagnostic.diagnosticCode, "terminal_paste_binding_failed")
+    XCTAssertEqual(harness.sendFailureMessages.count, 1)
+    XCTAssertFalse(harness.currentPresentation.isVisible)
     XCTAssertEqual(harness.currentDraft, draft)
     XCTAssertEqual(harness.currentDraft.sourceComments.map(\.id), draft.sourceComments.map(\.id))
     XCTAssertTrue(harness.focusedPaneIDs.isEmpty)
@@ -376,12 +379,15 @@ final class ComposerSourceCommentRuntimeTests: XCTestCase {
       unavailable: unavailable,
       storeProvider: { harness.store },
       runtimeTraceRecorder: harness.traceRecorder,
-      refreshActionProjection: { harness.refreshCount += 1 }
+      refreshActionProjection: { harness.refreshCount += 1 },
+      notifySendFailure: { harness.sendFailureMessages.append($0) }
     )
 
     XCTAssertTrue(harness.traceText.contains(#""comment.count":1"#))
     XCTAssertTrue(harness.traceText.contains(#""result":"unavailable""#))
     XCTAssertTrue(harness.traceText.contains(#""diagnostic.code":"no_terminal_like_target""#))
+    XCTAssertEqual(harness.sendFailureMessages.count, 1)
+    XCTAssertFalse(harness.currentPresentation.isVisible)
     harness.assertPrivateValuesAbsentFromTraces(draft: draft)
   }
 
@@ -798,6 +804,7 @@ private final class ComposerRuntimeHarness: @unchecked Sendable {
   private var handlers: ComposerActionHandlers?
   var focusedPaneIDs: [PaneContentID] = []
   var refreshCount = 0
+  var sendFailureMessages: [String] = []
 
   init(
     draft: ComposerDraft,
@@ -844,6 +851,7 @@ private final class ComposerRuntimeHarness: @unchecked Sendable {
       terminalRuntimeRegistry: registry,
       runtimeTraceRecorder: traceRecorder,
       refreshActionProjection: { [weak self] in self?.refreshCount += 1 },
+      notifySendFailure: { [weak self] in self?.sendFailureMessages.append($0) },
       claimComposerFocus: { _, _, _ in nil },
       finishComposerFocusRestoration: { _, _, _ in false },
       focusPaneKeyboardOwner: { [weak self] _, paneID, _, _ in

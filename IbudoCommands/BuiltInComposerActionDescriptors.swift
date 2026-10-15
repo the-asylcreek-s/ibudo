@@ -36,7 +36,7 @@ extension BuiltInActions {
         id: "composer.send",
         title: "Send Composer",
         category: .composer,
-        context: .composer,
+        context: .workspaceTab,
         sideEffects: [.mutatesExternalState],
         availability: actions.sendAvailability,
         handler: actions.send

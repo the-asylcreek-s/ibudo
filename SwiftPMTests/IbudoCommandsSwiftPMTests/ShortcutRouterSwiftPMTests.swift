@@ -5,6 +5,19 @@ import Testing
 
 struct ShortcutRouterSwiftPMTests {
   @Test
+  func workspaceTabSendBindingDispatchesWithoutComposerFocus() throws {
+    let keymap = IbudoKeymap(bindings: [KeymapBinding(
+      context: .workspaceTab, shortcut: Shortcut("cmd-shift-return"),
+      value: .action("composer.send", payload: [:]))])
+    let built = EffectiveShortcutMap.build(keymap: keymap, registry: try ActionRegistry.builtIns())
+    #expect(built.diagnostics.isEmpty)
+    let router = ShortcutRouter(map: built.map)
+    #expect(router.route(
+      ShortcutKeyEvent(shortcut: Shortcut("cmd-shift-return"), isTextInput: false),
+      context: .terminalFocused) == .dispatch(ActionRequest(id: "composer.send"), ActionContextSnapshot()))
+  }
+
+  @Test
   func composerCommandReturnDispatchesAndEscapeStaysNative() throws {
     let router = try defaultRouter()
     expectEqual(
