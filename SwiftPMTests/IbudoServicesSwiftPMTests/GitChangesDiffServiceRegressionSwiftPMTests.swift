@@ -236,6 +236,147 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
     #expect(loaded.hunks == original?.hunks)
   }
 
+  @Test
+  func sidebarShowsNetChangesAcrossBothStagingStatesAndLiteralPaths() async throws {
+    let repo = try RegressionGitRepository()
+    defer { try? repo.remove() }
+    let path = "file[1].txt"
+    try repo.write(path, Data("original\n".utf8))
+    try repo.write("file1.txt", Data("neighbor\n".utf8))
+    try repo.git(["add", "."])
+    try repo.git(["commit", "-m", "Add fixtures"])
+    try repo.write(path, Data("staged\n".utf8))
+    try repo.git(["add", "."])
+    try repo.write(path, Data("staged\nworking\n".utf8))
+    try repo.write("file1.txt", Data("other\n".utf8))
+    let status = GitWorkingTreeSnapshot(changedFiles: [
+      GitChangedFile(path: path, status: .modified,
+        stagedState: .modified, unstagedState: .modified, bucket: .partiallyStaged)
+    ])
+    let acquisition = request(repo: repo, mode: .workingTree, status: status)
+    let file = try await service.acquireSidebarFile(
+      acquisition, path: #require(RepositoryRelativePath(rawValue: path)))
+    let stats = try await service.acquireSidebarStatistics(acquisition)
+    #expect(file.displayPath == path)
+    #expect(file.lane == nil)
+    #expect(file.stats == DiffStats(additions: 2, deletions: 1))
+    #expect(stats[path] == file.stats)
+    #expect(file.hunks?.flatMap(\.lines).map(\.content) == ["original", "staged", "working"])
+
+    try repo.write(path, Data("original\n".utf8))
+    let cancelled = try await service.acquireSidebarFile(
+      acquisition, path: #require(RepositoryRelativePath(rawValue: path)))
+    #expect(cancelled.hunks == nil)
+    #expect(cancelled.fallback == .metadataOnly(reason: "no_net_change"))
+  }
+
+  @Test
+  func sidebarSupportsUnbornRepositoriesAndBoundsUntrackedPreviews() async throws {
+    let repo = try RegressionGitRepository()
+    defer { try? repo.remove() }
+    try repo.write("staged.txt", Data("staged\n".utf8))
+    try repo.git(["add", "."])
+    try repo.write("staged.txt", Data("staged\nworking\n".utf8))
+    try repo.write("new.txt", Data("new\n".utf8))
+    let status = GitWorkingTreeSnapshot(changedFiles: [
+      GitChangedFile(path: "staged.txt", status: .added,
+        stagedState: .added, unstagedState: .modified, bucket: .partiallyStaged),
+      GitChangedFile(path: "new.txt", status: .untracked,
+        unstagedState: .untracked, bucket: .untracked),
+    ])
+    let acquisition = request(repo: repo, mode: .workingTree, status: status)
+    let file = try await service.acquireSidebarFile(
+      acquisition, path: #require(RepositoryRelativePath(rawValue: "staged.txt")))
+    let stats = try await service.acquireSidebarStatistics(acquisition)
+    #expect(file.stats == DiffStats(additions: 2, deletions: 0))
+    #expect(stats["staged.txt"] == file.stats)
+    #expect(stats["new.txt"] == DiffStats(additions: 1, deletions: 0))
+    try repo.write("new.txt", Data(repeating: 65, count: 2 * 1_024 * 1_024 + 1))
+    let large = try await service.acquireSidebarFile(
+      acquisition, path: #require(RepositoryRelativePath(rawValue: "new.txt")))
+    let largeStats = try await service.acquireSidebarStatistics(acquisition)
+    #expect(largeStats["new.txt"] == nil)
+    #expect(large.hunks == nil)
+    #expect(large.fallback == .metadataOnly(reason: "sidebar_preview_limit"))
+  }
+
+  @Test
+  func sidebarRowsHaveDistinctIdentityAcrossFilesAndContentUpdates() async throws {
+    let repo = try RegressionGitRepository()
+    defer { try? repo.remove() }
+    try repo.write("one.txt", Data("first\n".utf8))
+    try repo.write("two.txt", Data("second\n".utf8))
+    let status = GitWorkingTreeSnapshot(changedFiles: ["one.txt", "two.txt"].map {
+      GitChangedFile(path: $0, status: .untracked, unstagedState: .untracked, bucket: .untracked)
+    })
+    let acquisition = request(repo: repo, mode: .workingTree, status: status)
+    let first = try await service.acquireSidebarFile(
+      acquisition, path: #require(RepositoryRelativePath(rawValue: "one.txt")))
+    let second = try await service.acquireSidebarFile(
+      acquisition, path: #require(RepositoryRelativePath(rawValue: "two.txt")))
+    #expect(first.hunks?.first?.hunkID != second.hunks?.first?.hunkID)
+    #expect(first.hunks?.first?.lines.first?.lineID != second.hunks?.first?.lines.first?.lineID)
+    try repo.write("one.txt", Data("updated\n".utf8))
+    let updated = try await service.acquireSidebarFile(
+      acquisition, path: #require(RepositoryRelativePath(rawValue: "one.txt")))
+    #expect(first.fileID == updated.fileID)
+    #expect(first.hunks?.first?.hunkID != updated.hunks?.first?.hunkID)
+    #expect(updated.hunks?.first?.lines.first?.content == "updated")
+  }
+
+  @Test
+  func sidebarComparesRecreatedFileWithHeadInsteadOfTreatingItAsNew() async throws {
+    let repo = try RegressionGitRepository()
+    defer { try? repo.remove() }
+    let path = "recreated [1].txt"
+    try repo.write(path, Data("original\n".utf8))
+    try repo.git(["add", "."])
+    try repo.git(["commit", "-m", "Add fixture"])
+    try repo.git(["rm", "--cached", "--", path])
+    let status = GitWorkingTreeSnapshot(changedFiles: [
+      GitChangedFile(path: path, status: .untracked,
+        stagedState: .deleted, unstagedState: .untracked, bucket: .partiallyStaged)
+    ])
+    let acquisition = request(repo: repo, mode: .workingTree, status: status)
+    let unchanged = try await service.acquireSidebarFile(
+      acquisition, path: #require(RepositoryRelativePath(rawValue: path)))
+    #expect(unchanged.fallback == .metadataOnly(reason: "no_net_change"))
+    #expect(try await service.acquireSidebarStatistics(acquisition)[path] == DiffStats(additions: 0, deletions: 0))
+    try repo.write(path, Data("replacement\n".utf8))
+    let changed = try await service.acquireSidebarFile(
+      acquisition, path: #require(RepositoryRelativePath(rawValue: path)))
+    #expect(changed.stats == DiffStats(additions: 1, deletions: 1))
+    #expect(changed.hunks?.flatMap(\.lines).map(\.content) == ["original", "replacement"])
+    #expect(try await service.acquireSidebarStatistics(acquisition)[path] == changed.stats)
+  }
+
+  @Test
+  func sidebarLineLimitIncludesEmptyLinesAndPreservesBoundary() async throws {
+    let repo = try RegressionGitRepository()
+    defer { try? repo.remove() }
+    for staged in [false, true] {
+      for count in [10_000, 10_001, 20_000] {
+        try repo.write("lines.txt", Data(repeating: 10, count: count))
+        if staged { try repo.git(["add", "lines.txt"]) }
+        let status = GitWorkingTreeSnapshot(changedFiles: [
+          GitChangedFile(path: "lines.txt", status: staged ? .added : .untracked,
+            stagedState: staged ? .added : .none,
+            unstagedState: staged ? .none : .untracked, bucket: staged ? .staged : .untracked)
+        ])
+        let file = try await service.acquireSidebarFile(
+          request(repo: repo, mode: .workingTree, status: status),
+          path: #require(RepositoryRelativePath(rawValue: "lines.txt")))
+        if count == 10_000 {
+          #expect(file.hunks?.flatMap(\.lines).count == count)
+          #expect(file.hunks?.last?.lines.last?.newLineNumber == count)
+        } else {
+          #expect(file.hunks == nil)
+          #expect(file.fallback == .metadataOnly(reason: "sidebar_preview_limit"))
+        }
+      }
+    }
+  }
+
   private var service: GitChangesDiffService {
     GitChangesDiffService(renderPolicy: Self.policy)
   }

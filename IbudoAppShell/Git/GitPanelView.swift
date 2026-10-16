@@ -5,6 +5,8 @@ import SwiftUI
 
 struct GitPanelView: View {
   let model: GitPanelModel
+  let diffContext: GitFocusedRepoContext?
+  let diffProvider: GitSidebarDiffProvider
   let dispatch: (ActionRequest) -> ActionDispatchResult
   let currentActionContext: () -> ActionContextSnapshot
   let dispatchBranchAction: GitBranchPickerDispatch
@@ -15,6 +17,8 @@ struct GitPanelView: View {
   init(
     model: GitPanelModel,
     dispatch: @escaping (ActionRequest) -> ActionDispatchResult,
+    diffContext: GitFocusedRepoContext? = nil,
+    diffProvider: GitSidebarDiffProvider = .unavailable,
     currentActionContext: @escaping () -> ActionContextSnapshot = { ActionContextSnapshot() },
     dispatchBranchAction: @escaping GitBranchPickerDispatch = { _, _, _, completion in
       completion(
@@ -36,6 +40,8 @@ struct GitPanelView: View {
     updateCommitDraft: @escaping (String) -> Void = { _ in },
     updateInteraction: @escaping (GitPanelInteraction) -> Void = { _ in }
   ) {
+    self.diffContext = diffContext
+    self.diffProvider = diffProvider
     self.model = model
     self.dispatch = dispatch
     self.currentActionContext = currentActionContext
@@ -56,8 +62,10 @@ struct GitPanelView: View {
 
       switch model.selectedTab {
       case .changes:
-        GitPanelChangesList(
+        GitPanelNativeChangesList(
           model: model,
+          context: diffContext,
+          provider: diffProvider,
           dispatch: dispatch,
           updateInteraction: updateInteraction
         )

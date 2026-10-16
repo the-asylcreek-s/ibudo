@@ -129,6 +129,104 @@ public final class GitChangesDiffService: @unchecked Sendable {
     )
   }
 
+  // The sidebar previews the net HEAD-to-worktree change. It does not create
+  // comment provenance or reuse the staged/unstaged document lanes.
+  public func acquireSidebarStatistics(_ request: GitChangesDiffRequest) async throws
+    -> [String: DiffStats]
+  {
+    try validate(request.repositoryID)
+    let base = try await resolveStagedBase(request)
+    var args = statisticsArguments(for: .unstaged, stagedBase: nil)
+    args.insert(base, at: args.count - 1)
+    let result = try await runSidebarRead(args, request: request, limit: 2 * 1_024 * 1_024)
+    guard !result.stdoutTruncated else { throw GitChangesDiffError.commandFailed }
+    var stats = parseNumstat(result.stdout)
+    for status in request.workingTree.changedFiles where status.status == .untracked {
+      if status.stagedState == .deleted {
+        // An untracked replacement is absent from the index. Compare the HEAD blob directly.
+        var replacementArgs = statisticsArguments(for: .unstaged, stagedBase: nil)
+        replacementArgs.insert(base + ":" + status.path, at: replacementArgs.count - 1)
+        replacementArgs.append(":(literal)" + status.path)
+        let replacement = try await runSidebarRead(replacementArgs, request: request, limit: 2 * 1_024 * 1_024)
+        guard !replacement.stdoutTruncated else { throw GitChangesDiffError.commandFailed }
+        stats[status.path] = parseNumstat(replacement.stdout)[status.path] ?? DiffStats(additions: 0, deletions: 0)
+      } else {
+        stats[status.path] = try await untrackedLoader.statistics(
+          repositoryID: request.repositoryID, path: status.path, byteLimit: 2 * 1_024 * 1_024)
+      }
+    }
+    return stats
+  }
+
+  public func acquireSidebarFile(
+    _ request: GitChangesDiffRequest, path: RepositoryRelativePath
+  ) async throws -> DiffFile {
+    try validate(request.repositoryID)
+    guard let status = request.workingTree.changedFiles.first(where: { $0.path == path.rawValue })
+    else { throw GitChangesDiffError.invalidFileRail }
+    let loaded: DiffFile
+    if status.status == .untracked, status.stagedState != .deleted {
+      loaded = try await untrackedLoader.load(
+        repositoryID: request.repositoryID, path: status.path,
+        generation: request.generation, fileIndex: 0, byteLimit: 2 * 1_024 * 1_024, lineLimit: 10_000)
+    } else {
+      let base = try await resolveStagedBase(request)
+      let paths = [status.oldPath, status.path].compactMap { $0 }.map { ":(literal)" + $0 }
+      var args = arguments(for: .unstaged, stagedBase: nil, paths: paths)
+      let comparison = status.status == .untracked && status.stagedState == .deleted
+        ? base + ":" + status.path : base
+      args.insert(comparison, at: args.firstIndex(of: "--")!)
+      let result = try await runSidebarRead(args, request: request, limit: 2 * 1_024 * 1_024)
+      if result.stdoutTruncated || sidebarPatchExceedsLineLimit(result.stdout) {
+        loaded = fallbackFile(status: status, lane: .unstaged, generation: request.generation,
+          index: 0, reason: "sidebar_preview_limit")
+      } else {
+        let parsed = parser.parse(result.stdout, lane: .unstaged,
+          generation: request.generation, renderPolicy: renderPolicy)
+        loaded = parsed.files.first(where: { $0.displayPath == status.path || $0.oldDisplayPath == status.path })
+          ?? fallbackFile(status: status, lane: .unstaged, generation: request.generation,
+            index: 0, reason: result.stdout.isEmpty ? "no_net_change" : "unavailable")
+      }
+    }
+    let stable = stableFileIdentity(loaded)
+    return DiffFile(fileID: "sidebar:" + path.rawValue, displayPath: loaded.displayPath,
+      oldDisplayPath: loaded.oldDisplayPath, status: loaded.status, stats: loaded.stats,
+      language: nil, isBinary: loaded.isBinary, isGenerated: loaded.isGenerated,
+      sizeClass: loaded.sizeClass, sizeReasons: loaded.sizeReasons,
+      hunks: stable.hunks, fallback: loaded.fallback)
+  }
+
+  // Count hunk rows before allocating parsed lines and stable identities.
+  private func sidebarPatchExceedsLineLimit(_ patch: Data) -> Bool {
+    var atLineStart = true
+    var inHunk = false
+    var count = 0
+    for byte in patch {
+      if atLineStart {
+        if byte == 64 { inHunk = true } // @@ hunk header
+        if byte == 100 { inHunk = false } // diff --git file header
+        if inHunk, byte == 32 || byte == 43 || byte == 45 {
+          count += 1
+          if count > 10_000 { return true }
+        }
+      }
+      atLineStart = byte == 10
+    }
+    return false
+  }
+
+  private func runSidebarRead(
+    _ arguments: [String], request: GitChangesDiffRequest, limit: Int
+  ) async throws -> GitCommandResult {
+    let result = await commandRunner.run(GitCommandRequest(
+      repoRoot: request.repoRoot, repositoryID: request.repositoryID, arguments: arguments,
+      timeout: timeout, requestID: request.requestID, stdoutLimit: limit, stderrLimit: 4_096))
+    if Task.isCancelled || result.cancelled { throw CancellationError() }
+    if result.timedOut { throw GitChangesDiffError.timeout }
+    guard result.succeeded else { throw GitChangesDiffError.commandFailed }
+    return result
+  }
+
   public func acquireFile(
     _ request: GitChangesDiffRequest,
     path: RepositoryRelativePath

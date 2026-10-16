@@ -588,7 +588,7 @@ struct GitPanelModel: Equatable, Sendable {
     }
   }
 
-  private static func treeNodes(
+  static func treeNodes(
     rows: [GitPanelChangeRow],
     depth: Int = 0,
     parentPath: String = ""
@@ -844,7 +844,7 @@ struct GitPanelModel: Equatable, Sendable {
       || file.bucket == .untracked
   }
 
-  private static func isIgnored(_ file: GitChangedFile) -> Bool {
+  static func isIgnored(_ file: GitChangedFile) -> Bool {
     file.status == .ignored
       || file.stagedState == .ignored
       || file.unstagedState == .ignored
