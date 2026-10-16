@@ -12,6 +12,7 @@ typealias GitFocusedRepoCoordinatedMutationBoundary =
 @MainActor
 @Observable
 final class GitFocusedRepoRuntimeStore {
+  @ObservationIgnored var openSidebarFilePreview: (@MainActor (GitFocusedRepoContext, String) -> String?)?
   @ObservationIgnored var executionRuntime: GitRepositoryExecutionRuntime?
   var models: [WorkspaceTabID: GitFocusedRepoRuntimeModel] = [:]
   var remoteSyncProjections: [GitRepositoryID: GitRemoteSyncProjection] = [:]

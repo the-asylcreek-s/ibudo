@@ -1,5 +1,6 @@
 import Foundation
 import IbudoAppShell
+import IbudoCommands
 import IbudoCore
 import IbudoServices
 
@@ -19,7 +20,43 @@ extension GitFocusedRepoRuntimeStore {
         let result = try await bundle.changesDiff.acquireSidebarFile(self.sidebarRequest(context, mode: mode), path: path)
         guard try self.sidebarBundle(context) === bundle else { throw CancellationError() }
         return result
+      },
+      performFileAction: { [weak self] context, path, action in
+        guard let self else { return "The repository context is unavailable." }
+        return self.performSidebarFileAction(context, path: path, action: action)
       })
+  }
+
+  private func performSidebarFileAction(_ context: GitFocusedRepoContext,
+    path: String, action: GitSidebarFileAction) -> String? {
+    guard (try? sidebarBundle(context)) != nil,
+      let relativePath = RepositoryRelativePath(rawValue: path)
+    else { return "The repository changed. Retry from the current file list." }
+    let fullPath = (context.repoRoot == "/" ? "" : context.repoRoot) + "/" + relativePath.rawValue
+    if action == .openPreview {
+      guard let openSidebarFilePreview else { return "File preview is unavailable." }
+      return openSidebarFilePreview(context, fullPath)
+    }
+    let external = FileTreeExternalActions()
+    let result: FileTreeActionResult
+    switch action {
+    case .copyPath: result = external.copy(fullPath, actionID: "file_tree.copy_path")
+    case .copyRelativePath: result = external.copy(path, actionID: "file_tree.copy_relative_path")
+    case .revealInFinder, .openExternally:
+      guard context.repositoryID.endpoint == .local,
+        let location = try? LocalFileLocation(path: fullPath, rootPath: context.repoRoot),
+        LocalFilePreviewPathValidator().resolvedPathIsContained(location)
+      else { return "This file is outside the local repository." }
+      result = action == .revealInFinder
+        ? external.reveal(fullPath, actionID: "file_tree.reveal_in_finder")
+        : external.open(fullPath, actionID: "file_tree.open_externally")
+    case .openPreview: return nil
+    }
+    switch result {
+    case .succeeded: return nil
+    case .unavailable(let error): return error.reason
+    case .failed(let error): return error.message
+    }
   }
 
   private func sidebarBundle(_ context: GitFocusedRepoContext) throws -> GitRepositoryServiceBundle {

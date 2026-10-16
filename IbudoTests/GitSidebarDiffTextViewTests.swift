@@ -1,5 +1,6 @@
 import AppKit
 import IbudoCore
+import SwiftUI
 import XCTest
 
 @testable import IbudoAppShell
@@ -77,6 +78,61 @@ final class GitSidebarDiffTextViewTests: XCTestCase {
     view.update(hunks: [hunk(["short"])])
     XCTAssertFalse(view.string.contains("row 10000"))
     XCTAssertLessThan(view.size(for: 400).height, 100)
+  }
+
+  func testHostedDiffUsesAllocatedWidthAfterResizing() throws {
+    let hunks = [hunk([
+      "mini remote preview marker FhL0Ee", "base line",
+      "remote working-tree addition", "remote refresh verified FhL0Ee"
+    ])]
+    let host = NSHostingView(rootView: hostedDiff(hunks))
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 400),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    defer { window.close() }
+    for width: CGFloat in [240, 900, 400, 1200] {
+      window.setContentSize(NSSize(width: width, height: 400))
+      try assertHostedLayout(host)
+    }
+    // Refreshing content must restore the drawing width even when the frame size stays the same.
+    host.rootView = hostedDiff([hunk([
+      "updated remote preview marker", "updated base line",
+      "updated working-tree addition", "updated refresh verification"
+    ])])
+    try assertHostedLayout(host)
+  }
+
+  private func hostedDiff(_ hunks: [DiffHunk]) -> some View {
+    HSplitView {
+      GeometryReader { geometry in
+        ScrollView {
+          VStack(spacing: 0) {
+            Text("preview.txt").frame(maxWidth: .infinity, minHeight: 34)
+            GitSidebarDiffText(hunks: hunks).frame(width: geometry.size.width)
+          }
+        }
+      }.frame(minWidth: 120, maxWidth: .infinity)
+    }
+  }
+
+  private func assertHostedLayout(_ host: NSView, file: StaticString = #filePath, line: UInt = #line) throws {
+    for _ in 0..<5 {
+      host.layoutSubtreeIfNeeded()
+      RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+    }
+    let text = try XCTUnwrap(descendants(host).compactMap { $0 as? GitSidebarDiffTextView }.first)
+    let container = try XCTUnwrap(text.textContainer)
+    let layout = try XCTUnwrap(text.layoutManager)
+    XCTAssertEqual(container.containerSize.width, text.bounds.width - 60, accuracy: 1,
+      "Text must wrap to its allocated view width, not a speculative size proposal", file: file, line: line)
+    layout.ensureLayout(for: container)
+    XCTAssertLessThanOrEqual(layout.usedRect(for: container).maxY + text.textContainerOrigin.y, text.bounds.height,
+      "The last wrapped line must fit inside the text view and its background", file: file, line: line)
+  }
+
+  private func descendants(_ view: NSView) -> [NSView] {
+    view.subviews.flatMap { [$0] + descendants($0) }
   }
 
   private func hunk(_ lines: [String], kind: DiffLineKind = .addition) -> DiffHunk {

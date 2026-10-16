@@ -48,7 +48,7 @@ final class GitSidebarDiffStateTests: XCTestCase {
     for _ in 0..<20 { await Task.yield() }
     XCTAssertEqual(state.files["same"]?.fileID, "new")
     state.toggle("same", fileCount: 1, provider: provider)
-    XCTAssertTrue(state.files.isEmpty)
+    XCTAssertEqual(state.files["same"]?.fileID, "new", "Collapse should retain a reusable preview")
   }
 
   func testRepositorySwitchRejectsOldPreview() async {
@@ -164,6 +164,87 @@ final class GitSidebarDiffStateTests: XCTestCase {
     XCTAssertTrue(state.files.isEmpty)
     XCTAssertFalse(GitSidebarDiffState.includes(GitChangedFile(path: "unstaged"), mode: .staged))
     XCTAssertTrue(GitSidebarDiffState.includes(GitChangedFile(path: "mixed", stagedState: .modified), mode: .staged))
+  }
+
+  func testStatisticsRemainVisibleDuringRefreshAndFailure() async {
+    let state = GitSidebarDiffState()
+    let counts = ["same": DiffStats(additions: 3, deletions: 2)]
+    let context = context([GitChangedFile(path: "same")])
+    await state.reload(context: context, provider: GitSidebarDiffProvider(
+      statistics: { _, _ in counts }, file: { _, _, _ in throw CancellationError() }))
+    var pending: CheckedContinuation<[String: DiffStats], Error>?
+    let refresh = Task {
+      await state.reload(context: context, provider: GitSidebarDiffProvider(
+        statistics: { _, _ in try await withCheckedThrowingContinuation { pending = $0 } },
+        file: { _, _, _ in throw CancellationError() }))
+    }
+    while pending == nil { await Task.yield() }
+    XCTAssertEqual(state.statistics, counts, "Refreshing must not remove visible counts")
+    pending?.resume(throwing: CancellationError())
+    await refresh.value
+    XCTAssertEqual(state.statistics, counts, "A failed refresh should retain stale counts")
+    XCTAssertTrue(state.statisticsFailed)
+  }
+
+  func testPrefetchIsSequentialAndExpansionJoinsItsRequest() async {
+    let state = GitSidebarDiffState()
+    var requests: [String] = []
+    var pending: CheckedContinuation<DiffFile, Never>?
+    let original = file("original")
+    let provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, path, _ in
+      requests.append(path.rawValue)
+      if path.rawValue == "first" {
+        return await withCheckedContinuation { pending = $0 }
+      }
+      return original
+    })
+    await state.reload(context: context([GitChangedFile(path: "first"), GitChangedFile(path: "second")]), provider: provider)
+    let warming = Task { await state.prepare(paths: ["first", "second"], provider: provider) }
+    while pending == nil { await Task.yield() }
+    state.toggle("first", fileCount: 2, provider: provider)
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertEqual(requests, ["first"], "Expanding must join prefetch, not duplicate it")
+    pending?.resume(returning: original)
+    await warming.value
+    XCTAssertEqual(requests, ["first", "second"])
+    XCTAssertEqual(state.files.count, 2)
+    state.toggle("first", fileCount: 2, provider: provider)
+    XCTAssertEqual(state.files["first"], original)
+    state.stop()
+    XCTAssertTrue(state.files.isEmpty)
+  }
+
+  func testTwentyOneFilesEvictsAllButTheSelectedPreview() async {
+    let state = GitSidebarDiffState()
+    let original = file("original")
+    let provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in original })
+    let paths = (1...20).map { "file-\($0)" }
+    await state.reload(context: context(paths.map { GitChangedFile(path: $0) }), provider: provider)
+    await state.prepare(paths: paths, provider: provider)
+    XCTAssertEqual(state.files.count, 20)
+    await state.reload(context: context((paths + ["file-21"]).map { GitChangedFile(path: $0) }),
+      provider: provider, selectedPath: "file-2")
+    XCTAssertEqual(Set(state.files.keys), ["file-2"])
+    state.select("file-21", provider: provider)
+    for _ in 0..<20 where state.files["file-21"] == nil { await Task.yield() }
+    XCTAssertEqual(Set(state.files.keys), ["file-21"])
+  }
+
+  func testFailedRevalidationKeepsCachedContentAndRetryClearsFailure() async {
+    let state = GitSidebarDiffState()
+    let original = file("original")
+    let good = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in original })
+    await state.reload(context: context([GitChangedFile(path: "same")]), provider: good)
+    await state.prepare(paths: ["same"], provider: good)
+    state.toggle("same", fileCount: 1, provider: .unavailable)
+    for _ in 0..<20 where state.failures["same"] == nil { await Task.yield() }
+    XCTAssertNotNil(state.failures["same"])
+    XCTAssertEqual(state.files["same"], original)
+    state.toggle("same", fileCount: 1, provider: good)
+    state.toggle("same", fileCount: 1, provider: good)
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertNil(state.failures["same"])
+    XCTAssertEqual(state.files["same"], original)
   }
 
   private func file(_ id: String) -> DiffFile {

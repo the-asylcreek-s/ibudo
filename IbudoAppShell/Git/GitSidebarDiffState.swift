@@ -2,16 +2,36 @@ import Foundation
 import IbudoCore
 import Observation
 
+public enum GitSidebarFileAction: CaseIterable, Sendable {
+  case openPreview, copyPath, copyRelativePath, revealInFinder, openExternally
+
+  var title: String {
+    switch self {
+    case .openPreview: "Open Preview"
+    case .copyPath: "Copy Path"
+    case .copyRelativePath: "Copy Relative Path"
+    case .revealInFinder: "Reveal in Finder"
+    case .openExternally: "Open Externally"
+    }
+  }
+
+  public var requiresLocalFile: Bool { self == .revealInFinder || self == .openExternally }
+}
+
 public struct GitSidebarDiffProvider: Sendable {
   public var statistics: @MainActor @Sendable (GitFocusedRepoContext, DiffLaneIdentity) async throws -> [String: DiffStats]
   public var file: @MainActor @Sendable (GitFocusedRepoContext, RepositoryRelativePath, DiffLaneIdentity) async throws -> DiffFile
 
+  public var performFileAction: @MainActor @Sendable (GitFocusedRepoContext, String, GitSidebarFileAction) -> String?
+
   public init(
     statistics: @escaping @MainActor @Sendable (GitFocusedRepoContext, DiffLaneIdentity) async throws -> [String: DiffStats],
-    file: @escaping @MainActor @Sendable (GitFocusedRepoContext, RepositoryRelativePath, DiffLaneIdentity) async throws -> DiffFile
+    file: @escaping @MainActor @Sendable (GitFocusedRepoContext, RepositoryRelativePath, DiffLaneIdentity) async throws -> DiffFile,
+    performFileAction: @escaping @MainActor @Sendable (GitFocusedRepoContext, String, GitSidebarFileAction) -> String? = { _, _, _ in "File actions are unavailable." }
   ) {
     self.statistics = statistics
     self.file = file
+    self.performFileAction = performFileAction
   }
 
   public static let unavailable = Self(
@@ -44,16 +64,19 @@ final class GitSidebarDiffState {
   private var epoch = UUID()
   private var tasks: [String: Task<Void, Never>] = [:]
   private var mostRecentPath: String?
+  private var cachePaths: Set<String> = []
+  private var statisticsRevision = UUID()
 
   func reload(context next: GitFocusedRepoContext?, provider: GitSidebarDiffProvider,
     selectedPath: String? = nil, mode: DiffLaneIdentity = .unstaged) async {
     let sameOwner = context?.repositoryID == next?.repositoryID
       && context?.sourcePaneContentID == next?.sourcePaneContentID
       && context?.contextGeneration == next?.contextGeneration
-    let previousFiles = sameOwner && self.mode == mode ? files : [:]
     let sameMode = self.mode == mode
     self.mode = mode
-    stop()
+    if !sameOwner || !sameMode { stop() }
+    statisticsRevision = UUID()
+    statisticsFailed = false
     context = next
     if !sameOwner || !sameMode { expanded.removeAll(); mostRecentPath = nil }
     guard let next else { expanded.removeAll(); return }
@@ -68,16 +91,16 @@ final class GitSidebarDiffState {
     } else if paths.count > 20, expanded.count > 1 {
       expanded = mostRecentPath.map { expanded.contains($0) ? [$0] : [] } ?? []
     }
-    // Keep mounted previews during refresh; replacing them with spinners rebuilds text layout.
-    files = previousFiles.filter { expanded.contains($0.key) }
+    retainCache(paths.count > 20 ? Set([selectedPath ?? mostRecentPath].compactMap { $0 }).intersection(paths) : paths)
+    statistics = statistics.filter { paths.contains($0.key) }
     for path in expanded { load(path, provider: provider) }
-    let currentEpoch = epoch
+    let revision = statisticsRevision
     do {
       let result = try await provider.statistics(next, mode)
-      guard !Task.isCancelled, epoch == currentEpoch else { return }
+      guard !Task.isCancelled, statisticsRevision == revision else { return }
       statistics = result
     } catch {
-      guard !Task.isCancelled, epoch == currentEpoch else { return }
+      guard !Task.isCancelled, statisticsRevision == revision else { return }
       statisticsFailed = true
     }
   }
@@ -87,7 +110,10 @@ final class GitSidebarDiffState {
     if expanded.contains(path) {
       collapse(path)
     } else {
-      if fileCount > 20 { for other in expanded { collapse(other) } }
+      if fileCount > 20 {
+        for other in expanded { collapse(other) }
+        retainCache([path])
+      }
       expanded.insert(path)
       mostRecentPath = path
       load(path, provider: provider)
@@ -97,6 +123,9 @@ final class GitSidebarDiffState {
   func select(_ path: String, provider: GitSidebarDiffProvider) {
     guard context != nil else { return }
     for other in expanded where other != path { collapse(other) }
+    if (context?.snapshot?.workingTree.changedFiles.filter { Self.includes($0, mode: mode) }.count ?? 0) > 20 {
+      retainCache([path])
+    }
     guard !expanded.contains(path) else { return }
     expanded.insert(path)
     mostRecentPath = path
@@ -119,6 +148,8 @@ final class GitSidebarDiffState {
 
   func stop() {
     epoch = UUID()
+    statisticsRevision = UUID()
+    cachePaths.removeAll()
     tasks.values.forEach { $0.cancel() }
     tasks.removeAll()
     files.removeAll()
@@ -127,25 +158,45 @@ final class GitSidebarDiffState {
     statisticsFailed = false
   }
 
+  // Prepare data only, sequentially; text views are still created only on expansion.
+  func prepare(paths: [String], provider: GitSidebarDiffProvider) async {
+    let currentEpoch = epoch
+    for path in paths where files[path] == nil && failures[path] == nil {
+      guard !Task.isCancelled, epoch == currentEpoch else { return }
+      load(path, provider: provider)
+      await tasks[path]?.value
+    }
+  }
+
+  private func retainCache(_ paths: Set<String>) {
+    cachePaths = paths
+    files = files.filter { paths.contains($0.key) }
+    failures = failures.filter { paths.contains($0.key) }
+    for path in tasks.keys where !paths.contains(path) {
+      tasks.removeValue(forKey: path)?.cancel()
+    }
+  }
+
   private func collapse(_ path: String) {
     expanded.remove(path)
     tasks.removeValue(forKey: path)?.cancel()
-    files.removeValue(forKey: path)
     failures.removeValue(forKey: path)
   }
 
   private func load(_ path: String, provider: GitSidebarDiffProvider) {
-    guard let context, let relativePath = RepositoryRelativePath(rawValue: path) else { return }
+    guard tasks[path] == nil, cachePaths.contains(path),
+      let context, let relativePath = RepositoryRelativePath(rawValue: path) else { return }
     let currentEpoch = epoch
     let mode = mode
     tasks[path] = Task { [weak self] in
       do {
         let file = try await provider.file(context, relativePath, mode)
-        guard let self, !Task.isCancelled, self.epoch == currentEpoch, self.expanded.contains(path) else { return }
+        guard let self, !Task.isCancelled, self.epoch == currentEpoch, self.cachePaths.contains(path) else { return }
         self.files[path] = file
+        self.failures[path] = nil
         self.tasks[path] = nil
       } catch {
-        guard let self, !Task.isCancelled, self.epoch == currentEpoch, self.expanded.contains(path) else { return }
+        guard let self, !Task.isCancelled, self.epoch == currentEpoch, self.cachePaths.contains(path) else { return }
         self.failures[path] = "Could not load this diff. Collapse and reopen to retry."
         self.tasks[path] = nil
       }

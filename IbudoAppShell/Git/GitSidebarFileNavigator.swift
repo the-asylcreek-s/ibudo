@@ -51,7 +51,7 @@ private struct GitSidebarNavigatorNode: View {
     if let row = node.row {
       Button { select(row.path) } label: {
         HStack(spacing: 4) {
-          Text(row.statusCode).foregroundStyle(IbudoTheme.accent)
+          GitSidebarStatusBadge(row: row)
           Text(node.title).lineLimit(1).truncationMode(.middle)
           Spacer(minLength: 0)
           if let stats = statistics[row.path] {
@@ -81,5 +81,30 @@ private struct GitSidebarNavigatorNode: View {
           .lineLimit(1).truncationMode(.middle)
       }
     }
+  }
+}
+
+struct GitSidebarStatusBadge: View {
+  let row: GitPanelChangeRow
+
+  private var color: Color {
+    let index: Int
+    switch row.status {
+    case .modified: index = 11
+    case .added, .untracked, .copied: index = 10
+    case .deleted, .conflicted: index = 9
+    case .renamed: index = 12
+    case .ignored: index = 8
+    }
+    return Color(hex: IbudoTheme.paletteHex(at: index))
+  }
+
+  var body: some View {
+    Text(row.statusCode)
+      .font(.system(size: 9, weight: .semibold, design: .monospaced))
+      .foregroundStyle(color)
+      .frame(width: 16, height: 16)
+      .background(color.opacity(0.15), in: RoundedRectangle(cornerRadius: 3))
+      .accessibilityLabel(row.statusTitle)
   }
 }
