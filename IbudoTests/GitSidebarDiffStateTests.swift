@@ -17,7 +17,8 @@ final class GitSidebarDiffStateTests: XCTestCase {
     ]), provider: .unavailable)
     XCTAssertEqual(state.expanded, ["file-1", "file-2"])
 
-    await state.reload(context: context(files + [GitChangedFile(path: "file-21")]), provider: .unavailable)
+    await state.reload(context: context(files + [GitChangedFile(path: "file-21")]),
+      provider: .unavailable, selectedPath: "file-2")
     XCTAssertEqual(state.expanded, ["file-2"])
     await state.reload(context: context([GitChangedFile(path: "file-1")]), provider: .unavailable)
     XCTAssertTrue(state.expanded.isEmpty)
@@ -28,7 +29,7 @@ final class GitSidebarDiffStateTests: XCTestCase {
     let started = expectation(description: "both requests started")
     started.expectedFulfillmentCount = 2
     var requests: [CheckedContinuation<DiffFile, Never>] = []
-    let provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _ in
+    let provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in
       await withCheckedContinuation { continuation in
         requests.append(continuation)
         started.fulfill()
@@ -54,7 +55,7 @@ final class GitSidebarDiffStateTests: XCTestCase {
     let state = GitSidebarDiffState()
     let started = expectation(description: "old preview started")
     var pending: CheckedContinuation<DiffFile, Never>?
-    let provider = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _ in
+    let provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in
       await withCheckedContinuation { continuation in
         pending = continuation
         started.fulfill()
@@ -76,12 +77,12 @@ final class GitSidebarDiffStateTests: XCTestCase {
     let started = expectation(description: "statistics started")
     started.expectedFulfillmentCount = 2
     var pending: [CheckedContinuation<[String: DiffStats], Never>] = []
-    let provider = GitSidebarDiffProvider(statistics: { _ in
+    let provider = GitSidebarDiffProvider(statistics: { _, _ in
       await withCheckedContinuation { continuation in
         pending.append(continuation)
         started.fulfill()
       }
-    }, file: { _, _ in throw CancellationError() })
+    }, file: { _, _, _ in throw CancellationError() })
     let context = context([GitChangedFile(path: "same")])
     let old = Task { await state.reload(context: context, provider: provider) }
     while pending.isEmpty { await Task.yield() }
@@ -100,13 +101,13 @@ final class GitSidebarDiffStateTests: XCTestCase {
     let started = expectation(description: "replacement requested")
     var pending: CheckedContinuation<DiffFile, Never>?
     let original = file("original")
-    let immediate = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _ in original })
+    let immediate = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in original })
     let context = context([GitChangedFile(path: "same")])
     await state.reload(context: context, provider: immediate)
     state.select("same", provider: immediate)
     for _ in 0..<20 where state.files["same"] == nil { await Task.yield() }
     XCTAssertEqual(state.files["same"], original)
-    let refreshing = GitSidebarDiffProvider(statistics: { _ in [:] }, file: { _, _ in
+    let refreshing = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in
       await withCheckedContinuation { continuation in
         pending = continuation
         started.fulfill()
@@ -120,6 +121,49 @@ final class GitSidebarDiffStateTests: XCTestCase {
     XCTAssertEqual(state.files["same"]?.fileID, "updated")
     await state.reload(context: self.context([]), provider: immediate)
     XCTAssertTrue(state.files.isEmpty, "A removed file must release its preview")
+  }
+
+  func testToggleAllClosesAnyExpandedFileThenExpandsDisplayedFiles() async {
+    let state = GitSidebarDiffState()
+    let paths = (1...20).map { "file-\($0)" }
+    await state.reload(context: context(paths.map { GitChangedFile(path: $0) }), provider: .unavailable)
+    state.toggle("file-3", fileCount: 20, provider: .unavailable)
+    state.toggleAll(paths: paths, provider: .unavailable)
+    XCTAssertTrue(state.expanded.isEmpty)
+    state.toggleAll(paths: paths, provider: .unavailable)
+    XCTAssertEqual(state.expanded, Set(paths))
+    state.toggleAll(paths: paths, provider: .unavailable)
+    await state.reload(context: context((paths + ["file-21"]).map { GitChangedFile(path: $0) }),
+      provider: .unavailable)
+    state.toggleAll(paths: ["file-21"], provider: .unavailable)
+    XCTAssertEqual(state.expanded, ["file-21"])
+    state.toggleAll(paths: ["file-21"], provider: .unavailable)
+    await state.reload(context: context((paths + ["file-21"]).map { GitChangedFile(path: $0) }),
+      provider: .unavailable, selectedPath: "file-21")
+    XCTAssertTrue(state.expanded.isEmpty, "Refresh must preserve Collapse All in selected-file mode")
+    state.stop()
+  }
+
+  func testModeSwitchClearsPreviewAndRejectsOldResult() async {
+    let state = GitSidebarDiffState()
+    let started = expectation(description: "unstaged preview started")
+    var pending: CheckedContinuation<DiffFile, Never>?
+    let provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, mode in
+      XCTAssertEqual(mode, .unstaged)
+      return await withCheckedContinuation { pending = $0; started.fulfill() }
+    })
+    let context = context([GitChangedFile(path: "same", stagedState: .modified, unstagedState: .modified)])
+    await state.reload(context: context, provider: provider)
+    state.select("same", provider: provider)
+    await fulfillment(of: [started], timeout: 2)
+    await state.reload(context: context, provider: provider, mode: .staged)
+    pending?.resume(returning: file("old"))
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertEqual(state.mode, .staged)
+    XCTAssertTrue(state.expanded.isEmpty)
+    XCTAssertTrue(state.files.isEmpty)
+    XCTAssertFalse(GitSidebarDiffState.includes(GitChangedFile(path: "unstaged"), mode: .staged))
+    XCTAssertTrue(GitSidebarDiffState.includes(GitChangedFile(path: "mixed", stagedState: .modified), mode: .staged))
   }
 
   private func file(_ id: String) -> DiffFile {

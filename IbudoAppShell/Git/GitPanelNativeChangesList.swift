@@ -11,9 +11,21 @@ struct GitPanelNativeChangesList: View {
   @State private var preview = GitSidebarDiffState()
   @State private var pendingScrollPath: String?
   @State private var collapsingPinnedHeader = false
+  @State private var mode: DiffLaneIdentity = .unstaged
+  @State private var fileTreeOverride: Bool?
+
+  private struct LoadIdentity: Equatable {
+    let revision: GitSidebarDiffRevision?
+    let mode: DiffLaneIdentity
+  }
+
+  private var showsFileTree: Bool { fileTreeOverride ?? (rows.count > 20) }
 
   private var rows: [GitPanelChangeRow] {
-    model.sections.flatMap(\.rows).sorted { $0.path < $1.path }
+    let paths = Set(context?.snapshot?.workingTree.changedFiles.filter {
+      GitSidebarDiffState.includes($0, mode: mode)
+    }.map(\.path) ?? [])
+    return model.sections.flatMap(\.rows).filter { paths.contains($0.path) }.sorted { $0.path < $1.path }
   }
 
   private var displayedRows: [GitPanelChangeRow] {
@@ -23,35 +35,69 @@ struct GitPanelNativeChangesList: View {
   }
 
   var body: some View {
-    GeometryReader { geometry in
-      HStack(spacing: 0) {
-        diffList
-        if rows.count > 20 {
-          SeparatorLine(axis: .vertical)
-          GitSidebarFileNavigator(rows: rows, selectedPath: displayedRows.first?.path,
-            statistics: preview.statistics, isEnabled: context != nil && !model.isRetargeting,
-            select: selectFile)
-            .frame(width: min(260, max(140, geometry.size.width * 0.3)))
+    VStack(spacing: 0) {
+      toolbar
+      GeometryReader { geometry in
+        let treeWidth = showsFileTree ? min(260, max(140, geometry.size.width * 0.3)) : 0
+        HStack(spacing: 0) {
+          diffList
+          if showsFileTree {
+            SeparatorLine(axis: .vertical)
+            GitSidebarFileNavigator(rows: rows,
+              selectedPath: rows.count > 20 ? displayedRows.first?.path : model.selectedPath,
+              statistics: preview.statistics, isEnabled: context != nil && !model.isRetargeting,
+              select: selectFile)
+              .frame(width: treeWidth)
+          }
         }
       }
     }
-    .task(id: context.map(GitSidebarDiffRevision.init)) {
+    .task(id: LoadIdentity(revision: context.map(GitSidebarDiffRevision.init), mode: mode)) {
       await preview.reload(context: context, provider: provider,
-        selectedPath: rows.count > 20 ? displayedRows.first?.path : nil)
+        selectedPath: rows.count > 20 ? displayedRows.first?.path : nil, mode: mode)
     }
     .onChange(of: displayedRows.map(\.path)) { selectDisplayedFile() }
+    .onChange(of: rows.count > 20) { _, large in
+      if large { fileTreeOverride = true }
+    }
     .onDisappear { preview.stop(); pendingScrollPath = nil }
   }
 
   private func selectFile(_ path: String) {
     updateInteraction(.selectPath(path))
     pendingScrollPath = path
-    preview.select(path, provider: provider)
+    if rows.count > 20 {
+      preview.select(path, provider: provider)
+    } else if !preview.expanded.contains(path) {
+      preview.toggle(path, fileCount: rows.count, provider: provider)
+    }
   }
 
   private func selectDisplayedFile() {
-    guard rows.count > 20, let path = displayedRows.first?.path else { return }
+    guard preview.mode == mode, rows.count > 20, let path = displayedRows.first?.path else { return }
     preview.select(path, provider: provider)
+  }
+
+  private var toolbar: some View {
+    GitSidebarDiffToolbar(mode: $mode,
+      showsFileTree: showsFileTree, hasExpandedFiles: !preview.expanded.isEmpty,
+      isEnabled: context != nil && !model.isRetargeting,
+      canRefresh: model.request(for: "git.refresh") != nil, hasFiles: !rows.isEmpty,
+      refresh: {
+        if let request = model.request(for: "git.refresh") { _ = dispatch(request) }
+      },
+      toggleExpansion: {
+        pendingScrollPath = displayedRows.first?.path
+        collapsingPinnedHeader = true
+        preview.toggleAll(paths: displayedRows.map(\.path), provider: provider)
+      },
+      toggleFileTree: { fileTreeOverride = !showsFileTree },
+      canStageOrUnstageAll: model.request(for: mode == .staged ? "git.unstage_all" : "git.stage_all") != nil,
+      stageOrUnstageAll: {
+        if let request = model.request(for: mode == .staged ? "git.unstage_all" : "git.stage_all") {
+          _ = dispatch(request)
+        }
+      })
   }
 
   private var diffList: some View {
@@ -73,14 +119,9 @@ struct GitPanelNativeChangesList: View {
           }
           if let clean = model.cleanStateTitle {
             Text(clean).font(AppChromeStyle.bodyFont(size: 11)).padding(24)
-          } else if !rows.isEmpty {
-            Text(rows.count > 20
-              ? "Changes since last commit · \(rows.count) files"
-              : "Changes since last commit")
-              .font(AppChromeStyle.bodyFont(size: 10))
-              .foregroundStyle(AppChromeStyle.tertiaryText)
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .padding(10)
+          } else if rows.isEmpty, context != nil {
+            Text(mode == .staged ? "No staged changes" : "No unstaged changes")
+              .font(AppChromeStyle.bodyFont(size: 11)).padding(24)
           }
           if preview.statisticsFailed {
             Text("Change counts unavailable. Expand a file to retry its diff.")
@@ -95,6 +136,11 @@ struct GitPanelNativeChangesList: View {
             .id(row.path)
           }
         }
+      }
+      .onChange(of: pendingScrollPath) { _, path in
+        guard let path, preview.files[path] != nil || preview.failures[path] != nil else { return }
+        proxy.scrollTo(path, anchor: .top)
+        pendingScrollPath = nil
       }
       .coordinateSpace(name: "git-sidebar-scroll")
       .onChange(of: preview.expanded) {
@@ -170,8 +216,8 @@ struct GitPanelNativeChangesList: View {
     case .boundedRawPatch: return "This diff needs the full viewer. Use Open Changes."
     }
     switch reason {
-    case "no_net_change":
-      return "No net changes since the last commit. Staged changes may still exist; use Open Changes to inspect them."
+    case "no_changes":
+      return "No changes in this mode. Refresh to update the file list."
     case "sidebar_preview_limit":
       return "This file exceeds the concept preview limit. Use Open Changes for the full diff."
     case "binary": return "Binary file. A text diff is unavailable."
@@ -252,3 +298,73 @@ private struct GitSidebarFileHeader: View {
   }
 }
 
+
+private struct GitSidebarDiffToolbar: View {
+  @Binding var mode: DiffLaneIdentity
+  let showsFileTree: Bool
+  let hasExpandedFiles: Bool
+  let isEnabled: Bool
+  let canRefresh: Bool
+  let hasFiles: Bool
+  let refresh: () -> Void
+  let toggleExpansion: () -> Void
+  let toggleFileTree: () -> Void
+  let canStageOrUnstageAll: Bool
+  let stageOrUnstageAll: () -> Void
+
+  var body: some View {
+    HStack(spacing: 8) {
+      Menu {
+        Picker("Changes", selection: $mode) {
+          Text("Unstaged").tag(DiffLaneIdentity.unstaged)
+          Text("Staged").tag(DiffLaneIdentity.staged)
+        }
+        .pickerStyle(.inline)
+        .labelsHidden()
+      } label: {
+        Text(mode == .staged ? "Staged" : "Unstaged")
+          .font(AppChromeStyle.bodyFont(size: 11))
+      }
+      .menuStyle(.borderlessButton)
+      .fixedSize()
+      .padding(.horizontal, 10).frame(height: 28)
+      .background(AppChromeStyle.selectedTabFill,
+        in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
+      .accessibilityLabel("Diff mode")
+      .disabled(!isEnabled)
+      Spacer(minLength: 0)
+      HStack(spacing: 2) {
+        icon("Refresh diffs", symbol: "arrow.clockwise", enabled: canRefresh, action: refresh)
+        icon(mode == .staged ? "Unstage all" : "Stage all",
+          symbol: mode == .staged ? "minus.square" : "plus.square",
+          enabled: canStageOrUnstageAll, action: stageOrUnstageAll)
+        icon(hasExpandedFiles ? "Collapse all diffs" : "Expand all diffs",
+          symbol: hasExpandedFiles ? "arrow.down.and.line.horizontal.and.arrow.up" : "arrow.up.and.line.horizontal.and.arrow.down",
+          enabled: hasFiles, action: toggleExpansion)
+        icon(showsFileTree ? "Hide file tree" : "Show file tree", symbol: "sidebar.right",
+          active: showsFileTree, action: toggleFileTree)
+      }
+      .padding(3)
+      .background(AppChromeStyle.selectedTabFill,
+        in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
+    }
+    .padding(.horizontal, 10).padding(.vertical, 6)
+    .overlay(alignment: .bottom) { SeparatorLine(axis: .horizontal) }
+  }
+
+  private func icon(_ title: String, symbol: String, active: Bool = false,
+    enabled: Bool = true, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Image(systemName: symbol)
+        .font(.system(size: 12))
+        .foregroundStyle(active ? IbudoTheme.accent : AppChromeStyle.secondaryText)
+        .frame(width: 26, height: 26)
+        .background(active ? IbudoTheme.accent.opacity(0.12) : Color.clear,
+          in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .help(title).accessibilityLabel(title)
+    .disabled(!isEnabled || !enabled)
+  }
+}

@@ -237,7 +237,7 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
   }
 
   @Test
-  func sidebarShowsNetChangesAcrossBothStagingStatesAndLiteralPaths() async throws {
+  func sidebarSeparatesStagedAndUnstagedChangesAndLiteralPaths() async throws {
     let repo = try RegressionGitRepository()
     defer { try? repo.remove() }
     let path = "file[1].txt"
@@ -258,16 +258,22 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
       acquisition, path: #require(RepositoryRelativePath(rawValue: path)))
     let stats = try await service.acquireSidebarStatistics(acquisition)
     #expect(file.displayPath == path)
-    #expect(file.lane == nil)
-    #expect(file.stats == DiffStats(additions: 2, deletions: 1))
+    #expect(file.lane == .unstaged)
+    #expect(file.stats == DiffStats(additions: 1, deletions: 0))
     #expect(stats[path] == file.stats)
-    #expect(file.hunks?.flatMap(\.lines).map(\.content) == ["original", "staged", "working"])
+    #expect(file.hunks?.flatMap(\.lines).map(\.content) == ["staged", "working"])
+    let stagedRequest = request(repo: repo, mode: .staged, status: status)
+    let staged = try await service.acquireSidebarFile(stagedRequest,
+      path: #require(RepositoryRelativePath(rawValue: path)))
+    #expect(staged.lane == .staged)
+    #expect(staged.hunks?.flatMap(\.lines).map(\.content) == ["original", "staged"])
+    #expect(staged.stats == DiffStats(additions: 1, deletions: 1))
+    #expect(try await service.acquireSidebarStatistics(stagedRequest)[path] == staged.stats)
 
     try repo.write(path, Data("original\n".utf8))
     let cancelled = try await service.acquireSidebarFile(
       acquisition, path: #require(RepositoryRelativePath(rawValue: path)))
-    #expect(cancelled.hunks == nil)
-    #expect(cancelled.fallback == .metadataOnly(reason: "no_net_change"))
+    #expect(cancelled.hunks?.flatMap(\.lines).map(\.content) == ["staged", "original"])
   }
 
   @Test
@@ -288,7 +294,12 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
     let file = try await service.acquireSidebarFile(
       acquisition, path: #require(RepositoryRelativePath(rawValue: "staged.txt")))
     let stats = try await service.acquireSidebarStatistics(acquisition)
-    #expect(file.stats == DiffStats(additions: 2, deletions: 0))
+    #expect(file.stats == DiffStats(additions: 1, deletions: 0))
+    let stagedRequest = request(repo: repo, mode: .staged, status: status)
+    let staged = try await service.acquireSidebarFile(stagedRequest,
+      path: #require(RepositoryRelativePath(rawValue: "staged.txt")))
+    #expect(staged.stats == DiffStats(additions: 1, deletions: 0))
+    #expect(try await service.acquireSidebarStatistics(stagedRequest)["new.txt"] == nil)
     #expect(stats["staged.txt"] == file.stats)
     #expect(stats["new.txt"] == DiffStats(additions: 1, deletions: 0))
     try repo.write("new.txt", Data(repeating: 65, count: 2 * 1_024 * 1_024 + 1))
@@ -325,7 +336,7 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
   }
 
   @Test
-  func sidebarComparesRecreatedFileWithHeadInsteadOfTreatingItAsNew() async throws {
+  func sidebarSeparatesStagedDeletionFromUntrackedReplacement() async throws {
     let repo = try RegressionGitRepository()
     defer { try? repo.remove() }
     let path = "recreated [1].txt"
@@ -340,13 +351,19 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
     let acquisition = request(repo: repo, mode: .workingTree, status: status)
     let unchanged = try await service.acquireSidebarFile(
       acquisition, path: #require(RepositoryRelativePath(rawValue: path)))
-    #expect(unchanged.fallback == .metadataOnly(reason: "no_net_change"))
-    #expect(try await service.acquireSidebarStatistics(acquisition)[path] == DiffStats(additions: 0, deletions: 0))
+    #expect(unchanged.stats == DiffStats(additions: 1, deletions: 0))
+    #expect(try await service.acquireSidebarStatistics(acquisition)[path] == unchanged.stats)
+    let stagedRequest = request(repo: repo, mode: .staged, status: status)
+    let deletion = try await service.acquireSidebarFile(stagedRequest,
+      path: #require(RepositoryRelativePath(rawValue: path)))
+    #expect(deletion.stats == DiffStats(additions: 0, deletions: 1))
+    #expect(deletion.hunks?.flatMap(\.lines).map(\.kind) == [.deletion])
+    #expect(try await service.acquireSidebarStatistics(stagedRequest)[path] == deletion.stats)
     try repo.write(path, Data("replacement\n".utf8))
     let changed = try await service.acquireSidebarFile(
       acquisition, path: #require(RepositoryRelativePath(rawValue: path)))
-    #expect(changed.stats == DiffStats(additions: 1, deletions: 1))
-    #expect(changed.hunks?.flatMap(\.lines).map(\.content) == ["original", "replacement"])
+    #expect(changed.stats == DiffStats(additions: 1, deletions: 0))
+    #expect(changed.hunks?.flatMap(\.lines).map(\.content) == ["replacement"])
     #expect(try await service.acquireSidebarStatistics(acquisition)[path] == changed.stats)
   }
 
@@ -364,7 +381,7 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
             unstagedState: staged ? .none : .untracked, bucket: staged ? .staged : .untracked)
         ])
         let file = try await service.acquireSidebarFile(
-          request(repo: repo, mode: .workingTree, status: status),
+          request(repo: repo, mode: staged ? .staged : .workingTree, status: status),
           path: #require(RepositoryRelativePath(rawValue: "lines.txt")))
         if count == 10_000 {
           #expect(file.hunks?.flatMap(\.lines).count == count)

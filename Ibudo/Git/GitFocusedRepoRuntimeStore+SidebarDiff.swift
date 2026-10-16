@@ -6,17 +6,17 @@ import IbudoServices
 extension GitFocusedRepoRuntimeStore {
   var sidebarDiffProvider: GitSidebarDiffProvider {
     GitSidebarDiffProvider(
-      statistics: { [weak self] context in
+      statistics: { [weak self] context, mode in
         guard let self else { throw CancellationError() }
         let bundle = try self.sidebarBundle(context)
-        let result = try await bundle.changesDiff.acquireSidebarStatistics(self.sidebarRequest(context))
+        let result = try await bundle.changesDiff.acquireSidebarStatistics(self.sidebarRequest(context, mode: mode))
         guard try self.sidebarBundle(context) === bundle else { throw CancellationError() }
         return result
       },
-      file: { [weak self] context, path in
+      file: { [weak self] context, path, mode in
         guard let self else { throw CancellationError() }
         let bundle = try self.sidebarBundle(context)
-        let result = try await bundle.changesDiff.acquireSidebarFile(self.sidebarRequest(context), path: path)
+        let result = try await bundle.changesDiff.acquireSidebarFile(self.sidebarRequest(context, mode: mode), path: path)
         guard try self.sidebarBundle(context) === bundle else { throw CancellationError() }
         return result
       })
@@ -34,10 +34,10 @@ extension GitFocusedRepoRuntimeStore {
     return bundle
   }
 
-  private func sidebarRequest(_ context: GitFocusedRepoContext) -> GitChangesDiffRequest {
+  private func sidebarRequest(_ context: GitFocusedRepoContext, mode: DiffLaneIdentity) -> GitChangesDiffRequest {
     GitChangesDiffRequest(repoRoot: context.repoRoot, repositoryID: context.repositoryID,
       paneContentID: context.sourcePaneContentID, requestID: GitRequestID(UUID().uuidString),
-      documentID: "git-sidebar", generation: context.contextGeneration, sourceMode: .workingTree,
+      documentID: "git-sidebar", generation: context.contextGeneration, sourceMode: mode == .staged ? .staged : .workingTree,
       workingTree: context.snapshot?.workingTree ?? GitWorkingTreeSnapshot(),
       statusIdentity: GitChangesStatusIdentity(context.requestID.rawValue))
   }

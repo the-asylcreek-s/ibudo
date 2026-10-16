@@ -57,7 +57,6 @@ struct GitPanelView: View {
         GitPanelTabs(selectedTab: model.selectedTab) { tab in
           updateInteraction(.selectTab(tab))
         }
-        GitPanelActionRow(model: model, dispatch: dispatch)
       }
 
       switch model.selectedTab {
@@ -180,49 +179,6 @@ private struct GitPanelTabs: View {
     }
     .overlay(alignment: .top) { SeparatorLine(axis: .horizontal) }
     .overlay(alignment: .bottom) { SeparatorLine(axis: .horizontal) }
-  }
-}
-
-private struct GitPanelActionRow: View {
-  let model: GitPanelModel
-  let dispatch: (ActionRequest) -> ActionDispatchResult
-
-  var body: some View {
-    HStack(spacing: 8) {
-      actionButton("Open Changes", actionID: "git.open_changes", raised: true)
-      Spacer(minLength: 0)
-      actionButton("Unstage all", actionID: "git.unstage_all", raised: false)
-      actionButton("Stage all", actionID: "git.stage_all", raised: true)
-    }
-    .padding(.horizontal, AppChromeStyle.innerPadding)
-    .padding(.vertical, 8)
-    .overlay(alignment: .top) { SeparatorLine(axis: .horizontal) }
-    .overlay(alignment: .bottom) { SeparatorLine(axis: .horizontal) }
-  }
-
-  private func actionButton(_ title: String, actionID: ActionID, raised: Bool) -> some View {
-    Button(title) {
-      if let request = model.request(for: actionID) {
-        _ = dispatch(request)
-      }
-    }
-    .buttonStyle(.plain)
-    .font(AppChromeStyle.labelFont(size: 10, weight: .semibold))
-    .foregroundStyle(
-      model.request(for: actionID) == nil ? AppChromeStyle.tertiaryText : AppChromeStyle.primaryText
-    )
-    .padding(.horizontal, 8)
-    .frame(height: AppChromeStyle.controlHeight)
-    .background(raised ? AppChromeStyle.selectedTabFill : Color.clear)
-    .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
-    .overlay {
-      if raised {
-        RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius)
-          .stroke(AppChromeStyle.selectedTabStroke, lineWidth: 1)
-      }
-    }
-    .disabled(model.request(for: actionID) == nil)
-    .pointingHandCursor()
   }
 }
 
