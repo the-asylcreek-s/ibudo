@@ -788,7 +788,7 @@ struct GitPanelModel: Equatable, Sendable {
     guard let oldPath = file.oldPath, !oldPath.isEmpty else {
       return file.path
     }
-    return "\(oldPath) -> \(file.path)"
+    return "\(oldPath) → \(file.path)"
   }
 
   private static func detail(for file: GitChangedFile) -> String? {

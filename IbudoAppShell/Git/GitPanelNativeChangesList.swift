@@ -111,6 +111,10 @@ struct GitPanelNativeChangesList: View {
         .font(AppChromeStyle.bodyFont(size: 11))
         .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 0)
+      Text("\(index + 1) of \(files.count)")
+        .font(AppChromeStyle.bodyFont(size: 11))
+        .monospacedDigit().fixedSize()
+        .accessibilityLabel("File \(index + 1) of \(files.count)")
       Button {
         guard index > 0 else { return }
         selectFile(files[index - 1].path)
@@ -314,7 +318,7 @@ private struct GitSidebarFileHeader: View {
           Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
             .font(.system(size: 9)).frame(width: 10)
           GitSidebarStatusBadge(row: row)
-          Text(row.path).lineLimit(1).truncationMode(.middle)
+          Text(row.title).lineLimit(1).truncationMode(.middle)
           Spacer(minLength: 2)
           if let stats {
             Text("+\(stats.additions)").foregroundStyle(Color(hex: IbudoTheme.paletteHex(at: 14)))
@@ -325,8 +329,8 @@ private struct GitSidebarFileHeader: View {
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain).disabled(!isEnabled)
-      .accessibilityLabel("\(isExpanded ? "Collapse" : "Expand") diff for \(row.path)")
-      .help(row.path)
+      .accessibilityLabel("\(isExpanded ? "Collapse" : "Expand") diff for \(row.title)")
+      .help(row.title)
       Menu {
         fileActions
       } label: {
