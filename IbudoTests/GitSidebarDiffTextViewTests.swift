@@ -7,6 +7,22 @@ import XCTest
 
 @MainActor
 final class GitSidebarDiffTextViewTests: XCTestCase {
+  func testHeightEndsAtLastSourceRowWithoutSyntheticEmptyParagraph() throws {
+    for lines in [["short"], ["short", ""], [String(repeating: "wrapped code ", count: 30), "", ""]] {
+      let view = GitSidebarDiffTextView()
+      view.update(hunks: [hunk(lines)])
+      for width: CGFloat in [180, 700] {
+        let size = view.size(for: width)
+        let layout = try XCTUnwrap(view.layoutManager)
+        let lastRow = layout.lineFragmentRect(forGlyphAt: layout.numberOfGlyphs - 1, effectiveRange: nil)
+        XCTAssertEqual(size.height, ceil(lastRow.maxY + 4),
+          "Keep real blank source rows without allocating the extra paragraph after their terminator")
+      }
+    }
+    let empty = GitSidebarDiffTextView()
+    XCTAssertEqual(empty.size(for: 500).height, 0)
+  }
+
   func testWordHighlightingPreservesTextWrappingAndSelection() throws {
     let old = "let emoji = 👩🏽‍💻; " + String(repeating: "shared wrapping context ", count: 12) + "oldValue"
     let new = old.replacingOccurrences(of: "oldValue", with: "newValue")
@@ -162,7 +178,8 @@ final class GitSidebarDiffTextViewTests: XCTestCase {
     XCTAssertEqual(container.containerSize.width, text.bounds.width - text.textContainerOrigin.x - 5, accuracy: 1,
       "Text must wrap to its allocated view width, not a speculative size proposal", file: file, line: line)
     layout.ensureLayout(for: container)
-    XCTAssertLessThanOrEqual(layout.usedRect(for: container).maxY + text.textContainerOrigin.y, text.bounds.height,
+    let lastRow = layout.lineFragmentRect(forGlyphAt: layout.numberOfGlyphs - 1, effectiveRange: nil)
+    XCTAssertLessThanOrEqual(lastRow.maxY + text.textContainerOrigin.y, text.bounds.height,
       "The last wrapped line must fit inside the text view and its background", file: file, line: line)
   }
 

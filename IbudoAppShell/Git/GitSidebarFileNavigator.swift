@@ -104,7 +104,8 @@ struct GitSidebarStatusBadge: View {
       .font(.system(size: 9, weight: .semibold, design: .monospaced))
       .foregroundStyle(color)
       .frame(width: 16, height: 16)
-      .background(color.opacity(0.15), in: RoundedRectangle(cornerRadius: 3))
+      .background(color.opacity(0.28), in: RoundedRectangle(cornerRadius: 3))
+      .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(color.opacity(0.55), lineWidth: 1) }
       .accessibilityLabel(row.statusTitle)
   }
 }

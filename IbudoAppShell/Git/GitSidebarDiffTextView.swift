@@ -150,7 +150,10 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     guard let textContainer, let layoutManager else { return NSSize(width: width, height: 0) }
     textContainer.containerSize = NSSize(width: max(1, width - gutterWidth - 5), height: CGFloat.greatestFiniteMagnitude)
     layoutManager.ensureLayout(for: textContainer)
-    let size = NSSize(width: width, height: ceil(layoutManager.usedRect(for: textContainer).height + 4))
+    // The trailing terminator creates an extra paragraph with no source row. Exclude it from sizing.
+    let height = layoutManager.numberOfGlyphs == 0 ? 0 :
+      layoutManager.lineFragmentRect(forGlyphAt: layoutManager.numberOfGlyphs - 1, effectiveRange: nil).maxY + 4
+    let size = NSSize(width: width, height: ceil(height))
     measuredSize = size
     return size
   }
