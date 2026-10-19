@@ -419,13 +419,16 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
       drawMarker(geometries.compactMap { pendingRows.contains($0.key) ? $0.value : nil },
         singleLine: pendingRows.lowerBound == pendingRows.upperBound)
     }
-    if let hoveredRow, let rect = geometries[hoveredRow] {
+    if let hoveredRow, geometries[hoveredRow] != nil {
+      let glyph = layoutManager.glyphIndexForCharacter(at: rows[hoveredRow].range.location)
+      let firstLine = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
       let attributes: [NSAttributedString.Key: Any] = [
         .font: NSFont.systemFont(ofSize: 13, weight: .medium),
         .foregroundColor: IbudoTheme.nsForeground.withAlphaComponent(0.76)]
       let label = "+" as NSString
       let size = label.size(withAttributes: attributes)
-      label.draw(at: NSPoint(x: 21 - size.width / 2, y: rect.midY - size.height / 2), withAttributes: attributes)
+      label.draw(at: NSPoint(x: 21 - size.width / 2, y: firstLine.midY - size.height / 2), withAttributes: attributes)
     }
   }
 
