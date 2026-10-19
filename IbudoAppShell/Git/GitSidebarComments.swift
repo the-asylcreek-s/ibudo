@@ -71,6 +71,7 @@ struct GitSidebarCommentedDiff: View {
   let comments: [ComposerSourceComment]
   let session: GitSidebarCommentSession?
   var displayedHunks: [DiffHunk]?
+  var syntaxHighlights: [String: [NativeSyntaxToken]] = [:]
   var selectionGroup: GitSidebarGutterSelection?
   var prepareSelection: (@MainActor (GitSidebarCommentSelection) async -> (GitSidebarCommentSession, GitSidebarCommentSelection)?)?
   @State private var preparedSession: GitSidebarCommentSession?
@@ -87,7 +88,7 @@ struct GitSidebarCommentedDiff: View {
     GitSidebarDiffText(hunks: displayedHunks ?? file.hunks ?? [], fileID: file.fileID,
       comments: projections, allowsComments: session != nil, commentContext: session?.source.context,
       pendingSelection: selection?.opensExisting == false ? selection?.anchor : nil, focusRequest: focusRequest,
-      selectionGroup: selectionGroup, selectionFile: file, onComment: receiveSelection)
+      selectionGroup: selectionGroup, selectionFile: file, syntaxHighlights: syntaxHighlights, onComment: receiveSelection)
       .frame(width: width)
       .popover(isPresented: Binding(get: { selection != nil }, set: { if !$0 { selection = nil } }),
         attachmentAnchor: .rect(.rect(selection?.rect ?? .zero)), arrowEdge: .trailing) {

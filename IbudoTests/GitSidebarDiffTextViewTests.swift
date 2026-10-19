@@ -7,6 +7,75 @@ import XCTest
 
 @MainActor
 final class GitSidebarDiffTextViewTests: XCTestCase {
+  func testSyntaxColorsPreserveWrappingSelectionAndWordBackgrounds() throws {
+    let old = "let oldValue = \"👩🏽‍💻\" " + String(repeating: "wrapped ", count: 30)
+    let new = old.replacingOccurrences(of: "oldValue", with: "newValue")
+    let changed = DiffHunk(hunkID: "h", header: "", oldRange: DiffRange(start: 1, count: 1),
+      newRange: DiffRange(start: 1, count: 1), lines: [
+        DiffLine(lineID: "old", kind: .deletion, oldLineNumber: 1, newLineNumber: nil, content: old),
+        DiffLine(lineID: "new", kind: .addition, oldLineNumber: nil, newLineNumber: 1, content: new)
+      ])
+    let view = GitSidebarDiffTextView()
+    view.update(hunks: [changed])
+    let size = view.size(for: 240)
+    let layout = try XCTUnwrap(view.layoutManager)
+    let selected = (view.string as NSString).range(of: "newValue")
+    view.setSelectedRange(selected)
+    let wordBackground = layout.temporaryAttribute(.backgroundColor, atCharacterIndex: selected.location, effectiveRange: nil) as? NSColor
+    view.updateSyntaxHighlights(["new": [NativeSyntaxToken(offset: 4, length: 8, color: "#b8bb26")]])
+    XCTAssertEqual(view.size(for: 240), size)
+    XCTAssertEqual(view.selectedRange(), selected)
+    XCTAssertEqual(drawingAttributes(view, at: selected.location)?[.foregroundColor] as? NSColor,
+      NSColor(hex: "#b8bb26"))
+    XCTAssertEqual(layout.temporaryAttribute(.backgroundColor, atCharacterIndex: selected.location, effectiveRange: nil) as? NSColor, wordBackground)
+    view.updateSyntaxHighlights([:])
+    XCTAssertNil(drawingAttributes(view, at: selected.location)?[.foregroundColor])
+    XCTAssertEqual(view.selectedRange(), selected)
+    view.updateSyntaxHighlights(["new": [NativeSyntaxToken(offset: 4, length: 8, color: "#b8bb26")]])
+    view.update(hunks: [hunk(["replacement"])])
+    XCTAssertNil(drawingAttributes(view, at: 4)?[.foregroundColor])
+  }
+
+  func testSyntaxDelegateSuppliesColorsWhenDrawingHasNoTemporaryAttributes() throws {
+    let view = GitSidebarDiffTextView()
+    view.update(hunks: [hunk(["let value = 42"])])
+    view.updateSyntaxHighlights(["file:0": [NativeSyntaxToken(offset: 0, length: 3, color: "#fb4934")]])
+    _ = view.size(for: 300)
+    let layout = try XCTUnwrap(view.layoutManager)
+    let drawing = try XCTUnwrap(layout.delegate as? GitSidebarSyntaxDrawing)
+    let probe = SyntaxDrawingProbe(drawing)
+    layout.delegate = probe
+    let image = NSImage(size: NSSize(width: 300, height: 80))
+    image.lockFocus()
+    layout.drawGlyphs(forGlyphRange: NSRange(location: 0, length: layout.numberOfGlyphs), at: .zero)
+    image.unlockFocus()
+    XCTAssertTrue(probe.sawEmptyAttributes, "No sentinel attribute should be needed for syntax drawing")
+    XCTAssertTrue(probe.sawSyntaxColor)
+    XCTAssertNil(layout.temporaryAttribute(.foregroundColor, atCharacterIndex: 0, effectiveRange: nil),
+      "Drawing must not populate TextKit's temporary attribute store")
+  }
+
+  func testSyntaxDelegateBoundsColorsAndPreservesBackgroundAcrossGaps() {
+    let drawing = GitSidebarSyntaxDrawing()
+    let layout = NSLayoutManager()
+    drawing.update([(NSRange(location: 3, length: 3), "#fb4934"),
+      (NSRange(location: 10, length: 2), "#b8bb26")], textLength: 20)
+    for (index, expected) in [(0, NSRange(location: 0, length: 3)),
+      (7, NSRange(location: 6, length: 4)), (12, NSRange(location: 12, length: 8))] {
+      var range = NSRange(location: 0, length: 20)
+      let attrs = drawing.layoutManager(layout, shouldUseTemporaryAttributes: [:],
+        forDrawingToScreen: true, atCharacterIndex: index, effectiveRange: &range)
+      XCTAssertNil(attrs?[.foregroundColor])
+      XCTAssertEqual(range, expected)
+    }
+    var range = NSRange(location: 4, length: 1)
+    let attrs = drawing.layoutManager(layout, shouldUseTemporaryAttributes: [.backgroundColor: NSColor.blue],
+      forDrawingToScreen: true, atCharacterIndex: 4, effectiveRange: &range)
+    XCTAssertEqual(attrs?[.backgroundColor] as? NSColor, .blue)
+    XCTAssertEqual(attrs?[.foregroundColor] as? NSColor, NSColor(hex: "#fb4934"))
+    XCTAssertEqual(range, NSRange(location: 4, length: 1))
+  }
+
   func testHeightEndsAtLastSourceRowWithoutSyntheticEmptyParagraph() throws {
     for lines in [["short"], ["short", ""], [String(repeating: "wrapped code ", count: 30), "", ""]] {
       let view = GitSidebarDiffTextView()
@@ -154,6 +223,14 @@ final class GitSidebarDiffTextViewTests: XCTestCase {
     try assertHostedLayout(host)
   }
 
+  private func drawingAttributes(_ view: GitSidebarDiffTextView, at index: Int) -> [NSAttributedString.Key: Any]? {
+    guard let layout = view.layoutManager, let drawing = layout.delegate as? GitSidebarSyntaxDrawing else { return nil }
+    var range = NSRange(location: 0, length: (view.string as NSString).length)
+    let attrs = layout.temporaryAttributes(atCharacterIndex: index, effectiveRange: &range)
+    return drawing.layoutManager(layout, shouldUseTemporaryAttributes: attrs,
+      forDrawingToScreen: true, atCharacterIndex: index, effectiveRange: &range)
+  }
+
   private func hostedDiff(_ hunks: [DiffHunk]) -> some View {
     HSplitView {
       GeometryReader { geometry in
@@ -195,5 +272,25 @@ final class GitSidebarDiffTextViewTests: XCTestCase {
           oldLineNumber: kind == .addition ? nil : offset + 1,
           newLineNumber: kind == .deletion ? nil : offset + 1, content: content)
       })
+  }
+}
+
+@MainActor
+private final class SyntaxDrawingProbe: NSObject, @preconcurrency NSLayoutManagerDelegate {
+  let drawing: GitSidebarSyntaxDrawing
+  var sawEmptyAttributes = false
+  var sawSyntaxColor = false
+  init(_ drawing: GitSidebarSyntaxDrawing) { self.drawing = drawing }
+
+  func layoutManager(_ layoutManager: NSLayoutManager,
+    shouldUseTemporaryAttributes attrs: [NSAttributedString.Key: Any] = [:],
+    forDrawingToScreen toScreen: Bool, atCharacterIndex index: Int,
+    effectiveRange: NSRangePointer?) -> [NSAttributedString.Key: Any]? {
+    sawEmptyAttributes = sawEmptyAttributes || attrs.isEmpty
+    // Bitmap drawing exercises AppKit's callback; request screen colors here.
+    let result = drawing.layoutManager(layoutManager, shouldUseTemporaryAttributes: attrs,
+      forDrawingToScreen: true, atCharacterIndex: index, effectiveRange: effectiveRange)
+    sawSyntaxColor = sawSyntaxColor || result?[.foregroundColor] as? NSColor == NSColor(hex: "#fb4934")
+    return result
   }
 }

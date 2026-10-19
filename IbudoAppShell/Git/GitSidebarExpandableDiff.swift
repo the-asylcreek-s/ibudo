@@ -13,6 +13,7 @@ struct GitSidebarExpandableDiff: View {
   @State private var selectionGroup = GitSidebarGutterSelection()
   @State private var commentFile: DiffFile?
   @State private var commentContextLines = 3
+  @State private var syntax = GitSidebarSyntaxState()
 
   private var presentation: DiffContextExpansion { expansion ?? DiffContextExpansion(file: file) }
 
@@ -26,7 +27,8 @@ struct GitSidebarExpandableDiff: View {
         if let gap = gaps.first(where: { $0.afterHunk == index }) { controls(gap) }
         GitSidebarCommentedDiff(file: displayedFile, width: width, comments: comments,
           session: provider.commentSession(context, commentFile ?? displayedFile, max(commentContextLines, presentation.contextLines)),
-          displayedHunks: [hunks[index]], selectionGroup: selectionGroup, prepareSelection: prepareSelection)
+          displayedHunks: [hunks[index]], syntaxHighlights: syntax.highlights?.tokens(for: [hunks[index]]) ?? [:],
+          selectionGroup: selectionGroup, prepareSelection: prepareSelection)
       }
       if let gap = gaps.first(where: { $0.afterHunk == nil }) { controls(gap) }
       if let failure {
@@ -39,8 +41,11 @@ struct GitSidebarExpandableDiff: View {
     .onChange(of: context.repositoryID) { reset() }
     .onChange(of: context.sourcePaneContentID) { reset() }
     .onChange(of: context.contextGeneration) { reset() }
-    .onDisappear { reset() }
+    .onDisappear { reset(); syntax.stop() }
     .task(id: restorationSource) { await restoreCommentContext() }
+    .task(id: GitSidebarSyntaxRequest(file: file, revision: GitSidebarDiffRevision(context))) {
+      await syntax.load(file: file, context: context, provider: provider)
+    }
   }
 
   private func controls(_ gap: DiffContextExpansion.Gap) -> some View {

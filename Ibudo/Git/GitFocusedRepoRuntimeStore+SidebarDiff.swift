@@ -2,6 +2,7 @@ import Foundation
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
+import IbudoDiffRuntime
 import IbudoServices
 
 extension GitFocusedRepoRuntimeStore {
@@ -35,6 +36,9 @@ extension GitFocusedRepoRuntimeStore {
     }
     provider.commentSession = { [weak self] context, file, lines in
       self?.sidebarCommentSession(context, file: file, contextLines: lines)
+    }
+    provider.syntaxHighlight = { source, language in
+      try await NativeSyntaxHighlighter.shared.highlight(source, language: language)
     }
     return provider
   }

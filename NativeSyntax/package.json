@@ -1,0 +1,8 @@
+{
+  "name": "ibudo-native-syntax",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "node build.mjs", "test": "node --test test.mjs" },
+  "dependencies": { "shiki": "4.3.1" },
+  "devDependencies": { "rolldown": "1.1.5" }
+}

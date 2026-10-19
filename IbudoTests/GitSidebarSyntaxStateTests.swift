@@ -1,0 +1,111 @@
+import Foundation
+import IbudoCore
+import XCTest
+
+@testable import IbudoAppShell
+
+@MainActor
+final class GitSidebarSyntaxStateTests: XCTestCase {
+  func testUnchangedValidatedSourceReusesColorsButChangedSourceRecolors() async {
+    actor Counter {
+      var calls = 0
+      func record() { calls += 1 }
+    }
+    let counter = Counter()
+    let state = GitSidebarSyntaxState()
+    let original = file()
+    var provider = GitSidebarDiffProvider.unavailable
+    provider.contextFile = { _, _, _, _ in original }
+    provider.syntaxHighlight = { text, _ in
+      await counter.record()
+      return text.isEmpty ? [] : [NativeSyntaxToken(offset: 0, length: 3, color: "#ff0000")]
+    }
+    await state.load(file: original, context: context(), provider: provider)
+    await state.load(file: original, context: context(), provider: provider)
+    let unchangedCalls = await counter.calls
+    XCTAssertEqual(unchangedCalls, 2, "A refresh still validates source but need not tokenize it again")
+    let changed = file(content: "let changed = 2")
+    provider.contextFile = { _, _, _, _ in changed }
+    await state.load(file: changed, context: context(), provider: provider)
+    let changedCalls = await counter.calls
+    XCTAssertEqual(changedCalls, 4)
+    XCTAssertNotNil(state.highlights)
+  }
+
+  func testRetainsColorsDuringRefreshAndRejectsLateRepositoryResult() async {
+    let state = GitSidebarSyntaxState()
+    let file = file()
+    var immediate = GitSidebarDiffProvider.unavailable
+    immediate.contextFile = { _, _, _, count in
+      XCTAssertEqual(count, 10_000)
+      return file
+    }
+    immediate.syntaxHighlight = { text, _ in
+      text.isEmpty ? [] : [NativeSyntaxToken(offset: 0, length: 3, color: "#ff0000")]
+    }
+    await state.load(file: file, context: context(), provider: immediate)
+    XCTAssertEqual(state.highlights?.tokens(for: file.hunks!)["new"]?.first?.color, "#ff0000")
+    let started = expectation(description: "refresh started")
+    var pending: CheckedContinuation<DiffFile, Never>?
+    var deferred = immediate
+    deferred.contextFile = { _, _, _, _ in
+      await withCheckedContinuation { pending = $0; started.fulfill() }
+    }
+    let refresh = Task { await state.load(file: file, context: context(), provider: deferred) }
+    await fulfillment(of: [started], timeout: 2)
+    XCTAssertNotNil(state.highlights, "A same-source refresh should keep existing colors until replacement")
+    var next = immediate
+    next.syntaxHighlight = { text, _ in
+      text.isEmpty ? [] : [NativeSyntaxToken(offset: 0, length: 3, color: "#00ff00")]
+    }
+    await state.load(file: file, context: context(root: "/other"), provider: next)
+    pending?.resume(returning: file)
+    await refresh.value
+    XCTAssertEqual(state.highlights?.tokens(for: file.hunks!)["new"]?.first?.color, "#00ff00")
+  }
+
+  func testChangedSourceAndCollapseDiscardColors() async {
+    let state = GitSidebarSyntaxState()
+    let original = file()
+    var provider = GitSidebarDiffProvider.unavailable
+    provider.syntaxHighlight = { text, _ in
+      text.isEmpty ? [] : [NativeSyntaxToken(offset: 0, length: 3, color: "#ff0000")]
+    }
+    provider.contextFile = { _, _, _, _ in original }
+    await state.load(file: original, context: context(), provider: provider)
+    XCTAssertNotNil(state.highlights)
+    let changed = file(content: "let changed = 2")
+    provider.contextFile = { _, _, _, _ in changed }
+    await state.load(file: original, context: context(), provider: provider)
+    XCTAssertNil(state.highlights)
+
+    let started = expectation(description: "request started")
+    var pending: CheckedContinuation<DiffFile, Never>?
+    provider.contextFile = { _, _, _, _ in
+      await withCheckedContinuation { pending = $0; started.fulfill() }
+    }
+    let load = Task { await state.load(file: original, context: context(), provider: provider) }
+    await fulfillment(of: [started], timeout: 2)
+    state.stop()
+    pending?.resume(returning: original)
+    await load.value
+    XCTAssertNil(state.highlights)
+  }
+
+  private func file(content: String = "let value = 1") -> DiffFile {
+    DiffFile(fileID: "f", displayPath: "file.swift", oldDisplayPath: nil, status: .added,
+      stats: DiffStats(additions: 1, deletions: 0), language: "swift", isBinary: false, isGenerated: false,
+      sizeClass: .renderable, sizeReasons: [], hunks: [DiffHunk(hunkID: "h", header: "",
+        oldRange: DiffRange(start: 0, count: 0), newRange: DiffRange(start: 1, count: 1), lines: [
+          DiffLine(lineID: "new", kind: .addition, oldLineNumber: nil, newLineNumber: 1, content: content)
+        ])], fallback: nil, lane: .unstaged)
+  }
+
+  private func context(root: String = "/test") -> GitFocusedRepoContext {
+    GitFocusedRepoContext(workspaceID: "workspace", workspaceTabID: "tab", sourcePaneContentID: "pane",
+      sourcePaneTitle: "Terminal", sourcePaneIndex: 0, localCWD: root, cwdSource: .shellReported,
+      terminalProviderGeneration: 1, repositoryID: GitRepositoryID(root: root), repoRoot: root,
+      pathKind: .directory, snapshot: nil, resolvedAt: Date(timeIntervalSince1970: 1),
+      requestID: GitRequestID("request"), contextGeneration: 1)
+  }
+}

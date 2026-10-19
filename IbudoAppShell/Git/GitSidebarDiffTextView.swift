@@ -12,6 +12,7 @@ struct GitSidebarDiffText: NSViewRepresentable {
   var focusRequest = 0
   var selectionGroup: GitSidebarGutterSelection?
   var selectionFile: DiffFile?
+  var syntaxHighlights: [String: [NativeSyntaxToken]] = [:]
   var onComment: (GitSidebarCommentSelection) -> Void = { _ in }
 
   func makeNSView(context: Context) -> GitSidebarDiffTextView {
@@ -23,6 +24,7 @@ struct GitSidebarDiffText: NSViewRepresentable {
     view.selectionGroup = selectionGroup
     if let selectionFile { selectionGroup?.register(view, file: selectionFile, context: commentContext) }
     view.update(hunks: hunks)
+    view.updateSyntaxHighlights(syntaxHighlights)
     view.updateCommentPresentation(pendingSelection: pendingSelection, focusRequest: focusRequest)
   }
 
@@ -44,6 +46,8 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
   private var rows: [Row] = []
   private var foreground: NSColor?
   private var measuredSize: NSSize?
+  private var syntaxHighlights: [String: [NativeSyntaxToken]] = [:]
+  private let syntaxDrawing = GitSidebarSyntaxDrawing()
   private var fileID = ""
   private var commentContext: ChangesPaneContext?
   private var comments: [DiffCommentProjection] = []
@@ -75,6 +79,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     container.lineFragmentPadding = 0
     layout.addTextContainer(container)
     super.init(frame: .zero, textContainer: container)
+    layout.delegate = syntaxDrawing
     isEditable = false
     isSelectable = true
     isRichText = false
@@ -100,6 +105,8 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     hunks = next
     foreground = color
     measuredSize = nil
+    syntaxHighlights = [:]
+    syntaxDrawing.update([], textLength: 0)
     rows.removeAll(keepingCapacity: true)
     hoveredRow = nil
     menuSelection = nil
@@ -156,6 +163,22 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     let size = NSSize(width: width, height: ceil(height))
     measuredSize = size
     return size
+  }
+
+  func updateSyntaxHighlights(_ highlights: [String: [NativeSyntaxToken]]) {
+    guard highlights != syntaxHighlights else { return }
+    syntaxHighlights = highlights
+    var ranges: [(NSRange, String)] = []
+    for row in rows {
+      guard let line = row.line, let tokens = highlights[line.lineID] else { continue }
+      for token in tokens where token.offset >= 0 && token.length > 0
+        && token.offset < row.range.length && token.length <= row.range.length - 1 - token.offset {
+        guard token.color != IbudoTheme.foregroundHex else { continue }
+        ranges.append((NSRange(location: row.range.location + token.offset, length: token.length), token.color))
+      }
+    }
+    syntaxDrawing.update(ranges, textLength: textStorage?.length ?? 0)
+    setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
   }
 
   func configureComments(fileID: String, comments: [DiffCommentProjection], allowsComments: Bool,
