@@ -14,6 +14,8 @@ struct GitPanelNativeChangesList: View {
   @State private var collapsingPinnedHeader = false
   @State private var mode: DiffLaneIdentity = .unstaged
   @State private var showsFileTree = false
+  @State private var revertSelection: GitSidebarRevertSelection?
+  @State private var revertFailure: String?
 
   private struct LoadIdentity: Equatable {
     let revision: GitSidebarDiffRevision?
@@ -57,7 +59,36 @@ struct GitPanelNativeChangesList: View {
       await preview.prepare(paths: displayedRows.map(\.path), provider: provider)
     }
     .onChange(of: displayedRows.map(\.path)) { selectDisplayedFile() }
-    .onDisappear { preview.stop(); pendingScrollPath = nil }
+    .onDisappear { preview.stop(); pendingScrollPath = nil; revertSelection = nil }
+    .confirmationDialog(revertSelection?.title ?? "Revert changes?", isPresented: Binding(
+      get: { revertSelection != nil }, set: { if !$0 { revertSelection = nil } }),
+      titleVisibility: .visible, presenting: revertSelection) { selection in
+      Button(selection.isAll ? "Revert All" : "Revert", role: .destructive) { performRevert(selection) }
+      Button("Cancel", role: .cancel) { revertSelection = nil }
+    } message: { selection in
+      Text(selection.message)
+    }
+    .alert("Could not revert changes", isPresented: Binding(
+      get: { revertFailure != nil }, set: { if !$0 { revertFailure = nil } })) {
+      Button("OK") { revertFailure = nil }
+    } message: { Text(revertFailure ?? "") }
+  }
+
+  private func requestRevert(path: String? = nil) {
+    guard mode == .unstaged, let context, provider.revert != nil else { return }
+    let files = context.snapshot?.workingTree.changedFiles.filter {
+      $0.status != .ignored && $0.bucket != .ignored && $0.hasUnstagedChanges && (path == nil || $0.path == path)
+    } ?? []
+    guard !files.isEmpty, files.allSatisfy(\.canDiscardChanges) else {
+      revertFailure = "Resolve conflicts before reverting. Folders and nested repositories cannot be reverted here."
+      return
+    }
+    revertSelection = GitSidebarRevertSelection(context: context, files: files, isAll: path == nil)
+  }
+
+  private func performRevert(_ selection: GitSidebarRevertSelection) {
+    revertSelection = nil
+    revertFailure = provider.revert?(selection.context, selection.files)
   }
 
   private func selectFile(_ path: String) {
@@ -94,6 +125,9 @@ struct GitPanelNativeChangesList: View {
         preview.toggleAll(paths: displayedRows.map(\.path), provider: provider)
       },
       toggleFileTree: { showsFileTree.toggle() },
+      showsRevert: mode == .unstaged,
+      canRevert: mode == .unstaged && provider.revert != nil && model.isStageAllEnabled,
+      revertAll: { requestRevert() },
       canToggleViewed: !preview.isMarkingAllReviewed && !rows.isEmpty,
       hasViewedFiles: !preview.reviewedPaths.isEmpty,
       toggleViewed: { preview.toggleAllReviewed(provider: provider) },
@@ -212,6 +246,10 @@ struct GitPanelNativeChangesList: View {
       canMarkReviewed: preview.canMarkReviewed(row.path),
       isReviewBusy: preview.isMarkingAllReviewed,
       toggleReviewed: { preview.toggleReviewed(row.path) },
+      showsRevert: mode == .unstaged,
+      canRevert: mode == .unstaged && provider.revert != nil && model.isStageAllEnabled
+        && context?.snapshot?.workingTree.changedFiles.first(where: { $0.path == row.path })?.canDiscardChanges == true,
+      revert: { requestRevert(path: row.path) },
       isEnabled: context != nil && !model.isRetargeting,
       checkboxRequest: model.request(for: row,
         actionID: row.checkboxState == .checked ? "git.unstage_file" : "git.stage_file"),
@@ -310,6 +348,9 @@ private struct GitSidebarFileHeader: View {
   let canMarkReviewed: Bool
   let isReviewBusy: Bool
   let toggleReviewed: () -> Void
+  let showsRevert: Bool
+  let canRevert: Bool
+  let revert: () -> Void
   let isEnabled: Bool
   let checkboxRequest: ActionRequest?
   let dispatch: (ActionRequest) -> ActionDispatchResult
@@ -351,6 +392,15 @@ private struct GitSidebarFileHeader: View {
       .disabled(!isEnabled || isReviewBusy || (!isReviewed && !canMarkReviewed))
       .help(isReviewed ? "Mark as unviewed" : canMarkReviewed ? "Mark as viewed" : "Open a complete text diff to mark it as viewed")
       .accessibilityLabel("Mark \(row.path) as \(isReviewed ? "unviewed" : "viewed")")
+      if showsRevert {
+        Button(action: revert) {
+          Image(systemName: "arrow.uturn.backward")
+            .frame(width: 22, height: 22).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(!isEnabled || !canRevert)
+        .help("Revert changes…")
+        .accessibilityLabel("Revert changes in \(row.path)")
+      }
       Menu {
         fileActions
       } label: {
@@ -404,6 +454,9 @@ private struct GitSidebarDiffToolbar: View {
   let refresh: () -> Void
   let toggleExpansion: () -> Void
   let toggleFileTree: () -> Void
+  let showsRevert: Bool
+  let canRevert: Bool
+  let revertAll: () -> Void
   let canToggleViewed: Bool
   let hasViewedFiles: Bool
   let toggleViewed: () -> Void
@@ -436,6 +489,9 @@ private struct GitSidebarDiffToolbar: View {
         icon(mode == .staged ? "Unstage all" : "Stage all",
           symbol: mode == .staged ? "minus.square" : "plus.square",
           enabled: canStageOrUnstageAll, action: stageOrUnstageAll)
+        if showsRevert {
+          icon("Revert all changes…", symbol: "arrow.uturn.backward", enabled: canRevert, action: revertAll)
+        }
         icon(hasExpandedFiles ? "Collapse all diffs" : "Expand all diffs",
           symbol: hasExpandedFiles ? "arrow.down.and.line.horizontal.and.arrow.up" : "arrow.up.and.line.horizontal.and.arrow.down",
           enabled: hasFiles, action: toggleExpansion)

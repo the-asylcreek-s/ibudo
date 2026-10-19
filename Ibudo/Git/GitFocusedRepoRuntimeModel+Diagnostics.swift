@@ -149,6 +149,7 @@ extension GitFocusedRepoRuntimeModel {
     case .file(let value): requestID = value.requestID
     case .fileBatch(let value): requestID = value.requestID
     case .bulk(let value): requestID = value.requestID
+    case .revert(let value): requestID = value.requestID
     case .commit(let value): requestID = value.requestID
     }
     let context = mutation.context

@@ -83,6 +83,7 @@ enum GitFocusedRepoMutation {
   case fileBatch(GitFocusedRepoFileBatchMutation)
   case bulk(GitFocusedRepoBulkMutation)
   case commit(GitFocusedRepoCommitMutation)
+  case revert(GitFocusedRepoRevertMutation)
 
   var actionID: ActionID {
     switch self {
@@ -92,6 +93,7 @@ enum GitFocusedRepoMutation {
       mutation.operation == .stage ? "git.stage_folder" : "git.unstage_folder"
     case .bulk(let mutation):
       mutation.operation == .stage ? "git.stage_all" : "git.unstage_all"
+    case .revert(let mutation): mutation.files.count == 1 ? "git.revert_file" : "git.revert_all"
     case .commit:
       "git.commit"
     }
@@ -102,6 +104,7 @@ enum GitFocusedRepoMutation {
     case .file(let mutation): mutation.operationID
     case .fileBatch(let mutation): mutation.operationID
     case .bulk(let mutation): mutation.operationID
+    case .revert(let mutation): mutation.operationID
     case .commit(let mutation): mutation.operationID
     }
   }
@@ -111,6 +114,7 @@ enum GitFocusedRepoMutation {
     case .file(let mutation): mutation.operation == .stage ? .stage : .unstage
     case .fileBatch(let mutation): mutation.operation == .stage ? .stage : .unstage
     case .bulk(let mutation): mutation.operation == .stage ? .stage : .unstage
+    case .revert: .discard
     case .commit: .commit
     }
   }
@@ -120,6 +124,7 @@ enum GitFocusedRepoMutation {
     case .file(let mutation): mutation.context
     case .fileBatch(let mutation): mutation.context
     case .bulk(let mutation): mutation.context
+    case .revert(let mutation): mutation.context
     case .commit(let mutation): mutation.context
     }
   }
@@ -128,6 +133,7 @@ enum GitFocusedRepoMutation {
     switch self {
     case .file(let mutation): mutation.row.path
     case .fileBatch(let mutation): mutation.folderPath
+    case .revert(let mutation): mutation.files.count == 1 ? mutation.files.first?.path : nil
     case .bulk, .commit: nil
     }
   }
@@ -140,6 +146,7 @@ enum GitFocusedRepoMutation {
       "\(mutation.operation == .stage ? "Stage folder" : "Unstage folder") failed. Retry after refreshing Git status."
     case .bulk(let mutation):
       "\(mutation.operation == .stage ? "Stage all" : "Unstage all") failed. Refresh Git status and retry."
+    case .revert: "Revert failed. Refresh Git status before retrying."
     case .commit:
       "Commit failed. Fix the reported issue and retry."
     }
@@ -151,7 +158,7 @@ enum GitFocusedRepoMutation {
 
   var requiresFullContextIdentity: Bool {
     switch self {
-    case .file, .fileBatch, .bulk:
+    case .file, .fileBatch, .bulk, .revert:
       true
     case .commit:
       false
@@ -160,7 +167,7 @@ enum GitFocusedRepoMutation {
 
   var requiresPreExecutionContextCheck: Bool {
     switch self {
-    case .file, .fileBatch: true
+    case .file, .fileBatch, .revert: true
     case .bulk, .commit: false
     }
   }
@@ -402,6 +409,21 @@ final class GitFocusedRepoMutationCoordinator {
     return .started(.bulk(mutation))
   }
 
+  func prepareRevert(context: GitFocusedRepoContext?, files: [GitChangedFile]) -> GitFocusedRepoMutationPreparation {
+    guard let context, let current = context.snapshot?.workingTree.changedFiles,
+      !files.isEmpty, files.allSatisfy({ $0.canDiscardChanges && $0.hasUnstagedChanges && current.contains($0) }) else {
+      return .refused(staleFileSelection())
+    }
+    guard pendingRows.isEmpty, pendingCommit == nil, pendingBulk == nil, pendingStashOperationID == nil else {
+      return .refused(rowMutationAlreadyPending())
+    }
+    let operationID = GitOperationID(UUID().uuidString)
+    pendingBulk = GitFocusedRepoPendingBulkOperation(operationID: operationID,
+      contextGeneration: context.contextGeneration)
+    return .started(.revert(GitFocusedRepoRevertMutation(context: context, files: files,
+      operationID: operationID, requestID: GitRequestID(operationID.rawValue))))
+  }
+
   func prepareCommit(
     context: GitFocusedRepoContext?,
     message: String,
@@ -440,6 +462,8 @@ final class GitFocusedRepoMutationCoordinator {
       if let bundle { return .succeeded(try await bundle.execute(mutation)) }
       let completion: GitOperationCompletion
       switch mutation {
+      case .revert:
+        throw CancellationError()
       case .file(let mutation):
         completion = try await fileAdapter(for: mutation.operation)(
           GitFocusedRepoRuntimeFileMutationRequest(
@@ -484,6 +508,9 @@ final class GitFocusedRepoMutationCoordinator {
 
   func finish(_ mutation: GitFocusedRepoMutation) {
     switch mutation {
+    case .revert(let mutation):
+      guard pendingBulk?.operationID == mutation.operationID else { return }
+      pendingBulk = nil
     case .file(let mutation):
       guard
         let pending = pendingRows[mutation.row.path],
@@ -615,6 +642,7 @@ final class GitFocusedRepoMutationCoordinator {
       case .file(let mutation): mutation.operation == .stage ? .stage : .unstage
       case .fileBatch(let mutation): mutation.operation == .stage ? .stage : .unstage
       case .bulk(let mutation): mutation.operation == .stage ? .stage : .unstage
+      case .revert: .discard
       case .commit: .commit
       }
     return GitContractError(
@@ -763,7 +791,7 @@ extension GitFocusedRepoRuntimeModel {
     )
   }
 
-  private func startMutation(
+  func startMutation(
     _ preparation: GitFocusedRepoMutationPreparation
   ) -> GitActionResult {
     switch preparation {

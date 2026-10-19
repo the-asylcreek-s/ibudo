@@ -29,6 +29,8 @@ public struct GitSidebarDiffProvider: Sendable {
 
   public var commentSession: @MainActor @Sendable (GitFocusedRepoContext, DiffFile, Int) -> GitSidebarCommentSession? = { _, _, _ in nil }
 
+  public var revert: (@MainActor @Sendable (GitFocusedRepoContext, [GitChangedFile]) -> String?)?
+
   public var performFileAction: @MainActor @Sendable (GitFocusedRepoContext, String, GitSidebarFileAction) -> String?
 
   public init(

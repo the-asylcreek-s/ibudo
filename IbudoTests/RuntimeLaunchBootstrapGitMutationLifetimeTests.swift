@@ -11,6 +11,32 @@ import os
 
 @MainActor
 extension RuntimeLaunchBootstrapGitContextTests {
+  func testRevertCapturedSelectionRefusesRetargetAndBusyState() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let file = repo.appendingPathComponent("keep.txt")
+    try "keep\n".write(to: file, atomically: true, encoding: .utf8)
+    let runtime = try makeRuntime(defaultTerminalCWD: repo.path)
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let model = try focusedGitModel(in: runtime)
+    let context = try resolvedContext(in: runtime)
+    let files = try XCTUnwrap(context.snapshot?.workingTree.changedFiles)
+    XCTAssertFalse(files.isEmpty)
+    guard case .started(let mutation) = model.mutationCoordinator.prepareRevert(context: context, files: files) else {
+      return XCTFail("Revert should prepare the captured unstaged selection")
+    }
+    XCTAssertTrue(model.isBulkOperationPending)
+    guard case .refused = model.mutationCoordinator.prepareBulk(context: context, operation: .stage) else {
+      return XCTFail("Staging must not overlap Revert")
+    }
+    model.mutationCoordinator.finish(mutation)
+    XCTAssertFalse(model.isBulkOperationPending)
+    let provider = runtime.gitFocusedRepoRuntimeStore.sidebarDiffProvider
+    model.markUnavailable(.noTerminalContext, workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID)
+    XCTAssertNotNil(provider.revert?(context, files))
+    XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "keep\n")
+  }
+
   func testCommitCompletionPreservesDraftEditedWhilePending() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
