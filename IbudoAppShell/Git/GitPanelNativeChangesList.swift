@@ -193,8 +193,12 @@ struct GitPanelNativeChangesList: View {
             if let request = model.request(for: row, actionID: "git.open_changes") { _ = dispatch(request) }
           }.buttonStyle(.plain).padding(.bottom, 12)
         } else if let hunks = file.hunks, !hunks.isEmpty {
-          GitSidebarCommentedDiff(file: file, width: width, comments: sourceComments,
-            session: context.flatMap { provider.commentSession($0, file) })
+          if let context {
+            GitSidebarExpandableDiff(file: file, width: width, comments: sourceComments,
+              context: context, provider: provider)
+          } else {
+            GitSidebarDiffText(hunks: hunks).frame(width: width)
+          }
         } else {
           diffMessage("This file has metadata changes without text changes.")
         }

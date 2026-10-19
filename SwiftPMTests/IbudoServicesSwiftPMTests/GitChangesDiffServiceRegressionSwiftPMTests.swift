@@ -394,6 +394,41 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
     }
   }
 
+  @Test
+  func sidebarExpandedContextUsesTheCorrectLaneAndChangesPaneCanReloadIt() async throws {
+    let repo = try RegressionGitRepository()
+    defer { try? repo.remove() }
+    let path = "context[1].txt"
+    var lines = (1...140).map { "line \($0)" }
+    try repo.write(path, Data((lines.joined(separator: "\n") + "\n").utf8))
+    try repo.git(["add", "."])
+    try repo.git(["commit", "-m", "Context fixture"])
+    lines[39] = "staged forty"
+    try repo.write(path, Data((lines.joined(separator: "\n") + "\n").utf8))
+    try repo.git(["add", "."])
+    lines[99] = "working hundred"
+    try repo.write(path, Data(lines.joined(separator: "\n").utf8))
+    let status = GitWorkingTreeSnapshot(changedFiles: [
+      GitChangedFile(path: path, status: .modified, stagedState: .modified,
+        unstagedState: .modified, bucket: .partiallyStaged)
+    ])
+    let relative = try #require(RepositoryRelativePath(rawValue: path))
+    for mode in [GitChangesDiffSourceMode.staged, .workingTree] {
+      var request = request(repo: repo, mode: mode, status: status)
+      let compact = try await service.acquireSidebarFile(request, path: relative)
+      let expanded = try await service.acquireSidebarFile(request, path: relative, contextLines: 23)
+      #expect(expanded.hunks!.flatMap(\.lines).count > compact.hunks!.flatMap(\.lines).count)
+      #expect(expanded.stats == compact.stats)
+      let contents = expanded.hunks!.flatMap(\.lines).map(\.content)
+      #expect(contents.contains(mode == .staged ? "staged forty" : "working hundred"))
+      if mode == .staged { #expect(!contents.contains("working hundred")) }
+      request.contextLines = 23
+      let reopened = try await service.acquireFile(request, path: relative)
+      #expect(reopened.hunks!.flatMap(\.lines).map(\.content) == contents)
+      #expect(reopened.lane == expanded.lane)
+    }
+  }
+
   private var service: GitChangesDiffService {
     GitChangesDiffService(renderPolicy: Self.policy)
   }

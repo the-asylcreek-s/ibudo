@@ -11,8 +11,9 @@ public struct GitSidebarCommentSource: Equatable {
   public let context: ChangesPaneContext
   public let document: DiffDocument
   public let remoteTarget: TerminalContextTarget?
+  public let contextLines: Int
 
-  public init(context: GitFocusedRepoContext, file: DiffFile, remoteTarget: TerminalContextTarget?) {
+  public init(context: GitFocusedRepoContext, file: DiffFile, remoteTarget: TerminalContextTarget?, contextLines: Int = 3) {
     let mode: ChangesPaneDiffMode = file.lane == .staged ? .staged : .workingTree
     self.context = ChangesPaneContext(repoRoot: context.repoRoot, repositoryID: context.repositoryID,
       sourceWorkspaceID: context.workspaceID, sourceWorkspaceTabID: context.workspaceTabID,
@@ -23,6 +24,7 @@ public struct GitSidebarCommentSource: Equatable {
       renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0),
       capabilities: DiffRendererCapabilities(commentChip: true))
     self.remoteTarget = remoteTarget
+    self.contextLines = contextLines
   }
 
   public func resolve(_ anchor: DiffSelectionAnchor) -> ComposerDiffSelection? {
@@ -41,7 +43,7 @@ public struct GitSidebarCommentSource: Equatable {
       location: selection.location, lineRange: selection.lineRange, selectedText: selection.selectedText,
       commentText: text, diffSide: selection.side,
       diffProvenance: ComposerDiffProvenance(sourceKey: document.sourceKey, anchor: anchor,
-        selectedTextDigest: selection.selectedTextDigest, lane: document.files.first?.lane, changesContext: context),
+        selectedTextDigest: selection.selectedTextDigest, lane: document.files.first?.lane, changesContext: context, contextLines: contextLines),
       remoteTarget: remoteTarget)
   }
 }
@@ -68,6 +70,11 @@ struct GitSidebarCommentedDiff: View {
   let width: CGFloat
   let comments: [ComposerSourceComment]
   let session: GitSidebarCommentSession?
+  var displayedHunks: [DiffHunk]?
+  var selectionGroup: GitSidebarGutterSelection?
+  var prepareSelection: (@MainActor (GitSidebarCommentSelection) async -> (GitSidebarCommentSession, GitSidebarCommentSelection)?)?
+  @State private var preparedSession: GitSidebarCommentSession?
+  @State private var selectionTask: Task<Void, Never>?
   @State private var selection: GitSidebarCommentSelection?
   @State private var focusRequest = 0
 
@@ -77,22 +84,47 @@ struct GitSidebarCommentedDiff: View {
   }
 
   var body: some View {
-    GitSidebarDiffText(hunks: file.hunks ?? [], fileID: file.fileID,
+    GitSidebarDiffText(hunks: displayedHunks ?? file.hunks ?? [], fileID: file.fileID,
       comments: projections, allowsComments: session != nil, commentContext: session?.source.context,
       pendingSelection: selection?.opensExisting == false ? selection?.anchor : nil, focusRequest: focusRequest,
-      onComment: { if session?.source.resolve($0.anchor) != nil { selection = $0 } })
+      selectionGroup: selectionGroup, selectionFile: file, onComment: receiveSelection)
       .frame(width: width)
       .popover(isPresented: Binding(get: { selection != nil }, set: { if !$0 { selection = nil } }),
         attachmentAnchor: .rect(.rect(selection?.rect ?? .zero)), arrowEdge: .trailing) {
-        if let session, let selection, let resolved = session.source.resolve(selection.anchor) {
+        if let session = preparedSession ?? session, let selection, let resolved = session.source.resolve(selection.anchor) {
           editor(session: session, selection: selection, resolved: resolved)
             .frame(width: 340)
             .fixedSize(horizontal: false, vertical: true)
         }
       }
-      .onChange(of: file) { selection = nil }
-      .onChange(of: session?.source.context) { selection = nil }
-      .onChange(of: session?.source.remoteTarget) { selection = nil }
+      .onChange(of: file) { resetSelection() }
+      .onChange(of: session?.source.context) { resetSelection() }
+      .onChange(of: session?.source.remoteTarget) { resetSelection() }
+      .onChange(of: selection) { if selection == nil { selectionGroup?.clear() } }
+      .onDisappear { resetSelection() }
+  }
+
+  private func receiveSelection(_ candidate: GitSidebarCommentSelection) {
+    selectionTask?.cancel()
+    preparedSession = nil
+    if let prepareSelection {
+      selectionTask = Task { @MainActor in
+        let result = await prepareSelection(candidate)
+        guard !Task.isCancelled else { return }
+        if let (session, selection) = result {
+          preparedSession = session
+          self.selection = selection
+        } else { selectionGroup?.clear() }
+      }
+    } else if session?.source.resolve(candidate.anchor) != nil { selection = candidate }
+  }
+
+  private func resetSelection() {
+    selectionTask?.cancel()
+    selectionTask = nil
+    preparedSession = nil
+    selection = nil
+    selectionGroup?.clear()
   }
 
   private func editor(session: GitSidebarCommentSession, selection: GitSidebarCommentSelection,
@@ -100,7 +132,7 @@ struct GitSidebarCommentedDiff: View {
     let comments = self.comments.filter { comment in
       guard let projection = session.source.project(comment) else { return false }
       if selection.opensExisting {
-        guard let line = file.hunks?.lazy.flatMap(\.lines).first(where: { $0.lineID == selection.anchor.start.lineID }),
+        guard let line = session.source.document.files.first?.hunks?.lazy.flatMap(\.lines).first(where: { $0.lineID == selection.anchor.start.lineID }),
           let number = projection.side == .old ? line.oldLineNumber : line.newLineNumber else { return false }
         return projection.startLine <= number && projection.endLine >= number
       }

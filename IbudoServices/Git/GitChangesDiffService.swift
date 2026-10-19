@@ -150,7 +150,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
   }
 
   public func acquireSidebarFile(
-    _ request: GitChangesDiffRequest, path: RepositoryRelativePath
+    _ request: GitChangesDiffRequest, path: RepositoryRelativePath, contextLines: Int = 3
   ) async throws -> DiffFile {
     try validate(request.repositoryID)
     guard let status = request.workingTree.changedFiles.first(where: { $0.path == path.rawValue && shouldInclude($0, mode: request.sourceMode) })
@@ -164,7 +164,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
     } else {
       let base = lane == .staged ? try await resolveStagedBase(request) : nil
       let paths = [status.oldPath, status.path].compactMap { $0 }.map { ":(literal)" + $0 }
-      let args = arguments(for: lane, stagedBase: base, paths: paths)
+      let args = arguments(for: lane, stagedBase: base, paths: paths, contextLines: contextLines)
       let result = try await runSidebarRead(args, request: request, limit: 2 * 1_024 * 1_024)
       if result.stdoutTruncated || sidebarPatchExceedsLineLimit(result.stdout) {
         loaded = fallbackFile(status: status, lane: lane, generation: request.generation,
@@ -180,7 +180,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
     let stable = stableFileIdentity(loaded)
     return DiffFile(fileID: "sidebar:" + path.rawValue, displayPath: loaded.displayPath,
       oldDisplayPath: loaded.oldDisplayPath, status: loaded.status, stats: loaded.stats,
-      language: nil, isBinary: loaded.isBinary, isGenerated: loaded.isGenerated,
+      language: loaded.language, isBinary: loaded.isBinary, isGenerated: loaded.isGenerated,
       sizeClass: loaded.sizeClass, sizeReasons: loaded.sizeReasons,
       hunks: stable.hunks, fallback: loaded.fallback, lane: lane)
   }
@@ -221,6 +221,9 @@ public final class GitChangesDiffService: @unchecked Sendable {
     path: RepositoryRelativePath
   ) async throws -> DiffFile {
     try validate(request.repositoryID)
+    if request.contextLines > 3 {
+      return stableFileIdentity(try await acquireSidebarFile(request, path: path, contextLines: request.contextLines))
+    }
     guard
       let status = request.workingTree.changedFiles.first(where: { changedFile in
         shouldInclude(changedFile, mode: request.sourceMode)
@@ -298,7 +301,8 @@ public final class GitChangesDiffService: @unchecked Sendable {
   private func arguments(
     for lane: DiffLaneIdentity,
     stagedBase: String?,
-    paths: [String] = []
+    paths: [String] = [],
+    contextLines: Int = 3
   ) -> [String] {
     var arguments = [
       "diff",
@@ -308,7 +312,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
       "--full-index",
       "--find-renames",
       "--find-copies-harder",
-      "--unified=3",
+      "--unified=\(min(10_000, max(3, contextLines)))",
       "--src-prefix=a/",
       "--dst-prefix=b/",
     ]

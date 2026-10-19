@@ -6,6 +6,62 @@ import XCTest
 
 @MainActor
 final class GitSidebarCommentTests: XCTestCase {
+  func testGutterDragCrossesHunkViewsInBothDirectionsAndSkipsGapControls() throws {
+    let ranges = [1...2, 8...9]
+    let hunks = ranges.map { range in
+      DiffHunk(hunkID: "h\(range.lowerBound)", header: "@@ metadata @@",
+        oldRange: DiffRange(start: range.lowerBound, count: range.count),
+        newRange: DiffRange(start: range.lowerBound, count: range.count), lines: range.map {
+          DiffLine(lineID: "l\($0)", kind: .context, oldLineNumber: $0, newLineNumber: $0, content: "line \($0)")
+        })
+    }
+    let file = DiffFile(fileID: "f", displayPath: "f.swift", oldDisplayPath: nil, status: .modified,
+      stats: DiffStats(additions: 1, deletions: 1), language: nil, isBinary: false, isGenerated: false,
+      sizeClass: .renderable, sizeReasons: [], hunks: hunks, fallback: nil, lane: .unstaged)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 400),
+      styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let group = GitSidebarGutterSelection()
+    var selected: GitSidebarCommentSelection?
+    let views = hunks.enumerated().map { index, hunk in
+      let view = GitSidebarDiffTextView()
+      view.configureComments(fileID: "f", comments: [], allowsComments: true) { selected = $0 }
+      view.update(hunks: [hunk])
+      view.setFrameSize(view.size(for: 500))
+      view.setFrameOrigin(NSPoint(x: 0, y: index == 0 ? 200 : 0))
+      window.contentView?.addSubview(view)
+      view.selectionGroup = group
+      group.register(view, file: file, context: nil)
+      return view
+    }
+    for reverse in [false, true] {
+      let origin = views[reverse ? 1 : 0]
+      let destination = views[reverse ? 0 : 1]
+      let first = try point(reverse ? "line 8" : "line 2", in: origin)
+      let last = try point(reverse ? "line 2" : "line 8", in: destination)
+      origin.beginComment(at: first)
+      group.drag(to: NSPoint(x: 21, y: 100))
+      XCTAssertTrue(group.isDragging, "The hidden-section row must not end the drag")
+      let end = destination.convert(last, to: nil)
+      group.drag(to: end)
+      XCTAssertEqual(views[0].groupSelection?.range, 2...8)
+      XCTAssertEqual(views[1].groupSelection?.range, 2...8)
+      origin.finishComment(at: origin.convert(end, from: nil))
+      XCTAssertEqual(selected?.anchor.start.lineID, "l2")
+      XCTAssertEqual(selected?.anchor.end.lineID, "l8")
+      XCTAssertFalse(group.isDragging)
+      group.clear()
+      XCTAssertNil(views[0].groupSelection)
+    }
+    selected = nil
+    views[0].beginComment(at: try point("line 2", in: views[0]))
+    group.register(views[0], file: file, context: ChangesPaneContext(repoRoot: "/other",
+      sourceWorkspaceID: "w", sourceWorkspaceTabID: "t", sourcePaneContentID: "p"))
+    views[0].finishComment(at: views[0].convert(views[1].convert(try point("line 8", in: views[1]), to: nil), from: nil))
+    XCTAssertNil(selected, "A changed source must cancel an in-flight cross-hunk gesture")
+  }
+
   func testOpenTextContextMenuCannotCommentAfterContentChanges() throws {
     let file = file()
     let view = GitSidebarDiffTextView()
@@ -45,7 +101,7 @@ final class GitSidebarCommentTests: XCTestCase {
     XCTAssertEqual(selection.side, .new)
   }
 
-  func testDeletedLineUsesOldSideAndMixedSideOrHunkHeaderCannotBecomeAComment() throws {
+  func testDeletedLineUsesOldSideAndMixedSideCannotBecomeAComment() throws {
     let file = file()
     let view = GitSidebarDiffTextView()
     var selected: GitSidebarCommentSelection?
@@ -69,10 +125,7 @@ final class GitSidebarCommentTests: XCTestCase {
     view.beginComment(at: old)
     view.finishComment(at: try point("new value", in: view))
     XCTAssertNil(selected)
-    let header = try point("@@", in: view)
-    view.beginComment(at: header)
-    view.finishComment(at: header)
-    XCTAssertNil(selected)
+    XCTAssertFalse(view.string.contains("@@"), "Hunk metadata must not appear in native content")
   }
 
   func testMarkerReopensMatchingSideAndChangedContentDoesNotProject() throws {

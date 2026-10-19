@@ -36,10 +36,13 @@ extension ChangesPaneRuntimeModel {
       let path = captured.selectedFile
     else { return }
     activateFile(path, commentID: comment.id)
+    if (comment.diffProvenance?.contextLines ?? 3) > 3, let relativePath = RepositoryRelativePath(rawValue: path) {
+      _ = requestFileDiff(relativePath, revealContext: true)
+    }
   }
 
   func restorePendingCommentReveal() async {
-    guard !isClosed, commentRevealActivationCompleted, commentDependencies.commentSourceIsCurrent(),
+    guard !isClosed, !isApplyingAutomaticRefresh, commentRevealActivationCompleted, commentDependencies.commentSourceIsCurrent(),
       let id = pendingCommentReveal, presentationState == .ready,
       let comment = commentOwner()?.comments.first(where: { $0.id == id }),
       let document = lastSafeDocument,

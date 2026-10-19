@@ -10,6 +10,8 @@ struct GitSidebarDiffText: NSViewRepresentable {
   var commentContext: ChangesPaneContext?
   var pendingSelection: DiffSelectionAnchor?
   var focusRequest = 0
+  var selectionGroup: GitSidebarGutterSelection?
+  var selectionFile: DiffFile?
   var onComment: (GitSidebarCommentSelection) -> Void = { _ in }
 
   func makeNSView(context: Context) -> GitSidebarDiffTextView {
@@ -18,6 +20,8 @@ struct GitSidebarDiffText: NSViewRepresentable {
 
   func updateNSView(_ view: GitSidebarDiffTextView, context: Context) {
     view.configureComments(fileID: fileID, comments: comments, allowsComments: allowsComments, context: commentContext, onComment: onComment)
+    view.selectionGroup = selectionGroup
+    if let selectionFile { selectionGroup?.register(view, file: selectionFile, context: commentContext) }
     view.update(hunks: hunks)
     view.updateCommentPresentation(pendingSelection: pendingSelection, focusRequest: focusRequest)
   }
@@ -53,6 +57,10 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
   private var menuSelection: GitSidebarCommentSelection?
   private var pendingSelection: DiffSelectionAnchor?
   private var focusRequest = 0
+  weak var selectionGroup: GitSidebarGutterSelection?
+  var groupSelection: (side: DiffLineSide, range: ClosedRange<Int>)? {
+    didSet { setNeedsDisplay(visibleRect, avoidAdditionalLayout: true) }
+  }
   private let gutterWidth: CGFloat = 70
   private let markerRegion = 0..<12
   private let addRegion = 12..<30
@@ -105,18 +113,12 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
       .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
       .foregroundColor: color, .paragraphStyle: paragraph
     ]
-    func append(_ value: String, number: Int?, kind: DiffLineKind?, line: DiffLine? = nil, header: Bool = false) {
-      var attributes = codeAttributes
-      if header {
-        attributes[.font] = NSFont.monospacedSystemFont(ofSize: 10, weight: .regular)
-        attributes[.foregroundColor] = NSColor(AppChromeStyle.tertiaryText)
-      }
+    func append(_ value: String, number: Int?, kind: DiffLineKind?, line: DiffLine? = nil) {
       let range = NSRange(location: text.length, length: (value as NSString).length + 1)
       rows.append(Row(range: range, number: number, kind: kind, line: line))
-      text.append(NSAttributedString(string: value + "\n", attributes: attributes))
+      text.append(NSAttributedString(string: value + "\n", attributes: codeAttributes))
     }
     for hunk in next {
-      append(hunk.header, number: nil, kind: nil, header: true)
       for line in hunk.lines {
         let number = line.kind == .deletion ? line.oldLineNumber : line.newLineNumber ?? line.oldLineNumber
         append(line.content, number: number, kind: line.kind, line: line)
@@ -203,6 +205,11 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
 
   override func mouseDragged(with event: NSEvent) {
     guard commentStart != nil else { super.mouseDragged(with: event); return }
+    if selectionGroup?.isDragging == true {
+      enclosingScrollView?.autoscroll(with: event)
+      selectionGroup?.drag(to: event.locationInWindow)
+      return
+    }
     let point = convert(event.locationInWindow, from: nil)
     commentEnd = addRegion.contains(Int(point.x)) ? commentRow(at: point) : nil
     setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
@@ -221,6 +228,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     if addRegion.contains(Int(point.x)) {
       commentStart = row
       commentEnd = row
+      selectionGroup?.begin(in: self, at: point)
     } else if markerRegion.contains(Int(point.x)), !rowComments(rows[row]).isEmpty {
       commentStart = row
       activatesMarker = true
@@ -234,12 +242,26 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
       commentEnd = nil
       setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
     }
+    if selectionGroup?.isDragging == true {
+      selectionGroup?.finish(at: convert(point, to: nil))
+      return
+    }
     guard let start = commentStart, let end = commentRow(at: point),
       activatesMarker ? (markerRegion.contains(Int(point.x)) && start == end) : addRegion.contains(Int(point.x)),
       let selection = commentSelection(start: min(start, end), end: max(start, end),
         opensExisting: activatesMarker && start == end)
     else { return }
     onComment(selection)
+  }
+
+  func gutterLine(at point: NSPoint) -> DiffLine? {
+    guard allowsComments, addRegion.contains(Int(point.x)), let row = commentRow(at: point) else { return nil }
+    return rows[row].line
+  }
+
+  func emitGroupSelection(_ anchor: DiffSelectionAnchor, at point: NSPoint) {
+    onComment(GitSidebarCommentSelection(anchor: anchor,
+      rect: CGRect(x: 48, y: max(visibleRect.minY, min(point.y, visibleRect.maxY)), width: 1, height: 1)))
   }
 
   private func commentRow(at point: NSPoint) -> Int? {
@@ -355,7 +377,14 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
       let end = rows.firstIndex(where: { $0.line?.lineID == pendingSelection.end.lineID }) {
       pendingRows = min(start, end)...max(start, end)
     } else { pendingRows = nil }
-    if let pendingRows {
+    if let groupSelection {
+      drawMarker(geometries.compactMap { index, rect in
+        guard let line = rows[index].line,
+          let number = groupSelection.side == .old ? line.oldLineNumber : line.newLineNumber,
+          groupSelection.range.contains(number) else { return nil }
+        return rect
+      }, singleLine: groupSelection.range.count == 1)
+    } else if let pendingRows {
       drawMarker(geometries.compactMap { pendingRows.contains($0.key) ? $0.value : nil },
         singleLine: pendingRows.lowerBound == pendingRows.upperBound)
     }

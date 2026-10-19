@@ -1,0 +1,167 @@
+import IbudoCore
+import SwiftUI
+
+struct GitSidebarExpandableDiff: View {
+  let file: DiffFile
+  let width: CGFloat
+  let comments: [ComposerSourceComment]
+  let context: GitFocusedRepoContext
+  let provider: GitSidebarDiffProvider
+  @State private var expansion: DiffContextExpansion?
+  @State private var task: Task<Void, Never>?
+  @State private var failure: String?
+  @State private var selectionGroup = GitSidebarGutterSelection()
+  @State private var commentFile: DiffFile?
+  @State private var commentContextLines = 3
+
+  private var presentation: DiffContextExpansion { expansion ?? DiffContextExpansion(file: file) }
+
+  var body: some View {
+    let presentation = presentation
+    let displayedFile = presentation.file
+    let hunks = displayedFile.hunks ?? []
+    let gaps = presentation.gaps
+    VStack(spacing: 0) {
+      ForEach(hunks.indices, id: \.self) { index in
+        if let gap = gaps.first(where: { $0.afterHunk == index }) { controls(gap) }
+        GitSidebarCommentedDiff(file: displayedFile, width: width, comments: comments,
+          session: provider.commentSession(context, commentFile ?? displayedFile, max(commentContextLines, presentation.contextLines)),
+          displayedHunks: [hunks[index]], selectionGroup: selectionGroup, prepareSelection: prepareSelection)
+      }
+      if let gap = gaps.first(where: { $0.afterHunk == nil }) { controls(gap) }
+      if let failure {
+        Text(failure).font(AppChromeStyle.bodyFont(size: 11))
+          .foregroundStyle(AppChromeStyle.secondaryText)
+          .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+      }
+    }
+    .onChange(of: file) { reset() }
+    .onChange(of: context.repositoryID) { reset() }
+    .onChange(of: context.sourcePaneContentID) { reset() }
+    .onChange(of: context.contextGeneration) { reset() }
+    .onDisappear { reset() }
+    .task(id: restorationSource) { await restoreCommentContext() }
+  }
+
+  private func controls(_ gap: DiffContextExpansion.Gap) -> some View {
+    HStack(spacing: 12) {
+      if gap.beforeHunk != nil {
+        Button { reveal(gap, direction: .below) } label: {
+          Label("Show \(min(gap.count ?? 20, 20)) below", systemImage: "arrow.down")
+        }.help("Reveal unchanged lines below the preceding change")
+      }
+      if gap.afterHunk != nil {
+        Button { reveal(gap, direction: .above) } label: {
+          Label("Show \(min(gap.count ?? 20, 20)) above", systemImage: "arrow.up")
+        }.help("Reveal unchanged lines above the following change")
+      }
+      Spacer(minLength: 0)
+      if let count = gap.count, count > 20, count <= 1_000 {
+        Button("Show all \(count)") { reveal(gap, direction: .all) }
+      }
+    }
+    .buttonStyle(.plain)
+    .font(AppChromeStyle.bodyFont(size: 10))
+    .foregroundStyle(IbudoTheme.accent)
+    .padding(.leading, 8).padding(.trailing, 12).padding(.vertical, 8)
+    .background(IbudoTheme.backgroundSurface)
+    .padding(.leading, 70)
+    .disabled(task != nil || provider.contextFile == nil)
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel(gap.count.map { "\($0) hidden unchanged lines" } ?? "Unchanged lines below")
+  }
+
+  private var restorationSource: GitSidebarCommentSource? {
+    guard let session = provider.commentSession(context, file, 3) else { return nil }
+    let count = comments.compactMap { comment -> Int? in
+      guard let provenance = comment.diffProvenance, let source = provenance.changesContext,
+        source.repositoryID == context.repositoryID, source.selectedFile == file.displayPath,
+        source.capturedSource.acquisitionIdentity == session.source.context.capturedSource.acquisitionIdentity,
+        comment.remoteTarget == session.source.remoteTarget else { return nil }
+      return provenance.contextLines
+    }.max() ?? 3
+    return provider.commentSession(context, file, count)?.source
+  }
+
+  private func restoreCommentContext() async {
+    guard let source = restorationSource, source.contextLines > 3,
+      commentFile == nil || commentContextLines < source.contextLines else { return }
+    do { _ = try await loadCommentContext(source.contextLines) }
+    catch { /* Existing comments remain in the composer when their source cannot be revalidated. */ }
+  }
+
+  private func loadCommentContext(_ count: Int) async throws -> DiffFile {
+    guard let load = provider.contextFile, let path = RepositoryRelativePath(rawValue: file.displayPath),
+      count <= 10_000 else { throw DiffContextExpansion.Failure.limit }
+    let fetched = try await load(context, path, file.lane ?? .unstaged, count)
+    try Task.checkCancellation()
+    try presentation.validate(fetched)
+    commentFile = fetched
+    commentContextLines = count
+    return fetched
+  }
+
+  private func prepareSelection(_ candidate: GitSidebarCommentSelection) async -> (GitSidebarCommentSession, GitSidebarCommentSelection)? {
+    let visible = presentation
+    let lines = visible.file.hunks?.flatMap(\.lines) ?? []
+    guard let first = lines.first(where: { $0.lineID == candidate.anchor.start.lineID }),
+      let last = lines.first(where: { $0.lineID == candidate.anchor.end.lineID }),
+      let start = candidate.anchor.start.side == .old ? first.oldLineNumber : first.newLineNumber,
+      let end = candidate.anchor.end.side == .old ? last.oldLineNumber : last.newLineNumber else { return nil }
+    do {
+      var source = commentFile.flatMap { (try? visible.validate($0)) != nil ? $0 : nil } ?? visible.file
+      var count = max(commentContextLines, visible.contextLines)
+      var anchor = try visible.remapSelection(candidate.anchor, to: source)
+      var session = provider.commentSession(context, source, count)
+      if session?.source.resolve(anchor) == nil {
+        count = max(count, end - start + 3)
+        source = try await loadCommentContext(count)
+        anchor = try visible.remapSelection(candidate.anchor, to: source)
+        session = provider.commentSession(context, source, count)
+      }
+      guard let session, session.source.resolve(anchor) != nil else { throw DiffContextExpansion.Failure.limit }
+      return (session, GitSidebarCommentSelection(anchor: anchor, rect: candidate.rect, opensExisting: candidate.opensExisting))
+    } catch {
+      guard !Task.isCancelled else { return nil }
+      failure = "Could not load the complete comment range. Refresh the diff and try again."
+      return nil
+    }
+  }
+
+  private func reveal(_ gap: DiffContextExpansion.Gap, direction: DiffContextExpansion.Direction) {
+    guard task == nil, let load = provider.contextFile,
+      let path = RepositoryRelativePath(rawValue: file.displayPath) else { return }
+    var next = presentation
+    let count = next.requestedContext(for: gap, direction: direction)
+    failure = nil
+    task = Task { @MainActor in
+      defer { if !Task.isCancelled { task = nil } }
+      do {
+        let fetched = try await load(context, path, file.lane ?? .unstaged, count)
+        try Task.checkCancellation()
+        try next.reveal(gap, direction: direction, from: fetched, contextLines: count)
+        expansion = next
+      } catch {
+        guard !Task.isCancelled else { return }
+        switch error {
+        case DiffContextExpansion.Failure.changed:
+          failure = "This file changed. Refresh the diff before revealing more lines."
+        case DiffContextExpansion.Failure.limit:
+          failure = "More context exceeds the sidebar preview limit. Open Preview from the file menu to read the file."
+        default:
+          failure = "Could not load more context. Try the expansion control again."
+        }
+      }
+    }
+  }
+
+  private func reset() {
+    task?.cancel()
+    task = nil
+    expansion = nil
+    failure = nil
+    commentFile = nil
+    commentContextLines = 3
+    selectionGroup.clear()
+  }
+}

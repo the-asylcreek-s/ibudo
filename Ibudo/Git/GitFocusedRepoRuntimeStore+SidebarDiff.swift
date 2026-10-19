@@ -25,7 +25,17 @@ extension GitFocusedRepoRuntimeStore {
         guard let self else { return "The repository context is unavailable." }
         return self.performSidebarFileAction(context, path: path, action: action)
       })
-    provider.commentSession = { [weak self] context, file in self?.sidebarCommentSession(context, file: file) }
+    provider.contextFile = { [weak self] context, path, mode, lines in
+      guard let self else { throw CancellationError() }
+      let bundle = try self.sidebarBundle(context)
+      let result = try await bundle.changesDiff.acquireSidebarFile(
+        self.sidebarRequest(context, mode: mode), path: path, contextLines: lines)
+      guard try self.sidebarBundle(context) === bundle else { throw CancellationError() }
+      return result
+    }
+    provider.commentSession = { [weak self] context, file, lines in
+      self?.sidebarCommentSession(context, file: file, contextLines: lines)
+    }
     return provider
   }
 
