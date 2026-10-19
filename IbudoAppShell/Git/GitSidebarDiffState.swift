@@ -72,6 +72,8 @@ final class GitSidebarDiffState {
   private var mostRecentPath: String?
   private var cachePaths: Set<String> = []
   private var statisticsRevision = UUID()
+  private var recentPaths: [String] = []
+  private let cacheLimit = 20
 
   func reload(context next: GitFocusedRepoContext?, provider: GitSidebarDiffProvider,
     selectedPath: String? = nil, mode: DiffLaneIdentity = .unstaged) async {
@@ -81,6 +83,10 @@ final class GitSidebarDiffState {
     let sameMode = self.mode == mode
     self.mode = mode
     if !sameOwner || !sameMode { stop() }
+    // A refresh supersedes pending reads but keeps completed previews visible.
+    epoch = UUID()
+    tasks.values.forEach { $0.cancel() }
+    tasks.removeAll()
     statisticsRevision = UUID()
     statisticsFailed = false
     context = next
@@ -97,7 +103,7 @@ final class GitSidebarDiffState {
     } else if paths.count > 20, expanded.count > 1 {
       expanded = mostRecentPath.map { expanded.contains($0) ? [$0] : [] } ?? []
     }
-    retainCache(paths.count > 20 ? Set([selectedPath ?? mostRecentPath].compactMap { $0 }).intersection(paths) : paths)
+    retainCache(paths)
     statistics = statistics.filter { paths.contains($0.key) }
     for path in expanded { load(path, provider: provider) }
     let revision = statisticsRevision
@@ -118,7 +124,6 @@ final class GitSidebarDiffState {
     } else {
       if fileCount > 20 {
         for other in expanded { collapse(other) }
-        retainCache([path])
       }
       expanded.insert(path)
       mostRecentPath = path
@@ -129,9 +134,6 @@ final class GitSidebarDiffState {
   func select(_ path: String, provider: GitSidebarDiffProvider) {
     guard context != nil else { return }
     for other in expanded where other != path { collapse(other) }
-    if (context?.snapshot?.workingTree.changedFiles.filter { Self.includes($0, mode: mode) }.count ?? 0) > 20 {
-      retainCache([path])
-    }
     guard !expanded.contains(path) else { return }
     expanded.insert(path)
     mostRecentPath = path
@@ -156,6 +158,7 @@ final class GitSidebarDiffState {
     epoch = UUID()
     statisticsRevision = UUID()
     cachePaths.removeAll()
+    recentPaths.removeAll()
     tasks.values.forEach { $0.cancel() }
     tasks.removeAll()
     files.removeAll()
@@ -166,6 +169,7 @@ final class GitSidebarDiffState {
 
   // Prepare data only, sequentially; text views are still created only on expansion.
   func prepare(paths: [String], provider: GitSidebarDiffProvider) async {
+    guard cachePaths.count <= cacheLimit else { return }
     let currentEpoch = epoch
     for path in paths where files[path] == nil && failures[path] == nil {
       guard !Task.isCancelled, epoch == currentEpoch else { return }
@@ -177,9 +181,21 @@ final class GitSidebarDiffState {
   private func retainCache(_ paths: Set<String>) {
     cachePaths = paths
     files = files.filter { paths.contains($0.key) }
+    recentPaths.removeAll { !paths.contains($0) }
     failures = failures.filter { paths.contains($0.key) }
     for path in tasks.keys where !paths.contains(path) {
       tasks.removeValue(forKey: path)?.cancel()
+    }
+  }
+
+  private func touchCachedFile(_ path: String) {
+    guard files[path] != nil else { return }
+    recentPaths.removeAll { $0 == path }
+    recentPaths.append(path)
+    while files.count > cacheLimit, let oldest = recentPaths.first(where: { !expanded.contains($0) }) {
+      recentPaths.removeAll { $0 == oldest }
+      files.removeValue(forKey: oldest)
+      failures.removeValue(forKey: oldest)
     }
   }
 
@@ -192,6 +208,7 @@ final class GitSidebarDiffState {
   private func load(_ path: String, provider: GitSidebarDiffProvider) {
     guard tasks[path] == nil, cachePaths.contains(path),
       let context, let relativePath = RepositoryRelativePath(rawValue: path) else { return }
+    touchCachedFile(path)
     let currentEpoch = epoch
     let mode = mode
     tasks[path] = Task { [weak self] in
@@ -199,6 +216,7 @@ final class GitSidebarDiffState {
         let file = try await provider.file(context, relativePath, mode)
         guard let self, !Task.isCancelled, self.epoch == currentEpoch, self.cachePaths.contains(path) else { return }
         self.files[path] = file
+        self.touchCachedFile(path)
         self.failures[path] = nil
         self.tasks[path] = nil
       } catch {

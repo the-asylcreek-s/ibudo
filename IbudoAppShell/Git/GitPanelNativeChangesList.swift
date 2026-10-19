@@ -13,14 +13,12 @@ struct GitPanelNativeChangesList: View {
   @State private var pendingScrollPath: String?
   @State private var collapsingPinnedHeader = false
   @State private var mode: DiffLaneIdentity = .unstaged
-  @State private var fileTreeOverride: Bool?
+  @State private var showsFileTree = false
 
   private struct LoadIdentity: Equatable {
     let revision: GitSidebarDiffRevision?
     let mode: DiffLaneIdentity
   }
-
-  private var showsFileTree: Bool { fileTreeOverride ?? (rows.count > 20) }
 
   private var rows: [GitPanelChangeRow] {
     let paths = Set(context?.snapshot?.workingTree.changedFiles.filter {
@@ -38,6 +36,7 @@ struct GitPanelNativeChangesList: View {
   var body: some View {
     VStack(spacing: 0) {
       toolbar
+      if rows.count > 20 { largeDiffToolbar }
       HSplitView {
         // Measure text at the allocated pane width, not HSplitView's speculative minimum width.
         GeometryReader { geometry in
@@ -58,9 +57,6 @@ struct GitPanelNativeChangesList: View {
       await preview.prepare(paths: displayedRows.map(\.path), provider: provider)
     }
     .onChange(of: displayedRows.map(\.path)) { selectDisplayedFile() }
-    .onChange(of: rows.count > 20) { _, large in
-      if large { fileTreeOverride = true }
-    }
     .onDisappear { preview.stop(); pendingScrollPath = nil }
   }
 
@@ -97,13 +93,49 @@ struct GitPanelNativeChangesList: View {
         collapsingPinnedHeader = true
         preview.toggleAll(paths: displayedRows.map(\.path), provider: provider)
       },
-      toggleFileTree: { fileTreeOverride = !showsFileTree },
+      toggleFileTree: { showsFileTree.toggle() },
       canStageOrUnstageAll: model.request(for: mode == .staged ? "git.unstage_all" : "git.stage_all") != nil,
       stageOrUnstageAll: {
         if let request = model.request(for: mode == .staged ? "git.unstage_all" : "git.stage_all") {
           _ = dispatch(request)
         }
       })
+  }
+
+  private var largeDiffToolbar: some View {
+    let files = rows
+    let index = files.firstIndex(where: { $0.path == model.selectedPath }) ?? 0
+    return HStack(spacing: 8) {
+      Image(systemName: "info.circle").foregroundStyle(IbudoTheme.accent)
+      Text("Diff too large, showing files one at a time")
+        .font(AppChromeStyle.bodyFont(size: 11))
+        .fixedSize(horizontal: false, vertical: true)
+      Spacer(minLength: 0)
+      Button {
+        guard index > 0 else { return }
+        selectFile(files[index - 1].path)
+      } label: {
+        Image(systemName: "chevron.left").frame(width: 26, height: 26)
+          .contentShape(Rectangle())
+      }
+      .disabled(index == 0)
+      .help("Previous file").accessibilityLabel("Previous file")
+      Button {
+        guard index + 1 < files.count else { return }
+        selectFile(files[index + 1].path)
+      } label: {
+        Image(systemName: "chevron.right").frame(width: 26, height: 26)
+          .contentShape(Rectangle())
+      }
+      .disabled(index + 1 >= files.count)
+      .help("Next file").accessibilityLabel("Next file")
+    }
+    .buttonStyle(.plain)
+    .foregroundStyle(AppChromeStyle.secondaryText)
+    .padding(.horizontal, 10).padding(.vertical, 6)
+    .background(AppChromeStyle.selectedTabFill)
+    .overlay(alignment: .bottom) { SeparatorLine(axis: .horizontal) }
+    .disabled(context == nil || model.isRetargeting)
   }
 
   private func diffList(width: CGFloat) -> some View {

@@ -214,20 +214,67 @@ final class GitSidebarDiffStateTests: XCTestCase {
     XCTAssertTrue(state.files.isEmpty)
   }
 
-  func testTwentyOneFilesEvictsAllButTheSelectedPreview() async {
+  func testLargeDiffLoadsOnlyVisitedFilesAndEvictsLeastRecentlyUsed() async {
     let state = GitSidebarDiffState()
+    var requests: [String] = []
     let original = file("original")
-    let provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in original })
-    let paths = (1...20).map { "file-\($0)" }
+    let provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, path, _ in
+      requests.append(path.rawValue)
+      return original
+    })
+    let paths = (1...21).map { "file-\($0)" }
     await state.reload(context: context(paths.map { GitChangedFile(path: $0) }), provider: provider)
     await state.prepare(paths: paths, provider: provider)
+    XCTAssertTrue(requests.isEmpty, "Large diffs must not preload unvisited files")
+    for path in paths.prefix(20) {
+      state.select(path, provider: provider)
+      for _ in 0..<100 where state.files[path] == nil { await Task.yield() }
+      XCTAssertNotNil(state.files[path])
+    }
+    XCTAssertEqual(requests, Array(paths.prefix(20)))
     XCTAssertEqual(state.files.count, 20)
-    await state.reload(context: context((paths + ["file-21"]).map { GitChangedFile(path: $0) }),
-      provider: provider, selectedPath: "file-2")
-    XCTAssertEqual(Set(state.files.keys), ["file-2"])
+    state.select("file-1", provider: provider)
+    XCTAssertNotNil(state.files["file-1"], "Revisiting must immediately expose the cached diff")
     state.select("file-21", provider: provider)
-    for _ in 0..<20 where state.files["file-21"] == nil { await Task.yield() }
-    XCTAssertEqual(Set(state.files.keys), ["file-21"])
+    for _ in 0..<100 where state.files["file-21"] == nil { await Task.yield() }
+    XCTAssertEqual(state.files.count, 20)
+    XCTAssertNotNil(state.files["file-1"], "The recently revisited file must survive eviction")
+    XCTAssertNil(state.files["file-2"], "Evict the least recently used completed preview")
+    XCTAssertEqual(state.expanded, ["file-21"])
+    state.stop()
+    XCTAssertTrue(state.files.isEmpty)
+  }
+
+  func testRevisitedLargeDiffShowsStaleContentUntilRevalidationCompletes() async {
+    let state = GitSidebarDiffState()
+    let original = file("original")
+    let immediate = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in original })
+    let context = context((1...21).map { GitChangedFile(path: "file-\($0)") })
+    await state.reload(context: context, provider: immediate, selectedPath: "file-1")
+    for _ in 0..<100 where state.files["file-1"] == nil { await Task.yield() }
+    state.select("file-2", provider: immediate)
+    for _ in 0..<100 where state.files["file-2"] == nil { await Task.yield() }
+    await state.reload(context: context, provider: immediate, selectedPath: "file-2")
+    XCTAssertEqual(state.files["file-1"], original, "Refreshing another file must preserve the cache")
+    let started = expectation(description: "revisited file revalidation")
+    var pending: CheckedContinuation<DiffFile, Never>?
+    let refreshing = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, path, _ in
+      XCTAssertEqual(path.rawValue, "file-1")
+      return await withCheckedContinuation { pending = $0; started.fulfill() }
+    })
+    state.select("file-1", provider: refreshing)
+    XCTAssertEqual(state.files["file-1"], original)
+    await fulfillment(of: [started], timeout: 2)
+    XCTAssertEqual(state.files["file-1"], original)
+    pending?.resume(returning: file("edited-while-away"))
+    for _ in 0..<100 where state.files["file-1"]?.fileID != "edited-while-away" { await Task.yield() }
+    XCTAssertEqual(state.files["file-1"]?.fileID, "edited-while-away")
+    state.select("file-2", provider: immediate)
+    state.select("file-1", provider: .unavailable)
+    for _ in 0..<100 where state.failures["file-1"] == nil { await Task.yield() }
+    XCTAssertNotNil(state.failures["file-1"])
+    XCTAssertEqual(state.files["file-1"]?.fileID, "edited-while-away", "Failed revalidation must retain the last good preview")
+    state.stop()
   }
 
   func testFailedRevalidationKeepsCachedContentAndRetryClearsFailure() async {
