@@ -233,6 +233,8 @@ final class GitSidebarDiffStateTests: XCTestCase {
     }
     XCTAssertEqual(requests, Array(paths.prefix(20)))
     XCTAssertEqual(state.files.count, 20)
+    let firstSyntax = state.syntaxState(for: "file-1")
+    let secondSyntax = state.syntaxState(for: "file-2")
     state.select("file-1", provider: provider)
     XCTAssertNotNil(state.files["file-1"], "Revisiting must immediately expose the cached diff")
     state.select("file-21", provider: provider)
@@ -241,6 +243,8 @@ final class GitSidebarDiffStateTests: XCTestCase {
     XCTAssertNotNil(state.files["file-1"], "The recently revisited file must survive eviction")
     XCTAssertNil(state.files["file-2"], "Evict the least recently used completed preview")
     XCTAssertEqual(state.expanded, ["file-21"])
+    XCTAssertTrue(state.syntaxState(for: "file-1") === firstSyntax)
+    XCTAssertFalse(state.syntaxState(for: "file-2") === secondSyntax, "Syntax entries must follow diff eviction")
     state.stop()
     XCTAssertTrue(state.files.isEmpty)
   }

@@ -13,7 +13,7 @@ struct GitSidebarExpandableDiff: View {
   @State private var selectionGroup = GitSidebarGutterSelection()
   @State private var commentFile: DiffFile?
   @State private var commentContextLines = 3
-  @State private var syntax = GitSidebarSyntaxState()
+  let syntax: GitSidebarSyntaxState
 
   private var presentation: DiffContextExpansion { expansion ?? DiffContextExpansion(file: file) }
 
@@ -41,7 +41,7 @@ struct GitSidebarExpandableDiff: View {
     .onChange(of: context.repositoryID) { reset() }
     .onChange(of: context.sourcePaneContentID) { reset() }
     .onChange(of: context.contextGeneration) { reset() }
-    .onDisappear { reset(); syntax.stop() }
+    .onDisappear { reset(); syntax.cancel() }
     .task(id: restorationSource) { await restoreCommentContext() }
     .task(id: GitSidebarSyntaxRequest(file: file, revision: GitSidebarDiffRevision(context))) {
       await syntax.load(file: file, context: context, provider: provider)

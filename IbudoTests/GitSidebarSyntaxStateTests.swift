@@ -92,6 +92,68 @@ final class GitSidebarSyntaxStateTests: XCTestCase {
     XCTAssertNil(state.highlights)
   }
 
+  func testReopeningUsesCachedColorsBeforeSourceRevalidation() async {
+    actor Counter {
+      var calls = 0
+      func record() { calls += 1 }
+    }
+    let counter = Counter()
+    let sidebar = GitSidebarDiffState()
+    let original = file()
+    var provider = GitSidebarDiffProvider.unavailable
+    provider.contextFile = { _, _, _, _ in original }
+    provider.syntaxHighlight = { text, _ in
+      await counter.record()
+      return text.isEmpty ? [] : [NativeSyntaxToken(offset: 0, length: 3, color: "#ff0000")]
+    }
+    let state = sidebar.syntaxState(for: original.displayPath)
+    await state.load(file: original, context: context(), provider: provider)
+    state.cancel()
+    let reopened = sidebar.syntaxState(for: original.displayPath)
+    XCTAssertTrue(reopened === state)
+    XCTAssertNotNil(reopened.highlights, "Colors must be available before the reopened view starts its task")
+    let started = expectation(description: "source revalidation")
+    var pending: CheckedContinuation<DiffFile, Error>?
+    provider.contextFile = { _, _, _, _ in
+      try await withCheckedThrowingContinuation { pending = $0; started.fulfill() }
+    }
+    let refresh = Task { await reopened.load(file: original, context: context(), provider: provider) }
+    await fulfillment(of: [started], timeout: 2)
+    XCTAssertNotNil(reopened.highlights)
+    pending?.resume(returning: original)
+    await refresh.value
+    let calls = await counter.calls
+    XCTAssertEqual(calls, 2, "Unchanged complete source must reuse both revisions without tokenization")
+    sidebar.stop()
+    XCTAssertNil(reopened.highlights)
+    XCTAssertFalse(sidebar.syntaxState(for: original.displayPath) === state)
+  }
+
+  func testFailedRevalidationRetainsColorsAndCancelRejectsLateResult() async {
+    let state = GitSidebarSyntaxState()
+    let original = file()
+    var provider = GitSidebarDiffProvider.unavailable
+    provider.contextFile = { _, _, _, _ in original }
+    provider.syntaxHighlight = { text, _ in
+      text.isEmpty ? [] : [NativeSyntaxToken(offset: 0, length: 3, color: "#ff0000")]
+    }
+    await state.load(file: original, context: context(), provider: provider)
+    provider.contextFile = { _, _, _, _ in throw CocoaError(.fileReadUnknown) }
+    await state.load(file: original, context: context(), provider: provider)
+    XCTAssertNotNil(state.highlights)
+    let started = expectation(description: "pending source")
+    var pending: CheckedContinuation<DiffFile, Never>?
+    provider.contextFile = { _, _, _, _ in
+      await withCheckedContinuation { pending = $0; started.fulfill() }
+    }
+    let refresh = Task { await state.load(file: original, context: context(), provider: provider) }
+    await fulfillment(of: [started], timeout: 2)
+    state.cancel()
+    pending?.resume(returning: file(content: "changed while closed"))
+    await refresh.value
+    XCTAssertNotNil(state.highlights, "Cancelled work must not invalidate a completed cache entry")
+  }
+
   private func file(content: String = "let value = 1") -> DiffFile {
     DiffFile(fileID: "f", displayPath: "file.swift", oldDisplayPath: nil, status: .added,
       stats: DiffStats(additions: 1, deletions: 0), language: "swift", isBinary: false, isGenerated: false,

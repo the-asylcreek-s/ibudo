@@ -74,6 +74,7 @@ final class GitSidebarDiffState {
   private var statisticsRevision = UUID()
   private var recentPaths: [String] = []
   private let cacheLimit = 20
+  @ObservationIgnored private var syntaxStates: [String: GitSidebarSyntaxState] = [:]
 
   func reload(context next: GitFocusedRepoContext?, provider: GitSidebarDiffProvider,
     selectedPath: String? = nil, mode: DiffLaneIdentity = .unstaged) async {
@@ -154,6 +155,13 @@ final class GitSidebarDiffState {
     }
   }
 
+  func syntaxState(for path: String) -> GitSidebarSyntaxState {
+    if let state = syntaxStates[path] { return state }
+    let state = GitSidebarSyntaxState()
+    syntaxStates[path] = state
+    return state
+  }
+
   func stop() {
     epoch = UUID()
     statisticsRevision = UUID()
@@ -162,6 +170,8 @@ final class GitSidebarDiffState {
     tasks.values.forEach { $0.cancel() }
     tasks.removeAll()
     files.removeAll()
+    syntaxStates.values.forEach { $0.stop() }
+    syntaxStates.removeAll()
     statistics.removeAll()
     failures.removeAll()
     statisticsFailed = false
@@ -182,6 +192,9 @@ final class GitSidebarDiffState {
     cachePaths = paths
     files = files.filter { paths.contains($0.key) }
     recentPaths.removeAll { !paths.contains($0) }
+    for path in syntaxStates.keys where !paths.contains(path) {
+      syntaxStates.removeValue(forKey: path)?.stop()
+    }
     failures = failures.filter { paths.contains($0.key) }
     for path in tasks.keys where !paths.contains(path) {
       tasks.removeValue(forKey: path)?.cancel()
@@ -195,6 +208,7 @@ final class GitSidebarDiffState {
     while files.count > cacheLimit, let oldest = recentPaths.first(where: { !expanded.contains($0) }) {
       recentPaths.removeAll { $0 == oldest }
       files.removeValue(forKey: oldest)
+      syntaxStates.removeValue(forKey: oldest)?.stop()
       failures.removeValue(forKey: oldest)
     }
   }

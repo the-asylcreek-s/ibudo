@@ -31,9 +31,13 @@ final class GitSidebarSyntaxState {
       // Fetch context without revealing it. Missing source prefixes must never be guessed by the tokenizer.
       let expanded = try await expand(context, path, file.lane ?? .unstaged, 10_000)
       try Task.checkCancellation()
+      guard generation == current else { return }
       let source = try DiffSyntaxSource(visible: file, expanded: expanded)
       let language = file.language ?? (file.displayPath as NSString).lastPathComponent
       if highlights != nil, highlightedSource == source, highlightedLanguage == language { return }
+      // Colors are reusable only while the complete source remains unchanged.
+      highlights = nil
+      highlightedSource = nil
       let old = try await highlight(source.oldText, language)
       try Task.checkCancellation()
       let new = try await highlight(source.newText, language)
@@ -44,12 +48,19 @@ final class GitSidebarSyntaxState {
       highlightedLanguage = language
     } catch {
       guard !Task.isCancelled, generation == current else { return }
-      highlights = nil
+      if error is DiffContextExpansion.Failure {
+        highlights = nil
+        highlightedSource = nil
+      }
     }
   }
 
-  func stop() {
+  func cancel() {
     generation = UUID()
+  }
+
+  func stop() {
+    cancel()
     highlights = nil
     request = nil
     highlightedSource = nil
