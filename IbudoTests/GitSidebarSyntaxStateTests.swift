@@ -6,15 +6,35 @@ import XCTest
 
 @MainActor
 final class GitSidebarSyntaxStateTests: XCTestCase {
+  func testSyntaxFailuresReportOnceAndCancellationStaysQuiet() async {
+    let state = GitSidebarSyntaxState()
+    let original = file()
+    var events: [GitSidebarDiagnostic] = []
+    var provider = GitSidebarDiffProvider.unavailable
+    provider.diagnose = { _, event in events.append(event) }
+    provider.contextFile = { _, _, _, _ in original }
+    provider.syntaxHighlight = { _, _ in throw CocoaError(.fileReadCorruptFile) }
+    await state.load(file: original, context: context(), provider: provider)
+    await state.load(file: original, context: context(), provider: provider)
+    XCTAssertEqual(events.map(\.outcome), [.failed, .failed])
+    XCTAssertEqual(events.map(\.needsAttention), [true, false])
+    provider.syntaxHighlight = { _, _ in throw CancellationError() }
+    await state.load(file: original, context: context(), provider: provider)
+    XCTAssertEqual(events.last?.outcome, .cancelled)
+    XCTAssertFalse(events.last!.needsAttention)
+  }
+
   func testUnchangedValidatedSourceReusesColorsButChangedSourceRecolors() async {
     actor Counter {
       var calls = 0
       func record() { calls += 1 }
     }
     let counter = Counter()
+    var diagnostics: [GitSidebarDiagnostic] = []
     let state = GitSidebarSyntaxState()
     let original = file()
     var provider = GitSidebarDiffProvider.unavailable
+    provider.diagnose = { _, event in diagnostics.append(event) }
     provider.contextFile = { _, _, _, _ in original }
     provider.syntaxHighlight = { text, _ in
       await counter.record()
@@ -23,6 +43,9 @@ final class GitSidebarSyntaxStateTests: XCTestCase {
     await state.load(file: original, context: context(), provider: provider)
     await state.load(file: original, context: context(), provider: provider)
     let unchangedCalls = await counter.calls
+    XCTAssertEqual(diagnostics.map(\.outcome), [.succeeded, .reused])
+    XCTAssertTrue(diagnostics.last?.cacheHit == true)
+    XCTAssertTrue(diagnostics.allSatisfy { $0.durationMilliseconds >= 0 })
     XCTAssertEqual(unchangedCalls, 2, "A refresh still validates source but need not tokenize it again")
     let changed = file(content: "let changed = 2")
     provider.contextFile = { _, _, _, _ in changed }

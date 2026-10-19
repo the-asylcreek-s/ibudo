@@ -9,9 +9,25 @@ extension GitFocusedRepoRuntimeStore {
     else { return nil }
     let source = GitSidebarCommentSource(context: context, file: file, remoteTarget: bundle.receipt?.terminalTarget, contextLines: contextLines)
     return GitSidebarCommentSession(source: source) { [weak self] mutation in
-      guard let self, (try? self.sidebarBundle(context)) === bundle,
+      guard let self else { return .stalePreview }
+      let operation: GitSidebarDiagnostic.Operation = switch mutation {
+      case .add: .commentAdd
+      case .update: .commentUpdate
+      case .remove: .commentRemove
+      }
+      var diagnostic = GitSidebarDiagnostic(operation, mode: file.lane ?? .unstaged, path: file.displayPath)
+      diagnostic.outcome = .failed
+      diagnostic.needsAttention = true
+      diagnostic.reason = "git_sidebar_comment_rejected"
+      defer { self.recordSidebarDiagnostic(context, diagnostic) }
+      guard (try? self.sidebarBundle(context)) === bundle,
         let owner = self.sidebarCommentOwner?(context)
-      else { return .stalePreview }
+      else {
+        diagnostic.outcome = .stale
+        diagnostic.needsAttention = false
+        diagnostic.reason = "git_sidebar_comment_stale"
+        return .stalePreview
+      }
       let updated: Bool
       switch mutation {
       case .add(let anchor, let text):
@@ -27,7 +43,11 @@ extension GitFocusedRepoRuntimeStore {
         else { return .commentNotFound }
         updated = owner.store.removeComposerSourceComment(id, for: owner.tabID) == .updated(owner.tabID)
       }
-      if updated { owner.didMutate() }
+      if updated {
+        owner.didMutate()
+        diagnostic.outcome = .succeeded
+        diagnostic.reason = nil
+      }
       return updated ? .updated : .commentNotFound
     }
   }

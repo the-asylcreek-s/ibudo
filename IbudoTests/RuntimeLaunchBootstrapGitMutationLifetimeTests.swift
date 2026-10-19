@@ -1,6 +1,7 @@
 import Foundation
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoServices
 import Observation
@@ -11,6 +12,77 @@ import os
 
 @MainActor
 extension RuntimeLaunchBootstrapGitContextTests {
+  func testSidebarDiagnosticsProjectContextAndSuppressStaleActivity() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let runtime = try makeRuntime(defaultTerminalCWD: repo.path)
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let original = runtime.gitFocusedRepoRuntimeStore
+    let context = try resolvedContext(in: runtime)
+    let model = try focusedGitModel(in: runtime)
+    var activity: [ActivityEventDraft] = []
+    let lines = OSAllocatedUnfairLock(initialState: [String]())
+    let store = GitFocusedRepoRuntimeStore(resolver: original.resolver, cacheLookup: original.cacheLookup,
+      refresher: original.refresher, stageFile: original.stageFile, unstageFile: original.unstageFile,
+      stageFiles: original.stageFiles, unstageFiles: original.unstageFiles,
+      stageAll: original.stageAll, unstageAll: original.unstageAll, commit: original.commit,
+      traceRecorder: RuntimeTraceRecorder(lineSink: { line in lines.withLock { $0.append(line) } }),
+      recordActivity: { activity.append($0) })
+    store.models[context.workspaceTabID] = model
+    var event = GitSidebarDiagnostic(.load, mode: .unstaged, path: "private-file.swift")
+    event.outcome = .failed
+    event.needsAttention = true
+    event.retainedStaleData = true
+    store.recordSidebarDiagnostic(context, event)
+    XCTAssertEqual(activity.count, 1)
+    XCTAssertEqual(activity.first?.eventType, "git.sidebar.load.failed")
+    XCTAssertFalse(String(describing: activity).contains("private-file.swift"))
+    for outcome in [GitSidebarDiagnostic.Outcome.cancelled, .stale, .fallback, .succeeded] {
+      event.outcome = outcome
+      store.recordSidebarDiagnostic(context, event)
+    }
+    XCTAssertEqual(activity.count, 1)
+    model.markUnavailable(.noTerminalContext, workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID)
+    event.outcome = .failed
+    store.recordSidebarDiagnostic(context, event)
+    XCTAssertEqual(activity.count, 1, "An obsolete repository must not create an Activity alert")
+    let profile = try SSHProfileEditableDraft(displayName: "Secret host", address: "secret.invalid", username: "secret-user")
+      .makeProfile(id: UUID(), createdAt: .distantPast, updatedAt: .distantPast)
+    let remote = GitRepositoryID(root: "/secret-root", endpoint: .ssh(try SSHPaneLaunchIdentity(profile: profile)))
+    let remoteContext = GitFocusedRepoContext(workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID,
+      sourcePaneContentID: context.sourcePaneContentID, sourcePaneTitle: "secret-pane", sourcePaneIndex: 0,
+      localCWD: "/secret-root", cwdSource: context.cwdSource, repositoryID: remote, repoRoot: remote.root,
+      resolvedAt: Date(), requestID: context.requestID, contextGeneration: context.contextGeneration)
+    store.recordSidebarDiagnostic(remoteContext, event)
+    let trace = try XCTUnwrap(lines.withLock { $0.last })
+    XCTAssertTrue(trace.contains("git.sidebar.load.failed"))
+    XCTAssertTrue(trace.contains("stale_data.retained"))
+    XCTAssertFalse(trace.contains("private-file"))
+    XCTAssertFalse(trace.contains("secret"))
+  }
+
+  func testLocalRevertSuccessCreatesOneActivityEntry() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let runtime = try makeRuntime(defaultTerminalCWD: repo.path)
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let context = try resolvedContext(in: runtime)
+    var activity: [ActivityEventDraft] = []
+    let model = GitFocusedRepoRuntimeModel(workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID,
+      resolver: { _, _ in fatalError() }, cacheLookup: { _ in nil }, refresher: { _ in fatalError() },
+      stageFile: { _ in fatalError() }, unstageFile: { _ in fatalError() },
+      stageFiles: { _ in fatalError() }, unstageFiles: { _ in fatalError() },
+      stageAll: { _ in fatalError() }, unstageAll: { _ in fatalError() }, commit: { _ in fatalError() },
+      traceRecorder: nil, recordActivity: { activity.append($0) })
+    let mutation = GitFocusedRepoMutation.revert(GitFocusedRepoRevertMutation(context: context,
+      files: [GitChangedFile(path: "private-file.swift")], operationID: GitOperationID("revert-test"), requestID: GitRequestID("revert-test")))
+    model.recordMutationActivity(mutation, execution: .succeeded(GitOperationCompletion(refreshDomains: [.status],
+      commandStartedDisposition: .succeeded, commandStartObserved: true)))
+    XCTAssertEqual(activity.count, 1)
+    XCTAssertEqual(activity.first?.eventType, "git.revert_file.succeeded")
+    XCTAssertFalse(String(describing: activity).contains("private-file.swift"))
+  }
+
   func testRevertCapturedSelectionRefusesRetargetAndBusyState() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }

@@ -20,6 +20,7 @@ public enum GitSidebarFileAction: CaseIterable, Sendable {
 }
 
 public struct GitSidebarDiffProvider: Sendable {
+  public var diagnose: @MainActor @Sendable (GitFocusedRepoContext, GitSidebarDiagnostic) -> Void = { _, _ in }
   public var statistics: @MainActor @Sendable (GitFocusedRepoContext, DiffLaneIdentity) async throws -> [String: DiffStats]
   public var file: @MainActor @Sendable (GitFocusedRepoContext, RepositoryRelativePath, DiffLaneIdentity) async throws -> DiffFile
 
@@ -99,6 +100,7 @@ final class GitSidebarDiffState {
     tasks.values.forEach { $0.cancel() }
     tasks.removeAll()
     statisticsRevision = UUID()
+    let previouslyFailed = statisticsFailed
     statisticsFailed = false
     context = next
     if !sameOwner || !sameMode { expanded.removeAll(); mostRecentPath = nil }
@@ -123,13 +125,27 @@ final class GitSidebarDiffState {
     statistics = statistics.filter { paths.contains($0.key) }
     for path in expanded { load(path, provider: provider) }
     let revision = statisticsRevision
+    var diagnostic = GitSidebarDiagnostic(.statistics, mode: mode)
+    diagnostic.cacheHit = !statistics.isEmpty
+    diagnostic.retainedStaleData = diagnostic.cacheHit
+    defer { provider.diagnose(next, diagnostic) }
     do {
       let result = try await provider.statistics(next, mode)
-      guard !Task.isCancelled, statisticsRevision == revision else { return }
+      guard !Task.isCancelled, statisticsRevision == revision else {
+        diagnostic.outcome = Task.isCancelled ? .cancelled : .stale
+        return
+      }
       statistics = result
+      diagnostic.outcome = .succeeded
+      diagnostic.count = result.count
     } catch {
-      guard !Task.isCancelled, statisticsRevision == revision else { return }
+      guard !Task.isCancelled, statisticsRevision == revision else {
+        diagnostic.outcome = Task.isCancelled ? .cancelled : .stale
+        return
+      }
       statisticsFailed = true
+      diagnostic.outcome = error is CancellationError ? .cancelled : .failed
+      diagnostic.needsAttention = !(error is CancellationError) && !previouslyFailed
     }
   }
 
@@ -304,12 +320,18 @@ final class GitSidebarDiffState {
     }
   }
 
-  private func touchCachedFile(_ path: String) {
+  private func touchCachedFile(_ path: String, provider: GitSidebarDiffProvider) {
     guard files[path] != nil else { return }
     recentPaths.removeAll { $0 == path }
     recentPaths.append(path)
     while files.count > cacheLimit, let oldest = recentPaths.first(where: { !expanded.contains($0) }) {
       recentPaths.removeAll { $0 == oldest }
+      if let context {
+        var diagnostic = GitSidebarDiagnostic(.cacheEviction, mode: mode, path: oldest)
+        diagnostic.outcome = .succeeded
+        diagnostic.count = files.count - 1
+        provider.diagnose(context, diagnostic)
+      }
       files.removeValue(forKey: oldest)
       syntaxStates.removeValue(forKey: oldest)?.stop()
       failures.removeValue(forKey: oldest)
@@ -325,22 +347,37 @@ final class GitSidebarDiffState {
   private func load(_ path: String, provider: GitSidebarDiffProvider) {
     guard tasks[path] == nil, cachePaths.contains(path),
       let context, let relativePath = RepositoryRelativePath(rawValue: path) else { return }
-    touchCachedFile(path)
+    touchCachedFile(path, provider: provider)
     let currentEpoch = epoch
     let mode = mode
+    let hadFailure = failures[path] != nil
+    var diagnostic = GitSidebarDiagnostic(.load, mode: mode, path: path)
+    diagnostic.cacheHit = files[path] != nil
+    diagnostic.retainedStaleData = diagnostic.cacheHit
     tasks[path] = Task { [weak self] in
+      defer { provider.diagnose(context, diagnostic) }
       do {
         let file = try await provider.file(context, relativePath, mode)
-        guard let self, !Task.isCancelled, self.epoch == currentEpoch, self.cachePaths.contains(path) else { return }
+        guard let self, !Task.isCancelled, self.epoch == currentEpoch, self.cachePaths.contains(path) else {
+          diagnostic.outcome = Task.isCancelled ? .cancelled : .stale
+          return
+        }
         if let reviewed = self.reviewed[mode]?[path], reviewed != Self.reviewFingerprint(file) {
           self.reviewed[mode]?[path] = nil
         }
+        diagnostic.outcome = file.fallback == nil ? .succeeded : .fallback
+        diagnostic.count = file.hunks?.reduce(0) { $0 + $1.lines.count }
         self.files[path] = file
-        self.touchCachedFile(path)
+        self.touchCachedFile(path, provider: provider)
         self.failures[path] = nil
         self.tasks[path] = nil
       } catch {
-        guard let self, !Task.isCancelled, self.epoch == currentEpoch, self.cachePaths.contains(path) else { return }
+        guard let self, !Task.isCancelled, self.epoch == currentEpoch, self.cachePaths.contains(path) else {
+          diagnostic.outcome = Task.isCancelled ? .cancelled : .stale
+          return
+        }
+        diagnostic.outcome = error is CancellationError ? .cancelled : .failed
+        diagnostic.needsAttention = !(error is CancellationError) && !hadFailure
         self.reviewed[mode]?[path] = nil
         self.failures[path] = "Could not load this diff. Collapse and reopen to retry."
         self.tasks[path] = nil

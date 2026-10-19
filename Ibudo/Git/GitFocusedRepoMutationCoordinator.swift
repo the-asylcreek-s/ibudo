@@ -816,7 +816,7 @@ extension GitFocusedRepoRuntimeModel {
     defer { executionRuntime?.bindOperation(mutation.operationID, bundle: nil) }
     await beginCoordinatedMutation?(mutation.context.repositoryID, mutation.operationID)
     let execution = await mutationCoordinator.execute(mutation, bundle: bundle)
-    recordRemoteMutation(mutation, execution: execution)
+    recordMutationActivity(mutation, execution: execution)
     switch execution {
     case .succeeded(let completion):
       if mutationIsCurrent(mutation) {

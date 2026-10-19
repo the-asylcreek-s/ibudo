@@ -98,12 +98,21 @@ struct GitSidebarExpandableDiff: View {
   private func loadCommentContext(_ count: Int) async throws -> DiffFile {
     guard let load = provider.contextFile, let path = RepositoryRelativePath(rawValue: file.displayPath),
       count <= 10_000 else { throw DiffContextExpansion.Failure.limit }
-    let fetched = try await load(context, path, file.lane ?? .unstaged, count)
-    try Task.checkCancellation()
-    try presentation.validate(fetched)
-    commentFile = fetched
-    commentContextLines = count
-    return fetched
+    var diagnostic = GitSidebarDiagnostic(.commentContext, mode: file.lane ?? .unstaged, path: file.displayPath)
+    diagnostic.count = count
+    defer { provider.diagnose(context, diagnostic) }
+    do {
+      let fetched = try await load(context, path, file.lane ?? .unstaged, count)
+      try Task.checkCancellation()
+      try presentation.validate(fetched)
+      commentFile = fetched
+      commentContextLines = count
+      diagnostic.outcome = .succeeded
+      return fetched
+    } catch {
+      if !Task.isCancelled, !(error is CancellationError) { diagnostic.outcome = .failed }
+      throw error
+    }
   }
 
   private func prepareSelection(_ candidate: GitSidebarCommentSelection) async -> (GitSidebarCommentSession, GitSidebarCommentSelection)? {
@@ -127,7 +136,12 @@ struct GitSidebarExpandableDiff: View {
       guard let session, session.source.resolve(anchor) != nil else { throw DiffContextExpansion.Failure.limit }
       return (session, GitSidebarCommentSelection(anchor: anchor, rect: candidate.rect, opensExisting: candidate.opensExisting))
     } catch {
-      guard !Task.isCancelled else { return nil }
+      guard !Task.isCancelled, !(error is CancellationError) else { return nil }
+      var diagnostic = GitSidebarDiagnostic(.commentContext, mode: file.lane ?? .unstaged, path: file.displayPath)
+      diagnostic.outcome = .failed
+      diagnostic.needsAttention = true
+      diagnostic.reason = "git_sidebar_comment_range_unavailable"
+      provider.diagnose(context, diagnostic)
       failure = "Could not load the complete comment range. Refresh the diff and try again."
       return nil
     }
@@ -140,18 +154,28 @@ struct GitSidebarExpandableDiff: View {
     let count = next.requestedContext(for: gap, direction: direction)
     failure = nil
     task = Task { @MainActor in
+      var diagnostic = GitSidebarDiagnostic(.contextExpansion, mode: file.lane ?? .unstaged, path: file.displayPath)
+      diagnostic.count = count
+      defer { provider.diagnose(context, diagnostic) }
       defer { if !Task.isCancelled { task = nil } }
       do {
         let fetched = try await load(context, path, file.lane ?? .unstaged, count)
         try Task.checkCancellation()
         try next.reveal(gap, direction: direction, from: fetched, contextLines: count)
         expansion = next
+        diagnostic.outcome = .succeeded
       } catch {
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, !(error is CancellationError) else { return }
+        diagnostic.outcome = .failed
+        diagnostic.needsAttention = true
         switch error {
         case DiffContextExpansion.Failure.changed:
+          diagnostic.reason = "git_sidebar_context_changed"
           failure = "This file changed. Refresh the diff before revealing more lines."
         case DiffContextExpansion.Failure.limit:
+          diagnostic.outcome = .fallback
+          diagnostic.needsAttention = false
+          diagnostic.reason = "git_sidebar_context_limit"
           failure = "More context exceeds the sidebar preview limit. Open Preview from the file menu to read the file."
         default:
           failure = "Could not load more context. Try the expansion control again."

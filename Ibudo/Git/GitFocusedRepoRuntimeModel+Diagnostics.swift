@@ -128,8 +128,13 @@ extension GitFocusedRepoRuntimeModel {
 }
 
 extension GitFocusedRepoRuntimeModel {
-  func recordRemoteMutation(_ mutation: GitFocusedRepoMutation, execution: GitFocusedRepoMutationExecution) {
-    guard mutation.context.repositoryID.endpoint != .local else { return }
+  func recordMutationActivity(_ mutation: GitFocusedRepoMutation, execution: GitFocusedRepoMutationExecution) {
+    let isLocal = mutation.context.repositoryID.endpoint == .local
+    if isLocal {
+      // Local failures already go through setFailure. Successful destructive actions also belong in Activity.
+      guard case .revert = mutation, case .succeeded(let completion) = execution,
+        completion.commandStartedDisposition == .succeeded else { return }
+    }
     let error: GitContractError?
     let commandStarted: Bool
     let uncertain: Bool
@@ -158,10 +163,14 @@ extension GitFocusedRepoRuntimeModel {
         actionID: mutation.actionID, diagnosticCode: "git_outcome_uncertain",
         message: "The Git operation outcome is unknown.", recovery: "Refresh Git status before another operation.")
     }
+    let summary: String
+    if case .revert(let value) = mutation {
+      summary = error == nil ? "Reverted unstaged changes in \(value.files.count) file(s)." : "Could not revert unstaged changes."
+    } else { summary = error == nil ? "Git operation completed." : "Git operation failed." }
     recordActivity?(ActivityEventDraft(
       category: .git, eventType: "\(mutation.actionID.rawValue).\(error == nil ? "succeeded" : "failed")",
       severity: error == nil ? .info : .error, status: error == nil ? .succeeded : .failed,
-      summary: error == nil ? "Git operation completed." : "Git operation failed.",
+      summary: summary,
       actionID: mutation.actionID, diagnosticCode: error?.diagnosticCode,
       recovery: error == nil ? nil : .needsUserAction, attentionState: error == nil ? .none : .unread,
       context: ActivityEventContext(workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID,

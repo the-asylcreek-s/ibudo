@@ -1,4 +1,5 @@
 import AppKit
+import os
 import IbudoCore
 import SwiftUI
 
@@ -42,6 +43,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     let line: DiffLine?
   }
 
+  private static let signposter = OSSignposter(subsystem: "com.ibudo.app", category: "GitSidebarLayout")
   private var hunks: [DiffHunk] = []
   private var rows: [Row] = []
   private var foreground: NSColor?
@@ -102,6 +104,8 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
   func update(hunks next: [DiffHunk]) {
     let color = NSColor(AppChromeStyle.primaryText)
     guard hunks != next || foreground != color else { return }
+    let interval = Self.signposter.beginInterval("PrepareText", id: Self.signposter.makeSignpostID())
+    defer { Self.signposter.endInterval("PrepareText", interval, "rows=\(self.rows.count)") }
     hunks = next
     foreground = color
     measuredSize = nil
@@ -155,6 +159,8 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
   func size(for width: CGFloat) -> NSSize {
     if let measuredSize, measuredSize.width == width { return measuredSize }
     guard let textContainer, let layoutManager else { return NSSize(width: width, height: 0) }
+    let interval = Self.signposter.beginInterval("WrapLayout", id: Self.signposter.makeSignpostID(), "width=\(width) rows=\(self.rows.count)")
+    defer { Self.signposter.endInterval("WrapLayout", interval) }
     textContainer.containerSize = NSSize(width: max(1, width - gutterWidth - 5), height: CGFloat.greatestFiniteMagnitude)
     layoutManager.ensureLayout(for: textContainer)
     // The trailing terminator creates an extra paragraph with no source row. Exclude it from sizing.

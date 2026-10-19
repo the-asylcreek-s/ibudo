@@ -6,6 +6,31 @@ import XCTest
 
 @MainActor
 final class GitSidebarDiffStateTests: XCTestCase {
+  func testLoadDiagnosticsDistinguishColdLoadRevalidationAndFailure() async {
+    let state = GitSidebarDiffState()
+    var events: [GitSidebarDiagnostic] = []
+    let diff = file("same")
+    var provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in diff })
+    provider.diagnose = { _, event in events.append(event) }
+    let owner = context([GitChangedFile(path: "same")])
+    await state.reload(context: owner, provider: provider)
+    await state.prepare(paths: ["same"], provider: provider)
+    XCTAssertEqual(events.last?.operation, .load)
+    XCTAssertEqual(events.last?.outcome, .succeeded)
+    XCTAssertFalse(events.last!.cacheHit)
+    state.select("same", provider: provider)
+    for _ in 0..<100 where events.filter({ $0.operation == .load }).count < 2 { await Task.yield() }
+    XCTAssertTrue(events.last!.cacheHit)
+    XCTAssertTrue(events.last!.retainedStaleData)
+    provider.file = { _, _, _ in throw CocoaError(.fileReadUnknown) }
+    await state.reload(context: owner, provider: provider)
+    for _ in 0..<100 where !events.contains(where: { $0.operation == .load && $0.outcome == .failed }) { await Task.yield() }
+    let failure = events.last { $0.operation == .load && $0.outcome == .failed }
+    XCTAssertTrue(failure?.retainedStaleData == true)
+    XCTAssertTrue(failure?.needsAttention == true)
+    XCTAssertNotNil(state.files["same"])
+  }
+
   func testIgnoredFilesDoNotChangeTheTwentyFileExpansionRule() async {
     let state = GitSidebarDiffState()
     let files = (1...20).map { GitChangedFile(path: "file-\($0)") }
@@ -217,11 +242,13 @@ final class GitSidebarDiffStateTests: XCTestCase {
   func testLargeDiffLoadsOnlyVisitedFilesAndEvictsLeastRecentlyUsed() async {
     let state = GitSidebarDiffState()
     var requests: [String] = []
+    var events: [GitSidebarDiagnostic] = []
     let original = file("original")
-    let provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, path, _ in
+    var provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, path, _ in
       requests.append(path.rawValue)
       return original
     })
+    provider.diagnose = { _, event in events.append(event) }
     let paths = (1...21).map { "file-\($0)" }
     await state.reload(context: context(paths.map { GitChangedFile(path: $0) }), provider: provider)
     await state.prepare(paths: paths, provider: provider)
@@ -245,6 +272,7 @@ final class GitSidebarDiffStateTests: XCTestCase {
     XCTAssertEqual(state.expanded, ["file-21"])
     XCTAssertTrue(state.syntaxState(for: "file-1") === firstSyntax)
     XCTAssertFalse(state.syntaxState(for: "file-2") === secondSyntax, "Syntax entries must follow diff eviction")
+    XCTAssertEqual(events.filter { $0.operation == .cacheEviction }.map(\.path), ["file-2"])
     state.stop()
     XCTAssertTrue(state.files.isEmpty)
   }
