@@ -111,6 +111,14 @@ enum RuntimeLaunchComposition {
         case .failed(let error): return error.message
         }
       }
+      runtime.gitFocusedRepoRuntimeStore.sidebarCommentOwner = { [weak runtime] context in
+        guard let runtime,
+          let owner = runtime.workspaceStore.workspace(containingPaneContentID: context.sourcePaneContentID),
+          owner.workspaceTabID == context.workspaceTabID, owner.workspaceID == context.workspaceID
+        else { return nil }
+        return ChangesPaneCommentOwner(store: owner.tabStore, tabID: context.workspaceTabID,
+          didMutate: { [weak runtime] in runtime?.workspaceProjectionInvalidationObserver?() })
+      }
       runtimeSpan.finish(status: .succeeded)
       return runtime
     } catch let cancellation as CancellationError {

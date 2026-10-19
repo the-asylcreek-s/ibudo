@@ -1,0 +1,165 @@
+import AppKit
+@testable import IbudoCore
+import XCTest
+
+@testable import IbudoAppShell
+
+@MainActor
+final class GitSidebarCommentTests: XCTestCase {
+  func testOpenTextContextMenuCannotCommentAfterContentChanges() throws {
+    let file = file()
+    let view = GitSidebarDiffTextView()
+    var selected: GitSidebarCommentSelection?
+    view.configureComments(fileID: file.fileID, comments: [], allowsComments: true) { selected = $0 }
+    view.update(hunks: file.hunks!)
+    view.setFrameSize(view.size(for: 500))
+    view.setSelectedRange((view.string as NSString).range(of: "old value"))
+    let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero,
+      modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+      eventNumber: 1, clickCount: 1, pressure: 1))
+    let menu = try XCTUnwrap(view.menu(for: event))
+    let index = menu.indexOfItem(withTitle: "Add comment")
+    XCTAssertGreaterThanOrEqual(index, 0)
+    view.update(hunks: self.file(old: "refreshed").hunks!)
+    menu.performActionForItem(at: index)
+    XCTAssertNil(selected)
+  }
+
+  func testWrappedReverseGutterSelectionCapturesWholeLogicalLines() throws {
+    let file = file()
+    let view = GitSidebarDiffTextView()
+    var selected: GitSidebarCommentSelection?
+    view.configureComments(fileID: file.fileID, comments: [], allowsComments: true) { selected = $0 }
+    view.update(hunks: file.hunks!)
+    view.setFrameSize(view.size(for: 220))
+    let first = try point("new value", in: view)
+    let last = try point("long wrapped", in: view, lastFragment: true)
+    view.beginComment(at: last)
+    view.finishComment(at: first)
+    let anchor = try XCTUnwrap(selected?.anchor)
+    let source = GitSidebarCommentSource(context: context(), file: file, remoteTarget: nil)
+    let selection = try XCTUnwrap(source.resolve(anchor))
+    XCTAssertEqual(selection.lineRange, try ComposerSourceLineRange(startLine: 2, endLine: 4))
+    XCTAssertEqual(selection.selectedText, file.hunks![0].lines[2...4].map(\.content).joined(separator: "\n"))
+    XCTAssertEqual(anchor.end.offset, file.hunks![0].lines[4].content.utf16.count)
+    XCTAssertEqual(selection.side, .new)
+  }
+
+  func testDeletedLineUsesOldSideAndMixedSideOrHunkHeaderCannotBecomeAComment() throws {
+    let file = file()
+    let view = GitSidebarDiffTextView()
+    var selected: GitSidebarCommentSelection?
+    view.configureComments(fileID: file.fileID, comments: [], allowsComments: true) { selected = $0 }
+    view.update(hunks: file.hunks!)
+    view.setFrameSize(view.size(for: 500))
+    let old = try point("old value", in: view)
+    view.beginComment(at: old)
+    view.finishComment(at: old)
+    let source = GitSidebarCommentSource(context: context(), file: file, remoteTarget: nil)
+    let comment = try XCTUnwrap(source.comment(anchor: XCTUnwrap(selected?.anchor), text: "Keep this"))
+    XCTAssertEqual(comment.diffSide, .old)
+    XCTAssertEqual(comment.selectedText, "old value")
+    XCTAssertEqual(comment.location.path, "/repo/old-name.swift")
+    view.beginComment(at: try point("unchanged", in: view))
+    view.finishComment(at: old)
+    let contextAndDeletion = try XCTUnwrap(source.resolve(XCTUnwrap(selected?.anchor)))
+    XCTAssertEqual(contextAndDeletion.side, .old)
+    XCTAssertEqual(contextAndDeletion.selectedText, "unchanged\nold value")
+    selected = nil
+    view.beginComment(at: old)
+    view.finishComment(at: try point("new value", in: view))
+    XCTAssertNil(selected)
+    let header = try point("@@", in: view)
+    view.beginComment(at: header)
+    view.finishComment(at: header)
+    XCTAssertNil(selected)
+  }
+
+  func testMarkerReopensMatchingSideAndChangedContentDoesNotProject() throws {
+    let file = file()
+    let source = GitSidebarCommentSource(context: context(), file: file, remoteTarget: nil)
+    let anchor = anchor(file.hunks![0].lines[1], side: .old)
+    let comment = try XCTUnwrap(source.comment(anchor: anchor, text: "Old side note"))
+    let projection = try XCTUnwrap(source.project(comment))
+    let view = GitSidebarDiffTextView()
+    var selected: GitSidebarCommentSelection?
+    view.configureComments(fileID: file.fileID, comments: [projection], allowsComments: true) { selected = $0 }
+    view.update(hunks: file.hunks!)
+    view.setFrameSize(view.size(for: 500))
+    var point = try point("old value", in: view)
+    view.beginComment(at: point)
+    view.finishComment(at: point)
+    XCTAssertEqual(selected?.opensExisting, false, "The add column must allow another comment on a marked line")
+    selected = nil
+    point.x = 5
+    view.beginComment(at: point)
+    view.finishComment(at: point)
+    XCTAssertEqual(selected?.opensExisting, true)
+    XCTAssertEqual(selected?.anchor.start.side, .old)
+    let changed = GitSidebarCommentSource(context: context(), file: self.file(old: "changed"), remoteTarget: nil)
+    XCTAssertNil(changed.project(comment))
+    let staged = GitSidebarCommentSource(context: context(), file: self.file(lane: .staged), remoteTarget: nil)
+    XCTAssertNil(staged.project(comment))
+  }
+
+  func testRemoteCommentRetainsConnectionAndCannotProjectOntoLocalOrAnotherConnection() throws {
+    let launch = try SSHPaneLaunchIdentity(profile: SSHProfile(id: UUID(), displayName: "mini", address: "mini",
+      createdAt: .distantPast, updatedAt: .distantPast))
+    let remoteContext = context(endpoint: .ssh(launch))
+    func target() -> TerminalContextTarget {
+      TerminalContextTarget(locality: .remote, paneContentID: "pane", cwdSource: .sshRemote,
+        path: "/repo", remoteConnectionGeneration: .init(), remoteCapabilitySessionID: UUID().uuidString,
+        remoteSession: nil, remoteTool: nil, registrationGeneration: nil, localToolInstanceID: nil)
+    }
+    let capturedTarget = target()
+    let file = file(lane: .staged)
+    let source = GitSidebarCommentSource(context: remoteContext, file: file, remoteTarget: capturedTarget)
+    let comment = try XCTUnwrap(source.comment(anchor: anchor(file.hunks![0].lines[2]), text: "Remote note"))
+    XCTAssertEqual(comment.remoteTarget, capturedTarget)
+    XCTAssertEqual(comment.location.remote?.launchIdentity, launch)
+    XCTAssertEqual(comment.diffProvenance?.changesContext?.diffMode, .staged)
+    XCTAssertNotNil(source.project(comment))
+    XCTAssertNil(GitSidebarCommentSource(context: context(), file: file, remoteTarget: nil).project(comment))
+    XCTAssertNil(GitSidebarCommentSource(context: remoteContext, file: file, remoteTarget: target()).project(comment))
+    XCTAssertNil(GitSidebarCommentSource(context: remoteContext, file: file, remoteTarget: nil)
+      .comment(anchor: anchor(file.hunks![0].lines[2]), text: "Missing connection"))
+  }
+
+  private func point(_ text: String, in view: GitSidebarDiffTextView, lastFragment: Bool = false) throws -> NSPoint {
+    let layout = try XCTUnwrap(view.layoutManager)
+    let range = (view.string as NSString).range(of: text)
+    XCTAssertNotEqual(range.location, NSNotFound)
+    let character = lastFragment ? NSMaxRange((view.string as NSString).lineRange(for: range)) - 1 : range.location
+    let glyph = layout.glyphIndexForCharacter(at: character)
+    let rect = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+    return NSPoint(x: 21, y: rect.minY + view.textContainerOrigin.y + 3)
+  }
+
+  private func anchor(_ line: DiffLine, side: DiffLineSide = .new) -> DiffSelectionAnchor {
+    DiffSelectionAnchor(start: DiffLineAnchor(fileID: "file", lineID: line.lineID, side: side, offset: 0),
+      end: DiffLineAnchor(fileID: "file", lineID: line.lineID, side: side, offset: line.content.utf16.count))
+  }
+
+  private func context(endpoint: GitRepositoryEndpoint = .local) -> GitFocusedRepoContext {
+    GitFocusedRepoContext(workspaceID: "workspace", workspaceTabID: "tab", sourcePaneContentID: "pane",
+      sourcePaneTitle: "Terminal", sourcePaneIndex: 0, localCWD: "/repo", cwdSource: .shellReported,
+      repositoryID: GitRepositoryID(root: "/repo", endpoint: endpoint), repoRoot: "/repo", resolvedAt: .distantPast,
+      requestID: GitRequestID("request"), contextGeneration: 1)
+  }
+
+  private func file(old: String = "old value", lane: DiffLaneIdentity = .unstaged) -> DiffFile {
+    let lines = [
+      DiffLine(lineID: "context", kind: .context, oldLineNumber: 1, newLineNumber: 1, content: "unchanged"),
+      DiffLine(lineID: "old", kind: .deletion, oldLineNumber: 2, newLineNumber: nil, content: old),
+      DiffLine(lineID: "new", kind: .addition, oldLineNumber: nil, newLineNumber: 2, content: "new value"),
+      DiffLine(lineID: "unicode", kind: .addition, oldLineNumber: nil, newLineNumber: 3, content: "Unicode 👩🏽‍💻 é"),
+      DiffLine(lineID: "wrapped", kind: .addition, oldLineNumber: nil, newLineNumber: 4,
+        content: String(repeating: "long wrapped code ", count: 12))
+    ]
+    return DiffFile(fileID: "file", displayPath: "new-name.swift", oldDisplayPath: "old-name.swift", status: .renamed,
+      stats: DiffStats(additions: 3, deletions: 1), language: nil, isBinary: false, isGenerated: false,
+      sizeClass: .renderable, sizeReasons: [], hunks: [DiffHunk(hunkID: "hunk", header: "@@ -1,2 +1,4 @@",
+        oldRange: DiffRange(start: 1, count: 2), newRange: DiffRange(start: 1, count: 4), lines: lines)],
+      fallback: nil, lane: lane)
+  }
+}

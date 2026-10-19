@@ -6,6 +6,7 @@ struct GitPanelNativeChangesList: View {
   let model: GitPanelModel
   let context: GitFocusedRepoContext?
   let provider: GitSidebarDiffProvider
+  var sourceComments: [ComposerSourceComment] = []
   let dispatch: (ActionRequest) -> ActionDispatchResult
   let updateInteraction: (GitPanelInteraction) -> Void
   @State private var preview = GitSidebarDiffState()
@@ -192,7 +193,8 @@ struct GitPanelNativeChangesList: View {
             if let request = model.request(for: row, actionID: "git.open_changes") { _ = dispatch(request) }
           }.buttonStyle(.plain).padding(.bottom, 12)
         } else if let hunks = file.hunks, !hunks.isEmpty {
-          GitSidebarDiffText(hunks: hunks).frame(width: width)
+          GitSidebarCommentedDiff(file: file, width: width, comments: sourceComments,
+            session: context.flatMap { provider.commentSession($0, file) })
         } else {
           diffMessage("This file has metadata changes without text changes.")
         }

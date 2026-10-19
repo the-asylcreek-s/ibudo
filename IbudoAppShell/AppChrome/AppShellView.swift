@@ -567,6 +567,7 @@ struct AppShellView: View {
       updateFileTreeSearchQuery: updateFileTreeSearchQuery,
       gitState: gitPanelState(),
       gitSidebarDiffProvider: gitSidebarDiffProvider,
+      sourceComments: composerProjection()?.composerDraft.sourceComments ?? [],
       gitTransient: gitPanelTransientState(),
       snippetsModel: SnippetsPanelModel(snippets: snippets(), loadState: snippetsLoadState()),
       sshModel: sshProfilesModel,

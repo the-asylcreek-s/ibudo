@@ -7,6 +7,7 @@ struct GitPanelView: View {
   let model: GitPanelModel
   let diffContext: GitFocusedRepoContext?
   let diffProvider: GitSidebarDiffProvider
+  let sourceComments: [ComposerSourceComment]
   let dispatch: (ActionRequest) -> ActionDispatchResult
   let currentActionContext: () -> ActionContextSnapshot
   let dispatchBranchAction: GitBranchPickerDispatch
@@ -19,6 +20,7 @@ struct GitPanelView: View {
     dispatch: @escaping (ActionRequest) -> ActionDispatchResult,
     diffContext: GitFocusedRepoContext? = nil,
     diffProvider: GitSidebarDiffProvider = .unavailable,
+    sourceComments: [ComposerSourceComment] = [],
     currentActionContext: @escaping () -> ActionContextSnapshot = { ActionContextSnapshot() },
     dispatchBranchAction: @escaping GitBranchPickerDispatch = { _, _, _, completion in
       completion(
@@ -42,6 +44,7 @@ struct GitPanelView: View {
   ) {
     self.diffContext = diffContext
     self.diffProvider = diffProvider
+    self.sourceComments = sourceComments
     self.model = model
     self.dispatch = dispatch
     self.currentActionContext = currentActionContext
@@ -65,6 +68,7 @@ struct GitPanelView: View {
           model: model,
           context: diffContext,
           provider: diffProvider,
+          sourceComments: sourceComments,
           dispatch: dispatch,
           updateInteraction: updateInteraction
         )

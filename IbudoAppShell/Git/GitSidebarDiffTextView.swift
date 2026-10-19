@@ -4,13 +4,22 @@ import SwiftUI
 
 struct GitSidebarDiffText: NSViewRepresentable {
   let hunks: [DiffHunk]
+  var fileID = ""
+  var comments: [DiffCommentProjection] = []
+  var allowsComments = false
+  var commentContext: ChangesPaneContext?
+  var pendingSelection: DiffSelectionAnchor?
+  var focusRequest = 0
+  var onComment: (GitSidebarCommentSelection) -> Void = { _ in }
 
   func makeNSView(context: Context) -> GitSidebarDiffTextView {
     GitSidebarDiffTextView()
   }
 
   func updateNSView(_ view: GitSidebarDiffTextView, context: Context) {
+    view.configureComments(fileID: fileID, comments: comments, allowsComments: allowsComments, context: commentContext, onComment: onComment)
     view.update(hunks: hunks)
+    view.updateCommentPresentation(pendingSelection: pendingSelection, focusRequest: focusRequest)
   }
 
   func sizeThatFits(_ proposal: ProposedViewSize, nsView: GitSidebarDiffTextView, context: Context) -> CGSize? {
@@ -24,13 +33,29 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     let range: NSRange
     let number: Int?
     let kind: DiffLineKind?
+    let line: DiffLine?
   }
 
   private var hunks: [DiffHunk] = []
   private var rows: [Row] = []
   private var foreground: NSColor?
   private var measuredSize: NSSize?
-  private let gutterWidth: CGFloat = 55
+  private var fileID = ""
+  private var commentContext: ChangesPaneContext?
+  private var comments: [DiffCommentProjection] = []
+  private var allowsComments = false
+  private var onComment: (GitSidebarCommentSelection) -> Void = { _ in }
+  private var tracking: NSTrackingArea?
+  private var hoveredRow: Int?
+  private var commentStart: Int?
+  private var commentEnd: Int?
+  private var activatesMarker = false
+  private var menuSelection: GitSidebarCommentSelection?
+  private var pendingSelection: DiffSelectionAnchor?
+  private var focusRequest = 0
+  private let gutterWidth: CGFloat = 70
+  private let markerRegion = 0..<12
+  private let addRegion = 12..<30
 
   init() {
     let storage = NSTextStorage()
@@ -68,6 +93,10 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     foreground = color
     measuredSize = nil
     rows.removeAll(keepingCapacity: true)
+    hoveredRow = nil
+    menuSelection = nil
+    commentStart = nil
+    commentEnd = nil
     let text = NSMutableAttributedString()
     let paragraph = NSMutableParagraphStyle()
     paragraph.paragraphSpacing = 4
@@ -76,21 +105,21 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
       .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
       .foregroundColor: color, .paragraphStyle: paragraph
     ]
-    func append(_ value: String, number: Int?, kind: DiffLineKind?, header: Bool = false) {
+    func append(_ value: String, number: Int?, kind: DiffLineKind?, line: DiffLine? = nil, header: Bool = false) {
       var attributes = codeAttributes
       if header {
         attributes[.font] = NSFont.monospacedSystemFont(ofSize: 10, weight: .regular)
         attributes[.foregroundColor] = NSColor(AppChromeStyle.tertiaryText)
       }
       let range = NSRange(location: text.length, length: (value as NSString).length + 1)
-      rows.append(Row(range: range, number: number, kind: kind))
+      rows.append(Row(range: range, number: number, kind: kind, line: line))
       text.append(NSAttributedString(string: value + "\n", attributes: attributes))
     }
     for hunk in next {
       append(hunk.header, number: nil, kind: nil, header: true)
       for line in hunk.lines {
         let number = line.kind == .deletion ? line.oldLineNumber : line.newLineNumber ?? line.oldLineNumber
-        append(line.content, number: number, kind: line.kind)
+        append(line.content, number: number, kind: line.kind, line: line)
       }
     }
     // A terminator keeps a final empty diff row in the glyph layout, including its gutter.
@@ -110,6 +139,236 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     return size
   }
 
+  func configureComments(fileID: String, comments: [DiffCommentProjection], allowsComments: Bool,
+    context: ChangesPaneContext? = nil, onComment: @escaping (GitSidebarCommentSelection) -> Void) {
+    if self.fileID != fileID || commentContext != context || !allowsComments {
+      menuSelection = nil
+      commentStart = nil
+      commentEnd = nil
+    }
+    commentContext = context
+    self.fileID = fileID
+    self.onComment = onComment
+    if self.comments != comments || self.allowsComments != allowsComments {
+      self.comments = comments
+      self.allowsComments = allowsComments
+      setNeedsDisplay(bounds, avoidAdditionalLayout: true)
+    }
+  }
+
+  func updateCommentPresentation(pendingSelection: DiffSelectionAnchor?, focusRequest: Int) {
+    if self.pendingSelection != pendingSelection {
+      self.pendingSelection = pendingSelection
+      setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
+    }
+    if self.focusRequest != focusRequest {
+      self.focusRequest = focusRequest
+      window?.makeFirstResponder(self)
+    }
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero,
+      options: [.activeInKeyWindow, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  override func mouseMoved(with event: NSEvent) {
+    let point = convert(event.locationInWindow, from: nil)
+    let next = allowsComments && addRegion.contains(Int(point.x)) ? commentRow(at: point) : nil
+    if next != hoveredRow {
+      hoveredRow = next
+      setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
+    }
+    super.mouseMoved(with: event)
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    hoveredRow = nil
+    setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
+    super.mouseExited(with: event)
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    let point = convert(event.locationInWindow, from: nil)
+    if allowsComments && point.x < gutterWidth {
+      beginComment(at: point)
+    } else {
+      super.mouseDown(with: event)
+    }
+  }
+
+  override func mouseDragged(with event: NSEvent) {
+    guard commentStart != nil else { super.mouseDragged(with: event); return }
+    let point = convert(event.locationInWindow, from: nil)
+    commentEnd = addRegion.contains(Int(point.x)) ? commentRow(at: point) : nil
+    setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    guard commentStart != nil else { super.mouseUp(with: event); return }
+    finishComment(at: convert(event.locationInWindow, from: nil))
+  }
+
+  func beginComment(at point: NSPoint) {
+    commentStart = nil
+    commentEnd = nil
+    activatesMarker = false
+    guard allowsComments, let row = commentRow(at: point) else { return }
+    if addRegion.contains(Int(point.x)) {
+      commentStart = row
+      commentEnd = row
+    } else if markerRegion.contains(Int(point.x)), !rowComments(rows[row]).isEmpty {
+      commentStart = row
+      activatesMarker = true
+    }
+    setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
+  }
+
+  func finishComment(at point: NSPoint) {
+    defer {
+      commentStart = nil
+      commentEnd = nil
+      setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
+    }
+    guard let start = commentStart, let end = commentRow(at: point),
+      activatesMarker ? (markerRegion.contains(Int(point.x)) && start == end) : addRegion.contains(Int(point.x)),
+      let selection = commentSelection(start: min(start, end), end: max(start, end),
+        opensExisting: activatesMarker && start == end)
+    else { return }
+    onComment(selection)
+  }
+
+  private func commentRow(at point: NSPoint) -> Int? {
+    guard let layoutManager, let textContainer, !rows.isEmpty else { return nil }
+    let position = NSPoint(x: 0, y: point.y - textContainerOrigin.y)
+    let glyph = layoutManager.glyphIndex(for: position, in: textContainer)
+    guard glyph < layoutManager.numberOfGlyphs else { return nil }
+    let fragment = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+    guard position.y >= fragment.minY, position.y < fragment.maxY else { return nil }
+    let character = layoutManager.characterIndexForGlyph(at: glyph)
+    guard let index = rowIndex(at: character),
+      rows[index].line != nil, rows[index].kind != .noNewline else { return nil }
+    return index
+  }
+
+  private func rowIndex(at character: Int) -> Int? {
+    var low = 0
+    var high = rows.count
+    while low < high {
+      let mid = (low + high) / 2
+      if rows[mid].range.location <= character { low = mid + 1 } else { high = mid }
+    }
+    return low > 0 ? low - 1 : nil
+  }
+
+  override func menu(for event: NSEvent) -> NSMenu? {
+    let menu = super.menu(for: event) ?? NSMenu()
+    guard allowsComments else { return menu }
+    let range = selectedRange()
+    let start = range.length > 0 ? rowIndex(at: range.location)
+      : commentRow(at: convert(event.locationInWindow, from: nil))
+    let end = range.length > 0 ? rowIndex(at: NSMaxRange(range) - 1) : start
+    menuSelection = start.flatMap { start in end.flatMap { commentSelection(start: start, end: $0, opensExisting: false) } }
+    if menuSelection != nil {
+      menu.addItem(.separator())
+      let item = NSMenuItem(title: "Add comment", action: #selector(addMenuComment), keyEquivalent: "")
+      item.target = self
+      menu.addItem(item)
+    }
+    return menu
+  }
+
+  @objc private func addMenuComment() {
+    guard let menuSelection else { return }
+    onComment(menuSelection)
+    self.menuSelection = nil
+  }
+
+  private func commentSelection(start: Int, end: Int, opensExisting: Bool) -> GitSidebarCommentSelection? {
+    guard let first = rows[start].line, let last = rows[end].line,
+      let layoutManager, let textContainer else { return nil }
+    let side = opensExisting ? rowComments(rows[start]).first?.side ?? .new
+      : rows[start...end].contains(where: { $0.kind == .deletion }) ? DiffLineSide.old : .new
+    guard rows[start...end].allSatisfy({ row in
+      guard let line = row.line, line.kind != .noNewline else { return false }
+      return (side == .old ? line.oldLineNumber : line.newLineNumber) != nil
+    }) else { return nil }
+    let anchor = DiffSelectionAnchor(
+      start: DiffLineAnchor(fileID: fileID, lineID: first.lineID, side: side, offset: 0),
+      end: DiffLineAnchor(fileID: fileID, lineID: last.lineID, side: side, offset: last.content.utf16.count))
+    let glyphs = layoutManager.glyphRange(forCharacterRange: rows[end].range, actualCharacterRange: nil)
+    let rect = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+      .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+    return GitSidebarCommentSelection(anchor: anchor,
+      rect: CGRect(x: 48, y: max(visibleRect.minY, min(rect.maxY, visibleRect.maxY)),
+        width: 1, height: 1), opensExisting: opensExisting)
+  }
+
+  private func rowComments(_ row: Row) -> [DiffCommentProjection] {
+    guard let line = row.line else { return [] }
+    return comments.filter { comment in
+      guard let number = comment.side == .old ? line.oldLineNumber : line.newLineNumber else { return false }
+      return number >= comment.startLine && number <= comment.endLine
+    }
+  }
+
+  private func drawCommentGutter(in rect: NSRect) {
+    guard allowsComments, let layoutManager, let textContainer else { return }
+    var geometries: [Int: NSRect] = [:]
+    enumerateRows(in: rect) { row, _, _ in
+      guard row.line != nil, row.kind != .noNewline,
+        let index = self.rowIndex(at: row.range.location), geometries[index] == nil else { return }
+      // Use the whole wrapped row so the marker does not move between drawing tiles.
+      let glyphs = layoutManager.glyphRange(forCharacterRange: row.range, actualCharacterRange: nil)
+      geometries[index] = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+        .offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y)
+    }
+    NSColor(hex: IbudoTheme.accentHex).setFill()
+    func drawMarker(_ covered: [NSRect], singleLine: Bool) {
+      guard let first = covered.first else { return }
+      let rect = covered.dropFirst().reduce(first) { $0.union($1) }
+      if singleLine {
+        NSBezierPath(ovalIn: NSRect(x: 3, y: rect.midY - 3, width: 6, height: 6)).fill()
+      } else {
+        NSBezierPath(roundedRect: NSRect(x: 4.5, y: rect.minY, width: 3, height: rect.height),
+          xRadius: 1.5, yRadius: 1.5).fill()
+      }
+    }
+    for comment in comments {
+      let covered = geometries.compactMap { index, rect -> NSRect? in
+        guard let line = rows[index].line,
+          let number = comment.side == .old ? line.oldLineNumber : line.newLineNumber,
+          comment.startLine <= number, number <= comment.endLine else { return nil }
+        return rect
+      }
+      drawMarker(covered, singleLine: comment.startLine == comment.endLine)
+    }
+    let pendingRows: ClosedRange<Int>?
+    if let start = commentStart, let end = commentEnd, !activatesMarker {
+      pendingRows = min(start, end)...max(start, end)
+    } else if let pendingSelection,
+      let start = rows.firstIndex(where: { $0.line?.lineID == pendingSelection.start.lineID }),
+      let end = rows.firstIndex(where: { $0.line?.lineID == pendingSelection.end.lineID }) {
+      pendingRows = min(start, end)...max(start, end)
+    } else { pendingRows = nil }
+    if let pendingRows {
+      drawMarker(geometries.compactMap { pendingRows.contains($0.key) ? $0.value : nil },
+        singleLine: pendingRows.lowerBound == pendingRows.upperBound)
+    }
+    if let hoveredRow, let rect = geometries[hoveredRow] {
+      let attributes: [NSAttributedString.Key: Any] = [
+        .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+        .foregroundColor: IbudoTheme.nsForeground.withAlphaComponent(0.76)]
+      let label = "+" as NSString
+      let size = label.size(withAttributes: attributes)
+      label.draw(at: NSPoint(x: 21 - size.width / 2, y: rect.midY - size.height / 2), withAttributes: attributes)
+    }
+  }
+
   override func drawBackground(in rect: NSRect) {
     super.drawBackground(in: rect)
     enumerateRows(in: rect) { row, fragment, _ in
@@ -122,6 +381,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
       color.setFill()
       NSRect(x: 0, y: fragment.minY, width: self.bounds.width, height: fragment.height).fill()
     }
+    drawCommentGutter(in: rect)
     // NSTextView can tile text without calling draw(_:); draw the gutter in the same pass.
     let attributes: [NSAttributedString.Key: Any] = [
       .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
@@ -132,10 +392,10 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
       if let number = row.number {
         let value = String(number) as NSString
         let width = value.size(withAttributes: attributes).width
-        value.draw(at: NSPoint(x: 41 - width, y: fragment.minY), withAttributes: attributes)
+        value.draw(at: NSPoint(x: 56 - width, y: fragment.minY), withAttributes: attributes)
       }
       let marker = row.kind == .addition ? "+" : row.kind == .deletion ? "−" : ""
-      (marker as NSString).draw(at: NSPoint(x: 46, y: fragment.minY), withAttributes: attributes)
+      (marker as NSString).draw(at: NSPoint(x: 61, y: fragment.minY), withAttributes: attributes)
     }
   }
 
@@ -145,14 +405,8 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
       in: textContainer)
     layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { fragment, _, _, glyphRange, _ in
       let character = layoutManager.characterIndexForGlyph(at: glyphRange.location)
-      var low = 0
-      var high = self.rows.count
-      while low < high {
-        let mid = (low + high) / 2
-        if self.rows[mid].range.location <= character { low = mid + 1 } else { high = mid }
-      }
-      guard low > 0 else { return }
-      let row = self.rows[low - 1]
+      guard let index = self.rowIndex(at: character) else { return }
+      let row = self.rows[index]
       body(row, fragment.offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y),
         character == row.range.location)
     }

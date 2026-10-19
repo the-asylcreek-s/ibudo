@@ -508,6 +508,7 @@ struct RightSidebarView: View {
   let updateFileTreeSearchQuery: (FileTreePanelSearchIdentity, FileSearchQuery) -> Void
   let gitState: GitFocusedRepoPanelState
   var gitSidebarDiffProvider: GitSidebarDiffProvider = .unavailable
+  var sourceComments: [ComposerSourceComment] = []
   let gitTransient: GitPanelTransientState
   let snippetsModel: SnippetsPanelModel
   let sshModel: SSHProfilesPanelModel
@@ -552,6 +553,7 @@ struct RightSidebarView: View {
           dispatch: dispatchGitAction,
           diffContext: gitDiffContext,
           diffProvider: gitSidebarDiffProvider,
+          sourceComments: sourceComments,
           currentActionContext: currentActionContext,
           dispatchBranchAction: dispatchGitBranchAction,
           dispatchRemoteSyncAction: dispatchGitRemoteSyncAction,

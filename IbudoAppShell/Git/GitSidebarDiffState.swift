@@ -22,6 +22,8 @@ public struct GitSidebarDiffProvider: Sendable {
   public var statistics: @MainActor @Sendable (GitFocusedRepoContext, DiffLaneIdentity) async throws -> [String: DiffStats]
   public var file: @MainActor @Sendable (GitFocusedRepoContext, RepositoryRelativePath, DiffLaneIdentity) async throws -> DiffFile
 
+  public var commentSession: @MainActor @Sendable (GitFocusedRepoContext, DiffFile) -> GitSidebarCommentSession? = { _, _ in nil }
+
   public var performFileAction: @MainActor @Sendable (GitFocusedRepoContext, String, GitSidebarFileAction) -> String?
 
   public init(

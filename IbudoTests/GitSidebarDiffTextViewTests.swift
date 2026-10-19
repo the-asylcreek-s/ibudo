@@ -124,7 +124,7 @@ final class GitSidebarDiffTextViewTests: XCTestCase {
     let text = try XCTUnwrap(descendants(host).compactMap { $0 as? GitSidebarDiffTextView }.first)
     let container = try XCTUnwrap(text.textContainer)
     let layout = try XCTUnwrap(text.layoutManager)
-    XCTAssertEqual(container.containerSize.width, text.bounds.width - 60, accuracy: 1,
+    XCTAssertEqual(container.containerSize.width, text.bounds.width - text.textContainerOrigin.x - 5, accuracy: 1,
       "Text must wrap to its allocated view width, not a speculative size proposal", file: file, line: line)
     layout.ensureLayout(for: container)
     XCTAssertLessThanOrEqual(layout.usedRect(for: container).maxY + text.textContainerOrigin.y, text.bounds.height,

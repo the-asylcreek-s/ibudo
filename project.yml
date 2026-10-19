@@ -481,6 +481,7 @@ targets:
           - FilePreviewTextScrollTests.swift
           - GitSidebarDiffTextViewTests.swift
           - GitSidebarDiffStateTests.swift
+          - GitSidebarCommentTests.swift
           - RemoteFileTreeRuntimeTests.swift
           - FilePreviewRuntimeModelTests.swift
           - RemoteFilePreviewRuntimeTests.swift
@@ -713,6 +714,7 @@ targets:
       - IbudoTests/FilePreviewTextScrollTests.swift
       - IbudoTests/GitSidebarDiffTextViewTests.swift
       - IbudoTests/GitSidebarDiffStateTests.swift
+      - IbudoTests/GitSidebarCommentTests.swift
       - path: Ibudo
         excludes:
           - Assets.xcassets

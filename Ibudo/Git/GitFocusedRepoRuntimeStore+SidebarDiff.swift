@@ -6,7 +6,7 @@ import IbudoServices
 
 extension GitFocusedRepoRuntimeStore {
   var sidebarDiffProvider: GitSidebarDiffProvider {
-    GitSidebarDiffProvider(
+    var provider = GitSidebarDiffProvider(
       statistics: { [weak self] context, mode in
         guard let self else { throw CancellationError() }
         let bundle = try self.sidebarBundle(context)
@@ -25,6 +25,8 @@ extension GitFocusedRepoRuntimeStore {
         guard let self else { return "The repository context is unavailable." }
         return self.performSidebarFileAction(context, path: path, action: action)
       })
+    provider.commentSession = { [weak self] context, file in self?.sidebarCommentSession(context, file: file) }
+    return provider
   }
 
   private func performSidebarFileAction(_ context: GitFocusedRepoContext,
@@ -59,7 +61,7 @@ extension GitFocusedRepoRuntimeStore {
     }
   }
 
-  private func sidebarBundle(_ context: GitFocusedRepoContext) throws -> GitRepositoryServiceBundle {
+  func sidebarBundle(_ context: GitFocusedRepoContext) throws -> GitRepositoryServiceBundle {
     guard let model = model(for: context.workspaceTabID), !model.isClosed, !model.isRetargeting,
       let current = model.state.resolvedContext,
       current.repositoryID == context.repositoryID,
