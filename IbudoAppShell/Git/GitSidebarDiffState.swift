@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import IbudoCore
 import Observation
@@ -66,6 +67,9 @@ final class GitSidebarDiffState {
   private(set) var failures: [String: String] = [:]
   private(set) var statisticsFailed = false
   private(set) var mode: DiffLaneIdentity = .unstaged
+  private var reviewed: [DiffLaneIdentity: [String: String]] = [:]
+  private var reviewTask: Task<Void, Never>?
+  private(set) var isMarkingAllReviewed = false
   private var context: GitFocusedRepoContext?
   private var epoch = UUID()
   private var tasks: [String: Task<Void, Never>] = [:]
@@ -83,9 +87,13 @@ final class GitSidebarDiffState {
       && context?.contextGeneration == next?.contextGeneration
     let sameMode = self.mode == mode
     self.mode = mode
+    if !sameOwner { reviewed.removeAll() }
     if !sameOwner || !sameMode { stop() }
     // A refresh supersedes pending reads but keeps completed previews visible.
     epoch = UUID()
+    reviewTask?.cancel()
+    reviewTask = nil
+    isMarkingAllReviewed = false
     tasks.values.forEach { $0.cancel() }
     tasks.removeAll()
     statisticsRevision = UUID()
@@ -105,6 +113,11 @@ final class GitSidebarDiffState {
       expanded = mostRecentPath.map { expanded.contains($0) ? [$0] : [] } ?? []
     }
     retainCache(paths)
+    for lane in reviewed.keys {
+      let remaining = Set(next.snapshot?.workingTree.changedFiles.filter { Self.includes($0, mode: lane) }.map(\.path) ?? [])
+      reviewed[lane] = reviewed[lane]?.filter { remaining.contains($0.key) }
+    }
+    validateReviewedFiles(provider: provider)
     statistics = statistics.filter { paths.contains($0.key) }
     for path in expanded { load(path, provider: provider) }
     let revision = statisticsRevision
@@ -155,6 +168,91 @@ final class GitSidebarDiffState {
     }
   }
 
+  var reviewedPaths: Set<String> { Set(reviewed[mode, default: [:]].keys) }
+
+  func canMarkReviewed(_ path: String) -> Bool {
+    guard tasks[path] == nil, failures[path] == nil, let file = files[path] else { return false }
+    return !file.isBinary && file.fallback == nil && file.hunks?.isEmpty == false
+  }
+
+  func toggleReviewed(_ path: String) {
+    if reviewed[mode]?[path] != nil {
+      reviewed[mode]?[path] = nil
+    } else if canMarkReviewed(path), let file = files[path], let fingerprint = Self.reviewFingerprint(file) {
+      reviewed[mode, default: [:]][path] = fingerprint
+    }
+  }
+
+  func toggleAllReviewed(provider: GitSidebarDiffProvider) {
+    guard !isMarkingAllReviewed else { return }
+    if !reviewedPaths.isEmpty {
+      reviewed[mode] = nil
+    } else {
+      markAllReviewed(provider: provider)
+    }
+  }
+
+  func markAllReviewed(provider: GitSidebarDiffProvider) {
+    guard let context, !isMarkingAllReviewed else { return }
+    reviewTask?.cancel()
+    let paths = cachePaths.sorted()
+    let currentEpoch = epoch
+    let lane = mode
+    isMarkingAllReviewed = true
+    reviewTask = Task { [weak self] in
+      defer { if self?.epoch == currentEpoch { self?.isMarkingAllReviewed = false } }
+      for path in paths {
+        guard !Task.isCancelled, self?.epoch == currentEpoch,
+          let relativePath = RepositoryRelativePath(rawValue: path) else { return }
+        let file = try? await provider.file(context, relativePath, lane)
+        guard let self, !Task.isCancelled, self.epoch == currentEpoch else { return }
+        // Bulk review reads each file but does not populate the preview cache.
+        self.reviewed[lane, default: [:]][path] = file.flatMap(Self.reviewFingerprint)
+        if let file, self.files[path] != nil { self.files[path] = file }
+      }
+    }
+  }
+
+  private static func reviewFingerprint(_ file: DiffFile) -> String? {
+    guard !file.isBinary, file.fallback == nil, let hunks = file.hunks, !hunks.isEmpty else { return nil }
+    var digest = SHA256()
+    func append(_ field: String) {
+      digest.update(data: Data("\(field.utf8.count):".utf8))
+      digest.update(data: Data(field.utf8))
+    }
+    append(file.displayPath)
+    append(file.oldDisplayPath ?? "")
+    append(file.status.rawValue)
+    for hunk in hunks {
+      append(hunk.header)
+      for line in hunk.lines {
+        append(line.kind.rawValue)
+        append(line.oldLineNumber.map(String.init) ?? "")
+        append(line.newLineNumber.map(String.init) ?? "")
+        append(line.content)
+      }
+    }
+    return digest.finalize().map { String(format: "%02x", $0) }.joined()
+  }
+
+  private func validateReviewedFiles(provider: GitSidebarDiffProvider) {
+    guard let context else { return }
+    let candidates = reviewed[mode, default: [:]].filter { !expanded.contains($0.key) }
+    let currentEpoch = epoch
+    let lane = mode
+    reviewTask = Task { [weak self] in
+      for (path, fingerprint) in candidates.sorted(by: { $0.key < $1.key }) {
+        guard !Task.isCancelled, self?.epoch == currentEpoch,
+          let relativePath = RepositoryRelativePath(rawValue: path) else { return }
+        let file = try? await provider.file(context, relativePath, lane)
+        guard let self, !Task.isCancelled, self.epoch == currentEpoch else { return }
+        if self.reviewed[lane]?[path] == fingerprint, file.flatMap(Self.reviewFingerprint) != fingerprint {
+          self.reviewed[lane]?[path] = nil
+        }
+      }
+    }
+  }
+
   func syntaxState(for path: String) -> GitSidebarSyntaxState {
     if let state = syntaxStates[path] { return state }
     let state = GitSidebarSyntaxState()
@@ -164,6 +262,9 @@ final class GitSidebarDiffState {
 
   func stop() {
     epoch = UUID()
+    reviewTask?.cancel()
+    reviewTask = nil
+    isMarkingAllReviewed = false
     statisticsRevision = UUID()
     cachePaths.removeAll()
     recentPaths.removeAll()
@@ -229,12 +330,16 @@ final class GitSidebarDiffState {
       do {
         let file = try await provider.file(context, relativePath, mode)
         guard let self, !Task.isCancelled, self.epoch == currentEpoch, self.cachePaths.contains(path) else { return }
+        if let reviewed = self.reviewed[mode]?[path], reviewed != Self.reviewFingerprint(file) {
+          self.reviewed[mode]?[path] = nil
+        }
         self.files[path] = file
         self.touchCachedFile(path)
         self.failures[path] = nil
         self.tasks[path] = nil
       } catch {
         guard let self, !Task.isCancelled, self.epoch == currentEpoch, self.cachePaths.contains(path) else { return }
+        self.reviewed[mode]?[path] = nil
         self.failures[path] = "Could not load this diff. Collapse and reopen to retry."
         self.tasks[path] = nil
       }

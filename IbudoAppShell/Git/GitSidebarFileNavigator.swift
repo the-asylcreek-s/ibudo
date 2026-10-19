@@ -5,6 +5,7 @@ struct GitSidebarFileNavigator: View {
   let rows: [GitPanelChangeRow]
   let selectedPath: String?
   let statistics: [String: DiffStats]
+  let reviewedPaths: Set<String>
   let isEnabled: Bool
   let select: (String) -> Void
   @State private var filter = ""
@@ -24,7 +25,7 @@ struct GitSidebarFileNavigator: View {
       List {
         ForEach(visibleRows) { row in
           GitSidebarNavigatorRow(item: row, selectedPath: selectedPath,
-            statistics: statistics, select: select, toggleFolder: { id in
+            statistics: statistics, reviewedPaths: reviewedPaths, select: select, toggleFolder: { id in
               if !collapsedFolderIDs.insert(id).inserted { collapsedFolderIDs.remove(id) }
             })
         }
@@ -47,6 +48,7 @@ private struct GitSidebarNavigatorRow: View {
   let item: GitPanelVisibleTreeRow
   let selectedPath: String?
   let statistics: [String: DiffStats]
+  let reviewedPaths: Set<String>
   let select: (String) -> Void
   let toggleFolder: (String) -> Void
 
@@ -64,6 +66,10 @@ private struct GitSidebarNavigatorRow: View {
           GitSidebarStatusBadge(row: file.row)
           Text(file.title).lineLimit(1).truncationMode(.middle)
           Spacer(minLength: 0)
+          if reviewedPaths.contains(file.row.path) {
+            Image(systemName: "eye.fill").foregroundStyle(IbudoTheme.accent)
+              .help("Viewed")
+          }
           if let stats = statistics[file.row.path] {
             Text("+\(stats.additions)")
               .foregroundStyle(Color(hex: IbudoTheme.paletteHex(at: 14)))
@@ -105,7 +111,7 @@ private struct GitSidebarNavigatorRow: View {
 
   private var accessibilityLabel: String {
     switch item {
-    case .file: "Show diff for \(path)"
+    case .file: "Show diff for \(path)\(reviewedPaths.contains(path) ? ", viewed" : "")"
     case .folder(let folder): "\(folder.isExpanded ? "Collapse" : "Expand") folder \(path)"
     case .section: ""
     }

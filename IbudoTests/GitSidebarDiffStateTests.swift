@@ -298,6 +298,126 @@ final class GitSidebarDiffStateTests: XCTestCase {
     XCTAssertEqual(state.files["same"], original)
   }
 
+  func testViewedMarkSurvivesRefreshButClearsOnSameCountEdit() async {
+    let state = GitSidebarDiffState()
+    let original = reviewFile("before")
+    var provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in original })
+    let context = context([GitChangedFile(path: "same")])
+    await state.reload(context: context, provider: provider)
+    state.select("same", provider: provider)
+    for _ in 0..<100 where !state.canMarkReviewed("same") { await Task.yield() }
+    state.toggleReviewed("same")
+    XCTAssertEqual(state.reviewedPaths, ["same"])
+    await state.reload(context: context, provider: provider)
+    for _ in 0..<100 where !state.canMarkReviewed("same") { await Task.yield() }
+    XCTAssertEqual(state.reviewedPaths, ["same"])
+    let changed = reviewFile("edited")
+    provider.file = { _, _, _ in changed }
+    await state.reload(context: context, provider: provider)
+    for _ in 0..<100 where state.reviewedPaths.contains("same") { await Task.yield() }
+    XCTAssertTrue(state.reviewedPaths.isEmpty, "Counts and line IDs stayed the same, but content changed")
+  }
+
+  func testBulkViewedMarksSurviveEvictionAndRevalidateOffscreen() async {
+    let state = GitSidebarDiffState()
+    let paths = (1...21).map { "file-\($0)" }
+    let context = context(paths.map { GitChangedFile(path: $0) })
+    let original = reviewFile("original")
+    let changed = reviewFile("changed")
+    var provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in original })
+    await state.reload(context: context, provider: provider, selectedPath: "file-21")
+    for _ in 0..<100 where !state.canMarkReviewed("file-21") { await Task.yield() }
+    state.markAllReviewed(provider: provider)
+    for _ in 0..<500 where state.isMarkingAllReviewed { await Task.yield() }
+    XCTAssertEqual(state.reviewedPaths, Set(paths))
+    XCTAssertEqual(Set(state.files.keys), ["file-21"], "Bulk marking must not populate the preview cache")
+    state.toggleReviewed("file-21")
+    XCTAssertFalse(state.reviewedPaths.contains("file-21"))
+    provider.file = { _, path, _ in path.rawValue == "file-1" ? changed : original }
+    await state.reload(context: context, provider: provider, selectedPath: "file-21")
+    for _ in 0..<500 where state.reviewedPaths.contains("file-1") { await Task.yield() }
+    XCTAssertFalse(state.reviewedPaths.contains("file-1"))
+    XCTAssertTrue(state.reviewedPaths.contains("file-2"))
+    XCTAssertEqual(Set(state.files.keys), ["file-21"])
+  }
+
+  func testViewedMarksAreLaneAndRepositorySpecificAndRejectUnsupportedFiles() async {
+    let state = GitSidebarDiffState()
+    let original = reviewFile("original")
+    let provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in original })
+    let files = [GitChangedFile(path: "same", stagedState: .modified, unstagedState: .modified)]
+    await state.reload(context: context(files), provider: provider)
+    state.markAllReviewed(provider: provider)
+    for _ in 0..<100 where state.isMarkingAllReviewed { await Task.yield() }
+    XCTAssertEqual(state.reviewedPaths, ["same"])
+    await state.reload(context: context(files), provider: provider, mode: .staged)
+    XCTAssertTrue(state.reviewedPaths.isEmpty)
+    await state.reload(context: context(files), provider: provider)
+    XCTAssertEqual(state.reviewedPaths, ["same"])
+    await state.reload(context: context(files, root: "/other"), provider: provider)
+    XCTAssertTrue(state.reviewedPaths.isEmpty)
+    let unsupported = file("metadata-only")
+    let metadata = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in unsupported })
+    state.markAllReviewed(provider: metadata)
+    for _ in 0..<100 where state.isMarkingAllReviewed { await Task.yield() }
+    XCTAssertTrue(state.reviewedPaths.isEmpty)
+    state.toggleReviewed("not-loaded")
+    XCTAssertTrue(state.reviewedPaths.isEmpty)
+  }
+
+  func testBulkViewedToggleClearsPartialSelectionInCurrentLaneOnly() async {
+    let state = GitSidebarDiffState()
+    let original = reviewFile("original")
+    let provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in original })
+    let context = context(["one", "two"].map {
+      GitChangedFile(path: $0, stagedState: .modified, unstagedState: .modified)
+    })
+    await state.reload(context: context, provider: provider, mode: .staged)
+    state.toggleAllReviewed(provider: provider)
+    for _ in 0..<100 where state.isMarkingAllReviewed { await Task.yield() }
+    XCTAssertEqual(state.reviewedPaths, ["one", "two"])
+
+    await state.reload(context: context, provider: provider)
+    state.toggleAllReviewed(provider: provider)
+    for _ in 0..<100 where state.isMarkingAllReviewed { await Task.yield() }
+    XCTAssertEqual(state.reviewedPaths, ["one", "two"])
+    state.toggleReviewed("two")
+    XCTAssertEqual(state.reviewedPaths, ["one"])
+    state.toggleAllReviewed(provider: provider)
+    XCTAssertTrue(state.reviewedPaths.isEmpty, "Any viewed file makes the bulk action clear all")
+    XCTAssertFalse(state.isMarkingAllReviewed)
+
+    await state.reload(context: context, provider: provider, mode: .staged)
+    XCTAssertEqual(state.reviewedPaths, ["one", "two"], "Clearing unstaged marks must preserve staged marks")
+    state.toggleAllReviewed(provider: provider)
+    XCTAssertTrue(state.reviewedPaths.isEmpty)
+  }
+
+  func testLateBulkReviewCannotMarkAnotherRepository() async {
+    let state = GitSidebarDiffState()
+    let started = expectation(description: "bulk review started")
+    var pending: CheckedContinuation<DiffFile, Never>?
+    let provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in
+      await withCheckedContinuation { pending = $0; started.fulfill() }
+    })
+    await state.reload(context: context([GitChangedFile(path: "same")]), provider: provider)
+    state.markAllReviewed(provider: provider)
+    await fulfillment(of: [started], timeout: 2)
+    await state.reload(context: context([GitChangedFile(path: "same")], root: "/other"), provider: .unavailable)
+    pending?.resume(returning: reviewFile("old repository"))
+    for _ in 0..<100 { await Task.yield() }
+    XCTAssertTrue(state.reviewedPaths.isEmpty)
+    XCTAssertFalse(state.isMarkingAllReviewed)
+  }
+
+  private func reviewFile(_ content: String) -> DiffFile {
+    DiffFile(fileID: "same", displayPath: "same", oldDisplayPath: nil, status: .modified,
+      stats: DiffStats(additions: 1, deletions: 0), language: nil, isBinary: false, isGenerated: false,
+      sizeClass: .renderable, sizeReasons: [], hunks: [DiffHunk(hunkID: "h", header: "@@ -0,0 +1 @@",
+        oldRange: DiffRange(start: 0, count: 0), newRange: DiffRange(start: 1, count: 1),
+        lines: [DiffLine(lineID: "l", kind: .addition, oldLineNumber: nil, newLineNumber: 1, content: content)])], fallback: nil)
+  }
+
   private func file(_ id: String) -> DiffFile {
     DiffFile(fileID: id, displayPath: "same", oldDisplayPath: nil, status: .modified,
       stats: DiffStats(additions: 0, deletions: 0), language: nil, isBinary: false, isGenerated: false,

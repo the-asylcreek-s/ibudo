@@ -45,7 +45,7 @@ struct GitPanelNativeChangesList: View {
         if showsFileTree {
           GitSidebarFileNavigator(rows: rows,
             selectedPath: rows.count > 20 ? displayedRows.first?.path : model.selectedPath,
-            statistics: preview.statistics, isEnabled: context != nil && !model.isRetargeting,
+            statistics: preview.statistics, reviewedPaths: preview.reviewedPaths, isEnabled: context != nil && !model.isRetargeting,
             select: selectFile)
             .frame(minWidth: 120, idealWidth: 220, maxWidth: 500)
         }
@@ -94,6 +94,9 @@ struct GitPanelNativeChangesList: View {
         preview.toggleAll(paths: displayedRows.map(\.path), provider: provider)
       },
       toggleFileTree: { showsFileTree.toggle() },
+      canToggleViewed: !preview.isMarkingAllReviewed && !rows.isEmpty,
+      hasViewedFiles: !preview.reviewedPaths.isEmpty,
+      toggleViewed: { preview.toggleAllReviewed(provider: provider) },
       canStageOrUnstageAll: model.request(for: mode == .staged ? "git.unstage_all" : "git.stage_all") != nil,
       stageOrUnstageAll: {
         if let request = model.request(for: mode == .staged ? "git.unstage_all" : "git.stage_all") {
@@ -205,6 +208,10 @@ struct GitPanelNativeChangesList: View {
   private func fileHeader(for row: GitPanelChangeRow, isPinned: Bool) -> some View {
     GitSidebarFileHeader(row: row, stats: preview.statistics[row.path],
       isExpanded: preview.expanded.contains(row.path),
+      isReviewed: preview.reviewedPaths.contains(row.path),
+      canMarkReviewed: preview.canMarkReviewed(row.path),
+      isReviewBusy: preview.isMarkingAllReviewed,
+      toggleReviewed: { preview.toggleReviewed(row.path) },
       isEnabled: context != nil && !model.isRetargeting,
       checkboxRequest: model.request(for: row,
         actionID: row.checkboxState == .checked ? "git.unstage_file" : "git.stage_file"),
@@ -299,6 +306,10 @@ private struct GitSidebarFileHeader: View {
   let row: GitPanelChangeRow
   let stats: DiffStats?
   let isExpanded: Bool
+  let isReviewed: Bool
+  let canMarkReviewed: Bool
+  let isReviewBusy: Bool
+  let toggleReviewed: () -> Void
   let isEnabled: Bool
   let checkboxRequest: ActionRequest?
   let dispatch: (ActionRequest) -> ActionDispatchResult
@@ -331,6 +342,15 @@ private struct GitSidebarFileHeader: View {
       .buttonStyle(.plain).disabled(!isEnabled)
       .accessibilityLabel("\(isExpanded ? "Collapse" : "Expand") diff for \(row.title)")
       .help(row.title)
+      Button(action: toggleReviewed) {
+        Image(systemName: isReviewed ? "eye.fill" : "eye.slash")
+          .foregroundStyle(isReviewed ? IbudoTheme.accent : AppChromeStyle.secondaryText)
+          .frame(width: 22, height: 22).contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .disabled(!isEnabled || isReviewBusy || (!isReviewed && !canMarkReviewed))
+      .help(isReviewed ? "Mark as unviewed" : canMarkReviewed ? "Mark as viewed" : "Open a complete text diff to mark it as viewed")
+      .accessibilityLabel("Mark \(row.path) as \(isReviewed ? "unviewed" : "viewed")")
       Menu {
         fileActions
       } label: {
@@ -384,6 +404,9 @@ private struct GitSidebarDiffToolbar: View {
   let refresh: () -> Void
   let toggleExpansion: () -> Void
   let toggleFileTree: () -> Void
+  let canToggleViewed: Bool
+  let hasViewedFiles: Bool
+  let toggleViewed: () -> Void
   let canStageOrUnstageAll: Bool
   let stageOrUnstageAll: () -> Void
 
@@ -416,6 +439,9 @@ private struct GitSidebarDiffToolbar: View {
         icon(hasExpandedFiles ? "Collapse all diffs" : "Expand all diffs",
           symbol: hasExpandedFiles ? "arrow.down.and.line.horizontal.and.arrow.up" : "arrow.up.and.line.horizontal.and.arrow.down",
           enabled: hasFiles, action: toggleExpansion)
+        icon(hasViewedFiles ? "Mark all as unviewed" : "Mark all as viewed",
+          symbol: hasViewedFiles ? "eye.slash" : "eye",
+          enabled: canToggleViewed, action: toggleViewed)
         icon(showsFileTree ? "Hide file tree" : "Show file tree", symbol: "sidebar.right",
           active: showsFileTree, action: toggleFileTree)
       }
