@@ -106,6 +106,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     commentStart = nil
     commentEnd = nil
     let text = NSMutableAttributedString()
+    var wordHighlights: [(NSRange, NSColor)] = []
     let paragraph = NSMutableParagraphStyle()
     paragraph.paragraphSpacing = 4
     paragraph.lineBreakMode = .byWordWrapping
@@ -119,13 +120,26 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
       text.append(NSAttributedString(string: value + "\n", attributes: codeAttributes))
     }
     for hunk in next {
+      let highlights = DiffWordHighlights.ranges(in: hunk)
       for line in hunk.lines {
+        let start = text.length
         let number = line.kind == .deletion ? line.oldLineNumber : line.newLineNumber ?? line.oldLineNumber
         append(line.content, number: number, kind: line.kind, line: line)
+        if let ranges = highlights[line.lineID] {
+          let color = NSColor(hex: IbudoTheme.paletteHex(at: line.kind == .deletion ? 9 : 14)).withAlphaComponent(0.30)
+          for range in ranges {
+            wordHighlights.append((NSRange(location: start + range.location, length: range.length), color))
+          }
+        }
       }
     }
     // A terminator keeps a final empty diff row in the glyph layout, including its gutter.
+    layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: textStorage?.length ?? 0))
     textStorage?.setAttributedString(text)
+    // Temporary attributes decorate glyphs without splitting the font/layout runs.
+    for (range, color) in wordHighlights {
+      layoutManager?.addTemporaryAttribute(.backgroundColor, value: color, forCharacterRange: range)
+    }
     // Defer layout until size(for:) supplies the actual wrapping width.
     setNeedsDisplay(bounds, avoidAdditionalLayout: true)
     invalidateIntrinsicContentSize()

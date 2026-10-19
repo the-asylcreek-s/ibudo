@@ -7,6 +7,41 @@ import XCTest
 
 @MainActor
 final class GitSidebarDiffTextViewTests: XCTestCase {
+  func testWordHighlightingPreservesTextWrappingAndSelection() throws {
+    let old = "let emoji = 👩🏽‍💻; " + String(repeating: "shared wrapping context ", count: 12) + "oldValue"
+    let new = old.replacingOccurrences(of: "oldValue", with: "newValue")
+    let replacement = DiffHunk(hunkID: "replacement", header: "", oldRange: DiffRange(start: 1, count: 1),
+      newRange: DiffRange(start: 1, count: 1), lines: hunk([old], kind: .deletion).lines + [
+        DiffLine(lineID: "new", kind: .addition, oldLineNumber: nil, newLineNumber: 1, content: new)
+      ])
+    let view = GitSidebarDiffTextView()
+    view.update(hunks: [replacement])
+    let layout = try XCTUnwrap(view.layoutManager)
+    let oldRange = (view.string as NSString).range(of: "oldValue")
+    let newRange = (view.string as NSString).range(of: "newValue")
+    XCTAssertNotNil(layout.temporaryAttribute(.backgroundColor, atCharacterIndex: oldRange.location, effectiveRange: nil))
+    XCTAssertNotNil(layout.temporaryAttribute(.backgroundColor, atCharacterIndex: newRange.location, effectiveRange: nil))
+    XCTAssertNil(layout.temporaryAttribute(.backgroundColor, atCharacterIndex: 0, effectiveRange: nil))
+    XCTAssertEqual(view.string, old + "\n" + new + "\n")
+    XCTAssertEqual(layout.firstUnlaidCharacterIndex(), 0)
+    let container = try XCTUnwrap(view.textContainer)
+    for width: CGFloat in [220, 700, 320] {
+      let size = view.size(for: width)
+      let highlightedRect = layout.usedRect(for: container)
+      let plain = GitSidebarDiffTextView()
+      plain.update(hunks: [hunk([old, new])])
+      XCTAssertEqual(size, plain.size(for: width))
+      XCTAssertEqual(highlightedRect, plain.layoutManager?.usedRect(for: plain.textContainer!))
+    }
+    view.setSelectedRange(newRange)
+    view.update(hunks: [replacement])
+    XCTAssertEqual(view.selectedRange(), newRange)
+    XCTAssertEqual((view.string as NSString).substring(with: view.selectedRange()), "newValue")
+    view.update(hunks: [hunk([old, new])])
+    XCTAssertNil(layout.temporaryAttribute(.backgroundColor, atCharacterIndex: newRange.location, effectiveRange: nil),
+      "Refreshing to different hunks must clear old highlights")
+  }
+
   func testFinalEmptyChangedLineHasAGlyphFragment() throws {
     for kind in [DiffLineKind.addition, .deletion] {
       let view = GitSidebarDiffTextView()
