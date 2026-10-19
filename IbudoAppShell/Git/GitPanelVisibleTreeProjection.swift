@@ -52,6 +52,17 @@ enum GitPanelVisibleTreeRow: Equatable, Identifiable, Sendable {
 }
 
 enum GitPanelVisibleTreeProjection {
+  static func navigatorRows(
+    rows: [GitPanelChangeRow], collapsedFolderIDs: Set<String>
+  ) -> [GitPanelVisibleTreeRow] {
+    let section = GitPanelSection(id: "navigator", title: "", rows: rows,
+      tree: GitPanelModel.treeNodes(rows: rows))
+    let expanded = expansionDefaults(sections: [section], expandedNodeIDs: nil)
+      .subtracting(collapsedFolderIDs)
+    return Array(Self.rows(sections: [section], expandedNodeIDs: expanded,
+      checkboxRequest: { _, _ in nil }, openRequest: { _ in nil }).dropFirst())
+  }
+
   static func expansionDefaults(
     sections: [GitPanelSection],
     expandedNodeIDs: Set<String>?

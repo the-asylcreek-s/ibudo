@@ -8,11 +8,12 @@ struct GitSidebarFileNavigator: View {
   let isEnabled: Bool
   let select: (String) -> Void
   @State private var filter = ""
+  @State private var collapsedFolderIDs: Set<String> = []
 
-  private var nodes: [GitPanelTreeNode] {
-    GitPanelModel.treeNodes(rows: rows.filter {
-      filter.isEmpty || $0.path.localizedCaseInsensitiveContains(filter)
-    })
+  private var visibleRows: [GitPanelVisibleTreeRow] {
+    GitPanelVisibleTreeProjection.navigatorRows(
+      rows: rows.filter { filter.isEmpty || $0.path.localizedCaseInsensitiveContains(filter) },
+      collapsedFolderIDs: collapsedFolderIDs)
   }
 
   var body: some View {
@@ -21,15 +22,17 @@ struct GitSidebarFileNavigator: View {
         .textFieldStyle(.roundedBorder)
         .padding(8)
       List {
-        ForEach(nodes) { node in
-          GitSidebarNavigatorNode(node: node, selectedPath: selectedPath,
-            statistics: statistics, select: select)
+        ForEach(visibleRows) { row in
+          GitSidebarNavigatorRow(item: row, selectedPath: selectedPath,
+            statistics: statistics, select: select, toggleFolder: { id in
+              if !collapsedFolderIDs.insert(id).inserted { collapsedFolderIDs.remove(id) }
+            })
         }
       }
       .listStyle(.sidebar)
       .scrollContentBackground(.hidden)
       .overlay {
-        if nodes.isEmpty {
+        if visibleRows.isEmpty {
           Text("No matching files")
             .font(AppChromeStyle.bodyFont(size: 11))
             .foregroundStyle(AppChromeStyle.secondaryText)
@@ -40,46 +43,71 @@ struct GitSidebarFileNavigator: View {
   }
 }
 
-private struct GitSidebarNavigatorNode: View {
-  let node: GitPanelTreeNode
+private struct GitSidebarNavigatorRow: View {
+  let item: GitPanelVisibleTreeRow
   let selectedPath: String?
   let statistics: [String: DiffStats]
   let select: (String) -> Void
-  @State private var isExpanded = true
+  let toggleFolder: (String) -> Void
 
   var body: some View {
-    if let row = node.row {
-      Button { select(row.path) } label: {
-        HStack(spacing: 4) {
-          GitSidebarStatusBadge(row: row)
-          Text(node.title).lineLimit(1).truncationMode(.middle)
+    Button {
+      switch item {
+      case .file(let file): select(file.row.path)
+      case .folder(let folder): toggleFolder(folder.id)
+      case .section: break
+      }
+    } label: {
+      HStack(spacing: 4) {
+        switch item {
+        case .file(let file):
+          GitSidebarStatusBadge(row: file.row)
+          Text(file.title).lineLimit(1).truncationMode(.middle)
           Spacer(minLength: 0)
-          if let stats = statistics[row.path] {
+          if let stats = statistics[file.row.path] {
             Text("+\(stats.additions)")
               .foregroundStyle(Color(hex: IbudoTheme.paletteHex(at: 14)))
             Text("−\(stats.deletions)")
               .foregroundStyle(Color(hex: IbudoTheme.paletteHex(at: 9)))
           }
+        case .folder(let folder):
+          Image(systemName: folder.isExpanded ? "chevron.down" : "chevron.right")
+            .font(.system(size: 9)).frame(width: 12)
+          Text(folder.title).lineLimit(1).truncationMode(.middle)
+          Spacer(minLength: 0)
+        case .section: EmptyView()
         }
-        .font(AppChromeStyle.bodyFont(size: 10))
-        .padding(.vertical, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
       }
-      .buttonStyle(.plain)
-      .listRowBackground(row.path == selectedPath ? IbudoTheme.accent.opacity(0.15) : Color.clear)
-      .help(row.path)
-      .accessibilityLabel("Show diff for \(row.path)")
-    } else {
-      DisclosureGroup(isExpanded: $isExpanded) {
-        ForEach(node.children) { child in
-          GitSidebarNavigatorNode(node: child, selectedPath: selectedPath,
-            statistics: statistics, select: select)
-        }
-      } label: {
-        Text(node.title).font(AppChromeStyle.bodyFont(size: 11))
-          .lineLimit(1).truncationMode(.middle)
-      }
+      .font(AppChromeStyle.bodyFont(size: 10))
+      .padding(.vertical, 4)
+      .padding(.leading, CGFloat(item.depth) * 14)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .listRowBackground(isSelected ? IbudoTheme.accent.opacity(0.15) : Color.clear)
+    .help(path)
+    .accessibilityLabel(accessibilityLabel)
+  }
+
+  private var isSelected: Bool {
+    if case .file(let file) = item { return file.row.path == selectedPath }
+    return false
+  }
+
+  private var path: String {
+    switch item {
+    case .file(let file): file.row.path
+    case .folder(let folder): folder.path
+    case .section: ""
+    }
+  }
+
+  private var accessibilityLabel: String {
+    switch item {
+    case .file: "Show diff for \(path)"
+    case .folder(let folder): "\(folder.isExpanded ? "Collapse" : "Expand") folder \(path)"
+    case .section: ""
     }
   }
 }
