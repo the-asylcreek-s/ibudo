@@ -45,8 +45,8 @@ final class GitSidebarCommentTests: XCTestCase {
       XCTAssertTrue(group.isDragging, "The hidden-section row must not end the drag")
       let end = destination.convert(last, to: nil)
       group.drag(to: end)
-      XCTAssertEqual(views[0].groupSelection?.range, 2...8)
-      XCTAssertEqual(views[1].groupSelection?.range, 2...8)
+      XCTAssertEqual(views[0].groupSelection, ["l2", "l8"])
+      XCTAssertEqual(views[1].groupSelection, ["l2", "l8"])
       origin.finishComment(at: origin.convert(end, from: nil))
       XCTAssertEqual(selected?.anchor.start.lineID, "l2")
       XCTAssertEqual(selected?.anchor.end.lineID, "l8")
@@ -60,6 +60,79 @@ final class GitSidebarCommentTests: XCTestCase {
       sourceWorkspaceID: "w", sourceWorkspaceTabID: "t", sourcePaneContentID: "p"))
     views[0].finishComment(at: views[0].convert(views[1].convert(try point("line 8", in: views[1]), to: nil), from: nil))
     XCTAssertNil(selected, "A changed source must cancel an in-flight cross-hunk gesture")
+  }
+
+  func testMixedCrossGapDragNormalizesBothDirectionsAndRestoresComment() throws {
+    func makeFile(complete: Bool) -> DiffFile {
+      func hunk(_ range: ClosedRange<Int>) -> DiffHunk {
+        let lines = range.flatMap { number -> [DiffLine] in
+          if number == 2 || number == 9 {
+            return [
+              DiffLine(lineID: "old\(number)", kind: .deletion, oldLineNumber: number,
+                newLineNumber: nil, content: "removed \(number)"),
+              DiffLine(lineID: "new\(number)", kind: .addition, oldLineNumber: nil,
+                newLineNumber: number, content: "added \(number)")
+            ]
+          }
+          return [DiffLine(lineID: "context\(number)", kind: .context, oldLineNumber: number,
+            newLineNumber: number, content: "context \(number)")]
+        }
+        return DiffHunk(hunkID: "h\(range.lowerBound)", header: "metadata",
+          oldRange: DiffRange(start: range.lowerBound, count: range.count),
+          newRange: DiffRange(start: range.lowerBound, count: range.count), lines: lines)
+      }
+      return DiffFile(fileID: "f", displayPath: "f.swift", oldDisplayPath: nil, status: .modified,
+        stats: DiffStats(additions: 2, deletions: 2), language: nil, isBinary: false, isGenerated: false,
+        sizeClass: .renderable, sizeReasons: [], hunks: complete ? [hunk(1...10)] : [hunk(1...3), hunk(8...10)],
+        fallback: nil, lane: .unstaged)
+    }
+    let file = makeFile(complete: false)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 400),
+      styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let group = GitSidebarGutterSelection()
+    var selected: GitSidebarCommentSelection?
+    let views = file.hunks!.enumerated().map { index, hunk in
+      let view = GitSidebarDiffTextView()
+      view.configureComments(fileID: "f", comments: [], allowsComments: true) { selected = $0 }
+      view.update(hunks: [hunk])
+      view.setFrameSize(view.size(for: 500))
+      view.setFrameOrigin(NSPoint(x: 0, y: index == 0 ? 200 : 0))
+      window.contentView?.addSubview(view)
+      view.selectionGroup = group
+      group.register(view, file: file, context: nil)
+      return view
+    }
+    for reverse in [false, true] {
+      let origin = views[reverse ? 1 : 0], destination = views[reverse ? 0 : 1]
+      origin.beginComment(at: try point(reverse ? "added 9" : "removed 2", in: origin))
+      group.drag(to: NSPoint(x: 21, y: 150))
+      XCTAssertTrue(group.isDragging)
+      let end = destination.convert(try point(reverse ? "removed 2" : "added 9", in: destination), to: nil)
+      group.drag(to: end)
+      XCTAssertEqual(origin.groupSelection, ["old2", "new2", "context3", "context8", "old9", "new9"])
+      origin.finishComment(at: origin.convert(end, from: nil))
+      let anchor = try XCTUnwrap(selected?.anchor)
+      XCTAssertEqual(anchor.start.lineID, "new2")
+      XCTAssertEqual(anchor.end.lineID, "new9")
+      XCTAssertNil(GitSidebarCommentSource(context: context(), file: file, remoteTarget: nil).resolve(anchor))
+      let complete = makeFile(complete: true)
+      let remapped = try DiffContextExpansion(file: file).remapSelection(anchor, to: complete)
+      let source = GitSidebarCommentSource(context: context(), file: complete, remoteTarget: nil)
+      let comment = try XCTUnwrap(source.comment(anchor: remapped, text: "Across gap"))
+      XCTAssertEqual(comment.lineRange, try ComposerSourceLineRange(startLine: 2, endLine: 9))
+      XCTAssertEqual(comment.selectedText, (["added 2"] + (3...8).map { "context \($0)" } + ["added 9"]).joined(separator: "\n"))
+      XCTAssertEqual(source.project(comment)?.startLine, 2)
+      XCTAssertEqual(source.project(comment)?.endLine, 9)
+      group.clear()
+    }
+    let lines = file.hunks!.flatMap(\.lines)
+    let throughDeletion = try XCTUnwrap(GitSidebarGutterSelection.commentAnchor(fileID: "f", lines: Array(lines[2...5])))
+    XCTAssertEqual(throughDeletion.start.lineID, "new2")
+    XCTAssertEqual(throughDeletion.end.lineID, "context8", "A trailing deletion does not invent a new-side line")
+    let sentinel = DiffLine(lineID: "sentinel", kind: .noNewline, oldLineNumber: nil, newLineNumber: nil, content: "No newline")
+    XCTAssertNotNil(GitSidebarGutterSelection.commentAnchor(fileID: "f", lines: [lines[1], sentinel, lines[2]]))
   }
 
   func testOpenTextContextMenuCannotCommentAfterContentChanges() throws {
@@ -101,7 +174,7 @@ final class GitSidebarCommentTests: XCTestCase {
     XCTAssertEqual(selection.side, .new)
   }
 
-  func testDeletedLineUsesOldSideAndMixedSideCannotBecomeAComment() throws {
+  func testDeletedLineUsesOldSideAndMixedSelectionUsesNewLines() throws {
     let file = file()
     let view = GitSidebarDiffTextView()
     var selected: GitSidebarCommentSelection?
@@ -124,7 +197,14 @@ final class GitSidebarCommentTests: XCTestCase {
     selected = nil
     view.beginComment(at: old)
     view.finishComment(at: try point("new value", in: view))
-    XCTAssertNil(selected)
+    let mixed = try XCTUnwrap(source.comment(anchor: XCTUnwrap(selected?.anchor), text: "Review replacement"))
+    XCTAssertEqual(mixed.diffSide, .new)
+    XCTAssertEqual(mixed.lineRange, try ComposerSourceLineRange(startLine: 2, endLine: 2))
+    XCTAssertEqual(mixed.selectedText, "new value")
+    XCTAssertEqual(mixed.location.path, "/repo/new-name.swift")
+    XCTAssertEqual(source.project(mixed)?.startLine, 2)
+    XCTAssertEqual(ComposerDraft(sourceComments: [mixed]).renderableText,
+      "Comments:\n- /repo/new-name.swift:new:L2\n  Review replacement")
     XCTAssertFalse(view.string.contains("@@"), "Hunk metadata must not appear in native content")
   }
 

@@ -58,7 +58,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
   private var pendingSelection: DiffSelectionAnchor?
   private var focusRequest = 0
   weak var selectionGroup: GitSidebarGutterSelection?
-  var groupSelection: (side: DiffLineSide, range: ClosedRange<Int>)? {
+  var groupSelection: Set<String>? {
     didSet { setNeedsDisplay(visibleRect, avoidAdditionalLayout: true) }
   }
   private let gutterWidth: CGFloat = 70
@@ -311,17 +311,10 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
   }
 
   private func commentSelection(start: Int, end: Int, opensExisting: Bool) -> GitSidebarCommentSelection? {
-    guard let first = rows[start].line, let last = rows[end].line,
-      let layoutManager, let textContainer else { return nil }
-    let side = opensExisting ? rowComments(rows[start]).first?.side ?? .new
-      : rows[start...end].contains(where: { $0.kind == .deletion }) ? DiffLineSide.old : .new
-    guard rows[start...end].allSatisfy({ row in
-      guard let line = row.line, line.kind != .noNewline else { return false }
-      return (side == .old ? line.oldLineNumber : line.newLineNumber) != nil
-    }) else { return nil }
-    let anchor = DiffSelectionAnchor(
-      start: DiffLineAnchor(fileID: fileID, lineID: first.lineID, side: side, offset: 0),
-      end: DiffLineAnchor(fileID: fileID, lineID: last.lineID, side: side, offset: last.content.utf16.count))
+    guard let layoutManager, let textContainer,
+      let anchor = GitSidebarGutterSelection.commentAnchor(fileID: fileID,
+        lines: rows[start...end].compactMap(\.line),
+        side: opensExisting ? rowComments(rows[start]).first?.side : nil) else { return nil }
     let glyphs = layoutManager.glyphRange(forCharacterRange: rows[end].range, actualCharacterRange: nil)
     let rect = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
       .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
@@ -379,11 +372,9 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     } else { pendingRows = nil }
     if let groupSelection {
       drawMarker(geometries.compactMap { index, rect in
-        guard let line = rows[index].line,
-          let number = groupSelection.side == .old ? line.oldLineNumber : line.newLineNumber,
-          groupSelection.range.contains(number) else { return nil }
+        guard let line = rows[index].line, groupSelection.contains(line.lineID) else { return nil }
         return rect
-      }, singleLine: groupSelection.range.count == 1)
+      }, singleLine: groupSelection.count == 1)
     } else if let pendingRows {
       drawMarker(geometries.compactMap { pendingRows.contains($0.key) ? $0.value : nil },
         singleLine: pendingRows.lowerBound == pendingRows.upperBound)
