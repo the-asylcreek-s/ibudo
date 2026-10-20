@@ -32,6 +32,7 @@ enum SSHOpenSSHTerminalHarness {
   static func run(
     fixture: SSHOpenSSHFixture,
     invocation: SSHInvocation,
+    useOriginalInvocation: Bool = false,
     response: String? = nil,
     waitFor prompt: String? = nil,
     promptWaitAttempts: Int = 500,
@@ -42,7 +43,9 @@ enum SSHOpenSSHTerminalHarness {
     cleanupFixtureOnFailure: Bool = false,
     sshRemoteCapabilityRuntime: (any SSHRemoteCapabilityRuntimeManaging)? = nil
   ) async throws -> SSHOpenSSHTerminalResult {
-    let factory = SSHOpenSSHCapturingSessionFactory(cleanupWaitAttempts: cleanupWaitAttempts)
+    let factory = SSHOpenSSHCapturingSessionFactory(
+      cleanupWaitAttempts: cleanupWaitAttempts,
+      invocationOverride: useOriginalInvocation ? invocation : nil)
     let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
     let traceSink = SSHOpenSSHTraceSink()
     let runtimeTraceRecorder = RuntimeTraceRecorder(lineSink: traceSink.append)
@@ -296,6 +299,7 @@ final class SSHOpenSSHClientCleanupProbe {
 final class SSHOpenSSHCapturingSessionFactory: SSHTerminalSessionFactory {
   private let childTracker: SSHOpenSSHExactChildTracker
   private let cleanupWaitAttempts: Int
+  private let invocationOverride: SSHInvocation?
   private let foundation: FoundationSSHTerminalSessionFactory
   private let outputCapture = SSHOpenSSHOutputCapture()
   private var managedSession: HostManagedSSHTerminalSession?
@@ -312,10 +316,11 @@ final class SSHOpenSSHCapturingSessionFactory: SSHTerminalSessionFactory {
     managedSessionReleased && terminalSessionReleased && didExit && childTracker.reaperCompleted
   }
 
-  init(cleanupWaitAttempts: Int) {
+  init(cleanupWaitAttempts: Int, invocationOverride: SSHInvocation? = nil) {
     let childTracker = SSHOpenSSHExactChildTracker()
     self.childTracker = childTracker
     self.cleanupWaitAttempts = cleanupWaitAttempts
+    self.invocationOverride = invocationOverride
     foundation = FoundationSSHTerminalSessionFactory(
       childProcessReaper: childTracker.makeReaper())
   }
@@ -328,8 +333,17 @@ final class SSHOpenSSHCapturingSessionFactory: SSHTerminalSessionFactory {
     onExit: @escaping @MainActor (TerminalProcessExitReport) -> Void
   ) throws -> HostManagedSSHTerminalSession {
     self.terminalSession = terminalSession
+    // Exact-child and trust tests supply commands that must not gain interactive SSH bootstrap.
+    let launchRequest = invocationOverride.map { invocation in
+      SSHTerminalLaunchRequest(
+        workspaceTabID: request.workspaceTabID, paneContentID: request.paneContentID,
+        paneIndex: request.paneIndex, launchIdentity: request.launchIdentity,
+        argv: invocation, environment: request.environment,
+        childEnvironment: request.childEnvironment, profileID: request.profileID,
+        effectiveConfiguration: request.effectiveConfiguration, generation: request.generation)
+    } ?? request
     let managedSession = try foundation.startSession(
-      for: request,
+      for: launchRequest,
       terminalSession: terminalSession,
       outputBridge: SSHOpenSSHRecordingOutputReceiver(
         downstream: outputBridge,

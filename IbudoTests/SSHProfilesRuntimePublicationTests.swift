@@ -131,6 +131,7 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
         ?? ActionContextSnapshot()
     )
     await runtime?.waitForPendingCommandUsageLoad()
+    await runtime?.commandPaletteController.waitForPendingSearchForTesting()
     let baselineSearches = try traceLines.records(named: "palette.search.initial").count
 
     profileRuntime.publishPaneProjection([
@@ -190,10 +191,7 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
 
   func testDeletingProfileRemovesRowButRetainsImmutableProfilePane() async throws {
     let database = try StorageTestFixture.migratedDatabase()
-    _ = try MigrationRunner(migrations: [
-      .sshProfileSchema, .sshProfileLaunchAttemptSchema, .sshCredentialSchema,
-      .sshCredentialFixedPolicyCleanup,
-    ]).migrate(database)
+    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     let profile = try Self.profile()
     let storage = SSHProfileStore(database: database)
     try storage.insert(profile: profile)
@@ -249,10 +247,7 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
 
   func testAcceptedRecencyPersistsAfterLaunchFailureExit() async throws {
     let database = try StorageTestFixture.migratedDatabase()
-    _ = try MigrationRunner(migrations: [
-      .sshProfileSchema, .sshProfileLaunchAttemptSchema, .sshCredentialSchema,
-      .sshCredentialFixedPolicyCleanup,
-    ]).migrate(database)
+    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     let profile = try Self.profile()
     let storage = SSHProfileStore(database: database)
     try storage.insert(profile: profile)
@@ -290,10 +285,7 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
     async throws
   {
     let database = try StorageTestFixture.migratedDatabase()
-    _ = try MigrationRunner(migrations: [
-      .sshProfileSchema, .sshProfileLaunchAttemptSchema, .sshCredentialSchema,
-      .sshCredentialFixedPolicyCleanup,
-    ]).migrate(database)
+    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     let profile = try SSHProfilesRuntimeIntegrationTests.profile(name: "Existing")
     let storage = SSHProfileStore(database: database)
     try storage.insert(profile: profile)
@@ -414,10 +406,7 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
     async throws
   {
     let database = try StorageTestFixture.migratedDatabase()
-    _ = try MigrationRunner(migrations: [
-      .sshProfileSchema, .sshProfileLaunchAttemptSchema, .sshCredentialSchema,
-      .sshCredentialFixedPolicyCleanup,
-    ]).migrate(database)
+    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     let profile = try SSHProfilesRuntimeIntegrationTests.profile(name: "Lifecycle")
     let storage = SSHProfileStore(database: database)
     try storage.insert(profile: profile)

@@ -6,6 +6,27 @@ import Testing
 @Suite("GitCommandRunnerSwiftPMTests")
 struct GitCommandRunnerSwiftPMTests {
   @Test
+  func concurrentProcessesDrainTheirOutputBeforeReturning() async {
+    let executor = GitFoundationProcessExecutor()
+    await withTaskGroup(of: GitProcessExecutionResult.self) { group in
+      for _ in 0..<(ProcessInfo.processInfo.activeProcessorCount * 2) {
+        group.addTask {
+          await executor.run(
+            GitProcessInvocation(
+              executableURL: URL(fileURLWithPath: "/bin/echo"),
+              arguments: ["complete"], environment: [:], timeout: 2,
+              stdoutLimit: 1_024, stderrLimit: 1_024))
+        }
+      }
+      for await result in group {
+        #expect(result.exitCode == 0)
+        #expect(!result.timedOut)
+        #expect(result.stdout == Data("complete\n".utf8))
+      }
+    }
+  }
+
+  @Test
   func existingGitInvocationStillInheritsInputAndUsesNoProcessDirectory() async {
     let executor = GitRunnerRecordingExecutor()
     let runner = GitProcessCommandRunner(processExecutor: executor)

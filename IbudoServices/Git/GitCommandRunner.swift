@@ -353,9 +353,13 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
   ) async -> GitProcessExecutionResult {
     let processBox = GitProcessBox()
     return await withTaskCancellationHandler {
-      await Task.detached(priority: .utility) {
-        Self.runProcess(invocation, processBox: processBox, onStart: onStart)
-      }.value
+      await withCheckedContinuation { continuation in
+        // Process polling and pipe drains must not occupy Swift's cooperative workers.
+        DispatchQueue.global(qos: .utility).async {
+          continuation.resume(
+            returning: Self.runProcess(invocation, processBox: processBox, onStart: onStart))
+        }
+      }
     } onCancel: {
       processBox.terminate()
     }

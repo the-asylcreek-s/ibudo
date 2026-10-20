@@ -70,7 +70,6 @@ extension SessionRestorePlannerTests {
     XCTAssertEqual(
       try SSHArgvBuilder().buildInvocation(for: restoredIdentity).arguments,
       [
-        "-F", "/dev/null",
         "-o", "ServerAliveInterval=15",
         "-o", "ServerAliveCountMax=5",
         "-l", "deploy",

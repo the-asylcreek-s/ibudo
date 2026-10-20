@@ -24,13 +24,15 @@ extension RuntimeLaunchBootstrapGitContextTests {
 
     await runtime.reconcileGitFocusedRepoRuntime()
     dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
-    let initialRefreshCompleted = await harness.waitForAcquisitionCount(1)
-    XCTAssertTrue(initialRefreshCompleted)
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let initialAcquisitionCount = await harness.acquisitionCount()
     let safeBranch = try XCTUnwrap(try resolvedContext(in: runtime).snapshot?.branch.currentName)
 
     await harness.failNextAcquisition()
     await harness.emit(.headReplacement)
-    let firstFailureCompleted = await harness.waitForAcquisitionCount(2)
+    let firstFailureCompleted = await waitUntilGitContext {
+      (try? self.automaticFailureCount(in: runtime)) == 1
+    }
     XCTAssertTrue(firstFailureCompleted)
     XCTAssertEqual(try resolvedContext(in: runtime).snapshot?.branch.currentName, safeBranch)
     XCTAssertNil(try focusedGitModel(in: runtime).lastInlineFailure)
@@ -38,12 +40,14 @@ extension RuntimeLaunchBootstrapGitContextTests {
 
     await harness.failNextAcquisition()
     await harness.emit(.headReplacement)
-    let duplicateFailureCompleted = await harness.waitForAcquisitionCount(3)
+    let duplicateFailureCompleted = await waitUntilGitContext {
+      trace.lines.filter { $0.contains("\"name\":\"git.refresh.failed\"") }.count == 2
+    }
     XCTAssertTrue(duplicateFailureCompleted)
     XCTAssertEqual(try automaticFailureCount(in: runtime), 1)
 
     await harness.emit(.headReplacement)
-    let recoveryCompleted = await harness.waitForAcquisitionCount(4)
+    let recoveryCompleted = await harness.waitForAcquisitionCount(initialAcquisitionCount + 3)
     XCTAssertTrue(recoveryCompleted)
     let recoveryPublished = await waitUntilGitContext {
       guard let context = try? resolvedContext(in: runtime),
@@ -58,14 +62,16 @@ extension RuntimeLaunchBootstrapGitContextTests {
 
     await harness.staleNextAcquisition()
     await harness.emit(.headReplacement)
-    let staleRefreshCompleted = await harness.waitForAcquisitionCount(5)
+    let staleRefreshCompleted = await waitUntilGitContext {
+      trace.lines.contains { $0.contains("\"name\":\"git.refresh.stale_discarded\"") }
+    }
     XCTAssertTrue(staleRefreshCompleted)
     XCTAssertEqual(try resolvedContext(in: runtime).snapshot?.branch.currentName, recoveredBranch)
     XCTAssertEqual(try automaticFailureCount(in: runtime), 1)
 
     await harness.failNextAcquisition()
     await harness.emit(.headReplacement)
-    let failureAfterRecoveryCompleted = await harness.waitForAcquisitionCount(6)
+    let failureAfterRecoveryCompleted = await harness.waitForAcquisitionCount(initialAcquisitionCount + 5)
     XCTAssertTrue(failureAfterRecoveryCompleted)
     let activityDeadline = ContinuousClock.now.advanced(by: .seconds(2))
     while try automaticFailureCount(in: runtime) < 2,
@@ -90,11 +96,15 @@ extension RuntimeLaunchBootstrapGitContextTests {
   func testWatchFailuresPreserveSafeConsumersAndLeaveManualRefreshUsable() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
+    let trace = InMemoryTraceLineSink()
+    var publishedRefreshCount = 0
     let harness = RuntimeGitRefreshHarness()
     let layouts = RuntimeGitWatchLayoutController(fails: true)
     let runtime = try makeCoordinatedRuntime(
       repositoryURL: repo,
       harness: harness,
+      lineSink: trace.enqueue,
+      diffSessionFactory: ChangesPaneRuntimeSessionFactory(),
       watchLayoutResolver: { repositoryID, requestID in
         try await layouts.resolve(repositoryID: repositoryID, requestID: requestID)
       }
@@ -123,13 +133,15 @@ extension RuntimeLaunchBootstrapGitContextTests {
       initialWatchCatchUpCount + 1
     )
     XCTAssertTrue(initialWatchCatchUpCompleted)
-    await waitForSettledChangesPane(changesPaneID, in: runtime)
+    await waitForCleanChangesPublication(
+      changesPaneID, in: runtime, trace: trace, after: &publishedRefreshCount)
 
     let initialCount = await harness.acquisitionCount()
     dispatch("git.refresh", in: runtime)
     let initialRefreshCompleted = await harness.waitForAcquisitionCount(initialCount + 1)
     XCTAssertTrue(initialRefreshCompleted)
-    await waitForSettledChangesPane(changesPaneID, in: runtime)
+    await waitForCleanChangesPublication(
+      changesPaneID, in: runtime, trace: trace, after: &publishedRefreshCount)
     let safeBranch = try XCTUnwrap(try resolvedContext(in: runtime).snapshot?.branch.currentName)
     let safeChangesState = try XCTUnwrap(
       runtime.diffRuntimeCoordinator.changesPresentationState(for: changesPaneID)
@@ -155,7 +167,8 @@ extension RuntimeLaunchBootstrapGitContextTests {
       firstWatchRefreshCount + 1
     )
     XCTAssertTrue(firstWatchCatchUpCompleted)
-    await waitForSettledChangesPane(changesPaneID, in: runtime)
+    await waitForCleanChangesPublication(
+      changesPaneID, in: runtime, trace: trace, after: &publishedRefreshCount)
     let streamSafeBranch = try resolvedContext(in: runtime).snapshot?.branch.currentName
     let streamSafeChangesState =
       runtime.diffRuntimeCoordinator.changesPresentationState(for: changesPaneID)
@@ -179,7 +192,8 @@ extension RuntimeLaunchBootstrapGitContextTests {
       startupRetryCatchUpCount + 1
     )
     XCTAssertTrue(startupRetryCatchUpCompleted)
-    await waitForSettledChangesPane(changesPaneID, in: runtime)
+    await waitForCleanChangesPublication(
+      changesPaneID, in: runtime, trace: trace, after: &publishedRefreshCount)
     XCTAssertNotNil(try resolvedContext(in: runtime).snapshot?.branch.currentName)
     XCTAssertEqual(
       runtime.diffRuntimeCoordinator.changesPresentationState(for: changesPaneID),
@@ -195,7 +209,8 @@ extension RuntimeLaunchBootstrapGitContextTests {
       secondWatchRefreshCount + 1
     )
     XCTAssertTrue(secondWatchCatchUpCompleted)
-    await waitForSettledChangesPane(changesPaneID, in: runtime)
+    await waitForCleanChangesPublication(
+      changesPaneID, in: runtime, trace: trace, after: &publishedRefreshCount)
     let rootSafeChangesState =
       runtime.diffRuntimeCoordinator.changesPresentationState(for: changesPaneID)
     await layouts.setFails(true)
@@ -207,7 +222,8 @@ extension RuntimeLaunchBootstrapGitContextTests {
       rootRecoveryCatchUpCount + 1
     )
     XCTAssertTrue(rootRecoveryCatchUpCompleted)
-    await waitForSettledChangesPane(changesPaneID, in: runtime)
+    await waitForCleanChangesPublication(
+      changesPaneID, in: runtime, trace: trace, after: &publishedRefreshCount)
     let rootWatchStopped = await harness.waitForWatchStopCount(2)
     XCTAssertTrue(rootWatchStopped)
     XCTAssertNotNil(try resolvedContext(in: runtime).snapshot?.branch.currentName)
@@ -220,6 +236,8 @@ extension RuntimeLaunchBootstrapGitContextTests {
     dispatch("git.refresh", in: runtime)
     let manualRefreshCompleted = await harness.waitForAcquisitionCount(refreshCount + 1)
     XCTAssertTrue(manualRefreshCompleted)
+    await waitForCleanChangesPublication(
+      changesPaneID, in: runtime, trace: trace, after: &publishedRefreshCount)
     let recordedRequests = await harness.recordedRequests()
     let manualRequest = try XCTUnwrap(recordedRequests.last)
     XCTAssertTrue(manualRequest.hasSidebarReceipt)
@@ -451,16 +469,27 @@ extension RuntimeLaunchBootstrapGitContextTests {
     }
   }
 
-  private func waitForSettledChangesPane(
+  private func waitForCleanChangesPublication(
     _ paneID: PaneContentID,
-    in runtime: IbudoRuntime
+    in runtime: IbudoRuntime,
+    trace: InMemoryTraceLineSink,
+    after publishedCount: inout Int
   ) async {
     for _ in 0..<200 {
-      let state = runtime.diffRuntimeCoordinator.changesPresentationState(for: paneID)
-      if state != .loading, state != .refreshing { return }
+      let count = trace.lines.filter {
+        $0.contains("\"name\":\"git.changes_pane.refresh\"")
+          && $0.contains("\"operation.result\":\"succeeded\"")
+      }.count
+      if count > publishedCount,
+        runtime.diffRuntimeCoordinator.changesPresentationState(for: paneID) == .clean {
+        publishedCount = count
+        return
+      }
       try? await Task.sleep(for: .milliseconds(10))
     }
+    XCTFail("Expected a newly published clean Changes document")
   }
+
 }
 
 private actor RuntimeGitWatchLayoutController {

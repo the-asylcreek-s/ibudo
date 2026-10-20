@@ -168,6 +168,7 @@ struct RuntimeLaunchInputs {
   struct Diff {
     let assetCatalog: @MainActor () throws -> DiffRendererAssetCatalog
     let webViewFactory: any DiffRendererWebViewFactory
+    let sessionFactory: (any DiffRendererRuntimeSessionCreating)?
     let budgets: DiffRendererBridgeBudgets
     let documentProviderFactory: DiffRuntimeCoordinator.DocumentProviderFactory?
     let intentConsumer: any DiffRendererIntentConsuming

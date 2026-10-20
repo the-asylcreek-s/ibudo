@@ -495,6 +495,7 @@ final class GitBranchInputHostedAppTests: XCTestCase {
     var probes: [WeakRouteLifetimeProbe] = []
     var windows: [WeakWindow] = []
 
+    // Yielding before close lets XCTest's event pump retain the fixture in NSApp.currentEvent.
     for index in 0..<3 {
       let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 240, height: 160),
@@ -521,9 +522,7 @@ final class GitBranchInputHostedAppTests: XCTestCase {
         WorkspaceTabID("detached-\(index)")
       )
 
-      await performOnNextMainRunLoop {
-        windowController.close()
-      }
+      windowController.close()
 
       XCTAssertNil(AppShellRouteContextProvider.actionContext(for: window))
     }
@@ -543,6 +542,7 @@ final class GitBranchInputHostedAppTests: XCTestCase {
     weak var releasedModel: RouteLifetimeProbe?
     weak var releasedContext: RouteLifetimeProbe?
 
+    // Mount and close synchronously so AppKit's current event does not own the fixture.
     do {
       let modelProbe = RouteLifetimeProbe()
       let contextProbe = RouteLifetimeProbe()
@@ -575,12 +575,8 @@ final class GitBranchInputHostedAppTests: XCTestCase {
         )
       )
       window.contentView?.layoutSubtreeIfNeeded()
-      try await waitUntil {
-        containsBranchButton(window.contentView)
-      }
-      await performOnNextMainRunLoop {
-        windowController.close()
-      }
+      XCTAssertTrue(containsBranchButton(window.contentView))
+      windowController.close()
 
       XCTAssertNil(AppShellRouteContextProvider.actionContext(for: window))
     }
@@ -596,7 +592,7 @@ final class GitBranchInputHostedAppTests: XCTestCase {
     XCTAssertNil(releasedContext, "mounted Git panel retained its route context")
   }
 
-  func testMountedGitPanelBranchButtonKeepsItsIntrinsicHeight() async throws {
+  func testMountedGitPanelBranchButtonKeepsControlHeightAndIntrinsicWidth() async throws {
     _ = NSApplication.shared
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 360, height: 480),
@@ -619,7 +615,7 @@ final class GitBranchInputHostedAppTests: XCTestCase {
 
     XCTAssertEqual(
       branchButton.frame.height,
-      branchButton.intrinsicContentSize.height,
+      AppChromeStyle.controlHeight,
       accuracy: 1
     )
     XCTAssertEqual(

@@ -24,11 +24,17 @@ struct FileTreeActionSwiftPMTests {
       #expect(!descriptor.requiresConfirmation)
     }
 
-    #expect(refresh.payloadSchema.fields == ["path": ActionPayloadField(.string, required: false)])
+    #expect(refresh.payloadSchema.fields == [
+      "path": ActionPayloadField(.string, required: false),
+      "remote_root_id": ActionPayloadField(.string, required: false),
+    ])
     #expect(refresh.sideEffects.isEmpty)
 
     for descriptor in [copyPath, reveal, openExternal] {
-      #expect(descriptor.payloadSchema.fields == ["path": ActionPayloadField(.string)])
+      #expect(descriptor.payloadSchema.fields == [
+        "path": ActionPayloadField(.string),
+        "remote_root_id": ActionPayloadField(.string, required: false),
+      ])
       #expect(descriptor.sideEffects.contains(.mutatesExternalState))
     }
 
@@ -36,6 +42,7 @@ struct FileTreeActionSwiftPMTests {
       copyRelative.payloadSchema.fields == [
         "path": ActionPayloadField(.string),
         "root_path": ActionPayloadField(.string),
+        "remote_root_id": ActionPayloadField(.string, required: false),
       ])
     #expect(copyRelative.sideEffects.contains(.mutatesExternalState))
 
@@ -127,13 +134,14 @@ struct FileTreeActionSwiftPMTests {
               diagnosticCode: "missing_file_tree_root"
             )))
       #expect(!dispatcher.canDispatch(request, context: fileTreeContext()))
+      let remoteUnavailable = ActionUnavailable(
+        reason: "Authenticated remote context is unavailable.",
+        diagnosticCode: "remote_file_tree_unavailable")
+      let localOnly = request.id == "file_tree.reveal_in_finder"
+        || request.id == "file_tree.open_externally"
       #expect(
         dispatcher.availability(request, context: remoteFileTreeContext())
-          == .unavailable(
-            ActionUnavailable(
-              reason: "The Files panel cannot browse remote terminal contexts.",
-              diagnosticCode: "remote_file_tree_unavailable"
-            )))
+          == (localOnly ? .hidden(remoteUnavailable) : .unavailable(remoteUnavailable)))
       #expect(!dispatcher.canDispatch(request, context: remoteFileTreeContext()))
     }
   }

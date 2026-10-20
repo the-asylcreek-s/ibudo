@@ -232,6 +232,7 @@ private actor ChangesHostedIntentConsumer: DiffRendererIntentConsuming {
   private(set) var records: [Record] = []
 
   func consume(_ intent: DiffRendererIntent, identity: DiffRendererIdentity) {
+    guard case .invokeFileAction = intent else { return }
     records.append(Record(intent: intent, identity: identity))
   }
 

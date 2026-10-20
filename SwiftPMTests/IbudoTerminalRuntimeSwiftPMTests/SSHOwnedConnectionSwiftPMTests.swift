@@ -127,13 +127,15 @@ struct SSHOwnedConnectionSwiftPMTests {
       remoteCWDChannel: SSHRemoteCWDChannel(), ownedConnection: connection,
       launchIdentity: try profileIdentity(), environment: [:],
       snapshotHandler: { recorder.record($0.state) }, remoteCWDHandler: { _ in },
-      diagnosticHandler: { _ in recorder.diagnostic() })
+      diagnosticHandler: { recorder.diagnostic($0) })
     try await Task.sleep(for: .milliseconds(350))
     #expect(recorder.states == [.notStarted])
-    #expect(recorder.diagnosticCount == 0)
+    let waiting = SSHRemoteCapabilityDiagnosticEvent(
+      operation: .waitForAuthentication, role: nil, state: .notStarted, result: .started)
+    #expect(recorder.diagnostics == [waiting])
     _ = runtime.end(paneContentID: "owned", generation: generation)
     try await Task.sleep(for: .milliseconds(150))
-    #expect(recorder.diagnosticCount == 0)
+    #expect(recorder.diagnostics == [waiting])
   }
 
   @Test func cancelledAuthenticationCheckStopsPromptWait() async throws {
@@ -259,9 +261,11 @@ struct SSHOwnedConnectionSwiftPMTests {
 private final class OwnedConnectionEventRecorder: @unchecked Sendable {
   private let lock = NSLock()
   private var recordedStates: [SSHRemoteCapabilityState] = []
-  private var diagnostics = 0
+  private var recordedDiagnostics: [SSHRemoteCapabilityDiagnosticEvent] = []
   var states: [SSHRemoteCapabilityState] { lock.withLock { recordedStates } }
-  var diagnosticCount: Int { lock.withLock { diagnostics } }
+  var diagnostics: [SSHRemoteCapabilityDiagnosticEvent] { lock.withLock { recordedDiagnostics } }
   func record(_ state: SSHRemoteCapabilityState) { lock.withLock { recordedStates.append(state) } }
-  func diagnostic() { lock.withLock { diagnostics += 1 } }
+  func diagnostic(_ event: SSHRemoteCapabilityDiagnosticEvent) {
+    lock.withLock { recordedDiagnostics.append(event) }
+  }
 }

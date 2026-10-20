@@ -198,7 +198,7 @@ final class SSHRemoteCapabilityAcceptanceFixture: @unchecked Sendable {
     try FileManager.default.copyItem(at: active, to: removed)
     let candidate = installedHelperURL.deletingLastPathComponent()
       .appendingPathComponent("ibudo-upload-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-    try Data("stale".utf8).write(to: candidate)
+    try Data("another upload".utf8).write(to: candidate)
     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: candidate.path)
     return (retained, removed, candidate)
   }

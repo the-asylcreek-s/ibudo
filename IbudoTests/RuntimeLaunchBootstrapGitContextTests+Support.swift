@@ -2,6 +2,7 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
+import IbudoDiffRuntime
 import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
@@ -32,6 +33,7 @@ func makeRuntime(
   gitStageAll: GitFocusedRepoRuntimeBulkMutation? = nil,
   gitUnstageAll: GitFocusedRepoRuntimeBulkMutation? = nil,
   gitCommit: GitFocusedRepoRuntimeCommitMutation? = nil,
+  diffSessionFactory: (any DiffRendererRuntimeSessionCreating)? = nil,
   gitStashMutationService: GitStashMutationService? = nil,
   gitRepositoryMutationService: GitRepositoryMutationService? = nil,
   githubCommandRunner: any GitHubCommandRunning = GitHubProcessCommandRunner(),
@@ -64,7 +66,8 @@ func makeRuntime(
     gitRepositoryMutationService: gitRepositoryMutationService,
     githubCommandRunner: githubCommandRunner,
     githubWorkflowExecutorFactory: githubWorkflowExecutorFactory,
-    githubWorkflowLifecycleTestSeam: githubWorkflowLifecycleTestSeam
+    githubWorkflowLifecycleTestSeam: githubWorkflowLifecycleTestSeam,
+    diffSessionFactory: diffSessionFactory
   )
 }
 

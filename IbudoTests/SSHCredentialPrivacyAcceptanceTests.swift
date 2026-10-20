@@ -68,6 +68,16 @@ final class SSHCredentialPrivacyAcceptanceTests: XCTestCase {
 
   func testSourcePolicyFindsMultilineAndIndirectLeaksWithoutFlaggingApprovedBoundaries() {
     let fixtures = [
+      "ActionPayload.swift": """
+      let payload: ActionPayload = .string(secret)
+      """,
+      "ApprovedActionSchema.swift": """
+      let descriptors = [
+        descriptor(
+          payloadSchema: ActionPayloadSchema(fields: ["destination": ActionPayloadField(.string)])),
+        descriptor(id: SSHSecretInsertionActionID.loginPassword),
+      ]
+      """,
       "Multiline.swift": """
       let secret = request.mutations.first?.secret?.value
       UserDefaults.standard.set(
@@ -197,7 +207,8 @@ final class SSHCredentialPrivacyAcceptanceTests: XCTestCase {
     XCTAssertEqual(
       matches.map(\.file),
       [
-        "Backup.swift", "Closure.swift", "Crash.swift", "Export.swift", "HelperDefaults.swift",
+        "ActionPayload.swift", "Backup.swift", "Closure.swift", "Crash.swift", "Export.swift",
+        "HelperDefaults.swift",
         "HelperLog.swift", "HelperSQLite.swift", "Indirect.swift", "Log.swift",
         "MultiHop.swift", "Multiline.swift", "MultilineAccessibility.swift",
         "MultilineSQLite.swift", "MultilineUI.swift", "Pasteboard.swift", "Restoration.swift",

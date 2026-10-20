@@ -62,7 +62,7 @@ struct CommandBoundarySwiftPMTests {
       return modules.contains("GhosttyKit") || modules.contains("GhosttyTerminal")
     }
 
-    expectEqual(offenders, [String]())
+    #expect(offenders.isEmpty, "Unexpected Ghostty imports: \(offenders)")
   }
 
   @Test
@@ -258,7 +258,9 @@ struct CommandBoundarySwiftPMTests {
       || path == "Ibudo/IbudoApp.swift"
       || path == "IbudoTests/SSHOpenSSHAcceptanceTests.swift"
       || path == "IbudoTests/SSHSecretInsertionSignedHostAcceptanceTests.swift"
+      || path == "IbudoTests/GhosttyHostResizeOrderingTests.swift"
       || path == "IbudoTests/TestSupport/SSHOpenSSHAcceptanceSupport.swift"
+      || path == "IbudoTests/TestSupport/SSHRemoteCWDInteractiveProcess.swift"
   }
 }
 

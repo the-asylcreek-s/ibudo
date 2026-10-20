@@ -86,7 +86,12 @@ enum SSHCredentialPrivacySourceAnalyzer {
   }
 
   private static func isForbiddenSink(_ statement: String) -> Bool {
-    let matchedTokens = sinkTokens.filter(statement.contains)
+    let matchedTokens = sinkTokens.filter { token in
+      if token == "ActionPayload" || token == "ActionRequest" {
+        return identifiers(in: statement).contains(token)
+      }
+      return statement.contains(token)
+    }
     let presentsText =
       statement.range(
         of: #"(?:^|[^A-Za-z0-9_])Text\s*\("#,

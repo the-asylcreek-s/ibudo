@@ -110,7 +110,7 @@ final class ComposerSourceCommentProjectionTests: XCTestCase {
     drain(host)
     XCTAssertEqual(
       descendants(FilePreviewSourceCommentTextView.self, in: host).first?.string, "saved A")
-    try XCTUnwrap(descendant(identifier: "file-preview-source-comment-next", in: host))
+    try XCTUnwrap(descendant(identifier: "file-preview-source-comment-select-1", in: host))
       .performClick(nil)
     drain(host)
     XCTAssertEqual(

@@ -496,7 +496,7 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
     }
 
     let copy = try await copyContext(context)
-    XCTAssertTrue(copy.contains("selected_pane: sshTerminal"), copy)
+    XCTAssertTrue(copy.contains("terminal: sshTerminal cwd_source=ssh_remote"), copy)
     let browserPane = PaneActionContext(
       id: "browser-pane",
       index: 1,
@@ -518,8 +518,8 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
       )
     )
     let mixedCopy = try await copyContext(mixedContext)
-    XCTAssertTrue(mixedCopy.contains("workspace_tab: Safe Browser Tab"), mixedCopy)
-    XCTAssertTrue(mixedCopy.contains("selected_pane: Safe Browser Title"), mixedCopy)
+    XCTAssertTrue(mixedCopy.contains("workspace_tab: present=true"), mixedCopy)
+    XCTAssertTrue(mixedCopy.contains("selected_pane: present=true"), mixedCopy)
     XCTAssertFalse(mixedCopy.contains(title), mixedCopy)
     XCTAssertFalse(mixedCopy.contains(path), mixedCopy)
 
@@ -532,8 +532,8 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
         deliveryTargetPane: browserPane,
         lastTerminalLikePane: mixedContext.lastTerminalLikePane
       ))
-    XCTAssertTrue(selectedSSHCopy.contains("workspace_tab: sshTerminal"), selectedSSHCopy)
-    XCTAssertTrue(selectedSSHCopy.contains("delivery_target_pane: Safe Browser Title"))
+    XCTAssertTrue(selectedSSHCopy.contains("selected_matches_delivery: false"), selectedSSHCopy)
+    XCTAssertTrue(selectedSSHCopy.contains("delivery_target_pane: present=true"))
 
     let selectedBrowserCopy = try await copyContext(
       ActionContextSnapshot(
@@ -543,8 +543,8 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
         deliveryTargetPane: sshPane,
         lastTerminalLikePane: mixedContext.lastTerminalLikePane
       ))
-    XCTAssertTrue(selectedBrowserCopy.contains("workspace_tab: Safe Browser Tab"))
-    XCTAssertTrue(selectedBrowserCopy.contains("delivery_target_pane: sshTerminal"))
+    XCTAssertTrue(selectedBrowserCopy.contains("selected_matches_delivery: false"))
+    XCTAssertTrue(selectedBrowserCopy.contains("delivery_target_pane: present=true"))
 
     let fallbackSSHCopy = try await copyContext(
       ActionContextSnapshot(
@@ -552,7 +552,7 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
         workspaceTab: context.workspaceTab,
         lastTerminalLikePane: mixedContext.lastTerminalLikePane
       ))
-    XCTAssertTrue(fallbackSSHCopy.contains("workspace_tab: sshTerminal"))
+    XCTAssertTrue(fallbackSSHCopy.contains("last_terminal: present=true"))
 
     let deliveryFallbackCopy = try await copyContext(
       ActionContextSnapshot(
@@ -561,7 +561,14 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
         deliveryTargetPane: browserPane,
         lastTerminalLikePane: mixedContext.lastTerminalLikePane
       ))
-    XCTAssertTrue(deliveryFallbackCopy.contains("workspace_tab: Safe Browser Tab"))
+    XCTAssertTrue(deliveryFallbackCopy.contains("selected_pane: present=false"))
+    let copies = [
+      copy, mixedCopy, selectedSSHCopy, selectedBrowserCopy, fallbackSSHCopy, deliveryFallbackCopy,
+    ]
+    for diagnosticCopy in copies {
+      XCTAssertFalse(diagnosticCopy.contains("Safe Browser Tab"))
+      XCTAssertFalse(diagnosticCopy.contains("Safe Browser Title"))
+    }
 
     let activityStore = ActivityEventStore(database: database)
     let selectedPane = try XCTUnwrap(context.selectedPane)
@@ -620,7 +627,7 @@ final class SSHRemoteCWDRuntimeIntegrationTests: XCTestCase {
       profile.displayName,
       profileID.uuidString,
     ] {
-      XCTAssertFalse(copy.contains(sentinel), sentinel)
+      XCTAssertTrue(copies.allSatisfy { !$0.contains(sentinel) }, sentinel)
       XCTAssertFalse(rawRows.contains(sentinel), sentinel)
     }
   }
