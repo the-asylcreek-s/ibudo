@@ -30,6 +30,8 @@ public struct GitSidebarDiffProvider: Sendable {
 
   public var commentSession: @MainActor @Sendable (GitFocusedRepoContext, DiffFile, Int) -> GitSidebarCommentSession? = { _, _, _ in nil }
 
+  public var applyHunk: (@MainActor @Sendable (GitFocusedRepoContext, DiffFile, DiffHunk) -> String?)?
+
   public var revert: (@MainActor @Sendable (GitFocusedRepoContext, [GitChangedFile]) -> String?)?
 
   public var performFileAction: @MainActor @Sendable (GitFocusedRepoContext, String, GitSidebarFileAction) -> String?
@@ -189,7 +191,7 @@ final class GitSidebarDiffState {
   var reviewedPaths: Set<String> { Set(reviewed[mode, default: [:]].keys) }
 
   func canMarkReviewed(_ path: String) -> Bool {
-    guard tasks[path] == nil, failures[path] == nil, let file = files[path] else { return false }
+    guard failures[path] == nil, let file = files[path] else { return false }
     return !file.isBinary && file.fallback == nil && file.hunks?.isEmpty == false
   }
 

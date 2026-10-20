@@ -4,6 +4,9 @@ import IbudoServices
 extension GitRepositoryServiceBundle {
   func execute(_ mutation: GitFocusedRepoMutation) async throws -> GitOperationCompletion {
     switch mutation {
+    case .hunk(let value):
+      return try await self.mutation.applyHunk(repoRoot: repositoryID.root, file: value.file, hunk: value.hunk,
+        operationID: value.operationID, requestID: value.requestID)
     case .revert(let value):
       return try await self.mutation.discardFiles(repoRoot: repositoryID.root, files: value.files,
         operationID: value.operationID, requestID: value.requestID, repositoryFiles: files)

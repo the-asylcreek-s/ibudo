@@ -7,6 +7,108 @@ import XCTest
 
 @MainActor
 final class GitSidebarDiffTextViewTests: XCTestCase {
+  func testHunkHoverRequiresPointerMovementOverChangedLines() throws {
+    let view = GitSidebarDiffTextView()
+    let lines: [DiffLine] = [
+      DiffLine(lineID: "before", kind: .context, oldLineNumber: 1, newLineNumber: 1, content: "before"),
+      DiffLine(lineID: "old", kind: .deletion, oldLineNumber: 2, newLineNumber: nil, content: "old"),
+      DiffLine(lineID: "new", kind: .addition, oldLineNumber: nil, newLineNumber: 2,
+        content: String(repeating: "wrapped change ", count: 20)),
+      DiffLine(lineID: "after", kind: .context, oldLineNumber: 3, newLineNumber: 3, content: "after")
+    ]
+    view.update(hunks: [DiffHunk(hunkID: "hover", header: "", oldRange: DiffRange(start: 1, count: 3),
+      newRange: DiffRange(start: 1, count: 3), lines: lines)])
+    view.frame.size = view.size(for: 300)
+    let window = HunkHoverTestWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 500),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.contentView = view
+    view.frame.size = view.size(for: 300)
+    view.configureHunkAction(GitSidebarHunkAction(id: "hover", title: "Stage hunk",
+      accessibilityLabel: "Stage hunk", isEnabled: true, perform: {}))
+    let button = try XCTUnwrap(view.subviews.compactMap { $0 as? NSButton }.first)
+    let layout = try XCTUnwrap(view.layoutManager)
+    func point(_ text: String, lastFragment: Bool = false) -> NSPoint {
+      let range = (view.string as NSString).range(of: text)
+      let character = lastFragment ? NSMaxRange(range) - 1 : range.location
+      let fragment = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: character), effectiveRange: nil)
+      return NSPoint(x: 240, y: fragment.midY + view.textContainerOrigin.y)
+    }
+    func move(_ point: NSPoint) throws {
+      window.pointer = view.convert(point, to: nil)
+      let event = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: window.pointer,
+        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+        eventNumber: 0, clickCount: 0, pressure: 0))
+      view.mouseMoved(with: event)
+    }
+    window.pointer = view.convert(point("old"), to: nil)
+    view.layout()
+    view.updateTrackingAreas()
+    XCTAssertTrue(button.isHidden, "Mounting or expanding must not reveal an action")
+    try move(point("before"))
+    XCTAssertTrue(button.isHidden, "Leading context must not trigger the action")
+    try move(point("old"))
+    XCTAssertFalse(button.isHidden)
+    try move(NSPoint(x: button.frame.midX, y: button.frame.midY))
+    XCTAssertFalse(button.isHidden, "Moving onto the action must keep it reachable")
+    try move(point(lines[2].content, lastFragment: true))
+    XCTAssertFalse(button.isHidden, "Every wrapped fragment of a changed line belongs to the change")
+    try move(point("after"))
+    XCTAssertTrue(button.isHidden, "Trailing context must not trigger the action")
+    try move(point("old"))
+    window.pointer = view.convert(NSPoint(x: 240, y: -10), to: nil)
+    view.layout()
+    XCTAssertTrue(button.isHidden, "Layout moving a hunk away from the pointer must clear hover")
+    window.contentView = nil
+  }
+
+  func testHunkButtonUsesFirstChangedFragmentWithoutChangingWrappedLayout() throws {
+    for contextCount in [0, 3, 25] {
+      for changeCount in [1, 5] {
+        let context = (0..<contextCount).map { index in
+          DiffLine(lineID: "context-\(index)", kind: .context,
+            oldLineNumber: index + 1, newLineNumber: index + 1,
+            content: String(repeating: "unchanged context ", count: 8))
+        }
+        let changes = (0..<changeCount).map { index in
+          DiffLine(lineID: "change-\(index)", kind: .addition,
+            oldLineNumber: nil, newLineNumber: contextCount + index + 1,
+            content: String(repeating: "changed content ", count: 12))
+        }
+        let hunk = DiffHunk(hunkID: "hover", header: "",
+          oldRange: DiffRange(start: 1, count: contextCount),
+          newRange: DiffRange(start: 1, count: contextCount + changeCount), lines: context + changes)
+        let view = GitSidebarDiffTextView()
+        view.update(hunks: [hunk])
+        var calls = 0
+        view.configureHunkAction(GitSidebarHunkAction(id: "hover", title: "Stage hunk",
+          accessibilityLabel: "Stage hunk", isEnabled: true, perform: { calls += 1 }))
+        let button = try XCTUnwrap(view.subviews.compactMap { $0 as? NSButton }.first)
+        for width: CGFloat in [240, 700] {
+          let size = view.size(for: width)
+          view.frame.size = size
+          view.layout()
+          let layout = try XCTUnwrap(view.layoutManager)
+          let location = context.reduce(0) { $0 + ($1.content as NSString).length + 1 }
+          let glyph = layout.glyphIndexForCharacter(at: location)
+          let fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+          XCTAssertEqual(button.frame.minY, fragment.minY + view.textContainerOrigin.y)
+          XCTAssertEqual(button.frame.height, fragment.height)
+          XCTAssertEqual(button.frame.maxX, width - 8)
+          XCTAssertEqual(view.size(for: width), size, "The overlay must not affect wrapping or height")
+        }
+        button.isHidden = false
+        button.performClick(nil)
+        XCTAssertEqual(calls, 1)
+        view.configureHunkAction(GitSidebarHunkAction(id: "hover", title: "Unstage hunk",
+          accessibilityLabel: "Unstage hunk", isEnabled: false, perform: { calls += 1 }))
+        button.performClick(nil)
+        XCTAssertEqual(calls, 1)
+        view.configureHunkAction(nil)
+        XCTAssertFalse(view.subviews.contains(button))
+      }
+    }
+  }
+
   func testSyntaxColorsPreserveWrappingSelectionAndWordBackgrounds() throws {
     let old = "let oldValue = \"👩🏽‍💻\" " + String(repeating: "wrapped ", count: 30)
     let new = old.replacingOccurrences(of: "oldValue", with: "newValue")
@@ -293,4 +395,11 @@ private final class SyntaxDrawingProbe: NSObject, @preconcurrency NSLayoutManage
     sawSyntaxColor = sawSyntaxColor || result?[.foregroundColor] as? NSColor == NSColor(hex: "#fb4934")
     return result
   }
+}
+
+@MainActor
+private final class HunkHoverTestWindow: NSWindow {
+  var pointer = NSPoint.zero
+  override var isKeyWindow: Bool { true }
+  override var mouseLocationOutsideOfEventStream: NSPoint { pointer }
 }

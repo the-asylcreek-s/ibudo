@@ -276,7 +276,9 @@ struct GitPanelNativeChangesList: View {
         } else if let hunks = file.hunks, !hunks.isEmpty {
           if let context {
             GitSidebarExpandableDiff(file: file, width: width, comments: sourceComments,
-              context: context, provider: provider, syntax: preview.syntaxState(for: row.path))
+              context: context, provider: provider,
+              canStageHunks: mode == .staged ? model.isUnstageAllEnabled : model.isStageAllEnabled,
+              syntax: preview.syntaxState(for: row.path))
           } else {
             GitSidebarDiffText(hunks: hunks).frame(width: width)
           }

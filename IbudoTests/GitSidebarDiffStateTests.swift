@@ -326,6 +326,29 @@ final class GitSidebarDiffStateTests: XCTestCase {
     XCTAssertEqual(state.files["same"], original)
   }
 
+  func testReopeningCachedDiffKeepsViewedActionAvailableDuringRevalidation() async {
+    let state = GitSidebarDiffState()
+    let original = reviewFile("before")
+    var provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in original })
+    await state.reload(context: context([GitChangedFile(path: "same")]), provider: provider)
+    await state.prepare(paths: ["same"], provider: provider)
+    XCTAssertTrue(state.canMarkReviewed("same"))
+    let started = expectation(description: "revalidation started")
+    var pending: CheckedContinuation<DiffFile, Never>?
+    provider.file = { _, _, _ in
+      await withCheckedContinuation { pending = $0; started.fulfill() }
+    }
+    state.toggle("same", fileCount: 1, provider: provider)
+    await fulfillment(of: [started], timeout: 2)
+    XCTAssertTrue(state.canMarkReviewed("same"), "A cached diff must not dim its eye while refreshing")
+    state.toggleReviewed("same")
+    XCTAssertEqual(state.reviewedPaths, ["same"])
+    pending?.resume(returning: reviewFile("changed"))
+    for _ in 0..<100 where state.files["same"] == original { await Task.yield() }
+    XCTAssertTrue(state.reviewedPaths.isEmpty, "A mark made on stale content still clears when content changes")
+    XCTAssertTrue(state.canMarkReviewed("same"))
+  }
+
   func testViewedMarkSurvivesRefreshButClearsOnSameCountEdit() async {
     let state = GitSidebarDiffState()
     let original = reviewFile("before")

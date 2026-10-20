@@ -83,6 +83,42 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertFalse(String(describing: activity).contains("private-file.swift"))
   }
 
+  func testHunkCapturedSelectionRefusesRetargetAndClearsBusyState() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let changed = snapshot(repoRoot: canonicalPath(repo), files: [
+      GitChangedFile(path: "sample.txt", status: .modified, unstagedState: .modified, bucket: .unstaged)
+    ])
+    let refresher = RecordingGitRefreshService(snapshots: [changed])
+    let runtime = try makeRuntime(defaultTerminalCWD: repo.path, gitRepositoryRefresh: { await refresher.refresh($0) })
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let model = try focusedGitModel(in: runtime)
+    let context = try resolvedContext(in: runtime)
+    let parsed = GitUnifiedPatchParser().parse(Data("diff --git a/sample.txt b/sample.txt\n--- a/sample.txt\n+++ b/sample.txt\n@@ -1 +1 @@\n-old\n+new\n".utf8),
+      lane: .unstaged, generation: 0, renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0))
+    let file = try XCTUnwrap(parsed.files.first)
+    let hunk = try XCTUnwrap(file.hunks?.first)
+    let coordinator = model.mutationCoordinator
+    guard case .started(let mutation) = coordinator.prepareHunk(context: context, file: file, hunk: hunk) else {
+      return XCTFail("Hunk should prepare the captured selection")
+    }
+    XCTAssertEqual(mutation.actionID, "git.stage_hunk")
+    XCTAssertTrue(model.isBulkOperationPending)
+    guard case .refused = coordinator.prepareHunk(context: context, file: file, hunk: hunk),
+      case .refused = coordinator.prepareBulk(context: context, operation: .stage) else {
+      return XCTFail("Mutations must not overlap a pending hunk")
+    }
+    coordinator.finish(mutation)
+    XCTAssertFalse(model.isBulkOperationPending)
+    guard case .started(let retry) = coordinator.prepareHunk(context: context, file: file, hunk: hunk) else {
+      return XCTFail("Hunk controls should be available after completion")
+    }
+    coordinator.finish(retry)
+    let provider = runtime.gitFocusedRepoRuntimeStore.sidebarDiffProvider
+    model.markUnavailable(.noTerminalContext, workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID)
+    XCTAssertNotNil(provider.applyHunk?(context, file, hunk))
+  }
+
   func testRevertCapturedSelectionRefusesRetargetAndBusyState() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }

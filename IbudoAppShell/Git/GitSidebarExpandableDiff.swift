@@ -7,6 +7,7 @@ struct GitSidebarExpandableDiff: View {
   let comments: [ComposerSourceComment]
   let context: GitFocusedRepoContext
   let provider: GitSidebarDiffProvider
+  var canStageHunks = false
   @State private var expansion: DiffContextExpansion?
   @State private var task: Task<Void, Never>?
   @State private var failure: String?
@@ -25,10 +26,12 @@ struct GitSidebarExpandableDiff: View {
     VStack(spacing: 0) {
       ForEach(hunks.indices, id: \.self) { index in
         if let gap = gaps.first(where: { $0.afterHunk == index }) { controls(gap) }
-        GitSidebarCommentedDiff(file: displayedFile, width: width, comments: comments,
-          session: provider.commentSession(context, commentFile ?? displayedFile, max(commentContextLines, presentation.contextLines)),
-          displayedHunks: [hunks[index]], syntaxHighlights: syntax.highlights?.tokens(for: [hunks[index]]) ?? [:],
-          selectionGroup: selectionGroup, prepareSelection: prepareSelection)
+        ForEach(DiffHunkSection.sections(displayed: hunks[index], originals: file.hunks ?? [])) { section in
+          GitSidebarCommentedDiff(file: displayedFile, width: width, comments: comments,
+            session: provider.commentSession(context, commentFile ?? displayedFile, max(commentContextLines, presentation.contextLines)),
+            displayedHunks: [section.displayed], syntaxHighlights: syntax.highlights?.tokens(for: [section.displayed]) ?? [:],
+            selectionGroup: selectionGroup, hunkAction: section.original.flatMap(hunkAction), prepareSelection: prepareSelection)
+        }
       }
       if let gap = gaps.first(where: { $0.afterHunk == nil }) { controls(gap) }
       if let failure {
@@ -46,6 +49,22 @@ struct GitSidebarExpandableDiff: View {
     .task(id: GitSidebarSyntaxRequest(file: file, revision: GitSidebarDiffRevision(context))) {
       await syntax.load(file: file, context: context, provider: provider)
     }
+  }
+
+  private var supportsHunkStaging: Bool {
+    guard provider.applyHunk != nil,
+      let row = context.snapshot?.workingTree.changedFiles.first(where: { $0.path == file.displayPath }) else { return false }
+    return row.status != .untracked && row.canDiscardChanges && file.status != .typeChanged
+  }
+
+  private func hunkAction(_ hunk: DiffHunk) -> GitSidebarHunkAction? {
+    guard supportsHunkStaging else { return nil }
+    let title = file.lane == .staged ? "Unstage" : "Stage"
+    return GitSidebarHunkAction(id: hunk.hunkID, title: "\(title) hunk",
+      accessibilityLabel: "\(title) hunk at line \(file.lane == .staged ? hunk.oldRange.start : hunk.newRange.start)",
+      isEnabled: canStageHunks) {
+        failure = provider.applyHunk?(context, file, hunk)
+      }
   }
 
   private func controls(_ gap: DiffContextExpansion.Gap) -> some View {

@@ -3,6 +3,14 @@ import os
 import IbudoCore
 import SwiftUI
 
+struct GitSidebarHunkAction {
+  let id: String
+  let title: String
+  let accessibilityLabel: String
+  let isEnabled: Bool
+  let perform: @MainActor () -> Void
+}
+
 struct GitSidebarDiffText: NSViewRepresentable {
   let hunks: [DiffHunk]
   var fileID = ""
@@ -14,6 +22,7 @@ struct GitSidebarDiffText: NSViewRepresentable {
   var selectionGroup: GitSidebarGutterSelection?
   var selectionFile: DiffFile?
   var syntaxHighlights: [String: [NativeSyntaxToken]] = [:]
+  var hunkAction: GitSidebarHunkAction?
   var onComment: (GitSidebarCommentSelection) -> Void = { _ in }
 
   func makeNSView(context: Context) -> GitSidebarDiffTextView {
@@ -25,6 +34,7 @@ struct GitSidebarDiffText: NSViewRepresentable {
     view.selectionGroup = selectionGroup
     if let selectionFile { selectionGroup?.register(view, file: selectionFile, context: commentContext) }
     view.update(hunks: hunks)
+    view.configureHunkAction(hunkAction)
     view.updateSyntaxHighlights(syntaxHighlights)
     view.updateCommentPresentation(pendingSelection: pendingSelection, focusRequest: focusRequest)
   }
@@ -57,6 +67,8 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
   private var onComment: (GitSidebarCommentSelection) -> Void = { _ in }
   private var tracking: NSTrackingArea?
   private var hoveredRow: Int?
+  private var hunkAction: GitSidebarHunkAction?
+  private var hunkButton: NSButton?
   private var commentStart: Int?
   private var commentEnd: Int?
   private var activatesMarker = false
@@ -109,6 +121,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     hunks = next
     foreground = color
     measuredSize = nil
+    hunkButton?.isHidden = true
     syntaxHighlights = [:]
     syntaxDrawing.update([], textLength: 0)
     rows.removeAll(keepingCapacity: true)
@@ -215,6 +228,74 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     }
   }
 
+  func configureHunkAction(_ action: GitSidebarHunkAction?) {
+    hunkAction = action
+    guard let action else {
+      hunkButton?.removeFromSuperview()
+      hunkButton = nil
+      return
+    }
+    let button: NSButton
+    if let existing = hunkButton { button = existing } else {
+      button = NSButton(title: action.title, target: self, action: #selector(applyHunk))
+      button.isBordered = false
+      button.font = .monospacedSystemFont(ofSize: 10, weight: .medium)
+      button.contentTintColor = NSColor(hex: IbudoTheme.accentHex)
+      button.wantsLayer = true
+      button.layer?.cornerRadius = 3
+      button.isHidden = true
+      addSubview(button)
+      hunkButton = button
+    }
+    button.title = action.title
+    button.isEnabled = action.isEnabled
+    button.setAccessibilityIdentifier("git.hunk.\(action.id)")
+    button.setAccessibilityLabel(action.accessibilityLabel)
+    button.toolTip = "Change only this hunk in the staging area, keeping the working file intact"
+    button.layer?.backgroundColor = IbudoTheme.nsBackground.cgColor
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    layoutHunkButton()
+  }
+
+  private func layoutHunkButton() {
+    guard let button = hunkButton, let layoutManager,
+      let row = rows.first(where: { $0.kind == .addition || $0.kind == .deletion }),
+      measuredSize != nil else { return }
+    // Anchor to the first visual fragment, even when context or the changed line wraps.
+    let glyph = layoutManager.glyphIndexForCharacter(at: row.range.location)
+    let fragment = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+    let width = button.intrinsicContentSize.width + 12
+    button.frame = NSRect(x: max(gutterWidth, bounds.maxX - width - 8),
+      y: fragment.minY + textContainerOrigin.y, width: width, height: fragment.height)
+    updateHunkHover()
+  }
+
+  private func updateHunkHover(at point: NSPoint? = nil, allowReveal: Bool = false) {
+    guard let button = hunkButton, allowReveal || !button.isHidden else { return }
+    guard let window, window.isKeyWindow, measuredSize != nil else { button.isHidden = true; return }
+    let point = point ?? convert(window.mouseLocationOutsideOfEventStream, from: nil)
+    guard bounds.contains(point), visibleRect.contains(point), let index = commentRow(at: point),
+      rows[index].kind == .addition || rows[index].kind == .deletion else {
+      button.isHidden = true
+      return
+    }
+    button.isHidden = false
+  }
+
+  override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+    if menuItem.action == #selector(applyHunk) { return hunkAction?.isEnabled == true }
+    return super.validateMenuItem(menuItem)
+  }
+
+  @objc private func applyHunk() {
+    guard let hunkAction, hunkAction.isEnabled else { return }
+    hunkAction.perform()
+  }
+
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
@@ -222,10 +303,19 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
       options: [.activeInKeyWindow, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited], owner: self)
     addTrackingArea(area)
     tracking = area
+    updateHunkHover()
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    updateHunkHover()
+    super.mouseEntered(with: event)
   }
 
   override func mouseMoved(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
+    // Mounting and relayout can produce tracking events with temporary geometry.
+    // Only actual pointer movement may reveal the action.
+    updateHunkHover(at: point, allowReveal: true)
     let next = allowsComments && addRegion.contains(Int(point.x)) ? commentRow(at: point) : nil
     if next != hoveredRow {
       hoveredRow = next
@@ -235,6 +325,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
   }
 
   override func mouseExited(with event: NSEvent) {
+    hunkButton?.isHidden = true
     hoveredRow = nil
     setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
     super.mouseExited(with: event)
@@ -335,6 +426,12 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
 
   override func menu(for event: NSEvent) -> NSMenu? {
     let menu = super.menu(for: event) ?? NSMenu()
+    if let hunkAction {
+      menu.addItem(.separator())
+      let item = NSMenuItem(title: hunkAction.title, action: #selector(applyHunk), keyEquivalent: "")
+      item.target = self
+      menu.addItem(item)
+    }
     guard allowsComments else { return menu }
     let range = selectedRange()
     let start = range.length > 0 ? rowIndex(at: range.location)
