@@ -1,4 +1,5 @@
 import Foundation
+import IbudoDiffRuntime
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
@@ -649,6 +650,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     repositoryURL: URL,
     harness: RuntimeGitRefreshHarness,
     lineSink: @escaping @Sendable (String) -> Void = { _ in },
+    diffSessionFactory: (any DiffRendererRuntimeSessionCreating)? = nil,
     resolver: GitFocusedRepoRuntimeResolver? = nil,
     watchLayoutResolver:
       (@Sendable (GitRepositoryID, GitRequestID) async throws -> GitRepositoryWatchLayout)? = nil,
@@ -659,7 +661,10 @@ extension RuntimeLaunchBootstrapGitContextTests {
     try makeRuntime(
       defaultTerminalCWD: repositoryURL.path,
       lineSink: lineSink,
-      gitFocusedRepoResolver: resolver,
+      // Mocked acquisitions must not compete with production discovery polling.
+      gitFocusedRepoResolver: resolver ?? { path, requestID in
+        await GitRepositoryResolver().resolve(path: path, requestID: requestID)
+      },
       gitCoordinatedRepositoryRefresh: { request, store in
         await harness.acquire(request, store: store)
       },
@@ -674,7 +679,8 @@ extension RuntimeLaunchBootstrapGitContextTests {
       },
       gitStageFile: stageFile,
       gitUnstageFile: unstageFile,
-      gitCommit: commit
+      gitCommit: commit,
+      diffSessionFactory: diffSessionFactory
     )
   }
 }

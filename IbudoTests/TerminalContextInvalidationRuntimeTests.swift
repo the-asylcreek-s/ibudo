@@ -46,6 +46,9 @@ final class TerminalContextInvalidationRuntimeTests: XCTestCase {
     ])
     let runtime = try makeRuntime(
       defaultTerminalCWD: repo.path,
+      gitFocusedRepoResolver: { path, _ in
+        .resolved(root: root, originalPath: path, pathKind: .repositoryRoot)
+      },
       gitRepositoryRefresh: { request in await refresher.refresh(request) })
     let paneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID)

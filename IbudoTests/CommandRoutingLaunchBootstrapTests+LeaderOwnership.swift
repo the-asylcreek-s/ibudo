@@ -82,6 +82,10 @@ extension CommandRoutingLaunchBootstrapTests {
     let runtime = try leaderPresentationRuntime()
     let state = runtime.leaderRoutingState
     state.installLifecycleCancellation(router: runtime.router)
+    let window = NSWindow(
+      contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
     let context = ShortcutRouteContext(
       activeContexts: [.workspace], actionContext: ActionContextSnapshot(focusedWindowID: "window-1"))
     for notification in [NSApplication.didResignActiveNotification, NSWindow.didBecomeKeyNotification] {
@@ -89,7 +93,8 @@ extension CommandRoutingLaunchBootstrapTests {
         router: runtime.router,
         event: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false), context: context)
       XCTAssertTrue(state.isPending(in: "window-1"))
-      NotificationCenter.default.post(name: notification, object: NSApp)
+      let sender: AnyObject = notification == NSWindow.didBecomeKeyNotification ? window : NSApp
+      NotificationCenter.default.post(name: notification, object: sender)
       XCTAssertFalse(state.isPending(in: "window-1"))
     }
   }

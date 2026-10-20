@@ -283,6 +283,10 @@ extension RuntimeLaunchBootstrapGitContextTests {
     runtime.selectGitPanelTab(.history, context: runtime.currentActionContext())
     let historyRefreshCompleted = await harness.waitForAcquisitionCount(historyStartCount + 1)
     XCTAssertTrue(historyRefreshCompleted)
+    let historyPublished = await waitUntilGitContext {
+      (try? focusedGitModel(in: runtime).repositoryModel?.historyRefresh.hasSuccessfulValue) == true
+    }
+    XCTAssertTrue(historyPublished)
     runtime.selectGitPanelTab(.changes, context: runtime.currentActionContext())
     let model = try focusedGitModel(in: runtime)
 

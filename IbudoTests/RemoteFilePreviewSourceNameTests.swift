@@ -12,10 +12,7 @@ import XCTest
 final class RemoteFilePreviewSourceNameTests: XCTestCase {
   func testExistingPreviewHydratesSavedConnectionNameWithoutReloading() async throws {
     let database = try StorageTestFixture.migratedDatabase()
-    _ = try MigrationRunner(migrations: [
-      .sshProfileSchema, .sshProfileLaunchAttemptSchema, .sshCredentialSchema,
-      .sshCredentialFixedPolicyCleanup,
-    ]).migrate(database)
+    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     let profile = try SSHProfile(
       displayName: "lasyl-book", address: "192.0.2.10", createdAt: .distantPast,
       updatedAt: .distantPast)

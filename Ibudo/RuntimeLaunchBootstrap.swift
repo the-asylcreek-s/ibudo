@@ -290,6 +290,7 @@ enum RuntimeLaunchBootstrap {
       try DiffRendererAssetCatalog(bundle: .main)
     },
     diffWebViewFactory: any DiffRendererWebViewFactory = WKDiffRendererWebViewFactory(),
+    diffSessionFactory: (any DiffRendererRuntimeSessionCreating)? = nil,
     diffBudgets: DiffRendererBridgeBudgets = .default,
     diffDocumentProvider: (any DiffDocumentProviding)? = nil,
     diffDocumentProviderFactory: DiffRuntimeCoordinator.DocumentProviderFactory? = nil,
@@ -416,6 +417,7 @@ enum RuntimeLaunchBootstrap {
       diff: RuntimeLaunchInputs.Diff(
         assetCatalog: diffAssetCatalog,
         webViewFactory: diffWebViewFactory,
+        sessionFactory: diffSessionFactory,
         budgets: diffBudgets,
         documentProviderFactory: diffDocumentProviderFactory
           ?? diffDocumentProvider.map {

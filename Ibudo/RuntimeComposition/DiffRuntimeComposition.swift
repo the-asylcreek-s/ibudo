@@ -60,19 +60,23 @@ enum DiffRuntimeComposition {
       }
     }
     let sessionFactory: any DiffRendererRuntimeSessionCreating
-    do {
-      let catalog = try inputs.assetCatalog()
-      sessionFactory = DiffRendererWebKitRuntimeSessionFactory(
-        source: DiffRendererSchemeAssetSource(catalog: catalog),
-        budgets: inputs.budgets,
-        intentConsumer: RuntimeDiffRendererIntentConsumer(
-          runtimeReference: foundation.runtimeReference,
-          fallback: inputs.intentConsumer),
-        diagnostics: diagnostics,
-        webViewFactory: inputs.webViewFactory
-      )
-    } catch {
-      sessionFactory = UnavailableDiffRendererRuntimeSessionFactory()
+    if let supplied = inputs.sessionFactory {
+      sessionFactory = supplied
+    } else {
+      do {
+        let catalog = try inputs.assetCatalog()
+        sessionFactory = DiffRendererWebKitRuntimeSessionFactory(
+          source: DiffRendererSchemeAssetSource(catalog: catalog),
+          budgets: inputs.budgets,
+          intentConsumer: RuntimeDiffRendererIntentConsumer(
+            runtimeReference: foundation.runtimeReference,
+            fallback: inputs.intentConsumer),
+          diagnostics: diagnostics,
+          webViewFactory: inputs.webViewFactory
+        )
+      } catch {
+        sessionFactory = UnavailableDiffRendererRuntimeSessionFactory()
+      }
     }
     let store = DiffRendererRuntimeStore { paneID, provider in
       let handle = DiffRendererRuntimeHandle(

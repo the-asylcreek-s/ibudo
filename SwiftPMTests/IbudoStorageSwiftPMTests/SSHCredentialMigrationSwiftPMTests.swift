@@ -32,7 +32,7 @@ struct SSHCredentialMigrationSwiftPMTests {
     let result = try MigrationRunner(migrations: [.sshCredentialSchema]).migrate(database)
 
     #expect(result.schemaVersion == 9)
-    #expect(DatabaseMigration.defaultMigrations.map(\.version) == Array(1...10))
+    #expect(DatabaseMigration.defaultMigrations.map(\.version) == Array(1...11))
     try database.queue.read { db in
       #expect(
         try Row.fetchAll(
@@ -160,7 +160,7 @@ struct SSHCredentialMigrationSwiftPMTests {
 
     let second = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
 
-    #expect(second.schemaVersion == 10)
+    #expect(second.schemaVersion == 11)
     #expect(second.appliedMigrations.isEmpty)
     #expect(try database.tableExists("ssh_profile_credential_links_legacy_invalid"))
   }
@@ -244,6 +244,7 @@ struct SSHCredentialMigrationSwiftPMTests {
           db,
           sql: "SELECT COUNT(*) FROM ssh_profile_credential_links_legacy_invalid")
       } == SSHProfileLimits.maxCredentialLinks + 1)
+    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     guard case .invalid = try #require(try SSHProfileStore(database: database).profile(id: profileID))
     else {
       Issue.record("Expected preserved positional links to keep the profile invalid")

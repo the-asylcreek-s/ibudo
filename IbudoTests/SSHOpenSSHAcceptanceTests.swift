@@ -26,6 +26,7 @@ final class SSHOpenSSHAcceptanceTests: XCTestCase {
       fixture: fixture,
       invocation: fixture.invocation(
         knownHosts: fixture.knownHostsURL, strictHostKeyChecking: "ask"),
+      useOriginalInvocation: true,
       response: "no\n",
       waitFor: "Are you sure you want to continue connecting"
     )
@@ -37,7 +38,8 @@ final class SSHOpenSSHAcceptanceTests: XCTestCase {
 
     let once = try await SSHOpenSSHTerminalHarness.run(
       fixture: fixture,
-      invocation: fixture.invocation(knownHosts: nil, strictHostKeyChecking: "no")
+      invocation: fixture.invocation(knownHosts: nil, strictHostKeyChecking: "no"),
+      useOriginalInvocation: true
     )
     XCTAssertTrue(once.output.contains("IBUDO_SSH09_REMOTE_COMMAND_RAN"))
     XCTAssertEqual(once.exitDisposition, .exitStatus(0))
@@ -47,6 +49,7 @@ final class SSHOpenSSHAcceptanceTests: XCTestCase {
       fixture: fixture,
       invocation: fixture.invocation(
         knownHosts: fixture.knownHostsURL, strictHostKeyChecking: "ask"),
+      useOriginalInvocation: true,
       response: "yes\n",
       waitFor: "Are you sure you want to continue connecting"
     )
@@ -251,6 +254,7 @@ final class SSHOpenSSHAcceptanceTests: XCTestCase {
       _ = try await SSHOpenSSHTerminalHarness.run(
         fixture: fixture,
         invocation: invocation,
+        useOriginalInvocation: true,
         waitFor: "IBUDO_STUBBORN_READY",
         exitWaitAttempts: 1,
         cleanupWaitAttempts: 10,
@@ -325,6 +329,7 @@ final class SSHOpenSSHAcceptanceTests: XCTestCase {
       _ = try await SSHOpenSSHTerminalHarness.run(
         fixture: fixture,
         invocation: invocation,
+        useOriginalInvocation: true,
         waitFor: "IBUDO_CANCEL_READY",
         cleanupWaitAttempts: 10,
         cleanupProbe: probe,
