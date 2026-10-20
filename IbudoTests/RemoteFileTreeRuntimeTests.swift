@@ -84,7 +84,7 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
     XCTAssertTrue(model.state.directoryStates.isEmpty)
   }
 
-  func testRemoteHeartbeatDoesNotResetPresentation() async throws {
+  func testRemotePresentationKeepsSelectionButResourceRevisionResetsIt() async throws {
     let model = FileTreeRuntimeModel(workspaceID: "workspace", workspaceTabID: "tab",
       loader: { _ in fatalError("No local load expected") }, traceRecorder: nil)
     model.remoteLoader = { target, request in
@@ -98,11 +98,16 @@ final class RemoteFileTreeRuntimeTests: XCTestCase {
     model.select("one")
     model.toggleExpansion("one")
     let token = model.state.rootContext?.remoteRootID
-    current.providerGeneration = 999
+    current.sourcePaneTitle = "Updated source"
     XCTAssertFalse(model.retarget(current))
     XCTAssertEqual(model.state.selectedEntryID, "one")
     XCTAssertTrue(model.state.expandedEntryIDs.contains("one"))
     XCTAssertEqual(model.state.rootContext?.remoteRootID, token)
+    current.providerGeneration = (current.providerGeneration ?? 0) + 1
+    XCTAssertTrue(model.retarget(current))
+    XCTAssertNil(model.state.selectedEntryID)
+    XCTAssertTrue(model.state.expandedEntryIDs.isEmpty)
+    XCTAssertNotEqual(model.state.rootContext?.remoteRootID, token)
   }
 
   func testRemoteFailuresUseBoundedStatesWithoutPathsInDiagnostics() async throws {

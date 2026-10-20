@@ -745,6 +745,8 @@ actor ScriptedTransportIO: SSHRemoteHelperStreamingHandle {
       responsePayload = Data("{\"status\":\"shutting_down\"}".utf8)
     } else if (try? JSONSerialization.jsonObject(with: frame.payload) as? [String: Any])?["method"] as? String == "control.configure_remote_tools" {
       responsePayload = Data(#"{"status":"configured"}"#.utf8)
+    } else if (try? JSONSerialization.jsonObject(with: frame.payload) as? [String: Any])?["method"] as? String == "control.configure_remote_cwd" {
+      responsePayload = Data(#"{"status":"configured","configurationGeneration":1}"#.utf8)
     } else {
       responsePayload = Data("ok".utf8)
     }

@@ -4,6 +4,7 @@ import IbudoCore
 /// Metadata only: source text, comment text, and underlying error descriptions never enter diagnostics.
 public struct GitSidebarDiagnostic: Sendable {
   public enum Operation: String, Sendable {
+    case contextReset = "context_reset"
     case statistics, load, cacheEviction = "cache_eviction", syntax, contextExpansion = "context_expansion"
     case commentContext = "comment_context", commentAdd = "comment_add", commentUpdate = "comment_update", commentRemove = "comment_remove"
   }

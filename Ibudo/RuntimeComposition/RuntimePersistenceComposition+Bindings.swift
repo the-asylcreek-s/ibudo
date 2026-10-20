@@ -64,10 +64,16 @@ extension RuntimePersistenceComposition {
     }
     registry.bindRemoteToolTransitionHandler { paneContentID, snapshot in
       guard let runtime = runtimeReference.runtime else { return }
-      let previous = runtime.terminalContextProviderSnapshot().remoteToolProvider(
-        for: paneContentID)
+      let previousProviders = runtime.terminalContextProviderSnapshot()
+      let previous = previousProviders.remoteToolProvider(for: paneContentID)
       runtime.terminalToolRuntimeCoordinator.terminalContextProviders
         .recordRemoteToolProvider(snapshot, for: paneContentID)
+      #if DEBUG
+        traceRemoteContextChange(previous: previous, current: snapshot, paneID: paneContentID,
+          oldGeneration: previousProviders.generation(for: paneContentID),
+          newGeneration: runtime.terminalContextProviderSnapshot().generation(for: paneContentID),
+          recorder: traceRecorder)
+      #endif
       runtime.refreshActionContextProjectionWithoutCommandPaletteRefresh()
       let controller = runtime.terminalToolRuntimeCoordinator.commandPaletteController
       if RemoteToolPaletteContext.rowsChanged(previous: previous, current: snapshot),
@@ -415,3 +421,42 @@ enum RuntimePersistenceReconciliationPolicy {
     actionIDs.contains(actionID)
   }
 }
+
+#if DEBUG
+extension RuntimePersistenceComposition {
+  private static func traceRemoteContextChange(previous: RemoteToolProviderSnapshot?, current: RemoteToolProviderSnapshot?,
+    paneID: PaneContentID, oldGeneration: UInt64, newGeneration: UInt64, recorder: RuntimeTraceRecorder) {
+    guard oldGeneration != newGeneration else { return }
+    var changed: [String] = []
+    if previous?.address != current?.address { changed.append("session.address") }
+    let old = previous?.registrations ?? [], new = current?.registrations ?? []
+    if old.map(\.address) != new.map(\.address) { changed.append("registration.addresses_or_order") }
+    for next in new {
+      guard let prior = old.first(where: { $0.address == next.address }) else { continue }
+      let fields: [(String, Bool)] = [
+        ("registration.id", prior.registrationID != next.registrationID),
+        ("registration.generation", prior.registrationGeneration != next.registrationGeneration),
+        ("capability.id", prior.capabilityID != next.capabilityID),
+        ("cwd", prior.cwd != next.cwd), ("capabilities", prior.capabilities != next.capabilities),
+        ("current_file", prior.currentFile != next.currentFile), ("buffers", prior.buffers != next.buffers),
+        ("is_current", prior.isCurrent != next.isCurrent), ("tmux_pane_id", prior.tmuxPaneID != next.tmuxPaneID),
+        ("tmux.server", prior.tmux?.serverID != next.tmux?.serverID),
+        ("tmux.session", prior.tmux?.sessionID != next.tmux?.sessionID),
+        ("tmux.window", prior.tmux?.windowID != next.tmux?.windowID),
+        ("tmux.pane", prior.tmux?.paneID != next.tmux?.paneID),
+        ("tmux.targets", prior.tmux?.targets != next.tmux?.targets)]
+      changed += fields.filter(\.1).map { "\(next.address.toolKind.rawValue).\($0.0)" }
+      for target in next.tmux?.targets ?? [] {
+        guard let before = prior.tmux?.targets.first(where: { $0.kind == target.kind && $0.id == target.id }) else { continue }
+        if before.name != target.name { changed.append("tmux.target.\(target.kind.rawValue).name") }
+        if before.subtitle != target.subtitle { changed.append("tmux.target.\(target.kind.rawValue).subtitle") }
+      }
+    }
+    recorder.startSpan(name: "debug.git_reset.remote_context_delta", category: .action, attributes: [
+      "pane.id": .string(paneID.rawValue), "changed.fields": .string(Set(changed).sorted().joined(separator: ",")),
+      "provider.generation.old": .number(Double(oldGeneration)), "provider.generation.new": .number(Double(newGeneration)),
+      "registration.count.old": .number(Double(old.count)), "registration.count.new": .number(Double(new.count))
+    ]).finish(status: .succeeded)
+  }
+}
+#endif

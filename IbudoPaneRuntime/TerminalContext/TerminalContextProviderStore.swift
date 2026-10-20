@@ -4,6 +4,7 @@ import IbudoCore
 public struct TerminalContextProviderStoreSnapshot: Equatable, Sendable {
   public let generation: UInt64
   private let generationsByPaneID: [PaneContentID: UInt64]
+  private let resourceGenerationsByPaneID: [PaneContentID: UInt64]
   private let tmuxProvidersByPaneID: [PaneContentID: TmuxTerminalContextProviderSnapshot]
   private let remoteToolProviders: [PaneContentID: RemoteToolProviderSnapshot]
   private let nvimProviderRegistry: NvimTerminalContextProviderRegistry
@@ -11,15 +12,21 @@ public struct TerminalContextProviderStoreSnapshot: Equatable, Sendable {
   init(
     generation: UInt64 = 0,
     generationsByPaneID: [PaneContentID: UInt64] = [:],
+    resourceGenerationsByPaneID: [PaneContentID: UInt64] = [:],
     remoteToolProviders: [PaneContentID: RemoteToolProviderSnapshot] = [:],
     tmuxProvidersByPaneID: [PaneContentID: TmuxTerminalContextProviderSnapshot] = [:],
     nvimProviderRegistry: NvimTerminalContextProviderRegistry = .init()
   ) {
     self.generation = generation
     self.generationsByPaneID = generationsByPaneID
+    self.resourceGenerationsByPaneID = resourceGenerationsByPaneID
     self.remoteToolProviders = remoteToolProviders
     self.tmuxProvidersByPaneID = tmuxProvidersByPaneID
     self.nvimProviderRegistry = nvimProviderRegistry
+  }
+
+  public func resourceGeneration(for paneID: PaneContentID) -> UInt64 {
+    resourceGenerationsByPaneID[paneID] ?? 0
   }
 
   public func generation(for paneID: PaneContentID) -> UInt64 {
@@ -71,6 +78,7 @@ public struct TerminalContextProviderStoreSnapshot: Equatable, Sendable {
 public struct TerminalContextProviderStore: Equatable, Sendable {
   public private(set) var generation: UInt64
   private var generationsByPaneID: [PaneContentID: UInt64]
+  private var resourceGenerationsByPaneID: [PaneContentID: UInt64]
   private var tmuxProvidersByPaneID: [PaneContentID: TmuxTerminalContextProviderSnapshot]
   private var remoteToolProviders: [PaneContentID: RemoteToolProviderSnapshot]
   private var nvimProviderRegistry: NvimTerminalContextProviderRegistry
@@ -78,6 +86,7 @@ public struct TerminalContextProviderStore: Equatable, Sendable {
   public init() {
     self.generation = 0
     self.generationsByPaneID = [:]
+    self.resourceGenerationsByPaneID = [:]
     self.remoteToolProviders = [:]
     self.tmuxProvidersByPaneID = [:]
     self.nvimProviderRegistry = .init()
@@ -86,12 +95,14 @@ public struct TerminalContextProviderStore: Equatable, Sendable {
   init(
     generation: UInt64 = 0,
     generationsByPaneID: [PaneContentID: UInt64] = [:],
+    resourceGenerationsByPaneID: [PaneContentID: UInt64] = [:],
     remoteToolProviders: [PaneContentID: RemoteToolProviderSnapshot] = [:],
     tmuxProvidersByPaneID: [PaneContentID: TmuxTerminalContextProviderSnapshot] = [:],
     nvimProviderRegistry: NvimTerminalContextProviderRegistry = .init()
   ) {
     self.generation = generation
     self.generationsByPaneID = generationsByPaneID
+    self.resourceGenerationsByPaneID = resourceGenerationsByPaneID
     self.remoteToolProviders = remoteToolProviders
     self.tmuxProvidersByPaneID = tmuxProvidersByPaneID
     self.nvimProviderRegistry = nvimProviderRegistry
@@ -101,6 +112,7 @@ public struct TerminalContextProviderStore: Equatable, Sendable {
     TerminalContextProviderStoreSnapshot(
       generation: generation,
       generationsByPaneID: generationsByPaneID,
+      resourceGenerationsByPaneID: resourceGenerationsByPaneID,
       remoteToolProviders: remoteToolProviders,
       tmuxProvidersByPaneID: tmuxProvidersByPaneID,
       nvimProviderRegistry: nvimProviderRegistry
@@ -111,10 +123,14 @@ public struct TerminalContextProviderStore: Equatable, Sendable {
     _ provider: RemoteToolProviderSnapshot?,
     for paneID: PaneContentID
   ) {
+    let previousResource = snapshot().resourceIdentity(for: paneID)
+    defer { advanceResourceGenerationIfNeeded(from: previousResource, for: paneID) }
     let previous = remoteToolProviders[paneID]
     guard previous != provider else { return }
     remoteToolProviders[paneID] = provider
-    guard previous?.address != provider?.address
+    let revived = previous.map { old in provider.map { !old.isFresh(at: $0.receivedAt) } ?? false } ?? false
+    if revived { advanceResourceGeneration(for: paneID) }
+    guard revived || previous?.address != provider?.address
       || previous?.registrations != provider?.registrations
     else { return }
     advanceGeneration(for: paneID)
@@ -124,6 +140,9 @@ public struct TerminalContextProviderStore: Equatable, Sendable {
     _ provider: TmuxTerminalContextProviderSnapshot,
     for paneID: PaneContentID
   ) {
+    let comparisonTime = provider.lastSeenAt
+    let previousResource = snapshot().resourceIdentity(for: paneID, now: comparisonTime)
+    defer { advanceResourceGenerationIfNeeded(from: previousResource, for: paneID, now: comparisonTime) }
     let previousProvider = tmuxProvidersByPaneID[paneID]
     guard previousProvider != provider else {
       return
@@ -131,6 +150,14 @@ public struct TerminalContextProviderStore: Equatable, Sendable {
 
     tmuxProvidersByPaneID[paneID] = provider
     if var previousProvider {
+      let revived = previousProvider.staleAfter.map { expiry in
+        provider.lastSeenAt.map { $0.timeIntervalSince1970 > expiry } ?? false
+      } ?? false
+      if revived {
+        advanceResourceGeneration(for: paneID)
+        advanceGeneration(for: paneID)
+        return
+      }
       previousProvider.lastSeenAt = provider.lastSeenAt
       previousProvider.staleAfter = provider.staleAfter
       guard previousProvider != provider else { return }
@@ -149,6 +176,13 @@ public struct TerminalContextProviderStore: Equatable, Sendable {
     _ provider: NvimTerminalContextProviderSnapshot,
     for paneID: PaneContentID
   ) {
+    let previousProvider = nvimProviderRegistry.provider(for: paneID, surfaceIdentity: provider.surfaceIdentity)
+    let revived = previousProvider.staleAfter.map { expiry in
+      provider.lastSeenAt.map { $0.timeIntervalSince1970 > expiry } ?? false
+    } ?? false
+    let comparisonTime = revived ? provider.lastSeenAt : nil
+    let previousResource = snapshot().resourceIdentity(for: paneID, now: comparisonTime)
+    defer { advanceResourceGenerationIfNeeded(from: previousResource, for: paneID, now: comparisonTime) }
     guard nvimProviderRegistry.register(provider, for: paneID) else {
       return
     }
@@ -159,6 +193,13 @@ public struct TerminalContextProviderStore: Equatable, Sendable {
     _ provider: NvimTerminalContextProviderSnapshot,
     for paneID: PaneContentID
   ) {
+    let previousProvider = nvimProviderRegistry.provider(for: paneID, surfaceIdentity: provider.surfaceIdentity)
+    let revived = previousProvider.staleAfter.map { expiry in
+      provider.lastSeenAt.map { $0.timeIntervalSince1970 > expiry } ?? false
+    } ?? false
+    let comparisonTime = revived ? provider.lastSeenAt : nil
+    let previousResource = snapshot().resourceIdentity(for: paneID, now: comparisonTime)
+    defer { advanceResourceGenerationIfNeeded(from: previousResource, for: paneID, now: comparisonTime) }
     guard nvimProviderRegistry.update(provider, for: paneID) else {
       return
     }
@@ -173,6 +214,8 @@ public struct TerminalContextProviderStore: Equatable, Sendable {
     staleAfter: TimeInterval,
     for paneID: PaneContentID
   ) {
+    let previousResource = snapshot().resourceIdentity(for: paneID, now: receivedAt)
+    defer { advanceResourceGenerationIfNeeded(from: previousResource, for: paneID, now: receivedAt) }
     if nvimProviderRegistry.heartbeat(
       surfaceIdentity: surfaceIdentity,
       instanceID: instanceID,
@@ -190,6 +233,8 @@ public struct TerminalContextProviderStore: Equatable, Sendable {
     instanceID: String,
     for paneID: PaneContentID
   ) {
+    let previousResource = snapshot().resourceIdentity(for: paneID)
+    defer { advanceResourceGenerationIfNeeded(from: previousResource, for: paneID) }
     guard
       nvimProviderRegistry.unregister(
         surfaceIdentity: surfaceIdentity,
@@ -205,6 +250,8 @@ public struct TerminalContextProviderStore: Equatable, Sendable {
   @_spi(TerminalContextProviderWriters) public mutating func removeTmuxProvider(
     for paneID: PaneContentID
   ) {
+    let previousResource = snapshot().resourceIdentity(for: paneID)
+    defer { advanceResourceGenerationIfNeeded(from: previousResource, for: paneID) }
     guard tmuxProvidersByPaneID[paneID] != nil else {
       return
     }
@@ -234,6 +281,8 @@ public struct TerminalContextProviderStore: Equatable, Sendable {
   }
 
   mutating func removeProviders(for paneID: PaneContentID) {
+    let previousResource = snapshot().resourceIdentity(for: paneID)
+    defer { advanceResourceGenerationIfNeeded(from: previousResource, for: paneID) }
     let didRemoveRemoteProvider = remoteToolProviders.removeValue(forKey: paneID) != nil
     let didRemoveTmuxProvider = tmuxProvidersByPaneID.removeValue(forKey: paneID) != nil
     let didRemoveNvimProvider = nvimProviderRegistry.removeProviders(for: paneID)
@@ -241,6 +290,18 @@ public struct TerminalContextProviderStore: Equatable, Sendable {
       return
     }
     advanceGeneration(for: paneID)
+  }
+
+  private mutating func advanceResourceGenerationIfNeeded(
+    from previous: TerminalProviderResourceIdentity, for paneID: PaneContentID, now: Date? = nil
+  ) {
+    if previous != snapshot().resourceIdentity(for: paneID, now: now) {
+      advanceResourceGeneration(for: paneID)
+    }
+  }
+
+  private mutating func advanceResourceGeneration(for paneID: PaneContentID) {
+    resourceGenerationsByPaneID[paneID, default: 0] &+= 1
   }
 
   private mutating func advanceGeneration(for paneID: PaneContentID) {

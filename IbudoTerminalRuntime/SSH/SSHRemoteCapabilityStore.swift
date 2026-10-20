@@ -73,6 +73,20 @@ public actor SSHRemoteCapabilityStore {
   private let remoteToolDiagnosticHandler: @Sendable (RemoteToolBridgeDiagnosticEvent) -> Void
   private var remoteToolDiagnostics = RemoteToolDiagnosticLifecycle()
 
+  private enum RemoteFilesResource: Equatable {
+    case tool(RemoteToolResourceIdentity)
+    case shell(SSHRemoteCWDSnapshot?)
+  }
+
+  private func remoteFilesResource(at now: Date) -> RemoteFilesResource {
+    if let tools = remoteToolBridge?.snapshot, tools.isFresh(at: now),
+      tools.selectedResourceTool != nil
+    {
+      return .tool(tools.resourceIdentity)
+    }
+    return .shell(remoteCWDSnapshot)
+  }
+
   private func receiveRemoteComment(_ request: RemoteNvimCommentRequest) async
     -> RemoteNvimCommentResult
   {
@@ -434,12 +448,14 @@ public actor SSHRemoteCapabilityStore {
   private func receiveRemoteTools(_ payload: Data) {
     guard snapshot.state == .ready, !generation.isEnded, remoteToolBridge != nil else { return }
     let previous = remoteToolBridge?.snapshot
+    let now = Date()
+    let previousResource = remoteFilesResource(at: now)
     do {
-      try remoteToolBridge?.accept(payload)
-      if previous?.registrations != remoteToolBridge?.snapshot?.registrations {
-        remoteFilesContextRevision &+= 1
-      }
+      try remoteToolBridge?.accept(payload, now: now)
       if let current = remoteToolBridge?.snapshot {
+        if previousResource != remoteFilesResource(at: now) {
+          remoteFilesContextRevision &+= 1
+        }
         for event in remoteToolDiagnostics.snapshotEvents(
           previous: previous, current: current, now: Date())
         {
@@ -468,11 +484,18 @@ public actor SSHRemoteCapabilityStore {
   }
 
   private func clearRemoteTools(reason: RemoteToolBridgeDiagnosticReason) {
-    if reason != .transportLost && reason != .owningEnded { remoteFilesContextRevision &+= 1 }
+    // Expiry must record the transition away from the last live tool resource.
+    let previousResource = remoteFilesResource(
+      at: remoteToolBridge?.snapshot?.receivedAt ?? Date())
     let count = remoteToolBridge?.snapshot?.registrations.count ?? 0
     remoteToolExpiryTask?.cancel()
     remoteToolExpiryTask = nil
     remoteToolBridge?.invalidate()
+    if reason != .transportLost && reason != .owningEnded,
+      previousResource != remoteFilesResource(at: Date())
+    {
+      remoteFilesContextRevision &+= 1
+    }
     remoteToolHandler(nil)
     emitRemoteToolDiagnostic(
       .init(operation: .invalidate, result: .invalidated, reason: reason, count: count))
@@ -519,10 +542,12 @@ public actor SSHRemoteCapabilityStore {
       )
     )
     let previousSnapshot = remoteCWDSnapshot
+    let now = Date()
+    let previousResource = remoteFilesResource(at: now)
     remoteCWDReducerState = reduction.state
     remoteCWDSnapshot = reduction.state?.snapshot
     if remoteCWDSnapshot != previousSnapshot {
-      remoteFilesContextRevision &+= 1
+      if previousResource != remoteFilesResource(at: now) { remoteFilesContextRevision &+= 1 }
       publishRemoteCWDTransition(
         diagnostic: remoteCWDSnapshot == nil ? .currentInvalid : .accepted
       )
@@ -544,12 +569,16 @@ public actor SSHRemoteCapabilityStore {
   }
 
   private func clearRemoteCWD(diagnostic: SSHRemoteCWDDiagnosticCode = .cleared) {
-    if diagnostic != .cleared { remoteFilesContextRevision &+= 1 }
+    let now = Date()
+    let previousResource = remoteFilesResource(at: now)
     remoteCWDConfigurationEpoch &+= 1
     acceptsRemoteCWDEvents = false
     remoteCWDConfigurationGeneration = nil
     remoteCWDReducerState = nil
     remoteCWDSnapshot = nil
+    if diagnostic != .cleared, previousResource != remoteFilesResource(at: now) {
+      remoteFilesContextRevision &+= 1
+    }
     publishRemoteCWDTransition(diagnostic: diagnostic)
   }
 

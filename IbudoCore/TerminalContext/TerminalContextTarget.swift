@@ -24,16 +24,7 @@ extension ResolvedTerminalContextSnapshot {
       remoteTools.address.paneContentID == paneContentID.rawValue,
       remoteTools.isFresh(at: resolvedAt)
     else { return nil }
-    for kind in [RemoteToolKind.nvim, .tmux] {
-      let candidates = remoteTools.registrations.filter {
-        $0.address.session == remoteTools.address && $0.address.toolKind == kind
-          && $0.isCurrent && Self.acceptedRemotePath($0.cwd)
-      }
-      if candidates.count == 1 {
-        return candidates[0]
-      }
-    }
-    return nil
+    return remoteTools.selectedResourceTool
   }
 
   public var contextTarget: TerminalContextTarget {
