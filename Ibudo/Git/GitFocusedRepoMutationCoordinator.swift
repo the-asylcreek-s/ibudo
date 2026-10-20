@@ -153,7 +153,8 @@ enum GitFocusedRepoMutation {
     case .bulk(let mutation):
       "\(mutation.operation == .stage ? "Stage all" : "Unstage all") failed. Refresh Git status and retry."
     case .revert: "Revert failed. Refresh Git status before retrying."
-    case .hunk: "Hunk staging failed. Refresh the diff before retrying."
+    case .hunk(let mutation):
+      "Could not \(mutation.file.lane == .staged ? "unstage" : "stage") the hunk. Refresh the diff before retrying."
     case .commit:
       "Commit failed. Fix the reported issue and retry."
     }

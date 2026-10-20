@@ -681,7 +681,8 @@ final class GitFocusedRepoRuntimeModel {
     traceAction(
       "\(mutation.actionID.rawValue).requested",
       actionID: mutation.actionID,
-      rowPath: mutation.rowPath
+      rowPath: mutation.rowPath,
+      mutation: mutation
     )
   }
 
@@ -699,10 +700,12 @@ final class GitFocusedRepoRuntimeModel {
 
   func publishSuccessfulMutation(_ mutation: GitFocusedRepoMutation) {
     clearSubmittedCommitDraft(mutation)
+    if case .hunk = mutation { return }
     traceAction(
       "\(mutation.actionID.rawValue).succeeded",
       actionID: mutation.actionID,
-      rowPath: mutation.rowPath
+      rowPath: mutation.rowPath,
+      mutation: mutation
     )
   }
 
@@ -851,13 +854,16 @@ final class GitFocusedRepoRuntimeModel {
         : "Resolve the reported issue, refresh Git status, and retry.",
       activityMessage: error.diagnosticCode == "git_outcome_uncertain"
         ? "Git completion is uncertain. Refresh repository state before another operation."
-        : mutation.failureMessage
+        : mutation.failureMessage,
+      mutation: mutation
     )
+    if case .hunk = mutation { return }
     traceAction(
       "\(mutation.actionID.rawValue).failed",
       actionID: mutation.actionID,
       rowPath: mutation.rowPath,
-      diagnosticCode: error.diagnosticCode
+      diagnosticCode: error.diagnosticCode,
+      mutation: mutation
     )
   }
 
@@ -865,7 +871,8 @@ final class GitFocusedRepoRuntimeModel {
     traceAction(
       "\(mutation.actionID.rawValue).stale_result_discarded",
       actionID: mutation.actionID,
-      rowPath: mutation.rowPath
+      rowPath: mutation.rowPath,
+      mutation: mutation
     )
   }
 
@@ -884,7 +891,8 @@ final class GitFocusedRepoRuntimeModel {
     context: GitFocusedRepoContext,
     rowPath: String?,
     recovery: String = "Refresh Git status and retry.",
-    activityMessage: String? = nil
+    activityMessage: String? = nil,
+    mutation: GitFocusedRepoMutation? = nil
   ) {
     lastInlineFailure = GitFocusedRepoInlineFailure(
       actionID: actionID,
@@ -895,6 +903,7 @@ final class GitFocusedRepoRuntimeModel {
     if diagnosticCode == "git_outcome_uncertain" {
       uncertainFailuresByRepository[context.repositoryID] = lastInlineFailure
     }
+    if case .hunk = mutation { return } // Recorded once by recordMutationActivity, independently of presentation.
     let isReadbackFailure = eventType == "git.mutation.refresh_failed"
     guard context.repositoryID.endpoint == .local || actionID == "git.refresh" || isReadbackFailure else { return }
     let activityText = context.repositoryID.endpoint == .local || isReadbackFailure
@@ -922,6 +931,7 @@ final class GitFocusedRepoRuntimeModel {
         metadata: [
           "repo_root": context.repositoryID.endpoint == .local ? .string(displayPath(context.repoRoot)) : .null,
           "request_id": .string(context.requestID.rawValue),
+          "operation_id": mutation.map { .string($0.operationID.rawValue) } ?? .null,
           "context_generation": .number(Double(context.contextGeneration)),
           "file_path": context.repositoryID.endpoint == .local ? rowPath.map { .string(String($0.prefix(160))) } ?? .null : .null,
         ]

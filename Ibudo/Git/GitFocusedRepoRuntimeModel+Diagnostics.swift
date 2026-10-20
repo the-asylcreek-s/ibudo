@@ -70,7 +70,8 @@ extension GitFocusedRepoRuntimeModel {
     retargetKind: String? = nil,
     cacheHit: Bool? = nil,
     retainedStaleData: Bool? = nil,
-    staleResultReason: String? = nil
+    staleResultReason: String? = nil,
+    mutation: GitFocusedRepoMutation? = nil
   ) {
     var attributes: [String: RuntimeTraceAttributeValue] = [
       "action.id": .string(actionID.rawValue),
@@ -78,7 +79,8 @@ extension GitFocusedRepoRuntimeModel {
       "workspace.id": .string(workspaceID.rawValue),
       "workspace_tab.id": .string(workspaceTabID.rawValue),
     ]
-    if let context = state.resolvedContext {
+    let context = mutation?.context ?? state.resolvedContext
+    if let context {
       attributes["pane.id"] = .string(context.sourcePaneContentID.rawValue)
       if context.repositoryID.endpoint == .local {
         attributes["repo.root"] = .string(displayPath(context.repoRoot))
@@ -86,11 +88,20 @@ extension GitFocusedRepoRuntimeModel {
       attributes["request.id"] = .string(context.requestID.rawValue)
       attributes["context.generation"] = .number(Double(context.contextGeneration))
     }
-    if state.resolvedContext?.repositoryID.endpoint == .local, let rowPath {
+    if context?.repositoryID.endpoint == .local, let rowPath {
       attributes["file.path"] = .string(String(rowPath.prefix(160)))
     }
     if let diagnosticCode {
       attributes["diagnostic.code"] = .string(diagnosticCode)
+    }
+    if let mutation { attributes["operation.id"] = .string(mutation.operationID.rawValue) }
+    if case .hunk(let hunk) = mutation {
+      attributes["request.id"] = .string(hunk.requestID.rawValue)
+      attributes["diff.mode"] = .string(hunk.file.lane == .staged ? "staged" : "unstaged")
+      attributes["hunk.old.start"] = .number(Double(hunk.hunk.oldRange.start))
+      attributes["hunk.old.count"] = .number(Double(hunk.hunk.oldRange.count))
+      attributes["hunk.new.start"] = .number(Double(hunk.hunk.newRange.start))
+      attributes["hunk.new.count"] = .number(Double(hunk.hunk.newRange.count))
     }
     if let refreshSlices {
       attributes["refresh.slices"] = .string(
@@ -131,9 +142,13 @@ extension GitFocusedRepoRuntimeModel {
   func recordMutationActivity(_ mutation: GitFocusedRepoMutation, execution: GitFocusedRepoMutationExecution) {
     let isLocal = mutation.context.repositoryID.endpoint == .local
     if isLocal {
-      // Local failures already go through setFailure. Successful destructive actions also belong in Activity.
-      guard case .revert = mutation, case .succeeded(let completion) = execution,
-        completion.commandStartedDisposition == .succeeded else { return }
+      switch mutation {
+      case .hunk: break // Outcomes belong to the operation, even after the sidebar retargets.
+      case .revert:
+        guard case .succeeded(let completion) = execution,
+          completion.commandStartedDisposition == .succeeded else { return }
+      default: return
+      }
     }
     let error: GitContractError?
     let commandStarted: Bool
@@ -142,12 +157,17 @@ extension GitFocusedRepoRuntimeModel {
     case .failed(let failure):
       error = failure
       commandStarted = false
-      uncertain = false
+      uncertain = failure.diagnosticCode == "git_outcome_uncertain"
     case .succeeded(let completion):
       if case .failed(let failure) = completion.commandStartedDisposition { error = failure }
       else { error = nil }
       commandStarted = completion.commandStartObserved ?? true
       uncertain = completion.outcomeUncertain
+    }
+    if case .hunk = mutation {
+      traceAction("\(mutation.actionID.rawValue).\(error == nil ? "succeeded" : "failed")",
+        actionID: mutation.actionID, rowPath: mutation.rowPath,
+        diagnosticCode: error?.diagnosticCode, mutation: mutation)
     }
     let requestID: GitRequestID
     switch mutation {
@@ -167,6 +187,14 @@ extension GitFocusedRepoRuntimeModel {
     let summary: String
     if case .revert(let value) = mutation {
       summary = error == nil ? "Reverted unstaged changes in \(value.files.count) file(s)." : "Could not revert unstaged changes."
+    } else if case .hunk(let value) = mutation {
+      if uncertain {
+        summary = "The hunk \(value.file.lane == .staged ? "unstaging" : "staging") outcome is unknown. Refresh Git status before retrying."
+      } else if error != nil {
+        summary = mutation.failureMessage
+      } else {
+        summary = value.file.lane == .staged ? "Unstaged one hunk." : "Staged one hunk."
+      }
     } else { summary = error == nil ? "Git operation completed." : "Git operation failed." }
     recordActivity?(ActivityEventDraft(
       category: .git, eventType: "\(mutation.actionID.rawValue).\(error == nil ? "succeeded" : "failed")",

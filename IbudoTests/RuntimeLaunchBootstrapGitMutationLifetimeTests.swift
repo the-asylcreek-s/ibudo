@@ -83,6 +83,133 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertFalse(String(describing: activity).contains("private-file.swift"))
   }
 
+  func testHunkActivityAndTracesCoverBothLanesAndEndpointsWithoutDuplicates() throws {
+    let profile = try SSHProfileEditableDraft(displayName: "private-host", address: "private.invalid", username: "private-user")
+      .makeProfile(id: UUID(), createdAt: .distantPast, updatedAt: .distantPast)
+    let remote = GitRepositoryID(root: "/private-remote-root", endpoint: .ssh(try SSHPaneLaunchIdentity(profile: profile)))
+    for repository in [GitRepositoryID(root: "/local-repo"), remote] {
+      for lane in [DiffLaneIdentity.unstaged, .staged] {
+        for outcome in ["success", "failure", "uncertain", "not-started"] {
+          var activity: [ActivityEventDraft] = []
+          let lines = OSAllocatedUnfairLock(initialState: [String]())
+          let model = GitFocusedRepoRuntimeModel(workspaceID: "workspace", workspaceTabID: "tab",
+            resolver: { _, _ in fatalError() }, cacheLookup: { _ in nil }, refresher: { _ in fatalError() },
+            stageFile: { _ in fatalError() }, unstageFile: { _ in fatalError() },
+            stageFiles: { _ in fatalError() }, unstageFiles: { _ in fatalError() },
+            stageAll: { _ in fatalError() }, unstageAll: { _ in fatalError() }, commit: { _ in fatalError() },
+            traceRecorder: RuntimeTraceRecorder(lineSink: { line in lines.withLock { $0.append(line) } }),
+            recordActivity: { activity.append($0) })
+          let context = GitFocusedRepoContext(workspaceID: "workspace", workspaceTabID: "tab",
+            sourcePaneContentID: "pane", sourcePaneTitle: "private-pane", sourcePaneIndex: 0,
+            localCWD: repository.root, cwdSource: .shellReported, repositoryID: repository, repoRoot: repository.root,
+            resolvedAt: Date(), requestID: GitRequestID("context-request"), contextGeneration: 1)
+          let file = try XCTUnwrap(GitUnifiedPatchParser().parse(Data(
+            "diff --git a/private-file.swift b/private-file.swift\n--- a/private-file.swift\n+++ b/private-file.swift\n@@ -4 +4 @@\n-private-before\n+private-after\n".utf8),
+            lane: lane, generation: 0, renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0)).files.first)
+          let mutation = GitFocusedRepoMutation.hunk(GitFocusedRepoHunkMutation(context: context,
+            file: file, hunk: try XCTUnwrap(file.hunks?.first), operationID: GitOperationID("hunk-operation"),
+            requestID: GitRequestID("hunk-request")))
+          let isStage = lane == .unstaged
+          let action = isStage ? "git.stage_hunk" : "git.unstage_hunk"
+          model.publishMutationRequested(mutation)
+          if outcome == "success" {
+            model.recordMutationActivity(mutation, execution: .succeeded(GitOperationCompletion(refreshDomains: [.status],
+              commandStartedDisposition: .succeeded, commandStartObserved: true)))
+            model.publishSuccessfulMutation(mutation)
+          } else {
+            let failure = GitContractError(code: .commandFailed, operationFamily: isStage ? .stage : .unstage,
+              diagnosticCode: outcome == "uncertain" ? "git_outcome_uncertain" : "git_hunk_changed",
+              retrySuitability: .retryAfterUserAction, message: "private-error token=private-token")
+            let execution: GitFocusedRepoMutationExecution = outcome == "not-started" ? .failed(failure)
+              : .succeeded(GitOperationCompletion(refreshDomains: [.status], commandStartedDisposition: .failed(failure),
+                commandStartObserved: true, outcomeUncertain: outcome == "uncertain"))
+            model.recordMutationActivity(mutation, execution: execution)
+            model.publishFailedMutation(mutation, error: failure)
+          }
+          XCTAssertEqual(activity.count, 1, "\(lane) \(repository.endpoint) \(outcome)")
+          let event = try XCTUnwrap(activity.first)
+          XCTAssertEqual(event.eventType, "\(action).\(outcome == "success" ? "succeeded" : "failed")")
+          XCTAssertEqual(event.actionID, mutation.actionID)
+          XCTAssertEqual(event.metadata["operation_id"], .string("hunk-operation"))
+          XCTAssertEqual(event.metadata["request_id"], .string("hunk-request"))
+          XCTAssertEqual(event.status, outcome == "success" ? .succeeded : .failed)
+          XCTAssertEqual(event.attentionState, outcome == "success" ? .none : .unread)
+          if outcome == "success" {
+            XCTAssertEqual(event.summary, isStage ? "Staged one hunk." : "Unstaged one hunk.")
+          } else if outcome != "uncertain" {
+            XCTAssertEqual(event.summary, "Could not \(isStage ? "stage" : "unstage") the hunk. Refresh the diff before retrying.")
+          } else {
+            XCTAssertTrue(event.summary.contains("unknown") || event.summary.contains("uncertain"))
+          }
+          let trace = lines.withLock { $0.joined(separator: "\n") }
+          XCTAssertTrue(trace.contains("\(action).requested"))
+          XCTAssertTrue(trace.contains("\(action).\(outcome == "success" ? "succeeded" : "failed")"))
+          XCTAssertTrue(trace.contains("hunk-operation"))
+          XCTAssertTrue(trace.contains("hunk-request"))
+          XCTAssertTrue(trace.contains("hunk.old.start"))
+          XCTAssertTrue(trace.contains("hunk.new.count"))
+          XCTAssertFalse(trace.contains("private-before"))
+          XCTAssertFalse(trace.contains("private-after"))
+          XCTAssertFalse(String(describing: activity).contains("private-error"))
+          XCTAssertFalse(String(describing: activity).contains("private-token"))
+          if repository.endpoint != .local {
+            XCTAssertFalse(trace.contains("private-"))
+            XCTAssertFalse(String(describing: activity).contains("private-"))
+            XCTAssertEqual(event.metadata["command_start_observed"], .bool(outcome != "not-started"))
+            XCTAssertEqual(event.metadata["outcome_uncertain"], .bool(outcome == "uncertain"))
+          }
+          let count = activity.count
+          model.publishStaleMutation(mutation)
+          XCTAssertEqual(activity.count, count, "Discarding a stale UI result is trace-only")
+          let stale = try XCTUnwrap(lines.withLock { $0.last })
+          XCTAssertTrue(stale.contains("\(action).stale_result_discarded"))
+          XCTAssertTrue(stale.contains("hunk-operation"))
+          XCTAssertTrue(stale.contains("hunk-request"))
+          if repository.endpoint != .local { XCTAssertFalse(stale.contains("private-")) }
+        }
+      }
+    }
+  }
+
+  func testLocalHunkFailureRemainsInActivityAfterRetargetDuringExecution() async throws {
+    var activity: [ActivityEventDraft] = []
+    let completed = expectation(description: "Mutation completed after retarget")
+    let lines = OSAllocatedUnfairLock(initialState: [String]())
+    var model: GitFocusedRepoRuntimeModel!
+    model = GitFocusedRepoRuntimeModel(workspaceID: "workspace", workspaceTabID: "tab",
+      resolver: { _, _ in fatalError() }, cacheLookup: { _ in nil }, refresher: { _ in fatalError() },
+      beginCoordinatedMutation: { _, _ in
+        model.markUnavailable(.noTerminalContext, workspaceID: "workspace", workspaceTabID: "tab")
+      }, endCoordinatedMutation: { _, _ in completed.fulfill() },
+      stageFile: { _ in fatalError() }, unstageFile: { _ in fatalError() },
+      stageFiles: { _ in fatalError() }, unstageFiles: { _ in fatalError() },
+      stageAll: { _ in fatalError() }, unstageAll: { _ in fatalError() }, commit: { _ in fatalError() },
+      traceRecorder: RuntimeTraceRecorder(lineSink: { line in lines.withLock { $0.append(line) } }),
+      recordActivity: { activity.append($0) })
+    let context = GitFocusedRepoContext(workspaceID: "workspace", workspaceTabID: "tab",
+      sourcePaneContentID: "pane", sourcePaneTitle: "Terminal", sourcePaneIndex: 0,
+      localCWD: "/local-repo", cwdSource: .shellReported, repositoryID: GitRepositoryID(root: "/local-repo"), repoRoot: "/local-repo",
+      resolvedAt: Date(), requestID: GitRequestID("context"), contextGeneration: 0)
+    model.replaceStateForTesting(.resolved(context))
+    let file = try XCTUnwrap(GitUnifiedPatchParser().parse(Data(
+      "diff --git a/file.swift b/file.swift\n--- a/file.swift\n+++ b/file.swift\n@@ -1 +1 @@\n-old\n+new\n".utf8),
+      lane: .unstaged, generation: 0, renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0)).files.first)
+    let mutation = GitFocusedRepoMutation.hunk(GitFocusedRepoHunkMutation(context: context,
+      file: file, hunk: try XCTUnwrap(file.hunks?.first), operationID: GitOperationID("retargeted-hunk"),
+      requestID: GitRequestID("retargeted-request")))
+    // A missing execution bundle fails after the mutation boundary has retargeted the model.
+    XCTAssertEqual(model.startMutation(.started(mutation)), .succeeded)
+    await fulfillment(of: [completed], timeout: 2)
+    XCTAssertNil(model.lastInlineFailure, "Do not show the old repository's failure in the new sidebar")
+    XCTAssertEqual(activity.count, 1)
+    XCTAssertEqual(activity.first?.eventType, "git.stage_hunk.failed")
+    XCTAssertEqual(activity.first?.metadata["operation_id"], .string("retargeted-hunk"))
+    XCTAssertEqual(activity.first?.context.paneID, "pane")
+    let traces = lines.withLock { $0 }
+    XCTAssertEqual(traces.filter { $0.contains("git.stage_hunk.failed") }.count, 1)
+    XCTAssertEqual(traces.filter { $0.contains("git.stage_hunk.stale_result_discarded") }.count, 1)
+  }
+
   func testHunkCapturedSelectionRefusesRetargetAndClearsBusyState() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
