@@ -209,3 +209,24 @@ extension GitFocusedRepoRuntimeModel {
         "command_start_observed": .bool(commandStarted), "outcome_uncertain": .bool(uncertain)]))
   }
 }
+
+#if DEBUG
+extension GitFocusedRepoRuntimeModel {
+  func traceRetargetDifference(from old: GitFocusedRepoTarget?, to next: GitFocusedRepoTarget) {
+    let fields: [(String, Bool)] = [
+      ("endpoint", old?.endpoint != next.endpoint), ("execution_id", old?.executionID != next.executionID),
+      ("workspace", old?.workspaceID != next.workspaceID), ("tab", old?.workspaceTabID != next.workspaceTabID),
+      ("pane", old?.sourcePaneContentID != next.sourcePaneContentID), ("cwd", old?.localCWD != next.localCWD),
+      ("cwd_source", old?.cwdSource != next.cwdSource),
+      ("provider_generation", old?.terminalProviderGeneration != next.terminalProviderGeneration)]
+    traceRecorder?.startSpan(name: "debug.git_reset.retarget", category: .action, attributes: [
+      "pane.id": .string(next.sourcePaneContentID.rawValue),
+      "changed.fields": .string(fields.filter(\.1).map(\.0).joined(separator: ",")),
+      "context.generation.old": .number(Double(contextGeneration)),
+      "context.generation.new": .number(Double(contextGeneration + 1)),
+      "provider.generation.old": .number(Double(old?.terminalProviderGeneration ?? 0)),
+      "provider.generation.new": .number(Double(next.terminalProviderGeneration ?? 0))
+    ]).finish(status: .succeeded)
+  }
+}
+#endif

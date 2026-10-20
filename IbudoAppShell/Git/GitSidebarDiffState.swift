@@ -91,6 +91,15 @@ final class GitSidebarDiffState {
       && context?.sourcePaneContentID == next?.sourcePaneContentID
       && context?.contextGeneration == next?.contextGeneration
     let sameMode = self.mode == mode
+    #if DEBUG
+      if (!sameOwner || !sameMode), let next {
+        var diagnostic = GitSidebarDiagnostic(.contextReset, mode: mode)
+        diagnostic.outcome = .succeeded
+        diagnostic.count = files.count
+        diagnostic.reason = "debug.git_reset:repository=\(context?.repositoryID != next.repositoryID),pane=\(context?.sourcePaneContentID != next.sourcePaneContentID),generation=\(context?.contextGeneration != next.contextGeneration),mode=\(!sameMode)"
+        provider.diagnose(next, diagnostic)
+      }
+    #endif
     self.mode = mode
     if !sameOwner { reviewed.removeAll() }
     if !sameOwner || !sameMode { stop() }

@@ -269,6 +269,87 @@ import Testing
     #expect(try await task.value == .list([]))
   }
 
+  @Test(arguments: [false, true], ["title", "capabilities", "editor"])
+  func compatibleToolUpdatesPreservePendingReads(selected: Bool, change: String) async throws {
+    let fixture = try Fixture()
+    if change == "title" { fixture.useTmuxRoot() }
+    let selection = PreviewFocus()
+    let source = try fixture.registry.captureRemotePreviewSource(target: fixture.target)
+    var publications: [RemoteToolProviderSnapshot] = []
+    fixture.registry.bindRemoteToolTransitionHandler { _, snapshot in
+      if let snapshot { publications.append(snapshot) }
+    }
+    let task = Task {
+      if selected {
+        return try await fixture.registry.readSelectedRemoteFiles(
+          target: fixture.target, request: fixture.request,
+          authorization: .init(
+            sourceIdentity: source, selectionRevision: selection.revision,
+            currentSelectionRevision: { selection.revision }))
+      }
+      return try await fixture.registry.readRemoteFiles(
+        target: fixture.target, request: fixture.request)
+    }
+    await fixture.runtime.waitForRequest()
+    fixture.installTool(
+      title: "Updated title", capabilities: change == "capabilities" ? ["nvim.open"] : [],
+      currentFile: change == "editor" ? "/project/changed.swift" : nil,
+      buffers: change == "editor" ? ["/project/changed.swift"] : [])
+    #expect(publications.count == 1)
+    #expect(publications.first == fixture.registry.remoteToolSnapshot(for: fixture.target.paneContentID))
+    let publishedTool = try #require(publications.first?.registrations.first)
+    switch change {
+    case "title": #expect(publishedTool.tmux?.targets.first?.name == "Updated title")
+    case "capabilities": #expect(publishedTool.capabilities == ["nvim.open"])
+    default:
+      #expect(publishedTool.currentFile == "/project/changed.swift")
+      #expect(publishedTool.buffers == ["/project/changed.swift"])
+    }
+    #expect(fixture.registry.isCurrentRemotePreviewSource(source))
+    await fixture.runtime.finish(fails: false)
+    #expect(try await task.value == .list([]))
+  }
+
+  @Test(
+    arguments: [false, true],
+    ["cwd", "lifecycle", "removal", "revival", "paneABA"])
+  func resourceTransitionsRejectPendingReads(selected: Bool, change: String) async throws {
+    let fixture = try Fixture()
+    if change == "paneABA" { fixture.useTmuxRoot() }
+    let source = try fixture.registry.captureRemotePreviewSource(target: fixture.target)
+    let task = Task {
+      if selected {
+        return try await fixture.registry.readSelectedRemoteFiles(
+          target: fixture.target, request: fixture.request,
+          authorization: .init(
+            sourceIdentity: source, selectionRevision: 1, currentSelectionRevision: { 1 }))
+      }
+      return try await fixture.registry.readRemoteFiles(
+        target: fixture.target, request: fixture.request)
+    }
+    await fixture.runtime.waitForRequest()
+    switch change {
+    case "cwd": fixture.installTool(cwd: "/elsewhere")
+    case "lifecycle": fixture.installTool(registrationGeneration: 2)
+    case "removal":
+      fixture.registry.clearRemoteToolSnapshot(for: fixture.target.paneContentID)
+      fixture.installTool()
+    case "revival":
+      let previous = try #require(
+        fixture.registry.remoteToolSnapshot(for: fixture.target.paneContentID))
+      // Model expiry while the read is suspended without waiting for the freshness timeout.
+      fixture.registry.remoteToolSnapshots[fixture.target.paneContentID] = .init(
+        address: previous.address, revision: previous.revision,
+        registrations: previous.registrations, receivedAt: Date().addingTimeInterval(-16))
+      fixture.installTool()
+    default:
+      fixture.installTool(tmuxPane: "%2")
+      fixture.installTool()
+    }
+    await fixture.runtime.finish(fails: false)
+    await #expect(throws: SSHRemoteFilesError.staleContext) { try await task.value }
+  }
+
   @Test(arguments: ["selectionABA", "owner", "rootABA", "tool", "connection"], [false, true])
   func selectedFilesRejectChangedSelectionAndSource(change: String, fails: Bool) async throws {
     let fixture = try Fixture()
@@ -428,8 +509,23 @@ import Testing
         remoteTool: nil, registrationGeneration: nil, localToolInstanceID: nil)
     }
 
+    func useTmuxRoot() {
+      let tool = RemoteToolContextAddress(
+        session: target.remoteSession!, toolKind: .tmux, toolInstanceID: "tmux",
+        toolGeneration: 1)
+      target = .init(
+        locality: .remote, paneContentID: target.paneContentID, cwdSource: .tmuxActivePane,
+        path: target.path, remoteConnectionGeneration: target.remoteConnectionGeneration,
+        remoteCapabilitySessionID: target.remoteCapabilitySessionID,
+        remoteSession: target.remoteSession, remoteTool: tool, registrationGeneration: 1,
+        localToolInstanceID: nil)
+      installTool()
+    }
+
     func installTool(
-      registrationGeneration: UInt64 = 1, cwd: String = "/project", receivedAt: Date = Date()
+      registrationGeneration: UInt64 = 1, cwd: String = "/project", receivedAt: Date = Date(),
+      title: String = "Original title", capabilities: [String] = [],
+      currentFile: String? = nil, buffers: [String] = [], tmuxPane: String = "%1"
     ) {
       let revision = (registry.remoteToolPublicationRevisions[target.paneContentID] ?? 0) + 1
       let snapshot = RemoteToolProviderSnapshot(
@@ -437,7 +533,13 @@ import Testing
         registrations: [
           .init(
             address: target.remoteTool!, registrationID: "registration",
-            registrationGeneration: registrationGeneration, capabilityID: "cap", cwd: cwd)
+            registrationGeneration: registrationGeneration, capabilityID: "cap", cwd: cwd,
+            tmux: target.remoteTool?.toolKind == .tmux
+              ? .init(
+                serverID: "server", sessionID: "$1", windowID: "@1", paneID: tmuxPane,
+                targets: [.init(kind: .pane, id: tmuxPane, name: title)])
+              : nil,
+            capabilities: capabilities, currentFile: currentFile, buffers: buffers)
         ], receivedAt: receivedAt)
       registry.applyRemoteToolSnapshot(
         snapshot, revision: revision, for: target.paneContentID,

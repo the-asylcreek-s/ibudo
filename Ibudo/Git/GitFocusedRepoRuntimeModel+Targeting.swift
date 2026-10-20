@@ -28,6 +28,27 @@ extension GitFocusedRepoPathKind {
 }
 
 extension GitFocusedRepoRuntimeModel {
+  func stateUpdatingSourceDisplayMetadata(from target: GitFocusedRepoTarget) -> GitFocusedRepoState? {
+    guard let context = state.resolvedContext,
+      context.sourcePaneTitle != target.sourcePaneTitle
+        || context.sourcePaneIndex != target.sourcePaneIndex
+    else { return nil }
+    let updated = GitFocusedRepoContext(
+      workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID,
+      sourcePaneContentID: context.sourcePaneContentID,
+      sourcePaneTitle: target.sourcePaneTitle, sourcePaneIndex: target.sourcePaneIndex,
+      localCWD: context.localCWD, cwdSource: context.cwdSource,
+      terminalProviderGeneration: context.terminalProviderGeneration,
+      repositoryID: context.repositoryID, repoRoot: context.repoRoot,
+      pathKind: context.pathKind, snapshot: context.snapshot,
+      resolvedAt: context.resolvedAt, requestID: context.requestID,
+      contextGeneration: context.contextGeneration)
+    if case .refreshFailed(_, let error) = state {
+      return .refreshFailed(context: updated, error: error)
+    }
+    return .resolved(updated)
+  }
+
   func selectRepository(_ repositoryID: GitRepositoryID) async {
     guard repositoryCandidates.contains(repositoryID), let discoveryContext,
       let executionRuntime, let context = state.resolvedContext, let target else { return }

@@ -29,6 +29,7 @@ public struct GitFocusedRepoTarget: Sendable, Codable, Equatable {
   public let sourcePaneIndex: Int
   public let localCWD: String
   public let cwdSource: TerminalContextCWDSource
+  /// The shared provider resource revision, not the snapshot publication revision.
   public let terminalProviderGeneration: UInt64?
 
   public init(
@@ -64,6 +65,7 @@ public struct GitFocusedRepoContext: Sendable, Codable, Equatable {
   public let sourcePaneIndex: Int
   public let localCWD: String
   public let cwdSource: TerminalContextCWDSource
+  /// Retained across presentation updates so captured actions keep their resource authority.
   public let terminalProviderGeneration: UInt64?
   public let repositoryID: GitRepositoryID
   public let repoRoot: String

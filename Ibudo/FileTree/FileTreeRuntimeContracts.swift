@@ -14,6 +14,7 @@ struct FileTreeRuntimeTarget: Equatable, Sendable {
   var sourcePaneIndex: Int?
   var sourcePaneHasNvimContext = false
   var rootPath: String
+  /// The shared resource revision; presentation updates do not retarget a directory.
   var providerGeneration: UInt64?
   var remoteContext: TerminalContextTarget?
   var launchIdentity: SSHPaneLaunchIdentity?
@@ -25,7 +26,7 @@ struct FileTreeRuntimeTarget: Equatable, Sendable {
       && SSHRemoteFilesRequest.pathsEqual(rootPath, other.rootPath)
       && remoteContext == other.remoteContext
       && launchIdentity == other.launchIdentity
-      && (remoteContext != nil || providerGeneration == other.providerGeneration)
+      && providerGeneration == other.providerGeneration
   }
 }
 
