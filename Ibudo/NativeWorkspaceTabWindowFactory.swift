@@ -578,6 +578,7 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
           runtime: request.runtime
         )
       },
+      gitSidebarDiffProvider: request.runtime.gitFocusedRepoRuntimeStore.sidebarDiffProvider,
       gitPanelTransientState: {
         nativeWorkspaceTabGitPanelTransientState(
           tabID: request.workspaceTabID,

@@ -198,7 +198,7 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
     }
   }
 
-  private func validatedRepoRoot(_ repoRoot: String, family: GitOperationFamily) throws
+  func validatedRepoRoot(_ repoRoot: String, family: GitOperationFamily) throws
     -> String
   {
     guard repoRoot.isEmpty == false else {
@@ -288,7 +288,7 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
     return path
   }
 
-  private static func commandError(
+  static func commandError(
     _ result: GitCommandResult,
     repoRoot: String,
     family: GitOperationFamily
@@ -346,7 +346,7 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
     )
   }
 
-  private static func contractError(
+  static func contractError(
     repoRoot: String?,
     originalPath: String? = nil,
     family: GitOperationFamily,

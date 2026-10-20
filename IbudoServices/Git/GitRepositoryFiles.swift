@@ -2,7 +2,7 @@ import Foundation
 import IbudoCore
 
 public struct GitRepositoryFileInfo: Sendable, Equatable {
-  public enum Kind: Sendable { case regular, symlink, unavailable }
+  public enum Kind: Sendable { case regular, symlink, directory, missing, unavailable }
   public let kind: Kind
   public let size: Int64
 
@@ -29,10 +29,15 @@ public struct GitLocalRepositoryFiles: GitRepositoryFiles {
 
   public func stat(repositoryID: GitRepositoryID, path: String) async throws -> GitRepositoryFileInfo {
     let url = try fileURL(repositoryID: repositoryID, path: path)
-    let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-    return GitRepositoryFileInfo(
-      kind: values.isSymbolicLink == true ? .symlink : values.isRegularFile == true ? .regular : .unavailable,
-      size: Int64(values.fileSize ?? 0))
+    do {
+      let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey, .fileSizeKey])
+      return GitRepositoryFileInfo(
+        kind: values.isSymbolicLink == true ? .symlink : values.isDirectory == true ? .directory
+          : values.isRegularFile == true ? .regular : .unavailable,
+        size: Int64(values.fileSize ?? 0))
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+      return GitRepositoryFileInfo(kind: .missing)
+    }
   }
 
   public func read(
@@ -93,7 +98,8 @@ extension GitRemoteRepositoryFiles: GitRepositoryFiles {
     try validate(repositoryID)
     let result = try await stat(path: path)
     return GitRepositoryFileInfo(
-      kind: result.kind == "file" ? .regular : result.kind == "symlink" ? .symlink : .unavailable,
+      kind: result.kind == "file" ? .regular : result.kind == "symlink" ? .symlink
+        : result.kind == "directory" ? .directory : result.kind == "missing" ? .missing : .unavailable,
       size: result.size ?? 0)
   }
 

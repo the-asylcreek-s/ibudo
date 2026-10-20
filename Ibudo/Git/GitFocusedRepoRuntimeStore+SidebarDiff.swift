@@ -1,0 +1,108 @@
+import Foundation
+import IbudoAppShell
+import IbudoCommands
+import IbudoCore
+import IbudoDiffRuntime
+import IbudoServices
+
+extension GitFocusedRepoRuntimeStore {
+  var sidebarDiffProvider: GitSidebarDiffProvider {
+    var provider = GitSidebarDiffProvider(
+      statistics: { [weak self] context, mode in
+        guard let self else { throw CancellationError() }
+        let bundle = try self.sidebarBundle(context)
+        let result = try await bundle.changesDiff.acquireSidebarStatistics(self.sidebarRequest(context, mode: mode))
+        guard try self.sidebarBundle(context) === bundle else { throw CancellationError() }
+        return result
+      },
+      file: { [weak self] context, path, mode in
+        guard let self else { throw CancellationError() }
+        let bundle = try self.sidebarBundle(context)
+        let result = try await bundle.changesDiff.acquireSidebarFile(self.sidebarRequest(context, mode: mode), path: path)
+        guard try self.sidebarBundle(context) === bundle else { throw CancellationError() }
+        return result
+      },
+      performFileAction: { [weak self] context, path, action in
+        guard let self else { return "The repository context is unavailable." }
+        return self.performSidebarFileAction(context, path: path, action: action)
+      })
+    provider.diagnose = { [weak self] context, event in
+      self?.recordSidebarDiagnostic(context, event)
+    }
+    provider.applyHunk = { [weak self] context, file, hunk in
+      guard let self else { return "The repository context is unavailable." }
+      return self.applySidebarHunk(context, file: file, hunk: hunk)
+    }
+    provider.revert = { [weak self] context, files in
+      guard let self else { return "The repository context is unavailable." }
+      return self.revertSidebarFiles(context, files: files)
+    }
+    provider.contextFile = { [weak self] context, path, mode, lines in
+      guard let self else { throw CancellationError() }
+      let bundle = try self.sidebarBundle(context)
+      let result = try await bundle.changesDiff.acquireSidebarFile(
+        self.sidebarRequest(context, mode: mode), path: path, contextLines: lines)
+      guard try self.sidebarBundle(context) === bundle else { throw CancellationError() }
+      return result
+    }
+    provider.commentSession = { [weak self] context, file, lines in
+      self?.sidebarCommentSession(context, file: file, contextLines: lines)
+    }
+    provider.syntaxHighlight = { source, language in
+      try await NativeSyntaxHighlighter.shared.highlight(source, language: language)
+    }
+    return provider
+  }
+
+  private func performSidebarFileAction(_ context: GitFocusedRepoContext,
+    path: String, action: GitSidebarFileAction) -> String? {
+    guard (try? sidebarBundle(context)) != nil,
+      let relativePath = RepositoryRelativePath(rawValue: path)
+    else { return "The repository changed. Retry from the current file list." }
+    let fullPath = (context.repoRoot == "/" ? "" : context.repoRoot) + "/" + relativePath.rawValue
+    if action == .openPreview {
+      guard let openSidebarFilePreview else { return "File preview is unavailable." }
+      return openSidebarFilePreview(context, fullPath)
+    }
+    let external = FileTreeExternalActions()
+    let result: FileTreeActionResult
+    switch action {
+    case .copyPath: result = external.copy(fullPath, actionID: "file_tree.copy_path")
+    case .copyRelativePath: result = external.copy(path, actionID: "file_tree.copy_relative_path")
+    case .revealInFinder, .openExternally:
+      guard context.repositoryID.endpoint == .local,
+        let location = try? LocalFileLocation(path: fullPath, rootPath: context.repoRoot),
+        LocalFilePreviewPathValidator().resolvedPathIsContained(location)
+      else { return "This file is outside the local repository." }
+      result = action == .revealInFinder
+        ? external.reveal(fullPath, actionID: "file_tree.reveal_in_finder")
+        : external.open(fullPath, actionID: "file_tree.open_externally")
+    case .openPreview: return nil
+    }
+    switch result {
+    case .succeeded: return nil
+    case .unavailable(let error): return error.reason
+    case .failed(let error): return error.message
+    }
+  }
+
+  func sidebarBundle(_ context: GitFocusedRepoContext) throws -> GitRepositoryServiceBundle {
+    guard let model = model(for: context.workspaceTabID), !model.isClosed, !model.isRetargeting,
+      let current = model.state.resolvedContext,
+      current.repositoryID == context.repositoryID,
+      current.sourcePaneContentID == context.sourcePaneContentID,
+      current.contextGeneration == context.contextGeneration,
+      let bundle = model.executionBundle, bundle.repositoryID == context.repositoryID,
+      executionRuntime?.isCurrent(bundle) != false
+    else { throw CancellationError() }
+    return bundle
+  }
+
+  private func sidebarRequest(_ context: GitFocusedRepoContext, mode: DiffLaneIdentity) -> GitChangesDiffRequest {
+    GitChangesDiffRequest(repoRoot: context.repoRoot, repositoryID: context.repositoryID,
+      paneContentID: context.sourcePaneContentID, requestID: GitRequestID(UUID().uuidString),
+      documentID: "git-sidebar", generation: context.contextGeneration, sourceMode: mode == .staged ? .staged : .workingTree,
+      workingTree: context.snapshot?.workingTree ?? GitWorkingTreeSnapshot(),
+      statusIdentity: GitChangesStatusIdentity(context.requestID.rawValue))
+  }
+}

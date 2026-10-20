@@ -827,6 +827,7 @@ struct IbudoApp: App {
           }
           return GitFocusedRepoPanelState(state: state)
         },
+        gitSidebarDiffProvider: runtime?.gitFocusedRepoRuntimeStore.sidebarDiffProvider ?? .unavailable,
         gitPanelTransientState: {
           guard let runtime else {
             return GitPanelTransientState()

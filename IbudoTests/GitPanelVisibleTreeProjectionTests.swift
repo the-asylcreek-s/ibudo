@@ -213,6 +213,30 @@ final class GitPanelVisibleTreeProjectionTests: XCTestCase {
     XCTAssertEqual(cache.missCount, 3)
   }
 
+  func testNavigatorPreservesNestedCollapseAcrossFilteringAndNewFiles() {
+    let files = [changeRow(path: "Sources/Nested/One.swift"),
+      changeRow(path: "Sources/Two.swift"), changeRow(path: "README.md")]
+    let all = GitPanelVisibleTreeProjection.navigatorRows(rows: files, collapsedFolderIDs: [])
+    XCTAssertEqual(all.map(\.id), ["folder:navigator:Sources", "folder:navigator:Sources/Nested",
+      "Sources/Nested/One.swift", "Sources/Two.swift", "README.md"])
+    XCTAssertEqual(all.map(\.depth), [0, 1, 2, 1, 0])
+
+    let collapsed: Set<String> = ["folder:navigator:Sources/Nested"]
+    let parentCollapsed = GitPanelVisibleTreeProjection.navigatorRows(rows: files,
+      collapsedFolderIDs: collapsed.union(["folder:navigator:Sources"]))
+    XCTAssertEqual(parentCollapsed.map(\.id), ["folder:navigator:Sources", "README.md"])
+    let filtered = GitPanelVisibleTreeProjection.navigatorRows(rows: [files[2]],
+      collapsedFolderIDs: collapsed)
+    XCTAssertEqual(filtered.map(\.id), ["README.md"])
+
+    let restored = GitPanelVisibleTreeProjection.navigatorRows(
+      rows: files + [changeRow(path: "New/File.swift")], collapsedFolderIDs: collapsed)
+    XCTAssertFalse(restored.contains { $0.id == "Sources/Nested/One.swift" })
+    XCTAssertTrue(restored.contains { $0.id == "Sources/Two.swift" })
+    XCTAssertTrue(restored.contains { $0.id == "New/File.swift" })
+    XCTAssertEqual(Set(restored.map(\.id)).count, restored.count)
+  }
+
   private func changeRow(path: String) -> GitPanelChangeRow {
     GitPanelChangeRow(
       id: path,

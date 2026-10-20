@@ -1,0 +1,580 @@
+import AppKit
+import os
+import IbudoCore
+import SwiftUI
+
+struct GitSidebarHunkAction {
+  let id: String
+  let title: String
+  let accessibilityLabel: String
+  let isEnabled: Bool
+  let perform: @MainActor () -> Void
+}
+
+struct GitSidebarDiffText: NSViewRepresentable {
+  let hunks: [DiffHunk]
+  var fileID = ""
+  var comments: [DiffCommentProjection] = []
+  var allowsComments = false
+  var commentContext: ChangesPaneContext?
+  var pendingSelection: DiffSelectionAnchor?
+  var focusRequest = 0
+  var selectionGroup: GitSidebarGutterSelection?
+  var selectionFile: DiffFile?
+  var syntaxHighlights: [String: [NativeSyntaxToken]] = [:]
+  var hunkAction: GitSidebarHunkAction?
+  var onComment: (GitSidebarCommentSelection) -> Void = { _ in }
+
+  func makeNSView(context: Context) -> GitSidebarDiffTextView {
+    GitSidebarDiffTextView()
+  }
+
+  func updateNSView(_ view: GitSidebarDiffTextView, context: Context) {
+    view.configureComments(fileID: fileID, comments: comments, allowsComments: allowsComments, context: commentContext, onComment: onComment)
+    view.selectionGroup = selectionGroup
+    if let selectionFile { selectionGroup?.register(view, file: selectionFile, context: commentContext) }
+    view.update(hunks: hunks)
+    view.configureHunkAction(hunkAction)
+    view.updateSyntaxHighlights(syntaxHighlights)
+    view.updateCommentPresentation(pendingSelection: pendingSelection, focusRequest: focusRequest)
+  }
+
+  func sizeThatFits(_ proposal: ProposedViewSize, nsView: GitSidebarDiffTextView, context: Context) -> CGSize? {
+    guard let width = proposal.width, width > 0, width.isFinite else { return nil }
+    return nsView.size(for: width)
+  }
+}
+
+final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
+  private struct Row {
+    let range: NSRange
+    let number: Int?
+    let kind: DiffLineKind?
+    let line: DiffLine?
+  }
+
+  private static let signposter = OSSignposter(subsystem: "com.ibudo.app", category: "GitSidebarLayout")
+  private var hunks: [DiffHunk] = []
+  private var rows: [Row] = []
+  private var foreground: NSColor?
+  private var measuredSize: NSSize?
+  private var syntaxHighlights: [String: [NativeSyntaxToken]] = [:]
+  private let syntaxDrawing = GitSidebarSyntaxDrawing()
+  private var fileID = ""
+  private var commentContext: ChangesPaneContext?
+  private var comments: [DiffCommentProjection] = []
+  private var allowsComments = false
+  private var onComment: (GitSidebarCommentSelection) -> Void = { _ in }
+  private var tracking: NSTrackingArea?
+  private var hoveredRow: Int?
+  private var hunkAction: GitSidebarHunkAction?
+  private var hunkButton: NSButton?
+  private var commentStart: Int?
+  private var commentEnd: Int?
+  private var activatesMarker = false
+  private var menuSelection: GitSidebarCommentSelection?
+  private var pendingSelection: DiffSelectionAnchor?
+  private var focusRequest = 0
+  weak var selectionGroup: GitSidebarGutterSelection?
+  var groupSelection: Set<String>? {
+    didSet { setNeedsDisplay(visibleRect, avoidAdditionalLayout: true) }
+  }
+  private let gutterWidth: CGFloat = 70
+  private let markerRegion = 0..<12
+  private let addRegion = 12..<30
+
+  init() {
+    let storage = NSTextStorage()
+    let layout = NSLayoutManager()
+    storage.addLayoutManager(layout)
+    let container = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+    container.widthTracksTextView = false
+    container.heightTracksTextView = false
+    container.lineFragmentPadding = 0
+    layout.addTextContainer(container)
+    super.init(frame: .zero, textContainer: container)
+    layout.delegate = syntaxDrawing
+    isEditable = false
+    isSelectable = true
+    isRichText = false
+    importsGraphics = false
+    allowsUndo = false
+    // Avoid blending the entire wrapped text surface over the translucent sidebar while scrolling.
+    drawsBackground = true
+    backgroundColor = IbudoTheme.nsBackground
+    isHorizontallyResizable = false
+    isVerticallyResizable = false
+    textContainerInset = .zero
+    minSize = .zero
+    maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  override var textContainerOrigin: NSPoint { NSPoint(x: gutterWidth, y: 2) }
+
+  func update(hunks next: [DiffHunk]) {
+    let color = NSColor(AppChromeStyle.primaryText)
+    guard hunks != next || foreground != color else { return }
+    let interval = Self.signposter.beginInterval("PrepareText", id: Self.signposter.makeSignpostID())
+    defer { Self.signposter.endInterval("PrepareText", interval, "rows=\(self.rows.count)") }
+    hunks = next
+    foreground = color
+    measuredSize = nil
+    hunkButton?.isHidden = true
+    syntaxHighlights = [:]
+    syntaxDrawing.update([], textLength: 0)
+    rows.removeAll(keepingCapacity: true)
+    hoveredRow = nil
+    menuSelection = nil
+    commentStart = nil
+    commentEnd = nil
+    let text = NSMutableAttributedString()
+    var wordHighlights: [(NSRange, NSColor)] = []
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.paragraphSpacing = 4
+    paragraph.lineBreakMode = .byWordWrapping
+    let codeAttributes: [NSAttributedString.Key: Any] = [
+      .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
+      .foregroundColor: color, .paragraphStyle: paragraph
+    ]
+    func append(_ value: String, number: Int?, kind: DiffLineKind?, line: DiffLine? = nil) {
+      let range = NSRange(location: text.length, length: (value as NSString).length + 1)
+      rows.append(Row(range: range, number: number, kind: kind, line: line))
+      text.append(NSAttributedString(string: value + "\n", attributes: codeAttributes))
+    }
+    for hunk in next {
+      let highlights = DiffWordHighlights.ranges(in: hunk)
+      for line in hunk.lines {
+        let start = text.length
+        let number = line.kind == .deletion ? line.oldLineNumber : line.newLineNumber ?? line.oldLineNumber
+        append(line.content, number: number, kind: line.kind, line: line)
+        if let ranges = highlights[line.lineID] {
+          let color = NSColor(hex: IbudoTheme.paletteHex(at: line.kind == .deletion ? 9 : 14)).withAlphaComponent(0.30)
+          for range in ranges {
+            wordHighlights.append((NSRange(location: start + range.location, length: range.length), color))
+          }
+        }
+      }
+    }
+    // A terminator keeps a final empty diff row in the glyph layout, including its gutter.
+    layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: textStorage?.length ?? 0))
+    textStorage?.setAttributedString(text)
+    // Temporary attributes decorate glyphs without splitting the font/layout runs.
+    for (range, color) in wordHighlights {
+      layoutManager?.addTemporaryAttribute(.backgroundColor, value: color, forCharacterRange: range)
+    }
+    // Defer layout until size(for:) supplies the actual wrapping width.
+    setNeedsDisplay(bounds, avoidAdditionalLayout: true)
+    invalidateIntrinsicContentSize()
+  }
+
+  func size(for width: CGFloat) -> NSSize {
+    if let measuredSize, measuredSize.width == width { return measuredSize }
+    guard let textContainer, let layoutManager else { return NSSize(width: width, height: 0) }
+    let interval = Self.signposter.beginInterval("WrapLayout", id: Self.signposter.makeSignpostID(), "width=\(width) rows=\(self.rows.count)")
+    defer { Self.signposter.endInterval("WrapLayout", interval) }
+    textContainer.containerSize = NSSize(width: max(1, width - gutterWidth - 5), height: CGFloat.greatestFiniteMagnitude)
+    layoutManager.ensureLayout(for: textContainer)
+    // The trailing terminator creates an extra paragraph with no source row. Exclude it from sizing.
+    let height = layoutManager.numberOfGlyphs == 0 ? 0 :
+      layoutManager.lineFragmentRect(forGlyphAt: layoutManager.numberOfGlyphs - 1, effectiveRange: nil).maxY + 4
+    let size = NSSize(width: width, height: ceil(height))
+    measuredSize = size
+    return size
+  }
+
+  func updateSyntaxHighlights(_ highlights: [String: [NativeSyntaxToken]]) {
+    guard highlights != syntaxHighlights else { return }
+    syntaxHighlights = highlights
+    var ranges: [(NSRange, String)] = []
+    for row in rows {
+      guard let line = row.line, let tokens = highlights[line.lineID] else { continue }
+      for token in tokens where token.offset >= 0 && token.length > 0
+        && token.offset < row.range.length && token.length <= row.range.length - 1 - token.offset {
+        guard token.color != IbudoTheme.foregroundHex else { continue }
+        ranges.append((NSRange(location: row.range.location + token.offset, length: token.length), token.color))
+      }
+    }
+    syntaxDrawing.update(ranges, textLength: textStorage?.length ?? 0)
+    setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
+  }
+
+  func configureComments(fileID: String, comments: [DiffCommentProjection], allowsComments: Bool,
+    context: ChangesPaneContext? = nil, onComment: @escaping (GitSidebarCommentSelection) -> Void) {
+    if self.fileID != fileID || commentContext != context || !allowsComments {
+      menuSelection = nil
+      commentStart = nil
+      commentEnd = nil
+    }
+    commentContext = context
+    self.fileID = fileID
+    self.onComment = onComment
+    if self.comments != comments || self.allowsComments != allowsComments {
+      self.comments = comments
+      self.allowsComments = allowsComments
+      setNeedsDisplay(bounds, avoidAdditionalLayout: true)
+    }
+  }
+
+  func updateCommentPresentation(pendingSelection: DiffSelectionAnchor?, focusRequest: Int) {
+    if self.pendingSelection != pendingSelection {
+      self.pendingSelection = pendingSelection
+      setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
+    }
+    if self.focusRequest != focusRequest {
+      self.focusRequest = focusRequest
+      window?.makeFirstResponder(self)
+    }
+  }
+
+  func configureHunkAction(_ action: GitSidebarHunkAction?) {
+    hunkAction = action
+    guard let action else {
+      hunkButton?.removeFromSuperview()
+      hunkButton = nil
+      return
+    }
+    let button: NSButton
+    if let existing = hunkButton { button = existing } else {
+      button = NSButton(title: action.title, target: self, action: #selector(applyHunk))
+      button.isBordered = false
+      button.font = .monospacedSystemFont(ofSize: 10, weight: .medium)
+      button.contentTintColor = NSColor(hex: IbudoTheme.accentHex)
+      button.wantsLayer = true
+      button.layer?.cornerRadius = 3
+      button.isHidden = true
+      addSubview(button)
+      hunkButton = button
+    }
+    button.title = action.title
+    button.isEnabled = action.isEnabled
+    button.setAccessibilityIdentifier("git.hunk.\(action.id)")
+    button.setAccessibilityLabel(action.accessibilityLabel)
+    button.toolTip = "Change only this hunk in the staging area, keeping the working file intact"
+    button.layer?.backgroundColor = IbudoTheme.nsBackground.cgColor
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    layoutHunkButton()
+  }
+
+  private func layoutHunkButton() {
+    guard let button = hunkButton, let layoutManager,
+      let row = rows.first(where: { $0.kind == .addition || $0.kind == .deletion }),
+      measuredSize != nil else { return }
+    // Anchor to the first visual fragment, even when context or the changed line wraps.
+    let glyph = layoutManager.glyphIndexForCharacter(at: row.range.location)
+    let fragment = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+    let width = button.intrinsicContentSize.width + 12
+    button.frame = NSRect(x: max(gutterWidth, bounds.maxX - width - 8),
+      y: fragment.minY + textContainerOrigin.y, width: width, height: fragment.height)
+    updateHunkHover()
+  }
+
+  private func updateHunkHover(at point: NSPoint? = nil, allowReveal: Bool = false) {
+    guard let button = hunkButton, allowReveal || !button.isHidden else { return }
+    guard let window, window.isKeyWindow, measuredSize != nil else { button.isHidden = true; return }
+    let point = point ?? convert(window.mouseLocationOutsideOfEventStream, from: nil)
+    guard bounds.contains(point), visibleRect.contains(point), let index = commentRow(at: point),
+      rows[index].kind == .addition || rows[index].kind == .deletion else {
+      button.isHidden = true
+      return
+    }
+    button.isHidden = false
+  }
+
+  override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+    if menuItem.action == #selector(applyHunk) { return hunkAction?.isEnabled == true }
+    return super.validateMenuItem(menuItem)
+  }
+
+  @objc private func applyHunk() {
+    guard let hunkAction, hunkAction.isEnabled else { return }
+    hunkAction.perform()
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero,
+      options: [.activeInKeyWindow, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited], owner: self)
+    addTrackingArea(area)
+    tracking = area
+    updateHunkHover()
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    updateHunkHover()
+    super.mouseEntered(with: event)
+  }
+
+  override func mouseMoved(with event: NSEvent) {
+    let point = convert(event.locationInWindow, from: nil)
+    // Mounting and relayout can produce tracking events with temporary geometry.
+    // Only actual pointer movement may reveal the action.
+    updateHunkHover(at: point, allowReveal: true)
+    let next = allowsComments && addRegion.contains(Int(point.x)) ? commentRow(at: point) : nil
+    if next != hoveredRow {
+      hoveredRow = next
+      setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
+    }
+    super.mouseMoved(with: event)
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    hunkButton?.isHidden = true
+    hoveredRow = nil
+    setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
+    super.mouseExited(with: event)
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    let point = convert(event.locationInWindow, from: nil)
+    if allowsComments && point.x < gutterWidth {
+      beginComment(at: point)
+    } else {
+      super.mouseDown(with: event)
+    }
+  }
+
+  override func mouseDragged(with event: NSEvent) {
+    guard commentStart != nil else { super.mouseDragged(with: event); return }
+    if selectionGroup?.isDragging == true {
+      enclosingScrollView?.autoscroll(with: event)
+      selectionGroup?.drag(to: event.locationInWindow)
+      return
+    }
+    let point = convert(event.locationInWindow, from: nil)
+    commentEnd = addRegion.contains(Int(point.x)) ? commentRow(at: point) : nil
+    setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    guard commentStart != nil else { super.mouseUp(with: event); return }
+    finishComment(at: convert(event.locationInWindow, from: nil))
+  }
+
+  func beginComment(at point: NSPoint) {
+    commentStart = nil
+    commentEnd = nil
+    activatesMarker = false
+    guard allowsComments, let row = commentRow(at: point) else { return }
+    if addRegion.contains(Int(point.x)) {
+      commentStart = row
+      commentEnd = row
+      selectionGroup?.begin(in: self, at: point)
+    } else if markerRegion.contains(Int(point.x)), !rowComments(rows[row]).isEmpty {
+      commentStart = row
+      activatesMarker = true
+    }
+    setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
+  }
+
+  func finishComment(at point: NSPoint) {
+    defer {
+      commentStart = nil
+      commentEnd = nil
+      setNeedsDisplay(visibleRect, avoidAdditionalLayout: true)
+    }
+    if selectionGroup?.isDragging == true {
+      selectionGroup?.finish(at: convert(point, to: nil))
+      return
+    }
+    guard let start = commentStart, let end = commentRow(at: point),
+      activatesMarker ? (markerRegion.contains(Int(point.x)) && start == end) : addRegion.contains(Int(point.x)),
+      let selection = commentSelection(start: min(start, end), end: max(start, end),
+        opensExisting: activatesMarker && start == end)
+    else { return }
+    onComment(selection)
+  }
+
+  func gutterLine(at point: NSPoint) -> DiffLine? {
+    guard allowsComments, addRegion.contains(Int(point.x)), let row = commentRow(at: point) else { return nil }
+    return rows[row].line
+  }
+
+  func emitGroupSelection(_ anchor: DiffSelectionAnchor, at point: NSPoint) {
+    onComment(GitSidebarCommentSelection(anchor: anchor,
+      rect: CGRect(x: 48, y: max(visibleRect.minY, min(point.y, visibleRect.maxY)), width: 1, height: 1)))
+  }
+
+  private func commentRow(at point: NSPoint) -> Int? {
+    guard let layoutManager, let textContainer, !rows.isEmpty else { return nil }
+    let position = NSPoint(x: 0, y: point.y - textContainerOrigin.y)
+    let glyph = layoutManager.glyphIndex(for: position, in: textContainer)
+    guard glyph < layoutManager.numberOfGlyphs else { return nil }
+    let fragment = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+    guard position.y >= fragment.minY, position.y < fragment.maxY else { return nil }
+    let character = layoutManager.characterIndexForGlyph(at: glyph)
+    guard let index = rowIndex(at: character),
+      rows[index].line != nil, rows[index].kind != .noNewline else { return nil }
+    return index
+  }
+
+  private func rowIndex(at character: Int) -> Int? {
+    var low = 0
+    var high = rows.count
+    while low < high {
+      let mid = (low + high) / 2
+      if rows[mid].range.location <= character { low = mid + 1 } else { high = mid }
+    }
+    return low > 0 ? low - 1 : nil
+  }
+
+  override func menu(for event: NSEvent) -> NSMenu? {
+    let menu = super.menu(for: event) ?? NSMenu()
+    if let hunkAction {
+      menu.addItem(.separator())
+      let item = NSMenuItem(title: hunkAction.title, action: #selector(applyHunk), keyEquivalent: "")
+      item.target = self
+      menu.addItem(item)
+    }
+    guard allowsComments else { return menu }
+    let range = selectedRange()
+    let start = range.length > 0 ? rowIndex(at: range.location)
+      : commentRow(at: convert(event.locationInWindow, from: nil))
+    let end = range.length > 0 ? rowIndex(at: NSMaxRange(range) - 1) : start
+    menuSelection = start.flatMap { start in end.flatMap { commentSelection(start: start, end: $0, opensExisting: false) } }
+    if menuSelection != nil {
+      menu.addItem(.separator())
+      let item = NSMenuItem(title: "Add comment", action: #selector(addMenuComment), keyEquivalent: "")
+      item.target = self
+      menu.addItem(item)
+    }
+    return menu
+  }
+
+  @objc private func addMenuComment() {
+    guard let menuSelection else { return }
+    onComment(menuSelection)
+    self.menuSelection = nil
+  }
+
+  private func commentSelection(start: Int, end: Int, opensExisting: Bool) -> GitSidebarCommentSelection? {
+    guard let layoutManager, let textContainer,
+      let anchor = GitSidebarGutterSelection.commentAnchor(fileID: fileID,
+        lines: rows[start...end].compactMap(\.line),
+        side: opensExisting ? rowComments(rows[start]).first?.side : nil) else { return nil }
+    let glyphs = layoutManager.glyphRange(forCharacterRange: rows[end].range, actualCharacterRange: nil)
+    let rect = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+      .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+    return GitSidebarCommentSelection(anchor: anchor,
+      rect: CGRect(x: 48, y: max(visibleRect.minY, min(rect.maxY, visibleRect.maxY)),
+        width: 1, height: 1), opensExisting: opensExisting)
+  }
+
+  private func rowComments(_ row: Row) -> [DiffCommentProjection] {
+    guard let line = row.line else { return [] }
+    return comments.filter { comment in
+      guard let number = comment.side == .old ? line.oldLineNumber : line.newLineNumber else { return false }
+      return number >= comment.startLine && number <= comment.endLine
+    }
+  }
+
+  private func drawCommentGutter(in rect: NSRect) {
+    guard allowsComments, let layoutManager, let textContainer else { return }
+    var geometries: [Int: NSRect] = [:]
+    enumerateRows(in: rect) { row, _, _ in
+      guard row.line != nil, row.kind != .noNewline,
+        let index = self.rowIndex(at: row.range.location), geometries[index] == nil else { return }
+      // Use the whole wrapped row so the marker does not move between drawing tiles.
+      let glyphs = layoutManager.glyphRange(forCharacterRange: row.range, actualCharacterRange: nil)
+      geometries[index] = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+        .offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y)
+    }
+    NSColor(hex: IbudoTheme.accentHex).setFill()
+    func drawMarker(_ covered: [NSRect], singleLine: Bool) {
+      guard let first = covered.first else { return }
+      let rect = covered.dropFirst().reduce(first) { $0.union($1) }
+      if singleLine {
+        NSBezierPath(ovalIn: NSRect(x: 3, y: rect.midY - 3, width: 6, height: 6)).fill()
+      } else {
+        NSBezierPath(roundedRect: NSRect(x: 4.5, y: rect.minY, width: 3, height: rect.height),
+          xRadius: 1.5, yRadius: 1.5).fill()
+      }
+    }
+    for comment in comments {
+      let covered = geometries.compactMap { index, rect -> NSRect? in
+        guard let line = rows[index].line,
+          let number = comment.side == .old ? line.oldLineNumber : line.newLineNumber,
+          comment.startLine <= number, number <= comment.endLine else { return nil }
+        return rect
+      }
+      drawMarker(covered, singleLine: comment.startLine == comment.endLine)
+    }
+    let pendingRows: ClosedRange<Int>?
+    if let start = commentStart, let end = commentEnd, !activatesMarker {
+      pendingRows = min(start, end)...max(start, end)
+    } else if let pendingSelection,
+      let start = rows.firstIndex(where: { $0.line?.lineID == pendingSelection.start.lineID }),
+      let end = rows.firstIndex(where: { $0.line?.lineID == pendingSelection.end.lineID }) {
+      pendingRows = min(start, end)...max(start, end)
+    } else { pendingRows = nil }
+    if let groupSelection {
+      drawMarker(geometries.compactMap { index, rect in
+        guard let line = rows[index].line, groupSelection.contains(line.lineID) else { return nil }
+        return rect
+      }, singleLine: groupSelection.count == 1)
+    } else if let pendingRows {
+      drawMarker(geometries.compactMap { pendingRows.contains($0.key) ? $0.value : nil },
+        singleLine: pendingRows.lowerBound == pendingRows.upperBound)
+    }
+    if let hoveredRow, geometries[hoveredRow] != nil {
+      let glyph = layoutManager.glyphIndexForCharacter(at: rows[hoveredRow].range.location)
+      let firstLine = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+      let attributes: [NSAttributedString.Key: Any] = [
+        .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+        .foregroundColor: IbudoTheme.nsForeground.withAlphaComponent(0.76)]
+      let label = "+" as NSString
+      let size = label.size(withAttributes: attributes)
+      label.draw(at: NSPoint(x: 21 - size.width / 2, y: firstLine.midY - size.height / 2), withAttributes: attributes)
+    }
+  }
+
+  override func drawBackground(in rect: NSRect) {
+    super.drawBackground(in: rect)
+    enumerateRows(in: rect) { row, fragment, _ in
+      let color: NSColor
+      switch row.kind {
+      case .addition: color = NSColor(Color(hex: IbudoTheme.paletteHex(at: 14))).withAlphaComponent(0.12)
+      case .deletion: color = NSColor(Color(hex: IbudoTheme.paletteHex(at: 9))).withAlphaComponent(0.12)
+      default: return
+      }
+      color.setFill()
+      NSRect(x: 0, y: fragment.minY, width: self.bounds.width, height: fragment.height).fill()
+    }
+    drawCommentGutter(in: rect)
+    // NSTextView can tile text without calling draw(_:); draw the gutter in the same pass.
+    let attributes: [NSAttributedString.Key: Any] = [
+      .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
+      .foregroundColor: NSColor(AppChromeStyle.tertiaryText)
+    ]
+    enumerateRows(in: rect) { row, fragment, firstFragment in
+      guard firstFragment else { return }
+      if let number = row.number {
+        let value = String(number) as NSString
+        let width = value.size(withAttributes: attributes).width
+        value.draw(at: NSPoint(x: 56 - width, y: fragment.minY), withAttributes: attributes)
+      }
+      let marker = row.kind == .addition ? "+" : row.kind == .deletion ? "−" : ""
+      (marker as NSString).draw(at: NSPoint(x: 61, y: fragment.minY), withAttributes: attributes)
+    }
+  }
+
+  private func enumerateRows(in rect: NSRect, body: @escaping (Row, NSRect, Bool) -> Void) {
+    guard let layoutManager, let textContainer else { return }
+    let glyphs = layoutManager.glyphRange(forBoundingRect: rect.offsetBy(dx: -textContainerOrigin.x, dy: -textContainerOrigin.y),
+      in: textContainer)
+    layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { fragment, _, _, glyphRange, _ in
+      let character = layoutManager.characterIndexForGlyph(at: glyphRange.location)
+      guard let index = self.rowIndex(at: character) else { return }
+      let row = self.rows[index]
+      body(row, fragment.offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y),
+        character == row.range.location)
+    }
+  }
+}

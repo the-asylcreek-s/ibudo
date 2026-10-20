@@ -4,3 +4,4 @@ Ibudo.xcodeproj/
 default.profraw
 AGENTS.md
 .build/
+NativeSyntax/node_modules/

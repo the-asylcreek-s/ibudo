@@ -9,7 +9,8 @@ public struct GitUntrackedDiffLoader: Sendable {
   }
 
   public func load(
-    repositoryID: GitRepositoryID, path rawPath: String, generation: Int, fileIndex: Int
+    repositoryID: GitRepositoryID, path rawPath: String, generation: Int, fileIndex: Int,
+    byteLimit: Int? = nil, lineLimit: Int? = nil
   ) async throws -> DiffFile {
     guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
     let fileID = "unstaged:\(generation):untracked:\(fileIndex)"
@@ -21,6 +22,9 @@ public struct GitUntrackedDiffLoader: Sendable {
       guard info.kind == .regular else {
         return fallback(fileID: fileID, path: path.value, reason: info.kind == .symlink ? "symlink" : "unavailable")
       }
+      if let byteLimit, info.size > byteLimit {
+        return fallback(fileID: fileID, path: path.value, reason: "sidebar_preview_limit")
+      }
       var data = Data()
       while true {
         guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
@@ -28,9 +32,12 @@ public struct GitUntrackedDiffLoader: Sendable {
           repositoryID: repositoryID, path: path.value, offset: Int64(data.count),
           maxBytes: GitRemoteLimits.chunkBytes)
         if chunk.isEmpty { break }
+        if let byteLimit, data.count + chunk.count > byteLimit {
+          return fallback(fileID: fileID, path: path.value, reason: "sidebar_preview_limit")
+        }
         data.append(chunk)
       }
-      return render(data: data, path: path.value, fileID: fileID)
+      return render(data: data, path: path.value, fileID: fileID, lineLimit: lineLimit)
     } catch is CancellationError {
       throw GitChangesDiffError.cancelled
     } catch GitChangesDiffError.cancelled {
@@ -41,10 +48,19 @@ public struct GitUntrackedDiffLoader: Sendable {
   }
 
   func statistics(repositoryID: GitRepositoryID, path: String) async throws -> DiffStats {
+    try await statistics(repositoryID: repositoryID, path: path, byteLimit: nil)
+      ?? DiffStats(additions: 0, deletions: 0)
+  }
+
+  func statistics(
+    repositoryID: GitRepositoryID, path: String, byteLimit: Int?
+  ) async throws -> DiffStats? {
     guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
     let empty = DiffStats(additions: 0, deletions: 0)
     do {
-      guard try await files.stat(repositoryID: repositoryID, path: path).kind == .regular else { return empty }
+      let info = try await files.stat(repositoryID: repositoryID, path: path)
+      guard info.kind == .regular else { return empty }
+      if let byteLimit, info.size > byteLimit { return nil }
       var offset: Int64 = 0
       var additions = 0
       var lastByte: UInt8?
@@ -53,6 +69,7 @@ public struct GitUntrackedDiffLoader: Sendable {
         let chunk = try await files.read(
           repositoryID: repositoryID, path: path, offset: offset, maxBytes: GitRemoteLimits.chunkBytes)
         if chunk.isEmpty { break }
+        if let byteLimit, offset + Int64(chunk.count) > byteLimit { return nil }
         if chunk.contains(0) { return empty }
         additions += chunk.filter { $0 == 10 }.count
         offset += Int64(chunk.count)
@@ -103,7 +120,14 @@ public struct GitUntrackedDiffLoader: Sendable {
     return render(data: data, path: path.value, fileID: fileID)
   }
 
-  private func render(data: Data, path: String, fileID: String) -> DiffFile {
+  private func render(data: Data, path: String, fileID: String, lineLimit: Int? = nil) -> DiffFile {
+    if let lineLimit {
+      let count = data.reduce(0) { $0 + ($1 == 10 ? 1 : 0) }
+        + (data.last.map { $0 == 10 ? 0 : 1 } ?? 0)
+      if count > lineLimit {
+        return fallback(fileID: fileID, path: path, reason: "sidebar_preview_limit")
+      }
+    }
     guard let source = String(data: data, encoding: .utf8),
       !source.contains("\0")
     else {

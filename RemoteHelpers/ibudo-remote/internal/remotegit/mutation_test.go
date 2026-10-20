@@ -101,3 +101,49 @@ func TestLiteralPathspecOptionPreservesCommandRestrictions(t *testing.T) {
 		}
 	}
 }
+
+func TestExecuteRevertsOnlySelectedUnstagedPaths(t *testing.T) {
+	root := fixture(t)
+	git(t, root, "init", ".")
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, path), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("tracked*.txt", "staged\n")
+	git(t, root, "add", "--all")
+	write("tracked*.txt", "unstaged\n")
+	write("tracked-decoy.txt", "keep\n")
+	write("untracked?.txt", "delete\n")
+	write("untracked-decoy.txt", "keep\n")
+	service := New()
+	binding := service.discover(context.Background(), root).Repositories[0]
+	for _, arguments := range [][]string{
+		{"--literal-pathspecs", "restore", "--worktree", "--", "tracked*.txt"},
+		{"--literal-pathspecs", "clean", "-f", "--", "untracked?.txt"},
+	} {
+		result := service.Execute(context.Background(), Request{
+			Method: "git.run", Repository: binding.Token, Root: binding.Root, Arguments: arguments,
+			TimeoutMS: 5000, StdoutLimit: 16384, StderrLimit: 16384,
+		}, nil, func(Event) error { return nil })
+		if result.ExitCode != 0 || !result.DidStart {
+			t.Fatalf("%v failed: %+v", arguments, result)
+		}
+	}
+	for path, expected := range map[string]string{
+		"tracked*.txt": "staged\n", "tracked-decoy.txt": "keep\n", "untracked-decoy.txt": "keep\n",
+	} {
+		content, err := os.ReadFile(filepath.Join(root, path))
+		if err != nil || string(content) != expected {
+			t.Fatalf("%s: %q, %v", path, content, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "untracked?.txt")); !os.IsNotExist(err) {
+		t.Fatalf("untracked file was not deleted: %v", err)
+	}
+	staged, err := exec.Command("git", "-C", root, "show", ":tracked*.txt").Output()
+	if err != nil || string(staged) != "staged\n" {
+		t.Fatalf("staged content changed: %q, %v", staged, err)
+	}
+}

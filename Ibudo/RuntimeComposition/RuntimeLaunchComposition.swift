@@ -1,4 +1,5 @@
 import IbudoAppShell
+import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 
@@ -78,6 +79,46 @@ enum RuntimeLaunchComposition {
           persistence: persistence,
           commandRouting: commandRouting, localControlEndpoint: localControlEndpoint,
           focus: focus, controller: controller, coordinator: coordinator))
+      let openRemotePreview = CommandRoutingLaunchBootstrap.makeRemoteFilePreviewCreationHandler(
+        RuntimeLaunchFileActionInputs(inputs: inputs, foundation: foundation,
+          filesRuntime: filesRuntime, earlyHandlers: actions.earlyHandlers))
+      runtime.gitFocusedRepoRuntimeStore.openSidebarFilePreview = { [weak runtime] captured, path in
+        guard let runtime, let context = runtime.actionContext(tabID: captured.workspaceTabID),
+          let model = runtime.gitFocusedRepoRuntimeStore.model(for: captured.workspaceTabID),
+          runtime.gitFocusedRepoRuntimeStore.actionContext(context, matches: model)
+        else { return "The repository context changed. Retry from the current file list." }
+        let request = ActionRequest(id: "file_preview.open", payload: [
+          "path": .string(path), "root_path": .string(captured.repoRoot)])
+        let result: ActionDispatchResult
+        switch captured.repositoryID.endpoint {
+        case .local:
+          result = actions.fileActions.previewActions.open(request, context)
+        case .ssh(let identity):
+          guard let location = try? RemoteFileLocation(sourcePaneContentID: captured.sourcePaneContentID,
+            launchIdentity: identity, rootPath: captured.repoRoot, path: path)
+          else { return "The remote file path is invalid." }
+          switch openRemotePreview(location, context) {
+          case .succeeded: result = .succeeded(ActionDispatchReceipt(actionID: request.id))
+          case .unavailable(let error): result = .unavailable(error)
+          case .failed(let error): result = .failed(error)
+          }
+        }
+        observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
+        switch result {
+        case .succeeded: return nil
+        case .requiresConfirmation: return "Open this file from the Files panel to confirm the action."
+        case .unavailable(let error): return error.reason
+        case .failed(let error): return error.message
+        }
+      }
+      runtime.gitFocusedRepoRuntimeStore.sidebarCommentOwner = { [weak runtime] context in
+        guard let runtime,
+          let owner = runtime.workspaceStore.workspace(containingPaneContentID: context.sourcePaneContentID),
+          owner.workspaceTabID == context.workspaceTabID, owner.workspaceID == context.workspaceID
+        else { return nil }
+        return ChangesPaneCommentOwner(store: owner.tabStore, tabID: context.workspaceTabID,
+          didMutate: { [weak runtime] in runtime?.workspaceProjectionInvalidationObserver?() })
+      }
       runtimeSpan.finish(status: .succeeded)
       return runtime
     } catch let cancellation as CancellationError {
