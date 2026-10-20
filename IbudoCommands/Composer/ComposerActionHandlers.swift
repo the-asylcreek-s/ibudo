@@ -79,6 +79,7 @@ public struct ComposerActionHandlers: Sendable {
       ComposerActionUpdateResult,
     deliver: @escaping @Sendable (ComposerSendSubmission) -> ComposerSendDeliveryResult,
     copyToPasteboard: @escaping @Sendable (String) -> Bool = { _ in false },
+    onSendFailure: @escaping @Sendable (ActionContextSnapshot, ActionDispatchResult) -> Void = { _, _ in },
     onToggleOpened: @escaping @Sendable (ComposerActionState, ActionContextSnapshot) -> Void = {
       _, _ in
     },
@@ -94,6 +95,7 @@ public struct ComposerActionHandlers: Sendable {
       clearSubmittedDraft: clearSubmittedDraft,
       deliver: deliver,
       copyToPasteboard: copyToPasteboard,
+      onSendFailure: onSendFailure,
       onToggleOpened: onToggleOpened,
       onToggleHidden: onToggleHidden
     )
@@ -112,6 +114,7 @@ public struct ComposerActionHandlers: Sendable {
       ComposerActionUpdateResult,
     deliver: @escaping @Sendable (ComposerSendSubmission) -> ComposerSendDeliveryResult,
     copyToPasteboard: @escaping @Sendable (String) -> Bool = { _ in false },
+    onSendFailure: @escaping @Sendable (ActionContextSnapshot, ActionDispatchResult) -> Void = { _, _ in },
     onToggleOpened: @escaping @Sendable (ComposerActionState, ActionContextSnapshot) -> Void = {
       _, _ in
     },
@@ -207,7 +210,7 @@ public struct ComposerActionHandlers: Sendable {
 
     sendAvailability = { _, context in Self.sendAvailability(for: selectedStateForContext(context))
     }
-    send = { request, context, _ in
+    let sendHandler: ActionHandler = { request, context, _ in
       guard let state = selectedStateForContext(context) else {
         return .unavailable(Self.noWorkspaceTab())
       }
@@ -261,7 +264,6 @@ public struct ComposerActionHandlers: Sendable {
           return .unavailable(Self.noWorkspaceTab())
         }
         var presentation = currentState.presentation
-        presentation.isVisible = true
         presentation.sendError = nil
         switch updatePresentation(state.workspaceTabID, presentation) {
         case .updated:
@@ -321,6 +323,14 @@ public struct ComposerActionHandlers: Sendable {
             diagnosticCode.rawValue
           ))
       }
+    }
+    send = { request, context, confirmation in
+      let result = sendHandler(request, context, confirmation)
+      switch result {
+      case .failed, .unavailable: onSendFailure(context, result)
+      default: break
+      }
+      return result
     }
   }
 

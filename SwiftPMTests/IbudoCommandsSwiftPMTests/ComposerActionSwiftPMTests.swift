@@ -15,6 +15,7 @@ struct ComposerActionSwiftPMTests {
                   ComposerDraft(bodyText: "body"), ComposerDraft(sourceComments: [Self.comment()])] {
       recorder.state = Self.state(draft: draft)
       let ids = Set(source.rows(context: context).compactMap(\.actionID))
+      #expect(ids.contains("composer.send") == draft.hasAuthorContent)
       #expect(ids.contains("composer.copy") == draft.hasAuthorContent)
       #expect(ids.contains("composer.clear") == draft.hasAuthorContent)
       #expect((Self.handlers(recorder).clearAvailability(
@@ -152,14 +153,14 @@ struct ComposerActionSwiftPMTests {
     )
   }
 
-  @Test
-  func sendSnapshotsExactDraftRenderedTextAndTargetThenClearsSubmittedDraftAndError() {
+  @Test(arguments: [false, true])
+  func sendSnapshotsExactDraftRenderedTextAndTargetThenClearsSubmittedDraftAndError(isVisible: Bool) {
     let recorder = Recorder()
     let draft = ComposerDraft(bodyText: "  make test\n", sourceComments: [Self.comment()])
     recorder.state = Self.state(
       draft: draft,
       presentation: ComposerPresentationState(
-        isVisible: false,
+        isVisible: isVisible,
         drawerState: .expanded,
         sendError: .deliveryUnavailable(diagnosticCode: .terminalPasteNotRunning)
       )
@@ -188,7 +189,7 @@ struct ComposerActionSwiftPMTests {
     )
     expectEqual(
       recorder.presentations.last?.presentation,
-      ComposerPresentationState(isVisible: true, drawerState: .expanded, sendError: nil)
+      ComposerPresentationState(isVisible: isVisible, drawerState: .expanded, sendError: nil)
     )
     expectEqual(recorder.state?.draft, ComposerDraft())
     expectTrue(recorder.clearedDrafts.isEmpty)
@@ -295,7 +296,7 @@ struct ComposerActionSwiftPMTests {
     expectEqual(
       recorder.presentations.last?.presentation,
       ComposerPresentationState(
-        isVisible: true,
+        isVisible: false,
         drawerState: .expanded,
         sendError: nil,
         focusRequestNonce: 9

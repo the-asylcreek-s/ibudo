@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import UserNotifications
 
@@ -98,6 +99,33 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     } catch { recordOutcome("notification_failed", eventID) }
   }
 
+  public func notifyComposerFailure(
+    message: String,
+    fallback: @MainActor (String) -> Void = { message in
+      let alert = NSAlert()
+      alert.messageText = "Send Composer failed"
+      alert.informativeText = message
+      alert.alertStyle = .warning
+      alert.addButton(withTitle: "OK")
+      alert.runModal()
+    }
+  ) async {
+    preparePermission(eventID: nil, record: { _, _ in })
+    _ = await permission?.value
+    guard [.authorized, .provisional].contains(await client.authorization()) else {
+      fallback(message)
+      return
+    }
+    let content = UNMutableNotificationContent()
+    content.categoryIdentifier = "composer-send-failure"
+    content.title = "Send Composer failed"
+    content.body = message
+    do {
+      try await client.add(UNNotificationRequest(
+        identifier: "composer-send-\(UUID().uuidString)", content: content, trigger: nil))
+    } catch { fallback(message) }
+  }
+
   public func bindResponseHandler(_ handler: @escaping (ImagePasteNotificationResponse) -> Void) {
     responseHandler = handler
     let buffered = pendingResponses
@@ -116,7 +144,8 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
     let isImagePaste = notification.request.content.userInfo["image_paste_event_id"] is String
     let isUpload = Self.uploadResponse(notification.request.content) != nil
-    completionHandler(isImagePaste || isUpload ? [.banner, .list] : [])
+    let isComposerFailure = notification.request.content.categoryIdentifier == "composer-send-failure"
+    completionHandler(isImagePaste || isUpload || isComposerFailure ? [.banner, .list] : [])
   }
 
   public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
