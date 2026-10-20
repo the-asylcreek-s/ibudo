@@ -129,11 +129,101 @@ public final class GitChangesDiffService: @unchecked Sendable {
     )
   }
 
+  // Sidebar acquisition uses the Changes pane's lanes, with bounded native previews.
+  public func acquireSidebarStatistics(_ request: GitChangesDiffRequest) async throws
+    -> [String: DiffStats]
+  {
+    try validate(request.repositoryID)
+    let lane: DiffLaneIdentity = request.sourceMode == .staged ? .staged : .unstaged
+    let base = lane == .staged ? try await resolveStagedBase(request) : nil
+    let args = statisticsArguments(for: lane, stagedBase: base)
+    let result = try await runSidebarRead(args, request: request, limit: 2 * 1_024 * 1_024)
+    guard !result.stdoutTruncated else { throw GitChangesDiffError.commandFailed }
+    var stats = parseNumstat(result.stdout)
+    if lane == .unstaged {
+      for status in request.workingTree.changedFiles where status.unstagedState == .untracked {
+        stats[status.path] = try await untrackedLoader.statistics(
+          repositoryID: request.repositoryID, path: status.path, byteLimit: 2 * 1_024 * 1_024)
+      }
+    }
+    return stats
+  }
+
+  public func acquireSidebarFile(
+    _ request: GitChangesDiffRequest, path: RepositoryRelativePath, contextLines: Int = 3
+  ) async throws -> DiffFile {
+    try validate(request.repositoryID)
+    guard let status = request.workingTree.changedFiles.first(where: { $0.path == path.rawValue && shouldInclude($0, mode: request.sourceMode) })
+    else { throw GitChangesDiffError.invalidFileRail }
+    let lane: DiffLaneIdentity = request.sourceMode == .staged ? .staged : .unstaged
+    let loaded: DiffFile
+    if lane == .unstaged, status.unstagedState == .untracked {
+      loaded = try await untrackedLoader.load(
+        repositoryID: request.repositoryID, path: status.path,
+        generation: request.generation, fileIndex: 0, byteLimit: 2 * 1_024 * 1_024, lineLimit: 10_000)
+    } else {
+      let base = lane == .staged ? try await resolveStagedBase(request) : nil
+      let paths = [status.oldPath, status.path].compactMap { $0 }.map { ":(literal)" + $0 }
+      let args = arguments(for: lane, stagedBase: base, paths: paths, contextLines: contextLines)
+      let result = try await runSidebarRead(args, request: request, limit: 2 * 1_024 * 1_024)
+      if result.stdoutTruncated || sidebarPatchExceedsLineLimit(result.stdout) {
+        loaded = fallbackFile(status: status, lane: lane, generation: request.generation,
+          index: 0, reason: "sidebar_preview_limit")
+      } else {
+        let parsed = parser.parse(result.stdout, lane: lane,
+          generation: request.generation, renderPolicy: renderPolicy)
+        loaded = parsed.files.first(where: { $0.displayPath == status.path || $0.oldDisplayPath == status.path })
+          ?? fallbackFile(status: status, lane: lane, generation: request.generation,
+            index: 0, reason: result.stdout.isEmpty ? "no_changes" : "unavailable")
+      }
+    }
+    let stable = stableFileIdentity(loaded)
+    return DiffFile(fileID: "sidebar:" + path.rawValue, displayPath: loaded.displayPath,
+      oldDisplayPath: loaded.oldDisplayPath, status: loaded.status, stats: loaded.stats,
+      language: loaded.language, isBinary: loaded.isBinary, isGenerated: loaded.isGenerated,
+      sizeClass: loaded.sizeClass, sizeReasons: loaded.sizeReasons,
+      hunks: stable.hunks, fallback: loaded.fallback, lane: lane)
+  }
+
+  // Count hunk rows before allocating parsed lines and stable identities.
+  private func sidebarPatchExceedsLineLimit(_ patch: Data) -> Bool {
+    var atLineStart = true
+    var inHunk = false
+    var count = 0
+    for byte in patch {
+      if atLineStart {
+        if byte == 64 { inHunk = true } // @@ hunk header
+        if byte == 100 { inHunk = false } // diff --git file header
+        if inHunk, byte == 32 || byte == 43 || byte == 45 {
+          count += 1
+          if count > 10_000 { return true }
+        }
+      }
+      atLineStart = byte == 10
+    }
+    return false
+  }
+
+  private func runSidebarRead(
+    _ arguments: [String], request: GitChangesDiffRequest, limit: Int
+  ) async throws -> GitCommandResult {
+    let result = await commandRunner.run(GitCommandRequest(
+      repoRoot: request.repoRoot, repositoryID: request.repositoryID, arguments: arguments,
+      timeout: timeout, requestID: request.requestID, stdoutLimit: limit, stderrLimit: 4_096))
+    if Task.isCancelled || result.cancelled { throw CancellationError() }
+    if result.timedOut { throw GitChangesDiffError.timeout }
+    guard result.succeeded else { throw GitChangesDiffError.commandFailed }
+    return result
+  }
+
   public func acquireFile(
     _ request: GitChangesDiffRequest,
     path: RepositoryRelativePath
   ) async throws -> DiffFile {
     try validate(request.repositoryID)
+    if request.contextLines > 3 {
+      return stableFileIdentity(try await acquireSidebarFile(request, path: path, contextLines: request.contextLines))
+    }
     guard
       let status = request.workingTree.changedFiles.first(where: { changedFile in
         shouldInclude(changedFile, mode: request.sourceMode)
@@ -211,7 +301,8 @@ public final class GitChangesDiffService: @unchecked Sendable {
   private func arguments(
     for lane: DiffLaneIdentity,
     stagedBase: String?,
-    paths: [String] = []
+    paths: [String] = [],
+    contextLines: Int = 3
   ) -> [String] {
     var arguments = [
       "diff",
@@ -221,7 +312,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
       "--full-index",
       "--find-renames",
       "--find-copies-harder",
-      "--unified=3",
+      "--unified=\(min(10_000, max(3, contextLines)))",
       "--src-prefix=a/",
       "--dst-prefix=b/",
     ]

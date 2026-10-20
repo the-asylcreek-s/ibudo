@@ -270,7 +270,7 @@ private struct GitPanelVisibleFileView: View {
   }
 }
 
-private struct GitPanelCheckbox: View {
+struct GitPanelCheckbox: View {
   let title: String
   let state: GitPanelCheckboxState
   let request: ActionRequest?

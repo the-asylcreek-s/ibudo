@@ -507,6 +507,8 @@ struct RightSidebarView: View {
   let selectFileTreeEntry: (FileTreeEntryID?) -> Void
   let updateFileTreeSearchQuery: (FileTreePanelSearchIdentity, FileSearchQuery) -> Void
   let gitState: GitFocusedRepoPanelState
+  var gitSidebarDiffProvider: GitSidebarDiffProvider = .unavailable
+  var sourceComments: [ComposerSourceComment] = []
   let gitTransient: GitPanelTransientState
   let snippetsModel: SnippetsPanelModel
   let sshModel: SSHProfilesPanelModel
@@ -529,6 +531,12 @@ struct RightSidebarView: View {
   let makeDiagnosticsController: () -> ActivityDiagnosticsPanelController
   @State private var gitPanelSectionCache = GitPanelSectionProjectionCache()
 
+  private var gitDiffContext: GitFocusedRepoContext? {
+    guard case .resolved(let context) = gitState else { return nil }
+    return context
+  }
+
+
   var body: some View {
     VStack(spacing: 0) {
       if sidebarPresentation.rendersFilesPanel(activeMode: activeMode.id) {
@@ -543,6 +551,9 @@ struct RightSidebarView: View {
         GitPanelView(
           model: gitPanelSectionCache.model(state: gitState, transient: gitTransient),
           dispatch: dispatchGitAction,
+          diffContext: gitDiffContext,
+          diffProvider: gitSidebarDiffProvider,
+          sourceComments: sourceComments,
           currentActionContext: currentActionContext,
           dispatchBranchAction: dispatchGitBranchAction,
           dispatchRemoteSyncAction: dispatchGitRemoteSyncAction,

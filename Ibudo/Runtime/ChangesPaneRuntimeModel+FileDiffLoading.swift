@@ -4,7 +4,7 @@ import IbudoServices
 
 extension ChangesPaneRuntimeModel {
   @discardableResult
-  func requestFileDiff(_ path: RepositoryRelativePath) -> Bool {
+  func requestFileDiff(_ path: RepositoryRelativePath, revealContext: Bool = false) -> Bool {
     if isApplyingAutomaticRefresh,
       baseSnapshot?.document.files.contains(where: { $0.displayPath == path.rawValue }) == true {
       deferredFileDiffPaths.insert(path)
@@ -12,14 +12,15 @@ extension ChangesPaneRuntimeModel {
     }
     guard isWorkingTreeSource,
       fileDiffTasks[path] == nil,
-      let request = currentDiffRequest,
+      var request = currentDiffRequest,
       owns(generation: request.generation, requestID: request.requestID),
       let snapshot = baseSnapshot,
       snapshot.document.fileRail?.rows.contains(where: { $0.path == path }) == true,
       let index = snapshot.document.files.firstIndex(where: { $0.displayPath == path.rawValue }),
-      snapshot.document.files[index].loadState == .unloaded
+      (snapshot.document.files[index].loadState == .unloaded || revealContext)
     else { return false }
 
+    request = requestIncludingCommentContext(request, path: path)
     let dependencies = currentDiffDependencies ?? dependencies
     replaceFile(at: index, with: loadingFile(from: snapshot.document.files[index]), render: false)
     fileDiffTasks[path] = Task { @MainActor [weak self] in
@@ -30,8 +31,16 @@ extension ChangesPaneRuntimeModel {
         }
       }
       do {
-        let acquired = try await dependencies.acquireFileDiff(request, path)
+        var acquisition = request
+        var acquired = try await dependencies.acquireFileDiff(acquisition, path)
         try Task.checkCancellation()
+        // A comment can request wider context while an earlier file read is in flight.
+        while owns(generation: request.generation, requestID: request.requestID),
+          requestIncludingCommentContext(request, path: path).contextLines > acquisition.contextLines {
+          acquisition = requestIncludingCommentContext(request, path: path)
+          acquired = try await dependencies.acquireFileDiff(acquisition, path)
+          try Task.checkCancellation()
+        }
         guard owns(generation: request.generation, requestID: request.requestID),
           let current = baseSnapshot,
           let currentIndex = current.document.files.firstIndex(where: {
@@ -74,6 +83,20 @@ extension ChangesPaneRuntimeModel {
       }
     }
     return true
+  }
+
+  func requestIncludingCommentContext(_ request: GitChangesDiffRequest, path: RepositoryRelativePath) -> GitChangesDiffRequest {
+    var request = request
+    request.contextLines = commentOwner()?.comments.compactMap { comment -> Int? in
+      guard let provenance = comment.diffProvenance, let captured = provenance.changesContext,
+        captured.repositoryID == capturedRepositoryID,
+        captured.capturedSource.acquisitionIdentity == context.capturedSource.acquisitionIdentity,
+        captured.selectedFile == path.rawValue,
+        comment.remoteTarget == commentDependencies.commentTarget()
+      else { return nil }
+      return provenance.contextLines
+    }.max() ?? 3
+    return request
   }
 
   private func replaceFile(at index: Int, with file: DiffFile, render: Bool) {

@@ -30,6 +30,7 @@ public struct MainWindowView: View {
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
   private let rightSidebarState: () -> RightSidebarPresentationState
   private let fileTreePanelPresentation: () -> FileTreePanelPresentation
+  private let gitSidebarDiffProvider: GitSidebarDiffProvider
   private let gitPanelState: () -> GitFocusedRepoPanelState
   private let gitPanelTransientState: () -> GitPanelTransientState
   private let updateGitCommitDraft: (String) -> Void
@@ -118,6 +119,7 @@ public struct MainWindowView: View {
     gitPanelState: @escaping () -> GitFocusedRepoPanelState = {
       .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
     },
+    gitSidebarDiffProvider: GitSidebarDiffProvider = .unavailable,
     gitPanelTransientState: @escaping () -> GitPanelTransientState = { GitPanelTransientState() },
     updateGitCommitDraft: @escaping (String) -> Void = { _ in },
     updateGitPanelInteraction: @escaping (GitPanelInteraction) -> Void = { _ in },
@@ -244,6 +246,7 @@ public struct MainWindowView: View {
     self.workspaceTabStripModel = workspaceTabStripModel
     self.rightSidebarState = rightSidebarState
     self.fileTreePanelPresentation = fileTreePanelPresentation
+    self.gitSidebarDiffProvider = gitSidebarDiffProvider
     self.gitPanelState = gitPanelState
     self.gitPanelTransientState = gitPanelTransientState
     self.updateGitCommitDraft = updateGitCommitDraft
@@ -315,6 +318,7 @@ public struct MainWindowView: View {
           rightSidebarState: rightSidebarState,
           fileTreePanelPresentation: fileTreePanelPresentation,
           gitPanelState: gitPanelState,
+          gitSidebarDiffProvider: gitSidebarDiffProvider,
           gitPanelTransientState: gitPanelTransientState,
           updateGitCommitDraft: updateGitCommitDraft,
           updateGitPanelInteraction: updateGitPanelInteraction,

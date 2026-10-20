@@ -395,6 +395,104 @@ final class ChangesPaneDiffCommentRuntimeTests: XCTestCase {
     var projection: WorkspaceTabComposerProjection?
   }
 
+  func testRevealedContextCommentReloadsAlreadyOpenChangesAndRestoresRange() async throws {
+    try await verifyExpandedContextReveal(inFlight: false)
+  }
+
+  func testRevealedContextCommentUpgradesAnEarlierInFlightRead() async throws {
+    try await verifyExpandedContextReveal(inFlight: true)
+  }
+
+  func testRevealedContextCommentUpgradesDelayedAutomaticHydration() async throws {
+    try await verifyExpandedContextReveal(inFlight: false, automatic: true)
+  }
+
+  func testOrdinaryCommentRevealRetriesAfterAutomaticRender() async throws {
+    let fixture = try await makeFixture()
+    defer { fixture.close() }
+    XCTAssertTrue(fixture.model.consumeRendererIntent(fixture.intent, identity: fixture.identity))
+    let comment = try XCTUnwrap(fixture.store.selectedTabComposerState?.composerDraft.sourceComments.first)
+    let session = try XCTUnwrap(fixture.harness.sessionFactory.sessions.first)
+    fixture.model.enqueueAutomaticRefresh(status: fixture.harness.statusSnapshot(repoRoot: "/captured/repo"), executionReceipt: nil)
+    await fixture.harness.waitForAcquisitionCount(2)
+    fixture.harness.completeNext(with: fixture.harness.snapshot(generation: 1, paths: ["One.swift"], loadState: .unloaded))
+    await fixture.harness.waitForFileAcquisitionCount(1)
+    session.suspendNextRender()
+    let loaded = fixture.harness.loadedFile(path: "One.swift", content: comment.selectedText)
+    let refreshed = DiffFile(fileID: loaded.fileID, displayPath: loaded.displayPath, oldDisplayPath: nil,
+      status: loaded.status, stats: loaded.stats, language: loaded.language, isBinary: false, isGenerated: false,
+      sizeClass: .renderable, sizeReasons: [], hunks: loaded.hunks, fallback: nil, lane: comment.diffProvenance?.lane)
+    fixture.harness.completeNextFile(with: .success(refreshed))
+    await session.waitUntilRenderSuspends()
+    let before = session.restoredHints.count
+    fixture.model.revealComposerComment(comment)
+    await fixture.harness.waitUntil { fixture.model.commentRevealActivationCompleted }
+    XCTAssertEqual(session.restoredHints.count, before)
+    XCTAssertTrue(fixture.model.deferredFileDiffPaths.isEmpty)
+    session.resumeSuspendedRender()
+    await fixture.harness.waitUntil { session.restoredHints.count > before }
+    XCTAssertEqual(session.restoredHints.last?.selection?.start.lineID, "loaded-line")
+  }
+
+  private func verifyExpandedContextReveal(inFlight: Bool, automatic: Bool = false) async throws {
+    let fixture = try await makeFixture()
+    defer { fixture.close() }
+    let original = try XCTUnwrap(fixture.model.lastSafeDocument?.files.first)
+    let lines = [
+      DiffLine(lineID: "change", kind: .addition, oldLineNumber: nil, newLineNumber: 1, content: "line 0"),
+      DiffLine(lineID: "context", kind: .context, oldLineNumber: 1, newLineNumber: 2, content: "revealed context")
+    ]
+    let expanded = DiffFile(fileID: original.fileID, displayPath: original.displayPath, oldDisplayPath: nil,
+      status: original.status, stats: original.stats, language: nil, isBinary: false, isGenerated: false,
+      sizeClass: .renderable, sizeReasons: [], hunks: [DiffHunk(hunkID: "expanded", header: "@@ -1 +1,2 @@",
+        oldRange: DiffRange(start: 1, count: 1), newRange: DiffRange(start: 1, count: 2), lines: lines)],
+      fallback: nil, lane: original.lane)
+    let anchor = DiffSelectionAnchor(
+      start: DiffLineAnchor(fileID: expanded.fileID, lineID: "context", side: .new, offset: 0),
+      end: DiffLineAnchor(fileID: expanded.fileID, lineID: "context", side: .new, offset: "revealed context".utf16.count))
+    let document = try XCTUnwrap(fixture.model.lastSafeDocument)
+    let expandedDocument = DiffDocument(documentID: document.documentID, sourceKey: document.sourceKey,
+      generation: document.generation, files: [expanded], summary: document.summary,
+      renderPolicy: document.renderPolicy, capabilities: document.capabilities)
+    let selection = try XCTUnwrap(ComposerDiffSelection.resolve(anchor, in: expandedDocument, repoRoot: "/captured/repo"))
+    let comment = try ComposerSourceComment(id: ComposerSourceCommentID("context-comment"),
+      location: selection.location, lineRange: selection.lineRange, selectedText: selection.selectedText,
+      commentText: "Context note", diffSide: .new,
+      diffProvenance: ComposerDiffProvenance(sourceKey: document.sourceKey, anchor: anchor,
+        selectedTextDigest: selection.selectedTextDigest, lane: expanded.lane,
+        changesContext: fixture.model.context.replacingSelectedFile("One.swift"), contextLines: 23))
+    if automatic {
+      fixture.model.enqueueAutomaticRefresh(status: fixture.harness.statusSnapshot(repoRoot: "/captured/repo"), executionReceipt: nil)
+      await fixture.harness.waitForAcquisitionCount(2)
+      fixture.harness.completeNext(with: fixture.harness.snapshot(generation: 1, paths: ["One.swift"], loadState: .unloaded))
+      await fixture.harness.waitForFileAcquisitionCount(1)
+      XCTAssertEqual(fixture.harness.fileAcquisitionRequests.last?.0.contextLines, 3)
+    } else if inFlight {
+      XCTAssertTrue(fixture.model.requestFileDiff(try XCTUnwrap(RepositoryRelativePath(rawValue: "One.swift")), revealContext: true))
+      await fixture.harness.waitForFileAcquisitionCount(1)
+      XCTAssertEqual(fixture.harness.fileAcquisitionRequests.last?.0.contextLines, 3)
+    }
+    _ = fixture.store.addComposerSourceComment(comment, for: fixture.store.selectedTabID)
+    let session = try XCTUnwrap(fixture.harness.sessionFactory.sessions.first)
+    let before = session.restoredHints.count
+    fixture.model.revealComposerComment(comment)
+    if inFlight { fixture.harness.completeNextFile(with: .success(original)) }
+    await fixture.harness.waitForFileAcquisitionCount(inFlight || automatic ? 2 : 1)
+    XCTAssertEqual(fixture.harness.fileAcquisitionRequests.last?.0.contextLines, 23)
+    if automatic { fixture.harness.completeNextFile(with: .success(original)) }
+    fixture.harness.completeNextFile(with: .success(expanded))
+    if automatic {
+      await fixture.harness.waitForFileAcquisitionCount(3)
+      XCTAssertEqual(fixture.harness.fileAcquisitionRequests.last?.0.contextLines, 23)
+      fixture.harness.completeNextFile(with: .success(expanded))
+      await fixture.harness.waitUntil { fixture.model.automaticRefreshTask == nil }
+      XCTAssertEqual(fixture.model.lastSafeDocument?.files.first?.hunks, expanded.hunks)
+    }
+    await fixture.harness.waitUntil { session.restoredHints.count > before }
+    XCTAssertEqual(session.restoredHints.last?.selection?.start.lineID, "context")
+    XCTAssertEqual(session.restoredHints.last?.selection?.start.side, .new)
+  }
+
   private func makeFixture() async throws -> Fixture {
     let harness = ChangesPaneRuntimeHarness()
     let model = harness.makeModel(repoRoot: "/captured/repo")

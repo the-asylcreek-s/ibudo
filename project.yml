@@ -142,6 +142,17 @@ targetTemplates:
           - $(SRCROOT)/IbudoWebAssets/DiffRenderer/web/build
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/DiffRenderer/ibudo-diff-renderer-manifest.json
+      - name: Copy native syntax bundle
+        script: |
+          set -euo pipefail
+          source="$SRCROOT/IbudoWebAssets/NativeSyntax/"
+          destination="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/NativeSyntax/"
+          mkdir -p "$destination"
+          rsync --archive --delete "$source" "$destination"
+        inputFiles:
+          - $(SRCROOT)/IbudoWebAssets/NativeSyntax
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/NativeSyntax/engine.js
 targets:
   Ibudo:
     templates:
@@ -339,6 +350,7 @@ targets:
       - path: IbudoWebAssets
         excludes:
           - DiffRenderer/web
+          - NativeSyntax
     settings:
       groups:
         - static_library_settings
@@ -367,6 +379,7 @@ targets:
     dependencies:
       - sdk: AppKit.framework
       - sdk: WebKit.framework
+      - sdk: JavaScriptCore.framework
       - target: IbudoCore
       - target: IbudoDiagnostics
       - target: IbudoWebAssets
@@ -479,6 +492,10 @@ targets:
           - FilePreviewSourceCommentEditingTests.swift
           - FilePreviewSourceCommentDragTests.swift
           - FilePreviewTextScrollTests.swift
+          - GitSidebarDiffTextViewTests.swift
+          - GitSidebarDiffStateTests.swift
+          - GitSidebarCommentTests.swift
+          - GitSidebarSyntaxStateTests.swift
           - RemoteFileTreeRuntimeTests.swift
           - FilePreviewRuntimeModelTests.swift
           - RemoteFilePreviewRuntimeTests.swift
@@ -709,6 +726,10 @@ targets:
       - IbudoTests/UploadPickerModelTests.swift
       - IbudoTests/UploadPickerViewTests.swift
       - IbudoTests/FilePreviewTextScrollTests.swift
+      - IbudoTests/GitSidebarDiffTextViewTests.swift
+      - IbudoTests/GitSidebarDiffStateTests.swift
+      - IbudoTests/GitSidebarCommentTests.swift
+      - IbudoTests/GitSidebarSyntaxStateTests.swift
       - path: Ibudo
         excludes:
           - Assets.xcassets

@@ -117,7 +117,8 @@ let package = Package(
         "DiffRenderer/web/vitest.setup.ts"
       ],
       resources: [
-        .copy("DiffRenderer/web/build")
+        .copy("DiffRenderer/web/build"),
+        .copy("NativeSyntax")
       ]),
     .target(
       name: "IbudoDiffRuntime",
@@ -126,6 +127,7 @@ let package = Package(
       linkerSettings: [
         .linkedFramework("AppKit"),
         .linkedFramework("WebKit"),
+        .linkedFramework("JavaScriptCore"),
       ]),
     .testTarget(
       name: "IbudoCoreSwiftPMTests",

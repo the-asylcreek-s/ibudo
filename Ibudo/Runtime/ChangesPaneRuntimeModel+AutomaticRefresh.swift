@@ -89,19 +89,24 @@ extension ChangesPaneRuntimeModel {
     try Task.checkCancellation()
     guard owns(snapshot: metadata, request: request) else { return }
     var hydrated: [String: DiffFile] = [:]
+    var hydratedContext: [String: Int] = [:]
     // Status and numstat do not identify content: same-sized edits must still be read.
     // Finish foreground deliveries first; never replace an open file with a placeholder.
     while true {
       try await finishActiveFileDelivery()
       let paths = Set(baseSnapshot?.document.files.filter { $0.loadState == nil }.map(\.displayPath) ?? [])
       let next = metadata.document.files.first {
-        paths.contains($0.displayPath) && hydrated[$0.displayPath] == nil
+        guard paths.contains($0.displayPath), let path = RepositoryRelativePath(rawValue: $0.displayPath) else { return false }
+        return hydrated[$0.displayPath] == nil
+          || requestIncludingCommentContext(request, path: path).contextLines > (hydratedContext[$0.displayPath] ?? 3)
       }
       guard let next, let path = RepositoryRelativePath(rawValue: next.displayPath) else { break }
-      let file = try await bound.acquireFileDiff(request, path)
+      let acquisition = requestIncludingCommentContext(request, path: path)
+      let file = try await bound.acquireFileDiff(acquisition, path)
       try Task.checkCancellation()
       guard owns(generation: request.generation, requestID: request.requestID) else { return }
       hydrated[next.displayPath] = loadedFile(file, retaining: next)
+      hydratedContext[next.displayPath] = acquisition.contextLines
     }
     guard owns(generation: request.generation, requestID: request.requestID) else { return }
     let files = metadata.document.files.map { hydrated[$0.displayPath] ?? $0 }
@@ -141,7 +146,8 @@ extension ChangesPaneRuntimeModel {
         isApplyingAutomaticRefresh = false
         let paths = deferredFileDiffPaths
         deferredFileDiffPaths.removeAll()
-        for path in paths { _ = requestFileDiff(path) }
+        for path in paths { _ = requestFileDiff(path, revealContext: pendingCommentReveal != nil) }
+        Task { @MainActor [weak self] in await self?.restorePendingCommentReveal() }
       }
     }
     if contentChanged {

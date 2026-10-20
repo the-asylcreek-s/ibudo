@@ -124,6 +124,7 @@ public struct GitChangesDiffRequest: Sendable, Equatable {
   public let workingTree: GitWorkingTreeSnapshot
   public let statusIdentity: GitChangesStatusIdentity
   public let pendingOperations: [GitChangesPendingFileOperation]
+  public var contextLines: Int = 3
 
   public init(
     repoRoot: String,

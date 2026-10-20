@@ -23,6 +23,7 @@ struct AppShellView: View {
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
   private let rightSidebarState: () -> RightSidebarPresentationState
   private let fileTreePanelPresentation: () -> FileTreePanelPresentation
+  private let gitSidebarDiffProvider: GitSidebarDiffProvider
   private let gitPanelState: () -> GitFocusedRepoPanelState
   private let gitPanelTransientState: () -> GitPanelTransientState
   private let updateGitCommitDraft: (String) -> Void
@@ -106,6 +107,7 @@ struct AppShellView: View {
     self.workspaceTabStripModel = { .placeholder }
     self.rightSidebarState = { RightSidebarPresentationState() }
     self.fileTreePanelPresentation = { .unavailable }
+    self.gitSidebarDiffProvider = .unavailable
     self.gitPanelState = {
       .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
     }
@@ -226,6 +228,7 @@ struct AppShellView: View {
     gitPanelState: @escaping () -> GitFocusedRepoPanelState = {
       .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
     },
+    gitSidebarDiffProvider: GitSidebarDiffProvider = .unavailable,
     gitPanelTransientState: @escaping () -> GitPanelTransientState = { GitPanelTransientState() },
     updateGitCommitDraft: @escaping (String) -> Void = { _ in },
     updateGitPanelInteraction: @escaping (GitPanelInteraction) -> Void = { _ in },
@@ -353,6 +356,7 @@ struct AppShellView: View {
     self.workspaceTabStripModel = workspaceTabStripModel
     self.rightSidebarState = rightSidebarState
     self.fileTreePanelPresentation = fileTreePanelPresentation
+    self.gitSidebarDiffProvider = gitSidebarDiffProvider
     self.gitPanelState = gitPanelState
     self.gitPanelTransientState = gitPanelTransientState
     self.updateGitCommitDraft = updateGitCommitDraft
@@ -562,6 +566,8 @@ struct AppShellView: View {
       selectFileTreeEntry: selectFileTreeEntry,
       updateFileTreeSearchQuery: updateFileTreeSearchQuery,
       gitState: gitPanelState(),
+      gitSidebarDiffProvider: gitSidebarDiffProvider,
+      sourceComments: composerProjection()?.composerDraft.sourceComments ?? [],
       gitTransient: gitPanelTransientState(),
       snippetsModel: SnippetsPanelModel(snippets: snippets(), loadState: snippetsLoadState()),
       sshModel: sshProfilesModel,

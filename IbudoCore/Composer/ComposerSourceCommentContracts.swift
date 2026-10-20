@@ -57,16 +57,18 @@ public struct ComposerDiffProvenance: Equatable, Sendable {
   public let selectedTextDigest: String
   public let lane: DiffLaneIdentity?
   public let changesContext: ChangesPaneContext?
+  public let contextLines: Int
 
   public init(
     sourceKey: String, anchor: DiffSelectionAnchor, selectedTextDigest: String,
-    lane: DiffLaneIdentity? = nil, changesContext: ChangesPaneContext? = nil
+    lane: DiffLaneIdentity? = nil, changesContext: ChangesPaneContext? = nil, contextLines: Int = 3
   ) {
     self.sourceKey = sourceKey
     self.anchor = anchor
     self.selectedTextDigest = selectedTextDigest
     self.lane = lane
     self.changesContext = changesContext
+    self.contextLines = min(10_000, max(3, contextLines))
   }
 }
 

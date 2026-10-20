@@ -324,3 +324,13 @@ install-app-test:
 verify: check swiftpm-test unit-test component-test integration-test diff-renderer-check diff-renderer-test diff-renderer-verify-fresh remote-helper-lint remote-helper-test remote-helper-verify-fresh install-app-test
 
 verify-packaging: diff-renderer-verify remote-helper-verify-fresh remote-helper-verify-app-bundles diff-renderer-verify-app-bundles install-app-test
+
+# Standalone native highlighting dependencies, independent of the web renderer.
+native-syntax-install:
+    cd NativeSyntax && mise exec -- pnpm install --frozen-lockfile
+
+native-syntax-build:
+    cd NativeSyntax && mise exec -- pnpm build
+
+native-syntax-test:
+    cd NativeSyntax && mise exec -- pnpm test
