@@ -148,12 +148,13 @@ func canonicalPath(_ url: URL) -> String {
 func snapshot(
   repoRoot: String,
   branch: String? = nil,
+  latestCommit: GitHistoryEntry? = nil,
   files: [GitChangedFile] = []
 ) -> GitRepositorySnapshot {
   GitRepositorySnapshot(
     repositoryID: GitRepositoryID(root: repoRoot),
     displayName: URL(fileURLWithPath: repoRoot).lastPathComponent,
-    branch: GitBranchSnapshot(currentName: branch),
+    branch: GitBranchSnapshot(currentName: branch, latestCommit: latestCommit),
     workingTree: GitWorkingTreeSnapshot(
       statusBuckets: Array(Set(files.map(\.bucket))).sorted { $0.rawValue < $1.rawValue },
       changedFiles: files

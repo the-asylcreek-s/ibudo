@@ -177,6 +177,9 @@ actor BranchRefreshFixtureGitCommandRunner: GitCommandRunning {
 
   func run(_ request: GitCommandRequest) async -> GitCommandResult {
     switch request.arguments.first {
+    case "log":
+      let fields = [request.arguments[5], "", "Test", "test@example.com", "2026-10-20T10:00:00+00:00", "Initial commit", ""]
+      return .succeeded(stdout: Data((fields.joined(separator: "\0") + "\0").utf8), stderr: Data())
     case "remote":
       return .succeeded(stdout: Data(), stderr: Data())
     case "symbolic-ref":
@@ -221,6 +224,9 @@ private actor SwitchingBranchRefreshRunner: GitCommandRunning {
 
   func run(_ request: GitCommandRequest) async -> GitCommandResult {
     switch request.arguments.first {
+    case "log":
+      let fields = [request.arguments[5], "", "Test", "test@example.com", "2026-10-20T10:00:00+00:00", "Initial commit", ""]
+      return .succeeded(stdout: Data((fields.joined(separator: "\0") + "\0").utf8), stderr: Data())
     case "remote":
       return .succeeded(stdout: Data("origin\n".utf8), stderr: Data())
     case "for-each-ref":

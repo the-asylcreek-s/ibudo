@@ -6,6 +6,31 @@ import XCTest
 
 @MainActor
 final class GitSidebarDiffStateTests: XCTestCase {
+  func testTabSuspensionRetainsCompletedPreviewAndSyntaxUntilOwnerChanges() async {
+    let state = GitSidebarDiffState()
+    let diff = file("same")
+    var provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in diff })
+    var events: [GitSidebarDiagnostic] = []
+    provider.diagnose = { _, event in events.append(event) }
+    let owner = context([GitChangedFile(path: "same")])
+    await state.reload(context: owner, provider: provider)
+    await state.prepare(paths: ["same"], provider: provider)
+    let syntax = state.syntaxState(for: "same")
+    state.toggle("same", fileCount: 1, provider: provider)
+    state.suspend()
+    XCTAssertEqual(state.files["same"], diff)
+    XCTAssertEqual(state.expanded, ["same"])
+    XCTAssertTrue(state.syntaxState(for: "same") === syntax)
+    await state.reload(context: owner, provider: provider)
+    for _ in 0..<100 where !events.contains(where: { $0.operation == .load && $0.cacheHit }) { await Task.yield() }
+    XCTAssertTrue(events.contains { $0.operation == .load && $0.cacheHit })
+    XCTAssertTrue(state.syntaxState(for: "same") === syntax)
+    await state.reload(context: context([], root: "/other"), provider: provider)
+    XCTAssertTrue(state.files.isEmpty)
+    XCTAssertTrue(state.expanded.isEmpty)
+    XCTAssertFalse(state.syntaxState(for: "same") === syntax)
+  }
+
   func testLoadDiagnosticsDistinguishColdLoadRevalidationAndFailure() async {
     let state = GitSidebarDiffState()
     var events: [GitSidebarDiagnostic] = []

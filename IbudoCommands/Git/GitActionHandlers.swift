@@ -24,6 +24,7 @@ public struct GitActionHandlers: Sendable {
   public let stageFolder: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let unstageFolderAvailability: ActionAvailabilityEvaluator
   public let unstageFolder: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  public let amend: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let commitAvailability: ActionAvailabilityEvaluator
   public let commit: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let nativeHistoryAvailability: ActionAvailabilityEvaluator
@@ -72,6 +73,9 @@ public struct GitActionHandlers: Sendable {
     commit:
       @escaping @MainActor @Sendable (RepoActionContext, String?, ActionContextSnapshot) ->
       GitActionResult = { _, _, _ in .unavailable(unavailableRuntime()) },
+    amend:
+      @escaping @MainActor @Sendable (RepoActionContext, String?, ActionContextSnapshot) ->
+      GitActionResult = { _, _, _ in .unavailable(unavailableRuntime()) },
     nativeHistoryAvailability:
       @escaping ActionAvailabilityEvaluator = Self.nativeTargetAvailability,
     openCommitDiff:
@@ -114,6 +118,7 @@ public struct GitActionHandlers: Sendable {
     self.unstageFolder = Self.folderAction(unstageFolderAvailability, unstageFolder)
     self.commitAvailability = commitAvailability
     self.commit = Self.optionalTrimmedMessageAction(commitAvailability, commit)
+    self.amend = Self.optionalTrimmedMessageAction(commitAvailability, amend)
     self.nativeHistoryAvailability = nativeHistoryAvailability
     self.openCommitDiff = Self.nativeTargetAsyncAction(
       nativeHistoryAvailability,

@@ -253,6 +253,7 @@ public struct GitChangedFile: Sendable, Codable, Equatable {
 }
 
 public struct GitBranchSnapshot: Sendable, Codable, Equatable {
+  public let latestCommit: GitHistoryEntry?
   public let currentName: String?
   public let upstreamName: String?
   public let upstreamRemoteName: GitRemoteName?
@@ -274,8 +275,10 @@ public struct GitBranchSnapshot: Sendable, Codable, Equatable {
     aheadCount: Int = 0,
     behindCount: Int = 0,
     isDetached: Bool = false,
-    detachedHeadOID: String? = nil
+    detachedHeadOID: String? = nil,
+    latestCommit: GitHistoryEntry? = nil
   ) {
+    self.latestCommit = latestCommit
     self.currentName = currentName
     self.upstreamName = upstreamName
     self.upstreamRemoteName = upstreamRemoteName
@@ -379,6 +382,7 @@ public struct GitHistoryEntry: Sendable, Codable, Equatable {
   public let authorEmail: String?
   public let authoredAt: Date?
   public let subject: String
+  public let body: String?
 
   public var hash: String { objectID.rawValue }
   public var commitHash: String { objectID.rawValue }
@@ -392,7 +396,8 @@ public struct GitHistoryEntry: Sendable, Codable, Equatable {
     authorName: String,
     authorEmail: String? = nil,
     authoredAt: Date? = nil,
-    subject: String
+    subject: String,
+    body: String? = nil
   ) {
     self.objectID = objectID
     self.parents = parents
@@ -401,6 +406,7 @@ public struct GitHistoryEntry: Sendable, Codable, Equatable {
     self.authorEmail = authorEmail
     self.authoredAt = authoredAt
     self.subject = subject
+    self.body = body
   }
 
 }

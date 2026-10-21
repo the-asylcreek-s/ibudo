@@ -7,6 +7,43 @@ import XCTest
 
 @MainActor
 final class GitSidebarDiffTextViewTests: XCTestCase {
+  func testRetainedHiddenDiffReleasesKeyboardFocusAndReusesTextView() throws {
+    let hunks = [hunk(["retained diff"])]
+    func content(active: Bool) -> some View {
+      GitSidebarDiffText(hunks: hunks)
+        .opacity(active ? 1 : 0)
+        .allowsHitTesting(active)
+        .disabled(!active)
+        .accessibilityHidden(!active)
+    }
+    let host = NSHostingView(rootView: content(active: true))
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.contentView = host
+    func flushLayout() {
+      for _ in 0..<5 {
+        host.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+      }
+    }
+    flushLayout()
+    let text = try XCTUnwrap(descendants(host).compactMap { $0 as? GitSidebarDiffTextView }.first)
+    XCTAssertTrue(window.makeFirstResponder(text))
+    XCTAssertTrue(window.firstResponder === text)
+
+    host.rootView = content(active: false)
+    flushLayout()
+    XCTAssertFalse(window.firstResponder === text, "Hidden diff must release keyboard focus")
+    XCTAssertFalse(text.isSelectable)
+
+    host.rootView = content(active: true)
+    flushLayout()
+    let restored = try XCTUnwrap(descendants(host).compactMap { $0 as? GitSidebarDiffTextView }.first)
+    XCTAssertTrue(restored === text, "Switching tabs must retain the native text view")
+    XCTAssertTrue(restored.isSelectable)
+    XCTAssertTrue(window.makeFirstResponder(restored))
+  }
+
   func testHunkHoverRequiresPointerMovementOverChangedLines() throws {
     let view = GitSidebarDiffTextView()
     let lines: [DiffLine] = [

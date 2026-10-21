@@ -12,6 +12,64 @@ import XCTest
 
 @MainActor
 extension RuntimeLaunchBootstrapGitContextTests {
+  func testAmendCapturesHeadAndUsesCommitMutationPipeline() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let head = GitHistoryEntry(objectID: try GitObjectID(String(repeating: "a", count: 40)),
+      authorName: "Test", subject: "Previous subject")
+    let refresher = RecordingGitRefreshService(snapshots: [
+      snapshot(repoRoot: canonicalPath(repo), branch: "main", latestCommit: head,
+        files: [GitChangedFile(path: "README.md", stagedState: .modified, bucket: .staged)]),
+      snapshot(repoRoot: canonicalPath(repo), branch: "main", latestCommit: head),
+    ])
+    let trace = InMemoryTraceLineSink()
+    let mutations = RecordingGitMutationService()
+    let runtime = try makeRuntime(defaultTerminalCWD: repo.path, lineSink: trace.enqueue,
+      gitRepositoryRefresh: { request in await refresher.refresh(request) },
+      gitCommit: { request in try await mutations.commit(request) })
+    await runtime.reconcileGitFocusedRepoRuntime()
+    XCTAssertEqual(runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "git.amend", payload: ["message": .string("Amended subject")]),
+      context: runtime.currentActionContext()),
+      .succeeded(ActionDispatchReceipt(actionID: "git.amend")))
+    let completed = await waitUntilGitContext {
+      runtime.currentActionContext().repo?.hasStagedChanges == false
+    }
+    XCTAssertTrue(completed)
+    let requests = await mutations.commitRequests()
+    XCTAssertEqual(requests.count, 1)
+    XCTAssertEqual(requests.first?.amend, true)
+    XCTAssertEqual(requests.first?.expectedHead, head.objectID)
+    XCTAssertEqual(requests.first?.expectedBranch, "main")
+    XCTAssertEqual(requests.first?.message, "Amended subject")
+    XCTAssertEqual(trace.lines.filter { $0.contains("git.amend.succeeded") }.count, 1)
+    XCTAssertEqual(try runtime.activityEventStore.recent(limit: 20).filter { $0.draft.eventType == "git.amend.succeeded" }.count, 1)
+  }
+
+  func testFailedAmendRecordsOneOutcomeAndKeepsDraft() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let head = GitHistoryEntry(objectID: try GitObjectID(String(repeating: "a", count: 40)),
+      authorName: "Test", subject: "Previous subject")
+    let refresher = RecordingGitRefreshService(snapshots: [
+      snapshot(repoRoot: canonicalPath(repo), branch: "main", latestCommit: head,
+        files: [GitChangedFile(path: "README.md", stagedState: .modified, bucket: .staged)])
+    ])
+    let trace = InMemoryTraceLineSink()
+    let runtime = try makeRuntime(defaultTerminalCWD: repo.path, lineSink: trace.enqueue,
+      gitRepositoryRefresh: { request in await refresher.refresh(request) },
+      gitCommit: { _ in throw GitContractError(code: .commandFailed,
+        diagnosticCode: "git_amend_head_changed", retrySuitability: .retryable, message: "HEAD changed.") })
+    await runtime.reconcileGitFocusedRepoRuntime()
+    _ = runtime.gitFocusedRepoRuntimeStore.updateCommitDraft("Keep this message", context: runtime.currentActionContext())
+    _ = runtime.actionDispatcher.dispatch(ActionRequest(id: "git.amend"), context: runtime.currentActionContext())
+    let completed = await waitUntilGitContext { trace.lines.contains { $0.contains("git.amend.failed") } }
+    XCTAssertTrue(completed)
+    XCTAssertEqual(trace.lines.filter { $0.contains("git.amend.failed") }.count, 1)
+    XCTAssertEqual(try runtime.activityEventStore.recent(limit: 20).filter { $0.draft.eventType == "git.amend.failed" }.count, 1)
+    XCTAssertEqual(try focusedGitModel(in: runtime).commitDraft, "Keep this message")
+  }
+
   func testCommitHoldsWatcherRefreshUntilAuthoritativeReconciliation() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }

@@ -4,23 +4,26 @@ import SwiftUI
 
 struct GitPanelNativeChangesList: View {
   let model: GitPanelModel
+  let preview: GitSidebarDiffState
+  @Binding var mode: DiffLaneIdentity
+  @Binding var showsFileTree: Bool
   let context: GitFocusedRepoContext?
   let provider: GitSidebarDiffProvider
   var sourceComments: [ComposerSourceComment] = []
   let dispatch: (ActionRequest) -> ActionDispatchResult
   let updateInteraction: (GitPanelInteraction) -> Void
-  @State private var preview = GitSidebarDiffState()
   @State private var pendingScrollPath: String?
   @State private var collapsingPinnedHeader = false
-  @State private var mode: DiffLaneIdentity = .unstaged
-  @State private var showsFileTree = false
   @State private var revertSelection: GitSidebarRevertSelection?
   @State private var revertFailure: String?
 
   private struct LoadIdentity: Equatable {
     let revision: GitSidebarDiffRevision?
     let mode: DiffLaneIdentity
+    let isActive: Bool
   }
+
+  private var isActive: Bool { model.selectedTab == .changes }
 
   private var rows: [GitPanelChangeRow] {
     let paths = Set(context?.snapshot?.workingTree.changedFiles.filter {
@@ -53,13 +56,19 @@ struct GitPanelNativeChangesList: View {
         }
       }
     }
-    .task(id: LoadIdentity(revision: context.map(GitSidebarDiffRevision.init), mode: mode)) {
+    .task(id: LoadIdentity(revision: isActive ? context.map(GitSidebarDiffRevision.init) : nil,
+      mode: mode, isActive: isActive)) {
+      guard isActive else { return }
       await preview.reload(context: context, provider: provider,
         selectedPath: rows.count > 20 ? displayedRows.first?.path : nil, mode: mode)
+      guard !Task.isCancelled else { return }
       await preview.prepare(paths: displayedRows.map(\.path), provider: provider)
     }
     .onChange(of: displayedRows.map(\.path)) { selectDisplayedFile() }
-    .onDisappear { preview.stop(); pendingScrollPath = nil; revertSelection = nil }
+    .onChange(of: isActive) { _, active in
+      if !active { suspend() }
+    }
+    .onDisappear { suspend() }
     .confirmationDialog(revertSelection?.title ?? "Revert changes?", isPresented: Binding(
       get: { revertSelection != nil }, set: { if !$0 { revertSelection = nil } }),
       titleVisibility: .visible, presenting: revertSelection) { selection in
@@ -72,6 +81,13 @@ struct GitPanelNativeChangesList: View {
       get: { revertFailure != nil }, set: { if !$0 { revertFailure = nil } })) {
       Button("OK") { revertFailure = nil }
     } message: { Text(revertFailure ?? "") }
+  }
+
+  private func suspend() {
+    preview.suspend()
+    pendingScrollPath = nil
+    revertSelection = nil
+    revertFailure = nil
   }
 
   private func requestRevert(path: String? = nil) {
@@ -102,7 +118,7 @@ struct GitPanelNativeChangesList: View {
   }
 
   private func selectDisplayedFile() {
-    guard preview.mode == mode, rows.count > 20, let path = displayedRows.first?.path else { return }
+    guard isActive, preview.mode == mode, rows.count > 20, let path = displayedRows.first?.path else { return }
     preview.select(path, provider: provider)
   }
 
@@ -276,7 +292,7 @@ struct GitPanelNativeChangesList: View {
         } else if let hunks = file.hunks, !hunks.isEmpty {
           if let context {
             GitSidebarExpandableDiff(file: file, width: width, comments: sourceComments,
-              context: context, provider: provider,
+              context: context, provider: provider, isActive: isActive,
               canStageHunks: mode == .staged ? model.isUnstageAllEnabled : model.isStageAllEnabled,
               syntax: preview.syntaxState(for: row.path))
           } else {

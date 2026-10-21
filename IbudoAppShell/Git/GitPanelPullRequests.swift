@@ -4,46 +4,13 @@ import SwiftUI
 
 struct GitPanelPullRequests: View {
   let model: GitPanelPullRequestModel
-  let maxHeight: CGFloat
   let dispatch: (ActionRequest) -> ActionDispatchResult
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 7) {
-      VStack(alignment: .leading, spacing: 7) {
-        HStack(spacing: 7) {
-          heading("Pull Requests")
-          Spacer(minLength: 0)
-          Button {
-            if let request = model.syncRequest { _ = dispatch(request) }
-          } label: {
-            Image(systemName: "arrow.clockwise")
-              .symbolEffect(.rotate, isActive: model.isRefreshing)
-              .frame(width: 20, height: 20)
-          }
-          .buttonStyle(.plain)
-          .foregroundStyle(AppChromeStyle.secondaryText)
-          .disabled(model.syncRequest == nil)
-          .help("Refresh pull requests")
-          .accessibilityLabel("Refresh pull requests")
-          .accessibilityIdentifier("github-pull-requests-sync")
-
-          Button {
-            if let request = model.createRequest { _ = dispatch(request) }
-          } label: {
-            Image(systemName: "plus")
-              .frame(width: 20, height: 20)
-          }
-          .buttonStyle(.plain)
-          .foregroundStyle(AppChromeStyle.secondaryText)
-          .disabled(model.createRequest == nil)
-          .help(model.createButtonTitle)
-          .accessibilityLabel(model.createButtonTitle)
-          .accessibilityIdentifier("github-create-pull-request")
-        }
-        filterBar
-      }
-      .padding(.bottom, 7)
-      .overlay(alignment: .bottom) { SeparatorLine(axis: .horizontal) }
+    LazyVStack(alignment: .leading, spacing: 7) {
+      filterBar
+        .padding(.bottom, 7)
+        .overlay(alignment: .bottom) { SeparatorLine(axis: .horizontal) }
 
       if let message = model.statusMessage {
         messageView(message, id: "github-pull-requests-access-state")
@@ -55,14 +22,7 @@ struct GitPanelPullRequests: View {
       if let message = model.listMessage {
         messageView(message, id: "github-pull-requests-list-state")
       }
-      if !model.rows.isEmpty {
-        ScrollView(.vertical) {
-          VStack(alignment: .leading, spacing: 7) {
-            ForEach(model.rows) { row in rowView(row) }
-          }
-        }
-        .frame(maxHeight: maxHeight, alignment: .top)
-      }
+      ForEach(model.rows) { row in rowView(row).padding(.vertical, 7) }
     }
     .accessibilityIdentifier("github-pull-requests-section")
   }
@@ -198,15 +158,44 @@ struct GitPanelPullRequests: View {
     _ = dispatch(request)
   }
 
-  private func heading(_ title: String) -> some View {
-    Text(title)
-      .font(AppChromeStyle.labelFont(size: 10, weight: .semibold))
-      .foregroundStyle(AppChromeStyle.secondaryText)
-      .textCase(.uppercase)
-  }
-
   private func messageView(_ message: String, id: String) -> some View {
     GitPanelSectionRefreshMessage(message: message)
       .accessibilityIdentifier(id)
+  }
+}
+
+struct GitPanelPullRequestActions: View {
+  let model: GitPanelPullRequestModel
+  let dispatch: (ActionRequest) -> ActionDispatchResult
+
+  var body: some View {
+    HStack(spacing: 7) {
+      Button {
+        if let request = model.syncRequest { _ = dispatch(request) }
+      } label: {
+        Image(systemName: "arrow.clockwise")
+          .symbolEffect(.rotate, isActive: model.isRefreshing)
+          .frame(width: 20, height: 20)
+      }
+      .buttonStyle(.plain)
+      .foregroundStyle(AppChromeStyle.secondaryText)
+      .disabled(model.syncRequest == nil)
+      .help("Refresh pull requests")
+      .accessibilityLabel("Refresh pull requests")
+      .accessibilityIdentifier("github-pull-requests-sync")
+
+      Button {
+        if let request = model.createRequest { _ = dispatch(request) }
+      } label: {
+        Image(systemName: "plus")
+          .frame(width: 20, height: 20)
+      }
+      .buttonStyle(.plain)
+      .foregroundStyle(AppChromeStyle.secondaryText)
+      .disabled(model.createRequest == nil)
+      .help(model.createButtonTitle)
+      .accessibilityLabel(model.createButtonTitle)
+      .accessibilityIdentifier("github-create-pull-request")
+    }
   }
 }

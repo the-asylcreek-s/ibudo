@@ -57,6 +57,9 @@ struct GitFocusedRepoRuntimeBulkMutationRequest: Sendable, Equatable {
 }
 
 struct GitFocusedRepoRuntimeCommitRequest: Sendable, Equatable {
+  var amend: Bool = false
+  var expectedHead: GitObjectID? = nil
+  var expectedBranch: String? = nil
   let repoRoot: String
   let message: String
   let operationID: GitOperationID
@@ -96,8 +99,8 @@ enum GitFocusedRepoMutation {
       mutation.operation == .stage ? "git.stage_all" : "git.unstage_all"
     case .revert(let mutation): mutation.files.count == 1 ? "git.revert_file" : "git.revert_all"
     case .hunk(let mutation): mutation.file.lane == .staged ? "git.unstage_hunk" : "git.stage_hunk"
-    case .commit:
-      "git.commit"
+    case .commit(let mutation):
+      mutation.amend ? "git.amend" : "git.commit"
     }
   }
 
@@ -155,8 +158,8 @@ enum GitFocusedRepoMutation {
     case .revert: "Revert failed. Refresh Git status before retrying."
     case .hunk(let mutation):
       "Could not \(mutation.file.lane == .staged ? "unstage" : "stage") the hunk. Refresh the diff before retrying."
-    case .commit:
-      "Commit failed. Fix the reported issue and retry."
+    case .commit(let mutation):
+      "\(mutation.amend ? "Amend" : "Commit") failed. Fix the reported issue and retry."
     }
   }
 
@@ -168,15 +171,16 @@ enum GitFocusedRepoMutation {
     switch self {
     case .file, .fileBatch, .bulk, .revert, .hunk:
       true
-    case .commit:
-      false
+    case .commit(let mutation):
+      mutation.amend
     }
   }
 
   var requiresPreExecutionContextCheck: Bool {
     switch self {
     case .file, .fileBatch, .revert, .hunk: true
-    case .bulk, .commit: false
+    case .bulk: false
+    case .commit(let mutation): mutation.amend
     }
   }
 
@@ -213,6 +217,9 @@ struct GitFocusedRepoBulkMutation {
 }
 
 struct GitFocusedRepoCommitMutation {
+  var amend: Bool = false
+  var expectedHead: GitObjectID? = nil
+  var expectedBranch: String? = nil
   var submittedDraft: String? = nil
   let context: GitFocusedRepoContext
   let message: String
@@ -450,10 +457,15 @@ final class GitFocusedRepoMutationCoordinator {
   func prepareCommit(
     context: GitFocusedRepoContext?,
     message: String,
-    draft: String? = nil
+    draft: String? = nil,
+    amend: Bool = false
   ) -> GitFocusedRepoMutationPreparation {
     guard let context, context.snapshot?.workingTree.hasStagedChanges == true else {
       return .refused(GitActionHandlers.missingStagedChanges())
+    }
+    if amend, context.snapshot?.branch.latestCommit == nil {
+      return .refused(ActionUnavailable(reason: "No current commit to amend. Refresh the repository and retry.",
+        diagnosticCode: "git_amend_head_unavailable"))
     }
     let trimmedMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedMessage.isEmpty else {
@@ -467,6 +479,9 @@ final class GitFocusedRepoMutationCoordinator {
     }
     let operationID = GitOperationID(UUID().uuidString)
     let mutation = GitFocusedRepoCommitMutation(
+      amend: amend,
+      expectedHead: amend ? context.snapshot?.branch.latestCommit?.objectID : nil,
+      expectedBranch: context.snapshot?.branch.currentName,
       submittedDraft: draft ?? message,
       context: context,
       message: trimmedMessage,
@@ -516,6 +531,9 @@ final class GitFocusedRepoMutationCoordinator {
       case .commit(let mutation):
         completion = try await commit(
           GitFocusedRepoRuntimeCommitRequest(
+            amend: mutation.amend,
+            expectedHead: mutation.expectedHead,
+            expectedBranch: mutation.expectedBranch,
             repoRoot: mutation.context.repoRoot,
             message: mutation.message,
             operationID: mutation.operationID,
@@ -769,12 +787,13 @@ extension GitFocusedRepoRuntimeModel {
     bulkMutationFromUserAction(operation: .unstage)
   }
 
-  func commitFromUserAction(message: String?) -> GitActionResult {
+  func commitFromUserAction(message: String?, amend: Bool = false) -> GitActionResult {
     startMutation(
       mutationCoordinator.prepareCommit(
         context: state.resolvedContext,
         message: message ?? commitDraft,
-        draft: commitDraft
+        draft: commitDraft,
+        amend: amend
       )
     )
   }
