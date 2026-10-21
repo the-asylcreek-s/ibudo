@@ -28,6 +28,7 @@ struct GitPanelModel: Equatable, Sendable {
   let sections: [GitPanelSection]
   let cleanStateTitle: String?
   let cleanStateDetail: String?
+  let latestCommit: GitHistoryEntry?
   let commitDraft: String
   let isCommitEnabled: Bool
   let historyRows: [GitPanelHistoryRow]
@@ -76,6 +77,7 @@ struct GitPanelModel: Equatable, Sendable {
       && lhs.repositoryPicker == rhs.repositoryPicker
       && lhs.branchPicker == rhs.branchPicker
       && lhs.remoteSync == rhs.remoteSync
+      && lhs.latestCommit == rhs.latestCommit
       && lhs.commitDraft == rhs.commitDraft
       && lhs.inlineFailure == rhs.inlineFailure
       && lhs.stashInlineNotification == rhs.stashInlineNotification
@@ -118,6 +120,10 @@ struct GitPanelModel: Equatable, Sendable {
     sectionCache: GitPanelSectionProjectionCache? = nil,
     now: Date = .now
   ) {
+    switch state {
+    case .resolved(let context), .refreshFailed(let context, _): latestCommit = context.snapshot?.branch.latestCommit
+    case .resolving, .unavailable: latestCommit = nil
+    }
     commitDraft = transient.commitDraft
     inlineFailure = transient.inlineFailure
     stashInlineNotification = transient.stashInlineNotification
@@ -401,6 +407,7 @@ struct GitPanelModel: Equatable, Sendable {
     }
     if isCommitEnabled {
       ids.append("git.commit")
+      if latestCommit != nil { ids.append("git.amend") }
     }
     if selectedTab == .history {
       if !historyRows.isEmpty {
@@ -433,11 +440,12 @@ struct GitPanelModel: Equatable, Sendable {
       return isStageAllEnabled ? ActionRequest(id: "git.stage_all") : nil
     case "git.unstage_all":
       return isUnstageAllEnabled ? ActionRequest(id: "git.unstage_all") : nil
-    case "git.commit":
+    case "git.commit", "git.amend":
+      guard actionID != "git.amend" || latestCommit != nil else { return nil }
       guard isCommitEnabled else {
         return nil
       }
-      return ActionRequest(id: "git.commit", payload: ["message": .string(trimmedCommitDraft)])
+      return ActionRequest(id: actionID, payload: ["message": .string(trimmedCommitDraft)])
     case "git.fetch", "git.pull", "git.push", "git.publish":
       return remoteSync?.controls.first { $0.actionID == actionID }?.request
     default:

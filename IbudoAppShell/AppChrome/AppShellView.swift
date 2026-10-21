@@ -538,7 +538,8 @@ struct AppShellView: View {
         activeMode: statusBarActiveMode,
         selectMode: selectSidebarMode,
         leaderKeyIsPending: leaderKeyIsPending,
-        imagePasteProgress: imagePasteProgress
+        imagePasteProgress: imagePasteProgress,
+        sourceCommentCount: composerProjection()?.composerDraft.sourceComments.count ?? 0
       )
       .frame(height: AppChromeStyle.statusBarHeight)
       .onChange(of: imagePasteActivityEvent(), initial: true) { _, eventID in

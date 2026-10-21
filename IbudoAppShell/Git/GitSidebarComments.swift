@@ -70,6 +70,7 @@ struct GitSidebarCommentedDiff: View {
   let width: CGFloat
   let comments: [ComposerSourceComment]
   let session: GitSidebarCommentSession?
+  var isActive = true
   var displayedHunks: [DiffHunk]?
   var syntaxHighlights: [String: [NativeSyntaxToken]] = [:]
   var selectionGroup: GitSidebarGutterSelection?
@@ -103,6 +104,9 @@ struct GitSidebarCommentedDiff: View {
       .onChange(of: session?.source.context) { resetSelection() }
       .onChange(of: session?.source.remoteTarget) { resetSelection() }
       .onChange(of: selection) { if selection == nil { selectionGroup?.clear() } }
+      .onChange(of: isActive) { _, active in
+        if !active { resetSelection() }
+      }
       .onDisappear { resetSelection() }
   }
 

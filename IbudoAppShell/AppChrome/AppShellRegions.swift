@@ -536,7 +536,6 @@ struct RightSidebarView: View {
     return context
   }
 
-
   var body: some View {
     VStack(spacing: 0) {
       if sidebarPresentation.rendersFilesPanel(activeMode: activeMode.id) {
@@ -606,9 +605,21 @@ struct StatusBarView: View {
   let selectMode: (RightSidebarModeDescriptor) -> Void
   var leaderKeyIsPending: () -> Bool = { false }
   var imagePasteProgress: () -> ImagePasteProgress = { ImagePasteProgress() }
+  var sourceCommentCount = 0
 
   var body: some View {
     HStack(spacing: 10) {
+      if sourceCommentCount > 0 {
+        Label(
+          sourceCommentCount == 1 ? "1 comment" : "\(sourceCommentCount) comments",
+          systemImage: "text.bubble"
+        )
+        .monospacedDigit()
+        .fixedSize()
+        .help("Source comments saved in the selected tab")
+        .accessibilityIdentifier("status-source-comments-count")
+      }
+
       let progress = imagePasteProgress()
       if progress.isActive {
         ProgressView().controlSize(.mini)

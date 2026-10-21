@@ -289,16 +289,22 @@ final class GitSidebarDiffState {
     return state
   }
 
-  func stop() {
+  // Tab switches cancel work but keep bounded, completed previews for revalidation on return.
+  func suspend() {
     epoch = UUID()
     reviewTask?.cancel()
     reviewTask = nil
     isMarkingAllReviewed = false
     statisticsRevision = UUID()
-    cachePaths.removeAll()
-    recentPaths.removeAll()
     tasks.values.forEach { $0.cancel() }
     tasks.removeAll()
+    syntaxStates.values.forEach { $0.cancel() }
+  }
+
+  func stop() {
+    suspend()
+    cachePaths.removeAll()
+    recentPaths.removeAll()
     files.removeAll()
     syntaxStates.values.forEach { $0.stop() }
     syntaxStates.removeAll()

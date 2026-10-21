@@ -112,6 +112,19 @@ extension BuiltInActions {
         handler: { request, context, _ in actions.commit(request, context) }
       ),
       descriptor(
+        id: "git.amend",
+        title: "Amend Last Commit",
+        category: .git,
+        context: .gitPanel,
+        payloadSchema: ActionPayloadSchema(fields: [
+          "message": ActionPayloadField(.string, required: false)
+        ]),
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.commitAvailability,
+        handler: { request, context, _ in actions.amend(request, context) }
+      ),
+      descriptor(
         id: "git.open_commit_diff",
         title: "Open Commit Diff",
         category: .git,

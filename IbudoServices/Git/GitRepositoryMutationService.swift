@@ -133,9 +133,16 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
     repoRoot: String,
     message: String,
     operationID: GitOperationID,
-    requestID: GitRequestID? = nil
+    requestID: GitRequestID? = nil,
+    amend: Bool = false,
+    expectedHead: GitObjectID? = nil,
+    expectedBranch: String? = nil
   ) async throws -> GitOperationCompletion {
     let canonicalRoot = try validatedRepoRoot(repoRoot, family: .commit)
+    guard !amend || expectedHead != nil else {
+      throw Self.contractError(repoRoot: canonicalRoot, family: .commit,
+        diagnosticCode: "git_amend_head_unavailable", message: "Refresh the repository before amending.")
+    }
     let trimmedMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
     guard trimmedMessage.isEmpty == false else {
       throw Self.contractError(
@@ -151,8 +158,10 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
       family: .commit,
       operationID: operationID,
       requestID: requestID ?? GitRequestID(operationID.rawValue),
-      arguments: ["commit", "--message", trimmedMessage],
-      refreshDomains: [.branch, .status, .history]
+      arguments: ["commit"] + (amend ? ["--amend"] : []) + ["--message", trimmedMessage],
+      refreshDomains: [.branch, .status, .history],
+      expectedHead: amend ? expectedHead : nil,
+      expectedBranch: expectedBranch
     )
   }
 
@@ -162,7 +171,9 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
     operationID: GitOperationID,
     requestID: GitRequestID,
     arguments: [String],
-    refreshDomains: Set<GitOperationRefreshDomain>
+    refreshDomains: Set<GitOperationRefreshDomain>,
+    expectedHead: GitObjectID? = nil,
+    expectedBranch: String? = nil
   ) async throws -> GitOperationCompletion {
     let request = GitOperationRequest(
       operationID: operationID,
@@ -176,6 +187,32 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
     let timeout = family == .commit ? commitTimeout : self.timeout
     return try await operationQueue.enqueue(request) {
       [commandRunner, diagnostics, timeout] context in
+      if let expectedHead {
+        let branch = await commandRunner.run(GitCommandRequest(repoRoot: context.request.repoRoot,
+          repositoryID: context.request.repositoryID, arguments: ["symbolic-ref", "--quiet", "HEAD"],
+          timeout: min(timeout, 5), requestID: requestID))
+        let detached = branch.exitCode == 1 && branch.didStart && !branch.timedOut
+          && !branch.cancelled && !branch.outcomeUncertain
+        guard branch.succeeded || detached else {
+          throw Self.commandError(branch, repoRoot: context.request.repoRoot, family: family)
+        }
+        let actualBranch = branch.succeeded
+          ? String(data: branch.stdout, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+        guard actualBranch == expectedBranch.map({ "refs/heads/" + $0 }) else {
+          throw Self.contractError(repoRoot: context.request.repoRoot, family: .commit,
+            diagnosticCode: "git_amend_head_changed", message: "The branch changed. Refresh before amending.")
+        }
+        let head = await commandRunner.run(GitCommandRequest(repoRoot: context.request.repoRoot,
+          repositoryID: context.request.repositoryID, arguments: ["rev-parse", "--verify", "HEAD"],
+          timeout: min(timeout, 5), requestID: requestID))
+        guard head.succeeded else {
+          throw Self.commandError(head, repoRoot: context.request.repoRoot, family: family)
+        }
+        guard String(data: head.stdout, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) == expectedHead.rawValue else {
+          throw Self.contractError(repoRoot: context.request.repoRoot, family: .commit,
+            diagnosticCode: "git_amend_head_changed", message: "HEAD changed. Refresh and review the last commit before amending.")
+        }
+      }
       let commandRequest = GitCommandRequest(
         repoRoot: context.request.repoRoot, repositoryID: commandRunner.repositoryID(forRoot: context.request.repoRoot),
         arguments: arguments,

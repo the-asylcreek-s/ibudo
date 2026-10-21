@@ -6,6 +6,21 @@ import Testing
 @MainActor
 struct GitActionSwiftPMTests {
   @Test
+  func amendUsesStagedAvailabilityAndDispatchesTrimmedMessage() throws {
+    var messages: [String?] = []
+    let actions = GitActionHandlers(openChanges: { _, _, _ in .succeeded },
+      amend: { _, message, _ in messages.append(message); return .succeeded })
+    let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns(gitActions: actions))
+    let request = ActionRequest(id: "git.amend", payload: ["message": .string("  amended  ")])
+    let unstaged = ActionContextSnapshot(repo: RepoActionContext(root: "/repo", branch: "main"))
+    _ = dispatcher.dispatch(request, context: unstaged)
+    #expect(messages.isEmpty)
+    let staged = ActionContextSnapshot(repo: RepoActionContext(root: "/repo", branch: "main", hasStagedChanges: true))
+    _ = dispatcher.dispatch(request, context: staged)
+    #expect(messages == ["amended"])
+  }
+
+  @Test
   func nativeHistoryAndStashActionsDispatchValidatedTypedPayloadsAsync() async throws {
     var calls: [String] = []
     let actions = GitActionHandlers(

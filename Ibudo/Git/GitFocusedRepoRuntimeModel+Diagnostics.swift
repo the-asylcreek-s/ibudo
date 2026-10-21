@@ -144,6 +144,7 @@ extension GitFocusedRepoRuntimeModel {
     if isLocal {
       switch mutation {
       case .hunk: break // Outcomes belong to the operation, even after the sidebar retargets.
+      case .commit(let value) where value.amend: break
       case .revert:
         guard case .succeeded(let completion) = execution,
           completion.commandStartedDisposition == .succeeded else { return }
@@ -164,7 +165,12 @@ extension GitFocusedRepoRuntimeModel {
       commandStarted = completion.commandStartObserved ?? true
       uncertain = completion.outcomeUncertain
     }
-    if case .hunk = mutation {
+    let recordsActionOutcome: Bool = switch mutation {
+    case .hunk: true
+    case .commit(let value): value.amend
+    default: false
+    }
+    if recordsActionOutcome {
       traceAction("\(mutation.actionID.rawValue).\(error == nil ? "succeeded" : "failed")",
         actionID: mutation.actionID, rowPath: mutation.rowPath,
         diagnosticCode: error?.diagnosticCode, mutation: mutation)
@@ -195,6 +201,8 @@ extension GitFocusedRepoRuntimeModel {
       } else {
         summary = value.file.lane == .staged ? "Unstaged one hunk." : "Staged one hunk."
       }
+    } else if case .commit(let value) = mutation, value.amend {
+      summary = error == nil ? "Amended the last commit." : mutation.failureMessage
     } else { summary = error == nil ? "Git operation completed." : "Git operation failed." }
     recordActivity?(ActivityEventDraft(
       category: .git, eventType: "\(mutation.actionID.rawValue).\(error == nil ? "succeeded" : "failed")",

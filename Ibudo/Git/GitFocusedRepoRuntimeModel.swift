@@ -707,6 +707,7 @@ final class GitFocusedRepoRuntimeModel {
   func publishSuccessfulMutation(_ mutation: GitFocusedRepoMutation) {
     clearSubmittedCommitDraft(mutation)
     if case .hunk = mutation { return }
+    if case .commit(let value) = mutation, value.amend { return }
     traceAction(
       "\(mutation.actionID.rawValue).succeeded",
       actionID: mutation.actionID,
@@ -864,6 +865,7 @@ final class GitFocusedRepoRuntimeModel {
       mutation: mutation
     )
     if case .hunk = mutation { return }
+    if case .commit(let value) = mutation, value.amend { return }
     traceAction(
       "\(mutation.actionID.rawValue).failed",
       actionID: mutation.actionID,
@@ -910,6 +912,7 @@ final class GitFocusedRepoRuntimeModel {
       uncertainFailuresByRepository[context.repositoryID] = lastInlineFailure
     }
     if case .hunk = mutation { return } // Recorded once by recordMutationActivity, independently of presentation.
+    if case .commit(let value) = mutation, value.amend { return }
     let isReadbackFailure = eventType == "git.mutation.refresh_failed"
     guard context.repositoryID.endpoint == .local || actionID == "git.refresh" || isReadbackFailure else { return }
     let activityText = context.repositoryID.endpoint == .local || isReadbackFailure

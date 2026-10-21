@@ -505,7 +505,9 @@ enum GitRuntimeComposition {
             repoRoot: request.repoRoot,
             message: request.message,
             operationID: request.operationID,
-            requestID: request.requestID
+            requestID: request.requestID,
+            amend: request.amend,
+            expectedHead: request.expectedHead, expectedBranch: request.expectedBranch
           )
         },
       stashMutationService: stashMutationService,
