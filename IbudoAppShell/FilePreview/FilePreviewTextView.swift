@@ -166,6 +166,7 @@ public struct FilePreviewTextView: View {
   public let content: FilePreviewTextContent
   public let wrapsLines: Bool
   public let filePath: String?
+  public let syntaxHighlight: FilePreviewSyntaxHighlighter?
   public let sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection]
   public let pendingSourceCommentRange: ComposerSourceLineRange?
   public let sourceCommentEntryEnabled: Bool
@@ -180,6 +181,7 @@ public struct FilePreviewTextView: View {
     content: FilePreviewTextContent,
     wrapsLines: Bool = false,
     filePath: String? = nil,
+    syntaxHighlight: FilePreviewSyntaxHighlighter? = nil,
     sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection] = [],
     pendingSourceCommentRange: ComposerSourceLineRange? = nil,
     sourceCommentEntryEnabled: Bool = true,
@@ -193,6 +195,7 @@ public struct FilePreviewTextView: View {
     self.content = content
     self.wrapsLines = wrapsLines
     self.filePath = filePath
+    self.syntaxHighlight = syntaxHighlight
     self.sourceCommentMarkers = sourceCommentMarkers
     self.pendingSourceCommentRange = pendingSourceCommentRange
     self.sourceCommentEntryEnabled = sourceCommentEntryEnabled
@@ -218,6 +221,7 @@ public struct FilePreviewTextView: View {
         content: content,
         wrapsLines: wrapsLines,
         filePath: filePath,
+        syntaxHighlight: syntaxHighlight,
         sourceCommentMarkers: sourceCommentMarkers,
         pendingSourceCommentRange: pendingSourceCommentRange,
         sourceCommentEntryEnabled: sourceCommentEntryEnabled,
@@ -243,6 +247,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
   public let content: FilePreviewTextContent
   public let wrapsLines: Bool
   public let filePath: String?
+  public let syntaxHighlight: FilePreviewSyntaxHighlighter?
   public let sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection]
   public let pendingSourceCommentRange: ComposerSourceLineRange?
   public let sourceCommentEntryEnabled: Bool
@@ -257,6 +262,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     content: FilePreviewTextContent,
     wrapsLines: Bool = false,
     filePath: String? = nil,
+    syntaxHighlight: FilePreviewSyntaxHighlighter? = nil,
     sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection] = [],
     pendingSourceCommentRange: ComposerSourceLineRange? = nil,
     sourceCommentEntryEnabled: Bool = true,
@@ -269,6 +275,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     self.content = content
     self.wrapsLines = wrapsLines
     self.filePath = filePath
+    self.syntaxHighlight = syntaxHighlight
     self.sourceCommentMarkers = sourceCommentMarkers
     self.pendingSourceCommentRange = pendingSourceCommentRange
     self.sourceCommentEntryEnabled = sourceCommentEntryEnabled
@@ -284,6 +291,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
       content: content,
       wrapsLines: wrapsLines,
       filePath: filePath,
+      syntaxHighlight: syntaxHighlight,
       sourceCommentMarkers: sourceCommentMarkers,
       pendingSourceCommentRange: pendingSourceCommentRange,
       sourceCommentEntryEnabled: sourceCommentEntryEnabled,
@@ -301,6 +309,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
       content: content,
       wrapsLines: wrapsLines,
       filePath: filePath,
+      syntaxHighlight: syntaxHighlight,
       sourceCommentMarkers: sourceCommentMarkers,
       pendingSourceCommentRange: pendingSourceCommentRange,
       sourceCommentEntryEnabled: sourceCommentEntryEnabled,
@@ -312,10 +321,15 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     )
   }
 
+  public static func dismantleNSView(_ container: FilePreviewTextContainerView, coordinator: ()) {
+    container.syntax.stop()
+  }
+
   public static func makeContainer(
     content: FilePreviewTextContent,
     wrapsLines: Bool = false,
     filePath: String? = nil,
+    syntaxHighlight: FilePreviewSyntaxHighlighter? = nil,
     sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection] = [],
     pendingSourceCommentRange: ComposerSourceLineRange? = nil,
     sourceCommentEntryEnabled: Bool = true,
@@ -345,6 +359,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
       content: content,
       wrapsLines: wrapsLines,
       filePath: filePath,
+      syntaxHighlight: syntaxHighlight,
       sourceCommentMarkers: sourceCommentMarkers,
       pendingSourceCommentRange: pendingSourceCommentRange,
       sourceCommentEntryEnabled: sourceCommentEntryEnabled,
@@ -363,6 +378,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     content: FilePreviewTextContent,
     wrapsLines: Bool = false,
     filePath: String? = nil,
+    syntaxHighlight: FilePreviewSyntaxHighlighter? = nil,
     sourceCommentMarkers: [FilePreviewSourceCommentMarkerProjection] = [],
     pendingSourceCommentRange: ComposerSourceLineRange? = nil,
     sourceCommentEntryEnabled: Bool = true,
@@ -391,6 +407,8 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     }
 
     configure(textView, in: scrollView, wrapsLines: wrapsLines)
+    container.syntax.update(
+      textView: textView, source: content.text, filePath: filePath, highlight: syntaxHighlight)
     container.gutterView.update(
       content: content,
       markers: sourceCommentMarkers,
@@ -523,6 +541,7 @@ private final class FilePreviewTextContentView: NSTextView, PaneOwnedTextInputRe
 public final class FilePreviewTextContainerView: NSView {
   public let gutterView: FilePreviewLineNumberGutterView
   public let scrollView: FilePreviewTextScrollView
+  let syntax = FilePreviewSyntaxController()
   fileprivate var content: FilePreviewTextContent?
   fileprivate var wrapsLines = false
   fileprivate var filePath: String?
