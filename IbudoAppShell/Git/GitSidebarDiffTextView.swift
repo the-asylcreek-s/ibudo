@@ -65,7 +65,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
   private var foreground: NSColor?
   private var measuredSize: NSSize?
   private var syntaxHighlights: [String: [NativeSyntaxToken]] = [:]
-  private let syntaxDrawing = GitSidebarSyntaxDrawing()
+  private let syntaxDrawing = NativeSyntaxDrawing()
   private var fileID = ""
   private var commentContext: ChangesPaneContext?
   private var comments: [DiffCommentProjection] = []

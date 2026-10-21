@@ -1,6 +1,7 @@
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
+import IbudoDiffRuntime
 import IbudoPaneRuntime
 import SwiftUI
 
@@ -158,6 +159,9 @@ struct FilePreviewRuntimePaneBridge: View {
         runtimeStore.remoteRuntime?.commentTarget(for: $0)
       },
       previewRequestID: runtimeStore.model(for: request.paneContentID)?.currentRequestID,
+      syntaxHighlight: { source, language in
+        try await NativeSyntaxHighlighter.shared.highlight(source, language: language)
+      },
       dispatch: dispatch
     )
   }
