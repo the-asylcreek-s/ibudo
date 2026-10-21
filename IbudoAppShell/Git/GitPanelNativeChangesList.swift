@@ -33,7 +33,7 @@ struct GitPanelNativeChangesList: View {
   }
 
   private var displayedRows: [GitPanelChangeRow] {
-    guard rows.count > 20 else { return rows }
+    guard rows.count > GitSidebarDiffState.multiFileLimit else { return rows }
     return rows.first(where: { $0.path == model.selectedPath }).map { [$0] }
       ?? Array(rows.prefix(1))
   }
@@ -41,7 +41,7 @@ struct GitPanelNativeChangesList: View {
   var body: some View {
     VStack(spacing: 0) {
       toolbar
-      if rows.count > 20 { largeDiffToolbar }
+      if rows.count > GitSidebarDiffState.multiFileLimit { largeDiffToolbar }
       HSplitView {
         // Measure text at the allocated pane width, not HSplitView's speculative minimum width.
         GeometryReader { geometry in
@@ -49,7 +49,7 @@ struct GitPanelNativeChangesList: View {
         }.frame(minWidth: 120, maxWidth: .infinity)
         if showsFileTree {
           GitSidebarFileNavigator(rows: rows,
-            selectedPath: rows.count > 20 ? displayedRows.first?.path : model.selectedPath,
+            selectedPath: rows.count > GitSidebarDiffState.multiFileLimit ? displayedRows.first?.path : model.selectedPath,
             statistics: preview.statistics, reviewedPaths: preview.reviewedPaths, isEnabled: context != nil && !model.isRetargeting,
             select: selectFile)
             .frame(minWidth: 120, idealWidth: 220, maxWidth: 500)
@@ -60,7 +60,7 @@ struct GitPanelNativeChangesList: View {
       mode: mode, isActive: isActive)) {
       guard isActive else { return }
       await preview.reload(context: context, provider: provider,
-        selectedPath: rows.count > 20 ? displayedRows.first?.path : nil, mode: mode)
+        selectedPath: rows.count > GitSidebarDiffState.multiFileLimit ? displayedRows.first?.path : nil, mode: mode)
       guard !Task.isCancelled else { return }
       await preview.prepare(paths: displayedRows.map(\.path), provider: provider)
     }
@@ -110,7 +110,7 @@ struct GitPanelNativeChangesList: View {
   private func selectFile(_ path: String) {
     updateInteraction(.selectPath(path))
     pendingScrollPath = path
-    if rows.count > 20 {
+    if rows.count > GitSidebarDiffState.multiFileLimit {
       preview.select(path, provider: provider)
     } else if !preview.expanded.contains(path) {
       preview.toggle(path, fileCount: rows.count, provider: provider)
@@ -118,7 +118,7 @@ struct GitPanelNativeChangesList: View {
   }
 
   private func selectDisplayedFile() {
-    guard isActive, preview.mode == mode, rows.count > 20, let path = displayedRows.first?.path else { return }
+    guard isActive, preview.mode == mode, rows.count > GitSidebarDiffState.multiFileLimit, let path = displayedRows.first?.path else { return }
     preview.select(path, provider: provider)
   }
 
@@ -274,7 +274,7 @@ struct GitPanelNativeChangesList: View {
         updateInteraction(.selectPath(row.path))
         let collapsing = preview.expanded.contains(row.path)
         collapsingPinnedHeader = collapsing && isPinned
-        pendingScrollPath = collapsing || rows.count > 20 ? row.path : nil
+        pendingScrollPath = collapsing || rows.count > GitSidebarDiffState.multiFileLimit ? row.path : nil
         preview.toggle(row.path, fileCount: rows.count, provider: provider)
       },
       context: context, provider: provider)
@@ -337,7 +337,7 @@ struct GitPanelNativeChangesList: View {
   }
 }
 
-// There are at most 20 file sections. Eager layout keeps wrapped text heights exact
+// The multi-file limit bounds the sections. Eager layout keeps wrapped text heights exact
 // when the sidebar resizes; the header moves only within its own file's bounds.
 private struct GitSidebarFileSection<Header: View, Content: View>: View {
   @ViewBuilder let header: (Bool) -> Header
