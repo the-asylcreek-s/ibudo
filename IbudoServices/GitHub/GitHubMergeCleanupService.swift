@@ -37,6 +37,12 @@ public actor GitHubMergeCleanupService {
       let empty = (try? GitHubMergeCleanupProgress(requested: [], completed: []))!
       return GitHubMergeCleanupReport(progress: empty, steps: [])
     }
+    let root = record.localRepositoryRoot ?? bindings.localRepositoryID.root
+    if !GitHubEnvironmentScope.contains(root) {
+      return await GitHubEnvironmentScope.withRoot(root) {
+        await self.run(record)
+      }
+    }
     var currentRecord = record
     var results = progress.completed.map {
       GitHubMergeCleanupStepResult(step: $0, status: .completed)
@@ -92,7 +98,7 @@ public actor GitHubMergeCleanupService {
         }
         if let request = try? githubService.deleteRemoteHeadRequest(
           repository: head.repositoryID, fullRef: head.fullRef,
-          currentDirectory: bindings.localRepositoryID.root)
+          currentDirectory: root)
         {
           let commandResult = await runner.run(request)
           if commandResult.didStart && commandResult.succeeded {

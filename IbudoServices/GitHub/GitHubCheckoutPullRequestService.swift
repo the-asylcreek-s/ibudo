@@ -94,6 +94,11 @@ public actor GitHubCheckoutPullRequestService {
   public func checkout(
     _ authorization: GitHubCheckoutAuthorization, operationID: String
   ) async -> GitHubCheckoutResult {
+    if !GitHubEnvironmentScope.contains(authorization.context.localRepositoryID.root) {
+      return await GitHubEnvironmentScope.withRoot(authorization.context.localRepositoryID.root) {
+        await self.checkout(authorization, operationID: operationID)
+      }
+    }
     if authorization.context.workingTreeDirty {
       guard let id = authorization.confirmationID else {
         return .confirmationInvalid(.missing)

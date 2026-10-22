@@ -259,7 +259,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       [summary], for: listToken, source: .runtime)
     XCTAssertTrue(listAccepted)
     await runtime.gitHubWorkflowCoordinator.reproject(targetID: prepared.targetID)
-    runtime.gitHubWorkflowCoordinator.mergeAuthorities[summary.id] =
+    runtime.gitHubWorkflowCoordinator.mergeAuthorities[prepared.context.repositoryID, default: [:]][summary.id] =
       try GitHubPullRequestMergeAuthority(
         repositoryID: repositoryID, pullRequestNumber: summary.id.number,
         baseRefName: summary.baseRefName,

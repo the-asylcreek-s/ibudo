@@ -63,6 +63,11 @@ public struct GitHubPublishedHeadResolver: Sendable {
   public func resolve(
     localRepositoryID: GitRepositoryID, upstream: GitHubPublishedUpstream
   ) async throws -> GitHubHeadRefIdentity {
+    if !GitHubEnvironmentScope.contains(localRepositoryID.root) {
+      return try await GitHubEnvironmentScope.withRoot(localRepositoryID.root) {
+        try await self.resolve(localRepositoryID: localRepositoryID, upstream: upstream)
+      }
+    }
     let result = await gitRunner.run(
       GitCommandRequest(
         repoRoot: localRepositoryID.root,

@@ -72,8 +72,10 @@ extension GitHubProductionWorkflowCoordinator {
             guard let self, self.contextIsCurrent(context) else {
               throw GitHubServiceError.cancelled
             }
-            return try await GitHubCreateMetadataService(commandRunner: self.commandRunner)
-              .search(repository: metadata.repositoryID, field: field, query: query)
+            return try await GitHubEnvironmentScope.withRoot(invocation.authority.binding.localRepositoryID.root) {
+              try await GitHubCreateMetadataService(commandRunner: self.commandRunner)
+                .search(repository: metadata.repositoryID, field: field, query: query)
+            }
           }),
         origin: origin)
       if self.modalCoordinator.createFormValue(formID) == nil {
@@ -218,6 +220,11 @@ extension GitHubProductionWorkflowCoordinator {
     authority: GitHubWorkflowCoordinator.WorkflowAuthority,
     form: GitHubCreatePullRequestFormValue
   ) async -> GitHubCreatePullRequestFormValidation {
+    if !GitHubEnvironmentScope.contains(authority.binding.localRepositoryID.root) {
+      return await GitHubEnvironmentScope.withRoot(authority.binding.localRepositoryID.root) {
+        await self.createValidation(formID: formID, targetID: targetID, authority: authority, form: form)
+      }
+    }
     guard var session = createSessions[formID], session.targetID == targetID,
       session.authority == authority
     else { return .init(consequenceTitle: "Create PR", selectionIsValid: false) }

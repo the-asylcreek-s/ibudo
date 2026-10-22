@@ -10,7 +10,8 @@ struct GitHubCommandRunnerSwiftPMTests {
       stdout: Data(repeating: 65, count: 12), stderr: Data(repeating: 66, count: 12),
       exitCode: 0, timedOut: false))
     let runner = GitHubProcessCommandRunner(
-      processExecutor: executor, executableURL: URL(fileURLWithPath: "/opt/bin/gh"))
+      processExecutor: executor, executableURL: URL(fileURLWithPath: "/opt/bin/gh"),
+      environmentResolver: GitHubTestEnvironment())
 
     let result = await runner.run(.init(
       currentDirectory: "/repo", arguments: ["repo", "view"], timeout: 2,
@@ -34,7 +35,9 @@ struct GitHubCommandRunnerSwiftPMTests {
   func runnerPassesExplicitInputWithoutLeakingItIntoDiagnostics() async {
     let executor = RecordingGitHubProcessExecutor(.init(
       stdout: Data(), stderr: Data("private-json".utf8), exitCode: 1, timedOut: false))
-    let runner = GitHubProcessCommandRunner(processExecutor: executor)
+    let runner = GitHubProcessCommandRunner(
+      processExecutor: executor, executableURL: URL(fileURLWithPath: "/usr/bin/true"),
+      environmentResolver: GitHubTestEnvironment())
 
     let result = await runner.run(.init(
       currentDirectory: "/repo", arguments: ["pr", "create", "private-title"],
@@ -53,7 +56,8 @@ struct GitHubCommandRunnerSwiftPMTests {
       processExecutor: RecordingGitHubProcessExecutor(.init(
         stdout: Data(), stderr: Data(), exitCode: 127, timedOut: true, cancelled: true,
         didStart: false)),
-      executableURL: URL(fileURLWithPath: "/missing/gh"))
+      executableURL: URL(fileURLWithPath: "/missing/gh"),
+      environmentResolver: GitHubTestEnvironment())
 
     let result = await runner.run(.init(currentDirectory: "/repo", arguments: [], timeout: 1))
 
@@ -68,7 +72,8 @@ struct GitHubCommandRunnerSwiftPMTests {
     let runner = GitHubProcessCommandRunner(
       processExecutor: RecordingGitHubProcessExecutor(.init(
         stdout: Data(), stderr: Data(), exitCode: 127, timedOut: false, didStart: false)),
-      executableURL: URL(fileURLWithPath: "/usr/bin/true"))
+      executableURL: URL(fileURLWithPath: "/usr/bin/true"),
+      environmentResolver: GitHubTestEnvironment())
 
     let result = await runner.run(.init(currentDirectory: "/missing-directory", arguments: [], timeout: 1))
 
@@ -77,7 +82,7 @@ struct GitHubCommandRunnerSwiftPMTests {
   }
 
   @Test
-  func runnerFindsUserNixProfileExecutableOutsideMinimalGUIPath() async throws {
+  func runnerFindsExecutableThroughResolvedRepositoryPath() async throws {
     let homeDirectory = FileManager.default.temporaryDirectory
       .appendingPathComponent(UUID().uuidString, isDirectory: true)
     let executable = homeDirectory.appendingPathComponent(".nix-profile/bin/gh")
@@ -90,8 +95,8 @@ struct GitHubCommandRunnerSwiftPMTests {
     let executor = RecordingGitHubProcessExecutor(.init(
       stdout: Data(), stderr: Data(), exitCode: 0, timedOut: false))
     let runner = GitHubProcessCommandRunner(
-      processExecutor: executor, executableSearchPath: "/usr/bin:/bin:/usr/sbin:/sbin",
-      homeDirectoryURL: homeDirectory)
+      processExecutor: executor,
+      environmentResolver: GitHubTestEnvironment(values: ["PATH": executable.deletingLastPathComponent().path]))
 
     _ = await runner.run(.init(currentDirectory: "/repo", arguments: [], timeout: 1))
 

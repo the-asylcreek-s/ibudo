@@ -3,6 +3,7 @@ import IbudoCore
 
 public enum GitHubServiceError: Error, Equatable, Sendable {
   case executableMissing
+  case environmentUnavailable
   case repositoryUnresolved
   case repositoryAmbiguous
   case authenticationRequired(candidateHost: String?)
@@ -53,6 +54,11 @@ public struct GitHubService: Sendable {
   public func resolveRepository(
     at currentDirectory: String, candidateHost: String? = nil
   ) async throws -> GitHubResolvedRepository {
+    if !GitHubEnvironmentScope.contains(currentDirectory) {
+      return try await GitHubEnvironmentScope.withRoot(currentDirectory) {
+        try await self.resolveRepository(at: currentDirectory, candidateHost: candidateHost)
+      }
+    }
     guard currentDirectory.hasPrefix("/") else {
       throw GitHubServiceError.repositoryUnresolved
     }
@@ -417,6 +423,8 @@ public struct GitHubService: Sendable {
     switch result.startFailure {
     case .executableMissing:
       throw GitHubServiceError.executableMissing
+    case .environmentUnavailable:
+      throw GitHubServiceError.environmentUnavailable
     case .launchFailed:
       throw GitHubServiceError.commandFailed
     case nil:

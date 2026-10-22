@@ -37,7 +37,7 @@ final class GitHubWorkflowCoordinator {
   var terminationTask: Task<Bool, Never>?
   var accessFailures: [GitRepositoryID: GitHubFailureClass] = [:]
   var createPresentationOptions: [GitRepositoryID: [String: CreatePresentationOption]] = [:]
-  var mergeAuthorities: [GitHubPullRequestID: GitHubPullRequestMergeAuthority] = [:]
+  var mergeAuthorities: [GitRepositoryID: [GitHubPullRequestID: GitHubPullRequestMergeAuthority]] = [:]
   var branchDivergence: [WorkspaceTabID: (ahead: Int, behind: Int)] = [:]
 
   struct ActiveRead {
@@ -340,6 +340,11 @@ final class GitHubWorkflowCoordinator {
     targetID: String, target: Target, authority: WorkflowAuthority,
     summary: GitHubPullRequestSummary
   ) async -> WorkflowAuthority? {
+    if !GitHubEnvironmentScope.contains(target.localRepositoryID.root) {
+      return await GitHubEnvironmentScope.withRoot(target.localRepositoryID.root) {
+        await self.prepareMergePresentation(targetID: targetID, target: target, authority: authority, summary: summary)
+      }
+    }
     do {
       let repository = try await trackedRead {
         try await self.resolveRepository(target.localRepositoryID.root)
@@ -358,7 +363,7 @@ final class GitHubWorkflowCoordinator {
         currentAuthority.binding == authority.binding,
         currentAuthority.pullRequest == summary
       else { return nil }
-      mergeAuthorities[summary.id] = mergeAuthority
+      mergeAuthorities[target.localRepositoryID, default: [:]][summary.id] = mergeAuthority
       guard
         let presentationAuthority = validatedAuthority(
           for: "github.open_merge_pull_request_modal", target: currentTarget),
@@ -598,6 +603,11 @@ final class GitHubWorkflowCoordinator {
     guard let target = targets[targetID],
       let authority = validatedAuthority(for: "github.create_pull_request", target: target)
     else { return nil }
+    if !GitHubEnvironmentScope.contains(target.localRepositoryID.root) {
+      return await GitHubEnvironmentScope.withRoot(target.localRepositoryID.root) {
+        await self.createMutationAuthority(targetID: targetID, formID: formID)
+      }
+    }
     if case .confirmedNoCurrent(let query, _, _) = authority.createCapability {
       let currentAccepted = try? await trackedRead {
         await self.repositoryStore.refreshCurrent(binding: authority.binding, query: query)

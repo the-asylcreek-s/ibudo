@@ -155,7 +155,13 @@ enum GitHubRuntimePersistenceComposition {
     return GitHubRuntimePersistenceAssembly(
       repositoryStore: repositoryStore, operationCoordinator: operationCoordinator,
       restoration: restoration,
-      reconcileUnresolved: { await reconciliationService.reconcile($0) },
+      reconcileUnresolved: { record in
+        guard let root = record.localRepositoryRoot ?? record.cleanupBindings?.localRepositoryID.root
+        else { return nil }
+        return await GitHubEnvironmentScope.withRoot(root) {
+          await reconciliationService.reconcile(record)
+        }
+      },
       runCleanup: runCleanup)
   }
 
