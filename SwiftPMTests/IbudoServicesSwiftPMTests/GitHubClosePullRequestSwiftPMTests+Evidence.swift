@@ -6,13 +6,13 @@ import Testing
 @Suite("GitHubClosePullRequestSwiftPMTests additional evidence")
 struct GitHubClosePullRequestSwiftPMTestsAdditional {
   @Test(arguments: [
-    GitHubCommandResult.success(),
+    GitHubHTTPResult.success(),
     .failure(exitCode: 1),
     .failure(exitCode: 1, timedOut: true),
     .failure(exitCode: 1, cancelled: true),
     .failure(exitCode: -1),
   ])
-  func everyStartedOutcomeUsesOpenReadbackAsNotApplied(_ process: GitHubCommandResult)
+  func everyStartedOutcomeUsesOpenReadbackAsNotApplied(_ process: GitHubHTTPResult)
     async throws
   {
     let fixture = try GitHubMutationFixture()
@@ -24,14 +24,14 @@ struct GitHubClosePullRequestSwiftPMTestsAdditional {
   }
 
   @Test(arguments: [
-    GitHubCommandResult.success(),
+    GitHubHTTPResult.success(),
     .failure(exitCode: 1),
     .failure(exitCode: 1, timedOut: true),
     .failure(exitCode: 1, cancelled: true),
     .failure(exitCode: -1),
   ])
   func everyStartedOutcomeUsesUnavailableReadbackAsUnresolved(
-    _ process: GitHubCommandResult
+    _ process: GitHubHTTPResult
   ) async throws {
     let fixture = try GitHubMutationFixture()
     let result = await close(fixture: fixture, process: process, postflight: .unavailable)
@@ -44,16 +44,16 @@ struct GitHubClosePullRequestSwiftPMTestsAdditional {
     let fixture = try GitHubMutationFixture()
     let presentation = try fixture.presentation()
     let details = GitHubDetailOutcomeSequence([
-      .detail(try fixture.detail(checkStatus: .noChecks)),
+      .detail(try fixture.detail(checkStatus: .noChecks))
     ])
     let runner = RecordingGitHubRunner([
-      GitHubCommandResult.failure(
+      GitHubHTTPResult.failure(
         exitCode: -1, didStart: false,
-        startFailure: .executableMissing),
+        startFailure: .credentialExecutableMissing)
     ])
     let coordinator = try await coordinator()
     let service = GitHubPullRequestMutationService(
-      runner: runner, coordinator: coordinator, readPresentation: { _ in presentation },
+      executor: runner, coordinator: coordinator, readPresentation: { _ in presentation },
       readDetail: { try await details.next($0) }, readAuthority: unavailableAuthority)
     let binding = GitHubCloseConfirmationBinding(presentation: presentation)
     let token = await service.confirmClose(binding)
@@ -71,7 +71,8 @@ struct GitHubClosePullRequestSwiftPMTestsAdditional {
     let fixture = try GitHubMutationFixture()
     let presentation = try fixture.presentation()
     let summary = try fixture.summary(state: drift == "state" ? .closed : .open)
-    let changedSummary = drift == "presentation"
+    let changedSummary =
+      drift == "presentation"
       ? try GitHubPullRequestSummary(
         id: summary.id, title: "changed", state: summary.state, isDraft: summary.isDraft,
         baseRefName: summary.baseRefName, headRefName: summary.headRefName,
@@ -81,22 +82,26 @@ struct GitHubClosePullRequestSwiftPMTestsAdditional {
       : summary
     let runner = RecordingGitHubRunner([])
     let service = GitHubPullRequestMutationService(
-      runner: runner, coordinator: try await coordinator(),
+      executor: runner, coordinator: try await coordinator(),
       readPresentation: { _ in presentation },
-      readDetail: { _ in GitHubPullRequestDetail(
-        summary: changedSummary, checks: GitHubCheckSummary(counts: try GitHubCheckCounts())) },
+      readDetail: { _ in
+        GitHubPullRequestDetail(
+          summary: changedSummary, checks: GitHubCheckSummary(counts: try GitHubCheckCounts()))
+      },
       readAuthority: unavailableAuthority)
     let binding = GitHubCloseConfirmationBinding(presentation: presentation)
     let token = await service.confirmClose(binding)
 
-    #expect(await service.close(
-      binding, confirmationID: token, localRepositoryRoot: "/repo",
-      operationID: "close-drift-\(drift)").failure == .unavailable)
+    #expect(
+      await service.close(
+        binding, confirmationID: token, localRepositoryRoot: "/repo",
+        operationID: "close-drift-\(drift)"
+      ).failure == .unavailable)
     #expect(await runner.requests.isEmpty)
   }
 
   private func close(
-    fixture: GitHubMutationFixture, process: GitHubCommandResult,
+    fixture: GitHubMutationFixture, process: GitHubHTTPResult,
     postflight: GitHubDetailOutcomeSequence.Outcome
   ) async -> GitHubPullRequestMutationResult {
     let presentation = try! fixture.presentation()
@@ -104,7 +109,7 @@ struct GitHubClosePullRequestSwiftPMTestsAdditional {
       .detail(try! fixture.detail(checkStatus: .noChecks)), postflight,
     ])
     let service = GitHubPullRequestMutationService(
-      runner: RecordingGitHubRunner([process]), coordinator: try! await coordinator(),
+      executor: RecordingGitHubRunner([process]), coordinator: try! await coordinator(),
       readPresentation: { _ in presentation },
       readDetail: { try await details.next($0) }, readAuthority: unavailableAuthority)
     let binding = GitHubCloseConfirmationBinding(presentation: presentation)

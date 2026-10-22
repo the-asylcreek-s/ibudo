@@ -7,13 +7,13 @@ import Testing
 struct GitHubCreateMetadataServiceSwiftPMTests {
   @Test
   func searchesReviewersAcrossUsersAndTeams() async throws {
-    let runner = RecordingGitHubRunner([
+    let runner = ReadGitHubHTTPExecutor([
       .success(
         """
         {"data":{"viewer":{"login":"me"},"repository":{"collaborators":{"nodes":[{"login":"alice","name":"Alice"},{"login":"me","name":"Me"}]},"owner":{"__typename":"Organization","teams":{"nodes":[{"slug":"platform","name":"Platform"}]}}}}}
         """)
     ])
-    let service = GitHubCreateMetadataService(commandRunner: runner)
+    let service = GitHubCreateMetadataService(executor: runner)
     let repository = try GitHubRepositoryID(
       host: "git.example.test", nameWithOwner: "Acme/Widgets")
 
@@ -27,10 +27,9 @@ struct GitHubCreateMetadataServiceSwiftPMTests {
           value: "acme/platform", displayName: "Platform (acme/platform)"),
       ])
     let request = await runner.requests.first
-    #expect(
-      request?.arguments
-        == ["api", "graphql", "--hostname", "git.example.test", "--input", "-"])
-    let input = try #require(request?.standardInput)
+    #expect(request?.host == "git.example.test")
+    #expect(request?.path == "graphql")
+    let input = try #require(request?.body)
     let object = try #require(
       JSONSerialization.jsonObject(with: input) as? [String: Any])
     let variables = try #require(object["variables"] as? [String: String])
@@ -39,13 +38,13 @@ struct GitHubCreateMetadataServiceSwiftPMTests {
 
   @Test
   func searchesAssignableActorsAcrossActorTypes() async throws {
-    let runner = RecordingGitHubRunner([
+    let runner = ReadGitHubHTTPExecutor([
       .success(
         """
         {"data":{"repository":{"suggestedActors":{"nodes":[{"__typename":"User","login":"alice","name":"Alice"},{"__typename":"Bot","login":"copilot-swe-agent","name":""},{"__typename":"Mannequin","login":"legacy-user"}]}}}}
         """)
     ])
-    let service = GitHubCreateMetadataService(commandRunner: runner)
+    let service = GitHubCreateMetadataService(executor: runner)
     let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "acme/widgets")
 
     let options = try await service.search(
@@ -59,7 +58,7 @@ struct GitHubCreateMetadataServiceSwiftPMTests {
         GitHubCreateMetadataOption(value: "legacy-user", displayName: "legacy-user"),
       ])
     let request = await runner.requests.first
-    let input = try #require(request?.standardInput)
+    let input = try #require(request?.body)
     let object = try #require(
       JSONSerialization.jsonObject(with: input) as? [String: Any])
     let graphQL = try #require(object["query"] as? String)
@@ -68,13 +67,13 @@ struct GitHubCreateMetadataServiceSwiftPMTests {
 
   @Test
   func searchesRepositoryLabels() async throws {
-    let runner = RecordingGitHubRunner([
+    let runner = ReadGitHubHTTPExecutor([
       .success(
         """
         {"data":{"repository":{"labels":{"nodes":[{"name":"enhancement"},{"name":"help wanted"}]}}}}
         """)
     ])
-    let service = GitHubCreateMetadataService(commandRunner: runner)
+    let service = GitHubCreateMetadataService(executor: runner)
     let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "acme/widgets")
 
     let options = try await service.search(

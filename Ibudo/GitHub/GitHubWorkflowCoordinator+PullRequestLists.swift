@@ -8,8 +8,8 @@ extension GitHubWorkflowCoordinator {
     guard let target = targets[targetID] else {
       return .unavailable(GitHubActionHandlers.missingTarget())
     }
-    if !GitHubEnvironmentScope.contains(target.localRepositoryID.root) {
-      return await GitHubEnvironmentScope.withRoot(target.localRepositoryID.root) {
+    if !GitHubEnvironmentScope.contains(target.localRepositoryID) {
+      return await GitHubEnvironmentScope.withRepository(target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)) {
         await self.refresh(targetID: targetID)
       }
     }
@@ -154,7 +154,7 @@ extension GitHubWorkflowCoordinator {
   ) {
     Task { @MainActor [weak self] in
       guard let self else { return }
-      await GitHubEnvironmentScope.withRoot(binding.localRepositoryID.root) {
+      await GitHubEnvironmentScope.withRepository(binding.localRepositoryID, backend: await self.backendProvider(binding.localRepositoryID), fresh: true) {
         let refreshToken: GitHubRepositoryReadToken
         if let token {
           refreshToken = token
@@ -190,7 +190,7 @@ extension GitHubWorkflowCoordinator {
   ) {
     Task { @MainActor [weak self] in
       guard let self else { return }
-      await GitHubEnvironmentScope.withRoot(binding.localRepositoryID.root) {
+      await GitHubEnvironmentScope.withRepository(binding.localRepositoryID, backend: await self.backendProvider(binding.localRepositoryID), fresh: true) {
         _ = try? await self.trackedRead {
           await self.repositoryStore.refreshOpenChecks(
             binding: binding, selection: selection)
@@ -219,8 +219,8 @@ extension GitHubWorkflowCoordinator {
   func preparePullRequestListTarget(
     targetID: String, target: Target
   ) async throws -> (Target, GitHubRepositoryBinding) {
-    if !GitHubEnvironmentScope.contains(target.localRepositoryID.root) {
-      return try await GitHubEnvironmentScope.withRoot(target.localRepositoryID.root) {
+    if !GitHubEnvironmentScope.contains(target.localRepositoryID) {
+      return try await GitHubEnvironmentScope.withRepository(target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)) {
         try await self.preparePullRequestListTarget(targetID: targetID, target: target)
       }
     }
@@ -271,8 +271,8 @@ extension GitHubWorkflowCoordinator {
   func refreshCurrentAuthority(
     targetID: String, target: Target, binding: GitHubRepositoryBinding
   ) async -> Target? {
-    if !GitHubEnvironmentScope.contains(target.localRepositoryID.root) {
-      return await GitHubEnvironmentScope.withRoot(target.localRepositoryID.root) {
+    if !GitHubEnvironmentScope.contains(target.localRepositoryID) {
+      return await GitHubEnvironmentScope.withRepository(target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)) {
         await self.refreshCurrentAuthority(targetID: targetID, target: target, binding: binding)
       }
     }

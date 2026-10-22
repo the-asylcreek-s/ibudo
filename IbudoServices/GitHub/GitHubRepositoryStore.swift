@@ -362,8 +362,8 @@ public actor GitHubRepositoryStore {
   public func sync(
     binding: GitHubRepositoryBinding, currentQuery: GitHubCurrentBranchQueryIdentity
   ) async -> Bool {
-    if !GitHubEnvironmentScope.contains(binding.localRepositoryID.root) {
-      return await GitHubEnvironmentScope.withRoot(binding.localRepositoryID.root) {
+    if !GitHubEnvironmentScope.contains(binding.localRepositoryID) {
+      return await GitHubEnvironmentScope.withRepository(binding.localRepositoryID) {
         await self.sync(binding: binding, currentQuery: currentQuery)
       }
     }
@@ -402,8 +402,8 @@ public actor GitHubRepositoryStore {
   public func syncCurrentAndList(
     binding: GitHubRepositoryBinding, currentQuery: GitHubCurrentBranchQueryIdentity
   ) async -> Bool {
-    if !GitHubEnvironmentScope.contains(binding.localRepositoryID.root) {
-      return await GitHubEnvironmentScope.withRoot(binding.localRepositoryID.root) {
+    if !GitHubEnvironmentScope.contains(binding.localRepositoryID) {
+      return await GitHubEnvironmentScope.withRepository(binding.localRepositoryID) {
         await self.syncCurrentAndList(binding: binding, currentQuery: currentQuery)
       }
     }
@@ -466,8 +466,8 @@ public actor GitHubRepositoryStore {
     binding: GitHubRepositoryBinding, token: GitHubRepositoryReadToken,
     forceRuntime: Bool = false, projectCache: Bool = true
   ) async -> Bool {
-    if !GitHubEnvironmentScope.contains(binding.localRepositoryID.root) {
-      return await GitHubEnvironmentScope.withRoot(binding.localRepositoryID.root) {
+    if !GitHubEnvironmentScope.contains(binding.localRepositoryID) {
+      return await GitHubEnvironmentScope.withRepository(binding.localRepositoryID) {
         await self.acquireMetadata(binding: binding, token: token, forceRuntime: forceRuntime, projectCache: projectCache)
       }
     }
@@ -528,8 +528,8 @@ public actor GitHubRepositoryStore {
     token: GitHubRepositoryReadToken, forceRuntime: Bool = false,
     projectCache: Bool = true
   ) async -> Bool {
-    if !GitHubEnvironmentScope.contains(binding.localRepositoryID.root) {
-      return await GitHubEnvironmentScope.withRoot(binding.localRepositoryID.root) {
+    if !GitHubEnvironmentScope.contains(binding.localRepositoryID) {
+      return await GitHubEnvironmentScope.withRepository(binding.localRepositoryID) {
         await self.acquireCurrent(binding: binding, query: query, token: token, forceRuntime: forceRuntime, projectCache: projectCache)
       }
     }
@@ -657,8 +657,8 @@ public actor GitHubRepositoryStore {
     token: GitHubRepositoryReadToken, forceRuntime: Bool = false,
     projectCache: Bool = true
   ) async -> Bool {
-    if !GitHubEnvironmentScope.contains(binding.localRepositoryID.root) {
-      return await GitHubEnvironmentScope.withRoot(binding.localRepositoryID.root) {
+    if !GitHubEnvironmentScope.contains(binding.localRepositoryID) {
+      return await GitHubEnvironmentScope.withRepository(binding.localRepositoryID) {
         await self.acquireList(binding: binding, query: query, token: token, forceRuntime: forceRuntime, projectCache: projectCache)
       }
     }
@@ -836,6 +836,7 @@ public actor GitHubRepositoryStore {
   private func failureClass(_ error: Error) -> GitHubFailureClass {
     guard let error = error as? GitHubServiceError else { return .malformedOutput }
     switch error {
+    case .unsupportedNetworkConfiguration: return .unsupportedNetworkConfiguration
     case .environmentUnavailable: return .environmentUnavailable
     case .executableMissing: return .executableMissing
     case .repositoryUnresolved: return .repositoryUnresolved
@@ -920,8 +921,8 @@ public actor GitHubRepositoryStore {
   private func acquireChecks(
     binding: GitHubRepositoryBinding, ids: [GitHubPullRequestID]
   ) async -> Bool {
-    if !GitHubEnvironmentScope.contains(binding.localRepositoryID.root) {
-      return await GitHubEnvironmentScope.withRoot(binding.localRepositoryID.root) {
+    if !GitHubEnvironmentScope.contains(binding.localRepositoryID) {
+      return await GitHubEnvironmentScope.withRepository(binding.localRepositoryID) {
         await self.acquireChecks(binding: binding, ids: ids)
       }
     }

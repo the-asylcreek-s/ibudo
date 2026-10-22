@@ -50,6 +50,7 @@ public actor SSHRemoteCapabilityStore {
     )] = [:]
   internal var gitStart: Task<SSHRemoteGitTransport, Error>?
   internal var gitChannelRevision: UInt64 = 0
+  internal var githubContexts: [String: (repository: String, root: String, revision: UInt64)] = [:]
   private let primary: SSHRemoteCapabilityProtocolTransport
   internal let filesystem: SSHRemoteCapabilityProtocolTransport
   private let snapshotHandler: @Sendable (SSHRemoteCapabilitySnapshot) -> Void

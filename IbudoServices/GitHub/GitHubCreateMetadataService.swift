@@ -2,14 +2,14 @@ import Foundation
 import IbudoCore
 
 public struct GitHubCreateMetadataService: Sendable {
-  private let commandRunner: GitHubCommandRunning
+  private let executor: any GitHubHTTPExecuting
   private let timeout: TimeInterval
 
   public init(
-    commandRunner: GitHubCommandRunning = GitHubProcessCommandRunner(),
+    executor: any GitHubHTTPExecuting = GitHubRoutingHTTPExecutor(),
     timeout: TimeInterval = 15
   ) {
-    self.commandRunner = commandRunner
+    self.executor = executor
     self.timeout = timeout
   }
 
@@ -20,41 +20,27 @@ public struct GitHubCreateMetadataService: Sendable {
     guard parts.count == 2 else { throw GitHubServiceError.repositoryUnresolved }
     let input = try requestInput(
       graphQL: graphQL(for: field), owner: parts[0], name: parts[1], query: query)
-    let result = await commandRunner.run(
-      GitHubCommandRequest(
-        currentDirectory: "/",
-        arguments: ["api", "graphql", "--hostname", repository.host, "--input", "-"],
-        standardInput: input, timeout: timeout))
-    try validate(result)
+    let body = try await executor.execute(
+      GitHubHTTPRequest(
+        host: repository.host, path: "graphql", method: .post,
+        body: input, timeout: timeout)
+    ).requireBody(host: repository.host)
+    _ = try GitHubService(executor: executor).graphQLData(body)
 
     do {
       switch field {
       case .reviewer:
-        return try reviewerOptions(from: result.stdout, owner: parts[0])
+        return try reviewerOptions(from: body, owner: parts[0])
       case .assignee:
-        return try actorOptions(from: result.stdout)
+        return try actorOptions(from: body)
       case .label:
-        return try labelOptions(from: result.stdout)
+        return try labelOptions(from: body)
       }
     } catch let error as GitHubServiceError {
       throw error
     } catch {
       throw GitHubServiceError.malformedOutput
     }
-  }
-
-  private func validate(_ result: GitHubCommandResult) throws {
-    guard result.didStart else {
-      if result.startFailure == .environmentUnavailable { throw GitHubServiceError.environmentUnavailable }
-      if result.startFailure == .executableMissing { throw GitHubServiceError.executableMissing }
-      throw GitHubServiceError.commandFailed
-    }
-    if result.cancelled { throw GitHubServiceError.cancelled }
-    if result.timedOut { throw GitHubServiceError.timeout }
-    if result.stdoutTruncated || result.stderrTruncated {
-      throw GitHubServiceError.malformedOutput
-    }
-    guard result.exitCode == 0 else { throw GitHubServiceError.commandFailed }
   }
 
   private func requestInput(

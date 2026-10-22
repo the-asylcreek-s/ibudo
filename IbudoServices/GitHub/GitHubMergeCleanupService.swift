@@ -9,20 +9,18 @@ public actor GitHubMergeCleanupService {
       GitHubDurableUnresolvedMutation, GitHubDurableUnresolvedMutation
     ) async -> Bool
 
-  private let runner: GitHubCommandRunning
   private let githubService: GitHubService
   private let localAdapter: GitHubMergeCleanupLocalAdapting
   private let liveRemoteHead: LiveRemoteHead
   private let persistProgress: PersistProgress
 
   public init(
-    runner: GitHubCommandRunning, localAdapter: GitHubMergeCleanupLocalAdapting,
+    executor: any GitHubHTTPExecuting, localAdapter: GitHubMergeCleanupLocalAdapting,
     liveRemoteHead: @escaping LiveRemoteHead,
     persistProgress: @escaping PersistProgress = { _, _ in true },
     timeout: TimeInterval = 30
   ) {
-    self.runner = runner
-    self.githubService = GitHubService(commandRunner: runner, timeout: timeout)
+    self.githubService = GitHubService(executor: executor, timeout: timeout)
     self.localAdapter = localAdapter
     self.liveRemoteHead = liveRemoteHead
     self.persistProgress = persistProgress
@@ -37,9 +35,9 @@ public actor GitHubMergeCleanupService {
       let empty = (try? GitHubMergeCleanupProgress(requested: [], completed: []))!
       return GitHubMergeCleanupReport(progress: empty, steps: [])
     }
-    let root = record.localRepositoryRoot ?? bindings.localRepositoryID.root
-    if !GitHubEnvironmentScope.contains(root) {
-      return await GitHubEnvironmentScope.withRoot(root) {
+    let repositoryID = record.workingRepositoryID ?? bindings.localRepositoryID
+    if !GitHubEnvironmentScope.contains(repositoryID) {
+      return await GitHubEnvironmentScope.withRepository(repositoryID) {
         await self.run(record)
       }
     }
@@ -52,10 +50,13 @@ public actor GitHubMergeCleanupService {
       switch step {
       case .switchBranch:
         if let target = bindings.switchTarget {
-          result = await localAdapter.switchBranch(
-            repositoryID: bindings.localRepositoryID, target: target,
-            remote: bindings.switchRemote,
-            operationID: "\(record.operationID)-cleanup-switch")
+          let fetchRepository = bindings.switchRemote?.repositoryID ?? record.repositoryID
+          result = await GitHubEnvironmentScope.$allowedFetchRepositories.withValue([fetchRepository]) {
+            await localAdapter.switchBranch(
+              repositoryID: bindings.localRepositoryID, target: target,
+              remote: bindings.switchRemote,
+              operationID: "\(record.operationID)-cleanup-switch")
+          }
         } else {
           result = Self.failed(
             step, code: "github_cleanup_switch_target_missing",
@@ -96,22 +97,14 @@ public actor GitHubMergeCleanupService {
           results.append(result)
           continue
         }
-        if let request = try? githubService.deleteRemoteHeadRequest(
-          repository: head.repositoryID, fullRef: head.fullRef,
-          currentDirectory: root)
-        {
-          let commandResult = await runner.run(request)
-          if commandResult.didStart && commandResult.succeeded {
-            result = GitHubMergeCleanupStepResult(step: step, status: .completed)
-          } else {
-            result = Self.failed(
-              step, code: "github_cleanup_remote_delete_failed",
-              message: "GitHub did not delete the remote branch.")
-          }
+        let response = await githubService.deleteRemoteHead(
+          repository: head.repositoryID, fullRef: head.fullRef)
+        if response.succeeded {
+          result = GitHubMergeCleanupStepResult(step: step, status: .completed)
         } else {
           result = Self.failed(
-            step, code: "github_cleanup_remote_request_invalid",
-            message: "The remote delete request could not be created.")
+            step, code: "github_cleanup_remote_delete_failed",
+            message: "Remote branch deletion was not confirmed. Refresh before retrying.")
         }
       }
       results.append(result)

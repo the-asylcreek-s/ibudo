@@ -5,6 +5,7 @@ public enum GitPanelPullRequestAccess: Equatable, Sendable {
   case notLoaded
   case loading
   case ready
+  case unsupportedNetworkConfiguration
   case environmentUnavailable
   case executableMissing
   case repositoryUnresolved
@@ -375,6 +376,7 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
     case .notLoaded: "Sync to load pull requests."
     case .loading: "Loading pull requests…"
     case .ready: nil
+    case .unsupportedNetworkConfiguration: "Repository proxy or certificate settings are not supported by the GitHub connection."
     case .environmentUnavailable: "Repository environment could not be loaded. Sync to retry."
     case .executableMissing: "GitHub CLI was not found in the repository environment."
     case .repositoryUnresolved: "GitHub repository could not be resolved."

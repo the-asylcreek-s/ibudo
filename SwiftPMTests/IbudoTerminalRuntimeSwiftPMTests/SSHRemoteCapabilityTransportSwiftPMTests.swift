@@ -95,7 +95,7 @@ import Testing
     let manifest = try SSHRemoteHelperManifest.decode(
       Data(
         """
-        {"format":1,"appVersion":"1.0","helperVersion":"0.2.0","protocolVersion":1,"artifacts":[{"platform":"linux-amd64","path":"bin/ibudo-remote/linux-amd64/ibudo-remote","size":1,"sha256":"\(fixture.digest)","executable":true,"capabilities":["control","filesystem.transport","remote_tool.ingress"]}]}
+        {"format":1,"appVersion":"1.0","helperVersion":"0.3.0","protocolVersion":1,"artifacts":[{"platform":"linux-amd64","path":"bin/ibudo-remote/linux-amd64/ibudo-remote","size":1,"sha256":"\(fixture.digest)","executable":true,"capabilities":["control","filesystem.transport","remote_tool.ingress"]}]}
         """.utf8
       ))
     let selection = try #require(manifest.select(platform: .linuxAMD64))
@@ -542,7 +542,7 @@ struct TransportFixture: Sendable {
     let manifest = try! SSHRemoteHelperManifest.decode(
       Data(
         """
-        {"format":1,"appVersion":"1.0","helperVersion":"0.2.0","protocolVersion":1,"artifacts":[{"platform":"linux-amd64","path":"bin/ibudo-remote/linux-amd64/ibudo-remote","size":1,"sha256":"\(digest)","executable":true,"capabilities":["control","filesystem.transport","remote_tool.ingress"]}]}
+        {"format":1,"appVersion":"1.0","helperVersion":"0.3.0","protocolVersion":1,"artifacts":[{"platform":"linux-amd64","path":"bin/ibudo-remote/linux-amd64/ibudo-remote","size":1,"sha256":"\(digest)","executable":true,"capabilities":["control","filesystem.transport","remote_tool.ingress"]}]}
         """.utf8
       ))
     let selection = manifest.select(platform: .linuxAMD64)!
@@ -645,7 +645,7 @@ actor ScriptedTransportIO: SSHRemoteHelperStreamingHandle {
       role == .primary ? [.control, .remoteToolIngress] : [.filesystemTransport]
     var server = RemoteCapabilityServerHello(
       helperName: "ibudo-remote",
-      helperVersion: "0.2.0",
+      helperVersion: "0.3.0",
       negotiatedProtocolVersion: 1,
       platform: .linuxAMD64,
       buildDigest: fixture.digest,
@@ -686,7 +686,7 @@ actor ScriptedTransportIO: SSHRemoteHelperStreamingHandle {
       role == .primary ? [.control, .remoteToolIngress] : [.filesystemTransport]
     let server = RemoteCapabilityServerHello(
       helperName: "ibudo-remote",
-      helperVersion: "0.2.0",
+      helperVersion: "0.3.0",
       negotiatedProtocolVersion: 1,
       platform: .linuxAMD64,
       buildDigest: fixture.digest,
@@ -894,7 +894,7 @@ actor ScriptedTransportIO: SSHRemoteHelperStreamingHandle {
       role == .primary ? [.control, .remoteToolIngress] : [.filesystemTransport]
     var server = RemoteCapabilityServerHello(
       helperName: "ibudo-remote",
-      helperVersion: "0.2.0",
+      helperVersion: "0.3.0",
       negotiatedProtocolVersion: 1,
       platform: .linuxAMD64,
       buildDigest: digest,

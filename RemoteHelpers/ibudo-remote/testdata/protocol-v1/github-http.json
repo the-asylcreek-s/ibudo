@@ -1,0 +1,1 @@
+{"method":"github.http","repository":"binding","root":"/project","context":"opaque","correlationID":"request","host":"github.com","path":"graphql","httpMethod":"POST","semantics":"read","inputBytes":2,"timeoutMS":15000,"responseLimit":1048576}

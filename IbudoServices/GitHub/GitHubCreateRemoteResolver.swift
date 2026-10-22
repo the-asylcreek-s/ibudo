@@ -6,7 +6,7 @@ public struct GitHubCreateRemoteResolver: Sendable {
   private let timeout: TimeInterval
 
   public init(
-    runner: GitCommandRunning = GitProcessCommandRunner(), timeout: TimeInterval = 5
+    runner: GitCommandRunning = GitHubRoutingGitRunner(), timeout: TimeInterval = 5
   ) {
     self.runner = runner
     self.timeout = timeout
@@ -43,7 +43,7 @@ public struct GitHubCreateRemoteResolver: Sendable {
       guard
         let url = try? await output(
           ["remote", "get-url", "--", name], repositoryID: localRepositoryID),
-        let repositoryID = try? GitHubPublishedHeadResolver.repositoryID(url),
+        let repositoryID = try? await GitHubRemoteURLResolver().resolve(url, root: localRepositoryID.root),
         repositoryID.host == host
       else { continue }
       repositories[name] = repositoryID
@@ -83,7 +83,7 @@ public struct GitHubCreateRemoteResolver: Sendable {
   ) async -> GitCommandResult {
     await runner.run(
       GitCommandRequest(
-        repoRoot: repositoryID.root, arguments: arguments, timeout: timeout,
+        repoRoot: repositoryID.root, repositoryID: repositoryID, arguments: arguments, timeout: timeout,
         requestID: GitRequestID(UUID().uuidString), stdoutLimit: 16_384,
         stderrLimit: 4_096))
   }

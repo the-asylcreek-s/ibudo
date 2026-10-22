@@ -10,7 +10,7 @@ struct GitHubCheckoutPullRequestSwiftPMTestsAdditional {
     let fixture = try GitHubMutationFixture()
     let context = try checkoutContext(fixture: fixture, root: "/repo", dirty: true)
     let gate = GitHubAsyncGate()
-    let runner = RecordingGitHubRunner([.success()])
+    let runner = RecordingNativeCheckoutRunner([.success()])
     let service = try await checkoutService(
       runner: runner, queue: GitOperationQueue(beforeStartGateOpen: { await gate.wait() }),
       context: context)
@@ -24,7 +24,7 @@ struct GitHubCheckoutPullRequestSwiftPMTestsAdditional {
     #expect(await runner.requests.isEmpty)
     await gate.open()
     #expect(await first.value == .succeeded)
-    #expect(await runner.requests.count == 1)
+    #expect(await runner.requests.filter { $0.arguments.first == "checkout" }.count == 1)
   }
 
   @Test
@@ -73,7 +73,7 @@ struct GitHubCheckoutPullRequestSwiftPMTestsAdditional {
     let captured = try checkoutContext(fixture: fixture, root: "/repo", dirty: false)
     let box = GitHubCheckoutContextBox(captured)
     let gate = GitHubAsyncGate()
-    let runner = RecordingGitHubRunner([])
+    let runner = RecordingNativeCheckoutRunner([])
     let service = try await checkoutService(
       runner: runner, queue: GitOperationQueue(beforeStartGateOpen: { await gate.wait() }),
       context: captured, observe: { await box.read() })
@@ -113,7 +113,7 @@ struct GitHubCheckoutPullRequestSwiftPMTestsAdditional {
     let fixture = try GitHubMutationFixture()
     let captured = try checkoutContext(fixture: fixture, root: "/repo", dirty: false)
     let gate = GitHubAsyncGate()
-    let runner = RecordingGitHubRunner([])
+    let runner = RecordingNativeCheckoutRunner([])
     let coordinator = GitHubOperationCoordinator(
       loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
     try await coordinator.restoreUnresolved()
@@ -122,7 +122,8 @@ struct GitHubCheckoutPullRequestSwiftPMTestsAdditional {
       observe: {
         await gate.wait()
         return captured
-      }, refreshLocal: { _ in }, refreshCurrentPullRequest: {})
+      }, refreshLocal: { _ in }, refreshCurrentPullRequest: {},
+      environmentResolver: GitHubTestEnvironment())
     let authorization = try await service.prepare(captured)
     let checkout = Task {
       await service.checkout(authorization, operationID: "ownership-race")
@@ -146,7 +147,7 @@ struct GitHubCheckoutPullRequestSwiftPMTestsAdditional {
   func localCollisionIsPassedThroughAndEveryStartedFailureRefreshesLocalDomains() async throws {
     let fixture = try GitHubMutationFixture()
     let context = try checkoutContext(fixture: fixture, root: "/repo", dirty: false)
-    let runner = RecordingGitHubRunner([
+    let runner = RecordingNativeCheckoutRunner([
       .failure(exitCode: 1, stderr: "a branch named feature already exists")
     ])
     let refresh = CheckoutRefreshRecorder()
@@ -159,6 +160,22 @@ struct GitHubCheckoutPullRequestSwiftPMTestsAdditional {
     #expect(await refresh.domains == [[.branch, .status, .history]])
   }
 
+  @Test(arguments: ["fetched", "collision"])
+  func mismatchedFetchedOrExistingHeadNeverChecksOut(_ mismatch: String) async throws {
+    let fixture = try GitHubMutationFixture()
+    let context = try checkoutContext(fixture: fixture, root: "/repo", dirty: false)
+    let wrong = String(repeating: "f", count: 40)
+    let runner = RecordingNativeCheckoutRunner(
+      [.success()],
+      fetchedOID: mismatch == "fetched" ? wrong : fixture.headOID.rawValue,
+      existingOID: mismatch == "collision" ? wrong : nil)
+    let service = try await checkoutService(runner: runner, context: context)
+    let authorization = try await service.prepare(context)
+    #expect(await service.checkout(authorization, operationID: mismatch) == .commandFailed)
+    #expect(await runner.requests.contains { $0.arguments.first == "checkout" } == false)
+    #expect(await runner.requests.allSatisfy { $0.environmentSnapshot?["HOME"] == "/test-home" })
+  }
+
   private func checkoutContext(
     fixture: GitHubMutationFixture, root: String, dirty: Bool
   ) throws -> GitHubCheckoutLiveContext {
@@ -169,7 +186,7 @@ struct GitHubCheckoutPullRequestSwiftPMTestsAdditional {
   }
 
   private func checkoutService(
-    runner: any GitHubCommandRunning, queue: GitOperationQueue = GitOperationQueue(),
+    runner: any GitCommandRunning, queue: GitOperationQueue = GitOperationQueue(),
     context: GitHubCheckoutLiveContext,
     observe: (@Sendable () async throws -> GitHubCheckoutLiveContext)? = nil,
     refresh: @escaping @Sendable (Set<GitOperationRefreshDomain>) async -> Void = { _ in }
@@ -180,7 +197,7 @@ struct GitHubCheckoutPullRequestSwiftPMTestsAdditional {
     return GitHubCheckoutPullRequestService(
       runner: runner, queue: queue, coordinator: coordinator,
       observe: observe ?? { context }, refreshLocal: refresh,
-      refreshCurrentPullRequest: {})
+      refreshCurrentPullRequest: {}, environmentResolver: GitHubTestEnvironment())
   }
 }
 

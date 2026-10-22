@@ -61,7 +61,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     }
   }
 
-  func testRemoteContextRejectsEveryGitHubActionBeforeRuntimeDispatch() throws {
+  func testRemoteContextWithoutCapabilityRejectsEveryGitHubActionBeforeRuntimeDispatch() throws {
     let remotePane = PaneActionContext(
       id: "ssh-pane", index: 0, kind: .sshTerminal, title: "SSH",
       remoteCWD: "/private/repo")
@@ -70,7 +70,9 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
       lastTerminalLikePane: TerminalLikeActionContext(
         id: remotePane.id, sourcePaneIndex: 0, remoteCWD: "/private/repo"))
     let registry = try ActionRegistry.builtIns(
-      gitHubActions: GitHubActionHandlers(availability: { _, _ in .available }))
+      gitHubActions: GitHubActionHandlers(availability: { _, _ in
+        .unavailable(GitHubActionHandlers.remoteUnavailable())
+      }))
 
     for descriptor in registry.allDescriptors().filter({ $0.id.rawValue.hasPrefix("github.") }) {
       let request = ActionRequest(
@@ -112,7 +114,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
       gitFocusedRepoResolver: { path, _ in
         .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
       },
-      githubCommandRunner: runner,
+      githubHTTPExecutor: runner,
       githubWorkflowExecutorFactory: { _, _ in probe })
     await runtime.reconcileGitFocusedRepoRuntime()
     let focusedContext = try resolvedContext(in: runtime)

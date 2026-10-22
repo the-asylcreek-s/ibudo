@@ -3,113 +3,61 @@ import IbudoServices
 import Testing
 
 struct GitHubTestEnvironment: RepositoryEnvironmentResolving {
-  var values: [String: String] = ["PATH": "/usr/bin:/bin", "HOME": "/test-home"]
+  var values: [String: String] = ["PATH": "/usr/bin:/bin", "HOME": "/test-home", "GH_TOKEN": "fixture-token"]
   func resolve(root: String) async throws -> [String: String] { values }
 }
 
 @Suite("GitHubEnvironmentScopeSwiftPMTests")
 struct GitHubEnvironmentScopeSwiftPMTests {
-  @Test func snapshotIsSharedWithinWorkflowAndFreshOnNextWorkflow() async throws {
-    let resolver = CountingRepositoryEnvironment()
-    let executor = RecordingGitHubProcessExecutor(.init(
-      stdout: Data(), stderr: Data(), exitCode: 0, timedOut: false))
-    let runner = GitHubProcessCommandRunner(
-      processExecutor: executor, executableURL: URL(fileURLWithPath: "/usr/bin/true"),
-      environmentResolver: resolver)
-    let request = GitHubCommandRequest(currentDirectory: "/", arguments: ["api"], timeout: 1)
-    await GitHubEnvironmentScope.withRoot("/repo-a") {
-      async let first = runner.run(request)
-      async let second = runner.run(request)
-      _ = await (first, second)
+  @Test func snapshotSharesEnvironmentAndCredentialThenRefreshesNextWorkflow() async throws {
+    let environment = CountingRepositoryEnvironment()
+    let credentials = CountingGitHubCredentials()
+    for _ in 0..<2 {
+      try await GitHubEnvironmentScope.withRoot("/repo-a") {
+        let scope = try #require(GitHubEnvironmentScope.current)
+        async let one = scope.environment(using: environment)
+        async let two = scope.environment(using: environment)
+        let (first, second) = try await (one, two)
+        #expect(first == second)
+        async let tokenA = scope.token(host: "github.com", environment: first, using: credentials)
+        async let tokenB = scope.token(host: "github.com", environment: second, using: credentials)
+        #expect(try await tokenA == tokenB)
+      }
     }
-    #expect(await resolver.calls == ["/repo-a"])
-    await GitHubEnvironmentScope.withRoot("/repo-a") { _ = await runner.run(request) }
-    #expect(await resolver.calls == ["/repo-a", "/repo-a"])
-    #expect(await executor.invocations.map(\.currentDirectoryURL?.path) == ["/repo-a", "/repo-a", "/repo-a"])
+    #expect(await environment.calls == ["/repo-a", "/repo-a"])
+    #expect(await credentials.roots == ["/repo-a", "/repo-a"])
   }
 
-  @Test func simultaneousRepositoriesNeverShareCredentials() async {
-    let resolver = CountingRepositoryEnvironment()
-    let executor = RecordingGitHubProcessExecutor(.init(
-      stdout: Data(), stderr: Data(), exitCode: 0, timedOut: false))
-    let runner = GitHubProcessCommandRunner(
-      processExecutor: executor, executableURL: URL(fileURLWithPath: "/usr/bin/true"),
-      environmentResolver: resolver)
-    await withTaskGroup(of: Void.self) { group in
+  @Test func simultaneousRootsKeepCredentialSnapshotsSeparate() async throws {
+    let environment = CountingRepositoryEnvironment()
+    let credentials = CountingGitHubCredentials()
+    try await withThrowingTaskGroup(of: Void.self) { group in
       for root in ["/repo-a", "/repo-b"] {
         group.addTask {
-          await GitHubEnvironmentScope.withRoot(root) {
-            _ = await runner.run(.init(currentDirectory: "/", arguments: [], timeout: 1))
+          try await GitHubEnvironmentScope.withRoot(root) {
+            let scope = try #require(GitHubEnvironmentScope.current)
+            let values = try await scope.environment(using: environment)
+            #expect(
+              try await scope.token(host: "github.com", environment: values, using: credentials)
+                == root)
           }
         }
       }
+      try await group.waitForAll()
     }
-    let invocations = await executor.invocations
-    #expect(invocations.count == 2)
-    for invocation in invocations {
-      #expect(invocation.environment["GH_TOKEN"] == invocation.currentDirectoryURL?.path)
-    }
+    #expect(Set(await credentials.roots) == ["/repo-a", "/repo-b"])
   }
 
-  @Test func storedLoginConfigurationSurvivesWithoutTokenAndDebugIsDisabled() async {
-    let executor = RecordingGitHubProcessExecutor(.init(
-      stdout: Data(), stderr: Data(), exitCode: 0, timedOut: false))
-    let runner = GitHubProcessCommandRunner(
-      processExecutor: executor, executableURL: URL(fileURLWithPath: "/usr/bin/true"),
-      environmentResolver: GitHubTestEnvironment(values: [
-        "HOME": "/custom-home", "GH_CONFIG_DIR": "/custom-gh", "XDG_CONFIG_HOME": "/custom-xdg",
-        "PATH": "/usr/bin:/bin", "GH_DEBUG": "api", "GH_REPO": "wrong/repo",
-      ]))
-    _ = await runner.run(.init(currentDirectory: "/repo", arguments: [], timeout: 1))
-    let environment = await executor.invocations.first?.environment
-    #expect(environment?["HOME"] == "/custom-home")
-    #expect(environment?["GH_CONFIG_DIR"] == "/custom-gh")
-    #expect(environment?["XDG_CONFIG_HOME"] == "/custom-xdg")
-    #expect(environment?["GH_TOKEN"] == nil)
-    #expect(environment?["GITHUB_TOKEN"] == nil)
-    #expect(environment?["GH_DEBUG"] == nil)
-    #expect(environment?["GH_REPO"] == nil)
-  }
-
-  @Test func rootlessOrFailedEnvironmentNeverStartsGitHub() async {
-    let executor = RecordingGitHubProcessExecutor(.init(
-      stdout: Data(), stderr: Data(), exitCode: 0, timedOut: false))
-    let runner = GitHubProcessCommandRunner(
-      processExecutor: executor, executableURL: URL(fileURLWithPath: "/usr/bin/true"),
-      environmentResolver: FailingRepositoryEnvironment())
-    for root in ["/", "/repo"] {
-      let result = await runner.run(.init(currentDirectory: root, arguments: [], timeout: 1))
-      #expect(!result.didStart)
-      #expect(result.startFailure == .environmentUnavailable)
-      #expect(result.stderr.isEmpty)
-    }
-    #expect(await executor.invocations.isEmpty)
-  }
-
-  @Test func missingExecutableDoesNotUseFixedFallbackPaths() async {
-    let executor = RecordingGitHubProcessExecutor(.init(
-      stdout: Data(), stderr: Data(), exitCode: 0, timedOut: false))
-    let runner = GitHubProcessCommandRunner(
-      processExecutor: executor,
-      environmentResolver: GitHubTestEnvironment(values: ["PATH": "/missing-tools"]))
-    let result = await runner.run(.init(currentDirectory: "/repo", arguments: [], timeout: 1))
-    #expect(result.startFailure == .executableMissing)
-    #expect(await executor.invocations.isEmpty)
-  }
-
-  @Test func commandCannotUseAnotherRootsSnapshot() async {
-    let executor = RecordingGitHubProcessExecutor(.init(
-      stdout: Data(), stderr: Data(), exitCode: 0, timedOut: false))
-    let resolver = CountingRepositoryEnvironment()
-    let runner = GitHubProcessCommandRunner(
-      processExecutor: executor, executableURL: URL(fileURLWithPath: "/usr/bin/true"),
-      environmentResolver: resolver)
-    let result = await GitHubEnvironmentScope.withRoot("/repo-a") {
-      await runner.run(.init(currentDirectory: "/repo-b", arguments: [], timeout: 1))
-    }
-    #expect(result.startFailure == .environmentUnavailable)
-    #expect(await resolver.calls.isEmpty)
-    #expect(await executor.invocations.isEmpty)
+  @Test func missingScopeAndFailedEnvironmentNeverDispatch() async {
+    let executor = GitHubLocalHTTPExecutor(environmentResolver: FailingRepositoryEnvironment())
+    let request = GitHubHTTPRequest(host: "github.com", path: "user")
+    let rootless = await executor.execute(request)
+    #expect(rootless.outcome == .notDispatched)
+    #expect(rootless.failure == .environmentUnavailable)
+    let failed = await GitHubEnvironmentScope.withRoot("/repo") { await executor.execute(request) }
+    #expect(failed.outcome == .notDispatched)
+    #expect(failed.failure == .environmentUnavailable)
+    #expect(failed.body.isEmpty)
   }
 }
 
@@ -118,12 +66,19 @@ private actor CountingRepositoryEnvironment: RepositoryEnvironmentResolving {
   func resolve(root: String) async throws -> [String: String] {
     calls.append(root)
     await Task.yield()
-    return ["GH_TOKEN": root, "PATH": "/usr/bin:/bin"]
+    return ["GH_TOKEN": root]
   }
 }
-
+private actor CountingGitHubCredentials: GitHubCredentialResolving {
+  var roots: [String] = []
+  func token(host: String, root: String, environment: [String: String]) async throws -> String {
+    roots.append(root)
+    await Task.yield()
+    return environment["GH_TOKEN"]!
+  }
+}
 private struct FailingRepositoryEnvironment: RepositoryEnvironmentResolving {
   func resolve(root: String) async throws -> [String: String] {
-    throw NSError(domain: "synthetic-secret-must-not-be-logged", code: 1)
+    throw NSError(domain: "synthetic-private-error", code: 1)
   }
 }

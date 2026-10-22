@@ -84,7 +84,7 @@ struct RuntimeLaunchInputs {
 
   struct Git {
     let githubPersistence: GitHubPersistenceAdapter
-    let githubCommandRunner: any GitHubCommandRunning
+    let githubHTTPExecutor: any GitHubHTTPExecuting
     let githubWorkflowExecutorFactory: GitHubWorkflowExecutorFactory?
     let githubWorkflowLifecycleTestSeam: GitHubProductionWorkflowCoordinator.LifecycleTestSeam
     let focusedRepoResolver: GitFocusedRepoRuntimeResolver?
@@ -108,7 +108,7 @@ struct RuntimeLaunchInputs {
 
     init(
       _ configuration: ConfigurationBootstrapResult?, _ database: AppDatabase,
-      githubCommandRunner: any GitHubCommandRunning = GitHubProcessCommandRunner(),
+      githubHTTPExecutor: any GitHubHTTPExecuting = GitHubLocalHTTPExecutor(),
       githubWorkflowExecutorFactory: GitHubWorkflowExecutorFactory? = nil,
       githubWorkflowLifecycleTestSeam:
         GitHubProductionWorkflowCoordinator.LifecycleTestSeam = .init(),
@@ -132,7 +132,7 @@ struct RuntimeLaunchInputs {
       mutationService: GitRepositoryMutationService? = nil
     ) {
       self.githubPersistence = GitHubRuntimePersistenceComposition.make(configuration, database)
-      self.githubCommandRunner = githubCommandRunner
+      self.githubHTTPExecutor = githubHTTPExecutor
       self.githubWorkflowExecutorFactory = githubWorkflowExecutorFactory
       self.githubWorkflowLifecycleTestSeam = githubWorkflowLifecycleTestSeam
       self.focusedRepoResolver = focusedRepoResolver

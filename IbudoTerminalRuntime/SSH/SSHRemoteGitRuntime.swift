@@ -21,6 +21,7 @@ extension SSHRemoteCapabilityStore: GitRemoteTransporting {
         binding.binding.root == request.root, binding.receipt.hasSameConnection(as: receipt)
       else { throw GitRemoteTransportError.invalidRepository }
       if binding.channelRevision != channelRevision {
+        guard request.githubContext == nil else { throw GitRemoteTransportError.staleContext }
         var discovery = GitRemoteRequest(method: .discover)
         discovery.cwd = receipt.repositoryRoot ?? receipt.terminalTarget.path
         let response = try await performGit(discovery, receipt: receipt, input: Data(), onStart: {})
@@ -31,6 +32,10 @@ extension SSHRemoteCapabilityStore: GitRemoteTransporting {
         try validateGit(receipt, revision: revision)
         request.repository = renewed.binding.token
       } else { request.repository = binding.binding.token }
+    }
+    if let context = request.githubContext {
+      guard let bound = githubContexts[context], bound.revision == channelRevision,
+        bound.root == request.root, gitRepositories[bound.repository]?.binding.token == request.repository else { throw GitRemoteTransportError.staleContext }
     }
     let response: GitRemoteResponse
     do { response = try await transport.perform(request, input: input, onStart: onStart) }
@@ -62,7 +67,7 @@ extension SSHRemoteCapabilityStore: GitRemoteTransporting {
     return GitRemoteResponse(result: result, stdout: response.stdout, stderr: response.stderr)
   }
 
-  private func gitConnection() async throws -> (SSHRemoteGitTransport, UInt64) {
+  func gitConnection() async throws -> (SSHRemoteGitTransport, UInt64) {
     if let task = gitStart {
       let revision = gitChannelRevision
       let transport = try await task.value
@@ -73,6 +78,7 @@ extension SSHRemoteCapabilityStore: GitRemoteTransporting {
     }
     guard let gitFactory else { throw GitRemoteTransportError.unavailable }
     gitChannelRevision &+= 1
+    githubContexts.removeAll()
     let revision = gitChannelRevision
     let task = Task { try await gitFactory() }
     gitStart = task
@@ -86,7 +92,7 @@ extension SSHRemoteCapabilityStore: GitRemoteTransporting {
     }
   }
 
-  private func validateGit(_ receipt: GitRemoteExecutionReceipt, revision: UInt64) throws {
+  func validateGit(_ receipt: GitRemoteExecutionReceipt, revision: UInt64) throws {
     guard case .ssh(let identity) = receipt.endpoint,
       identity == launchIdentity, snapshot.state == .ready, !generation.isEnded,
       receipt.terminalTarget.paneContentID == paneContentID,
@@ -107,6 +113,7 @@ extension SSHRemoteCapabilityStore: GitRemoteTransporting {
     gitStart = nil
     gitChannelRevision &+= 1
     gitRepositories.removeAll()
+    githubContexts.removeAll()
     task?.cancel()
     if let transport = try? await task?.value { await transport.end() }
   }

@@ -537,6 +537,7 @@ extension GitHubWorkflowCoordinator {
   static func failureClass(_ error: Error) -> GitHubFailureClass {
     guard let error = error as? GitHubServiceError else { return .pullRequestUnavailable }
     switch error {
+    case .unsupportedNetworkConfiguration: return .unsupportedNetworkConfiguration
     case .environmentUnavailable: return .environmentUnavailable
     case .executableMissing: return .executableMissing
     case .repositoryUnresolved: return .repositoryUnresolved

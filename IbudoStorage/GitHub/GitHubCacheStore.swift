@@ -7,34 +7,59 @@ public enum GitHubCacheStoreError: Error, Equatable, Sendable {
 }
 
 public enum GitHubCacheQueryKey: Equatable, Hashable, Sendable {
-  case binding(localRepositoryRoot: String)
-  case currentBinding(localRepositoryRoot: String)
-  case repository(localRepositoryRoot: String, repositoryID: GitHubRepositoryID)
-  case current(localRepositoryRoot: String, identity: GitHubCurrentBranchQueryIdentity)
+  case binding(localRepositoryID: GitRepositoryID)
+  case currentBinding(localRepositoryID: GitRepositoryID)
+  case repository(localRepositoryID: GitRepositoryID, repositoryID: GitHubRepositoryID)
+  case current(localRepositoryID: GitRepositoryID, identity: GitHubCurrentBranchQueryIdentity)
   case list(
-    localRepositoryRoot: String, repositoryID: GitHubRepositoryID,
+    localRepositoryID: GitRepositoryID, repositoryID: GitHubRepositoryID,
     selection: GitHubPullRequestListSelection)
+
+  public static func binding(localRepositoryRoot: String) -> Self {
+    .binding(localRepositoryID: GitRepositoryID(root: localRepositoryRoot))
+  }
+  public static func currentBinding(localRepositoryRoot: String) -> Self {
+    .currentBinding(localRepositoryID: GitRepositoryID(root: localRepositoryRoot))
+  }
+  public static func repository(localRepositoryRoot: String, repositoryID: GitHubRepositoryID) -> Self {
+    .repository(localRepositoryID: GitRepositoryID(root: localRepositoryRoot), repositoryID: repositoryID)
+  }
+  public static func current(localRepositoryRoot: String, identity: GitHubCurrentBranchQueryIdentity) -> Self {
+    .current(localRepositoryID: GitRepositoryID(root: localRepositoryRoot), identity: identity)
+  }
+  public static func list(localRepositoryRoot: String, repositoryID: GitHubRepositoryID,
+    selection: GitHubPullRequestListSelection) -> Self {
+    .list(localRepositoryID: GitRepositoryID(root: localRepositoryRoot), repositoryID: repositoryID, selection: selection)
+  }
+
+  private static func repositoryKey(_ repositoryID: GitRepositoryID) -> String {
+    guard repositoryID.endpoint != .local else { return repositoryID.root }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    // Keep the existing local namespace readable while remote identities include the full profile snapshot.
+    return "ssh:" + (try! encoder.encode(repositoryID)).base64EncodedString()
+  }
 
   public var storageKey: String {
     switch self {
     case .binding(let root):
-      return Self.join("binding", GitRepositoryPath.canonicalRoot(root))
+      return Self.join("binding", Self.repositoryKey(root))
     case .currentBinding(let root):
-      return Self.join("current-binding", GitRepositoryPath.canonicalRoot(root))
+      return Self.join("current-binding", Self.repositoryKey(root))
     case .repository(let root, let repositoryID):
       return Self.join(
-        "repository", GitRepositoryPath.canonicalRoot(root), repositoryID.host,
+        "repository", Self.repositoryKey(root), repositoryID.host,
         repositoryID.nameWithOwner)
     case .current(let root, let identity):
       return Self.join(
-        "current", GitRepositoryPath.canonicalRoot(root), identity.repositoryID.host,
+        "current", Self.repositoryKey(root), identity.repositoryID.host,
         identity.repositoryID.nameWithOwner,
         identity.localFullRef, identity.localHeadObjectID.rawValue, identity.head.repositoryID.host,
         identity.head.repositoryID.nameWithOwner, identity.head.fullRef,
         identity.head.objectID?.rawValue ?? "missing")
     case .list(let root, let repositoryID, let selection):
       var components = [
-        GitRepositoryPath.canonicalRoot(root), repositoryID.host,
+        Self.repositoryKey(root), repositoryID.host,
         repositoryID.nameWithOwner, selection.filter.rawValue,
       ]
       if let currentBranch = selection.currentBranch {

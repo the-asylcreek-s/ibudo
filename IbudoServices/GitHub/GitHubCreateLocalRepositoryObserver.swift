@@ -48,7 +48,7 @@ public final class GitHubCreateLocalRepositoryObserver: @unchecked Sendable {
   private let timeout: TimeInterval
 
   public init(
-    commandRunner: GitCommandRunning = GitProcessCommandRunner(),
+    commandRunner: GitCommandRunning = GitHubRoutingGitRunner(),
     remoteRepository: @escaping RemoteRepository, timeout: TimeInterval = 5
   ) {
     self.commandRunner = commandRunner
@@ -59,6 +59,11 @@ public final class GitHubCreateLocalRepositoryObserver: @unchecked Sendable {
   public func observe(_ capture: GitHubCreateLocalCapture) async throws
     -> GitHubCreatePolicyInput
   {
+    if !GitHubEnvironmentScope.contains(capture.repositoryID) {
+      return try await GitHubEnvironmentScope.withRepository(capture.repositoryID) {
+        try await self.observe(capture)
+      }
+    }
     let root = capture.repositoryID.root
     let localFullRef: String?
     if let sourceFullRef = capture.sourceFullRef {
@@ -194,7 +199,7 @@ public final class GitHubCreateLocalRepositoryObserver: @unchecked Sendable {
   ) async throws -> String? {
     let result = await commandRunner.run(
       GitCommandRequest(
-        repoRoot: root, arguments: arguments, timeout: timeout,
+        repoRoot: root, repositoryID: GitHubEnvironmentScope.current?.repositoryID, arguments: arguments, timeout: timeout,
         requestID: GitRequestID(id)))
     guard result.didStart, !result.timedOut, !result.cancelled,
       !result.stdoutTruncated, !result.stderrTruncated

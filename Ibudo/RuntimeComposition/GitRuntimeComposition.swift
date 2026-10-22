@@ -14,7 +14,8 @@ struct GitRuntimeAssembly {
   let operationQueue: GitOperationQueue
   let remoteSyncWorkflowCoordinator: GitRemoteSyncWorkflowCoordinator
   let remoteSyncAuthority: GitRemoteSyncAuthorityAcquiring
-  let githubCommandRunner: any GitHubCommandRunning
+  let githubHTTPExecutor: any GitHubHTTPExecuting
+  let githubBackendProvider: GitHubBackendProvider
   let gitCommandRunner: any GitCommandRunning
 }
 
@@ -36,6 +37,7 @@ enum GitRuntimeComposition {
       traceRecorder: AsyncServiceTraceRecorder(traceRecorder: foundation.traceRecorder)
     )
     let gitCommandRunner = GitProcessCommandRunner()
+    let githubGitRunner = GitHubRoutingGitRunner(local: gitCommandRunner)
     let operationQueue = GitOperationQueue(repositoryStore: repositoryStore)
     let executions = GitRepositoryExecutionRuntime(
       repositoryStore: repositoryStore, operationQueue: operationQueue,
@@ -45,6 +47,7 @@ enum GitRuntimeComposition {
         let source = try terminalRegistry.captureGitExecution(context: context)
         return .init(receipt: source.0,
           transport: GitObservedRemoteTransport(transport: source.1, recorder: foundation.traceRecorder),
+          githubTransport: source.1 as? any GitHubRemoteTransporting,
           isCurrent: source.2)
       })
     executions.currentRemoteContext = { paneID in
@@ -84,12 +87,20 @@ enum GitRuntimeComposition {
         operationQueue: operationQueue,
         diagnostics: GitDiagnostics(traceRecorder: foundation.traceRecorder))
     let cleanupLocalAdapter = GitHubMergeCleanupLocalAdapter(
-      mutationService: mutationService,
+      mutationService: inputs.mutationService ?? GitRepositoryMutationService(
+        commandRunner: githubGitRunner, operationQueue: operationQueue,
+        diagnostics: GitDiagnostics(traceRecorder: foundation.traceRecorder)),
       validate: { binding in
-        await validateCleanupBinding(binding, refreshService: refreshService)
+        await validateCleanupBinding(binding,
+          refreshService: GitRepositoryRefreshService(repositoryStore: repositoryStore, commandRunner: githubGitRunner))
       })
+    let githubExecutor = GitHubRoutingHTTPExecutor(local: inputs.githubHTTPExecutor)
+    let githubBackendProvider: GitHubBackendProvider = { repositoryID in
+      await executions.githubBackend(for: repositoryID)
+    }
     let github = GitHubRuntimePersistenceComposition.makeAssembly(
-      inputs.githubPersistence, commandRunner: inputs.githubCommandRunner,
+      inputs.githubPersistence, executor: githubExecutor, gitRunner: githubGitRunner,
+      backendProvider: githubBackendProvider,
       cleanupLocalAdapter: cleanupLocalAdapter)
     let stashMutationService =
       inputs.stashMutationService
@@ -681,7 +692,6 @@ enum GitRuntimeComposition {
       },
       refresh: { _, _ in .acceptedUnchanged },
       refreshGitHub: { repositoryID, effect in
-        guard repositoryID.endpoint == .local else { return }
         await foundation.runtimeReference.runtime?.gitHubWorkflowCoordinator
           .refreshAfterGitRemoteSync(
             localRepositoryID: repositoryID, effect: effect)
@@ -725,8 +735,9 @@ enum GitRuntimeComposition {
       github: github, operationQueue: operationQueue,
       remoteSyncWorkflowCoordinator: remoteSyncWorkflowCoordinator,
       remoteSyncAuthority: remoteSyncAuthority,
-      githubCommandRunner: inputs.githubCommandRunner,
-      gitCommandRunner: gitCommandRunner
+      githubHTTPExecutor: githubExecutor,
+      githubBackendProvider: githubBackendProvider,
+      gitCommandRunner: githubGitRunner
     )
   }
 

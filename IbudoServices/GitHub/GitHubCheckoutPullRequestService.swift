@@ -52,21 +52,25 @@ public actor GitHubCheckoutPullRequestService {
   public typealias RefreshLocal = @Sendable (Set<GitOperationRefreshDomain>) async -> Void
   public typealias RefreshCurrentPullRequest = @Sendable () async -> Void
 
-  private let runner: GitHubCommandRunning
+  private let runner: GitCommandRunning
   private let queue: GitOperationQueue
   private let coordinator: GitHubOperationCoordinator
   private let confirmations: GitHubMutationConfirmationAuthority
   private let observe: Observe
   private let refreshLocal: RefreshLocal
   private let refreshCurrentPullRequest: RefreshCurrentPullRequest
+  private let credentialResolver: any GitHubCredentialResolving
+  private let environmentResolver: any RepositoryEnvironmentResolving
   private let timeout: TimeInterval
 
   public init(
-    runner: GitHubCommandRunning, queue: GitOperationQueue,
+    runner: GitCommandRunning, queue: GitOperationQueue,
     coordinator: GitHubOperationCoordinator,
     confirmations: GitHubMutationConfirmationAuthority = GitHubMutationConfirmationAuthority(),
     observe: @escaping Observe, refreshLocal: @escaping RefreshLocal,
     refreshCurrentPullRequest: @escaping RefreshCurrentPullRequest,
+    environmentResolver: any RepositoryEnvironmentResolving = RepositoryEnvironmentResolver(),
+    credentialResolver: any GitHubCredentialResolving = GitHubCredentialResolver(),
     timeout: TimeInterval = 30
   ) {
     self.runner = runner
@@ -76,6 +80,8 @@ public actor GitHubCheckoutPullRequestService {
     self.observe = observe
     self.refreshLocal = refreshLocal
     self.refreshCurrentPullRequest = refreshCurrentPullRequest
+    self.credentialResolver = credentialResolver
+    self.environmentResolver = environmentResolver
     self.timeout = timeout
   }
 
@@ -94,8 +100,8 @@ public actor GitHubCheckoutPullRequestService {
   public func checkout(
     _ authorization: GitHubCheckoutAuthorization, operationID: String
   ) async -> GitHubCheckoutResult {
-    if !GitHubEnvironmentScope.contains(authorization.context.localRepositoryID.root) {
-      return await GitHubEnvironmentScope.withRoot(authorization.context.localRepositoryID.root) {
+    if !GitHubEnvironmentScope.contains(authorization.context.localRepositoryID) {
+      return await GitHubEnvironmentScope.withRepository(authorization.context.localRepositoryID) {
         await self.checkout(authorization, operationID: operationID)
       }
     }
@@ -116,7 +122,7 @@ public actor GitHubCheckoutPullRequestService {
     let captured = authorization.context
     let request = GitOperationRequest(
       operationID: GitOperationID(operationID), family: .branch,
-      repoRoot: captured.localRepositoryID.root,
+      repoRoot: captured.localRepositoryID.root, repositoryID: captured.localRepositoryID,
       requestID: GitRequestID(operationID), retrySuitability: .notRetryable)
     do {
       let completion = try await queue.enqueue(request) { [self] operation in
@@ -131,14 +137,11 @@ public actor GitHubCheckoutPullRequestService {
           await coordinator.ownership(
             for: captured.presentation.pullRequestID.repositoryID) == nil
         else { throw Self.checkoutExcludedError(repoRoot: operation.request.repoRoot) }
-        let command = GitHubService(commandRunner: runner, timeout: timeout).checkoutRequest(
-          repository: captured.presentation.pullRequestID.repositoryID,
-          number: captured.presentation.pullRequestID.number,
-          currentDirectory: operation.request.repoRoot)
-        let result = await runner.run(command)
-        guard result.didStart, result.startFailure == nil else {
-          throw CheckoutRefusal.notStarted
-        }
+        let result = await GitHubNativePullRequestCheckout(
+          runner: runner, environmentResolver: environmentResolver,
+          credentialResolver: credentialResolver, timeout: timeout
+        ).checkout(captured)
+        guard result.didStart else { throw CheckoutRefusal.notStarted }
         let disposition: GitCommandStartedDisposition =
           result.succeeded
           ? .succeeded

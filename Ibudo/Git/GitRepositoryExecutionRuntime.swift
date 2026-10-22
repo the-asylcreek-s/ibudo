@@ -13,7 +13,17 @@ final class GitRepositoryExecutionRuntime {
   struct RemoteSource {
     let receipt: GitRemoteExecutionReceipt
     let transport: any GitRemoteTransporting
+    let githubTransport: (any GitHubRemoteTransporting)?
     let isCurrent: @MainActor () -> Bool
+
+    init(receipt: GitRemoteExecutionReceipt, transport: any GitRemoteTransporting,
+      githubTransport: (any GitHubRemoteTransporting)? = nil,
+      isCurrent: @escaping @MainActor () -> Bool) {
+      self.receipt = receipt
+      self.transport = transport
+      self.githubTransport = githubTransport ?? (transport as? any GitHubRemoteTransporting)
+      self.isCurrent = isCurrent
+    }
   }
 
   private struct RetainedDiscovery {
@@ -78,6 +88,32 @@ final class GitRepositoryExecutionRuntime {
     guard let source = sources[receipt.terminalTarget.paneContentID]?.1,
       source.receipt.hasSameConnection(as: receipt) else { return false }
     return source.isCurrent()
+  }
+
+  func githubBackend(for repositoryID: GitRepositoryID) async -> GitHubRemoteBackend? {
+    guard case .ssh = repositoryID.endpoint else { return nil }
+    for context in remoteRecoveryContexts(repositoryID.endpoint) {
+      _ = try? remoteSource(for: context)
+    }
+    let candidates = sources.values.filter {
+      $0.1.receipt.endpoint == repositoryID.endpoint && $0.1.isCurrent()
+    }.sorted { $0.1.receipt.terminalTarget.paneContentID.rawValue < $1.1.receipt.terminalTarget.paneContentID.rawValue }
+    for (sourceID, source) in candidates {
+      guard let transport = source.githubTransport,
+        let receipt = GitRemoteExecutionReceipt(endpoint: repositoryID.endpoint,
+          terminalTarget: source.receipt.terminalTarget, repositoryRoot: repositoryID.root)
+      else { continue }
+      let discovery = GitRemoteRepositoryDiscoveryBackend(receipt: source.receipt, transport: source.transport)
+      guard let binding = try? await discovery.bindCapturedRepository(repositoryID,
+        requestID: GitRequestID(UUID().uuidString)), source.isCurrent(),
+        sources[source.receipt.terminalTarget.paneContentID]?.0 == sourceID
+      else { continue }
+      let backend = GitHubRemoteBackend(transport: transport, receipt: receipt, binding: binding)
+      guard await backend.isAvailable(), source.isCurrent(),
+        sources[source.receipt.terminalTarget.paneContentID]?.0 == sourceID else { continue }
+      return backend
+    }
+    return nil
   }
 
   func matches(_ model: GitFocusedRepoRuntimeModel, context: ResolvedTerminalContextSnapshot) -> Bool {

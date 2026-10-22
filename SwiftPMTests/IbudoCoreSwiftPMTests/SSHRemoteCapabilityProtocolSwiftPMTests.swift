@@ -25,7 +25,7 @@ struct SSHRemoteCapabilityProtocolSwiftPMTests {
     let data = try JSONSerialization.data(withJSONObject: [
       "format": 1,
       "appVersion": "1.2.3",
-      "helperVersion": "0.2.0",
+      "helperVersion": "0.3.0",
       "protocolVersion": 1,
       "artifacts": [
         [
@@ -41,7 +41,7 @@ struct SSHRemoteCapabilityProtocolSwiftPMTests {
 
     let manifest = try SSHRemoteHelperManifest.decode(data)
     let selected = try #require(manifest.select(platform: .linuxAMD64))
-    #expect(selected.helperVersion == "0.2.0")
+    #expect(selected.helperVersion == "0.3.0")
     #expect(selected.protocolVersion == 1)
     #expect(selected.sha256 == digest)
     #expect(
@@ -55,7 +55,7 @@ struct SSHRemoteCapabilityProtocolSwiftPMTests {
   @Test
   func manifestRejectsUnsafeOrInvalidArtifactFacts() throws {
     let base: [String: Any] = [
-      "format": 1, "appVersion": "1.2.3", "helperVersion": "0.2.0",
+      "format": 1, "appVersion": "1.2.3", "helperVersion": "0.3.0",
       "protocolVersion": 1,
     ]
     for artifact in [
@@ -119,7 +119,7 @@ struct SSHRemoteCapabilityProtocolSwiftPMTests {
     let response = Data(repeating: 7, count: 32)
     let expectation = RemoteCapabilityServerHelloExpectation(
       helperName: "ibudo-remote",
-      helperVersion: "0.2.0",
+      helperVersion: "0.3.0",
       protocolVersion: 1,
       offeredProtocolRange: 1...1,
       platform: .linuxAMD64,
@@ -129,7 +129,7 @@ struct SSHRemoteCapabilityProtocolSwiftPMTests {
     )
     let valid = RemoteCapabilityServerHello(
       helperName: "ibudo-remote",
-      helperVersion: "0.2.0",
+      helperVersion: "0.3.0",
       negotiatedProtocolVersion: 1,
       platform: .linuxAMD64,
       buildDigest: digest,
@@ -140,7 +140,7 @@ struct SSHRemoteCapabilityProtocolSwiftPMTests {
 
     for invalid in [
       replacing(valid, helperName: "other"),
-      replacing(valid, helperVersion: "0.3.0"),
+      replacing(valid, helperVersion: "0.2.0"),
       replacing(valid, protocolVersion: 2),
       replacing(valid, platform: .darwinARM64),
       replacing(valid, buildDigest: String(repeating: "A", count: 64)),
@@ -152,7 +152,7 @@ struct SSHRemoteCapabilityProtocolSwiftPMTests {
 
     let nonIbudoExpectation = RemoteCapabilityServerHelloExpectation(
       helperName: "other",
-      helperVersion: "0.2.0",
+      helperVersion: "0.3.0",
       protocolVersion: 1,
       offeredProtocolRange: 1...1,
       platform: .linuxAMD64,

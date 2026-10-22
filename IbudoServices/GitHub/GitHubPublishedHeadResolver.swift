@@ -52,7 +52,7 @@ public struct GitHubPublishedHeadResolver: Sendable {
   private let timeout: TimeInterval
 
   public init(
-    gitRunner: GitCommandRunning = GitProcessCommandRunner(),
+    gitRunner: GitCommandRunning = GitHubRoutingGitRunner(),
     gitHubService: GitHubService = GitHubService(), timeout: TimeInterval = 5
   ) {
     self.gitRunner = gitRunner
@@ -63,14 +63,14 @@ public struct GitHubPublishedHeadResolver: Sendable {
   public func resolve(
     localRepositoryID: GitRepositoryID, upstream: GitHubPublishedUpstream
   ) async throws -> GitHubHeadRefIdentity {
-    if !GitHubEnvironmentScope.contains(localRepositoryID.root) {
-      return try await GitHubEnvironmentScope.withRoot(localRepositoryID.root) {
+    if !GitHubEnvironmentScope.contains(localRepositoryID) {
+      return try await GitHubEnvironmentScope.withRepository(localRepositoryID) {
         try await self.resolve(localRepositoryID: localRepositoryID, upstream: upstream)
       }
     }
     let result = await gitRunner.run(
       GitCommandRequest(
-        repoRoot: localRepositoryID.root,
+        repoRoot: localRepositoryID.root, repositoryID: localRepositoryID,
         arguments: ["remote", "get-url", "--", upstream.remoteName],
         timeout: timeout, requestID: GitRequestID("github-published-head"),
         stdoutLimit: 4_096, stderrLimit: 4_096))
@@ -78,7 +78,7 @@ public struct GitHubPublishedHeadResolver: Sendable {
       !result.stderrTruncated,
       let remoteURL = String(data: result.stdout, encoding: .utf8)?.trimmingCharacters(
         in: .whitespacesAndNewlines),
-      let candidate = try? Self.repositoryID(remoteURL)
+      let candidate = try? await GitHubRemoteURLResolver().resolve(remoteURL, root: localRepositoryID.root)
     else { throw GitHubServiceError.repositoryUnresolved }
     let repository = try await gitHubService.resolveRepository(candidate)
     guard repository.id == candidate else { throw GitHubServiceError.repositoryUnresolved }
