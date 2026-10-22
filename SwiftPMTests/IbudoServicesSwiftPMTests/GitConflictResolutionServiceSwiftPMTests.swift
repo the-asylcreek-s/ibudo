@@ -1,0 +1,251 @@
+import Darwin
+import Foundation
+import IbudoCore
+@testable import IbudoServices
+import Testing
+
+@Suite("GitConflictResolutionServiceSwiftPMTests")
+struct GitConflictResolutionServiceSwiftPMTests {
+  @Test func acceptBothUndoAndStagePreserveBytesAndMode() async throws {
+    let repo = try ConflictRepository()
+    defer { repo.remove() }
+    let bytes = "before\r\n<<<<<<< HEAD\r\nours\r\n||||||| base\r\nbase\r\n=======\r\ntheirs\r\n>>>>>>> topic\r\nafter"
+    try repo.write(bytes)
+    #expect(chmod(repo.file.path, 0o755) == 0)
+    let initial = try await repo.service.load(path: repo.path)
+    let resolved = try await repo.service.accept(initial, regionID: initial.document.regions[0].id,
+      action: .both, contextMatches: { true })
+    #expect(resolved.document.data == Data("before\r\nours\r\ntheirs\r\nafter".utf8))
+    #expect(resolved.document.regions.isEmpty)
+    #expect(try repo.git(["ls-files", "-u"]).contains(" 2\t"))
+    #expect(try FileManager.default.attributesOfItem(atPath: repo.file.path)[.posixPermissions] as? Int == 0o755)
+    let recovery = try FileManager.default.contentsOfDirectory(at: repo.root.appendingPathComponent(".git/ibudo-conflict-recovery"), includingPropertiesForKeys: nil).first { $0.pathExtension != "path" }
+    #expect(try Data(contentsOf: #require(recovery)) == initial.document.data)
+    let undone = try await repo.service.restore(expectedSnapshot: resolved, data: initial.document.data, contextMatches: { true })
+    #expect(undone.document.data == initial.document.data)
+    #expect(undone.document.regions.count == 1)
+    let final = try await repo.service.accept(undone, regionID: undone.document.regions[0].id,
+      action: .incoming, contextMatches: { true })
+    try await repo.service.stage(final, contextMatches: { true })
+    #expect(try repo.git(["ls-files", "-u"]).isEmpty)
+    #expect(try repo.git(["show", ":" + repo.path]) == "before\r\ntheirs\r\nafter")
+  }
+
+  @Test func rebaseCurrentIsNewBaseAndIncomingIsReplayedCommit() async throws {
+    let repo = try ConflictRepository()
+    defer { repo.remove() }
+    try repo.git(["merge", "--abort"])
+    try repo.git(["checkout", "topic"])
+    _ = try repo.git(["rebase", "main"], allowedFailure: true)
+    let snapshot = try await repo.service.load(path: repo.path)
+    let region = try #require(snapshot.document.regions.first)
+    #expect(snapshot.currentLabel == "HEAD")
+    #expect(snapshot.incomingLabel.contains("incoming fixture"))
+    #expect(snapshot.document.data.subdata(in: region.currentRange) == Data("ours\n".utf8))
+    #expect(snapshot.document.data.subdata(in: region.incomingRange) == Data("theirs\n".utf8))
+    let resolved = try await repo.service.accept(snapshot, regionID: region.id, action: .both, contextMatches: { true })
+    #expect(resolved.document.data == Data("ours\ntheirs\n".utf8))
+    #expect(try !repo.git(["ls-files", "-u"]).isEmpty)
+    try await repo.service.stage(resolved, contextMatches: { true })
+    #expect(try repo.git(["ls-files", "-u"]).isEmpty)
+    #expect(FileManager.default.fileExists(atPath: repo.root.appendingPathComponent(".git/rebase-merge").path))
+  }
+
+  @Test func staleBytesAndIdentityRefuseReplacement() async throws {
+    let repo = try ConflictRepository()
+    defer { repo.remove() }
+    let initial = try await repo.service.load(path: repo.path)
+    try repo.write("external edit\n")
+    await #expect(throws: GitConflictServiceError.staleSnapshot) {
+      try await repo.service.accept(initial, regionID: initial.document.regions[0].id, action: .current, contextMatches: { true })
+    }
+    #expect(try Data(contentsOf: repo.file) == Data("external edit\n".utf8))
+    try initial.document.data.write(to: repo.file, options: .atomic)
+    await #expect(throws: GitConflictServiceError.staleSnapshot) {
+      try await repo.service.accept(initial, regionID: initial.document.regions[0].id, action: .incoming, contextMatches: { true })
+    }
+  }
+
+  @Test func staleIndexAndOperationRefuseReplacement() async throws {
+    let repo = try ConflictRepository()
+    defer { repo.remove() }
+    let initial = try await repo.service.load(path: repo.path)
+    try repo.git(["update-index", "--cacheinfo", "100644", try repo.git(["rev-parse", "HEAD:" + repo.path]).trimmingCharacters(in: .newlines), repo.path])
+    await #expect(throws: GitConflictServiceError.self) {
+      try await repo.service.accept(initial, regionID: initial.document.regions[0].id, action: .current, contextMatches: { true })
+    }
+    #expect(try Data(contentsOf: repo.file) == initial.document.data)
+  }
+
+  @Test func contextChangeAndUnresolvedStageDoNotMutate() async throws {
+    let repo = try ConflictRepository()
+    defer { repo.remove() }
+    let initial = try await repo.service.load(path: repo.path)
+    await #expect(throws: GitConflictServiceError.contextChanged) {
+      try await repo.service.accept(initial, regionID: initial.document.regions[0].id, action: .current, contextMatches: { false })
+    }
+    await #expect(throws: GitConflictServiceError.self) { try await repo.service.stage(initial, contextMatches: { true }) }
+    #expect(try Data(contentsOf: repo.file) == initial.document.data)
+  }
+
+  @Test func customMarkerWidthAndMalformedMarkers() async throws {
+    let repo = try ConflictRepository()
+    defer { repo.remove() }
+    try Data("*.txt conflict-marker-size=10\n".utf8).write(to: repo.root.appendingPathComponent(".gitattributes"))
+    try repo.write("<<<<<<<<<< HEAD\none\n==========\ntwo\n>>>>>>>>>> topic\n")
+    let snapshot = try await repo.service.load(path: repo.path)
+    #expect(snapshot.markerWidth == 10)
+    #expect(snapshot.document.regions.count == 1)
+    try repo.write("<<<<<<<<<< HEAD\none\n==========\ntwo\n")
+    await #expect(throws: GitConflictServiceError.self) { try await repo.service.load(path: repo.path) }
+  }
+
+  @Test func rejectsBinarySymlinkAndHardlink() async throws {
+    let repo = try ConflictRepository()
+    defer { repo.remove() }
+    try Data([0, 1, 2]).write(to: repo.file)
+    await #expect(throws: GitConflictServiceError.self) { try await repo.service.load(path: repo.path) }
+    try repo.write("text\n")
+    try FileManager.default.linkItem(at: repo.file, to: repo.root.appendingPathComponent("linked"))
+    await #expect(throws: GitConflictServiceError.self) { try await repo.service.load(path: repo.path) }
+    try FileManager.default.removeItem(at: repo.file)
+    try FileManager.default.createSymbolicLink(at: repo.file, withDestinationURL: repo.root.appendingPathComponent("linked"))
+    await #expect(throws: GitConflictServiceError.self) { try await repo.service.load(path: repo.path) }
+  }
+
+  @Test func bothAddedAndOperationMetadataChange() async throws {
+    let repo = try ConflictRepository(bothAdded: true)
+    defer { repo.remove() }
+    let snapshot = try await repo.service.load(path: repo.path)
+    #expect(snapshot.document.regions.count == 1)
+    try Data("changed operation\n".utf8).write(to: repo.root.appendingPathComponent(".git/MERGE_HEAD"))
+    await #expect(throws: GitConflictServiceError.staleSnapshot) {
+      try await repo.service.accept(snapshot, regionID: snapshot.document.regions[0].id,
+        action: .current, contextMatches: { true })
+    }
+    #expect(try Data(contentsOf: repo.file) == snapshot.document.data)
+  }
+
+  @Test func editorSaveAfterPublicationCannotCreateUndoAuthority() async throws {
+    let repo = try ConflictRepository()
+    defer { repo.remove() }
+    let snapshot = try await repo.service.load(path: repo.path)
+    let desired = Data("ours\n".utf8)
+    for sameBytes in [false, true] {
+      let current = try await repo.service.load(path: repo.path)
+      let access = GitLocalConflictFileAccess(runner: GitProcessCommandRunner(), afterPublication: {
+        try (sameBytes ? desired : Data("editor save\n".utf8)).write(to: repo.file, options: .atomic)
+      })
+      await #expect(throws: GitConflictServiceError.outcomeUncertain) {
+        try await access.replace(repositoryID: snapshot.repositoryID, path: repo.path,
+          expected: current.capture, data: desired)
+      }
+      #expect(try Data(contentsOf: repo.file) == (sameBytes ? desired : Data("editor save\n".utf8)))
+    }
+  }
+
+  @Test func contextRetargetDuringPreflightRefusesPublication() async throws {
+    let repo = try ConflictRepository()
+    defer { repo.remove() }
+    let snapshot = try await repo.service.load(path: repo.path)
+    let gate = ConflictContextGate()
+    await #expect(throws: GitConflictServiceError.contextChanged) {
+      try await repo.service.accept(snapshot, regionID: snapshot.document.regions[0].id,
+        action: .current, contextMatches: { await gate.matches() })
+    }
+    #expect(try Data(contentsOf: repo.file) == snapshot.document.data)
+  }
+
+  @Test func replacedGitDirectoryRefusesMutation() async throws {
+    let repo = try ConflictRepository()
+    defer { repo.remove() }
+    let snapshot = try await repo.service.load(path: repo.path)
+    let git = repo.root.appendingPathComponent(".git")
+    let saved = repo.root.appendingPathComponent(".git-saved")
+    try FileManager.default.moveItem(at: git, to: saved)
+    try FileManager.default.copyItem(at: saved, to: git)
+    await #expect(throws: GitConflictServiceError.staleSnapshot) {
+      try await repo.service.accept(snapshot, regionID: snapshot.document.regions[0].id,
+        action: .current, contextMatches: { true })
+    }
+    #expect(try Data(contentsOf: repo.file) == snapshot.document.data)
+  }
+
+  @Test func modeChangeAndOversizedLineCountAreRefused() async throws {
+    let repo = try ConflictRepository()
+    defer { repo.remove() }
+    let snapshot = try await repo.service.load(path: repo.path)
+    #expect(chmod(repo.file.path, 0o755) == 0)
+    await #expect(throws: GitConflictServiceError.staleSnapshot) {
+      try await repo.service.accept(snapshot, regionID: snapshot.document.regions[0].id,
+        action: .current, contextMatches: { true })
+    }
+    try repo.write(String(repeating: "line\n", count: 20_001))
+    await #expect(throws: GitConflictServiceError.self) { try await repo.service.load(path: repo.path) }
+  }
+
+  @Test func acceptedCurrentRemainsVisibleWhenDiffIsEmpty() async throws {
+    let repo = try ConflictRepository()
+    defer { repo.remove() }
+    let initial = try await repo.service.load(path: repo.path)
+    let result = try await repo.service.accept(initial, regionID: initial.document.regions[0].id,
+      action: .current, contextMatches: { true })
+    #expect(result.document.regions.isEmpty)
+    #expect(result.diff.hunks?.flatMap(\.lines).contains { $0.content == "ours" } == true)
+  }
+}
+
+private struct ConflictRepository: Sendable {
+  let root: URL
+  let path = "sample.txt"
+  var file: URL { root.appendingPathComponent(path) }
+  var service: GitConflictResolutionService {
+    GitConflictResolutionService(repositoryID: GitRepositoryID(root: root.path),
+      commandRunner: GitProcessCommandRunner(), files: GitLocalRepositoryFiles(), operationQueue: GitOperationQueue())
+  }
+
+  init(bothAdded: Bool = false) throws {
+    root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+      .appendingPathComponent("ibudo-conflict-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    try git(["init", "-b", "main"])
+    try git(["config", "user.name", "Ibudo Test"])
+    try git(["config", "user.email", "test@example.invalid"])
+    try git(["config", "commit.gpgsign", "false"])
+    if bothAdded { try Data("fixture".utf8).write(to: root.appendingPathComponent("seed")) }
+    else { try write("base\n") }
+    try git(["add", "."])
+    try git(["commit", "-m", "base fixture"])
+    try git(["checkout", "-b", "topic"])
+    try write("theirs\n")
+    try git(["add", "."])
+    try git(["commit", "-am", "incoming fixture"])
+    try git(["checkout", "main"])
+    try write("ours\n")
+    try git(["add", "."])
+    try git(["commit", "-am", "current fixture"])
+    _ = try git(["merge", "topic"], allowedFailure: true)
+  }
+
+  func remove() { try? FileManager.default.removeItem(at: root) }
+  func write(_ text: String) throws { try Data(text.utf8).write(to: file) }
+  @discardableResult func git(_ arguments: [String], allowedFailure: Bool = false) throws -> String {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+    process.arguments = ["-C", root.path] + arguments
+    let output = Pipe()
+    process.standardOutput = output
+    let error = Pipe()
+    process.standardError = error
+    try process.run()
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    guard process.terminationStatus == 0 || allowedFailure else { throw CocoaError(.fileReadUnknown) }
+    return String(decoding: data, as: UTF8.self)
+  }
+}
+
+private actor ConflictContextGate {
+  var checks = 0
+  func matches() -> Bool { checks += 1; return checks < 3 }
+}

@@ -270,6 +270,9 @@ struct GitPanelNativeChangesList: View {
       checkboxRequest: model.request(for: row,
         actionID: row.checkboxState == .checked ? "git.unstage_file" : "git.stage_file"),
       dispatch: dispatch,
+      conflict: preview.conflicts[row.path],
+      isConflictBusy: preview.conflictBusy.contains(row.path),
+      performConflict: { preview.performConflict($0, path: row.path, provider: provider) },
       expand: {
         updateInteraction(.selectPath(row.path))
         let collapsing = preview.expanded.contains(row.path)
@@ -283,7 +286,13 @@ struct GitPanelNativeChangesList: View {
   @ViewBuilder
   private func diffContent(for row: GitPanelChangeRow, width: CGFloat) -> some View {
     if preview.expanded.contains(row.path) {
-      if let file = preview.files[row.path] {
+      if let conflict = preview.conflicts[row.path] {
+        GitSidebarConflictDiff(presentation: conflict, width: width,
+          pendingRegionIDs: preview.conflictQueue.regionIDs(for: row.path),
+          isFileActionPending: preview.conflictQueue.hasFileAction(for: row.path),
+          failure: preview.conflictActionFailures[row.path],
+          perform: { preview.performConflict($0, path: row.path, provider: provider) })
+      } else if let file = preview.files[row.path] {
         if let fallback = file.fallback {
           diffMessage(fallbackMessage(fallback))
           Button("Open full diff") {
@@ -372,6 +381,9 @@ private struct GitSidebarFileHeader: View {
   let isEnabled: Bool
   let checkboxRequest: ActionRequest?
   let dispatch: (ActionRequest) -> ActionDispatchResult
+  let conflict: GitSidebarConflictPresentation?
+  let isConflictBusy: Bool
+  let performConflict: (GitSidebarConflictAction) -> Void
   let expand: () -> Void
   let context: GitFocusedRepoContext?
   let provider: GitSidebarDiffProvider
@@ -379,7 +391,12 @@ private struct GitSidebarFileHeader: View {
 
   var body: some View {
     HStack(spacing: 5) {
-      if row.checkboxState != .unavailable {
+      if row.status == .conflicted {
+        GitPanelCheckbox(title: row.path, state: .unchecked, request: nil, dispatch: dispatch,
+          action: conflict?.canStage == true ? { performConflict(.stage) } : nil)
+          .disabled(!isEnabled || isConflictBusy)
+          .help(conflict?.canStage == true ? "Stage resolved file" : "Resolve all conflict markers before staging")
+      } else if row.checkboxState != .unavailable {
         GitPanelCheckbox(title: row.path, state: row.checkboxState,
           request: checkboxRequest, dispatch: dispatch)
       }
@@ -446,6 +463,11 @@ private struct GitSidebarFileHeader: View {
   }
 
   @ViewBuilder private var fileActions: some View {
+    if row.status == .conflicted {
+      Button("Undo conflict choice") { performConflict(.undo) }
+        .disabled(!isEnabled || isConflictBusy || conflict?.canUndo != true || conflict?.isBlocked == true)
+      Divider()
+    }
     if let context {
       ForEach(GitSidebarFileAction.allCases, id: \.self) { action in
         if context.repositoryID.endpoint == .local || !action.requiresLocalFile {

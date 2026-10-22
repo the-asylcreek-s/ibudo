@@ -493,6 +493,7 @@ targets:
           - FilePreviewSourceCommentDragTests.swift
           - FilePreviewTextScrollTests.swift
           - GitSidebarDiffTextViewTests.swift
+          - GitSidebarConflictTests.swift
           - GitSidebarDiffStateTests.swift
           - GitSidebarCommentTests.swift
           - GitSidebarSyntaxStateTests.swift
@@ -728,6 +729,7 @@ targets:
       - IbudoTests/UploadPickerViewTests.swift
       - IbudoTests/FilePreviewTextScrollTests.swift
       - IbudoTests/GitSidebarDiffTextViewTests.swift
+      - IbudoTests/GitSidebarConflictTests.swift
       - IbudoTests/GitSidebarDiffStateTests.swift
       - IbudoTests/GitSidebarCommentTests.swift
       - IbudoTests/GitSidebarSyntaxStateTests.swift

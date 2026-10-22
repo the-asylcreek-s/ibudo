@@ -12,12 +12,16 @@ import (
 )
 
 type Service struct {
-	Executable   string
-	mu           sync.Mutex
-	repositories map[string]string
+	conflictAfterReplace func() // Test seam for external saves between publication and recapture.
+	Executable           string
+	mu                   sync.Mutex
+	repositories         map[string]string
+	conflictRoots        map[string]string
 }
 
-func New() *Service { return &Service{Executable: "git", repositories: map[string]string{}} }
+func New() *Service {
+	return &Service{Executable: "git", repositories: map[string]string{}, conflictRoots: map[string]string{}}
+}
 
 func (service *Service) Execute(ctx context.Context, request Request, input *os.File, emit func(Event) error) Result {
 	if request.Method == "git.discover" {
@@ -29,6 +33,20 @@ func (service *Service) Execute(ctx context.Context, request Request, input *os.
 	canonical, rootError := filepath.EvalSymlinks(root)
 	if !valid || root != request.Root || rootError != nil || canonical != root {
 		return Result{ExitCode: 126, Code: "invalid_repository"}
+	}
+	if request.Method == "git.conflictRead" || request.Method == "git.replace" || request.Method == "git.conflictStage" {
+		owned, identity, err := conflictDirectory(root)
+		if err != nil {
+			return conflictFailure(err)
+		}
+		defer owned.Close()
+		service.mu.Lock()
+		expectedIdentity := service.conflictRoots[request.Repository]
+		service.mu.Unlock()
+		if identity != expectedIdentity {
+			return conflictFailure(conflictError("stale"))
+		}
+		return service.conflict(ctx, root, request, input, emit)
 	}
 	if request.Method == "git.read" || request.Method == "git.stat" || request.Method == "git.markerStat" {
 		return service.file(ctx, root, request)
@@ -115,6 +133,10 @@ func (service *Service) discover(ctx context.Context, cwd string) Result {
 		}
 		token := hex.EncodeToString(tokenBytes[:])
 		service.repositories[token] = root
+		if owned, identity, err := conflictDirectory(root); err == nil {
+			service.conflictRoots[token] = identity
+			owned.Close()
+		}
 		result.Repositories = append(result.Repositories, Repository{Root: root, Token: token})
 	}
 	return result
@@ -157,7 +179,7 @@ func validArguments(arguments []string) bool {
 		return false
 	}
 	switch arguments[commandIndex] {
-	case "rev-parse", "status", "for-each-ref", "remote", "symbolic-ref", "rev-list", "log", "diff", "cat-file", "show-ref", "check-ref-format", "branch", "switch", "add", "reset", "restore", "clean", "commit", "stash", "apply", "hash-object", "commit-tree", "update-ref", "fetch", "pull", "push", "merge", "ls-remote":
+	case "ls-files", "check-attr", "rev-parse", "status", "for-each-ref", "remote", "symbolic-ref", "rev-list", "log", "diff", "cat-file", "show-ref", "check-ref-format", "branch", "switch", "add", "reset", "restore", "clean", "commit", "stash", "apply", "hash-object", "commit-tree", "update-ref", "fetch", "pull", "push", "merge", "ls-remote":
 	default:
 		return false
 	}
