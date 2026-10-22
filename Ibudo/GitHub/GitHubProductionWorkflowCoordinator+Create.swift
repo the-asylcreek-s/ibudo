@@ -16,12 +16,14 @@ extension GitHubProductionWorkflowCoordinator {
     schedule { [weak self] in
       guard let self else { return }
       guard !Task.isCancelled, self.contextIsCurrent(context) else { return }
-      guard let branchValue = self.createBranchValue(invocation.authority),
-        let repositories = try? await GitHubCreateRemoteResolver(runner: self.gitRunner)
-          .repositories(
+      let repositories = try? await GitHubEnvironmentScope.withRepository(
+        invocation.authority.binding.localRepositoryID,
+        backend: await self.backendProvider(invocation.authority.binding.localRepositoryID)) {
+          try await GitHubCreateRemoteResolver(runner: self.gitRunner).repositories(
             localRepositoryID: invocation.authority.binding.localRepositoryID,
             host: metadata.repositoryID.host)
-      else { return }
+        }
+      guard let branchValue = self.createBranchValue(invocation.authority), let repositories else { return }
       let choices = GitHubCreateBranchSelectionPolicy.choices(
         branches: branchValue.branches, remoteRepositories: repositories,
         baseRepositoryID: metadata.repositoryID,
@@ -35,11 +37,13 @@ extension GitHubProductionWorkflowCoordinator {
       else {
         return
       }
-      let suggestion = await GitHubCreateBranchComparisonService(runner: self.gitRunner)
-        .suggestedDescription(
-          repositoryID: invocation.authority.binding.localRepositoryID,
-          base: selectedBase,
-          head: selectedHead)
+      let suggestion = await GitHubEnvironmentScope.withRepository(
+        invocation.authority.binding.localRepositoryID,
+        backend: await self.backendProvider(invocation.authority.binding.localRepositoryID)) {
+          await GitHubCreateBranchComparisonService(runner: self.gitRunner).suggestedDescription(
+            repositoryID: invocation.authority.binding.localRepositoryID,
+            base: selectedBase, head: selectedHead)
+        }
       guard !Task.isCancelled, self.contextIsCurrent(context) else { return }
       let remoteNames = repositories.keys.sorted()
       self.createSessions[formID] = CreateSession(
@@ -72,8 +76,10 @@ extension GitHubProductionWorkflowCoordinator {
             guard let self, self.contextIsCurrent(context) else {
               throw GitHubServiceError.cancelled
             }
-            return try await GitHubCreateMetadataService(commandRunner: self.commandRunner)
-              .search(repository: metadata.repositoryID, field: field, query: query)
+            return try await GitHubEnvironmentScope.withRepository(invocation.authority.binding.localRepositoryID, backend: await self.backendProvider(invocation.authority.binding.localRepositoryID)) {
+              try await GitHubCreateMetadataService(executor: self.executor)
+                .search(repository: metadata.repositoryID, field: field, query: query)
+            }
           }),
         origin: origin)
       if self.modalCoordinator.createFormValue(formID) == nil {
@@ -110,6 +116,12 @@ extension GitHubProductionWorkflowCoordinator {
   func submitCreate(
     _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
   ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    let repositoryID = invocation.authority.binding.localRepositoryID
+    if !GitHubEnvironmentScope.contains(repositoryID) {
+      return await GitHubEnvironmentScope.withRepository(repositoryID, backend: await self.backendProvider(repositoryID)) {
+        await self.submitCreate(invocation)
+      }
+    }
     guard let formID = invocation.formID,
       let session = createSessions[formID],
       session.targetID == invocation.targetID,
@@ -124,7 +136,7 @@ extension GitHubProductionWorkflowCoordinator {
       root: validation.capture.repositoryID.root,
       repositories: session.remoteRepositories)
     let create = GitHubCreateService(
-      commandRunner: commandRunner, gitRunner: gitRunner,
+      executor: executor, gitRunner: gitRunner,
       operationQueue: operationQueue, operationCoordinator: operationCoordinator,
       observeLocal: { try await observer.observe(validation.capture) },
       observeHead: { [service] in
@@ -218,6 +230,11 @@ extension GitHubProductionWorkflowCoordinator {
     authority: GitHubWorkflowCoordinator.WorkflowAuthority,
     form: GitHubCreatePullRequestFormValue
   ) async -> GitHubCreatePullRequestFormValidation {
+    if !GitHubEnvironmentScope.contains(authority.binding.localRepositoryID) {
+      return await GitHubEnvironmentScope.withRepository(authority.binding.localRepositoryID, backend: await self.backendProvider(authority.binding.localRepositoryID)) {
+        await self.createValidation(formID: formID, targetID: targetID, authority: authority, form: form)
+      }
+    }
     guard var session = createSessions[formID], session.targetID == targetID,
       session.authority == authority
     else { return .init(consequenceTitle: "Create PR", selectionIsValid: false) }
@@ -281,7 +298,7 @@ extension GitHubProductionWorkflowCoordinator {
       let liveHead = try await service.createHeadObservation(
         repository: input.headRepositoryID, fullRef: input.headFullRef)
       let create = GitHubCreateService(
-        commandRunner: commandRunner, gitRunner: gitRunner,
+        executor: executor, gitRunner: gitRunner,
         operationQueue: operationQueue, operationCoordinator: operationCoordinator,
         observeLocal: { input }, observeHead: { _, _ in liveHead },
         refreshLocalTruth: { _ in }, refreshApplied: { _ in })
@@ -428,7 +445,7 @@ extension GitHubProductionWorkflowCoordinator {
   private func gitOutput(_ arguments: [String], root: String) async -> String? {
     let result = await gitRunner.run(
       GitCommandRequest(
-        repoRoot: root, arguments: arguments, timeout: 5,
+        repoRoot: root, repositoryID: GitHubEnvironmentScope.current?.repositoryID, arguments: arguments, timeout: 5,
         requestID: GitRequestID(UUID().uuidString)))
     guard result.didStart, result.exitCode == 0, !result.timedOut,
       !result.cancelled, !result.stdoutTruncated,

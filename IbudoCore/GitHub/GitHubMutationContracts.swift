@@ -255,8 +255,9 @@ public struct GitHubLocalRefIdentity: Codable, Equatable, Hashable, Sendable {
 public struct GitHubMergeSwitchRemote: Codable, Equatable, Hashable, Sendable {
   public let remoteName: String
   public let fullRef: String
+  public let repositoryID: GitHubRepositoryID?
 
-  public init(remoteName: String, fullRef: String) throws {
+  public init(remoteName: String, fullRef: String, repositoryID: GitHubRepositoryID? = nil) throws {
     let remoteName = try GitHubContractBounds.opaqueID(
       remoteName, field: "mergeSwitchRemoteName", maximum: 256)
     let fullRef = try GitHubContractBounds.ref(fullRef, field: "mergeSwitchRemoteFullRef")
@@ -265,13 +266,15 @@ public struct GitHubMergeSwitchRemote: Codable, Equatable, Hashable, Sendable {
     }
     self.remoteName = remoteName
     self.fullRef = fullRef
+    self.repositoryID = repositoryID
   }
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     try self.init(
       remoteName: container.decode(String.self, forKey: .remoteName),
-      fullRef: container.decode(String.self, forKey: .fullRef))
+      fullRef: container.decode(String.self, forKey: .fullRef),
+      repositoryID: container.decodeIfPresent(GitHubRepositoryID.self, forKey: .repositoryID))
   }
 }
 
@@ -326,8 +329,7 @@ public struct GitHubMergeCleanupBindings: Codable, Equatable, Hashable, Sendable
     guard switchRemote == nil || switchTarget != nil else {
       throw GitHubContractValidationError.malformed("mergeCleanupBindings")
     }
-    self.localRepositoryID = GitRepositoryID(
-      root: try container.decode(GitRepositoryID.self, forKey: .localRepositoryID).root)
+    self.localRepositoryID = try container.decode(GitRepositoryID.self, forKey: .localRepositoryID)
     self.localHead = localHead
     self.switchTarget = switchTarget
     self.switchRemote = switchRemote
@@ -452,6 +454,8 @@ public enum GitHubDurableMergeIntent: Codable, Equatable, Hashable, Sendable {
 }
 
 public struct GitHubDurableUnresolvedMutation: Codable, Equatable, Hashable, Sendable {
+  public let localRepositoryRoot: String?
+  public let workingRepositoryID: GitRepositoryID?
   public let operationID: String
   public let kind: GitHubOperationKind
   public let target: GitHubDurableOperationTarget
@@ -470,14 +474,15 @@ public struct GitHubDurableUnresolvedMutation: Codable, Equatable, Hashable, Sen
     try Self(
       operationID: operationID, kind: kind, target: target,
       intendedConsequence: intendedConsequence, cleanup: progress,
-      cleanupBindings: cleanupBindings)
+      cleanupBindings: cleanupBindings, workingRepositoryID: workingRepositoryID)
   }
 
   public init(
     operationID: String, kind: GitHubOperationKind, target: GitHubDurableOperationTarget,
     intendedConsequence: GitHubDurableIntendedConsequence,
     cleanup: GitHubMergeCleanupProgress? = nil,
-    cleanupBindings: GitHubMergeCleanupBindings? = nil
+    cleanupBindings: GitHubMergeCleanupBindings? = nil, localRepositoryRoot: String? = nil,
+    workingRepositoryID: GitRepositoryID? = nil
   ) throws {
     let operationID = try GitHubContractBounds.opaqueID(
       operationID, field: "operationID", maximum: GitHubOperationOwnership.maximumIDLength)
@@ -510,6 +515,22 @@ public struct GitHubDurableUnresolvedMutation: Codable, Equatable, Hashable, Sen
     default:
       throw GitHubContractValidationError.malformed("durableUnresolvedMutation")
     }
+    if let localRepositoryRoot {
+      guard localRepositoryRoot.hasPrefix("/"),
+        GitRepositoryPath.canonicalRoot(localRepositoryRoot) != "/",
+        !localRepositoryRoot.utf8.contains(0)
+      else { throw GitHubContractValidationError.malformed("localRepositoryRoot") }
+    }
+    let workingRepositoryID = workingRepositoryID ?? localRepositoryRoot.map { GitRepositoryID(root: $0) }
+    if let workingRepositoryID {
+      guard workingRepositoryID.root.hasPrefix("/"), workingRepositoryID.root != "/",
+        !workingRepositoryID.root.utf8.contains(0),
+        cleanupBindings.map({ $0.localRepositoryID == workingRepositoryID }) ?? true,
+        localRepositoryRoot.map({ GitRepositoryID(root: $0) == workingRepositoryID }) ?? true
+      else { throw GitHubContractValidationError.malformed("workingRepositoryID") }
+    }
+    self.workingRepositoryID = workingRepositoryID
+    self.localRepositoryRoot = workingRepositoryID.flatMap { $0.endpoint == .local ? $0.root : nil }
     self.operationID = operationID
     self.kind = kind
     self.target = target
@@ -528,7 +549,9 @@ public struct GitHubDurableUnresolvedMutation: Codable, Equatable, Hashable, Sen
         GitHubDurableIntendedConsequence.self, forKey: .intendedConsequence),
       cleanup: container.decodeIfPresent(GitHubMergeCleanupProgress.self, forKey: .cleanup),
       cleanupBindings: container.decodeIfPresent(
-        GitHubMergeCleanupBindings.self, forKey: .cleanupBindings))
+        GitHubMergeCleanupBindings.self, forKey: .cleanupBindings),
+      localRepositoryRoot: container.decodeIfPresent(String.self, forKey: .localRepositoryRoot),
+      workingRepositoryID: container.decodeIfPresent(GitRepositoryID.self, forKey: .workingRepositoryID))
   }
 }
 

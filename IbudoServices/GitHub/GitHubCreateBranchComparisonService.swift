@@ -23,7 +23,7 @@ public struct GitHubCreateBranchComparisonService: Sendable {
   private let timeout: TimeInterval
 
   public init(
-    runner: any GitCommandRunning = GitProcessCommandRunner(),
+    runner: any GitCommandRunning = GitHubRoutingGitRunner(),
     timeout: TimeInterval = 5
   ) {
     self.runner = runner
@@ -72,7 +72,7 @@ public struct GitHubCreateBranchComparisonService: Sendable {
   ) async -> GitHubCreateSuggestedDescription? {
     let result = await runner.run(
       GitCommandRequest(
-        repoRoot: repositoryID.root,
+        repoRoot: repositoryID.root, repositoryID: repositoryID,
         arguments: [
           "log", "-z", "--max-count=2", "--format=%s%x00%b",
           "\(base.objectID.rawValue)..\(head.objectID.rawValue)",
@@ -117,7 +117,7 @@ public struct GitHubCreateBranchComparisonService: Sendable {
   ) async -> GitCommandResult {
     await runner.run(
       GitCommandRequest(
-        repoRoot: repositoryID.root, arguments: arguments, timeout: timeout,
+        repoRoot: repositoryID.root, repositoryID: repositoryID, arguments: arguments, timeout: timeout,
         requestID: GitRequestID(requestID), stdoutLimit: 4_096,
         stderrLimit: 4_096))
   }

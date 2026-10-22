@@ -14,7 +14,7 @@ import (
 const (
 	ProtocolVersion                      = 1
 	HelperName                           = "ibudo-remote"
-	HelperVersion                        = "0.2.0"
+	HelperVersion                        = "0.3.0"
 	HandshakeBytes                       = 32
 	MaximumFrameBytes                    = 1024 * 1024
 	MaximumTextFieldBytes                = 256
@@ -29,6 +29,7 @@ const (
 type Capability string
 
 const (
+	GitHubHTTP          Capability = "github.http"
 	GitTransport        Capability = "git.transport"
 	Control             Capability = "control"
 	FilesystemTransport Capability = "filesystem.transport"
@@ -219,7 +220,7 @@ func validText(value string) bool {
 	return len(value) > 0 && len(value) <= MaximumTextFieldBytes && !strings.ContainsAny(value, "\x00\n")
 }
 func validCapability(value Capability) bool {
-	return value == Control || value == FilesystemTransport || value == RemoteToolIngress || value == GitTransport
+	return value == Control || value == FilesystemTransport || value == RemoteToolIngress || value == GitTransport || value == GitHubHTTP
 }
 func isLowerSHA256(value string) bool {
 	if len(value) != 64 {

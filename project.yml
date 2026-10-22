@@ -452,6 +452,7 @@ targets:
           - DiffRendererTreesWebKitTests.swift
           - RuntimeLaunchBootstrapGitChangesIdentityTests.swift
           - GitHubRuntimePersistenceCompositionTests.swift
+          - GitHubRemoteBackendCompositionTests.swift
           - RuntimeLaunchBootstrapGitSSHPrivacyTests.swift
           - RuntimeLaunchBootstrapCapturedChangesPaneTests.swift
           - RuntimeLaunchBootstrapChangesPaneTestSupport.swift
@@ -492,6 +493,7 @@ targets:
           - FilePreviewSourceCommentEditingTests.swift
           - FilePreviewSourceCommentDragTests.swift
           - FilePreviewTextScrollTests.swift
+          - FilePreviewSyntaxTests.swift
           - GitSidebarDiffTextViewTests.swift
           - GitSidebarConflictTests.swift
           - GitSidebarDiffStateTests.swift
@@ -728,6 +730,7 @@ targets:
       - IbudoTests/UploadPickerModelTests.swift
       - IbudoTests/UploadPickerViewTests.swift
       - IbudoTests/FilePreviewTextScrollTests.swift
+      - IbudoTests/FilePreviewSyntaxTests.swift
       - IbudoTests/GitSidebarDiffTextViewTests.swift
       - IbudoTests/GitSidebarConflictTests.swift
       - IbudoTests/GitSidebarDiffStateTests.swift
@@ -863,6 +866,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitMutationLifetimeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitChangesIdentityTests.swift
       - IbudoTests/GitHubRuntimePersistenceCompositionTests.swift
+      - IbudoTests/GitHubRemoteBackendCompositionTests.swift
       - IbudoTests/RuntimeLaunchBootstrapCapturedChangesPaneTests.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTestSupport.swift
       - IbudoTests/ChangesPaneDiffCommentRuntimeTests.swift

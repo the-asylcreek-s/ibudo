@@ -6,8 +6,11 @@ import IbudoDiagnostics
 import IbudoServices
 import IbudoStorage
 
+typealias GitHubBackendProvider = @MainActor @Sendable (GitRepositoryID) async -> GitHubRemoteBackend?
+
 @MainActor
 final class GitHubWorkflowCoordinator {
+  let backendProvider: GitHubBackendProvider
   let repositoryStore: GitHubRepositoryStore
   let focusedRepoStore: GitFocusedRepoRuntimeStore
   private let operationCoordinator: GitHubOperationCoordinator
@@ -26,6 +29,7 @@ final class GitHubWorkflowCoordinator {
   var targetRestorations: [String: Task<Void, Never>] = [:]
   var targetReadinessTokens: [String: UUID] = [:]
   var readyTargetIDs: Set<String> = []
+  var remoteAvailableRepositories: Set<GitRepositoryID> = []
   var restorationCompleted = false
   private var restorationFailed = false
   let executorReference: GitHubWorkflowExecutorReference
@@ -37,7 +41,7 @@ final class GitHubWorkflowCoordinator {
   var terminationTask: Task<Bool, Never>?
   var accessFailures: [GitRepositoryID: GitHubFailureClass] = [:]
   var createPresentationOptions: [GitRepositoryID: [String: CreatePresentationOption]] = [:]
-  var mergeAuthorities: [GitHubPullRequestID: GitHubPullRequestMergeAuthority] = [:]
+  var mergeAuthorities: [GitRepositoryID: [GitHubPullRequestID: GitHubPullRequestMergeAuthority]] = [:]
   var branchDivergence: [WorkspaceTabID: (ahead: Int, behind: Int)] = [:]
 
   struct ActiveRead {
@@ -58,6 +62,7 @@ final class GitHubWorkflowCoordinator {
     restoration: Task<Void, Error>,
     activityEventStore: ActivityEventStore,
     traceRecorder: RuntimeTraceRecorder,
+    backendProvider: @escaping GitHubBackendProvider = { _ in nil },
     resolveRepository: @escaping ResolveRepository = {
       try await GitHubService().resolveRepository(at: $0)
     },
@@ -78,6 +83,7 @@ final class GitHubWorkflowCoordinator {
     browserHandoff: @escaping @MainActor () -> GitHubBrowserHandoff,
     copyToPasteboard: @escaping @Sendable (String) -> Bool = { _ in false }
   ) {
+    self.backendProvider = backendProvider
     self.repositoryStore = repositoryStore
     self.focusedRepoStore = focusedRepoStore
     self.operationCoordinator = operationCoordinator
@@ -116,13 +122,19 @@ final class GitHubWorkflowCoordinator {
     guard case .string(let targetID) = request.payload["target_id"],
       let target = targets[targetID], let repo = context.repo,
       context.workspaceTab?.id == target.workspaceTabID,
-      GitRepositoryPath.canonicalRoot(repo.root) == target.localRepositoryID.root,
+      (target.localRepositoryID.endpoint == .local
+        || focusedRepoStore.model(for: target.workspaceTabID)?.state.resolvedContext?.repositoryID == target.localRepositoryID),
+      GitRepositoryPath.normalizedRoot(repo.root, endpoint: target.localRepositoryID.endpoint) == target.localRepositoryID.root,
       repo.contextGeneration == target.contextGeneration
     else {
       return .unavailable(
         ActionUnavailable(
           reason: "The captured GitHub target is stale.",
           diagnosticCode: "stale_github_target"))
+    }
+    if target.localRepositoryID.endpoint != .local,
+      !remoteAvailableRepositories.contains(target.localRepositoryID) {
+      return .unavailable(GitHubActionHandlers.remoteUnavailable())
     }
     guard readyTargetIDs.contains(targetID) else {
       return .unavailable(Self.staleAuthorityReason())
@@ -340,6 +352,11 @@ final class GitHubWorkflowCoordinator {
     targetID: String, target: Target, authority: WorkflowAuthority,
     summary: GitHubPullRequestSummary
   ) async -> WorkflowAuthority? {
+    if !GitHubEnvironmentScope.contains(target.localRepositoryID) {
+      return await GitHubEnvironmentScope.withRepository(target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)) {
+        await self.prepareMergePresentation(targetID: targetID, target: target, authority: authority, summary: summary)
+      }
+    }
     do {
       let repository = try await trackedRead {
         try await self.resolveRepository(target.localRepositoryID.root)
@@ -358,7 +375,7 @@ final class GitHubWorkflowCoordinator {
         currentAuthority.binding == authority.binding,
         currentAuthority.pullRequest == summary
       else { return nil }
-      mergeAuthorities[summary.id] = mergeAuthority
+      mergeAuthorities[target.localRepositoryID, default: [:]][summary.id] = mergeAuthority
       guard
         let presentationAuthority = validatedAuthority(
           for: "github.open_merge_pull_request_modal", target: currentTarget),
@@ -433,6 +450,13 @@ final class GitHubWorkflowCoordinator {
     targetRestorations[targetID] = Task {
       if let pendingRestoration { await pendingRestoration.value }
       guard targetReadinessTokens[targetID] == token, targets[targetID] != nil else { return }
+      if let repositoryID = targets[targetID]?.localRepositoryID, repositoryID.endpoint != .local {
+        remoteAvailableRepositories.remove(repositoryID)
+        if let backend = await backendProvider(repositoryID), await backend.isAvailable(),
+          targetReadinessTokens[targetID] == token, targets[targetID] != nil {
+          remoteAvailableRepositories.insert(repositoryID)
+        }
+      }
       await operation()
       guard targetReadinessTokens[targetID] == token, targets[targetID] != nil else { return }
       readyTargetIDs.insert(targetID)
@@ -598,6 +622,11 @@ final class GitHubWorkflowCoordinator {
     guard let target = targets[targetID],
       let authority = validatedAuthority(for: "github.create_pull_request", target: target)
     else { return nil }
+    if !GitHubEnvironmentScope.contains(target.localRepositoryID) {
+      return await GitHubEnvironmentScope.withRepository(target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)) {
+        await self.createMutationAuthority(targetID: targetID, formID: formID)
+      }
+    }
     if case .confirmedNoCurrent(let query, _, _) = authority.createCapability {
       let currentAccepted = try? await trackedRead {
         await self.repositoryStore.refreshCurrent(binding: authority.binding, query: query)
@@ -801,7 +830,8 @@ final class GitHubWorkflowCoordinator {
       operationOwnership: ownership,
       requiresRemoteSelection: target.publishedUpstream == nil && currentQuery == nil,
       supportsCurrentBranchFilter: target.supportsCurrentBranchFilter,
-      accessFailure: accessFailures[target.localRepositoryID])
+      accessFailure: accessFailures[target.localRepositoryID],
+      remoteAvailable: remoteAvailableRepositories.contains(target.localRepositoryID))
   }
 
   private func runMutation(

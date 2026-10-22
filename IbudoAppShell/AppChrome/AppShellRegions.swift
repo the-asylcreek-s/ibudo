@@ -605,11 +605,12 @@ struct StatusBarView: View {
   let selectMode: (RightSidebarModeDescriptor) -> Void
   var leaderKeyIsPending: () -> Bool = { false }
   var imagePasteProgress: () -> ImagePasteProgress = { ImagePasteProgress() }
+  var isComposerVisible = false
   var sourceCommentCount = 0
 
   var body: some View {
     HStack(spacing: 10) {
-      if sourceCommentCount > 0 {
+      if !isComposerVisible && sourceCommentCount > 0 {
         Label(
           sourceCommentCount == 1 ? "1 comment" : "\(sourceCommentCount) comments",
           systemImage: "text.bubble"

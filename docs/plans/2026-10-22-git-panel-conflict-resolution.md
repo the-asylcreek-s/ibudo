@@ -329,3 +329,10 @@ successfully. The 30 focused component tests, selected conflict/service SwiftPM
 tests, full remote-helper Go suite, bundled-helper verification, file-length
 lint, and whitespace checks passed. Component verification used the same two
 pre-existing source exclusions documented above.
+
+Integration with the latest `main` preserved its GitHub helper routing,
+checkout validation, shared syntax drawing, and sidebar file limit. Helper
+binaries and their manifest were regenerated from the combined sources. The
+normal app build, 44 focused component tests, selected SwiftPM tests, full Go
+suite, helper verification, file-length lint, and whitespace checks passed
+again after integration. Review found no blocking integration issues.

@@ -20,11 +20,12 @@ struct GitHubPublishedHeadResolverSwiftPMTests {
     let git = PublishedHeadGitRunner(remoteURL: remoteURL)
     let serverObjectID = String(repeating: "b", count: 40)
     let gh = RecordingGitHubRunner([
-      .success(Self.repositoryJSON), .success(Self.authJSON),
+      .success(
+        "{\"data\":{\"viewer\":{\"login\":\"fixture\"},\"repository\":\(Self.repositoryJSON)}}"),
       .success("{\"object\":{\"sha\":\"\(serverObjectID)\"}}"),
     ])
     let resolver = GitHubPublishedHeadResolver(
-      gitRunner: git, gitHubService: GitHubService(commandRunner: gh))
+      gitRunner: git, gitHubService: GitHubService(executor: gh))
 
     let head = try await resolver.resolve(
       localRepositoryID: localRepositoryID, upstream: upstream)
@@ -36,17 +37,8 @@ struct GitHubPublishedHeadResolverSwiftPMTests {
     let gitRequests = await git.requests
     #expect(gitRequests.map(\.arguments) == [["remote", "get-url", "--", "team"]])
     let ghRequests = await gh.requests
-    #expect(ghRequests[0].currentDirectory == "/")
-    #expect(ghRequests[0].arguments.prefix(3) == ["repo", "view", "fork/repository"])
-    #expect(
-      ghRequests[1].arguments == [
-        "auth", "status", "--active", "--hostname", "github.com", "--json", "hosts",
-      ])
-    #expect(
-      ghRequests[2].arguments == [
-        "api", "--hostname", "github.com",
-        "repos/fork/repository/git/ref/heads/topic",
-      ])
+    #expect(ghRequests[0].path == "graphql")
+    #expect(ghRequests[1].path == "repos/fork/repository/git/ref/heads/topic")
   }
 
   @Test
@@ -59,7 +51,7 @@ struct GitHubPublishedHeadResolverSwiftPMTests {
     let gh = RecordingGitHubRunner([])
     let resolver = GitHubPublishedHeadResolver(
       gitRunner: PublishedHeadGitRunner(remoteURL: "/private/repository"),
-      gitHubService: GitHubService(commandRunner: gh))
+      gitHubService: GitHubService(executor: gh))
 
     await #expect(throws: GitHubServiceError.repositoryUnresolved) {
       try await resolver.resolve(localRepositoryID: localRepositoryID, upstream: upstream)

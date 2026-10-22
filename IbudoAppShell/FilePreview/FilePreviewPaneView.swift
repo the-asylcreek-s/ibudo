@@ -117,6 +117,7 @@ public struct FilePreviewPaneView: View {
   private let previewRequestID: String?
   private let remoteCommentTarget: TerminalContextTarget?
   private let sourceCommentActions: FilePreviewSourceCommentActions
+  private let syntaxHighlight: FilePreviewSyntaxHighlighter?
   @State private var wrapsTextLines = false
   @State private var textPresentationMode = FilePreviewTextPresentationMode.source
   @State private var sourceCommentsPresentation: FilePreviewSourceCommentsPresentation?
@@ -134,6 +135,7 @@ public struct FilePreviewPaneView: View {
     previewRequestID: String? = nil,
     textPresentationMode: FilePreviewTextPresentationMode = .source,
     wrapsTextLines: Bool = false,
+    syntaxHighlight: FilePreviewSyntaxHighlighter? = nil,
     nativeSessionProvider: @escaping (PaneContentID) -> FilePreviewNativeSession = { _ in
       FilePreviewNativeSession.quickLook()
     },
@@ -143,6 +145,7 @@ public struct FilePreviewPaneView: View {
     self.state = state
     self.composerProjection = composerProjection
     self.sourceCommentActions = sourceCommentActions
+    self.syntaxHighlight = syntaxHighlight
     self.remoteCommentTarget = remoteCommentTarget
     self.previewRequestID = previewRequestID
     self._textPresentationMode = State(initialValue: textPresentationMode)
@@ -296,6 +299,7 @@ public struct FilePreviewPaneView: View {
             content: content,
             wrapsLines: wrapsTextLines,
             filePath: path,
+            syntaxHighlight: syntaxHighlight,
             sourceCommentEntryEnabled: false
           )
         }
@@ -316,6 +320,7 @@ public struct FilePreviewPaneView: View {
       content: content,
       wrapsLines: wrapsTextLines,
       filePath: path,
+      syntaxHighlight: syntaxHighlight,
       sourceCommentMarkers: sourceCommentMarkers,
       pendingSourceCommentRange: pendingSourceCommentRange,
       sourceCommentEntryEnabled: eligibleSourceLocation != nil,

@@ -181,7 +181,7 @@ final class GitSidebarDiffTextViewTests: XCTestCase {
     view.updateSyntaxHighlights(["file:0": [NativeSyntaxToken(offset: 0, length: 3, color: "#fb4934")]])
     _ = view.size(for: 300)
     let layout = try XCTUnwrap(view.layoutManager)
-    let drawing = try XCTUnwrap(layout.delegate as? GitSidebarSyntaxDrawing)
+    let drawing = try XCTUnwrap(layout.delegate as? NativeSyntaxDrawing)
     let probe = SyntaxDrawingProbe(drawing)
     layout.delegate = probe
     let image = NSImage(size: NSSize(width: 300, height: 80))
@@ -195,7 +195,7 @@ final class GitSidebarDiffTextViewTests: XCTestCase {
   }
 
   func testSyntaxDelegateBoundsColorsAndPreservesBackgroundAcrossGaps() {
-    let drawing = GitSidebarSyntaxDrawing()
+    let drawing = NativeSyntaxDrawing()
     let layout = NSLayoutManager()
     drawing.update([(NSRange(location: 3, length: 3), "#fb4934"),
       (NSRange(location: 10, length: 2), "#b8bb26")], textLength: 20)
@@ -363,7 +363,7 @@ final class GitSidebarDiffTextViewTests: XCTestCase {
   }
 
   private func drawingAttributes(_ view: GitSidebarDiffTextView, at index: Int) -> [NSAttributedString.Key: Any]? {
-    guard let layout = view.layoutManager, let drawing = layout.delegate as? GitSidebarSyntaxDrawing else { return nil }
+    guard let layout = view.layoutManager, let drawing = layout.delegate as? NativeSyntaxDrawing else { return nil }
     var range = NSRange(location: 0, length: (view.string as NSString).length)
     let attrs = layout.temporaryAttributes(atCharacterIndex: index, effectiveRange: &range)
     return drawing.layoutManager(layout, shouldUseTemporaryAttributes: attrs,
@@ -416,10 +416,10 @@ final class GitSidebarDiffTextViewTests: XCTestCase {
 
 @MainActor
 private final class SyntaxDrawingProbe: NSObject, @preconcurrency NSLayoutManagerDelegate {
-  let drawing: GitSidebarSyntaxDrawing
+  let drawing: NativeSyntaxDrawing
   var sawEmptyAttributes = false
   var sawSyntaxColor = false
-  init(_ drawing: GitSidebarSyntaxDrawing) { self.drawing = drawing }
+  init(_ drawing: NativeSyntaxDrawing) { self.drawing = drawing }
 
   func layoutManager(_ layoutManager: NSLayoutManager,
     shouldUseTemporaryAttributes attrs: [NSAttributedString.Key: Any] = [:],

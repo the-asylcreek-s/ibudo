@@ -1,0 +1,73 @@
+import Foundation
+import IbudoCore
+
+/// Local Git SSH aliases are resolved without opening an SSH connection.
+struct GitHubRemoteURLResolver: Sendable {
+  var executor: any GitProcessExecuting = GitFoundationProcessExecutor()
+
+  func resolve(_ remoteURL: String, root: String) async throws -> GitHubRepositoryID {
+    let candidate = try GitHubPublishedHeadResolver.repositoryID(remoteURL)
+    guard requiresTranslation(remoteURL, candidate: candidate) else { return candidate }
+    if let scope = GitHubEnvironmentScope.current, scope.repositoryID.endpoint != .local {
+      let inspection = try await scope.inspect(host: candidate.host, remoteURL: remoteURL)
+      return try GitHubRepositoryID(host: inspection.hostname!, nameWithOwner: candidate.nameWithOwner)
+    }
+    let resolver = RepositoryEnvironmentResolver()
+    let environment: [String: String]
+    if let scope = GitHubEnvironmentScope.current {
+      environment = try await scope.environment(using: resolver)
+    } else {
+      environment = try await resolver.resolve(root: root)
+    }
+    return try await resolve(remoteURL, root: root, environment: environment)
+  }
+
+  private func requiresTranslation(_ remoteURL: String, candidate: GitHubRepositoryID) -> Bool {
+    let isSSH =
+      remoteURL.hasPrefix("ssh://") || (!remoteURL.contains("://") && remoteURL.contains("@"))
+    return isSSH && candidate.host != "github.com" && !candidate.host.hasSuffix(".ghe.com")
+  }
+
+  func resolve(_ remoteURL: String, root: String, environment: [String: String]) async throws
+    -> GitHubRepositoryID
+  {
+    let candidate = try GitHubPublishedHeadResolver.repositoryID(remoteURL)
+    guard requiresTranslation(remoteURL, candidate: candidate) else { return candidate }
+    if let scope = GitHubEnvironmentScope.current, scope.repositoryID.endpoint != .local {
+      let inspection = try await scope.inspect(host: candidate.host, remoteURL: remoteURL)
+      return try GitHubRepositoryID(host: inspection.hostname!, nameWithOwner: candidate.nameWithOwner)
+    }
+    let directories = (environment["PATH"] ?? "/usr/bin:/bin").split(
+      separator: ":", omittingEmptySubsequences: false)
+    let executable = directories.map { directory in
+      (directory.hasPrefix("/")
+        ? URL(fileURLWithPath: String(directory))
+        : URL(fileURLWithPath: root).appendingPathComponent(String(directory)))
+        .appendingPathComponent("ssh")
+    }.first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    guard let executable else { throw GitHubServiceError.repositoryUnresolved }
+    var arguments = ["-G"]
+    if let components = URLComponents(string: remoteURL), components.scheme == "ssh" {
+      if let user = components.user { arguments += ["-l", user] }
+      if let port = components.port { arguments += ["-p", String(port)] }
+    } else if let at = remoteURL.firstIndex(of: "@") {
+      arguments += ["-l", String(remoteURL[..<at])]
+    }
+    arguments += ["--", candidate.host]
+    let result = await executor.run(
+      GitProcessInvocation(
+        executableURL: executable, executableDisplayName: "ssh",
+        arguments: arguments, environment: environment,
+        currentDirectoryURL: URL(fileURLWithPath: root), standardInput: .closed,
+        timeout: 5, stdoutLimit: 65_536, stderrLimit: 4_096))
+    guard result.didStart, result.exitCode == 0, !result.timedOut, !result.cancelled,
+      !result.stdoutTruncated,
+      let output = String(data: result.stdout, encoding: .utf8),
+      let line = output.split(whereSeparator: \.isNewline).first(where: {
+        $0.hasPrefix("hostname ")
+      })
+    else { throw GitHubServiceError.repositoryUnresolved }
+    let host = String(line.dropFirst("hostname ".count)).trimmingCharacters(in: .whitespaces)
+    return try GitHubRepositoryID(host: host, nameWithOwner: candidate.nameWithOwner)
+  }
+}

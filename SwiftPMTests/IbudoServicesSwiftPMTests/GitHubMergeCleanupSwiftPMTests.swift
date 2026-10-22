@@ -5,22 +5,14 @@ import Testing
 
 @Suite("GitHubMergeCleanupSwiftPMTests", .serialized)
 struct GitHubMergeCleanupSwiftPMTests {
-  @Test
-  func remoteDeletionUsesForkHostAndLiteralEncodedEndpoint() throws {
+  @Test func deleteRemoteHeadUsesEncodedRefAndDelete() async throws {
     let fixture = try GitHubMutationFixture()
-    let request = try GitHubService(commandRunner: RecordingGitHubRunner([]))
-      .deleteRemoteHeadRequest(
-        repository: fixture.headRepository, fullRef: "refs/heads/feature/a b",
-        currentDirectory: "/repo")
-    #expect(
-      request.arguments.prefix(5) == [
-        "api", "--hostname", "github.com", "--method", "DELETE",
-      ])
-    #expect(request.arguments.last == "repos/fork/widgets/git/refs/heads/feature%2Fa%20b")
-    #expect(
-      !request.arguments.contains(where: {
-        $0.contains("{owner}") || $0.contains("{repo}") || $0.contains("GH_REPO")
-      }))
+    let executor = RecordingGitHubRunner([.success()])
+    _ = await GitHubService(executor: executor).deleteRemoteHead(
+      repository: fixture.headRepository, fullRef: "refs/heads/feature/a b")
+    let request = try #require(await executor.requests.first)
+    #expect(request.method == .delete)
+    #expect(request.path == "repos/fork/widgets/git/refs/heads/feature%2Fa%20b")
   }
 
   @Test
@@ -159,7 +151,7 @@ struct GitHubMergeCleanupSwiftPMTests {
     let local = RecordingCleanupLocalAdapter(results: [true, false])
     let runner = RecordingGitHubRunner([.success()])
     let service = GitHubMergeCleanupService(
-      runner: runner, localAdapter: local,
+      executor: runner, localAdapter: local,
       liveRemoteHead: { _ in bindings.remoteHead })
     let result = await service.run(record)
 
@@ -192,7 +184,7 @@ struct GitHubMergeCleanupSwiftPMTests {
       cleanupBindings: bindings)
     let local = RecordingCleanupLocalAdapter(results: [true])
     let service = GitHubMergeCleanupService(
-      runner: RecordingGitHubRunner([]), localAdapter: local,
+      executor: RecordingGitHubRunner([]), localAdapter: local,
       liveRemoteHead: { _ in nil }, persistProgress: { _, _ in false })
 
     let result = await service.run(record)

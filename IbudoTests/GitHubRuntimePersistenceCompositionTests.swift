@@ -8,6 +8,26 @@ import XCTest
 
 @MainActor
 final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
+  func testLegacyRootlessReconciliationDoesNotGuessAnEnvironment() async throws {
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "base/repo")
+    let record = try GitHubDurableUnresolvedMutation(
+      operationID: "legacy", kind: .close,
+      target: .pullRequest(GitHubPullRequestID(repositoryID: repository, number: 7)),
+      intendedConsequence: .close)
+    let state = GitHubStartupCallRecorder(record: record)
+    let assembly = GitHubRuntimePersistenceComposition.makeAssembly(
+      persistence(calls: state, ttl: 120), readers: readers(calls: state))
+    await state.waitUntilLoadStarts()
+    await state.resumeLoad()
+    try await assembly.restoration.value
+    let outcome = await assembly.reconcileUnresolved(record)
+    XCTAssertNil(outcome)
+    let reads = await state.githubReads
+    XCTAssertEqual(reads, 0)
+    let disposition = await assembly.operationCoordinator.syncDisposition(for: repository)
+    XCTAssertEqual(disposition, .reconcile(record))
+  }
+
   func testTerminationBlockedMissingOutcomeRecordsUnresolvedActivity() throws {
     let mapped = GitHubProductionWorkflowCoordinator.createDispatchResult(
       outcome: nil, failure: .persistenceFailed, terminationBlocked: true,
@@ -139,7 +159,7 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
       let persistence = GitHubProductionCleanupPersistence(record)
       let runner = GitHubProductionMergeRunner(recorder: recorder, state: .merged)
       let assembly = GitHubRuntimePersistenceComposition.makeAssembly(
-        cleanupPersistence(persistence), commandRunner: runner,
+        cleanupPersistence(persistence), executor: runner,
         cleanupLocalAdapter: recorder,
         liveRemoteHead: { head in
           await recorder.record("validate-remote")
@@ -173,7 +193,7 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     let persistence = GitHubProductionCleanupPersistence(record, initiallyStored: false)
     let assembly = GitHubRuntimePersistenceComposition.makeAssembly(
       cleanupPersistence(persistence),
-      commandRunner: runner, cleanupLocalAdapter: recorder,
+      executor: runner, cleanupLocalAdapter: recorder,
       liveRemoteHead: { head in
         await recorder.record("validate-remote")
         return head
@@ -198,7 +218,7 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     let remoteGate = GitHubCleanupRemoteGate()
     let first = GitHubRuntimePersistenceComposition.makeAssembly(
       cleanupPersistence(persistence),
-      commandRunner: GitHubProductionMergeRunner(recorder: firstRecorder, state: .merged),
+      executor: GitHubProductionMergeRunner(recorder: firstRecorder, state: .merged),
       cleanupLocalAdapter: firstRecorder,
       liveRemoteHead: { head in await remoteGate.wait(head) })
     try await first.restoration.value
@@ -221,7 +241,7 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     let secondRecorder = GitHubProductionCleanupRecorder(localResults: [])
     let second = GitHubRuntimePersistenceComposition.makeAssembly(
       cleanupPersistence(persistence),
-      commandRunner: GitHubProductionMergeRunner(recorder: secondRecorder, state: .merged),
+      executor: GitHubProductionMergeRunner(recorder: secondRecorder, state: .merged),
       cleanupLocalAdapter: secondRecorder,
       liveRemoteHead: { head in
         await secondRecorder.record("validate-remote")
@@ -246,7 +266,7 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     let persistence = GitHubProductionCleanupPersistence(record)
     let runner = GitHubProductionMergeRunner(recorder: recorder, state: .merged)
     let assembly = GitHubRuntimePersistenceComposition.makeAssembly(
-      cleanupPersistence(persistence), commandRunner: runner,
+      cleanupPersistence(persistence), executor: runner,
       cleanupLocalAdapter: recorder,
       liveRemoteHead: { head in
         await recorder.record("validate-remote")
@@ -284,7 +304,7 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     let persistence = GitHubProductionCleanupPersistence(record)
     let runner = GitHubProductionMergeRunner(recorder: recorder, state: .open)
     let assembly = GitHubRuntimePersistenceComposition.makeAssembly(
-      cleanupPersistence(persistence), commandRunner: runner,
+      cleanupPersistence(persistence), executor: runner,
       cleanupLocalAdapter: recorder,
       liveRemoteHead: { head in
         await recorder.record("validate-remote")
@@ -338,7 +358,7 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
         head: GitHubHeadRefIdentity(
           repositoryID: fork, fullRef: "refs/heads/feature",
           objectID: GitObjectID(String(repeating: "a", count: 40)))),
-      intendedConsequence: .merge(.deferred(method: .squash)))
+      intendedConsequence: .merge(.deferred(method: .squash)), localRepositoryRoot: "/repo")
   }
 
   private func cleanupPersistence(_ state: GitHubProductionCleanupPersistence)
@@ -535,7 +555,7 @@ private actor GitHubProductionCleanupRecorder: GitHubMergeCleanupLocalAdapting {
   }
 }
 
-private actor GitHubProductionMergeRunner: GitHubCommandRunning {
+private actor GitHubProductionMergeRunner: GitHubHTTPExecuting {
   enum PullRequestState { case merged, open }
   private let recorder: GitHubProductionCleanupRecorder
   private let state: PullRequestState
@@ -546,22 +566,18 @@ private actor GitHubProductionMergeRunner: GitHubCommandRunning {
     self.state = state
   }
 
-  func run(_ request: GitHubCommandRequest) async -> GitHubCommandResult {
-    if request.arguments.prefix(2) == ["pr", "view"] {
-      return success(pullRequestJSON)
+  func execute(_ request: GitHubHTTPRequest) async -> GitHubHTTPResult {
+    let query = String(data: request.body ?? Data(), encoding: .utf8) ?? ""
+    if query.contains("commits(last:1)") { return success(GitHubHTTPTestPayload.emptyChecks) }
+    if query.contains("pullRequest(number:") {
+      return success(GitHubHTTPTestPayload.wrap(pullRequestJSON, kind: .pullRequestDetail))
     }
-    if request.arguments.prefix(2) == ["pr", "checks"] {
-      return success("[]")
-    }
-    if request.arguments.prefix(2) == ["api", "--hostname"],
-      request.arguments.contains("DELETE")
-    {
-      remoteDeleteEndpoint = request.arguments.last
+    if request.method == .delete {
+      remoteDeleteEndpoint = request.path
       await recorder.record("delete-remote")
       return success("")
     }
-    return GitHubCommandResult(
-      stdout: Data(), stderr: Data("unavailable".utf8), exitCode: 1)
+    return GitHubHTTPResult(statusCode: 403)
   }
 
   private var pullRequestJSON: String {
@@ -575,8 +591,8 @@ private actor GitHubProductionMergeRunner: GitHubCommandRunning {
       """
   }
 
-  private func success(_ value: String) -> GitHubCommandResult {
-    GitHubCommandResult(stdout: Data(value.utf8), stderr: Data(), exitCode: 0)
+  private func success(_ value: String) -> GitHubHTTPResult {
+    GitHubHTTPResult(body: Data(value.utf8), statusCode: 200)
   }
 }
 

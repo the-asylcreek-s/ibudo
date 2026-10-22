@@ -539,6 +539,7 @@ struct AppShellView: View {
         selectMode: selectSidebarMode,
         leaderKeyIsPending: leaderKeyIsPending,
         imagePasteProgress: imagePasteProgress,
+        isComposerVisible: composerProjection()?.presentation.isVisible ?? false,
         sourceCommentCount: composerProjection()?.composerDraft.sourceComments.count ?? 0
       )
       .frame(height: AppChromeStyle.statusBarHeight)

@@ -5,17 +5,6 @@ import Testing
 @Suite("GitHubCheckoutPullRequestSwiftPMTests")
 struct GitHubCheckoutPullRequestSwiftPMTests {
   @Test
-  func checkoutRequestIsExactAndHasNoForceDetachOrBranchNameFlags() throws {
-    let fixture = try GitHubMutationFixture()
-    let request = GitHubService(commandRunner: RecordingGitHubRunner([])).checkoutRequest(
-      repository: fixture.repository, number: 7, currentDirectory: "/repo")
-    #expect(request.arguments == ["pr", "checkout", "7", "--repo", "acme/widgets"])
-    #expect(!request.arguments.contains(where: {
-      ["--force", "--detach", "--recurse-submodules", "--branch"].contains($0)
-    }))
-  }
-
-  @Test
   func checkoutBindingIncludesExactLocalAndPresentationFacts() throws {
     let fixture = try GitHubMutationFixture()
     let binding = try GitHubCheckoutConfirmationBinding(
@@ -34,7 +23,7 @@ struct GitHubCheckoutPullRequestSwiftPMTests {
       presentation: try fixture.presentation(), localRepositoryID: GitRepositoryID(root: "/repo"),
       localFullRef: "refs/heads/main", localHeadObjectID: fixture.localOID,
       workingTreeDirty: false)
-    let runner = RecordingGitHubRunner([.success()])
+    let runner = RecordingNativeCheckoutRunner([.success()])
     let coordinator = GitHubOperationCoordinator(
       loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
     try await coordinator.restoreUnresolved()
@@ -43,7 +32,8 @@ struct GitHubCheckoutPullRequestSwiftPMTests {
     let service = GitHubCheckoutPullRequestService(
       runner: runner, queue: GitOperationQueue(), coordinator: coordinator,
       observe: { context }, refreshLocal: { _ in await localRefresh.increment() },
-      refreshCurrentPullRequest: { await currentRefresh.increment() })
+      refreshCurrentPullRequest: { await currentRefresh.increment() },
+      environmentResolver: GitHubTestEnvironment())
     let authorization = try await service.prepare(context)
     #expect(authorization.confirmationID == nil)
     #expect(await service.checkout(authorization, operationID: "checkout-7") == .succeeded)
@@ -62,15 +52,17 @@ struct GitHubCheckoutPullRequestSwiftPMTests {
       presentation: try fixture.presentation(), localRepositoryID: GitRepositoryID(root: "/repo"),
       localFullRef: "refs/heads/main", localHeadObjectID: fixture.localOID,
       workingTreeDirty: true)
-    let runner = RecordingGitHubRunner([])
+    let runner = RecordingNativeCheckoutRunner([])
     let coordinator = GitHubOperationCoordinator(
       loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
     try await coordinator.restoreUnresolved()
     let service = GitHubCheckoutPullRequestService(
       runner: runner, queue: GitOperationQueue(), coordinator: coordinator,
-      observe: { dirty }, refreshLocal: { _ in }, refreshCurrentPullRequest: {})
+      observe: { dirty }, refreshLocal: { _ in }, refreshCurrentPullRequest: {},
+      environmentResolver: GitHubTestEnvironment())
     let cleanAuthorization = try await service.prepare(clean)
-    #expect(await service.checkout(cleanAuthorization, operationID: "new-dirt") == .stalePresentation)
+    #expect(
+      await service.checkout(cleanAuthorization, operationID: "new-dirt") == .stalePresentation)
     #expect(await runner.requests.isEmpty)
     let dirtyAuthorization = try await service.prepare(dirty)
     #expect(dirtyAuthorization.confirmationID != nil)

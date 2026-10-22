@@ -584,7 +584,7 @@ final class GitHubPullRequestModalMergeHostedAppTests: XCTestCase {
       GitHubProductionWorkflowCoordinator.mergeSwitchRemote(
         branch: branch, summary: summary, observations: observations),
       try GitHubMergeSwitchRemote(
-        remoteName: "origin", fullRef: "refs/heads/main"))
+        remoteName: "origin", fullRef: "refs/heads/main", repositoryID: base))
   }
 
   func testMergePresentationBindsOrdinaryQueueAndCleanupAuthority() throws {

@@ -23,7 +23,8 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
     }
   }
 
-  let commandRunner: any GitHubCommandRunning
+  let backendProvider: GitHubBackendProvider
+  let executor: any GitHubHTTPExecuting
   let gitRunner: any GitCommandRunning
   let operationQueue: GitOperationQueue
   let operationCoordinator: GitHubOperationCoordinator
@@ -119,16 +120,18 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
   }
 
   init(
-    commandRunner: any GitHubCommandRunning,
+    executor: any GitHubHTTPExecuting,
     gitRunner: any GitCommandRunning,
     operationQueue: GitOperationQueue,
     operationCoordinator: GitHubOperationCoordinator,
     runCleanup: @escaping GitHubPullRequestMutationService.RunCleanup,
     focusedRepoStore: GitFocusedRepoRuntimeStore,
     lifecycleTestSeam: LifecycleTestSeam = LifecycleTestSeam(),
+    backendProvider: @escaping GitHubBackendProvider = { _ in nil },
     runtimeProvider: @escaping RuntimeProvider
   ) {
-    self.commandRunner = commandRunner
+    self.backendProvider = backendProvider
+    self.executor = executor
     self.gitRunner = gitRunner
     self.operationQueue = operationQueue
     self.operationCoordinator = operationCoordinator
@@ -136,7 +139,7 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
     self.focusedRepoStore = focusedRepoStore
     self.lifecycleTestSeam = lifecycleTestSeam
     self.runtimeProvider = runtimeProvider
-    service = GitHubService(commandRunner: commandRunner)
+    service = GitHubService(executor: executor, gitRunner: gitRunner)
   }
 
   func invalidateCreateSubmission(_ formID: String) {
@@ -158,7 +161,7 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
       let live = focusedRepoStore.model(for: tabID)?.state.resolvedContext,
       let repo = context.repo
     else { return false }
-    return live.repositoryID.root == GitRepositoryPath.canonicalRoot(repo.root)
+    return live.repositoryID.root == GitRepositoryPath.normalizedRoot(repo.root, endpoint: live.repositoryID.endpoint)
       && live.contextGeneration == repo.contextGeneration
   }
 

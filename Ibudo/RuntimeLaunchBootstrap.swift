@@ -263,7 +263,7 @@ enum RuntimeLaunchBootstrap {
     gitCommit: GitFocusedRepoRuntimeCommitMutation? = nil,
     gitStashMutationService: GitStashMutationService? = nil,
     gitRepositoryMutationService: GitRepositoryMutationService? = nil,
-    githubCommandRunner: any GitHubCommandRunning = GitHubProcessCommandRunner(),
+    githubHTTPExecutor: any GitHubHTTPExecuting = GitHubLocalHTTPExecutor(),
     githubWorkflowExecutorFactory: GitHubWorkflowExecutorFactory? = nil,
     githubWorkflowLifecycleTestSeam:
       GitHubProductionWorkflowCoordinator.LifecycleTestSeam = .init(),
@@ -385,7 +385,7 @@ enum RuntimeLaunchBootstrap {
       ),
       git: RuntimeLaunchInputs.Git(
         configuration, database,
-        githubCommandRunner: githubCommandRunner,
+        githubHTTPExecutor: githubHTTPExecutor,
         githubWorkflowExecutorFactory: githubWorkflowExecutorFactory,
         githubWorkflowLifecycleTestSeam: githubWorkflowLifecycleTestSeam,
         focusedRepoResolver: gitFocusedRepoResolver,

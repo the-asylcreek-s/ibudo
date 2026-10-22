@@ -5,6 +5,32 @@ import Testing
 @Suite("GitHubDurableReconciliationSwiftPMTests")
 struct GitHubDurableReconciliationSwiftPMTests {
   @Test
+  func originatingRootSurvivesEncodingAndLegacyRecordsRemainDecodable() throws {
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "base/repo")
+    let record = try GitHubDurableUnresolvedMutation(
+      operationID: "rooted", kind: .close,
+      target: .pullRequest(GitHubPullRequestID(repositoryID: repository, number: 1)),
+      intendedConsequence: .close, localRepositoryRoot: "/worktree-a")
+    let data = try JSONEncoder().encode(record)
+    #expect(try JSONDecoder().decode(GitHubDurableUnresolvedMutation.self, from: data) == record)
+    var json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    json.removeValue(forKey: "workingRepositoryID")
+    let rootedLegacy = try JSONDecoder().decode(
+      GitHubDurableUnresolvedMutation.self, from: JSONSerialization.data(withJSONObject: json))
+    #expect(rootedLegacy.workingRepositoryID == GitRepositoryID(root: "/worktree-a"))
+    json.removeValue(forKey: "localRepositoryRoot")
+    let legacy = try JSONDecoder().decode(
+      GitHubDurableUnresolvedMutation.self, from: JSONSerialization.data(withJSONObject: json))
+    #expect(legacy.localRepositoryRoot == nil)
+    #expect(legacy.target == record.target)
+    #expect(throws: GitHubContractValidationError.self) {
+      try GitHubDurableUnresolvedMutation(
+        operationID: "invalid", kind: .close, target: record.target,
+        intendedConsequence: .close, localRepositoryRoot: "/..")
+    }
+  }
+
+  @Test
   func durableRecordRoundTripsOnlyExactReconciliationAuthority() throws {
     let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "base/repo")
     let fork = try GitHubRepositoryID(host: "github.com", nameWithOwner: "fork/repo")

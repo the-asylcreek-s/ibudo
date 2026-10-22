@@ -13,7 +13,7 @@ struct GitHubMergeCleanupSwiftPMTestsAdditional {
     let runner = RecordingGitHubRunner([.success()])
     let remote = try #require(record.cleanupBindings?.remoteHead)
     let service = GitHubMergeCleanupService(
-      runner: runner, localAdapter: local, liveRemoteHead: { _ in remote })
+      executor: runner, localAdapter: local, liveRemoteHead: { _ in remote })
 
     let result = await service.run(record)
 
@@ -22,7 +22,7 @@ struct GitHubMergeCleanupSwiftPMTestsAdditional {
     #expect(await local.calls == [.switchBranch, .deleteLocalHead])
     #expect(await runner.requests.count == 1)
     #expect(
-      await runner.requests.first?.arguments.last
+      await runner.requests.first?.path
         == "repos/fork/widgets/git/refs/heads/feature")
   }
 

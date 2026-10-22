@@ -126,7 +126,7 @@ struct GitHubCreateLocalRepositorySwiftPMTests {
       loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
     try await coordinator.restoreUnresolved()
     let service = GitHubCreateService(
-      commandRunner: runner, gitRunner: GitProcessCommandRunner(),
+      executor: runner, gitRunner: GitProcessCommandRunner(),
       operationQueue: GitOperationQueue(), operationCoordinator: coordinator,
       observeLocal: { try await observer.observe(capture) }, observeHead: { _, _ in live },
       readConsequence: { _ in try await consequences.next() },
@@ -144,7 +144,9 @@ struct GitHubCreateLocalRepositorySwiftPMTests {
     #expect(repository.localFiles() == filesBefore)
     #expect(repository.localFilesContain(title) == false)
     #expect(repository.localFilesContain(body) == false)
-    #expect(await runner.requests.first?.standardInput == Data(body.utf8))
+    let payload = try #require(
+      JSONSerialization.jsonObject(with: await runner.requests.first!.body!) as? [String: Any])
+    #expect(payload["body"] as? String == body)
   }
 }
 

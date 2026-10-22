@@ -2,8 +2,18 @@ import Foundation
 @_spi(SSHCapabilityLifecycle) import IbudoCore
 
 actor SSHRemoteGitTransport {
+  private enum Completion {
+    case git(CheckedContinuation<GitRemoteResponse, Error>)
+    case github(CheckedContinuation<GitHubRemoteResponse, Error>)
+    func fail(_ error: Error) {
+      switch self {
+      case .git(let c): c.resume(throwing: error)
+      case .github(let c): c.resume(throwing: error)
+      }
+    }
+  }
   private struct Pending {
-    let continuation: CheckedContinuation<GitRemoteResponse, Error>
+    let completion: Completion
     let onStart: @Sendable () -> Void
     let stdoutLimit: Int
     let stderrLimit: Int
@@ -24,6 +34,7 @@ actor SSHRemoteGitTransport {
   private var reader: Task<Void, Never>?
   private var writer: Task<Void, Error>?
   private var closed = false
+  private(set) var supportsGitHub = false
 
   init(
     paneContentID: PaneContentID, generation: SSHCapabilityConnectionGeneration,
@@ -37,10 +48,13 @@ actor SSHRemoteGitTransport {
       platform: platform, buildDigest: buildDigest, io: io)
   }
 
-  deinit { reader?.cancel(); io.cancel() }
+  deinit {
+    reader?.cancel()
+    io.cancel()
+  }
 
   func start() async throws {
-    try await handshake.startGit()
+    supportsGitHub = try await handshake.startGit().contains(.githubHTTP)
     reader = Task { [weak self] in await self?.read() }
   }
 
@@ -57,7 +71,7 @@ actor SSHRemoteGitTransport {
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
         pending[id] = Pending(
-          continuation: continuation, onStart: onStart,
+          completion: .git(continuation), onStart: onStart,
           stdoutLimit: Int(min(request.stdoutLimit ?? 0, UInt64(Int.max))),
           stderrLimit: Int(min(request.stderrLimit ?? 0, UInt64(Int.max))))
         timers[id] = Task { [weak self] in
@@ -65,23 +79,54 @@ actor SSHRemoteGitTransport {
           guard !Task.isCancelled else { return }
           await self?.end()
         }
-        Task { await send(request, input: input, id: id) }
+        Task { await send(try? JSONEncoder().encode(request), input: input, id: id) }
       }
     } onCancel: {
       Task { await self.cancel(id) }
     }
   }
 
-  private func send(_ request: GitRemoteRequest, input: Data, id: RemoteCapabilityRequestID) async {
+  func performGitHub(_ request: GitHubRemoteRequest, input: Data) async throws
+    -> GitHubRemoteResponse
+  {
+    guard !closed, !generation.isEnded, supportsGitHub, pending.count < 8 else {
+      throw GitRemoteTransportError.unavailable
+    }
+    guard input.count <= 1_048_576, input.count == (request.inputBytes ?? 0),
+      (request.responseLimit ?? 0) <= 8_388_608, (request.responseLimit ?? 0) >= 0
+    else { throw GitRemoteTransportError.tooLarge }
+    try Task.checkCancellation()
+    let payload = try JSONEncoder().encode(request)
+    let id = try RemoteCapabilityRequestID("github-\(UUID().uuidString)")
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        pending[id] = Pending(
+          completion: .github(continuation), onStart: {},
+          stdoutLimit: request.responseLimit ?? 0, stderrLimit: 0)
+        timers[id] = Task { [weak self] in
+          try? await Task.sleep(for: .milliseconds((request.timeoutMS ?? 15_000) + 5_000))
+          guard !Task.isCancelled else { return }
+          await self?.end()
+        }
+        Task { await send(payload, input: input, id: id) }
+      }
+    } onCancel: {
+      Task { await self.cancel(id) }
+    }
+  }
+
+  private func send(_ payload: Data?, input: Data, id: RemoteCapabilityRequestID) async {
     do {
-      guard pending[id] != nil else { return }
+      guard pending[id] != nil, let payload else { return }
       pending[id]?.dispatched = true
-      try await write(.request, id: id, sequence: 0, payload: JSONEncoder().encode(request))
+      try await write(.request, id: id, sequence: 0, payload: payload)
       var offset = 0
       while offset < input.count, pending[id]?.cancelled == false {
         let end = min(offset + GitRemoteLimits.chunkBytes, input.count)
-        try await sendInput(.event, id: id, payload: JSONEncoder().encode(
-          GitRemoteEvent(kind: "stdin", data: input.subdata(in: offset..<end))))
+        try await sendInput(
+          .event, id: id,
+          payload: JSONEncoder().encode(
+            GitRemoteEvent(kind: "stdin", data: input.subdata(in: offset..<end))))
         offset = end
       }
     } catch { await end() }
@@ -90,7 +135,7 @@ actor SSHRemoteGitTransport {
   private func cancel(_ id: RemoteCapabilityRequestID) async {
     guard pending[id] != nil, pending[id]?.cancelled == false else { return }
     if pending[id]?.dispatched == false {
-      pending.removeValue(forKey: id)?.continuation.resume(throwing: CancellationError())
+      pending.removeValue(forKey: id)?.completion.fail(CancellationError())
       timers.removeValue(forKey: id)?.cancel()
       return
     }
@@ -101,8 +146,7 @@ actor SSHRemoteGitTransport {
       guard !Task.isCancelled else { return }
       await self?.end()
     }
-    do { try await sendInput(.cancellation, id: id, payload: Data()) }
-    catch { await end() }
+    do { try await sendInput(.cancellation, id: id, payload: Data()) } catch { await end() }
   }
 
   private func sendInput(
@@ -117,9 +161,10 @@ actor SSHRemoteGitTransport {
     _ kind: RemoteCapabilityMessageKind, id: RemoteCapabilityRequestID,
     sequence: UInt64, payload: Data
   ) async throws {
-    var data = try JSONEncoder().encode(RemoteCapabilityFrame(
-      protocolVersion: 1, channel: .git, requestID: id, sequence: sequence,
-      messageKind: kind, payload: payload))
+    var data = try JSONEncoder().encode(
+      RemoteCapabilityFrame(
+        protocolVersion: 1, channel: .git, requestID: id, sequence: sequence,
+        messageKind: kind, payload: payload))
     data.append(0x0A)
     guard data.count <= SSHRemoteCapabilityProtocolLimits.maximumFrameBytes else {
       throw GitRemoteTransportError.tooLarge
@@ -163,18 +208,32 @@ actor SSHRemoteGitTransport {
       let event = try JSONDecoder().decode(GitRemoteEvent.self, from: frame.payload)
       switch event.kind {
       case "started":
-        guard !request.didStart else { throw GitRemoteTransportError.protocolFailure }
+        guard case .git = request.completion, !request.didStart else {
+          throw GitRemoteTransportError.protocolFailure
+        }
         request.didStart = true
         request.onStart()
+      case "body":
+        guard case .github = request.completion, let data = event.data,
+          data.count <= GitRemoteLimits.chunkBytes,
+          data.count <= request.stdoutLimit - request.stdout.count
+        else { throw GitRemoteTransportError.protocolFailure }
+        request.stdout.append(data)
       case "stdout", "stderr":
-        guard request.didStart, let data = event.data, data.count <= GitRemoteLimits.chunkBytes else {
+        guard case .git = request.completion, request.didStart, let data = event.data,
+          data.count <= GitRemoteLimits.chunkBytes
+        else {
           throw GitRemoteTransportError.protocolFailure
         }
         if event.kind == "stdout" {
-          guard data.count <= request.stdoutLimit - request.stdout.count else { throw GitRemoteTransportError.tooLarge }
+          guard data.count <= request.stdoutLimit - request.stdout.count else {
+            throw GitRemoteTransportError.tooLarge
+          }
           request.stdout.append(data)
         } else {
-          guard data.count <= request.stderrLimit - request.stderr.count else { throw GitRemoteTransportError.tooLarge }
+          guard data.count <= request.stderrLimit - request.stderr.count else {
+            throw GitRemoteTransportError.tooLarge
+          }
           request.stderr.append(data)
         }
       default: throw GitRemoteTransportError.protocolFailure
@@ -182,12 +241,24 @@ actor SSHRemoteGitTransport {
       pending[frame.requestID] = request
     } else {
       guard frame.messageKind == .response else { throw GitRemoteTransportError.protocolFailure }
-      let result = try JSONDecoder().decode(GitRemoteResult.self, from: frame.payload)
-      guard result.didStart == request.didStart else { throw GitRemoteTransportError.protocolFailure }
-      pending[frame.requestID] = nil
-      timers.removeValue(forKey: frame.requestID)?.cancel()
-      request.continuation.resume(returning: GitRemoteResponse(
-        result: result, stdout: request.stdout, stderr: request.stderr))
+
+      switch request.completion {
+      case .git(let continuation):
+        let result = try JSONDecoder().decode(GitRemoteResult.self, from: frame.payload)
+        guard result.didStart == request.didStart else {
+          throw GitRemoteTransportError.protocolFailure
+        }
+        pending[frame.requestID] = nil
+        timers.removeValue(forKey: frame.requestID)?.cancel()
+        continuation.resume(
+          returning: GitRemoteResponse(
+            result: result, stdout: request.stdout, stderr: request.stderr))
+      case .github(let continuation):
+        let result = try JSONDecoder().decode(GitHubRemoteResult.self, from: frame.payload)
+        pending[frame.requestID] = nil
+        timers.removeValue(forKey: frame.requestID)?.cancel()
+        continuation.resume(returning: GitHubRemoteResponse(result: result, body: request.stdout))
+      }
     }
   }
 
@@ -201,8 +272,9 @@ actor SSHRemoteGitTransport {
     for timer in timers.values { timer.cancel() }
     timers.removeAll()
     for request in pending.values {
-      request.continuation.resume(throwing: GitRemoteTransportError.interrupted(
-        didStart: request.didStart, dispatched: request.dispatched))
+      request.completion.fail(
+        GitRemoteTransportError.interrupted(
+          didStart: request.didStart, dispatched: request.dispatched))
     }
     pending.removeAll()
     await io.closeStdin()

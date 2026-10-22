@@ -29,6 +29,7 @@ extension GitHubWorkflowCoordinator {
         invalidateCurrent = true
       }
     }
+    remoteAvailableRepositories.remove(context.repositoryID)
     let id = UUID().uuidString
     targets[id] = Target(
       id: id, localRepositoryID: context.repositoryID,

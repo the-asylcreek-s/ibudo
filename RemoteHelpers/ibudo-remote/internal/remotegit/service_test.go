@@ -308,3 +308,29 @@ func TestReadMissingFileAndDisappearanceAfterStat(t *testing.T) {
 		t.Fatal(result)
 	}
 }
+
+func TestGitHubCheckoutCommandForms(t *testing.T) {
+	root := fixture(t)
+	git(t, root, "init", "-b", "main")
+	git(t, root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "fixture")
+	head, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oid := strings.TrimSpace(string(head))
+	git(t, root, "remote", "add", "origin", "https://github.com/owner/repository.git")
+	git(t, root, "update-ref", "refs/remotes/origin/topic", oid)
+	service := New()
+	binding := service.discover(context.Background(), root).Repositories[0]
+	for _, args := range [][]string{{"checkout", "main", "--"}, {"checkout", "-b", "pr", oid, "--"}, {"checkout", "--track", "-b", "topic", "refs/remotes/origin/topic", "--"}} {
+		result := service.Execute(context.Background(), Request{Method: "git.run", Repository: binding.Token, Root: root, Arguments: args, TimeoutMS: 5000, StdoutLimit: 1024, StderrLimit: 1024}, nil, func(Event) error { return nil })
+		if !result.DidStart || result.ExitCode != 0 {
+			t.Fatal(args, result)
+		}
+	}
+	for _, args := range [][]string{{"checkout", "-f", "main", "--"}, {"checkout", "--", "file"}, {"checkout", "-b", "pr", "--force", "--"}, {"checkout", "-B", "main", oid, "--"}} {
+		if validArguments(args) {
+			t.Fatal("unsafe checkout accepted", args)
+		}
+	}
+}

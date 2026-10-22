@@ -27,8 +27,13 @@ public struct GitRemoteCommandRunner: GitCommandRunning {
   ) async -> GitCommandResult {
     guard request.repositoryID == repositoryID, request.timeout.isFinite,
       request.timeout > 0, request.timeout <= 3600,
-      request.stdoutLimit >= 0, request.stderrLimit >= 0
+      request.stdoutLimit >= 0, request.stderrLimit >= 0,
+      request.environmentOverrides.allSatisfy({ key, value in
+        ["GIT_NO_LAZY_FETCH", "GIT_TERMINAL_PROMPT", "LC_ALL"].contains(key)
+          && value.utf8.count <= 256 && !value.contains("\0")
+      })
     else { return failure() }
+    if let scope = GitHubEnvironmentScope.current, scope.repositoryID != repositoryID { return failure() }
     var wire = GitRemoteRequest(method: .run)
     wire.repository = binding.token
     wire.root = binding.root
@@ -38,6 +43,12 @@ public struct GitRemoteCommandRunner: GitCommandRunning {
     wire.timeoutMS = max(1, Int(request.timeout * 1000))
     wire.stdoutLimit = UInt64(request.stdoutLimit)
     wire.stderrLimit = UInt64(request.stderrLimit)
+    // Full environment snapshots are local-only. Never serialize credential-bearing state.
+    guard request.environmentSnapshot == nil else { return failure() }
+    if let scope = GitHubEnvironmentScope.current, scope.repositoryID == repositoryID {
+      do { wire.githubContext = try await scope.remoteContext() } catch { return failure() }
+      wire.githubFetchRepositories = GitHubEnvironmentScope.allowedFetchRepositories
+    }
     let input: Data
     if case .data(let data) = request.standardInput { input = data } else { input = Data() }
     wire.inputBytes = input.count

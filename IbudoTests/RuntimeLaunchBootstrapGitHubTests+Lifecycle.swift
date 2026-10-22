@@ -58,7 +58,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       fullRef: prepared.query.localFullRef,
       objectID: prepared.query.localHeadObjectID)
     let coordinator = GitHubProductionWorkflowCoordinator(
-      commandRunner: githubRunner, gitRunner: gitRunner,
+      executor: githubRunner, gitRunner: gitRunner,
       operationQueue: queue, operationCoordinator: runtime.gitHubOperationCoordinator,
       runCleanup: runtime.gitHubRunCleanup,
       focusedRepoStore: runtime.gitFocusedRepoRuntimeStore,

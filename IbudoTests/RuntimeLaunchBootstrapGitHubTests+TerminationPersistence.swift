@@ -1,14 +1,13 @@
 import AppKit
 import Foundation
 import GRDB
+@testable import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoServices
-import XCTest
-
-@testable import IbudoAppShell
 @testable import IbudoStorage
+import XCTest
 
 extension RuntimeLaunchBootstrapGitHubTests {
   func testProductionCreatePresentationOpensBeforeRefreshAndSelectsOnlyRemote() async throws {
@@ -70,7 +69,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       fullRef: prepared.query.localFullRef,
       objectID: prepared.query.localHeadObjectID)
     let production = GitHubProductionWorkflowCoordinator(
-      commandRunner: runner, gitRunner: gitRunner,
+      executor: runner, gitRunner: gitRunner,
       operationQueue: runtime.gitOperationQueue,
       operationCoordinator: runtime.gitHubOperationCoordinator,
       runCleanup: runtime.gitHubRunCleanup,
@@ -217,9 +216,10 @@ extension RuntimeLaunchBootstrapGitHubTests {
     if !terminated {
       fixture.production.cancelActiveMutations()
     }
-    let checkoutCancelled = await fixture.runner.checkoutWasCancelled()
+    let checkoutStopped = await fixture.runner.checkoutStoppedOrNotStarted()
     XCTAssertTrue(terminated)
-    XCTAssertTrue(checkoutCancelled)
+    XCTAssertTrue(checkoutStopped)
+    XCTAssertTrue(fixture.production.modalMutationOperationIDs.isEmpty)
   }
 
   func testProductionMergePresentationCannotReopenAfterTermination() async throws {
@@ -259,7 +259,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
       [summary], for: listToken, source: .runtime)
     XCTAssertTrue(listAccepted)
     await runtime.gitHubWorkflowCoordinator.reproject(targetID: prepared.targetID)
-    runtime.gitHubWorkflowCoordinator.mergeAuthorities[summary.id] =
+    runtime.gitHubWorkflowCoordinator.mergeAuthorities[prepared.context.repositoryID, default: [:]][
+      summary.id] =
       try GitHubPullRequestMergeAuthority(
         repositoryID: repositoryID, pullRequestNumber: summary.id.number,
         baseRefName: summary.baseRefName,
@@ -396,9 +397,12 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let promptResult = await first.gitHubWorkflowCoordinator.closePullRequest(
       targetID: targetID, confirmation: .none, context: Self.actionContext(context))
     _ = try Self.confirmationPrompt(promptResult)
-    guard await waitUntilGitContext(condition: {
-      first.gitHubProductionWorkflowCoordinator.modalCoordinator.windowForTesting?.isVisible == true
-    }) else { return XCTFail("Expected confirmation modal to appear") }
+    guard
+      await waitUntilGitContext(condition: {
+        first.gitHubProductionWorkflowCoordinator.modalCoordinator.windowForTesting?.isVisible
+          == true
+      })
+    else { return XCTFail("Expected confirmation modal to appear") }
     first.gitHubProductionWorkflowCoordinator.modalCoordinator.submitForTesting()
     await gate.waitUntilEntered()
     let dispositionBeforeBegin =
@@ -455,9 +459,12 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let promptResult = await first.gitHubWorkflowCoordinator.closePullRequest(
       targetID: targetID, confirmation: .none, context: Self.actionContext(context))
     _ = try Self.confirmationPrompt(promptResult)
-    guard await waitUntilGitContext(condition: {
-      first.gitHubProductionWorkflowCoordinator.modalCoordinator.windowForTesting?.isVisible == true
-    }) else { return XCTFail("Expected confirmation modal to appear") }
+    guard
+      await waitUntilGitContext(condition: {
+        first.gitHubProductionWorkflowCoordinator.modalCoordinator.windowForTesting?.isVisible
+          == true
+      })
+    else { return XCTFail("Expected confirmation modal to appear") }
     first.gitHubProductionWorkflowCoordinator.modalCoordinator.submitForTesting()
     await runner.waitUntilCloseStarted()
     let termination = first.applicationWillTerminate()
@@ -519,9 +526,12 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let promptResult = await first.gitHubWorkflowCoordinator.closePullRequest(
       targetID: targetID, confirmation: .none, context: Self.actionContext(context))
     _ = try Self.confirmationPrompt(promptResult)
-    guard await waitUntilGitContext(condition: {
-      first.gitHubProductionWorkflowCoordinator.modalCoordinator.windowForTesting?.isVisible == true
-    }) else { return XCTFail("Expected confirmation modal to appear") }
+    guard
+      await waitUntilGitContext(condition: {
+        first.gitHubProductionWorkflowCoordinator.modalCoordinator.windowForTesting?.isVisible
+          == true
+      })
+    else { return XCTFail("Expected confirmation modal to appear") }
     first.gitHubProductionWorkflowCoordinator.modalCoordinator.submitForTesting()
     await runner.waitUntilCloseStarted()
     let checkoutCancellation = GitHubCheckoutCancellationProbe()
@@ -554,7 +564,8 @@ extension RuntimeLaunchBootstrapGitHubTests {
       await first.gitHubOperationCoordinator.syncDisposition(for: repositoryID)
     XCTAssertEqual(blockedDisposition, .refusedActiveMutation)
     XCTAssertEqual(
-      first.gitHubProductionWorkflowCoordinator.modalCoordinator.confirmationStateForTesting?.feedback,
+      first.gitHubProductionWorkflowCoordinator.modalCoordinator.confirmationStateForTesting?
+        .feedback,
       "Quit was cancelled because the GitHub operation could not be saved. Retry Quit after storage recovers."
     )
 
@@ -607,9 +618,12 @@ extension RuntimeLaunchBootstrapGitHubTests {
     let promptResult = await first.gitHubWorkflowCoordinator.closePullRequest(
       targetID: targetID, confirmation: .none, context: Self.actionContext(context))
     _ = try Self.confirmationPrompt(promptResult)
-    guard await waitUntilGitContext(condition: {
-      first.gitHubProductionWorkflowCoordinator.modalCoordinator.windowForTesting?.isVisible == true
-    }) else { return XCTFail("Expected confirmation modal to appear") }
+    guard
+      await waitUntilGitContext(condition: {
+        first.gitHubProductionWorkflowCoordinator.modalCoordinator.windowForTesting?.isVisible
+          == true
+      })
+    else { return XCTFail("Expected confirmation modal to appear") }
     first.gitHubProductionWorkflowCoordinator.modalCoordinator.submitForTesting()
     await runner.waitUntilCloseStarted()
 
@@ -718,7 +732,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertEqual(finalDisposition, .ordinary)
     let kinds = await runner.snapshot()
     XCTAssertEqual(Set(kinds.prefix(2)), [.pullRequestDetail, .checks])
-    XCTAssertEqual(Array(kinds.dropFirst(2)), [.repository, .authentication, .list])
+    XCTAssertEqual(Array(kinds.dropFirst(2)), [.repository, .list, .head])
     let reconciledActivity = try XCTUnwrap(
       second.activityEventStore.recent(
         limit: 10, filter: ActivityEventFilter(category: .github)
@@ -739,17 +753,20 @@ extension RuntimeLaunchBootstrapGitHubTests {
   }
 
   private func makeProductionReconciliationRuntime(
-    database: AppDatabase, directory: URL, runner: any GitHubCommandRunning,
+    database: AppDatabase, directory: URL, runner: any GitHubHTTPExecuting,
     executorFactory: GitHubWorkflowExecutorFactory? = nil,
     lifecycleTestSeam: GitHubProductionWorkflowCoordinator.LifecycleTestSeam = .init()
   ) throws -> IbudoRuntime {
-    try RuntimeLaunchBootstrap.runtime(
+    if !FileManager.default.fileExists(atPath: directory.appendingPathComponent(".git").path) {
+      try GitHubHTTPTestPayload.prepareRepository(at: directory)
+    }
+    return try RuntimeLaunchBootstrap.runtime(
       configuration: nil, database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       copyToPasteboard: { _ in }, defaultTerminalCWD: directory.path,
       gitFocusedRepoResolver: { path, _ in
         .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
-      }, githubCommandRunner: runner,
+      }, githubHTTPExecutor: runner,
       githubWorkflowExecutorFactory: executorFactory,
       githubWorkflowLifecycleTestSeam: lifecycleTestSeam)
   }
@@ -790,12 +807,13 @@ extension RuntimeLaunchBootstrapGitHubTests {
       runner: runner,
       executorFactory: { runtime, _ in
         let production = GitHubProductionWorkflowCoordinator(
-          commandRunner: runner,
+          executor: runner,
           gitRunner: GitHubCheckoutObservationGitRunner(
             root: directory.path,
             fullRef: "refs/heads/main",
             objectID: try! GitObjectID(String(repeating: "b", count: 40)),
-            workingTreeDirty: workingTreeDirty),
+            workingTreeDirty: workingTreeDirty,
+            onFetch: { await runner.performCheckout() }),
           operationQueue: runtime.gitOperationQueue,
           operationCoordinator: runtime.gitHubOperationCoordinator,
           runCleanup: runtime.gitHubRunCleanup,
@@ -833,7 +851,7 @@ private actor GitHubCheckoutCancellationProbe {
   func wasCancelled() -> Bool { cancelled }
 }
 
-private actor GitHubProductionModalTerminationRunner: GitHubCommandRunning {
+private actor GitHubProductionModalTerminationRunner: GitHubHTTPExecuting {
   typealias CancellationObservation = @Sendable () async -> GitHubSyncDisposition
 
   private var closeStarted = false
@@ -872,19 +890,22 @@ private actor GitHubProductionModalTerminationRunner: GitHubCommandRunning {
   }
 
   func checkoutWasCancelled() -> Bool { checkoutCancelled }
+  func checkoutStoppedOrNotStarted() -> Bool { !checkoutStarted || checkoutCancelled }
   func requestCount() -> Int { requests }
 
-  func run(_ request: GitHubCommandRequest) async -> GitHubCommandResult {
+  func performCheckout() async -> GitCommandResult {
+    checkoutStarted = true
+    do { try await Task.sleep(for: closeDuration) } catch {}
+    checkoutCancelled = Task.isCancelled
+    return GitCommandResult(
+      stdout: Data(), stderr: Data(), exitCode: -1,
+      commandSummary: "git fetch", cancelled: Task.isCancelled, didStart: true)
+  }
+
+  func execute(_ request: GitHubHTTPRequest) async -> GitHubHTTPResult {
     requests += 1
-    if request.arguments.starts(with: ["pr", "checkout"]) {
-      checkoutStarted = true
-      do { try await Task.sleep(for: closeDuration) } catch {}
-      checkoutCancelled = Task.isCancelled
-      return GitHubCommandResult(
-        stdout: Data(), stderr: Data(), exitCode: -1,
-        cancelled: Task.isCancelled, didStart: true)
-    }
-    if request.arguments.starts(with: ["pr", "close"]) {
+    let query = String(data: request.body ?? Data(), encoding: .utf8) ?? ""
+    if request.method == .patch {
       closeStarted = true
       let waiters = closeWaiters
       closeWaiters.removeAll()
@@ -893,19 +914,12 @@ private actor GitHubProductionModalTerminationRunner: GitHubCommandRunning {
       if Task.isCancelled, let cancellationObservation {
         cancellationDisposition = await cancellationObservation()
       }
-      return GitHubCommandResult(
-        stdout: Data(), stderr: Data(), exitCode: -1,
-        cancelled: Task.isCancelled, didStart: true)
+      return GitHubHTTPResult(
+        outcome: .uncertain, failure: Task.isCancelled ? .cancelled : .transport)
     }
-    guard !Task.isCancelled else {
-      return GitHubCommandResult(
-        stdout: Data(), stderr: Data(), exitCode: -1,
-        cancelled: true, didStart: true)
-    }
-    if request.arguments.starts(with: ["pr", "checks"]) {
-      return GitHubCommandResult(stdout: Data("[]".utf8), stderr: Data(), exitCode: 0)
-    }
-    if request.arguments.starts(with: ["pr", "view"]) {
+    guard !Task.isCancelled else { return .init(outcome: .uncertain, failure: .cancelled) }
+    if query.contains("commits(last:1)") { return success(GitHubHTTPTestPayload.emptyChecks) }
+    if query.contains("isCrossRepository") {
       let output = """
         {"number":12,"title":"Pull request","state":"OPEN","isDraft":false,
         "baseRefName":"main","headRefName":"feature","headRefOid":"\(String(repeating: "a", count: 40))",
@@ -913,26 +927,26 @@ private actor GitHubProductionModalTerminationRunner: GitHubCommandRunning {
         "isCrossRepository":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN",
         "url":"https://github.com/owner/repository/pull/12","updatedAt":"2026-08-01T00:00:00Z"}
         """
-      return GitHubCommandResult(stdout: Data(output.utf8), stderr: Data(), exitCode: 0)
+      return success(GitHubHTTPTestPayload.wrap(output, kind: .pullRequestDetail))
     }
-    if request.arguments.starts(with: ["repo", "view"]) {
+    if query.contains("defaultBranchRef") {
       let output = """
         {"nameWithOwner":"owner/repository","url":"https://github.com/owner/repository",
         "defaultBranchRef":{"name":"main"},"mergeCommitAllowed":true,
         "squashMergeAllowed":true,"rebaseMergeAllowed":true,
         "viewerDefaultMergeMethod":"MERGE"}
         """
-      return GitHubCommandResult(stdout: Data(output.utf8), stderr: Data(), exitCode: 0)
+      return success(GitHubHTTPTestPayload.wrap(output, kind: .repository))
     }
-    if request.arguments.starts(with: ["api", "graphql"]) {
-      if let input = request.standardInput.flatMap({ String(data: $0, encoding: .utf8) }),
+    if request.path == "graphql" {
+      if let input = request.body.flatMap({ String(data: $0, encoding: .utf8) }),
         input.contains("qualifiedName")
       {
         let output = """
           {"data":{"repository":{"owner":{"__typename":"User","login":"owner"},
           "ref":{"target":{"oid":"\(String(repeating: "b", count: 40))"}}}}}
           """
-        return GitHubCommandResult(stdout: Data(output.utf8), stderr: Data(), exitCode: 0)
+        return success(output)
       }
       await mergeAuthorityGate?.enterAndWait()
       let output = """
@@ -940,20 +954,16 @@ private actor GitHubProductionModalTerminationRunner: GitHubCommandRunning {
         "viewerCanEnableAutoMerge":true,"mergeQueue":null,
         "mergeQueueEntry":null,"autoMergeRequest":null}}}}
         """
-      return GitHubCommandResult(stdout: Data(output.utf8), stderr: Data(), exitCode: 0)
+      return success(output)
     }
-    if request.arguments.starts(with: ["api"]) {
-      return GitHubCommandResult(stdout: Data("[]".utf8), stderr: Data(), exitCode: 0)
-    }
-    if request.arguments.starts(with: ["auth", "status"]) {
-      let output = """
-        {"hosts":{"github.com":[{"active":true,"state":"success"}]}}
-        """
-      return GitHubCommandResult(stdout: Data(output.utf8), stderr: Data(), exitCode: 0)
-    }
-    return GitHubCommandResult(
-      stdout: Data(), stderr: Data("unexpected".utf8), exitCode: 1)
+    if request.method == .get { return success("[]") }
+    return .init(statusCode: 500)
   }
+
+  private func success(_ json: String) -> GitHubHTTPResult {
+    .init(body: Data(json.utf8), statusCode: 200)
+  }
+
 }
 
 private actor GitHubModalMutationStartGate {

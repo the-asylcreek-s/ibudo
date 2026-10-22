@@ -9,6 +9,7 @@ struct GitFocusedRepoGitHubProjection {
   var operationOwnership: GitHubOperationOwnership?
   var requiresRemoteSelection = false
   var supportsCurrentBranchFilter = false
+  var remoteAvailable = false
   var accessFailure: GitHubFailureClass?
 }
 
@@ -19,7 +20,7 @@ extension GitFocusedRepoRuntimeModel {
     pullRequestTargetIDs: [GitHubPullRequestID: String],
     operationOwnership: GitHubOperationOwnership?, requiresRemoteSelection: Bool = false,
     supportsCurrentBranchFilter: Bool = false,
-    accessFailure: GitHubFailureClass? = nil
+    accessFailure: GitHubFailureClass? = nil, remoteAvailable: Bool = false
   ) {
     gitHubProjection = GitFocusedRepoGitHubProjection(
       repository: repository, repositoryTargetID: repositoryTargetID,
@@ -28,7 +29,7 @@ extension GitFocusedRepoRuntimeModel {
       operationOwnership: operationOwnership,
       requiresRemoteSelection: requiresRemoteSelection,
       supportsCurrentBranchFilter: supportsCurrentBranchFilter,
-      accessFailure: accessFailure)
+      remoteAvailable: remoteAvailable, accessFailure: accessFailure)
     panelPresentationRevision += 1
   }
 }

@@ -10,6 +10,8 @@ import (
 
 	"ibudo-remote/internal/protocol"
 	"ibudo-remote/internal/remotegit"
+	"ibudo-remote/internal/remotegithub"
+	"strings"
 )
 
 type gitPending struct {
@@ -33,6 +35,8 @@ func serveGit(reader *frameReaderTask, writer *outboundScheduler) error {
 	pending := map[string]*gitPending{}
 	done := make(chan gitCompletion, 8)
 	service := remotegit.New()
+	github := remotegithub.New(service)
+	defer github.Close()
 	defer func() {
 		cancel()
 		workers.Wait()
@@ -67,7 +71,15 @@ func serveGit(reader *frameReaderTask, writer *outboundScheduler) error {
 					return ctx.Err()
 				}
 			}
-			result := service.Execute(job.context, job.request, job.input, func(event remotegit.Event) error { return send(protocol.EventKind, event) })
+			var result remotegit.Result
+			emit := func(event remotegit.Event) error { return send(protocol.EventKind, event) }
+			if strings.HasPrefix(job.request.Method, "github.") {
+				result = github.Execute(job.context, job.request, job.input, emit)
+			} else if job.request.GitHubContext != "" {
+				result = github.Git(job.context, job.request, job.input, emit)
+			} else {
+				result = service.Execute(job.context, job.request, job.input, emit)
+			}
 			completion := gitCompletion{id: id, acknowledged: make(chan struct{})}
 			select {
 			case done <- completion:
@@ -114,7 +126,7 @@ func serveGit(reader *frameReaderTask, writer *outboundScheduler) error {
 				if err := remotegit.Decode(frame.Payload, &request); err != nil {
 					return err
 				}
-				if request.InputBytes < 0 || request.InputBytes > remotegit.MaximumInputBytes {
+				if request.InputBytes < 0 || request.InputBytes > remotegit.MaximumInputBytes || (strings.HasPrefix(request.Method, "github.") && request.InputBytes > 1024*1024) {
 					return errors.New("invalid git input size")
 				}
 				if (request.Method == "git.replace" || request.Method == "git.conflictStage") && request.InputBytes > remotegit.ConflictInputLimit {
@@ -124,7 +136,7 @@ func serveGit(reader *frameReaderTask, writer *outboundScheduler) error {
 				job := &gitPending{request: request, context: jobContext, cancel: jobCancel, sequence: 1}
 				pending[frame.RequestID] = job
 				if request.InputBytes > 0 {
-					if request.Method != "git.run" && request.Method != "git.replace" && request.Method != "git.conflictStage" {
+					if request.Method != "git.run" && request.Method != "github.http" && request.Method != "git.replace" && request.Method != "git.conflictStage" {
 						return errors.New("unexpected git input")
 					}
 					job.input, err = os.CreateTemp("", "ibudo-git-input-*")

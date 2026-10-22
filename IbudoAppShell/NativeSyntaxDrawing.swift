@@ -1,9 +1,9 @@
 import AppKit
 
 /// Supplies colors only for the text being drawn, without mutating TextKit's
-/// temporary-attribute store once for every token in the entire diff.
+/// temporary-attribute store once for every token in the entire document.
 @MainActor
-final class GitSidebarSyntaxDrawing: NSObject, @preconcurrency NSLayoutManagerDelegate {
+final class NativeSyntaxDrawing: NSObject, @preconcurrency NSLayoutManagerDelegate {
   private struct Span {
     let range: NSRange
     let color: NSColor
