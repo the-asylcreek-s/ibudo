@@ -431,6 +431,12 @@ extension CommandRoutingLaunchBootstrap {
           }
           return runtime.gitFocusedRepoRuntimeStore.commit(message: message, context: context)
         },
+        amend: { _, message, context in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitActionHandlers.unavailableRuntime())
+          }
+          return runtime.gitFocusedRepoRuntimeStore.commit(message: message, context: context, amend: true)
+        },
         openCommitDiff: { _, targetID, context in
           guard let runtime = runtimeReference.runtime else {
             return .unavailable(GitActionHandlers.unavailableRuntime())

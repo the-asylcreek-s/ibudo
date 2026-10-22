@@ -66,6 +66,8 @@ struct GitSidebarDiffRevision: Hashable {
 
 @MainActor @Observable
 final class GitSidebarDiffState {
+  static let multiFileLimit = 35
+
   private(set) var expanded: Set<String> = []
   private(set) var files: [String: DiffFile] = [:]
   private(set) var statistics: [String: DiffStats] = [:]
@@ -82,7 +84,6 @@ final class GitSidebarDiffState {
   private var cachePaths: Set<String> = []
   private var statisticsRevision = UUID()
   private var recentPaths: [String] = []
-  private let cacheLimit = 20
   @ObservationIgnored private var syntaxStates: [String: GitSidebarSyntaxState] = [:]
 
   func reload(context next: GitFocusedRepoContext?, provider: GitSidebarDiffProvider,
@@ -91,6 +92,15 @@ final class GitSidebarDiffState {
       && context?.sourcePaneContentID == next?.sourcePaneContentID
       && context?.contextGeneration == next?.contextGeneration
     let sameMode = self.mode == mode
+    #if DEBUG
+      if (!sameOwner || !sameMode), let next {
+        var diagnostic = GitSidebarDiagnostic(.contextReset, mode: mode)
+        diagnostic.outcome = .succeeded
+        diagnostic.count = files.count
+        diagnostic.reason = "debug.git_reset:repository=\(context?.repositoryID != next.repositoryID),pane=\(context?.sourcePaneContentID != next.sourcePaneContentID),generation=\(context?.contextGeneration != next.contextGeneration),mode=\(!sameMode)"
+        provider.diagnose(next, diagnostic)
+      }
+    #endif
     self.mode = mode
     if !sameOwner { reviewed.removeAll() }
     if !sameOwner || !sameMode { stop() }
@@ -115,7 +125,7 @@ final class GitSidebarDiffState {
         expanded = [selectedPath]
       }
       mostRecentPath = selectedPath
-    } else if paths.count > 20, expanded.count > 1 {
+    } else if paths.count > Self.multiFileLimit, expanded.count > 1 {
       expanded = mostRecentPath.map { expanded.contains($0) ? [$0] : [] } ?? []
     }
     retainCache(paths)
@@ -156,7 +166,7 @@ final class GitSidebarDiffState {
     if expanded.contains(path) {
       collapse(path)
     } else {
-      if fileCount > 20 {
+      if fileCount > Self.multiFileLimit {
         for other in expanded { collapse(other) }
       }
       expanded.insert(path)
@@ -183,8 +193,8 @@ final class GitSidebarDiffState {
     if !expanded.isEmpty {
       for path in expanded { collapse(path) }
     } else {
-      // The caller supplies only the selected file above the twenty-file threshold.
-      for path in paths.prefix(20) { toggle(path, fileCount: paths.count, provider: provider) }
+      // The caller supplies only the selected file above the multi-file threshold.
+      for path in paths.prefix(Self.multiFileLimit) { toggle(path, fileCount: paths.count, provider: provider) }
     }
   }
 
@@ -280,16 +290,22 @@ final class GitSidebarDiffState {
     return state
   }
 
-  func stop() {
+  // Tab switches cancel work but keep bounded, completed previews for revalidation on return.
+  func suspend() {
     epoch = UUID()
     reviewTask?.cancel()
     reviewTask = nil
     isMarkingAllReviewed = false
     statisticsRevision = UUID()
-    cachePaths.removeAll()
-    recentPaths.removeAll()
     tasks.values.forEach { $0.cancel() }
     tasks.removeAll()
+    syntaxStates.values.forEach { $0.cancel() }
+  }
+
+  func stop() {
+    suspend()
+    cachePaths.removeAll()
+    recentPaths.removeAll()
     files.removeAll()
     syntaxStates.values.forEach { $0.stop() }
     syntaxStates.removeAll()
@@ -300,7 +316,7 @@ final class GitSidebarDiffState {
 
   // Prepare data only, sequentially; text views are still created only on expansion.
   func prepare(paths: [String], provider: GitSidebarDiffProvider) async {
-    guard cachePaths.count <= cacheLimit else { return }
+    guard cachePaths.count <= Self.multiFileLimit else { return }
     let currentEpoch = epoch
     for path in paths where files[path] == nil && failures[path] == nil {
       guard !Task.isCancelled, epoch == currentEpoch else { return }
@@ -326,7 +342,7 @@ final class GitSidebarDiffState {
     guard files[path] != nil else { return }
     recentPaths.removeAll { $0 == path }
     recentPaths.append(path)
-    while files.count > cacheLimit, let oldest = recentPaths.first(where: { !expanded.contains($0) }) {
+    while files.count > Self.multiFileLimit, let oldest = recentPaths.first(where: { !expanded.contains($0) }) {
       recentPaths.removeAll { $0 == oldest }
       if let context {
         var diagnostic = GitSidebarDiagnostic(.cacheEviction, mode: mode, path: oldest)

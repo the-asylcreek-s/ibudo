@@ -126,7 +126,7 @@ extension GitFocusedRepoRuntimeStore {
       sourcePaneIndex: pane.sourcePaneIndex ?? 0,
       localCWD: localCWD,
       cwdSource: resolved.cwdSource,
-      terminalProviderGeneration: resolved.providerGeneration,
+      terminalProviderGeneration: resolved.resourceGeneration,
       endpoint: endpoint, executionID: executionID
     )
   }

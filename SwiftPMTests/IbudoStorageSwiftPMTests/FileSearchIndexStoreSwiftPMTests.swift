@@ -387,6 +387,46 @@ struct FileSearchIndexStoreSwiftPMTests {
   }
 
   @Test
+  func storedModificationDatesPreserveTimestampDecoding() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let store = FileSearchIndexStore(database: database)
+    let storedRoot = try root(path: "/repo")
+    try seedIdentity(storedRoot, relativePath: "File.swift", store: store)
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let timestamps: [String?] = [
+      nil,
+      "2026-07-10T12:00:00.000Z",
+      "2026-07-10T12:00:00.123Z",
+      "2026-07-10T12:00:00.999Z",
+      "1969-12-31T23:59:59.999Z",
+      "2000-01-01T00:00:00.123Z",
+      "2026-07-10T13:30:00.123+01:30",
+      "2026-07-10T12:00:00.123456Z",
+      "2026-02-30T12:00:00.000Z",
+      "2026-07-10T12:00:00.000Ztrailing",
+      "2026-07-10T12:00:00Z",
+      "not-a-date",
+    ]
+    for timestamp in timestamps {
+      try database.queue.write { db in
+        try db.execute(
+          sql: "UPDATE search_records SET modification_date = ?",
+          arguments: [timestamp])
+      }
+      let expected = timestamp.flatMap(formatter.date(from:))
+      if timestamp == nil || expected != nil {
+        let snapshot = try store.recordsForRoot(root: storedRoot, limit: 1)
+        #expect(snapshot.records.first?.modificationDate == expected)
+      } else {
+        #expect(throws: DatabaseError.self) {
+          try store.recordsForRoot(root: storedRoot, limit: 1)
+        }
+      }
+    }
+  }
+
+  @Test
   func latestSnapshotMaterializesLargeStoredRootWithinStartupBudget() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let store = FileSearchIndexStore(database: database)
@@ -425,7 +465,7 @@ struct FileSearchIndexStoreSwiftPMTests {
             "File\(index).swift",
             FileTreeEntryKind.file.rawValue,
             index,
-            "2026-07-10T12:00:00.000Z",
+            String(format: "2026-07-10T12:00:%02d.%03dZ", index / 1_000, index % 1_000),
             0,
             0,
             "file\(index).swift",

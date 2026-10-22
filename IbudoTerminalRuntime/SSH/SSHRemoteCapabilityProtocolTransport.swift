@@ -155,9 +155,9 @@ public actor SSHRemoteCapabilityProtocolTransport {
     try await start(readFrames: true)
   }
 
-  func startGit() async throws {
+  func startGit() async throws -> [SSHRemoteHelperCapability] {
     guard transport == .git else { throw SSHRemoteCapabilityTransportError.invalidRole }
-    _ = try await start(readFrames: false)
+    return try await start(readFrames: false)
   }
 
   private func start(readFrames: Bool) async throws -> [SSHRemoteHelperCapability] {

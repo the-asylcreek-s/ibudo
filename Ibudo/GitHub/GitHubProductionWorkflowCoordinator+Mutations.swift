@@ -8,9 +8,14 @@ extension GitHubProductionWorkflowCoordinator {
   func prepareCheckout(
     _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
   ) async -> GitHubCheckoutAuthorization? {
+    if !GitHubEnvironmentScope.contains(invocation.authority.binding.localRepositoryID) {
+      return await GitHubEnvironmentScope.withRepository(invocation.authority.binding.localRepositoryID, backend: await self.backendProvider(invocation.authority.binding.localRepositoryID)) {
+        await self.prepareCheckout(invocation)
+      }
+    }
     guard let live = checkoutContext(invocation) else { return nil }
     let checkout = GitHubCheckoutPullRequestService(
-      runner: commandRunner, queue: operationQueue,
+      runner: gitRunner, queue: operationQueue,
       coordinator: operationCoordinator,
       observe: { [weak self] in
         guard let self else { throw CancellationError() }
@@ -34,6 +39,12 @@ extension GitHubProductionWorkflowCoordinator {
   func checkout(
     _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
   ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    let repositoryID = invocation.authority.binding.localRepositoryID
+    if !GitHubEnvironmentScope.contains(repositoryID) {
+      return await GitHubEnvironmentScope.withRepository(repositoryID, backend: await self.backendProvider(repositoryID)) {
+        await self.checkout(invocation)
+      }
+    }
     guard case .checkout(let authorization) = invocation.authorization,
       let checkout = checkoutServices.removeValue(forKey: invocation.targetID)
     else { return Self.unavailableMutation() }
@@ -61,6 +72,11 @@ extension GitHubProductionWorkflowCoordinator {
   func prepareClose(
     _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
   ) async -> GitHubWorkflowCoordinator.WorkflowCloseAuthorization? {
+    if !GitHubEnvironmentScope.contains(invocation.authority.binding.localRepositoryID) {
+      return await GitHubEnvironmentScope.withRepository(invocation.authority.binding.localRepositoryID, backend: await self.backendProvider(invocation.authority.binding.localRepositoryID)) {
+        await self.prepareClose(invocation)
+      }
+    }
     guard let presentation = presentationIdentity(invocation) else { return nil }
     let binding = GitHubCloseConfirmationBinding(presentation: presentation)
     let mutation = pullRequestMutationService(
@@ -74,6 +90,12 @@ extension GitHubProductionWorkflowCoordinator {
   func close(
     _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
   ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    let repositoryID = invocation.authority.binding.localRepositoryID
+    if !GitHubEnvironmentScope.contains(repositoryID) {
+      return await GitHubEnvironmentScope.withRepository(repositoryID, backend: await self.backendProvider(repositoryID)) {
+        await self.close(invocation)
+      }
+    }
     guard case .close(let authorization) = invocation.authorization,
       let session = closeSessions.removeValue(forKey: invocation.targetID),
       session.binding == authorization.binding
@@ -84,7 +106,7 @@ extension GitHubProductionWorkflowCoordinator {
     await invocation.publishOperationState()
     let result = await session.service.close(
       session.binding, confirmationID: authorization.confirmationID,
-      localRepositoryRoot: invocation.authority.binding.localRepositoryID.root,
+      workingRepositoryID: invocation.authority.binding.localRepositoryID,
       operationID: invocation.operationID)
     return mapMutationResult(result, action: "close")
   }
@@ -178,6 +200,11 @@ extension GitHubProductionWorkflowCoordinator {
   func prepareMerge(
     _ invocation: GitHubWorkflowCoordinator.WorkflowMergePreparationInvocation
   ) async -> GitHubWorkflowCoordinator.WorkflowMergeAuthorization? {
+    if !GitHubEnvironmentScope.contains(invocation.authority.binding.localRepositoryID) {
+      return await GitHubEnvironmentScope.withRepository(invocation.authority.binding.localRepositoryID, backend: await self.backendProvider(invocation.authority.binding.localRepositoryID)) {
+        await self.prepareMerge(invocation)
+      }
+    }
     guard let session = mergeSessions[invocation.formID],
       let summary = invocation.authority.pullRequest,
       session.presentation.pullRequestID == summary.id
@@ -203,6 +230,12 @@ extension GitHubProductionWorkflowCoordinator {
   func merge(
     _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
   ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult {
+    let repositoryID = invocation.authority.binding.localRepositoryID
+    if !GitHubEnvironmentScope.contains(repositoryID) {
+      return await GitHubEnvironmentScope.withRepository(repositoryID, backend: await self.backendProvider(repositoryID)) {
+        await self.merge(invocation)
+      }
+    }
     guard case .merge(let authorization) = invocation.authorization,
       let formID = invocation.formID,
       let session = mergeSessions[formID],
@@ -218,7 +251,7 @@ extension GitHubProductionWorkflowCoordinator {
     await invocation.publishOperationState()
     let result = await session.service.merge(
       authorization.binding, confirmationID: authorization.confirmationID,
-      localRepositoryRoot: invocation.authority.binding.localRepositoryID.root,
+      workingRepositoryID: invocation.authority.binding.localRepositoryID,
       operationID: invocation.operationID)
     let mapped = mapMutationResult(result, action: "merge")
     if case .succeeded = mapped.dispatchResult {
@@ -283,7 +316,7 @@ extension GitHubProductionWorkflowCoordinator {
       contextGeneration: context.contextGeneration)
     let observedRoot = try await checkoutGitOutput(
       ["rev-parse", "--show-toplevel"], root: captured.localRepositoryID.root)
-    guard GitRepositoryPath.canonicalRoot(observedRoot) == captured.localRepositoryID.root else {
+    guard GitRepositoryPath.normalizedRoot(observedRoot, endpoint: captured.localRepositoryID.endpoint) == captured.localRepositoryID.root else {
       throw CancellationError()
     }
     let fullRef = try await checkoutGitOptionalOutput(
@@ -310,7 +343,7 @@ extension GitHubProductionWorkflowCoordinator {
   ) async throws -> String? {
     let result = await gitRunner.run(
       GitCommandRequest(
-        repoRoot: root, arguments: arguments, timeout: 5,
+        repoRoot: root, repositoryID: GitHubEnvironmentScope.current?.repositoryID, arguments: arguments, timeout: 5,
         requestID: GitRequestID(UUID().uuidString)))
     guard result.didStart, !result.timedOut, !result.cancelled,
       !result.stdoutTruncated
@@ -325,7 +358,7 @@ extension GitHubProductionWorkflowCoordinator {
   private func checkoutGitData(_ arguments: [String], root: String) async throws -> Data {
     let result = await gitRunner.run(
       GitCommandRequest(
-        repoRoot: root, arguments: arguments, timeout: 5,
+        repoRoot: root, repositoryID: GitHubEnvironmentScope.current?.repositoryID, arguments: arguments, timeout: 5,
         requestID: GitRequestID(UUID().uuidString)))
     guard result.didStart, result.exitCode == 0, !result.timedOut,
       !result.cancelled, !result.stdoutTruncated
@@ -347,7 +380,7 @@ extension GitHubProductionWorkflowCoordinator {
     authority: GitHubWorkflowCoordinator.WorkflowAuthority
   ) -> GitHubPullRequestMutationService {
     GitHubPullRequestMutationService(
-      runner: commandRunner, coordinator: operationCoordinator,
+      executor: executor, coordinator: operationCoordinator,
       readPresentation: { [service] id in
         let summary = try await service.pullRequest(id)
         return try GitHubPullRequestPresentationIdentity(
@@ -435,6 +468,11 @@ extension GitHubProductionWorkflowCoordinator {
     invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
   ) async -> MergeCleanupContext {
     let localRepositoryID = invocation.authority.binding.localRepositoryID
+    if !GitHubEnvironmentScope.contains(localRepositoryID) {
+      return await GitHubEnvironmentScope.withRepository(localRepositoryID, backend: await self.backendProvider(localRepositoryID)) {
+        await self.mergeCleanupContext(summary: summary, invocation: invocation)
+      }
+    }
     let bindingLocalHead: GitHubLocalRefIdentity?
     if let fullRef = invocation.authority.localFullRef,
       let objectID = invocation.authority.localHeadObjectID
@@ -518,14 +556,15 @@ extension GitHubProductionWorkflowCoordinator {
       guard let remoteName else { return nil }
       return try? GitHubMergeSwitchRemote(
         remoteName: remoteName,
-        fullRef: "refs/heads/\(summary.baseRefName)")
+        fullRef: "refs/heads/\(summary.baseRefName)", repositoryID: summary.id.repositoryID)
     }
     guard let configuredIdentity,
       observations[configuredIdentity.remoteName] != nil
     else { return nil }
     return try? GitHubMergeSwitchRemote(
       remoteName: configuredIdentity.remoteName,
-      fullRef: "refs/heads/\(configuredIdentity.localName)")
+      fullRef: "refs/heads/\(configuredIdentity.localName)",
+      repositoryID: observations[configuredIdentity.remoteName]?.repositoryID)
   }
 
   static func mergeCleanupProgress(

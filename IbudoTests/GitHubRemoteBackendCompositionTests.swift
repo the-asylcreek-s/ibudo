@@ -1,0 +1,121 @@
+import Foundation
+import IbudoCore
+import IbudoServices
+import XCTest
+@testable import IbudoAppShell
+
+@MainActor
+final class GitHubRemoteBackendCompositionTests: XCTestCase {
+  func testBackendRequiresNegotiatedCapabilityAndExactEndpoint() async throws {
+    let fixture = try GitHubBackendFixture()
+    await fixture.transport.setSupported(false)
+    let unavailable = await fixture.runtime.githubBackend(for: fixture.repository)
+    XCTAssertNil(unavailable)
+    await fixture.transport.setSupported(true)
+    let backend = await fixture.runtime.githubBackend(for: fixture.repository)
+    XCTAssertEqual(backend?.repositoryID, fixture.repository)
+    XCTAssertEqual(backend?.receipt.repositoryRoot, fixture.repository.root)
+    let local = await fixture.runtime.githubBackend(for: GitRepositoryID(root: fixture.repository.root))
+    XCTAssertNil(local)
+    let other = try SSHProfileEditableDraft(displayName: "other", address: "other.invalid")
+      .makeProfile(createdAt: .distantPast, updatedAt: .distantPast)
+    let foreign = GitRepositoryID(root: fixture.repository.root, endpoint: .ssh(try SSHPaneLaunchIdentity(profile: other)))
+    let foreignBackend = await fixture.runtime.githubBackend(for: foreign)
+    XCTAssertNil(foreignBackend)
+  }
+
+  func testRuntimeReconcileCapturesRemoteGitHubTargetAndNegotiatesAvailability() async throws {
+    for supported in [false, true] {
+      let fixture = try GitHubBackendFixture()
+      await fixture.transport.setSupported(supported)
+      let repository = fixture.repository
+      let runtime = try makeRuntime(defaultTerminalCWD: "/work/repo",
+        gitFocusedRepoResolver: { path, _ in
+          .resolved(root: repository.root, originalPath: path, pathKind: nil, endpoint: repository.endpoint)
+        })
+      runtime.gitHubWorkflowCoordinator = GitHubWorkflowCoordinator(
+        repositoryStore: runtime.gitHubRepositoryStore, focusedRepoStore: runtime.gitFocusedRepoRuntimeStore,
+        operationCoordinator: runtime.gitHubOperationCoordinator, restoration: runtime.gitHubRestoration,
+        activityEventStore: runtime.activityEventStore, traceRecorder: runtime.runtimeTraceRecorder,
+        backendProvider: { id in await fixture.runtime.githubBackend(for: id) },
+        executorReference: runtime.gitHubWorkflowExecutorReference,
+        browserHandoff: { GitHubBrowserHandoff(destination: .systemBrowser,
+          externalOpen: { _ in .accepted }, embeddedOpen: { _, _ in false }) })
+
+      await runtime.reconcileGitFocusedRepoRuntime()
+
+      let tabID = runtime.workspaceTabStore.selectedTabID
+      let model = try XCTUnwrap(runtime.gitFocusedRepoRuntimeStore.model(for: tabID))
+      XCTAssertEqual(model.state.resolvedContext?.repositoryID, repository)
+      let targetID = try XCTUnwrap(runtime.gitHubWorkflowCoordinator.localTargets[tabID])
+      let ready = await runtime.gitHubWorkflowCoordinator.waitUntilTargetReady(targetID)
+      XCTAssertTrue(ready)
+      XCTAssertEqual(runtime.gitHubWorkflowCoordinator.targets[targetID]?.localRepositoryID, repository)
+      XCTAssertEqual(model.gitHubProjection.remoteAvailable, supported)
+      XCTAssertEqual(nativeGitHubPullRequestsProjection(model).access == .remoteUnavailable, !supported)
+      let probes = await fixture.transport.capabilityProbeCount
+      XCTAssertGreaterThan(probes, 0)
+    }
+  }
+
+  func testLostConnectionDuringCapabilityProbeCannotPublishBackend() async throws {
+    let fixture = try GitHubBackendFixture()
+    await fixture.transport.setProbe { fixture.live = false }
+    let backend = await fixture.runtime.githubBackend(for: fixture.repository)
+    XCTAssertNil(backend)
+  }
+}
+
+@MainActor
+private final class GitHubBackendFixture {
+  let repository: GitRepositoryID
+  let context: ResolvedTerminalContextSnapshot
+  let transport = GitHubBackendTransport()
+  var live = true
+  lazy var runtime: GitRepositoryExecutionRuntime = {
+    let store = GitRepositoryStore()
+    let runtime = GitRepositoryExecutionRuntime(repositoryStore: store,
+      operationQueue: GitOperationQueue(repositoryStore: store), captureRemote: { [unowned self] context in
+        let receipt = try XCTUnwrap(GitRemoteExecutionReceipt(endpoint: repository.endpoint, terminalTarget: context.contextTarget))
+        return .init(receipt: receipt, transport: transport, isCurrent: { [unowned self] in live })
+      })
+    runtime.remoteRecoveryContexts = { [unowned self] endpoint in
+      live && endpoint == repository.endpoint ? [context] : []
+    }
+    return runtime
+  }()
+  init() throws {
+    let profile = try SSHProfileEditableDraft(displayName: "fixture", address: "github-test.invalid")
+      .makeProfile(createdAt: .distantPast, updatedAt: .distantPast)
+    repository = GitRepositoryID(root: "/work/repo", endpoint: .ssh(try SSHPaneLaunchIdentity(profile: profile)))
+    context = ResolvedTerminalContextSnapshot(workspaceID: "workspace", workspaceTabID: "tab", paneContentID: "source",
+      paneKind: .sshTerminal, resolvedAt: Date(), remoteConnectionGeneration: .init(),
+      remoteCapabilitySessionID: UUID().uuidString,
+      remoteCWD: RemoteLocation(authority: "github-test.invalid", path: "/elsewhere", trust: .reported), cwdSource: .sshRemote)
+  }
+}
+
+private actor GitHubBackendTransport: GitRemoteTransporting, GitHubRemoteTransporting {
+  private var supported = true
+  private(set) var capabilityProbeCount = 0
+  private var probe: (@MainActor @Sendable () -> Void)?
+  func setSupported(_ value: Bool) { supported = value }
+  func setProbe(_ value: @escaping @MainActor @Sendable () -> Void) { probe = value }
+  func supportsGitHub(receipt: GitRemoteExecutionReceipt) async -> Bool {
+    capabilityProbeCount += 1
+    await probe?()
+    return supported
+  }
+  func performGitHub(_ request: GitHubRemoteRequest, receipt: GitRemoteExecutionReceipt, input: Data) async throws -> GitHubRemoteResponse {
+    throw GitRemoteTransportError.unavailable
+  }
+  func performGit(_ request: GitRemoteRequest, receipt: GitRemoteExecutionReceipt, input: Data,
+    onStart: @escaping @Sendable () -> Void) async throws -> GitRemoteResponse {
+    guard request.method == .discover, request.cwd == "/work/repo" else { throw GitRemoteTransportError.invalidRepository }
+    let json = """
+      {"repositories":[{"root":"/work/repo","token":"binding"}],"exitCode":0,"didStart":false,
+      "timedOut":false,"cancelled":false,"stdoutTruncated":false,"stderrTruncated":false}
+      """
+    return .init(result: try JSONDecoder().decode(GitRemoteResult.self, from: Data(json.utf8)))
+  }
+}

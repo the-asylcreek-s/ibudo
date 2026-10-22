@@ -5,6 +5,7 @@ public enum GitParseFormat {
   public static let fieldSeparator = "\u{1F}"
   public static let recordSeparator = "\u{1E}"
   public static let historyPrettyFormat = "%H%x00%P%x00%an%x00%ae%x00%aI%x00%s"
+  public static let latestCommitPrettyFormat = historyPrettyFormat + "%x00%b"
   public static let stashPrettyFormat = "%gd%x00%H%x00%gs%x00%aI"
   public static let branchForEachRefFormat =
     "%(refname)%00%(objectname)%00%(upstream)%00%(HEAD)%00%(symref)%00%(worktreepath)%00"
@@ -37,23 +38,25 @@ public enum GitHistoryParser {
   public static func parseHistory(
     _ data: Data,
     repoRoot: String?,
-    maximumCount: Int = 50
+    maximumCount: Int = 50,
+    includesBody: Bool = false
   ) -> Result<[GitHistoryEntry], GitContractError> {
-    guard let fields = nulFields(data, fieldsPerRecord: 6) else {
+    let fieldsPerRecord = includesBody ? 7 : 6
+    guard let fields = nulFields(data, fieldsPerRecord: fieldsPerRecord) else {
       return .failure(
         parseFailure(repoRoot: repoRoot, message: "History output is not valid UTF-8."))
     }
     guard !fields.isEmpty else {
       return .success([])
     }
-    guard fields.count / 6 <= maximumCount else {
+    guard fields.count / fieldsPerRecord <= maximumCount else {
       return .failure(
         parseFailure(repoRoot: repoRoot, message: "History output exceeds its bound."))
     }
 
     var entries: [GitHistoryEntry] = []
-    for offset in stride(from: 0, to: fields.count, by: 6) {
-      let record = Array(fields[offset..<(offset + 6)])
+    for offset in stride(from: 0, to: fields.count, by: fieldsPerRecord) {
+      let record = Array(fields[offset..<(offset + fieldsPerRecord)])
       guard record[0].isEmpty == false, record[2].isEmpty == false else {
         return .failure(
           parseFailure(repoRoot: repoRoot, message: "History record is missing required fields."))
@@ -80,7 +83,8 @@ public enum GitHistoryParser {
           authorName: record[2],
           authorEmail: record[3].isEmpty ? nil : record[3],
           authoredAt: authoredAt,
-          subject: record[5]
+          subject: record[5],
+          body: includesBody ? record[6].trimmingCharacters(in: .newlines).nilIfEmpty : nil
         )
       )
     }

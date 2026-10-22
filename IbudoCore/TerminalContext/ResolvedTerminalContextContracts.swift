@@ -623,6 +623,7 @@ public struct ResolvedTerminalContextSnapshot: Sendable, Codable, Equatable {
   public var localCWD: String?
   public var remoteCWD: RemoteLocation?
   public var providerGeneration: UInt64?
+  public var providerResourceGeneration: UInt64?
   public var cwdSource: TerminalContextCWDSource
   public var providerStatuses: [TerminalContextProviderStatusSnapshot]
   public var toolContexts: [TerminalToolContextSnapshot]
@@ -646,6 +647,7 @@ public struct ResolvedTerminalContextSnapshot: Sendable, Codable, Equatable {
     localCWD: String? = nil,
     remoteCWD: RemoteLocation? = nil,
     providerGeneration: UInt64? = nil,
+    providerResourceGeneration: UInt64? = nil,
     cwdSource: TerminalContextCWDSource = .none,
     providerStatuses: [TerminalContextProviderStatusSnapshot] = [],
     toolContexts: [TerminalToolContextSnapshot] = [],
@@ -669,6 +671,7 @@ public struct ResolvedTerminalContextSnapshot: Sendable, Codable, Equatable {
     self.localCWD = localCWD
     self.remoteCWD = remoteCWD
     self.providerGeneration = providerGeneration
+    self.providerResourceGeneration = providerResourceGeneration
     self.cwdSource = cwdSource
     self.providerStatuses = TerminalContextProviderDetailLimits.bounded(providerStatuses)
     self.toolContexts = TerminalContextProviderDetailLimits.bounded(toolContexts)
@@ -690,6 +693,7 @@ public struct ResolvedTerminalContextSnapshot: Sendable, Codable, Equatable {
     case localCWD
     case remoteCWD
     case providerGeneration
+    case providerResourceGeneration
     case cwdSource
     case providerStatuses
     case toolContexts
@@ -723,6 +727,7 @@ public struct ResolvedTerminalContextSnapshot: Sendable, Codable, Equatable {
       localCWD: try container.decodeIfPresent(String.self, forKey: .localCWD),
       remoteCWD: try container.decodeIfPresent(RemoteLocation.self, forKey: .remoteCWD),
       providerGeneration: try container.decodeIfPresent(UInt64.self, forKey: .providerGeneration),
+      providerResourceGeneration: try container.decodeIfPresent(UInt64.self, forKey: .providerResourceGeneration),
       cwdSource: try container.decodeIfPresent(TerminalContextCWDSource.self, forKey: .cwdSource)
         ?? .none,
       providerStatuses: try container.decodeIfPresent(
@@ -768,6 +773,7 @@ public struct ResolvedTerminalContextSnapshot: Sendable, Codable, Equatable {
     try container.encodeIfPresent(localCWD, forKey: .localCWD)
     try container.encodeIfPresent(remoteCWD, forKey: .remoteCWD)
     try container.encodeIfPresent(providerGeneration, forKey: .providerGeneration)
+    try container.encodeIfPresent(providerResourceGeneration, forKey: .providerResourceGeneration)
     try container.encode(cwdSource, forKey: .cwdSource)
     try container.encode(providerStatuses, forKey: .providerStatuses)
     try container.encode(toolContexts, forKey: .toolContexts)

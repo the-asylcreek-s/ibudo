@@ -7,6 +7,7 @@ struct GitSidebarExpandableDiff: View {
   let comments: [ComposerSourceComment]
   let context: GitFocusedRepoContext
   let provider: GitSidebarDiffProvider
+  var isActive = true
   var canStageHunks = false
   @State private var expansion: DiffContextExpansion?
   @State private var task: Task<Void, Never>?
@@ -29,7 +30,7 @@ struct GitSidebarExpandableDiff: View {
         ForEach(DiffHunkSection.sections(displayed: hunks[index], originals: file.hunks ?? [])) { section in
           GitSidebarCommentedDiff(file: displayedFile, width: width, comments: comments,
             session: provider.commentSession(context, commentFile ?? displayedFile, max(commentContextLines, presentation.contextLines)),
-            displayedHunks: [section.displayed], syntaxHighlights: syntax.highlights?.tokens(for: [section.displayed]) ?? [:],
+            isActive: isActive, displayedHunks: [section.displayed], syntaxHighlights: syntax.highlights?.tokens(for: [section.displayed]) ?? [:],
             selectionGroup: selectionGroup, hunkAction: section.original.flatMap(hunkAction), prepareSelection: prepareSelection)
         }
       }
@@ -45,8 +46,20 @@ struct GitSidebarExpandableDiff: View {
     .onChange(of: context.sourcePaneContentID) { reset() }
     .onChange(of: context.contextGeneration) { reset() }
     .onDisappear { reset(); syntax.cancel() }
-    .task(id: restorationSource) { await restoreCommentContext() }
-    .task(id: GitSidebarSyntaxRequest(file: file, revision: GitSidebarDiffRevision(context))) {
+    .onChange(of: isActive) { _, active in
+      if !active {
+        task?.cancel()
+        task = nil
+        syntax.cancel()
+        selectionGroup.clear()
+      }
+    }
+    .task(id: isActive ? restorationSource : nil) {
+      guard isActive else { return }
+      await restoreCommentContext()
+    }
+    .task(id: isActive ? GitSidebarSyntaxRequest(file: file, revision: GitSidebarDiffRevision(context)) : nil) {
+      guard isActive else { return }
       await syntax.load(file: file, context: context, provider: provider)
     }
   }

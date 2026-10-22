@@ -144,7 +144,13 @@ final class GitPanelRepositoryPickerHostedTests: XCTestCase {
           let nodes = accessibilityNodes(in: host)
           let repository = try XCTUnwrap(nodes.first { $0.identifier == "git.repository.choose" })
           let tabs = try XCTUnwrap(nodes.first { $0.label == "Changes" })
-          let actions = try XCTUnwrap(nodes.first { $0.label == "Open Changes" })
+          let contentLabel = tab == .changes ? "Refresh diffs" : "Recent History"
+          let contentHeader = try XCTUnwrap(
+            nodes.first {
+              $0.label?.caseInsensitiveCompare(contentLabel) == .orderedSame
+                || $0.value?.caseInsensitiveCompare(contentLabel) == .orderedSame
+            },
+            "Missing \(contentLabel) at \(width) × \(height)")
           let message = try XCTUnwrap(nodes.first { $0.label == "Commit message" })
           let commit = try XCTUnwrap(nodes.first { $0.label == "Commit" })
           let branchFrame = window.convertToScreen(branch.convert(branch.bounds, to: nil))
@@ -152,8 +158,8 @@ final class GitPanelRepositoryPickerHostedTests: XCTestCase {
           let fetchFrame = window.convertToScreen(fetch.convert(fetch.bounds, to: nil))
           let panelFrame = window.convertToScreen(host.convert(host.bounds, to: nil))
           XCTAssertLessThanOrEqual(panelFrame.maxY - tabs.frame.maxY, 34)
-          XCTAssertGreaterThanOrEqual(tabs.frame.minY, actions.frame.maxY)
-          XCTAssertGreaterThan(actions.frame.minY, branchFrame.maxY + 80)
+          XCTAssertGreaterThanOrEqual(tabs.frame.minY, contentHeader.frame.maxY)
+          XCTAssertGreaterThan(contentHeader.frame.minY, branchFrame.maxY + 80)
           XCTAssertGreaterThanOrEqual(branchFrame.minY, message.frame.maxY)
           XCTAssertGreaterThanOrEqual(message.frame.minY, commit.frame.maxY)
           XCTAssertGreaterThanOrEqual(commit.frame.minY, panelFrame.minY)

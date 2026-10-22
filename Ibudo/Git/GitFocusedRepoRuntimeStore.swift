@@ -127,7 +127,9 @@ final class GitFocusedRepoRuntimeStore {
         repoRoot: request.repoRoot,
         message: request.message,
         operationID: request.operationID,
-        requestID: request.requestID
+        requestID: request.requestID,
+            amend: request.amend,
+            expectedHead: request.expectedHead, expectedBranch: request.expectedBranch
       )
     }
     self.stashMutationService = stashMutationService
@@ -318,14 +320,14 @@ final class GitFocusedRepoRuntimeStore {
     return model.unstageAllFromUserAction()
   }
 
-  func commit(message: String?, context: ActionContextSnapshot) -> GitActionResult {
+  func commit(message: String?, context: ActionContextSnapshot, amend: Bool = false) -> GitActionResult {
     guard let tabID = context.workspaceTab?.id, let model = models[tabID] else {
       return .unavailable(GitActionHandlers.missingResolvedRepo())
     }
     guard actionContext(context, matches: model) else {
       return .unavailable(GitActionHandlers.missingResolvedRepo())
     }
-    return model.commitFromUserAction(message: message)
+    return model.commitFromUserAction(message: message, amend: amend)
   }
 
   func nativeHistorySource(
@@ -622,7 +624,11 @@ final class GitFocusedRepoRuntimeStore {
     _ tab: GitFocusedRepoPanelTab,
     context: ActionContextSnapshot
   ) -> GitActionResult {
-    withCurrentModel(context: context) { $0.selectPanelTab(tab) }
+    let span = traceRecorder?.startSpan(name: "git.panel.select_tab", category: .action,
+      attributes: ["panel.tab": .string(tab == .history ? "history" : "changes")])
+    let result = withCurrentModel(context: context) { $0.selectPanelTab(tab) }
+    span?.finish(status: result == .succeeded ? .succeeded : .failed)
+    return result
   }
 
   func selectPanelPath(_ path: String?, context: ActionContextSnapshot) -> GitActionResult {

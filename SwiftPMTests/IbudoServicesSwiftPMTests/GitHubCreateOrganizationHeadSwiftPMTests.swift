@@ -24,7 +24,7 @@ struct GitHubCreateOrganizationHeadSwiftPMTests {
       loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
     try await coordinator.restoreUnresolved()
     let service = GitHubCreateService(
-      commandRunner: gh, gitRunner: git, operationQueue: GitOperationQueue(),
+      executor: gh, gitRunner: git, operationQueue: GitOperationQueue(),
       operationCoordinator: coordinator, observeLocal: { try await inputs.next() },
       observeHead: { _, _ in try await heads.next() },
       readConsequence: { _ in try await consequences.next() },
@@ -38,12 +38,10 @@ struct GitHubCreateOrganizationHeadSwiftPMTests {
 
     #expect(result.outcome == .applied)
     #expect(result.pushSucceeded)
-    #expect(
-      await gh.requests.first?.arguments == [
-        "pr", "create", "--repo", "deelaa-marketplace/eticketing-frontend",
-        "--base", "develop", "--head", "implement-is-tour-guide-required",
-        "--title", "Require tour guide", "--body-file", "-",
-      ])
+    let request = try #require(await gh.requests.first)
+    let payload = try #require(JSONSerialization.jsonObject(with: request.body!) as? [String: Any])
+    #expect(request.path == "repos/deelaa-marketplace/eticketing-frontend/pulls")
+    #expect(payload["head"] as? String == "implement-is-tour-guide-required")
   }
 
   private func input(

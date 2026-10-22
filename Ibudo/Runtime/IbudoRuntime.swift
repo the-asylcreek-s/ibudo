@@ -41,7 +41,8 @@ final class IbudoRuntime {
   let gitHubOperationCoordinator: GitHubOperationCoordinator
   let gitHubRunCleanup: GitHubPullRequestMutationService.RunCleanup
   let gitOperationQueue: GitOperationQueue
-  let gitHubCommandRunner: any GitHubCommandRunning
+  let gitHubHTTPExecutor: any GitHubHTTPExecuting
+  let gitHubBackendProvider: GitHubBackendProvider
   let gitCommandRunner: any GitCommandRunning
   let gitHubRestoration: Task<Void, Error>
   let gitHubWorkflowExecutorReference: GitHubWorkflowExecutorReference
@@ -54,25 +55,26 @@ final class IbudoRuntime {
     restoration: gitHubRestoration,
     activityEventStore: activityEventStore,
     traceRecorder: runtimeTraceRecorder,
-    resolveRepository: { [gitHubCommandRunner] root in
-      try await GitHubService(commandRunner: gitHubCommandRunner).resolveRepository(at: root)
+    backendProvider: gitHubBackendProvider,
+    resolveRepository: { [gitHubHTTPExecutor, gitCommandRunner] root in
+      try await GitHubService(executor: gitHubHTTPExecutor, gitRunner: gitCommandRunner).resolveRepository(at: root)
     },
-    resolvePublishedHead: { [gitHubCommandRunner, gitCommandRunner] localRepositoryID, upstream in
+    resolvePublishedHead: { [gitHubHTTPExecutor, gitCommandRunner] localRepositoryID, upstream in
       try await GitHubPublishedHeadResolver(
         gitRunner: gitCommandRunner,
-        gitHubService: GitHubService(commandRunner: gitHubCommandRunner)
+        gitHubService: GitHubService(executor: gitHubHTTPExecutor)
       ).resolve(localRepositoryID: localRepositoryID, upstream: upstream)
     },
-    observeCreateHead: { [gitHubCommandRunner] selection in
-      try await GitHubService(commandRunner: gitHubCommandRunner).createHeadObservation(
+    observeCreateHead: { [gitHubHTTPExecutor] selection in
+      try await GitHubService(executor: gitHubHTTPExecutor).createHeadObservation(
         repository: selection.remote.repositoryID, fullRef: selection.headFullRef)
     },
     resolveCreateRemotes: { [gitCommandRunner] repositoryID, headFullRef, host in
       try await GitHubCreateRemoteResolver(runner: gitCommandRunner).resolve(
         localRepositoryID: repositoryID, headFullRef: headFullRef, host: host)
     },
-    resolveMergeAuthority: { [gitHubCommandRunner] repository, number in
-      try await GitHubService(commandRunner: gitHubCommandRunner).mergeAuthority(
+    resolveMergeAuthority: { [gitHubHTTPExecutor] repository, number in
+      try await GitHubService(executor: gitHubHTTPExecutor).mergeAuthority(
         repository: repository, number: number)
     },
     reconcileUnresolved: gitHubReconcileUnresolved,
@@ -96,12 +98,13 @@ final class IbudoRuntime {
     },
     copyToPasteboard: { [unowned self] in self.browserPasteboardCopyResult($0) })
   lazy var gitHubProductionWorkflowCoordinator = GitHubProductionWorkflowCoordinator(
-    commandRunner: gitHubCommandRunner, gitRunner: gitCommandRunner,
+    executor: gitHubHTTPExecutor, gitRunner: gitCommandRunner,
     operationQueue: gitOperationQueue,
     operationCoordinator: gitHubOperationCoordinator,
     runCleanup: gitHubRunCleanup,
     focusedRepoStore: gitFocusedRepoRuntimeStore,
     lifecycleTestSeam: gitHubWorkflowLifecycleTestSeam,
+    backendProvider: gitHubBackendProvider,
     runtimeProvider: { [weak self] in self })
   let fileWatchRefreshCoordinator: FileWatchRefreshCoordinator
   let browserRuntimeStore: BrowserRuntimeStore
@@ -181,7 +184,8 @@ final class IbudoRuntime {
     gitOperationQueue: GitOperationQueue,
     gitRemoteSyncWorkflowCoordinator: GitRemoteSyncWorkflowCoordinator,
     gitRemoteSyncAuthority: GitRemoteSyncAuthorityAcquiring,
-    gitHubCommandRunner: any GitHubCommandRunning,
+    gitHubHTTPExecutor: any GitHubHTTPExecuting,
+    gitHubBackendProvider: @escaping GitHubBackendProvider = { _ in nil },
     gitCommandRunner: any GitCommandRunning,
     gitHubRestoration: Task<Void, Error>,
     gitHubWorkflowExecutorReference: GitHubWorkflowExecutorReference,
@@ -248,7 +252,8 @@ final class IbudoRuntime {
     self.gitHubOperationCoordinator = gitHubOperationCoordinator
     self.gitHubRunCleanup = gitHubRunCleanup
     self.gitOperationQueue = gitOperationQueue
-    self.gitHubCommandRunner = gitHubCommandRunner
+    self.gitHubHTTPExecutor = gitHubHTTPExecutor
+    self.gitHubBackendProvider = gitHubBackendProvider
     self.gitCommandRunner = gitCommandRunner
     self.gitHubRestoration = gitHubRestoration
     self.gitHubWorkflowExecutorReference = gitHubWorkflowExecutorReference
@@ -503,8 +508,7 @@ extension IbudoRuntime {
       context: currentActionContextSnapshot()
     )
     if let tabID = currentActionContextSnapshot().workspaceTab?.id,
-      let context = gitFocusedRepoRuntimeStore.model(for: tabID)?.state.resolvedContext,
-      context.repositoryID.endpoint == .local
+      let context = gitFocusedRepoRuntimeStore.model(for: tabID)?.state.resolvedContext
     {
       _ = gitHubWorkflowCoordinator.captureLocalContext(context)
     }

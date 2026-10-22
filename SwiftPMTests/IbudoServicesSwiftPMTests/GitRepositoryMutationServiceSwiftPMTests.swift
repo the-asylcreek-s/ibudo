@@ -6,6 +6,71 @@ import Testing
 @Suite("GitRepositoryMutationServiceSwiftPMTests")
 struct GitRepositoryMutationServiceSwiftPMTests {
   @Test
+  func amendRejectsAnotherBranchAtTheSameCommit() async throws {
+    let repo = try MutationTemporaryGitRepository()
+    defer { try? repo.remove() }
+    let head = try GitObjectID(repo.gitString(["rev-parse", "HEAD"]).trimmingCharacters(in: .newlines))
+    try repo.git(["checkout", "-b", "other"])
+    try repo.write("tracked.txt", "staged amendment\n")
+    try repo.git(["add", "tracked.txt"])
+    do {
+      _ = try await Self.service().commit(repoRoot: repo.root.path, message: "Wrong branch",
+        operationID: GitOperationID("switched-amend"), amend: true, expectedHead: head, expectedBranch: "main")
+      Issue.record("Amend accepted another branch")
+    } catch let error as GitContractError {
+      #expect(error.diagnosticCode == "git_amend_head_changed")
+    }
+    #expect(try repo.gitString(["rev-parse", "HEAD"]).trimmingCharacters(in: .newlines) == head.rawValue)
+    #expect(try repo.cachedNames() == ["tracked.txt"])
+  }
+
+  @Test
+  func amendRejectsChangedHeadWithoutChangingIndexOrCommit() async throws {
+    let repo = try MutationTemporaryGitRepository()
+    defer { try? repo.remove() }
+    let oldHead = try GitObjectID(repo.gitString(["rev-parse", "HEAD"]).trimmingCharacters(in: .newlines))
+    try repo.git(["commit", "--allow-empty", "-m", "External commit"])
+    let currentHead = try repo.gitString(["rev-parse", "HEAD"])
+    try repo.write("tracked.txt", "staged amendment\n")
+    try repo.git(["add", "tracked.txt"])
+    do {
+      _ = try await Self.service().commit(repoRoot: repo.root.path, message: "Wrong target",
+        operationID: GitOperationID("stale-amend"), amend: true, expectedHead: oldHead, expectedBranch: "main")
+      Issue.record("Amend accepted a changed HEAD")
+    } catch let error as GitContractError {
+      #expect(error.diagnosticCode == "git_amend_head_changed")
+    }
+    #expect(try repo.gitString(["rev-parse", "HEAD"]) == currentHead)
+    #expect(try repo.cachedNames() == ["tracked.txt"])
+  }
+
+  @Test
+  func amendReplacesHeadWithOnlyStagedContent() async throws {
+    let repo = try MutationTemporaryGitRepository()
+    defer { try? repo.remove() }
+    let oldHead = try repo.gitString(["rev-parse", "HEAD"])
+    let oldCount = try repo.gitString(["rev-list", "--count", "HEAD"])
+    try repo.write("tracked.txt", "staged amendment\n")
+    try repo.git(["add", "tracked.txt"])
+    try repo.write("tracked.txt", "unstaged followup\n")
+    try repo.write("untracked.txt", "keep untracked\n")
+    let service = Self.service()
+
+    let completion = try await service.commit(repoRoot: repo.root.path, message: "Amended subject",
+      operationID: GitOperationID("amend-staged"), amend: true,
+      expectedHead: try GitObjectID(oldHead.trimmingCharacters(in: .newlines)), expectedBranch: "main")
+
+    #expect(try repo.gitString(["rev-parse", "HEAD"]) != oldHead)
+    #expect(try repo.gitString(["rev-list", "--count", "HEAD"]) == oldCount)
+    #expect(try repo.gitString(["log", "-1", "--format=%s"]).trimmingCharacters(in: .newlines) == "Amended subject")
+    #expect(try repo.gitString(["show", "HEAD:tracked.txt"]) == "staged amendment\n")
+    #expect(try repo.read("tracked.txt") == "unstaged followup\n")
+    #expect(try repo.read("untracked.txt") == "keep untracked\n")
+    #expect(try repo.cachedNames().isEmpty)
+    #expect(completion.refreshDomains == [.branch, .status, .history])
+  }
+
+  @Test
   func commitAllowsHooksLongerThanIndexMutationTimeout() async throws {
     let repo = try MutationTemporaryGitRepository()
     defer { try? repo.remove() }

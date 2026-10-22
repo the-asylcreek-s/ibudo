@@ -20,18 +20,28 @@ enum GitPanelStashSupplementaryItem: Equatable, Identifiable {
 
 struct GitPanelHistory: View {
   let model: GitPanelModel
-  let sectionListMaxHeight: CGFloat
+  let sectionHeight: CGFloat
   let dispatch: (ActionRequest) -> ActionDispatchResult
   let selectPullRequestFilter: (GitHubPullRequestFilter) -> Void
   @State private var presentsStashPicker = false
+  @Binding var showsHistory: Bool
+  @Binding var showsStashes: Bool
+  @Binding var showsPullRequests: Bool
 
   init(
-    model: GitPanelModel, sectionListMaxHeight: CGFloat,
+    model: GitPanelModel,
+    sectionHeight: CGFloat = 260,
+    showsHistory: Binding<Bool> = .constant(true),
+    showsStashes: Binding<Bool> = .constant(true),
+    showsPullRequests: Binding<Bool> = .constant(true),
     dispatch: @escaping (ActionRequest) -> ActionDispatchResult,
     selectPullRequestFilter: @escaping (GitHubPullRequestFilter) -> Void = { _ in }
   ) {
+    self._showsHistory = showsHistory
+    self._showsStashes = showsStashes
+    self._showsPullRequests = showsPullRequests
     self.model = model
-    self.sectionListMaxHeight = sectionListMaxHeight
+    self.sectionHeight = sectionHeight
     self.dispatch = dispatch
     self.selectPullRequestFilter = selectPullRequestFilter
   }
@@ -39,8 +49,13 @@ struct GitPanelHistory: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       historySection
+        .frame(height: showsHistory ? sectionHeight : 20, alignment: .top)
+      SeparatorLine(axis: .horizontal)
       stashSection
+        .frame(height: showsStashes ? sectionHeight : 20, alignment: .top)
+      SeparatorLine(axis: .horizontal)
       prSection
+        .frame(height: showsPullRequests ? sectionHeight : 20, alignment: .top)
     }
     .sheet(isPresented: $presentsStashPicker) {
       GitStashCreatePicker(
@@ -75,28 +90,34 @@ struct GitPanelHistory: View {
 
   private var historySection: some View {
     VStack(alignment: .leading, spacing: 7) {
-      sectionHeading("Recent History")
-      if let message = model.historyRefreshMessage {
-        GitPanelSectionRefreshMessage(message: message)
-      }
-      if model.historyRows.isEmpty, model.historyRefreshPhase == .idle {
-        GitPanelSectionRefreshMessage(message: "No recent commits.")
-      }
-      if !model.historyRows.isEmpty {
-        boundedList {
-          historyRows
+      sectionHeading("Recent History", count: model.historyRows.count, expanded: $showsHistory)
+      if showsHistory {
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 7) {
+            if let message = model.historyRefreshMessage {
+              GitPanelSectionRefreshMessage(message: message)
+            }
+            if model.historyRows.isEmpty, model.historyRefreshPhase == .idle {
+              GitPanelSectionRefreshMessage(message: "No recent commits.")
+            }
+            historyRows
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .scrollIndicators(.visible)
+        .accessibilityLabel("Recent history list")
       }
     }
   }
 
   private var historyRows: some View {
-    VStack(alignment: .leading, spacing: 7) {
+    LazyVStack(alignment: .leading, spacing: 0) {
       ForEach(model.historyRows) { row in
         Button {
           _ = dispatch(model.request(for: row))
         } label: {
           GitPanelHistoryRowView(row: row)
+            .padding(.vertical, 7)
         }
         .buttonStyle(.plain)
         .pointingHandCursor()
@@ -108,15 +129,17 @@ struct GitPanelHistory: View {
   private var stashSection: some View {
     VStack(alignment: .leading, spacing: 7) {
       HStack {
-        sectionHeading("Stashes")
+        sectionHeading("Stashes", count: model.stashRows.count, expanded: $showsStashes)
         Spacer(minLength: 0)
         Button {
           presentsStashPicker = true
         } label: {
           Label("Create Stash", systemImage: "plus")
-            .labelStyle(.titleAndIcon)
+            .labelStyle(.iconOnly)
+            .frame(width: 20, height: 20)
         }
         .buttonStyle(.plain)
+        .help("Create Stash")
         .font(AppChromeStyle.labelFont(size: 10, weight: .semibold))
         .disabled(
           model.isStashOperationPending || !model.createStashOptions.contains(where: \.isAvailable)
@@ -125,36 +148,42 @@ struct GitPanelHistory: View {
       }
       .accessibilityIdentifier("git-stashes-heading")
 
-      ForEach(stashSupplementaryItems) { item in
-        switch item {
-        case .notification(let failure):
-          GitPanelInlineFailureView(failure: failure)
-            .accessibilityIdentifier("git-stash-inline-notification")
-        case .pending(let message):
-          GitPanelSectionRefreshMessage(message: message)
-            .accessibilityIdentifier("git-stash-pending")
-        case .refresh(let message):
-          GitPanelSectionRefreshMessage(message: message)
-            .accessibilityIdentifier("git-stash-refresh")
-        case .empty(let message):
-          GitPanelSectionRefreshMessage(message: message)
+      if showsStashes {
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 7) {
+            ForEach(stashSupplementaryItems) { item in
+              switch item {
+              case .notification(let failure):
+                GitPanelInlineFailureView(failure: failure)
+                  .accessibilityIdentifier("git-stash-inline-notification")
+              case .pending(let message):
+                GitPanelSectionRefreshMessage(message: message)
+                  .accessibilityIdentifier("git-stash-pending")
+              case .refresh(let message):
+                GitPanelSectionRefreshMessage(message: message)
+                  .accessibilityIdentifier("git-stash-refresh")
+              case .empty(let message):
+                GitPanelSectionRefreshMessage(message: message)
+              }
+            }
+            stashRows
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
         }
-      }
-      if !model.stashRows.isEmpty {
-        boundedList {
-          stashRows
-        }
+        .scrollIndicators(.visible)
+        .accessibilityLabel("Stash list")
       }
     }
   }
 
   private var stashRows: some View {
-    VStack(alignment: .leading, spacing: 7) {
+    LazyVStack(alignment: .leading, spacing: 0) {
       ForEach(model.stashRows) { row in
         Button {
           dispatch(row, actionID: "git.open_stash_diff")
         } label: {
           GitPanelStashRowView(row: row)
+            .padding(.vertical, 7)
         }
         .buttonStyle(.plain)
         .pointingHandCursor()
@@ -169,41 +198,50 @@ struct GitPanelHistory: View {
   }
 
   private var prSection: some View {
-    Group {
-      if let pullRequests = model.pullRequests {
-        GitPanelPullRequests(
-          model: pullRequests, maxHeight: sectionListMaxHeight,
-          dispatch: dispatch)
-      } else {
-        VStack(alignment: .leading, spacing: 7) {
-          sectionHeading("PR")
-          boundedList {
+    VStack(alignment: .leading, spacing: 7) {
+      HStack(spacing: 7) {
+        sectionHeading(
+          "Pull Requests", count: model.pullRequests?.rows.count ?? 0, expanded: $showsPullRequests)
+        if let pullRequests = model.pullRequests {
+          GitPanelPullRequestActions(model: pullRequests, dispatch: dispatch)
+        }
+      }
+      if showsPullRequests {
+        ScrollView {
+          if let pullRequests = model.pullRequests {
+            GitPanelPullRequests(model: pullRequests, dispatch: dispatch)
+          } else {
             GitPanelPREntry(title: model.prTitle, stateTitle: model.prStateTitle)
           }
         }
+        .scrollIndicators(.visible)
+        .accessibilityLabel("Pull request list")
       }
     }
   }
 
-  private func boundedList<Content: View>(
-    @ViewBuilder content: () -> Content
-  ) -> some View {
-    ViewThatFits(in: .vertical) {
-      content()
-        .fixedSize(horizontal: false, vertical: true)
-
-      ScrollView(.vertical) {
-        content()
+  private func sectionHeading(_ title: String, count: Int, expanded: Binding<Bool>) -> some View {
+    Button {
+      expanded.wrappedValue.toggle()
+    } label: {
+      HStack(spacing: 6) {
+        Image(systemName: expanded.wrappedValue ? "chevron.down" : "chevron.right")
+          .frame(width: 10)
+        Text(title)
+        Text("\(count)")
+          .foregroundStyle(AppChromeStyle.tertiaryText)
+        Spacer(minLength: 0)
       }
-    }
-    .frame(maxHeight: sectionListMaxHeight, alignment: .top)
-  }
-
-  private func sectionHeading(_ title: String) -> some View {
-    Text(title)
+      .frame(height: 20)
       .font(AppChromeStyle.labelFont(size: 10, weight: .semibold))
       .foregroundStyle(AppChromeStyle.secondaryText)
       .textCase(.uppercase)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(title)
+    .accessibilityValue(
+      expanded.wrappedValue ? "Expanded, \(count) items" : "Collapsed, \(count) items")
   }
 
   private func stashAction(
@@ -250,10 +288,6 @@ private struct GitPanelHistoryRowView: View {
           Text("·")
           Text(relativeTime)
         }
-        if let absoluteTime = row.absoluteTime {
-          Text("·")
-          Text(absoluteTime)
-        }
       }
       .font(AppChromeStyle.bodyFont(size: 10))
       .foregroundStyle(AppChromeStyle.tertiaryText)
@@ -261,6 +295,7 @@ private struct GitPanelHistoryRowView: View {
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .contentShape(Rectangle())
+    .help([row.subject, row.absoluteTime].compactMap { $0 }.joined(separator: "\n"))
   }
 }
 
@@ -288,12 +323,6 @@ private struct GitPanelStashRowView: View {
         if let relativeTime = row.relativeTime {
           Text(relativeTime)
         }
-        if let absoluteTime = row.absoluteTime {
-          if row.branch != nil || row.relativeTime != nil {
-            Text("·")
-          }
-          Text(absoluteTime)
-        }
       }
       .font(AppChromeStyle.bodyFont(size: 10))
       .foregroundStyle(AppChromeStyle.tertiaryText)
@@ -301,5 +330,6 @@ private struct GitPanelStashRowView: View {
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .contentShape(Rectangle())
+    .help([row.subject, row.absoluteTime].compactMap { $0 }.joined(separator: "\n"))
   }
 }

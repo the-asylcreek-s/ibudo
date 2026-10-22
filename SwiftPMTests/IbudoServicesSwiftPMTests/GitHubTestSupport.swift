@@ -2,15 +2,15 @@ import Foundation
 import IbudoCore
 import IbudoServices
 
-actor RecordingGitHubRunner: GitHubCommandRunning {
-  private(set) var requests: [GitHubCommandRequest] = []
-  private var results: [GitHubCommandResult]
+actor RecordingGitHubRunner: GitHubHTTPExecuting {
+  private(set) var requests: [GitHubHTTPRequest] = []
+  private var results: [GitHubHTTPResult]
 
-  init(_ results: [GitHubCommandResult]) {
+  init(_ results: [GitHubHTTPResult]) {
     self.results = results
   }
 
-  func run(_ request: GitHubCommandRequest) async -> GitHubCommandResult {
+  func execute(_ request: GitHubHTTPRequest) async -> GitHubHTTPResult {
     requests.append(request)
     return results.isEmpty ? .failure(exitCode: 1) : results.removeFirst()
   }
@@ -117,25 +117,6 @@ actor GitHubUnresolvedRecorder {
   func save(_ record: GitHubDurableUnresolvedMutation) { records.append(record) }
 }
 
-actor LocalCheckoutGitHubRunner: GitHubCommandRunning {
-  private let repository: BranchMutationRepository
-  private let branch: String
-  private(set) var requests: [GitHubCommandRequest] = []
-
-  init(repository: BranchMutationRepository, branch: String) {
-    self.repository = repository
-    self.branch = branch
-  }
-
-  func run(_ request: GitHubCommandRequest) async -> GitHubCommandResult {
-    requests.append(request)
-    let result = repository.gitResult(["switch", branch])
-    return GitHubCommandResult(
-      stdout: Data(result.stdout.utf8), stderr: Data(result.stderr.utf8),
-      exitCode: result.status)
-  }
-}
-
 actor GitHubCleanupBindingRecorder {
   private(set) var bindings: [GitHubMergeCleanupStepBinding] = []
   var allowed = true
@@ -175,19 +156,18 @@ actor RecordingCleanupLocalAdapter: GitHubMergeCleanupLocalAdapting {
   }
 }
 
-extension GitHubCommandResult {
-  static func success(_ json: String = "") -> Self {
-    .init(stdout: Data(json.utf8), stderr: Data(), exitCode: 0)
-  }
-
+extension GitHubHTTPResult {
+  static func success(_ json: String = "") -> Self { .init(body: Data(json.utf8), statusCode: 200) }
   static func failure(
-    exitCode: Int32, stdout: String = "", stderr: String = "", didStart: Bool = true,
-    startFailure: GitHubCommandStartFailure? = nil,
+    exitCode: Int32, stdout: String = "", stderr: String = "",
+    didStart: Bool = true, startFailure: GitHubHTTPFailure? = nil,
     timedOut: Bool = false, cancelled: Bool = false, truncated: Bool = false
   ) -> Self {
     .init(
-      stdout: Data(stdout.utf8), stderr: Data(stderr.utf8), exitCode: exitCode,
-      stdoutTruncated: truncated, timedOut: timedOut, cancelled: cancelled,
-      didStart: didStart, startFailure: startFailure)
+      body: Data(stdout.utf8), statusCode: didStart ? 422 : nil,
+      outcome: !didStart
+        ? .notDispatched : timedOut || cancelled || exitCode == -1 ? .uncertain : .responseReceived,
+      failure: startFailure
+        ?? (timedOut ? .timeout : cancelled ? .cancelled : truncated ? .responseTooLarge : nil))
   }
 }

@@ -52,7 +52,6 @@ public actor GitHubPullRequestMutationService {
   public typealias RunCleanup =
     @Sendable (GitHubDurableUnresolvedMutation) async -> GitHubMergeCleanupReport
 
-  private let runner: GitHubCommandRunning
   private let githubService: GitHubService
   private let coordinator: GitHubOperationCoordinator
   private let confirmations: GitHubMutationConfirmationAuthority
@@ -63,7 +62,7 @@ public actor GitHubPullRequestMutationService {
   private let runCleanup: RunCleanup?
 
   public init(
-    runner: GitHubCommandRunning, coordinator: GitHubOperationCoordinator,
+    executor: any GitHubHTTPExecuting, coordinator: GitHubOperationCoordinator,
     confirmations: GitHubMutationConfirmationAuthority = GitHubMutationConfirmationAuthority(),
     readPresentation: @escaping ReadPresentation,
     readDetail: @escaping ReadDetail,
@@ -71,8 +70,7 @@ public actor GitHubPullRequestMutationService {
     refresh: @escaping Refresh = { _ in },
     runCleanup: RunCleanup? = nil, timeout: TimeInterval = 30
   ) {
-    self.runner = runner
-    self.githubService = GitHubService(commandRunner: runner, timeout: timeout)
+    self.githubService = GitHubService(executor: executor, timeout: timeout)
     self.coordinator = coordinator
     self.confirmations = confirmations
     self.readPresentation = readPresentation
@@ -98,6 +96,29 @@ public actor GitHubPullRequestMutationService {
     _ binding: GitHubCloseConfirmationBinding, confirmationID: GitHubConfirmationID,
     localRepositoryRoot: String, operationID: String
   ) async -> GitHubPullRequestMutationResult {
+    await close(binding, confirmationID: confirmationID,
+      workingRepositoryID: GitRepositoryID(root: localRepositoryRoot), operationID: operationID)
+  }
+
+  public func merge(
+    _ binding: GitHubMergeConfirmationBinding, confirmationID: GitHubConfirmationID,
+    localRepositoryRoot: String, operationID: String
+  ) async -> GitHubPullRequestMutationResult {
+    await merge(binding, confirmationID: confirmationID,
+      workingRepositoryID: GitRepositoryID(root: localRepositoryRoot), operationID: operationID)
+  }
+
+  public func close(
+    _ binding: GitHubCloseConfirmationBinding, confirmationID: GitHubConfirmationID,
+    workingRepositoryID: GitRepositoryID, operationID: String
+  ) async -> GitHubPullRequestMutationResult {
+    if !GitHubEnvironmentScope.contains(workingRepositoryID) {
+      return await GitHubEnvironmentScope.withRepository(workingRepositoryID) {
+        await self.close(
+          binding, confirmationID: confirmationID, workingRepositoryID: workingRepositoryID,
+          operationID: operationID)
+      }
+    }
     let confirmation = await confirmations.consume(confirmationID, matching: .close(binding))
     guard confirmation == .authorized else {
       return .init(failure: .confirmationInvalid(confirmation))
@@ -114,14 +135,12 @@ public actor GitHubPullRequestMutationService {
     guard
       let record = try? GitHubDurableUnresolvedMutation(
         operationID: operationID, kind: .close, target: .pullRequest(id),
-        intendedConsequence: .close), await coordinator.begin(record) == .admitted
+        intendedConsequence: .close, workingRepositoryID: workingRepositoryID),
+      await coordinator.begin(record) == .admitted
     else { return .init(failure: .operationExcluded) }
 
-    let result = await runner.run(
-      githubService.closeRequest(
-        repository: id.repositoryID, number: id.number,
-        currentDirectory: localRepositoryRoot))
-    guard result.didStart, result.startFailure == nil else {
+    let result = await githubService.closePullRequest(id)
+    guard result.didDispatch else {
       try? await coordinator.completeActive(record, outcome: .notApplied)
       return .init(failure: .commandNotStarted)
     }
@@ -133,8 +152,15 @@ public actor GitHubPullRequestMutationService {
 
   public func merge(
     _ binding: GitHubMergeConfirmationBinding, confirmationID: GitHubConfirmationID,
-    localRepositoryRoot: String, operationID: String
+    workingRepositoryID: GitRepositoryID, operationID: String
   ) async -> GitHubPullRequestMutationResult {
+    if !GitHubEnvironmentScope.contains(workingRepositoryID) {
+      return await GitHubEnvironmentScope.withRepository(workingRepositoryID) {
+        await self.merge(
+          binding, confirmationID: confirmationID, workingRepositoryID: workingRepositoryID,
+          operationID: operationID)
+      }
+    }
     let confirmation = await confirmations.consume(confirmationID, matching: .merge(binding))
     guard confirmation == .authorized else {
       return .init(failure: .confirmationInvalid(confirmation))
@@ -159,15 +185,14 @@ public actor GitHubPullRequestMutationService {
       let record = try? GitHubDurableUnresolvedMutation(
         operationID: operationID, kind: .merge, target: .merge(id, head: head),
         intendedConsequence: .merge(intent), cleanup: cleanup,
-        cleanupBindings: cleanupBindings), await coordinator.begin(record) == .admitted
+        cleanupBindings: cleanupBindings, workingRepositoryID: workingRepositoryID),
+      await coordinator.begin(record) == .admitted
     else { return .init(failure: .operationExcluded) }
 
-    let result = await runner.run(
-      githubService.mergeRequest(
-        repository: id.repositoryID, number: id.number,
-        headObjectID: binding.presentation.headObjectID, authorization: authorization,
-        currentDirectory: localRepositoryRoot))
-    guard result.didStart, result.startFailure == nil else {
+    let result = await githubService.mergePullRequest(
+      id,
+      headObjectID: binding.presentation.headObjectID, authorization: authorization)
+    guard result.didDispatch else {
       try? await coordinator.completeActive(record, outcome: .notApplied)
       return .init(failure: .commandNotStarted)
     }

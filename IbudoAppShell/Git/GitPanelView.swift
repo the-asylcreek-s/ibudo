@@ -1,9 +1,28 @@
 import AppKit
 import IbudoCommands
 import IbudoCore
+import OSLog
 import SwiftUI
 
 struct GitPanelView: View {
+  private static let signposter = OSSignposter(subsystem: "com.ibudo.app", category: "GitPanel")
+  @State private var diffPreview = GitSidebarDiffState()
+  @State private var diffMode: DiffLaneIdentity = .unstaged
+  @State private var showsFileTree = false
+  @State private var hasShownHistory = false
+  @State private var hasShownChanges = false
+  @State private var showsHistory = true
+  @State private var showsStashes = true
+  @State private var showsPullRequests = true
+  @State private var selectionInterval: OSSignpostIntervalState?
+
+  private func tabAppeared(_ tab: GitPanelTab) {
+    guard tab == model.selectedTab, let interval = selectionInterval else { return }
+    Self.signposter.endInterval(
+      "TabSelectionToAppearance", interval, "tab=\(tab.rawValue, privacy: .public)")
+    selectionInterval = nil
+  }
+
   let model: GitPanelModel
   let diffContext: GitFocusedRepoContext?
   let diffProvider: GitSidebarDiffProvider
@@ -58,59 +77,101 @@ struct GitPanelView: View {
     VStack(spacing: 0) {
       if model.showsCommitControls {
         GitPanelTabs(selectedTab: model.selectedTab) { tab in
+          guard tab != model.selectedTab else { return }
+          if let interval = selectionInterval {
+            Self.signposter.endInterval("TabSelectionToAppearance", interval, "superseded")
+          }
+          selectionInterval = Self.signposter.beginInterval(
+            "TabSelectionToAppearance", id: Self.signposter.makeSignpostID(),
+            "tab=\(tab.rawValue, privacy: .public)")
           updateInteraction(.selectTab(tab))
         }
       }
 
-      switch model.selectedTab {
-      case .changes:
-        GitPanelNativeChangesList(
-          model: model,
-          context: diffContext,
-          provider: diffProvider,
-          sourceComments: sourceComments,
-          dispatch: dispatch,
-          updateInteraction: updateInteraction
-        )
-      case .history:
-        GeometryReader { geometry in
-          ScrollViewReader { scrollProxy in
-            ScrollView {
-              VStack(alignment: .leading, spacing: 10) {
-                if model.statusTitle != "Repository ready" {
-                  GitPanelStatus(title: model.statusTitle, detail: model.statusDetail)
-                }
-
-                if let inlineFailure = model.generalInlineFailure {
-                  GitPanelInlineFailureView(failure: inlineFailure)
-                }
-
-                if let branchInlineNotification = model.branchInlineNotification {
-                  GitPanelInlineFailureView(failure: branchInlineNotification)
-                }
-
-                GitPanelHistory(
-                  model: model,
-                  sectionListMaxHeight: geometry.size.height * 0.33,
-                  dispatch: dispatch,
-                  selectPullRequestFilter: {
-                    updateInteraction(.selectPullRequestFilter($0))
+      ZStack {
+        if hasShownHistory || model.selectedTab == .history {
+          GeometryReader { geometry in
+            let expandedSectionCount = [showsHistory, showsStashes, showsPullRequests].filter { $0 }
+              .count
+            let collapsedSectionsHeight = CGFloat(3 - expandedSectionCount) * 20
+            ScrollViewReader { scrollProxy in
+              ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                  if model.statusTitle != "Repository ready" {
+                    GitPanelStatus(title: model.statusTitle, detail: model.statusDetail)
                   }
-                )
+
+                  if let inlineFailure = model.generalInlineFailure {
+                    GitPanelInlineFailureView(failure: inlineFailure)
+                  }
+
+                  if let branchInlineNotification = model.branchInlineNotification {
+                    GitPanelInlineFailureView(failure: branchInlineNotification)
+                  }
+
+                  GitPanelHistory(
+                    model: model,
+                    sectionHeight: max(
+                      100,
+                      (geometry.size.height - 2 * AppChromeStyle.innerPadding - 58
+                        - collapsedSectionsHeight)
+                        / CGFloat(max(1, expandedSectionCount))),
+                    showsHistory: $showsHistory, showsStashes: $showsStashes,
+                    showsPullRequests: $showsPullRequests,
+                    dispatch: dispatch,
+                    selectPullRequestFilter: {
+                      updateInteraction(.selectPullRequestFilter($0))
+                    }
+                  )
+                }
+                .padding(AppChromeStyle.innerPadding)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .scrollTargetLayout()
               }
-              .padding(AppChromeStyle.innerPadding)
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .scrollTargetLayout()
-            }
-            .onScrollTargetVisibilityChange(idType: String.self) { visibleIDs in
-              guard let anchor = visibleIDs.first, anchor != model.scrollAnchor else {
-                return
+              .onScrollTargetVisibilityChange(idType: String.self) { visibleIDs in
+                guard model.selectedTab == .history, let anchor = visibleIDs.first,
+                  anchor != model.scrollAnchor
+                else {
+                  return
+                }
+                updateInteraction(.setScrollAnchor(anchor))
               }
-              updateInteraction(.setScrollAnchor(anchor))
+              .onChange(of: model.repositoryKey) { _, _ in restoreScroll(using: scrollProxy) }
+              .onChange(of: model.selectedTab) { _, tab in
+                if tab == .history { tabAppeared(.history) }
+              }
+              .onAppear {
+                hasShownHistory = true
+                restoreScroll(using: scrollProxy)
+                tabAppeared(.history)
+              }
             }
-            .onChange(of: model.repositoryKey) { _, _ in restoreScroll(using: scrollProxy) }
-            .onChange(of: model.selectedTab) { _, _ in restoreScroll(using: scrollProxy) }
-            .onAppear { restoreScroll(using: scrollProxy) }
+          }
+          .opacity(model.selectedTab == .history ? 1 : 0)
+          .allowsHitTesting(model.selectedTab == .history)
+          .disabled(model.selectedTab != .history)
+          .accessibilityHidden(model.selectedTab != .history)
+        }
+        if hasShownChanges || model.selectedTab == .changes {
+          GitPanelNativeChangesList(
+            model: model,
+            preview: diffPreview, mode: $diffMode, showsFileTree: $showsFileTree,
+            context: diffContext,
+            provider: diffProvider,
+            sourceComments: sourceComments,
+            dispatch: dispatch,
+            updateInteraction: updateInteraction
+          )
+          .opacity(model.selectedTab == .changes ? 1 : 0)
+          .allowsHitTesting(model.selectedTab == .changes)
+          .disabled(model.selectedTab != .changes)
+          .accessibilityHidden(model.selectedTab != .changes)
+          .onChange(of: model.selectedTab) { _, tab in
+            if tab == .changes { tabAppeared(.changes) }
+          }
+          .onAppear {
+            hasShownChanges = true
+            tabAppeared(.changes)
           }
         }
       }
@@ -131,7 +192,12 @@ struct GitPanelView: View {
               updateCommitDraft: updateCommitDraft
             )
             .padding(.horizontal, AppChromeStyle.innerPadding)
-            .padding(.bottom, 10)
+            .padding(.bottom, 7)
+            if let commit = model.latestCommit {
+              GitPanelLatestCommit(commit: commit)
+                .padding(.horizontal, AppChromeStyle.innerPadding)
+                .padding(.bottom, 10)
+            }
           }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -139,6 +205,13 @@ struct GitPanelView: View {
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .onDisappear {
+      diffPreview.stop()
+      if let interval = selectionInterval {
+        Self.signposter.endInterval("TabSelectionToAppearance", interval, "cancelled")
+        selectionInterval = nil
+      }
+    }
   }
 
   private func restoreScroll(using proxy: ScrollViewProxy) {
@@ -236,79 +309,6 @@ struct GitPanelInlineFailureView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
     .padding(.vertical, 2)
-  }
-}
-
-private struct GitPanelCommitBox: View {
-  let model: GitPanelModel
-  let dispatch: (ActionRequest) -> ActionDispatchResult
-  let updateCommitDraft: (String) -> Void
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 7) {
-      ZStack(alignment: .topLeading) {
-        if model.commitDraft.isEmpty {
-          Text("Message (staged changes only)")
-            .font(AppChromeStyle.bodyFont(size: 11))
-            .foregroundStyle(AppChromeStyle.tertiaryText)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
-            .allowsHitTesting(false)
-        }
-
-        TextField(
-          "",
-          text: Binding(
-            get: { model.commitDraft },
-            set: { draft in updateCommitDraft(draft) }
-          ),
-          axis: .vertical
-        )
-        .textFieldStyle(.plain)
-        .font(AppChromeStyle.bodyFont(size: 11))
-        .foregroundStyle(AppChromeStyle.primaryText)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 8)
-        .lineLimit(3...5)
-        .accessibilityLabel("Commit message")
-      }
-      .frame(minHeight: 64, alignment: .topLeading)
-
-      HStack(spacing: 7) {
-        Spacer(minLength: 0)
-        Button {
-          if let request = model.request(for: "git.commit") {
-            _ = dispatch(request)
-          }
-        } label: {
-          Text("Commit")
-            .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
-            .padding(.horizontal, 12)
-            .frame(height: AppChromeStyle.controlHeight)
-            .contentShape(Rectangle())
-        }
-        .foregroundStyle(
-          model.isCommitEnabled ? AppChromeStyle.selectedText : AppChromeStyle.tertiaryText
-        )
-        .background(
-          model.isCommitEnabled
-            ? AppChromeStyle.selectedTabFill : AppChromeStyle.disabledControlFill
-        )
-        .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
-        .overlay {
-          RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius)
-            .stroke(AppChromeStyle.selectedTabStroke, lineWidth: 1)
-        }
-        .buttonStyle(.plain)
-        .disabled(!model.isCommitEnabled)
-        .accessibilityLabel("Commit")
-        .pointingHandCursor()
-
-      }
-      .padding(8)
-    }
-    .background(AppChromeStyle.regionRaisedFill)
-    .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
   }
 }
 

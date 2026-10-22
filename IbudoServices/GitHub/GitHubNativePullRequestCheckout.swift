@@ -1,0 +1,139 @@
+import Foundation
+import IbudoCore
+
+struct GitHubNativePullRequestCheckout: Sendable {
+  let runner: any GitCommandRunning
+  let environmentResolver: any RepositoryEnvironmentResolving
+  let credentialResolver: any GitHubCredentialResolving
+  let timeout: TimeInterval
+
+  func checkout(_ context: GitHubCheckoutLiveContext) async -> GitCommandResult {
+    let repository = context.localRepositoryID
+    let presentation = context.presentation
+    let id = presentation.pullRequestID
+    do {
+      guard let scope = GitHubEnvironmentScope.current else { return refusal(didStart: false) }
+      let repositories = Set([id.repositoryID, presentation.headRepositoryID].compactMap { $0 })
+      let runner: any GitCommandRunning
+      if repository.endpoint == .local {
+        let environment = try await scope.environment(using: environmentResolver)
+        runner = GitHubCheckoutEnvironmentGitRunner(base: self.runner, environment: environment,
+          repositories: repositories, credentialResolver: credentialResolver)
+      } else {
+        runner = GitHubRemoteCheckoutGitRunner(base: self.runner, repositories: Array(repositories))
+      }
+      let remotes = try await GitHubCreateRemoteResolver(runner: runner, timeout: timeout)
+        .repositories(localRepositoryID: repository, host: id.repositoryID.host)
+      let matching = remotes.filter { $0.value == id.repositoryID }.map(\.key).sorted()
+      let source =
+        matching.contains("origin")
+        ? "origin"
+        : matching.first
+          ?? "https://\(id.repositoryID.host)/\(id.repositoryID.nameWithOwner).git"
+      let fetch = await run(
+        ["fetch", "--no-tags", "--", source, "refs/pull/\(id.number)/head"], repository,
+        runner: runner)
+      guard fetch.succeeded else { return fetch }
+      let fetched = await run(["rev-parse", "--verify", "FETCH_HEAD"], repository, runner: runner)
+      guard fetched.succeeded, value(fetched) == presentation.headObjectID.rawValue else {
+        return refusal()
+      }
+      let branch = presentation.headRefName
+      let existing = await run(
+        ["rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"], repository, runner: runner)
+      guard existing.didStart, !existing.cancelled, !existing.timedOut,
+        !existing.stdoutTruncated, existing.exitCode == 0 || existing.exitCode == 1
+      else { return refusal() }
+      if existing.exitCode == 0 {
+        guard value(existing) == presentation.headObjectID.rawValue else { return refusal() }
+        return await run(["checkout", branch, "--"], repository, runner: runner)
+      }
+      guard let headRepository = presentation.headRepositoryID else {
+        return await run(
+          ["checkout", "-b", branch, presentation.headObjectID.rawValue, "--"], repository,
+          runner: runner)
+      }
+      guard
+        let remote = await headRemote(
+          headRepository, remotes: remotes, baseRemote: matching.first,
+          localRepository: repository, runner: runner)
+      else { return refusal() }
+      let trackingRef = "refs/remotes/\(remote)/\(branch)"
+      let trackFetch = await run(
+        ["fetch", "--no-tags", "--", remote, "refs/heads/\(branch):\(trackingRef)"], repository,
+        runner: runner)
+      guard trackFetch.succeeded else { return trackFetch }
+      let tracked = await run(["rev-parse", "--verify", trackingRef], repository, runner: runner)
+      guard tracked.succeeded, value(tracked) == presentation.headObjectID.rawValue else {
+        return refusal()
+      }
+      return await run(
+        ["checkout", "--track", "-b", branch, trackingRef, "--"], repository, runner: runner)
+    } catch { return refusal(didStart: false) }
+  }
+
+  private func headRemote(
+    _ head: GitHubRepositoryID, remotes: [String: GitHubRepositoryID],
+    baseRemote: String?, localRepository: GitRepositoryID, runner: any GitCommandRunning
+  ) async -> String? {
+    let matches = remotes.filter { $0.value == head }.map(\.key).sorted()
+    if matches.contains("origin") { return "origin" }
+    if let match = matches.first { return match }
+    let name = String(head.nameWithOwner.split(separator: "/")[0])
+    let names = await run(["remote"], localRepository, runner: runner)
+    guard names.succeeded, let existing = value(names),
+      !existing.split(whereSeparator: \Character.isNewline).contains(Substring(name))
+    else { return nil }
+    var url = "https://\(head.host)/\(head.nameWithOwner).git"
+    if let baseRemote {
+      let baseURL = await run(
+        ["remote", "get-url", "--", baseRemote], localRepository, runner: runner)
+      guard baseURL.succeeded, let value = value(baseURL) else { return nil }
+      if value.hasPrefix("ssh://"), var components = URLComponents(string: value) {
+        components.path = "/\(head.nameWithOwner).git"
+        guard let target = components.url?.absoluteString else { return nil }
+        url = target
+      } else if !value.contains("://"), !value.hasPrefix("/"),
+        let colon = value.firstIndex(of: ":")
+      {
+        // Keep the user's SSH alias/account and port configuration for the fork.
+        url = "\(value[..<colon]):\(head.nameWithOwner).git"
+      }
+    }
+    let added = await run(["remote", "add", "--", name, url], localRepository, runner: runner)
+    return added.succeeded ? name : nil
+  }
+
+  private func run(
+    _ arguments: [String], _ repository: GitRepositoryID, runner: any GitCommandRunning
+  ) async -> GitCommandResult {
+    await runner.run(
+      GitCommandRequest(
+        repoRoot: repository.root, repositoryID: repository,
+        arguments: arguments, standardInput: .closed, timeout: timeout,
+        requestID: GitRequestID(UUID().uuidString), stdoutLimit: 16_384, stderrLimit: 4_096))
+  }
+
+  private func value(_ result: GitCommandResult) -> String? {
+    guard !result.stdoutTruncated else { return nil }
+    return String(data: result.stdout, encoding: .utf8)?.trimmingCharacters(
+      in: .whitespacesAndNewlines)
+  }
+
+  private func refusal(didStart: Bool = true) -> GitCommandResult {
+    .init(
+      stdout: Data(), stderr: Data(), exitCode: 1, commandSummary: "git checkout",
+      didStart: didStart)
+  }
+}
+
+private struct GitHubRemoteCheckoutGitRunner: GitCommandRunning {
+  let base: any GitCommandRunning
+  let repositories: [GitHubRepositoryID]
+  var boundRepositoryID: GitRepositoryID? { base.boundRepositoryID }
+  func run(_ request: GitCommandRequest) async -> GitCommandResult {
+    await GitHubEnvironmentScope.$allowedFetchRepositories.withValue(repositories) {
+      await base.run(request)
+    }
+  }
+}

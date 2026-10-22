@@ -153,7 +153,9 @@ struct BuiltInActionCatalogSwiftPMTests {
     expectTrue(choose.sideEffects.isEmpty)
 
     for descriptor in [open, treeOpen] {
-      expectEqual(Set(descriptor.payloadSchema.fields.keys), ["path", "root_path"])
+      let expectedKeys: Set<String> = descriptor.id == treeOpen.id
+        ? ["path", "root_path", "remote_root_id"] : ["path", "root_path"]
+      expectEqual(Set(descriptor.payloadSchema.fields.keys), expectedKeys)
       expectEqual(descriptor.payloadSchema.fields["path"], ActionPayloadField(.string))
       expectEqual(
         descriptor.payloadSchema.fields["root_path"],
@@ -161,6 +163,9 @@ struct BuiltInActionCatalogSwiftPMTests {
       )
       expectTrue(descriptor.sideEffects.contains(.mutatesSession))
     }
+    expectEqual(
+      treeOpen.payloadSchema.fields["remote_root_id"],
+      ActionPayloadField(.string, required: false))
 
     expectEqual(open.category, .filePreview)
     expectEqual(open.context, .workspaceTab)
@@ -291,11 +296,17 @@ struct BuiltInActionCatalogSwiftPMTests {
     }
 
     expectEqual(
-      refresh.payloadSchema.fields, ["path": ActionPayloadField(.string, required: false)])
+      refresh.payloadSchema.fields, [
+        "path": ActionPayloadField(.string, required: false),
+        "remote_root_id": ActionPayloadField(.string, required: false),
+      ])
     expectTrue(refresh.sideEffects.isEmpty)
 
     for descriptor in [copyPath, reveal, openExternal] {
-      expectEqual(descriptor.payloadSchema.fields, ["path": ActionPayloadField(.string)])
+      expectEqual(descriptor.payloadSchema.fields, [
+        "path": ActionPayloadField(.string),
+        "remote_root_id": ActionPayloadField(.string, required: false),
+      ])
       expectTrue(descriptor.sideEffects.contains(.mutatesExternalState))
     }
 
@@ -304,6 +315,7 @@ struct BuiltInActionCatalogSwiftPMTests {
       [
         "path": ActionPayloadField(.string),
         "root_path": ActionPayloadField(.string),
+        "remote_root_id": ActionPayloadField(.string, required: false),
       ]
     )
     expectTrue(copyRelative.sideEffects.contains(.mutatesExternalState))

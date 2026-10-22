@@ -493,7 +493,7 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
       sshExecutablePath: acceptance.sshExecutablePath)
     XCTAssertTrue(FileManager.default.fileExists(atPath: cleanup.retained.path))
     XCTAssertFalse(FileManager.default.fileExists(atPath: cleanup.removed.path))
-    XCTAssertFalse(FileManager.default.fileExists(atPath: cleanup.candidate.path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: cleanup.candidate.path))
 
     let usableBefore = try acceptance.runInstalledHelperSelfCheck()
     XCTAssertEqual(usableBefore.status, 0, usableBefore.output)
@@ -509,7 +509,8 @@ final class SSHRemoteCapabilityOpenSSHAcceptanceTests: XCTestCase {
       forceProbeIncompatible: true)
     XCTAssertEqual(failure.snapshot.diagnostic, .preHandshakeUnavailable)
     XCTAssertEqual(try Data(contentsOf: acceptance.installedHelperURL), installedBytes)
-    XCTAssertTrue(try acceptance.uploadCandidates().isEmpty)
+    XCTAssertEqual(
+      try acceptance.uploadCandidates().map(\.lastPathComponent), [cleanup.candidate.lastPathComponent])
     let usableAfter = try acceptance.runInstalledHelperSelfCheck()
     XCTAssertEqual(usableAfter.status, 0, usableAfter.output)
     let terminal = try acceptance.runIndependentTerminalCommand()

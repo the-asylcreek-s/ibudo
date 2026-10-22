@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -18,8 +19,15 @@ func (service *Service) run(parent context.Context, root string, request Request
 		return Result{ExitCode: 1, Cancelled: true}
 	}
 	arguments := append([]string{"-C", root, "-c", "color.ui=false", "-c", "core.pager=cat", "-c", "diff.external="}, request.Arguments...)
-	command := exec.Command(service.Executable, arguments...)
+	executable := service.Executable
+	if request.Snapshot != nil && executable == "git" {
+		executable = snapshotExecutable("git", request.Snapshot, root)
+	}
+	command := exec.Command(executable, arguments...)
 	command.Env = environment(request.Environment)
+	if request.Snapshot != nil {
+		command.Env = snapshotEnvironment(request.Snapshot, request.Environment)
+	}
 	command.Stdin = input
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	command.WaitDelay = time.Second
@@ -130,6 +138,41 @@ func environment(overrides map[string]string) []string {
 	result := make([]string, 0, len(values))
 	for key, value := range values {
 		result = append(result, key+"="+value)
+	}
+	return result
+}
+
+func snapshotExecutable(name string, snapshot map[string]string, root string) string {
+	for _, directory := range strings.Split(snapshot["PATH"], string(os.PathListSeparator)) {
+		if !filepath.IsAbs(directory) {
+			directory = filepath.Join(root, directory)
+		}
+		path := directory + "/" + name
+		if info, err := os.Stat(path); err == nil && !info.IsDir() && info.Mode()&0111 != 0 {
+			return path
+		}
+	}
+	return "/ibudo-missing-" + name
+}
+func snapshotEnvironment(snapshot, overrides map[string]string) []string {
+	values := map[string]string{}
+	for k, v := range snapshot {
+		values[k] = v
+	}
+	for k, v := range overrides {
+		values[k] = v
+	}
+	for _, k := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CEILING_DIRECTORIES", "GIT_EXTERNAL_DIFF"} {
+		delete(values, k)
+	}
+	values["GIT_TERMINAL_PROMPT"] = "0"
+	values["GIT_OPTIONAL_LOCKS"] = "0"
+	values["GIT_PAGER"] = "cat"
+	values["PAGER"] = "cat"
+	values["NO_COLOR"] = "1"
+	result := []string{}
+	for k, v := range values {
+		result = append(result, k+"="+v)
 	}
 	return result
 }

@@ -89,6 +89,7 @@ public enum SSHRemoteHelperCapability: String, Sendable, Codable, Equatable, Has
   case control
   case filesystemTransport = "filesystem.transport"
   case gitTransport = "git.transport"
+  case githubHTTP = "github.http"
   case remoteToolIngress = "remote_tool.ingress"
 }
 

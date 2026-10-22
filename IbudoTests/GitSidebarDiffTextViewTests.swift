@@ -7,6 +7,43 @@ import XCTest
 
 @MainActor
 final class GitSidebarDiffTextViewTests: XCTestCase {
+  func testRetainedHiddenDiffReleasesKeyboardFocusAndReusesTextView() throws {
+    let hunks = [hunk(["retained diff"])]
+    func content(active: Bool) -> some View {
+      GitSidebarDiffText(hunks: hunks)
+        .opacity(active ? 1 : 0)
+        .allowsHitTesting(active)
+        .disabled(!active)
+        .accessibilityHidden(!active)
+    }
+    let host = NSHostingView(rootView: content(active: true))
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.contentView = host
+    func flushLayout() {
+      for _ in 0..<5 {
+        host.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+      }
+    }
+    flushLayout()
+    let text = try XCTUnwrap(descendants(host).compactMap { $0 as? GitSidebarDiffTextView }.first)
+    XCTAssertTrue(window.makeFirstResponder(text))
+    XCTAssertTrue(window.firstResponder === text)
+
+    host.rootView = content(active: false)
+    flushLayout()
+    XCTAssertFalse(window.firstResponder === text, "Hidden diff must release keyboard focus")
+    XCTAssertFalse(text.isSelectable)
+
+    host.rootView = content(active: true)
+    flushLayout()
+    let restored = try XCTUnwrap(descendants(host).compactMap { $0 as? GitSidebarDiffTextView }.first)
+    XCTAssertTrue(restored === text, "Switching tabs must retain the native text view")
+    XCTAssertTrue(restored.isSelectable)
+    XCTAssertTrue(window.makeFirstResponder(restored))
+  }
+
   func testHunkHoverRequiresPointerMovementOverChangedLines() throws {
     let view = GitSidebarDiffTextView()
     let lines: [DiffLine] = [
@@ -144,7 +181,7 @@ final class GitSidebarDiffTextViewTests: XCTestCase {
     view.updateSyntaxHighlights(["file:0": [NativeSyntaxToken(offset: 0, length: 3, color: "#fb4934")]])
     _ = view.size(for: 300)
     let layout = try XCTUnwrap(view.layoutManager)
-    let drawing = try XCTUnwrap(layout.delegate as? GitSidebarSyntaxDrawing)
+    let drawing = try XCTUnwrap(layout.delegate as? NativeSyntaxDrawing)
     let probe = SyntaxDrawingProbe(drawing)
     layout.delegate = probe
     let image = NSImage(size: NSSize(width: 300, height: 80))
@@ -158,7 +195,7 @@ final class GitSidebarDiffTextViewTests: XCTestCase {
   }
 
   func testSyntaxDelegateBoundsColorsAndPreservesBackgroundAcrossGaps() {
-    let drawing = GitSidebarSyntaxDrawing()
+    let drawing = NativeSyntaxDrawing()
     let layout = NSLayoutManager()
     drawing.update([(NSRange(location: 3, length: 3), "#fb4934"),
       (NSRange(location: 10, length: 2), "#b8bb26")], textLength: 20)
@@ -326,7 +363,7 @@ final class GitSidebarDiffTextViewTests: XCTestCase {
   }
 
   private func drawingAttributes(_ view: GitSidebarDiffTextView, at index: Int) -> [NSAttributedString.Key: Any]? {
-    guard let layout = view.layoutManager, let drawing = layout.delegate as? GitSidebarSyntaxDrawing else { return nil }
+    guard let layout = view.layoutManager, let drawing = layout.delegate as? NativeSyntaxDrawing else { return nil }
     var range = NSRange(location: 0, length: (view.string as NSString).length)
     let attrs = layout.temporaryAttributes(atCharacterIndex: index, effectiveRange: &range)
     return drawing.layoutManager(layout, shouldUseTemporaryAttributes: attrs,
@@ -379,10 +416,10 @@ final class GitSidebarDiffTextViewTests: XCTestCase {
 
 @MainActor
 private final class SyntaxDrawingProbe: NSObject, @preconcurrency NSLayoutManagerDelegate {
-  let drawing: GitSidebarSyntaxDrawing
+  let drawing: NativeSyntaxDrawing
   var sawEmptyAttributes = false
   var sawSyntaxColor = false
-  init(_ drawing: GitSidebarSyntaxDrawing) { self.drawing = drawing }
+  init(_ drawing: NativeSyntaxDrawing) { self.drawing = drawing }
 
   func layoutManager(_ layoutManager: NSLayoutManager,
     shouldUseTemporaryAttributes attrs: [NSAttributedString.Key: Any] = [:],

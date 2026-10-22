@@ -10,6 +10,7 @@ import XCTest
 extension RuntimeLaunchBootstrapGitHubTests {
   func testInitialTargetWaitsForSyncWithoutCachedBinding() async throws {
     let directory = try runtimeTemporaryDirectory()
+    try GitHubHTTPTestPayload.prepareRepository(at: directory)
     defer { try? FileManager.default.removeItem(at: directory) }
     let runner = GitHubProductionReconciliationRunner()
     let runtime = try makeRuntime(
@@ -17,7 +18,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       gitFocusedRepoResolver: { path, _ in
         .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
       },
-      githubCommandRunner: runner)
+      githubHTTPExecutor: runner)
 
     await runtime.reconcileGitFocusedRepoRuntime()
     let targetID = runtime.gitHubWorkflowCoordinator.captureLocalContext(
@@ -53,11 +54,12 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertNil(panel.pullRequests?.statusMessage)
     XCTAssertFalse(panel.pullRequests?.isRefreshing == true)
     let commandKinds = await runner.snapshot()
-    XCTAssertEqual(commandKinds, [.repository, .authentication, .list])
+    XCTAssertEqual(commandKinds, [.repository, .list])
   }
 
   func testGitHubSyncUsesTracedGitPanelAsyncDispatchAndRefreshes() async throws {
     let directory = try runtimeTemporaryDirectory()
+    try GitHubHTTPTestPayload.prepareRepository(at: directory)
     defer { try? FileManager.default.removeItem(at: directory) }
     let runner = GitHubProductionReconciliationRunner()
     let trace = GitHubTraceLineProbe()
@@ -67,7 +69,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       gitFocusedRepoResolver: { path, _ in
         .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
       },
-      githubCommandRunner: runner)
+      githubHTTPExecutor: runner)
     runtime.scheduleGitFocusedRepoRuntimeReconcile()
     let projected = await waitUntilGitContext {
       nativeWorkspaceTabGitPanelTransientState(
@@ -113,7 +115,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
     XCTAssertEqual(refreshCount, 1)
     XCTAssertEqual(
       commandKinds,
-      [.repository, .authentication, .list])
+      [.repository, .list])
     XCTAssertTrue(trace.text.contains("\"action.id\":\"github.refresh_pull_requests\""))
     XCTAssertTrue(trace.text.contains("\"action.source\":\"git_panel\""))
     XCTAssertTrue(trace.text.contains("\"action.result\":\"succeeded\""))
@@ -121,6 +123,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
   func testFailedFirstGitHubListProjectsFailureInsteadOfRetainingLoading() async throws {
     let directory = try runtimeTemporaryDirectory()
+    try GitHubHTTPTestPayload.prepareRepository(at: directory)
     defer { try? FileManager.default.removeItem(at: directory) }
     let runner = GitHubProductionReconciliationRunner(failingKind: .list)
     let runtime = try makeRuntime(
@@ -128,7 +131,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       gitFocusedRepoResolver: { path, _ in
         .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
       },
-      githubCommandRunner: runner)
+      githubHTTPExecutor: runner)
     await runtime.reconcileGitFocusedRepoRuntime()
     let context = try resolvedContext(in: runtime)
     let targetID = runtime.gitHubWorkflowCoordinator.captureLocalContext(context)
@@ -164,6 +167,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
   func testGitHubConfirmationRemainsOwnedByModalDispatch() async throws {
     let directory = try runtimeTemporaryDirectory()
+    try GitHubHTTPTestPayload.prepareRepository(at: directory)
     defer { try? FileManager.default.removeItem(at: directory) }
     let hooks = GitHubWorkflowHookProbe()
     let runtime = try makeRuntime(
@@ -214,6 +218,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
   func testMutationAvailabilityWaitsForCapturedAuthorityRestoration() async throws {
     let directory = try runtimeTemporaryDirectory()
+    try GitHubHTTPTestPayload.prepareRepository(at: directory)
     defer { try? FileManager.default.removeItem(at: directory) }
     let runtime = try makeRuntime(
       defaultTerminalCWD: directory.path,
@@ -378,6 +383,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
 
   func testReplacedTargetCannotBeMarkedReadyByOlderRestoration() async throws {
     let directory = try runtimeTemporaryDirectory()
+    try GitHubHTTPTestPayload.prepareRepository(at: directory)
     defer { try? FileManager.default.removeItem(at: directory) }
     let runtime = try makeRuntime(
       defaultTerminalCWD: directory.path,

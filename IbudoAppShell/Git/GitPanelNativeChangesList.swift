@@ -4,23 +4,26 @@ import SwiftUI
 
 struct GitPanelNativeChangesList: View {
   let model: GitPanelModel
+  let preview: GitSidebarDiffState
+  @Binding var mode: DiffLaneIdentity
+  @Binding var showsFileTree: Bool
   let context: GitFocusedRepoContext?
   let provider: GitSidebarDiffProvider
   var sourceComments: [ComposerSourceComment] = []
   let dispatch: (ActionRequest) -> ActionDispatchResult
   let updateInteraction: (GitPanelInteraction) -> Void
-  @State private var preview = GitSidebarDiffState()
   @State private var pendingScrollPath: String?
   @State private var collapsingPinnedHeader = false
-  @State private var mode: DiffLaneIdentity = .unstaged
-  @State private var showsFileTree = false
   @State private var revertSelection: GitSidebarRevertSelection?
   @State private var revertFailure: String?
 
   private struct LoadIdentity: Equatable {
     let revision: GitSidebarDiffRevision?
     let mode: DiffLaneIdentity
+    let isActive: Bool
   }
+
+  private var isActive: Bool { model.selectedTab == .changes }
 
   private var rows: [GitPanelChangeRow] {
     let paths = Set(context?.snapshot?.workingTree.changedFiles.filter {
@@ -30,7 +33,7 @@ struct GitPanelNativeChangesList: View {
   }
 
   private var displayedRows: [GitPanelChangeRow] {
-    guard rows.count > 20 else { return rows }
+    guard rows.count > GitSidebarDiffState.multiFileLimit else { return rows }
     return rows.first(where: { $0.path == model.selectedPath }).map { [$0] }
       ?? Array(rows.prefix(1))
   }
@@ -38,7 +41,7 @@ struct GitPanelNativeChangesList: View {
   var body: some View {
     VStack(spacing: 0) {
       toolbar
-      if rows.count > 20 { largeDiffToolbar }
+      if rows.count > GitSidebarDiffState.multiFileLimit { largeDiffToolbar }
       HSplitView {
         // Measure text at the allocated pane width, not HSplitView's speculative minimum width.
         GeometryReader { geometry in
@@ -46,20 +49,26 @@ struct GitPanelNativeChangesList: View {
         }.frame(minWidth: 120, maxWidth: .infinity)
         if showsFileTree {
           GitSidebarFileNavigator(rows: rows,
-            selectedPath: rows.count > 20 ? displayedRows.first?.path : model.selectedPath,
+            selectedPath: rows.count > GitSidebarDiffState.multiFileLimit ? displayedRows.first?.path : model.selectedPath,
             statistics: preview.statistics, reviewedPaths: preview.reviewedPaths, isEnabled: context != nil && !model.isRetargeting,
             select: selectFile)
             .frame(minWidth: 120, idealWidth: 220, maxWidth: 500)
         }
       }
     }
-    .task(id: LoadIdentity(revision: context.map(GitSidebarDiffRevision.init), mode: mode)) {
+    .task(id: LoadIdentity(revision: isActive ? context.map(GitSidebarDiffRevision.init) : nil,
+      mode: mode, isActive: isActive)) {
+      guard isActive else { return }
       await preview.reload(context: context, provider: provider,
-        selectedPath: rows.count > 20 ? displayedRows.first?.path : nil, mode: mode)
+        selectedPath: rows.count > GitSidebarDiffState.multiFileLimit ? displayedRows.first?.path : nil, mode: mode)
+      guard !Task.isCancelled else { return }
       await preview.prepare(paths: displayedRows.map(\.path), provider: provider)
     }
     .onChange(of: displayedRows.map(\.path)) { selectDisplayedFile() }
-    .onDisappear { preview.stop(); pendingScrollPath = nil; revertSelection = nil }
+    .onChange(of: isActive) { _, active in
+      if !active { suspend() }
+    }
+    .onDisappear { suspend() }
     .confirmationDialog(revertSelection?.title ?? "Revert changes?", isPresented: Binding(
       get: { revertSelection != nil }, set: { if !$0 { revertSelection = nil } }),
       titleVisibility: .visible, presenting: revertSelection) { selection in
@@ -72,6 +81,13 @@ struct GitPanelNativeChangesList: View {
       get: { revertFailure != nil }, set: { if !$0 { revertFailure = nil } })) {
       Button("OK") { revertFailure = nil }
     } message: { Text(revertFailure ?? "") }
+  }
+
+  private func suspend() {
+    preview.suspend()
+    pendingScrollPath = nil
+    revertSelection = nil
+    revertFailure = nil
   }
 
   private func requestRevert(path: String? = nil) {
@@ -94,7 +110,7 @@ struct GitPanelNativeChangesList: View {
   private func selectFile(_ path: String) {
     updateInteraction(.selectPath(path))
     pendingScrollPath = path
-    if rows.count > 20 {
+    if rows.count > GitSidebarDiffState.multiFileLimit {
       preview.select(path, provider: provider)
     } else if !preview.expanded.contains(path) {
       preview.toggle(path, fileCount: rows.count, provider: provider)
@@ -102,7 +118,7 @@ struct GitPanelNativeChangesList: View {
   }
 
   private func selectDisplayedFile() {
-    guard preview.mode == mode, rows.count > 20, let path = displayedRows.first?.path else { return }
+    guard isActive, preview.mode == mode, rows.count > GitSidebarDiffState.multiFileLimit, let path = displayedRows.first?.path else { return }
     preview.select(path, provider: provider)
   }
 
@@ -258,7 +274,7 @@ struct GitPanelNativeChangesList: View {
         updateInteraction(.selectPath(row.path))
         let collapsing = preview.expanded.contains(row.path)
         collapsingPinnedHeader = collapsing && isPinned
-        pendingScrollPath = collapsing || rows.count > 20 ? row.path : nil
+        pendingScrollPath = collapsing || rows.count > GitSidebarDiffState.multiFileLimit ? row.path : nil
         preview.toggle(row.path, fileCount: rows.count, provider: provider)
       },
       context: context, provider: provider)
@@ -276,7 +292,7 @@ struct GitPanelNativeChangesList: View {
         } else if let hunks = file.hunks, !hunks.isEmpty {
           if let context {
             GitSidebarExpandableDiff(file: file, width: width, comments: sourceComments,
-              context: context, provider: provider,
+              context: context, provider: provider, isActive: isActive,
               canStageHunks: mode == .staged ? model.isUnstageAllEnabled : model.isStageAllEnabled,
               syntax: preview.syntaxState(for: row.path))
           } else {
@@ -321,7 +337,7 @@ struct GitPanelNativeChangesList: View {
   }
 }
 
-// There are at most 20 file sections. Eager layout keeps wrapped text heights exact
+// The multi-file limit bounds the sections. Eager layout keeps wrapped text heights exact
 // when the sidebar resizes; the header moves only within its own file's bounds.
 private struct GitSidebarFileSection<Header: View, Content: View>: View {
   @ViewBuilder let header: (Bool) -> Header

@@ -1,0 +1,143 @@
+import Foundation
+import IbudoCore
+
+/// An execution context lasts only as long as its workflow. Child reads share its snapshot.
+public enum GitHubEnvironmentScope {
+  @TaskLocal public static var current: Snapshot?
+
+  @TaskLocal public static var allowedFetchRepositories: [GitHubRepositoryID] = []
+
+  public static func contains(_ repository: GitRepositoryID) -> Bool {
+    current?.repositoryID == repository
+  }
+  public static func contains(_ root: String) -> Bool { contains(GitRepositoryID(root: root)) }
+
+  public static func withRepository<Value>(
+    _ repository: GitRepositoryID, backend: GitHubRemoteBackend? = nil, fresh: Bool = false,
+    isolation: isolated (any Actor)? = #isolation, operation: () async throws -> Value
+  ) async rethrows -> Value {
+    if !fresh, contains(repository) { return try await operation() }
+    let scope = Snapshot(
+      repositoryID: repository,
+      remoteBackend: backend?.repositoryID == repository ? backend : nil)
+    do {
+      let value = try await $current.withValue(scope, operation: operation)
+      await scope.end()
+      return value
+    } catch {
+      await scope.end()
+      throw error
+    }
+  }
+
+  public static func withRoot<Value>(
+    _ root: String, isolation: isolated (any Actor)? = #isolation,
+    operation: () async throws -> Value
+  ) async rethrows -> Value {
+    try await withRepository(GitRepositoryID(root: root), operation: operation)
+  }
+
+  public actor Snapshot {
+    public nonisolated let repositoryID: GitRepositoryID
+    public nonisolated let remoteBackend: GitHubRemoteBackend?
+    public nonisolated var root: String { repositoryID.root }
+    private var context: Task<String, Error>?
+    private var ended = false
+    private var resolution: Task<[String: String], Error>?
+    private var credentials: [String: Task<String, Error>] = [:]
+
+    init(repositoryID: GitRepositoryID, remoteBackend: GitHubRemoteBackend? = nil) {
+      self.repositoryID = repositoryID
+      self.remoteBackend = remoteBackend
+    }
+
+    public func remoteContext() async throws -> String {
+      try Task.checkCancellation()
+      guard !ended, repositoryID.endpoint != .local, let remoteBackend else {
+        throw GitHubHTTPFailure.environmentUnavailable
+      }
+      let task: Task<String, Error>
+      if let context {
+        task = context
+      } else {
+        task = Task {
+          var request = GitHubRemoteRequest(method: .begin)
+          request.correlationID = UUID().uuidString
+          request.timeoutMS = 15_000
+          let response = try await remoteBackend.perform(request)
+          guard let value = response.result.context, !value.isEmpty, response.result.failure == nil
+          else {
+            throw response.result.failure.flatMap(GitHubHTTPFailure.init(rawValue:))
+              ?? .environmentUnavailable
+          }
+          return value
+        }
+        context = task
+      }
+      return try await withTaskCancellationHandler {
+        let value = try await task.value
+        try Task.checkCancellation()
+        guard !ended else { throw GitHubHTTPFailure.environmentUnavailable }
+        return value
+      } onCancel: {
+        task.cancel()
+      }
+    }
+
+    func end() async {
+      guard !ended else { return }
+      ended = true
+      guard let context, let remoteBackend else { return }
+      let token = try? await context.value
+      guard let token else { return }
+      var request = GitHubRemoteRequest(method: .end)
+      request.context = token
+      request.timeoutMS = 3_000
+      // Cleanup must survive the caller's cancellation; it never performs an HTTP mutation.
+      _ = await Task.detached { try? await remoteBackend.perform(request) }.value
+    }
+
+    public func token(
+      host: String, environment: [String: String],
+      using resolver: any GitHubCredentialResolving
+    ) async throws -> String {
+      try Task.checkCancellation()
+      guard repositoryID.endpoint == .local else { throw GitHubHTTPFailure.environmentUnavailable }
+      let task: Task<String, Error>
+      if let existing = credentials[host] {
+        task = existing
+      } else {
+        task = Task { try await resolver.token(host: host, root: root, environment: environment) }
+        credentials[host] = task
+      }
+      return try await withTaskCancellationHandler {
+        let token = try await task.value
+        try Task.checkCancellation()
+        return token
+      } onCancel: {
+        task.cancel()
+      }
+    }
+
+    public func environment(using resolver: any RepositoryEnvironmentResolving) async throws
+      -> [String: String]
+    {
+      try Task.checkCancellation()
+      guard repositoryID.endpoint == .local else { throw GitHubHTTPFailure.environmentUnavailable }
+      let task: Task<[String: String], Error>
+      if let resolution {
+        task = resolution
+      } else {
+        task = Task { try await resolver.resolve(root: root) }
+        resolution = task
+      }
+      return try await withTaskCancellationHandler {
+        let value = try await task.value
+        try Task.checkCancellation()
+        return value
+      } onCancel: {
+        task.cancel()
+      }
+    }
+  }
+}

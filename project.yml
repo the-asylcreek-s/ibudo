@@ -452,6 +452,7 @@ targets:
           - DiffRendererTreesWebKitTests.swift
           - RuntimeLaunchBootstrapGitChangesIdentityTests.swift
           - GitHubRuntimePersistenceCompositionTests.swift
+          - GitHubRemoteBackendCompositionTests.swift
           - RuntimeLaunchBootstrapGitSSHPrivacyTests.swift
           - RuntimeLaunchBootstrapCapturedChangesPaneTests.swift
           - RuntimeLaunchBootstrapChangesPaneTestSupport.swift
@@ -492,6 +493,7 @@ targets:
           - FilePreviewSourceCommentEditingTests.swift
           - FilePreviewSourceCommentDragTests.swift
           - FilePreviewTextScrollTests.swift
+          - FilePreviewSyntaxTests.swift
           - GitSidebarDiffTextViewTests.swift
           - GitSidebarDiffStateTests.swift
           - GitSidebarCommentTests.swift
@@ -559,6 +561,7 @@ targets:
           - RuntimeLaunchBootstrapFileTreeTests+Search.swift
           - RuntimeLaunchBootstrapFileTreeTests+Support.swift
           - RuntimeLaunchBootstrapGitContextTests.swift
+          - TerminalContextInvalidationRuntimeTests.swift
           - RuntimeLaunchBootstrapGitHubTests.swift
           - RuntimeLaunchBootstrapGitHubTests+Fixtures.swift
           - RuntimeLaunchBootstrapGitHubTests+Lifecycle.swift
@@ -726,6 +729,7 @@ targets:
       - IbudoTests/UploadPickerModelTests.swift
       - IbudoTests/UploadPickerViewTests.swift
       - IbudoTests/FilePreviewTextScrollTests.swift
+      - IbudoTests/FilePreviewSyntaxTests.swift
       - IbudoTests/GitSidebarDiffTextViewTests.swift
       - IbudoTests/GitSidebarDiffStateTests.swift
       - IbudoTests/GitSidebarCommentTests.swift
@@ -828,6 +832,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapFilePreviewTests+LoadLifecycle.swift
       - IbudoTests/RuntimeLaunchBootstrapFilePreviewTests+Watching.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests.swift
+      - IbudoTests/TerminalContextInvalidationRuntimeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncDispatchTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitRemoteSyncEffectsTests.swift
@@ -859,6 +864,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitMutationLifetimeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitChangesIdentityTests.swift
       - IbudoTests/GitHubRuntimePersistenceCompositionTests.swift
+      - IbudoTests/GitHubRemoteBackendCompositionTests.swift
       - IbudoTests/RuntimeLaunchBootstrapCapturedChangesPaneTests.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTestSupport.swift
       - IbudoTests/ChangesPaneDiffCommentRuntimeTests.swift

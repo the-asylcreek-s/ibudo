@@ -364,6 +364,15 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     entries: [GitBranchEntry],
     head: BranchHeadObservation
   ) async -> Result<GitBranchSnapshot, GitContractError> {
+    let latestCommit: GitHistoryEntry?
+    if let objectID = head.objectID {
+      switch await readLatestCommit(repoRoot: repoRoot, requestID: requestID, objectID: objectID) {
+      case .success(let entry): latestCommit = entry
+      case .failure(let error): return .failure(error)
+      }
+    } else {
+      latestCommit = nil
+    }
     if let currentName = head.currentName {
       let currentEntry = entries.first { $0.fullRefName == "refs/heads/\(currentName)" }
       let upstream: GitRemoteSyncUpstream?
@@ -390,7 +399,8 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
             upstreamTrackingFullRef: upstream?.remoteTrackingFullRef,
             upstreamTrackingObjectID: upstream?.remoteTrackingObjectID,
             aheadCount: value.ahead,
-            behindCount: value.behind
+            behindCount: value.behind,
+            latestCommit: latestCommit
           ))
       case .failure(let error):
         return .failure(error)
@@ -399,7 +409,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     guard let objectID = head.objectID else {
       return .failure(branchParseFailure(repoRoot: repoRoot, "Detached HEAD output is malformed."))
     }
-    return .success(GitBranchSnapshot(isDetached: true, detachedHeadOID: objectID))
+    return .success(GitBranchSnapshot(isDetached: true, detachedHeadOID: objectID, latestCommit: latestCommit))
   }
 
   private func readCurrentUpstream(
@@ -561,6 +571,19 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
       return GitStatusParser.parseStatus(output, repoRoot: repoRoot)
     case .failure(let error):
       return .failure(error)
+    }
+  }
+
+  private func readLatestCommit(
+    repoRoot: String, requestID: GitRequestID, objectID: String
+  ) async -> Result<GitHistoryEntry?, GitContractError> {
+    // Pin metadata to the same HEAD whose branch identity is validated before publication.
+    switch await runRead(repoRoot: repoRoot, requestID: requestID, family: .branch,
+      arguments: ["log", "-z", "--max-count=1", "--date=iso-strict",
+        "--format=\(GitParseFormat.latestCommitPrettyFormat)", objectID, "--"]) {
+    case .success(let output):
+      return GitHistoryParser.parseHistory(output, repoRoot: repoRoot, maximumCount: 1, includesBody: true).map { $0.first }
+    case .failure(let error): return .failure(error)
     }
   }
 

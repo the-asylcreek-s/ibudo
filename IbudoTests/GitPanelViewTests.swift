@@ -441,7 +441,7 @@ final class GitPanelViewTests: XCTestCase {
     )
     XCTAssertTrue(model.visibleText.contains("Sources/App.swift"))
     XCTAssertTrue(model.visibleText.contains("+4 -1"))
-    XCTAssertTrue(model.visibleText.contains("OldName.swift -> NewName.swift"))
+    XCTAssertTrue(model.visibleText.contains("OldName.swift → NewName.swift"))
     XCTAssertTrue(model.visibleText.contains("Commit sidebar"))
     XCTAssertTrue(model.isCommitEnabled)
     XCTAssertTrue(model.visibleText.contains("Tighten Git context"))

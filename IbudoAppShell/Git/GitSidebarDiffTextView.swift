@@ -37,6 +37,12 @@ struct GitSidebarDiffText: NSViewRepresentable {
     view.configureHunkAction(hunkAction)
     view.updateSyntaxHighlights(syntaxHighlights)
     view.updateCommentPresentation(pendingSelection: pendingSelection, focusRequest: focusRequest)
+    let isEnabled = context.environment.isEnabled
+    if view.isSelectable != isEnabled { view.isSelectable = isEnabled }
+    if !isEnabled, let responder = view.window?.firstResponder as? NSView,
+      responder === view || responder.isDescendant(of: view) {
+      view.window?.makeFirstResponder(nil)
+    }
   }
 
   func sizeThatFits(_ proposal: ProposedViewSize, nsView: GitSidebarDiffTextView, context: Context) -> CGSize? {
@@ -59,7 +65,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
   private var foreground: NSColor?
   private var measuredSize: NSSize?
   private var syntaxHighlights: [String: [NativeSyntaxToken]] = [:]
-  private let syntaxDrawing = GitSidebarSyntaxDrawing()
+  private let syntaxDrawing = NativeSyntaxDrawing()
   private var fileID = ""
   private var commentContext: ChangesPaneContext?
   private var comments: [DiffCommentProjection] = []

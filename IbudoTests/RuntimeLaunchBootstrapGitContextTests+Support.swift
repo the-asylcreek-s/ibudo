@@ -2,6 +2,7 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
+import IbudoDiffRuntime
 import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
@@ -32,9 +33,10 @@ func makeRuntime(
   gitStageAll: GitFocusedRepoRuntimeBulkMutation? = nil,
   gitUnstageAll: GitFocusedRepoRuntimeBulkMutation? = nil,
   gitCommit: GitFocusedRepoRuntimeCommitMutation? = nil,
+  diffSessionFactory: (any DiffRendererRuntimeSessionCreating)? = nil,
   gitStashMutationService: GitStashMutationService? = nil,
   gitRepositoryMutationService: GitRepositoryMutationService? = nil,
-  githubCommandRunner: any GitHubCommandRunning = GitHubProcessCommandRunner(),
+  githubHTTPExecutor: any GitHubHTTPExecuting = GitHubLocalHTTPExecutor(),
   githubWorkflowExecutorFactory: GitHubWorkflowExecutorFactory? = nil,
   githubWorkflowLifecycleTestSeam:
     GitHubProductionWorkflowCoordinator.LifecycleTestSeam = .init()
@@ -62,9 +64,10 @@ func makeRuntime(
     gitCommit: gitCommit,
     gitStashMutationService: gitStashMutationService,
     gitRepositoryMutationService: gitRepositoryMutationService,
-    githubCommandRunner: githubCommandRunner,
+    githubHTTPExecutor: githubHTTPExecutor,
     githubWorkflowExecutorFactory: githubWorkflowExecutorFactory,
-    githubWorkflowLifecycleTestSeam: githubWorkflowLifecycleTestSeam
+    githubWorkflowLifecycleTestSeam: githubWorkflowLifecycleTestSeam,
+    diffSessionFactory: diffSessionFactory
   )
 }
 
@@ -145,12 +148,13 @@ func canonicalPath(_ url: URL) -> String {
 func snapshot(
   repoRoot: String,
   branch: String? = nil,
+  latestCommit: GitHistoryEntry? = nil,
   files: [GitChangedFile] = []
 ) -> GitRepositorySnapshot {
   GitRepositorySnapshot(
     repositoryID: GitRepositoryID(root: repoRoot),
     displayName: URL(fileURLWithPath: repoRoot).lastPathComponent,
-    branch: GitBranchSnapshot(currentName: branch),
+    branch: GitBranchSnapshot(currentName: branch, latestCommit: latestCommit),
     workingTree: GitWorkingTreeSnapshot(
       statusBuckets: Array(Set(files.map(\.bucket))).sorted { $0.rawValue < $1.rawValue },
       changedFiles: files

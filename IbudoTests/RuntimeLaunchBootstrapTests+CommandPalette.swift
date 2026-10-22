@@ -16,6 +16,7 @@ extension RuntimeLaunchBootstrapTests {
       displayName: "Production",
       address: "prod.example.com",
       username: "deploy",
+      port: 22,
       createdAt: Date(timeIntervalSince1970: 1),
       updatedAt: Date(timeIntervalSince1970: 2)
     )

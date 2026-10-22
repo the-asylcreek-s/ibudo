@@ -23,7 +23,7 @@ struct GitHubMutationReconciliationSwiftPMTestsAdditional {
     }
     let details = GitHubDetailOutcomeSequence(outcomes)
     let service = GitHubPullRequestMutationService(
-      runner: RecordingGitHubRunner([]), coordinator: coordinator,
+      executor: RecordingGitHubRunner([]), coordinator: coordinator,
       readPresentation: { _ in try fixture.presentation() },
       readDetail: { try await details.next($0) },
       readAuthority: unavailableReconciliationAuthority)
@@ -57,7 +57,7 @@ struct GitHubMutationReconciliationSwiftPMTestsAdditional {
       deleteUnresolved: { await persistence.delete($0) })
     try await coordinator.restoreUnresolved()
     let service = GitHubPullRequestMutationService(
-      runner: RecordingGitHubRunner([]), coordinator: coordinator,
+      executor: RecordingGitHubRunner([]), coordinator: coordinator,
       readPresentation: { _ in try fixture.presentation() },
       readDetail: { _ in try fixture.detail(state: .closed) },
       readAuthority: unavailableReconciliationAuthority)
@@ -81,7 +81,7 @@ struct GitHubMutationReconciliationSwiftPMTestsAdditional {
       deleteUnresolved: { await persistence.delete($0) })
     try await coordinator.restoreUnresolved()
     let service = GitHubPullRequestMutationService(
-      runner: RecordingGitHubRunner([]), coordinator: coordinator,
+      executor: RecordingGitHubRunner([]), coordinator: coordinator,
       readPresentation: { _ in try fixture.presentation() },
       readDetail: { _ in try fixture.detail(state: .closed) },
       readAuthority: unavailableReconciliationAuthority)
@@ -104,7 +104,7 @@ struct GitHubMutationReconciliationSwiftPMTestsAdditional {
       deleteUnresolved: { _ in await events.record("delete") })
     try await coordinator.restoreUnresolved()
     let service = GitHubPullRequestMutationService(
-      runner: RecordingGitHubRunner([]), coordinator: coordinator,
+      executor: RecordingGitHubRunner([]), coordinator: coordinator,
       readPresentation: { _ in try fixture.presentation() },
       readDetail: { _ in
         await events.record("reconcile")
@@ -161,10 +161,10 @@ struct GitHubMutationReconciliationSwiftPMTestsAdditional {
     let remoteRunner = RecordingGitHubRunner([.success()])
     let expectedRemote = try #require(bindings.remoteHead)
     let cleanup = GitHubMergeCleanupService(
-      runner: remoteRunner, localAdapter: localCleanup,
+      executor: remoteRunner, localAdapter: localCleanup,
       liveRemoteHead: { _ in bindingsStillValid ? expectedRemote : nil })
     let service = GitHubPullRequestMutationService(
-      runner: RecordingGitHubRunner([]), coordinator: coordinator,
+      executor: RecordingGitHubRunner([]), coordinator: coordinator,
       readPresentation: { _ in try fixture.presentation() },
       readDetail: { _ in try fixture.detail(state: .merged) },
       readAuthority: unavailableReconciliationAuthority,
@@ -210,7 +210,7 @@ struct GitHubMutationReconciliationSwiftPMTestsAdditional {
     try await coordinator.restoreUnresolved()
     let cleanup = GitHubCleanupRecorder()
     let service = GitHubPullRequestMutationService(
-      runner: RecordingGitHubRunner([]), coordinator: coordinator,
+      executor: RecordingGitHubRunner([]), coordinator: coordinator,
       readPresentation: { _ in binding.presentation },
       readDetail: { _ in try fixture.detailWithHeadDrift(drift, state: .merged) },
       readAuthority: unavailableReconciliationAuthority,
@@ -246,7 +246,7 @@ struct GitHubMutationReconciliationSwiftPMTestsAdditional {
       method: .rebase, capability: .alreadyQueued, entry: nil,
       autoMergeRequest: GitHubAutoMergeRequest(method: .rebase))
     let service = GitHubPullRequestMutationService(
-      runner: RecordingGitHubRunner([]), coordinator: coordinator,
+      executor: RecordingGitHubRunner([]), coordinator: coordinator,
       readPresentation: { _ in try fixture.presentation() },
       readDetail: { _ in try fixture.detail(checkStatus: .pending) },
       readAuthority: { _ in live })
@@ -275,7 +275,7 @@ struct GitHubMutationReconciliationSwiftPMTestsAdditional {
       deleteUnresolved: { await persistence.delete($0) })
     try await coordinator.restoreUnresolved()
     let service = GitHubPullRequestMutationService(
-      runner: RecordingGitHubRunner([]), coordinator: coordinator,
+      executor: RecordingGitHubRunner([]), coordinator: coordinator,
       readPresentation: { _ in try fixture.presentation() },
       readDetail: { _ in throw GitHubServiceError.malformedOutput },
       readAuthority: unavailableReconciliationAuthority)
@@ -309,7 +309,7 @@ struct GitHubMutationReconciliationSwiftPMTestsAdditional {
     try await coordinator.restoreUnresolved()
     let gate = GitHubAsyncGate()
     let service = GitHubPullRequestMutationService(
-      runner: RecordingGitHubRunner([]), coordinator: coordinator,
+      executor: RecordingGitHubRunner([]), coordinator: coordinator,
       readPresentation: { _ in binding.presentation },
       readDetail: { _ in try fixture.detail(state: .merged) },
       readAuthority: unavailableReconciliationAuthority,

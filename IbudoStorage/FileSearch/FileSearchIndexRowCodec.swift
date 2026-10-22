@@ -203,6 +203,12 @@ enum FileSearchIndexRowCodec {
     guard let value else {
       return nil
     }
+    let style = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    if let date = try? style.parse(value), style.format(date) == value {
+      // Canonical stored timestamps avoid ICU parsing. Match its Unix-millisecond rounding.
+      return Date(timeIntervalSince1970: (date.timeIntervalSince1970 * 1_000).rounded() / 1_000)
+    }
+    // Preserve the existing parser's handling of other timestamp formats and corrupt values.
     guard let date = timestampFormatter.date(from: value) else {
       throw DatabaseError(
         resultCode: .SQLITE_MISMATCH,

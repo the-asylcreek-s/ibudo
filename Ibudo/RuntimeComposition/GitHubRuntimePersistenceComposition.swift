@@ -26,32 +26,32 @@ enum GitHubRuntimePersistenceComposition {
         try cache.loadQuery(
           GitHubRepositoryMetadata.self,
           for: .repository(
-            localRepositoryRoot: localRepositoryID.root, repositoryID: repositoryID)
+            localRepositoryID: localRepositoryID, repositoryID: repositoryID)
         ).map { GitHubCachedProjection(value: $0.value, freshness: $0.freshness) }
       },
       saveRepository: { localRepositoryID, metadata in
         try cache.saveQuery(
           metadata,
           for: .repository(
-            localRepositoryRoot: localRepositoryID.root,
+            localRepositoryID: localRepositoryID,
             repositoryID: metadata.repositoryID))
       },
       loadCurrent: { localRepositoryID, identity in
         try cache.loadQuery(
           GitHubPullRequestSummary?.self,
-          for: .current(localRepositoryRoot: localRepositoryID.root, identity: identity)
+          for: .current(localRepositoryID: localRepositoryID, identity: identity)
         ).map { GitHubCachedProjection(value: $0.value, freshness: $0.freshness) }
       },
       saveCurrent: { localRepositoryID, identity, summary in
         try cache.saveQuery(
           summary,
-          for: .current(localRepositoryRoot: localRepositoryID.root, identity: identity))
+          for: .current(localRepositoryID: localRepositoryID, identity: identity))
       },
       loadList: { localRepositoryID, query in
         try cache.loadQuery(
           [GitHubPullRequestSummary].self,
           for: .list(
-            localRepositoryRoot: localRepositoryID.root, repositoryID: query.repositoryID,
+            localRepositoryID: localRepositoryID, repositoryID: query.repositoryID,
             selection: query.selection)
         ).map { GitHubCachedProjection(value: $0.value, freshness: $0.freshness) }
       },
@@ -59,7 +59,7 @@ enum GitHubRuntimePersistenceComposition {
         try cache.saveQuery(
           summaries,
           for: .list(
-            localRepositoryRoot: localRepositoryID.root, repositoryID: query.repositoryID,
+            localRepositoryID: localRepositoryID, repositoryID: query.repositoryID,
             selection: query.selection))
       },
       loadUnresolved: { try cache.loadUnresolved() },
@@ -68,32 +68,34 @@ enum GitHubRuntimePersistenceComposition {
       loadBinding: { localRepositoryID in
         try cache.loadQuery(
           GitHubRepositoryID.self,
-          for: .binding(localRepositoryRoot: localRepositoryID.root))?.value
+          for: .binding(localRepositoryID: localRepositoryID))?.value
       },
       saveBinding: { localRepositoryID, repositoryID in
         try cache.saveQuery(
-          repositoryID, for: .binding(localRepositoryRoot: localRepositoryID.root))
+          repositoryID, for: .binding(localRepositoryID: localRepositoryID))
       },
       loadCurrentQuery: { localRepositoryID in
         try cache.loadQuery(
           GitHubPersistedCurrentQuery.self,
-          for: .currentBinding(localRepositoryRoot: localRepositoryID.root))?.value
+          for: .currentBinding(localRepositoryID: localRepositoryID))?.value
       },
       saveCurrentQuery: { localRepositoryID, current in
         try cache.saveQuery(
-          current, for: .currentBinding(localRepositoryRoot: localRepositoryID.root))
+          current, for: .currentBinding(localRepositoryID: localRepositoryID))
       })
   }
 
   static func makeAssembly(
     _ persistence: GitHubPersistenceAdapter, readers: GitHubRepositoryReaders? = nil,
-    commandRunner: any GitHubCommandRunning = GitHubProcessCommandRunner(),
+    executor: any GitHubHTTPExecuting = GitHubRoutingHTTPExecutor(),
+    gitRunner: any GitCommandRunning = GitHubRoutingGitRunner(),
+    backendProvider: @escaping GitHubBackendProvider = { _ in nil },
     cleanupLocalAdapter: (any GitHubMergeCleanupLocalAdapting)? = nil,
     liveRemoteHead: GitHubMergeCleanupService.LiveRemoteHead? = nil
   )
     -> GitHubRuntimePersistenceAssembly
   {
-    let service = GitHubService(commandRunner: commandRunner)
+    let service = GitHubService(executor: executor, gitRunner: gitRunner)
     let repositoryStore = GitHubRepositoryStore(
       readers: readers ?? productionReaders(service: service), persistence: persistence)
     let operationCoordinator = GitHubOperationCoordinator(
@@ -111,7 +113,7 @@ enum GitHubRuntimePersistenceComposition {
     }
     let cleanupService = cleanupLocalAdapter.map { localAdapter in
       GitHubMergeCleanupService(
-        runner: commandRunner, localAdapter: localAdapter,
+        executor: executor, localAdapter: localAdapter,
         liveRemoteHead: resolvedLiveRemoteHead,
         persistProgress: { current, updated in
           do {
@@ -134,7 +136,7 @@ enum GitHubRuntimePersistenceComposition {
       }
     }
     let pullRequestMutationService = GitHubPullRequestMutationService(
-      runner: commandRunner, coordinator: operationCoordinator,
+      executor: executor, coordinator: operationCoordinator,
       readPresentation: { id in
         try GitHubPullRequestPresentationIdentity(
           summary: await service.pullRequest(id), acceptedTargetID: "reconciliation",
@@ -155,7 +157,13 @@ enum GitHubRuntimePersistenceComposition {
     return GitHubRuntimePersistenceAssembly(
       repositoryStore: repositoryStore, operationCoordinator: operationCoordinator,
       restoration: restoration,
-      reconcileUnresolved: { await reconciliationService.reconcile($0) },
+      reconcileUnresolved: { record in
+        guard let repositoryID = record.workingRepositoryID ?? record.cleanupBindings?.localRepositoryID
+        else { return nil }
+        return await GitHubEnvironmentScope.withRepository(repositoryID, backend: await backendProvider(repositoryID)) {
+          await reconciliationService.reconcile(record)
+        }
+      },
       runCleanup: runCleanup)
   }
 

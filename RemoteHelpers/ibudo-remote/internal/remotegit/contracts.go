@@ -10,22 +10,38 @@ import (
 const ChunkBytes = 32 * 1024
 const MaximumInputBytes = 64 * 1024 * 1024
 
+type GitHubRepository struct {
+	Host          string `json:"host"`
+	NameWithOwner string `json:"nameWithOwner"`
+}
+
 type Request struct {
-	Method        string            `json:"method"`
-	CorrelationID string            `json:"correlationID,omitempty"`
-	Marker        string            `json:"marker,omitempty"`
-	CWD           string            `json:"cwd,omitempty"`
-	Repository    string            `json:"repository,omitempty"`
-	Root          string            `json:"root,omitempty"`
-	Arguments     []string          `json:"arguments,omitempty"`
-	Environment   map[string]string `json:"environment,omitempty"`
-	InputBytes    int64             `json:"inputBytes,omitempty"`
-	TimeoutMS     int64             `json:"timeoutMS,omitempty"`
-	StdoutLimit   uint64            `json:"stdoutLimit,omitempty"`
-	StderrLimit   uint64            `json:"stderrLimit,omitempty"`
-	Path          string            `json:"path,omitempty"`
-	Offset        int64             `json:"offset,omitempty"`
-	MaxBytes      int               `json:"maxBytes,omitempty"`
+	Context                 string             `json:"context,omitempty"`
+	Host                    string             `json:"host,omitempty"`
+	HTTPMethod              string             `json:"httpMethod,omitempty"`
+	Semantics               string             `json:"semantics,omitempty"`
+	ResponseLimit           int64              `json:"responseLimit,omitempty"`
+	ResolveSSH              bool               `json:"resolveSSH,omitempty"`
+	SSHUser                 string             `json:"sshUser,omitempty"`
+	SSHPort                 int                `json:"sshPort,omitempty"`
+	GitHubContext           string             `json:"githubContext,omitempty"`
+	GitHubFetchRepositories []GitHubRepository `json:"githubFetchRepositories,omitempty"`
+	Snapshot                map[string]string  `json:"-"`
+	Method                  string             `json:"method"`
+	CorrelationID           string             `json:"correlationID,omitempty"`
+	Marker                  string             `json:"marker,omitempty"`
+	CWD                     string             `json:"cwd,omitempty"`
+	Repository              string             `json:"repository,omitempty"`
+	Root                    string             `json:"root,omitempty"`
+	Arguments               []string           `json:"arguments,omitempty"`
+	Environment             map[string]string  `json:"environment,omitempty"`
+	InputBytes              int64              `json:"inputBytes,omitempty"`
+	TimeoutMS               int64              `json:"timeoutMS,omitempty"`
+	StdoutLimit             uint64             `json:"stdoutLimit,omitempty"`
+	StderrLimit             uint64             `json:"stderrLimit,omitempty"`
+	Path                    string             `json:"path,omitempty"`
+	Offset                  int64              `json:"offset,omitempty"`
+	MaxBytes                int                `json:"maxBytes,omitempty"`
 }
 
 type Event struct {
@@ -39,17 +55,25 @@ type Repository struct {
 }
 
 type Result struct {
-	Repositories    []Repository `json:"repositories,omitempty"`
-	ExitCode        int          `json:"exitCode"`
-	DidStart        bool         `json:"didStart"`
-	TimedOut        bool         `json:"timedOut"`
-	Cancelled       bool         `json:"cancelled"`
-	StdoutTruncated bool         `json:"stdoutTruncated"`
-	StderrTruncated bool         `json:"stderrTruncated"`
-	Code            string       `json:"code,omitempty"`
-	Data            []byte       `json:"data,omitempty"`
-	Size            int64        `json:"size,omitempty"`
-	Kind            string       `json:"kind,omitempty"`
+	Context         string            `json:"context,omitempty"`
+	StatusCode      int               `json:"statusCode,omitempty"`
+	Headers         map[string]string `json:"headers,omitempty"`
+	Outcome         string            `json:"outcome,omitempty"`
+	Failure         string            `json:"failure,omitempty"`
+	Hostname        string            `json:"hostname,omitempty"`
+	HasStoredLogin  *bool             `json:"hasStoredLogin,omitempty"`
+	ConfiguredHost  string            `json:"configuredHost,omitempty"`
+	Repositories    []Repository      `json:"repositories,omitempty"`
+	ExitCode        int               `json:"exitCode"`
+	DidStart        bool              `json:"didStart"`
+	TimedOut        bool              `json:"timedOut"`
+	Cancelled       bool              `json:"cancelled"`
+	StdoutTruncated bool              `json:"stdoutTruncated"`
+	StderrTruncated bool              `json:"stderrTruncated"`
+	Code            string            `json:"code,omitempty"`
+	Data            []byte            `json:"data,omitempty"`
+	Size            int64             `json:"size,omitempty"`
+	Kind            string            `json:"kind,omitempty"`
 }
 
 func Decode(data []byte, value any) error {

@@ -681,7 +681,7 @@ final class FileTreeRuntimeStore {
       return FileTreeRuntimeTarget(
         workspaceID: workspaceID, workspaceTabID: workspaceTabID,
         sourcePaneContentID: pane.id, sourcePaneTitle: "SSH", sourcePaneIndex: pane.sourcePaneIndex,
-        rootPath: root, providerGeneration: resolved.providerGeneration,
+        rootPath: root, providerGeneration: preview == nil ? resolved.resourceGeneration : nil,
         remoteContext: remote, launchIdentity: launch)
     }
     guard resolved.remoteCWD == nil else { return nil }
@@ -697,7 +697,7 @@ final class FileTreeRuntimeStore {
       sourcePaneIndex: pane.sourcePaneIndex,
       sourcePaneHasNvimContext: resolved.nvim.status == .available,
       rootPath: localCWD,
-      providerGeneration: resolved.providerGeneration
+      providerGeneration: resolved.resourceGeneration
     )
   }
 

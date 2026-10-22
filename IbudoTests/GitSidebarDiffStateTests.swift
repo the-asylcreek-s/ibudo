@@ -6,6 +6,31 @@ import XCTest
 
 @MainActor
 final class GitSidebarDiffStateTests: XCTestCase {
+  func testTabSuspensionRetainsCompletedPreviewAndSyntaxUntilOwnerChanges() async {
+    let state = GitSidebarDiffState()
+    let diff = file("same")
+    var provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in diff })
+    var events: [GitSidebarDiagnostic] = []
+    provider.diagnose = { _, event in events.append(event) }
+    let owner = context([GitChangedFile(path: "same")])
+    await state.reload(context: owner, provider: provider)
+    await state.prepare(paths: ["same"], provider: provider)
+    let syntax = state.syntaxState(for: "same")
+    state.toggle("same", fileCount: 1, provider: provider)
+    state.suspend()
+    XCTAssertEqual(state.files["same"], diff)
+    XCTAssertEqual(state.expanded, ["same"])
+    XCTAssertTrue(state.syntaxState(for: "same") === syntax)
+    await state.reload(context: owner, provider: provider)
+    for _ in 0..<100 where !events.contains(where: { $0.operation == .load && $0.cacheHit }) { await Task.yield() }
+    XCTAssertTrue(events.contains { $0.operation == .load && $0.cacheHit })
+    XCTAssertTrue(state.syntaxState(for: "same") === syntax)
+    await state.reload(context: context([], root: "/other"), provider: provider)
+    XCTAssertTrue(state.files.isEmpty)
+    XCTAssertTrue(state.expanded.isEmpty)
+    XCTAssertFalse(state.syntaxState(for: "same") === syntax)
+  }
+
   func testLoadDiagnosticsDistinguishColdLoadRevalidationAndFailure() async {
     let state = GitSidebarDiffState()
     var events: [GitSidebarDiagnostic] = []
@@ -31,20 +56,22 @@ final class GitSidebarDiffStateTests: XCTestCase {
     XCTAssertNotNil(state.files["same"])
   }
 
-  func testIgnoredFilesDoNotChangeTheTwentyFileExpansionRule() async {
+  func testIgnoredFilesDoNotChangeTheThirtyFiveFileExpansionRule() async {
     let state = GitSidebarDiffState()
-    let files = (1...20).map { GitChangedFile(path: "file-\($0)") }
+    let files = (1...35).map { GitChangedFile(path: "file-\($0)") }
     await state.reload(context: context(files), provider: .unavailable)
-    state.toggle("file-1", fileCount: 20, provider: .unavailable)
-    state.toggle("file-2", fileCount: 20, provider: .unavailable)
+    state.toggle("file-1", fileCount: 35, provider: .unavailable)
+    state.toggle("file-2", fileCount: 35, provider: .unavailable)
     await state.reload(context: context(files + [
       GitChangedFile(path: "ignored", status: .ignored, unstagedState: .ignored, bucket: .ignored)
     ]), provider: .unavailable)
     XCTAssertEqual(state.expanded, ["file-1", "file-2"])
 
-    await state.reload(context: context(files + [GitChangedFile(path: "file-21")]),
-      provider: .unavailable, selectedPath: "file-2")
+    await state.reload(context: context(files + [GitChangedFile(path: "file-36")]),
+      provider: .unavailable)
     XCTAssertEqual(state.expanded, ["file-2"])
+    state.toggle("file-3", fileCount: 36, provider: .unavailable)
+    XCTAssertEqual(state.expanded, ["file-3"])
     await state.reload(context: context([GitChangedFile(path: "file-1")]), provider: .unavailable)
     XCTAssertTrue(state.expanded.isEmpty)
   }
@@ -150,21 +177,21 @@ final class GitSidebarDiffStateTests: XCTestCase {
 
   func testToggleAllClosesAnyExpandedFileThenExpandsDisplayedFiles() async {
     let state = GitSidebarDiffState()
-    let paths = (1...20).map { "file-\($0)" }
+    let paths = (1...35).map { "file-\($0)" }
     await state.reload(context: context(paths.map { GitChangedFile(path: $0) }), provider: .unavailable)
-    state.toggle("file-3", fileCount: 20, provider: .unavailable)
+    state.toggle("file-3", fileCount: 35, provider: .unavailable)
     state.toggleAll(paths: paths, provider: .unavailable)
     XCTAssertTrue(state.expanded.isEmpty)
     state.toggleAll(paths: paths, provider: .unavailable)
     XCTAssertEqual(state.expanded, Set(paths))
     state.toggleAll(paths: paths, provider: .unavailable)
-    await state.reload(context: context((paths + ["file-21"]).map { GitChangedFile(path: $0) }),
+    await state.reload(context: context((paths + ["file-36"]).map { GitChangedFile(path: $0) }),
       provider: .unavailable)
-    state.toggleAll(paths: ["file-21"], provider: .unavailable)
-    XCTAssertEqual(state.expanded, ["file-21"])
-    state.toggleAll(paths: ["file-21"], provider: .unavailable)
-    await state.reload(context: context((paths + ["file-21"]).map { GitChangedFile(path: $0) }),
-      provider: .unavailable, selectedPath: "file-21")
+    state.toggleAll(paths: ["file-36"], provider: .unavailable)
+    XCTAssertEqual(state.expanded, ["file-36"])
+    state.toggleAll(paths: ["file-36"], provider: .unavailable)
+    await state.reload(context: context((paths + ["file-36"]).map { GitChangedFile(path: $0) }),
+      provider: .unavailable, selectedPath: "file-36")
     XCTAssertTrue(state.expanded.isEmpty, "Refresh must preserve Collapse All in selected-file mode")
     state.stop()
   }
@@ -249,27 +276,27 @@ final class GitSidebarDiffStateTests: XCTestCase {
       return original
     })
     provider.diagnose = { _, event in events.append(event) }
-    let paths = (1...21).map { "file-\($0)" }
+    let paths = (1...36).map { "file-\($0)" }
     await state.reload(context: context(paths.map { GitChangedFile(path: $0) }), provider: provider)
     await state.prepare(paths: paths, provider: provider)
     XCTAssertTrue(requests.isEmpty, "Large diffs must not preload unvisited files")
-    for path in paths.prefix(20) {
+    for path in paths.prefix(35) {
       state.select(path, provider: provider)
       for _ in 0..<100 where state.files[path] == nil { await Task.yield() }
       XCTAssertNotNil(state.files[path])
     }
-    XCTAssertEqual(requests, Array(paths.prefix(20)))
-    XCTAssertEqual(state.files.count, 20)
+    XCTAssertEqual(requests, Array(paths.prefix(35)))
+    XCTAssertEqual(state.files.count, 35)
     let firstSyntax = state.syntaxState(for: "file-1")
     let secondSyntax = state.syntaxState(for: "file-2")
     state.select("file-1", provider: provider)
     XCTAssertNotNil(state.files["file-1"], "Revisiting must immediately expose the cached diff")
-    state.select("file-21", provider: provider)
-    for _ in 0..<100 where state.files["file-21"] == nil { await Task.yield() }
-    XCTAssertEqual(state.files.count, 20)
+    state.select("file-36", provider: provider)
+    for _ in 0..<100 where state.files["file-36"] == nil { await Task.yield() }
+    XCTAssertEqual(state.files.count, 35)
     XCTAssertNotNil(state.files["file-1"], "The recently revisited file must survive eviction")
     XCTAssertNil(state.files["file-2"], "Evict the least recently used completed preview")
-    XCTAssertEqual(state.expanded, ["file-21"])
+    XCTAssertEqual(state.expanded, ["file-36"])
     XCTAssertTrue(state.syntaxState(for: "file-1") === firstSyntax)
     XCTAssertFalse(state.syntaxState(for: "file-2") === secondSyntax, "Syntax entries must follow diff eviction")
     XCTAssertEqual(events.filter { $0.operation == .cacheEviction }.map(\.path), ["file-2"])

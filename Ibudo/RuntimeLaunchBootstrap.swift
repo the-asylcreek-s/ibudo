@@ -263,7 +263,7 @@ enum RuntimeLaunchBootstrap {
     gitCommit: GitFocusedRepoRuntimeCommitMutation? = nil,
     gitStashMutationService: GitStashMutationService? = nil,
     gitRepositoryMutationService: GitRepositoryMutationService? = nil,
-    githubCommandRunner: any GitHubCommandRunning = GitHubProcessCommandRunner(),
+    githubHTTPExecutor: any GitHubHTTPExecuting = GitHubLocalHTTPExecutor(),
     githubWorkflowExecutorFactory: GitHubWorkflowExecutorFactory? = nil,
     githubWorkflowLifecycleTestSeam:
       GitHubProductionWorkflowCoordinator.LifecycleTestSeam = .init(),
@@ -290,6 +290,7 @@ enum RuntimeLaunchBootstrap {
       try DiffRendererAssetCatalog(bundle: .main)
     },
     diffWebViewFactory: any DiffRendererWebViewFactory = WKDiffRendererWebViewFactory(),
+    diffSessionFactory: (any DiffRendererRuntimeSessionCreating)? = nil,
     diffBudgets: DiffRendererBridgeBudgets = .default,
     diffDocumentProvider: (any DiffDocumentProviding)? = nil,
     diffDocumentProviderFactory: DiffRuntimeCoordinator.DocumentProviderFactory? = nil,
@@ -384,7 +385,7 @@ enum RuntimeLaunchBootstrap {
       ),
       git: RuntimeLaunchInputs.Git(
         configuration, database,
-        githubCommandRunner: githubCommandRunner,
+        githubHTTPExecutor: githubHTTPExecutor,
         githubWorkflowExecutorFactory: githubWorkflowExecutorFactory,
         githubWorkflowLifecycleTestSeam: githubWorkflowLifecycleTestSeam,
         focusedRepoResolver: gitFocusedRepoResolver,
@@ -416,6 +417,7 @@ enum RuntimeLaunchBootstrap {
       diff: RuntimeLaunchInputs.Diff(
         assetCatalog: diffAssetCatalog,
         webViewFactory: diffWebViewFactory,
+        sessionFactory: diffSessionFactory,
         budgets: diffBudgets,
         documentProviderFactory: diffDocumentProviderFactory
           ?? diffDocumentProvider.map {

@@ -6,6 +6,11 @@ extension GitHubWorkflowCoordinator {
     localRepositoryID: GitRepositoryID,
     effect: GitRemoteSyncGitHubRefreshEffect
   ) async {
+    if !GitHubEnvironmentScope.contains(localRepositoryID) {
+      return await GitHubEnvironmentScope.withRepository(localRepositoryID, backend: await self.backendProvider(localRepositoryID)) {
+        await self.refreshAfterGitRemoteSync(localRepositoryID: localRepositoryID, effect: effect)
+      }
+    }
     guard effect != .none, !isTerminating else { return }
     let targetIDs = localTargets.values.filter {
       targets[$0]?.localRepositoryID == localRepositoryID

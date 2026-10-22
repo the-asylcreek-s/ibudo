@@ -7,6 +7,7 @@ public struct GitCommandRequest: Sendable, Equatable {
   public let repoRoot: String
   public let arguments: [String]
   public let environmentOverrides: [String: String]
+  public let environmentSnapshot: [String: String]?
   public let standardInput: GitProcessStandardInput
   public let timeout: TimeInterval
   public let requestID: GitRequestID
@@ -18,6 +19,7 @@ public struct GitCommandRequest: Sendable, Equatable {
     repositoryID: GitRepositoryID? = nil,
     arguments: [String],
     environmentOverrides: [String: String] = [:],
+    environmentSnapshot: [String: String]? = nil,
     standardInput: GitProcessStandardInput = .inherit,
     timeout: TimeInterval,
     requestID: GitRequestID,
@@ -28,6 +30,7 @@ public struct GitCommandRequest: Sendable, Equatable {
     self.repoRoot = self.repositoryID.root
     self.arguments = arguments
     self.environmentOverrides = environmentOverrides
+    self.environmentSnapshot = environmentSnapshot
     self.standardInput = standardInput
     self.timeout = timeout
     self.requestID = requestID
@@ -260,7 +263,8 @@ public final class GitProcessCommandRunner: GitCommandRunning, @unchecked Sendab
         stdout: Data(), stderr: Data(), exitCode: 126, commandSummary: "git", didStart: false)
     }
     let arguments = Self.machineReadableArguments(for: request)
-    let environment = Self.machineReadableEnvironment(overrides: request.environmentOverrides)
+    let environment = Self.machineReadableEnvironment(
+      overrides: request.environmentOverrides, snapshot: request.environmentSnapshot)
     let invocation = GitProcessInvocation(
       executableURL: gitExecutableURL,
       arguments: arguments,
@@ -273,7 +277,9 @@ public final class GitProcessCommandRunner: GitCommandRunning, @unchecked Sendab
     let processResult = await processExecutor.run(invocation, onStart: onStart)
     let boundedStdout = Self.bound(processResult.stdout, limit: request.stdoutLimit)
     let boundedStderr = Self.bound(processResult.stderr, limit: request.stderrLimit)
-    let secrets = Array(request.environmentOverrides.values)
+    let secrets =
+      Array(request.environmentOverrides.values)
+      + Array(request.environmentSnapshot?.values ?? [:].values)
     let commandSummary = Self.commandSummary(request: request, secrets: secrets)
 
     return GitCommandResult(
@@ -298,8 +304,10 @@ public final class GitProcessCommandRunner: GitCommandRunning, @unchecked Sendab
     ] + request.arguments
   }
 
-  private static func machineReadableEnvironment(overrides: [String: String]) -> [String: String] {
-    var environment = ProcessInfo.processInfo.environment
+  private static func machineReadableEnvironment(
+    overrides: [String: String], snapshot: [String: String]?
+  ) -> [String: String] {
+    var environment = snapshot ?? ProcessInfo.processInfo.environment
     environment.merge(overrides) { _, override in override }
     environment["GIT_TERMINAL_PROMPT"] = "0"
     environment["GIT_OPTIONAL_LOCKS"] = "0"
@@ -353,9 +361,13 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
   ) async -> GitProcessExecutionResult {
     let processBox = GitProcessBox()
     return await withTaskCancellationHandler {
-      await Task.detached(priority: .utility) {
-        Self.runProcess(invocation, processBox: processBox, onStart: onStart)
-      }.value
+      await withCheckedContinuation { continuation in
+        // Process polling and pipe drains must not occupy Swift's cooperative workers.
+        DispatchQueue.global(qos: .utility).async {
+          continuation.resume(
+            returning: Self.runProcess(invocation, processBox: processBox, onStart: onStart))
+        }
+      }
     } onCancel: {
       processBox.terminate()
     }

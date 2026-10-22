@@ -1,9 +1,8 @@
 import Foundation
+@testable import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoServices
-
-@testable import IbudoAppShell
 
 enum GitHubRuntimeTestError: Error { case unexpectedRead }
 
@@ -638,7 +637,8 @@ final class GitHubDurableTerminationHookProbe: GitHubWorkflowExecutorTestDouble 
     guard let operationCoordinator, let pullRequestID,
       let record = try? GitHubDurableUnresolvedMutation(
         operationID: invocation.operationID, kind: .close,
-        target: .pullRequest(pullRequestID), intendedConsequence: .close),
+        target: .pullRequest(pullRequestID), intendedConsequence: .close,
+        localRepositoryRoot: invocation.authority.binding.localRepositoryID.root),
       await operationCoordinator.begin(record) == .admitted
     else {
       return GitHubWorkflowCoordinator.WorkflowMutationResult(
@@ -681,13 +681,13 @@ actor GitHubReconciliationOrderProbe {
   func snapshot() -> [GitHubDurableUnresolvedMutation] { records }
 }
 
-actor GitHubProductionReconciliationRunner: GitHubCommandRunning {
+actor GitHubProductionReconciliationRunner: GitHubHTTPExecuting {
   enum Kind: Equatable {
     case pullRequestDetail
     case checks
     case repository
-    case authentication
     case list
+    case head
     case unexpected
   }
 
@@ -698,12 +698,11 @@ actor GitHubProductionReconciliationRunner: GitHubCommandRunning {
     self.failingKind = failingKind
   }
 
-  func run(_ request: GitHubCommandRequest) async -> GitHubCommandResult {
-    let kind = Self.kind(request.arguments)
+  func execute(_ request: GitHubHTTPRequest) async -> GitHubHTTPResult {
+    let kind = Self.kind(request)
     kinds.append(kind)
     if kind == failingKind {
-      return GitHubCommandResult(
-        stdout: Data(), stderr: Data("injected failure".utf8), exitCode: 1)
+      return GitHubHTTPResult(statusCode: 403)
     }
     let output: String
     switch kind {
@@ -715,8 +714,10 @@ actor GitHubProductionReconciliationRunner: GitHubCommandRunning {
         "isCrossRepository":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN",
         "url":"https://github.com/owner/repository/pull/12","updatedAt":"2026-08-01T00:00:00Z"}
         """
-    case .checks, .list:
-      output = "[]"
+    case .checks:
+      output = GitHubHTTPTestPayload.emptyChecks
+    case .list:
+      output = "{\"data\":{\"repository\":{\"pullRequests\":{\"nodes\":[]}}}}"
     case .repository:
       output = """
         {"nameWithOwner":"owner/repository","url":"https://github.com/owner/repository",
@@ -724,27 +725,25 @@ actor GitHubProductionReconciliationRunner: GitHubCommandRunning {
         "squashMergeAllowed":true,"rebaseMergeAllowed":true,
         "viewerDefaultMergeMethod":"MERGE"}
         """
-    case .authentication:
-      output = "{\"hosts\":{\"github.com\":[{\"active\":true,\"state\":\"success\"}]}}"
+    case .head:
+      output = "{\"data\":{\"repository\":{\"owner\":{\"__typename\":\"User\",\"login\":\"owner\"},\"ref\":null}}}"
     case .unexpected:
-      return GitHubCommandResult(
-        stdout: Data(), stderr: Data("unexpected".utf8), exitCode: 1)
+      return GitHubHTTPResult(statusCode: 500)
     }
-    return GitHubCommandResult(stdout: Data(output.utf8), stderr: Data(), exitCode: 0)
+    return GitHubHTTPResult(
+      body: Data(GitHubHTTPTestPayload.wrap(output, kind: kind).utf8), statusCode: 200)
   }
 
   func snapshot() -> [Kind] { kinds }
 
-  private static func kind(_ arguments: [String]) -> Kind {
-    guard arguments.count >= 2 else { return .unexpected }
-    switch (arguments[0], arguments[1]) {
-    case ("pr", "view"): return .pullRequestDetail
-    case ("pr", "checks"): return .checks
-    case ("repo", "view"): return .repository
-    case ("auth", "status"): return .authentication
-    case ("pr", "list"): return .list
-    default: return .unexpected
-    }
+  private static func kind(_ request: GitHubHTTPRequest) -> Kind {
+    let query = String(data: request.body ?? Data(), encoding: .utf8) ?? ""
+    if query.contains("commits(last:1)") { return .checks }
+    if query.contains("pullRequests(first:30") { return .list }
+    if query.contains("defaultBranchRef") { return .repository }
+    if query.contains("pullRequest(number:") { return .pullRequestDetail }
+    if query.contains("qualifiedName") { return .head }
+    return .unexpected
   }
 }
 
@@ -779,10 +778,15 @@ struct GitHubCheckoutObservationGitRunner: GitCommandRunning {
   let fullRef: String
   let objectID: GitObjectID
   var workingTreeDirty = false
+  var onFetch: (@Sendable () async -> GitCommandResult)?
 
   func run(_ request: GitCommandRequest) async -> GitCommandResult {
+    if request.arguments.first == "fetch", let onFetch { return await onFetch() }
     let output: String
     switch request.arguments {
+    case ["remote"]: output = "origin"
+    case ["remote", "get-url", "--", "origin"]: output = "git@github.com:owner/repository.git"
+    case ["ls-remote", "--get-url", "--", "origin"]: output = "git@github.com:owner/repository.git"
     case ["rev-parse", "--show-toplevel"]: output = root
     case ["symbolic-ref", "--quiet", "HEAD"]: output = fullRef
     case ["rev-parse", "HEAD"]: output = objectID.rawValue
@@ -792,5 +796,32 @@ struct GitHubCheckoutObservationGitRunner: GitCommandRunning {
       return .failed(exitCode: 1, stdout: Data(), stderr: Data("unexpected".utf8))
     }
     return .succeeded(stdout: Data(output.utf8), stderr: Data())
+  }
+}
+
+enum GitHubHTTPTestPayload {
+  static func prepareRepository(at directory: URL) throws {
+    for arguments in [
+      ["-c", "init.defaultBranch=main", "init", "--quiet", directory.path],
+      ["-C", directory.path, "remote", "add", "origin", "https://github.com/owner/repository.git"],
+    ] {
+      let process = Process()
+      process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+      process.arguments = arguments
+      process.standardOutput = FileHandle.nullDevice
+      process.standardError = FileHandle.nullDevice
+      try process.run()
+      process.waitUntilExit()
+      guard process.terminationStatus == 0 else { throw NSError(domain: "GitHubFixture", code: 1) }
+    }
+  }
+  static let emptyChecks =
+    "{\"data\":{\"repository\":{\"pullRequest\":{\"commits\":{\"nodes\":[{\"commit\":{\"oid\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"statusCheckRollup\":null}}]}}}}}"
+  static func wrap(_ json: String, kind: GitHubProductionReconciliationRunner.Kind) -> String {
+    switch kind {
+    case .repository: return "{\"data\":{\"viewer\":{\"login\":\"viewer\"},\"repository\":\(json)}}"
+    case .pullRequestDetail: return "{\"data\":{\"repository\":{\"pullRequest\":\(json)}}}"
+    default: return json
+    }
   }
 }

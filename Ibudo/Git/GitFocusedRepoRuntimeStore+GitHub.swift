@@ -10,7 +10,7 @@ extension GitFocusedRepoRuntimeStore {
     pullRequestTargetIDs: [GitHubPullRequestID: String],
     operationOwnership: GitHubOperationOwnership?, requiresRemoteSelection: Bool = false,
     supportsCurrentBranchFilter: Bool = false,
-    accessFailure: GitHubFailureClass? = nil
+    accessFailure: GitHubFailureClass? = nil, remoteAvailable: Bool = false
   ) {
     guard let model = models[workspaceTabID],
       let context = model.state.resolvedContext,
@@ -24,7 +24,7 @@ extension GitFocusedRepoRuntimeStore {
       operationOwnership: operationOwnership,
       requiresRemoteSelection: requiresRemoteSelection,
       supportsCurrentBranchFilter: supportsCurrentBranchFilter,
-      accessFailure: accessFailure)
+      accessFailure: accessFailure, remoteAvailable: remoteAvailable)
   }
 
   func currentActionGitHubProjection(

@@ -132,7 +132,7 @@ final class GitRuntimeCoordinator {
       gitFocusedRepoRuntimeStore.executionRuntime?.matches(model, context: resolved)
         ?? (resolved.paneKind != .sshTerminal),
       resolved.cwdSource == context.cwdSource,
-      resolved.providerGeneration == context.terminalProviderGeneration
+      resolved.resourceGeneration == context.terminalProviderGeneration
     else {
       return false
     }

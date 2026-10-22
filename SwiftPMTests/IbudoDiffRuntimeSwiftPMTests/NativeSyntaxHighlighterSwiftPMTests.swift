@@ -16,19 +16,21 @@ final class NativeSyntaxHighlighterSwiftPMTests: XCTestCase {
       ("nix", "{ pkgs }: { enabled = true; name = \"hello\"; }"),
     ]
     for (language, source) in examples {
+      // Cold scanner compilation may exhaust the time budget and return plain text.
+      _ = try await NativeSyntaxHighlighter.shared.highlight(source, language: language)
       let tokens = try await NativeSyntaxHighlighter.shared.highlight(source, language: language)
       XCTAssertGreaterThan(Set(tokens.map(\.color)).count, 1, language)
       XCTAssertTrue(tokens.allSatisfy { $0.offset >= 0 && $0.offset + $0.length <= source.utf16.count })
     }
   }
 
-  func testColdGrammarHighlightingMatchesWarmResult() async throws {
+  func testColdGrammarHighlightingMatchesWarmResultOrRemainsPlain() async throws {
     let highlighter = NativeSyntaxHighlighter()
     let source = "const view = <div title=\"hello\">{42}</div>;"
     let cold = try await highlighter.highlight(source, language: "tsx")
     let warm = try await highlighter.highlight(source, language: "tsx")
-    XCTAssertEqual(cold, warm)
-    XCTAssertGreaterThan(Set(cold.map(\.color)).count, 3)
+    XCTAssertTrue(cold.isEmpty || cold == warm)
+    XCTAssertGreaterThan(Set(warm.map(\.color)).count, 3)
   }
 
   func testMultilineStateAndUnicodeOffsets() async throws {

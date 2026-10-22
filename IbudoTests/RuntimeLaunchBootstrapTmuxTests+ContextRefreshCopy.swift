@@ -50,8 +50,12 @@ extension RuntimeLaunchBootstrapTmuxTests {
     XCTAssertEqual(
       result, .succeeded(ActionDispatchReceipt(actionID: "diagnostics.copy_action_context")))
     let value = try await copiedText.waitForValue()
-    XCTAssertTrue(value.contains("current_path=/fresh-copy"))
-    XCTAssertFalse(value.contains("current_path=/old-copy"))
+    XCTAssertEqual(
+      runtime.currentActionContext().commandDeliveryTargetPane?.resolvedTerminalContext?.localCWD,
+      "/fresh-copy")
+    XCTAssertTrue(value.contains("cwd_source=tmux_active_pane"))
+    XCTAssertFalse(value.contains("/fresh-copy"))
+    XCTAssertFalse(value.contains("/old-copy"))
   }
 }
 

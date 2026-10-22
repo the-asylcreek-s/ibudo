@@ -193,7 +193,8 @@ func nativeGitHubPullRequestsProjection(
   _ model: GitFocusedRepoRuntimeModel
 ) -> GitPanelPullRequestsProjection {
   let projection = model.gitHubProjection
-  if case .ssh = model.executionBundle?.repositoryID.endpoint ?? model.state.resolvedContext?.repositoryID.endpoint {
+  if case .ssh = model.executionBundle?.repositoryID.endpoint ?? model.state.resolvedContext?.repositoryID.endpoint,
+    !projection.remoteAvailable {
     return GitPanelPullRequestsProjection(access: .remoteUnavailable, current: .accepted(nil), list: .notLoaded,
       createEligible: false)
   }
@@ -253,6 +254,8 @@ private func gitHubPullRequestAccess(_ failure: GitHubFailureClass)
   -> GitPanelPullRequestAccess
 {
   switch failure {
+  case .unsupportedNetworkConfiguration: .unsupportedNetworkConfiguration
+  case .environmentUnavailable: .environmentUnavailable
   case .executableMissing: .executableMissing
   case .repositoryAmbiguous: .repositoryAmbiguous
   case .authenticationRequired: .authenticationRequired

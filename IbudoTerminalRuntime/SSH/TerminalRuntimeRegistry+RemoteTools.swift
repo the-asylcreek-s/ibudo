@@ -117,7 +117,7 @@ extension TerminalRuntimeRegistry {
           || snapshot.revision == 0 && remoteToolSnapshots[paneContentID] == nil
       else { return }
       let previous = remoteToolSnapshots[paneContentID]
-      if previous?.address != snapshot.address || previous?.registrations != snapshot.registrations
+      if previous?.resourceIdentity != snapshot.resourceIdentity
         || previous?.isFresh(at: snapshot.receivedAt) != true
       {
         remoteToolTransitionRevisions[paneContentID, default: 0] &+= 1

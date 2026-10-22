@@ -18,15 +18,12 @@ struct GitHubCreateServiceSwiftPMTests {
         ]))
     ])
 
-    #expect(try await GitHubService(commandRunner: runner).createConsequence(identity))
+    #expect(try await GitHubService(executor: runner).createConsequence(identity))
     let request = await runner.requests.first
-    #expect(
-      request?.arguments == [
-        "api", "--hostname", "github.com", "--method", "GET",
-        "repos/base/repo/pulls", "-f", "state=open", "-f", "base=release",
-        "-f", "head=alice:topic", "-f", "per_page=100",
-      ])
-    #expect(request?.standardInput == nil)
+    #expect(request?.method == .get)
+    #expect(request?.path.contains("repos/base/repo/pulls?") == true)
+    #expect(request?.path.contains("base=release") == true)
+    #expect(request?.body == nil)
   }
 
   @Test func consequenceReadbackDistinguishesZeroFromMalformedOrAmbiguousTruth() async throws {
@@ -36,13 +33,13 @@ struct GitHubCreateServiceSwiftPMTests {
       baseRepositoryID: base, baseRefName: "main", headRepositoryID: head,
       headFullRef: "refs/heads/topic", headObjectID: Self.objectID("a"))
     let absent = GitHubService(
-      commandRunner: RecordingGitHubRunner([
+      executor: RecordingGitHubRunner([
         .success(Self.consequenceJSON(nodes: []))
       ]))
     #expect(try await absent.createConsequence(identity) == false)
 
     let unrelatedOnly = GitHubService(
-      commandRunner: RecordingGitHubRunner([
+      executor: RecordingGitHubRunner([
         .success(
           Self.consequenceJSON(nodes: [
             Self.consequenceNode(
@@ -61,7 +58,7 @@ struct GitHubCreateServiceSwiftPMTests {
           base: "main", head: "moved", headRepository: "alice/repo")
       ]),
     ] {
-      let service = GitHubService(commandRunner: RecordingGitHubRunner([.success(json)]))
+      let service = GitHubService(executor: RecordingGitHubRunner([.success(json)]))
       #expect(try await service.createConsequence(identity) == false)
     }
 
@@ -69,7 +66,7 @@ struct GitHubCreateServiceSwiftPMTests {
       Self.consequenceNode(base: "main", head: "topic", headRepository: "fork\($0)/repo")
     }
     let mixed = GitHubService(
-      commandRunner: RecordingGitHubRunner([
+      executor: RecordingGitHubRunner([
         .success(
           Self.consequenceJSON(
             nodes: competingForks + [
@@ -80,7 +77,7 @@ struct GitHubCreateServiceSwiftPMTests {
 
     for oid in [String(repeating: "b", count: 40), nil] as [String?] {
       let service = GitHubService(
-        commandRunner: RecordingGitHubRunner([
+        executor: RecordingGitHubRunner([
           .success(
             Self.consequenceJSON(nodes: [
               Self.consequenceNode(
@@ -107,7 +104,7 @@ struct GitHubCreateServiceSwiftPMTests {
       ]),
       "{}",
     ] {
-      let service = GitHubService(commandRunner: RecordingGitHubRunner([.success(json)]))
+      let service = GitHubService(executor: RecordingGitHubRunner([.success(json)]))
       await #expect(throws: GitHubServiceError.malformedOutput) {
         try await service.createConsequence(identity)
       }
@@ -135,7 +132,7 @@ struct GitHubCreateServiceSwiftPMTests {
     try await coordinator.restoreUnresolved()
     let consequences = CreateConsequenceSequence([false, false, true])
     let service = GitHubCreateService(
-      commandRunner: runner, gitRunner: GitProcessCommandRunner(),
+      executor: runner, gitRunner: GitProcessCommandRunner(),
       operationQueue: GitOperationQueue(), operationCoordinator: coordinator,
       observeLocal: { input }, observeHead: { _, _ in live },
       readConsequence: { _ in try await consequences.next() },
@@ -151,15 +148,12 @@ struct GitHubCreateServiceSwiftPMTests {
     #expect(result.outcome == .applied)
     #expect(result.formDisposition == .clear)
     let request = await runner.requests.first
-    #expect(
-      request?.arguments == [
-        "pr", "create", "--repo", "base/repo", "--base", "main", "--head", "alice:topic",
-        "--title", "Private title", "--body-file", "-", "--draft", "--reviewer", "alice",
-        "--assignee", "bob", "--label", "enhancement",
-      ])
-    #expect(request?.standardInput == Data("Private body".utf8))
-    #expect(request?.arguments.contains("--web") == false)
-    #expect(request?.arguments.contains("--force") == false)
+    #expect(request?.method == .post)
+    #expect(request?.path == "repos/base/repo/pulls")
+    let payload = try #require(JSONSerialization.jsonObject(with: request!.body!) as? [String: Any])
+    #expect(payload["body"] as? String == "Private body")
+    #expect(payload["head"] as? String == "alice:topic")
+    #expect(payload["draft"] as? Bool == true)
   }
 
   @Test func exactHeadObservationUsesNullableGraphQLRefAndOwnerIdentity() async throws {
@@ -173,31 +167,30 @@ struct GitHubCreateServiceSwiftPMTests {
         """)
     ])
 
-    let value = try await GitHubService(commandRunner: runner).createHeadObservation(
+    let value = try await GitHubService(executor: runner).createHeadObservation(
       repository: repository, fullRef: "refs/heads/topic")
 
     #expect(value.ownerKind == .user)
     #expect(value.ownerLogin == "Alice")
     #expect(value.objectID?.rawValue == oid)
     let request = await runner.requests.first
-    #expect(
-      request?.arguments == ["api", "graphql", "--hostname", "git.example.test", "--input", "-"])
-    #expect(request?.standardInput != nil)
-    #expect(request?.arguments.contains("--repo") == false)
+    #expect(request?.path == "graphql")
+    #expect(request?.host == "git.example.test")
+    #expect(request?.body != nil)
   }
 
   @Test func createdPullRequestReportsRejectedMetadataAsPartialSuccess() async throws {
     let fixture = try CreateFixture()
     let live = try fixture.live(fixture.localOID)
     let runner = RecordingGitHubRunner([
-      .failure(exitCode: 1, stderr: "could not add requested reviewer")
+      .success(#"{"number":7}"#), .failure(exitCode: 1),
     ])
     let coordinator = GitHubOperationCoordinator(
       loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
     try await coordinator.restoreUnresolved()
     let consequences = CreateConsequenceSequence([false, false, true])
     let service = GitHubCreateService(
-      commandRunner: runner, gitRunner: GitProcessCommandRunner(),
+      executor: runner, gitRunner: GitProcessCommandRunner(),
       operationQueue: GitOperationQueue(), operationCoordinator: coordinator,
       observeLocal: { fixture.policyInput }, observeHead: { _, _ in live },
       readConsequence: { _ in try await consequences.next() },
@@ -211,7 +204,10 @@ struct GitHubCreateServiceSwiftPMTests {
       operationID: "create-metadata-partial")
 
     #expect(result.outcome == .applied)
-    #expect(result.failure == .metadataUpdateFailed("could not add requested reviewer"))
+    #expect(
+      result.failure
+        == .metadataUpdateFailed(
+          "The pull request was created, but some metadata could not be applied."))
     #expect(result.formDisposition == .clear)
   }
 
@@ -225,7 +221,7 @@ struct GitHubCreateServiceSwiftPMTests {
         """)
     ])
 
-    let value = try await GitHubService(commandRunner: runner).createHeadObservation(
+    let value = try await GitHubService(executor: runner).createHeadObservation(
       repository: repository, fullRef: "refs/heads/new")
 
     #expect(value.ownerKind == .organization)
@@ -247,7 +243,7 @@ struct GitHubCreateServiceSwiftPMTests {
     try await coordinator.restoreUnresolved()
     let consequences = CreateConsequenceSequence([false, false, false, true])
     let service = GitHubCreateService(
-      commandRunner: gh, gitRunner: git, operationQueue: GitOperationQueue(),
+      executor: gh, gitRunner: git, operationQueue: GitOperationQueue(),
       operationCoordinator: coordinator, observeLocal: { try await local.next() },
       observeHead: { _, _ in try await heads.next() },
       readConsequence: { _ in try await consequences.next() }, refreshLocalTruth: { _ in },
@@ -284,7 +280,7 @@ struct GitHubCreateServiceSwiftPMTests {
     try await coordinator.restoreUnresolved()
     let consequences = CreateConsequenceSequence([false, false, false, true])
     let service = GitHubCreateService(
-      commandRunner: gh, gitRunner: git, operationQueue: GitOperationQueue(),
+      executor: gh, gitRunner: git, operationQueue: GitOperationQueue(),
       operationCoordinator: coordinator, observeLocal: { try await local.next() },
       observeHead: { _, _ in try await heads.next() },
       readConsequence: { _ in try await consequences.next() },
@@ -317,7 +313,7 @@ struct GitHubCreateServiceSwiftPMTests {
     try await coordinator.restoreUnresolved()
     let consequences = CreateConsequenceSequence([false, false, false, true])
     let service = GitHubCreateService(
-      commandRunner: RecordingGitHubRunner([.success("{}")]), gitRunner: git,
+      executor: RecordingGitHubRunner([.success("{}")]), gitRunner: git,
       operationQueue: GitOperationQueue(), operationCoordinator: coordinator,
       observeLocal: { try await local.next() },
       observeHead: { _, _ in try await heads.next() },
@@ -349,7 +345,7 @@ struct GitHubCreateServiceSwiftPMTests {
       loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
     try await coordinator.restoreUnresolved()
     let service = GitHubCreateService(
-      commandRunner: gh, gitRunner: git, operationQueue: GitOperationQueue(),
+      executor: gh, gitRunner: git, operationQueue: GitOperationQueue(),
       operationCoordinator: coordinator, observeLocal: { fixture.policyInput },
       observeHead: { _, _ in before }, readConsequence: { _ in try await consequences.next() },
       refreshLocalTruth: { _ in }, refreshApplied: { _ in })
@@ -376,7 +372,7 @@ struct GitHubCreateServiceSwiftPMTests {
     try await coordinator.restoreUnresolved()
     let consequences = CreateConsequenceSequence([false, false], failureCall: 3)
     let service = GitHubCreateService(
-      commandRunner: gh, gitRunner: RecordingGitCommandRunner([]),
+      executor: gh, gitRunner: RecordingGitCommandRunner([]),
       operationQueue: GitOperationQueue(), operationCoordinator: coordinator,
       observeLocal: { fixture.policyInput }, observeHead: { _, _ in live },
       readConsequence: { _ in try await consequences.next() }, refreshLocalTruth: { _ in },
@@ -412,7 +408,7 @@ struct GitHubCreateServiceSwiftPMTests {
       loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
     try await coordinator.restoreUnresolved()
     let service = GitHubCreateService(
-      commandRunner: gh,
+      executor: gh,
       gitRunner: RecordingGitCommandRunner([.succeeded(stdout: Data(), stderr: Data())]),
       operationQueue: GitOperationQueue(), operationCoordinator: coordinator,
       observeLocal: { try await local.next() },
@@ -451,7 +447,7 @@ struct GitHubCreateServiceSwiftPMTests {
       try await coordinator.restoreUnresolved()
       let consequences = CreateConsequenceSequence([false, false])
       let service = GitHubCreateService(
-        commandRunner: gh,
+        executor: gh,
         gitRunner: RecordingGitCommandRunner([.succeeded(stdout: Data(), stderr: Data())]),
         operationQueue: GitOperationQueue(), operationCoordinator: coordinator,
         observeLocal: { try await local.next() },
@@ -507,7 +503,7 @@ struct GitHubCreateServiceSwiftPMTests {
     try await coordinator.restoreUnresolved()
     let consequences = CreateConsequenceSequence([false, false, false], failureCall: 4)
     let service = GitHubCreateService(
-      commandRunner: RecordingGitHubRunner([.failure(exitCode: 1, timedOut: true)]),
+      executor: RecordingGitHubRunner([.failure(exitCode: 1, timedOut: true)]),
       gitRunner: RecordingGitCommandRunner([.succeeded(stdout: Data(), stderr: Data())]),
       operationQueue: GitOperationQueue(), operationCoordinator: coordinator,
       observeLocal: { try await local.next() },
@@ -546,7 +542,7 @@ struct GitHubCreateServiceSwiftPMTests {
       let consequences = CreateConsequenceSequence(
         [false, false, false, false], failureCall: outcome == .unresolved ? 4 : nil)
       let service = GitHubCreateService(
-        commandRunner: RecordingGitHubRunner([.failure(exitCode: 1)]),
+        executor: RecordingGitHubRunner([.failure(exitCode: 1)]),
         gitRunner: RecordingGitCommandRunner([.succeeded(stdout: Data(), stderr: Data())]),
         operationQueue: GitOperationQueue(), operationCoordinator: coordinator,
         observeLocal: { try await local.next() },
@@ -590,7 +586,7 @@ struct GitHubCreateServiceSwiftPMTests {
       false, false, false, false, false, false, true,
     ])
     let service = GitHubCreateService(
-      commandRunner: RecordingGitHubRunner([.failure(exitCode: 1), .success()]),
+      executor: RecordingGitHubRunner([.failure(exitCode: 1), .success()]),
       gitRunner: git, operationQueue: GitOperationQueue(), operationCoordinator: coordinator,
       observeLocal: { try await local.next() },
       observeHead: { _, _ in try await heads.next() },
@@ -622,10 +618,8 @@ struct GitHubCreateServiceSwiftPMTests {
     try await coordinator.restoreUnresolved()
     let consequences = CreateConsequenceSequence([false, false, false])
     let service = GitHubCreateService(
-      commandRunner: RecordingGitHubRunner([
-        GitHubCommandResult(
-          stdout: Data(), stderr: Data("No commits between main and topic".utf8),
-          exitCode: 1)
+      executor: RecordingGitHubRunner([
+        GitHubHTTPResult(statusCode: 422)
       ]),
       gitRunner: RecordingGitCommandRunner([]), operationQueue: GitOperationQueue(),
       operationCoordinator: coordinator, observeLocal: { fixture.policyInput },
@@ -639,7 +633,7 @@ struct GitHubCreateServiceSwiftPMTests {
       authorization, title: "Title", body: Data(), draft: false, operationID: "not-applied")
 
     #expect(result.outcome == .notApplied)
-    #expect(result.failure == .rejected("No commits between main and topic"))
+    #expect(result.failure == .rejected("GitHub could not confirm pull request creation."))
     #expect(result.formDisposition == .retain)
     #expect(await coordinator.ownership(for: fixture.base) == nil)
     #expect(await coordinator.begin(try fixture.record("fresh")) == .admitted)
@@ -655,7 +649,7 @@ struct GitHubCreateServiceSwiftPMTests {
       loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
     try await coordinator.restoreUnresolved()
     let service = GitHubCreateService(
-      commandRunner: runner, gitRunner: RecordingGitCommandRunner([]),
+      executor: runner, gitRunner: RecordingGitCommandRunner([]),
       operationQueue: GitOperationQueue(), operationCoordinator: coordinator,
       observeLocal: { fixture.policyInput }, observeHead: { _, _ in live },
       readConsequence: { _ in try await consequences.next() },
@@ -682,7 +676,7 @@ struct GitHubCreateServiceSwiftPMTests {
     try await coordinator.restoreUnresolved()
     let consequences = CreateConsequenceSequence([false, false, true])
     let service = GitHubCreateService(
-      commandRunner: RecordingGitHubRunner([
+      executor: RecordingGitHubRunner([
         .failure(exitCode: 1, cancelled: true)
       ]), gitRunner: RecordingGitCommandRunner([]), operationQueue: GitOperationQueue(),
       operationCoordinator: coordinator, observeLocal: { fixture.policyInput },
@@ -707,7 +701,7 @@ struct GitHubCreateServiceSwiftPMTests {
     try await coordinator.restoreUnresolved()
     let consequences = CreateConsequenceSequence([false, false, true])
     let service = GitHubCreateService(
-      commandRunner: RecordingGitHubRunner([.failure(exitCode: -1, didStart: true)]),
+      executor: RecordingGitHubRunner([.failure(exitCode: -1, didStart: true)]),
       gitRunner: RecordingGitCommandRunner([]), operationQueue: GitOperationQueue(),
       operationCoordinator: coordinator, observeLocal: { fixture.policyInput },
       observeHead: { _, _ in live },
@@ -758,7 +752,7 @@ struct GitHubCreateServiceSwiftPMTests {
     try await coordinator.restoreUnresolved()
     let consequences = CreateConsequenceSequence([false, false])
     let service = GitHubCreateService(
-      commandRunner: gh,
+      executor: gh,
       gitRunner: RecordingGitCommandRunner([.succeeded(stdout: Data(), stderr: Data())]),
       operationQueue: GitOperationQueue(), operationCoordinator: coordinator,
       observeLocal: { try await local.next() }, observeHead: { _, _ in try await heads.next() },

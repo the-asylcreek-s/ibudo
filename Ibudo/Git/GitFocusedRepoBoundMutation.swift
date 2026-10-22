@@ -33,7 +33,7 @@ extension GitRepositoryServiceBundle {
         operationID: value.operationID, requestID: value.requestID)
     case .commit(let value):
       return try await self.mutation.commit(repoRoot: repositoryID.root, message: value.message,
-        operationID: value.operationID, requestID: value.requestID)
+        operationID: value.operationID, requestID: value.requestID, amend: value.amend, expectedHead: value.expectedHead, expectedBranch: value.expectedBranch)
     }
   }
 }

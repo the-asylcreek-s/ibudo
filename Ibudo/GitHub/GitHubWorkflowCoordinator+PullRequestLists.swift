@@ -8,11 +8,18 @@ extension GitHubWorkflowCoordinator {
     guard let target = targets[targetID] else {
       return .unavailable(GitHubActionHandlers.missingTarget())
     }
+    if !GitHubEnvironmentScope.contains(target.localRepositoryID) {
+      return await GitHubEnvironmentScope.withRepository(target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)) {
+        await self.refresh(targetID: targetID)
+      }
+    }
     await awaitRestoration()
     guard restorationCompleted else { return .unavailable(Self.restorationUnavailable()) }
     guard readyTargetIDs.contains(targetID) else {
       return .unavailable(Self.staleAuthorityReason())
     }
+    mergeAuthorities[target.localRepositoryID] = [:]
+    createPresentationOptions[target.localRepositoryID] = [:]
     let activityOperationID = beginActivity(actionID: "github.refresh_pull_requests")
     do {
       let (preparedTarget, binding) = try await preparePullRequestListTarget(
@@ -72,6 +79,7 @@ extension GitHubWorkflowCoordinator {
         await self.repositoryStore.refreshOpenChecks(
           binding: binding, selection: selection)
       }
+      accessFailures.removeValue(forKey: target.localRepositoryID)
       await captureCreatePresentationState(
         targetID: targetID, target: refreshedTarget,
         repositoryID: binding.repositoryID)
@@ -146,31 +154,33 @@ extension GitHubWorkflowCoordinator {
   ) {
     Task { @MainActor [weak self] in
       guard let self else { return }
-      let refreshToken: GitHubRepositoryReadToken
-      if let token {
-        refreshToken = token
-      } else if replacingPendingRead,
-        let token = await self.repositoryStore.beginListRead(binding: binding, query: query)
-      {
-        refreshToken = token
-      } else {
-        switch await self.repositoryStore.beginListRefresh(binding: binding, query: query) {
-        case .started(let token): refreshToken = token
-        case .inFlight, .rejected: return
+      await GitHubEnvironmentScope.withRepository(binding.localRepositoryID, backend: await self.backendProvider(binding.localRepositoryID), fresh: true) {
+        let refreshToken: GitHubRepositoryReadToken
+        if let token {
+          refreshToken = token
+        } else if replacingPendingRead,
+          let token = await self.repositoryStore.beginListRead(binding: binding, query: query)
+        {
+          refreshToken = token
+        } else {
+          switch await self.repositoryStore.beginListRefresh(binding: binding, query: query) {
+          case .started(let token): refreshToken = token
+          case .inFlight, .rejected: return
+          }
         }
+        await self.reproject(targetID: targetID)
+        let accepted = try? await self.trackedRead {
+          await self.repositoryStore.refreshList(
+            binding: binding, query: query, token: refreshToken)
+        }
+        await self.reproject(targetID: targetID)
+        guard accepted == true else { return }
+        _ = try? await self.trackedRead {
+          await self.repositoryStore.refreshOpenChecks(
+            binding: binding, selection: query.selection)
+        }
+        await self.reproject(targetID: targetID)
       }
-      await self.reproject(targetID: targetID)
-      let accepted = try? await self.trackedRead {
-        await self.repositoryStore.refreshList(
-          binding: binding, query: query, token: refreshToken)
-      }
-      await self.reproject(targetID: targetID)
-      guard accepted == true else { return }
-      _ = try? await self.trackedRead {
-        await self.repositoryStore.refreshOpenChecks(
-          binding: binding, selection: query.selection)
-      }
-      await self.reproject(targetID: targetID)
     }
   }
 
@@ -180,11 +190,13 @@ extension GitHubWorkflowCoordinator {
   ) {
     Task { @MainActor [weak self] in
       guard let self else { return }
-      _ = try? await self.trackedRead {
-        await self.repositoryStore.refreshOpenChecks(
-          binding: binding, selection: selection)
+      await GitHubEnvironmentScope.withRepository(binding.localRepositoryID, backend: await self.backendProvider(binding.localRepositoryID), fresh: true) {
+        _ = try? await self.trackedRead {
+          await self.repositoryStore.refreshOpenChecks(
+            binding: binding, selection: selection)
+        }
+        await self.reproject(targetID: targetID)
       }
-      await self.reproject(targetID: targetID)
     }
   }
 
@@ -207,6 +219,11 @@ extension GitHubWorkflowCoordinator {
   func preparePullRequestListTarget(
     targetID: String, target: Target
   ) async throws -> (Target, GitHubRepositoryBinding) {
+    if !GitHubEnvironmentScope.contains(target.localRepositoryID) {
+      return try await GitHubEnvironmentScope.withRepository(target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)) {
+        try await self.preparePullRequestListTarget(targetID: targetID, target: target)
+      }
+    }
     if let binding = target.binding,
       await repositoryStore.model(for: target.localRepositoryID)?.binding == binding
     {
@@ -254,6 +271,11 @@ extension GitHubWorkflowCoordinator {
   func refreshCurrentAuthority(
     targetID: String, target: Target, binding: GitHubRepositoryBinding
   ) async -> Target? {
+    if !GitHubEnvironmentScope.contains(target.localRepositoryID) {
+      return await GitHubEnvironmentScope.withRepository(target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)) {
+        await self.refreshCurrentAuthority(targetID: targetID, target: target, binding: binding)
+      }
+    }
     guard let upstream = target.publishedUpstream else { return target }
     let query: GitHubCurrentBranchQueryIdentity
     do {

@@ -393,7 +393,7 @@ struct TerminalContextResolverSwiftPMTests {
     expectEqual(refreshed.staleAfter, now.addingTimeInterval(16).timeIntervalSince1970)
   }
 
-  @Test func testTmuxRenewalAfterDeadlineRestoresContextWithoutAdvancingGeneration() {
+  @Test func testTmuxRenewalAfterDeadlineRestoresContextAndAdvancesGeneration() {
     var providers = TerminalContextProviderStore()
     var provider = TmuxTerminalContextProviderSnapshot(
       status: .available,
@@ -420,7 +420,8 @@ struct TerminalContextResolverSwiftPMTests {
       pane: pane, workspaceID: "workspace-1", workspaceTabID: "tab-1",
       providers: providers.snapshot(), now: refreshedAt
     )
-    expectEqual(providers.generation, generation)
+    expectEqual(providers.generation, generation + 1)
+    #expect(renewed.resourceGeneration != expired.resourceGeneration)
     expectEqual(renewed.tmux.status, .available)
     expectEqual(renewed.cwdSource, .tmuxActivePane)
     expectEqual(renewed.localCWD, "/tmux")
