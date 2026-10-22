@@ -13,6 +13,7 @@ struct GitSidebarHunkAction {
 
 struct GitSidebarDiffText: NSViewRepresentable {
   let hunks: [DiffHunk]
+  var conflictRegion: GitConflictRegion?
   var fileID = ""
   var comments: [DiffCommentProjection] = []
   var allowsComments = false
@@ -33,6 +34,7 @@ struct GitSidebarDiffText: NSViewRepresentable {
     view.configureComments(fileID: fileID, comments: comments, allowsComments: allowsComments, context: commentContext, onComment: onComment)
     view.selectionGroup = selectionGroup
     if let selectionFile { selectionGroup?.register(view, file: selectionFile, context: commentContext) }
+    view.conflictRegion = conflictRegion
     view.update(hunks: hunks)
     view.configureHunkAction(hunkAction)
     view.updateSyntaxHighlights(syntaxHighlights)
@@ -57,6 +59,10 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     let number: Int?
     let kind: DiffLineKind?
     let line: DiffLine?
+  }
+
+  var conflictRegion: GitConflictRegion? {
+    didSet { if oldValue != conflictRegion { needsDisplay = true } }
   }
 
   private static let signposter = OSSignposter(subsystem: "com.ibudo.app", category: "GitSidebarLayout")
@@ -545,10 +551,15 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     super.drawBackground(in: rect)
     enumerateRows(in: rect) { row, fragment, _ in
       let color: NSColor
-      switch row.kind {
-      case .addition: color = NSColor(Color(hex: IbudoTheme.paletteHex(at: 14))).withAlphaComponent(0.12)
-      case .deletion: color = NSColor(Color(hex: IbudoTheme.paletteHex(at: 9))).withAlphaComponent(0.12)
-      default: return
+      if let region = self.conflictRegion, let line = row.line?.newLineNumber {
+        guard let background = GitSidebarConflictPresentation.backgroundColor(line: line, region: region) else { return }
+        color = background
+      } else {
+        switch row.kind {
+        case .addition: color = NSColor(Color(hex: IbudoTheme.paletteHex(at: 14))).withAlphaComponent(0.12)
+        case .deletion: color = NSColor(Color(hex: IbudoTheme.paletteHex(at: 9))).withAlphaComponent(0.12)
+        default: return
+        }
       }
       color.setFill()
       NSRect(x: 0, y: fragment.minY, width: self.bounds.width, height: fragment.height).fill()

@@ -34,6 +34,10 @@ public struct GitSidebarDiffProvider: Sendable {
 
   public var revert: (@MainActor @Sendable (GitFocusedRepoContext, [GitChangedFile]) -> String?)?
 
+  public var conflictFile: (@MainActor @Sendable (GitFocusedRepoContext, String) async throws -> GitSidebarConflictPresentation)?
+  public var conflictAction: (@MainActor @Sendable (GitFocusedRepoContext, GitConflictFileSnapshot, GitSidebarConflictAction) async throws -> GitSidebarConflictPresentation?)?
+  public var reconcileConflictHistory: @MainActor @Sendable (GitFocusedRepoContext) -> Void = { _ in }
+
   public var performFileAction: @MainActor @Sendable (GitFocusedRepoContext, String, GitSidebarFileAction) -> String?
 
   public init(
@@ -70,6 +74,11 @@ final class GitSidebarDiffState {
 
   private(set) var expanded: Set<String> = []
   private(set) var files: [String: DiffFile] = [:]
+  private(set) var conflicts: [String: GitSidebarConflictPresentation] = [:]
+  private(set) var conflictQueue = GitSidebarConflictActionQueue()
+  var conflictBusy: Set<String> { conflictQueue.paths }
+  private var activeConflictActionID: UUID?
+  private(set) var conflictActionFailures: [String: String] = [:]
   private(set) var statistics: [String: DiffStats] = [:]
   private(set) var failures: [String: String] = [:]
   private(set) var statisticsFailed = false
@@ -117,6 +126,7 @@ final class GitSidebarDiffState {
     context = next
     if !sameOwner || !sameMode { expanded.removeAll(); mostRecentPath = nil }
     guard let next else { expanded.removeAll(); return }
+    provider.reconcileConflictHistory(next)
     let paths = Set(next.snapshot?.workingTree.changedFiles.filter { Self.includes($0, mode: mode) }.map(\.path) ?? [])
     expanded.formIntersection(paths)
     if let selectedPath, paths.contains(selectedPath) {
@@ -307,6 +317,10 @@ final class GitSidebarDiffState {
     cachePaths.removeAll()
     recentPaths.removeAll()
     files.removeAll()
+    conflicts.removeAll()
+    conflictQueue.removeAll()
+    activeConflictActionID = nil
+    conflictActionFailures.removeAll()
     syntaxStates.values.forEach { $0.stop() }
     syntaxStates.removeAll()
     statistics.removeAll()
@@ -328,6 +342,8 @@ final class GitSidebarDiffState {
   private func retainCache(_ paths: Set<String>) {
     cachePaths = paths
     files = files.filter { paths.contains($0.key) }
+    conflicts = conflicts.filter { paths.contains($0.key) }
+    conflictActionFailures = conflictActionFailures.filter { paths.contains($0.key) }
     recentPaths.removeAll { !paths.contains($0) }
     for path in syntaxStates.keys where !paths.contains(path) {
       syntaxStates.removeValue(forKey: path)?.stop()
@@ -351,6 +367,7 @@ final class GitSidebarDiffState {
         provider.diagnose(context, diagnostic)
       }
       files.removeValue(forKey: oldest)
+      conflicts.removeValue(forKey: oldest)
       syntaxStates.removeValue(forKey: oldest)?.stop()
       failures.removeValue(forKey: oldest)
     }
@@ -363,7 +380,7 @@ final class GitSidebarDiffState {
   }
 
   private func load(_ path: String, provider: GitSidebarDiffProvider) {
-    guard tasks[path] == nil, cachePaths.contains(path),
+    guard tasks[path] == nil, !conflictBusy.contains(path), cachePaths.contains(path),
       let context, let relativePath = RepositoryRelativePath(rawValue: path) else { return }
     touchCachedFile(path, provider: provider)
     let currentEpoch = epoch
@@ -375,7 +392,19 @@ final class GitSidebarDiffState {
     tasks[path] = Task { [weak self] in
       defer { provider.diagnose(context, diagnostic) }
       do {
-        let file = try await provider.file(context, relativePath, mode)
+        let conflict: GitSidebarConflictPresentation?
+        let file: DiffFile
+        if let conflictFile = provider.conflictFile,
+          context.snapshot?.workingTree.changedFiles.contains(where: {
+            $0.path == path && ($0.conflict != nil || $0.status == .conflicted)
+          }) == true {
+          let presentation = try await conflictFile(context, path)
+          conflict = presentation
+          file = presentation.snapshot.diff
+        } else {
+          conflict = nil
+          file = try await provider.file(context, relativePath, mode)
+        }
         guard let self, !Task.isCancelled, self.epoch == currentEpoch, self.cachePaths.contains(path) else {
           diagnostic.outcome = Task.isCancelled ? .cancelled : .stale
           return
@@ -386,6 +415,7 @@ final class GitSidebarDiffState {
         diagnostic.outcome = file.fallback == nil ? .succeeded : .fallback
         diagnostic.count = file.hunks?.reduce(0) { $0 + $1.lines.count }
         self.files[path] = file
+        self.conflicts[path] = conflict
         self.touchCachedFile(path, provider: provider)
         self.failures[path] = nil
         self.tasks[path] = nil
@@ -397,8 +427,60 @@ final class GitSidebarDiffState {
         diagnostic.outcome = error is CancellationError ? .cancelled : .failed
         diagnostic.needsAttention = !(error is CancellationError) && !hadFailure
         self.reviewed[mode]?[path] = nil
-        self.failures[path] = "Could not load this diff. Collapse and reopen to retry."
+        if context.snapshot?.workingTree.changedFiles.contains(where: {
+          $0.path == path && ($0.conflict != nil || $0.status == .conflicted)
+        }) == true {
+          self.files[path] = nil
+          self.conflicts[path] = nil
+          self.failures[path] = error.localizedDescription
+        } else {
+          self.failures[path] = "Could not load this diff. Collapse and reopen to retry."
+        }
         self.tasks[path] = nil
+      }
+    }
+  }
+
+  func performConflict(_ action: GitSidebarConflictAction, path: String, provider: GitSidebarDiffProvider) {
+    guard context != nil, let presentation = conflicts[path], !presentation.isBlocked,
+      provider.conflictAction != nil,
+      conflictQueue.enqueue(snapshot: presentation.snapshot, action: action) else { return }
+    tasks.removeValue(forKey: path)?.cancel()
+    conflictActionFailures[path] = nil
+    runNextConflict(provider: provider)
+  }
+
+  private func runNextConflict(provider: GitSidebarDiffProvider) {
+    guard activeConflictActionID == nil, let entry = conflictQueue.entries.first,
+      let context, let perform = provider.conflictAction else { return }
+    let owner = GitSidebarDiffRevision(context)
+    let actionMode = mode
+    activeConflictActionID = entry.id
+    Task { [weak self] in
+      do {
+        let result = try await perform(context, entry.snapshot, entry.action)
+        guard let self, self.activeConflictActionID == entry.id else { return }
+        guard let current = self.context, current.repositoryID == owner.repositoryID,
+          current.sourcePaneContentID == owner.source, current.contextGeneration == owner.generation,
+          self.mode == actionMode else { return }
+        try self.conflictQueue.completeFirst(result: result)
+        self.conflicts[entry.path] = result
+        self.tasks.removeValue(forKey: entry.path)?.cancel()
+        // Staging leaves the preview visible until refreshed status removes the row.
+        if let result { self.files[entry.path] = result.snapshot.diff }
+        self.activeConflictActionID = nil
+        self.runNextConflict(provider: provider)
+      } catch {
+        guard let self, self.activeConflictActionID == entry.id else { return }
+        self.activeConflictActionID = nil
+        self.conflictQueue.remove(path: entry.path)
+        guard let current = self.context, current.repositoryID == owner.repositoryID,
+          current.sourcePaneContentID == owner.source, current.contextGeneration == owner.generation,
+          self.mode == actionMode else { return }
+        self.conflictActionFailures[entry.path] = error.localizedDescription
+        self.tasks.removeValue(forKey: entry.path)?.cancel()
+        self.load(entry.path, provider: provider)
+        self.runNextConflict(provider: provider)
       }
     }
   }

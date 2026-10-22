@@ -113,6 +113,7 @@ public enum GitOperationFamily: String, Sendable, Codable, CaseIterable {
   case stage
   case unstage
   case discard
+  case resolve
   case commit
   case branch
   case history
@@ -656,7 +657,7 @@ extension Optional where Wrapped == GitOperationFamily {
     case .some(.refresh), .some(.status), .some(.history), .some(.stash), .none:
       true
     case .some(.diff), .some(.stage), .some(.unstage), .some(.discard), .some(.commit),
-      .some(.branch), .some(.remote):
+      .some(.branch), .some(.remote), .some(.resolve):
       false
     }
   }

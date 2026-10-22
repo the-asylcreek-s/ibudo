@@ -129,11 +129,14 @@ func serveGit(reader *frameReaderTask, writer *outboundScheduler) error {
 				if request.InputBytes < 0 || request.InputBytes > remotegit.MaximumInputBytes || (strings.HasPrefix(request.Method, "github.") && request.InputBytes > 1024*1024) {
 					return errors.New("invalid git input size")
 				}
+				if (request.Method == "git.replace" || request.Method == "git.conflictStage") && request.InputBytes > remotegit.ConflictInputLimit {
+					return errors.New("invalid conflict input size")
+				}
 				jobContext, jobCancel := context.WithCancel(ctx)
 				job := &gitPending{request: request, context: jobContext, cancel: jobCancel, sequence: 1}
 				pending[frame.RequestID] = job
 				if request.InputBytes > 0 {
-					if request.Method != "git.run" && request.Method != "github.http" {
+					if request.Method != "git.run" && request.Method != "github.http" && request.Method != "git.replace" && request.Method != "git.conflictStage" {
 						return errors.New("unexpected git input")
 					}
 					job.input, err = os.CreateTemp("", "ibudo-git-input-*")

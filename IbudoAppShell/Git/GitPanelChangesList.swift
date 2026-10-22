@@ -275,10 +275,13 @@ struct GitPanelCheckbox: View {
   let state: GitPanelCheckboxState
   let request: ActionRequest?
   let dispatch: (ActionRequest) -> ActionDispatchResult
+  var action: (() -> Void)? = nil
 
   var body: some View {
     Button {
-      if let request {
+      if let action {
+        action()
+      } else if let request {
         _ = dispatch(request)
       }
     } label: {
@@ -300,7 +303,7 @@ struct GitPanelCheckbox: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .disabled(request == nil)
+    .disabled(request == nil && action == nil)
     .accessibilityLabel(state == .checked ? "Unstage \(title)" : "Stage \(title)")
     .pointingHandCursor()
   }

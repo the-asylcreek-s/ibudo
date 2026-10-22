@@ -300,7 +300,7 @@ private actor ServiceFixtureTransport: GitRemoteTransporting {
       let exists = try await files.markerExists(
         repositoryID: localID, marker: try #require(request.marker), requestID: GitRequestID("marker"))
       payload["kind"] = exists ? "file" : "missing"
-    case .discover:
+    case .discover, .conflictRead, .replace, .conflictStage:
       throw GitRemoteTransportError.unavailable
     }
     let decoder = JSONDecoder()
