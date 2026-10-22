@@ -452,6 +452,7 @@ targets:
           - DiffRendererTreesWebKitTests.swift
           - RuntimeLaunchBootstrapGitChangesIdentityTests.swift
           - GitHubRuntimePersistenceCompositionTests.swift
+          - GitHubRemoteBackendCompositionTests.swift
           - RuntimeLaunchBootstrapGitSSHPrivacyTests.swift
           - RuntimeLaunchBootstrapCapturedChangesPaneTests.swift
           - RuntimeLaunchBootstrapChangesPaneTestSupport.swift
@@ -863,6 +864,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitMutationLifetimeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapGitChangesIdentityTests.swift
       - IbudoTests/GitHubRuntimePersistenceCompositionTests.swift
+      - IbudoTests/GitHubRemoteBackendCompositionTests.swift
       - IbudoTests/RuntimeLaunchBootstrapCapturedChangesPaneTests.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTestSupport.swift
       - IbudoTests/ChangesPaneDiffCommentRuntimeTests.swift

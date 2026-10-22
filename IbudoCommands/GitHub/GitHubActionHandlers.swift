@@ -98,13 +98,6 @@ public struct GitHubActionHandlers: Sendable {
     })
 
   public static let baseAvailability: ActionAvailabilityEvaluator = { request, context in
-    if context.lastTerminalLikePane?.remoteCWD != nil
-      || context.lastTerminalLikePane?.resolvedTerminalContext?.remoteCWD != nil
-      || context.lastTerminalLikePane?.resolvedTerminalContext?.paneKind == .sshTerminal
-      || context.selectedPane?.kind == .sshTerminal
-    {
-      return .unavailable(remoteUnavailable())
-    }
     guard stringPayload("target_id", request) != nil else {
       return .unavailable(missingTarget())
     }

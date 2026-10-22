@@ -4,6 +4,7 @@ import IbudoCore
 public enum GitHubServiceError: Error, Equatable, Sendable {
   case executableMissing
   case environmentUnavailable
+  case unsupportedNetworkConfiguration
   case repositoryUnresolved
   case repositoryAmbiguous
   case authenticationRequired(candidateHost: String?)
@@ -36,129 +37,115 @@ public struct GitHubResolvedRepository: Equatable, Sendable {
 }
 
 public struct GitHubService: Sendable {
-  public static let pullRequestFields = [
-    "number", "title", "state", "isDraft", "baseRefName", "headRefName", "headRefOid",
-    "headRepository", "isCrossRepository", "mergeable", "mergeStateStatus", "url", "updatedAt",
-  ].joined(separator: ",")
+  static let pullRequestSelection = """
+    number title state isDraft baseRefName headRefName headRefOid
+    headRepository { nameWithOwner url } isCrossRepository mergeable mergeStateStatus url updatedAt
+    """
 
-  private let commandRunner: GitHubCommandRunning
-  private let timeout: TimeInterval
+  let executor: any GitHubHTTPExecuting
+  let timeout: TimeInterval
+  private let gitRunner: any GitCommandRunning
+  private let environmentResolver: any RepositoryEnvironmentResolving
 
   public init(
-    commandRunner: GitHubCommandRunning = GitHubProcessCommandRunner(), timeout: TimeInterval = 15
+    executor: any GitHubHTTPExecuting = GitHubRoutingHTTPExecutor(),
+    gitRunner: any GitCommandRunning = GitHubRoutingGitRunner(),
+    environmentResolver: any RepositoryEnvironmentResolving = RepositoryEnvironmentResolver(),
+    timeout: TimeInterval = 15
   ) {
-    self.commandRunner = commandRunner
+    self.executor = executor
+    self.gitRunner = gitRunner
+    self.environmentResolver = environmentResolver
     self.timeout = timeout
   }
 
   public func resolveRepository(
     at currentDirectory: String, candidateHost: String? = nil
   ) async throws -> GitHubResolvedRepository {
-    if !GitHubEnvironmentScope.contains(currentDirectory) {
-      return try await GitHubEnvironmentScope.withRoot(currentDirectory) {
-        try await self.resolveRepository(at: currentDirectory, candidateHost: candidateHost)
-      }
-    }
-    guard currentDirectory.hasPrefix("/") else {
+    guard currentDirectory.hasPrefix("/"), currentDirectory != "/" else {
       throw GitHubServiceError.repositoryUnresolved
     }
-    let request = GitHubCommandRequest(
-      currentDirectory: currentDirectory,
-      arguments: [
-        "repo", "view", "--json",
-        "nameWithOwner,url,defaultBranchRef,mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed,viewerDefaultMergeMethod",
-      ], timeout: timeout)
-    let result = await commandRunner.run(request)
-    try validateResolution(result, candidateHost: candidateHost)
-    let repository: GitHubResolvedRepository
-    do { repository = try GitHubParsers.repository(result.stdout) } catch {
-      throw GitHubServiceError.malformedOutput
+    let repository = GitRepositoryID(
+      root: currentDirectory, endpoint: GitHubEnvironmentScope.current?.repositoryID.endpoint ?? .local)
+    guard repository.root != "/" else { throw GitHubServiceError.repositoryUnresolved }
+    return try await GitHubEnvironmentScope.withRepository(repository) {
+      let candidate = try await GitHubRepositoryDiscovery(
+        runner: gitRunner, environmentResolver: environmentResolver
+      ).resolve(root: repository.root, candidateHost: candidateHost)
+      return try await resolveRepository(candidate)
     }
+  }
 
-    let auth = await commandRunner.run(
-      GitHubCommandRequest(
-        currentDirectory: currentDirectory,
-        arguments: [
-          "auth", "status", "--active", "--hostname", repository.id.host, "--json", "hosts",
-        ], timeout: timeout))
-    try validateAuthentication(auth, host: repository.id.host)
+  public func resolveRepository(_ candidate: GitHubRepositoryID) async throws
+    -> GitHubResolvedRepository
+  {
+    let input = try graphQLInput(
+      repository: candidate,
+      selection: """
+        nameWithOwner url defaultBranchRef { name } mergeCommitAllowed squashMergeAllowed
+        rebaseMergeAllowed viewerDefaultMergeMethod
+        """, viewer: true)
+    let body = try await graphQL(host: candidate.host, input: input)
+    let data = try graphQLData(body)
+    guard let viewer = data["viewer"] as? [String: Any],
+      let login = viewer["login"] as? String, !login.isEmpty
+    else { throw GitHubServiceError.authenticationRequired(candidateHost: candidate.host) }
+    guard let value = data["repository"] as? [String: Any] else {
+      throw GitHubServiceError.repositoryUnresolved
+    }
+    let repository: GitHubResolvedRepository
     do {
-      guard try GitHubParsers.activeAuthentication(auth.stdout, host: repository.id.host) else {
-        throw GitHubServiceError.authenticationRequired(candidateHost: repository.id.host)
-      }
-    } catch let error as GitHubServiceError { throw error } catch {
-      throw GitHubServiceError.malformedOutput
-    }
-    return repository
-  }
-
-  public func resolveRepository(
-    _ candidate: GitHubRepositoryID
-  ) async throws -> GitHubResolvedRepository {
-    let result = await commandRunner.run(
-      GitHubCommandRequest(
-        currentDirectory: "/",
-        arguments: [
-          "repo", "view", candidate.repositorySelector, "--json",
-          "nameWithOwner,url,defaultBranchRef,mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed,viewerDefaultMergeMethod",
-        ], timeout: timeout))
-    try validateResolution(result, candidateHost: candidate.host)
-    let repository: GitHubResolvedRepository
-    do { repository = try GitHubParsers.repository(result.stdout) } catch {
-      throw GitHubServiceError.malformedOutput
-    }
+      repository = try GitHubParsers.repository(JSONSerialization.data(withJSONObject: value))
+    } catch { throw GitHubServiceError.malformedOutput }
     guard repository.id == candidate else { throw GitHubServiceError.repositoryUnresolved }
-    let auth = await commandRunner.run(
-      GitHubCommandRequest(
-        currentDirectory: "/",
-        arguments: [
-          "auth", "status", "--active", "--hostname", repository.id.host, "--json", "hosts",
-        ], timeout: timeout))
-    try validateAuthentication(auth, host: repository.id.host)
-    guard (try? GitHubParsers.activeAuthentication(auth.stdout, host: repository.id.host)) == true
-    else { throw GitHubServiceError.authenticationRequired(candidateHost: repository.id.host) }
     return repository
   }
 
-  public func pullRequests(
-    _ query: GitHubPullRequestListQuery
-  ) async throws -> [GitHubPullRequestSummary] {
-    var arguments = [
-      "pr", "list", "--repo", query.repositoryID.repositorySelector,
-      "--state", query.filter.rawValue, "--limit", "30", "--json", Self.pullRequestFields,
-    ]
-    if let currentBranch = query.currentBranch {
-      arguments += ["--head", try shortHeadRef(currentBranch.headFullRef)]
+  public func pullRequests(_ query: GitHubPullRequestListQuery) async throws
+    -> [GitHubPullRequestSummary]
+  {
+    let states: [String]
+    switch query.filter {
+    case .open: states = ["OPEN"]
+    case .closed: states = ["CLOSED", "MERGED"]
+    case .merged: states = ["MERGED"]
+    case .all: states = ["OPEN", "CLOSED", "MERGED"]
     }
-    let result = await commandRunner.run(
-      GitHubCommandRequest(
-        currentDirectory: "/",
-        arguments: arguments, timeout: timeout))
-    try validateCommand(result)
-    return try parsePullRequests(result.stdout, repository: query.repositoryID)
+    var variables: [String: Any] = ["states": states]
+    if let current = query.currentBranch {
+      variables["head"] = try shortHeadRef(current.headFullRef)
+    }
+    let input = try graphQLInput(
+      repository: query.repositoryID,
+      selection: """
+        pullRequests(first:30,states:$states,headRefName:$head,orderBy:{field:CREATED_AT,direction:DESC}) {
+          nodes { \(Self.pullRequestSelection) }
+        }
+        """, definitions: ",$states:[PullRequestState!],$head:String", variables: variables)
+    let body = try await graphQL(host: query.repositoryID.host, input: input)
+    let repository = try graphQLRepository(body)
+    guard let connection = repository["pullRequests"] as? [String: Any],
+      let nodes = connection["nodes"] as? [[String: Any]]
+    else { throw GitHubServiceError.malformedOutput }
+    return try parsePullRequests(
+      JSONSerialization.data(withJSONObject: nodes), repository: query.repositoryID)
   }
 
-  public func currentPullRequest(
-    _ identity: GitHubCurrentBranchQueryIdentity
-  ) async throws -> GitHubPullRequestSummary? {
+  public func currentPullRequest(_ identity: GitHubCurrentBranchQueryIdentity) async throws
+    -> GitHubPullRequestSummary?
+  {
     let headRef = try shortHeadRef(identity.head.fullRef)
     _ = try shortHeadRef(identity.localFullRef)
     guard let remoteHeadObjectID = identity.head.objectID else { return nil }
     guard identity.head.repositoryID.host == identity.repositoryID.host else {
       throw GitHubServiceError.malformedOutput
     }
-    let input = try currentPullRequestInput(identity.head)
-    let result = await commandRunner.run(
-      GitHubCommandRequest(
-        currentDirectory: "/",
-        arguments: [
-          "api", "graphql", "--hostname", identity.repositoryID.host, "--input", "-",
-        ], standardInput: input, timeout: timeout))
-    try validateCommand(result)
+    let body = try await graphQL(
+      host: identity.repositoryID.host, input: currentPullRequestInput(identity.head))
     let rows: [GitHubPullRequestSummary]
     do {
       rows = try GitHubParsers.currentPullRequests(
-        result.stdout, baseRepository: identity.repositoryID,
+        body, baseRepository: identity.repositoryID,
         headRepository: identity.head.repositoryID, headRefName: headRef,
         expectedHeadObjectID: remoteHeadObjectID)
     } catch { throw GitHubServiceError.malformedOutput }
@@ -169,46 +156,23 @@ public struct GitHubService: Sendable {
   }
 
   public func pullRequest(_ id: GitHubPullRequestID) async throws -> GitHubPullRequestSummary {
-    let result = await commandRunner.run(
-      GitHubCommandRequest(
-        currentDirectory: "/",
-        arguments: [
-          "pr", "view", String(id.number), "--repo", id.repositoryID.repositorySelector,
-          "--json", Self.pullRequestFields,
-        ], timeout: timeout))
-    try validateCommand(result)
-    let objectData = Data("[".utf8) + result.stdout + Data("]".utf8)
-    guard let summary = try parsePullRequests(objectData, repository: id.repositoryID).first,
+    let input = try graphQLInput(
+      repository: id.repositoryID,
+      selection: "pullRequest(number:$number) { \(Self.pullRequestSelection) }",
+      definitions: ",$number:Int!", variables: ["number": id.number])
+    let body = try await graphQL(host: id.repositoryID.host, input: input)
+    let repository = try graphQLRepository(body)
+    guard let value = repository["pullRequest"] as? [String: Any],
+      let summary = try parsePullRequests(
+        JSONSerialization.data(withJSONObject: [value]), repository: id.repositoryID
+      ).first,
       summary.id == id
     else { throw GitHubServiceError.malformedOutput }
     return summary
   }
 
   public func checks(_ id: GitHubPullRequestID) async throws -> GitHubCheckSummary {
-    let result = await commandRunner.run(
-      GitHubCommandRequest(
-        currentDirectory: "/",
-        arguments: [
-          "pr", "checks", String(id.number), "--repo", id.repositoryID.repositorySelector,
-          "--json", "bucket",
-        ], timeout: timeout))
-    try validateStart(result)
-    if result.cancelled { throw GitHubServiceError.cancelled }
-    if result.timedOut { throw GitHubServiceError.timeout }
-    if result.stdoutTruncated || result.stderrTruncated {
-      throw GitHubServiceError.malformedOutput
-    }
-    if result.exitCode != 0 && result.exitCode != 8 {
-      let message = String(data: result.stderr, encoding: .utf8)?.lowercased() ?? ""
-      if result.exitCode == 1, result.stdout.isEmpty, Self.isNoChecksMessage(message) {
-        return try GitHubCheckSummary(wireBuckets: [])
-      }
-      try validateCommand(result)
-    }
-    guard !result.stdoutTruncated else { throw GitHubServiceError.malformedOutput }
-    do { return try GitHubParsers.checks(result.stdout, exitCode: result.exitCode) } catch {
-      throw GitHubServiceError.malformedOutput
-    }
+    try await GitHubCheckReader(executor: executor, timeout: timeout).read(id)
   }
 
   public func pullRequestDetail(_ id: GitHubPullRequestID) async throws -> GitHubPullRequestDetail {
@@ -217,219 +181,119 @@ public struct GitHubService: Sendable {
     return try await GitHubPullRequestDetail(summary: summary, checks: checks)
   }
 
-  public func liveHead(
-    repository: GitHubRepositoryID, fullRef: String
-  ) async throws -> GitHubHeadRefIdentity {
-    let ref = try shortGitRef(fullRef)
-    let endpoint = endpoint(repository: repository, prefix: "git/ref", ref: ref)
-    let result = await commandRunner.run(
-      GitHubCommandRequest(
-        currentDirectory: "/",
-        arguments: [
-          "api", "--hostname", repository.host, endpoint,
-        ], timeout: timeout))
-    try validateCommand(result)
-    do {
-      return try GitHubParsers.liveHead(result.stdout, repository: repository, fullRef: fullRef)
-    } catch { throw GitHubServiceError.malformedOutput }
-  }
-
-  public func createHeadObservation(
-    repository: GitHubRepositoryID, fullRef: String
-  ) async throws -> GitHubCreateHeadObservation {
-    guard fullRef.hasPrefix("refs/heads/") else { throw GitHubServiceError.malformedOutput }
-    let input = try createHeadInput(repository: repository, fullRef: fullRef)
-    let result = await commandRunner.run(
-      GitHubCommandRequest(
-        currentDirectory: "/",
-        arguments: [
-          "api", "graphql", "--hostname", repository.host, "--input", "-",
-        ], standardInput: input, timeout: timeout))
-    try validateCommand(result)
-    do {
-      return try GitHubParsers.createHeadObservation(
-        result.stdout, repository: repository, fullRef: fullRef)
-    } catch { throw GitHubServiceError.malformedOutput }
-  }
-
-  public func createConsequence(
-    _ identity: GitHubCreateConsequenceIdentity
-  ) async throws -> Bool {
-    let headOwner = identity.headRepositoryID.nameWithOwner.split(separator: "/")[0]
-    let result = await commandRunner.run(
-      GitHubCommandRequest(
-        currentDirectory: "/",
-        arguments: [
-          "api", "--hostname", identity.baseRepositoryID.host, "--method", "GET",
-          "repos/\(identity.baseRepositoryID.nameWithOwner)/pulls",
-          "-f", "state=open", "-f", "base=\(identity.baseRefName)",
-          "-f", "head=\(headOwner):\(identity.headRefName)", "-f", "per_page=100",
-        ], timeout: timeout))
-    try validateCommand(result)
-    do { return try GitHubParsers.createConsequence(result.stdout, identity: identity) } catch {
+  public func liveHead(repository: GitHubRepositoryID, fullRef: String) async throws
+    -> GitHubHeadRefIdentity
+  {
+    let path = endpoint(repository: repository, prefix: "git/ref", ref: try shortGitRef(fullRef))
+    let body = try await executor.execute(
+      GitHubHTTPRequest(host: repository.host, path: path, timeout: timeout)
+    )
+    .requireBody(host: repository.host)
+    do { return try GitHubParsers.liveHead(body, repository: repository, fullRef: fullRef) } catch {
       throw GitHubServiceError.malformedOutput
     }
   }
 
-  public func mergeAuthority(
-    repository: GitHubResolvedRepository, number: Int
-  ) async throws -> GitHubPullRequestMergeAuthority {
-    let input = try graphqlInput(repository: repository.id, number: number)
-    let result = await commandRunner.run(
-      GitHubCommandRequest(
-        currentDirectory: "/",
-        arguments: [
-          "api", "graphql", "--hostname", repository.id.host, "--input", "-",
-        ], standardInput: input, timeout: timeout))
-    try validateCommand(result)
+  public func createHeadObservation(repository: GitHubRepositoryID, fullRef: String) async throws
+    -> GitHubCreateHeadObservation
+  {
+    _ = try shortHeadRef(fullRef)
+    let body = try await graphQL(
+      host: repository.host, input: createHeadInput(repository: repository, fullRef: fullRef))
+    do {
+      return try GitHubParsers.createHeadObservation(body, repository: repository, fullRef: fullRef)
+    } catch { throw GitHubServiceError.malformedOutput }
+  }
+
+  public func createConsequence(_ identity: GitHubCreateConsequenceIdentity) async throws -> Bool {
+    let headOwner = identity.headRepositoryID.nameWithOwner.split(separator: "/")[0]
+    let path =
+      "repos/\(identity.baseRepositoryID.nameWithOwner)/pulls?state=open&base=\(encode(identity.baseRefName))&head=\(encode("\(headOwner):\(identity.headRefName)"))&per_page=100"
+    let result = await executor.execute(
+      GitHubHTTPRequest(host: identity.baseRepositoryID.host, path: path, timeout: timeout))
+    let body = try result.requireBody(host: identity.baseRepositoryID.host)
+    // An incomplete result cannot establish absence for mutation reconciliation.
+    guard !(result.headers["link"] ?? "").contains("rel=\"next\"") else {
+      throw GitHubServiceError.malformedOutput
+    }
+    do { return try GitHubParsers.createConsequence(body, identity: identity) } catch {
+      throw GitHubServiceError.malformedOutput
+    }
+  }
+
+  public func mergeAuthority(repository: GitHubResolvedRepository, number: Int) async throws
+    -> GitHubPullRequestMergeAuthority
+  {
+    let body: Data
+    do {
+      body = try await graphQL(
+        host: repository.id.host, input: graphqlInput(repository: repository.id, number: number))
+    } catch GitHubServiceError.malformedOutput {
+      throw GitHubServiceError.mergeQueueAuthorityUnavailable
+    }
     do {
       let preliminary = try GitHubParsers.mergeAuthority(
-        result.stdout, repository: repository.id, number: number,
-        allowedMethods: repository.allowedMergeMethods,
-        defaultMethod: repository.defaultMergeMethod)
-      let rulesResult = await commandRunner.run(
-        GitHubCommandRequest(
-          currentDirectory: "/",
-          arguments: [
-            "api", "--hostname", repository.id.host, "--method", "GET",
-            endpoint(
-              repository: repository.id, prefix: "rules/branches",
-              ref: preliminary.baseRefName),
-            "-f", "per_page=100",
-          ], timeout: timeout))
-      try validateCommand(rulesResult)
-      let rules = try GitHubParsers.exactBaseMergeRules(rulesResult.stdout)
+        body, repository: repository.id, number: number,
+        allowedMethods: repository.allowedMergeMethods, defaultMethod: repository.defaultMergeMethod
+      )
+      let path =
+        endpoint(repository: repository.id, prefix: "rules/branches", ref: preliminary.baseRefName)
+        + "?per_page=100"
+      let result = await executor.execute(
+        GitHubHTTPRequest(host: repository.id.host, path: path, timeout: timeout))
+      let rulesBody = try result.requireBody(host: repository.id.host)
+      guard !(result.headers["link"] ?? "").contains("rel=\"next\"") else {
+        throw GitHubParseError.authorityUnavailable
+      }
+      let rules = try GitHubParsers.exactBaseMergeRules(rulesBody)
       return try GitHubParsers.mergeAuthority(
-        result.stdout, repository: repository.id, number: number,
+        body, repository: repository.id, number: number,
         allowedMethods: repository.allowedMergeMethods,
         defaultMethod: repository.defaultMergeMethod, exactBaseRules: rules)
     } catch GitHubParseError.authorityUnavailable {
       throw GitHubServiceError.mergeQueueAuthorityUnavailable
-    } catch {
+    } catch let error as GitHubServiceError { throw error } catch {
       throw GitHubServiceError.malformedOutput
     }
   }
 
-  public func createRequest(
-    repository: GitHubRepositoryID, base: String, head: String, title: String, body: Data,
-    draft: Bool, metadata: GitHubCreatePullRequestMetadata = .empty,
-    currentDirectory: String
-  ) -> GitHubCommandRequest {
-    var arguments = [
-      "pr", "create", "--repo", repository.repositorySelector, "--base", base,
-      "--head", head, "--title", title, "--body-file", "-",
-    ]
-    if draft { arguments.append("--draft") }
-    for reviewer in metadata.reviewerHandles { arguments += ["--reviewer", reviewer] }
-    for assignee in metadata.assigneeLogins { arguments += ["--assignee", assignee] }
-    for label in metadata.labelNames { arguments += ["--label", label] }
-    return GitHubCommandRequest(
-      currentDirectory: currentDirectory, arguments: arguments, standardInput: body,
-      timeout: timeout)
+  func graphQL(host: String, input: Data) async throws -> Data {
+    let body = try await executor.execute(
+      GitHubHTTPRequest(
+        host: host, path: "graphql", method: .post,
+        semantics: .read, body: input, timeout: timeout)
+    ).requireBody(host: host)
+    _ = try graphQLData(body)
+    return body
   }
 
-  public func checkoutRequest(
-    repository: GitHubRepositoryID, number: Int, currentDirectory: String
-  ) -> GitHubCommandRequest {
-    GitHubCommandRequest(
-      currentDirectory: currentDirectory,
-      arguments: ["pr", "checkout", String(number), "--repo", repository.repositorySelector],
-      timeout: timeout)
+  func graphQLInput(
+    repository: GitHubRepositoryID, selection: String, definitions: String = "",
+    variables: [String: Any] = [:], viewer: Bool = false
+  ) throws -> Data {
+    let parts = repository.nameWithOwner.split(separator: "/")
+    var values = variables
+    values["owner"] = String(parts[0])
+    values["name"] = String(parts[1])
+    return try JSONSerialization.data(withJSONObject: [
+      "query":
+        "query($owner:String!,$name:String!\(definitions)){\(viewer ? "viewer { login }" : "") repository(owner:$owner,name:$name){\(selection)}}",
+      "variables": values,
+    ])
   }
 
-  public func closeRequest(
-    repository: GitHubRepositoryID, number: Int, currentDirectory: String
-  ) -> GitHubCommandRequest {
-    GitHubCommandRequest(
-      currentDirectory: currentDirectory,
-      arguments: ["pr", "close", String(number), "--repo", repository.repositorySelector],
-      timeout: timeout)
+  func graphQLData(_ body: Data) throws -> [String: Any] {
+    guard let root = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+      root["errors"] == nil || (root["errors"] as? [Any])?.isEmpty == true,
+      let data = root["data"] as? [String: Any]
+    else { throw GitHubServiceError.malformedOutput }
+    return data
   }
 
-  public func mergeRequest(
-    repository: GitHubRepositoryID, number: Int, headObjectID: GitObjectID,
-    authorization: GitHubMergeAuthorization, currentDirectory: String
-  ) -> GitHubCommandRequest {
-    var arguments = ["pr", "merge", String(number), "--repo", repository.repositorySelector]
-    arguments += ["--match-head-commit", headObjectID.rawValue]
-    if case .ordinary(let method) = authorization {
-      arguments.append(strategyFlag(method))
-    }
-    return GitHubCommandRequest(
-      currentDirectory: currentDirectory, arguments: arguments, timeout: timeout)
-  }
-
-  public func deleteRemoteHeadRequest(
-    repository: GitHubRepositoryID, fullRef: String, currentDirectory: String
-  ) throws -> GitHubCommandRequest {
-    let ref = "heads/\(try shortHeadRef(fullRef))"
-    return GitHubCommandRequest(
-      currentDirectory: currentDirectory,
-      arguments: [
-        "api", "--hostname", repository.host, "--method", "DELETE",
-        endpoint(repository: repository, prefix: "git/refs", ref: ref),
-      ], timeout: timeout)
-  }
-
-  private func validateResolution(
-    _ result: GitHubCommandResult, candidateHost: String?
-  ) throws {
-    try validateStart(result)
-    if result.cancelled { throw GitHubServiceError.cancelled }
-    if result.timedOut { throw GitHubServiceError.timeout }
-    if result.stdoutTruncated || result.stderrTruncated {
-      throw GitHubServiceError.malformedOutput
-    }
-    guard result.exitCode == 0 else {
-      let message = String(data: result.stderr, encoding: .utf8)?.lowercased() ?? ""
-      if result.exitCode == 4 || message.contains("auth") || message.contains("login") {
-        throw GitHubServiceError.authenticationRequired(candidateHost: candidateHost)
-      }
-      if message.contains("multiple") || message.contains("ambiguous")
-        || message.contains("repo set-default")
-      {
-        throw GitHubServiceError.repositoryAmbiguous
-      }
-      if message.contains("not a git repository") || message.contains("no git remotes") {
-        throw GitHubServiceError.repositoryUnresolved
-      }
-      throw GitHubServiceError.commandFailed
-    }
-  }
-
-  private func validateCommand(_ result: GitHubCommandResult) throws {
-    try validateStart(result)
-    if result.cancelled { throw GitHubServiceError.cancelled }
-    if result.timedOut { throw GitHubServiceError.timeout }
-    if result.stdoutTruncated || result.stderrTruncated {
-      throw GitHubServiceError.malformedOutput
-    }
-    guard result.exitCode == 0 else { throw GitHubServiceError.commandFailed }
-  }
-
-  private func validateAuthentication(_ result: GitHubCommandResult, host: String) throws {
-    try validateStart(result)
-    if result.cancelled { throw GitHubServiceError.cancelled }
-    if result.timedOut { throw GitHubServiceError.timeout }
-    if result.stdoutTruncated || result.stderrTruncated {
-      throw GitHubServiceError.malformedOutput
-    }
-    guard result.exitCode == 0 else {
-      throw GitHubServiceError.authenticationRequired(candidateHost: host)
-    }
-  }
-
-  private func validateStart(_ result: GitHubCommandResult) throws {
-    switch result.startFailure {
-    case .executableMissing:
-      throw GitHubServiceError.executableMissing
-    case .environmentUnavailable:
-      throw GitHubServiceError.environmentUnavailable
-    case .launchFailed:
-      throw GitHubServiceError.commandFailed
-    case nil:
-      guard result.didStart else { throw GitHubServiceError.commandFailed }
-    }
+  func graphQLRepository(_ body: Data) throws -> [String: Any] {
+    guard let repository = try graphQLData(body)["repository"] as? [String: Any]
+    else { throw GitHubServiceError.repositoryUnresolved }
+    return repository
   }
 
   private func parsePullRequests(
@@ -440,7 +304,7 @@ public struct GitHubService: Sendable {
     }
   }
 
-  private func shortHeadRef(_ fullRef: String) throws -> String {
+  func shortHeadRef(_ fullRef: String) throws -> String {
     guard fullRef.hasPrefix("refs/heads/") else { throw GitHubServiceError.malformedOutput }
     let ref = String(fullRef.dropFirst("refs/heads/".count))
     guard !ref.isEmpty else { throw GitHubServiceError.malformedOutput }
@@ -452,7 +316,7 @@ public struct GitHubService: Sendable {
     return String(fullRef.dropFirst("refs/".count))
   }
 
-  private func endpoint(
+  func endpoint(
     repository: GitHubRepositoryID, prefix: String, ref: String
   ) -> String {
     let parts = repository.nameWithOwner.split(separator: "/", omittingEmptySubsequences: false)
@@ -464,7 +328,7 @@ public struct GitHubService: Sendable {
     return "repos/\(encode(String(parts[0])))/\(encode(String(parts[1])))/\(prefix)/\(encodedRef)"
   }
 
-  private func encode(_ value: String) -> String {
+  func encode(_ value: String) -> String {
     value.utf8.map { byte in
       switch byte {
       case 45, 46, 48...57, 65...90, 95, 97...122, 126:
@@ -517,17 +381,4 @@ public struct GitHubService: Sendable {
     ])
   }
 
-  private static func isNoChecksMessage(_ message: String) -> Bool {
-    message.range(
-      of: #"^no checks reported on the '[^\n]+' branch\n?$"#,
-      options: .regularExpression) != nil
-  }
-
-  private func strategyFlag(_ method: GitHubMergeMethod) -> String {
-    switch method {
-    case .mergeCommit: "--merge"
-    case .squash: "--squash"
-    case .rebase: "--rebase"
-    }
-  }
 }

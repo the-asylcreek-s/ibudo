@@ -23,11 +23,8 @@ func (service *Service) Execute(ctx context.Context, request Request, input *os.
 	if request.Method == "git.discover" {
 		return service.discover(ctx, request.CWD)
 	}
-	service.mu.Lock()
-	root, valid := service.repositories[request.Repository]
-	service.mu.Unlock()
-	canonical, rootError := filepath.EvalSymlinks(root)
-	if !valid || root != request.Root || rootError != nil || canonical != root {
+	root := request.Root
+	if !service.ValidateBinding(request.Repository, root) {
 		return Result{ExitCode: 126, Code: "invalid_repository"}
 	}
 	if request.Method == "git.read" || request.Method == "git.stat" || request.Method == "git.markerStat" {
@@ -156,7 +153,14 @@ func validArguments(arguments []string) bool {
 	if commandIndex == len(arguments) {
 		return false
 	}
+	if arguments[commandIndex] == "config" {
+		return len(arguments) == commandIndex+3 && arguments[commandIndex+1] == "--get" && strings.HasPrefix(arguments[commandIndex+2], "remote.") && strings.HasSuffix(arguments[commandIndex+2], ".gh-resolved")
+	}
 	switch arguments[commandIndex] {
+	case "checkout":
+		if !validCheckoutArguments(arguments[commandIndex:]) {
+			return false
+		}
 	case "rev-parse", "status", "for-each-ref", "remote", "symbolic-ref", "rev-list", "log", "diff", "cat-file", "show-ref", "check-ref-format", "branch", "switch", "add", "reset", "restore", "clean", "commit", "stash", "apply", "hash-object", "commit-tree", "update-ref", "fetch", "pull", "push", "merge", "ls-remote":
 	default:
 		return false
@@ -186,4 +190,33 @@ func validEnvironment(environment map[string]string) bool {
 		}
 	}
 	return true
+}
+
+// ValidateBinding is shared by Git and GitHub contexts on the authenticated channel.
+func (service *Service) ValidateBinding(token, root string) bool {
+	service.mu.Lock()
+	bound, valid := service.repositories[token]
+	service.mu.Unlock()
+	canonical, err := filepath.EvalSymlinks(root)
+	return valid && bound == root && err == nil && canonical == root
+}
+
+func validCheckoutArguments(arguments []string) bool {
+	safeName := func(value string) bool { return value != "" && !strings.HasPrefix(value, "-") }
+	if len(arguments) == 3 {
+		return safeName(arguments[1]) && arguments[2] == "--"
+	}
+	if len(arguments) == 5 && arguments[1] == "-b" && safeName(arguments[2]) && arguments[4] == "--" {
+		oid := arguments[3]
+		if len(oid) != 40 && len(oid) != 64 {
+			return false
+		}
+		for _, c := range oid {
+			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+				return false
+			}
+		}
+		return true
+	}
+	return len(arguments) == 6 && arguments[1] == "--track" && arguments[2] == "-b" && safeName(arguments[3]) && strings.HasPrefix(arguments[4], "refs/remotes/") && arguments[5] == "--"
 }

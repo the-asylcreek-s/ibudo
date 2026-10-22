@@ -5,13 +5,17 @@ import Testing
 
 @Suite("GitHubClosePullRequestSwiftPMTests")
 struct GitHubClosePullRequestSwiftPMTests {
-  @Test
-  func closeRequestUsesExactTargetWithoutCommentOrDeleteFlags() throws {
+  @Test func closeUsesPatchWithClosedState() async throws {
     let fixture = try GitHubMutationFixture()
-    let request = GitHubService(commandRunner: RecordingGitHubRunner([])).closeRequest(
-      repository: fixture.repository, number: 7, currentDirectory: "/repo")
-    #expect(request.arguments == ["pr", "close", "7", "--repo", "acme/widgets"])
-    #expect(!request.arguments.contains(where: { $0.contains("comment") || $0.contains("delete") }))
+    let executor = RecordingGitHubRunner([.success()])
+    _ = await GitHubService(executor: executor).closePullRequest(try fixture.summary().id)
+    let request = try #require(await executor.requests.first)
+    #expect(request.method == .patch)
+    #expect(request.path == "repos/acme/widgets/pulls/7")
+    #expect(
+      try JSONSerialization.jsonObject(with: request.body!) as? [String: String] == [
+        "state": "closed"
+      ])
   }
 
   @Test
@@ -29,7 +33,7 @@ struct GitHubClosePullRequestSwiftPMTests {
     try await coordinator.restoreUnresolved()
     let presentation = try fixture.presentation()
     let service = GitHubPullRequestMutationService(
-      runner: runner, coordinator: coordinator, readPresentation: { _ in presentation },
+      executor: runner, coordinator: coordinator, readPresentation: { _ in presentation },
       readDetail: { try await details.next($0) },
       readAuthority: { _ in throw GitHubServiceError.mergeQueueAuthorityUnavailable })
     let binding = GitHubCloseConfirmationBinding(presentation: presentation)
@@ -43,13 +47,13 @@ struct GitHubClosePullRequestSwiftPMTests {
   }
 
   @Test(arguments: [
-    GitHubCommandResult.success(),
+    GitHubHTTPResult.success(),
     .failure(exitCode: 1),
     .failure(exitCode: 1, timedOut: true),
     .failure(exitCode: 1, cancelled: true),
     .failure(exitCode: -1),
   ])
-  func everyStartedCloseResultUsesClosedReadback(_ commandResult: GitHubCommandResult)
+  func everyStartedCloseResultUsesClosedReadback(_ commandResult: GitHubHTTPResult)
     async throws
   {
     let fixture = try GitHubMutationFixture()
@@ -62,14 +66,16 @@ struct GitHubClosePullRequestSwiftPMTests {
     try await coordinator.restoreUnresolved()
     let presentation = try fixture.presentation()
     let service = GitHubPullRequestMutationService(
-      runner: runner, coordinator: coordinator, readPresentation: { _ in presentation },
+      executor: runner, coordinator: coordinator, readPresentation: { _ in presentation },
       readDetail: { try await details.next($0) },
       readAuthority: { _ in throw GitHubServiceError.mergeQueueAuthorityUnavailable })
     let binding = GitHubCloseConfirmationBinding(presentation: presentation)
     let token = await service.confirmClose(binding)
-    #expect(await service.close(
-      binding, confirmationID: token, localRepositoryRoot: "/repo",
-      operationID: UUID().uuidString).outcome == .applied)
+    #expect(
+      await service.close(
+        binding, confirmationID: token, localRepositoryRoot: "/repo",
+        operationID: UUID().uuidString
+      ).outcome == .applied)
   }
 
   @Test
@@ -89,17 +95,23 @@ struct GitHubClosePullRequestSwiftPMTests {
       loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
     try await coordinator.restoreUnresolved()
     let service = GitHubPullRequestMutationService(
-      runner: runner, coordinator: coordinator, readPresentation: { _ in presentation },
-      readDetail: { _ in GitHubPullRequestDetail(
-        summary: drifted, checks: GitHubCheckSummary(counts: try GitHubCheckCounts())) },
+      executor: runner, coordinator: coordinator, readPresentation: { _ in presentation },
+      readDetail: { _ in
+        GitHubPullRequestDetail(
+          summary: drifted, checks: GitHubCheckSummary(counts: try GitHubCheckCounts()))
+      },
       readAuthority: { _ in throw GitHubServiceError.mergeQueueAuthorityUnavailable })
     let binding = GitHubCloseConfirmationBinding(presentation: presentation)
     let token = await service.confirmClose(binding)
-    #expect(await service.close(
-      binding, confirmationID: token, localRepositoryRoot: "/repo",
-      operationID: "close-drift").failure == .unavailable)
-    #expect(await service.close(
-      binding, confirmationID: token, localRepositoryRoot: "/repo",
-      operationID: "close-replay").failure == .confirmationInvalid(.replayed))
+    #expect(
+      await service.close(
+        binding, confirmationID: token, localRepositoryRoot: "/repo",
+        operationID: "close-drift"
+      ).failure == .unavailable)
+    #expect(
+      await service.close(
+        binding, confirmationID: token, localRepositoryRoot: "/repo",
+        operationID: "close-replay"
+      ).failure == .confirmationInvalid(.replayed))
   }
 }

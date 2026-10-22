@@ -24,8 +24,8 @@ extension GitHubWorkflowCoordinator {
   func capturePresentationState(
     targetID: String, target: Target, repository: GitHubResolvedRepository
   ) async {
-    if !GitHubEnvironmentScope.contains(target.localRepositoryID.root) {
-      return await GitHubEnvironmentScope.withRoot(target.localRepositoryID.root) {
+    if !GitHubEnvironmentScope.contains(target.localRepositoryID) {
+      return await GitHubEnvironmentScope.withRepository(target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)) {
         await self.capturePresentationState(targetID: targetID, target: target, repository: repository)
       }
     }
@@ -50,8 +50,8 @@ extension GitHubWorkflowCoordinator {
   func captureCreatePresentationState(
     targetID: String, target: Target, repositoryID: GitHubRepositoryID
   ) async {
-    if !GitHubEnvironmentScope.contains(target.localRepositoryID.root) {
-      return await GitHubEnvironmentScope.withRoot(target.localRepositoryID.root) {
+    if !GitHubEnvironmentScope.contains(target.localRepositoryID) {
+      return await GitHubEnvironmentScope.withRepository(target.localRepositoryID, backend: await self.backendProvider(target.localRepositoryID)) {
         await self.captureCreatePresentationState(targetID: targetID, target: target, repositoryID: repositoryID)
       }
     }

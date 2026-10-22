@@ -229,10 +229,10 @@ struct GitHubActionSwiftPMTests {
 
   @Test
   @MainActor
-  func remoteContextStartsNoGitHubOperationForAnyAction() async throws {
+  func remoteContextWithoutRuntimeCapabilityStartsNoGitHubOperationForAnyAction() async throws {
     let probe = GitHubActionProbe()
     let handlers = GitHubActionHandlers(
-      availability: { _, _ in .available },
+      availability: { _, _ in .unavailable(GitHubActionHandlers.remoteUnavailable()) },
       refreshPullRequests: { _, _ in
         probe.mark()
         return .succeeded
@@ -291,6 +291,12 @@ struct GitHubActionSwiftPMTests {
     }
 
     expectEqual(probe.calls, 0)
+  }
+
+  @Test func remoteContextWithTargetDefersAdmissionToRepositoryRuntime() {
+    let pane = PaneActionContext(id: "remote", index: 0, kind: .sshTerminal, title: "Remote", remoteCWD: "/repo")
+    let request = ActionRequest(id: "github.refresh_pull_requests", payload: ["target_id": .string("bound-target")])
+    expectEqual(GitHubActionHandlers.baseAvailability(request, ActionContextSnapshot(selectedPane: pane)), .available)
   }
 
   @Test

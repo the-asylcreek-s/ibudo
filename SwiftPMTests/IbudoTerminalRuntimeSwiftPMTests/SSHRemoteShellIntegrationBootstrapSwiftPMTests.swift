@@ -385,7 +385,7 @@ struct SSHRemoteShellIntegrationBootstrapSwiftPMTests {
     try SSHRemoteHelperManifest(
       format: 1,
       appVersion: "1.0",
-      helperVersion: "0.2.0",
+      helperVersion: "0.3.0",
       protocolVersion: 1,
       artifacts: [
         SSHRemoteHelperArtifact(

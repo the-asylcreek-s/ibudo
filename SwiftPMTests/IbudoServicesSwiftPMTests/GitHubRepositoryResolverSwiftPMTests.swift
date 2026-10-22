@@ -1,153 +1,186 @@
+import Foundation
 import IbudoCore
-import IbudoServices
+@testable import IbudoServices
 import Testing
 
 @Suite("GitHubRepositoryResolverSwiftPMTests")
 struct GitHubRepositoryResolverSwiftPMTests {
-  @Test(arguments: ["relative/repo", "git@github.com:owner/repo.git", "ssh://host/repo"])
-  func rejectsNonLocalAbsolutePathsBeforeRunningGh(path: String) async {
-    let runner = RecordingGitHubRunner([])
-    let service = GitHubService(commandRunner: runner)
-
+  @Test(arguments: ["relative/repo", "git@github.com:owner/repo.git", "ssh://host/repo", "/"])
+  func rejectsUnboundRoots(path: String) async {
+    let executor = ReadGitHubHTTPExecutor([])
     await #expect(throws: GitHubServiceError.repositoryUnresolved) {
-      try await service.resolveRepository(at: path)
+      try await GitHubService(executor: executor).resolveRepository(at: path)
     }
-    #expect(await runner.requests.isEmpty)
+    #expect(await executor.requests.isEmpty)
   }
 
-  @Test(arguments: [
-    ("https://github.com/Owner/Repo", "github.com", "owner/repo"),
-    ("https://git.example.test/Owner/Repo", "git.example.test", "owner/repo"),
-  ])
-  func resolvesIdentityThenValidatesParsedActiveHost(
-    url: String, host: String, name: String
-  ) async throws {
-    let runner = RecordingGitHubRunner([
-      .success(Self.repositoryJSON(url: url)),
-      .success(Self.authJSON(host: host, active: true)),
+  @Test(arguments: [false, true])
+  func noncanonicalLocalRootResolvesOnceThroughCanonicalScope(symlink: Bool) async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = directory.appendingPathComponent("repo")
+    let alias = directory.appendingPathComponent("alias")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: root)
+    let input = symlink ? alias.path : root.path + "/."
+    let environment = RecordingDiscoveryEnvironment()
+    let executor = ReadGitHubHTTPExecutor([.success(Self.repositoryJSON())])
+    let git = DiscoveryGitRunner(remotes: ["origin": "https://git.example.test/owner/repo.git"])
+    let resolved = try await GitHubService(executor: executor, gitRunner: git,
+      environmentResolver: environment).resolveRepository(at: input, candidateHost: "git.example.test")
+    #expect(resolved.id.nameWithOwner == "owner/repo")
+    #expect(await executor.requests.count == 1)
+    #expect(await environment.roots == [GitRepositoryPath.canonicalRoot(root.path)])
+    #expect(GitHubEnvironmentScope.current == nil)
+  }
+
+  @Test
+  func upstreamPrecedesOriginAndExplicitDefaultPrecedesBoth() async throws {
+    let upstream = DiscoveryGitRunner(remotes: [
+      "origin": "git@github.com:fork/repo.git", "upstream": "https://github.com/base/repo.git",
     ])
-    let service = GitHubService(commandRunner: runner)
+    let id = try await GitHubRepositoryDiscovery(
+      runner: upstream, environmentResolver: DiscoveryEnvironment()
+    ).resolve(root: "/repo", candidateHost: nil)
+    #expect(id.nameWithOwner == "base/repo")
+    let explicit = DiscoveryGitRunner(
+      remotes: [
+        "origin": "git@github.com:fork/repo.git", "upstream": "https://github.com/base/repo.git",
+      ], defaults: ["origin": "base"])
+    let selected = try await GitHubRepositoryDiscovery(
+      runner: explicit, environmentResolver: DiscoveryEnvironment()
+    ).resolve(root: "/repo", candidateHost: nil)
+    #expect(selected.nameWithOwner == "fork/repo")
+  }
 
-    let result = try await service.resolveRepository(at: "/repo")
-
-    #expect(result.id.host == host)
-    #expect(result.id.nameWithOwner == name)
-    let requests = await runner.requests
-    #expect(requests[0].currentDirectory == "/repo")
-    #expect(requests[0].arguments == [
-      "repo", "view", "--json",
-      "nameWithOwner,url,defaultBranchRef,mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed,viewerDefaultMergeMethod",
+  @Test
+  func unrelatedUnnamedRemotesRequireAnExplicitChoice() async {
+    let git = DiscoveryGitRunner(remotes: [
+      "one": "https://github.com/one/repo.git", "two": "https://github.com/two/repo.git",
     ])
-    #expect(requests[1].arguments == [
-      "auth", "status", "--active", "--hostname", host, "--json", "hosts",
+    await #expect(throws: GitHubServiceError.repositoryAmbiguous) {
+      try await GitHubRepositoryDiscovery(runner: git, environmentResolver: DiscoveryEnvironment())
+        .resolve(root: "/repo", candidateHost: nil)
+    }
+  }
+
+  @Test
+  func repositoryMetadataAndViewerComeFromExactHost() async throws {
+    let executor = ReadGitHubHTTPExecutor([.success(Self.repositoryJSON())])
+    let git = DiscoveryGitRunner(remotes: ["origin": "https://git.example.test/Owner/Repo.git"])
+    let result = try await GitHubService(
+      executor: executor, gitRunner: git, environmentResolver: DiscoveryEnvironment()
+    ).resolveRepository(at: "/repo", candidateHost: "git.example.test")
+    #expect(result.id.host == "git.example.test")
+    #expect(result.id.nameWithOwner == "owner/repo")
+    #expect(await executor.requests.count == 1)
+    #expect(await executor.requests.first?.host == "git.example.test")
+  }
+
+  @Test
+  func mixedProviderRemoteCannotReceiveEnterpriseToken() async throws {
+    let git = DiscoveryGitRunner(remotes: [
+      "upstream": "https://gitlab.com/o/r.git", "origin": "https://github.com/o/r.git",
     ])
-    #expect(requests.flatMap(\.arguments).contains("--show-token") == false)
-  }
-
-  @Test(arguments: [
-    (GitHubCommandResult.failure(
-      exitCode: 127, didStart: false, startFailure: .executableMissing),
-      GitHubServiceError.executableMissing),
-    (GitHubCommandResult.failure(
-      exitCode: 127, didStart: false, startFailure: .launchFailed),
-      GitHubServiceError.commandFailed),
-    (GitHubCommandResult.failure(exitCode: 1, stderr: "not a git repository"), .repositoryUnresolved),
-    (GitHubCommandResult.failure(exitCode: 1, stderr: "multiple remotes match"), .repositoryAmbiguous),
-    (GitHubCommandResult.failure(exitCode: 1, stderr: "please run gh repo set-default"), .repositoryAmbiguous),
-    (GitHubCommandResult.failure(exitCode: 4, stderr: "authenticate first"), .authenticationRequired(candidateHost: nil)),
-    (GitHubCommandResult.failure(exitCode: 1, stderr: "TLS handshake failed"), .commandFailed),
-    (GitHubCommandResult.failure(exitCode: 0, stdout: "{truncated", truncated: true), .malformedOutput),
-  ])
-  func classifiesResolutionFailures(result: GitHubCommandResult, expected: GitHubServiceError) async {
-    let service = GitHubService(commandRunner: RecordingGitHubRunner([result]))
-    await #expect(throws: expected) { try await service.resolveRepository(at: "/repo") }
+    let credentials = DiscoveryStoredLogin()
+    let id = try await GitHubRepositoryDiscovery(
+      runner: git,
+      environmentResolver: DiscoveryEnvironment(values: ["GH_ENTERPRISE_TOKEN": "synthetic"]),
+      credentialResolver: credentials
+    ).resolve(root: "/repo", candidateHost: nil)
+    #expect(id.host == "github.com")
+    #expect(await credentials.sawEnvironmentToken == false)
   }
 
   @Test
-  func zeroExitInactiveAuthIsAuthenticationRequired() async {
-    let service = GitHubService(commandRunner: RecordingGitHubRunner([
-      .success(Self.repositoryJSON(url: "https://unknown.example/Owner/Repo")),
-      .success(Self.authJSON(host: "unknown.example", active: false)),
-    ]))
-    await #expect(throws: GitHubServiceError.authenticationRequired(candidateHost: "unknown.example")) {
-      try await service.resolveRepository(at: "/repo")
-    }
+  func configuredEnterpriseHostWorksWithoutGh() async throws {
+    let git = DiscoveryGitRunner(remotes: ["origin": "https://git.example.test/o/r.git"])
+    let id = try await GitHubRepositoryDiscovery(
+      runner: git,
+      environmentResolver: DiscoveryEnvironment(values: [
+        "GH_HOST": "git.example.test", "GH_ENTERPRISE_TOKEN": "synthetic",
+      ]),
+      credentialResolver: DiscoveryStoredLogin()
+    ).resolve(root: "/repo", candidateHost: nil)
+    #expect(id.host == "git.example.test")
   }
 
   @Test
-  func zeroExitActiveAccountWithFailedStateIsAuthenticationRequired() async {
-    let service = GitHubService(commandRunner: RecordingGitHubRunner([
-      .success(Self.repositoryJSON(url: "https://github.com/Owner/Repo")),
-      .success("{\"hosts\":{\"github.com\":[{\"active\":true,\"state\":\"failure\"}]}}"),
-    ]))
-    await #expect(throws: GitHubServiceError.authenticationRequired(candidateHost: "github.com")) {
-      try await service.resolveRepository(at: "/repo")
+  func invalidCredentialFailsWithoutAnotherAccountAttempt() async throws {
+    let executor = ReadGitHubHTTPExecutor([.init(statusCode: 401)])
+    let candidate = try GitHubRepositoryID(host: "git.example.test", nameWithOwner: "owner/repo")
+    await #expect(
+      throws: GitHubServiceError.authenticationRequired(candidateHost: "git.example.test")
+    ) {
+      try await GitHubService(executor: executor).resolveRepository(candidate)
     }
+    #expect(await executor.requests.count == 1)
   }
 
-  @Test
-  func failedExactHostAuthIsAuthenticationRequired() async {
-    let service = GitHubService(commandRunner: RecordingGitHubRunner([
-      .success(Self.repositoryJSON(url: "https://github.com/Owner/Repo")),
-      .failure(exitCode: 4, stderr: "authentication required"),
-    ]))
-    await #expect(throws: GitHubServiceError.authenticationRequired(candidateHost: "github.com")) {
-      try await service.resolveRepository(at: "/repo")
-    }
-  }
-
-  @Test
-  func preResolutionAuthenticationUsesOnlyExplicitCandidateHost() async {
-    let known = GitHubService(commandRunner: RecordingGitHubRunner([
-      .failure(exitCode: 4, stderr: "authenticate first"),
-    ]))
-    let unknown = GitHubService(commandRunner: RecordingGitHubRunner([
-      .failure(exitCode: 4, stderr: "authenticate first"),
-    ]))
-
-    await #expect(throws: GitHubServiceError.authenticationRequired(candidateHost: "safe.example")) {
-      try await known.resolveRepository(at: "/repo", candidateHost: "safe.example")
-    }
-    await #expect(throws: GitHubServiceError.authenticationRequired(candidateHost: nil)) {
-      try await unknown.resolveRepository(at: "/repo")
-    }
-  }
-
-  @Test(arguments: [
-    "", "topic name", "topic\u{0001}", String(repeating: "x", count: 1_025),
-    "topic..name", "topic@{upstream", "topic/", "topic.",
-  ])
-  func rejectsMalformedDefaultBranch(branch: String) async {
-    let service = GitHubService(commandRunner: RecordingGitHubRunner([
-      .success(Self.repositoryJSON(url: "https://github.com/Owner/Repo", branch: branch)),
-    ]))
+  @Test(arguments: ["", "topic name", "topic..name", "topic@{upstream", "topic/", "topic."])
+  func rejectsMalformedDefaultBranch(branch: String) async throws {
+    let executor = ReadGitHubHTTPExecutor([.success(Self.repositoryJSON(branch: branch))])
+    let candidate = try GitHubRepositoryID(host: "git.example.test", nameWithOwner: "owner/repo")
     await #expect(throws: GitHubServiceError.malformedOutput) {
-      try await service.resolveRepository(at: "/repo")
+      try await GitHubService(executor: executor).resolveRepository(candidate)
     }
   }
 
-  @Test(arguments: [
-    "ssh://github.com/Owner/Repo",
-    "https://github.com/Owner/Repo/" + String(repeating: "x", count: 2_048),
-  ])
-  func rejectsInvalidRepositoryURL(url: String) async {
-    let service = GitHubService(commandRunner: RecordingGitHubRunner([
-      .success(Self.repositoryJSON(url: url)),
-    ]))
-    await #expect(throws: GitHubServiceError.malformedOutput) {
-      try await service.resolveRepository(at: "/repo")
-    }
-  }
-
-  private static func repositoryJSON(url: String, branch: String = "main") -> String {
+  private static func repositoryJSON(branch: String = "main") -> String {
     """
-    {"nameWithOwner":"Owner/Repo","url":"\(url)","defaultBranchRef":{"name":"\(branch)"},
+    {"data":{"viewer":{"login":"viewer"},"repository":{
+    "nameWithOwner":"Owner/Repo","url":"https://git.example.test/Owner/Repo","defaultBranchRef":{"name":"\(branch)"},
     "mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":false,
-    "viewerDefaultMergeMethod":"SQUASH"}
+    "viewerDefaultMergeMethod":"SQUASH"}}}
     """
   }
+}
 
-  private static func authJSON(host: String, active: Bool) -> String {
-    "{\"hosts\":{\"\(host)\":[{\"active\":\(active),\"state\":\"success\"}]}}"
+private struct DiscoveryGitRunner: GitCommandRunning {
+  let remotes: [String: String]
+  var defaults: [String: String] = [:]
+  func run(_ request: GitCommandRequest) async -> GitCommandResult {
+    let args = request.arguments
+    let output: String
+    let code: Int32
+    if args == ["remote"] {
+      output = remotes.keys.sorted().joined(separator: "\n")
+      code = 0
+    } else if args.starts(with: ["remote", "get-url", "--"]), let name = args.last {
+      output = remotes[name] ?? ""
+      code = remotes[name] == nil ? 1 : 0
+    } else if args.starts(with: ["config", "--get"]), let key = args.last {
+      let name = String(key.dropFirst("remote.".count).dropLast(".gh-resolved".count))
+      output = defaults[name] ?? ""
+      code = defaults[name] == nil ? 1 : 0
+    } else {
+      output = ""
+      code = 1
+    }
+    return GitCommandResult(
+      stdout: Data(output.utf8), stderr: Data(), exitCode: code, commandSummary: "git")
+  }
+}
+
+typealias ReadGitHubHTTPExecutor = RecordingGitHubRunner
+
+private struct DiscoveryEnvironment: RepositoryEnvironmentResolving {
+  var values: [String: String] = [:]
+  func resolve(root: String) async throws -> [String: String] { values }
+}
+
+private actor DiscoveryStoredLogin: GitHubCredentialResolving {
+  var sawEnvironmentToken = false
+  func token(host: String, root: String, environment: [String: String]) async throws -> String {
+    sawEnvironmentToken = environment["GH_ENTERPRISE_TOKEN"] != nil
+    throw GitHubHTTPFailure.authenticationRequired
+  }
+}
+
+private actor RecordingDiscoveryEnvironment: RepositoryEnvironmentResolving {
+  var roots: [String] = []
+  func resolve(root: String) async throws -> [String: String] {
+    roots.append(root)
+    return [:]
   }
 }

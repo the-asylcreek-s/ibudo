@@ -36,7 +36,7 @@ func makeRuntime(
   diffSessionFactory: (any DiffRendererRuntimeSessionCreating)? = nil,
   gitStashMutationService: GitStashMutationService? = nil,
   gitRepositoryMutationService: GitRepositoryMutationService? = nil,
-  githubCommandRunner: any GitHubCommandRunning = GitHubProcessCommandRunner(),
+  githubHTTPExecutor: any GitHubHTTPExecuting = GitHubLocalHTTPExecutor(),
   githubWorkflowExecutorFactory: GitHubWorkflowExecutorFactory? = nil,
   githubWorkflowLifecycleTestSeam:
     GitHubProductionWorkflowCoordinator.LifecycleTestSeam = .init()
@@ -64,7 +64,7 @@ func makeRuntime(
     gitCommit: gitCommit,
     gitStashMutationService: gitStashMutationService,
     gitRepositoryMutationService: gitRepositoryMutationService,
-    githubCommandRunner: githubCommandRunner,
+    githubHTTPExecutor: githubHTTPExecutor,
     githubWorkflowExecutorFactory: githubWorkflowExecutorFactory,
     githubWorkflowLifecycleTestSeam: githubWorkflowLifecycleTestSeam,
     diffSessionFactory: diffSessionFactory

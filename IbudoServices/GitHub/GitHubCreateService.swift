@@ -61,7 +61,6 @@ public final class GitHubCreateService: @unchecked Sendable {
   public typealias ReadConsequence =
     @Sendable (GitHubCreateConsequenceIdentity) async throws -> Bool
 
-  private let commandRunner: GitHubCommandRunning
   private let gitRunner: GitCommandRunning
   private let operationQueue: GitOperationQueue
   private let operationCoordinator: GitHubOperationCoordinator
@@ -74,14 +73,13 @@ public final class GitHubCreateService: @unchecked Sendable {
   private let timeout: TimeInterval
 
   public init(
-    commandRunner: GitHubCommandRunning, gitRunner: GitCommandRunning,
+    executor: any GitHubHTTPExecuting, gitRunner: GitCommandRunning,
     operationQueue: GitOperationQueue, operationCoordinator: GitHubOperationCoordinator,
     observeLocal: @escaping ObserveLocal, observeHead: @escaping ObserveHead,
     readConsequence: ReadConsequence? = nil,
     refreshLocalTruth: @escaping RefreshApplied,
     refreshApplied: @escaping RefreshApplied, timeout: TimeInterval = 30
   ) {
-    self.commandRunner = commandRunner
     self.gitRunner = gitRunner
     self.operationQueue = operationQueue
     self.operationCoordinator = operationCoordinator
@@ -90,7 +88,7 @@ public final class GitHubCreateService: @unchecked Sendable {
     self.refreshApplied = refreshApplied
     self.refreshLocalTruth = refreshLocalTruth
     self.readConsequence = readConsequence
-    self.githubService = GitHubService(commandRunner: commandRunner, timeout: timeout)
+    self.githubService = GitHubService(executor: executor, timeout: timeout)
     self.timeout = timeout
   }
 
@@ -113,9 +111,11 @@ public final class GitHubCreateService: @unchecked Sendable {
     metadata: GitHubCreatePullRequestMetadata = .empty,
     operationID: String
   ) async -> GitHubCreateExecutionResult {
-    if !GitHubEnvironmentScope.contains(authorization.input.localRepositoryID.root) {
-      return await GitHubEnvironmentScope.withRoot(authorization.input.localRepositoryID.root) {
-        await self.submit(authorization, title: title, body: body, draft: draft, metadata: metadata, operationID: operationID)
+    if !GitHubEnvironmentScope.contains(authorization.input.localRepositoryID) {
+      return await GitHubEnvironmentScope.withRepository(authorization.input.localRepositoryID) {
+        await self.submit(
+          authorization, title: title, body: body, draft: draft, metadata: metadata,
+          operationID: operationID)
       }
     }
     guard
@@ -129,7 +129,7 @@ public final class GitHubCreateService: @unchecked Sendable {
           repositoryID: authorization.input.baseRepositoryID,
           baseRefName: authorization.input.baseRefName, head: durableHead),
         intendedConsequence: .create,
-        localRepositoryRoot: authorization.input.localRepositoryID.root)
+        workingRepositoryID: authorization.input.localRepositoryID)
     else { return GitHubCreateExecutionResult(failure: .staleContext) }
     guard await operationCoordinator.begin(record) == .admitted else {
       return GitHubCreateExecutionResult(failure: .operationExcluded)
@@ -166,22 +166,29 @@ public final class GitHubCreateService: @unchecked Sendable {
           failure: .unavailable(.existingPullRequest), pushSucceeded: pushed)
       }
 
-      let request = githubService.createRequest(
+      let creation = await githubService.createPullRequest(
         repository: authorization.input.baseRepositoryID,
         base: authorization.input.baseRefName,
         head: createHeadSelector(authorization), title: title, body: body, draft: draft,
-        metadata: metadata,
-        currentDirectory: authorization.input.localRepositoryID.root)
-      let commandResult = await commandRunner.run(request)
-      guard commandResult.didStart, commandResult.startFailure == nil else {
+        metadata: metadata)
+      guard creation.response.didDispatch else {
         try await operationCoordinator.completeActive(record, outcome: .notApplied)
         if pushed { await refreshLocalTruth(authorization) }
         return GitHubCreateExecutionResult(
           failure: .createNotStarted, pushSucceeded: pushed)
       }
-      let rejection = createRejection(commandResult)
+      let rejection =
+        creation.created && !creation.metadataComplete
+        ? "The pull request was created, but some metadata could not be applied."
+        : (creation.response.succeeded ? nil : "GitHub could not confirm pull request creation.")
       let outcome: GitHubMutationOutcome
-      do { outcome = try await consequenceExists(authorization) ? .applied : .notApplied } catch {
+      do {
+        if creation.created {
+          outcome = .applied
+        } else {
+          outcome = try await consequenceExists(authorization) ? .applied : .notApplied
+        }
+      } catch {
         outcome = .unresolved
       }
       if outcome == .unresolved {
@@ -254,7 +261,7 @@ public final class GitHubCreateService: @unchecked Sendable {
     guard let localFullRef = input.localFullRef else { return false }
     let request = GitOperationRequest(
       operationID: GitOperationID("github-create-push-\(operationID)"), family: .remote,
-      repoRoot: input.localRepositoryID.root,
+      repoRoot: input.localRepositoryID.root, repositoryID: input.localRepositoryID,
       requestID: GitRequestID("github-create-push-\(operationID)"))
     let completion = try await operationQueue.enqueue(request) { [gitRunner, timeout] context in
       let fresh = try await self.observeLocal()
@@ -268,7 +275,7 @@ public final class GitHubCreateService: @unchecked Sendable {
       }
       let result = await gitRunner.run(
         GitCommandRequest(
-          repoRoot: context.request.repoRoot,
+          repoRoot: context.request.repoRoot, repositoryID: input.localRepositoryID,
           arguments: ["push", remoteName, "\(localFullRef):\(input.headFullRef)"],
           timeout: timeout, requestID: GitRequestID("github-create-push-\(operationID)")))
       guard result.didStart, result.succeeded else { throw GitHubCreateQueueError.pushFailed }
@@ -348,14 +355,6 @@ public final class GitHubCreateService: @unchecked Sendable {
     return "\(authorization.liveHead.ownerLogin):\(ref)"
   }
 
-  private func createRejection(_ result: GitHubCommandResult) -> String? {
-    guard result.exitCode != 0, !result.stderrTruncated,
-      let raw = String(data: result.stderr, encoding: .utf8)
-    else { return nil }
-    let message = raw.split(whereSeparator: \Character.isWhitespace).joined(separator: " ")
-    guard !message.isEmpty else { return nil }
-    return String(message.prefix(512))
-  }
 }
 
 public enum GitHubCreatePolicyDecisionWithAuthorization: Equatable, Sendable {

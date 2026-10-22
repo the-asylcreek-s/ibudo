@@ -29,12 +29,11 @@ struct GitHubMergePullRequestSwiftPMTestsAdditional {
       fixture: fixture, binding: binding,
       postDetail: .detail(try fixture.detail(checkStatus: .pending)),
       authorities: [authority, postAuthority]
-    ).runner.requests.first
-    #expect(
-      request?.arguments == [
-        "pr", "merge", "7", "--repo", "acme/widgets", "--match-head-commit",
-        fixture.headOID.rawValue,
-      ])
+    ).runner.requests.last
+    let payload = try #require(JSONSerialization.jsonObject(with: request!.body!) as? [String: Any])
+    #expect((payload["query"] as? String)?.contains("enablePullRequestAutoMerge") == true)
+    let variables = try #require(payload["variables"] as? [String: [String: String]])
+    #expect(variables["input"]?["expectedHeadOid"] == fixture.headOID.rawValue)
   }
 
   @Test(arguments: ["method", "status", "capability"])
@@ -59,7 +58,7 @@ struct GitHubMergePullRequestSwiftPMTestsAdditional {
     let binding = try fixture.queueBinding(authority: captured)
     let runner = RecordingGitHubRunner([])
     let service = GitHubPullRequestMutationService(
-      runner: runner, coordinator: try await coordinator(),
+      executor: runner, coordinator: try await coordinator(),
       readPresentation: { _ in binding.presentation },
       readDetail: { _ in try fixture.detail(checkStatus: .pending) },
       readAuthority: { _ in live })
@@ -152,7 +151,8 @@ struct GitHubMergePullRequestSwiftPMTestsAdditional {
       try fixture.detail(), try fixture.detail(state: .merged),
     ])
     let service = GitHubPullRequestMutationService(
-      runner: RecordingGitHubRunner([.success()]), coordinator: coordinator,
+      executor: RecordingGitHubRunner([.success(#"{"node_id":"PR_node"}"#), .success()]),
+      coordinator: coordinator,
       readPresentation: { _ in binding.presentation },
       readDetail: { try await details.next($0) },
       readAuthority: { _ in binding.authorization.authority },
@@ -213,9 +213,9 @@ struct GitHubMergePullRequestSwiftPMTestsAdditional {
       .detail(try fixture.detail(checkStatus: .pending)),
     ])
     let authorities = GitHubAuthorityOutcomeSequence([.authority(authority), .unavailable])
-    let runner = RecordingGitHubRunner([.success()])
+    let runner = RecordingGitHubRunner([.success(#"{"node_id":"PR_node"}"#), .success()])
     let service = GitHubPullRequestMutationService(
-      runner: runner, coordinator: try await coordinator(),
+      executor: runner, coordinator: try await coordinator(),
       readPresentation: { _ in presentation }, readDetail: { try await details.next($0) },
       readAuthority: { try await authorities.next($0) },
       runCleanup: { await cleanup.run($0) })
@@ -245,7 +245,8 @@ struct GitHubMergePullRequestSwiftPMTestsAdditional {
       deleteUnresolved: { _ in })
     try await coordinator.restoreUnresolved()
     let service = GitHubPullRequestMutationService(
-      runner: RecordingGitHubRunner([.success()]), coordinator: coordinator,
+      executor: RecordingGitHubRunner([.success(#"{"node_id":"PR_node"}"#), .success()]),
+      coordinator: coordinator,
       readPresentation: { _ in binding.presentation },
       readDetail: { try await details.next($0) },
       readAuthority: { try await authorities.next($0) })
@@ -272,7 +273,7 @@ struct GitHubMergePullRequestSwiftPMTestsAdditional {
       .detail(try! fixture.detail(checkStatus: initialCheckStatus)), postDetail,
     ])
     let authoritySequence = GitHubAuthorityOutcomeSequence(authorities.map { .authority($0) })
-    let runner = RecordingGitHubRunner([.success()])
+    let runner = RecordingGitHubRunner([.success(#"{"node_id":"PR_node"}"#), .success()])
     let runCleanup: GitHubPullRequestMutationService.RunCleanup?
     if let cleanup {
       runCleanup = { record in await cleanup.run(record) }
@@ -280,7 +281,7 @@ struct GitHubMergePullRequestSwiftPMTestsAdditional {
       runCleanup = nil
     }
     let service = GitHubPullRequestMutationService(
-      runner: runner, coordinator: try! await coordinator(),
+      executor: runner, coordinator: try! await coordinator(),
       readPresentation: { _ in binding.presentation },
       readDetail: { try await details.next($0) },
       readAuthority: { try await authoritySequence.next($0) },

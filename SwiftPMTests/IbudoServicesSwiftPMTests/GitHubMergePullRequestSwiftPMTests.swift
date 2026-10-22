@@ -16,19 +16,18 @@ struct GitHubMergePullRequestSwiftPMTests {
     #expect(await authority.consume(token, matching: .merge(binding)) == .replayed)
   }
 
-  @Test
-  func ordinaryRequestUsesExactlyOneStrategyAndMatchHeadWithoutAdmin() throws {
+  @Test func ordinaryMutationBindsExpectedHeadAndMethod() async throws {
     let fixture = try GitHubMutationFixture()
-    let service = GitHubService(commandRunner: RecordingGitHubRunner([]))
-    let request = service.mergeRequest(
-      repository: fixture.repository, number: 7, headObjectID: fixture.headOID,
-      authorization: .ordinary(.squash), currentDirectory: "/repo")
-
-    #expect(request.arguments == [
-      "pr", "merge", "7", "--repo", "acme/widgets",
-      "--match-head-commit", fixture.headOID.rawValue, "--squash",
-    ])
-    #expect(!request.arguments.contains("--admin"))
+    let executor = RecordingGitHubRunner([.success(#"{"node_id":"PR_node"}"#), .success()])
+    _ = await GitHubService(executor: executor).mergePullRequest(
+      try fixture.summary().id,
+      headObjectID: fixture.headOID, authorization: .ordinary(.squash))
+    let request = try #require(await executor.requests.last)
+    let payload = try #require(JSONSerialization.jsonObject(with: request.body!) as? [String: Any])
+    #expect((payload["query"] as? String)?.contains("mergePullRequest") == true)
+    let variables = try #require(payload["variables"] as? [String: [String: String]])
+    #expect(variables["input"]?["expectedHeadOid"] == fixture.headOID.rawValue)
+    #expect(variables["input"]?["mergeMethod"] == "SQUASH")
   }
 
   @Test(arguments: [
@@ -40,37 +39,42 @@ struct GitHubMergePullRequestSwiftPMTests {
     let fixture = try GitHubMutationFixture()
     let detail = try fixture.detail(checkStatus: status)
     let authority = try fixture.ordinaryAuthority()
-    #expect(GitHubPullRequestMergePolicy.authorize(
-      detail: detail, authority: authority, selectedMethod: .squash,
-      consequence: .immediate) == nil)
+    #expect(
+      GitHubPullRequestMergePolicy.authorize(
+        detail: detail, authority: authority, selectedMethod: .squash,
+        consequence: .immediate) == nil)
   }
 
   @Test
   func ordinaryImmediatePolicyRequiresOpenNondraftMergeableCleanTruth() throws {
     let fixture = try GitHubMutationFixture()
     let authority = try fixture.ordinaryAuthority()
-    #expect(GitHubPullRequestMergePolicy.authorize(
-      detail: try fixture.detail(), authority: authority, selectedMethod: .squash,
-      consequence: .immediate) != nil)
-    #expect(GitHubPullRequestMergePolicy.authorize(
-      detail: try fixture.detail(mergeState: .behind), authority: authority,
-      selectedMethod: .squash, consequence: .immediate) == nil)
-    #expect(GitHubPullRequestMergePolicy.authorize(
-      detail: try fixture.detail(mergeability: .conflicting), authority: authority,
-      selectedMethod: .squash, consequence: .immediate) == nil)
-    #expect(GitHubPullRequestMergePolicy.authorize(
-      detail: try fixture.detail(draft: true), authority: authority,
-      selectedMethod: .squash, consequence: .immediate) == nil)
+    #expect(
+      GitHubPullRequestMergePolicy.authorize(
+        detail: try fixture.detail(), authority: authority, selectedMethod: .squash,
+        consequence: .immediate) != nil)
+    #expect(
+      GitHubPullRequestMergePolicy.authorize(
+        detail: try fixture.detail(mergeState: .behind), authority: authority,
+        selectedMethod: .squash, consequence: .immediate) == nil)
+    #expect(
+      GitHubPullRequestMergePolicy.authorize(
+        detail: try fixture.detail(mergeability: .conflicting), authority: authority,
+        selectedMethod: .squash, consequence: .immediate) == nil)
+    #expect(
+      GitHubPullRequestMergePolicy.authorize(
+        detail: try fixture.detail(draft: true), authority: authority,
+        selectedMethod: .squash, consequence: .immediate) == nil)
   }
 
   @Test(arguments: [
-    GitHubCommandResult.success(),
+    GitHubHTTPResult.success(),
     .failure(exitCode: 1),
     .failure(exitCode: 1, timedOut: true),
     .failure(exitCode: 1, cancelled: true),
     .failure(exitCode: -1),
   ])
-  func everyStartedMergeResultUsesMergedReadback(_ commandResult: GitHubCommandResult)
+  func everyStartedMergeResultUsesMergedReadback(_ commandResult: GitHubHTTPResult)
     async throws
   {
     let fixture = try GitHubMutationFixture()
@@ -78,12 +82,12 @@ struct GitHubMergePullRequestSwiftPMTests {
     let open = try fixture.detail(checkStatus: .noChecks)
     let merged = try fixture.detail(state: .merged, checkStatus: .noChecks)
     let details = GitHubDetailSequence([open, merged])
-    let runner = RecordingGitHubRunner([commandResult])
+    let runner = RecordingGitHubRunner([.success(#"{"node_id":"PR_node"}"#), commandResult])
     let coordinator = GitHubOperationCoordinator(
       loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
     try await coordinator.restoreUnresolved()
     let service = GitHubPullRequestMutationService(
-      runner: runner, coordinator: coordinator,
+      executor: runner, coordinator: coordinator,
       readPresentation: { _ in binding.presentation },
       readDetail: { try await details.next($0) },
       readAuthority: { _ in binding.authorization.authority })

@@ -230,6 +230,114 @@ import Testing
     }
   }
 
+  @Test func githubContextCannotRenewOnReplacementChannel() async throws {
+    let fixture = TransportFixture()
+    let profile = try SSHProfileEditableDraft(displayName: "test", address: "test.invalid")
+      .makeProfile(createdAt: .distantPast, updatedAt: .distantPast)
+    let identity = try SSHPaneLaunchIdentity(profile: profile)
+    let store = SSHRemoteCapabilityStore(
+      paneContentID: fixture.paneContentID, generation: fixture.generation, launchIdentity: identity,
+      primary: fixture.transport(.primary, io: ScriptedTransportIO(role: .primary, pid: 1101,
+        automaticHandshakeDigest: fixture.digest)),
+      filesystem: fixture.transport(.filesystem, io: ScriptedTransportIO(role: .filesystem, pid: 1102,
+        automaticHandshakeDigest: fixture.digest)), sessionIdentifier: { "git-session" })
+    try await store.start()
+    let target = TerminalContextTarget(locality: .remote, paneContentID: fixture.paneContentID,
+      cwdSource: .sshRemote, path: "/project", remoteConnectionGeneration: fixture.generation,
+      remoteCapabilitySessionID: "git-session", remoteSession: nil, remoteTool: nil,
+      registrationGeneration: nil, localToolInstanceID: nil)
+    let receipt = try #require(GitRemoteExecutionReceipt(endpoint: .ssh(identity), terminalTarget: target,
+      repositoryRoot: "/project"))
+    let io = GitWireIO(mode: .githubEcho)
+    let replacement = GitWireIO(mode: .githubEcho)
+    let first = SSHRemoteGitTransport(paneContentID: fixture.paneContentID, generation: fixture.generation,
+      platform: .linuxAMD64, buildDigest: fixture.digest, io: io)
+    let second = SSHRemoteGitTransport(paneContentID: fixture.paneContentID, generation: fixture.generation,
+      platform: .linuxAMD64, buildDigest: fixture.digest, io: replacement)
+    let starts = StartCounter()
+    await store.installGitFactory {
+      starts.record()
+      let value = starts.count == 1 ? first : second
+      try await value.start()
+      return value
+    }
+    var discovery = GitRemoteRequest(method: .discover)
+    discovery.cwd = "/project"
+    let discovered = try await store.performGit(discovery, receipt: receipt, input: Data(), onStart: {})
+    let binding = try #require(discovered.result.repositories?.first)
+    var begin = GitHubRemoteRequest(method: .begin)
+    begin.repository = binding.token
+    begin.root = binding.root
+    let context = try await store.performGitHub(begin, receipt: receipt, input: Data())
+    #expect(context.result.context == "opaque")
+    await first.end()
+    var http = GitHubRemoteRequest(method: .http)
+    http.repository = binding.token
+    http.root = binding.root
+    http.context = context.result.context
+    await #expect(throws: GitRemoteTransportError.staleContext) {
+      try await store.performGitHub(http, receipt: receipt, input: Data())
+    }
+    #expect(await replacement.requestCount == 0)
+    await store.end()
+  }
+
+  @Test func githubStreamsBoundedBodiesWithoutGitStartEvents() async throws {
+    let io = GitWireIO(mode: .githubEcho)
+    let transport = makeTransport(io)
+    try await transport.start()
+    #expect(await transport.supportsGitHub)
+    let body = Data(repeating: 42, count: 100_000)
+    var request = GitHubRemoteRequest(method: .http)
+    request.inputBytes = body.count
+    request.responseLimit = body.count
+    let response = try await transport.performGitHub(request, input: body)
+    #expect(response.body == body)
+    #expect(response.result.statusCode == 200)
+    #expect(response.result.outcome == "responseReceived")
+    await transport.end()
+  }
+
+  @Test func githubOversizedResponseClosesWithoutReplay() async throws {
+    let io = GitWireIO(mode: .githubEcho)
+    let transport = makeTransport(io)
+    try await transport.start()
+    var request = GitHubRemoteRequest(method: .http)
+    request.inputBytes = 4
+    request.responseLimit = 3
+    do {
+      _ = try await transport.performGitHub(request, input: Data([1, 2, 3, 4]))
+      Issue.record("Oversized response accepted")
+    } catch GitRemoteTransportError.interrupted(_, let dispatched) { #expect(dispatched) }
+    #expect(await io.requestCount == 1)
+    #expect(await transport.isClosed)
+  }
+
+  @Test func githubMissingCapabilityRefusesBeforeDispatch() async throws {
+    let io = GitWireIO(mode: .echo)
+    let transport = makeTransport(io)
+    try await transport.start()
+    await #expect(throws: GitRemoteTransportError.unavailable) {
+      try await transport.performGitHub(GitHubRemoteRequest(method: .begin), input: Data())
+    }
+    #expect(await io.requestCount == 0)
+    await transport.end()
+  }
+
+  @Test func githubLostResponseIsUncertainEvenWithoutStart() async throws {
+    let io = GitWireIO(mode: .githubDisconnect)
+    let transport = makeTransport(io)
+    try await transport.start()
+    do {
+      _ = try await transport.performGitHub(GitHubRemoteRequest(method: .http), input: Data())
+      Issue.record("Lost response accepted")
+    } catch GitRemoteTransportError.interrupted(let started, let dispatched) {
+      #expect(!started)
+      #expect(dispatched)
+    }
+    #expect(await io.requestCount == 1)
+  }
+
   private func makeTransport(
     _ io: GitWireIO, generation: SSHCapabilityConnectionGeneration = .init()
   ) -> SSHRemoteGitTransport {
@@ -247,7 +355,7 @@ private final class StartCounter: @unchecked Sendable {
 }
 
 private actor GitWireIO: SSHRemoteHelperStreamingHandle {
-  enum Mode: Sendable { case echo, disconnectBeforeStart, disconnectAfterStart, protocolFailure, watchdog, waitForCancellation }
+  enum Mode: Sendable { case githubEcho, githubDisconnect, echo, disconnectBeforeStart, disconnectAfterStart, protocolFailure, watchdog, waitForCancellation }
   nonisolated let role = SSHCapabilityProcessRole.git
   nonisolated let processID: Int32 = 903
   nonisolated let processGroupID: Int32 = 903
@@ -259,6 +367,7 @@ private actor GitWireIO: SSHRemoteHelperStreamingHandle {
   private var request: RemoteCapabilityFrame?
   private var input = Data()
   private var expectedInput = 0
+  private var githubRequest = false
   private(set) var maximumFrameSize = 0
   private(set) var requestCount = 0
   private(set) var discoveryPaths: [String] = []
@@ -268,16 +377,18 @@ private actor GitWireIO: SSHRemoteHelperStreamingHandle {
   func write(_ data: Data) async throws {
     maximumFrameSize = max(maximumFrameSize, data.count)
     if let hello = try? JSONDecoder().decode(RemoteCapabilityClientHello.self, from: data) {
+      let capabilities: [SSHRemoteHelperCapability] = mode == .githubEcho || mode == .githubDisconnect
+        ? [.gitTransport, .githubHTTP] : [.gitTransport]
       let empty = RemoteCapabilityServerHello(
-        helperName: "ibudo-remote", helperVersion: "0.2.0", negotiatedProtocolVersion: 1,
+        helperName: "ibudo-remote", helperVersion: "0.3.0", negotiatedProtocolVersion: 1,
         platform: .linuxAMD64, buildDigest: String(repeating: "a", count: 64),
-        supportedCapabilities: [.gitTransport], challengeResponse: Data())
+        supportedCapabilities: capabilities, challengeResponse: Data())
       let mac = Data(HMAC<SHA256>.authenticationCode(
         for: empty.canonicalTranscript(clientHello: hello), using: SymmetricKey(data: hello.sessionSecret)))
       let response = RemoteCapabilityServerHello(
         helperName: empty.helperName, helperVersion: empty.helperVersion,
         negotiatedProtocolVersion: 1, platform: empty.platform, buildDigest: empty.buildDigest,
-        supportedCapabilities: [.gitTransport], challengeResponse: mac)
+        supportedCapabilities: capabilities, challengeResponse: mac)
       enqueue(try JSONEncoder().encode(response) + Data([0x0A]))
       return
     }
@@ -285,6 +396,18 @@ private actor GitWireIO: SSHRemoteHelperStreamingHandle {
     if frame.messageKind == .request {
       requestCount += 1
       request = frame
+      githubRequest = false
+      if let decoded = try? JSONDecoder().decode(GitHubRemoteRequest.self, from: frame.payload) {
+        githubRequest = true
+        if decoded.method == .begin {
+          try emit(.response, sequence: 1, payload: Data(#"{"context":"opaque"}"#.utf8))
+          return
+        }
+        expectedInput = decoded.inputBytes ?? 0
+        if mode == .githubDisconnect { finish(); return }
+        if expectedInput == 0 { try complete() }
+        return
+      }
       let decoded = try JSONDecoder().decode(GitRemoteRequest.self, from: frame.payload)
       expectedInput = decoded.inputBytes ?? 0
       if decoded.method == .discover {
@@ -301,7 +424,7 @@ private actor GitWireIO: SSHRemoteHelperStreamingHandle {
       }
       try emit(.event, sequence: 1, payload: JSONEncoder().encode(GitRemoteEvent(kind: "started")))
       if mode == .disconnectAfterStart { finish(); return }
-      if expectedInput == 0, mode == .echo { try complete() }
+      if expectedInput == 0, mode == .echo || mode == .githubEcho { try complete() }
     } else if frame.messageKind == .event {
       let event = try JSONDecoder().decode(GitRemoteEvent.self, from: frame.payload)
       input.append(event.data ?? Data())
@@ -312,11 +435,15 @@ private actor GitWireIO: SSHRemoteHelperStreamingHandle {
   }
 
   private func complete(cancelled: Bool = false) throws {
-    var sequence: UInt64 = 2
+    var sequence: UInt64 = githubRequest ? 1 : 2
     for offset in stride(from: 0, to: input.count, by: GitRemoteLimits.chunkBytes) {
       try emit(.event, sequence: sequence, payload: JSONEncoder().encode(GitRemoteEvent(
-        kind: "stdout", data: input.subdata(in: offset..<min(offset + GitRemoteLimits.chunkBytes, input.count)))))
+        kind: githubRequest ? "body" : "stdout", data: input.subdata(in: offset..<min(offset + GitRemoteLimits.chunkBytes, input.count)))))
       sequence += 1
+    }
+    if githubRequest {
+      try emit(.response, sequence: sequence, payload: Data(#"{"statusCode":200,"outcome":"responseReceived"}"#.utf8))
+      return
     }
     let payload = Data("{\"exitCode\":0,\"didStart\":true,\"timedOut\":false,\"cancelled\":\(cancelled),\"stdoutTruncated\":false,\"stderrTruncated\":false}".utf8)
     try emit(.response, sequence: sequence, payload: payload)
@@ -354,6 +481,10 @@ private actor GitWireIO: SSHRemoteHelperStreamingHandle {
 }
 
 extension SSHRemoteCapabilityStore {
+  fileprivate func installGitFactory(_ factory: @escaping @Sendable () async throws -> SSHRemoteGitTransport) {
+    gitFactory = factory
+  }
+
   fileprivate func installGitFixture(
     target: TerminalContextTarget,
     factory: (@Sendable () async throws -> SSHRemoteGitTransport)? = nil

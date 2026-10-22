@@ -34,6 +34,8 @@ public struct GitRemoteRequest: Codable, Sendable {
   public var cwd: String?
   public var repository: String?
   public var root: String?
+  public var githubContext: String?
+  public var githubFetchRepositories: [GitHubRepositoryID]?
   public var arguments: [String]?
   public var environment: [String: String]?
   public var inputBytes: Int?

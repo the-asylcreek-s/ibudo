@@ -14,6 +14,10 @@ struct GitHubDurableReconciliationSwiftPMTests {
     let data = try JSONEncoder().encode(record)
     #expect(try JSONDecoder().decode(GitHubDurableUnresolvedMutation.self, from: data) == record)
     var json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    json.removeValue(forKey: "workingRepositoryID")
+    let rootedLegacy = try JSONDecoder().decode(
+      GitHubDurableUnresolvedMutation.self, from: JSONSerialization.data(withJSONObject: json))
+    #expect(rootedLegacy.workingRepositoryID == GitRepositoryID(root: "/worktree-a"))
     json.removeValue(forKey: "localRepositoryRoot")
     let legacy = try JSONDecoder().decode(
       GitHubDurableUnresolvedMutation.self, from: JSONSerialization.data(withJSONObject: json))
