@@ -8,6 +8,11 @@ extension GitHubProductionWorkflowCoordinator {
   func prepareCheckout(
     _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
   ) async -> GitHubCheckoutAuthorization? {
+    if !GitHubEnvironmentScope.contains(invocation.authority.binding.localRepositoryID.root) {
+      return await GitHubEnvironmentScope.withRoot(invocation.authority.binding.localRepositoryID.root) {
+        await self.prepareCheckout(invocation)
+      }
+    }
     guard let live = checkoutContext(invocation) else { return nil }
     let checkout = GitHubCheckoutPullRequestService(
       runner: commandRunner, queue: operationQueue,
@@ -61,6 +66,11 @@ extension GitHubProductionWorkflowCoordinator {
   func prepareClose(
     _ invocation: GitHubWorkflowCoordinator.WorkflowPresentationInvocation
   ) async -> GitHubWorkflowCoordinator.WorkflowCloseAuthorization? {
+    if !GitHubEnvironmentScope.contains(invocation.authority.binding.localRepositoryID.root) {
+      return await GitHubEnvironmentScope.withRoot(invocation.authority.binding.localRepositoryID.root) {
+        await self.prepareClose(invocation)
+      }
+    }
     guard let presentation = presentationIdentity(invocation) else { return nil }
     let binding = GitHubCloseConfirmationBinding(presentation: presentation)
     let mutation = pullRequestMutationService(
@@ -178,6 +188,11 @@ extension GitHubProductionWorkflowCoordinator {
   func prepareMerge(
     _ invocation: GitHubWorkflowCoordinator.WorkflowMergePreparationInvocation
   ) async -> GitHubWorkflowCoordinator.WorkflowMergeAuthorization? {
+    if !GitHubEnvironmentScope.contains(invocation.authority.binding.localRepositoryID.root) {
+      return await GitHubEnvironmentScope.withRoot(invocation.authority.binding.localRepositoryID.root) {
+        await self.prepareMerge(invocation)
+      }
+    }
     guard let session = mergeSessions[invocation.formID],
       let summary = invocation.authority.pullRequest,
       session.presentation.pullRequestID == summary.id

@@ -253,6 +253,7 @@ private func gitHubPullRequestAccess(_ failure: GitHubFailureClass)
   -> GitPanelPullRequestAccess
 {
   switch failure {
+  case .environmentUnavailable: .environmentUnavailable
   case .executableMissing: .executableMissing
   case .repositoryAmbiguous: .repositoryAmbiguous
   case .authenticationRequired: .authenticationRequired

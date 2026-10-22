@@ -638,7 +638,8 @@ final class GitHubDurableTerminationHookProbe: GitHubWorkflowExecutorTestDouble 
     guard let operationCoordinator, let pullRequestID,
       let record = try? GitHubDurableUnresolvedMutation(
         operationID: invocation.operationID, kind: .close,
-        target: .pullRequest(pullRequestID), intendedConsequence: .close),
+        target: .pullRequest(pullRequestID), intendedConsequence: .close,
+        localRepositoryRoot: invocation.authority.binding.localRepositoryID.root),
       await operationCoordinator.begin(record) == .admitted
     else {
       return GitHubWorkflowCoordinator.WorkflowMutationResult(

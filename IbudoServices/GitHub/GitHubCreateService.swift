@@ -113,6 +113,11 @@ public final class GitHubCreateService: @unchecked Sendable {
     metadata: GitHubCreatePullRequestMetadata = .empty,
     operationID: String
   ) async -> GitHubCreateExecutionResult {
+    if !GitHubEnvironmentScope.contains(authorization.input.localRepositoryID.root) {
+      return await GitHubEnvironmentScope.withRoot(authorization.input.localRepositoryID.root) {
+        await self.submit(authorization, title: title, body: body, draft: draft, metadata: metadata, operationID: operationID)
+      }
+    }
     guard
       let durableHead = try? GitHubHeadRefIdentity(
         repositoryID: authorization.input.headRepositoryID,
@@ -123,7 +128,8 @@ public final class GitHubCreateService: @unchecked Sendable {
         target: .create(
           repositoryID: authorization.input.baseRepositoryID,
           baseRefName: authorization.input.baseRefName, head: durableHead),
-        intendedConsequence: .create)
+        intendedConsequence: .create,
+        localRepositoryRoot: authorization.input.localRepositoryID.root)
     else { return GitHubCreateExecutionResult(failure: .staleContext) }
     guard await operationCoordinator.begin(record) == .admitted else {
       return GitHubCreateExecutionResult(failure: .operationExcluded)

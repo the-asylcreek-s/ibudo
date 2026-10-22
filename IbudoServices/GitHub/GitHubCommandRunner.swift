@@ -1,4 +1,5 @@
 import Foundation
+import IbudoCore
 
 public struct GitHubCommandRequest: Sendable, Equatable {
   public let currentDirectory: String
@@ -27,6 +28,7 @@ public struct GitHubCommandRequest: Sendable, Equatable {
 public enum GitHubCommandStartFailure: Sendable, Equatable {
   case executableMissing
   case launchFailed
+  case environmentUnavailable
 }
 
 public struct GitHubCommandResult: Sendable, Equatable {
@@ -75,34 +77,50 @@ public protocol GitHubCommandRunning: Sendable {
 
 public final class GitHubProcessCommandRunner: GitHubCommandRunning, @unchecked Sendable {
   private let processExecutor: GitProcessExecuting
-  private let executableURL: URL
+  private let executableURL: URL?
+  private let environmentResolver: any RepositoryEnvironmentResolving
 
   public init(
     processExecutor: GitProcessExecuting = GitFoundationProcessExecutor(),
-    executableURL: URL? = nil
+    executableURL: URL? = nil,
+    environmentResolver: any RepositoryEnvironmentResolving = RepositoryEnvironmentResolver()
   ) {
     self.processExecutor = processExecutor
-    self.executableURL = executableURL ?? Self.findExecutable(
-      searchPath: ProcessInfo.processInfo.environment["PATH"] ?? "",
-      homeDirectoryURL: FileManager.default.homeDirectoryForCurrentUser)
-  }
-
-  public init(
-    processExecutor: GitProcessExecuting, executableSearchPath: String,
-    homeDirectoryURL: URL
-  ) {
-    self.processExecutor = processExecutor
-    executableURL = Self.findExecutable(
-      searchPath: executableSearchPath, homeDirectoryURL: homeDirectoryURL)
+    self.executableURL = executableURL
+    self.environmentResolver = environmentResolver
   }
 
   public func run(_ request: GitHubCommandRequest) async -> GitHubCommandResult {
+    let root = GitHubEnvironmentScope.current?.root ?? request.currentDirectory
+    guard root.hasPrefix("/"), root != "/" else {
+      return Self.environmentFailure()
+    }
+    if !GitHubEnvironmentScope.contains(root) {
+      return await GitHubEnvironmentScope.withRoot(root) { await self.run(request) }
+    }
+    guard request.currentDirectory == "/"
+      || GitRepositoryPath.canonicalRoot(request.currentDirectory) == root
+    else { return Self.environmentFailure() }
+    let resolved: [String: String]
+    do {
+      guard let snapshot = GitHubEnvironmentScope.current else { return Self.environmentFailure() }
+      resolved = try await snapshot.environment(using: environmentResolver)
+    } catch {
+      return Self.environmentFailure(cancelled: Task.isCancelled)
+    }
+    guard let executableURL = executableURL ?? Self.findExecutable(
+      searchPath: resolved["PATH"] ?? "", root: root)
+    else {
+      return GitHubCommandResult(
+        stdout: Data(), stderr: Data(), exitCode: 127, didStart: false,
+        startFailure: .executableMissing)
+    }
     let invocation = GitProcessInvocation(
       executableURL: executableURL,
       executableDisplayName: "gh",
       arguments: request.arguments,
-      environment: Self.environment(overrides: request.environmentOverrides),
-      currentDirectoryURL: URL(fileURLWithPath: request.currentDirectory, isDirectory: true),
+      environment: Self.environment(base: resolved, overrides: request.environmentOverrides),
+      currentDirectoryURL: URL(fileURLWithPath: root, isDirectory: true),
       standardInput: request.standardInput.map(GitProcessStandardInput.data) ?? .closed,
       timeout: request.timeout,
       stdoutLimit: request.stdoutLimit,
@@ -118,8 +136,10 @@ public final class GitHubProcessCommandRunner: GitHubCommandRunning, @unchecked 
       startFailure: result.didStart ? nil : Self.startFailure(executableURL: executableURL))
   }
 
-  private static func environment(overrides: [String: String]) -> [String: String] {
-    var environment = ProcessInfo.processInfo.environment
+  private static func environment(
+    base: [String: String], overrides: [String: String]
+  ) -> [String: String] {
+    var environment = base
     environment.merge(overrides) { _, override in override }
     environment["GH_PROMPT_DISABLED"] = "1"
     environment["GH_PAGER"] = "cat"
@@ -127,23 +147,26 @@ public final class GitHubProcessCommandRunner: GitHubCommandRunning, @unchecked 
     environment["NO_COLOR"] = "1"
     environment["GH_NO_UPDATE_NOTIFIER"] = "1"
     environment.removeValue(forKey: "GH_REPO")
+    environment.removeValue(forKey: "GH_DEBUG")
+    environment.removeValue(forKey: "DEBUG")
     return environment
   }
 
-  private static func findExecutable(
-    searchPath: String, homeDirectoryURL: URL
-  ) -> URL {
-    var directories = searchPath.split(separator: ":").map {
-      URL(fileURLWithPath: String($0), isDirectory: true)
-    }
-    directories.append(homeDirectoryURL.appendingPathComponent(".nix-profile/bin"))
-    directories.append(URL(fileURLWithPath: "/opt/homebrew/bin", isDirectory: true))
-    directories.append(URL(fileURLWithPath: "/usr/local/bin", isDirectory: true))
-    for directory in directories {
+  private static func findExecutable(searchPath: String, root: String) -> URL? {
+    for entry in searchPath.split(separator: ":", omittingEmptySubsequences: false) {
+      let directory = entry.hasPrefix("/")
+        ? URL(fileURLWithPath: String(entry), isDirectory: true)
+        : URL(fileURLWithPath: root, isDirectory: true).appendingPathComponent(String(entry))
       let candidate = directory.appendingPathComponent("gh")
       if FileManager.default.isExecutableFile(atPath: candidate.path) { return candidate }
     }
-    return URL(fileURLWithPath: "/usr/local/bin/gh")
+    return nil
+  }
+
+  private static func environmentFailure(cancelled: Bool = false) -> GitHubCommandResult {
+    GitHubCommandResult(
+      stdout: Data(), stderr: Data(), exitCode: 1, cancelled: cancelled,
+      didStart: false, startFailure: .environmentUnavailable)
   }
 
   private static func startFailure(executableURL: URL) -> GitHubCommandStartFailure {

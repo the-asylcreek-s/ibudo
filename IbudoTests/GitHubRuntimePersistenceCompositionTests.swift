@@ -8,6 +8,26 @@ import XCTest
 
 @MainActor
 final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
+  func testLegacyRootlessReconciliationDoesNotGuessAnEnvironment() async throws {
+    let repository = try GitHubRepositoryID(host: "github.com", nameWithOwner: "base/repo")
+    let record = try GitHubDurableUnresolvedMutation(
+      operationID: "legacy", kind: .close,
+      target: .pullRequest(GitHubPullRequestID(repositoryID: repository, number: 7)),
+      intendedConsequence: .close)
+    let state = GitHubStartupCallRecorder(record: record)
+    let assembly = GitHubRuntimePersistenceComposition.makeAssembly(
+      persistence(calls: state, ttl: 120), readers: readers(calls: state))
+    await state.waitUntilLoadStarts()
+    await state.resumeLoad()
+    try await assembly.restoration.value
+    let outcome = await assembly.reconcileUnresolved(record)
+    XCTAssertNil(outcome)
+    let reads = await state.githubReads
+    XCTAssertEqual(reads, 0)
+    let disposition = await assembly.operationCoordinator.syncDisposition(for: repository)
+    XCTAssertEqual(disposition, .reconcile(record))
+  }
+
   func testTerminationBlockedMissingOutcomeRecordsUnresolvedActivity() throws {
     let mapped = GitHubProductionWorkflowCoordinator.createDispatchResult(
       outcome: nil, failure: .persistenceFailed, terminationBlocked: true,
@@ -338,7 +358,7 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
         head: GitHubHeadRefIdentity(
           repositoryID: fork, fullRef: "refs/heads/feature",
           objectID: GitObjectID(String(repeating: "a", count: 40)))),
-      intendedConsequence: .merge(.deferred(method: .squash)))
+      intendedConsequence: .merge(.deferred(method: .squash)), localRepositoryRoot: "/repo")
   }
 
   private func cleanupPersistence(_ state: GitHubProductionCleanupPersistence)

@@ -510,6 +510,7 @@ public struct GitHubPullRequestListQuery: Codable, Equatable, Hashable, Sendable
 }
 
 public enum GitHubFailureClass: String, Codable, CaseIterable, Sendable {
+  case environmentUnavailable = "environment_unavailable"
   case executableMissing = "executable_missing"
   case repositoryUnresolved = "repository_unresolved"
   case repositoryAmbiguous = "repository_ambiguous"

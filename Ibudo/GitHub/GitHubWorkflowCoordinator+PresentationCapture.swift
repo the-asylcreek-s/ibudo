@@ -17,14 +17,19 @@ extension GitHubWorkflowCoordinator {
       workingTreeDirty: target.workingTreeDirty,
       publishedUpstream: target.publishedUpstream,
       createPresentationOptions: createPresentationOptions[target.localRepositoryID] ?? [:],
-      mergeAuthority: pullRequest.flatMap { mergeAuthorities[$0.id] },
+      mergeAuthority: pullRequest.flatMap { mergeAuthorities[target.localRepositoryID]?[$0.id] },
       checks: pullRequest.flatMap { repository.checks[$0.id]?.value })
   }
 
   func capturePresentationState(
     targetID: String, target: Target, repository: GitHubResolvedRepository
   ) async {
-    mergeAuthorities = mergeAuthorities.filter { $0.key.repositoryID != repository.id }
+    if !GitHubEnvironmentScope.contains(target.localRepositoryID.root) {
+      return await GitHubEnvironmentScope.withRoot(target.localRepositoryID.root) {
+        await self.capturePresentationState(targetID: targetID, target: target, repository: repository)
+      }
+    }
+    mergeAuthorities[target.localRepositoryID] = [:]
     let model = await repositoryStore.model(for: target.localRepositoryID)
     if let model {
       let summaries =
@@ -34,7 +39,7 @@ extension GitHubWorkflowCoordinator {
         if let authority = try? await trackedRead({
           try await self.resolveMergeAuthority(repository, summary.id.number)
         }), authority.baseRefName == summary.baseRefName {
-          mergeAuthorities[summary.id] = authority
+          mergeAuthorities[target.localRepositoryID, default: [:]][summary.id] = authority
         }
       }
     }
@@ -45,6 +50,11 @@ extension GitHubWorkflowCoordinator {
   func captureCreatePresentationState(
     targetID: String, target: Target, repositoryID: GitHubRepositoryID
   ) async {
+    if !GitHubEnvironmentScope.contains(target.localRepositoryID.root) {
+      return await GitHubEnvironmentScope.withRoot(target.localRepositoryID.root) {
+        await self.captureCreatePresentationState(targetID: targetID, target: target, repositoryID: repositoryID)
+      }
+    }
     guard isCurrentRepositoryTarget(targetID, target: target),
       let model = await repositoryStore.model(for: target.localRepositoryID),
       let fullRef = target.localFullRef,

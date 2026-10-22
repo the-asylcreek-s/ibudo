@@ -45,6 +45,7 @@ public struct GitHubCreateMetadataService: Sendable {
 
   private func validate(_ result: GitHubCommandResult) throws {
     guard result.didStart else {
+      if result.startFailure == .environmentUnavailable { throw GitHubServiceError.environmentUnavailable }
       if result.startFailure == .executableMissing { throw GitHubServiceError.executableMissing }
       throw GitHubServiceError.commandFailed
     }

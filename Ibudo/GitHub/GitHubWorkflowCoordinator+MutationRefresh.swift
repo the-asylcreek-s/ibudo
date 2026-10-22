@@ -94,6 +94,11 @@ extension GitHubWorkflowCoordinator {
   func refreshCurrentAfterLocalMutation(workspaceTabID: WorkspaceTabID) async {
     guard let context = focusedRepoStore.model(for: workspaceTabID)?.state.resolvedContext
     else { return }
+    if !GitHubEnvironmentScope.contains(context.repositoryID.root) {
+      return await GitHubEnvironmentScope.withRoot(context.repositoryID.root) {
+        await self.refreshCurrentAfterLocalMutation(workspaceTabID: workspaceTabID)
+      }
+    }
     let targetID = captureLocalContext(context)
     guard await waitUntilTargetReady(targetID), let target = targets[targetID],
       let binding = target.binding

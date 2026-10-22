@@ -5,6 +5,7 @@ public enum GitPanelPullRequestAccess: Equatable, Sendable {
   case notLoaded
   case loading
   case ready
+  case environmentUnavailable
   case executableMissing
   case repositoryUnresolved
   case repositoryAmbiguous
@@ -374,7 +375,8 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
     case .notLoaded: "Sync to load pull requests."
     case .loading: "Loading pull requests…"
     case .ready: nil
-    case .executableMissing: "GitHub CLI is not installed."
+    case .environmentUnavailable: "Repository environment could not be loaded. Sync to retry."
+    case .executableMissing: "GitHub CLI was not found in the repository environment."
     case .repositoryUnresolved: "GitHub repository could not be resolved."
     case .repositoryAmbiguous: "Choose a default repository with gh repo set-default."
     case .authenticationRequired: "GitHub authentication is required."

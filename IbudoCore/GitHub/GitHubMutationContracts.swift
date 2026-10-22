@@ -452,6 +452,7 @@ public enum GitHubDurableMergeIntent: Codable, Equatable, Hashable, Sendable {
 }
 
 public struct GitHubDurableUnresolvedMutation: Codable, Equatable, Hashable, Sendable {
+  public let localRepositoryRoot: String?
   public let operationID: String
   public let kind: GitHubOperationKind
   public let target: GitHubDurableOperationTarget
@@ -470,14 +471,14 @@ public struct GitHubDurableUnresolvedMutation: Codable, Equatable, Hashable, Sen
     try Self(
       operationID: operationID, kind: kind, target: target,
       intendedConsequence: intendedConsequence, cleanup: progress,
-      cleanupBindings: cleanupBindings)
+      cleanupBindings: cleanupBindings, localRepositoryRoot: localRepositoryRoot)
   }
 
   public init(
     operationID: String, kind: GitHubOperationKind, target: GitHubDurableOperationTarget,
     intendedConsequence: GitHubDurableIntendedConsequence,
     cleanup: GitHubMergeCleanupProgress? = nil,
-    cleanupBindings: GitHubMergeCleanupBindings? = nil
+    cleanupBindings: GitHubMergeCleanupBindings? = nil, localRepositoryRoot: String? = nil
   ) throws {
     let operationID = try GitHubContractBounds.opaqueID(
       operationID, field: "operationID", maximum: GitHubOperationOwnership.maximumIDLength)
@@ -510,6 +511,13 @@ public struct GitHubDurableUnresolvedMutation: Codable, Equatable, Hashable, Sen
     default:
       throw GitHubContractValidationError.malformed("durableUnresolvedMutation")
     }
+    if let localRepositoryRoot {
+      guard localRepositoryRoot.hasPrefix("/"),
+        GitRepositoryPath.canonicalRoot(localRepositoryRoot) != "/",
+        !localRepositoryRoot.utf8.contains(0)
+      else { throw GitHubContractValidationError.malformed("localRepositoryRoot") }
+    }
+    self.localRepositoryRoot = localRepositoryRoot.map(GitRepositoryPath.canonicalRoot)
     self.operationID = operationID
     self.kind = kind
     self.target = target
@@ -528,7 +536,8 @@ public struct GitHubDurableUnresolvedMutation: Codable, Equatable, Hashable, Sen
         GitHubDurableIntendedConsequence.self, forKey: .intendedConsequence),
       cleanup: container.decodeIfPresent(GitHubMergeCleanupProgress.self, forKey: .cleanup),
       cleanupBindings: container.decodeIfPresent(
-        GitHubMergeCleanupBindings.self, forKey: .cleanupBindings))
+        GitHubMergeCleanupBindings.self, forKey: .cleanupBindings),
+      localRepositoryRoot: container.decodeIfPresent(String.self, forKey: .localRepositoryRoot))
   }
 }
 
