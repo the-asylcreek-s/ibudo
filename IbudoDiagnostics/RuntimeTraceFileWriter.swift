@@ -53,6 +53,15 @@ public final class RuntimeTraceFileWriter: @unchecked Sendable {
     }
   }
 
+  public func flush() async {
+    await withCheckedContinuation { continuation in
+      Self.queue.async { [self] in
+        flushPendingLines()
+        continuation.resume()
+      }
+    }
+  }
+
   public func flushForTesting() {
     scheduleFlushIfNeeded()
     Self.queue.sync {}

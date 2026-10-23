@@ -395,6 +395,7 @@ struct IbudoApp: App {
             sshProfileRuntimeViewObservation.cancel()
             gitBranchInputModalCoordinator.shutdown()
             await initializedRuntime.uploadPickerCoordinator?.shutdown()
+            await diagnosticsRuntime.writer?.flush()
           }
           return shouldTerminate
         }

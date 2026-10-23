@@ -2,6 +2,21 @@ import AppKit
 import IbudoCore
 
 extension TerminalRuntimeRegistry {
+  public var needsConfirmQuit: Bool {
+    entries.values.contains { entry in
+      guard entry.isLive else { return false }
+      guard let adapter = adapter as? TerminalClosePreflightingAdapter else { return true }
+
+      // Ask the adapter directly so quitting does not record or consume pane-close approvals.
+      switch adapter.preflightClose(entry.paneContentID, reason: .userRequested) {
+      case .closed, .notRunning:
+        return false
+      case .requiresConfirmation, .failed:
+        return true
+      }
+    }
+  }
+
   public func close(
     _ paneContentID: PaneContentID,
     reason: TerminalCloseReason

@@ -5,6 +5,45 @@ import Testing
 @Suite("RuntimeTraceFileWriterSwiftPMTests")
 struct RuntimeTraceFileWriterSwiftPMTests {
   @Test
+  func asyncFlushWritesQueuedQuitTraceBeforeReturning() async throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-quit-trace-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let url = root.appendingPathComponent("runtime.trace.ndjson")
+    let writer = RuntimeTraceFileWriter(traceURL: url)
+    writer.setFlushSuspendedForTesting(true)
+    let recorder = RuntimeTraceRecorder(writer: writer)
+    let span = recorder.startSpan(name: "app.quit", category: .action)
+    span.finish(attributes: ["outcome": .string("ready_to_terminate")])
+
+    await writer.flush()
+
+    let contents = try String(contentsOf: url, encoding: .utf8)
+    #expect(contents.contains("ready_to_terminate"))
+    #expect(writer.healthSnapshot().pendingLineCount == 0)
+  }
+
+  @Test
+  func asyncFlushIncludesCompletedConcurrentEnqueues() async throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-quit-trace-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let url = root.appendingPathComponent("runtime.trace.ndjson")
+    let writer = RuntimeTraceFileWriter(traceURL: url)
+    await withTaskGroup(of: Void.self) { group in
+      for index in 0..<100 {
+        group.addTask { writer.enqueue("line-\(index)") }
+      }
+    }
+
+    await writer.flush()
+
+    let lines = try String(contentsOf: url, encoding: .utf8).split(separator: "\n").map(String.init)
+    #expect(Set(lines) == Set((0..<100).map { "line-\($0)" }))
+    #expect(writer.healthSnapshot().pendingLineCount == 0)
+  }
+
+  @Test
   func createsDirectoryAndWritesLines() throws {
     try withTempRoot { tempRoot in
       let url = tempRoot.appendingPathComponent("Logs/Ibudo/runtime.trace.ndjson")
