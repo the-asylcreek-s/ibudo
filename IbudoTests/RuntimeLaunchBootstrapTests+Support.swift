@@ -239,8 +239,9 @@ extension RuntimeLaunchBootstrapTests {
 @MainActor
 final class RecordingRuntimeMetadataTerminalAdapter: TerminalRuntimeAdapter,
   TerminalMetadataReportingAdapter, TerminalObservedFocusReportingAdapter,
-  SSHTerminalRuntimeAdapter, TerminalKeyInputDeliveringAdapter
+  SSHTerminalRuntimeAdapter, TerminalKeyInputDeliveringAdapter, TerminalClosePreflightingAdapter
 {
+  var requiresCloseConfirmation = false
   var metadataHandler: TerminalMetadataHandler?
   var observedFocusHandler: TerminalObservedFocusHandler?
   var metadataSignalsDuringPrepare: [TerminalMetadataSignal] = []
@@ -299,6 +300,16 @@ final class RecordingRuntimeMetadataTerminalAdapter: TerminalRuntimeAdapter,
   ) -> TerminalClosePolicyResult {
     handles.remove(paneContentID)
     return .closed(paneContentID)
+  }
+
+  func preflightClose(
+    _ paneContentID: PaneContentID, reason: TerminalCloseReason
+  ) -> TerminalClosePolicyResult {
+    requiresCloseConfirmation
+      ? .requiresConfirmation(ActionConfirmationPrompt(
+        id: "terminal-close-\(paneContentID.rawValue)", title: "Close Terminal?",
+        message: "Still running", destructive: true))
+      : .closed(paneContentID)
   }
 
   func destroy(_ paneContentID: PaneContentID) {

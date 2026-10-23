@@ -539,6 +539,7 @@ targets:
           - NativeShortcutBridgeTests.swift
           - PaneRuntime/WorkspaceTabActionContextTests.swift
           - RuntimeLaunchBootstrapTests.swift
+          - ApplicationQuitConfirmationTests.swift
           - RuntimeLaunchBootstrapBrowserTests.swift
           - RuntimeLaunchBootstrapBrowserTests+Actions.swift
           - RuntimeLaunchBootstrapBrowserTests+ExternalHandoff.swift
@@ -823,6 +824,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapBrowserTests+Renderer.swift
       - IbudoTests/RuntimeLaunchBootstrapBrowserTests+Tracing.swift
       - IbudoTests/RuntimeLaunchBootstrapTests.swift
+      - IbudoTests/ApplicationQuitConfirmationTests.swift
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests+ActionsAndFilters.swift
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests+DirectoryWatchAndPreview.swift

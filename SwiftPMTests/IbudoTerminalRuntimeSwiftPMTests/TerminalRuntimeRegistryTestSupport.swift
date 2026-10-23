@@ -11,10 +11,12 @@ final class RecordingTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalCloseCancellationAdapter,
   TerminalMetadataReportingAdapter,
   TerminalProcessExitReportingAdapter,
+  TerminalClosePreflightingAdapter,
   TerminalClipboardPasteDeliveringAdapter
 {
   var prepareCallCount = 0
   var closeCallCount = 0
+  var preflightRequests: [PaneContentID] = []
   var hostCreationCount = 0
   var lifecycleHandler:
     (@MainActor (PaneContentID, TerminalRuntimeState, TerminalRuntimeFailureCode?) -> Void)?
@@ -85,6 +87,13 @@ final class RecordingTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       failedPaneContentIDs.insert(paneContentID)
     }
     return result
+  }
+
+  func preflightClose(
+    _ paneContentID: PaneContentID, reason: TerminalCloseReason
+  ) -> TerminalClosePolicyResult {
+    preflightRequests.append(paneContentID)
+    return closeResults[paneContentID] ?? .closed(paneContentID)
   }
 
   func destroy(_ paneContentID: PaneContentID) {
