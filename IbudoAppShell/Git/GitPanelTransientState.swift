@@ -165,3 +165,52 @@ public struct GitPanelTransientState: Sendable, Equatable {
     self.remoteSyncHasTrackingAuthority = remoteSyncHasTrackingAuthority
   }
 }
+
+extension GitPanelModel {
+  var isWorkingTreeRefreshing: Bool {
+    workingTreeRefreshPhase == .loading || workingTreeRefreshPhase == .revalidating
+  }
+
+  var workingTreeRefreshMessage: String? {
+    switch workingTreeRefreshPhase {
+    case .loading:
+      hasRepositorySnapshot && sections.isEmpty ? "Loading changes…" : nil
+    case .revalidating:
+      nil
+    case .failed:
+      hasRepositorySnapshot
+        ? "Changes refresh failed. Showing cached data."
+        : "Changes unavailable."
+    case .idle:
+      nil
+    }
+  }
+
+  var historyRefreshMessage: String? {
+    switch historyRefreshPhase {
+    case .loading:
+      "Loading history…"
+    case .revalidating:
+      "Refreshing history…"
+    case .failed:
+      historyRows.isEmpty
+        ? "History unavailable." : "History refresh failed. Showing cached data."
+    case .idle:
+      nil
+    }
+  }
+
+  var stashRefreshMessage: String? {
+    switch stashRefreshPhase {
+    case .loading:
+      "Loading stashes…"
+    case .revalidating:
+      "Refreshing stashes…"
+    case .failed:
+      stashRows.isEmpty ? "Stashes unavailable." : "Stash refresh failed. Showing cached data."
+    case .idle:
+      nil
+    }
+  }
+
+}

@@ -46,7 +46,7 @@ struct GitPanelRepositoryControl: View {
         .frame(minWidth: 24, alignment: .leading)
         .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(GitPanelButtonStyle())
     .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
     .foregroundStyle(AppChromeStyle.primaryText)
     .disabled(!model.isEnabled)
@@ -132,7 +132,7 @@ struct GitPanelRepositoryPicker: View {
                 .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
                 .contentShape(Rectangle())
               }
-              .buttonStyle(.plain)
+              .buttonStyle(GitPanelButtonStyle())
               .disabled(!model.accepts(repository, context: context))
               .accessibilityLabel(model.title(for: repository))
               .accessibilityValue((model.statuses[repository] ?? .unknown).title)

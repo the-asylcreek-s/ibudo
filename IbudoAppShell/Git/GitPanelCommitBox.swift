@@ -6,6 +6,7 @@ struct GitPanelCommitBox: View {
   let model: GitPanelModel
   let dispatch: (ActionRequest) -> ActionDispatchResult
   let updateCommitDraft: (String) -> Void
+  @State private var showsOptions = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 7) {
@@ -54,29 +55,40 @@ struct GitPanelCommitBox: View {
           .foregroundStyle(
             model.isCommitEnabled ? AppChromeStyle.selectedText : AppChromeStyle.tertiaryText
           )
-          .buttonStyle(.plain)
+          .buttonStyle(GitPanelButtonStyle())
           .disabled(!model.isCommitEnabled)
           .accessibilityLabel("Commit")
-          .pointingHandCursor()
 
           Rectangle()
             .fill(AppChromeStyle.selectedTabStroke)
             .frame(width: 1)
 
-          Menu {
-            Button("Amend Last Commit") {
+          GitPanelRemoteSyncButton(
+            title: "", systemImageName: "chevron.down",
+            help: "Commit options", accessibilityIdentifier: "git.commit.menu",
+            accessibilityLabel: "Commit options", isEnabled: true
+          ) {
+            showsOptions.toggle()
+          }
+          .frame(width: 28, height: AppChromeStyle.controlHeight)
+          .popover(isPresented: $showsOptions, arrowEdge: .bottom) {
+            GitPanelRemoteSyncButton(
+              title: "Amend Last Commit",
+              help: "Replace the last commit using the message above and staged changes.",
+              accessibilityIdentifier: "git.commit.amend",
+              accessibilityLabel: "Amend Last Commit",
+              isEnabled: model.request(for: "git.amend") != nil,
+              focusesOnPresentation: true,
+              cancelPicker: { showsOptions = false }
+            ) {
+              showsOptions = false
               if let request = model.request(for: "git.amend") { _ = dispatch(request) }
             }
             .disabled(model.request(for: "git.amend") == nil)
-          } label: {
-            Image(systemName: "chevron.down")
-              .font(AppChromeStyle.labelFont(size: 10, weight: .semibold))
+            .frame(width: 160, height: AppChromeStyle.controlHeight)
+            .padding(6)
+            .onKeyPress(.escape) { showsOptions = false; return .handled }
           }
-          .menuStyle(.borderlessButton)
-          .menuIndicator(.hidden)
-          .frame(width: 28, height: AppChromeStyle.controlHeight)
-          .accessibilityLabel("Commit options")
-          .help("Amend replaces the last commit using the message above and staged changes.")
         }
         .frame(height: AppChromeStyle.controlHeight)
         .background(

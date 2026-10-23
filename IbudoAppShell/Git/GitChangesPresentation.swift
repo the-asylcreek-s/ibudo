@@ -69,7 +69,7 @@ struct GitSidebarFileHeader: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
       }
-      .buttonStyle(.plain).disabled(!isEnabled)
+      .buttonStyle(GitPanelButtonStyle()).disabled(!isEnabled)
       .accessibilityLabel("\(isExpanded ? "Collapse" : "Expand") diff for \(row.title)")
       .help(row.title)
       Button(action: toggleReviewed) {
@@ -77,7 +77,7 @@ struct GitSidebarFileHeader: View {
           .foregroundStyle(isReviewed ? IbudoTheme.accent : AppChromeStyle.secondaryText)
           .frame(width: 22, height: 22).contentShape(Rectangle())
       }
-      .buttonStyle(.plain)
+      .buttonStyle(GitPanelButtonStyle())
       .disabled(!isEnabled || isReviewBusy || (!isReviewed && !canMarkReviewed))
       .help(isReviewed ? "Mark as unviewed" : canMarkReviewed ? "Mark as viewed" : "Open a complete text diff to mark it as viewed")
       .accessibilityLabel("Mark \(row.path) as \(isReviewed ? "unviewed" : "viewed")")
@@ -86,7 +86,7 @@ struct GitSidebarFileHeader: View {
           Image(systemName: "arrow.uturn.backward")
             .frame(width: 22, height: 22).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).disabled(!isEnabled || !canRevert)
+        .buttonStyle(GitPanelButtonStyle()).disabled(!isEnabled || !canRevert)
         .help("Revert changes…")
         .accessibilityLabel("Revert changes in \(row.path)")
       }
@@ -96,6 +96,7 @@ struct GitSidebarFileHeader: View {
         Image(systemName: "ellipsis").rotationEffect(.degrees(90))
           .frame(width: 22, height: 22)
       }
+      .modifier(GitPanelActionCursor())
       .menuStyle(.borderlessButton).menuIndicator(.hidden)
       .fixedSize()
       .help("File actions for \(row.path)")
@@ -174,6 +175,7 @@ struct GitSidebarDiffToolbar: View {
         Text(sourceLabel ?? (mode == .staged ? "Staged (\(stagedCount))" : "Unstaged (\(unstagedCount))"))
           .font(AppChromeStyle.bodyFont(size: 11))
       }
+      .modifier(GitPanelActionCursor())
       .menuStyle(.borderlessButton)
       .fixedSize()
       .padding(.horizontal, 10).frame(height: 28)
@@ -226,7 +228,7 @@ struct GitSidebarDiffToolbar: View {
           in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
         .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(GitPanelButtonStyle())
     .help(title).accessibilityLabel(title)
     .disabled(!isEnabled || !enabled)
   }
@@ -269,7 +271,7 @@ struct GitSidebarLargeDiffToolbar: View {
       .disabled(index + 1 >= files.count)
       .help("Next file").accessibilityLabel("Next file")
     }
-    .buttonStyle(.plain)
+    .buttonStyle(GitPanelButtonStyle())
     .foregroundStyle(AppChromeStyle.secondaryText)
     .padding(.horizontal, 10).padding(.vertical, 6)
     .background(AppChromeStyle.selectedTabFill)

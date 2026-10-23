@@ -40,7 +40,7 @@ struct GitPanelNativeChangesList: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      toolbar
+      if model.showsCommitControls { toolbar }
       if rows.count > GitSidebarDiffState.multiFileLimit { largeDiffToolbar }
       HSplitView {
         // Measure text at the allocated pane width, not HSplitView's speculative minimum width.
@@ -137,7 +137,7 @@ struct GitPanelNativeChangesList: View {
     GitSidebarDiffToolbar(mode: $mode,
       unstagedCount: count(for: .unstaged), stagedCount: count(for: .staged),
       showsFileTree: showsFileTree, hasExpandedFiles: !preview.expanded.isEmpty,
-      isEnabled: context != nil && !model.isRetargeting,
+      isEnabled: model.hasRepositorySnapshot && !model.isRetargeting,
       canRefresh: model.request(for: "git.refresh") != nil, hasFiles: !rows.isEmpty,
       refresh: {
         if let request = model.request(for: "git.refresh") { _ = dispatch(request) }
@@ -164,7 +164,7 @@ struct GitPanelNativeChangesList: View {
 
   private var largeDiffToolbar: some View {
     GitSidebarLargeDiffToolbar(files: rows, selectedPath: model.selectedPath,
-      isEnabled: context != nil && !model.isRetargeting, select: selectFile)
+      isEnabled: model.hasRepositorySnapshot && !model.isRetargeting, select: selectFile)
   }
 
   private func diffList(width: CGFloat) -> some View {
@@ -186,7 +186,7 @@ struct GitPanelNativeChangesList: View {
           }
           if let clean = model.cleanStateTitle {
             Text(clean).font(AppChromeStyle.bodyFont(size: 11)).padding(24)
-          } else if rows.isEmpty, context != nil {
+          } else if rows.isEmpty, model.hasRepositorySnapshot {
             Text(mode == .staged ? "No staged changes" : "No unstaged changes")
               .font(AppChromeStyle.bodyFont(size: 11)).padding(24)
           }
@@ -244,7 +244,7 @@ struct GitPanelNativeChangesList: View {
       canRevert: mode == .unstaged && provider.revert != nil && model.isStageAllEnabled
         && context?.snapshot?.workingTree.changedFiles.first(where: { $0.path == row.path })?.canDiscardChanges == true,
       revert: { requestRevert(path: row.path) },
-      isEnabled: context != nil && !model.isRetargeting,
+      isEnabled: model.hasRepositorySnapshot && !model.isRetargeting,
       checkboxAction: checkboxAction(for: row),
       conflict: preview.conflicts[row.path], isConflictBusy: preview.conflictBusy.contains(row.path),
       performConflict: { preview.performConflict($0, path: row.path, provider: provider) },
@@ -272,7 +272,7 @@ struct GitPanelNativeChangesList: View {
           diffMessage(GitSidebarDiffFallback.message(fallback))
           Button("Open full diff") {
             if let request = model.request(for: row, actionID: "git.open_changes") { _ = dispatch(request) }
-          }.buttonStyle(.plain).padding(.bottom, 12)
+          }.buttonStyle(GitPanelButtonStyle()).padding(.bottom, 12)
         } else if let hunks = file.hunks, !hunks.isEmpty {
           if let context {
             GitSidebarExpandableDiff(file: file, width: width, comments: sourceComments,

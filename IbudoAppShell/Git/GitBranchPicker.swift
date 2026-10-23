@@ -695,12 +695,11 @@ struct GitBranchPicker: View {
             .symbolEffect(.rotate, isActive: model.isRefreshing)
             .frame(width: 20, height: 20)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GitPanelButtonStyle())
         .foregroundStyle(AppChromeStyle.secondaryText)
         .disabled(model.refreshRequest == nil)
         .help("Refresh branches")
         .accessibilityLabel("Refresh branches")
-        .pointingHandCursor()
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(AppChromeStyle.innerPadding)
@@ -733,7 +732,7 @@ struct GitBranchPicker: View {
           }
           if pendingActionID == nil, let create = model.createRequest(query: query) {
             Button("New Branch “\(query)”") { run(create) }
-              .buttonStyle(.plain)
+              .buttonStyle(GitPanelButtonStyle())
               .frame(maxWidth: .infinity, alignment: .leading)
               .padding(8)
           }
@@ -924,6 +923,7 @@ private struct GitBranchPickerRowView: View {
         } label: {
           Image(systemName: "ellipsis")
         }
+        .modifier(GitPanelActionCursor())
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
       }
@@ -932,6 +932,7 @@ private struct GitBranchPickerRowView: View {
     .background(selected ? AppChromeStyle.selectedTabFill : Color.clear)
     .contentShape(Rectangle())
     .onTapGesture(perform: activate)
+    .modifier(GitPanelActionCursor())
     .accessibilityLabel(row.accessibilityLabel)
   }
 

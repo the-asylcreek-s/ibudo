@@ -496,6 +496,13 @@ final class GitFocusedRepoRuntimeModel {
     return slices
   }
 
+  func setCoordinatedRefreshActivity(
+    _ isActive: Bool, receipt: GitSidebarRefreshReceipt, slices: Set<GitRepositoryRefreshSlice>
+  ) {
+    guard matches(receipt) else { return }
+    if isActive { beginActiveRefresh(slices) } else { endActiveRefresh(slices) }
+  }
+
   private func beginActiveRefresh(_ slices: Set<GitRepositoryRefreshSlice>) {
     for slice in slices {
       activeRefreshSliceCounts[slice, default: 0] += 1

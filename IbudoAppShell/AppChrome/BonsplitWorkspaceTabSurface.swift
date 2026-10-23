@@ -298,10 +298,14 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   }
 
   public static func tabTitle(for paneContent: PaneContentRecord) -> String {
-    guard let source = paneContent.filePreviewContext?.location.remote else {
-      return paneContent.effectiveTitle
+    paneContent.effectiveTitle
+  }
+
+  public static func tabBadge(for paneContent: PaneContentRecord) -> String? {
+    if paneContent.kind == .sshTerminal {
+      return paneContent.sshTerminalContext?.resolvedDisplayLabel
     }
-    return "\(paneContent.effectiveTitle) · SSH \(source.sourceLabel)"
+    return paneContent.filePreviewContext?.location.remote?.sourceLabel
   }
 
   public static func changesConnectionLabel(for context: ChangesPaneContext,
@@ -315,12 +319,12 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   }
 
   func tabLeadingBadge(for content: PaneContentRecord) -> String? {
-    guard content.kind == .changes, let context = content.changesContext else { return nil }
+    guard content.kind == .changes, let context = content.changesContext else { return Self.tabBadge(for: content) }
     return Self.changesConnectionLabel(for: context, profileDisplayName: sshProfileDisplayName)
   }
 
   func tabTooltip(for content: PaneContentRecord) -> String? {
-    guard content.kind == .changes, let context = content.changesContext else { return nil }
+    guard content.kind == .changes, let context = content.changesContext else { return Self.tabTooltip(for: content) }
     var lines = [tabLeadingBadge(for: content), context.repositoryID.root].compactMap { $0 }
     if case .commit(let objectID) = context.capturedSource {
       lines.insert(String(objectID.rawValue.prefix(7)), at: 0)

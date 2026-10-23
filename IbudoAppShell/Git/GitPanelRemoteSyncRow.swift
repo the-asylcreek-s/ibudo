@@ -80,7 +80,7 @@ struct GitPanelRemoteSyncRow: View {
         VStack(alignment: .leading, spacing: 4) {
           ForEach(Array(model.controls.enumerated()), id: \.element.actionID) { index, control in
             GitPanelRemoteSyncButton(
-              title: control.title, systemImageName: systemImageName(for: control),
+              title: control.title,
               help: control.help, accessibilityIdentifier: control.accessibilityIdentifier + ".menu",
               accessibilityLabel: control.title, isEnabled: control.isEnabled,
               focusesOnPresentation: control.actionID == model.controls.first(where: \.isEnabled)?.actionID,
@@ -88,6 +88,7 @@ struct GitPanelRemoteSyncRow: View {
             ) {
               activate(control, context: menuContext)
             }
+            .disabled(!control.isEnabled)
             .frame(maxWidth: .infinity)
             .frame(height: AppChromeStyle.controlHeight)
           }
@@ -108,23 +109,15 @@ struct GitPanelRemoteSyncRow: View {
   private func controlButton(
     _ control: GitPanelRemoteSyncControl, action: @escaping () -> Void
   ) -> some View {
-    GitPanelRemoteSyncButton(
-      title: control.title,
-      systemImageName: systemImageName(for: control),
+    let title = model.pendingActionID == control.actionID ? model.pendingTitle ?? control.title : control.title
+    return GitPanelRemoteSyncButton(
+      title: title,
       help: control.help,
       accessibilityIdentifier: control.accessibilityIdentifier,
-      accessibilityLabel: control.title,
+      accessibilityLabel: title,
       isEnabled: control.isEnabled,
-      isAnimatingIcon: model.pendingActionID == control.actionID,
       action: action)
-  }
-
-  private func systemImageName(for control: GitPanelRemoteSyncControl) -> String {
-    switch control.actionID.rawValue {
-    case "git.fetch": "arrow.triangle.2.circlepath"
-    case "git.pull": "arrow.down"
-    default: "arrow.up"
-    }
+      .disabled(!control.isEnabled)
   }
 
   private func activate(_ control: GitPanelRemoteSyncControl, context: ActionContextSnapshot) {

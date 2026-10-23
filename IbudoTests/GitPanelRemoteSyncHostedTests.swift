@@ -8,10 +8,23 @@ import XCTest
 
 @MainActor
 final class GitPanelRemoteSyncHostedTests: XCTestCase {
+  func testActionCursorTracksEnabledState() {
+    let button = CursorRecordingGitButton()
+    button.frame = NSRect(x: 0, y: 0, width: 80, height: 24)
+    button.resetCursorRects()
+    XCTAssertTrue(button.recordedCursor === NSCursor.pointingHand)
+    button.isEnabled = false
+    button.resetCursorRects()
+    XCTAssertTrue(button.recordedCursor === NSCursor.operationNotAllowed)
+    button.isEnabled = true
+    button.resetCursorRects()
+    XCTAssertTrue(button.recordedCursor === NSCursor.pointingHand)
+  }
+
   func testCustomButtonSizesFromCustomContentWithoutNativeCellContent() {
     let button = GitPanelRemoteSyncButtonView()
     button.configureContent(
-      title: "Cancel", systemImageName: nil, isAnimatingIcon: false)
+      title: "Cancel", systemImageName: nil)
 
     XCTAssertEqual(button.title, "")
     XCTAssertNil(button.image)
@@ -60,7 +73,7 @@ final class GitPanelRemoteSyncHostedTests: XCTestCase {
     XCTAssertEqual(requests.last, ActionRequest(id: "git.push"))
   }
 
-  func testHostedRowAnimatesOnlyPendingActionAndDoesNotRenderPendingMessage() async throws {
+  func testHostedRowShowsPendingActionAsTextAndDisablesNetworkActions() async throws {
     let remote = try GitRemoteName("team")
     let repositoryID = GitRepositoryID(root: "/repo")
     let fixture = host(
@@ -84,23 +97,11 @@ final class GitPanelRemoteSyncHostedTests: XCTestCase {
     let fetch = try XCTUnwrap(fetchButton as? GitPanelRemoteSyncButtonView)
     let pull = try XCTUnwrap(pullButton as? GitPanelRemoteSyncButtonView)
     let push = try XCTUnwrap(pushButton as? GitPanelRemoteSyncButtonView)
-    XCTAssertTrue(fetch.isAnimatingIcon)
-    XCTAssertFalse(pull.isAnimatingIcon)
-    XCTAssertFalse(push.isAnimatingIcon)
-    XCTAssertEqual(
-      fetch.hasActiveIconAnimation,
-      !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-    if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-      XCTAssertEqual(fetch.activeIconAnimationKeyPath, "opacity")
-      let animation = fetch.activeIconAnimation
-      fetch.configureContent(
-        title: "Fetch", systemImageName: "arrow.triangle.2.circlepath",
-        isAnimatingIcon: true)
-      XCTAssertTrue(animation === fetch.activeIconAnimation)
-    }
-    XCTAssertFalse(pull.hasActiveIconAnimation)
-    XCTAssertFalse(push.hasActiveIconAnimation)
-    XCTAssertNil(findStaticText("Fetching…", in: fixture.host))
+    XCTAssertFalse(fetch.isEnabled)
+    XCTAssertFalse(pull.isEnabled)
+    XCTAssertFalse(push.isEnabled)
+    XCTAssertEqual(fetch.accessibilityLabel(), "Fetching…")
+    XCTAssertNotNil(findStaticText("Fetching…", in: fixture.host))
   }
 
   func testHostedPickerOpenCancelAndExactSelectionDispatchOnlyOnSelection() async throws {
@@ -479,5 +480,15 @@ private final class RemotePickerPriorResponder: NSView {
   override var acceptsFirstResponder: Bool { true }
   override func keyDown(with event: NSEvent) {
     keys.append(event.charactersIgnoringModifiers ?? "")
+  }
+}
+
+@MainActor
+private final class CursorRecordingGitButton: GitPanelActionButton {
+  var recordedCursor: NSCursor?
+
+  override func addCursorRect(_ rect: NSRect, cursor: NSCursor) {
+    recordedCursor = cursor
+    super.addCursorRect(rect, cursor: cursor)
   }
 }

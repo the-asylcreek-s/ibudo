@@ -93,7 +93,7 @@ private struct GitSidebarNavigatorRow: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(GitPanelButtonStyle())
     .listRowBackground(isSelected ? IbudoTheme.accent.opacity(0.15) : Color.clear)
     .help(path)
     .accessibilityLabel(accessibilityLabel)

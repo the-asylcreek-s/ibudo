@@ -643,15 +643,20 @@ final class GitPanelViewTests: XCTestCase {
     XCTAssertFalse(model.visibleText.contains("Unstaged"))
   }
 
-  func testResolvedRepoWithoutSnapshotDoesNotReportCleanOrShowCommitControls() throws {
-    let model = GitPanelModel(state: .resolved(contextWithoutSnapshot()))
+  func testResolvedRepoWithoutSnapshotKeepsControlsAndReportsLoading() throws {
+    let model = GitPanelModel(
+      state: .resolved(contextWithoutSnapshot()),
+      transient: GitPanelTransientState(workingTreeRefreshPhase: .loading)
+    )
 
-    XCTAssertEqual(model.statusTitle, "Repository ready")
+    XCTAssertEqual(model.statusTitle, "Loading repository…")
+    XCTAssertNil(model.workingTreeRefreshMessage)
+    XCTAssertFalse(model.hasRepositorySnapshot)
     XCTAssertEqual(model.refreshStateTitle, "Loading")
     XCTAssertNil(model.cleanStateTitle)
     XCTAssertNil(model.cleanStateDetail)
     XCTAssertFalse(model.isCommitEnabled)
-    XCTAssertFalse(model.showsCommitControls)
+    XCTAssertTrue(model.showsCommitControls)
     XCTAssertFalse(model.visibleText.contains("Working tree is clean"))
     XCTAssertFalse(model.visibleText.contains("No changes"))
   }
@@ -816,12 +821,13 @@ final class GitPanelViewTests: XCTestCase {
     }
   }
 
-  func testResolvingStateDoesNotRenderCommitControls() throws {
+  func testResolvingStateKeepsControlsWithoutASnapshot() throws {
     let model = GitPanelModel(
       state: .resolving(target: target(localCWD: "/Users/asyl/Documents/ibudo/Sources"))
     )
 
-    XCTAssertFalse(model.showsCommitControls)
+    XCTAssertTrue(model.showsCommitControls)
+    XCTAssertFalse(model.hasRepositorySnapshot)
   }
 
   func testSnapshotMetadataFailureKeepsResolvedContextWithOpenChangesAffordance() throws {

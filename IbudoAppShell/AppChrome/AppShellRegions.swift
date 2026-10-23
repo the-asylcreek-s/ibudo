@@ -628,7 +628,7 @@ struct StatusBarView: View {
           .accessibilityIdentifier("status-image-paste-progress")
       }
       if leaderKeyIsPending() {
-        Text("Leader…")
+        Image(systemName: "keyboard.badge.ellipsis")
           .foregroundStyle(IbudoTheme.accent)
           .accessibilityLabel("Leader key active; waiting for next key")
           .accessibilityIdentifier("status-leader-pending")

@@ -107,6 +107,8 @@ extension BonsplitWorkspaceTabSurface {
       let tab = Tab(
         title: Self.tabTitle(for: secondPaneContent),
         icon: Self.tabIconName(for: secondPaneContent),
+        leadingBadge: tabLeadingBadge(for: secondPaneContent),
+        tooltip: tabTooltip(for: secondPaneContent),
         kind: Self.tabKindName(for: secondPaneContent)
       )
       tabIDMap[tab.id] = secondPaneContent.id
