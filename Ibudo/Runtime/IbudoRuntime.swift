@@ -41,6 +41,7 @@ final class IbudoRuntime {
   let gitHubOperationCoordinator: GitHubOperationCoordinator
   let gitHubRunCleanup: GitHubPullRequestMutationService.RunCleanup
   let gitOperationQueue: GitOperationQueue
+  lazy var gitAuthorAvatarService = GitAuthorAvatarService(executor: gitHubHTTPExecutor, gitRunner: gitCommandRunner)
   let gitHubHTTPExecutor: any GitHubHTTPExecuting
   let gitHubBackendProvider: GitHubBackendProvider
   let gitCommandRunner: any GitCommandRunning

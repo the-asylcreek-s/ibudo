@@ -3,6 +3,7 @@ import Foundation
 public enum GitHubRemoteMethod: String, Codable, Sendable {
   case begin = "github.begin"
   case http = "github.http"
+  case avatar = "github.avatar"
   case end = "github.end"
   case inspect = "github.inspect"
 }

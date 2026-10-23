@@ -7,6 +7,23 @@ import XCTest
 @testable import IbudoAppShell
 
 extension GitPanelViewTests {
+  func testAvatarIdentityIgnoresRefreshPresentationButTracksAuthority() {
+    let original = historyStashContext()
+    func refreshed(generation: Int) -> GitFocusedRepoContext {
+      GitFocusedRepoContext(workspaceID: original.workspaceID, workspaceTabID: original.workspaceTabID,
+        sourcePaneContentID: original.sourcePaneContentID, sourcePaneTitle: "New title", sourcePaneIndex: 5,
+        localCWD: original.localCWD, cwdSource: original.cwdSource,
+        terminalProviderGeneration: original.terminalProviderGeneration, repositoryID: original.repositoryID,
+        repoRoot: original.repoRoot, snapshot: nil, resolvedAt: Date(), requestID: GitRequestID("new-refresh"),
+        contextGeneration: generation)
+    }
+    let sources: [GitAuthorAvatarSource] = [.commit(String(repeating: "a", count: 40))]
+    let request = GitPanelAvatarRequest(context: original, sources: sources)
+    XCTAssertEqual(request, GitPanelAvatarRequest(context: refreshed(generation: original.contextGeneration), sources: sources))
+    XCTAssertNotEqual(request, GitPanelAvatarRequest(context: refreshed(generation: original.contextGeneration + 1), sources: sources))
+    XCTAssertNotEqual(request, GitPanelAvatarRequest(context: original, sources: []))
+  }
+
   func testLatestCommitRequestUsesCapturedTargetWithoutLoadingHistory() throws {
     let commit = GitHistoryEntry(objectID: try GitObjectID(String(repeating: "a", count: 40)),
       authorName: "Author", subject: "Latest commit")
@@ -34,6 +51,7 @@ extension GitPanelViewTests {
               objectID: try GitObjectID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
               shortHash: "aaaaaaa",
               authorName: "Ada",
+              authorEmail: "ada@example.test",
               authoredAt: now.addingTimeInterval(-3_600),
               subject: "First commit"
             ),
@@ -92,6 +110,8 @@ extension GitPanelViewTests {
       ["First commit", "Second commit", "Third commit", "Fourth commit"]
     )
     XCTAssertEqual(model.historyRows.map(\.author), ["Ada", "Ben", "Cy", "Dee"])
+    XCTAssertEqual(model.historyRows.first?.authorEmail, "ada@example.test")
+    XCTAssertEqual(model.historyRows.first?.commitID, String(repeating: "a", count: 40))
     XCTAssertEqual(model.historyRows.first?.relativeTime, "1 hour ago")
     XCTAssertNotNil(model.historyRows.first?.absoluteTime)
     XCTAssertEqual(model.stashRows.map(\.selector), ["stash@{0}", "stash@{1}"])

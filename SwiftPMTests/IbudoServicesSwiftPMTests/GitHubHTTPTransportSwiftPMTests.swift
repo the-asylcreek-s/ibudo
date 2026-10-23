@@ -107,6 +107,19 @@ struct GitHubHTTPTransportSwiftPMTests {
     #expect(HTTPFixtureProtocol.state.requests.count == 1)
   }
 
+  @Test func avatarRetryNeverAttachesAPICredentials() async {
+    HTTPFixtureProtocol.state.configure(
+      status: 503, headers: ["Retry-After": "0"], statuses: [503, 200])
+    let url = URL(string: "https://avatars.githubusercontent.com/u/123?s=64")!
+    let result = await execute(.init(host: "github.com", path: "avatar", avatarURL: url))
+    #expect(result.succeeded)
+    #expect(HTTPFixtureProtocol.state.requests.count == 2)
+    #expect(
+      HTTPFixtureProtocol.state.requests.allSatisfy {
+        $0.url == url && $0.value(forHTTPHeaderField: "Authorization") == nil
+      })
+  }
+
   private func execute(_ request: GitHubHTTPRequest) async -> GitHubHTTPResult {
     await GitHubEnvironmentScope.withRoot("/repo") { await fixtureExecutor().execute(request) }
   }

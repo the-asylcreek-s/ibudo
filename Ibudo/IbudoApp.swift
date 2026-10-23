@@ -970,6 +970,7 @@ struct IbudoApp: App {
         refreshTitlebarTitleVisibility: windowAppearanceController.refreshTitlebarTitleVisibility,
         onWindowResolved: onWindowResolved
       )
+      .environment(\.gitAuthorAvatarProvider, runtime?.gitAuthorAvatarProvider ?? .unavailable)
     }
     .defaultSize(width: 1200, height: 800)
     .commands {
