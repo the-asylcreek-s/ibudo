@@ -8,7 +8,7 @@ struct GitSidebarHunkAction {
   let title: String
   let accessibilityLabel: String
   let isEnabled: Bool
-  let perform: @MainActor () -> Void
+  let perform: @MainActor (DiffLine) -> Void
 }
 
 struct GitSidebarDiffText: NSViewRepresentable {
@@ -67,6 +67,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     let number: Int?
     let kind: DiffLineKind?
     let line: DiffLine?
+    let startsHunk: Bool
   }
 
   var conflictRegion: GitConflictRegion? {
@@ -89,6 +90,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
   private var hoveredRow: Int?
   private var hunkAction: GitSidebarHunkAction?
   private var hunkButton: NSButton?
+  private var actionLine: DiffLine?
   private var commentStart: Int?
   private var commentEnd: Int?
   private var activatesMarker = false
@@ -164,17 +166,20 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
       .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
       .foregroundColor: color, .paragraphStyle: paragraph
     ]
-    func append(_ value: String, number: Int?, kind: DiffLineKind?, line: DiffLine? = nil) {
+    func append(_ value: String, number: Int?, kind: DiffLineKind?, line: DiffLine? = nil, startsHunk: Bool) {
       let range = NSRange(location: text.length, length: (value as NSString).length + 1)
-      rows.append(Row(range: range, number: number, kind: kind, line: line))
+      rows.append(Row(range: range, number: number, kind: kind, line: line, startsHunk: startsHunk))
       text.append(NSAttributedString(string: value + "\n", attributes: codeAttributes))
     }
     for hunk in next {
       let highlights = DiffWordHighlights.ranges(in: hunk)
+      var startsHunk = true
       for line in hunk.lines {
         let start = text.length
         let number = line.kind == .deletion ? line.oldLineNumber : line.newLineNumber ?? line.oldLineNumber
-        append(line.content, number: number, kind: line.kind, line: line)
+        let isChange = line.kind == .addition || line.kind == .deletion
+        append(line.content, number: number, kind: line.kind, line: line, startsHunk: startsHunk && isChange)
+        if line.kind == .context { startsHunk = true } else if isChange { startsHunk = false }
         if let ranges = highlights[line.lineID] {
           let color = NSColor(hex: IbudoTheme.paletteHex(at: line.kind == .deletion ? 9 : 14)).withAlphaComponent(0.30)
           for range in ranges {
@@ -301,6 +306,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
 
   func configureHunkAction(_ action: GitSidebarHunkAction?) {
     hunkAction = action
+    actionLine = rows.first { $0.kind == .addition || $0.kind == .deletion }?.line
     guard let action else {
       hunkButton?.removeFromSuperview()
       hunkButton = nil
@@ -322,7 +328,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     button.isEnabled = action.isEnabled
     button.setAccessibilityIdentifier("git.hunk.\(action.id)")
     button.setAccessibilityLabel(action.accessibilityLabel)
-    button.toolTip = "Change only this hunk in the staging area, keeping the working file intact"
+    button.toolTip = "Change this block of consecutive added or deleted lines in the staging area, keeping the working file intact"
     button.layer?.backgroundColor = IbudoTheme.nsBackground.cgColor
     needsLayout = true
   }
@@ -358,25 +364,34 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     let point = point ?? convert(window.mouseLocationOutsideOfEventStream, from: nil)
     guard let layoutManager, let textContainer,
       bounds.contains(point), visibleRect.contains(point), let index = commentRow(at: point),
-      rows[index].kind == .addition || rows[index].kind == .deletion else {
+      rows[index].startsHunk else {
       button.isHidden = true
       return
     }
     let glyph = layoutManager.glyphIndex(for: NSPoint(x: 0, y: point.y - textContainerOrigin.y),
       in: textContainer)
     let fragment = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+    actionLine = rows[index].line
+    if let line = actionLine {
+      button.setAccessibilityLabel("\(button.title) \(line.oldLineNumber ?? line.newLineNumber ?? 0)")
+    }
     positionHunkButton(button, beside: fragment)
     button.isHidden = false
   }
 
   override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-    if menuItem.action == #selector(applyHunk) { return hunkAction?.isEnabled == true }
+    if menuItem.action == #selector(applyHunk) || menuItem.action == #selector(applyMenuHunk(_:)) { return hunkAction?.isEnabled == true }
     return super.validateMenuItem(menuItem)
   }
 
+  @objc private func applyMenuHunk(_ sender: NSMenuItem) {
+    guard let hunkAction, hunkAction.isEnabled, let line = sender.representedObject as? DiffLine else { return }
+    hunkAction.perform(line)
+  }
+
   @objc private func applyHunk() {
-    guard let hunkAction, hunkAction.isEnabled else { return }
-    hunkAction.perform()
+    guard let hunkAction, hunkAction.isEnabled, let actionLine else { return }
+    hunkAction.perform(actionLine)
   }
 
   override func updateTrackingAreas() {
@@ -509,10 +524,13 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
 
   override func menu(for event: NSEvent) -> NSMenu? {
     let menu = super.menu(for: event) ?? NSMenu()
-    if let hunkAction {
+    if let hunkAction,
+      let index = commentRow(at: convert(event.locationInWindow, from: nil)),
+      let line = rows[index].line, line.kind == .addition || line.kind == .deletion {
       menu.addItem(.separator())
-      let item = NSMenuItem(title: hunkAction.title, action: #selector(applyHunk), keyEquivalent: "")
+      let item = NSMenuItem(title: hunkAction.title, action: #selector(applyMenuHunk(_:)), keyEquivalent: "")
       item.target = self
+      item.representedObject = line
       menu.addItem(item)
     }
     guard allowsComments else { return menu }

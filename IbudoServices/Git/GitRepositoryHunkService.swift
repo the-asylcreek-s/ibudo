@@ -4,7 +4,7 @@ import IbudoCore
 extension GitRepositoryMutationService {
   /// Applies one captured text hunk to the index; the working tree is never written.
   public func applyHunk(repoRoot: String, file: DiffFile, hunk: DiffHunk,
-    operationID: GitOperationID, requestID: GitRequestID) async throws -> GitOperationCompletion {
+    operationID: GitOperationID, requestID: GitRequestID, anchorLine: DiffLine? = nil) async throws -> GitOperationCompletion {
     let family: GitOperationFamily = file.lane == .staged ? .unstage : .stage
     let root = try validatedRepoRoot(repoRoot, family: family)
     let repositoryID = commandRunner.repositoryID(forRoot: root)
@@ -19,9 +19,9 @@ extension GitRepositoryMutationService {
     let request = GitOperationRequest(operationID: operationID, family: family,
       repoRoot: root, repositoryID: repositoryID, requestID: requestID, retrySuitability: .notRetryable)
     return try await operationQueue.enqueue(request) { _ in
-      let patch = try await executor.patch(file: file, hunk: hunk)
+      let patch = try await executor.patch(file: file, hunk: hunk, anchorLine: anchorLine)
       let result = await executor.run(["apply", "--cached", "--whitespace=nowarn"]
-        + (file.lane == .staged ? ["--reverse"] : []) + ["-"], input: .data(patch))
+        + (patch.reverse ? ["--reverse"] : []) + ["-"], input: .data(patch.data))
       guard result.succeeded else {
         let error = Self.commandError(result, repoRoot: root, family: family)
         return GitOperationCompletion(refreshDomains: [.status], commandStartedDisposition: .failed(error),
@@ -45,7 +45,7 @@ private struct GitHunkExecutor: Sendable {
       arguments: arguments, standardInput: input, timeout: timeout, requestID: requestID))
   }
 
-  func patch(file: DiffFile, hunk: DiffHunk) async throws -> Data {
+  func patch(file: DiffFile, hunk: DiffHunk, anchorLine: DiffLine?) async throws -> (data: Data, reverse: Bool) {
     let paths = [file.oldDisplayPath, file.displayPath].compactMap { $0 }.map { ":(literal)" + $0 }
     let result = await run(["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--full-index",
       "--find-renames", "--find-copies-harder", "--unified=3", "--src-prefix=a/", "--dst-prefix=b/"]
@@ -71,6 +71,15 @@ private struct GitHunkExecutor: Sendable {
         || $0.hasPrefix("deleted file mode ") || $0.hasPrefix("old mode ") || $0.hasPrefix("new mode ") }
         .compactMap { $0.split(separator: " ").last }
       guard !modes.contains("120000"), !modes.contains("160000") else { throw changed() }
+      if let anchorLine {
+        guard let selection = DiffHunkSelection(hunk: hunk, anchorLine: anchorLine) else { throw changed() }
+        let allChanges = hunk.lines.indices.filter {
+          hunk.lines[$0].kind == .addition || hunk.lines[$0].kind == .deletion
+        }
+        if selection.indices.count != allChanges.count {
+          return (GitPartialHunkPatch.make(file: file, hunk: hunks[index], selectedIndices: selection.indices), false)
+        }
+      }
       let end = index + 1 < starts.count ? starts[index + 1] : lines.count
       var body = Array(lines[starts[index]..<end])
       while body.last == "" { body.removeLast() }
@@ -84,7 +93,7 @@ private struct GitHunkExecutor: Sendable {
         let new = Self.quoted("b/" + file.displayPath)
         patchHeader = ["diff --git \(old) \(new)", "--- \(old)", "+++ \(new)"]
       }
-      return Data((patchHeader + body).joined(separator: "\n").appending("\n").utf8)
+      return (Data((patchHeader + body).joined(separator: "\n").appending("\n").utf8), file.lane == .staged)
     }
     throw changed()
   }

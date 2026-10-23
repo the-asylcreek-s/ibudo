@@ -128,7 +128,7 @@ final class NativeChangesPaneSessionTests: XCTestCase {
     let initial = try makeDocument()
     var provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in initial.files[0] })
     provider.contextFile = { _, _, _, _ in initial.files[0] }
-    provider.applyHunk = { _, _, _ in XCTFail("Stale mutation called"); return nil }
+    provider.applyHunk = { _, _, _, _ in XCTFail("Stale mutation called"); return nil }
     let available = NativeChangesPaneSupport(context: supportContext(), provider: provider,
       sourceComments: [], canMutate: true, stageOrUnstageAll: { _ in XCTFail("Stale bulk mutation called"); return nil })
     var support: NativeChangesPaneSupport? = available

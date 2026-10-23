@@ -96,12 +96,10 @@ extension GitFocusedRepoRuntimeModel {
     }
     if let mutation { attributes["operation.id"] = .string(mutation.operationID.rawValue) }
     if case .hunk(let hunk) = mutation {
+      attributes.merge(GitHunkMutationDiagnostics.traceAttributes(GitHunkMutationDiagnostics.metadata(
+        file: hunk.file, hunk: hunk.hunk, anchorLine: hunk.anchorLine,
+        repositoryID: hunk.context.repositoryID, surface: "git_panel")), uniquingKeysWith: { _, new in new })
       attributes["request.id"] = .string(hunk.requestID.rawValue)
-      attributes["diff.mode"] = .string(hunk.file.lane == .staged ? "staged" : "unstaged")
-      attributes["hunk.old.start"] = .number(Double(hunk.hunk.oldRange.start))
-      attributes["hunk.old.count"] = .number(Double(hunk.hunk.oldRange.count))
-      attributes["hunk.new.start"] = .number(Double(hunk.hunk.newRange.start))
-      attributes["hunk.new.count"] = .number(Double(hunk.hunk.newRange.count))
     }
     if let refreshSlices {
       attributes["refresh.slices"] = .string(
@@ -204,6 +202,14 @@ extension GitFocusedRepoRuntimeModel {
     } else if case .commit(let value) = mutation, value.amend {
       summary = error == nil ? "Amended the last commit." : mutation.failureMessage
     } else { summary = error == nil ? "Git operation completed." : "Git operation failed." }
+    var metadata: [String: ActivityMetadataValue] = [
+      "operation_id": .string(mutation.operationID.rawValue), "request_id": .string(requestID.rawValue),
+      "command_start_observed": .bool(commandStarted), "outcome_uncertain": .bool(uncertain)]
+    if case .hunk(let value) = mutation {
+      metadata.merge(GitHunkMutationDiagnostics.metadata(file: value.file, hunk: value.hunk,
+        anchorLine: value.anchorLine, repositoryID: context.repositoryID, surface: "git_panel"),
+        uniquingKeysWith: { _, new in new })
+    }
     recordActivity?(ActivityEventDraft(
       category: .git, eventType: "\(mutation.actionID.rawValue).\(error == nil ? "succeeded" : "failed")",
       severity: error == nil ? .info : .error, status: error == nil ? .succeeded : .failed,
@@ -212,9 +218,7 @@ extension GitFocusedRepoRuntimeModel {
       recovery: error == nil ? nil : .needsUserAction, attentionState: error == nil ? .none : .unread,
       context: ActivityEventContext(workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID,
         paneID: context.sourcePaneContentID, scopeType: .panel, scopeID: PanelModeID.git.rawValue),
-      metadata: ["operation_id": .string(mutation.operationID.rawValue),
-        "request_id": .string(requestID.rawValue),
-        "command_start_observed": .bool(commandStarted), "outcome_uncertain": .bool(uncertain)]))
+      metadata: metadata))
   }
 }
 

@@ -421,12 +421,13 @@ final class GitFocusedRepoMutationCoordinator {
     return .started(.bulk(mutation))
   }
 
-  func prepareHunk(context: GitFocusedRepoContext?, file: DiffFile, hunk: DiffHunk) -> GitFocusedRepoMutationPreparation {
+  func prepareHunk(context: GitFocusedRepoContext?, file: DiffFile, hunk: DiffHunk, anchorLine: DiffLine? = nil) -> GitFocusedRepoMutationPreparation {
     guard let context, let row = context.snapshot?.workingTree.changedFiles.first(where: { $0.path == file.displayPath }),
       !row.hasConflictState, row.status != .untracked,
       file.lane == .staged || file.lane == .unstaged,
       rowAllows(file.lane == .staged ? .unstage : .stage, row: row),
-      file.hunks?.contains(hunk) == true else { return .refused(staleFileSelection()) }
+      file.hunks?.contains(hunk) == true,
+      anchorLine.map({ hunk.lines.contains($0) && ($0.kind == .addition || $0.kind == .deletion) }) ?? true else { return .refused(staleFileSelection()) }
     guard pendingRows[file.displayPath] == nil, pendingCommit == nil, pendingBulk == nil, pendingStashOperationID == nil else {
       return .refused(rowMutationAlreadyPending())
     }
@@ -434,7 +435,7 @@ final class GitFocusedRepoMutationCoordinator {
     pendingRows[file.displayPath] = GitFocusedRepoPendingRowOperation(
       operation: file.lane == .staged ? .unstage : .stage, operationID: operationID,
       contextGeneration: context.contextGeneration)
-    return .started(.hunk(GitFocusedRepoHunkMutation(context: context, file: file, hunk: hunk,
+    return .started(.hunk(GitFocusedRepoHunkMutation(context: context, file: file, hunk: hunk, anchorLine: anchorLine,
       operationID: operationID, requestID: GitRequestID(operationID.rawValue))))
   }
 

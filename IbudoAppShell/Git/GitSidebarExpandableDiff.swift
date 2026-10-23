@@ -85,8 +85,12 @@ struct GitSidebarExpandableDiff: View {
     let title = file.lane == .staged ? "Unstage" : "Stage"
     return GitSidebarHunkAction(id: hunk.hunkID, title: "\(title) hunk",
       accessibilityLabel: "\(title) hunk at line \(file.lane == .staged ? hunk.oldRange.start : hunk.newRange.start)",
-      isEnabled: canStageHunks) {
-        failure = provider.applyHunk?(context, file, hunk)
+      isEnabled: canStageHunks) { displayedLine in
+        guard let line = hunk.lines.first(where: {
+          $0.kind == displayedLine.kind && $0.oldLineNumber == displayedLine.oldLineNumber
+            && $0.newLineNumber == displayedLine.newLineNumber && $0.content == displayedLine.content
+        }) else { return }
+        failure = provider.applyHunk?(context, file, hunk, line)
       }
   }
 

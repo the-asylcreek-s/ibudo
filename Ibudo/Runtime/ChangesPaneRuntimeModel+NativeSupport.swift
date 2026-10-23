@@ -47,9 +47,9 @@ extension ChangesPaneRuntimeModel {
         guard let self, self.matchesNativeContext(captured, identity: identity) else { throw CancellationError() }
         return try await self.nativeFile(identity, path: path, lane: lane, contextLines: count)
       }
-      provider.applyHunk = { [weak self] captured, file, hunk in
+      provider.applyHunk = { [weak self] captured, file, hunk, line in
         guard let self, self.matchesNativeContext(captured, identity: identity) else { return "The hunk selection changed. Refresh and try again." }
-        return self.startNativeMutation(.hunk(file, hunk), identity: identity)
+        return self.startNativeMutation(.hunk(file, hunk, anchorLine: line), identity: identity)
       }
       let confirmationFiles = lastSafeDocument?.files ?? []
       provider.revert = { [weak self] captured, files in

@@ -258,6 +258,11 @@ enum GitRuntimeComposition {
       recordNativeMutationOutcome: { mutation, paneID, repositoryID, operationID, completion, error in
         guard let draft = NativeChangesMutationActivity.draft(for: mutation, paneID: paneID,
           repositoryID: repositoryID, operationID: operationID, completion: completion, error: error) else { return }
+        if case .hunk = mutation {
+          foundation.traceRecorder.startSpan(name: draft.eventType, category: .action,
+            attributes: NativeChangesMutationActivity.traceAttributes(for: draft))
+            .finish(status: draft.status == .succeeded ? .succeeded : .failed)
+        }
         _ = try? foundation.activityEventStore.append(draft)
       },
       isExecutionStarting: { context in

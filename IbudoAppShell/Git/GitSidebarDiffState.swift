@@ -30,7 +30,7 @@ public struct GitSidebarDiffProvider: Sendable {
 
   public var commentSession: @MainActor @Sendable (GitFocusedRepoContext, DiffFile, Int) -> GitSidebarCommentSession? = { _, _, _ in nil }
 
-  public var applyHunk: (@MainActor @Sendable (GitFocusedRepoContext, DiffFile, DiffHunk) -> String?)?
+  public var applyHunk: (@MainActor @Sendable (GitFocusedRepoContext, DiffFile, DiffHunk, DiffLine?) -> String?)?
 
   public var revert: (@MainActor @Sendable (GitFocusedRepoContext, [GitChangedFile]) -> String?)?
 

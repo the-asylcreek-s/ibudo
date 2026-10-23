@@ -40,9 +40,9 @@ extension GitFocusedRepoRuntimeStore {
     provider.diagnose = { [weak self] context, event in
       self?.recordSidebarDiagnostic(context, event)
     }
-    provider.applyHunk = { [weak self] context, file, hunk in
+    provider.applyHunk = { [weak self] context, file, hunk, line in
       guard let self else { return "The repository context is unavailable." }
-      return self.applySidebarHunk(context, file: file, hunk: hunk)
+      return self.applySidebarHunk(context, file: file, hunk: hunk, anchorLine: line)
     }
     provider.revert = { [weak self] context, files in
       guard let self else { return "The repository context is unavailable." }
