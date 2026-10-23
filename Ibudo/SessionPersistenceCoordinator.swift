@@ -670,6 +670,7 @@ struct DurableSessionActionPolicy {
     "workspace_tab.previous",
     "workspace_tab.goto",
     "workspace_tab.close",
+    "workspace_tab.reorder",
     "workspace_tab.toggle_snippets_sidebar",
     "workspace_tab.toggle_files_sidebar",
     "workspace_tab.toggle_git_sidebar",

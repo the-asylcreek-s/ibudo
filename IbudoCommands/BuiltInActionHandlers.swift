@@ -80,6 +80,7 @@ public struct WorkspaceTabActionHandlers: Sendable {
   public let select: ActionHandler
   public let rename: ActionHandler
   public let close: ActionHandler
+  public let reorder: ActionHandler
   public let toggleSnippetsSidebarAvailability: ActionAvailabilityEvaluator
   public let toggleSnippetsSidebar: ActionHandler
   public let toggleFilesSidebarAvailability: ActionAvailabilityEvaluator
@@ -119,6 +120,12 @@ public struct WorkspaceTabActionHandlers: Sendable {
     select: @escaping ActionHandler,
     rename: @escaping ActionHandler,
     close: @escaping ActionHandler,
+    reorder: @escaping ActionHandler = { _, _, _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Workspace tab runtime is not available yet.",
+          diagnosticCode: "missing_workspace_tab_runtime"))
+    },
     toggleSnippetsSidebarAvailability: @escaping ActionAvailabilityEvaluator,
     toggleSnippetsSidebar: @escaping ActionHandler,
     toggleFilesSidebarAvailability: @escaping ActionAvailabilityEvaluator,
@@ -174,6 +181,7 @@ public struct WorkspaceTabActionHandlers: Sendable {
     self.select = select
     self.rename = rename
     self.close = close
+    self.reorder = reorder
     self.toggleSnippetsSidebarAvailability = toggleSnippetsSidebarAvailability
     self.toggleSnippetsSidebar = toggleSnippetsSidebar
     self.toggleFilesSidebarAvailability = toggleFilesSidebarAvailability

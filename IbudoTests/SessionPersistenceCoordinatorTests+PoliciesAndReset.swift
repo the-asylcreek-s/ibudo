@@ -7,6 +7,27 @@ import XCTest
 
 @MainActor
 extension SessionPersistenceCoordinatorTests {
+  func testWorkspaceTabReorderImmediatelyPersistsOrderAndSelection() throws {
+    let harness = try Self.multiWorkspaceHarness()
+    let store = harness.workspaceStore.selectedTabStore
+    _ = store.createTab()
+    _ = store.createTab()
+    let originalIDs = store.tabs.map(\.id)
+    _ = store.reorderTab(originalIDs[2], before: originalIDs[0])
+    harness.coordinator.recordDispatch(
+      request: ActionRequest(id: "workspace_tab.reorder"),
+      result: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.reorder")))
+    let rows = try harness.sessionStore.currentSessionRows()
+    XCTAssertEqual(
+      rows.workspaceTabs.sorted { $0.position < $1.position }.map(\.id),
+      [originalIDs[2], originalIDs[0], originalIDs[1]].map(\.rawValue))
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    let workspace = try decoder.decode(SessionWorkspacePayloadV1.self,
+      from: Data(try XCTUnwrap(rows.workspaces.first?.payload).utf8))
+    XCTAssertEqual(workspace.selectedWorkspaceTabID, originalIDs[2].rawValue)
+  }
+
   func testDurableDispatchSupersedesPendingDebouncedWrite() throws {
     let harness = try Self.multiWorkspaceHarness()
 
@@ -277,7 +298,9 @@ extension SessionPersistenceCoordinatorTests {
   }
 
   func testActivitySidebarActionsAreDurableAndReconciled() {
-    for actionID: ActionID in ["workspace_tab.toggle_activity_sidebar", "workspace_tab.show_activity_sidebar"] {
+    for actionID: ActionID in [
+      "workspace_tab.toggle_activity_sidebar", "workspace_tab.show_activity_sidebar",
+    ] {
       XCTAssertTrue(DurableSessionActionPolicy().contains(actionID))
       XCTAssertTrue(RuntimePersistenceReconciliationPolicy.contains(actionID))
     }

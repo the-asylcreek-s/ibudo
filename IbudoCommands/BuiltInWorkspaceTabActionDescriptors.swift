@@ -42,6 +42,19 @@ extension BuiltInActions {
         handler: actions.rename
       ),
       descriptor(
+        id: "workspace_tab.reorder",
+        title: "Reorder Tab",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        payloadSchema: ActionPayloadSchema(fields: [
+          "workspace_tab_id": ActionPayloadField(.string),
+          "before_workspace_tab_id": ActionPayloadField(.string, required: false),
+        ]),
+        sideEffects: [.mutatesSession],
+        availability: { _, _ in .available },
+        handler: actions.reorder
+      ),
+      descriptor(
         id: "workspace_tab.close",
         title: "Close Tab",
         category: .workspaceTab,
