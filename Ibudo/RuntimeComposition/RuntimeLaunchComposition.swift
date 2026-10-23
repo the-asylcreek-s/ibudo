@@ -82,20 +82,18 @@ enum RuntimeLaunchComposition {
       let openRemotePreview = CommandRoutingLaunchBootstrap.makeRemoteFilePreviewCreationHandler(
         RuntimeLaunchFileActionInputs(inputs: inputs, foundation: foundation,
           filesRuntime: filesRuntime, earlyHandlers: actions.earlyHandlers))
-      runtime.gitFocusedRepoRuntimeStore.openSidebarFilePreview = { [weak runtime] captured, path in
-        guard let runtime, let context = runtime.actionContext(tabID: captured.workspaceTabID),
-          let model = runtime.gitFocusedRepoRuntimeStore.model(for: captured.workspaceTabID),
-          runtime.gitFocusedRepoRuntimeStore.actionContext(context, matches: model)
-        else { return "The repository context changed. Retry from the current file list." }
+      let openGitFilePreview: (GitRepositoryID, PaneContentID, String, ActionContextSnapshot) -> String? = {
+        [weak runtime] repository, sourcePaneID, path, context in
+        guard let runtime else { return "The repository context is unavailable." }
         let request = ActionRequest(id: "file_preview.open", payload: [
-          "path": .string(path), "root_path": .string(captured.repoRoot)])
+          "path": .string(path), "root_path": .string(repository.root)])
         let result: ActionDispatchResult
-        switch captured.repositoryID.endpoint {
+        switch repository.endpoint {
         case .local:
           result = actions.fileActions.previewActions.open(request, context)
         case .ssh(let identity):
-          guard let location = try? RemoteFileLocation(sourcePaneContentID: captured.sourcePaneContentID,
-            launchIdentity: identity, rootPath: captured.repoRoot, path: path)
+          guard let location = try? RemoteFileLocation(sourcePaneContentID: sourcePaneID,
+            launchIdentity: identity, rootPath: repository.root, path: path)
           else { return "The remote file path is invalid." }
           switch openRemotePreview(location, context) {
           case .succeeded: result = .succeeded(ActionDispatchReceipt(actionID: request.id))
@@ -110,6 +108,24 @@ enum RuntimeLaunchComposition {
         case .unavailable(let error): return error.reason
         case .failed(let error): return error.message
         }
+      }
+      runtime.gitFocusedRepoRuntimeStore.openSidebarFilePreview = { [weak runtime] captured, path in
+        guard let runtime, let context = runtime.actionContext(tabID: captured.workspaceTabID),
+          let model = runtime.gitFocusedRepoRuntimeStore.model(for: captured.workspaceTabID),
+          runtime.gitFocusedRepoRuntimeStore.actionContext(context, matches: model)
+        else { return "The repository context changed. Retry from the current file list." }
+        return openGitFilePreview(captured.repositoryID, captured.sourcePaneContentID, path, context)
+      }
+      runtime.diffRuntimeCoordinator.nativeConflictStore = runtime.gitFocusedRepoRuntimeStore
+      runtime.diffRuntimeCoordinator.sshProfileDisplayName = { id in
+        inputs.ssh.profileSnapshot().first { $0.id == id }?.displayName
+      }
+      runtime.diffRuntimeCoordinator.openNativeFilePreview = { [weak runtime] paneID, captured, sourcePaneID, path in
+        guard let runtime,
+          let owner = runtime.workspaceStore.workspace(containingPaneContentID: paneID),
+          let tabID = owner.workspaceTabID, let context = runtime.actionContext(tabID: tabID)
+        else { return "The Changes pane is no longer available." }
+        return openGitFilePreview(captured.repositoryID, sourcePaneID, path, context)
       }
       runtime.gitFocusedRepoRuntimeStore.sidebarCommentOwner = { [weak runtime] context in
         guard let runtime,

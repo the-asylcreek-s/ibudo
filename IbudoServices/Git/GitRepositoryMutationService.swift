@@ -100,7 +100,8 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
   public func stageAll(
     repoRoot: String,
     operationID: GitOperationID,
-    requestID: GitRequestID? = nil
+    requestID: GitRequestID? = nil,
+    repositoryFiles: (any GitRepositoryFiles)? = nil
   ) async throws -> GitOperationCompletion {
     let canonicalRoot = try validatedRepoRoot(repoRoot, family: .stage)
     return try await runMutation(
@@ -109,7 +110,13 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
       operationID: operationID,
       requestID: requestID ?? GitRequestID(operationID.rawValue),
       arguments: ["add", "--all"],
-      refreshDomains: [.status]
+      refreshDomains: [.status],
+      beforeCommand: { [commandRunner, operationQueue] in
+        let conflicts = GitConflictResolutionService(repositoryID: commandRunner.repositoryID(forRoot: canonicalRoot),
+          commandRunner: commandRunner, files: repositoryFiles ?? GitLocalRepositoryFiles(commandRunner: commandRunner),
+          operationQueue: operationQueue)
+        try await conflicts.validateStageAll()
+      }
     )
   }
 
@@ -136,7 +143,8 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
     requestID: GitRequestID? = nil,
     amend: Bool = false,
     expectedHead: GitObjectID? = nil,
-    expectedBranch: String? = nil
+    expectedBranch: String? = nil,
+    beforeCommand: (@Sendable () async throws -> Void)? = nil
   ) async throws -> GitOperationCompletion {
     let canonicalRoot = try validatedRepoRoot(repoRoot, family: .commit)
     guard !amend || expectedHead != nil else {
@@ -173,7 +181,8 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
     arguments: [String],
     refreshDomains: Set<GitOperationRefreshDomain>,
     expectedHead: GitObjectID? = nil,
-    expectedBranch: String? = nil
+    expectedBranch: String? = nil,
+    beforeCommand: (@Sendable () async throws -> Void)? = nil
   ) async throws -> GitOperationCompletion {
     let request = GitOperationRequest(
       operationID: operationID,
@@ -213,6 +222,7 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
             diagnosticCode: "git_amend_head_changed", message: "HEAD changed. Refresh and review the last commit before amending.")
         }
       }
+      try await beforeCommand?()
       let commandRequest = GitCommandRequest(
         repoRoot: context.request.repoRoot, repositoryID: commandRunner.repositoryID(forRoot: context.request.repoRoot),
         arguments: arguments,

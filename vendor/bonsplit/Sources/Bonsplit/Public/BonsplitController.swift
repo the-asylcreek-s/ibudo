@@ -142,6 +142,8 @@ public final class BonsplitController {
     hasCustomTitle: Bool = false,
     icon: String? = "doc.text",
     iconImageData: Data? = nil,
+    leadingBadge: String? = nil,
+    tooltip: String? = nil,
     kind: String? = nil,
     isDirty: Bool = false,
     showsNotificationBadge: Bool = false,
@@ -156,6 +158,8 @@ public final class BonsplitController {
       hasCustomTitle: hasCustomTitle,
       icon: icon,
       iconImageData: iconImageData,
+      leadingBadge: leadingBadge,
+      tooltip: tooltip,
       kind: kind,
       isDirty: isDirty,
       showsNotificationBadge: showsNotificationBadge,
@@ -195,6 +199,8 @@ public final class BonsplitController {
       hasCustomTitle: hasCustomTitle,
       icon: icon,
       iconImageData: iconImageData,
+      leadingBadge: leadingBadge,
+      tooltip: tooltip,
       kind: kind,
       isDirty: isDirty,
       showsNotificationBadge: showsNotificationBadge,
@@ -240,6 +246,8 @@ public final class BonsplitController {
     title: String? = nil,
     icon: String?? = nil,
     iconImageData: Data?? = nil,
+    leadingBadge: String?? = nil,
+    tooltip: String?? = nil,
     kind: String?? = nil,
     hasCustomTitle: Bool? = nil,
     isDirty: Bool? = nil,
@@ -258,6 +266,8 @@ public final class BonsplitController {
     if let iconImageData = iconImageData {
       pane.tabs[tabIndex].iconImageData = iconImageData
     }
+    if let leadingBadge { pane.tabs[tabIndex].leadingBadge = leadingBadge }
+    if let tooltip { pane.tabs[tabIndex].tooltip = tooltip }
     if let kind = kind {
       pane.tabs[tabIndex].kind = kind
     }
@@ -440,7 +450,9 @@ public final class BonsplitController {
         hasCustomTitle: tab.hasCustomTitle,
         icon: tab.icon,
         iconImageData: tab.iconImageData,
-        kind: tab.kind,
+        leadingBadge: tab.leadingBadge,
+      tooltip: tab.tooltip,
+      kind: tab.kind,
         isDirty: tab.isDirty,
         showsNotificationBadge: tab.showsNotificationBadge,
         isLoading: tab.isLoading,
@@ -504,6 +516,8 @@ public final class BonsplitController {
       hasCustomTitle: tab.hasCustomTitle,
       icon: tab.icon,
       iconImageData: tab.iconImageData,
+      leadingBadge: tab.leadingBadge,
+      tooltip: tab.tooltip,
       kind: tab.kind,
       isDirty: tab.isDirty,
       showsNotificationBadge: tab.showsNotificationBadge,

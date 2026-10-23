@@ -37,9 +37,9 @@ The local references support this direction:
 - Warp shows that a custom Rust UI is possible but costly.
 - Tauri would not remove the hard terminal interaction problems.
 
-## Why Native Git With Web Diff Rendering
+## Native Git and diff rendering
 
-The Git panel and Git operation model should be native. The Changes pane and standalone diff panel should use a native pane host with an embedded WKWebView renderer built with Svelte and Pierre Diffs.
+The Git panel, Git operation model and Changes pane use native macOS controls. The Changes pane shares the sidebar Changes view's toolbars, file headers, tree and expandable diff/comment components through the existing renderer-session boundary. Its actions retain the pane's captured repository even when the sidebar follows another terminal.
 
 Local evidence supports this:
 
@@ -51,7 +51,7 @@ Local evidence supports this:
 
 Because Ibudo is no longer modeling PR review panes, the hard GitHub review-comment workflow is out of scope.
 
-The recommendation is to keep Git state, patch safety, staging, discard, comments, key routing, and pane lifecycle native-owned, while using WebKit + Svelte + Pierre Diffs for the Changes pane and reusable diff panel renderer.
+Git state, patch safety, staging, discard, comments, key routing and pane lifecycle remain in their existing native owners. The native session receives their projected documents and sends identity-bound intents back to them.
 
 ## Layer Model
 

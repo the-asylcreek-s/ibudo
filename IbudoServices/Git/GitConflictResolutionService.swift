@@ -59,6 +59,41 @@ public struct GitConflictResolutionService: Sendable {
     }
   }
 
+  // Called inside the mutation queue, immediately before Stage All writes the index.
+  func validateStageAll() async throws {
+    let paths = try await unmergedPaths()
+    var captures: [(String, GitConflictFileCapture)] = []
+    for path in paths {
+      try validate(path)
+      let capture = try await access.capture(repositoryID: repositoryID, path: path)
+      guard try parse(capture.data, width: capture.markerWidth).regions.isEmpty else {
+        throw GitConflictServiceError.unsupported("Resolve every conflict marker before staging all files.")
+      }
+      captures.append((path, capture))
+    }
+    guard try await unmergedPaths() == paths else { throw GitConflictServiceError.staleSnapshot }
+    for (path, capture) in captures {
+      guard try await access.capture(repositoryID: repositoryID, path: path) == capture else {
+        throw GitConflictServiceError.staleSnapshot
+      }
+    }
+  }
+
+  private func unmergedPaths() async throws -> [String] {
+    let result = await runner.run(GitCommandRequest(repoRoot: repositoryID.root, repositoryID: repositoryID,
+      arguments: ["diff", "--name-only", "--diff-filter=U", "-z"], standardInput: .closed,
+      timeout: 15, requestID: GitRequestID(UUID().uuidString)))
+    guard result.succeeded, !result.stdoutTruncated else {
+      throw GitConflictServiceError.unavailable("Git could not validate conflicts before staging all files.")
+    }
+    return try result.stdout.split(separator: 0).map { bytes in
+      guard let path = String(data: Data(bytes), encoding: .utf8) else {
+        throw GitConflictServiceError.unsupported("The conflict path is not valid UTF-8.")
+      }
+      return path
+    }
+  }
+
   private func snapshot(path: String, capture: GitConflictFileCapture) async throws -> GitConflictFileSnapshot {
     let document = try parse(capture.data, width: capture.markerWidth)
     let diff = try await diff(path: path, document: document)

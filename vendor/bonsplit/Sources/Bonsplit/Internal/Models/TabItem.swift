@@ -20,6 +20,8 @@ struct TabItem: Identifiable, Hashable, Codable {
     var hasCustomTitle: Bool
     var icon: String?
     var iconImageData: Data?
+    var leadingBadge: String?
+    var tooltip: String?
     var kind: String?
     var isDirty: Bool
     var showsNotificationBadge: Bool
@@ -32,6 +34,8 @@ struct TabItem: Identifiable, Hashable, Codable {
         hasCustomTitle: Bool = false,
         icon: String? = "doc.text",
         iconImageData: Data? = nil,
+        leadingBadge: String? = nil,
+        tooltip: String? = nil,
         kind: String? = nil,
         isDirty: Bool = false,
         showsNotificationBadge: Bool = false,
@@ -43,6 +47,8 @@ struct TabItem: Identifiable, Hashable, Codable {
         self.hasCustomTitle = hasCustomTitle
         self.icon = icon
         self.iconImageData = iconImageData
+        self.leadingBadge = leadingBadge
+        self.tooltip = tooltip
         self.kind = kind
         self.isDirty = isDirty
         self.showsNotificationBadge = showsNotificationBadge
@@ -64,6 +70,8 @@ struct TabItem: Identifiable, Hashable, Codable {
         case hasCustomTitle
         case icon
         case iconImageData
+        case leadingBadge
+        case tooltip
         case kind
         case isDirty
         case showsNotificationBadge
@@ -78,6 +86,8 @@ struct TabItem: Identifiable, Hashable, Codable {
         self.hasCustomTitle = try c.decodeIfPresent(Bool.self, forKey: .hasCustomTitle) ?? false
         self.icon = try c.decodeIfPresent(String.self, forKey: .icon)
         self.iconImageData = try c.decodeIfPresent(Data.self, forKey: .iconImageData)
+        self.leadingBadge = try c.decodeIfPresent(String.self, forKey: .leadingBadge)
+        self.tooltip = try c.decodeIfPresent(String.self, forKey: .tooltip)
         self.kind = try c.decodeIfPresent(String.self, forKey: .kind)
         self.isDirty = try c.decodeIfPresent(Bool.self, forKey: .isDirty) ?? false
         self.showsNotificationBadge = try c.decodeIfPresent(Bool.self, forKey: .showsNotificationBadge) ?? false
@@ -92,6 +102,8 @@ struct TabItem: Identifiable, Hashable, Codable {
         try c.encode(hasCustomTitle, forKey: .hasCustomTitle)
         try c.encodeIfPresent(icon, forKey: .icon)
         try c.encodeIfPresent(iconImageData, forKey: .iconImageData)
+        try c.encodeIfPresent(leadingBadge, forKey: .leadingBadge)
+        try c.encodeIfPresent(tooltip, forKey: .tooltip)
         try c.encodeIfPresent(kind, forKey: .kind)
         try c.encode(isDirty, forKey: .isDirty)
         try c.encode(showsNotificationBadge, forKey: .showsNotificationBadge)

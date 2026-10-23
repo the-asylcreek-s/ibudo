@@ -41,7 +41,8 @@ extension AppShellBonsplitLayoutAdapterTests {
 
     func makeSurface(
       initialTitleOverride: String? = nil,
-      layoutLifecycleRecorder: PaneLayoutLifecycleRecording? = nil
+      layoutLifecycleRecorder: PaneLayoutLifecycleRecording? = nil,
+      sshProfileDisplayName: @escaping (UUID) -> String? = { _ in nil }
     ) -> BonsplitWorkspaceTabSurface {
       let initialLayoutState = WorkspaceTabLayoutState.initial(
         slotID: "slot-1",
@@ -89,7 +90,8 @@ extension AppShellBonsplitLayoutAdapterTests {
           self?.ignoredFocusCallbacks.append((paneID: paneID, diagnosticSlotID: selectedSlotID))
         },
         dispatchAction: dispatchAction,
-        layoutLifecycleRecorder: layoutLifecycleRecorder
+        layoutLifecycleRecorder: layoutLifecycleRecorder,
+        sshProfileDisplayName: sshProfileDisplayName
       )
     }
 

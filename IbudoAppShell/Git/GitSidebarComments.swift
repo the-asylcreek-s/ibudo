@@ -27,6 +27,14 @@ public struct GitSidebarCommentSource: Equatable {
     self.contextLines = contextLines
   }
 
+  public init(context: ChangesPaneContext, document: DiffDocument,
+    remoteTarget: TerminalContextTarget?, contextLines: Int = 3) {
+    self.context = context
+    self.document = document
+    self.remoteTarget = remoteTarget
+    self.contextLines = contextLines
+  }
+
   public func resolve(_ anchor: DiffSelectionAnchor) -> ComposerDiffSelection? {
     ComposerDiffSelection.resolve(anchor, in: document, repoRoot: context.repoRoot,
       repositoryID: context.repositoryID, remoteTarget: remoteTarget)
@@ -50,11 +58,13 @@ public struct GitSidebarCommentSource: Equatable {
 
 public struct GitSidebarCommentSession {
   public let source: GitSidebarCommentSource
+  public let canMutate: Bool
   public let mutate: @MainActor (GitSidebarCommentMutation) -> FilePreviewSourceCommentMutationResult
 
-  public init(source: GitSidebarCommentSource,
+  public init(source: GitSidebarCommentSource, canMutate: Bool = true,
     mutate: @escaping @MainActor (GitSidebarCommentMutation) -> FilePreviewSourceCommentMutationResult) {
     self.source = source
+    self.canMutate = canMutate
     self.mutate = mutate
   }
 }
@@ -76,6 +86,7 @@ struct GitSidebarCommentedDiff: View {
   var selectionGroup: GitSidebarGutterSelection?
   var hunkAction: GitSidebarHunkAction?
   var prepareSelection: (@MainActor (GitSidebarCommentSelection) async -> (GitSidebarCommentSession, GitSidebarCommentSelection)?)?
+  var nativeInteraction: GitDiffNativeInteraction?
   @State private var preparedSession: GitSidebarCommentSession?
   @State private var selectionTask: Task<Void, Never>?
   @State private var selection: GitSidebarCommentSelection?
@@ -88,9 +99,14 @@ struct GitSidebarCommentedDiff: View {
 
   var body: some View {
     GitSidebarDiffText(hunks: displayedHunks ?? file.hunks ?? [], fileID: file.fileID,
-      comments: projections, allowsComments: session != nil, commentContext: session?.source.context,
+      comments: projections, allowsComments: isActive && session?.canMutate == true, commentContext: session?.source.context,
       pendingSelection: selection?.opensExisting == false ? selection?.anchor : nil, focusRequest: focusRequest,
-      selectionGroup: selectionGroup, selectionFile: file, syntaxHighlights: syntaxHighlights, hunkAction: hunkAction, onComment: receiveSelection)
+      selectionGroup: selectionGroup, selectionFile: file, syntaxHighlights: syntaxHighlights, hunkAction: hunkAction, onComment: receiveSelection,
+      restoredSelection: nativeInteraction?.selection(in: file, hunks: displayedHunks ?? file.hunks ?? []),
+      restoreRevision: nativeInteraction?.revision ?? 0,
+      scrollRestoredSelection: selection == nil && nativeInteraction?.shouldScroll(hunks: displayedHunks ?? file.hunks ?? []) == true,
+      restoredLineID: nativeInteraction?.hints.focusedTarget?.fileID == file.fileID ? nativeInteraction?.hints.focusedTarget?.lineID : nil,
+      onSelection: nativeInteraction.map { interaction in { interaction.selectionChanged(file, $0) } })
       .frame(width: width)
       .popover(isPresented: Binding(get: { selection != nil }, set: { if !$0 { selection = nil } }),
         attachmentAnchor: .rect(.rect(selection?.rect ?? .zero)), arrowEdge: .trailing) {
@@ -98,10 +114,30 @@ struct GitSidebarCommentedDiff: View {
           editor(session: session, selection: selection, resolved: resolved)
             .frame(width: 340)
             .fixedSize(horizontal: false, vertical: true)
+            .background {
+              if let nativeInteraction {
+                GitDiffEditorWindowReader(changed: nativeInteraction.editorWindowChanged).frame(width: 0, height: 0)
+              }
+            }
         }
       }
       .onChange(of: file) { resetSelection() }
       .onChange(of: session?.source.context) { resetSelection() }
+      .onChange(of: session?.canMutate) { _, canMutate in
+        if canMutate != true, nativeInteraction == nil { resetSelection() }
+      }
+      .onChange(of: session?.source.document.generation) {
+        if nativeInteraction != nil {
+          selectionTask?.cancel()
+          selectionTask = nil
+          preparedSession = nil
+        }
+      }
+      .onChange(of: nativeInteraction?.authorityID) {
+        selectionTask?.cancel()
+        selectionTask = nil
+        preparedSession = nil
+      }
       .onChange(of: session?.source.remoteTarget) { resetSelection() }
       .onChange(of: selection) { if selection == nil { selectionGroup?.clear() } }
       .onChange(of: isActive) { _, active in
@@ -111,6 +147,8 @@ struct GitSidebarCommentedDiff: View {
   }
 
   private func receiveSelection(_ candidate: GitSidebarCommentSelection) {
+    guard isActive, session?.canMutate == true else { return }
+    nativeInteraction?.selectionChanged(file, candidate.anchor)
     selectionTask?.cancel()
     preparedSession = nil
     if let prepareSelection {

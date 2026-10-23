@@ -6,9 +6,59 @@ import IbudoServices
 struct ChangesPaneAutomaticRefresh {
   let status: GitRepositorySnapshot
   let executionReceipt: GitRemoteExecutionReceipt?
+  let userInitiated: Bool
+  let recordsFailureActivity: Bool
 }
 
 extension ChangesPaneRuntimeModel {
+  var canRevalidateAcceptedSnapshot: Bool {
+    guard isWorkingTreeSource, !nativeExecutionInvalidated, (pendingFileOperations.isEmpty || isExecutingQueuedManualRefresh || isPublishingNativeMutationRefresh),
+      (nativeMutationOperationID == nil || isPublishingNativeMutationRefresh),
+      presentationState == .ready || presentationState == .clean || ((isExecutingQueuedManualRefresh || isPublishingNativeMutationRefresh) && presentationState == .pending),
+      !dependencies.isExecutionStarting(context), commentDependencies.commentSourceIsCurrent(),
+      let request = currentDiffRequest, let snapshot = baseSnapshot else { return false }
+    return snapshot.sourceMode == context.diffMode.gitChangesSourceMode
+      && snapshot.requestID == request.requestID
+      && owns(generation: request.generation, requestID: request.requestID)
+  }
+
+  func startBackgroundRevalidation(status: GitRepositorySnapshot?, executionReceipt: GitRemoteExecutionReceipt?, userInitiated: Bool, operationID: GitOperationID? = nil, recordsFailureActivity: Bool = false) {
+    cancelBackgroundRevalidation()
+    if let status {
+      enqueueAutomaticRefresh(status: status, executionReceipt: executionReceipt, userInitiated: userInitiated, recordsFailureActivity: recordsFailureActivity)
+      return
+    }
+    let refreshID = UUID()
+    backgroundStatusRefreshID = refreshID
+    refreshTask = Task { @MainActor [weak self] in
+      guard let self else { return }
+      defer {
+        if backgroundStatusRefreshID == refreshID {
+          backgroundStatusRefreshID = nil
+          refreshTask = nil
+        }
+      }
+      do {
+        let status = try await dependencies.refreshStatus(capturedRepoRoot, operationID)
+        try Task.checkCancellation()
+        guard backgroundStatusRefreshID == refreshID, canRevalidateAcceptedSnapshot else { return }
+        enqueueAutomaticRefresh(status: status, executionReceipt: executionReceipt, userInitiated: userInitiated, recordsFailureActivity: recordsFailureActivity)
+      } catch {
+        guard !Task.isCancelled, backgroundStatusRefreshID == refreshID else { return }
+        reportRevalidationFailure(error, userInitiated: userInitiated, recordsFailureActivity: recordsFailureActivity)
+      }
+    }
+  }
+
+  func cancelBackgroundRevalidation() {
+    if backgroundStatusRefreshID != nil {
+      refreshTask?.cancel()
+      refreshTask = nil
+      backgroundStatusRefreshID = nil
+    }
+    cancelAutomaticRefresh()
+  }
+
   func cancelAutomaticRefresh() {
     automaticRefreshTask?.cancel()
     automaticRefreshTask = nil
@@ -20,10 +70,10 @@ extension ChangesPaneRuntimeModel {
 
   func enqueueAutomaticRefresh(
     status: GitRepositorySnapshot,
-    executionReceipt: GitRemoteExecutionReceipt?
+    executionReceipt: GitRemoteExecutionReceipt?, userInitiated: Bool = false, recordsFailureActivity: Bool = false
   ) {
     pendingAutomaticRefresh = ChangesPaneAutomaticRefresh(
-      status: status, executionReceipt: executionReceipt)
+      status: status, executionReceipt: executionReceipt, userInitiated: userInitiated, recordsFailureActivity: recordsFailureActivity)
     guard automaticRefreshTask == nil else {
       recordDiagnostic(phase: .refresh, result: .started,
         diagnosticCode: "git_changes_poll_coalesced")
@@ -41,22 +91,56 @@ extension ChangesPaneRuntimeModel {
       }
       await refreshTask?.value
       while !Task.isCancelled, automaticRefreshID == refreshID {
+        var activeUserInitiated = false
+        var activeRecordsFailureActivity = false
         do {
           try await finishActiveFileDelivery()
           guard let next = pendingAutomaticRefresh else { return }
           pendingAutomaticRefresh = nil
+          activeUserInitiated = next.userInitiated
+          activeRecordsFailureActivity = next.recordsFailureActivity
           try await revalidateAutomatically(next)
         } catch {
           guard !Task.isCancelled, automaticRefreshID == refreshID else { return }
-          inlineFailure = ChangesPaneInlineFailure(
-            message: "Changes could not be refreshed.", diagnosticCode: "git_changes_revalidation_failed")
-          presentationState = pendingFileOperations.isEmpty ? .failure : .pending
-          markRetainedContentStale()
-          publishProjection()
-          recordDiagnostic(phase: .refresh, result: .failed,
-            diagnosticCode: "git_changes_revalidation_failed")
+          reportRevalidationFailure(error, userInitiated: activeUserInitiated, recordsFailureActivity: activeRecordsFailureActivity)
         }
       }
+    }
+  }
+
+  private func reportRevalidationFailure(_ error: Error, userInitiated: Bool, recordsFailureActivity: Bool) {
+    let cancelled = error is CancellationError || error as? GitChangesDiffError == .cancelled
+    let code: String
+    if cancelled { code = "git_changes_diff_cancelled" }
+    else if userInitiated, error as? GitChangesDiffError == .timeout { code = "git_changes_diff_timeout" }
+    else if userInitiated, error as? GitChangesDiffError == .commandFailed { code = "git_changes_diff_command_failed" }
+    else { code = "git_changes_revalidation_failed" }
+    if !cancelled {
+      inlineFailure = ChangesPaneInlineFailure(message: "Changes could not be refreshed.", diagnosticCode: code)
+      retainAcceptedPresentationAfterRefreshFailure(error)
+      publishProjection()
+      if userInitiated || recordsFailureActivity { dependencies.recordAcquisitionFailure() }
+    }
+    recordDiagnostic(phase: userInitiated ? .acquisition : .refresh,
+      result: cancelled ? .cancelled : .failed, diagnosticCode: code)
+  }
+
+  func retainAcceptedPresentationAfterRefreshFailure(_ error: Error?) {
+    let executionInvalid: Bool
+    if let error = error as? GitContractError {
+      executionInvalid = [GitErrorCode.gitUnavailable, .pathNotAbsolute, .pathMissing, .notARepository,
+        .repoUnavailable, .remoteGitUnavailable, .staleResult].contains(error.code)
+    } else if let error = error as? GitRemoteTransportError {
+      executionInvalid = error == .unavailable || error == .staleContext || error == .invalidRepository
+    } else {
+      executionInvalid = error is ChangesPaneRuntimeError
+    }
+    if executionInvalid { nativeExecutionInvalidated = true }
+    // A failed read does not revoke the accepted snapshot. Execution changes do.
+    guard canRevalidateAcceptedSnapshot, !executionInvalid else {
+      presentationState = nativeExecutionInvalidated || pendingFileOperations.isEmpty ? .failure : .pending
+      markRetainedContentStale()
+      return
     }
   }
 
@@ -96,7 +180,7 @@ extension ChangesPaneRuntimeModel {
       try await finishActiveFileDelivery()
       let paths = Set(baseSnapshot?.document.files.filter { $0.loadState == nil }.map(\.displayPath) ?? [])
       let next = metadata.document.files.first {
-        guard paths.contains($0.displayPath), let path = RepositoryRelativePath(rawValue: $0.displayPath) else { return false }
+        guard $0.loadState != nil, paths.contains($0.displayPath), let path = RepositoryRelativePath(rawValue: $0.displayPath) else { return false }
         return hydrated[$0.displayPath] == nil
           || requestIncludingCommentContext(request, path: path).contextLines > (hydratedContext[$0.displayPath] ?? 3)
       }
@@ -117,6 +201,8 @@ extension ChangesPaneRuntimeModel {
       generation: metadata.document.generation, files: files, summary: metadata.document.summary,
       renderPolicy: metadata.document.renderPolicy, capabilities: metadata.document.capabilities,
       fileRail: rail)
+    reconcileSelection(oldPaths: lastSafeDocument?.fileRail?.rows.map(\.path.rawValue) ?? [],
+      newPaths: document.fileRail?.rows.map(\.path.rawValue) ?? [])
     var snapshot = applyingPaneRailState(to: replacingSnapshot(
       metadata, document: document, actions: metadata.fileActionsByID))
     let contentChanged = snapshot.document != baseSnapshot?.document
@@ -139,7 +225,6 @@ extension ChangesPaneRuntimeModel {
       presentedRequestID = request.requestID
       currentDiffRequest = request
       currentDiffDependencies = bound
-      isApplyingAutomaticRefresh = true
     }
     defer {
       if owns(generation: request.generation, requestID: request.requestID) {
@@ -151,6 +236,9 @@ extension ChangesPaneRuntimeModel {
       }
     }
     if contentChanged {
+      // Commit the acquired snapshot before mounting so synchronous native support uses its identity.
+      commentDocumentDependencies = bound
+      accept(snapshot: snapshot, status: refresh.status, publish: false)
       try await handle.render(
         projectedDocument(snapshot.document, requestID: request.requestID),
         requestID: request.requestID.rawValue, restoreIntent: .preserveSession)
@@ -163,7 +251,13 @@ extension ChangesPaneRuntimeModel {
     currentDiffDependencies = bound
     commentDocumentDependencies = bound
     inlineFailure = nil
-    accept(snapshot: applyingPaneRailState(to: snapshot), status: refresh.status)
+    isApplyingAutomaticRefresh = false
+    if contentChanged {
+      // Foreground file reads may have completed while the renderer was mounting.
+      publishProjection()
+    } else {
+      accept(snapshot: applyingPaneRailState(to: snapshot), status: refresh.status)
+    }
     deliverPendingFileActivation()
     recordDiagnostic(phase: .refresh, result: .succeeded,
       diagnosticCode: contentChanged ? "git_changes_revalidation_changed" : "git_changes_revalidation_unchanged")

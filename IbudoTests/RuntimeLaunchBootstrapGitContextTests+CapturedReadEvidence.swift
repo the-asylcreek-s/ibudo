@@ -7,6 +7,31 @@ import XCTest
 
 @MainActor
 extension RuntimeLaunchBootstrapGitContextTests {
+  func testLatestCommitOpensCapturedPaneFromChangesWithoutHistoryAndRejectsReplacedTarget() async throws {
+    let objectID = try GitObjectID(String(repeating: "4", count: 40))
+    let commit = GitHistoryEntry(objectID: objectID, authorName: "Author", subject: "Latest")
+    let setup = try await makeCapturedStashRuntime(latestCommit: commit)
+    defer { try? FileManager.default.removeItem(at: setup.repo) }
+    let model = try focusedGitModel(in: setup.runtime)
+    XCTAssertEqual(model.selectedPanelTab, .changes)
+    XCTAssertTrue(model.nativeHistoryTargets.isEmpty)
+    let target = try XCTUnwrap(model.nativeLatestCommitTarget)
+    XCTAssertEqual(model.nativeHistoryTarget(id: target.id)?.source, .commit(objectID: objectID))
+    let result = await setup.runtime.openNativeGitDiff(actionContext: setup.runtime.currentActionContext(),
+      targetID: target.id, stash: false)
+    guard case .succeeded = result else { return XCTFail("Expected commit pane: \(result)") }
+    XCTAssertEqual(setup.runtime.workspaceTabStore.selectedTab?.paneContents
+      .first(where: { $0.changesContext != nil })?.changesContext?.capturedSource, .commit(objectID: objectID))
+    let replacement = GitHistoryEntry(objectID: try GitObjectID(String(repeating: "5", count: 40)),
+      authorName: "Author", subject: "New HEAD")
+    let snapshot = try XCTUnwrap(model.state.resolvedContext?.snapshot)
+    model.reconcileNativePresentation(with: GitRepositorySnapshot(repositoryID: snapshot.repositoryID,
+      displayName: snapshot.displayName, branch: GitBranchSnapshot(latestCommit: replacement),
+      availability: snapshot.availability))
+    XCTAssertNil(model.nativeHistoryTarget(id: target.id))
+    XCTAssertEqual(model.nativeLatestCommitTarget?.source, .commit(objectID: replacement.objectID))
+  }
+
   func testNativeCommitReadRecordsSuccessOnlyAfterExactAcquisition() async throws {
     let probe = CapturedDiffAcquisitionProbe()
     let objectID = try GitObjectID("4040404040404040404040404040404040404040")

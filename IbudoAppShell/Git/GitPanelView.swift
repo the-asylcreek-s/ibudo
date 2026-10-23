@@ -194,7 +194,9 @@ struct GitPanelView: View {
             .padding(.horizontal, AppChromeStyle.innerPadding)
             .padding(.bottom, 7)
             if let commit = model.latestCommit {
-              GitPanelLatestCommit(commit: commit)
+              GitPanelLatestCommit(commit: commit, openDiff: model.latestCommitRequest.map { request in
+                { _ = dispatch(request) }
+              })
                 .padding(.horizontal, AppChromeStyle.innerPadding)
                 .padding(.bottom, 10)
             }

@@ -214,7 +214,8 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
     let changed = snapshot(repoRoot: canonicalPath(repo), files: [
-      GitChangedFile(path: "sample.txt", status: .modified, unstagedState: .modified, bucket: .unstaged)
+      GitChangedFile(path: "sample.txt", status: .modified, unstagedState: .modified, bucket: .unstaged),
+      GitChangedFile(path: "sibling.txt", status: .modified, unstagedState: .modified, bucket: .unstaged)
     ])
     let refresher = RecordingGitRefreshService(snapshots: [changed])
     let runtime = try makeRuntime(defaultTerminalCWD: repo.path, gitRepositoryRefresh: { await refresher.refresh($0) })
@@ -230,7 +231,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
       return XCTFail("Hunk should prepare the captured selection")
     }
     XCTAssertEqual(mutation.actionID, "git.stage_hunk")
-    XCTAssertTrue(model.isBulkOperationPending)
+    XCTAssertFalse(model.isBulkOperationPending)
+    guard case .started(let sibling) = coordinator.prepareFile(context: context, path: "sibling.txt", operation: .stage) else {
+      return XCTFail("An unrelated file must remain stageable during hunk staging")
+    }
+    coordinator.finish(sibling)
     guard case .refused = coordinator.prepareHunk(context: context, file: file, hunk: hunk),
       case .refused = coordinator.prepareBulk(context: context, operation: .stage) else {
       return XCTFail("Mutations must not overlap a pending hunk")
@@ -622,9 +627,9 @@ extension RuntimeLaunchBootstrapGitContextTests {
         transition.rawValue
       )
       XCTAssertTrue(completedRequest.hasChangesReceipt, transition.rawValue)
-      XCTAssertGreaterThan(
-        completedRequest.latestChangesGeneration ?? 0,
-        initialChangesGeneration ?? 0,
+      XCTAssertGreaterThanOrEqual(
+        try XCTUnwrap(completedRequest.latestChangesGeneration),
+        try XCTUnwrap(initialChangesGeneration),
         transition.rawValue
       )
       let emittedSignalCount = await harness.emittedSignalCount()

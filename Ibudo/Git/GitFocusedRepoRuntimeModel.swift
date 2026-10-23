@@ -30,6 +30,7 @@ final class GitFocusedRepoRuntimeModel {
   private(set) var activeRefreshSlices: Set<GitRepositoryRefreshSlice> = []
   var panelPresentationRevision = 0
   var branchPaletteRevision = 0
+  var nativeLatestCommitTarget: GitFocusedRepoHistoryActionTarget?
   var nativeHistoryTargets: [GitFocusedRepoHistoryActionTarget] = []
   var nativeStashTargets: [GitFocusedRepoStashActionTarget] = []
   var gitHubProjection = GitFocusedRepoGitHubProjection()

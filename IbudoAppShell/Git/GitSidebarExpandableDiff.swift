@@ -16,6 +16,7 @@ struct GitSidebarExpandableDiff: View {
   @State private var commentFile: DiffFile?
   @State private var commentContextLines = 3
   let syntax: GitSidebarSyntaxState
+  var nativeInteraction: GitDiffNativeInteraction?
 
   private var presentation: DiffContextExpansion { expansion ?? DiffContextExpansion(file: file) }
 
@@ -31,7 +32,9 @@ struct GitSidebarExpandableDiff: View {
           GitSidebarCommentedDiff(file: displayedFile, width: width, comments: comments,
             session: provider.commentSession(context, commentFile ?? displayedFile, max(commentContextLines, presentation.contextLines)),
             isActive: isActive, displayedHunks: [section.displayed], syntaxHighlights: syntax.highlights?.tokens(for: [section.displayed]) ?? [:],
-            selectionGroup: selectionGroup, hunkAction: section.original.flatMap(hunkAction), prepareSelection: prepareSelection)
+            selectionGroup: selectionGroup, hunkAction: section.original.flatMap(hunkAction), prepareSelection: prepareSelection,
+            nativeInteraction: nativeInteraction)
+            .id(section.displayed.hunkID)
         }
       }
       if let gap = gaps.first(where: { $0.afterHunk == nil }) { controls(gap) }
@@ -44,7 +47,14 @@ struct GitSidebarExpandableDiff: View {
     .onChange(of: file) { reset() }
     .onChange(of: context.repositoryID) { reset() }
     .onChange(of: context.sourcePaneContentID) { reset() }
-    .onChange(of: context.contextGeneration) { reset() }
+    .onChange(of: context.contextGeneration) {
+      if nativeInteraction == nil { reset() }
+      else {
+        // Native generations identify acquisitions, not a different file or repository.
+        task?.cancel()
+        task = nil
+      }
+    }
     .onDisappear { reset(); syntax.cancel() }
     .onChange(of: isActive) { _, active in
       if !active {

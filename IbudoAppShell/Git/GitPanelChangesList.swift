@@ -273,17 +273,22 @@ private struct GitPanelVisibleFileView: View {
 struct GitPanelCheckbox: View {
   let title: String
   let state: GitPanelCheckboxState
-  let request: ActionRequest?
-  let dispatch: (ActionRequest) -> ActionDispatchResult
-  var action: (() -> Void)? = nil
+  let action: (() -> Void)?
+
+  init(title: String, state: GitPanelCheckboxState, action: (() -> Void)?) {
+    self.title = title
+    self.state = state
+    self.action = action
+  }
+
+  init(title: String, state: GitPanelCheckboxState, request: ActionRequest?,
+    dispatch: @escaping (ActionRequest) -> ActionDispatchResult) {
+    self.init(title: title, state: state, action: request.map { request in { _ = dispatch(request) } })
+  }
 
   var body: some View {
     Button {
-      if let action {
-        action()
-      } else if let request {
-        _ = dispatch(request)
-      }
+      action?()
     } label: {
       ZStack {
         RoundedRectangle(cornerRadius: 2)
@@ -303,7 +308,7 @@ struct GitPanelCheckbox: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .disabled(request == nil && action == nil)
+    .disabled(action == nil)
     .accessibilityLabel(state == .checked ? "Unstage \(title)" : "Stage \(title)")
     .pointingHandCursor()
   }

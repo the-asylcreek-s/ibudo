@@ -56,11 +56,12 @@ struct CapturedChangesUserReadOutcome: Sendable, Equatable {
 
 @MainActor
 protocol ChangesPaneSharedRefreshRuntime: AnyObject {
-  func requestSharedRefresh(for paneID: PaneContentID, trigger: GitRepositoryRefreshTrigger)
+  func reconcileSharedChangesDemands()
+  func requestSharedRefresh(for paneID: PaneContentID, trigger: GitRepositoryRefreshTrigger) -> Task<Void, Never>?
   func prepareForSharedMutation(
     repositoryID: GitRepositoryID,
     effect: GitRepositoryRefreshEffect
-  ) async
+  ) async -> Set<GitChangesPaneRefreshReceipt>
   func publishSharedRefresh(
     _ result: GitCoalescedRefreshResult,
     receipts: Set<GitRefreshConsumerReceipt>
@@ -75,15 +76,21 @@ final class ChangesPaneSharedRefreshBridge {
     self.runtime = runtime
   }
 
-  func requestRefresh(for paneID: PaneContentID, trigger: GitRepositoryRefreshTrigger) {
+  func reconcileDemands() {
+    runtime?.reconcileSharedChangesDemands()
+  }
+
+  @discardableResult
+  func requestRefresh(for paneID: PaneContentID, trigger: GitRepositoryRefreshTrigger) -> Task<Void, Never>? {
     runtime?.requestSharedRefresh(for: paneID, trigger: trigger)
   }
 
+  @discardableResult
   func prepareForMutation(
     repositoryID: GitRepositoryID,
     effect: GitRepositoryRefreshEffect
-  ) async {
-    await runtime?.prepareForSharedMutation(repositoryID: repositoryID, effect: effect)
+  ) async -> Set<GitChangesPaneRefreshReceipt> {
+    await runtime?.prepareForSharedMutation(repositoryID: repositoryID, effect: effect) ?? []
   }
 
   func publish(
@@ -121,16 +128,22 @@ struct ChangesPaneRuntimeDependencies: Sendable {
   typealias RecordAcquisitionFailure = @Sendable () -> Void
   typealias RecordCapturedUserRead = @Sendable (CapturedChangesUserReadOutcome) -> Void
   typealias RecordDiagnostic = @Sendable (ChangesPaneRuntimeDiagnostic) -> Void
+  typealias RecordNativeMutationOutcome = @MainActor @Sendable (
+    NativeChangesMutation, PaneContentID, GitRepositoryID, GitOperationID, GitOperationCompletion?, Error?
+  ) -> Void
 
   let fileOperationBoundary: @MainActor @Sendable (GitOperationID, GitRepositoryServiceBundle?) -> Void
   let recordRemoteFileMutation: @Sendable (GitChangesFileAction, GitOperationID, GitOperationCompletion?, String?) -> Void
+  let recordNativeMutationOutcome: RecordNativeMutationOutcome
   let commentTarget: @MainActor @Sendable () -> TerminalContextTarget?
   let commentSourceIsCurrent: @MainActor @Sendable () -> Bool
+  let isExecutionStarting: @MainActor @Sendable (ChangesPaneContext) -> Bool
   let executionIsCurrent: @MainActor @Sendable (GitRepositoryServiceBundle) -> Bool
   let bindRefreshExecution: (@MainActor @Sendable (GitOperationID?, GitRemoteExecutionReceipt?) -> Self)?
   let operationExecution: (@MainActor @Sendable (GitOperationID) -> GitRepositoryServiceBundle?)?
   let resolveExecution: (@MainActor @Sendable (PaneContentID) async -> GitRepositoryServiceBundle?)?
   let bindExecution: (@MainActor @Sendable (PaneContentID, ChangesPaneContext) -> GitRepositoryServiceBundle?)?
+  let resolveNativeExecution: (@MainActor @Sendable () async -> GitRepositoryServiceBundle?)?
   let refreshStatus: StatusRefresh
   let acquireDiff: DiffAcquisition
   let acquireCapturedDiff: CapturedDiffAcquisition
@@ -150,13 +163,16 @@ struct ChangesPaneRuntimeDependencies: Sendable {
   init(
     fileOperationBoundary: @escaping @MainActor @Sendable (GitOperationID, GitRepositoryServiceBundle?) -> Void = { _, _ in },
     recordRemoteFileMutation: @escaping @Sendable (GitChangesFileAction, GitOperationID, GitOperationCompletion?, String?) -> Void = { _, _, _, _ in },
+    recordNativeMutationOutcome: @escaping RecordNativeMutationOutcome = { _, _, _, _, _, _ in },
     commentTarget: @escaping @MainActor @Sendable () -> TerminalContextTarget? = { nil },
     commentSourceIsCurrent: @escaping @MainActor @Sendable () -> Bool = { true },
+    isExecutionStarting: @escaping @MainActor @Sendable (ChangesPaneContext) -> Bool = { _ in false },
     executionIsCurrent: @escaping @MainActor @Sendable (GitRepositoryServiceBundle) -> Bool = { _ in true },
     bindRefreshExecution: (@MainActor @Sendable (GitOperationID?, GitRemoteExecutionReceipt?) -> Self)? = nil,
     operationExecution: (@MainActor @Sendable (GitOperationID) -> GitRepositoryServiceBundle?)? = nil,
     resolveExecution: (@MainActor @Sendable (PaneContentID) async -> GitRepositoryServiceBundle?)? = nil,
     bindExecution: (@MainActor @Sendable (PaneContentID, ChangesPaneContext) -> GitRepositoryServiceBundle?)? = nil,
+    resolveNativeExecution: (@MainActor @Sendable () async -> GitRepositoryServiceBundle?)? = nil,
     refreshStatus: @escaping StatusRefresh,
     acquireDiff: @escaping DiffAcquisition,
     acquireCapturedDiff: @escaping CapturedDiffAcquisition = { _ in
@@ -182,6 +198,8 @@ struct ChangesPaneRuntimeDependencies: Sendable {
   ) {
     self.fileOperationBoundary = fileOperationBoundary
     self.recordRemoteFileMutation = recordRemoteFileMutation
+    self.recordNativeMutationOutcome = recordNativeMutationOutcome
+    self.isExecutionStarting = isExecutionStarting
     self.executionIsCurrent = executionIsCurrent
     self.commentTarget = commentTarget
     self.commentSourceIsCurrent = commentSourceIsCurrent
@@ -189,6 +207,7 @@ struct ChangesPaneRuntimeDependencies: Sendable {
     self.resolveExecution = resolveExecution
     self.bindRefreshExecution = bindRefreshExecution
     self.operationExecution = operationExecution
+    self.resolveNativeExecution = resolveNativeExecution
     self.refreshStatus = refreshStatus
     self.acquireDiff = acquireDiff
     self.acquireCapturedDiff = acquireCapturedDiff

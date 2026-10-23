@@ -665,6 +665,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
   func makeCapturedStashRuntime(
     stashes: [GitStashEntry]? = nil,
     history: [GitHistoryEntry] = [],
+    latestCommit: GitHistoryEntry? = nil,
     realStash: Bool = false,
     stashSubject: String = "captured",
     stashMutationService: GitStashMutationService? = nil,
@@ -687,6 +688,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let repositorySnapshot = GitRepositorySnapshot(
       repositoryID: GitRepositoryID(root: repoRoot),
       displayName: "captured",
+      branch: GitBranchSnapshot(latestCommit: latestCommit),
       recentHistory: history,
       stashes: stashes ?? [
         GitStashEntry(

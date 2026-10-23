@@ -235,7 +235,8 @@ final class GitSidebarDiffStateTests: XCTestCase {
     pending?.resume(throwing: CancellationError())
     await refresh.value
     XCTAssertEqual(state.statistics, counts, "A failed refresh should retain stale counts")
-    XCTAssertTrue(state.statisticsFailed)
+    XCTAssertFalse(state.statisticsFailed, "Cancellation is not a failed statistics read")
+    XCTAssertFalse(state.showsStatisticsFailure)
   }
 
   func testPrefetchIsSequentialAndExpansionJoinsItsRequest() async {
@@ -486,6 +487,104 @@ final class GitSidebarDiffStateTests: XCTestCase {
     for _ in 0..<100 { await Task.yield() }
     XCTAssertTrue(state.reviewedPaths.isEmpty)
     XCTAssertFalse(state.isMarkingAllReviewed)
+  }
+
+  func testFailedCachedRevalidationPreservesViewedMarkUntilSuccessfulContentChange() async {
+    let state = GitSidebarDiffState()
+    let original = reviewFile("before")
+    let context = context([GitChangedFile(path: "same")])
+    var provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in original })
+    await state.reload(context: context, provider: provider)
+    await state.prepare(paths: ["same"], provider: provider)
+    state.toggleReviewed("same")
+    var pending: CheckedContinuation<DiffFile, Error>?
+    let started = expectation(description: "cached revalidation started")
+    provider.file = { _, _, _ in
+      try await withCheckedThrowingContinuation { pending = $0; started.fulfill() }
+    }
+    state.select("same", provider: provider)
+    await fulfillment(of: [started], timeout: 2)
+    XCTAssertEqual(state.reviewedPaths, ["same"])
+    XCTAssertEqual(state.files["same"], original)
+    pending?.resume(throwing: URLError(.networkConnectionLost))
+    for _ in 0..<100 where state.failures["same"] == nil { await Task.yield() }
+    XCTAssertNotNil(state.failures["same"])
+    XCTAssertEqual(state.reviewedPaths, ["same"], "A failed read does not prove reviewed content changed")
+    XCTAssertEqual(state.files["same"], original)
+    XCTAssertTrue(state.canMarkReviewed("same"))
+    state.toggleReviewed("same")
+    XCTAssertTrue(state.reviewedPaths.isEmpty)
+    state.toggleReviewed("same")
+    XCTAssertEqual(state.reviewedPaths, ["same"], "Cached content remains reviewable after a refresh failure")
+    let changed = reviewFile("after")
+    provider.file = { _, _, _ in changed }
+    await state.reload(context: context, provider: provider)
+    for _ in 0..<100 where state.files["same"] != changed { await Task.yield() }
+    XCTAssertEqual(state.files["same"], changed)
+    XCTAssertTrue(state.reviewedPaths.isEmpty)
+    state.stop()
+  }
+
+  func testOffscreenViewedMarkSurvivesFailedAndCancelledRevalidation() async {
+    let state = GitSidebarDiffState()
+    let context = context([GitChangedFile(path: "same")])
+    let original = reviewFile("before")
+    var provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in original })
+    await state.reload(context: context, provider: provider)
+    state.markAllReviewed(provider: provider)
+    for _ in 0..<100 where state.isMarkingAllReviewed { await Task.yield() }
+    XCTAssertEqual(state.reviewedPaths, ["same"])
+    XCTAssertTrue(state.files.isEmpty, "Offscreen review does not populate the preview cache")
+    let failures: [Error] = [URLError(.networkConnectionLost), CancellationError()]
+    for failure in failures {
+      var pending: CheckedContinuation<DiffFile, Error>?
+      let started = expectation(description: "offscreen revalidation started")
+      provider.file = { _, _, _ in
+        try await withCheckedThrowingContinuation { pending = $0; started.fulfill() }
+      }
+      await state.reload(context: context, provider: provider)
+      await fulfillment(of: [started], timeout: 2)
+      XCTAssertEqual(state.reviewedPaths, ["same"])
+      pending?.resume(throwing: failure)
+      for _ in 0..<100 { await Task.yield() }
+      XCTAssertEqual(state.reviewedPaths, ["same"])
+    }
+    let changed = reviewFile("after")
+    provider.file = { _, _, _ in changed }
+    await state.reload(context: context, provider: provider)
+    for _ in 0..<100 where !state.reviewedPaths.isEmpty { await Task.yield() }
+    XCTAssertTrue(state.reviewedPaths.isEmpty)
+    state.stop()
+  }
+
+  func testStatisticsWarningRequiresRealFailureAndMissingCachedCounts() async {
+    let state = GitSidebarDiffState()
+    let context = context([GitChangedFile(path: "same")])
+    let original = reviewFile("before")
+    var provider = GitSidebarDiffProvider(statistics: { _, _ in throw CancellationError() },
+      file: { _, _, _ in original })
+    await state.reload(context: context, provider: provider)
+    XCTAssertFalse(state.statisticsFailed)
+    XCTAssertFalse(state.showsStatisticsFailure)
+    provider.statistics = { _, _ in throw URLError(.networkConnectionLost) }
+    await state.reload(context: context, provider: provider)
+    XCTAssertTrue(state.statisticsFailed)
+    XCTAssertTrue(state.showsStatisticsFailure)
+    await state.prepare(paths: ["same"], provider: provider)
+    XCTAssertEqual(state.availableStatistics["same"], original.stats)
+    XCTAssertFalse(state.showsStatisticsFailure, "A cached full diff supplies counts when aggregate reading fails")
+    let aggregate = DiffStats(additions: 3, deletions: 2)
+    provider.statistics = { _, _ in ["same": aggregate] }
+    await state.reload(context: context, provider: provider)
+    XCTAssertEqual(state.availableStatistics["same"], aggregate)
+    provider.statistics = { _, _ in throw URLError(.networkConnectionLost) }
+    await state.reload(context: context, provider: provider)
+    XCTAssertTrue(state.statisticsFailed)
+    XCTAssertEqual(state.availableStatistics["same"], aggregate)
+    XCTAssertFalse(state.showsStatisticsFailure, "Retained aggregate counts also suppress the warning")
+    await state.reload(context: self.context([GitChangedFile(path: "same"), GitChangedFile(path: "missing")]), provider: provider)
+    XCTAssertTrue(state.showsStatisticsFailure, "A newly discovered file still lacks counts")
+    state.stop()
   }
 
   private func reviewFile(_ content: String) -> DiffFile {

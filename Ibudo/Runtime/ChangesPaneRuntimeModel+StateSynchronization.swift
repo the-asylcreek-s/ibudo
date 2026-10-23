@@ -20,7 +20,7 @@ extension ChangesPaneRuntimeModel {
   }
 
   var canRefresh: Bool {
-    presentationState == .clean || presentationState == .ready
+    !isClosed && lastSafeDocument != nil && presentationState != .unavailable
   }
 
   var canRetry: Bool {

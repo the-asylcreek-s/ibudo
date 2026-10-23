@@ -51,17 +51,19 @@ extension ChangesPaneRuntimeModel {
       let path = captured.selectedFile, context.selectedFile == path,
       let file = document.files.first(where: { $0.displayPath == path }), file.loadState == nil
     else { return }
-    pendingCommentReveal = nil
     guard
       let hints = ComposerDiffCommentProjection.restoreHints(
         for: comment, in: document, repoRoot: capturedRepoRoot,
         repositoryID: capturedRepositoryID, remoteTarget: commentDependencies.commentTarget())
     else { return }
+    pendingCommentReveal = nil
     try? await handle.restore(hints)
   }
 
   func ownsCommentEditorKeyEquivalent(_ event: NSEvent) -> Bool {
-    guard !isClosed, isCommentEditorFocused,
+    guard !isClosed else { return false }
+    if handle.ownsCommentEditorKeyEquivalent(event) { return true }
+    guard isCommentEditorFocused,
       let responder = event.window?.firstResponder as? NSView, let host = handle.hostView
     else { return false }
     return responder === host || responder.isDescendant(of: host)
@@ -143,7 +145,7 @@ extension ChangesPaneRuntimeModel {
       return result.succeeded
     }
     var succeeded = false
-    if commentDependencies.commentSourceIsCurrent(), presentationState == .ready, let owner = commentOwner(), let document = lastSafeDocument {
+    if commentDependencies.commentSourceIsCurrent(), [.ready, .pending, .refreshing].contains(presentationState), let owner = commentOwner(), let document = lastSafeDocument {
       succeeded = mutation(owner, document)
       if succeeded { owner.didMutate() }
     }

@@ -23,7 +23,7 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
     model.refresh()
     await harness.waitForAcquisitionCount(2)
     harness.failNext()
-    await harness.waitUntil { model.presentationState == .failure }
+    await harness.waitUntil { model.inlineFailure != nil }
 
     XCTAssertEqual(model.lastSafeDocument?.fileRail?.rows.map(\.path.rawValue), ["One.swift"])
     XCTAssertNotNil(model.inlineFailure)
@@ -32,7 +32,7 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
     XCTAssertEqual(model.paneContentID, "changes-pane")
   }
 
-  func testRefreshImmediatelyStalesRetainedRowsAndActionsThroughFailure() async throws {
+  func testRefreshFailureRetainsRowsAndCallableActions() async throws {
     let harness = ChangesPaneRuntimeHarness()
     let model = harness.makeModel(repoRoot: "/captured/repo")
     defer {
@@ -49,17 +49,22 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
 
     model.refresh()
     await harness.waitForAcquisitionCount(2)
-    XCTAssertEqual(model.lastSafeDocument?.fileRail?.rows.first?.contentState, .stale)
-    XCTAssertNil(model.lastSafeDocument?.fileRail?.rows.first?.stageActionID)
-    XCTAssertEqual(model.fileAction(actionID)?.isEligible, false)
+    XCTAssertEqual(model.lastSafeDocument?.fileRail?.rows.first?.contentState, .current)
+    XCTAssertEqual(model.lastSafeDocument?.fileRail?.rows.first?.stageActionID, actionID)
+    XCTAssertEqual(model.fileAction(actionID)?.isEligible, true)
 
     harness.failNext()
-    await harness.waitUntil { model.presentationState == .failure }
-    XCTAssertEqual(model.lastSafeDocument?.fileRail?.rows.first?.contentState, .stale)
-    XCTAssertNil(model.lastSafeDocument?.fileRail?.rows.first?.stageActionID)
+    await harness.waitUntil { model.inlineFailure != nil }
+    XCTAssertEqual(model.presentationState, .ready)
+    XCTAssertTrue(model.canRefresh)
+    XCTAssertEqual(model.lastSafeDocument?.fileRail?.rows.first?.contentState, .current)
+    XCTAssertEqual(model.lastSafeDocument?.fileRail?.rows.first?.stageActionID, actionID)
+    XCTAssertNotNil(model.nativeSupport(identity: harness.identity(generation: 1)) { _, _, _ in nil })
+    XCTAssertTrue(model.invokeFileAction(actionID))
+    await harness.waitUntil { harness.mutatedRepoRoots == ["/captured/repo"] }
   }
 
-  func testRetainedRefreshAndFailureKeepReadOnlyIntentsWithoutMutationAuthority() async throws {
+  func testRetainedRefreshAndFailureKeepReadAndMutationAuthority() async throws {
     let harness = ChangesPaneRuntimeHarness()
     let model = harness.makeModel(repoRoot: "/captured/repo", selectedFile: "One.swift")
     defer {
@@ -81,7 +86,7 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
     model.refresh()
     await harness.waitForAcquisitionCount(2)
     await harness.waitUntil {
-      session.changesPaneUpdates.last?.changesPane?.phase == .refreshing
+      session.changesPaneUpdates.last?.changesPane?.phase == .ready
     }
     XCTAssertEqual(session.renderedDocuments.count, renderCount)
     XCTAssertEqual(session.renderedIdentities.last, retainedIdentity)
@@ -101,17 +106,38 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
         identity: retainedIdentity))
     XCTAssertTrue(model.consumeRendererIntent(copy, identity: retainedIdentity))
     let actionID = try XCTUnwrap(snapshot.document.fileRail?.rows.first?.stageActionID)
-    XCTAssertFalse(
-      model.consumeRendererIntent(
-        .invokeFileAction(DiffFileActionIntent(actionID: actionID)), identity: retainedIdentity))
+    XCTAssertEqual(model.fileAction(actionID)?.isEligible, true)
 
     harness.failNext()
-    await harness.waitUntil { model.presentationState == .failure }
+    await harness.waitUntil { model.inlineFailure != nil }
     XCTAssertTrue(
       model.consumeRendererIntent(
         .navigate(DiffNavigationIntent(target: .previousHunk)), identity: retainedIdentity))
     XCTAssertTrue(model.consumeRendererIntent(copy, identity: retainedIdentity))
     await harness.waitUntil { harness.copiedText.count == 2 }
+  }
+
+  func testRefreshWithUnavailableExecutionRevokesRetainedMutationAuthority() async throws {
+    for error in [GitRemoteTransportError.unavailable, .staleContext, .invalidRepository] {
+      let harness = ChangesPaneRuntimeHarness()
+      let model = harness.makeModel(repoRoot: "/captured/repo")
+      defer { model.cancel(); harness.cancelAll() }
+      model.load()
+      await harness.waitForAcquisitionCount(1)
+      let snapshot = harness.snapshot(generation: 1, paths: ["One.swift"], includeStageAction: true)
+      harness.completeNext(with: snapshot)
+      await harness.waitUntil { model.presentationState == .ready }
+      let actionID = try XCTUnwrap(snapshot.document.fileRail?.rows.first?.stageActionID)
+      model.refresh()
+      await harness.waitForAcquisitionCount(2)
+      harness.failNext(with: error)
+      await harness.waitUntil { model.inlineFailure != nil }
+      XCTAssertEqual(model.presentationState, .failure)
+      XCTAssertEqual(model.lastSafeDocument?.files, snapshot.document.files)
+      XCTAssertNil(model.lastSafeDocument?.fileRail?.rows.first?.stageActionID)
+      XCTAssertNil(model.nativeSupport(identity: harness.identity(generation: 1)) { _, _, _ in nil })
+      XCTAssertFalse(model.invokeFileAction(actionID))
+    }
   }
 
   func testRailToggleUpdatesRendererDocumentWithoutRecreatingSession() async throws {
@@ -178,8 +204,8 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
     model.refresh()
     await harness.waitForAcquisitionCount(2)
     harness.completeNext(
-      with: harness.snapshot(generation: 2, paths: ["One.swift", "Three.swift"]))
-    await harness.waitUntil { model.generation == 2 && model.presentationState == .ready }
+      with: harness.snapshot(generation: 1, paths: ["One.swift", "Three.swift"]))
+    await model.automaticRefreshTask?.value
     XCTAssertEqual(model.context.selectedFile, "Three.swift")
     XCTAssertEqual(
       harness.sessionFactory.sessions.first?.renderedDocuments.last?.fileRail?.selectedPath?
@@ -188,8 +214,13 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
 
     model.refresh()
     await harness.waitForAcquisitionCount(3)
-    harness.completeNext(with: harness.snapshot(generation: 3, paths: ["One.swift"]))
-    await harness.waitUntil { model.generation == 3 && model.presentationState == .ready }
+    let latest = try XCTUnwrap(harness.acquisitionRequests.last)
+    let template = harness.snapshot(generation: 1, paths: ["One.swift"])
+    harness.completeNext(with: GitChangesDiffSnapshot(
+      repoRoot: template.repoRoot, sourceMode: template.sourceMode, requestID: latest.requestID,
+      statusIdentity: latest.statusIdentity, classification: template.classification,
+      document: template.document, fileActionsByID: template.fileActionsByID))
+    await model.automaticRefreshTask?.value
     XCTAssertEqual(model.context.selectedFile, "One.swift")
     XCTAssertEqual(
       harness.sessionFactory.sessions.first?.renderedDocuments.last?.fileRail?.selectedPath?
@@ -235,10 +266,11 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
     harness.completeMutation()
     await harness.waitForAcquisitionCount(2)
     let refreshed = harness.snapshot(
-      generation: 2, paths: ["One.swift"], includeStageAction: true,
+      generation: try XCTUnwrap(harness.acquisitionRequests.last).generation, paths: ["One.swift"], includeStageAction: true,
       stagedState: .unstaged, lane: .unstaged)
     harness.completeNext(with: refreshed)
-    await harness.waitUntil { model.generation == 2 && model.presentationState == .ready }
+    await model.nativeActionTail?.value
+    XCTAssertEqual(model.presentationState, .ready)
 
     XCTAssertEqual(model.lastSafeDocument?.fileRail?.rows.first?.status, .modified)
     XCTAssertEqual(model.lastSafeDocument?.fileRail?.rows.first?.stagedState, .unstaged)
@@ -276,23 +308,22 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
     XCTAssertEqual(model.fileAction(secondActionID)?.isEligible, true)
 
     model.invokeFileAction(secondActionID)
-    await harness.waitForMutationCount(2)
+    XCTAssertEqual(harness.mutationOperationIDs.count, 1, "The second write must wait for the first refresh")
     XCTAssertEqual(model.lastSafeDocument?.fileRail?.rows.map(\.isPending), [true, true])
 
     harness.completeMutation(at: 0)
     await harness.waitForAcquisitionCount(2)
-    XCTAssertEqual(harness.acquisitionRequests[1].pendingOperations.map(\.paths), [[rows[1].path]])
-    XCTAssertEqual(model.lastSafeDocument?.fileRail?.rows.map(\.isPending), [false, true])
+    XCTAssertEqual(Set(harness.acquisitionRequests[1].pendingOperations.flatMap(\.paths)), Set(rows.map(\.path)))
+    XCTAssertEqual(model.lastSafeDocument?.fileRail?.rows.map(\.isPending), [true, true])
     XCTAssertNil(model.lastSafeDocument?.fileRail?.rows[0].stageActionID)
     XCTAssertNil(model.lastSafeDocument?.fileRail?.rows[1].stageActionID)
 
     harness.completeNext(
       with: harness.snapshot(
-        generation: 2, paths: ["One.swift", "Two.swift"], includeStageAction: true))
-    await harness.waitUntil {
-      model.generation == 2 && model.lastSafeDocument?.generation == 2
-        && model.presentationState == .pending
-    }
+        generation: try XCTUnwrap(harness.acquisitionRequests.last).generation,
+        paths: ["One.swift", "Two.swift"], includeStageAction: true))
+    await harness.waitForMutationCount(2)
+    XCTAssertEqual(model.lastSafeDocument?.fileRail?.rows.map(\.isPending), [false, true])
     XCTAssertNotNil(model.lastSafeDocument?.fileRail?.rows[0].stageActionID)
     XCTAssertNil(model.lastSafeDocument?.fileRail?.rows[1].stageActionID)
   }
@@ -557,7 +588,7 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
     await harness.waitForAcquisitionCount(2)
     harness.failNext()
     await harness.waitUntil {
-      model.presentationState == .failure
+      model.presentationState == .ready
         && harness.diagnostics.contains(where: { $0.result == .failed })
         && harness.acquisitionFailureCount == 1
     }
@@ -616,385 +647,5 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
       model.cancel()
       harness.cancelAll()
     }
-  }
-}
-
-@MainActor
-final class ChangesPaneRuntimeHarness {
-  let sessionFactory = ChangesPaneRuntimeSessionFactory()
-  private(set) var refreshedRepoRoots: [String] = []
-  private(set) var acquiredModes: [GitChangesDiffSourceMode] = []
-  private(set) var mutatedRepoRoots: [String] = []
-  private(set) var acquisitionRequests: [GitChangesDiffRequest] = []
-  let capturedAcquisitionProbe = CapturedDiffAcquisitionProbe()
-  var capturedAcquisitionRequests: [GitCapturedDiffRequest] { capturedAcquisitionProbe.requests }
-  private(set) var fileAcquisitionRequests: [(GitChangesDiffRequest, RepositoryRelativePath)] = []
-  private(set) var copiedText: [String] = []
-  var mutationCompletion = GitOperationCompletion(refreshDomains: [.status])
-  private(set) var fileActionFailureCount = 0
-  private(set) var acquisitionFailureCount = 0
-  private(set) var diagnostics: [ChangesPaneRuntimeDiagnostic] = []
-  private(set) var capturedReadOutcomes: [CapturedChangesUserReadOutcome] = []
-  private(set) var mutationOperationIDs: [GitOperationID] = []
-  private(set) var submittedRefreshEffects: [GitRepositoryRefreshEffect] = []
-  private(set) var sharedMutationPreparationCount = 0
-  private var nextRefreshError: GitContractError?
-  private var acquisitionContinuations: [CheckedContinuation<GitChangesDiffSnapshot, any Error>?] =
-    []
-  private var fileAcquisitionContinuations: [CheckedContinuation<DiffFile, any Error>?] = []
-  private var mutationContinuations: [CheckedContinuation<Void, any Error>?] = []
-  private var sharedRefreshRuntime: ChangesPaneSharedRefreshRuntimeProbe?
-
-  func makeModel(
-    repoRoot: String,
-    repositoryID: GitRepositoryID? = nil,
-    selectedFile: String? = nil,
-    stagedPaths: Set<String> = [],
-    capturedSource: CapturedDiffSource = .workingTree(.workingTree),
-    initialUserReadIntent: CapturedChangesUserReadIntent? = nil,
-    sharedRefresh: Bool = false,
-    validateCapturedContext: @escaping ChangesPaneRuntimeDependencies.CapturedContextValidation = {
-      _ in true
-    },
-    resolveCurrentStashEntry:
-      @escaping ChangesPaneRuntimeDependencies.CurrentStashEntryResolution = { _, objectID, _ in
-        GitStashEntry(ref: "stash@{0}", index: 0, objectID: objectID, subject: "captured")
-      },
-    submitSharedRefresh: ChangesPaneRuntimeDependencies.SubmitSharedRefresh? = nil
-  ) -> ChangesPaneRuntimeModel {
-    let handle = DiffRendererRuntimeHandle(
-      paneID: "changes-pane", sessionFactory: sessionFactory)
-    let context = ChangesPaneContext(
-      repoRoot: repoRoot,
-      repositoryID: repositoryID,
-      sourceWorkspaceID: "workspace",
-      sourceWorkspaceTabID: "tab",
-      sourcePaneContentID: "terminal",
-      selectedFile: selectedFile,
-      capturedSource: capturedSource)
-    let bridge: ChangesPaneSharedRefreshBridge?
-    if sharedRefresh {
-      let runtime = ChangesPaneSharedRefreshRuntimeProbe(
-        prepareForMutation: { [weak self] in
-          self?.sharedMutationPreparationCount += 1
-        }
-      )
-      let value = ChangesPaneSharedRefreshBridge()
-      value.bind(runtime)
-      sharedRefreshRuntime = runtime
-      bridge = value
-    } else {
-      bridge = nil
-    }
-    return ChangesPaneRuntimeModel(
-      paneContentID: "changes-pane",
-      capturedContext: context,
-      handle: handle,
-      initialUserReadIntent: initialUserReadIntent,
-      dependencies: ChangesPaneRuntimeDependencies(
-        refreshStatus: { [weak self] repoRoot, _ in
-          await MainActor.run { self?.refreshedRepoRoots.append(repoRoot) }
-          let error = await MainActor.run { self?.takeNextRefreshError() }
-          if let error { throw error }
-          return Self.repositorySnapshot(repoRoot: repoRoot, stagedPaths: stagedPaths)
-        },
-        acquireDiff: { [weak self] request in
-          await MainActor.run {
-            self?.acquiredModes.append(request.sourceMode)
-            self?.acquisitionRequests.append(request)
-          }
-          return try await withCheckedThrowingContinuation { continuation in
-            Task { @MainActor [weak self] in
-              self?.acquisitionContinuations.append(continuation)
-            }
-          }
-        },
-        acquireCapturedDiff: capturedAcquisitionProbe.acquire,
-        validateCapturedContext: validateCapturedContext,
-        resolveCurrentStashEntry: resolveCurrentStashEntry,
-        acquireFileDiff: { [weak self] request, path in
-          await MainActor.run { self?.fileAcquisitionRequests.append((request, path)) }
-          return try await withCheckedThrowingContinuation { continuation in
-            Task { @MainActor [weak self] in
-              self?.fileAcquisitionContinuations.append(continuation)
-            }
-          }
-        },
-        mutateFile: { [weak self] action, operationID, _ in
-          await MainActor.run {
-            self?.mutatedRepoRoots.append(action.repoRoot)
-            self?.mutationOperationIDs.append(operationID)
-          }
-          try await withCheckedThrowingContinuation { continuation in
-            Task { @MainActor [weak self] in self?.mutationContinuations.append(continuation) }
-          }
-          return await MainActor.run { self?.mutationCompletion ?? GitOperationCompletion(refreshDomains: [.status]) }
-        },
-        sharedRefreshBridge: bridge,
-        submitSharedRefresh: { [weak self] repositoryID, effect in
-          self?.submittedRefreshEffects.append(effect)
-          await submitSharedRefresh?(repositoryID, effect)
-        },
-        copyText: { [weak self] text in
-          Task { @MainActor in self?.copiedText.append(text) }
-          return true
-        },
-        recordFileActionFailure: { [weak self] in
-          Task { @MainActor in self?.fileActionFailureCount += 1 }
-        },
-        recordAcquisitionFailure: { [weak self] in
-          Task { @MainActor in self?.acquisitionFailureCount += 1 }
-        },
-        recordCapturedUserRead: { [weak self] outcome in
-          Task { @MainActor in self?.capturedReadOutcomes.append(outcome) }
-        },
-        recordDiagnostic: { [weak self] diagnostic in
-          Task { @MainActor in self?.diagnostics.append(diagnostic) }
-        }
-      ))
-  }
-
-  func failNextRefresh(with error: GitContractError) {
-    nextRefreshError = error
-  }
-
-  private func takeNextRefreshError() -> GitContractError? {
-    defer { nextRefreshError = nil }
-    return nextRefreshError
-  }
-
-  func snapshot(
-    generation: Int,
-    paths: [String],
-    includeStageAction: Bool = false,
-    includeUnstageAction: Bool = false,
-    stagedState: DiffFileRailStagedState = .unstaged,
-    lane: DiffLaneIdentity? = nil,
-    classification: GitChangesDiffSnapshotClassification = .complete,
-    loadState: DiffFileLoadState? = nil
-  ) -> GitChangesDiffSnapshot {
-    let request = acquisitionRequests.first { $0.generation == generation }!
-    let rows = paths.enumerated().map { index, value in
-      let stageActionID =
-        includeStageAction
-        ? try! DiffOpaqueActionID("stage-\(generation)-\(index)") : nil
-      let unstageActionID =
-        includeUnstageAction
-        ? try! DiffOpaqueActionID("unstage-\(generation)-\(index)") : nil
-      let requestPending =
-        acquisitionRequests.first { $0.generation == generation }?
-        .pendingOperations.contains { $0.paths.contains(RepositoryRelativePath(rawValue: value)!) }
-        ?? false
-      return try! DiffFileRailRow(
-        rowID: "row-\(generation)-\(index)",
-        path: RepositoryRelativePath(rawValue: value)!,
-        status: Self.diffStatus(for: value),
-        stagedState: stagedState,
-        additions: 1,
-        deletions: 0,
-        isConflicted: false,
-        isPending: requestPending,
-        contentState: .current,
-        stageActionID: stageActionID,
-        unstageActionID: unstageActionID)
-    }
-    let files = paths.enumerated().map { index, path in
-      DiffFile(
-        fileID: "file-\(generation)-\(index)", displayPath: path, oldDisplayPath: nil,
-        status: Self.diffStatus(for: path), stats: DiffStats(additions: 1, deletions: 0),
-        language: "swift",
-        isBinary: false, isGenerated: false, sizeClass: .renderable, sizeReasons: [],
-        hunks: loadState == nil
-          ? [
-            DiffHunk(
-              hunkID: "hunk-\(generation)-\(index)", header: "@@ -1 +1 @@",
-              oldRange: DiffRange(start: 1, count: 1), newRange: DiffRange(start: 1, count: 1),
-              lines: [
-                DiffLine(
-                  lineID: "line-\(generation)-\(index)", kind: .addition, oldLineNumber: nil,
-                  newLineNumber: 1, content: "line \(index)")
-              ])
-          ] : nil, fallback: nil, lane: lane, loadState: loadState)
-    }
-    let document = DiffDocument(
-      documentID: request.documentID,
-      sourceKey: "git-changes",
-      generation: generation,
-      files: files,
-      summary: DiffDocumentSummary(filesChanged: paths.count, additions: paths.count, deletions: 0),
-      renderPolicy: GitChangesDiffService.defaultRenderPolicy,
-      capabilities: .disabled,
-      fileRail: try! DiffFileRailSnapshot(rows: rows))
-    var actions: [DiffOpaqueActionID: GitChangesFileAction] = [:]
-    for row in rows {
-      guard let actionID = row.stageActionID ?? row.unstageActionID else { continue }
-      let operation: GitChangesFileActionOperation =
-        row.stageActionID == actionID ? .stage : .unstage
-      actions[actionID] = GitChangesFileAction(
-        actionID: actionID,
-        operation: operation,
-        repoRoot: request.repoRoot,
-        paneContentID: "changes-pane",
-        documentID: document.documentID,
-        generation: generation,
-        path: row.path,
-        relatedPaths: [row.path],
-        status: Self.gitStatus(for: row.path.rawValue, stagedState: stagedState),
-        pendingOperationID: acquisitionRequests.first { $0.generation == generation }?
-          .pendingOperations.first { $0.paths.contains(row.path) }?.operationID,
-        isPending: row.isPending,
-        isEligible: !row.isPending)
-    }
-    return GitChangesDiffSnapshot(
-      repoRoot: request.repoRoot,
-      repositoryID: request.repositoryID,
-      sourceMode: request.sourceMode,
-      requestID: request.requestID,
-      statusIdentity: GitChangesStatusIdentity("status-\(generation)"),
-      classification: classification,
-      document: document,
-      fileActionsByID: actions)
-  }
-
-  func identity(generation: Int) -> DiffRendererIdentity {
-    let request = acquisitionRequests.first { $0.generation == generation }!
-    return DiffRendererIdentity(
-      requestID: request.requestID.rawValue,
-      paneID: request.paneContentID.rawValue,
-      documentID: request.documentID,
-      generation: request.generation)
-  }
-
-  func fallbackSnapshot(
-    generation: Int,
-    paths: [String],
-    fallbackReason: String = "Aggregate fallback"
-  ) -> GitChangesDiffSnapshot {
-    let snapshot = snapshot(generation: generation, paths: paths)
-    let document = DiffDocument(
-      documentID: snapshot.document.documentID,
-      sourceKey: snapshot.document.sourceKey,
-      generation: snapshot.document.generation,
-      files: [
-        DiffFile(
-          fileID: "fallback-\(generation)", displayPath: "Fallback", oldDisplayPath: nil,
-          status: .unknown, stats: DiffStats(additions: 0, deletions: 0), language: nil,
-          isBinary: false, isGenerated: false, sizeClass: .unrenderable,
-          sizeReasons: [], hunks: nil,
-          fallback: .metadataOnly(reason: fallbackReason))
-      ],
-      summary: snapshot.document.summary,
-      renderPolicy: snapshot.document.renderPolicy,
-      capabilities: snapshot.document.capabilities,
-      fileRail: snapshot.document.fileRail)
-    return GitChangesDiffSnapshot(
-      repoRoot: snapshot.repoRoot, sourceMode: snapshot.sourceMode,
-      requestID: snapshot.requestID, statusIdentity: snapshot.statusIdentity,
-      classification: snapshot.classification, document: document,
-      fileActionsByID: snapshot.fileActionsByID)
-  }
-
-  func waitForAcquisitionCount(_ count: Int) async {
-    while acquisitionContinuations.count < count { await Task.yield() }
-  }
-
-  func completeNext(with snapshot: GitChangesDiffSnapshot) {
-    guard let index = acquisitionContinuations.firstIndex(where: { $0 != nil }) else { return }
-    complete(at: index, with: snapshot)
-  }
-
-  func complete(at index: Int, with snapshot: GitChangesDiffSnapshot) {
-    acquisitionContinuations[index]?.resume(returning: snapshot)
-    acquisitionContinuations[index] = nil
-  }
-
-  func waitForFileAcquisitionCount(_ count: Int) async {
-    while fileAcquisitionContinuations.count < count { await Task.yield() }
-  }
-
-  func completeNextFile(with result: Result<DiffFile, any Error>) {
-    guard let index = fileAcquisitionContinuations.firstIndex(where: { $0 != nil }) else { return }
-    fileAcquisitionContinuations[index]?.resume(with: result)
-    fileAcquisitionContinuations[index] = nil
-  }
-
-  func failNext(with error: Error = GitChangesDiffError.commandFailed) {
-    guard let index = acquisitionContinuations.firstIndex(where: { $0 != nil }) else { return }
-    acquisitionContinuations[index]?.resume(throwing: error)
-    acquisitionContinuations[index] = nil
-  }
-
-  func completeMutation(at index: Int = 0) {
-    mutationContinuations[index]?.resume(returning: ())
-    mutationContinuations[index] = nil
-  }
-
-  func failMutation(at index: Int = 0) {
-    mutationContinuations[index]?.resume(throwing: GitChangesDiffError.commandFailed)
-    mutationContinuations[index] = nil
-  }
-
-  func cancelAll() {
-    for index in acquisitionContinuations.indices {
-      acquisitionContinuations[index]?.resume(throwing: CancellationError())
-      acquisitionContinuations[index] = nil
-    }
-    for index in fileAcquisitionContinuations.indices {
-      fileAcquisitionContinuations[index]?.resume(throwing: CancellationError())
-      fileAcquisitionContinuations[index] = nil
-    }
-    capturedAcquisitionProbe.cancelAll()
-    for index in mutationContinuations.indices {
-      mutationContinuations[index]?.resume(throwing: CancellationError())
-      mutationContinuations[index] = nil
-    }
-  }
-
-  func waitForMutation() async {
-    await waitForMutationCount(1)
-  }
-
-  func waitForMutationCount(_ count: Int) async {
-    while mutationContinuations.count < count { await Task.yield() }
-  }
-
-  nonisolated private static func repositorySnapshot(
-    repoRoot: String,
-    stagedPaths: Set<String>
-  ) -> GitRepositorySnapshot {
-    GitRepositorySnapshot(
-      repositoryID: GitRepositoryID(root: repoRoot),
-      displayName: "repo",
-      workingTree: GitWorkingTreeSnapshot(
-        changedFiles: [
-          GitChangedFile(
-            path: "One.swift", status: .modified,
-            stagedState: stagedPaths.contains("One.swift") ? .modified : .none,
-            unstagedState: stagedPaths.contains("One.swift") ? .none : .modified),
-          GitChangedFile(path: "Two.swift", status: .untracked, unstagedState: .untracked),
-        ]),
-      availability: GitRepositoryAvailability(state: .available))
-  }
-
-  func statusSnapshot(repoRoot: String) -> GitRepositorySnapshot {
-    Self.repositorySnapshot(repoRoot: repoRoot, stagedPaths: [])
-  }
-
-  nonisolated private static func diffStatus(for path: String) -> DiffFileStatus {
-    path == "Two.swift" ? .added : .modified
-  }
-
-  nonisolated private static func gitStatus(
-    for path: String,
-    stagedState: DiffFileRailStagedState
-  ) -> GitChangedFile {
-    if path == "Two.swift" {
-      return GitChangedFile(path: path, status: .untracked, unstagedState: .untracked)
-    }
-    return GitChangedFile(
-      path: path,
-      status: .modified,
-      stagedState: stagedState == .staged ? .modified : .none,
-      unstagedState: stagedState == .staged ? .none : .modified)
   }
 }

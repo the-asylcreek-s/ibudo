@@ -3,6 +3,11 @@ import IbudoCommands
 import IbudoCore
 
 extension GitPanelModel {
+  var latestCommitRequest: ActionRequest? {
+    guard latestCommit != nil, !isRetargeting, let latestCommitTargetID else { return nil }
+    return ActionRequest(id: "git.open_commit_diff", payload: ["target_id": .string(latestCommitTargetID)])
+  }
+
   var recentHistory: [GitPanelHistoryRow] { historyRows }
 
   var stashInlineFailure: GitPanelInlineFailure? {

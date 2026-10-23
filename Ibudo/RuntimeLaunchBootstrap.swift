@@ -10,7 +10,6 @@ import IbudoDiffRuntime
 import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
-import IbudoWebAssets
 import SwiftUI
 
 typealias ActionPostDispatchObserver = @MainActor (ActionRequest, ActionDispatchResult) -> Void
@@ -286,12 +285,7 @@ enum RuntimeLaunchBootstrap {
     browserRuntimeFocusSuppressionOverride: (@MainActor () -> Bool)? = nil,
     browserFocusRetryScheduler: any BrowserFocusRetryScheduling =
       BrowserFocusDispatchRetryScheduler(),
-    diffAssetCatalog: @escaping @MainActor () throws -> DiffRendererAssetCatalog = {
-      try DiffRendererAssetCatalog(bundle: .main)
-    },
-    diffWebViewFactory: any DiffRendererWebViewFactory = WKDiffRendererWebViewFactory(),
     diffSessionFactory: (any DiffRendererRuntimeSessionCreating)? = nil,
-    diffBudgets: DiffRendererBridgeBudgets = .default,
     diffDocumentProvider: (any DiffDocumentProviding)? = nil,
     diffDocumentProviderFactory: DiffRuntimeCoordinator.DocumentProviderFactory? = nil,
     diffIntentConsumer: any DiffRendererIntentConsuming = DisabledDiffRendererIntentConsumer(),
@@ -415,10 +409,7 @@ enum RuntimeLaunchBootstrap {
         focusRetryScheduler: browserFocusRetryScheduler
       ),
       diff: RuntimeLaunchInputs.Diff(
-        assetCatalog: diffAssetCatalog,
-        webViewFactory: diffWebViewFactory,
         sessionFactory: diffSessionFactory,
-        budgets: diffBudgets,
         documentProviderFactory: diffDocumentProviderFactory
           ?? diffDocumentProvider.map {
             provider -> DiffRuntimeCoordinator.DocumentProviderFactory in

@@ -1,9 +1,9 @@
 import AppKit
+import IbudoAppShell
 import Foundation
 import IbudoCore
 import IbudoDiagnostics
 import IbudoDiffRuntime
-import IbudoWebAssets
 
 struct UnavailableDiffDocumentProvider: DiffDocumentProviding {
   func beginDocumentRequest(
@@ -33,7 +33,7 @@ struct UnavailableDiffDocumentProvider: DiffDocumentProviding {
         generation: request.generation,
         files: [file],
         summary: DiffDocumentSummary(filesChanged: 1, additions: 0, deletions: 0),
-        renderPolicy: DiffRendererBridgeBudgets.default.renderPolicy,
+        renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 262_144),
         capabilities: .disabled
       ),
       failure: nil
@@ -63,20 +63,15 @@ enum DiffRuntimeComposition {
     if let supplied = inputs.sessionFactory {
       sessionFactory = supplied
     } else {
-      do {
-        let catalog = try inputs.assetCatalog()
-        sessionFactory = DiffRendererWebKitRuntimeSessionFactory(
-          source: DiffRendererSchemeAssetSource(catalog: catalog),
-          budgets: inputs.budgets,
-          intentConsumer: RuntimeDiffRendererIntentConsumer(
-            runtimeReference: foundation.runtimeReference,
-            fallback: inputs.intentConsumer),
-          diagnostics: diagnostics,
-          webViewFactory: inputs.webViewFactory
-        )
-      } catch {
-        sessionFactory = UnavailableDiffRendererRuntimeSessionFactory()
-      }
+      sessionFactory = NativeChangesPaneSessionFactory(
+        intentConsumer: RuntimeDiffRendererIntentConsumer(
+          runtimeReference: foundation.runtimeReference,
+          fallback: inputs.intentConsumer),
+        supportProvider: { identity in
+          foundation.runtimeReference.runtime?.diffRuntimeCoordinator.nativeChangesSupport(identity: identity)
+        }, connectionProvider: { paneID in
+          foundation.runtimeReference.runtime?.diffRuntimeCoordinator.nativeChangesConnection(paneID: paneID)
+        })
     }
     let store = DiffRendererRuntimeStore { paneID, provider in
       let handle = DiffRendererRuntimeHandle(
@@ -130,31 +125,6 @@ private struct RuntimeDiffRendererIntentConsumer: DiffRendererIntentConsuming {
     }
     if routed == nil { await fallback.consume(intent, identity: identity) }
   }
-}
-
-@MainActor
-private struct UnavailableDiffRendererRuntimeSessionFactory:
-  DiffRendererRuntimeSessionCreating
-{
-  func makeSession(paneID _: String) -> any DiffRendererRuntimeSession {
-    UnavailableDiffRendererRuntimeSession()
-  }
-}
-
-@MainActor
-private final class UnavailableDiffRendererRuntimeSession: DiffRendererRuntimeSession {
-  let hostView = NSView()
-  var contentProcessTerminationHandler: (@MainActor () -> Void)?
-
-  func render(_: DiffDocument, identity _: DiffRendererIdentity) async throws {
-    throw DiffRendererBridgeError.unavailableDocument
-  }
-
-  func setVisible(_: Bool) {}
-
-  func focus() -> DiffRendererFocusOutcome { .rejected }
-
-  func release() async {}
 }
 
 enum DiffRuntimeActivityDraftFactory {

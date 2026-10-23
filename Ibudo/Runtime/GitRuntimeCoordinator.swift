@@ -528,7 +528,8 @@ final class GitRuntimeCoordinator {
     case .workingTree:
       return false
     case .commit(let objectID):
-      return snapshot.recentHistory.contains { $0.objectID == objectID }
+      return snapshot.branch.latestCommit?.objectID == objectID
+        || snapshot.recentHistory.contains { $0.objectID == objectID }
     case .stash(let ref, let objectID):
       return snapshot.stashes.contains { $0.ref == ref && $0.objectID == objectID }
     }

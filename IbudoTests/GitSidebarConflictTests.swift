@@ -236,6 +236,73 @@ final class GitSidebarConflictTests: XCTestCase {
     XCTAssertFalse(fileAction.enqueue(snapshot: second, action: .accept(regionID: second.document.regions[0].id, choice: .current)))
   }
 
+  func testStageAllRequiresEveryConflictPreviewToBeResolvedAndCurrent() async throws {
+    let state = GitSidebarDiffState()
+    defer { state.stop() }
+    let current = context(paths: ["one.txt", "two.txt"])
+    let resolved = try snapshot("resolved\n", path: "one.txt")
+    let unresolved = try snapshot("<<<<<<< current\na\n=======\nb\n>>>>>>> incoming\n", path: "two.txt")
+    let resolvedSecond = try snapshot("resolved too\n", path: "two.txt")
+    var second = unresolved
+    var provider = provider(resolved)
+    provider.conflictFile = { _, path in
+      GitSidebarConflictPresentation(snapshot: path == "one.txt" ? resolved : second, canUndo: false)
+    }
+    await state.reload(context: current, provider: provider)
+    XCTAssertFalse(state.allConflictsResolved(in: current), "Unknown files cannot authorize Stage All")
+    await state.prepare(paths: ["one.txt"], provider: provider)
+    XCTAssertFalse(state.allConflictsResolved(in: current))
+    await state.prepare(paths: ["two.txt"], provider: provider)
+    XCTAssertFalse(state.allConflictsResolved(in: current), "An unrelated unresolved file still blocks Stage All")
+    second = resolvedSecond
+    await state.prepare(paths: ["two.txt"], provider: provider, revalidate: true)
+    XCTAssertTrue(state.allConflictsResolved(in: current), "Resolved unmerged index entries may be staged together")
+    await state.reload(context: current, provider: provider)
+    XCTAssertFalse(state.allConflictsResolved(in: current), "Retained previews need a current read after refresh")
+    await state.prepare(paths: ["one.txt", "two.txt"], provider: provider)
+    XCTAssertTrue(state.allConflictsResolved(in: current))
+    XCTAssertFalse(state.allConflictsResolved(in: context(root: "/other")))
+  }
+
+  func testLargeConflictListRechecksOffscreenResolutionWithoutLoadingOrdinaryDiffs() async throws {
+    let state = GitSidebarDiffState()
+    defer { state.stop() }
+    let paths = (0...GitSidebarDiffState.multiFileLimit).map { "conflict-\($0).txt" }
+    let current = context(paths: paths)
+    let resolved = try Dictionary(uniqueKeysWithValues: paths.map { ($0, try snapshot("resolved\n", path: $0)) })
+    let last = try XCTUnwrap(paths.last)
+    let unresolved = try snapshot("<<<<<<< current\na\n=======\nb\n>>>>>>> incoming\n", path: last)
+    var lastResolved = false
+    var reads: Set<String> = []
+    var ordinaryReads = 0
+    var provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in
+      ordinaryReads += 1
+      return resolved[paths[0]]!.diff
+    })
+    provider.conflictFile = { _, path in
+      reads.insert(path)
+      return GitSidebarConflictPresentation(
+        snapshot: path == last && !lastResolved ? unresolved : resolved[path]!, canUndo: false)
+    }
+    await state.reload(context: current, provider: provider, selectedPath: paths[0])
+    await state.prepare(paths: [paths[0]], provider: provider)
+    XCTAssertEqual(reads, Set(paths))
+    XCTAssertFalse(state.allConflictsResolved(in: current))
+    lastResolved = true
+    reads.removeAll()
+    await state.reload(context: current, provider: provider, selectedPath: last)
+    await state.prepare(paths: [last], provider: provider)
+    XCTAssertEqual(reads, Set(paths), "Earlier resolved paths must be checked again after a later resolution")
+    XCTAssertTrue(state.allConflictsResolved(in: current))
+    for path in paths {
+      await state.prepare(paths: [path], provider: provider, revalidate: true)
+    }
+    XCTAssertLessThan(state.conflicts.count, paths.count, "Navigation must exercise conflict preview eviction")
+    XCTAssertTrue(state.allConflictsResolved(in: current), "Eviction must preserve current resolution eligibility")
+    XCTAssertEqual(ordinaryReads, 0)
+    XCTAssertLessThanOrEqual(state.files.count, GitSidebarDiffState.multiFileLimit)
+  }
+
   private func provider(_ snapshot: GitConflictFileSnapshot) -> GitSidebarDiffProvider {
     var provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in snapshot.diff })
     provider.conflictFile = { _, _ in GitSidebarConflictPresentation(snapshot: snapshot, canUndo: false) }

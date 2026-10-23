@@ -32,6 +32,69 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.icon, "doc.text")
   }
 
+  func testChangesTabKeepsCapturedSSHBadgeSeparateFromCustomTitleAndClearsOnLocalReplacement() throws {
+    let identity = try SSHPaneLaunchIdentity.testProfile(address: "offline.example")
+    var requestedProfile: UUID?
+    let surface = BonsplitSurfaceHarness().makeSurface(sshProfileDisplayName: { requestedProfile = $0; return "mini" })
+    let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
+    let context = ChangesPaneContext(repoRoot: "/srv/project", repositoryID: GitRepositoryID(
+      root: "/srv/project", endpoint: .ssh(identity)), sourceWorkspaceID: "workspace",
+      sourceWorkspaceTabID: "tab", sourcePaneContentID: "closed-ssh")
+    var content = PaneContentRecord(id: "pane-1", displayIndex: 1, kind: .changes,
+      changesContext: context, fallbackTitle: "Changes")
+    surface.updatePaneContent(content)
+    var tab = try XCTUnwrap(surface.controller.tabs(inPane: paneID).first)
+    XCTAssertEqual(tab.title, "project")
+    XCTAssertEqual(tab.icon, "plus.forwardslash.minus")
+    XCTAssertEqual(tab.leadingBadge, "mini")
+    XCTAssertEqual(tab.tooltip, "mini\n/srv/project")
+    if case .profile(let profileID, _, _) = identity { XCTAssertEqual(requestedProfile, profileID) }
+    XCTAssertEqual(BonsplitWorkspaceTabSurface.changesConnectionLabel(for: context), "offline.example")
+    surface.updatePaneContentTitle(paneContentID: "pane-1", titleOverride: "My review")
+    tab = try XCTUnwrap(surface.controller.tabs(inPane: paneID).first)
+    XCTAssertEqual(tab.title, "My review")
+    XCTAssertTrue(tab.hasCustomTitle)
+    XCTAssertEqual(tab.leadingBadge, "mini")
+    content.changesContext = ChangesPaneContext(repoRoot: "/local/project", sourceWorkspaceID: "workspace",
+      sourceWorkspaceTabID: "tab", sourcePaneContentID: "local")
+    surface.updatePaneContent(content)
+    tab = try XCTUnwrap(surface.controller.tabs(inPane: paneID).first)
+    XCTAssertNil(tab.leadingBadge)
+    XCTAssertEqual(tab.tooltip, "/local/project")
+    XCTAssertEqual(tab.icon, "plus.forwardslash.minus")
+  }
+
+  func testBonsplitBadgeMetadataIsOptionalAndCanBeCleared() throws {
+    let controller = BonsplitSurfaceHarness().makeSurface().controller
+    let tabID = try XCTUnwrap(controller.createTab(title: "project", icon: "plus.forwardslash.minus",
+      leadingBadge: "mini", tooltip: "mini\n/srv/project"))
+    let paneID = try XCTUnwrap(controller.focusedPaneId)
+    XCTAssertEqual(controller.tabs(inPane: paneID).first(where: { $0.id == tabID })?.leadingBadge, "mini")
+    controller.updateTab(tabID, leadingBadge: .some(nil), tooltip: .some(nil))
+    XCTAssertNil(controller.tabs(inPane: paneID).first(where: { $0.id == tabID })?.leadingBadge)
+    let plain = try XCTUnwrap(controller.createTab(title: "Terminal"))
+    XCTAssertNil(controller.tabs(inPane: paneID).first(where: { $0.id == plain })?.leadingBadge)
+    XCTAssertNil(controller.tabs(inPane: paneID).first(where: { $0.id == plain })?.tooltip)
+  }
+
+  func testCommitTooltipShowsHashConnectionAndPathWithoutRepeatingFolderName() throws {
+    let surface = BonsplitSurfaceHarness().makeSurface(sshProfileDisplayName: { _ in "mini" })
+    let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
+    let objectID = try GitObjectID(String(repeating: "a", count: 40))
+    let remote = GitRepositoryID(root: "/srv/project",
+      endpoint: .ssh(try SSHPaneLaunchIdentity.testProfile(address: "mini")))
+    for repository in [GitRepositoryID(root: "/local/project"), remote] {
+      let context = ChangesPaneContext(repoRoot: repository.root, repositoryID: repository,
+        sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab", sourcePaneContentID: "source",
+        capturedSource: .commit(objectID: objectID))
+      surface.updatePaneContent(PaneContentRecord(id: "pane-1", displayIndex: 1, kind: .changes,
+        changesContext: context, fallbackTitle: "Changes"))
+      let tab = try XCTUnwrap(surface.controller.tabs(inPane: paneID).first)
+      XCTAssertEqual(tab.title, "aaaaaaa · project")
+      XCTAssertEqual(tab.tooltip, repository == remote ? "aaaaaaa\nmini\n/srv/project" : "aaaaaaa\n/local/project")
+    }
+  }
+
   func testNoPlaceholderExistsForUnmappedWelcomeTabs() {
     let harness = BonsplitSurfaceHarness()
     let surface = harness.makeSurface()

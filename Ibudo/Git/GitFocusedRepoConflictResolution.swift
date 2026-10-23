@@ -18,8 +18,17 @@ struct GitConflictSessionState {
 extension GitFocusedRepoRuntimeStore {
   func loadSidebarConflict(_ context: GitFocusedRepoContext, path: String) async throws -> GitSidebarConflictPresentation {
     let bundle = try sidebarBundle(context)
+    return try await loadConflict(context, path: path, bundle: bundle) { [weak self] in
+      guard try self?.sidebarBundle(context) === bundle else { throw GitConflictServiceError.contextChanged }
+    }
+  }
+
+  func loadConflict(_ context: GitFocusedRepoContext, path: String, bundle: GitRepositoryServiceBundle,
+    validate: @MainActor () throws -> Void) async throws -> GitSidebarConflictPresentation {
+    guard bundle.repositoryID == context.repositoryID else { throw GitConflictServiceError.contextChanged }
+    try validate()
     let snapshot = try await bundle.conflicts.load(path: path)
-    guard try sidebarBundle(context) === bundle else { throw GitConflictServiceError.contextChanged }
+    try validate()
     let key = GitConflictFileKey(repositoryID: context.repositoryID, path: path)
     if !conflictSession.pending.contains(context.repositoryID),
       conflictSession.history[key]?.reconcile(snapshot.capture) == true {
@@ -40,18 +49,30 @@ extension GitFocusedRepoRuntimeStore {
   func performSidebarConflict(_ context: GitFocusedRepoContext, snapshot: GitConflictFileSnapshot,
     action: GitSidebarConflictAction) async throws -> GitSidebarConflictPresentation? {
     let bundle = try sidebarBundle(context)
+    return try await performConflict(context, snapshot: snapshot, action: action, bundle: bundle) { [weak self] in
+      guard try self?.sidebarBundle(context) === bundle else { throw GitConflictServiceError.contextChanged }
+    }
+  }
+
+  func performConflict(_ context: GitFocusedRepoContext, snapshot: GitConflictFileSnapshot,
+    action: GitSidebarConflictAction, bundle: GitRepositoryServiceBundle,
+    operationID: GitOperationID = GitOperationID(UUID().uuidString),
+    validate: @escaping @MainActor @Sendable () throws -> Void) async throws -> GitSidebarConflictPresentation? {
+    try validate()
     let repositoryID = context.repositoryID
+    guard bundle.repositoryID == repositoryID else { throw GitConflictServiceError.contextChanged }
     let key = GitConflictFileKey(repositoryID: repositoryID, path: snapshot.path)
     guard snapshot.repositoryID == repositoryID else { throw GitConflictServiceError.contextChanged }
     guard !conflictSession.blocked.contains(key) else { throw GitConflictServiceError.outcomeUncertain }
     guard conflictSession.pending.insert(repositoryID).inserted else {
       throw GitConflictServiceError.unavailable("Another conflict action is running in this repository.")
     }
-    let operationID = GitOperationID(UUID().uuidString)
     executionRuntime?.bindOperation(operationID, bundle: bundle)
     await beginCoordinatedMutation?(repositoryID, operationID)
-    let matches: GitConflictResolutionService.ContextMatches = { [weak self] in
-      await MainActor.run { (try? self?.sidebarBundle(context)) === bundle }
+    let matches: GitConflictResolutionService.ContextMatches = {
+      await MainActor.run {
+        do { try validate(); return true } catch { return false }
+      }
     }
     let result: Result<GitSidebarConflictPresentation?, any Error>
     do {
@@ -85,6 +106,8 @@ extension GitFocusedRepoRuntimeStore {
         case .staleSnapshot:
           conflictSession.history[key] = nil
           conflictSession.notices[key] = nil
+        case .unavailable, .unsupported:
+          conflictSession.notices[key] = conflictError.localizedDescription
         default: break
         }
       }

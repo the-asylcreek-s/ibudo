@@ -282,7 +282,7 @@ extension GitPanelViewTests {
   func testPullRequestStatesDoNotCollapseFailuresIntoEmptyResults() {
     let cases: [(GitPanelPullRequestAccess, String)] = [
       (.loading, "Loading pull requests…"),
-      (.executableMissing, "GitHub CLI is not installed."),
+      (.executableMissing, "GitHub CLI was not found in the repository environment."),
       (.repositoryUnresolved, "GitHub repository could not be resolved."),
       (.repositoryAmbiguous, "Choose a default repository with gh repo set-default."),
       (.authenticationRequired, "GitHub authentication is required."),

@@ -51,6 +51,8 @@ struct GitFocusedRepoStashActionTarget: Sendable, Equatable {
 struct GitFocusedRepoNativePresentation {
   private(set) var generation = 0
   private(set) var historyTargets: [GitFocusedRepoHistoryActionTarget] = []
+  private(set) var latestCommitTarget: GitFocusedRepoHistoryActionTarget?
+  private var latestCommit: GitHistoryEntry?
   private(set) var stashTargets: [GitFocusedRepoStashActionTarget] = []
   private var historyEntries: [GitHistoryEntry] = []
   private var stashEntries: [GitStashEntry] = []
@@ -58,6 +60,8 @@ struct GitFocusedRepoNativePresentation {
   mutating func reset() {
     generation += 1
     historyTargets = []
+    latestCommitTarget = nil
+    latestCommit = nil
     stashTargets = []
     historyEntries = []
     stashEntries = []
@@ -68,12 +72,19 @@ struct GitFocusedRepoNativePresentation {
     workspaceTabID: WorkspaceTabID,
     contextGeneration: Int
   ) {
-    guard snapshot.recentHistory != historyEntries || snapshot.stashes != stashEntries else {
+    guard snapshot.recentHistory != historyEntries || snapshot.stashes != stashEntries
+      || snapshot.branch.latestCommit != latestCommit else {
       return
     }
     generation += 1
     historyEntries = snapshot.recentHistory
     stashEntries = snapshot.stashes
+    latestCommit = snapshot.branch.latestCommit
+    latestCommitTarget = latestCommit.map {
+      GitFocusedRepoHistoryActionTarget(id: UUID().uuidString, repositoryID: snapshot.repositoryID,
+        workspaceTabID: workspaceTabID, contextGeneration: contextGeneration,
+        presentationGeneration: generation, source: .commit(objectID: $0.objectID))
+    }
     historyTargets = snapshot.recentHistory.map {
       GitFocusedRepoHistoryActionTarget(
         id: UUID().uuidString,
@@ -102,7 +113,7 @@ struct GitFocusedRepoNativePresentation {
     workspaceTabID: WorkspaceTabID,
     contextGeneration: Int
   ) -> GitFocusedRepoHistoryActionTarget? {
-    historyTargets.first {
+    (historyTargets + [latestCommitTarget].compactMap { $0 }).first {
       $0.id == id
         && $0.repositoryID == repositoryID
         && $0.workspaceTabID == workspaceTabID
@@ -130,7 +141,8 @@ struct GitFocusedRepoNativePresentation {
 @MainActor
 extension GitFocusedRepoRuntimeModel {
   func nativeHistoryTarget(id: String) -> GitFocusedRepoHistoryActionTarget? {
-    guard selectedPanelTab == .history, let context = state.resolvedContext else {
+    guard let context = state.resolvedContext,
+      selectedPanelTab == .history || nativeLatestCommitTarget?.id == id else {
       return nil
     }
     return nativePresentation.historyTarget(
@@ -201,12 +213,14 @@ extension GitFocusedRepoRuntimeModel {
       workspaceTabID: context.workspaceTabID,
       contextGeneration: context.contextGeneration
     )
+    nativeLatestCommitTarget = nativePresentation.latestCommitTarget
     nativeHistoryTargets = nativePresentation.historyTargets
     nativeStashTargets = nativePresentation.stashTargets
   }
 
   func resetNativePresentation() {
     nativePresentation.reset()
+    nativeLatestCommitTarget = nil
     nativeHistoryTargets = []
     nativeStashTargets = []
   }
