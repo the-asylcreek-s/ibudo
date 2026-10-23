@@ -1,15 +1,14 @@
 import AppKit
-import QuartzCore
 import SwiftUI
 
 struct GitPanelRemoteSyncButton: NSViewRepresentable {
+  @Environment(\.isEnabled) private var environmentIsEnabled
   let title: String
   var systemImageName: String? = nil
   let help: String
   let accessibilityIdentifier: String
   let accessibilityLabel: String
   let isEnabled: Bool
-  var isAnimatingIcon = false
   var isCancelAction = false
   var focusesOnPresentation = false
   var pickerKeyboard: GitPanelRemotePickerKeyboard?
@@ -39,16 +38,15 @@ struct GitPanelRemoteSyncButton: NSViewRepresentable {
   ) {
     coordinator.action = action
     button.configureContent(
-      title: title, systemImageName: systemImageName,
-      isAnimatingIcon: isAnimatingIcon)
+      title: title, systemImageName: systemImageName)
     button.toolTip = help
-    button.isEnabled = isEnabled
+    button.isEnabled = isEnabled && environmentIsEnabled
     button.focusesOnPresentation = focusesOnPresentation
     button.pickerKeyboard = pickerKeyboard
     button.cancelPicker = cancelPicker
     pickerKeyboard?.register(button, at: pickerIndex)
     button.contentTintColor = IbudoTheme.nsForeground.withAlphaComponent(
-      isEnabled ? 0.90 : 0.40)
+      button.isEnabled ? 0.90 : 0.40)
     button.setAccessibilityLabel(accessibilityLabel)
     button.setAccessibilityHelp(help)
     button.setAccessibilityIdentifier(accessibilityIdentifier)
@@ -69,27 +67,13 @@ struct GitPanelRemoteSyncButton: NSViewRepresentable {
   }
 }
 
-final class GitPanelRemoteSyncButtonView: NSButton {
+final class GitPanelRemoteSyncButtonView: GitPanelActionButton {
   private let iconView = NSImageView()
   private let titleField = NSTextField(labelWithString: "")
   private let contentStack = NSStackView()
-  private var systemImageName: String?
-  private(set) var isAnimatingIcon = false
   var focusesOnPresentation = false
   var pickerKeyboard: GitPanelRemotePickerKeyboard?
   var cancelPicker: (() -> Void)?
-
-  var hasActiveIconAnimation: Bool {
-    activeIconAnimation != nil
-  }
-
-  var activeIconAnimationKeyPath: String? {
-    (activeIconAnimation as? CAPropertyAnimation)?.keyPath
-  }
-
-  var activeIconAnimation: CAAnimation? {
-    iconView.layer?.animation(forKey: "git.remote.loading")
-  }
 
   override var acceptsFirstResponder: Bool { isEnabled }
   override var canBecomeKeyView: Bool { isEnabled }
@@ -161,23 +145,14 @@ final class GitPanelRemoteSyncButtonView: NSButton {
 
   func configureContent(
     title: String,
-    systemImageName: String?,
-    isAnimatingIcon: Bool
+    systemImageName: String?
   ) {
-    let animationNeedsUpdate =
-      self.systemImageName != systemImageName
-      || self.isAnimatingIcon != isAnimatingIcon
-    self.systemImageName = systemImageName
     titleField.stringValue = title
     iconView.image = systemImageName.flatMap {
       NSImage(systemSymbolName: $0, accessibilityDescription: nil)
     }
     iconView.isHidden = systemImageName == nil
-    self.isAnimatingIcon = isAnimatingIcon
     invalidateIntrinsicContentSize()
-    if animationNeedsUpdate {
-      updateIconAnimation()
-    }
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
@@ -202,36 +177,5 @@ final class GitPanelRemoteSyncButtonView: NSButton {
       return
     }
     super.keyDown(with: event)
-  }
-
-  override func resetCursorRects() {
-    addCursorRect(bounds, cursor: .pointingHand)
-  }
-
-  private func updateIconAnimation() {
-    let animationKey = "git.remote.loading"
-    iconView.layer?.removeAnimation(forKey: animationKey)
-    guard isAnimatingIcon,
-      !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    else { return }
-
-    let animation: CAAnimation
-    if systemImageName == "arrow.triangle.2.circlepath" {
-      let pulse = CABasicAnimation(keyPath: "opacity")
-      pulse.fromValue = 0.45
-      pulse.toValue = 1
-      pulse.autoreverses = true
-      pulse.duration = 0.7
-      pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-      animation = pulse
-    } else {
-      let translation = CAKeyframeAnimation(keyPath: "transform.translation.y")
-      translation.values = systemImageName == "arrow.down" ? [2, -2, 2] : [-2, 2, -2]
-      translation.keyTimes = [0, 0.5, 1]
-      translation.duration = 0.8
-      animation = translation
-    }
-    animation.repeatCount = .infinity
-    iconView.layer?.add(animation, forKey: animationKey)
   }
 }

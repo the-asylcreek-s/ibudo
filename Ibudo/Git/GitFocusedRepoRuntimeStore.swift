@@ -207,6 +207,17 @@ final class GitFocusedRepoRuntimeStore {
     )
   }
 
+  func setCoordinatedRefreshActivity(
+    _ isActive: Bool, consumerReceipts: Set<GitRefreshConsumerReceipt>,
+    slices: Set<GitRepositoryRefreshSlice>
+  ) {
+    for receipt in consumerReceipts {
+      guard case .sidebar(let sidebar) = receipt else { continue }
+      models[sidebar.workspaceTabID]?.setCoordinatedRefreshActivity(
+        isActive, receipt: sidebar, slices: slices)
+    }
+  }
+
   func publishCoordinatedRefresh(
     _ result: GitCoalescedRefreshResult,
     consumerReceipts: Set<GitRefreshConsumerReceipt>

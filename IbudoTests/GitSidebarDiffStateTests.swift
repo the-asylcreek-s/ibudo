@@ -218,6 +218,17 @@ final class GitSidebarDiffStateTests: XCTestCase {
     XCTAssertTrue(GitSidebarDiffState.includes(GitChangedFile(path: "mixed", stagedState: .modified), mode: .staged))
   }
 
+  func testCancelledStatisticsDoNotReportFailure() async {
+    let state = GitSidebarDiffState()
+    var diagnostics: [GitSidebarDiagnostic] = []
+    var provider = GitSidebarDiffProvider.unavailable
+    provider.diagnose = { _, event in diagnostics.append(event) }
+    await state.reload(context: context([GitChangedFile(path: "same")]), provider: provider)
+    XCTAssertFalse(state.statisticsFailed)
+    XCTAssertEqual(diagnostics.last?.outcome, .cancelled)
+    XCTAssertFalse(diagnostics.last?.needsAttention ?? true)
+  }
+
   func testStatisticsRemainVisibleDuringRefreshAndFailure() async {
     let state = GitSidebarDiffState()
     let counts = ["same": DiffStats(additions: 3, deletions: 2)]
@@ -232,10 +243,10 @@ final class GitSidebarDiffStateTests: XCTestCase {
     }
     while pending == nil { await Task.yield() }
     XCTAssertEqual(state.statistics, counts, "Refreshing must not remove visible counts")
-    pending?.resume(throwing: CancellationError())
+    pending?.resume(throwing: CocoaError(.fileReadUnknown))
     await refresh.value
     XCTAssertEqual(state.statistics, counts, "A failed refresh should retain stale counts")
-    XCTAssertFalse(state.statisticsFailed, "Cancellation is not a failed statistics read")
+    XCTAssertTrue(state.statisticsFailed)
     XCTAssertFalse(state.showsStatisticsFailure)
   }
 

@@ -107,7 +107,7 @@ struct GitSidebarExpandableDiff: View {
         Button("Show all \(count)") { reveal(gap, direction: .all) }
       }
     }
-    .buttonStyle(.plain)
+    .buttonStyle(GitPanelButtonStyle())
     .font(AppChromeStyle.bodyFont(size: 10))
     .foregroundStyle(IbudoTheme.accent)
     .padding(.leading, 8).padding(.trailing, 12).padding(.vertical, 8)

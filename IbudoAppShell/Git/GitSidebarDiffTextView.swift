@@ -308,7 +308,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     }
     let button: NSButton
     if let existing = hunkButton { button = existing } else {
-      button = NSButton(title: action.title, target: self, action: #selector(applyHunk))
+      button = GitPanelActionButton(title: action.title, target: self, action: #selector(applyHunk))
       button.isBordered = false
       button.font = .monospacedSystemFont(ofSize: 10, weight: .medium)
       button.contentTintColor = NSColor(hex: IbudoTheme.accentHex)

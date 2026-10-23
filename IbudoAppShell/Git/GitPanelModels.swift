@@ -10,7 +10,6 @@ private struct GitPanelResolvedContentProjection {
   let cleanStateTitle: String?
   let cleanStateDetail: String?
   let isCommitEnabled: Bool
-  let showsCommitControls: Bool
   let historyRows: [GitPanelHistoryRow]
   let stashRows: [GitPanelStashRow]
   let createStashOptions: [GitPanelStashCreateOption]
@@ -28,6 +27,7 @@ struct GitPanelModel: Equatable, Sendable {
   let sections: [GitPanelSection]
   let cleanStateTitle: String?
   let cleanStateDetail: String?
+  let hasRepositorySnapshot: Bool
   let latestCommit: GitHistoryEntry?
   let latestCommitTargetID: String?
   let commitDraft: String
@@ -80,6 +80,7 @@ struct GitPanelModel: Equatable, Sendable {
       && lhs.repositoryPicker == rhs.repositoryPicker
       && lhs.branchPicker == rhs.branchPicker
       && lhs.remoteSync == rhs.remoteSync
+      && lhs.hasRepositorySnapshot == rhs.hasRepositorySnapshot
       && lhs.latestCommit == rhs.latestCommit
       && lhs.latestCommitTargetID == rhs.latestCommitTargetID
       && lhs.commitDraft == rhs.commitDraft
@@ -127,8 +128,12 @@ struct GitPanelModel: Equatable, Sendable {
     now: Date = .now
   ) {
     switch state {
-    case .resolved(let context), .refreshFailed(let context, _): latestCommit = context.snapshot?.branch.latestCommit
-    case .resolving, .unavailable: latestCommit = nil
+    case .resolved(let context), .refreshFailed(let context, _):
+      hasRepositorySnapshot = context.snapshot != nil
+      latestCommit = context.snapshot?.branch.latestCommit
+    case .resolving, .unavailable:
+      hasRepositorySnapshot = false
+      latestCommit = nil
     }
     latestCommitTargetID = transient.latestCommitTargetID
     commitDraft = transient.commitDraft
@@ -192,7 +197,7 @@ struct GitPanelModel: Equatable, Sendable {
       prTitle = nil
       prStateTitle = nil
       pullRequests = nil
-      showsCommitControls = false
+      showsCommitControls = true
     case .resolved(let context):
       remoteSyncModel = transient.remoteSyncAvailability.flatMap { availability in
         guard let hasTrackingAuthority = transient.remoteSyncHasTrackingAuthority else {
@@ -210,7 +215,7 @@ struct GitPanelModel: Equatable, Sendable {
         now: now
       )
       title = resolved.title
-      statusTitle = "Repository ready"
+      statusTitle = context.snapshot == nil ? "Loading repository…" : "Repository ready"
       statusDetail = nil
       rows = resolved.rows
       rootTrustTitle = "Trusted root"
@@ -231,7 +236,7 @@ struct GitPanelModel: Equatable, Sendable {
           projection: $0,
           isAttached: context.snapshot?.branch.isDetached != true)
       }
-      showsCommitControls = resolved.showsCommitControls
+      showsCommitControls = true
       let snapshot = context.snapshot
       headerBranchTitle = Self.displayBranchTitle(snapshot?.branch)
       headerAheadCount = snapshot?.branch.aheadCount ?? 0
@@ -285,7 +290,7 @@ struct GitPanelModel: Equatable, Sendable {
           projection: $0,
           isAttached: context.snapshot?.branch.isDetached != true)
       }
-      showsCommitControls = resolved.showsCommitControls
+      showsCommitControls = true
       let snapshot = context.snapshot
       headerBranchTitle = Self.displayBranchTitle(snapshot?.branch)
       headerAheadCount = snapshot?.branch.aheadCount ?? 0
@@ -550,7 +555,6 @@ struct GitPanelModel: Equatable, Sendable {
       cleanStateTitle: cleanStateTitle,
       cleanStateDetail: cleanStateDetail,
       isCommitEnabled: isCommitEnabled,
-      showsCommitControls: snapshot != nil,
       historyRows: historyRows(
         for: snapshot?.recentHistory ?? [],
         targetIDs: transient.historyTargetIDs,
@@ -906,55 +910,6 @@ struct GitPanelModel: Equatable, Sendable {
     return snapshot.pendingOperations.contains { $0.family == .refresh || $0.family == .status }
       ? "Refreshing"
       : "Ready"
-  }
-
-}
-
-extension GitPanelModel {
-  var isWorkingTreeRefreshing: Bool {
-    workingTreeRefreshPhase == .loading || workingTreeRefreshPhase == .revalidating
-  }
-
-  var workingTreeRefreshMessage: String? {
-    switch workingTreeRefreshPhase {
-    case .loading:
-      sections.isEmpty ? "Loading changes…" : nil
-    case .revalidating:
-      nil
-    case .failed:
-      sections.isEmpty
-        ? "Changes unavailable."
-        : "Changes refresh failed. Showing cached data."
-    case .idle:
-      nil
-    }
-  }
-
-  var historyRefreshMessage: String? {
-    switch historyRefreshPhase {
-    case .loading:
-      "Loading history…"
-    case .revalidating:
-      "Refreshing history…"
-    case .failed:
-      historyRows.isEmpty
-        ? "History unavailable." : "History refresh failed. Showing cached data."
-    case .idle:
-      nil
-    }
-  }
-
-  var stashRefreshMessage: String? {
-    switch stashRefreshPhase {
-    case .loading:
-      "Loading stashes…"
-    case .revalidating:
-      "Refreshing stashes…"
-    case .failed:
-      stashRows.isEmpty ? "Stashes unavailable." : "Stash refresh failed. Showing cached data."
-    case .idle:
-      nil
-    }
   }
 
 }

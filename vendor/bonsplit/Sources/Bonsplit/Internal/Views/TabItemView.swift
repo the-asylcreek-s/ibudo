@@ -137,12 +137,17 @@ struct TabItemView: View {
 
         if let badge = tab.leadingBadge {
           Text(badge)
-            .font(.system(size: 9, weight: .medium))
-            .lineLimit(1).truncationMode(.tail)
-            .padding(.horizontal, 4).padding(.vertical, 2)
-            .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 3))
+            .font(.system(size: appearance.tabTitleFontSize, weight: .semibold))
+            .lineLimit(1)
+            .foregroundStyle(Color(red: 0.92, green: 0.84, blue: 0.65))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(
+              TabBarColors.activeText(for: appearance).opacity(0.08),
+              in: RoundedRectangle(cornerRadius: 4))
             .frame(maxWidth: 96).fixedSize(horizontal: true, vertical: false)
             .layoutPriority(1)
+            .safeHelp(tab.tooltip == nil ? badge : nil)
         }
 
         if showsZoomIndicator {
@@ -212,7 +217,7 @@ struct TabItemView: View {
     }
     .accessibilityElement(children: .combine)
     .safeHelp(tab.tooltip)
-    .accessibilityLabel([tab.title, tab.leadingBadge].compactMap { $0 }.joined(separator: " "))
+    .accessibilityLabel([tab.title, tab.leadingBadge].compactMap { $0 }.joined(separator: ", "))
     .accessibilityValue(accessibilityValue)
     .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
   }

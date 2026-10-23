@@ -148,9 +148,8 @@ private struct GitPanelVisibleSectionView: View {
       .frame(height: 28)
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(GitPanelButtonStyle())
     .padding(.top, row.addsTopSpacing ? 10 : 0)
-    .pointingHandCursor()
   }
 }
 
@@ -177,8 +176,7 @@ private struct GitPanelVisibleFolderView: View {
         }
         .contentShape(Rectangle())
       }
-      .buttonStyle(.plain)
-      .pointingHandCursor()
+      .buttonStyle(GitPanelButtonStyle())
 
       Spacer(minLength: 0)
 
@@ -229,10 +227,9 @@ private struct GitPanelVisibleFileView: View {
         .font(AppChromeStyle.bodyFont(size: 11))
         .contentShape(Rectangle())
       }
-      .buttonStyle(.plain)
+      .buttonStyle(GitPanelButtonStyle())
       .background(selectedPath == row.row.path ? AppChromeStyle.selectedTabFill : Color.clear)
       .disabled(row.openRequest == nil)
-      .pointingHandCursor()
 
       if row.checkboxState == .unavailable {
         if row.row.statusTitle == "Conflict" {
@@ -307,10 +304,9 @@ struct GitPanelCheckbox: View {
       .frame(width: 22, height: 22)
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(GitPanelButtonStyle())
     .disabled(action == nil)
     .accessibilityLabel(state == .checked ? "Unstage \(title)" : "Stage \(title)")
-    .pointingHandCursor()
   }
 }
 

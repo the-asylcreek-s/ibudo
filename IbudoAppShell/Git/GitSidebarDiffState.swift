@@ -169,9 +169,13 @@ final class GitSidebarDiffState {
         diagnostic.outcome = Task.isCancelled ? .cancelled : .stale
         return
       }
-      statisticsFailed = !(error is CancellationError)
-      diagnostic.outcome = error is CancellationError ? .cancelled : .failed
-      diagnostic.needsAttention = !(error is CancellationError) && !previouslyFailed
+      if error is CancellationError {
+        diagnostic.outcome = .cancelled
+        return
+      }
+      statisticsFailed = true
+      diagnostic.outcome = .failed
+      diagnostic.needsAttention = !previouslyFailed
     }
   }
 

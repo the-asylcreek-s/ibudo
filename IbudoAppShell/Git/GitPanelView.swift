@@ -176,7 +176,7 @@ struct GitPanelView: View {
         }
       }
 
-      if model.branchPicker.identity != nil {
+      if model.hasRepositorySnapshot {
         VStack(spacing: 0) {
           GitPanelHeader(
             model: model,
@@ -185,23 +185,26 @@ struct GitPanelView: View {
             dispatchRemoteSyncAction: dispatchRemoteSyncAction,
             updateInteraction: updateInteraction
           )
-          if model.showsCommitControls {
-            GitPanelCommitBox(
-              model: model,
-              dispatch: dispatch,
-              updateCommitDraft: updateCommitDraft
-            )
-            .padding(.horizontal, AppChromeStyle.innerPadding)
-            .padding(.bottom, 7)
+          GitPanelCommitBox(
+            model: model,
+            dispatch: dispatch,
+            updateCommitDraft: updateCommitDraft
+          )
+          .padding(.horizontal, AppChromeStyle.innerPadding)
+          .padding(.bottom, 7)
+          Group {
             if let commit = model.latestCommit {
               GitPanelLatestCommit(commit: commit, openDiff: model.latestCommitRequest.map { request in
                 { _ = dispatch(request) }
               })
-                .padding(.horizontal, AppChromeStyle.innerPadding)
-                .padding(.bottom, 10)
+            } else {
+              Text(" ").font(AppChromeStyle.bodyFont(size: 10)).accessibilityHidden(true)
             }
           }
+          .padding(.horizontal, AppChromeStyle.innerPadding)
+          .padding(.bottom, 10)
         }
+        .disabled(model.isRetargeting)
         .fixedSize(horizontal: false, vertical: true)
         .overlay(alignment: .top) { SeparatorLine(axis: .horizontal) }
       }
@@ -242,7 +245,7 @@ private struct GitPanelTabs: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GitPanelButtonStyle())
         .frame(maxWidth: .infinity)
         .frame(height: 34)
         .background(selectedTab == tab ? AppChromeStyle.selectedTabFill : Color.clear)
@@ -253,7 +256,6 @@ private struct GitPanelTabs: View {
               .frame(height: 1)
           }
         }
-        .pointingHandCursor()
       }
     }
     .overlay(alignment: .top) { SeparatorLine(axis: .horizontal) }

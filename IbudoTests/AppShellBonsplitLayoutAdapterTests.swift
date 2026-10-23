@@ -21,14 +21,17 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
             rootPath: "/documents", path: "/documents/invoice.pdf"))),
       fallbackTitle: "invoice.pdf")
     surface.updatePaneContent(content)
-    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.title, "invoice.pdf · SSH book")
+    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.title, "invoice.pdf")
+    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.leadingBadge, "book")
     XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.icon, "doc.text")
     surface.updatePaneContentTitle(paneContentID: "pane-1", titleOverride: "Receipt")
-    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.title, "Receipt · SSH book")
+    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.title, "Receipt")
+    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.leadingBadge, "book")
     content.filePreviewContext = .init(
       location: try LocalFileLocation(path: "/documents/invoice.pdf"))
     surface.updatePaneContent(content)
     XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.title, "invoice.pdf")
+    XCTAssertNil(surface.controller.tabs(inPane: paneID).first?.leadingBadge)
     XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.icon, "doc.text")
   }
 
@@ -93,6 +96,23 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
       XCTAssertEqual(tab.title, "aaaaaaa · project")
       XCTAssertEqual(tab.tooltip, repository == remote ? "aaaaaaa\nmini\n/srv/project" : "aaaaaaa\n/local/project")
     }
+  }
+
+  func testSSHTabBadgeUsesConnectionNameAndRefreshesIndependentlyOfTitle() throws {
+    let surface = BonsplitSurfaceHarness().makeSurface()
+    let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
+    var content = PaneContentRecord(
+      id: "pane-1", displayIndex: 1, kind: .sshTerminal,
+      sshTerminalContext: .init(
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "192.0.2.10"),
+        resolvedDisplayLabel: "My server"),
+      fallbackTitle: "shell")
+    surface.updatePaneContent(content)
+    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.title, "shell")
+    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.leadingBadge, "My server")
+    content.sshTerminalContext?.resolvedDisplayLabel = "Renamed server"
+    surface.updatePaneContent(content)
+    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.leadingBadge, "Renamed server")
   }
 
   func testNoPlaceholderExistsForUnmappedWelcomeTabs() {

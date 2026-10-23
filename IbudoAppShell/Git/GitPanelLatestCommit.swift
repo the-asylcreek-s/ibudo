@@ -20,7 +20,7 @@ struct GitPanelLatestCommit: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(GitPanelButtonStyle())
     .font(AppChromeStyle.bodyFont(size: 10))
     .foregroundStyle(AppChromeStyle.tertiaryText)
     .accessibilityLabel("Last commit: \(commit.subject)")
@@ -111,7 +111,7 @@ private struct GitLatestCommitCard: View {
           Image(systemName: copiedHash ? "checkmark" : "doc.on.doc")
             .frame(width: 20, height: 20)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GitPanelButtonStyle())
         .help(copiedHash ? "Copied commit hash" : "Copy commit hash")
         .accessibilityLabel(copiedHash ? "Copied commit hash" : "Copy commit hash")
         .accessibilityIdentifier("git-latest-commit-copy-hash")

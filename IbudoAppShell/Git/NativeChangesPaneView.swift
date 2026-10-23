@@ -105,7 +105,7 @@ struct NativeChangesPaneView: View {
           if state.hasMissingStatistics {
             HStack {
               Text("Change counts unavailable.")
-              Button("Retry", action: state.retryStatistics).disabled(!state.canRead)
+              Button("Retry", action: state.retryStatistics).modifier(GitPanelActionCursor()).disabled(!state.canRead)
             }.font(AppChromeStyle.bodyFont(size: 10)).padding(10)
           }
           ForEach(state.displayedFiles, id: \.fileID) { file in
@@ -160,7 +160,7 @@ struct NativeChangesPaneView: View {
           Text(failure.message).textSelection(.enabled)
           Spacer()
           if projection.capabilities.canRetry {
-            Button("Retry") { state.send(.retryChangesPane) }.accessibilityIdentifier("changes.retry")
+            Button("Retry") { state.send(.retryChangesPane) }.modifier(GitPanelActionCursor()).accessibilityIdentifier("changes.retry")
           }
         }.padding(12)
       } else if ![.ready, .refreshing, .pending].contains(projection.phase) {

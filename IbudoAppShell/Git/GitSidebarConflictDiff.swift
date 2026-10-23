@@ -34,7 +34,7 @@ struct GitSidebarConflictDiff: View {
       HStack(spacing: 8) { choiceButtons(region) }
       VStack(alignment: .leading, spacing: 6) { choiceButtons(region) }
     }
-    .buttonStyle(.plain)
+    .buttonStyle(GitPanelButtonStyle())
     .foregroundStyle(IbudoTheme.accent)
     .disabled(pendingRegionIDs.contains(region.id) || isFileActionPending || presentation.isBlocked)
     .font(AppChromeStyle.bodyFont(size: 11))

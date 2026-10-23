@@ -119,8 +119,7 @@ struct GitPanelHistory: View {
           GitPanelHistoryRowView(row: row)
             .padding(.vertical, 7)
         }
-        .buttonStyle(.plain)
-        .pointingHandCursor()
+        .buttonStyle(GitPanelButtonStyle())
         .id("history:\(row.id)")
       }
     }
@@ -138,13 +137,12 @@ struct GitPanelHistory: View {
             .labelStyle(.iconOnly)
             .frame(width: 20, height: 20)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GitPanelButtonStyle())
         .help("Create Stash")
         .font(AppChromeStyle.labelFont(size: 10, weight: .semibold))
         .disabled(
           model.isStashOperationPending || !model.createStashOptions.contains(where: \.isAvailable)
         )
-        .pointingHandCursor()
       }
       .accessibilityIdentifier("git-stashes-heading")
 
@@ -185,8 +183,7 @@ struct GitPanelHistory: View {
           GitPanelStashRowView(row: row)
             .padding(.vertical, 7)
         }
-        .buttonStyle(.plain)
-        .pointingHandCursor()
+        .buttonStyle(GitPanelButtonStyle())
         .contextMenu {
           stashAction("Apply", id: "git.apply_stash", row: row)
           stashAction("Pop", id: "git.pop_stash", row: row)
@@ -238,7 +235,7 @@ struct GitPanelHistory: View {
       .textCase(.uppercase)
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(GitPanelButtonStyle())
     .accessibilityLabel(title)
     .accessibilityValue(
       expanded.wrappedValue ? "Expanded, \(count) items" : "Collapsed, \(count) items")

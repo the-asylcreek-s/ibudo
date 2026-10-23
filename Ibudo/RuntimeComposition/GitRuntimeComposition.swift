@@ -652,6 +652,12 @@ enum GitRuntimeComposition {
         return await GitRepositoryWatchService().startWatching(layout)
       },
       submit: { repositoryID, effect, receipts in
+        if effect.triggers.contains(.context) {
+          await MainActor.run {
+            runtimeStore.setCoordinatedRefreshActivity(
+              true, consumerReceipts: receipts, slices: effect.repositorySlices)
+          }
+        }
         await coalescer.submit(
           repositoryID: repositoryID,
           effect: effect,
@@ -659,6 +665,12 @@ enum GitRuntimeComposition {
         )
         if effect.triggers != [.watcher] {
           await coalescer.drain(repositoryID: repositoryID)
+        }
+        if effect.triggers.contains(.context) {
+          await MainActor.run {
+            runtimeStore.setCoordinatedRefreshActivity(
+              false, consumerReceipts: receipts, slices: effect.repositorySlices)
+          }
         }
       },
       removeAllDemand: { repositoryID in
