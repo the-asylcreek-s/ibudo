@@ -5,6 +5,38 @@ import Testing
 @Suite("SSHPaneLaunchIdentitySwiftPMTests")
 struct SSHPaneLaunchIdentitySwiftPMTests {
   @Test
+  func sessionNameSurvivesRestoreAndFeedsRemotePaneLabels() throws {
+    let profile = try SSHProfile(displayName: "My server", address: "192.0.2.10",
+      createdAt: .distantPast, updatedAt: .distantPast)
+    let identity = try SSHPaneLaunchIdentity(profile: profile)
+    let restored = try JSONDecoder().decode(SSHPaneLaunchIdentity.self, from: JSONEncoder().encode(identity))
+    #expect(restored.displayLabel == "My server")
+    #expect(SSHTerminalPaneContext(launchIdentity: restored).resolvedDisplayLabel == "My server")
+    let file = try RemoteFileLocation(sourcePaneContentID: "ssh", launchIdentity: restored,
+      rootPath: "/docs", path: "/docs/file")
+    #expect(file.sourceLabel == "My server")
+    #expect(try SSHArgvBuilder().buildInvocation(for: restored).arguments.last == "192.0.2.10")
+  }
+
+  @Test
+  func legacySnapshotWithoutNameStillDecodesAndMatchesTheSameConnection() throws {
+    let profile = try SSHProfile(displayName: "My server", address: "192.0.2.10",
+      createdAt: .distantPast, updatedAt: .distantPast)
+    let snapshot = try SSHProfileLaunchSnapshot(profile: profile)
+    var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot)) as? [String: Any])
+    object.removeValue(forKey: "displayName")
+    let legacy = try JSONDecoder().decode(SSHProfileLaunchSnapshot.self,
+      from: JSONSerialization.data(withJSONObject: object))
+    #expect(legacy.displayName == nil)
+    #expect(legacy == snapshot)
+    object["displayName"] = "Renamed server"
+    let renamed = try JSONDecoder().decode(SSHProfileLaunchSnapshot.self,
+      from: JSONSerialization.data(withJSONObject: object))
+    #expect(renamed.displayName == "Renamed server")
+    #expect(renamed == snapshot)
+  }
+
+  @Test
   func knownHostsPathWithSpacesSurvivesOpenSSHOptionParsing() throws {
     for path in [
       "~/Library/Application Support/known_hosts",
@@ -56,7 +88,7 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
   }
 
   @Test
-  func profileSnapshotPreservesUnsetValuesWithoutCopyingNonLaunchFields() throws {
+  func profileSnapshotPreservesNameAndUnsetValuesWithoutCopyingSecrets() throws {
     let profileID = try #require(UUID(uuidString: "A6C24E85-1D43-4B74-915E-2C8993F9A103"))
     let credentialID = try #require(UUID(uuidString: "5BF10DAB-C605-4D69-85A9-F11B034008EB"))
     let createdAt = Date(timeIntervalSince1970: 1_700_000_000)
@@ -115,7 +147,7 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
     #expect(profile.lastLaunchAttemptAt == lastLaunchAttemptAt)
 
     let encoded = String(decoding: try JSONEncoder().encode(identity), as: UTF8.self)
-    #expect(!encoded.contains("displayName"))
+    #expect(encoded.contains("displayName"))
     #expect(!encoded.contains("credentialLinks"))
     #expect(!encoded.contains("tags"))
     #expect(!encoded.contains("isFavorite"))

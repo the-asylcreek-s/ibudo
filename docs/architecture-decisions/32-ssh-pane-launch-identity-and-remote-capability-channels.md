@@ -207,3 +207,12 @@ startup reasons `activation_timeout`, `remote_services_unavailable`, and
 and routine Files operations remain trace-only. This narrows the earlier blanket
 trace-only startup statement without changing the visible readiness contract or
 claiming that process liveness proves authentication. See the [completion evidence](../specs/2026-09-29-openssh-profile-compatibility-completion.md).
+
+## Session display names (2026-10-23)
+
+The launch snapshot also captures the profile display name for SSH panes and their
+remote previews and Changes panes. Display names are presentation metadata and do
+not participate in connection matching. The address remains the transport target.
+Older snapshots without a name still decode; profile refresh repairs their pane
+labels. Current profile names refresh visible labels without changing the captured
+connection settings.

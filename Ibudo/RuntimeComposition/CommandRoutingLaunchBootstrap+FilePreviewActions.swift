@@ -86,7 +86,7 @@ extension CommandRoutingLaunchBootstrap {
       workspaceTabStoreForContext: inputs.earlyHandlers.workspaceTabStore)
     builderInputs.runtimeStore.openCapturedComment = makeFilePreviewCreationHandler(builderInputs)
     return { location, context in
-      let location = RemoteFilePreviewSourceNames.resolve(
+      let location = SSHProfilePaneNames.resolve(
         location, readProfile: inputs.inputs.ssh.readProfile)
       guard
         let owner = builderInputs.resolvedWorkspaceStore().workspace(
