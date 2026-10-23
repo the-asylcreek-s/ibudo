@@ -21,7 +21,7 @@ final class NativeChangesPaneSupportTests: XCTestCase {
     XCTAssertGreaterThan(expanded.hunks?.flatMap(\.lines).count ?? 0, file.hunks?.flatMap(\.lines).count ?? 0)
     XCTAssertNoThrow(try DiffContextExpansion(file: file).validate(expanded))
     let hunk = try XCTUnwrap(file.hunks?.first)
-    XCTAssertNil(support.provider.applyHunk?(support.context, file, hunk))
+    XCTAssertNil(support.provider.applyHunk?(support.context, file, hunk, nil))
     XCTAssertNotNil(support.stageOrUnstageAll(.unstaged), "Another mutation must be refused synchronously")
     XCTAssertFalse(model.invokeSelectedFileAction(.stage))
     try await fixture.wait { model.mutationTasks.isEmpty && model.nativeMutationOperationID == nil && model.presentationState == .ready }
@@ -191,7 +191,7 @@ final class NativeChangesPaneSupportTests: XCTestCase {
         XCTAssertNil(support.stageOrUnstageAll(.unstaged))
       } else {
         let apply = try XCTUnwrap(support.provider.applyHunk)
-        XCTAssertNil(apply(support.context, file, try XCTUnwrap(file.hunks?.first)))
+        XCTAssertNil(apply(support.context, file, try XCTUnwrap(file.hunks?.first), nil))
       }
       try await fixture.wait {
         model.mutationTasks.isEmpty && model.nativeMutationOperationID == nil && model.pendingFileOperations.isEmpty

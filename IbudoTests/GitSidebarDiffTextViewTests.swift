@@ -61,8 +61,9 @@ final class GitSidebarDiffTextViewTests: XCTestCase {
       styleMask: [.borderless], backing: .buffered, defer: false)
     window.contentView = view
     view.frame.size = view.size(for: 300)
+    var selectedLines: [DiffLine] = []
     view.configureHunkAction(GitSidebarHunkAction(id: "hover", title: "Stage hunk",
-      accessibilityLabel: "Stage hunk", isEnabled: true, perform: {}))
+      accessibilityLabel: "Stage hunk", isEnabled: true, perform: { selectedLines.append($0) }))
     let button = try XCTUnwrap(view.subviews.compactMap { $0 as? NSButton }.first)
     let layout = try XCTUnwrap(view.layoutManager)
     func point(_ text: String, lastFragment: Bool = false) -> NSPoint {
@@ -86,18 +87,31 @@ final class GitSidebarDiffTextViewTests: XCTestCase {
     XCTAssertTrue(button.isHidden, "Leading context must not trigger the action")
     try move(point("old"))
     XCTAssertFalse(button.isHidden)
+    XCTAssertEqual(button.title, "Stage hunk")
+    button.performClick(nil)
+    XCTAssertEqual(selectedLines, [lines[1]])
     try move(NSPoint(x: button.frame.midX, y: button.frame.midY))
     XCTAssertFalse(button.isHidden, "Moving onto the action must keep it reachable")
     try move(point(lines[2].content, lastFragment: true))
-    XCTAssertFalse(button.isHidden, "Every wrapped fragment of a changed line belongs to the change")
-    XCTAssertEqual(button.frame.midY, point(lines[2].content, lastFragment: true).y,
-      accuracy: 0.5, "The action belongs beside the hovered wrapped fragment")
+    XCTAssertTrue(button.isHidden, "Later changed lines in the same hunk must not reveal its action, including wrapped fragments")
+    try move(point(lines[2].content))
+    XCTAssertTrue(button.isHidden, "Only the first changed line of a replacement reveals its action")
     try move(point("after"))
     XCTAssertTrue(button.isHidden, "Trailing context must not trigger the action")
     try move(point("footer = incoming"))
     XCTAssertFalse(button.isHidden)
+    button.performClick(nil)
+    XCTAssertEqual(selectedLines, [lines[1], lines[4]])
+    let menuEvent = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: view.convert(point("old"), to: nil),
+      modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+      eventNumber: 0, clickCount: 1, pressure: 0))
+    let menu = try XCTUnwrap(view.menu(for: menuEvent))
+    let menuIndex = try XCTUnwrap(menu.items.firstIndex { $0.title == "Stage hunk" })
+    menu.performActionForItem(at: menuIndex)
+    XCTAssertEqual(selectedLines, [lines[1], lines[4], lines[1]], "Menu targets its clicked hunk, not the hovered one")
+    XCTAssertFalse(menu.items.contains { $0.title == "Stage line" })
     XCTAssertEqual(button.frame.midY, point("footer = incoming").y,
-      accuracy: 0.5, "A later change in the same hunk must not reveal the action beside the first change")
+      accuracy: 0.5, "A separate hunk reveals its action beside its own first change")
     try move(NSPoint(x: button.frame.midX, y: button.frame.midY))
     XCTAssertFalse(button.isHidden, "The relocated action must remain reachable")
     try move(point("old"))
@@ -105,6 +119,53 @@ final class GitSidebarDiffTextViewTests: XCTestCase {
     view.layout()
     XCTAssertTrue(button.isHidden, "Layout moving a hunk away from the pointer must clear hover")
     window.contentView = nil
+  }
+
+  func testOnlyFirstChangedRowOfEachHunkRevealsStageAndUnstageActions() throws {
+    let kinds: [DiffLineKind] = [.addition, .addition, .context, .deletion, .deletion,
+      .noNewline, .addition, .context, .addition]
+    let lines = kinds.enumerated().map { index, kind in
+      DiffLine(lineID: "row-\(index)", kind: kind, oldLineNumber: index + 1,
+        newLineNumber: index + 1, content: kind == .context ? "" : "row-\(index)")
+    }
+    let nextLines = (0..<2).map { index in
+      DiffLine(lineID: "next-\(index)", kind: .deletion, oldLineNumber: 20 + index,
+        newLineNumber: nil, content: "next-\(index)")
+    }
+    for title in ["Stage hunk", "Unstage hunk"] {
+      let view = GitSidebarDiffTextView()
+      view.update(hunks: [
+        DiffHunk(hunkID: "first", header: "", oldRange: DiffRange(start: 1, count: 9),
+          newRange: DiffRange(start: 1, count: 9), lines: lines),
+        DiffHunk(hunkID: "next", header: "", oldRange: DiffRange(start: 20, count: 2),
+          newRange: DiffRange(start: 20, count: 0), lines: nextLines)
+      ])
+      let window = HunkHoverTestWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 500),
+        styleMask: [.borderless], backing: .buffered, defer: false)
+      window.contentView = view
+      view.frame.size = view.size(for: 300)
+      var anchors: [String] = []
+      view.configureHunkAction(GitSidebarHunkAction(id: "starts", title: title,
+        accessibilityLabel: title, isEnabled: true, perform: { anchors.append($0.lineID) }))
+      let button = try XCTUnwrap(view.subviews.compactMap { $0 as? NSButton }.first)
+      let layout = try XCTUnwrap(view.layoutManager)
+      let starts: Set<String> = ["row-0", "row-3", "row-8", "next-0"]
+      var offset = 0
+      for line in lines + nextLines {
+        let fragment = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: offset), effectiveRange: nil)
+        let point = NSPoint(x: 240, y: fragment.midY + view.textContainerOrigin.y)
+        window.pointer = view.convert(point, to: nil)
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: window.pointer,
+          modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+          eventNumber: 0, clickCount: 0, pressure: 0))
+        view.mouseMoved(with: event)
+        XCTAssertEqual(button.isHidden, !starts.contains(line.lineID), "\(title): \(line.lineID)")
+        if !button.isHidden { button.performClick(nil) }
+        offset += (line.content as NSString).length + 1
+      }
+      XCTAssertEqual(anchors, ["row-0", "row-3", "row-8", "next-0"])
+      window.contentView = nil
+    }
   }
 
   func testHunkButtonUsesFirstChangedFragmentWithoutChangingWrappedLayout() throws {
@@ -127,7 +188,7 @@ final class GitSidebarDiffTextViewTests: XCTestCase {
         view.update(hunks: [hunk])
         var calls = 0
         view.configureHunkAction(GitSidebarHunkAction(id: "hover", title: "Stage hunk",
-          accessibilityLabel: "Stage hunk", isEnabled: true, perform: { calls += 1 }))
+          accessibilityLabel: "Stage hunk", isEnabled: true, perform: { _ in calls += 1 }))
         let button = try XCTUnwrap(view.subviews.compactMap { $0 as? NSButton }.first)
         for width: CGFloat in [240, 700] {
           let size = view.size(for: width)
@@ -146,7 +207,7 @@ final class GitSidebarDiffTextViewTests: XCTestCase {
         button.performClick(nil)
         XCTAssertEqual(calls, 1)
         view.configureHunkAction(GitSidebarHunkAction(id: "hover", title: "Unstage hunk",
-          accessibilityLabel: "Unstage hunk", isEnabled: false, perform: { calls += 1 }))
+          accessibilityLabel: "Unstage hunk", isEnabled: false, perform: { _ in calls += 1 }))
         button.performClick(nil)
         XCTAssertEqual(calls, 1)
         view.configureHunkAction(nil)

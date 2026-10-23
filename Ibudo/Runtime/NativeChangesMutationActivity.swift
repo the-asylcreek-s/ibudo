@@ -1,5 +1,6 @@
 import Foundation
 import IbudoCore
+import IbudoDiagnostics
 import IbudoServices
 
 enum NativeChangesMutationActivity {
@@ -24,7 +25,7 @@ enum NativeChangesMutationActivity {
     let actionID: ActionID
     let summary: String
     switch mutation {
-    case .hunk(let file, _):
+    case .hunk(let file, _, _):
       let unstaging = file.lane == .staged
       actionID = unstaging ? "git.unstage_hunk" : "git.stage_hunk"
       if uncertain { summary = "The hunk operation outcome is unknown. Refresh Git status before retrying." }
@@ -39,6 +40,15 @@ enum NativeChangesMutationActivity {
     }
     let diagnosticCode = contractError?.diagnosticCode
       ?? (failure is CancellationError ? "git_changes_native_mutation_cancelled" : failed ? "git_changes_native_mutation_failed" : nil)
+    var metadata: [String: ActivityMetadataValue] = [
+      "operation_id": .string(operationID.rawValue), "request_id": .string(operationID.rawValue),
+      "command_start_observed": .bool(completion?.commandStartObserved ?? (completion != nil)),
+      "outcome_uncertain": .bool(uncertain)]
+    if case .hunk(let file, let hunk, let anchorLine) = mutation {
+      metadata.merge(GitHunkMutationDiagnostics.metadata(file: file, hunk: hunk,
+        anchorLine: anchorLine, repositoryID: repositoryID, surface: "changes_pane"),
+        uniquingKeysWith: { _, new in new })
+    }
     return ActivityEventDraft(
       id: "changes-mutation:\(operationID.rawValue)", category: .git,
       eventType: "\(actionID.rawValue).\(failed ? "failed" : "succeeded")",
@@ -47,8 +57,17 @@ enum NativeChangesMutationActivity {
       recovery: failed ? .needsUserAction : nil, attentionState: failed ? .unread : .none,
       context: ActivityEventContext(paneID: paneID, paneKind: .changes,
         scopeType: .pane, scopeID: paneID.rawValue),
-      metadata: ["operation_id": .string(operationID.rawValue), "request_id": .string(operationID.rawValue),
-        "command_start_observed": .bool(completion?.commandStartObserved ?? (completion != nil)),
-        "outcome_uncertain": .bool(uncertain)])
+      metadata: metadata)
+  }
+
+  static func traceAttributes(for event: ActivityEventDraft) -> [String: RuntimeTraceAttributeValue] {
+    var attributes = GitHunkMutationDiagnostics.traceAttributes(event.metadata.filter { $0.key.contains(".") })
+    attributes["action.id"] = event.actionID.map { .string($0.rawValue) }
+    attributes["pane.id"] = event.context.paneID.map { .string($0.rawValue) }
+    attributes["pane.kind"] = .string("changes")
+    if case .string(let id) = event.metadata["operation_id"] { attributes["operation.id"] = .string(id) }
+    if case .string(let id) = event.metadata["request_id"] { attributes["request.id"] = .string(id) }
+    if let code = event.diagnosticCode { attributes["diagnostic.code"] = .string(code) }
+    return attributes
   }
 }

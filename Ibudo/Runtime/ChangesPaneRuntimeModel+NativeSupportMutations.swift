@@ -3,13 +3,13 @@ import IbudoCore
 import IbudoServices
 
 enum NativeChangesMutation {
-  case hunk(DiffFile, DiffHunk)
+  case hunk(DiffFile, DiffHunk, anchorLine: DiffLine? = nil)
   case revert([GitChangedFile])
   case all(DiffLaneIdentity)
 
   var family: GitOperationFamily {
     switch self {
-    case .hunk(let file, _): file.lane == .staged ? .unstage : .stage
+    case .hunk(let file, _, _): file.lane == .staged ? .unstage : .stage
     case .revert: .discard
     case .all(let lane): lane == .staged ? .unstage : .stage
     }
@@ -29,8 +29,9 @@ extension ChangesPaneRuntimeModel {
     }
     let files: [GitChangedFile]
     switch mutation {
-    case .hunk(let file, let hunk):
+    case .hunk(let file, let hunk, let anchorLine):
       guard lastSafeDocument?.files.contains(file) == true, file.hunks?.contains(hunk) == true,
+      anchorLine.map({ hunk.lines.contains($0) && ($0.kind == .addition || $0.kind == .deletion) }) ?? true,
         let row = status.workingTree.changedFiles.first(where: { $0.path == file.displayPath }),
         row.status != .untracked, row.canDiscardChanges, file.status != .typeChanged else {
         return "The hunk changed. Refresh and try again."
@@ -94,9 +95,9 @@ extension ChangesPaneRuntimeModel {
         dependencies.fileOperationBoundary(operationID, bundle)
         let completion: GitOperationCompletion
         switch mutation {
-        case .hunk(let file, let hunk):
+        case .hunk(let file, let hunk, let anchorLine):
           completion = try await bundle.mutation.applyHunk(repoRoot: repositoryID.root,
-            file: file, hunk: hunk, operationID: operationID, requestID: requestID)
+            file: file, hunk: hunk, operationID: operationID, requestID: requestID, anchorLine: anchorLine)
         case .revert(let files):
           completion = try await bundle.mutation.discardFiles(repoRoot: repositoryID.root,
             files: files, operationID: operationID, requestID: requestID, repositoryFiles: bundle.files)
