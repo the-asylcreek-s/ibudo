@@ -1,11 +1,10 @@
 import AppKit
+@testable import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoTerminalRuntime
 import XCTest
-
-@testable import IbudoAppShell
 
 #if !IBUDO_COMPONENT_TESTS
   @testable import IbudoDebug
@@ -13,6 +12,86 @@ import XCTest
 
 @MainActor
 final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
+  func testReorderDispatchPreservesSelectionAndRejectsStaleDestination() throws {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    _ = store.createTab()
+    _ = store.createTab()
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry.builtIns(
+        workspaceTabActions: .storeBacked(store)))
+    let dispatch: (ActionRequest) -> ActionDispatchResult = {
+      dispatcher.dispatch($0, context: ActionContextSnapshot())
+    }
+    let model = store.workspaceTabStripModel()
+    XCTAssertEqual(
+      model.reorderTab("tab-3", before: "tab-1", dispatch: dispatch),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.reorder")))
+    XCTAssertEqual(store.tabs.map(\.id), ["tab-3", "tab-1", "tab-2"])
+    XCTAssertEqual(store.selectedTabID, "tab-3")
+    XCTAssertEqual(store.workspaceTabStripModel().tabs.map(\.index), [1, 2, 3])
+    _ = store.closeTab("tab-2")
+    guard case .unavailable = model.reorderTab("tab-1", before: "tab-2", dispatch: dispatch) else {
+      return XCTFail("A removed destination must not silently append the dragged tab")
+    }
+    XCTAssertEqual(store.tabs.map(\.id), ["tab-3", "tab-1"])
+    XCTAssertEqual(
+      model.reorderTab("tab-3", before: nil, dispatch: dispatch),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.reorder")))
+    XCTAssertEqual(store.tabs.map(\.id), ["tab-1", "tab-3"])
+  }
+
+  func testEveryTabHandleReceivesPointerHitTestingThroughTitlebar() throws {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+    let controller = WindowAppearanceController(recorder: InMemoryLifecycleRecorder())
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    for _ in 0..<3 { _ = store.createTab() }
+    controller.apply(
+      .default, to: window,
+      workspaceTabStripModel: {
+        store.workspaceTabStripModel()
+      })
+    let frameView = try XCTUnwrap(window.contentView?.superview)
+    frameView.layoutSubtreeIfNeeded()
+    func handles(in view: NSView) -> [WorkspaceTabDragHandle.HandleView] {
+      if let handle = view as? WorkspaceTabDragHandle.HandleView { return [handle] }
+      return view.subviews.flatMap { handles(in: $0) }
+    }
+    let tabHandles = handles(in: frameView)
+    XCTAssertEqual(tabHandles.count, 4)
+    for handle in tabHandles {
+      let center = NSPoint(x: handle.bounds.midX, y: handle.bounds.midY)
+      let point = frameView.convert(center, from: handle)
+      XCTAssertTrue(
+        frameView.hitTest(point) === handle,
+        "Titlebar must deliver pointer events to \(String(describing: handle.tab?.id)) at \(point)")
+    }
+  }
+
+  func testTabDragStripReleasesItsHostedViews() {
+    weak var releasedStrip: WorkspaceTabDragScrollView?
+    autoreleasepool {
+      let strip = WorkspaceTabDragScrollView(frame: NSRect(x: 0, y: 0, width: 300, height: 32))
+      strip.update(model: .placeholder) { request in
+        .succeeded(ActionDispatchReceipt(actionID: request.id))
+      }
+      strip.layoutSubtreeIfNeeded()
+      releasedStrip = strip
+    }
+    XCTAssertNil(releasedStrip, "The hosted tab buttons must not retain their owning scroll view")
+  }
+
+  func testReorderDropUsesActualTabMidpointsAndTrailingSpace() {
+    let widths: [CGFloat] = [100, 180, 120]
+    for (point, expected) in [
+      (-10.0, 0), (49, 0), (50, 1), (189, 1),
+      (190, 2), (339, 2), (340, 3), (700, 3),
+    ] {
+      XCTAssertEqual(WorkspaceTabDragScrollView.insertionIndex(at: point, widths: widths), expected)
+    }
+  }
+
   func testWorkspaceTabStripModelProjectionRendersTabTitlesAndSelection() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
 

@@ -709,6 +709,12 @@ struct IbudoApp: App {
           to: window,
           workspaceSwitcherModel: workspaceSwitcherModel,
           workspaceTabStripModel: workspaceTabStripModel,
+          onWorkspaceTabDragCancelled: { workspaceID, event in
+            guard let runtime else { return }
+            WorkspaceTabReorderReporter(
+              traceRecorder: runtime.runtimeTraceRecorder, activityStore: runtime.activityEventStore
+            ).recordCancellation(event, workspaceID: workspaceID)
+          },
           dispatchWorkspaceAction: dispatchWorkspaceAction,
           dispatchWorkspaceTabAction: dispatchWorkspaceTabAction
         )

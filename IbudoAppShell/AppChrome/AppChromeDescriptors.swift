@@ -331,6 +331,18 @@ public struct WorkspaceTabStripModel: Equatable, Sendable {
     )
   }
 
+  public func reorderTab(
+    _ id: WorkspaceTabID,
+    before destinationID: WorkspaceTabID?,
+    dispatch: (ActionRequest) -> ActionDispatchResult
+  ) -> ActionDispatchResult {
+    var payload: [String: ActionPayload] = ["workspace_tab_id": .string(id.rawValue)]
+    if let destinationID {
+      payload["before_workspace_tab_id"] = .string(destinationID.rawValue)
+    }
+    return dispatch(ActionRequest(id: "workspace_tab.reorder", payload: payload))
+  }
+
   public func selectTab(
     _ id: WorkspaceTabID,
     dispatch: (ActionRequest) -> ActionDispatchResult

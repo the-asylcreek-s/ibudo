@@ -274,6 +274,12 @@ public enum WorkspaceTabCreateResult: Equatable, Sendable {
   case created(WorkspaceTabID)
 }
 
+public enum WorkspaceTabReorderResult: Equatable, Sendable {
+  case reordered(WorkspaceTabID)
+  case unchanged
+  case notFound(WorkspaceTabID)
+}
+
 public enum WorkspaceTabSelectResult: Equatable, Sendable {
   case selected(WorkspaceTabID)
   case notFound(WorkspaceTabID)

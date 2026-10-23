@@ -33,15 +33,18 @@ struct WorkspaceTabStripView: View {
   let model: WorkspaceTabStripModel
   let dispatchAction: (ActionRequest) -> ActionDispatchResult
   let leadingInset: CGFloat
+  let onDragCancelled: (WorkspaceTabDragCancellation) -> Void
 
   init(
     model: WorkspaceTabStripModel,
     dispatchAction: @escaping (ActionRequest) -> ActionDispatchResult,
-    leadingInset: CGFloat = AppChromeStyle.windowControlsReservedWidth
+    leadingInset: CGFloat = AppChromeStyle.windowControlsReservedWidth,
+    onDragCancelled: @escaping (WorkspaceTabDragCancellation) -> Void = { _ in }
   ) {
     self.model = model
     self.dispatchAction = dispatchAction
     self.leadingInset = leadingInset
+    self.onDragCancelled = onDragCancelled
   }
 
   var body: some View {
@@ -49,36 +52,8 @@ struct WorkspaceTabStripView: View {
       Color.clear
         .frame(width: leadingInset)
 
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 0) {
-          ForEach(model.tabs) { tab in
-            WorkspaceTabButton(
-              tab: tab,
-              isOnlyTab: model.tabs.count == 1,
-              selectTab: {
-                _ = model.selectTab(
-                  tab.id,
-                  dispatch: dispatchAction
-                )
-              },
-              closeTab: {
-                _ = model.closeTab(
-                  tab.id,
-                  dispatch: dispatchAction
-                )
-              }
-            )
-          }
-        }
-        .padding(
-          .trailing,
-          AppChromeStyle.workspaceTabStripHorizontalPadding
-        )
-        .padding(
-          .vertical,
-          AppChromeStyle.workspaceTabStripVerticalPadding
-        )
-      }
+      WorkspaceTabDragStrip(model: model, dispatchAction: dispatchAction, onDragCancelled: onDragCancelled)
+        .frame(maxWidth: .infinity)
 
       Button {
         _ = model.createTab(dispatch: dispatchAction)
@@ -108,6 +83,8 @@ struct TitlebarWorkspaceNavigationView: View {
   let dispatchWorkspaceAction: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
   let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
 
+  var onDragCancelled: (WorkspaceID, WorkspaceTabDragCancellation) -> Void = { _, _ in }
+
   var body: some View {
     HStack(spacing: 0) {
       WorkspaceSwitcherView(
@@ -118,7 +95,8 @@ struct TitlebarWorkspaceNavigationView: View {
       WorkspaceTabStripView(
         model: workspaceTabStripModel,
         dispatchAction: dispatchWorkspaceTabAction,
-        leadingInset: 0
+        leadingInset: 0,
+        onDragCancelled: { onDragCancelled(workspaceSwitcherModel.selectedWorkspaceID, $0) }
       )
     }
     .frame(height: AppChromeStyle.tabStripHeight)
@@ -358,11 +336,12 @@ private struct WorkspaceSwitcherRow: View {
   }
 }
 
-private struct WorkspaceTabButton: View {
+struct WorkspaceTabButton: View {
   let tab: WorkspaceTabStripItem
   let isOnlyTab: Bool
   let selectTab: () -> Void
   let closeTab: () -> Void
+  weak var dragOwner: WorkspaceTabDragScrollView?
   @State private var isHovered = false
 
   var body: some View {
@@ -395,6 +374,12 @@ private struct WorkspaceTabButton: View {
       }
       .buttonStyle(.plain)
       .contentShape(Rectangle())
+      .overlay {
+        if let dragOwner {
+          WorkspaceTabDragHandle(tab: tab, owner: dragOwner, select: selectTab)
+            .accessibilityHidden(true)
+        }
+      }
 
       if closeChrome.reservesSlot {
         if closeChrome.showsSymbol {
