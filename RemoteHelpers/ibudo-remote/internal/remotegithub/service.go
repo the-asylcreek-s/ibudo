@@ -115,7 +115,7 @@ func (s *Service) Execute(ctx context.Context, request remotegit.Request, input 
 	stop := context.AfterFunc(w.context, cancel)
 	defer stop()
 	switch request.Method {
-	case "github.http":
+	case "github.http", "github.avatar":
 		return s.http(ctx, w, request, input, emit)
 	case "github.inspect":
 		return s.inspect(ctx, w, request)

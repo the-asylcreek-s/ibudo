@@ -82,6 +82,8 @@ struct GitPanelHistoryRow: Equatable, Identifiable, Sendable {
   let hash: String
   let subject: String
   let author: String
+  var commitID: String? = nil
+  var authorEmail: String? = nil
   let relativeTime: String?
   let absoluteTime: String?
 }

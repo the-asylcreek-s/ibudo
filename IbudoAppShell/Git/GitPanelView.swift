@@ -6,6 +6,10 @@ import SwiftUI
 
 struct GitPanelView: View {
   private static let signposter = OSSignposter(subsystem: "com.ibudo.app", category: "GitPanel")
+  @Environment(\.gitAuthorAvatarProvider) private var avatarProvider
+  @AppStorage("git.showAuthorPhotos") private var showsAuthorPhotos = true
+  @State private var avatarImages: [GitAuthorAvatarSource: NSImage] = [:]
+  @State private var avatarContext: GitPanelAvatarIdentity?
   @State private var diffPreview = GitSidebarDiffState()
   @State private var diffMode: DiffLaneIdentity = .unstaged
   @State private var showsFileTree = false
@@ -86,6 +90,7 @@ struct GitPanelView: View {
             "tab=\(tab.rawValue, privacy: .public)")
           updateInteraction(.selectTab(tab))
         }
+        .contextMenu { Toggle("Show Author Photos", isOn: $showsAuthorPhotos) }
       }
 
       ZStack {
@@ -210,6 +215,21 @@ struct GitPanelView: View {
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .environment(\.gitAuthorAvatarImages,
+      showsAuthorPhotos && avatarContext == diffContext.map(GitPanelAvatarIdentity.init) ? avatarImages : [:])
+    .task(id: avatarRequest) {
+      let request = avatarRequest
+      avatarImages = [:]
+      avatarContext = request.identity
+      guard let context = request.context, !request.sources.isEmpty else { return }
+      repeat {
+        let data = await avatarProvider.load(context, request.sources)
+        guard !Task.isCancelled else { return }
+        avatarImages = data.compactMapValues(GitAuthorAvatar.decode)
+        if avatarImages.count == Set(request.sources).count { return }
+        do { try await Task.sleep(for: .seconds(60)) } catch { return }
+      } while !Task.isCancelled
+    }
     .onDisappear {
       diffPreview.stop()
       if let interval = selectionInterval {
@@ -217,6 +237,27 @@ struct GitPanelView: View {
         selectionInterval = nil
       }
     }
+  }
+
+  private var avatarRequest: GitPanelAvatarRequest {
+    guard showsAuthorPhotos, !model.isRetargeting else {
+      return GitPanelAvatarRequest(context: nil, sources: [])
+    }
+    var sources: [GitAuthorAvatarSource] = []
+    if let commit = model.latestCommit { sources.append(.commit(commit.hash, email: commit.authorEmail)) }
+    if model.selectedTab == .history {
+      if showsHistory {
+        sources += model.historyRows.compactMap { row in
+          row.commitID.map { .commit($0, email: row.authorEmail) }
+        }
+      }
+      if showsPullRequests {
+        sources += (model.pullRequests?.rows ?? []).compactMap { row in
+          row.summary.author?.avatarURL.map { .image(host: row.summary.id.repositoryID.host, url: $0) }
+        }
+      }
+    }
+    return GitPanelAvatarRequest(context: diffContext, sources: sources)
   }
 
   private func restoreScroll(using proxy: ScrollViewProxy) {

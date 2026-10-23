@@ -184,6 +184,7 @@ public struct GitHubPullRequestSummary: Codable, Equatable, Sendable, Identifiab
   public let mergeState: GitHubPullRequestMergeState
   public let url: URL
   public let updatedAt: Date
+  public let author: GitHubAuthor?
 
   public init(
     id: GitHubPullRequestID, title: String, state: GitHubPullRequestState, isDraft: Bool,
@@ -191,7 +192,7 @@ public struct GitHubPullRequestSummary: Codable, Equatable, Sendable, Identifiab
     headRepositoryID: GitHubRepositoryID?,
     crossRepository: GitHubCrossRepositoryClassification,
     mergeability: GitHubPullRequestMergeability, mergeState: GitHubPullRequestMergeState,
-    url: URL, updatedAt: Date
+    url: URL, updatedAt: Date, author: GitHubAuthor? = nil
   ) throws {
     self.id = id
     self.title = try GitHubContractBounds.text(
@@ -207,6 +208,7 @@ public struct GitHubPullRequestSummary: Codable, Equatable, Sendable, Identifiab
     self.mergeState = mergeState
     self.url = try GitHubMetadataValidator.webURL(url, field: "url")
     self.updatedAt = updatedAt
+    self.author = author
   }
 
   public init(from decoder: Decoder) throws {
@@ -226,7 +228,8 @@ public struct GitHubPullRequestSummary: Codable, Equatable, Sendable, Identifiab
       mergeability: container.decode(GitHubPullRequestMergeability.self, forKey: .mergeability),
       mergeState: container.decode(GitHubPullRequestMergeState.self, forKey: .mergeState),
       url: container.decode(URL.self, forKey: .url),
-      updatedAt: container.decode(Date.self, forKey: .updatedAt))
+      updatedAt: container.decode(Date.self, forKey: .updatedAt),
+      author: container.decodeIfPresent(GitHubAuthor.self, forKey: .author))
   }
 }
 

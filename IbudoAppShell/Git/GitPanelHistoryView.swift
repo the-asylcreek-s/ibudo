@@ -280,6 +280,7 @@ private struct GitPanelHistoryRowView: View {
           .lineLimit(1)
       }
       HStack(spacing: 5) {
+        GitAuthorAvatar(name: row.author, source: row.commitID.map { .commit($0, email: row.authorEmail) })
         Text(row.author)
         if let relativeTime = row.relativeTime {
           Text("·")

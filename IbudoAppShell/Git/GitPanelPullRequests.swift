@@ -103,6 +103,15 @@ struct GitPanelPullRequests: View {
         }
         .foregroundStyle(AppChromeStyle.primaryText)
         HStack(spacing: 5) {
+          if let author = row.summary.author {
+            GitAuthorAvatar(
+              name: author.login,
+              source: author.avatarURL.map {
+                .image(host: row.summary.id.repositoryID.host, url: $0)
+              })
+            Text(author.login)
+            Text("·")
+          }
           Text("\(row.baseTitle) ← \(row.headTitle)")
           if let mergeability = row.mergeabilityTitle { Text("· \(mergeability)") }
         }

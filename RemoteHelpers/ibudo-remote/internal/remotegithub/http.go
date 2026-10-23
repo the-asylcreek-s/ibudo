@@ -111,6 +111,13 @@ func linuxCertificatePool(env map[string]string, root string) *x509.CertPool {
 
 func (s *Service) http(ctx context.Context, w *workflow, request remotegit.Request, input *os.File, emit func(remotegit.Event) error) remotegit.Result {
 	destination, err := destination(request.Host, request.Path)
+	avatar := request.Method == "github.avatar"
+	if avatar {
+		destination, err = avatarDestination(request.Host, request.Path)
+		if request.HTTPMethod != "GET" || request.Semantics != "read" || request.InputBytes != 0 {
+			return failure("invalidRequest")
+		}
+	}
 	if err != nil {
 		return failure("invalidRequest")
 	}
@@ -135,9 +142,13 @@ func (s *Service) http(ctx context.Context, w *workflow, request remotegit.Reque
 			return failure("unsupportedNetworkConfiguration")
 		}
 	}
-	token, code := w.token(ctx, request.Host)
-	if code != "" {
-		return failure(code)
+	var token string
+	if !avatar {
+		var code string
+		token, code = w.token(ctx, request.Host)
+		if code != "" {
+			return failure(code)
+		}
 	}
 	var body io.Reader
 	if input != nil {
@@ -147,7 +158,9 @@ func (s *Service) http(ctx context.Context, w *workflow, request remotegit.Reque
 	if err != nil {
 		return failure("invalidRequest")
 	}
-	httpRequest.Header.Set("Authorization", "Bearer "+token)
+	if !avatar {
+		httpRequest.Header.Set("Authorization", "Bearer "+token)
+	}
 	httpRequest.Header.Set("Accept", "application/vnd.github+json")
 	httpRequest.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	httpRequest.Header.Set("User-Agent", "Ibudo")

@@ -68,11 +68,7 @@ private struct GitLatestCommitCard: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 8) {
-        Text(initials)
-          .font(AppChromeStyle.labelFont(size: 10, weight: .semibold))
-          .frame(width: 24, height: 24)
-          .background(AppChromeStyle.selectedTabFill, in: Circle())
-          .accessibilityHidden(true)
+        GitAuthorAvatar(name: commit.authorName, source: .commit(commit.hash, email: commit.authorEmail), size: 24)
         Text(commit.authorName)
           .fontWeight(.semibold)
           .lineLimit(1)
@@ -134,8 +130,4 @@ private struct GitLatestCommitCard: View {
     .textSelection(.enabled)
   }
 
-  private var initials: String {
-    String(commit.authorName.split(whereSeparator: \.isWhitespace).prefix(2).compactMap(\.first))
-      .uppercased()
-  }
 }

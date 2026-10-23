@@ -662,6 +662,7 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
         (NSApp.delegate as? AppDelegate)?.observeMainWindow(window)
       }
     )
+    .environment(\.gitAuthorAvatarProvider, request.runtime.gitAuthorAvatarProvider)
   )
 
   request.windowAppearanceController.apply(

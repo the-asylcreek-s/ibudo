@@ -45,11 +45,11 @@ public struct GitHubRoutingHTTPExecutor: GitHubHTTPExecuting {
       guard let backend = scope.remoteBackend else {
         throw GitHubHTTPFailure.environmentUnavailable
       }
-      var wire = GitHubRemoteRequest(method: .http)
+      var wire = GitHubRemoteRequest(method: request.avatarURL == nil ? .http : .avatar)
       wire.context = context
       wire.correlationID = request.correlationID.uuidString
       wire.host = request.host
-      wire.path = request.path
+      wire.path = request.avatarURL?.absoluteString ?? request.path
       wire.httpMethod = request.method.rawValue
       wire.semantics = request.semantics == .read ? "read" : "mutation"
       wire.inputBytes = request.body?.count ?? 0
