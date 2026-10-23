@@ -301,11 +301,24 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     paneContent.effectiveTitle
   }
 
-  public static func tabBadge(for paneContent: PaneContentRecord) -> String? {
-    if paneContent.kind == .sshTerminal {
-      return paneContent.sshTerminalContext?.resolvedDisplayLabel
+  public static func tabBadge(for paneContent: PaneContentRecord,
+    profileDisplayName: (UUID) -> String? = { _ in nil }) -> String? {
+    let identity: SSHPaneLaunchIdentity
+    let capturedName: String
+    if let context = paneContent.sshTerminalContext {
+      identity = context.launchIdentity
+      capturedName = context.resolvedDisplayLabel
+    } else if let remote = paneContent.filePreviewContext?.location.remote {
+      identity = remote.launchIdentity
+      capturedName = remote.sourceLabel
+    } else if let context = paneContent.changesContext {
+      return changesConnectionLabel(for: context, profileDisplayName: profileDisplayName)
+    } else {
+      return nil
     }
-    return paneContent.filePreviewContext?.location.remote?.sourceLabel
+    switch identity {
+    case .profile(let id, _, _): return profileDisplayName(id) ?? capturedName
+    }
   }
 
   public static func changesConnectionLabel(for context: ChangesPaneContext,
@@ -319,12 +332,13 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   }
 
   func tabLeadingBadge(for content: PaneContentRecord) -> String? {
-    guard content.kind == .changes, let context = content.changesContext else { return Self.tabBadge(for: content) }
-    return Self.changesConnectionLabel(for: context, profileDisplayName: sshProfileDisplayName)
+    Self.tabBadge(for: content, profileDisplayName: sshProfileDisplayName)
   }
 
   func tabTooltip(for content: PaneContentRecord) -> String? {
-    guard content.kind == .changes, let context = content.changesContext else { return Self.tabTooltip(for: content) }
+    guard content.kind == .changes, let context = content.changesContext else {
+      return Self.tabTooltip(for: content, profileDisplayName: sshProfileDisplayName)
+    }
     var lines = [tabLeadingBadge(for: content), context.repositoryID.root].compactMap { $0 }
     if case .commit(let objectID) = context.capturedSource {
       lines.insert(String(objectID.rawValue.prefix(7)), at: 0)

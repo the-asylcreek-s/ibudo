@@ -1,6 +1,8 @@
 import Foundation
 
 public struct SSHProfileLaunchSnapshot: Sendable, Codable, Equatable {
+  // Older saved sessions predate captured display names.
+  public let displayName: String?
   public let address: String
   public let username: String?
   public let port: UInt16?
@@ -10,6 +12,7 @@ public struct SSHProfileLaunchSnapshot: Sendable, Codable, Equatable {
 
   public init(profile: SSHProfile) throws {
     try self.init(
+      displayName: profile.displayName,
       address: profile.address,
       username: profile.username,
       port: profile.port,
@@ -20,6 +23,7 @@ public struct SSHProfileLaunchSnapshot: Sendable, Codable, Equatable {
   }
 
   private init(
+    displayName: String?,
     address: String,
     username: String?,
     port: UInt16?,
@@ -57,6 +61,13 @@ public struct SSHProfileLaunchSnapshot: Sendable, Codable, Equatable {
       throw SSHProfileLaunchSnapshotError.optionLikeAddress(address)
     }
 
+    if let displayName {
+      guard !displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        !displayName.contains("\0"), displayName.count <= SSHProfileLimits.maxDisplayNameLength,
+        displayName.utf8.count <= SSHProfileLimits.maxDisplayNameUTF8ByteCount
+      else { throw SSHProfileValidationError.emptyDisplayName }
+    }
+    self.displayName = displayName
     self.address = address
     self.username = username
     self.port = port
@@ -65,7 +76,16 @@ public struct SSHProfileLaunchSnapshot: Sendable, Codable, Equatable {
     self.supportedOptions = supportedOptions
   }
 
+  // Presentation metadata must not change connection matching or reconnect eligibility.
+  public static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.address == rhs.address && lhs.username == rhs.username && lhs.port == rhs.port
+      && lhs.authenticationMode == rhs.authenticationMode
+      && lhs.identityFileReferences == rhs.identityFileReferences
+      && lhs.supportedOptions == rhs.supportedOptions
+  }
+
   private enum CodingKeys: String, CodingKey {
+    case displayName
     case address
     case username
     case port
@@ -77,6 +97,7 @@ public struct SSHProfileLaunchSnapshot: Sendable, Codable, Equatable {
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     try self.init(
+      displayName: container.decodeIfPresent(String.self, forKey: .displayName),
       address: container.decode(String.self, forKey: .address),
       username: container.decodeIfPresent(String.self, forKey: .username),
       port: container.decodeIfPresent(UInt16.self, forKey: .port),
@@ -134,7 +155,13 @@ public enum SSHPaneLaunchIdentity: Sendable, Codable, Equatable {
   public var displayLabel: String {
     switch self {
     case .profile(_, _, let snapshot):
-      snapshot.address
+      snapshot.displayName ?? "SSH"
+    }
+  }
+
+  public var address: String {
+    switch self {
+    case .profile(_, _, let snapshot): snapshot.address
     }
   }
 

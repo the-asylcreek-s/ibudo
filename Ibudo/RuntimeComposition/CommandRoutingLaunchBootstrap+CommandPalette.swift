@@ -68,6 +68,7 @@ extension CommandRoutingLaunchBootstrap {
     dependencies.foundation.controllerReference.sshProfileObservation =
       dependencies.inputs.ssh.observeProfileChanges([.databaseSnapshot]) { [weak controller] in
         controller?.refreshResultsIfOpen()
+        runtimeReference.runtime?.refreshSSHProfilePaneProjection()
       }
     ComposerPaletteObservation(controller: controller, runtimeReference: runtimeReference).start()
     GitBranchPaletteObservation(

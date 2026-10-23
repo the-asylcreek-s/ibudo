@@ -1,19 +1,21 @@
+import Foundation
 import IbudoPaneRuntime
 
 extension BonsplitWorkspaceTabSurface {
-  public static func tabTooltip(for paneContent: PaneContentRecord) -> String? {
+  public static func tabTooltip(for paneContent: PaneContentRecord,
+    profileDisplayName: (UUID) -> String? = { _ in nil }) -> String? {
     let lines: [String?]
     switch paneContent.kind {
     case .terminal:
       lines = [paneContent.terminalContext?.effectiveCWD ?? paneContent.effectiveTitle]
     case .sshTerminal:
       lines = [
-        paneContent.sshTerminalContext?.resolvedDisplayLabel,
+        tabBadge(for: paneContent, profileDisplayName: profileDisplayName),
         paneContent.sshTerminalContext?.effectiveRemoteCWD?.path,
       ]
     case .filePreview:
       lines = [
-        paneContent.filePreviewContext?.location.remote?.sourceLabel,
+        tabBadge(for: paneContent, profileDisplayName: profileDisplayName),
         paneContent.filePreviewContext?.location.path,
       ]
     case .browser:
