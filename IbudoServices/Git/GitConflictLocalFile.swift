@@ -103,7 +103,8 @@ final class GitConflictLocalFile: @unchecked Sendable {
       let result = value.withUnsafeBytes { fsetxattr(temporaryFD, name, $0.baseAddress, $0.count, 0, 0) }
       guard result == 0 else { throw Self.failure() }
     }
-    guard try Self.attributes(temporaryFD) == extendedAttributes else { throw Self.failure() }
+    let temporaryAttributes = try Self.attributes(temporaryFD)
+    guard Self.preservesAttributes(extendedAttributes, in: temporaryAttributes) else { throw Self.failure() }
     guard fchown(temporaryFD, metadata.st_uid, metadata.st_gid) == 0,
       fchmod(temporaryFD, metadata.st_mode & 0o777) == 0, fsync(temporaryFD) == 0 else { throw Self.failure() }
     let recoveryFD = openat(recoveryParent, recovery, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -129,7 +130,7 @@ final class GitConflictLocalFile: @unchecked Sendable {
     guard fsync(parent) == 0 else { throw GitConflictServiceError.outcomeUncertain }
     var published = stat()
     guard fstat(temporaryFD, &published) == 0 else { throw GitConflictServiceError.outcomeUncertain }
-    return try Self.identity(directory: directoryIdentity, metadata: published, attributes: extendedAttributes)
+    return try Self.identity(directory: directoryIdentity, metadata: published, attributes: temporaryAttributes)
   }
 
   private static func openRecoveryDirectory(_ gitDirectory: String) throws -> Int32 {
@@ -226,6 +227,13 @@ final class GitConflictLocalFile: @unchecked Sendable {
     guard let resolved = realpath(path, nil) else { throw failure() }
     defer { free(resolved) }
     return String(cString: resolved)
+  }
+
+  static func preservesAttributes(_ source: [String: Data], in replacement: [String: Data]) -> Bool {
+    // LaunchServices can add a system-managed access-control attribute to newly created files.
+    // Keep it, while requiring every captured attribute to survive unchanged.
+    source.allSatisfy { replacement[$0.key] == $0.value }
+      && replacement.keys.allSatisfy { source[$0] != nil || $0 == "com.apple.macl" }
   }
 
   private static func failure() -> GitConflictServiceError {

@@ -8,18 +8,21 @@ struct GitSidebarFileNavigator: View {
   let reviewedPaths: Set<String>
   let isEnabled: Bool
   let select: (String) -> Void
+  var filterBinding: Binding<String>?
   @State private var filter = ""
   @State private var collapsedFolderIDs: Set<String> = []
 
   private var visibleRows: [GitPanelVisibleTreeRow] {
     GitPanelVisibleTreeProjection.navigatorRows(
-      rows: rows.filter { filter.isEmpty || $0.path.localizedCaseInsensitiveContains(filter) },
+      rows: rows.filter { searchText.isEmpty || $0.path.localizedCaseInsensitiveContains(searchText) },
       collapsedFolderIDs: collapsedFolderIDs)
   }
 
+  private var searchText: String { filterBinding?.wrappedValue ?? filter }
+
   var body: some View {
     VStack(spacing: 0) {
-      TextField("Filter files…", text: $filter)
+      TextField("Filter files…", text: filterBinding ?? $filter)
         .textFieldStyle(.roundedBorder)
         .padding(8)
       List {

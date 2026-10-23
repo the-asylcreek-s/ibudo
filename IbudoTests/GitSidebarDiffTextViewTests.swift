@@ -51,10 +51,11 @@ final class GitSidebarDiffTextViewTests: XCTestCase {
       DiffLine(lineID: "old", kind: .deletion, oldLineNumber: 2, newLineNumber: nil, content: "old"),
       DiffLine(lineID: "new", kind: .addition, oldLineNumber: nil, newLineNumber: 2,
         content: String(repeating: "wrapped change ", count: 20)),
-      DiffLine(lineID: "after", kind: .context, oldLineNumber: 3, newLineNumber: 3, content: "after")
+      DiffLine(lineID: "after", kind: .context, oldLineNumber: 3, newLineNumber: 3, content: "after"),
+      DiffLine(lineID: "footer", kind: .addition, oldLineNumber: nil, newLineNumber: 4, content: "footer = incoming")
     ]
     view.update(hunks: [DiffHunk(hunkID: "hover", header: "", oldRange: DiffRange(start: 1, count: 3),
-      newRange: DiffRange(start: 1, count: 3), lines: lines)])
+      newRange: DiffRange(start: 1, count: 4), lines: lines)])
     view.frame.size = view.size(for: 300)
     let window = HunkHoverTestWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 500),
       styleMask: [.borderless], backing: .buffered, defer: false)
@@ -89,8 +90,16 @@ final class GitSidebarDiffTextViewTests: XCTestCase {
     XCTAssertFalse(button.isHidden, "Moving onto the action must keep it reachable")
     try move(point(lines[2].content, lastFragment: true))
     XCTAssertFalse(button.isHidden, "Every wrapped fragment of a changed line belongs to the change")
+    XCTAssertEqual(button.frame.midY, point(lines[2].content, lastFragment: true).y,
+      accuracy: 0.5, "The action belongs beside the hovered wrapped fragment")
     try move(point("after"))
     XCTAssertTrue(button.isHidden, "Trailing context must not trigger the action")
+    try move(point("footer = incoming"))
+    XCTAssertFalse(button.isHidden)
+    XCTAssertEqual(button.frame.midY, point("footer = incoming").y,
+      accuracy: 0.5, "A later change in the same hunk must not reveal the action beside the first change")
+    try move(NSPoint(x: button.frame.midX, y: button.frame.midY))
+    XCTAssertFalse(button.isHidden, "The relocated action must remain reachable")
     try move(point("old"))
     window.pointer = view.convert(NSPoint(x: 240, y: -10), to: nil)
     view.layout()
@@ -192,6 +201,34 @@ final class GitSidebarDiffTextViewTests: XCTestCase {
     XCTAssertTrue(probe.sawSyntaxColor)
     XCTAssertNil(layout.temporaryAttribute(.foregroundColor, atCharacterIndex: 0, effectiveRange: nil),
       "Drawing must not populate TextKit's temporary attribute store")
+  }
+
+  func testExistingCommentMarkersDrawWithoutCommentEditingAuthority() throws {
+    let view = GitSidebarDiffTextView()
+    view.update(hunks: [hunk(["commented line"])])
+    view.frame.size = view.size(for: 300)
+    let comment = DiffCommentProjection(commentID: "comment", fileID: "file", side: .new,
+      startLine: 1, endLine: 1, commentText: "Keep visible")
+    func raster(comments: [DiffCommentProjection], editable: Bool) throws -> Data {
+      view.configureComments(fileID: "file", comments: comments, allowsComments: editable,
+        onComment: { _ in XCTFail("Drawing must not invoke comment editing") })
+      let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil,
+        pixelsWide: 300, pixelsHigh: 100, bitsPerSample: 8, samplesPerPixel: 4,
+        hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+      let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: bitmap))
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current = context
+      NSColor.black.setFill()
+      NSRect(x: 0, y: 0, width: 300, height: 100).fill()
+      view.drawBackground(in: view.bounds)
+      NSGraphicsContext.restoreGraphicsState()
+      return Data(bytes: try XCTUnwrap(bitmap.bitmapData), count: bitmap.bytesPerRow * bitmap.pixelsHigh)
+    }
+    let editable = try raster(comments: [comment], editable: true)
+    let readOnly = try raster(comments: [comment], editable: false)
+    let noComments = try raster(comments: [], editable: false)
+    XCTAssertEqual(editable, readOnly, "Existing markers must render identically without edit authority")
+    XCTAssertNotEqual(readOnly, noComments, "The retained marker must actually be drawn")
   }
 
   func testSyntaxDelegateBoundsColorsAndPreservesBackgroundAcrossGaps() {

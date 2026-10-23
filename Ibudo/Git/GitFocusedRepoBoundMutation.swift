@@ -27,7 +27,7 @@ extension GitRepositoryServiceBundle {
     case .bulk(let value):
       if value.operation == .stage {
         return try await self.mutation.stageAll(repoRoot: repositoryID.root,
-          operationID: value.operationID, requestID: value.requestID)
+          operationID: value.operationID, requestID: value.requestID, repositoryFiles: files)
       }
       return try await self.mutation.unstageAll(repoRoot: repositoryID.root,
         operationID: value.operationID, requestID: value.requestID)

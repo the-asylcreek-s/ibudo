@@ -29,6 +29,7 @@ struct GitPanelModel: Equatable, Sendable {
   let cleanStateTitle: String?
   let cleanStateDetail: String?
   let latestCommit: GitHistoryEntry?
+  let latestCommitTargetID: String?
   let commitDraft: String
   let isCommitEnabled: Bool
   let historyRows: [GitPanelHistoryRow]
@@ -47,6 +48,8 @@ struct GitPanelModel: Equatable, Sendable {
   let behindCount: Int
   let additions: Int
   let deletions: Int
+  let hasPendingFileOperations: Bool
+  let isBulkOperationPending: Bool
   let isStageAllEnabled: Bool
   let isUnstageAllEnabled: Bool
   let repositoryKey: String?
@@ -78,6 +81,7 @@ struct GitPanelModel: Equatable, Sendable {
       && lhs.branchPicker == rhs.branchPicker
       && lhs.remoteSync == rhs.remoteSync
       && lhs.latestCommit == rhs.latestCommit
+      && lhs.latestCommitTargetID == rhs.latestCommitTargetID
       && lhs.commitDraft == rhs.commitDraft
       && lhs.inlineFailure == rhs.inlineFailure
       && lhs.stashInlineNotification == rhs.stashInlineNotification
@@ -104,6 +108,8 @@ struct GitPanelModel: Equatable, Sendable {
       && lhs.behindCount == rhs.behindCount
       && lhs.additions == rhs.additions
       && lhs.deletions == rhs.deletions
+      && lhs.hasPendingFileOperations == rhs.hasPendingFileOperations
+      && lhs.isBulkOperationPending == rhs.isBulkOperationPending
       && lhs.isStageAllEnabled == rhs.isStageAllEnabled
       && lhs.isUnstageAllEnabled == rhs.isUnstageAllEnabled
       && lhs.rows == rhs.rows
@@ -124,6 +130,7 @@ struct GitPanelModel: Equatable, Sendable {
     case .resolved(let context), .refreshFailed(let context, _): latestCommit = context.snapshot?.branch.latestCommit
     case .resolving, .unavailable: latestCommit = nil
     }
+    latestCommitTargetID = transient.latestCommitTargetID
     commitDraft = transient.commitDraft
     inlineFailure = transient.inlineFailure
     stashInlineNotification = transient.stashInlineNotification
@@ -134,6 +141,8 @@ struct GitPanelModel: Equatable, Sendable {
     selectedPath = transient.selectedPath
     expandedNodeIDs = transient.expandedNodeIDs
     scrollAnchor = transient.scrollAnchor
+    hasPendingFileOperations = !transient.pendingRowOperations.isEmpty
+    isBulkOperationPending = transient.isBulkOperationPending
     isRetargeting = transient.isRetargeting
     workingTreeRefreshPhase = transient.workingTreeRefreshPhase
     historyRefreshPhase = transient.historyRefreshPhase
@@ -386,7 +395,7 @@ struct GitPanelModel: Equatable, Sendable {
   }
 
   var visibleActionIDs: [ActionID] {
-    var ids: [ActionID] = []
+    var ids: [ActionID] = latestCommitRequest == nil ? [] : ["git.open_commit_diff"]
     if primaryActionTitle != nil {
       ids.append("git.open_changes")
     }
@@ -676,7 +685,7 @@ struct GitPanelModel: Equatable, Sendable {
     return [node.checkboxState]
   }
 
-  private static func row(
+  static func row(
     for file: GitChangedFile,
     pending: GitPanelPendingRowOperation?
   ) -> GitPanelChangeRow {

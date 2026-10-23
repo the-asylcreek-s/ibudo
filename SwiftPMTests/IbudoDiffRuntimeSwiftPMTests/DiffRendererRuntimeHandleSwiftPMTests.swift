@@ -587,7 +587,7 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     factory.sessions[0].terminateContentProcess()
     await factory.waitForSessionCount(2)
     while handle.state != .ready { await Task.yield() }
-    factory.sessions[0].failSuspendedRender(DiffRendererBridgeError.mismatchedAcknowledgement)
+    factory.sessions[0].failSuspendedRender(DiffRendererBridgeError.unavailableDocument)
 
     try await render.value
     #expect(handle.state == .ready)
@@ -613,9 +613,9 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
   func renderFailureIdentityIsolation() async throws {
     let factory = RecordingRuntimeSessionFactory()
     let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
-    factory.nextCreatedSessionRenderError = .mismatchedAcknowledgement
+    factory.nextCreatedSessionRenderError = .unavailableDocument
 
-    await #expect(throws: DiffRendererBridgeError.mismatchedAcknowledgement) {
+    await #expect(throws: DiffRendererBridgeError.unavailableDocument) {
       try await handle.render(document(generation: 1), requestID: "request-1")
     }
     #expect(handle.state == .degraded(.rendererFailed))
@@ -624,7 +624,7 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     let old = Task { try await handle.render(document(generation: 2), requestID: "request-2") }
     await factory.sessions[0].waitUntilRenderSuspends()
     try await handle.render(document(generation: 3), requestID: "request-3")
-    factory.sessions[0].failSuspendedRender(DiffRendererBridgeError.mismatchedAcknowledgement)
+    factory.sessions[0].failSuspendedRender(DiffRendererBridgeError.unavailableDocument)
     await #expect(throws: DiffRendererBridgeError.superseded) { try await old.value }
     #expect(handle.state == .ready)
   }
@@ -771,7 +771,7 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
       generation: generation,
       files: [],
       summary: DiffDocumentSummary(filesChanged: 0, additions: 0, deletions: 0),
-      renderPolicy: DiffRendererBridgeBudgets.default.renderPolicy,
+      renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 262_144),
       capabilities: .disabled
     )
   }
@@ -795,7 +795,7 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
               ])
           ], fallback: nil)
       ], summary: DiffDocumentSummary(filesChanged: 1, additions: 0, deletions: 1),
-      renderPolicy: DiffRendererBridgeBudgets.default.renderPolicy, capabilities: .disabled)
+      renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 262_144), capabilities: .disabled)
   }
 
   private func restoreHints(startOffset: Int) -> DiffRestoreHints {

@@ -36,6 +36,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   @ObservationIgnored public var paneContentRenderer: PaneContentRenderer
   public private(set) var keyboardFocusRevision: UInt64 = 0
 
+  let sshProfileDisplayName: (UUID) -> String?
   let reservePane: (PaneContentID?) -> ReservedPanePlaceholder
   let applySnapshot:
     (WorkspaceTabLayoutState, PaneContentRecord?)
@@ -188,8 +189,10 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       },
     confirmAction: @escaping ActionConfirmationRequester = { _, _ in false },
     layoutLifecycleRecorder: PaneLayoutLifecycleRecording? = nil,
-    paneContentRenderer: PaneContentRenderer? = nil
+    paneContentRenderer: PaneContentRenderer? = nil,
+    sshProfileDisplayName: @escaping (UUID) -> String? = { _ in nil }
   ) {
+    self.sshProfileDisplayName = sshProfileDisplayName
     self.workspaceTabID = workspaceTabID
     self.reservePane = reservePane
     self.applySnapshot = applySnapshot
@@ -247,6 +250,8 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     let tabID = controller.createTab(
       title: Self.tabTitle(for: initialPaneContent),
       icon: Self.tabIconName(for: initialPaneContent),
+      leadingBadge: tabLeadingBadge(for: initialPaneContent),
+      tooltip: tabTooltip(for: initialPaneContent),
       kind: Self.tabKindName(for: initialPaneContent),
       inPane: controller.focusedPaneId
     )
@@ -283,6 +288,8 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       "globe"
     case .filePreview:
       "doc.text"
+    case .changes:
+      "plus.forwardslash.minus"
     case .sshTerminal:
       "desktopcomputer"
     default:
@@ -295,6 +302,30 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       return paneContent.effectiveTitle
     }
     return "\(paneContent.effectiveTitle) · SSH \(source.sourceLabel)"
+  }
+
+  public static func changesConnectionLabel(for context: ChangesPaneContext,
+    profileDisplayName: (UUID) -> String? = { _ in nil }) -> String? {
+    guard case .ssh(let identity) = context.repositoryID.endpoint else { return nil }
+    let name: String
+    switch identity {
+    case .profile(let id, _, _): name = profileDisplayName(id) ?? identity.displayLabel
+    }
+    return name
+  }
+
+  func tabLeadingBadge(for content: PaneContentRecord) -> String? {
+    guard content.kind == .changes, let context = content.changesContext else { return nil }
+    return Self.changesConnectionLabel(for: context, profileDisplayName: sshProfileDisplayName)
+  }
+
+  func tabTooltip(for content: PaneContentRecord) -> String? {
+    guard content.kind == .changes, let context = content.changesContext else { return nil }
+    var lines = [tabLeadingBadge(for: content), context.repositoryID.root].compactMap { $0 }
+    if case .commit(let objectID) = context.capturedSource {
+      lines.insert(String(objectID.rawValue.prefix(7)), at: 0)
+    }
+    return lines.joined(separator: "\n")
   }
 
   public static func tabKindName(for paneContent: PaneContentRecord) -> String {
@@ -411,6 +442,8 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       tabID,
       title: Self.tabTitle(for: paneContent),
       icon: .some(Self.tabIconName(for: paneContent)),
+      leadingBadge: .some(tabLeadingBadge(for: paneContent)),
+      tooltip: .some(tabTooltip(for: paneContent)),
       kind: .some(Self.tabKindName(for: paneContent)),
       hasCustomTitle: paneContent.titleOverride != nil
     )

@@ -111,7 +111,7 @@ struct DiffRestoreHintValidatorSwiftPMTests {
         file(id: "file-b", hunkID: "hunk-b", lineID: "line-b", old: nil, new: 1),
       ],
       summary: DiffDocumentSummary(filesChanged: 2, additions: 1, deletions: 1),
-      renderPolicy: DiffRendererBridgeBudgets.default.renderPolicy,
+      renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 262_144),
       capabilities: .disabled
     )
   }

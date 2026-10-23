@@ -88,6 +88,7 @@ public struct GitPanelTransientState: Sendable, Equatable {
   public let historyRefreshPhase: GitPanelRefreshPhase
   public let stashRefreshPhase: GitPanelRefreshPhase
   public let branchRefreshPhase: GitPanelRefreshPhase
+  public let latestCommitTargetID: String?
   public let historyTargetIDs: [String]
   public let stashTargetIDs: [String]
   public let stashCreateTargetAvailability: [GitStashCreateTarget: GitStashCreateTargetAvailability]
@@ -119,6 +120,7 @@ public struct GitPanelTransientState: Sendable, Equatable {
     historyRefreshPhase: GitPanelRefreshPhase = .idle,
     stashRefreshPhase: GitPanelRefreshPhase = .idle,
     branchRefreshPhase: GitPanelRefreshPhase = .idle,
+    latestCommitTargetID: String? = nil,
     historyTargetIDs: [String] = [],
     stashTargetIDs: [String] = [],
     stashCreateTargetAvailability:
@@ -150,6 +152,7 @@ public struct GitPanelTransientState: Sendable, Equatable {
     self.historyRefreshPhase = historyRefreshPhase
     self.stashRefreshPhase = stashRefreshPhase
     self.branchRefreshPhase = branchRefreshPhase
+    self.latestCommitTargetID = latestCommitTargetID
     self.historyTargetIDs = historyTargetIDs
     self.stashTargetIDs = stashTargetIDs
     self.stashCreateTargetAvailability = stashCreateTargetAvailability

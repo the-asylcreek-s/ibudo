@@ -91,7 +91,7 @@ struct DiffRendererRuntimeStoreSwiftPMTests {
       generation: 1,
       files: [],
       summary: DiffDocumentSummary(filesChanged: 0, additions: 0, deletions: 0),
-      renderPolicy: DiffRendererBridgeBudgets.default.renderPolicy,
+      renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 262_144),
       capabilities: .disabled
     )
   }

@@ -335,7 +335,18 @@ final class GitRepositoryExecutionRuntime {
     activeCapturedPaneIDs.insert(paneID)
     capturedContexts[paneID] = context
     if let bundle = captured[paneID] { return bundle }
-    guard let bundle = captureSource(for: context) else { return nil }
+    let bundle: GitRepositoryServiceBundle?
+    if let existing = captureSource(for: context) {
+      bundle = existing
+    } else if context.repositoryID.endpoint == .local {
+      bundle = try? GitRepositoryServiceBundle(
+        localRepositoryID: context.repositoryID, repositoryStore: repositoryStore,
+        operationQueue: operationQueue, diagnostics: diagnostics,
+        contextGeneration: contextGeneration, executionContextMatches: executionContextMatches)
+    } else {
+      bundle = nil
+    }
+    guard let bundle else { return nil }
     capture(bundle, paneID: paneID)
     return bundle
   }

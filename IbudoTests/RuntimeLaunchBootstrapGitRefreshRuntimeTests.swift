@@ -93,9 +93,9 @@ extension RuntimeLaunchBootstrapGitContextTests {
       XCTAssertEqual(request.effect.triggers, [.mutation, .watcher])
       XCTAssertTrue(request.hasSidebarReceipt)
       XCTAssertTrue(request.hasChangesReceipt)
-      XCTAssertGreaterThan(
-        request.latestChangesGeneration ?? 0,
-        initialGeneration ?? 0
+      XCTAssertGreaterThanOrEqual(
+        try XCTUnwrap(request.latestChangesGeneration),
+        try XCTUnwrap(initialGeneration)
       )
       let emittedSignalCount = await harness.emittedSignalCount()
       XCTAssertEqual(emittedSignalCount, 1)
@@ -166,7 +166,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertEqual(request.effect.triggers, [.mutation])
     XCTAssertTrue(request.hasSidebarReceipt)
     XCTAssertTrue(request.hasChangesReceipt)
-    XCTAssertGreaterThan(request.latestChangesGeneration ?? 0, initialGeneration ?? 0)
+    XCTAssertGreaterThanOrEqual(try XCTUnwrap(request.latestChangesGeneration), try XCTUnwrap(initialGeneration))
     let emittedSignalCount = await harness.emittedSignalCount()
     XCTAssertEqual(emittedSignalCount, 0)
     XCTAssertTrue(

@@ -131,20 +131,10 @@ targetTemplates:
       - package: GhosttyKit
         product: GhosttyTerminal
     postBuildScripts:
-      - name: Copy diff renderer bundle
-        script: |
-          set -euo pipefail
-          source="$SRCROOT/IbudoWebAssets/DiffRenderer/web/build/"
-          destination="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/DiffRenderer/"
-          mkdir -p "$destination"
-          rsync --archive --delete "$source" "$destination"
-        inputFiles:
-          - $(SRCROOT)/IbudoWebAssets/DiffRenderer/web/build
-        outputFiles:
-          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/DiffRenderer/ibudo-diff-renderer-manifest.json
       - name: Copy native syntax bundle
         script: |
           set -euo pipefail
+          rm -rf "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/DiffRenderer"
           source="$SRCROOT/IbudoWebAssets/NativeSyntax/"
           destination="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/NativeSyntax/"
           mkdir -p "$destination"
@@ -276,6 +266,7 @@ targets:
     dependencies:
       - sdk: QuickLookUI.framework
       - target: IbudoCore
+      - target: IbudoDiffRuntime
       - target: IbudoCommands
       - target: IbudoDiagnostics
       - target: IbudoPaneRuntime
@@ -349,7 +340,6 @@ targets:
     sources:
       - path: IbudoWebAssets
         excludes:
-          - DiffRenderer/web
           - NativeSyntax
     settings:
       groups:
@@ -378,7 +368,6 @@ targets:
           SWIFT_OPTIMIZATION_LEVEL: "-Onone"
     dependencies:
       - sdk: AppKit.framework
-      - sdk: WebKit.framework
       - sdk: JavaScriptCore.framework
       - target: IbudoCore
       - target: IbudoDiagnostics
@@ -445,21 +434,22 @@ targets:
           - RemoteToolTraceRecordingTests.swift
           - SSHRemoteFilesTraceRecordingTests.swift
           - SSHStartupTraceRecordingTests.swift
-          - DiffRendererBundleWebKitTests.swift
-          - DiffRendererBridgeWebKitTests.swift
-          - DiffRendererChangesHostedWebKitTests.swift
           - DiffRendererNativeHostTests.swift
-          - DiffRendererTreesWebKitTests.swift
           - RuntimeLaunchBootstrapGitChangesIdentityTests.swift
           - GitHubRuntimePersistenceCompositionTests.swift
           - GitHubRemoteBackendCompositionTests.swift
           - RuntimeLaunchBootstrapGitSSHPrivacyTests.swift
+          - CapturedChangesPaneRevalidationTests.swift
           - RuntimeLaunchBootstrapCapturedChangesPaneTests.swift
           - RuntimeLaunchBootstrapChangesPaneTestSupport.swift
           - ChangesPaneDiffCommentRuntimeTests.swift
           - RuntimeLaunchBootstrapChangesPaneTests.swift
           - RuntimeLaunchBootstrapChangesPaneTests+Diagnostics.swift
+          - RuntimeLaunchBootstrapChangesPaneTests+ExecutionStartup.swift
           - RuntimeLaunchBootstrapChangesPaneTests+Loading.swift
+          - RuntimeLaunchBootstrapChangesPaneTests+InteractionRecovery.swift
+          - RuntimeLaunchBootstrapChangesPaneTests+ModeSelection.swift
+          - RuntimeLaunchBootstrapChangesPaneTests+ManualRevalidation.swift
           - RuntimeLaunchBootstrapChangesPaneTests+Polling.swift
           - RuntimeLaunchBootstrapChangesPaneTests+Recovery.swift
           - RuntimeLaunchBootstrapChangesPaneTests+SharedRefresh.swift
@@ -496,6 +486,10 @@ targets:
           - FilePreviewSyntaxTests.swift
           - GitSidebarDiffTextViewTests.swift
           - GitSidebarConflictTests.swift
+          - NativeChangesPaneSessionTests.swift
+          - NativeChangesPaneInteractionTests.swift
+          - NativeChangesPaneSupportTests.swift
+          - NativeChangesMutationActivityTests.swift
           - GitSidebarDiffStateTests.swift
           - GitSidebarCommentTests.swift
           - GitSidebarSyntaxStateTests.swift
@@ -707,6 +701,8 @@ targets:
       - sdk: XCTest.framework
       - target: IbudoCore
       - target: IbudoAppShell
+      - target: IbudoDiffRuntime
+      - target: IbudoWebAssets
       - target: IbudoStorage
       - target: IbudoCommands
       - target: IbudoDiagnostics
@@ -733,6 +729,10 @@ targets:
       - IbudoTests/FilePreviewSyntaxTests.swift
       - IbudoTests/GitSidebarDiffTextViewTests.swift
       - IbudoTests/GitSidebarConflictTests.swift
+      - IbudoTests/NativeChangesPaneSessionTests.swift
+      - IbudoTests/NativeChangesPaneInteractionTests.swift
+      - IbudoTests/NativeChangesPaneSupportTests.swift
+      - IbudoTests/NativeChangesMutationActivityTests.swift
       - IbudoTests/GitSidebarDiffStateTests.swift
       - IbudoTests/GitSidebarCommentTests.swift
       - IbudoTests/GitSidebarSyntaxStateTests.swift
@@ -867,12 +867,17 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitChangesIdentityTests.swift
       - IbudoTests/GitHubRuntimePersistenceCompositionTests.swift
       - IbudoTests/GitHubRemoteBackendCompositionTests.swift
+      - IbudoTests/CapturedChangesPaneRevalidationTests.swift
       - IbudoTests/RuntimeLaunchBootstrapCapturedChangesPaneTests.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTestSupport.swift
       - IbudoTests/ChangesPaneDiffCommentRuntimeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Diagnostics.swift
+      - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+ExecutionStartup.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Loading.swift
+      - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+InteractionRecovery.swift
+      - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+ModeSelection.swift
+      - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+ManualRevalidation.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Polling.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Recovery.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+SharedRefresh.swift
@@ -957,10 +962,6 @@ targets:
       - IbudoTests/TerminalRuntimeBootstrapTests+RestoreAndHostRepair.swift
       - IbudoTests/WindowAppearancePlanComponentTests.swift
       - IbudoTests/BrowserNavigationWebKitTests.swift
-      - IbudoTests/DiffRendererBundleWebKitTests.swift
-      - IbudoTests/DiffRendererBridgeWebKitTests.swift
-      - IbudoTests/DiffRendererChangesHostedWebKitTests.swift
-      - IbudoTests/DiffRendererTreesWebKitTests.swift
       - IbudoTests/GitRepositoryWatchProductionSmokeTests.swift
       - IbudoTests/GitRepositoryExecutionRuntimeTests.swift
       - IbudoTests/GitRepositoryExecutionRecoveryTests.swift
@@ -968,10 +969,6 @@ targets:
       - IbudoTests/GitRefreshCoordinatorTests.swift
       - IbudoTests/GitRefreshCoordinatorTests+QueuedBranch.swift
       - IbudoTests/GitRefreshCoordinatorTests+WatchLifecycle.swift
-      - path: IbudoWebAssets/DiffRenderer/web/build
-        name: DiffRenderer
-        type: folder
-        buildPhase: resources
     postBuildScripts:
       - name: Copy SSH presentation source contracts
         script: |

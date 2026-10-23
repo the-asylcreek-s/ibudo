@@ -308,6 +308,7 @@ public final class WorkspaceTabActionContextProjection {
   private let workspaceSwitcherModelProvider: @MainActor () -> WorkspaceSwitcherModel?
   private weak var paneLayoutLifecycleRecorder: PaneLayoutLifecycleRecording?
   private let bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
+  private let sshProfileDisplayName: (UUID) -> String?
   private let paneContentRenderer: PaneContentRenderer?
   private let terminalRuntimeBootstrap: TerminalRuntimeBootstrap?
   private let paneKeyboardOwner: (@MainActor (WorkspaceTabID) -> PaneContentID?)?
@@ -321,6 +322,7 @@ public final class WorkspaceTabActionContextProjection {
     paneLayoutLifecycleRecorder: PaneLayoutLifecycleRecording? = nil,
     bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry =
       BonsplitWorkspaceTabSurfaceRegistry(),
+    sshProfileDisplayName: @escaping (UUID) -> String? = { _ in nil },
     paneContentRenderer: PaneContentRenderer? = nil,
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     paneKeyboardOwner: (@MainActor (WorkspaceTabID) -> PaneContentID?)? = nil,
@@ -356,6 +358,7 @@ public final class WorkspaceTabActionContextProjection {
     self.workspaceSwitcherModelProvider = workspaceSwitcherModelProvider
     self.paneLayoutLifecycleRecorder = paneLayoutLifecycleRecorder
     self.bonsplitSurfaceRegistry = bonsplitSurfaceRegistry
+    self.sshProfileDisplayName = sshProfileDisplayName
     self.paneContentRenderer = paneContentRenderer
     self.terminalRuntimeBootstrap = terminalRuntimeBootstrap
     self.paneKeyboardOwner = paneKeyboardOwner
@@ -378,6 +381,7 @@ public final class WorkspaceTabActionContextProjection {
     paneLayoutLifecycleRecorder: PaneLayoutLifecycleRecording? = nil,
     bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry =
       BonsplitWorkspaceTabSurfaceRegistry(),
+    sshProfileDisplayName: @escaping (UUID) -> String? = { _ in nil },
     paneContentRenderer: PaneContentRenderer? = nil,
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     paneKeyboardOwner: (@MainActor (WorkspaceTabID) -> PaneContentID?)? = nil,
@@ -411,6 +415,7 @@ public final class WorkspaceTabActionContextProjection {
     self.workspaceSwitcherModelProvider = workspaceSwitcherModelProvider
     self.paneLayoutLifecycleRecorder = paneLayoutLifecycleRecorder
     self.bonsplitSurfaceRegistry = bonsplitSurfaceRegistry
+    self.sshProfileDisplayName = sshProfileDisplayName
     self.paneContentRenderer = paneContentRenderer
     self.terminalRuntimeBootstrap = terminalRuntimeBootstrap
     self.paneKeyboardOwner = paneKeyboardOwner
@@ -609,7 +614,8 @@ public final class WorkspaceTabActionContextProjection {
       },
       confirmAction: confirmAction ?? { _, _ in false },
       layoutLifecycleRecorder: paneLayoutLifecycleRecorder,
-      paneContentRenderer: paneContentRenderer
+      paneContentRenderer: paneContentRenderer,
+      sshProfileDisplayName: sshProfileDisplayName
     )
     surface.setActive(tabID == selectedTabStore().selectedTabID)
     bonsplitSurfaceRegistry.register(surface, for: tabID)

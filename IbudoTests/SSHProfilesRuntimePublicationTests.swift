@@ -6,7 +6,9 @@ import IbudoStorage
 import IbudoTerminalRuntime
 import XCTest
 
+#if !IBUDO_COMPONENT_TESTS
 @testable import Ibudo
+#endif
 @testable import IbudoAppShell
 
 @MainActor

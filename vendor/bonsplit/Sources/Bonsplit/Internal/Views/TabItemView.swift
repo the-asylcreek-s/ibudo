@@ -135,6 +135,16 @@ struct TabItemView: View {
           )
           .saturation(saturation)
 
+        if let badge = tab.leadingBadge {
+          Text(badge)
+            .font(.system(size: 9, weight: .medium))
+            .lineLimit(1).truncationMode(.tail)
+            .padding(.horizontal, 4).padding(.vertical, 2)
+            .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 3))
+            .frame(maxWidth: 96).fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(1)
+        }
+
         if showsZoomIndicator {
           Button {
             onZoomToggle()
@@ -201,7 +211,8 @@ struct TabItemView: View {
       contextMenuContent
     }
     .accessibilityElement(children: .combine)
-    .accessibilityLabel(tab.title)
+    .safeHelp(tab.tooltip)
+    .accessibilityLabel([tab.title, tab.leadingBadge].compactMap { $0 }.joined(separator: " "))
     .accessibilityValue(accessibilityValue)
     .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
   }

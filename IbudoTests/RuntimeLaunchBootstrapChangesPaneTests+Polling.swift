@@ -74,13 +74,14 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
     await session.waitUntilRenderSuspends()
     XCTAssertFalse(model.owns(identity: oldIdentity))
     XCTAssertTrue(model.requestFileDiff(second))
-    XCTAssertEqual(harness.fileAcquisitionRequests.count, 2)
-    session.resumeSuspendedRender()
     await harness.waitForFileAcquisitionCount(3)
     XCTAssertEqual(model.lastSafeDocument?.files.first?.hunks?.first?.lines.first?.content, "edited")
     harness.completeNextFile(with: harness.loadedFile(path: "Two.swift"))
     await harness.waitUntil { model.pendingFileUpdateTasks.isEmpty && model.fileDiffTasks.isEmpty }
-    XCTAssertEqual(model.lastSafeDocument?.files.last?.hunks?.first?.lines.first?.content, "loaded")
+    session.resumeSuspendedRender()
+    await model.automaticRefreshTask?.value
+    XCTAssertEqual(model.lastSafeDocument?.files.last?.hunks?.first?.lines.first?.content, "loaded",
+      "Completing the refresh must preserve foreground hydration delivered during mounting")
     XCTAssertEqual(model.requestID, model.currentDiffRequest?.requestID)
   }
 
@@ -101,7 +102,9 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
     harness.completeNextFile(with: .failure(GitChangesDiffError.timeout))
     await harness.waitUntil { model.automaticRefreshTask == nil }
     XCTAssertEqual(model.lastSafeDocument?.files, retained)
-    XCTAssertTrue(model.canRetry)
+    XCTAssertEqual(model.presentationState, .ready)
+    XCTAssertTrue(model.canRefresh)
+    XCTAssertFalse(model.canRetry)
     XCTAssertEqual(model.inlineFailure?.diagnosticCode, "git_changes_revalidation_failed")
     try sendWatcherRefresh(model, harness: harness)
     await harness.waitForAcquisitionCount(3)
@@ -110,8 +113,11 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
     XCTAssertNil(model.automaticRefreshTask)
     harness.completeNext(with: harness.snapshot(generation: 1, paths: ["Wrong.swift"]))
     for _ in 0..<100 { await Task.yield() }
-    XCTAssertEqual(model.lastSafeDocument?.files, retained)
-    XCTAssertNil(model.currentDiffRequest)
+    XCTAssertEqual(model.context.diffMode, .staged)
+    XCTAssertTrue(model.lastSafeDocument?.files.isEmpty == true)
+    XCTAssertEqual(model.presentationState, .clean)
+    XCTAssertEqual(model.currentDiffRequest?.sourceMode, .staged)
+    XCTAssertEqual(model.currentDiffRequest?.requestID, model.requestID)
   }
 
   func testPollingRecoversAfterRendererFailure() async throws {

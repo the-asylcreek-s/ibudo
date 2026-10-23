@@ -126,45 +126,7 @@ struct DiffRendererDiagnosticsSwiftPMTests {
     }
   }
 
-  @Test("renderer event rejection diagnostics cover policy codes without content")
-  func rendererEventRejectionCodes() {
-    let identity = DiffRendererIdentity(
-      requestID: "request-1",
-      paneID: "pane-1",
-      documentID: "document-1",
-      generation: 3)
-    let rejections: [DiffBridgeRejection] = [
-      .malformedEvent, .incompatibleProtocolVersion, .staleRequest, .staleGeneration,
-      .unknownEvent, .subframeEvent,
-    ]
 
-    let events = rejections.map {
-      DiffRendererEventRejectionDiagnostics.event(
-        rejection: $0, identity: identity, buildIdentity: "build123")
-    }
-
-    #expect(events.map(\.failureCode) == rejections.map {
-      "renderer_event_rejected_\($0.rawValue)"
-    })
-    #expect(events.allSatisfy { $0.eventID == "diff_renderer_event_rejected" })
-    #expect(events.allSatisfy { $0.phase == .bridge })
-    #expect(events.allSatisfy { $0.operation == nil })
-    #expect(events.allSatisfy { $0.requestID == "request-1" })
-    #expect(events.allSatisfy { $0.documentID == "document-1" })
-
-    let redacted = DiffRendererEventRejectionDiagnostics.event(
-      rejection: .malformedEvent,
-      identity: DiffRendererIdentity(
-        requestID: "raw patch body",
-        paneID: "/Users/me/repo",
-        documentID: "console.log(secret)",
-        generation: 1),
-      buildIdentity: "<script>secret</script>")
-    #expect(redacted.paneID == "redacted")
-    #expect(redacted.requestID == "redacted")
-    #expect(redacted.documentID == "redacted")
-    #expect(redacted.buildIdentity == "redacted")
-  }
 }
 
 private final class LockedDiffDiagnosticRecorder: @unchecked Sendable {

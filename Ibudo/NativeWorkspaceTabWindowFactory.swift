@@ -168,6 +168,7 @@ func nativeWorkspaceTabGitPanelTransientState(
       isActive: model.activeRefreshSlices.contains(.branch),
       hasSnapshot: repositoryModel?.branchRefresh.hasSuccessfulValue == true
     ),
+    latestCommitTargetID: model.nativeLatestCommitTarget?.id,
     historyTargetIDs: model.nativeHistoryTargets.map(\.id),
     stashTargetIDs: model.nativeStashTargets.map(\.id),
     stashCreateTargetAvailability: stashCreateTargetAvailability,

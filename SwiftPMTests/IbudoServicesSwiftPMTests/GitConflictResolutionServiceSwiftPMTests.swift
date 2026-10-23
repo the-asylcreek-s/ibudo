@@ -6,6 +6,60 @@ import Testing
 
 @Suite("GitConflictResolutionServiceSwiftPMTests")
 struct GitConflictResolutionServiceSwiftPMTests {
+  @Test func stageAllRejectsUnresolvedAndMalformedConflictsThenStagesResolvedFiles() async throws {
+    let repo = try ConflictRepository()
+    defer { repo.remove() }
+    let service = GitRepositoryMutationService(operationQueue: GitOperationQueue())
+    for content in ["<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> topic\n", "<<<<<<< HEAD\nincomplete\n"] {
+      try repo.write(content)
+      do {
+        _ = try await service.stageAll(repoRoot: repo.root.path, operationID: GitOperationID(UUID().uuidString))
+        Issue.record("Stage All must refuse unresolved or malformed conflict markers")
+      } catch {}
+      #expect(!(try repo.git(["ls-files", "-u"])).isEmpty)
+    }
+    try repo.write("resolved\n")
+    let completion = try await service.stageAll(repoRoot: repo.root.path, operationID: GitOperationID(UUID().uuidString))
+    #expect(completion.commandStartedDisposition == .succeeded)
+    #expect(try repo.git(["ls-files", "-u"]).isEmpty)
+    #expect(try repo.git(["show", ":" + repo.path]) == "resolved\n")
+  }
+
+  @Test func stageAllRevalidatesConflictsAfterWaitingForMutationQueue() async throws {
+    let repo = try ConflictRepository()
+    defer { repo.remove() }
+    try repo.write("resolved\n")
+    let queue = GitOperationQueue(beforeStartGateOpen: {
+      try? repo.write("<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> topic\n")
+    })
+    let service = GitRepositoryMutationService(operationQueue: queue)
+    do {
+      _ = try await service.stageAll(repoRoot: repo.root.path, operationID: GitOperationID(UUID().uuidString))
+      Issue.record("Stage All must validate the bytes at execution, not acceptance")
+    } catch {}
+    #expect(!(try repo.git(["ls-files", "-u"])).isEmpty)
+  }
+
+  @Test func replacementPreservesSourceMetadataAndAllowsSystemGeneratedAccessControl() {
+    let source = ["com.apple.provenance": Data([1]), "user.review": Data([2])]
+    var replacement = source
+    replacement["com.apple.macl"] = Data([3])
+    #expect(GitConflictLocalFile.preservesAttributes(source, in: replacement))
+    #expect(GitConflictLocalFile.preservesAttributes(replacement, in: replacement))
+    var changed = replacement
+    changed["com.apple.provenance"] = Data([4])
+    #expect(!GitConflictLocalFile.preservesAttributes(source, in: changed))
+    changed = replacement
+    changed["user.review"] = nil
+    #expect(!GitConflictLocalFile.preservesAttributes(source, in: changed))
+    changed = replacement
+    changed["user.unexpected"] = Data([5])
+    #expect(!GitConflictLocalFile.preservesAttributes(source, in: changed))
+    changed = replacement
+    changed["com.apple.macl"] = Data([6])
+    #expect(!GitConflictLocalFile.preservesAttributes(replacement, in: changed))
+  }
+
   @Test func acceptBothUndoAndStagePreserveBytesAndMode() async throws {
     let repo = try ConflictRepository()
     defer { repo.remove() }

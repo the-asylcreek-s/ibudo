@@ -399,9 +399,6 @@ final class GitFocusedRepoMutationCoordinator {
     }
     switch operation {
     case .stage:
-      guard !workingTree.hasConflicts else {
-        return .refused(conflictedBulkSelection())
-      }
       guard workingTree.hasUnstagedChanges else {
         return .refused(GitActionHandlers.missingUnstagedChanges())
       }
@@ -430,11 +427,13 @@ final class GitFocusedRepoMutationCoordinator {
       file.lane == .staged || file.lane == .unstaged,
       rowAllows(file.lane == .staged ? .unstage : .stage, row: row),
       file.hunks?.contains(hunk) == true else { return .refused(staleFileSelection()) }
-    guard pendingRows.isEmpty, pendingCommit == nil, pendingBulk == nil, pendingStashOperationID == nil else {
+    guard pendingRows[file.displayPath] == nil, pendingCommit == nil, pendingBulk == nil, pendingStashOperationID == nil else {
       return .refused(rowMutationAlreadyPending())
     }
     let operationID = GitOperationID(UUID().uuidString)
-    pendingBulk = GitFocusedRepoPendingBulkOperation(operationID: operationID, contextGeneration: context.contextGeneration)
+    pendingRows[file.displayPath] = GitFocusedRepoPendingRowOperation(
+      operation: file.lane == .staged ? .unstage : .stage, operationID: operationID,
+      contextGeneration: context.contextGeneration)
     return .started(.hunk(GitFocusedRepoHunkMutation(context: context, file: file, hunk: hunk,
       operationID: operationID, requestID: GitRequestID(operationID.rawValue))))
   }
@@ -550,8 +549,8 @@ final class GitFocusedRepoMutationCoordinator {
   func finish(_ mutation: GitFocusedRepoMutation) {
     switch mutation {
     case .hunk(let mutation):
-      guard pendingBulk?.operationID == mutation.operationID else { return }
-      pendingBulk = nil
+      guard pendingRows[mutation.file.displayPath]?.operationID == mutation.operationID else { return }
+      pendingRows[mutation.file.displayPath] = nil
     case .revert(let mutation):
       guard pendingBulk?.operationID == mutation.operationID else { return }
       pendingBulk = nil

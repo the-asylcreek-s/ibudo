@@ -1,0 +1,824 @@
+import Foundation
+import IbudoCore
+import IbudoDiffRuntime
+import IbudoServices
+import XCTest
+
+@testable import IbudoAppShell
+
+@MainActor
+final class NativeChangesPaneSupportTests: XCTestCase {
+  func testExpandedContextKeepsPaneIdentityAndHunkStagingUsesCapturedRepository() async throws {
+    let fixture = try await Fixture()
+    defer { fixture.close() }
+    let model = fixture.model
+    let identity = try fixture.identity()
+    let support = try XCTUnwrap(model.nativeSupport(identity: identity) { _, _, _ in nil })
+    let file = try XCTUnwrap(model.lastSafeDocument?.files.first)
+    let load = try XCTUnwrap(support.provider.contextFile)
+    let expanded = try await load(support.context, RepositoryRelativePath("Value.txt"), .unstaged, 20)
+    XCTAssertEqual(expanded.fileID, file.fileID)
+    XCTAssertGreaterThan(expanded.hunks?.flatMap(\.lines).count ?? 0, file.hunks?.flatMap(\.lines).count ?? 0)
+    XCTAssertNoThrow(try DiffContextExpansion(file: file).validate(expanded))
+    let hunk = try XCTUnwrap(file.hunks?.first)
+    XCTAssertNil(support.provider.applyHunk?(support.context, file, hunk))
+    XCTAssertNotNil(support.stageOrUnstageAll(.unstaged), "Another mutation must be refused synchronously")
+    XCTAssertFalse(model.invokeSelectedFileAction(.stage))
+    try await fixture.wait { model.mutationTasks.isEmpty && model.nativeMutationOperationID == nil && model.presentationState == .ready }
+    XCTAssertNil(model.inlineFailure)
+    let staged = try fixture.git(["diff", "--cached", "--", "Value.txt"])
+    XCTAssertTrue(staged.contains("changed ten"))
+    XCTAssertFalse(staged.contains("changed thirty"))
+    XCTAssertTrue(try fixture.git(["diff", "--", "Value.txt"]).contains("changed thirty"))
+    let remainingAction = try XCTUnwrap(model.currentSnapshot?.fileActionsByID.values.first { $0.operation == .stage })
+    XCTAssertTrue(remainingAction.isEligible)
+    XCTAssertNotNil(model.lastSafeDocument?.fileRail?.rows.first?.stageActionID)
+  }
+
+  func testChangedHunkFailureLeavesIndexUntouchedAndPublishesFailure() async throws {
+    let fixture = try await Fixture()
+    defer { fixture.close() }
+    let model = fixture.model
+    let identity = try fixture.identity()
+    let file = try XCTUnwrap(model.lastSafeDocument?.files.first)
+    let hunk = try XCTUnwrap(file.hunks?.first)
+    let path = fixture.root.appendingPathComponent("Value.txt")
+    let changed = try String(contentsOf: path, encoding: .utf8).replacingOccurrences(of: "changed ten", with: "changed again")
+    try changed.write(to: path, atomically: true, encoding: .utf8)
+    XCTAssertNil(model.startNativeMutation(.hunk(file, hunk), identity: identity))
+    try await fixture.wait { model.mutationTasks.isEmpty && model.nativeMutationOperationID == nil }
+    XCTAssertNotNil(model.inlineFailure)
+    XCTAssertTrue(model.pendingFileOperations.isEmpty)
+    XCTAssertEqual(try fixture.git(["diff", "--cached", "--numstat"]), "")
+  }
+
+  func testRevertConfirmationFromPreviousRefreshCannotUseCurrentProvider() async throws {
+    let fixture = try await Fixture()
+    defer { fixture.close() }
+    let model = fixture.model
+    let oldIdentity = try fixture.identity()
+    let oldSupport = try XCTUnwrap(model.nativeSupport(identity: oldIdentity) { _, _, _ in nil })
+    let selected = try XCTUnwrap(oldSupport.context.snapshot?.workingTree.changedFiles)
+    let path = fixture.root.appendingPathComponent("Value.txt")
+    let changed = try String(contentsOf: path, encoding: .utf8).replacingOccurrences(of: "changed ten", with: "new work after confirmation")
+    try changed.write(to: path, atomically: true, encoding: .utf8)
+    model.refresh()
+    try await fixture.wait { model.presentedRequestID?.rawValue != oldIdentity.requestID && model.presentationState == .ready }
+    let currentSupport = try XCTUnwrap(model.nativeSupport(identity: fixture.identity()) { _, _, _ in nil })
+    XCTAssertEqual(currentSupport.context.snapshot?.workingTree.changedFiles, selected,
+      "Status equality alone cannot distinguish the newly edited content")
+    let revert = try XCTUnwrap(currentSupport.provider.revert)
+    XCTAssertNotNil(revert(oldSupport.context, selected))
+    XCTAssertNil(model.nativeMutationOperationID)
+    XCTAssertTrue(model.pendingFileOperations.isEmpty)
+    XCTAssertEqual(try String(contentsOf: path, encoding: .utf8), changed)
+    XCTAssertEqual(try fixture.git(["diff", "--cached", "--numstat"]), "")
+  }
+
+  func testSupersededExecutionCannotStartNativeMutation() async throws {
+    let gate = ExecutionGate()
+    let fixture = try await Fixture(gate: gate)
+    defer { fixture.close() }
+    let model = fixture.model
+    let identity = try fixture.identity()
+    XCTAssertNil(model.startNativeMutation(.all(.unstaged), identity: identity))
+    try await fixture.wait { gate.waiting }
+    gate.returnUnavailable = true
+    gate.resume()
+    try await fixture.wait { model.mutationTasks.isEmpty && model.nativeMutationOperationID == nil }
+    XCTAssertEqual(try fixture.git(["diff", "--cached", "--numstat"]), "")
+    XCTAssertTrue(model.pendingFileOperations.isEmpty)
+  }
+
+  func testRestoredLocalPaneBindsNativeServicesBeforeSidebarDiscovery() async throws {
+    let fixture = try await Fixture(useNativeSession: true, useProductionBinding: true)
+    defer { fixture.close() }
+    let model = fixture.model
+    XCTAssertNotNil(model.dependencies.resolveNativeExecution,
+      "A restored local pane must bind native services without a focused sidebar bundle")
+    let resolver = try XCTUnwrap(model.dependencies.resolveNativeExecution)
+    let resolved = await resolver()
+    XCTAssertEqual(resolved?.repositoryID, fixture.bundle.repositoryID)
+    try await fixture.finishNativeDelivery()
+    let session = try XCTUnwrap(fixture.nativeHarness?.session)
+    XCTAssertFalse(session.state.statisticsFailed)
+    XCTAssertNotNil(session.state.fileStatistics["Value.txt"])
+    XCTAssertEqual(session.state.support?.canMutate, true)
+    let support = try XCTUnwrap(session.state.support)
+    XCTAssertNil(support.stageOrUnstageAll(.unstaged))
+    try await fixture.wait { model.mutationTasks.isEmpty && model.nativeMutationOperationID == nil && model.presentationState == .clean }
+    XCTAssertNil(model.inlineFailure)
+    XCTAssertTrue(try fixture.git(["diff", "--cached", "--", "Value.txt"]).contains("changed ten"))
+    XCTAssertEqual(try fixture.git(["diff", "--", "Value.txt"]), "")
+  }
+
+  func testAutomaticRefreshReplacesUntrackedStatisticsWithoutRetainingWarning() async throws {
+    let fixture = try await Fixture(useNativeSession: true, initialUntracked: true)
+    defer { fixture.close() }
+    let session = try XCTUnwrap(fixture.nativeHarness?.session)
+    try await fixture.finishNativeDelivery()
+    XCTAssertFalse(session.state.statisticsFailed)
+    XCTAssertNotNil(session.state.fileStatistics["Old.txt"])
+    try FileManager.default.removeItem(at: fixture.root.appendingPathComponent("Old.txt"))
+    try "replacement\n".write(to: fixture.root.appendingPathComponent("New.txt"), atomically: true, encoding: .utf8)
+    try await fixture.automaticRefresh()
+    try await fixture.finishNativeDelivery()
+    XCTAssertTrue(session.state.document?.files.contains(where: { $0.displayPath == "New.txt" }) == true)
+    XCTAssertFalse(session.state.statisticsFailed, "Successful automatic refresh must clear stale statistics failures")
+    XCTAssertNotNil(session.state.fileStatistics["New.txt"])
+    XCTAssertNil(session.state.fileStatistics["Old.txt"])
+    XCTAssertEqual(session.state.support?.context.snapshot?.workingTree, fixture.model.statusSnapshot?.workingTree)
+    XCTAssertEqual(session.state.support?.canMutate, true)
+    let row = try XCTUnwrap(session.state.rows.first(where: { $0.path == "New.txt" }))
+    XCTAssertNotNil(session.state.checkboxAction(for: row))
+  }
+
+  func testAutomaticSameMetadataEditKeepsNativeMutationControlsEnabled() async throws {
+    let fixture = try await Fixture(useNativeSession: true)
+    defer { fixture.close() }
+    let session = try XCTUnwrap(fixture.nativeHarness?.session)
+    try await fixture.finishNativeDelivery()
+    XCTAssertEqual(session.state.support?.canMutate, true)
+    let previousIdentity = session.state.identity
+    let previousStatus = fixture.model.statusSnapshot?.workingTree
+    let previousSummary = fixture.model.lastSafeDocument?.summary
+    let path = fixture.root.appendingPathComponent("Value.txt")
+    let changed = try String(contentsOf: path, encoding: .utf8).replacingOccurrences(of: "changed ten", with: "updated ten")
+    try changed.write(to: path, atomically: true, encoding: .utf8)
+    try await fixture.automaticRefresh()
+    try await fixture.finishNativeDelivery()
+    XCTAssertEqual(fixture.model.statusSnapshot?.workingTree, previousStatus)
+    XCTAssertEqual(fixture.model.lastSafeDocument?.summary, previousSummary)
+    XCTAssertNotEqual(session.state.identity, previousIdentity)
+    XCTAssertTrue(session.state.document?.files.flatMap { $0.hunks?.flatMap(\.lines) ?? [] }
+      .contains(where: { $0.content == "updated ten" }) == true)
+    XCTAssertFalse(fixture.model.isApplyingAutomaticRefresh)
+    XCTAssertEqual(fixture.model.presentationState, .ready)
+    XCTAssertFalse(session.state.statisticsFailed)
+    XCTAssertEqual(session.state.support?.canMutate, true, "The accepted refresh must publish enabled native controls")
+    let row = try XCTUnwrap(session.state.rows.first(where: { $0.path == "Value.txt" }))
+    XCTAssertNotNil(session.state.checkboxAction(for: row))
+  }
+
+  func testNativeActionsRemainUsableDuringRefreshAndRejectLatePreMutationDiff() async throws {
+    for stageAll in [false, true] {
+      let gate = RevalidationGate()
+      let fixture = try await Fixture(useNativeSession: true, revalidationGate: gate)
+      defer { gate.resume(); fixture.close() }
+      try await fixture.finishNativeDelivery()
+      let model = fixture.model
+      let session = try XCTUnwrap(fixture.nativeHarness?.session)
+      let acceptedIdentity = try XCTUnwrap(session.state.identity)
+      let acceptedDocument = try XCTUnwrap(session.state.document)
+      gate.armed = true
+      model.refresh()
+      try await fixture.wait { gate.waiting }
+      let oldRead = try XCTUnwrap(model.automaticRefreshTask)
+      XCTAssertEqual(session.state.identity, acceptedIdentity)
+      XCTAssertEqual(session.state.document, acceptedDocument)
+      XCTAssertEqual(model.presentationState, .ready)
+      XCTAssertTrue(model.canRefresh)
+      XCTAssertTrue(session.state.canRead)
+      let support = try XCTUnwrap(session.state.support)
+      XCTAssertTrue(support.canMutate)
+      let file = try XCTUnwrap(model.lastSafeDocument?.files.first)
+      let row = try XCTUnwrap(session.state.rows.first)
+      XCTAssertNotNil(session.state.checkboxAction(for: row))
+      let expandContext = try XCTUnwrap(support.provider.contextFile)
+      let expanded = try await expandContext(support.context, RepositoryRelativePath("Value.txt"), .unstaged, 20)
+      XCTAssertGreaterThan(expanded.hunks?.flatMap(\.lines).count ?? 0, file.hunks?.flatMap(\.lines).count ?? 0)
+      if stageAll {
+        XCTAssertNil(support.stageOrUnstageAll(.unstaged))
+      } else {
+        let apply = try XCTUnwrap(support.provider.applyHunk)
+        XCTAssertNil(apply(support.context, file, try XCTUnwrap(file.hunks?.first)))
+      }
+      try await fixture.wait {
+        model.mutationTasks.isEmpty && model.nativeMutationOperationID == nil && model.pendingFileOperations.isEmpty
+          && model.presentationState == (stageAll ? .clean : .ready)
+      }
+      let afterMutation = model.lastSafeDocument
+      gate.resume()
+      await oldRead.value
+      XCTAssertEqual(model.lastSafeDocument, afterMutation, "The old read cannot undo the mutation refresh")
+      XCTAssertNil(model.inlineFailure)
+      let index = try fixture.git(["diff", "--cached", "--", "Value.txt"])
+      XCTAssertTrue(index.contains("changed ten"))
+      XCTAssertEqual(index.contains("changed thirty"), stageAll)
+    }
+  }
+
+  func testNativeMutationKeepsItsPathsPendingUntilSharedRefreshReturns() async throws {
+    let gate = ExecutionGate()
+    let fixture = try await Fixture(submitGate: gate)
+    defer { gate.resume(); fixture.close() }
+    let model = fixture.model
+    XCTAssertNil(try model.startNativeMutation(.all(.unstaged), identity: fixture.identity()))
+    try await fixture.wait { gate.waiting }
+    // The shared refresh retains this path as pending until its submission finishes.
+    model.accept(snapshot: try XCTUnwrap(model.baseSnapshot), status: try XCTUnwrap(model.statusSnapshot))
+    let identity = try fixture.identity()
+    XCTAssertEqual(model.presentationState, .pending)
+    XCTAssertNotNil(model.nativeMutationOperationID)
+    XCTAssertTrue(try XCTUnwrap(model.nativeSupport(identity: identity) { _, _, _ in nil }).canMutate)
+    XCTAssertNotNil(model.startNativeMutation(.all(.unstaged), identity: identity))
+    gate.resume()
+    try await fixture.wait { model.mutationTasks.isEmpty && model.nativeMutationOperationID == nil }
+    await model.pendingProjectionTask?.value
+    XCTAssertTrue(try XCTUnwrap(model.nativeSupport(identity: identity) { _, _, _ in nil }).canMutate)
+  }
+
+  func testAcceptedBulkStageSurvivesModeSwitchDuringExecutionResolution() async throws {
+    let gate = ExecutionGate()
+    let fixture = try await Fixture(gate: gate)
+    defer { gate.resume(); fixture.close() }
+    let model = fixture.model
+    XCTAssertNil(try model.startNativeMutation(.all(.unstaged), identity: fixture.identity()))
+    try await fixture.wait { gate.waiting }
+    model.selectMode(.staged)
+    let generation = model.generation
+    gate.resume()
+    try await fixture.wait { model.mutationTasks.isEmpty && model.nativeMutationOperationID == nil }
+    await model.awaitNativeRefreshPublication()
+    XCTAssertEqual(model.generation, generation)
+    XCTAssertEqual(model.context.diffMode, .staged)
+    XCTAssertTrue(model.pendingFileOperations.isEmpty)
+    XCTAssertNil(model.inlineFailure)
+    XCTAssertEqual(model.presentationState, .ready)
+    XCTAssertTrue(try fixture.git(["diff", "--cached", "--name-only"]).contains("Value.txt"))
+  }
+
+  @MainActor
+  private final class RevalidationGate {
+    var armed = false
+    var waiting = false
+    var failAcquisition = false
+    func consumeFailure() -> Bool { defer { failAcquisition = false }; return failAcquisition }
+    private var continuation: CheckedContinuation<Void, Never>?
+    func suspendIfArmed() async {
+      guard armed else { return }
+      armed = false
+      waiting = true
+      await withCheckedContinuation { continuation = $0 }
+    }
+    func resume() { continuation?.resume(); continuation = nil; waiting = false }
+  }
+
+  func testCapturedNativeConflictUsesSharedUndoHistoryAndStagesResolution() async throws {
+    let fixture = try await Fixture(initialConflict: true)
+    defer { fixture.close() }
+    let store = GitFocusedRepoRuntimeStore(repositoryRefreshService: fixture.bundle.refresh,
+      repositoryMutationService: fixture.bundle.mutation, traceRecorder: nil)
+    let model = fixture.model
+    func support() throws -> NativeChangesPaneSupport {
+      try XCTUnwrap(model.nativeSupport(identity: fixture.identity(), conflictStore: store) { _, _, _ in nil })
+    }
+    var current = try support()
+    let original = try await XCTUnwrap(current.provider.conflictFile)(current.context, "Value.txt")
+    XCTAssertEqual(original.snapshot.document.regions.count, 1)
+    let resolved = try await XCTUnwrap(current.provider.conflictAction)(current.context, original.snapshot,
+      .accept(regionID: original.snapshot.document.regions[0].id, choice: .incoming))
+    XCTAssertEqual(resolved?.canUndo, true)
+    try await fixture.wait { model.mutationTasks.isEmpty && model.nativeMutationOperationID == nil && model.presentationState == .ready }
+    current = try support()
+    let shared = try await store.loadConflict(current.context, path: "Value.txt", bundle: fixture.bundle, validate: {})
+    XCTAssertTrue(shared.canUndo, "Native and sidebar must use the same repository/path history")
+    XCTAssertTrue(shared.snapshot.document.regions.isEmpty)
+    let undone = try await XCTUnwrap(current.provider.conflictAction)(current.context, shared.snapshot, .undo)
+    XCTAssertEqual(undone?.snapshot.document.data, original.snapshot.document.data)
+    try await fixture.wait { model.mutationTasks.isEmpty && model.nativeMutationOperationID == nil && model.presentationState == .ready }
+    current = try support()
+    let loaded = try await XCTUnwrap(current.provider.conflictFile)(current.context, "Value.txt")
+    _ = try await XCTUnwrap(current.provider.conflictAction)(current.context, loaded.snapshot,
+      .accept(regionID: loaded.snapshot.document.regions[0].id, choice: .current))
+    try await fixture.wait { model.mutationTasks.isEmpty && model.nativeMutationOperationID == nil && model.presentationState == .ready }
+    current = try support()
+    let final = try await XCTUnwrap(current.provider.conflictFile)(current.context, "Value.txt")
+    XCTAssertTrue(final.canStage)
+    _ = try await XCTUnwrap(current.provider.conflictAction)(current.context, final.snapshot, .stage)
+    try await fixture.wait { model.mutationTasks.isEmpty && model.nativeMutationOperationID == nil && model.presentationState == .clean }
+    XCTAssertEqual(try fixture.git(["ls-files", "-u"]), "")
+    XCTAssertTrue(store.conflictSession.history.isEmpty)
+  }
+
+  func testTwoQueuedNativeConflictChoicesWaitForRealRefreshAndReadyAuthority() async throws {
+    let fixture = try await Fixture(useNativeSession: true, initialConflict: true, twoConflictRegions: true)
+    defer { fixture.close() }
+    let session = try XCTUnwrap(fixture.nativeHarness?.session)
+    await fixture.model.pendingProjectionTask?.value
+    await session.state.prepareConflicts()
+    let initial = try XCTUnwrap(session.state.conflictPreview.conflicts["Value.txt"])
+    XCTAssertEqual(initial.snapshot.document.regions.count, 2)
+    let initialRequest = fixture.model.requestID
+    session.state.performConflict(.accept(regionID: initial.snapshot.document.regions[0].id, choice: .incoming), path: "Value.txt")
+    session.state.performConflict(.accept(regionID: initial.snapshot.document.regions[1].id, choice: .current), path: "Value.txt")
+    try await fixture.wait { session.state.conflictPreview.conflictBusy.isEmpty }
+    XCTAssertNil(session.state.conflictPreview.conflictActionFailures["Value.txt"])
+    XCTAssertNotEqual(fixture.model.requestID, initialRequest)
+    XCTAssertNil(fixture.model.nativeMutationOperationID)
+    XCTAssertEqual(session.state.support?.canMutate, true)
+    let text = try String(contentsOf: fixture.root.appendingPathComponent("Value.txt"), encoding: .utf8)
+    XCTAssertTrue(text.contains("incoming ten"))
+    XCTAssertTrue(text.contains("current thirty"))
+    XCTAssertFalse(text.contains("<<<<<<<"))
+    let final = try XCTUnwrap(session.state.conflictPreview.conflicts["Value.txt"])
+    XCTAssertTrue(final.canUndo)
+    XCTAssertTrue(final.canStage)
+  }
+
+  func testIndependentFileStageQueuesThroughConflictWriteAndRefresh() async throws {
+    try await verifyIndependentFileStage(changeMode: false)
+  }
+
+  func testDeferredFileStageSurvivesChangedMode() async throws {
+    try await verifyIndependentFileStage(changeMode: true)
+  }
+
+  func testConflictQueuesBehindIndependentFileStage() async throws {
+    try await verifyIndependentFileStage(changeMode: false, stageFirst: true)
+  }
+
+  func testTwoConflictChoicesAndIndependentStageShareRefreshBoundary() async throws {
+    try await verifyIndependentFileStage(changeMode: false, twoRegions: true)
+  }
+
+  func testRefreshDuringConflictAndQueuedStageWaitsForWrites() async throws {
+    try await verifyIndependentFileStage(changeMode: false, twoRegions: true, requestRefresh: true)
+  }
+
+  func testSharedRefreshQueuedBeforeFileStageAcceptsStatusAndPublishesBeforeWrite() async throws {
+    try await verifyIndependentFileStage(changeMode: false, requestRefresh: true, sharedRefreshFirst: true)
+  }
+
+  private func verifyIndependentFileStage(changeMode: Bool, stageFirst: Bool = false,
+    twoRegions: Bool = false, requestRefresh: Bool = false, sharedRefreshFirst: Bool = false) async throws {
+    let gate = RevalidationGate()
+    let manualGate = RevalidationGate()
+    let acquisitionGate = RevalidationGate()
+    let fixture = try await Fixture(useNativeSession: true, initialUntracked: true,
+      revalidationGate: acquisitionGate, initialConflict: true, twoConflictRegions: twoRegions,
+      conflictWriteGate: gate, manualRefreshGate: manualGate, useSharedManualRefresh: sharedRefreshFirst)
+    defer { gate.resume(); manualGate.resume(); acquisitionGate.resume(); fixture.close() }
+    let session = try XCTUnwrap(fixture.nativeHarness?.session)
+    await fixture.model.pendingProjectionTask?.value
+    await session.state.prepareConflicts()
+    let conflict = try XCTUnwrap(session.state.conflictPreview.conflicts["Value.txt"])
+    gate.armed = true
+    if stageFirst {
+      let row = try XCTUnwrap(session.state.rows.first { $0.path == "Old.txt" })
+      try XCTUnwrap(session.state.checkboxAction(for: row))()
+      try await fixture.wait { gate.waiting }
+      await fixture.model.pendingProjectionTask?.value
+    }
+    session.state.performConflict(.accept(regionID: conflict.snapshot.document.regions[0].id,
+      choice: .incoming), path: "Value.txt")
+    if !stageFirst {
+      try await fixture.wait { gate.waiting }
+      await fixture.model.pendingProjectionTask?.value
+      XCTAssertEqual(session.state.support?.canMutate, true)
+      if sharedRefreshFirst {
+        manualGate.armed = true
+        fixture.model.refresh()
+      }
+      let row = try XCTUnwrap(session.state.rows.first { $0.path == "Old.txt" })
+      try XCTUnwrap(session.state.checkboxAction(for: row))()
+    }
+    let oldPath = try RepositoryRelativePath("Old.txt")
+    try await fixture.wait {
+      fixture.model.pendingFileOperations.values.contains { $0.paths.contains(oldPath) }
+    }
+    if twoRegions {
+      session.state.performConflict(.accept(regionID: conflict.snapshot.document.regions[1].id,
+        choice: .current), path: "Value.txt")
+    }
+    XCTAssertFalse(try fixture.git(["diff", "--cached", "--name-only"]).contains("Old.txt"))
+    if changeMode { fixture.model.selectMode(.staged) }
+    if requestRefresh {
+      manualGate.armed = true
+      XCTAssertTrue(fixture.model.canRefresh)
+      let requestID = fixture.model.requestID
+      fixture.model.refresh()
+      fixture.model.refresh()
+      XCTAssertNotNil(fixture.model.queuedManualRefreshTask)
+      XCTAssertEqual(fixture.model.requestID, requestID)
+    }
+    gate.resume()
+    if requestRefresh {
+      try await fixture.wait { manualGate.waiting }
+      let waitingBytes = try String(contentsOf: fixture.root.appendingPathComponent("Value.txt"), encoding: .utf8)
+      if twoRegions { XCTAssertTrue(waitingBytes.contains("<<<<<<<"), "The second queued choice must wait for Refresh") }
+      if sharedRefreshFirst { XCTAssertFalse(try fixture.git(["diff", "--cached", "--name-only"]).contains("Old.txt")) }
+      acquisitionGate.armed = true
+      manualGate.resume()
+      try await fixture.wait { acquisitionGate.waiting }
+      let acquiringBytes = try String(contentsOf: fixture.root.appendingPathComponent("Value.txt"), encoding: .utf8)
+      if twoRegions { XCTAssertTrue(acquiringBytes.contains("<<<<<<<"), "Status completion must not release queued writes before acquisition") }
+      if sharedRefreshFirst { XCTAssertFalse(try fixture.git(["diff", "--cached", "--name-only"]).contains("Old.txt")) }
+      acquisitionGate.resume()
+    }
+    try await fixture.wait {
+      fixture.model.mutationTasks.isEmpty && fixture.model.nativeConflictTask == nil
+        && fixture.model.pendingFileOperations.isEmpty && session.state.conflictPreview.conflictBusy.isEmpty
+        && fixture.model.queuedManualRefreshTask == nil
+    }
+    await fixture.model.refreshTask?.value
+    XCTAssertNil(fixture.model.inlineFailure)
+    if changeMode { XCTAssertEqual(fixture.model.context.diffMode, .staged) }
+    XCTAssertNil(session.state.conflictPreview.conflictActionFailures["Value.txt"])
+    XCTAssertEqual(try fixture.git(["show", ":Old.txt"]), "original\n")
+    let resolved = try String(contentsOf: fixture.root.appendingPathComponent("Value.txt"), encoding: .utf8)
+    XCTAssertTrue(resolved.contains("incoming ten"))
+    XCTAssertFalse(resolved.contains("<<<<<<<"))
+  }
+
+  func testSiblingCheckboxRemainsAvailableThroughoutMutationRefreshDelivery() async throws {
+    for operation in ["file", "conflict", "hunk"] {
+      let conflict = operation == "conflict"
+      for shared in [false, true] {
+        let gate = RevalidationGate()
+        let fixture = try await Fixture(useNativeSession: true, initialUntracked: true,
+          revalidationGate: gate, initialConflict: conflict, useSharedManualRefresh: shared)
+        defer { gate.resume(); fixture.close() }
+        let harness = try XCTUnwrap(fixture.nativeHarness)
+        let session = try XCTUnwrap(harness.session)
+        await fixture.model.pendingProjectionTask?.value
+        if conflict { await session.state.prepareConflicts() }
+        if operation == "hunk" { try await fixture.finishNativeDelivery() }
+        harness.observedPath = "Old.txt"
+        gate.armed = true
+        if conflict {
+          let preview = try XCTUnwrap(session.state.conflictPreview.conflicts["Value.txt"])
+          session.state.performConflict(.accept(regionID: preview.snapshot.document.regions[0].id,
+            choice: .incoming), path: "Value.txt")
+        } else if operation == "hunk" {
+          let identity = try fixture.identity()
+          let file = try XCTUnwrap(fixture.model.lastSafeDocument?.files.first { $0.displayPath == "Value.txt" })
+          XCTAssertNil(fixture.model.startNativeMutation(.hunk(file, try XCTUnwrap(file.hunks?.first)), identity: identity))
+        } else {
+          let row = try XCTUnwrap(session.state.rows.first { $0.path == "Value.txt" })
+          try XCTUnwrap(session.state.checkboxAction(for: row))()
+        }
+        try await fixture.wait { gate.waiting }
+        await fixture.model.pendingProjectionTask?.value
+        XCTAssertTrue(session.state.rows.first { $0.path == "Old.txt" }?.canStage == true)
+        gate.resume()
+        try await fixture.wait {
+          fixture.model.mutationTasks.isEmpty && fixture.model.nativeConflictTask == nil
+            && fixture.model.pendingFileOperations.isEmpty && session.state.conflictPreview.conflictBusy.isEmpty
+        }
+        await fixture.model.pendingProjectionTask?.value
+        XCTAssertFalse(harness.deliveredCheckboxAvailability.isEmpty)
+        XCTAssertTrue(harness.deliveredCheckboxAvailability.allSatisfy { $0 }, "Every installed document must retain sibling authority: \(harness.deliveryDiagnostics)")
+      }
+    }
+  }
+
+  func testTransientMutationRefreshFailureRetainsSiblingCheckboxAuthority() async throws {
+    for statusFailure in [false, true] {
+      let gate = RevalidationGate()
+      let fixture = try await Fixture(useNativeSession: true, initialUntracked: true,
+        revalidationGate: gate, mutationStatusFailure: statusFailure)
+      defer { gate.resume(); fixture.close() }
+      let harness = try XCTUnwrap(fixture.nativeHarness)
+      await fixture.model.pendingProjectionTask?.value
+      harness.observedPath = "Old.txt"
+      gate.armed = !statusFailure
+      gate.failAcquisition = !statusFailure
+      let action = try XCTUnwrap(fixture.model.currentSnapshot?.fileActionsByID.values.first {
+        $0.path.rawValue == "Value.txt" && $0.operation == .stage
+      })
+      XCTAssertTrue(fixture.model.invokeFileAction(action.actionID))
+      if !statusFailure { try await fixture.wait { gate.waiting }; gate.resume() }
+      try await fixture.wait { fixture.model.mutationTasks.isEmpty }
+      await fixture.model.pendingProjectionTask?.value
+      XCTAssertNotNil(fixture.model.inlineFailure)
+      XCTAssertTrue(harness.deliveredCheckboxAvailability.allSatisfy { $0 })
+      XCTAssertTrue(try fixture.git(["diff", "--cached", "--name-only"]).contains("Value.txt"))
+    }
+  }
+
+  func testExecutionInvalidatingMutationRefreshDisablesQueuedSiblingUntilRetry() async throws {
+    for code in [GitErrorCode.repoUnavailable, .pathMissing] {
+      let gate = RevalidationGate()
+      let fixture = try await Fixture(initialUntracked: true, conflictWriteGate: gate, mutationStatusError: code)
+      defer { gate.resume(); fixture.close() }
+      let model = fixture.model
+      let first = try XCTUnwrap(model.currentSnapshot?.fileActionsByID.values.first { $0.path.rawValue == "Value.txt" && $0.operation == .stage })
+      gate.armed = true
+      XCTAssertTrue(model.invokeFileAction(first.actionID))
+      try await fixture.wait { gate.waiting }
+      let sibling = try XCTUnwrap(model.currentSnapshot?.fileActionsByID.values.first { $0.path.rawValue == "Old.txt" && $0.operation == .stage })
+      XCTAssertTrue(model.invokeFileAction(sibling.actionID))
+      gate.resume()
+      try await fixture.wait { model.mutationTasks.isEmpty }
+      XCTAssertTrue(model.pendingFileOperations.isEmpty)
+      XCTAssertTrue(model.nativeExecutionInvalidated)
+      XCTAssertEqual(model.presentationState, .failure)
+      XCTAssertNil(try model.nativeSupport(identity: fixture.identity()) { _, _, _ in nil })
+      XCTAssertFalse(try fixture.git(["diff", "--cached", "--name-only"]).contains("Old.txt"))
+      model.refresh()
+      await model.awaitNativeRefreshPublication()
+      XCTAssertFalse(model.nativeExecutionInvalidated)
+      XCTAssertTrue(try XCTUnwrap(model.nativeSupport(identity: fixture.identity()) { _, _, _ in nil }).canMutate)
+    }
+  }
+
+  func testRetainedRevertConfirmationAllowsUnrelatedRefreshAndRefusesChangedContent() async throws {
+    let fixture = try await Fixture(initialUntracked: true)
+    defer { fixture.close() }
+    let model = fixture.model
+    let support = try XCTUnwrap(model.nativeSupport(identity: fixture.identity()) { _, _, _ in nil })
+    let selected = try XCTUnwrap(support.context.snapshot?.workingTree.changedFiles.filter { $0.path == "Value.txt" })
+    let revert = try XCTUnwrap(support.provider.revert)
+    try "unrelated new bytes\n".write(to: fixture.root.appendingPathComponent("Old.txt"), atomically: true, encoding: .utf8)
+    try await fixture.automaticRefresh()
+    XCTAssertNil(revert(support.context, selected))
+    try await fixture.wait { model.mutationTasks.isEmpty }
+    XCTAssertFalse(try fixture.git(["diff", "--name-only"]).contains("Value.txt"))
+  }
+
+  func testReviewFilePublishesFreshBytesToAcceptedModelBeforeReturning() async throws {
+    let fixture = try await Fixture(useNativeSession: true)
+    defer { fixture.close() }
+    try await fixture.finishNativeDelivery()
+    let session = try XCTUnwrap(fixture.nativeHarness?.session)
+    let support = try XCTUnwrap(session.state.support)
+    let path = fixture.root.appendingPathComponent("Value.txt")
+    let changed = try String(contentsOf: path, encoding: .utf8).replacingOccurrences(of: "changed ten", with: "review fresh bytes")
+    try changed.write(to: path, atomically: true, encoding: .utf8)
+    let file = try await XCTUnwrap(support.reviewFile)(RepositoryRelativePath("Value.txt"), .unstaged)
+    XCTAssertEqual(fixture.model.baseSnapshot?.document.files.first { $0.displayPath == "Value.txt" }, file)
+    XCTAssertEqual(session.state.document?.files.first { $0.displayPath == "Value.txt" }, file)
+    XCTAssertTrue(file.hunks?.flatMap(\.lines).contains { $0.content.contains("review fresh bytes") } == true)
+  }
+
+  func testNativeConflictRejectsStaleAuthorityAndSharedUncertainOutcomeBlock() async throws {
+    let fixture = try await Fixture(initialConflict: true)
+    defer { fixture.close() }
+    let store = GitFocusedRepoRuntimeStore(repositoryRefreshService: fixture.bundle.refresh,
+      repositoryMutationService: fixture.bundle.mutation, traceRecorder: nil)
+    let model = fixture.model
+    let identity = try fixture.identity()
+    let support = try XCTUnwrap(model.nativeSupport(identity: identity, conflictStore: store) { _, _, _ in nil })
+    let initial = try await XCTUnwrap(support.provider.conflictFile)(support.context, "Value.txt")
+    let key = GitConflictFileKey(repositoryID: fixture.bundle.repositoryID, path: "Value.txt")
+    store.conflictSession.blocked.insert(key)
+    let blocked = try await XCTUnwrap(support.provider.conflictFile)(support.context, "Value.txt")
+    XCTAssertTrue(blocked.isBlocked)
+    do {
+      _ = try await XCTUnwrap(support.provider.conflictAction)(support.context, initial.snapshot, .undo)
+      XCTFail("Shared uncertain outcome must block native actions")
+    } catch { XCTAssertEqual(error as? GitConflictServiceError, .outcomeUncertain) }
+    await model.refreshTask?.value
+    do {
+      _ = try await XCTUnwrap(support.provider.conflictAction)(support.context, initial.snapshot,
+        .accept(regionID: initial.snapshot.document.regions[0].id, choice: .incoming))
+      XCTFail("Old renderer authority must not write after refresh")
+    } catch { XCTAssertEqual(error as? GitConflictServiceError, .contextChanged) }
+    XCTAssertEqual(try Data(contentsOf: fixture.root.appendingPathComponent("Value.txt")), initial.snapshot.document.data)
+  }
+
+  @MainActor
+  private final class NativeSessionHarness: DiffRendererRuntimeSessionCreating, DiffRendererIntentConsuming {
+    weak var model: ChangesPaneRuntimeModel?
+    weak var session: NativeChangesPaneSession?
+    var conflictStore: GitFocusedRepoRuntimeStore?
+    var observedPath: String?
+    var deliveredCheckboxAvailability: [Bool] = []
+    var deliveryDiagnostics: [String] = []
+
+    func makeSession(paneID: String) -> any DiffRendererRuntimeSession {
+      let session = NativeChangesPaneSession(paneID: paneID, intentConsumer: self,
+        supportProvider: { [weak self] identity in
+          guard let self else { return nil }
+          let support = self.model?.nativeSupport(identity: identity, conflictStore: self.conflictStore) { _, _, _ in nil }
+          if let path = self.observedPath {
+            let row = self.session?.state.document?.fileRail?.rows.first { $0.path.rawValue == path }
+            self.deliveryDiagnostics.append("phase=\(String(describing: self.model?.presentationState)) support=\(support != nil) mutate=\(support?.canMutate == true) bulk=\(support?.isBulkOperationPending == true) row=\(row != nil) pending=\(row?.isPending == true) action=\(row?.stageActionID != nil)")
+            self.deliveredCheckboxAvailability.append(support?.canMutate == true && support?.isBulkOperationPending == false
+              && row?.isPending == false && row?.stageActionID != nil)
+          }
+          return support
+        })
+      self.session = session
+      return session
+    }
+
+    func consume(_ intent: DiffRendererIntent, identity: DiffRendererIdentity) async {
+      _ = model?.consumeRendererIntent(intent, identity: identity)
+    }
+  }
+
+  @MainActor
+  private final class ExecutionGate {
+    var waiting = false
+    var returnUnavailable = false
+    var continuation: CheckedContinuation<Void, Never>?
+    func suspend() async {
+      waiting = true
+      await withCheckedContinuation { continuation = $0 }
+    }
+    func resume() { continuation?.resume(); continuation = nil }
+  }
+
+  @MainActor
+  private final class Fixture {
+    let root: URL
+    let model: ChangesPaneRuntimeModel
+    let bundle: GitRepositoryServiceBundle
+    let nativeHarness: NativeSessionHarness?
+    let sharedRuntime: ChangesPaneSharedRefreshRuntimeProbe?
+
+    init(gate: ExecutionGate? = nil, useNativeSession: Bool = false, initialUntracked: Bool = false, useProductionBinding: Bool = false, revalidationGate: RevalidationGate? = nil, submitGate: ExecutionGate? = nil, initialConflict: Bool = false, twoConflictRegions: Bool = false, conflictWriteGate: RevalidationGate? = nil, manualRefreshGate: RevalidationGate? = nil, useSharedManualRefresh: Bool = false, mutationStatusFailure: Bool = false, mutationStatusError: GitErrorCode? = nil) async throws {
+      root = FileManager.default.temporaryDirectory.appendingPathComponent("ibudo-native-support-\(UUID().uuidString)")
+      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+      try Self.git(root, ["init", "-q"])
+      try Self.git(root, ["config", "user.name", "Tests"])
+      try Self.git(root, ["config", "user.email", "tests@example.invalid"])
+      let path = root.appendingPathComponent("Value.txt")
+      var lines = (1...45).map { "line \($0)" }
+      try (lines.joined(separator: "\n") + "\n").write(to: path, atomically: true, encoding: .utf8)
+      try Self.git(root, ["add", "Value.txt"])
+      try Self.git(root, ["commit", "-qm", "fixture"])
+      if initialConflict {
+        try Self.git(root, ["checkout", "-qb", "incoming"])
+        lines[9] = "incoming ten"
+        if twoConflictRegions { lines[29] = "incoming thirty" }
+        try (lines.joined(separator: "\n") + "\n").write(to: path, atomically: true, encoding: .utf8)
+        try Self.git(root, ["commit", "-qam", "incoming"])
+        try Self.git(root, ["checkout", "-qb", "current", "HEAD~1"])
+        lines[9] = "current ten"
+        if twoConflictRegions { lines[29] = "current thirty" }
+        try (lines.joined(separator: "\n") + "\n").write(to: path, atomically: true, encoding: .utf8)
+        try Self.git(root, ["commit", "-qam", "current"])
+        _ = try? Self.git(root, ["merge", "incoming"])
+      } else {
+        lines[9] = "changed ten"
+        lines[29] = "changed thirty"
+        try (lines.joined(separator: "\n") + "\n").write(to: path, atomically: true, encoding: .utf8)
+      }
+      if initialUntracked {
+        try "original\n".write(to: root.appendingPathComponent("Old.txt"), atomically: true, encoding: .utf8)
+      }
+      let repositoryID = GitRepositoryID(root: root.path)
+      let store = GitRepositoryStore()
+      let queue = GitOperationQueue(repositoryStore: store, beforeStartGateOpen: { await conflictWriteGate?.suspendIfArmed() })
+      let runtime = GitRepositoryExecutionRuntime(repositoryStore: store, operationQueue: queue,
+        captureRemote: { _ in throw GitChangesDiffError.commandFailed })
+      let bundle = try GitRepositoryServiceBundle(localRepositoryID: repositoryID,
+        repositoryStore: store, operationQueue: queue,
+        contextGeneration: { _ in 1 })
+      self.bundle = bundle
+      nativeHarness = useNativeSession ? NativeSessionHarness() : nil
+      if initialConflict {
+        nativeHarness?.conflictStore = GitFocusedRepoRuntimeStore(repositoryRefreshService: bundle.refresh,
+          repositoryMutationService: bundle.mutation, traceRecorder: nil)
+      }
+      let resolve: (@MainActor @Sendable (PaneContentID) async -> GitRepositoryServiceBundle?)?
+      let bind: (@MainActor @Sendable (PaneContentID, ChangesPaneContext) -> GitRepositoryServiceBundle?)?
+      let native: (@MainActor @Sendable () async -> GitRepositoryServiceBundle?)?
+      if useProductionBinding {
+        resolve = { await runtime.resolveCapturedBundle(for: $0) }
+        bind = { runtime.bindCapturedSource(for: $1, paneID: $0) }
+        native = nil
+      } else {
+        resolve = nil
+        bind = nil
+        native = {
+          if let gate { await gate.suspend(); if gate.returnUnavailable { return nil } }
+          return bundle
+        }
+      }
+      sharedRuntime = submitGate == nil && !useSharedManualRefresh ? nil : ChangesPaneSharedRefreshRuntimeProbe(prepareForMutation: {})
+      let refreshHarness = nativeHarness
+      let bridge = sharedRuntime.map { runtime in
+        let bridge = ChangesPaneSharedRefreshBridge()
+        bridge.bind(runtime)
+        return bridge
+      }
+      let dependencies = ChangesPaneRuntimeDependencies(
+        fileOperationBoundary: { runtime.bindOperation($0, bundle: $1) },
+        executionIsCurrent: { runtime.isCurrent($0) },
+        operationExecution: { runtime.operationBundle(for: $0) },
+        resolveExecution: resolve, bindExecution: bind, resolveNativeExecution: native,
+        refreshStatus: { root, operation in
+          if operation == nil { await manualRefreshGate?.suspendIfArmed() }
+          if operation != nil, let mutationStatusError {
+            throw GitContractError(code: mutationStatusError, repoRoot: root, operationFamily: .stage,
+              diagnosticCode: "git_test_execution_invalid", retrySuitability: .retryable, message: "Repository unavailable.")
+          }
+          if operation != nil, mutationStatusFailure { throw GitChangesDiffError.commandFailed }
+          let result = await bundle.refresh.refresh(repoRoot: root, slices: [.workingTree], operationID: operation)
+          if let error = result.error { throw error }
+          guard let snapshot = result.snapshot else { throw GitChangesDiffError.commandFailed }
+          return snapshot
+        },
+        acquireDiff: { request in
+          let snapshot = useNativeSession
+            ? try await bundle.changesDiff.acquireMetadata(request)
+            : try await bundle.changesDiff.acquire(request)
+          await revalidationGate?.suspendIfArmed()
+          if await revalidationGate?.consumeFailure() == true { throw GitChangesDiffError.commandFailed }
+          return snapshot
+        },
+        acquireFileDiff: { try await bundle.changesDiff.acquireFile($0, path: $1) },
+        mutateFile: { action, operationID, requestID in
+          switch action.operation {
+          case .stage:
+            return try await bundle.mutation.stageFile(repoRoot: action.repoRoot, file: action.status,
+              operationID: operationID, requestID: requestID)
+          case .unstage:
+            return try await bundle.mutation.unstageFile(repoRoot: action.repoRoot, file: action.status,
+              operationID: operationID, requestID: requestID)
+          }
+        },
+        sharedRefreshBridge: bridge, submitSharedRefresh: { _, effect in
+          if useSharedManualRefresh {
+            await MainActor.run {
+              refreshHarness?.model?.startRefresh(operationID: effect.operationIDs.first, trigger: .mutation)
+            }
+          } else { await submitGate?.suspend() }
+        })
+      let factory: any DiffRendererRuntimeSessionCreating
+      if let nativeHarness { factory = nativeHarness } else { factory = ChangesPaneRuntimeSessionFactory() }
+      model = ChangesPaneRuntimeModel(paneContentID: "native-support",
+        capturedContext: ChangesPaneContext(repoRoot: root.path, repositoryID: repositoryID,
+          sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab", sourcePaneContentID: "terminal",
+          selectedFile: "Value.txt"),
+        handle: DiffRendererRuntimeHandle(paneID: "native-support", sessionFactory: factory), dependencies: dependencies)
+      nativeHarness?.model = model
+      if useSharedManualRefresh {
+        let refreshModel = model
+        refreshModel.isVisible = true
+        sharedRuntime?.requestedRefresh = { [weak refreshModel] in
+          guard let refreshModel else { return Task {} }
+          refreshModel.prepareSharedAcquisition(trigger: .manual)
+          let receipt = GitChangesPaneRefreshReceipt(paneContentID: refreshModel.paneContentID,
+            capturedRepositoryID: repositoryID, paneAcquisitionGeneration: refreshModel.generation,
+            activeSourceMode: refreshModel.context.diffMode)
+          return Task { @MainActor [weak refreshModel] in
+            await manualRefreshGate?.suspendIfArmed()
+            let result = await bundle.refresh.refresh(repoRoot: repositoryID.root, slices: [.workingTree])
+            refreshModel?.acceptSharedRefresh(result, receipt: receipt, slices: [.workingTree], trigger: .manual)
+          }
+        }
+      }
+      if submitGate != nil || useSharedManualRefresh { model.startRefresh(operationID: nil, trigger: .automaticRestore) }
+      else { model.load() }
+      try await wait { self.model.presentationState == .ready }
+    }
+
+    func automaticRefresh() async throws {
+      let outcome = await bundle.refresh.refresh(repoRoot: root.path, slices: [.workingTree])
+      if let error = outcome.error { throw error }
+      let status = try XCTUnwrap(outcome.snapshot)
+      model.enqueueAutomaticRefresh(status: status, executionReceipt: nil)
+      await model.automaticRefreshTask?.value
+    }
+
+    func finishNativeDelivery() async throws {
+      try await wait {
+        self.model.lastSafeDocument?.files.allSatisfy { $0.loadState == nil } == true
+          && self.model.fileDiffTasks.isEmpty && self.model.pendingFileUpdateTasks.isEmpty
+      }
+      await model.pendingProjectionTask?.value
+      await nativeHarness?.session?.state.statisticsTask?.value
+    }
+
+    func identity() throws -> DiffRendererIdentity {
+      DiffRendererIdentity(requestID: try XCTUnwrap(model.presentedRequestID).rawValue,
+        paneID: model.paneContentID.rawValue, documentID: try XCTUnwrap(model.lastSafeDocument).documentID,
+        generation: model.generation)
+    }
+
+    func wait(_ predicate: () -> Bool) async throws {
+      let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+      while !predicate() {
+        guard ContinuousClock.now < deadline else { throw GitChangesDiffError.timeout }
+        try await Task.sleep(for: .milliseconds(5))
+      }
+    }
+
+    func close() {
+      model.cancel()
+      nativeHarness?.session?.state.release()
+      try? FileManager.default.removeItem(at: root)
+    }
+    func git(_ arguments: [String]) throws -> String { try Self.git(root, arguments) }
+
+    @discardableResult
+    static func git(_ root: URL, _ arguments: [String]) throws -> String {
+      let process = Process()
+      let output = Pipe()
+      process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+      process.arguments = ["-C", root.path] + arguments
+      process.standardOutput = output
+      process.standardError = Pipe()
+      try process.run()
+      let data = output.fileHandleForReading.readDataToEndOfFile()
+      process.waitUntilExit()
+      guard process.terminationStatus == 0 else { throw GitChangesDiffError.commandFailed }
+      return String(decoding: data, as: UTF8.self)
+    }
+  }
+}

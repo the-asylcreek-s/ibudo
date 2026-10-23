@@ -269,6 +269,7 @@ struct IbudoApp: App {
         paneLayoutLifecycleRecorder: initializedRuntime.workspaceTabLifecycleRecorder
           as? PaneLayoutLifecycleRecording,
         bonsplitSurfaceRegistry: initializedRuntime.bonsplitWorkspaceTabSurfaceRegistry,
+        sshProfileDisplayName: { initializedRuntime.diffRuntimeCoordinator.sshProfileDisplayName($0) },
         paneContentRenderer: initializedRuntime.terminalRuntimeBootstrap.paneContentRenderer(
           renderFilePreview: initializedRuntime.filePreviewPaneContentRenderer {
             workspaceTabActionContextProjection?.composerProjection(for: $0)

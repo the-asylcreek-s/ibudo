@@ -6,7 +6,6 @@ import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
-import IbudoWebAssets
 import XCTest
 
 @testable import IbudoAppShell
@@ -23,10 +22,7 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     restoreApplicationCoordinatorHook: (@MainActor (SessionPersistenceCoordinator) -> Void)? = nil,
     localFileTreeLoader: LocalFileTreeRuntimeLoader? = nil,
     localFileWatchStarter: LocalFileWatchStarter? = nil,
-    localFilePreviewLoader: FilePreviewRuntimeLoader? = nil,
-    diffAssetCatalog: @escaping @MainActor () throws -> DiffRendererAssetCatalog = {
-      try DiffRendererAssetCatalog(bundle: .main)
-    }
+    localFilePreviewLoader: FilePreviewRuntimeLoader? = nil
   ) throws -> SessionRestoreHarness {
     let database = try StorageTestFixture.migratedDatabase()
     let sessionStore = SessionStore(database: database)
@@ -59,8 +55,7 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
       restoreApplicationCoordinatorHook: restoreApplicationCoordinatorHook,
       localFilePreviewLoader: localFilePreviewLoader,
       localFileTreeLoader: localFileTreeLoader,
-      localFileWatchStarter: localFileWatchStarter,
-      diffAssetCatalog: diffAssetCatalog
+      localFileWatchStarter: localFileWatchStarter
     )
     return SessionRestoreHarness(
       runtime: runtime,

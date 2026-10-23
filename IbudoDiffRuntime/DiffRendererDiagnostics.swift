@@ -181,24 +181,3 @@ public struct DiffRendererDiagnostics: Sendable {
     recorder(event)
   }
 }
-
-public enum DiffRendererEventRejectionDiagnostics {
-  public static func event(
-    rejection: DiffBridgeRejection,
-    identity: DiffRendererIdentity,
-    buildIdentity: String
-  ) -> DiffRendererDiagnosticEvent {
-    DiffRendererDiagnosticEvent(
-      trustedEventID: "diff_renderer_event_rejected",
-      trustedPaneID: identity.paneID,
-      phase: .bridge,
-      durationMilliseconds: 0,
-      protocolVersion: DiffRendererEventProtocolVersion.current.rawValue,
-      trustedBuildIdentity: buildIdentity,
-      trustedRequestID: identity.requestID,
-      trustedDocumentID: identity.documentID,
-      generation: identity.generation,
-      failureCode: "renderer_event_rejected_\(rejection.rawValue)"
-    )
-  }
-}

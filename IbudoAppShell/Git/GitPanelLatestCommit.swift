@@ -4,6 +4,7 @@ import SwiftUI
 
 struct GitPanelLatestCommit: View {
   let commit: GitHistoryEntry
+  let openDiff: (() -> Void)?
   @State private var isPresented = false
   @State private var isFooterHovered = false
   @State private var isCardHovered = false
@@ -11,7 +12,8 @@ struct GitPanelLatestCommit: View {
 
   var body: some View {
     Button {
-      isPresented = true
+      dismiss()
+      openDiff?()
     } label: {
       Text(commit.subject)
         .lineLimit(1)
@@ -22,7 +24,7 @@ struct GitPanelLatestCommit: View {
     .font(AppChromeStyle.bodyFont(size: 10))
     .foregroundStyle(AppChromeStyle.tertiaryText)
     .accessibilityLabel("Last commit: \(commit.subject)")
-    .accessibilityHint("Show commit details")
+    .accessibilityHint("Open commit diff in a Changes pane")
     .accessibilityIdentifier("git-latest-commit")
     .onHover { hovering in
       isFooterHovered = hovering

@@ -105,7 +105,7 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
     }
   }
 
-  func testSharedStatusDiagnosticsPreserveSafeDocumentAcrossFailureAndCancellation()
+  func testSharedStatusDiagnosticsPreserveSafeDocumentAcrossFailureAndHide()
     async throws
   {
     let harness = ChangesPaneRuntimeHarness()
@@ -139,7 +139,7 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
       trigger: .context
     )
     await harness.waitForAcquisitionCount(1)
-    harness.completeNext(with: harness.snapshot(generation: 1, paths: ["One.swift"]))
+    harness.completeNext(with: harness.snapshot(generation: 1, paths: ["One.swift"], includeStageAction: true))
     await harness.waitUntil { model.presentationState == .ready }
     let safeDocument = try XCTUnwrap(model.lastSafeDocument)
 
@@ -178,15 +178,21 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
     XCTAssertEqual(model.lastSafeDocument?.files, safeDocument.files)
     XCTAssertEqual(model.lastSafeDocument?.summary, safeDocument.summary)
     XCTAssertEqual(model.inlineFailure?.diagnosticCode, "git_status_failed")
+    XCTAssertEqual(model.presentationState, .ready)
+    XCTAssertTrue(model.canRefresh)
+    let actionID = try XCTUnwrap(safeDocument.fileRail?.rows.first?.stageActionID)
+    XCTAssertEqual(model.lastSafeDocument?.fileRail?.rows.first?.stageActionID, actionID)
+    XCTAssertEqual(model.fileAction(actionID)?.isEligible, true)
+    XCTAssertNotNil(model.nativeSupport(identity: harness.identity(generation: 1)) { _, _, _ in nil })
     XCTAssertEqual(harness.acquisitionFailureCount, 0)
 
+    let acceptedRequest = model.currentDiffRequest?.requestID
+    let diagnosticsBeforeHide = harness.diagnostics.count
     model.prepareSharedAcquisition()
     model.setSharedVisibility(false)
-    await harness.waitUntil {
-      harness.diagnostics.contains {
-        $0.phase == .sharedStatus && $0.result == .cancelled
-      }
-    }
+    XCTAssertEqual(model.currentDiffRequest?.requestID, acceptedRequest)
+    XCTAssertEqual(harness.diagnostics.count, diagnosticsBeforeHide,
+      "Hiding accepted content must not report cancellation of an acquisition that never started")
     XCTAssertEqual(model.lastSafeDocument?.files, safeDocument.files)
     XCTAssertEqual(model.lastSafeDocument?.summary, safeDocument.summary)
     XCTAssertTrue(
@@ -338,6 +344,7 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
       }
       XCTAssertEqual(model.inlineFailure?.diagnosticCode, "git_status_failed")
       XCTAssertEqual(model.presentationState, .failure)
+      XCTAssertFalse(model.canRefresh)
     }
 
     model.prepareSharedAcquisition()
