@@ -82,7 +82,7 @@ struct GitPanelPullRequests: View {
         )
         .clipShape(Capsule())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(GitPanelButtonStyle())
     .accessibilityValue(selected ? "Selected" : "Not selected")
   }
 
@@ -103,6 +103,15 @@ struct GitPanelPullRequests: View {
         }
         .foregroundStyle(AppChromeStyle.primaryText)
         HStack(spacing: 5) {
+          if let author = row.summary.author {
+            GitAuthorAvatar(
+              name: author.login,
+              source: author.avatarURL.map {
+                .image(host: row.summary.id.repositoryID.host, url: $0)
+              })
+            Text(author.login)
+            Text("·")
+          }
           Text("\(row.baseTitle) ← \(row.headTitle)")
           if let mergeability = row.mergeabilityTitle { Text("· \(mergeability)") }
         }
@@ -119,7 +128,7 @@ struct GitPanelPullRequests: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(GitPanelButtonStyle())
     .accessibilityIdentifier(
       row.accessibilityIdentifier(for: "github.open_pull_request")
     )
@@ -177,7 +186,7 @@ struct GitPanelPullRequestActions: View {
           .symbolEffect(.rotate, isActive: model.isRefreshing)
           .frame(width: 20, height: 20)
       }
-      .buttonStyle(.plain)
+      .buttonStyle(GitPanelButtonStyle())
       .foregroundStyle(AppChromeStyle.secondaryText)
       .disabled(model.syncRequest == nil)
       .help("Refresh pull requests")
@@ -190,7 +199,7 @@ struct GitPanelPullRequestActions: View {
         Image(systemName: "plus")
           .frame(width: 20, height: 20)
       }
-      .buttonStyle(.plain)
+      .buttonStyle(GitPanelButtonStyle())
       .foregroundStyle(AppChromeStyle.secondaryText)
       .disabled(model.createRequest == nil)
       .help(model.createButtonTitle)

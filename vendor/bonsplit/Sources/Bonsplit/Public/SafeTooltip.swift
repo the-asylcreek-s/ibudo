@@ -30,7 +30,7 @@ private struct SafeTooltipViewRepresentable: NSViewRepresentable {
     }
 }
 
-private final class SafeTooltipView: NSView {
+private final class SafeTooltipView: NSView, NSViewToolTipOwner {
     private var tooltipTag: NSView.ToolTipTag?
     private var registeredBounds: NSRect = .zero
     private var registeredText: String?

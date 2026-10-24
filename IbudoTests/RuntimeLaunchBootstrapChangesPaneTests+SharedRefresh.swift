@@ -64,7 +64,11 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
     await harness.waitForMutation()
     harness.completeMutation()
     await harness.waitForAcquisitionCount(2)
-    await harness.waitUntil { harness.fileActionFailureCount == 1 }
+    harness.completeNext(with: harness.snapshot(
+      generation: try XCTUnwrap(harness.acquisitionRequests.last).generation,
+      paths: ["One.swift"], includeStageAction: true))
+    await harness.waitUntil { model.mutationTasks.isEmpty }
+    XCTAssertEqual(harness.fileActionFailureCount, 1)
     XCTAssertEqual(model.inlineFailure?.diagnosticCode, "git_outcome_uncertain")
     XCTAssertTrue(harness.diagnostics.contains { $0.phase == .fileAction && $0.result == .failed })
     XCTAssertFalse(harness.diagnostics.contains { $0.phase == .fileAction && $0.result == .succeeded })
@@ -91,10 +95,12 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
     harness.completeMutation()
     await harness.waitForAcquisitionCount(2)
     let refreshed = harness.snapshot(
-      generation: 2, paths: ["One.swift"], includeUnstageAction: true,
+      generation: try XCTUnwrap(harness.acquisitionRequests.last).generation,
+      paths: ["One.swift"], includeUnstageAction: true,
       stagedState: .staged, lane: .staged)
     harness.completeNext(with: refreshed)
-    await harness.waitUntil { model.generation == 2 && model.presentationState == .ready }
+    await model.nativeActionTail?.value
+    XCTAssertEqual(model.presentationState, .ready)
 
     XCTAssertEqual(harness.mutatedRepoRoots, ["/captured/repo"])
     XCTAssertEqual(harness.refreshedRepoRoots.count, 2)
@@ -213,16 +219,23 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
     await coordinator.stop()
   }
 
-  func testOlderMutationRefreshFailurePreservesNewerPendingAuthority() async throws {
+  func testMutationRefreshFailurePreservesQueuedFileIntents() async throws {
     for failurePhase in ChangesPaneMutationRefreshFailurePhase.allCases {
       let harness = ChangesPaneRuntimeHarness()
+      var releaseRefresh: CheckedContinuation<Void, Never>?
+      var refreshSubmitted = false
       let model = harness.makeModel(
         repoRoot: "/captured/repo",
         selectedFile: "One.swift",
-        sharedRefresh: true
+        sharedRefresh: true,
+        submitSharedRefresh: { _, _ in
+          await withCheckedContinuation { releaseRefresh = $0; refreshSubmitted = true }
+        }
       )
       defer {
         model.cancel()
+        releaseRefresh?.resume()
+        releaseRefresh = nil
         harness.cancelAll()
       }
 
@@ -258,11 +271,12 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
       XCTAssertEqual(actionIDs.count, 2)
       XCTAssertTrue(model.invokeFileAction(actionIDs[0]))
       XCTAssertTrue(model.invokeFileAction(actionIDs[1]))
-      await harness.waitForMutationCount(2)
-
+      await harness.waitForMutationCount(1)
+      XCTAssertEqual(harness.mutationOperationIDs.count, 1, "The second intent must wait for the first refresh")
+      XCTAssertEqual(model.pendingFileOperations.count, 2)
       harness.completeMutation(at: 0)
-      await harness.waitUntil { model.pendingFileOperations.count == 1 }
-      model.prepareSharedAcquisition()
+      await harness.waitUntil { refreshSubmitted }
+      model.prepareSharedAcquisition(trigger: .mutation)
       let refreshDemand = try XCTUnwrap(model.sharedRefreshDemand)
       guard case .changesPane(let refreshReceipt) = refreshDemand.source else {
         return XCTFail("Expected Changes receipt.")
@@ -315,8 +329,8 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
         session.failNextRender()
         harness.completeNext(
           with: harness.snapshot(
-            generation: 2,
-            paths: ["One.swift", "Two.swift"]
+            generation: try XCTUnwrap(harness.acquisitionRequests.last).generation,
+            paths: ["One.swift", "Two.swift", "Three.swift"]
           )
         )
       case .unavailableRepository:
@@ -356,8 +370,14 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
       } else {
         await harness.waitUntil { model.inlineFailure != nil }
       }
-      XCTAssertEqual(model.pendingFileOperations.count, 1, failurePhase.rawValue)
-      XCTAssertEqual(model.presentationState, .pending, failurePhase.rawValue)
+      XCTAssertEqual(model.pendingFileOperations.count, 2, failurePhase.rawValue)
+      XCTAssertTrue(model.pendingFileOperations.values.contains {
+        $0.paths.contains(RepositoryRelativePath(rawValue: "Two.swift")!)
+      }, "An older refresh failure must preserve the queued file intent")
+      XCTAssertEqual(harness.mutationOperationIDs.count, 1, "A queued write cannot run before refresh completes")
+      XCTAssertEqual(
+        model.presentationState, failurePhase == .unavailableRepository ? .failure : .pending,
+        failurePhase.rawValue)
       model.cancel()
       harness.cancelAll()
     }
@@ -401,7 +421,7 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
       )
       await harness.waitUntil { model.presentationState == .ready }
 
-      model.prepareSharedAcquisition()
+      model.prepareSharedAcquisition(trigger: .mutation)
       let mutationDemand = try XCTUnwrap(model.sharedRefreshDemand)
       guard case .changesPane(let mutationReceipt) = mutationDemand.source else {
         return XCTFail("Expected Changes receipt.")
@@ -457,7 +477,9 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
         let session = try XCTUnwrap(harness.sessionFactory.sessions.first)
         session.failNextRender()
         harness.completeNext(
-          with: harness.snapshot(generation: 2, paths: ["One.swift"])
+          with: harness.snapshot(
+            generation: try XCTUnwrap(harness.acquisitionRequests.last).generation,
+            paths: ["One.swift", "Two.swift"])
         )
       case .unavailableRepository:
         model.acceptSharedRefresh(
@@ -493,6 +515,14 @@ private enum ChangesPaneMutationRefreshFailurePhase: String, CaseIterable {
 
 @MainActor
 final class ChangesPaneSharedRefreshRuntimeProbe: ChangesPaneSharedRefreshRuntime {
+  private(set) var requests: [GitRepositoryRefreshTrigger] = []
+  var onReconcileDemands: @MainActor () -> Void = {}
+  var preparedRequests: Set<GitChangesPaneRefreshReceipt> = []
+  var beforePreparation: @MainActor () -> Void = {}
+  var afterPreparation: @MainActor () async -> Void = {}
+  var requestedRefresh: (@MainActor () -> Task<Void, Never>)?
+
+  func reconcileSharedChangesDemands() { onReconcileDemands() }
   private let prepareForMutationAction: @MainActor () -> Void
 
   init(prepareForMutation: @escaping @MainActor () -> Void) {
@@ -502,13 +532,20 @@ final class ChangesPaneSharedRefreshRuntimeProbe: ChangesPaneSharedRefreshRuntim
   func requestSharedRefresh(
     for paneID: PaneContentID,
     trigger: GitRepositoryRefreshTrigger
-  ) {}
+  ) -> Task<Void, Never>? {
+    requests.append(trigger)
+    return requestedRefresh?()
+  }
 
   func prepareForSharedMutation(
     repositoryID: GitRepositoryID,
     effect: GitRepositoryRefreshEffect
-  ) async {
+  ) async -> Set<GitChangesPaneRefreshReceipt> {
     prepareForMutationAction()
+    beforePreparation()
+    let requests = preparedRequests
+    await afterPreparation()
+    return requests
   }
 
   func publishSharedRefresh(

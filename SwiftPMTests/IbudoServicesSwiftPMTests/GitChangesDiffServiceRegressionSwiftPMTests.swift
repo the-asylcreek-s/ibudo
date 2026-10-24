@@ -429,6 +429,35 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
     }
   }
 
+  @Test
+  func changesPaneLoadsLiteralPathsInBothLanes() async throws {
+    let repo = try RegressionGitRepository()
+    defer { try? repo.remove() }
+    let paths = ["[draft].txt", "*.txt", ":(exclude)notes.txt"]
+    for path in paths { try repo.write(path, Data("original\n".utf8)) }
+    try repo.git(["add", "."])
+    try repo.git(["commit", "-m", "Literal path fixture"])
+    for path in paths { try repo.write(path, Data("staged \(path)\n".utf8)) }
+    try repo.git(["add", "."])
+    for path in paths { try repo.write(path, Data("working \(path)\n".utf8)) }
+    let status = GitWorkingTreeSnapshot(changedFiles: paths.map {
+      GitChangedFile(path: $0, status: .modified, stagedState: .modified,
+        unstagedState: .modified, bucket: .partiallyStaged)
+    })
+    for mode in [GitChangesDiffSourceMode.staged, .workingTree] {
+      let acquisition = request(repo: repo, mode: mode, status: status)
+      for path in paths {
+        let relative = try #require(RepositoryRelativePath(rawValue: path))
+        let native = try await service.acquireFile(acquisition, path: relative)
+        let sidebar = try await service.acquireSidebarFile(acquisition, path: relative)
+        let contents = try #require(native.hunks).flatMap(\.lines).map(\.content)
+        #expect(contents.contains("\(mode == .staged ? "staged" : "working") \(path)"))
+        #expect(contents == sidebar.hunks?.flatMap(\.lines).map(\.content))
+        #expect(native.stats == sidebar.stats)
+      }
+    }
+  }
+
   private var service: GitChangesDiffService {
     GitChangesDiffService(renderPolicy: Self.policy)
   }

@@ -148,9 +148,8 @@ private struct GitPanelVisibleSectionView: View {
       .frame(height: 28)
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(GitPanelButtonStyle())
     .padding(.top, row.addsTopSpacing ? 10 : 0)
-    .pointingHandCursor()
   }
 }
 
@@ -177,8 +176,7 @@ private struct GitPanelVisibleFolderView: View {
         }
         .contentShape(Rectangle())
       }
-      .buttonStyle(.plain)
-      .pointingHandCursor()
+      .buttonStyle(GitPanelButtonStyle())
 
       Spacer(minLength: 0)
 
@@ -229,10 +227,9 @@ private struct GitPanelVisibleFileView: View {
         .font(AppChromeStyle.bodyFont(size: 11))
         .contentShape(Rectangle())
       }
-      .buttonStyle(.plain)
+      .buttonStyle(GitPanelButtonStyle())
       .background(selectedPath == row.row.path ? AppChromeStyle.selectedTabFill : Color.clear)
       .disabled(row.openRequest == nil)
-      .pointingHandCursor()
 
       if row.checkboxState == .unavailable {
         if row.row.statusTitle == "Conflict" {
@@ -273,14 +270,22 @@ private struct GitPanelVisibleFileView: View {
 struct GitPanelCheckbox: View {
   let title: String
   let state: GitPanelCheckboxState
-  let request: ActionRequest?
-  let dispatch: (ActionRequest) -> ActionDispatchResult
+  let action: (() -> Void)?
+
+  init(title: String, state: GitPanelCheckboxState, action: (() -> Void)?) {
+    self.title = title
+    self.state = state
+    self.action = action
+  }
+
+  init(title: String, state: GitPanelCheckboxState, request: ActionRequest?,
+    dispatch: @escaping (ActionRequest) -> ActionDispatchResult) {
+    self.init(title: title, state: state, action: request.map { request in { _ = dispatch(request) } })
+  }
 
   var body: some View {
     Button {
-      if let request {
-        _ = dispatch(request)
-      }
+      action?()
     } label: {
       ZStack {
         RoundedRectangle(cornerRadius: 2)
@@ -299,10 +304,9 @@ struct GitPanelCheckbox: View {
       .frame(width: 22, height: 22)
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
-    .disabled(request == nil)
+    .buttonStyle(GitPanelButtonStyle())
+    .disabled(action == nil)
     .accessibilityLabel(state == .checked ? "Unstage \(title)" : "Stage \(title)")
-    .pointingHandCursor()
   }
 }
 

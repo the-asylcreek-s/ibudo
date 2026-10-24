@@ -26,12 +26,23 @@ extension GitFocusedRepoRuntimeStore {
         guard let self else { return "The repository context is unavailable." }
         return self.performSidebarFileAction(context, path: path, action: action)
       })
+    provider.conflictFile = { [weak self] context, path in
+      guard let self else { throw CancellationError() }
+      return try await self.loadSidebarConflict(context, path: path)
+    }
+    provider.conflictAction = { [weak self] context, snapshot, action in
+      guard let self else { throw CancellationError() }
+      return try await self.performSidebarConflict(context, snapshot: snapshot, action: action)
+    }
+    provider.reconcileConflictHistory = { [weak self] context in
+      self?.reconcileConflictHistory(context)
+    }
     provider.diagnose = { [weak self] context, event in
       self?.recordSidebarDiagnostic(context, event)
     }
-    provider.applyHunk = { [weak self] context, file, hunk in
+    provider.applyHunk = { [weak self] context, file, hunk, line in
       guard let self else { return "The repository context is unavailable." }
-      return self.applySidebarHunk(context, file: file, hunk: hunk)
+      return self.applySidebarHunk(context, file: file, hunk: hunk, anchorLine: line)
     }
     provider.revert = { [weak self] context, files in
       guard let self else { return "The repository context is unavailable." }

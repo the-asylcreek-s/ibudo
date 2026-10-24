@@ -90,6 +90,13 @@ public final class GitChangesDiffService: @unchecked Sendable {
   {
     try validate(request.repositoryID)
     let statsByPath = try await acquireMetadataStats(request)
+    return try projectMetadata(request, statsByPath: statsByPath)
+  }
+
+  /// Projects an accepted status without reading Git; counts and file contents can arrive separately.
+  public func projectMetadata(_ request: GitChangesDiffRequest, statsByPath: [String: DiffStats] = [:]) throws
+    -> GitChangesDiffSnapshot
+  {
     let files = request.workingTree.changedFiles.compactMap { status in
       metadataFile(
         status: status,
@@ -244,7 +251,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
 
     let lane: DiffLaneIdentity = request.sourceMode == .staged ? .staged : .unstaged
     let stagedBase = lane == .staged ? try await resolveStagedBase(request) : nil
-    let paths = [status.oldPath, status.path].compactMap { $0 }
+    let paths = [status.oldPath, status.path].compactMap { $0 }.map { ":(literal)" + $0 }
     let files = try await acquireLane(
       lane,
       stagedBase: stagedBase,

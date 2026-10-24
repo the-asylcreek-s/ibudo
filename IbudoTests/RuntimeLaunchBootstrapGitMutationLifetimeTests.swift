@@ -104,10 +104,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
             localCWD: repository.root, cwdSource: .shellReported, repositoryID: repository, repoRoot: repository.root,
             resolvedAt: Date(), requestID: GitRequestID("context-request"), contextGeneration: 1)
           let file = try XCTUnwrap(GitUnifiedPatchParser().parse(Data(
-            "diff --git a/private-file.swift b/private-file.swift\n--- a/private-file.swift\n+++ b/private-file.swift\n@@ -4 +4 @@\n-private-before\n+private-after\n".utf8),
+            "diff --git a/private-file.swift b/private-file.swift\n--- a/private-file.swift\n+++ b/private-file.swift\n@@ -4,3 +4,3 @@\n-private-before\n+private-after\n context\n-private-tail\n+private-tail-after\n".utf8),
             lane: lane, generation: 0, renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0)).files.first)
           let mutation = GitFocusedRepoMutation.hunk(GitFocusedRepoHunkMutation(context: context,
-            file: file, hunk: try XCTUnwrap(file.hunks?.first), operationID: GitOperationID("hunk-operation"),
+            file: file, hunk: try XCTUnwrap(file.hunks?.first), anchorLine: file.hunks?.first?.lines.first,
+            operationID: GitOperationID("hunk-operation"),
             requestID: GitRequestID("hunk-request")))
           let isStage = lane == .unstaged
           let action = isStage ? "git.stage_hunk" : "git.unstage_hunk"
@@ -132,6 +133,15 @@ extension RuntimeLaunchBootstrapGitContextTests {
           XCTAssertEqual(event.actionID, mutation.actionID)
           XCTAssertEqual(event.metadata["operation_id"], .string("hunk-operation"))
           XCTAssertEqual(event.metadata["request_id"], .string("hunk-request"))
+          XCTAssertEqual(event.metadata["diff.surface"], .string("git_panel"))
+          XCTAssertEqual(event.metadata["hunk.scope"], .string("change_block"))
+          XCTAssertEqual(event.metadata["hunk.old.start"], .number(4))
+          XCTAssertEqual(event.metadata["hunk.old.count"], .number(1))
+          XCTAssertEqual(event.metadata["hunk.new.start"], .number(4))
+          XCTAssertEqual(event.metadata["hunk.new.count"], .number(1))
+          XCTAssertEqual(event.metadata["git_hunk.old.count"], .number(3))
+          XCTAssertEqual(event.metadata["hunk.additions"], .number(1))
+          XCTAssertEqual(event.metadata["hunk.deletions"], .number(1))
           XCTAssertEqual(event.status, outcome == "success" ? .succeeded : .failed)
           XCTAssertEqual(event.attentionState, outcome == "success" ? .none : .unread)
           if outcome == "success" {
@@ -148,6 +158,14 @@ extension RuntimeLaunchBootstrapGitContextTests {
           XCTAssertTrue(trace.contains("hunk-request"))
           XCTAssertTrue(trace.contains("hunk.old.start"))
           XCTAssertTrue(trace.contains("hunk.new.count"))
+          for line in lines.withLock({ $0 }) where line.contains("\"hunk.scope\"") {
+            let record = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+            let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
+            XCTAssertEqual(attributes["hunk.old.count"] as? Int, 1)
+            XCTAssertEqual(attributes["hunk.new.count"] as? Int, 1)
+            XCTAssertEqual(attributes["git_hunk.old.count"] as? Int, 3)
+            XCTAssertEqual(attributes["hunk.additions"] as? Int, 1)
+          }
           XCTAssertFalse(trace.contains("private-before"))
           XCTAssertFalse(trace.contains("private-after"))
           XCTAssertFalse(String(describing: activity).contains("private-error"))
@@ -214,7 +232,8 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
     let changed = snapshot(repoRoot: canonicalPath(repo), files: [
-      GitChangedFile(path: "sample.txt", status: .modified, unstagedState: .modified, bucket: .unstaged)
+      GitChangedFile(path: "sample.txt", status: .modified, unstagedState: .modified, bucket: .unstaged),
+      GitChangedFile(path: "sibling.txt", status: .modified, unstagedState: .modified, bucket: .unstaged)
     ])
     let refresher = RecordingGitRefreshService(snapshots: [changed])
     let runtime = try makeRuntime(defaultTerminalCWD: repo.path, gitRepositoryRefresh: { await refresher.refresh($0) })
@@ -230,7 +249,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
       return XCTFail("Hunk should prepare the captured selection")
     }
     XCTAssertEqual(mutation.actionID, "git.stage_hunk")
-    XCTAssertTrue(model.isBulkOperationPending)
+    XCTAssertFalse(model.isBulkOperationPending)
+    guard case .started(let sibling) = coordinator.prepareFile(context: context, path: "sibling.txt", operation: .stage) else {
+      return XCTFail("An unrelated file must remain stageable during hunk staging")
+    }
+    coordinator.finish(sibling)
     guard case .refused = coordinator.prepareHunk(context: context, file: file, hunk: hunk),
       case .refused = coordinator.prepareBulk(context: context, operation: .stage) else {
       return XCTFail("Mutations must not overlap a pending hunk")
@@ -243,7 +266,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     coordinator.finish(retry)
     let provider = runtime.gitFocusedRepoRuntimeStore.sidebarDiffProvider
     model.markUnavailable(.noTerminalContext, workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID)
-    XCTAssertNotNil(provider.applyHunk?(context, file, hunk))
+    XCTAssertNotNil(provider.applyHunk?(context, file, hunk, nil))
   }
 
   func testRevertCapturedSelectionRefusesRetargetAndBusyState() async throws {
@@ -622,9 +645,9 @@ extension RuntimeLaunchBootstrapGitContextTests {
         transition.rawValue
       )
       XCTAssertTrue(completedRequest.hasChangesReceipt, transition.rawValue)
-      XCTAssertGreaterThan(
-        completedRequest.latestChangesGeneration ?? 0,
-        initialChangesGeneration ?? 0,
+      XCTAssertGreaterThanOrEqual(
+        try XCTUnwrap(completedRequest.latestChangesGeneration),
+        try XCTUnwrap(initialChangesGeneration),
         transition.rawValue
       )
       let emittedSignalCount = await harness.emittedSignalCount()

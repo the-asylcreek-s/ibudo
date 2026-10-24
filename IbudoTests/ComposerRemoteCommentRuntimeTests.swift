@@ -198,6 +198,47 @@ final class ComposerRemoteCommentRuntimeTests: XCTestCase {
     }
   }
 
+  func testNativePreviewUsesRecoveredRemoteSourceWithoutChangingCapturedRepository() throws {
+    let authority = Authority()
+    authority.target = target(pane: "replacement-ssh")
+    let repository = GitRepositoryID(root: "/project", endpoint: .ssh(.testProfile(address: "remote")))
+    let context = ChangesPaneContext(repoRoot: repository.root, repositoryID: repository,
+      sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab",
+      sourcePaneContentID: "original-ssh", selectedFile: "file.swift")
+    let model = ChangesPaneRuntimeModel(paneContentID: "changes", capturedContext: context,
+      handle: DiffRendererRuntimeHandle(paneID: "changes", sessionFactory: ChangesPaneRuntimeSessionFactory()),
+      dependencies: ChangesPaneRuntimeDependencies(commentTarget: { authority.target },
+        commentSourceIsCurrent: { authority.current }, refreshStatus: { _, _ in throw TestError.unused },
+        acquireDiff: { _ in throw TestError.unused }, mutateFile: { _, _, _ in throw TestError.unused }))
+    defer { model.cancel() }
+    model.presentationState = .ready
+    model.generation = 1
+    model.requestID = .init("request")
+    model.presentedRequestID = .init("request")
+    model.lastSafeDocument = document()
+    model.baseSnapshot = GitChangesDiffSnapshot(repoRoot: repository.root, repositoryID: repository,
+      sourceMode: .workingTree, requestID: .init("request"), statusIdentity: .init("request"),
+      classification: .complete, document: document(), fileActionsByID: [:])
+    let identity = DiffRendererIdentity(requestID: "request", paneID: "changes", documentID: "doc", generation: 1)
+    var previews: [(ChangesPaneContext, PaneContentID, String)] = []
+    let support = try XCTUnwrap(model.nativeSupport(identity: identity) { captured, source, path in
+      previews.append((captured, source, path))
+      return nil
+    })
+    XCTAssertNil(support.provider.performFileAction(support.context, "file.swift", .openPreview))
+    XCTAssertEqual(previews.count, 1)
+    XCTAssertEqual(previews.first?.0, context)
+    XCTAssertEqual(previews.first?.1, "replacement-ssh")
+    XCTAssertEqual(previews.first?.2, "/project/file.swift")
+    XCTAssertEqual(model.context.sourcePaneContentID, "original-ssh")
+    authority.current = false
+    XCTAssertNotNil(support.provider.performFileAction(support.context, "file.swift", .openPreview))
+    authority.current = true
+    authority.target = nil
+    XCTAssertNotNil(support.provider.performFileAction(support.context, "file.swift", .openPreview))
+    XCTAssertEqual(previews.count, 1)
+  }
+
   private func waitUntil(_ condition: () -> Bool) async throws {
     for _ in 0..<200 {
       if condition() { return }

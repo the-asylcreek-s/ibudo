@@ -2,7 +2,6 @@ import Foundation
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoStorage
-import IbudoWebAssets
 import XCTest
 
 @testable import IbudoAppShell
@@ -43,8 +42,7 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     let rows = try Self.multiWorkspaceRowsWithPaneC(payload, paneC: paneID)
     let harness = try Self.harness(
       restoreOnStartup: .lastSession,
-      savedRows: rows,
-      diffAssetCatalog: { try DiffRendererAssetCatalog(bundle: Bundle(for: Self.self)) })
+      savedRows: rows)
     let restoredPane = try XCTUnwrap(
       harness.runtime.workspaceStore.workspace(containingPaneContentID: paneID)?.tabStore.tabs
         .flatMap(\.paneContents).first { $0.id == paneID })

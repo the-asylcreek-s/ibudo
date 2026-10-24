@@ -6,6 +6,9 @@ public enum GitRemoteMethod: String, Codable, Sendable {
   case read = "git.read"
   case stat = "git.stat"
   case markerStat = "git.markerStat"
+  case conflictRead = "git.conflictRead"
+  case replace = "git.replace"
+  case conflictStage = "git.conflictStage"
 }
 
 public struct GitRemoteRepositoryBinding: Codable, Sendable, Equatable {

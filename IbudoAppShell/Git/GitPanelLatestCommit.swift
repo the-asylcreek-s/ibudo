@@ -4,6 +4,7 @@ import SwiftUI
 
 struct GitPanelLatestCommit: View {
   let commit: GitHistoryEntry
+  let openDiff: (() -> Void)?
   @State private var isPresented = false
   @State private var isFooterHovered = false
   @State private var isCardHovered = false
@@ -11,18 +12,19 @@ struct GitPanelLatestCommit: View {
 
   var body: some View {
     Button {
-      isPresented = true
+      dismiss()
+      openDiff?()
     } label: {
       Text(commit.subject)
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(GitPanelButtonStyle())
     .font(AppChromeStyle.bodyFont(size: 10))
     .foregroundStyle(AppChromeStyle.tertiaryText)
     .accessibilityLabel("Last commit: \(commit.subject)")
-    .accessibilityHint("Show commit details")
+    .accessibilityHint("Open commit diff in a Changes pane")
     .accessibilityIdentifier("git-latest-commit")
     .onHover { hovering in
       isFooterHovered = hovering
@@ -66,11 +68,7 @@ private struct GitLatestCommitCard: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 8) {
-        Text(initials)
-          .font(AppChromeStyle.labelFont(size: 10, weight: .semibold))
-          .frame(width: 24, height: 24)
-          .background(AppChromeStyle.selectedTabFill, in: Circle())
-          .accessibilityHidden(true)
+        GitAuthorAvatar(name: commit.authorName, source: .commit(commit.hash, email: commit.authorEmail), size: 24)
         Text(commit.authorName)
           .fontWeight(.semibold)
           .lineLimit(1)
@@ -109,7 +107,7 @@ private struct GitLatestCommitCard: View {
           Image(systemName: copiedHash ? "checkmark" : "doc.on.doc")
             .frame(width: 20, height: 20)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GitPanelButtonStyle())
         .help(copiedHash ? "Copied commit hash" : "Copy commit hash")
         .accessibilityLabel(copiedHash ? "Copied commit hash" : "Copy commit hash")
         .accessibilityIdentifier("git-latest-commit-copy-hash")
@@ -132,8 +130,4 @@ private struct GitLatestCommitCard: View {
     .textSelection(.enabled)
   }
 
-  private var initials: String {
-    String(commit.authorName.split(whereSeparator: \.isWhitespace).prefix(2).compactMap(\.first))
-      .uppercased()
-  }
 }

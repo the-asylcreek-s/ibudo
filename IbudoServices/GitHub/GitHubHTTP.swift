@@ -27,11 +27,13 @@ public struct GitHubHTTPRequest: Sendable {
   public let timeout: TimeInterval
   public let responseLimit: Int
   public let correlationID: UUID
+  public let avatarURL: URL?
 
   public init(
     host: String, path: String, method: GitHubHTTPMethod = .get,
     semantics: GitHubHTTPSemantics = .read, body: Data? = nil,
-    timeout: TimeInterval = 15, responseLimit: Int = 1_048_576, correlationID: UUID = UUID()
+    timeout: TimeInterval = 15, responseLimit: Int = 1_048_576, correlationID: UUID = UUID(),
+    avatarURL: URL? = nil
   ) {
     self.host = host.lowercased()
     self.path = path
@@ -40,6 +42,7 @@ public struct GitHubHTTPRequest: Sendable {
     self.body = body
     self.timeout = timeout
     self.responseLimit = responseLimit
+    self.avatarURL = avatarURL
     self.correlationID = correlationID
   }
 
@@ -52,6 +55,12 @@ public struct GitHubHTTPRequest: Sendable {
       !path.contains("://"), timeout > 0, timeout <= 120,
       responseLimit > 0, responseLimit <= 8_388_608, (body?.count ?? 0) <= 1_048_576
     else { throw GitHubHTTPFailure.invalidRequest }
+    if let avatarURL {
+      guard method == .get, semantics == .read, body == nil,
+        GitHubAvatarURL.isAllowed(avatarURL, host: host)
+      else { throw GitHubHTTPFailure.invalidRequest }
+      return avatarURL
+    }
     let apiHost: String
     let prefix: String
     if host == "github.com" {

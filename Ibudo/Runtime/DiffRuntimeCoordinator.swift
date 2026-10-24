@@ -137,6 +137,9 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
   private let sessionPersistenceCoordinator: SessionPersistenceCoordinator?
   private let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry?
   private var models: [PaneContentID: DiffRuntimePaneModel] = [:]
+  weak var nativeConflictStore: GitFocusedRepoRuntimeStore?
+  var sshProfileDisplayName: (UUID) -> String? = { _ in nil }
+  var openNativeFilePreview: (@MainActor (PaneContentID, ChangesPaneContext, PaneContentID, String) -> String?)?
   private var changesModels: [PaneContentID: ChangesPaneRuntimeModel] = [:]
   private var visibleChangesPaneIDs: Set<PaneContentID> = []
   private var pendingChangesFileActivations: [PaneContentID: [String]] = [:]
@@ -304,7 +307,28 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
   func changesContext(for paneID: PaneContentID) -> ChangesPaneContext? {
     changesModels[paneID]?.context
   }
+  func nativeChangesConnection(paneID: String) -> (label: String, tooltip: String)? {
+    guard let context = changesModels[PaneContentID(paneID)]?.context,
+      let label = BonsplitWorkspaceTabSurface.changesConnectionLabel(for: context, profileDisplayName: sshProfileDisplayName)
+    else { return nil }
+    return (label, label + "\n" + context.repositoryID.root)
+  }
+
+  func nativeChangesSupport(identity: DiffRendererIdentity) -> NativeChangesPaneSupport? {
+    changesModels[PaneContentID(identity.paneID)]?.nativeSupport(identity: identity,
+      connectionLabel: nativeChangesConnection(paneID: identity.paneID)?.label, conflictStore: nativeConflictStore) { [weak self] context, sourcePaneID, path in
+      guard let open = self?.openNativeFilePreview else { return "File preview is unavailable." }
+      return open(PaneContentID(identity.paneID), context, sourcePaneID, path)
+    }
+  }
+
   func refreshChangesPane(for paneID: PaneContentID) { changesModels[paneID]?.refresh() }
+
+  func resumeChangesAfterExecutionStartup(for sourcePaneID: PaneContentID) {
+    for model in changesModels.values where model.context.sourcePaneContentID == sourcePaneID {
+      model.resumeAfterExecutionStartup()
+    }
+  }
 
   func registerCapturedUserReadIntent(
     _ intent: CapturedChangesUserReadIntent,
@@ -514,13 +538,19 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     await reconcileSharedDemands(demands, catchUp)
   }
 
+  func reconcileSharedChangesDemands() {
+    Task { @MainActor [weak self] in
+      await self?.reconcileChangesDemands(catchUp: false)
+    }
+  }
+
   func requestSharedRefresh(
     for paneID: PaneContentID,
     trigger: GitRepositoryRefreshTrigger
-  ) {
-    guard let model = changesModels[paneID], model.isVisible else { return }
-    model.prepareSharedAcquisition()
-    Task { @MainActor [weak self] in
+  ) -> Task<Void, Never>? {
+    guard let model = changesModels[paneID], model.isVisible else { return nil }
+    model.prepareSharedAcquisition(trigger: trigger)
+    return Task { @MainActor [weak self] in
       guard let self else { return }
       await reconcileChangesDemands(catchUp: false)
       guard let demand = model.sharedRefreshDemand,
@@ -540,13 +570,16 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
   func prepareForSharedMutation(
     repositoryID: GitRepositoryID,
     effect: GitRepositoryRefreshEffect
-  ) async {
-    guard effect.repositorySlices.contains(.workingTree) else { return }
+  ) async -> Set<GitChangesPaneRefreshReceipt> {
+    guard effect.repositorySlices.contains(.workingTree) else { return [] }
+    var preparedRequests: Set<GitChangesPaneRefreshReceipt> = []
     for model in changesModels.values
     where model.isVisible && model.sharedRefreshDemand?.repositoryID == repositoryID {
-      model.prepareSharedAcquisition()
+      model.prepareSharedAcquisition(trigger: .mutation)
+      if case .changesPane(let receipt) = model.sharedRefreshDemand?.source { preparedRequests.insert(receipt) }
     }
     await reconcileChangesDemands(catchUp: false)
+    return preparedRequests
   }
 
   func publishSharedRefresh(

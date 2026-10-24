@@ -120,6 +120,33 @@ public final class WorkspaceTabStore {
     return .created(tab.id)
   }
 
+  /// A nil destination appends. Resolve the destination by identity before changing the array.
+  @discardableResult
+  public func reorderTab(
+    _ id: WorkspaceTabID,
+    before destinationID: WorkspaceTabID?,
+    now: Date = Date()
+  ) -> WorkspaceTabReorderResult {
+    guard let sourceIndex = tabs.firstIndex(where: { $0.id == id }) else {
+      return .notFound(id)
+    }
+    if let destinationID, !tabs.contains(where: { $0.id == destinationID }) {
+      return .notFound(destinationID)
+    }
+    guard id != destinationID else { return .unchanged }
+    var reordered = tabs
+    let tab = reordered.remove(at: sourceIndex)
+    let destinationIndex =
+      destinationID.flatMap { target in
+        reordered.firstIndex(where: { $0.id == target })
+      } ?? reordered.count
+    guard sourceIndex != destinationIndex else { return .unchanged }
+    reordered.insert(tab, at: destinationIndex)
+    tabs = reordered
+    reindexTabs(updatedAt: now)
+    return .reordered(id)
+  }
+
   @discardableResult
   public func selectTab(_ id: WorkspaceTabID) -> WorkspaceTabSelectResult {
     guard tabs.contains(where: { $0.id == id }) else {

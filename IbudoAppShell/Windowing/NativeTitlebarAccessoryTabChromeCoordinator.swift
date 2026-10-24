@@ -21,6 +21,7 @@ private struct AppManagedTitlebarAccessoryRenderConfiguration {
       ActionDispatchConfirmation
     ) -> ActionDispatchResult
   let dispatchWorkspaceTabAction: @MainActor (ActionRequest) -> ActionDispatchResult
+  let onDragCancelled: @MainActor (WorkspaceID, WorkspaceTabDragCancellation) -> Void
 }
 
 @MainActor
@@ -53,7 +54,8 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
         ActionRequest,
         ActionDispatchConfirmation
       ) -> ActionDispatchResult,
-    dispatchWorkspaceTabAction: @escaping @MainActor (ActionRequest) -> ActionDispatchResult
+    dispatchWorkspaceTabAction: @escaping @MainActor (ActionRequest) -> ActionDispatchResult,
+    onDragCancelled: @escaping @MainActor (WorkspaceID, WorkspaceTabDragCancellation) -> Void = { _, _ in }
   ) {
     guard !isInvalidated else { return }
     guard let window else {
@@ -65,7 +67,8 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
       workspaceSwitcherModel: workspaceSwitcherModel,
       workspaceTabStripModel: workspaceTabStripModel,
       dispatchWorkspaceAction: dispatchWorkspaceAction,
-      dispatchWorkspaceTabAction: dispatchWorkspaceTabAction
+      dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
+      onDragCancelled: onDragCancelled
     )
 
     window.title = title
@@ -104,7 +107,8 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
       workspaceSwitcherModel: renderConfiguration.workspaceSwitcherModel(),
       workspaceTabStripModel: renderConfiguration.workspaceTabStripModel(),
       dispatchWorkspaceAction: renderConfiguration.dispatchWorkspaceAction,
-      dispatchWorkspaceTabAction: renderConfiguration.dispatchWorkspaceTabAction
+      dispatchWorkspaceTabAction: renderConfiguration.dispatchWorkspaceTabAction,
+      onDragCancelled: renderConfiguration.onDragCancelled
     )
 
     if let hostingView {

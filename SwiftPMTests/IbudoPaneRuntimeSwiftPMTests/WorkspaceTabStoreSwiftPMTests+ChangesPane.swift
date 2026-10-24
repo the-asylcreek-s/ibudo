@@ -37,7 +37,7 @@ extension WorkspaceTabStoreSwiftPMTests {
     #expect(pane.sshTerminalContext == nil)
     #expect(pane.filePreviewContext == nil)
     #expect(pane.browserContext == nil)
-    #expect(pane.effectiveTitle == "Changes project")
+    #expect(pane.effectiveTitle == "project")
     #expect(tab.focusState.selectedPaneContentID == paneID)
     #expect(tab.focusState.lastFocusedTerminalLikePaneContentID == terminalPaneID)
     #expect(PaneKind.changes.isTerminalLike == false)

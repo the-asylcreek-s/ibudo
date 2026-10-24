@@ -15,6 +15,7 @@ final class GitFocusedRepoRuntimeStore {
   @ObservationIgnored var openSidebarFilePreview: (@MainActor (GitFocusedRepoContext, String) -> String?)?
   @ObservationIgnored var sidebarCommentOwner: ((GitFocusedRepoContext) -> ChangesPaneCommentOwner?)?
   @ObservationIgnored var executionRuntime: GitRepositoryExecutionRuntime?
+  var conflictSession = GitConflictSessionState()
   var models: [WorkspaceTabID: GitFocusedRepoRuntimeModel] = [:]
   var remoteSyncProjections: [GitRepositoryID: GitRemoteSyncProjection] = [:]
   var stashMutationOwnership = GitStashMutationOwnership()
@@ -204,6 +205,17 @@ final class GitFocusedRepoRuntimeStore {
       repositoryID: resolved.repositoryID,
       source: .sidebar(receipt)
     )
+  }
+
+  func setCoordinatedRefreshActivity(
+    _ isActive: Bool, consumerReceipts: Set<GitRefreshConsumerReceipt>,
+    slices: Set<GitRepositoryRefreshSlice>
+  ) {
+    for receipt in consumerReceipts {
+      guard case .sidebar(let sidebar) = receipt else { continue }
+      models[sidebar.workspaceTabID]?.setCoordinatedRefreshActivity(
+        isActive, receipt: sidebar, slices: slices)
+    }
   }
 
   func publishCoordinatedRefresh(

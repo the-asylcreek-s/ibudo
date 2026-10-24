@@ -88,6 +88,7 @@ public struct GitPanelTransientState: Sendable, Equatable {
   public let historyRefreshPhase: GitPanelRefreshPhase
   public let stashRefreshPhase: GitPanelRefreshPhase
   public let branchRefreshPhase: GitPanelRefreshPhase
+  public let latestCommitTargetID: String?
   public let historyTargetIDs: [String]
   public let stashTargetIDs: [String]
   public let stashCreateTargetAvailability: [GitStashCreateTarget: GitStashCreateTargetAvailability]
@@ -119,6 +120,7 @@ public struct GitPanelTransientState: Sendable, Equatable {
     historyRefreshPhase: GitPanelRefreshPhase = .idle,
     stashRefreshPhase: GitPanelRefreshPhase = .idle,
     branchRefreshPhase: GitPanelRefreshPhase = .idle,
+    latestCommitTargetID: String? = nil,
     historyTargetIDs: [String] = [],
     stashTargetIDs: [String] = [],
     stashCreateTargetAvailability:
@@ -150,6 +152,7 @@ public struct GitPanelTransientState: Sendable, Equatable {
     self.historyRefreshPhase = historyRefreshPhase
     self.stashRefreshPhase = stashRefreshPhase
     self.branchRefreshPhase = branchRefreshPhase
+    self.latestCommitTargetID = latestCommitTargetID
     self.historyTargetIDs = historyTargetIDs
     self.stashTargetIDs = stashTargetIDs
     self.stashCreateTargetAvailability = stashCreateTargetAvailability
@@ -161,4 +164,53 @@ public struct GitPanelTransientState: Sendable, Equatable {
     self.remoteSyncAvailability = remoteSyncAvailability
     self.remoteSyncHasTrackingAuthority = remoteSyncHasTrackingAuthority
   }
+}
+
+extension GitPanelModel {
+  var isWorkingTreeRefreshing: Bool {
+    workingTreeRefreshPhase == .loading || workingTreeRefreshPhase == .revalidating
+  }
+
+  var workingTreeRefreshMessage: String? {
+    switch workingTreeRefreshPhase {
+    case .loading:
+      hasRepositorySnapshot && sections.isEmpty ? "Loading changes…" : nil
+    case .revalidating:
+      nil
+    case .failed:
+      hasRepositorySnapshot
+        ? "Changes refresh failed. Showing cached data."
+        : "Changes unavailable."
+    case .idle:
+      nil
+    }
+  }
+
+  var historyRefreshMessage: String? {
+    switch historyRefreshPhase {
+    case .loading:
+      "Loading history…"
+    case .revalidating:
+      "Refreshing history…"
+    case .failed:
+      historyRows.isEmpty
+        ? "History unavailable." : "History refresh failed. Showing cached data."
+    case .idle:
+      nil
+    }
+  }
+
+  var stashRefreshMessage: String? {
+    switch stashRefreshPhase {
+    case .loading:
+      "Loading stashes…"
+    case .revalidating:
+      "Refreshing stashes…"
+    case .failed:
+      stashRows.isEmpty ? "Stashes unavailable." : "Stash refresh failed. Showing cached data."
+    case .idle:
+      nil
+    }
+  }
+
 }

@@ -1,0 +1,301 @@
+import IbudoCore
+import SwiftUI
+
+// File sections are bounded by the shared multi-file limit. Eager layout keeps wrapped text heights exact
+// when the sidebar resizes; the header moves only within its own file's bounds.
+struct GitSidebarFileSection<Header: View, Content: View>: View {
+  @ViewBuilder let header: (Bool) -> Header
+  @ViewBuilder let content: () -> Content
+  @State private var headerOffset: CGFloat = 0
+
+  var body: some View {
+    VStack(spacing: 0) {
+      header(headerOffset > 0)
+        .offset(y: headerOffset)
+        .zIndex(1)
+      content()
+    }
+    .onGeometryChange(for: CGFloat.self) { geometry in
+      let frame = geometry.frame(in: .named("git-sidebar-scroll"))
+      return min(max(0, -frame.minY), max(0, frame.height - 34))
+    } action: { headerOffset = $0 }
+  }
+}
+
+struct GitSidebarFileHeader: View {
+  let row: GitPanelChangeRow
+  let stats: DiffStats?
+  let isExpanded: Bool
+  let isReviewed: Bool
+  let canMarkReviewed: Bool
+  let isReviewBusy: Bool
+  let toggleReviewed: () -> Void
+  let showsRevert: Bool
+  let canRevert: Bool
+  let revert: () -> Void
+  let isEnabled: Bool
+  let checkboxAction: (() -> Void)?
+  var conflict: GitSidebarConflictPresentation? = nil
+  var isConflictBusy = false
+  var performConflict: (GitSidebarConflictAction) -> Void = { _ in }
+  let expand: () -> Void
+  let context: GitFocusedRepoContext?
+  let provider: GitSidebarDiffProvider
+  @State private var actionFailure: String?
+
+  var body: some View {
+    HStack(spacing: 5) {
+      if row.status == .conflicted {
+        GitPanelCheckbox(title: row.path, state: .unchecked,
+          action: conflict?.canStage == true ? { performConflict(.stage) } : nil)
+          .disabled(!isEnabled || isConflictBusy)
+          .help(conflict?.canStage == true ? "Stage resolved file" : "Resolve all conflict markers before staging")
+      } else if row.checkboxState != .unavailable {
+        GitPanelCheckbox(title: row.path, state: row.checkboxState,
+          action: checkboxAction)
+      }
+      Button(action: expand) {
+        HStack(spacing: 6) {
+          Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+            .font(.system(size: 9)).frame(width: 10)
+          GitSidebarStatusBadge(row: row)
+          Text(row.title).lineLimit(1).truncationMode(.middle)
+          Spacer(minLength: 2)
+          if let stats {
+            Text("+\(stats.additions)").foregroundStyle(Color(hex: IbudoTheme.paletteHex(at: 14)))
+            Text("−\(stats.deletions)").foregroundStyle(Color(hex: IbudoTheme.paletteHex(at: 9)))
+          }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(GitPanelButtonStyle()).disabled(!isEnabled)
+      .accessibilityLabel("\(isExpanded ? "Collapse" : "Expand") diff for \(row.title)")
+      .help(row.title)
+      Button(action: toggleReviewed) {
+        Image(systemName: isReviewed ? "eye.fill" : "eye.slash")
+          .foregroundStyle(isReviewed ? IbudoTheme.accent : AppChromeStyle.secondaryText)
+          .frame(width: 22, height: 22).contentShape(Rectangle())
+      }
+      .buttonStyle(GitPanelButtonStyle())
+      .disabled(!isEnabled || isReviewBusy || (!isReviewed && !canMarkReviewed))
+      .help(isReviewed ? "Mark as unviewed" : canMarkReviewed ? "Mark as viewed" : "Open a complete text diff to mark it as viewed")
+      .accessibilityLabel("Mark \(row.path) as \(isReviewed ? "unviewed" : "viewed")")
+      if showsRevert {
+        Button(action: revert) {
+          Image(systemName: "arrow.uturn.backward")
+            .frame(width: 22, height: 22).contentShape(Rectangle())
+        }
+        .buttonStyle(GitPanelButtonStyle()).disabled(!isEnabled || !canRevert)
+        .help("Revert changes…")
+        .accessibilityLabel("Revert changes in \(row.path)")
+      }
+      Menu {
+        fileActions
+      } label: {
+        Image(systemName: "ellipsis").rotationEffect(.degrees(90))
+          .frame(width: 22, height: 22)
+      }
+      .modifier(GitPanelActionCursor())
+      .menuStyle(.borderlessButton).menuIndicator(.hidden)
+      .fixedSize()
+      .help("File actions for \(row.path)")
+      .accessibilityLabel("File actions for \(row.path)")
+      .disabled(!isEnabled)
+    }
+    .font(AppChromeStyle.bodyFont(size: 11))
+    .foregroundStyle(AppChromeStyle.primaryText)
+    .padding(.horizontal, 8)
+    .frame(height: 34)
+    .background(IbudoTheme.backgroundSurface)
+    .background(.regularMaterial)
+    .contextMenu { fileActions }
+    .alert("File action unavailable", isPresented: Binding(
+      get: { actionFailure != nil }, set: { if !$0 { actionFailure = nil } })) {
+      Button("OK") { actionFailure = nil }
+    } message: { Text(actionFailure ?? "") }
+    .overlay(alignment: .bottom) { SeparatorLine(axis: .horizontal) }
+  }
+
+  @ViewBuilder private var fileActions: some View {
+    if row.status == .conflicted {
+      Button("Undo conflict choice") { performConflict(.undo) }
+        .disabled(!isEnabled || isConflictBusy || conflict?.canUndo != true || conflict?.isBlocked == true)
+      Divider()
+    }
+    if let context {
+      ForEach(GitSidebarFileAction.allCases, id: \.self) { action in
+        if context.repositoryID.endpoint == .local || !action.requiresLocalFile {
+          Button(action.title) { actionFailure = provider.performFileAction(context, row.path, action) }
+            .disabled(!isEnabled)
+        }
+        if action == .copyRelativePath && context.repositoryID.endpoint == .local { Divider() }
+      }
+    }
+  }
+
+}
+
+
+struct GitSidebarDiffToolbar: View {
+  @Binding var mode: DiffLaneIdentity
+  let unstagedCount: Int
+  let stagedCount: Int
+  let showsFileTree: Bool
+  let hasExpandedFiles: Bool
+  let isEnabled: Bool
+  let canRefresh: Bool
+  let hasFiles: Bool
+  let refresh: () -> Void
+  let toggleExpansion: () -> Void
+  let toggleFileTree: () -> Void
+  let showsRevert: Bool
+  let canRevert: Bool
+  let revertAll: () -> Void
+  let canToggleViewed: Bool
+  let hasViewedFiles: Bool
+  let toggleViewed: () -> Void
+  let canStageOrUnstageAll: Bool
+  let stageOrUnstageAll: () -> Void
+  var canSelectMode = true
+  var sourceLabel: String?
+  var connectionLabel: String?
+  var connectionTooltip: String?
+
+  var body: some View {
+    HStack(spacing: 8) {
+      Menu {
+        Picker("Changes", selection: $mode) {
+          Text("Unstaged (\(unstagedCount))").tag(DiffLaneIdentity.unstaged)
+          Text("Staged (\(stagedCount))").tag(DiffLaneIdentity.staged)
+        }
+        .pickerStyle(.inline)
+        .labelsHidden()
+      } label: {
+        Text(sourceLabel ?? (mode == .staged ? "Staged (\(stagedCount))" : "Unstaged (\(unstagedCount))"))
+          .font(AppChromeStyle.bodyFont(size: 11))
+      }
+      .modifier(GitPanelActionCursor())
+      .menuStyle(.borderlessButton)
+      .fixedSize()
+      .padding(.horizontal, 10).frame(height: 28)
+      .background(AppChromeStyle.selectedTabFill,
+        in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
+      .accessibilityLabel("Diff mode")
+      .disabled(!isEnabled || !canSelectMode)
+      if let connectionLabel {
+        Text(connectionLabel)
+          .font(AppChromeStyle.bodyFont(size: 10)).lineLimit(1).truncationMode(.tail)
+          .padding(.horizontal, 5).padding(.vertical, 3)
+          .background(AppChromeStyle.selectedTabFill, in: RoundedRectangle(cornerRadius: 4))
+          .frame(maxWidth: 96).fixedSize(horizontal: true, vertical: false)
+          .help(connectionTooltip ?? connectionLabel)
+      }
+      Spacer(minLength: 0)
+      HStack(spacing: 2) {
+        icon("Refresh diffs", symbol: "arrow.clockwise", enabled: canRefresh, action: refresh)
+        icon(mode == .staged ? "Unstage all" : "Stage all",
+          symbol: mode == .staged ? "minus.square" : "plus.square",
+          enabled: canStageOrUnstageAll, action: stageOrUnstageAll)
+        if showsRevert {
+          icon("Revert all changes…", symbol: "arrow.uturn.backward", enabled: canRevert, action: revertAll)
+        }
+        icon(hasExpandedFiles ? "Collapse all diffs" : "Expand all diffs",
+          symbol: hasExpandedFiles ? "arrow.down.and.line.horizontal.and.arrow.up" : "arrow.up.and.line.horizontal.and.arrow.down",
+          enabled: hasFiles, action: toggleExpansion)
+        icon(hasViewedFiles ? "Mark all as unviewed" : "Mark all as viewed",
+          symbol: hasViewedFiles ? "eye.slash" : "eye",
+          enabled: canToggleViewed, action: toggleViewed)
+        icon(showsFileTree ? "Hide file tree" : "Show file tree", symbol: "sidebar.right",
+          active: showsFileTree, action: toggleFileTree)
+      }
+      .padding(3)
+      .background(AppChromeStyle.selectedTabFill,
+        in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
+    }
+    .padding(.horizontal, 10).padding(.vertical, 6)
+    .overlay(alignment: .bottom) { SeparatorLine(axis: .horizontal) }
+  }
+
+  private func icon(_ title: String, symbol: String, active: Bool = false,
+    enabled: Bool = true, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Image(systemName: symbol)
+        .font(.system(size: 12))
+        .foregroundStyle(active ? IbudoTheme.accent : AppChromeStyle.secondaryText)
+        .frame(width: 26, height: 26)
+        .background(active ? IbudoTheme.accent.opacity(0.12) : Color.clear,
+          in: RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(GitPanelButtonStyle())
+    .help(title).accessibilityLabel(title)
+    .disabled(!isEnabled || !enabled)
+  }
+}
+
+struct GitSidebarLargeDiffToolbar: View {
+  let files: [GitPanelChangeRow]
+  let selectedPath: String?
+  let isEnabled: Bool
+  let select: (String) -> Void
+
+  var body: some View {
+    let index = files.firstIndex(where: { $0.path == selectedPath }) ?? 0
+    HStack(spacing: 8) {
+      Image(systemName: "info.circle").foregroundStyle(IbudoTheme.accent)
+      Text("Diff too large, showing files one at a time")
+        .font(AppChromeStyle.bodyFont(size: 11))
+        .fixedSize(horizontal: false, vertical: true)
+      Spacer(minLength: 0)
+      Text("\(index + 1) of \(files.count)")
+        .font(AppChromeStyle.bodyFont(size: 11))
+        .monospacedDigit().fixedSize()
+        .accessibilityLabel("File \(index + 1) of \(files.count)")
+      Button {
+        guard index > 0 else { return }
+        select(files[index - 1].path)
+      } label: {
+        Image(systemName: "chevron.left").frame(width: 26, height: 26)
+          .contentShape(Rectangle())
+      }
+      .disabled(index == 0)
+      .help("Previous file").accessibilityLabel("Previous file")
+      Button {
+        guard index + 1 < files.count else { return }
+        select(files[index + 1].path)
+      } label: {
+        Image(systemName: "chevron.right").frame(width: 26, height: 26)
+          .contentShape(Rectangle())
+      }
+      .disabled(index + 1 >= files.count)
+      .help("Next file").accessibilityLabel("Next file")
+    }
+    .buttonStyle(GitPanelButtonStyle())
+    .foregroundStyle(AppChromeStyle.secondaryText)
+    .padding(.horizontal, 10).padding(.vertical, 6)
+    .background(AppChromeStyle.selectedTabFill)
+    .overlay(alignment: .bottom) { SeparatorLine(axis: .horizontal) }
+    .disabled(!isEnabled)
+  }
+
+}
+
+enum GitSidebarDiffFallback {
+  static func message(_ fallback: DiffFallback) -> String {
+    let reason: String
+    switch fallback {
+    case .metadataOnly(let value), .unavailable(let value): reason = value
+    case .boundedRawPatch: return "This diff needs the full viewer."
+    }
+    switch reason {
+    case "no_changes":
+      return "No changes in this mode. Refresh to update the file list."
+    case "sidebar_preview_limit":
+      return "This file exceeds the concept preview limit."
+    case "binary": return "Binary file. A text diff is unavailable."
+    case "conflict": return "Resolve this file’s merge conflict before staging it."
+    default: return "A text preview is unavailable for this file."
+    }
+  }
+}

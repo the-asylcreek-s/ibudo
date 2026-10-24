@@ -119,3 +119,82 @@ public struct GitRemoteRepositoryFiles: Sendable {
     return response.result
   }
 }
+
+extension GitRemoteRepositoryFiles: GitConflictFileAccess {
+  func capture(repositoryID: GitRepositoryID, path: String) async throws -> GitConflictFileCapture {
+    guard repositoryID == self.repositoryID else { throw GitConflictServiceError.contextChanged }
+    let response = try await conflictRequest(method: .conflictRead, path: path)
+    return try decodeConflictCapture(response.stdout)
+  }
+
+  func replace(repositoryID: GitRepositoryID, path: String, expected: GitConflictFileCapture,
+    data: Data, contextMatches: @escaping @Sendable () async -> Bool = { true }) async throws -> GitConflictFileCapture {
+    guard repositoryID == self.repositoryID else { throw GitConflictServiceError.contextChanged }
+    let input = try JSONEncoder().encode(GitConflictWriteRequest(expected: expected, data: data))
+    guard await contextMatches() else { throw GitConflictServiceError.contextChanged }
+    let response = try await conflictRequest(method: .replace, path: path, input: input)
+    do {
+      let capture = try decodeConflictCapture(response.stdout)
+      guard capture.data == data, capture.indexState == expected.indexState,
+        capture.operationIdentity == expected.operationIdentity, capture.markerWidth == expected.markerWidth else {
+        throw GitConflictServiceError.outcomeUncertain
+      }
+      return capture
+    }
+    catch { throw GitConflictServiceError.outcomeUncertain }
+  }
+
+  func stage(repositoryID: GitRepositoryID, path: String, expected: GitConflictFileCapture,
+    contextMatches: @escaping @Sendable () async -> Bool = { true }) async throws {
+    guard repositoryID == self.repositoryID else { throw GitConflictServiceError.contextChanged }
+    let input = try JSONEncoder().encode(GitConflictWriteRequest(expected: expected))
+    guard await contextMatches() else { throw GitConflictServiceError.contextChanged }
+    _ = try await conflictRequest(method: .conflictStage, path: path, input: input)
+  }
+
+  private func decodeConflictCapture(_ data: Data) throws -> GitConflictFileCapture {
+    let capture = try JSONDecoder().decode(GitConflictFileCapture.self, from: data)
+    guard capture.data.count <= GitConflictFileCapture.byteLimit, (1...1024).contains(capture.markerWidth) else {
+      throw GitConflictServiceError.unsupported("The remote conflict exceeds the supported text or marker-size limit.")
+    }
+    return capture
+  }
+
+  private func conflictRequest(method: GitRemoteMethod, path: String, input: Data = Data()) async throws -> GitRemoteResponse {
+    var request = request(method)
+    request.path = path
+    request.inputBytes = input.count
+    request.timeoutMS = 30_000
+    request.stdoutLimit = 16 * 1024 * 1024
+    request.stderrLimit = 65_536
+    let mutating = method != .conflictRead
+    let response: GitRemoteResponse
+    do {
+      response = try await transport.performGit(request, receipt: receipt, input: input, onStart: {})
+    } catch GitRemoteTransportError.interrupted(let started, let dispatched) {
+      if mutating && (started || dispatched) { throw GitConflictServiceError.outcomeUncertain }
+      throw GitConflictServiceError.unavailable("The remote connection was interrupted. Reconnect and refresh.")
+    } catch GitRemoteTransportError.staleContext {
+      throw GitConflictServiceError.contextChanged
+    } catch {
+      if mutating { throw GitConflictServiceError.outcomeUncertain }
+      throw GitConflictServiceError.unavailable("Remote conflict resolution is unavailable. Reconnect and refresh.")
+    }
+    if response.result.timedOut || response.result.cancelled || response.result.stdoutTruncated {
+      if mutating { throw GitConflictServiceError.outcomeUncertain }
+      throw GitConflictServiceError.unavailable("The remote conflict could not be read completely.")
+    }
+    guard response.result.exitCode == 0 else {
+      switch response.result.code {
+      case "conflict_stale": throw GitConflictServiceError.staleSnapshot
+      case "conflict_uncertain": throw GitConflictServiceError.outcomeUncertain
+      case "conflict_unsupported":
+        throw GitConflictServiceError.unsupported("This conflict type or file metadata is unsupported. Resolve it with Git or an editor.")
+      default:
+        if mutating && response.result.didStart { throw GitConflictServiceError.outcomeUncertain }
+        throw GitConflictServiceError.unavailable("Remote Git could not safely process this conflict. Refresh and try again.")
+      }
+    }
+    return response
+  }
+}

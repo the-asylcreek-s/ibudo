@@ -89,7 +89,7 @@ enum ChangesPaneProjectionBuilder {
         navigation: document.capabilities.navigation, copy: document.capabilities.copy,
         fileAction: document.capabilities.fileAction,
         discardHunk: document.capabilities.discardHunk,
-        commentChip: document.capabilities.commentChip && phase == .ready && commentSourceIsCurrent),
+        commentChip: document.capabilities.commentChip && [.ready, .pending, .refreshing].contains(phase) && commentSourceIsCurrent),
       fileRail: document.fileRail,
       changesPane: projection)
   }

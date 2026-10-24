@@ -73,6 +73,7 @@ public final class WindowAppearanceController {
     to window: NSWindow?,
     workspaceSwitcherModel: @escaping @MainActor () -> WorkspaceSwitcherModel = { .placeholder },
     workspaceTabStripModel: @escaping @MainActor () -> WorkspaceTabStripModel = { .placeholder },
+    onWorkspaceTabDragCancelled: @escaping @MainActor (WorkspaceID, WorkspaceTabDragCancellation) -> Void = { _, _ in },
     dispatchWorkspaceAction:
       @escaping @MainActor (
         ActionRequest,
@@ -125,7 +126,8 @@ public final class WindowAppearanceController {
         workspaceSwitcherModel: workspaceSwitcherModel,
         workspaceTabStripModel: workspaceTabStripModel,
         dispatchWorkspaceAction: dispatchWorkspaceAction,
-        dispatchWorkspaceTabAction: dispatchWorkspaceTabAction
+        dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
+        onDragCancelled: onWorkspaceTabDragCancelled
       )
     case .native:
       guard window.styleMask.contains(.titled) else {

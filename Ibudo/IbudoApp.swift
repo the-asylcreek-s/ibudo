@@ -269,6 +269,7 @@ struct IbudoApp: App {
         paneLayoutLifecycleRecorder: initializedRuntime.workspaceTabLifecycleRecorder
           as? PaneLayoutLifecycleRecording,
         bonsplitSurfaceRegistry: initializedRuntime.bonsplitWorkspaceTabSurfaceRegistry,
+        sshProfileDisplayName: { initializedRuntime.diffRuntimeCoordinator.sshProfileDisplayName($0) },
         paneContentRenderer: initializedRuntime.terminalRuntimeBootstrap.paneContentRenderer(
           renderFilePreview: initializedRuntime.filePreviewPaneContentRenderer {
             workspaceTabActionContextProjection?.composerProjection(for: $0)
@@ -394,6 +395,7 @@ struct IbudoApp: App {
             sshProfileRuntimeViewObservation.cancel()
             gitBranchInputModalCoordinator.shutdown()
             await initializedRuntime.uploadPickerCoordinator?.shutdown()
+            await diagnosticsRuntime.writer?.flush()
           }
           return shouldTerminate
         }
@@ -707,6 +709,12 @@ struct IbudoApp: App {
           to: window,
           workspaceSwitcherModel: workspaceSwitcherModel,
           workspaceTabStripModel: workspaceTabStripModel,
+          onWorkspaceTabDragCancelled: { workspaceID, event in
+            guard let runtime else { return }
+            WorkspaceTabReorderReporter(
+              traceRecorder: runtime.runtimeTraceRecorder, activityStore: runtime.activityEventStore
+            ).recordCancellation(event, workspaceID: workspaceID)
+          },
           dispatchWorkspaceAction: dispatchWorkspaceAction,
           dispatchWorkspaceTabAction: dispatchWorkspaceTabAction
         )
@@ -962,6 +970,7 @@ struct IbudoApp: App {
         refreshTitlebarTitleVisibility: windowAppearanceController.refreshTitlebarTitleVisibility,
         onWindowResolved: onWindowResolved
       )
+      .environment(\.gitAuthorAvatarProvider, runtime?.gitAuthorAvatarProvider ?? .unavailable)
     }
     .defaultSize(width: 1200, height: 800)
     .commands {

@@ -9,6 +9,8 @@ public struct Tab: Identifiable, Hashable, Sendable {
     /// Optional image data (PNG recommended) for the tab icon. When present, this takes precedence over `icon`.
     public let iconImageData: Data?
     /// Consumer-defined tab kind identifier (for example, "terminal" or "browser").
+    public let leadingBadge: String?
+    public let tooltip: String?
     public let kind: String?
     public let isDirty: Bool
     /// Whether the tab should show an "unread/activity" badge (library consumer-defined meaning).
@@ -24,6 +26,8 @@ public struct Tab: Identifiable, Hashable, Sendable {
         hasCustomTitle: Bool = false,
         icon: String? = nil,
         iconImageData: Data? = nil,
+        leadingBadge: String? = nil,
+        tooltip: String? = nil,
         kind: String? = nil,
         isDirty: Bool = false,
         showsNotificationBadge: Bool = false,
@@ -35,6 +39,8 @@ public struct Tab: Identifiable, Hashable, Sendable {
         self.hasCustomTitle = hasCustomTitle
         self.icon = icon
         self.iconImageData = iconImageData
+        self.leadingBadge = leadingBadge
+        self.tooltip = tooltip
         self.kind = kind
         self.isDirty = isDirty
         self.showsNotificationBadge = showsNotificationBadge
@@ -48,6 +54,8 @@ public struct Tab: Identifiable, Hashable, Sendable {
         self.hasCustomTitle = tabItem.hasCustomTitle
         self.icon = tabItem.icon
         self.iconImageData = tabItem.iconImageData
+        self.leadingBadge = tabItem.leadingBadge
+        self.tooltip = tabItem.tooltip
         self.kind = tabItem.kind
         self.isDirty = tabItem.isDirty
         self.showsNotificationBadge = tabItem.showsNotificationBadge

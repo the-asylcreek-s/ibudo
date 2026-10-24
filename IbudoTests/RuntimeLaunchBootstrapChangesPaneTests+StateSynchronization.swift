@@ -28,9 +28,9 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
     let paneUpdateCount = session.changesPaneUpdates.count
 
     model.activateFile("Two.swift")
-    await harness.waitUntil { session.activatedFileIDs.count == 2 }
+    XCTAssertEqual(session.activatedFileIDs.count, 1)
 
-    XCTAssertEqual(session.activatedFileIDs, ["file-1-1", "file-1-1"])
+    XCTAssertEqual(session.activatedFileIDs, ["file-1-1"])
     XCTAssertEqual(session.changesPaneUpdates.count, paneUpdateCount)
   }
 
@@ -61,7 +61,7 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
             path: try RepositoryRelativePath("Two.swift"), origin: .tree)),
         identity: harness.identity(generation: 1)))
     await harness.waitUntil { session.activatedFileIDs.count == 1 }
-    XCTAssertTrue(model.selectFile(try RepositoryRelativePath("Two.swift"), origin: .native))
+    XCTAssertTrue(model.selectFile(try RepositoryRelativePath("Two.swift"), origin: .tree))
     await harness.waitUntil { session.activatedFileIDs.count == 2 }
 
     XCTAssertEqual(session.activatedFileIDs, ["file-1-1", "file-1-1"])

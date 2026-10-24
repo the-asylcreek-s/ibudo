@@ -196,7 +196,7 @@ public enum TerminalContextResolver {
     if let selected = result.selectedRemoteTool {
       result.remoteCWD = RemoteLocation(
         authority: ssh.remoteCWD?.authority ?? requested?.authority
-          ?? pane.sshTerminalContext?.launchIdentity.displayLabel ?? "",
+          ?? pane.sshTerminalContext?.launchIdentity.address ?? "",
         path: selected.cwd,
         trust: .reported
       )

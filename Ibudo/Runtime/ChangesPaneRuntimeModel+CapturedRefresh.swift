@@ -29,7 +29,7 @@ extension ChangesPaneRuntimeModel {
       repositoryIdentity: opaqueRepositoryID,
       surfaceReceipt:
         "\(context.sourceWorkspaceTabID.rawValue):\(context.sourcePaneContentID.rawValue)",
-      contextGeneration: generation + 1,
+      contextGeneration: canRevalidateCapturedPresentation ? generation : generation + 1,
       workspaceID: context.sourceWorkspaceID,
       workspaceTabID: context.sourceWorkspaceTabID,
       sourcePaneContentID: context.sourcePaneContentID
@@ -85,22 +85,30 @@ extension ChangesPaneRuntimeModel {
     publishProjection()
   }
 
+  private var canRevalidateCapturedPresentation: Bool {
+    lastSafeDocument != nil && (presentationState == .ready || presentationState == .clean)
+      && context.capturedSource.acquisitionIdentity == presentedCapturedSourceIdentity
+  }
+
   func startCapturedRefresh(trigger: ChangesPaneRefreshTrigger) {
     guard !isClosed, let source = capturedDiffSource else { return }
     var userReadIntent = pendingCapturedUserReadIntent
     pendingCapturedUserReadIntent = nil
     let isUserRead = userReadIntent != nil
     let effectiveTrigger: ChangesPaneRefreshTrigger = isUserRead ? .userAction : trigger
+    let retainsAcceptedPresentation = canRevalidateCapturedPresentation
     cancelCapturedRefreshWork()
-    invalidateCapturedProjectionOwnership()
-    generation += 1
-    let refreshGeneration = generation
+    let refreshGeneration = retainsAcceptedPresentation ? generation : generation + 1
     let refreshRequestID = GitRequestID(UUID().uuidString)
-    requestID = refreshRequestID
-    markRetainedContentStale()
-    presentationState = lastSafeDocument == nil ? .loading : .refreshing
-    inlineFailure = nil
-    publishProjection(includeFileRail: true)
+    capturedRefreshRequestID = refreshRequestID
+    if !retainsAcceptedPresentation {
+      invalidateCapturedProjectionOwnership()
+      generation = refreshGeneration
+      requestID = refreshRequestID
+      presentationState = lastSafeDocument == nil ? .loading : .refreshing
+      inlineFailure = nil
+      publishProjection(includeFileRail: true)
+    }
 
     let request = GitCapturedDiffRequest(
       repoRoot: capturedRepoRoot, repositoryID: capturedRepositoryID,
@@ -117,7 +125,7 @@ extension ChangesPaneRuntimeModel {
           throw GitCapturedDiffError.objectUnavailable
         }
         try Task.checkCancellation()
-        guard owns(generation: refreshGeneration, requestID: refreshRequestID) else { return }
+        guard ownsCapturedRefresh(requestID: refreshRequestID) else { return }
         if case .stash(let objectID) = source {
           guard
             let entry = try await dependencies.resolveCurrentStashEntry(
@@ -129,7 +137,7 @@ extension ChangesPaneRuntimeModel {
             throw GitCapturedDiffError.objectUnavailable
           }
           try Task.checkCancellation()
-          guard owns(generation: refreshGeneration, requestID: refreshRequestID) else { return }
+          guard ownsCapturedRefresh(requestID: refreshRequestID) else { return }
           let updated = contextWithUpdatedCapturedDescriptor(
             from: context.replacingCapturedSource(
               .stash(ref: entry.ref, objectID: objectID)
@@ -166,14 +174,12 @@ extension ChangesPaneRuntimeModel {
         let restoreIntent: DiffRendererRestoreIntent =
           lastSafeDocument == nil
           ? .native(restoreHints(for: projectedSnapshot.document)) : .preserveSession
+        if generation != refreshGeneration { generation = refreshGeneration }
+        requestID = refreshRequestID
+        inlineFailure = nil
+        presentationState = newPaths.isEmpty ? .clean : .ready
         let projected = projectedDocument(
           projectedSnapshot.document, requestID: refreshRequestID)
-        try await handle.render(
-          projected,
-          requestID: refreshRequestID.rawValue,
-          restoreIntent: restoreIntent
-        )
-        guard owns(acquired, request: request) else { return }
         presentedCapturedProjectionIdentity = DiffRendererIdentity(
           requestID: refreshRequestID.rawValue,
           paneID: paneContentID.rawValue,
@@ -186,7 +192,12 @@ extension ChangesPaneRuntimeModel {
         baseSnapshot = projectedSnapshot
         currentSnapshot = projectedSnapshot
         lastSafeDocument = projectedSnapshot.document
-        presentationState = newPaths.isEmpty ? .clean : .ready
+        try await handle.render(
+          projected,
+          requestID: refreshRequestID.rawValue,
+          restoreIntent: restoreIntent
+        )
+        guard owns(acquired, request: request) else { return }
         publishProjection()
         deliverPendingFileActivation()
       } catch is CancellationError {
@@ -210,7 +221,10 @@ extension ChangesPaneRuntimeModel {
           result: .failed,
           diagnosticCode: capturedFailureCode(error)
         )
-        guard owns(generation: refreshGeneration, requestID: refreshRequestID) else { return }
+        guard ownsCapturedRefresh(requestID: refreshRequestID) else { return }
+        invalidateCapturedProjectionOwnership()
+        generation = refreshGeneration
+        requestID = refreshRequestID
         let unavailable = error as? GitCapturedDiffError == .objectUnavailable
         inlineFailure = ChangesPaneInlineFailure(
           message: unavailable
@@ -223,7 +237,8 @@ extension ChangesPaneRuntimeModel {
           dependencies.recordAcquisitionFailure()
         }
       }
-      if owns(generation: refreshGeneration, requestID: refreshRequestID) {
+      if ownsCapturedRefresh(requestID: refreshRequestID) {
+        capturedRefreshRequestID = nil
         refreshTask = nil
       }
     }
@@ -268,7 +283,7 @@ extension ChangesPaneRuntimeModel {
     _ snapshot: GitCapturedDiffSnapshot,
     request: GitCapturedDiffRequest
   ) -> Bool {
-    owns(generation: request.generation, requestID: request.requestID)
+    ownsCapturedRefresh(requestID: request.requestID)
       && snapshot.repositoryID == capturedRepositoryID
       && snapshot.source == request.source
       && snapshot.requestID == request.requestID
@@ -291,7 +306,12 @@ extension ChangesPaneRuntimeModel {
     )
   }
 
+  private func ownsCapturedRefresh(requestID: GitRequestID) -> Bool {
+    !isClosed && capturedRefreshRequestID == requestID
+  }
+
   private func cancelCapturedRefreshWork() {
+    capturedRefreshRequestID = nil
     refreshTask?.cancel()
     refreshTask = nil
     fileActivationTask?.cancel()

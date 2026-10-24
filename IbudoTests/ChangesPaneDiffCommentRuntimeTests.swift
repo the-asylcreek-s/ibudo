@@ -124,14 +124,14 @@ final class ChangesPaneDiffCommentRuntimeTests: XCTestCase {
     XCTAssertFalse(fixture.model.consumeRendererIntent(fixture.intent, identity: stale))
   }
 
-  func testRefreshRetainsSafeAnnotationsButRejectsMutations() async throws {
+  func testRefreshRetainsSafeAnnotationsAndAcceptedCommentAuthority() async throws {
     let fixture = try await makeFixture()
     defer { fixture.close() }
     XCTAssertTrue(fixture.model.consumeRendererIntent(fixture.intent, identity: fixture.identity))
     let document = try XCTUnwrap(fixture.model.lastSafeDocument)
     fixture.model.presentationState = .refreshing
     XCTAssertEqual(fixture.model.projectedComments(in: document).map(\.commentID), ["comment"])
-    XCTAssertFalse(
+    XCTAssertTrue(
       fixture.model.consumeRendererIntent(
         .updateCommentChip(
           DiffCommentUpdateIntent(
@@ -139,10 +139,10 @@ final class ChangesPaneDiffCommentRuntimeTests: XCTestCase {
         identity: fixture.identity))
     XCTAssertEqual(
       fixture.model.commentMutationResult,
-      DiffCommentMutationResult(mutationID: "refresh-edit", succeeded: false))
+      DiffCommentMutationResult(mutationID: "refresh-edit", succeeded: true))
     XCTAssertEqual(
       fixture.store.selectedTabComposerState?.composerDraft.sourceComments.first?.commentText,
-      "explain this")
+      "replacement")
   }
 
   func testUnchangedCommentSurvivesCompleteRefreshWithNewLineIdentities() async throws {
@@ -169,10 +169,11 @@ final class ChangesPaneDiffCommentRuntimeTests: XCTestCase {
     fixture.model.refresh()
     await fixture.harness.waitForAcquisitionCount(2)
     let retained = try XCTUnwrap(fixture.model.lastSafeDocument)
-    XCTAssertFalse(retained.capabilities.commentChip)
+    XCTAssertTrue(retained.capabilities.commentChip)
     XCTAssertEqual(fixture.model.projectedComments(in: retained).map(\.commentID), ["comment"])
     let refreshed = fixture.harness.snapshot(
-      generation: 2, paths: ["One.swift"], loadState: metadataOnly ? .unloaded : nil)
+      generation: 1, paths: metadataOnly ? ["One.swift", "Two.swift"] : ["One.swift"],
+      loadState: metadataOnly ? .unloaded : nil)
     let original = refreshed.document
     let document = DiffDocument(
       documentID: original.documentID, sourceKey: original.sourceKey,
@@ -188,38 +189,47 @@ final class ChangesPaneDiffCommentRuntimeTests: XCTestCase {
         requestID: refreshed.requestID,
         statusIdentity: refreshed.statusIdentity, classification: refreshed.classification,
         document: document, fileActionsByID: [:]))
+    if metadataOnly {
+      await fixture.harness.waitForFileAcquisitionCount(1)
+      let loaded = fixture.harness.snapshot(generation: 1, paths: ["One.swift", "Two.swift"])
+      fixture.harness.completeNextFile(with: try XCTUnwrap(loaded.document.files.first))
+    }
     let loadIntent = DiffRendererIntent.requestFileDiff(
-      DiffFileDiffRequestIntent(path: try XCTUnwrap(RepositoryRelativePath(rawValue: "One.swift"))))
-    let refreshedIdentity = fixture.harness.identity(generation: 2)
+      DiffFileDiffRequestIntent(path: try XCTUnwrap(RepositoryRelativePath(rawValue: "Two.swift"))))
+    var refreshedIdentity = fixture.harness.identity(generation: 1)
     if requestBeforeRenderAcknowledgement {
       await session.waitUntilRenderSuspends()
-      XCTAssertEqual(fixture.model.presentationState, .refreshing)
-      XCTAssertEqual(session.renderedDocuments.last?.files.first?.loadState, .unloaded)
+      XCTAssertEqual(fixture.model.presentationState, .ready)
+      XCTAssertNil(session.renderedDocuments.last?.files.first?.loadState)
+      XCTAssertEqual(session.renderedDocuments.last?.files.last?.loadState, .unloaded)
       XCTAssertFalse(fixture.model.consumeRendererIntent(loadIntent, identity: refreshedIdentity))
-      XCTAssertTrue(fixture.harness.fileAcquisitionRequests.isEmpty)
+      refreshedIdentity = try XCTUnwrap(session.renderedIdentities.last)
+      XCTAssertNotNil(fixture.model.nativeSupport(identity: refreshedIdentity) { _, _, _ in nil })
+      XCTAssertEqual(fixture.harness.fileAcquisitionRequests.count, 1)
       session.resumeSuspendedRender()
     }
-    await fixture.harness.waitUntil { fixture.model.presentationState == .ready }
+    await fixture.model.automaticRefreshTask?.value
+    refreshedIdentity = try XCTUnwrap(session.renderedIdentities.last)
     if metadataOnly {
-      XCTAssertTrue(
-        fixture.model.projectedComments(in: try XCTUnwrap(fixture.model.lastSafeDocument)).isEmpty)
+      XCTAssertEqual(
+        fixture.model.projectedComments(in: try XCTUnwrap(fixture.model.lastSafeDocument)).map(\.commentID), ["comment"])
       XCTAssertTrue(
         fixture.model.consumeRendererIntent(loadIntent, identity: refreshedIdentity))
-      await fixture.harness.waitForFileAcquisitionCount(1)
-      let loaded = fixture.harness.snapshot(generation: 2, paths: ["One.swift"])
-      fixture.harness.completeNextFile(with: try XCTUnwrap(loaded.document.files.first))
+      await fixture.harness.waitForFileAcquisitionCount(2)
+      let loaded = fixture.harness.snapshot(generation: 1, paths: ["One.swift", "Two.swift"])
+      fixture.harness.completeNextFile(with: try XCTUnwrap(loaded.document.files.last))
       await fixture.harness.waitUntil {
-        fixture.model.lastSafeDocument?.files.first?.loadState == nil
+        fixture.model.lastSafeDocument?.files.last?.loadState == nil
       }
       XCTAssertNotNil(fixture.model.lastSafeDocument?.files.first?.hunks)
     }
     let comments = fixture.model.projectedComments(
       in: try XCTUnwrap(fixture.model.lastSafeDocument))
     XCTAssertEqual(comments.map(\.commentID), ["comment"])
-    XCTAssertEqual(comments.first?.fileID, "file-2-0")
+    XCTAssertEqual(comments.first?.fileID, "file-1-0")
     await fixture.harness.waitUntil {
       fixture.harness.sessionFactory.sessions.first?.changesPaneUpdates.last?.changesPane?.comments
-        .first?.fileID == "file-2-0"
+        .first?.fileID == "file-1-0"
     }
   }
 
@@ -427,7 +437,7 @@ final class ChangesPaneDiffCommentRuntimeTests: XCTestCase {
     let before = session.restoredHints.count
     fixture.model.revealComposerComment(comment)
     await fixture.harness.waitUntil { fixture.model.commentRevealActivationCompleted }
-    XCTAssertEqual(session.restoredHints.count, before)
+    await fixture.harness.waitUntil { session.restoredHints.count > before }
     XCTAssertTrue(fixture.model.deferredFileDiffPaths.isEmpty)
     session.resumeSuspendedRender()
     await fixture.harness.waitUntil { session.restoredHints.count > before }
@@ -491,6 +501,102 @@ final class ChangesPaneDiffCommentRuntimeTests: XCTestCase {
     await fixture.harness.waitUntil { session.restoredHints.count > before }
     XCTAssertEqual(session.restoredHints.last?.selection?.start.lineID, "context")
     XCTAssertEqual(session.restoredHints.last?.selection?.start.side, .new)
+  }
+
+  func testNativeCommentSessionPreservesPaneSourceAndExpandedContext() async throws {
+    let fixture = try await makeFixture()
+    defer { fixture.close() }
+    let file = try XCTUnwrap(fixture.model.lastSafeDocument?.files.first)
+    let session = try XCTUnwrap(fixture.model.nativeCommentSession(fixture.identity, file: file, contextLines: 43))
+    guard case .requestCommentChip(let intent) = fixture.intent else { return XCTFail("Missing selection") }
+    XCTAssertEqual(session.mutate(.add(intent.range, "Native comment")), .updated)
+    let comment = try XCTUnwrap(fixture.store.selectedTabComposerState?.composerDraft.sourceComments.first)
+    XCTAssertEqual(comment.diffProvenance?.sourceKey, fixture.model.lastSafeDocument?.sourceKey)
+    XCTAssertEqual(comment.diffProvenance?.contextLines, 43)
+    XCTAssertEqual(comment.diffProvenance?.changesContext?.capturedSource, fixture.model.context.capturedSource)
+    XCTAssertEqual(session.mutate(.update(comment.id, "Updated")), .updated)
+    XCTAssertEqual(session.mutate(.remove(comment.id)), .updated)
+    XCTAssertTrue(fixture.store.selectedTabComposerState?.composerDraft.sourceComments.isEmpty == true)
+  }
+
+  func testNativeCommentSessionKeepsRefreshAuthorityButRejectsChangedDocument() async throws {
+    let fixture = try await makeFixture()
+    defer { fixture.close() }
+    let file = try XCTUnwrap(fixture.model.lastSafeDocument?.files.first)
+    let session = try XCTUnwrap(fixture.model.nativeCommentSession(fixture.identity, file: file, contextLines: 3))
+    guard case .requestCommentChip(let intent) = fixture.intent else { return XCTFail("Missing selection") }
+    let comment = try XCTUnwrap(session.source.comment(anchor: intent.range, text: "Retained"))
+    for phase: ChangesPanePresentationState in [.refreshing] {
+      fixture.model.presentationState = phase
+      let retained = try XCTUnwrap(fixture.model.nativeCommentSession(fixture.identity, file: file, contextLines: 3))
+      XCTAssertNotNil(retained.source.project(comment))
+      XCTAssertTrue(retained.canMutate)
+      XCTAssertEqual(retained.mutate(.add(intent.range, "While refreshing")), .updated)
+      let added = try XCTUnwrap(fixture.store.selectedTabComposerState?.composerDraft.sourceComments.first)
+      XCTAssertEqual(session.mutate(.remove(added.id)), .updated)
+    }
+    fixture.model.presentationState = .ready
+    let document = try XCTUnwrap(fixture.model.lastSafeDocument)
+    fixture.model.lastSafeDocument = DiffDocument(documentID: document.documentID, sourceKey: "replaced",
+      generation: document.generation, files: document.files, summary: document.summary,
+      renderPolicy: document.renderPolicy, capabilities: document.capabilities)
+    XCTAssertEqual(session.mutate(.add(intent.range, "Stale")), .stalePreview)
+    XCTAssertTrue(fixture.store.selectedTabComposerState?.composerDraft.sourceComments.isEmpty == true)
+  }
+
+  func testPendingMutationKeepsNativeCommentsAuthoritativeUntilContentChanges() async throws {
+    let fixture = try await makeFixture()
+    defer { fixture.close() }
+    let document = try XCTUnwrap(fixture.model.lastSafeDocument)
+    let file = try XCTUnwrap(document.files.first)
+    let session = try XCTUnwrap(fixture.model.nativeCommentSession(fixture.identity, file: file, contextLines: 3))
+    guard case .requestCommentChip(let intent) = fixture.intent else { return XCTFail("Missing selection") }
+    fixture.model.presentationState = .pending
+    fixture.model.nativeMutationOperationID = GitOperationID("pending")
+    let projected = fixture.model.projectedDocument(document)
+    XCTAssertTrue(projected.capabilities.commentChip)
+    let state = NativeChangesPaneState(paneID: fixture.identity.paneID, intentConsumer: DisabledDiffRendererIntentConsumer())
+    try state.install(projected, identity: fixture.identity)
+    XCTAssertTrue(state.canComment)
+    let pending = try XCTUnwrap(fixture.model.nativeCommentSession(fixture.identity, file: file, contextLines: 3))
+    XCTAssertTrue(pending.canMutate)
+    XCTAssertEqual(session.mutate(.add(intent.range, "During mutation")), .updated)
+    let comment = try XCTUnwrap(fixture.store.selectedTabComposerState?.composerDraft.sourceComments.first)
+    XCTAssertEqual(pending.mutate(.update(comment.id, "Updated during mutation")), .updated)
+    XCTAssertEqual(pending.mutate(.remove(comment.id)), .updated)
+    XCTAssertTrue(fixture.model.consumeRendererIntent(fixture.intent, identity: fixture.identity))
+    fixture.model.lastSafeDocument = DiffDocument(documentID: document.documentID, sourceKey: "changed",
+      generation: document.generation, files: document.files, summary: document.summary,
+      renderPolicy: document.renderPolicy, capabilities: document.capabilities)
+    XCTAssertEqual(pending.mutate(.add(intent.range, "Stale")), .stalePreview)
+    state.release()
+  }
+
+  func testNativeCommentSourceIgnoresRailAndRestoreStateButPreservesCapturedSource() async throws {
+    let fixture = try await makeFixture()
+    defer { fixture.close() }
+    let file = try XCTUnwrap(fixture.model.lastSafeDocument?.files.first)
+    let before = try XCTUnwrap(fixture.model.nativeCommentSession(fixture.identity, file: file, contextLines: 23))
+    fixture.model.updateContext(fixture.model.context
+      .replacingFileRailState(try ChangesPaneFileRailState(isVisible: false, filterText: "different"))
+      .replacingRendererRestoreState(ChangesPaneRendererRestoreState(values: ["focusedTarget": "other"])))
+    let after = try XCTUnwrap(fixture.model.nativeCommentSession(fixture.identity, file: file, contextLines: 23))
+    XCTAssertEqual(after.source, before.source)
+    XCTAssertEqual(after.source.context.capturedSource, fixture.model.context.capturedSource)
+  }
+
+  func testNativeSupportRejectsAnotherPaneIdentityAndUnboundMutation() async throws {
+    let fixture = try await makeFixture()
+    defer { fixture.close() }
+    let support = try XCTUnwrap(fixture.model.nativeSupport(identity: fixture.identity) { _, _, _ in nil })
+    XCTAssertEqual(support.context.repositoryID, fixture.model.context.repositoryID)
+    XCTAssertEqual(support.context.sourcePaneContentID, fixture.model.paneContentID)
+    XCTAssertFalse(support.canMutate)
+    XCTAssertNotNil(support.stageOrUnstageAll(.unstaged))
+    XCTAssertTrue(fixture.model.pendingFileOperations.isEmpty)
+    let wrong = DiffRendererIdentity(requestID: fixture.identity.requestID, paneID: "other",
+      documentID: fixture.identity.documentID, generation: fixture.identity.generation)
+    XCTAssertNil(fixture.model.nativeSupport(identity: wrong) { _, _, _ in nil })
   }
 
   private func makeFixture() async throws -> Fixture {

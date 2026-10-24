@@ -16,6 +16,7 @@ struct GitSidebarExpandableDiff: View {
   @State private var commentFile: DiffFile?
   @State private var commentContextLines = 3
   let syntax: GitSidebarSyntaxState
+  var nativeInteraction: GitDiffNativeInteraction?
 
   private var presentation: DiffContextExpansion { expansion ?? DiffContextExpansion(file: file) }
 
@@ -31,7 +32,9 @@ struct GitSidebarExpandableDiff: View {
           GitSidebarCommentedDiff(file: displayedFile, width: width, comments: comments,
             session: provider.commentSession(context, commentFile ?? displayedFile, max(commentContextLines, presentation.contextLines)),
             isActive: isActive, displayedHunks: [section.displayed], syntaxHighlights: syntax.highlights?.tokens(for: [section.displayed]) ?? [:],
-            selectionGroup: selectionGroup, hunkAction: section.original.flatMap(hunkAction), prepareSelection: prepareSelection)
+            selectionGroup: selectionGroup, hunkAction: section.original.flatMap(hunkAction), prepareSelection: prepareSelection,
+            nativeInteraction: nativeInteraction)
+            .id(section.displayed.hunkID)
         }
       }
       if let gap = gaps.first(where: { $0.afterHunk == nil }) { controls(gap) }
@@ -44,7 +47,14 @@ struct GitSidebarExpandableDiff: View {
     .onChange(of: file) { reset() }
     .onChange(of: context.repositoryID) { reset() }
     .onChange(of: context.sourcePaneContentID) { reset() }
-    .onChange(of: context.contextGeneration) { reset() }
+    .onChange(of: context.contextGeneration) {
+      if nativeInteraction == nil { reset() }
+      else {
+        // Native generations identify acquisitions, not a different file or repository.
+        task?.cancel()
+        task = nil
+      }
+    }
     .onDisappear { reset(); syntax.cancel() }
     .onChange(of: isActive) { _, active in
       if !active {
@@ -75,8 +85,12 @@ struct GitSidebarExpandableDiff: View {
     let title = file.lane == .staged ? "Unstage" : "Stage"
     return GitSidebarHunkAction(id: hunk.hunkID, title: "\(title) hunk",
       accessibilityLabel: "\(title) hunk at line \(file.lane == .staged ? hunk.oldRange.start : hunk.newRange.start)",
-      isEnabled: canStageHunks) {
-        failure = provider.applyHunk?(context, file, hunk)
+      isEnabled: canStageHunks) { displayedLine in
+        guard let line = hunk.lines.first(where: {
+          $0.kind == displayedLine.kind && $0.oldLineNumber == displayedLine.oldLineNumber
+            && $0.newLineNumber == displayedLine.newLineNumber && $0.content == displayedLine.content
+        }) else { return }
+        failure = provider.applyHunk?(context, file, hunk, line)
       }
   }
 
@@ -97,7 +111,7 @@ struct GitSidebarExpandableDiff: View {
         Button("Show all \(count)") { reveal(gap, direction: .all) }
       }
     }
-    .buttonStyle(.plain)
+    .buttonStyle(GitPanelButtonStyle())
     .font(AppChromeStyle.bodyFont(size: 10))
     .foregroundStyle(IbudoTheme.accent)
     .padding(.leading, 8).padding(.trailing, 12).padding(.vertical, 8)

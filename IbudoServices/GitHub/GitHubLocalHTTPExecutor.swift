@@ -33,7 +33,7 @@ public struct GitHubLocalHTTPExecutor: GitHubHTTPExecuting {
         host: request.host, path: request.path,
         method: request.method, semantics: request.semantics, body: request.body,
         timeout: remaining, responseLimit: request.responseLimit,
-        correlationID: request.correlationID))
+        correlationID: request.correlationID, avatarURL: request.avatarURL))
   }
 
   private func retryDelay(_ result: GitHubHTTPResult) -> TimeInterval? {
@@ -62,7 +62,7 @@ public struct GitHubLocalHTTPExecutor: GitHubHTTPExecuting {
   private func executeOnce(_ request: GitHubHTTPRequest) async -> GitHubHTTPResult {
     let started = Date()
     let url: URL
-    let token: String
+    let token: String?
     let proxy: GitHubProxyConfiguration?
     do {
       url = try request.destination()
@@ -70,9 +70,12 @@ public struct GitHubLocalHTTPExecutor: GitHubHTTPExecuting {
       else { throw GitHubHTTPFailure.environmentUnavailable }
       let environment = try await scope.environment(using: environmentResolver)
       proxy = try GitHubProxyConfiguration.resolve(environment: environment, destination: url)
-      token = try await scope.token(
-        host: request.host, environment: environment, using: credentialResolver)
-      guard !token.contains("\r"), !token.contains("\n") else {
+      token =
+        request.avatarURL == nil
+        ? try await scope.token(
+          host: request.host, environment: environment, using: credentialResolver)
+        : nil
+      guard token?.contains("\r") != true, token?.contains("\n") != true else {
         throw GitHubHTTPFailure.authenticationRequired
       }
       try Task.checkCancellation()
@@ -85,7 +88,8 @@ public struct GitHubLocalHTTPExecutor: GitHubHTTPExecuting {
     // gh uses repository proxy variables, not implicit macOS system proxy settings.
     // An empty legacy dictionary overrides Network proxy configurations, so never combine them.
     if proxy == nil && configuration.proxyConfigurations.isEmpty
-      && configuration.connectionProxyDictionary == nil {
+      && configuration.connectionProxyDictionary == nil
+    {
       configuration.connectionProxyDictionary = [:]
     }
     if let proxy { configuration.proxyConfigurations = [proxy.networkConfiguration()] }
@@ -102,8 +106,10 @@ public struct GitHubLocalHTTPExecutor: GitHubHTTPExecuting {
     var wire = URLRequest(url: url, timeoutInterval: remaining)
     wire.httpMethod = request.method.rawValue
     wire.httpBody = request.body
-    wire.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-    wire.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+    if let token { wire.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+    wire.setValue(
+      request.avatarURL == nil ? "application/vnd.github+json" : "image/*",
+      forHTTPHeaderField: "Accept")
     wire.setValue("application/json", forHTTPHeaderField: "Content-Type")
     wire.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
     wire.setValue("Ibudo", forHTTPHeaderField: "User-Agent")

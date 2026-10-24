@@ -463,20 +463,18 @@ final class RuntimeLaunchBootstrapCapturedChangesPaneTests: XCTestCase {
     model.refresh()
     XCTAssertFalse(model.consumeRendererIntent(.retryChangesPane, identity: readyIdentity))
     try await harness.waitForCapturedAcquisitionCount(2)
-    let refreshingIdentity = try await waitForRenderedIdentity(
-      differentFrom: readyIdentity,
-      label: "retained refresh identity",
-      in: harness
-    )
+    XCTAssertEqual(session.renderedIdentities.last, readyIdentity)
+    XCTAssertEqual(model.presentationState, .ready)
+    XCTAssertTrue(model.ownsPresentation(identity: readyIdentity))
     let retainedDocument = try XCTUnwrap(model.lastSafeDocument)
-    let lateSnapshot = harness.capturedSnapshot(generation: 2, paths: ["Late.swift"])
+    let lateSnapshot = harness.capturedSnapshot(generation: 1, paths: ["Late.swift"])
     session.suspendNextRender()
     model.acceptCapturedRepositoryRefresh(
       repositorySnapshot(repositoryID: model.context.repositoryID),
       slices: [.stash]
     )
     await session.waitUntilRenderSuspends()
-    XCTAssertFalse(model.consumeRendererIntent(.retryChangesPane, identity: refreshingIdentity))
+    XCTAssertFalse(model.consumeRendererIntent(.retryChangesPane, identity: readyIdentity))
     session.resumeSuspendedRender()
     let unavailable = try await waitForProjection(
       "accepted stash absence",
@@ -620,6 +618,8 @@ final class RuntimeLaunchBootstrapCapturedChangesPaneTests: XCTestCase {
     harness.completeNextCaptured(
       with: harness.capturedSnapshot(generation: 1, paths: ["Retained.swift"]))
     await harness.waitUntil { model.presentationState == .ready }
+    await model.refreshTask?.value
+    await model.pendingProjectionTask?.value
     let renderedDocumentCount = try XCTUnwrap(
       harness.sessionFactory.sessions.first?.renderedDocuments.count)
     try repo.git(["stash", "drop", "stash@{0}"])
@@ -796,7 +796,7 @@ final class CapturedDiffAcquisitionProbe {
   }
 
   func snapshot(generation: Int, paths: [String]) -> GitCapturedDiffSnapshot {
-    let request = requests.first { $0.generation == generation }!
+    let request = requests.last { $0.generation == generation }!
     let rows = paths.enumerated().map { index, path in
       try! DiffFileRailRow(
         rowID: "captured-\(generation)-\(index)",

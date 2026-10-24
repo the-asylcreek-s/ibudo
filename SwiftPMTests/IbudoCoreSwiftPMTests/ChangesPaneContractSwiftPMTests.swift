@@ -203,9 +203,9 @@ struct ChangesPaneContractSwiftPMTests {
   }
 
   @Test
-  func fileRailStartsVisibleOnlyAboveTwentyFiles() {
-    #expect(!ChangesPaneFileRailState.initial(fileCount: 20).isVisible)
-    #expect(ChangesPaneFileRailState.initial(fileCount: 21).isVisible)
+  func fileRailStartsVisibleOnlyAboveThirtyFiveFiles() {
+    #expect(!ChangesPaneFileRailState.initial(fileCount: 35).isVisible)
+    #expect(ChangesPaneFileRailState.initial(fileCount: 36).isVisible)
   }
 
   private func context(

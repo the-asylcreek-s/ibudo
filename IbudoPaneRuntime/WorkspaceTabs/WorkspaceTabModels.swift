@@ -93,12 +93,16 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
   }
 
   private var changesDefaultTitle: String? {
-    guard kind == .changes, let repoRoot = changesContext?.repoRoot else {
+    guard kind == .changes, let changesContext else {
       return nil
     }
 
-    let basename = (repoRoot as NSString).lastPathComponent
-    return basename.isEmpty ? "Changes" : "Changes \(basename)"
+    let basename = (changesContext.repoRoot as NSString).lastPathComponent
+    let folder = basename.isEmpty ? "Changes" : basename
+    if case .commit(let objectID) = changesContext.capturedSource {
+      return "\(objectID.rawValue.prefix(7)) · \(folder)"
+    }
+    return folder
   }
 
   public init(
@@ -268,6 +272,12 @@ public struct WorkspaceTabFocusState: Equatable, Sendable {
 
 public enum WorkspaceTabCreateResult: Equatable, Sendable {
   case created(WorkspaceTabID)
+}
+
+public enum WorkspaceTabReorderResult: Equatable, Sendable {
+  case reordered(WorkspaceTabID)
+  case unchanged
+  case notFound(WorkspaceTabID)
 }
 
 public enum WorkspaceTabSelectResult: Equatable, Sendable {

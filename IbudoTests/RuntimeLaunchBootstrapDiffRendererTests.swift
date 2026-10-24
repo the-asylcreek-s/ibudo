@@ -656,7 +656,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
       generation: 0,
       files: [],
       summary: DiffDocumentSummary(filesChanged: 0, additions: 0, deletions: 0),
-      renderPolicy: DiffRendererBridgeBudgets.default.renderPolicy,
+      renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 262_144),
       capabilities: .disabled
     )
   }
@@ -698,7 +698,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
         )
       ],
       summary: DiffDocumentSummary(filesChanged: 1, additions: 1, deletions: 1),
-      renderPolicy: DiffRendererBridgeBudgets.default.renderPolicy,
+      renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 262_144),
       capabilities: .disabled
     )
   }
@@ -837,7 +837,7 @@ private final class ContextDiffProvider: DiffDocumentProviding, @unchecked Senda
         generation: request.generation,
         files: [],
         summary: DiffDocumentSummary(filesChanged: 0, additions: 0, deletions: 0),
-        renderPolicy: DiffRendererBridgeBudgets.default.renderPolicy,
+        renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 262_144),
         capabilities: .disabled),
       failure: nil)
     return operation

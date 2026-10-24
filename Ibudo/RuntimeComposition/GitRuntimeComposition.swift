@@ -255,6 +255,24 @@ enum GitRuntimeComposition {
             "command_start_observed": .bool(completion?.commandStartObserved ?? (completion != nil)),
             "outcome_uncertain": .bool(completion?.outcomeUncertain ?? false)]))
       },
+      recordNativeMutationOutcome: { mutation, paneID, repositoryID, operationID, completion, error in
+        guard let draft = NativeChangesMutationActivity.draft(for: mutation, paneID: paneID,
+          repositoryID: repositoryID, operationID: operationID, completion: completion, error: error) else { return }
+        if case .hunk = mutation {
+          foundation.traceRecorder.startSpan(name: draft.eventType, category: .action,
+            attributes: NativeChangesMutationActivity.traceAttributes(for: draft))
+            .finish(status: draft.status == .succeeded ? .succeeded : .failed)
+        }
+        _ = try? foundation.activityEventStore.append(draft)
+      },
+      isExecutionStarting: { context in
+        guard case .ssh = context.repositoryID.endpoint,
+          let owner = foundation.workspaceStore().workspace(containingPaneContentID: context.sourcePaneContentID),
+          let source = owner.tabStore.tabs.lazy.flatMap(\.paneContents).first(where: { $0.id == context.sourcePaneContentID }),
+          let launch = source.sshTerminalContext?.launchIdentity,
+          GitRepositoryEndpoint.ssh(launch) == context.repositoryID.endpoint else { return false }
+        return terminalRegistry?.sshStartupProgress(for: context.sourcePaneContentID)?.isRunning == true
+      },
       executionIsCurrent: { executions.isCurrent($0) },
       operationExecution: { executions.operationBundle(for: $0) },
       resolveExecution: { await executions.resolveCapturedBundle(for: $0) },
@@ -639,6 +657,12 @@ enum GitRuntimeComposition {
         return await GitRepositoryWatchService().startWatching(layout)
       },
       submit: { repositoryID, effect, receipts in
+        if effect.triggers.contains(.context) {
+          await MainActor.run {
+            runtimeStore.setCoordinatedRefreshActivity(
+              true, consumerReceipts: receipts, slices: effect.repositorySlices)
+          }
+        }
         await coalescer.submit(
           repositoryID: repositoryID,
           effect: effect,
@@ -646,6 +670,12 @@ enum GitRuntimeComposition {
         )
         if effect.triggers != [.watcher] {
           await coalescer.drain(repositoryID: repositoryID)
+        }
+        if effect.triggers.contains(.context) {
+          await MainActor.run {
+            runtimeStore.setCoordinatedRefreshActivity(
+              false, consumerReceipts: receipts, slices: effect.repositorySlices)
+          }
         }
       },
       removeAllDemand: { repositoryID in

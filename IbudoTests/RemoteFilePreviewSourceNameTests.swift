@@ -36,7 +36,8 @@ final class RemoteFilePreviewSourceNameTests: XCTestCase {
     runtime.refreshSSHProfilePaneProjection()
     let named = try XCTUnwrap(store.selectedTab?.paneContents.first)
     XCTAssertEqual(named.filePreviewContext?.location.remote?.sourceLabel, "lasyl-book")
-    XCTAssertEqual(BonsplitWorkspaceTabSurface.tabTitle(for: named), "invoice.pdf · SSH lasyl-book")
+    XCTAssertEqual(BonsplitWorkspaceTabSurface.tabTitle(for: named), "invoice.pdf")
+    XCTAssertEqual(BonsplitWorkspaceTabSurface.tabBadge(for: named), "lasyl-book")
     XCTAssertEqual(model.context.location.remote?.sourceLabel, "lasyl-book")
     XCTAssertEqual(model.currentRequestID, requestID)
     XCTAssertEqual(model.context.location, .remote(location))
@@ -44,6 +45,34 @@ final class RemoteFilePreviewSourceNameTests: XCTestCase {
     XCTAssertEqual(
       adapter.failureMessage(for: .remoteUnavailable, location: model.context.location),
       "This file was opened from lasyl-book. Reconnect its SSH pane, then retry the preview.")
+    let updatedAt = store.selectedTab?.updatedAt
+    runtime.refreshSSHProfilePaneProjection()
+    XCTAssertEqual(store.selectedTab?.updatedAt, updatedAt)
+  }
+
+  func testSSHSessionHydratesAndPersistsNameWithoutChangingConnectionOrCustomTitle() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
+    let profile = try SSHProfile(displayName: "My server", address: "192.0.2.10",
+      createdAt: .distantPast, updatedAt: .distantPast)
+    try SSHProfileStore(database: database).insert(profile: profile)
+    let runtime = try RuntimeLaunchBootstrap.runtime(configuration: nil, database: database,
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }), copyToPasteboard: { _ in })
+    let store = runtime.selectedWorkspaceTabStore
+    let tab = try XCTUnwrap(store.selectedTab)
+    let original = try XCTUnwrap(tab.paneContents.first)
+    let identity = try SSHPaneLaunchIdentity(profile: profile)
+    let pane = PaneContentRecord(id: original.id, displayIndex: original.displayIndex, kind: .sshTerminal,
+      sshTerminalContext: .init(launchIdentity: identity, resolvedDisplayLabel: profile.address), titleOverride: "My shell", fallbackTitle: "shell")
+    _ = store.replacePaneContent(original.id, with: pane, in: tab.id)
+    runtime.refreshSSHProfilePaneProjection()
+    let named = try XCTUnwrap(store.selectedTab?.paneContents.first)
+    XCTAssertEqual(named.sshTerminalContext?.resolvedDisplayLabel, "My server")
+    XCTAssertEqual(named.sshTerminalContext?.launchIdentity, identity)
+    XCTAssertEqual(named.effectiveTitle, "My shell")
+    let restored = try JSONDecoder().decode(SSHTerminalPaneContext.self,
+      from: JSONEncoder().encode(try XCTUnwrap(named.sshTerminalContext)))
+    XCTAssertEqual(restored.resolvedDisplayLabel, "My server")
     let updatedAt = store.selectedTab?.updatedAt
     runtime.refreshSSHProfilePaneProjection()
     XCTAssertEqual(store.selectedTab?.updatedAt, updatedAt)
@@ -59,7 +88,7 @@ final class RemoteFilePreviewSourceNameTests: XCTestCase {
     let renamed = try SSHProfile(
       id: profile.id, profileRevision: 2, displayName: "lasyl-book", address: profile.address,
       createdAt: profile.createdAt, updatedAt: Date())
-    let named = RemoteFilePreviewSourceNames.resolve(location) { id in
+    let named = SSHProfilePaneNames.resolve(location) { id in
       XCTAssertEqual(id, profile.id)
       return .valid(renamed)
     }
@@ -67,7 +96,7 @@ final class RemoteFilePreviewSourceNameTests: XCTestCase {
     XCTAssertEqual(named.launchIdentity, location.launchIdentity)
     XCTAssertEqual(named, location)
     XCTAssertEqual(
-      RemoteFilePreviewSourceNames.resolve(named) { _ in nil }.sourceLabel, "lasyl-book")
+      SSHProfilePaneNames.resolve(named) { _ in nil }.sourceLabel, "lasyl-book")
     let restored = try JSONDecoder().decode(
       RemoteFileLocation.self, from: JSONEncoder().encode(named))
     XCTAssertEqual(restored.sourceLabel, "lasyl-book")

@@ -43,13 +43,21 @@ extension ChangesPaneRuntimeDependencies {
     else { failureRecorder = {} }
     return Self(
       fileOperationBoundary: fileOperationBoundary, recordRemoteFileMutation: recordRemoteFileMutation,
+      recordNativeMutationOutcome: recordNativeMutationOutcome,
       commentTarget: { commentSource.bundle?.receipt?.terminalTarget },
       commentSourceIsCurrent: {
         guard context.repositoryID.endpoint != .local else { return true }
         guard let bundle = commentSource.bundle else { return false }
         return executionIsCurrent(bundle)
       },
+      isExecutionStarting: isExecutionStarting,
+      executionIsCurrent: executionIsCurrent,
       bindRefreshExecution: bindRefresh,
+      resolveNativeExecution: {
+        guard let bundle = await resolve(), executionIsCurrent(bundle),
+          bundle.repositoryID == context.repositoryID else { return nil }
+        return bundle
+      },
       refreshStatus: { root, operationID in
         guard let bundle = await resolve(), await executionIsCurrent(bundle), bundle.repositoryID == context.repositoryID else { throw GitRemoteTransportError.staleContext }
         let outcome = await bundle.refresh.refresh(repoRoot: root, slices: [.workingTree], operationID: operationID)

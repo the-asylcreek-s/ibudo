@@ -242,6 +242,38 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertEqual(model.activeRefreshSlices, [])
   }
 
+  func testContextRefreshRevalidatesCachedFailureUntilItsNewResultArrives() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let harness = RuntimeGitRefreshHarness()
+    let runtime = try makeCoordinatedRuntime(repositoryURL: repo, harness: harness)
+    await runtime.reconcileGitFocusedRepoRuntime()
+    dispatch("workspace_tab.toggle_git_sidebar", in: runtime)
+    let ready = await harness.waitForAcquisitionCount(2)
+    XCTAssertTrue(ready)
+    let model = try focusedGitModel(in: runtime)
+    let effect = GitRepositoryRefreshEffect(
+      repositorySlices: [.branch, .workingTree], triggers: [.context], requestCount: 1)
+    await harness.failNextAcquisition()
+    _ = await model.requestCoordinatedRefresh(effect: effect)
+    XCTAssertEqual(model.repositoryModel?.workingTreeRefresh.state, .failed)
+    XCTAssertNotNil(model.state.resolvedContext?.snapshot)
+
+    await harness.holdNextAcquisition()
+    let count = await harness.acquisitionCount()
+    let refresh = Task { await model.requestCoordinatedRefresh(effect: effect) }
+    let started = await harness.waitForAcquisitionCount(count + 1)
+    XCTAssertTrue(started)
+    let transient = nativeWorkspaceTabGitPanelTransientState(tabID: model.workspaceTabID, runtime: runtime)
+    XCTAssertEqual(transient.workingTreeRefreshPhase, .revalidating)
+    let panel = GitPanelModel(state: GitFocusedRepoPanelState(state: model.state), transient: transient)
+    XCTAssertNil(panel.workingTreeRefreshMessage)
+    await harness.releaseHeldAcquisition()
+    _ = await refresh.value
+    XCTAssertTrue(model.activeRefreshSlices.isEmpty)
+    XCTAssertEqual(model.repositoryModel?.workingTreeRefresh.state, .idle)
+  }
+
   func testFreshChangesTabManualFullRefreshAcceptsOnlyAcquiredSlices() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }

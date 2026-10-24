@@ -1,7 +1,6 @@
 import AppKit
 import Foundation
 import IbudoCore
-import IbudoWebAssets
 
 public enum DiffRendererRuntimeFailure: String, Equatable, Sendable {
   case boundedRecoveryExhausted = "bounded_recovery_exhausted"
@@ -42,6 +41,7 @@ public protocol DiffRendererRuntimeSession: AnyObject {
   func restoreHints() async -> DiffRestoreHints?
   func setVisible(_ isVisible: Bool)
   func focus() -> DiffRendererFocusOutcome
+  func ownsCommentEditorKeyEquivalent(_ event: NSEvent) -> Bool
   func release() async
 }
 
@@ -52,6 +52,7 @@ extension DiffRendererRuntimeSession {
   public func replaceFile(_: DiffFile, in _: DiffDocument) async throws {}
   public func activateFile(_: String) async throws {}
   public func restoreHints() async -> DiffRestoreHints? { nil }
+  public func ownsCommentEditorKeyEquivalent(_: NSEvent) -> Bool { false }
 }
 
 @MainActor
@@ -111,6 +112,11 @@ public final class DiffRendererRuntimeHandle {
 
   public func setPaneFocusClaim(_ claim: @escaping @MainActor () -> Bool) {
     paneFocusClaim = claim
+  }
+
+  public func ownsCommentEditorKeyEquivalent(_ event: NSEvent) -> Bool {
+    guard isVisible, state != .released else { return false }
+    return session?.ownsCommentEditorKeyEquivalent(event) ?? false
   }
 
   public func setFocusRealizedHandler(
@@ -847,7 +853,7 @@ public final class DiffRendererRuntimeHandle {
         trustedPaneID: paneID,
         phase: phase,
         durationMilliseconds: 0,
-        protocolVersion: DiffRendererEventProtocolVersion.current.rawValue,
+        protocolVersion: 1,
         trustedBuildIdentity: "runtime",
         trustedRequestID: currentIdentity?.requestID,
         trustedDocumentID: currentIdentity?.documentID,

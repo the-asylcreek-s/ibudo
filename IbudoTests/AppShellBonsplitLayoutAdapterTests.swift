@@ -21,15 +21,127 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
             rootPath: "/documents", path: "/documents/invoice.pdf"))),
       fallbackTitle: "invoice.pdf")
     surface.updatePaneContent(content)
-    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.title, "invoice.pdf · SSH book")
+    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.title, "invoice.pdf")
+    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.leadingBadge, "book")
     XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.icon, "doc.text")
     surface.updatePaneContentTitle(paneContentID: "pane-1", titleOverride: "Receipt")
-    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.title, "Receipt · SSH book")
+    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.title, "Receipt")
+    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.leadingBadge, "book")
     content.filePreviewContext = .init(
       location: try LocalFileLocation(path: "/documents/invoice.pdf"))
     surface.updatePaneContent(content)
     XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.title, "invoice.pdf")
+    XCTAssertNil(surface.controller.tabs(inPane: paneID).first?.leadingBadge)
     XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.icon, "doc.text")
+  }
+
+  func testChangesTabKeepsCapturedSSHBadgeSeparateFromCustomTitleAndClearsOnLocalReplacement() throws {
+    let identity = try SSHPaneLaunchIdentity(profile: SSHProfile(
+      displayName: "Captured server", address: "offline.example", createdAt: .distantPast, updatedAt: .distantPast))
+    var requestedProfile: UUID?
+    let surface = BonsplitSurfaceHarness().makeSurface(sshProfileDisplayName: { requestedProfile = $0; return "mini" })
+    let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
+    let context = ChangesPaneContext(repoRoot: "/srv/project", repositoryID: GitRepositoryID(
+      root: "/srv/project", endpoint: .ssh(identity)), sourceWorkspaceID: "workspace",
+      sourceWorkspaceTabID: "tab", sourcePaneContentID: "closed-ssh")
+    var content = PaneContentRecord(id: "pane-1", displayIndex: 1, kind: .changes,
+      changesContext: context, fallbackTitle: "Changes")
+    surface.updatePaneContent(content)
+    var tab = try XCTUnwrap(surface.controller.tabs(inPane: paneID).first)
+    XCTAssertEqual(tab.title, "project")
+    XCTAssertEqual(tab.icon, "plus.forwardslash.minus")
+    XCTAssertEqual(tab.leadingBadge, "mini")
+    XCTAssertEqual(tab.tooltip, "mini\n/srv/project")
+    if case .profile(let profileID, _, _) = identity { XCTAssertEqual(requestedProfile, profileID) }
+    XCTAssertEqual(BonsplitWorkspaceTabSurface.changesConnectionLabel(for: context), "Captured server")
+    surface.updatePaneContentTitle(paneContentID: "pane-1", titleOverride: "My review")
+    tab = try XCTUnwrap(surface.controller.tabs(inPane: paneID).first)
+    XCTAssertEqual(tab.title, "My review")
+    XCTAssertTrue(tab.hasCustomTitle)
+    XCTAssertEqual(tab.leadingBadge, "mini")
+    content.changesContext = ChangesPaneContext(repoRoot: "/local/project", sourceWorkspaceID: "workspace",
+      sourceWorkspaceTabID: "tab", sourcePaneContentID: "local")
+    surface.updatePaneContent(content)
+    tab = try XCTUnwrap(surface.controller.tabs(inPane: paneID).first)
+    XCTAssertNil(tab.leadingBadge)
+    XCTAssertEqual(tab.tooltip, "/local/project")
+    XCTAssertEqual(tab.icon, "plus.forwardslash.minus")
+  }
+
+  func testBonsplitBadgeMetadataIsOptionalAndCanBeCleared() throws {
+    let controller = BonsplitSurfaceHarness().makeSurface().controller
+    let tabID = try XCTUnwrap(controller.createTab(title: "project", icon: "plus.forwardslash.minus",
+      leadingBadge: "mini", tooltip: "mini\n/srv/project"))
+    let paneID = try XCTUnwrap(controller.focusedPaneId)
+    XCTAssertEqual(controller.tabs(inPane: paneID).first(where: { $0.id == tabID })?.leadingBadge, "mini")
+    controller.updateTab(tabID, leadingBadge: .some(nil), tooltip: .some(nil))
+    XCTAssertNil(controller.tabs(inPane: paneID).first(where: { $0.id == tabID })?.leadingBadge)
+    let plain = try XCTUnwrap(controller.createTab(title: "Terminal"))
+    XCTAssertNil(controller.tabs(inPane: paneID).first(where: { $0.id == plain })?.leadingBadge)
+    XCTAssertNil(controller.tabs(inPane: paneID).first(where: { $0.id == plain })?.tooltip)
+  }
+
+  func testCommitTooltipShowsHashConnectionAndPathWithoutRepeatingFolderName() throws {
+    let surface = BonsplitSurfaceHarness().makeSurface(sshProfileDisplayName: { _ in "mini" })
+    let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
+    let objectID = try GitObjectID(String(repeating: "a", count: 40))
+    let remote = GitRepositoryID(root: "/srv/project",
+      endpoint: .ssh(try SSHPaneLaunchIdentity.testProfile(address: "mini")))
+    for repository in [GitRepositoryID(root: "/local/project"), remote] {
+      let context = ChangesPaneContext(repoRoot: repository.root, repositoryID: repository,
+        sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab", sourcePaneContentID: "source",
+        capturedSource: .commit(objectID: objectID))
+      surface.updatePaneContent(PaneContentRecord(id: "pane-1", displayIndex: 1, kind: .changes,
+        changesContext: context, fallbackTitle: "Changes"))
+      let tab = try XCTUnwrap(surface.controller.tabs(inPane: paneID).first)
+      XCTAssertEqual(tab.title, "aaaaaaa · project")
+      XCTAssertEqual(tab.tooltip, repository == remote ? "aaaaaaa\nmini\n/srv/project" : "aaaaaaa\n/local/project")
+    }
+  }
+
+  func testSSHTabBadgeUsesConnectionNameAndRefreshesIndependentlyOfTitle() throws {
+    let surface = BonsplitSurfaceHarness().makeSurface()
+    let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
+    var content = PaneContentRecord(
+      id: "pane-1", displayIndex: 1, kind: .sshTerminal,
+      sshTerminalContext: .init(
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "192.0.2.10"),
+        resolvedDisplayLabel: "My server"),
+      fallbackTitle: "shell")
+    surface.updatePaneContent(content)
+    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.title, "shell")
+    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.leadingBadge, "My server")
+    content.sshTerminalContext?.resolvedDisplayLabel = "Renamed server"
+    surface.updatePaneContent(content)
+    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.leadingBadge, "Renamed server")
+  }
+
+  func testRemoteBadgesResolveCurrentProfileNameBeforePaneLabelsRefresh() throws {
+    var name = "My server"
+    let surface = BonsplitSurfaceHarness().makeSurface(sshProfileDisplayName: { _ in name })
+    let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
+    let identity = try SSHPaneLaunchIdentity.testProfile(address: "192.0.2.10")
+    let contents = [
+      PaneContentRecord(id: "pane-1", displayIndex: 1, kind: .sshTerminal,
+        sshTerminalContext: .init(launchIdentity: identity), fallbackTitle: "shell"),
+      PaneContentRecord(id: "pane-1", displayIndex: 1, kind: .filePreview,
+        filePreviewContext: .init(location: .remote(try RemoteFileLocation(
+          sourcePaneContentID: "ssh", launchIdentity: identity, rootPath: "/docs", path: "/docs/file"))),
+        fallbackTitle: "file"),
+      PaneContentRecord(id: "pane-1", displayIndex: 1, kind: .changes,
+        changesContext: .init(repoRoot: "/docs", repositoryID: .init(root: "/docs", endpoint: .ssh(identity)),
+          sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab", sourcePaneContentID: "ssh"),
+        fallbackTitle: "Changes"),
+    ]
+    for currentName in ["My server", "Renamed server"] {
+      name = currentName
+      for content in contents {
+        surface.updatePaneContent(content)
+        let tab = try XCTUnwrap(surface.controller.tabs(inPane: paneID).first)
+        XCTAssertEqual(tab.leadingBadge, currentName)
+        XCTAssertTrue(tab.tooltip?.hasPrefix(currentName) == true)
+      }
+    }
   }
 
   func testNoPlaceholderExistsForUnmappedWelcomeTabs() {

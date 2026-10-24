@@ -17,16 +17,23 @@ extension ChangesPaneRuntimeModel {
       let snapshot = baseSnapshot,
       snapshot.document.fileRail?.rows.contains(where: { $0.path == path }) == true,
       let index = snapshot.document.files.firstIndex(where: { $0.displayPath == path.rawValue }),
-      (snapshot.document.files[index].loadState == .unloaded || revealContext)
+      (snapshot.document.files[index].loadState == .unloaded
+        || snapshot.document.files[index].fallback == .unavailable(reason: "git_changes_file_acquisition_failed") || revealContext)
     else { return false }
 
     request = requestIncludingCommentContext(request, path: path)
     let dependencies = currentDiffDependencies ?? dependencies
-    replaceFile(at: index, with: loadingFile(from: snapshot.document.files[index]), render: false)
+    if snapshot.document.files[index].loadState != nil
+      || snapshot.document.files[index].fallback == .unavailable(reason: "git_changes_file_acquisition_failed") {
+      replaceFile(at: index, with: loadingFile(from: snapshot.document.files[index]), render: false)
+    }
+    let readID = UUID()
+    fileDiffRequestIDs[path] = readID
     fileDiffTasks[path] = Task { @MainActor [weak self] in
       guard let self else { return }
       defer {
-        if owns(generation: request.generation, requestID: request.requestID) {
+        if fileDiffRequestIDs[path] == readID {
+          fileDiffRequestIDs[path] = nil
           fileDiffTasks[path] = nil
         }
       }
@@ -41,10 +48,10 @@ extension ChangesPaneRuntimeModel {
           acquired = try await dependencies.acquireFileDiff(acquisition, path)
           try Task.checkCancellation()
         }
-        guard owns(generation: request.generation, requestID: request.requestID),
+        guard owns(generation: request.generation, requestID: request.requestID), fileDiffRequestIDs[path] == readID,
           let current = baseSnapshot,
           let currentIndex = current.document.files.firstIndex(where: {
-            $0.displayPath == path.rawValue && $0.loadState == .loading
+            $0.displayPath == path.rawValue
           })
         else { return }
         let placeholder = current.document.files[currentIndex]
@@ -67,7 +74,7 @@ extension ChangesPaneRuntimeModel {
           phase: .acquisition, result: cancelled ? .cancelled : .failed,
           requestID: request.requestID, documentID: request.documentID,
           generation: request.generation, diagnosticCode: diagnosticCode)
-        guard owns(generation: request.generation, requestID: request.requestID),
+        guard owns(generation: request.generation, requestID: request.requestID), fileDiffRequestIDs[path] == readID,
           let current = baseSnapshot,
           let currentIndex = current.document.files.firstIndex(where: {
             $0.displayPath == path.rawValue && $0.loadState == .loading
@@ -85,6 +92,15 @@ extension ChangesPaneRuntimeModel {
     return true
   }
 
+  func cancelFileDiffReads() {
+    for (index, file) in (baseSnapshot?.document.files ?? []).enumerated() where file.loadState == .loading {
+      replaceFile(at: index, with: replacingFile(file, hunks: nil, fallback: nil, loadState: .unloaded), render: false)
+    }
+    fileDiffTasks.values.forEach { $0.cancel() }
+    fileDiffTasks.removeAll()
+    fileDiffRequestIDs.removeAll()
+  }
+
   func requestIncludingCommentContext(_ request: GitChangesDiffRequest, path: RepositoryRelativePath) -> GitChangesDiffRequest {
     var request = request
     request.contextLines = commentOwner()?.comments.compactMap { comment -> Int? in
@@ -99,7 +115,37 @@ extension ChangesPaneRuntimeModel {
     return request
   }
 
-  private func replaceFile(at index: Int, with file: DiffFile, render: Bool) {
+  func hydrateRetainedFiles(in metadata: GitChangesDiffSnapshot, request: GitChangesDiffRequest,
+    dependencies: ChangesPaneRuntimeDependencies) async throws -> GitChangesDiffSnapshot {
+    guard let retained = baseSnapshot, retained.sourceMode == metadata.sourceMode else { return metadata }
+    let paths = Set(retained.document.files.filter { $0.loadState == nil }.map(\.displayPath))
+    var hydrated: [String: DiffFile] = [:]
+    var contextLines: [String: Int] = [:]
+    // Keep readable files mounted until the new generation has their replacement content.
+    while let next = metadata.document.files.first(where: { file in
+      guard file.loadState != nil, paths.contains(file.displayPath),
+        let path = RepositoryRelativePath(rawValue: file.displayPath) else { return false }
+      return hydrated[file.displayPath] == nil
+        || requestIncludingCommentContext(request, path: path).contextLines > (contextLines[file.displayPath] ?? 3)
+    }), let path = RepositoryRelativePath(rawValue: next.displayPath) {
+      let acquisition = requestIncludingCommentContext(request, path: path)
+      let file = try await dependencies.acquireFileDiff(acquisition, path)
+      try Task.checkCancellation()
+      guard owns(generation: request.generation, requestID: request.requestID) else { throw CancellationError() }
+      hydrated[next.displayPath] = loadedFile(file, retaining: next)
+      contextLines[next.displayPath] = acquisition.contextLines
+    }
+    guard !hydrated.isEmpty else { return metadata }
+    let files = metadata.document.files.map { hydrated[$0.displayPath] ?? $0 }
+    var rail = metadata.document.fileRail
+    for file in hydrated.values { rail = updatedFileRail(rail, with: file) }
+    let document = DiffDocument(documentID: metadata.document.documentID, sourceKey: metadata.document.sourceKey,
+      generation: metadata.document.generation, files: files, summary: metadata.document.summary,
+      renderPolicy: metadata.document.renderPolicy, capabilities: metadata.document.capabilities, fileRail: rail)
+    return replacingSnapshot(metadata, document: document, actions: metadata.fileActionsByID)
+  }
+
+  func replaceFile(at index: Int, with file: DiffFile, render: Bool) {
     guard let snapshot = baseSnapshot, snapshot.document.files.indices.contains(index) else {
       return
     }
@@ -144,7 +190,7 @@ extension ChangesPaneRuntimeModel {
 
   private func unavailableFile(from file: DiffFile) -> DiffFile {
     replacingFile(
-      file, hunks: nil, fallback: .unavailable(reason: "Diff unavailable"), loadState: nil)
+      file, hunks: nil, fallback: .unavailable(reason: "git_changes_file_acquisition_failed"), loadState: nil)
   }
 
   func loadedFile(_ file: DiffFile, retaining placeholder: DiffFile) -> DiffFile {

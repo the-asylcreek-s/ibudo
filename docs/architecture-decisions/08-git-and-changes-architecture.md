@@ -6,14 +6,15 @@ Status: agreed.
 - Use the Git CLI for local Git operations.
 - Use the GitHub CLI (`gh`) for GitHub PR operations.
 - Do not use libgit2 initially.
-- Git sidebar is local-only day one.
-- Git sidebar follows the nearest Git repo from the focused local terminal cwd.
+- Git sidebar follows the nearest Git repo from the focused local or managed SSH terminal cwd.
 - When the focused local terminal cwd is inside a repo subdirectory, the Git panel resolves to the repo root and operates on the whole repository.
 - Changes panes capture the repo root they were created for and do not retarget when focus changes.
-- Diff viewing uses a reusable WebKit renderer shared by the Changes pane, commit diffs, stash diffs, and future Git surfaces.
+- Changes panes, including captured commit and stash diffs, use native AppKit text and SwiftUI controls through `DiffRendererRuntimeSession`.
+- The pane shares the Git sidebar Changes view's toolbars, file headers, tree, context expansion, hunk actions and comment popover. History, branch/network controls and the commit box stay outside the pane.
+- Pane actions bind to the captured repository and managed execution target, not the sidebar's currently focused terminal. Captured comparisons are read-only; Finder and external application actions require a local repository.
 - PR review panes are not part of the agreed Ibudo shape.
 - GitHub PR list/create/open actions belong in the Git sidebar/panel model, not a PR review pane.
-- Remote Git is unavailable day one. SSH-focused Git panels show remote Git unavailable.
+- Remote Git uses the captured managed SSH execution target and fails closed when that target is unavailable.
 
 Core model:
 
@@ -36,7 +37,7 @@ Surface ownership:
 | --- | --- | --- |
 | Git sidebar panel | Focused local terminal repo | Compact daily Git control center |
 | Changes pane | Captured repo root | Spacious diff/staging surface with its own selected file/diff mode |
-| Diff viewer | Given repo/source/file | Native pane host plus bundled Svelte/Pierre renderer with lazy loading and comments |
+| Diff viewer | Given repo/source/file | Native pane host and text views with lazy loading and comments |
 | Branch picker | Current Git panel repo | Fast switch/create branch flow |
 | Commit/history/stash pickers | Current Git panel repo | Modal/picker flows, not permanent panes |
 | PR list/detail | Current Git panel repo, GitHub via `gh` | Lightweight PR management, not PR review |
@@ -331,9 +332,7 @@ Changes pane diff modes:
 
 Diff display style:
 
-- Split and unified diffs are both supported.
-- Split diff is the default.
-- The user can toggle between split and unified.
+- The current Changes pane contract is unified diff display.
 
 Changes pane source model:
 
@@ -414,17 +413,17 @@ Diff rendering implementation:
 | Layer | Approach |
 | --- | --- |
 | Diff parser | Parse Git unified patch into Ibudo structs |
-| Diff renderer | Bundled Svelte app in WKWebView using Pierre Diffs, virtualized by file/hunk where needed |
-| Syntax highlighting | Pierre worker-backed highlighting |
-| Word diff | Pierre capability, enabled when performance is acceptable |
+| Diff renderer | Native session in AppShell, sharing the sidebar Changes presentation components |
+| Syntax highlighting | Shared native syntax state with complete source context when available |
+| Word diff | Native changed-word backgrounds |
 | Whitespace toggle | Day one if cheap; otherwise command exists disabled |
 | Large diff fallback | Metadata plus `Load full diff` when renderable; raw patch fallback if parse fails |
 | Patch application | Use `git apply --cached` and reverse patches for hunk stage/unstage/discard |
 
-- Use WKWebView, Svelte, and Pierre Diffs for the Changes pane and standalone diff panel renderer.
+- Production Changes panes use `NativeChangesPaneSessionFactory`. WebKit remains available for explicit legacy renderer tests.
 - The renderer receives typed payloads from native services and emits selection/action intents back to native.
 - Native services remain authoritative for Git state, patch freshness, staging, unstaging, discard, comment chip ownership, command routing, and pane lifecycle.
-- The renderer must support streaming or incremental payload loading, stable cache keys, worker-pool lifecycle cleanup, and renderer diagnostics.
+- The renderer supports incremental file replacement, stable file identity, native selection restoration and lifecycle cleanup.
 
 Large diff policy:
 

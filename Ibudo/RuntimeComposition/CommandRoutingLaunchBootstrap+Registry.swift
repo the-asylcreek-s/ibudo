@@ -149,7 +149,9 @@ extension CommandRoutingLaunchBootstrap {
           runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()
           runtimeReference.runtime?.scheduleBrowserRuntimeReconcile()
           runtimeReference.runtime?.scheduleDiffRuntimeReconcile()
-        }
+        },
+        reorderReporter: WorkspaceTabReorderReporter(
+          traceRecorder: foundation.traceRecorder, activityStore: foundation.activityEventStore)
       )
     }
 

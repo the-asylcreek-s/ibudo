@@ -25,16 +25,45 @@ extension ChangesPaneRuntimeModel {
   }
 
   func refresh() {
+    guard !isClosed, queuedManualRefreshTask == nil else { return }
+    guard !pendingFileOperations.isEmpty || nativeConflictTask != nil || !mutationTasks.isEmpty else {
+      performRequestedRefresh()
+      return
+    }
+    let previous = nativeActionTail
+    let task = Task { @MainActor [weak self] in
+      await previous?.value
+      guard let self, !self.isClosed else { return }
+      self.isExecutingQueuedManualRefresh = true
+      defer {
+        self.isExecutingQueuedManualRefresh = false
+        self.queuedManualRefreshTask = nil
+      }
+      await self.performRequestedRefresh()?.value
+      await self.awaitNativeRefreshPublication()
+    }
+    queuedManualRefreshTask = task
+    nativeActionTail = task
+  }
+
+  @discardableResult
+  private func performRequestedRefresh() -> Task<Void, Never>? {
     guard isWorkingTreeSource else {
       pendingCapturedUserReadIntent = manualCapturedUserReadIntent()
       startCapturedRefresh(trigger: .userAction)
-      return
+      return nil
     }
     if let bridge = dependencies.sharedRefreshBridge {
-      bridge.requestRefresh(for: paneContentID, trigger: .manual)
-      return
+      return bridge.requestRefresh(for: paneContentID, trigger: .manual)
     }
     startRefresh(operationID: nil, trigger: .userAction)
+    return nil
+  }
+
+  func awaitNativeRefreshPublication() async {
+    await refreshTask?.value
+    await automaticRefreshTask?.value
+    await pendingProjectionTask?.value
   }
 
   func retry() {
@@ -45,6 +74,7 @@ extension ChangesPaneRuntimeModel {
     pendingCommentReveal = nil
     guard isWorkingTreeSource else { return }
     guard context.diffMode != mode else { return }
+    if switchModeUsingAcceptedStatus(mode) { return }
     updateContext(context.replacingDiffMode(mode))
     if let bridge = dependencies.sharedRefreshBridge {
       bridge.requestRefresh(for: paneContentID, trigger: .context)
@@ -54,11 +84,20 @@ extension ChangesPaneRuntimeModel {
   }
 
   func setSharedVisibility(_ isVisible: Bool) {
-    guard isWorkingTreeSource, !isClosed, dependencies.sharedRefreshBridge != nil else { return }
+    guard !isClosed else { return }
+    let wasVisible = self.isVisible
     self.isVisible = isVisible
+    guard isWorkingTreeSource else { return }
+    guard dependencies.sharedRefreshBridge != nil else {
+      if isVisible, !wasVisible, hasLoaded, presentationState == .loading || presentationState == .refreshing {
+        startRefresh(operationID: nil, trigger: .automaticRestore)
+      }
+      return
+    }
     if isVisible {
       prepareSharedAcquisition()
     } else {
+      isWaitingForExecution = false
       if presentationState == .loading || presentationState == .refreshing {
         recordDiagnostic(
           phase: .sharedStatus,
@@ -66,13 +105,18 @@ extension ChangesPaneRuntimeModel {
           diagnosticCode: "git_changes_shared_refresh_cancelled"
         )
       }
-      cancelSharedDiffWork()
+      cancelSharedDiffWork(retainAcceptedRequest: canRevalidateAcceptedSnapshot)
     }
   }
 
-  func prepareSharedAcquisition() {
+  func prepareSharedAcquisition(trigger: GitRepositoryRefreshTrigger = .context) {
     guard !isClosed, isVisible else { return }
+    if canRevalidateAcceptedSnapshot {
+      publishProjection()
+      return
+    }
     cancelSharedDiffWork()
+    isWaitingForExecution = executionStartupIsPending
     generation += 1
     requestID = GitRequestID(UUID().uuidString)
     markRetainedContentStale()
@@ -111,6 +155,8 @@ extension ChangesPaneRuntimeModel {
   ) {
     guard slices.contains(.workingTree) else { return }
     guard matchesSharedReceipt(receipt) else { return }
+    guard pendingFileOperations.isEmpty || trigger == .mutation
+      || (trigger == .manual && isExecutingQueuedManualRefresh) else { return }
     guard let outcome else {
       recordDiagnostic(
         phase: .sharedStatus,
@@ -131,6 +177,8 @@ extension ChangesPaneRuntimeModel {
     }
     guard let status = outcome.snapshot,
       outcome.error == nil || outcome.successfulSlices.contains(.workingTree) else {
+      if let error = outcome.error,
+        waitForExecutionStartup(error: error, isMutation: trigger == .mutation) { return }
       let diagnosticCode = outcome.error?.diagnosticCode ?? "git_changes_refresh_failed"
       recordDiagnostic(
         phase: .sharedStatus,
@@ -138,7 +186,7 @@ extension ChangesPaneRuntimeModel {
         requestID: outcome.request.requestID,
         diagnosticCode: diagnosticCode
       )
-      handleSharedRefreshFailure(diagnosticCode: diagnosticCode, trigger: trigger)
+      handleSharedRefreshFailure(error: outcome.error, diagnosticCode: diagnosticCode, trigger: trigger)
       return
     }
     recordDiagnostic(
@@ -147,8 +195,10 @@ extension ChangesPaneRuntimeModel {
       requestID: outcome.request.requestID,
       diagnosticCode: "git_changes_shared_refresh_accepted"
     )
-    if trigger == .watcher, refreshTask != nil || currentDiffRequest != nil {
-      enqueueAutomaticRefresh(status: status, executionReceipt: outcome.executionReceipt)
+    if (trigger == .watcher && (refreshTask != nil || currentDiffRequest != nil))
+      || canRevalidateAcceptedSnapshot {
+      enqueueAutomaticRefresh(status: status, executionReceipt: outcome.executionReceipt, userInitiated: trigger == .manual,
+        recordsFailureActivity: ChangesPaneRefreshTrigger(trigger).recordsFailureActivity(for: capturedRepositoryID))
       return
     }
     startRefresh(
@@ -159,17 +209,52 @@ extension ChangesPaneRuntimeModel {
     )
   }
 
-  private func cancelSharedDiffWork() {
+  var executionStartupIsPending: Bool {
+    isWorkingTreeSource && capturedRepositoryID.endpoint != .local && pendingFileOperations.isEmpty
+      && dependencies.isExecutionStarting(context)
+  }
+
+  func resumeAfterExecutionStartup() {
+    guard isWaitingForExecution, isVisible, !isClosed,
+      !dependencies.isExecutionStarting(context) else { return }
+    isWaitingForExecution = false
+    if let bridge = dependencies.sharedRefreshBridge {
+      bridge.requestRefresh(for: paneContentID, trigger: .context)
+    } else {
+      startRefresh(operationID: nil, trigger: .automaticRestore)
+    }
+  }
+
+  func waitForExecutionStartup(error: Error, isMutation: Bool) -> Bool {
+    guard !isClosed, !isMutation, executionStartupIsPending else { return false }
+    let unavailable: Bool
+    if let contract = error as? GitContractError {
+      unavailable = contract.code == .remoteGitUnavailable && contract.diagnosticCode == "git_execution_unavailable"
+    } else if let transport = error as? GitRemoteTransportError {
+      unavailable = transport == .unavailable || transport == .staleContext
+    } else { unavailable = false }
+    guard unavailable else { return false }
+    isWaitingForExecution = true
+    inlineFailure = nil
+    presentationState = lastSafeDocument == nil ? .loading : .refreshing
+    recordDiagnostic(phase: .acquisition, result: .started,
+      diagnosticCode: "git_changes_execution_starting")
+    publishProjection()
+    return true
+  }
+
+  private func cancelSharedDiffWork(retainAcceptedRequest: Bool = false) {
     cancelAutomaticRefresh()
     refreshTask?.cancel()
     refreshTask = nil
     fileActivationTask?.cancel()
     fileActivationTask = nil
     fileActivationTaskID = nil
-    fileDiffTasks.values.forEach { $0.cancel() }
-    fileDiffTasks.removeAll()
-    currentDiffRequest = nil
-    currentDiffDependencies = nil
+    cancelFileDiffReads()
+    if !retainAcceptedRequest {
+      currentDiffRequest = nil
+      currentDiffDependencies = nil
+    }
     pendingProjectionTask?.cancel()
     cancelPendingFileUpdateTasks()
   }
@@ -184,14 +269,16 @@ extension ChangesPaneRuntimeModel {
   }
 
   private func handleSharedRefreshFailure(
+    error: GitContractError?,
     diagnosticCode: String,
     trigger: GitRepositoryRefreshTrigger
   ) {
     guard !isClosed, isVisible else { return }
+    isWaitingForExecution = false
     inlineFailure = ChangesPaneInlineFailure(
       message: "Changes could not be refreshed.",
       diagnosticCode: diagnosticCode)
-    presentationState = pendingFileOperations.isEmpty ? .failure : .pending
+    retainAcceptedPresentationAfterRefreshFailure(error)
     publishProjection()
     if trigger == .manual || (trigger == .mutation && capturedRepositoryID.endpoint == .local) {
       dependencies.recordAcquisitionFailure()

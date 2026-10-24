@@ -17,6 +17,8 @@ extension BonsplitWorkspaceTabSurface {
     let tab = Tab(
       title: Self.tabTitle(for: reservation.paneContent),
       icon: Self.tabIconName(for: reservation.paneContent),
+      leadingBadge: tabLeadingBadge(for: reservation.paneContent),
+      tooltip: tabTooltip(for: reservation.paneContent),
       kind: Self.tabKindName(for: reservation.paneContent)
     )
     let orientation: SplitOrientation = edge == .right ? .horizontal : .vertical

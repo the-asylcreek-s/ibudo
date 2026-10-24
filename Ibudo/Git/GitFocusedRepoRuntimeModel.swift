@@ -30,6 +30,7 @@ final class GitFocusedRepoRuntimeModel {
   private(set) var activeRefreshSlices: Set<GitRepositoryRefreshSlice> = []
   var panelPresentationRevision = 0
   var branchPaletteRevision = 0
+  var nativeLatestCommitTarget: GitFocusedRepoHistoryActionTarget?
   var nativeHistoryTargets: [GitFocusedRepoHistoryActionTarget] = []
   var nativeStashTargets: [GitFocusedRepoStashActionTarget] = []
   var gitHubProjection = GitFocusedRepoGitHubProjection()
@@ -493,6 +494,13 @@ final class GitFocusedRepoRuntimeModel {
       slices.insert(.stash)
     }
     return slices
+  }
+
+  func setCoordinatedRefreshActivity(
+    _ isActive: Bool, receipt: GitSidebarRefreshReceipt, slices: Set<GitRepositoryRefreshSlice>
+  ) {
+    guard matches(receipt) else { return }
+    if isActive { beginActiveRefresh(slices) } else { endActiveRefresh(slices) }
   }
 
   private func beginActiveRefresh(_ slices: Set<GitRepositoryRefreshSlice>) {

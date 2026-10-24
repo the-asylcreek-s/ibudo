@@ -307,7 +307,8 @@ public enum GitHubParsers {
         headObjectID: GitObjectID(wire.headRefOid), headRepositoryID: headRepository,
         crossRepository: crossRepository(wire.isCrossRepository),
         mergeability: mergeability(wire.mergeable), mergeState: mergeState(wire.mergeStateStatus),
-        url: url, updatedAt: date)
+        url: url, updatedAt: date,
+        author: wire.author.map { GitHubAuthor(login: $0.login, avatarURL: $0.avatarUrl.flatMap(URL.init(string:))) })
     } catch let error as GitHubParseError { throw error } catch {
       throw GitHubParseError.malformedOutput
     }
@@ -407,6 +408,8 @@ private struct RepositoryWire: Decodable {
 }
 
 private struct PullRequestWire: Decodable {
+  struct Author: Decodable { let login: String; let avatarUrl: String? }
+  let author: Author?
   struct Repository: Decodable {
     let nameWithOwner: String
     let url: String?

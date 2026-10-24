@@ -81,14 +81,14 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
     await harness.waitForAcquisitionCount(2)
     XCTAssertEqual(model.lastSafeDocument?.summary.additions, 2)
     harness.completeNext(with: harness.snapshot(
-      generation: 2, paths: ["One.swift", "Two.swift", "Three.swift"], loadState: .unloaded))
-    await harness.waitUntil { model.presentationState == .ready }
-    XCTAssertEqual(model.lastSafeDocument?.summary.additions, 3)
-    XCTAssertTrue(model.requestFileDiff(path))
+      generation: 1, paths: ["One.swift", "Two.swift", "Three.swift"], loadState: .unloaded))
     await harness.waitForFileAcquisitionCount(2)
+    XCTAssertEqual(model.lastSafeDocument?.summary.additions, 2)
     harness.completeNextFile(with: harness.loadedFile(path: "Two.swift"))
-    await harness.waitUntil { model.fileDiffTasks[path] == nil }
+    await model.automaticRefreshTask?.value
     XCTAssertEqual(model.lastSafeDocument?.summary.additions, 3)
+    XCTAssertFalse(model.requestFileDiff(path), "Retained loaded paths are hydrated before metadata is published")
+    XCTAssertNil(model.lastSafeDocument?.files.first { $0.displayPath == "Two.swift" }?.loadState)
   }
 
   func testFileAcquisitionFailureReportsBoundedCauseAndCancellationDoesNotPublishFallback() async throws {
@@ -119,7 +119,7 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
       XCTAssertEqual(diagnostic.requestID, harness.identity(generation: 1).requestID)
       let session = try XCTUnwrap(harness.sessionFactory.sessions.first)
       if result == .failed {
-        XCTAssertEqual(model.lastSafeDocument?.files.first?.fallback, .unavailable(reason: "Diff unavailable"))
+        XCTAssertEqual(model.lastSafeDocument?.files.first?.fallback, .unavailable(reason: "git_changes_file_acquisition_failed"))
         await harness.waitUntil { session.replacedFiles.last?.fallback != nil }
       } else {
         XCTAssertNil(model.lastSafeDocument?.files.first?.fallback)
@@ -191,7 +191,7 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
     await harness.waitForAcquisitionCount(2)
 
     XCTAssertEqual(harness.refreshedRepoRoots, ["/captured/repo", "/captured/repo"])
-    XCTAssertEqual(model.presentationState, .refreshing)
+    XCTAssertEqual(model.presentationState, .ready)
     XCTAssertEqual(model.lastSafeDocument?.fileRail?.rows.map(\.path.rawValue), ["One.swift"])
     XCTAssertEqual(harness.sessionFactory.sessions.count, 1)
     XCTAssertTrue(harness.sessionFactory.sessions.first?.activatedFileIDs.isEmpty == true)

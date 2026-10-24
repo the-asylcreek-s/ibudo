@@ -4,6 +4,51 @@ import Foundation
 import Testing
 
 @Suite struct GitHubRemoteBackendSwiftPMTests {
+  @Test func avatarsUseRemoteTransportAndNeverLocalHTTP() async throws {
+    let transport = BackendTransport()
+    let backend = try makeBackend(transport)
+    let source = GitAuthorAvatarSource.image(
+      host: "github.com",
+      url: URL(string: "https://avatars.githubusercontent.com/u/1?s=64")!)
+    let service = GitAuthorAvatarService(
+      executor: GitHubRoutingHTTPExecutor(local: ForbiddenLocalHTTP()))
+    _ = await service.images(repository: backend.repositoryID, sources: [source], backend: backend)
+    #expect(await transport.methods == [.begin, .avatar, .end])
+  }
+
+  @Test func cachedImagesCrossEndpointsButRemoteMissesStillUseSSH() async throws {
+    let transport = BackendTransport()
+    let backend = try makeBackend(transport)
+    let local = LocalAvatarHTTP()
+    let service = GitAuthorAvatarService(executor: GitHubRoutingHTTPExecutor(local: local))
+    let cached = GitAuthorAvatarSource.image(
+      host: "github.com", url: URL(string: "https://avatars.githubusercontent.com/u/1")!)
+    let missing = GitAuthorAvatarSource.image(
+      host: "github.com", url: URL(string: "https://avatars.githubusercontent.com/u/2")!)
+    _ = await service.images(repository: GitRepositoryID(root: "/local"), sources: [cached])
+    let shared = await service.images(repository: backend.repositoryID, sources: [cached], backend: backend)
+    #expect(shared[cached] == Data([1, 2, 3]))
+    #expect(await transport.methods.isEmpty)
+    let remote = await service.images(repository: backend.repositoryID, sources: [cached, missing], backend: backend)
+    #expect(remote[missing] == Data([1, 2, 3]))
+    #expect(await local.calls == 1)
+    #expect(await transport.methods == [.begin, .avatar, .end])
+  }
+
+  @Test func failedRemoteImageDoesNotPoisonLocalCache() async throws {
+    let transport = BackendTransport(disconnect: true)
+    let backend = try makeBackend(transport)
+    let local = LocalAvatarHTTP()
+    let service = GitAuthorAvatarService(executor: GitHubRoutingHTTPExecutor(local: local))
+    let source = GitAuthorAvatarSource.image(
+      host: "github.com", url: URL(string: "https://avatars.githubusercontent.com/u/1")!)
+    let remote = await service.images(repository: backend.repositoryID, sources: [source], backend: backend)
+    #expect(remote[source] == nil)
+    let retried = await service.images(repository: GitRepositoryID(root: "/local"), sources: [source])
+    #expect(retried[source] == Data([1, 2, 3]))
+    #expect(await local.calls == 1)
+  }
+
   @Test func workflowUsesOneOpaqueContextThenEndsAndNeverResolvesLocalEnvironment() async throws {
     let transport = BackendTransport()
     let backend = try makeBackend(transport)
@@ -201,12 +246,12 @@ private actor BackendTransport: GitHubRemoteTransporting, GitRemoteTransporting 
     #expect(request.repository == "bound" && request.root == "/project")
     var result = GitHubRemoteResult()
     if request.method == .begin { result.context = "opaque" }
-    if request.method == .http {
+    if request.method == .http || request.method == .avatar {
       if disconnect { throw GitRemoteTransportError.interrupted(didStart: false, dispatched: true) }
       result.statusCode = 200
       result.outcome = "responseReceived"
     }
-    return .init(result: result)
+    return .init(result: result, body: request.method == .avatar ? Data([1, 2, 3]) : Data())
   }
 }
 
@@ -237,5 +282,14 @@ private struct CloudDiscoveryGit: GitCommandRunning {
       return .init(stdout: Data(remoteURL.utf8), stderr: Data(), exitCode: 0, commandSummary: "git")
     }
     return .init(stdout: Data(), stderr: Data(), exitCode: 1, commandSummary: "git")
+  }
+}
+
+private actor LocalAvatarHTTP: GitHubHTTPExecuting {
+  var calls = 0
+  func execute(_ request: GitHubHTTPRequest) async -> GitHubHTTPResult {
+    calls += 1
+    #expect(request.avatarURL != nil)
+    return .init(body: Data([1, 2, 3]), statusCode: 200)
   }
 }

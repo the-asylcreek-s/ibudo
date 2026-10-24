@@ -104,7 +104,10 @@ import Testing
 
   @Test(arguments: [false, true]) func uncertainMutationRequiresRefreshWithoutInventingStart(didStart: Bool) async throws {
     let context = try ServiceRemoteContext(root: "/remote/project")
-    let transport = ServiceFixtureTransport(localID: GitRepositoryID(root: "/unused"), uncertainty: didStart)
+    let fixture = try ServiceRepositoryFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.url) }
+    try await fixture.git(["init", "--initial-branch=main"])
+    let transport = ServiceFixtureTransport(localID: fixture.id, uncertainty: didStart)
     let store = GitRepositoryStore()
     let bundle = try context.bundle(transport: transport, store: store)
     let completion = try await bundle.mutation.stageAll(
@@ -118,7 +121,9 @@ import Testing
     }
     #expect(error.diagnosticCode == "git_outcome_uncertain")
     #expect(error.retrySuitability == .notRetryable)
-    #expect(await transport.requests.count == 1)
+    let requests = await transport.requests
+    #expect(requests.last?.arguments == ["add", "--all"])
+    #expect(requests.dropLast().allSatisfy { $0.arguments == ["diff", "--name-only", "--diff-filter=U", "-z"] })
     let result = GitRemoteSyncService.classifySimple(
       GitCommandResult(stdout: Data(), stderr: Data(), exitCode: 126, commandSummary: "remote git",
         didStart: didStart, outcomeUncertain: true), action: .pull, successCode: "unused")
@@ -267,7 +272,9 @@ private actor ServiceFixtureTransport: GitRemoteTransporting {
     onStart: @escaping @Sendable () -> Void
   ) async throws -> GitRemoteResponse {
     requests.append(request)
-    if let uncertainty { throw GitRemoteTransportError.interrupted(didStart: uncertainty, dispatched: true) }
+    if let uncertainty, request.arguments == ["add", "--all"] {
+      throw GitRemoteTransportError.interrupted(didStart: uncertainty, dispatched: true)
+    }
     let files = GitLocalRepositoryFiles()
     var payload: [String: Any] = ["exit_code": 0, "did_start": false, "timed_out": false,
       "cancelled": false, "stdout_truncated": false, "stderr_truncated": false]
@@ -300,7 +307,7 @@ private actor ServiceFixtureTransport: GitRemoteTransporting {
       let exists = try await files.markerExists(
         repositoryID: localID, marker: try #require(request.marker), requestID: GitRequestID("marker"))
       payload["kind"] = exists ? "file" : "missing"
-    case .discover:
+    case .discover, .conflictRead, .replace, .conflictStage:
       throw GitRemoteTransportError.unavailable
     }
     let decoder = JSONDecoder()

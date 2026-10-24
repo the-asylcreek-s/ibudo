@@ -84,6 +84,7 @@ struct GitPanelHeader: View {
             isBranchPickerPresented = true
           }
         }
+        .disabled(model.branchPicker.repositoryID == nil)
         .frame(minWidth: 30)
         .popover(isPresented: $isBranchPickerPresented, arrowEdge: .bottom) {
           if let branchPickerSession {
@@ -160,6 +161,7 @@ struct GitPanelHeader: View {
 }
 
 private struct GitBranchButton: NSViewRepresentable {
+  @Environment(\.isEnabled) private var environmentIsEnabled
   let title: String
   let isEnabled: Bool
   let resolve: (GitBranchButtonView) -> Void
@@ -191,7 +193,7 @@ private struct GitBranchButton: NSViewRepresentable {
     button.alignment = .left
     button.lineBreakMode = .byTruncatingTail
     button.isBordered = false
-    button.isEnabled = isEnabled
+    button.isEnabled = isEnabled && environmentIsEnabled
     button.setAccessibilityLabel("Choose Git branch")
     button.setAccessibilityValue(title)
     button.setAccessibilityIdentifier("git.branch.choose")
@@ -199,7 +201,7 @@ private struct GitBranchButton: NSViewRepresentable {
   }
 }
 
-final class GitBranchButtonView: NSButton {
+final class GitBranchButtonView: GitPanelActionButton {
   var activate: () -> Void = {}
 
   override init(frame frameRect: NSRect) {

@@ -24,7 +24,8 @@ extension WorkspaceTabActionHandlers {
     terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
     onFilesSidebarShown: WorkspaceTabFilesSidebarShownHandler? = nil,
     onSidebarChanged: WorkspaceTabSidebarChangedHandler? = nil,
-    onTabClosed: WorkspaceTabClosedHandler? = nil
+    onTabClosed: WorkspaceTabClosedHandler? = nil,
+    reorderReporter: WorkspaceTabReorderReporter? = nil
   ) -> WorkspaceTabActionHandlers {
     storeBacked(
       storeProvider: { store },
@@ -33,7 +34,8 @@ extension WorkspaceTabActionHandlers {
       focusPaneKeyboardOwner: nil,
       onFilesSidebarShown: onFilesSidebarShown,
       onSidebarChanged: onSidebarChanged,
-      onTabClosed: onTabClosed
+      onTabClosed: onTabClosed,
+      reorderReporter: reorderReporter
     )
   }
 
@@ -45,7 +47,8 @@ extension WorkspaceTabActionHandlers {
     focusPaneKeyboardOwner: WorkspaceTabPaneFocusHandler? = nil,
     onFilesSidebarShown: WorkspaceTabFilesSidebarShownHandler? = nil,
     onSidebarChanged: WorkspaceTabSidebarChangedHandler? = nil,
-    onTabClosed: WorkspaceTabClosedHandler? = nil
+    onTabClosed: WorkspaceTabClosedHandler? = nil,
+    reorderReporter: WorkspaceTabReorderReporter? = nil
   ) -> WorkspaceTabActionHandlers {
     WorkspaceTabActionHandlers(
       create: createHandler(
@@ -66,6 +69,7 @@ extension WorkspaceTabActionHandlers {
         terminalRuntimeRegistry: terminalRuntimeRegistry,
         onTabClosed: onTabClosed
       ),
+      reorder: reorderHandler(storeProvider, storeProviderForContext: storeProviderForContext, reporter: reorderReporter),
       toggleSnippetsSidebarAvailability: { _, _ in .available },
       toggleSnippetsSidebar: toggleSnippetsSidebarHandler(
         storeProvider,
@@ -240,6 +244,45 @@ extension WorkspaceTabActionHandlers {
               reason: "Workspace tab title cannot be empty.",
               diagnosticCode: "invalid_workspace_tab_title"
             ))
+        case .notFound:
+          return workspaceTabNotFound()
+        }
+      }
+    }
+  }
+
+  private static func reorderHandler(
+    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
+    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
+    reporter: WorkspaceTabReorderReporter?
+  ) -> ActionHandler {
+    { request, context, _ in
+      guard Thread.isMainThread else {
+        return offMainThreadFailure(actionID: request.id)
+      }
+      guard let id = payloadString("workspace_tab_id", in: request) else {
+        return missingPayloadFailure(
+          actionID: request.id,
+          message: "Missing workspace tab ID.", diagnosticCode: "missing_workspace_tab_id")
+      }
+      return MainActor.assumeIsolated {
+        let store = resolvedStore(
+          storeProvider,
+          storeProviderForContext: storeProviderForContext, context: context)
+        let destination = payloadString("before_workspace_tab_id", in: request).map {
+          WorkspaceTabID($0)
+        }
+        let tabID = WorkspaceTabID(id)
+        let oldPosition = store.tabs.firstIndex(where: { $0.id == tabID }).map { $0 + 1 }
+        let result = store.reorderTab(tabID, before: destination)
+        switch result {
+        case .reordered, .unchanged:
+          reporter?.record(
+            tabID: tabID, beforeTabID: destination, workspaceID: context.workspace?.id,
+            oldPosition: oldPosition,
+            newPosition: store.tabs.firstIndex(where: { $0.id == tabID }).map { $0 + 1 },
+            changed: result != .unchanged)
+          return succeeded(request.id)
         case .notFound:
           return workspaceTabNotFound()
         }

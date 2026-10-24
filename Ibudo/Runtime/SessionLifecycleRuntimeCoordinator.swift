@@ -1,4 +1,6 @@
+import IbudoAppShell
 import IbudoCore
+import IbudoDiagnostics
 import IbudoPaneRuntime
 
 @MainActor
@@ -91,15 +93,65 @@ final class SessionLifecycleRuntimeCoordinator {
 }
 
 extension IbudoRuntime {
-  func applicationWillTerminate() -> Task<Bool, Never> {
-    let gitHubTermination = gitHubWorkflowCoordinator.applicationWillTerminate()
+  func applicationWillTerminate(
+    confirmQuit: @escaping @MainActor () -> Bool = ApplicationQuitConfirmation.confirm
+  ) -> Task<Bool, Never> {
     return Task { @MainActor in
-      guard await gitHubTermination.value else { return false }
+      let requiresConfirmation = terminalRuntimeRegistry.needsConfirmQuit
+      let span = runtimeTraceRecorder.startSpan(
+        name: "app.quit", category: .action,
+        attributes: ["confirmation_required": .bool(requiresConfirmation)])
+      if requiresConfirmation {
+        span.addEvent(name: "confirmation.shown")
+        let confirmed = confirmQuit()
+        span.addEvent(name: confirmed ? "confirmation.accepted" : "confirmation.cancelled")
+        recordQuitActivity(
+          eventType: confirmed ? "app.quit.confirmed" : "app.quit.cancelled",
+          summary: confirmed ? "Quit confirmed" : "Quit cancelled",
+          message: confirmed
+            ? "Terminal sessions may be interrupted when Ibudo quits."
+            : "Ibudo and its terminal sessions stayed open.",
+          traceContext: span.context)
+        guard confirmed else {
+          span.cancel(attributes: ["outcome": .string("cancelled")])
+          return false
+        }
+      }
+      span.addEvent(name: "shutdown.started")
+      let gitHubTermination = gitHubWorkflowCoordinator.applicationWillTerminate()
+      guard await gitHubTermination.value else {
+        recordQuitActivity(
+          eventType: "app.quit.blocked", summary: "Quit blocked",
+          message: "Ibudo stayed open because GitHub operations could not be shut down safely.",
+          blocked: true, traceContext: span.context)
+        span.finish(status: .failed, attributes: [
+          "outcome": .string("blocked"), "shutdown_stage": .string("github"),
+          "diagnostic.code": .string("app_quit_shutdown_blocked"),
+        ])
+        return false
+      }
       terminalToolRuntimeCoordinator.tmuxEventForwarder.stop()
       let sessionTermination = sessionLifecycleRuntimeCoordinator.applicationWillTerminate()
       await sessionTermination.value
+      span.finish(attributes: ["outcome": .string("ready_to_terminate")])
       return true
     }
+  }
+
+  private func recordQuitActivity(
+    eventType: String, summary: String, message: String,
+    blocked: Bool = false, traceContext: RuntimeTraceContext
+  ) {
+    _ = ActivityLaunchRecorder.append(
+      ActivityEventDraft(
+        category: .system, eventType: eventType,
+        severity: blocked ? .warning : .info, status: blocked ? .blocked : .succeeded,
+        summary: summary, message: message,
+        diagnosticCode: blocked ? "app_quit_shutdown_blocked" : nil,
+        recovery: blocked ? .retryable : nil,
+        context: ActivityEventContext(scopeType: .app),
+        traceID: traceContext.traceID, spanID: traceContext.spanID),
+      store: activityEventStore, runtimeTraceRecorder: runtimeTraceRecorder)
   }
 
   func recordObservedSessionLayoutMutation(reason: String) {

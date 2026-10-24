@@ -7,6 +7,40 @@ import XCTest
 @testable import IbudoAppShell
 
 extension GitPanelViewTests {
+  func testAvatarIdentityIgnoresRefreshPresentationButTracksAuthority() {
+    let original = historyStashContext()
+    func refreshed(generation: Int) -> GitFocusedRepoContext {
+      GitFocusedRepoContext(workspaceID: original.workspaceID, workspaceTabID: original.workspaceTabID,
+        sourcePaneContentID: original.sourcePaneContentID, sourcePaneTitle: "New title", sourcePaneIndex: 5,
+        localCWD: original.localCWD, cwdSource: original.cwdSource,
+        terminalProviderGeneration: original.terminalProviderGeneration, repositoryID: original.repositoryID,
+        repoRoot: original.repoRoot, snapshot: nil, resolvedAt: Date(), requestID: GitRequestID("new-refresh"),
+        contextGeneration: generation)
+    }
+    let sources: [GitAuthorAvatarSource] = [.commit(String(repeating: "a", count: 40))]
+    let request = GitPanelAvatarRequest(context: original, sources: sources)
+    XCTAssertEqual(request, GitPanelAvatarRequest(context: refreshed(generation: original.contextGeneration), sources: sources))
+    XCTAssertNotEqual(request, GitPanelAvatarRequest(context: refreshed(generation: original.contextGeneration + 1), sources: sources))
+    XCTAssertNotEqual(request, GitPanelAvatarRequest(context: original, sources: []))
+  }
+
+  func testLatestCommitRequestUsesCapturedTargetWithoutLoadingHistory() throws {
+    let commit = GitHistoryEntry(objectID: try GitObjectID(String(repeating: "a", count: 40)),
+      authorName: "Author", subject: "Latest commit")
+    let state = GitFocusedRepoPanelState.resolved(historyStashContext(latestCommit: commit))
+    let model = GitPanelModel(state: state,
+      transient: GitPanelTransientState(latestCommitTargetID: "latest-target"))
+    XCTAssertEqual(model.selectedTab, .changes)
+    XCTAssertTrue(model.historyRows.isEmpty)
+    XCTAssertEqual(model.latestCommitRequest,
+      ActionRequest(id: "git.open_commit_diff", payload: ["target_id": .string("latest-target")]))
+    XCTAssertTrue(model.visibleActionIDs.contains("git.open_commit_diff"))
+    XCTAssertNil(GitPanelModel(state: state).latestCommitRequest)
+    XCTAssertNil(GitPanelModel(state: state,
+      transient: GitPanelTransientState(isRetargeting: true, latestCommitTargetID: "latest-target"))
+      .latestCommitRequest)
+  }
+
   func testHistoryAndStashRowsPreserveOrderMetadataAndOpaqueTargets() throws {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     let model = GitPanelModel(
@@ -17,6 +51,7 @@ extension GitPanelViewTests {
               objectID: try GitObjectID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
               shortHash: "aaaaaaa",
               authorName: "Ada",
+              authorEmail: "ada@example.test",
               authoredAt: now.addingTimeInterval(-3_600),
               subject: "First commit"
             ),
@@ -75,6 +110,8 @@ extension GitPanelViewTests {
       ["First commit", "Second commit", "Third commit", "Fourth commit"]
     )
     XCTAssertEqual(model.historyRows.map(\.author), ["Ada", "Ben", "Cy", "Dee"])
+    XCTAssertEqual(model.historyRows.first?.authorEmail, "ada@example.test")
+    XCTAssertEqual(model.historyRows.first?.commitID, String(repeating: "a", count: 40))
     XCTAssertEqual(model.historyRows.first?.relativeTime, "1 hour ago")
     XCTAssertNotNil(model.historyRows.first?.absoluteTime)
     XCTAssertEqual(model.stashRows.map(\.selector), ["stash@{0}", "stash@{1}"])
@@ -313,6 +350,7 @@ extension GitPanelViewTests {
 
   private func historyStashContext(
     history: [GitHistoryEntry] = [],
+    latestCommit: GitHistoryEntry? = nil,
     stashes: [GitStashEntry] = []
   ) -> GitFocusedRepoContext {
     GitFocusedRepoContext(
@@ -330,7 +368,7 @@ extension GitPanelViewTests {
       snapshot: GitRepositorySnapshot(
         repositoryID: GitRepositoryID(root: "/repo"),
         displayName: "repo",
-        branch: GitBranchSnapshot(currentName: "main"),
+        branch: GitBranchSnapshot(currentName: "main", latestCommit: latestCommit),
         workingTree: GitWorkingTreeSnapshot(),
         recentHistory: history,
         stashes: stashes,
