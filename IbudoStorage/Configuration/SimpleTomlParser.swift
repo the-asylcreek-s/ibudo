@@ -62,7 +62,7 @@ struct SimpleTomlParser {
     return values
   }
 
-  private func stripComment(from line: String) -> String {
+  func stripComment(from line: String) -> String {
     var inString = false
     var escaped = false
     var result = ""

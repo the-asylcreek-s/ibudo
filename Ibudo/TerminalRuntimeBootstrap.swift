@@ -191,6 +191,7 @@ public final class TerminalRuntimeBootstrap {
   private let defaultTerminalCWD: String
   private let cwdResolver: TerminalLaunchCWDResolver
   private let configuration: ConfigurationBootstrapResult?
+  var configurationProvider: (() -> ConfigurationBootstrapResult?)?
   private let configResolver: TerminalRuntimeConfigResolver?
   private let runtimeTraceRecorder: RuntimeTraceRecorder?
   private let activityEventStore: ActivityEventStore?
@@ -416,7 +417,7 @@ public final class TerminalRuntimeBootstrap {
         requestedCWD: cwdResolution.resolvedCWD,
         environment: environment,
         profileID: paneContent.terminalContext?.terminalProfileID,
-        effectiveConfiguration: configResolver?(paneContent, environment, configuration)
+        effectiveConfiguration: configResolver?(paneContent, environment, configurationProvider?() ?? configuration)
       )
     )
     if shouldRecordRestoredLaunch {
@@ -455,7 +456,7 @@ public final class TerminalRuntimeBootstrap {
         launchIdentity: sshContext.launchIdentity,
         argv: invocation,
         environment: environment,
-        effectiveConfiguration: configResolver?(paneContent, environment, configuration)
+        effectiveConfiguration: configResolver?(paneContent, environment, configurationProvider?() ?? configuration)
       )
     )
     if !isRestoredLaunch, result.failureCode != nil {

@@ -22,6 +22,7 @@ struct RuntimeLaunchCommandPaletteDependencies {
 struct RuntimeLaunchShellActionInputs {
   let controllerReference: CommandPaletteControllerReference
   let runtimeTraceRecorder: RuntimeTraceRecorder
+  var openSettings: @MainActor @Sendable () -> Void = {}
   let copyToPasteboard: @Sendable (String) -> Void
   let needsCwdSensitiveContextPreflight: @MainActor @Sendable (ActionContextSnapshot) -> Bool
   let cwdSensitiveContext:
@@ -91,6 +92,10 @@ extension CommandRoutingLaunchBootstrap {
       },
       copyActionContext: { context in
         copyActionContext(context, inputs: inputs)
+      },
+      openSettings: { _ in
+        runOnMainActor(inputs.openSettings)
+        return .succeeded(ActionDispatchReceipt(actionID: "settings.open"))
       }
     )
   }
@@ -312,7 +317,8 @@ extension CommandRoutingLaunchBootstrap {
           }
         },
         transfersFocusAfterSuccessfulDispatch: { request in
-          request.id.rawValue == "ssh.upload_files"
+          request.id.rawValue == "settings.open"
+            || request.id.rawValue == "ssh.upload_files"
             || request.id.rawValue == GitBranchActionID.openRenameCurrentBranchModal.rawValue
             || request.id.rawValue
               == GitBranchActionID.openCheckoutRemoteBranchModal.rawValue

@@ -381,6 +381,7 @@ enum CommandRoutingLaunchBootstrap {
     confirmAction: @escaping CommandRoutingConfirmationRequester = { _, _, _ in false },
     postDispatchObserver: ActionPostDispatchObserver? = nil
   ) -> ShortcutRouteDecision {
+    if SettingsWindowController.owns(event.window ?? NSApp.keyWindow) { return .appKitPassthrough }
     if paletteAlreadyConsumed(event) { return .handled(.commandPalette) }
     if !routeContext.commandPaletteOpen,
       keyEvent.shortcut == Shortcut("cmd-return"), runtime.diffCommentKeyboardOwnership.owns(event)

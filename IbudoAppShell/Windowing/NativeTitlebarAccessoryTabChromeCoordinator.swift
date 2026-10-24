@@ -55,7 +55,9 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
         ActionDispatchConfirmation
       ) -> ActionDispatchResult,
     dispatchWorkspaceTabAction: @escaping @MainActor (ActionRequest) -> ActionDispatchResult,
-    onDragCancelled: @escaping @MainActor (WorkspaceID, WorkspaceTabDragCancellation) -> Void = { _, _ in }
+    onDragCancelled: @escaping @MainActor (WorkspaceID, WorkspaceTabDragCancellation) -> Void = {
+      _, _ in
+    }
   ) {
     guard !isInvalidated else { return }
     guard let window else {
@@ -97,6 +99,13 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
       recorder.record(.warning("window_appearance_missing_window"))
       return
     }
+    refreshHostedRoot(in: window)
+  }
+
+  func refreshAppearance() {
+    guard !isInvalidated, let window else { return }
+    _ = WindowAppearanceController.applyNativeTitlebarDecorations(
+      to: window, backgroundColor: IbudoTheme.nsBackgroundSurface)
     refreshHostedRoot(in: window)
   }
 
@@ -324,6 +333,12 @@ final class NativeTitlebarTabChromeCoordinator: NSObject, NSToolbarDelegate {
       self.applyNativeTitlebarDecorations(to: window, backgroundColor: backgroundColor)
       self.applyCurrentState()
     }
+  }
+
+  func refreshAppearance() {
+    guard !isInvalidated else { return }
+    backgroundColor = IbudoTheme.nsBackgroundSurface
+    applyCurrentState()
   }
 
   private func installWindowObservers(for window: NSWindow) {

@@ -1,0 +1,266 @@
+import AppKit
+import IbudoAppShell
+import IbudoCommands
+import IbudoCore
+import IbudoPaneRuntime
+import IbudoStorage
+import XCTest
+
+@MainActor
+final class SettingsConfigurationTests: XCTestCase {
+  private var root: URL!
+  private var owner: AppConfigurationOwner!
+
+  override func setUpWithError() throws {
+    root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let configuration = try ConfigurationBootstrapper(pathResolver: .testing(configRootURL: root))
+      .bootstrap()
+    owner = AppConfigurationOwner(configuration: configuration)
+  }
+
+  override func tearDownWithError() throws {
+    try FileManager.default.removeItem(at: root)
+    AppAppearanceState.shared.apply(opacity: 0.5, glass: "regular")
+    owner = nil
+  }
+
+  func testSaveSharesAcceptedStateAndOnlyReloadsTerminalChanges() throws {
+    var reloads = 0
+    owner.applyTerminals = { _ in
+      reloads += 1
+      return TerminalConfigReloadSummary(appliedCount: 1)
+    }
+    XCTAssertTrue(owner.save(.backgroundOpacity, value: "0.7", expected: try owner.source()))
+    XCTAssertEqual(owner.current.config.appearance.backgroundOpacity, 0.7)
+    XCTAssertEqual(reloads, 0)
+    XCTAssertTrue(owner.save(.fontSize, value: "18", expected: try owner.source()))
+    XCTAssertEqual(reloads, 1)
+    let provider = TerminalConfigReloadConfigurationProvider(
+      configuration: owner.startup, owner: owner)
+    XCTAssertEqual(provider.configurationForReload()?.config.terminal.global.fontSize, 18)
+    XCTAssertEqual(
+      owner.current.configSourcePresence.contains(ConfigurationSetting.fontSize.rawValue), true)
+    XCTAssertTrue(owner.save(.fontSize, value: nil, expected: try owner.source()))
+    XCTAssertFalse(
+      owner.current.configSourcePresence.contains(ConfigurationSetting.fontSize.rawValue))
+    XCTAssertEqual(reloads, 2)
+  }
+
+  func testIndependentKeymapFailureDoesNotBlockConfigSave() throws {
+    try Data("not JSON".utf8).write(to: owner.current.paths.keymapURL)
+    XCTAssertTrue(owner.save(.backgroundOpacity, value: "0.8", expected: try owner.source()))
+    XCTAssertEqual(owner.current.config.appearance.backgroundOpacity, 0.8)
+    XCTAssertEqual(owner.current.keymap, owner.startup.keymap)
+    XCTAssertEqual(owner.current.keymapState, .defaulted)
+    XCTAssertFalse(owner.current.diagnostics.isEmpty)
+  }
+
+  func testInvalidSourceRetainsLastValidValueAndPreviewRollsBack() throws {
+    let snapshot = try owner.source()
+    owner.previewOpacity(0.2)
+    XCTAssertEqual(AppAppearanceState.shared.opacity, 0.2)
+    try Data("[invalid".utf8).write(to: owner.current.paths.configURL)
+    XCTAssertFalse(owner.save(.backgroundOpacity, value: "0.2", expected: snapshot))
+    XCTAssertEqual(
+      AppAppearanceState.shared.opacity, owner.startup.config.appearance.backgroundOpacity)
+    XCTAssertFalse(owner.reloadFiles())
+    XCTAssertEqual(owner.current.config, owner.startup.config)
+  }
+
+  func testRestartMarkerClearsWhenStartupValueRestored() throws {
+    XCTAssertTrue(owner.save(.leaderTimeout, value: "1400", expected: try owner.source()))
+    XCTAssertTrue(owner.isPendingRestart(.leaderTimeout))
+    XCTAssertTrue(
+      owner.save(
+        .leaderTimeout,
+        value: ConfigurationSetting.leaderTimeout.value(in: owner.startup.config),
+        expected: try owner.source()))
+    XCTAssertFalse(owner.isPendingRestart(.leaderTimeout))
+  }
+
+  func testPreviewCancelAndRejectedValueDoNotWrite() throws {
+    let source = try owner.source()
+    owner.previewOpacity(0.1)
+    owner.cancelPreview()
+    XCTAssertEqual(
+      AppAppearanceState.shared.opacity, owner.current.config.appearance.backgroundOpacity)
+    XCTAssertFalse(owner.save(.backgroundOpacity, value: "5", expected: source))
+    XCTAssertEqual(try owner.source().source, source.source)
+    XCTAssertNotNil(owner.operationError)
+  }
+
+  func testNewTerminalUsesAcceptedConfigurationAndSurvivesInvalidReload() throws {
+    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+    let runtime = try TerminalRuntimeBootstrapTests.runtime(
+      adapter: adapter, configuration: owner.current)
+    let shared = try XCTUnwrap(runtime.settingsConfiguration)
+    XCTAssertFalse(shared.save(.fontSize, value: "19", expected: try shared.source()))
+    XCTAssertTrue(shared.terminalApplicationPending)
+    XCTAssertEqual(shared.current.config.terminal.global.fontSize, 19)
+    try Data("[invalid".utf8).write(to: shared.current.paths.configURL)
+    XCTAssertFalse(shared.reloadFiles())
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
+      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap)
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    let request = try XCTUnwrap(adapter.prepareRequests.last)
+    XCTAssertEqual(request.paneContentID, "pane-2")
+    XCTAssertTrue(request.effectiveConfiguration?.contents.contains("font-size = 19") == true)
+    XCTAssertNotEqual(runtime.configuration?.config.terminal.global.fontSize, 19)
+  }
+
+  func testSettingsEventsNeverDispatchWorkspaceBindings() throws {
+    let routing = try CommandRoutingLaunchBootstrap.runtime(configuration: owner.current)
+    let controller = SettingsWindowController(configuration: owner)
+    let window = try XCTUnwrap(controller.window)
+    let context = ShortcutRouteContext(
+      activeContexts: [.workspace], actionContext: ActionContextSnapshot())
+    for (characters, keyCode) in [("w", UInt16(13)), ("t", UInt16(17)), ("c", UInt16(8))] {
+      let event = try XCTUnwrap(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero,
+          modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber,
+          context: nil, characters: characters, charactersIgnoringModifiers: characters,
+          isARepeat: false, keyCode: keyCode))
+      let key = try XCTUnwrap(ShortcutEventAdapter.keyEvent(from: event))
+      var dispatched = 0
+      let decision = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+        event: event, keyEvent: key,
+        runtime: routing, routeContext: context, postDispatchObserver: { _, _ in dispatched += 1 })
+      XCTAssertEqual(decision, .appKitPassthrough)
+      XCTAssertEqual(dispatched, 0)
+    }
+    controller.close()
+  }
+
+  func testFailedTerminalApplicationPersistsUntilExplicitRetrySucceeds() throws {
+    var calls = 0
+    owner.applyTerminals = { _ in
+      calls += 1
+      return TerminalConfigReloadSummary(failedCount: calls == 1 ? 1 : 0)
+    }
+    XCTAssertFalse(owner.save(.fontSize, value: "17", expected: try owner.source()))
+    XCTAssertTrue(owner.terminalApplicationPending)
+    XCTAssertTrue(owner.save(.backgroundOpacity, value: "0.6", expected: try owner.source()))
+    XCTAssertEqual(calls, 1)
+    XCTAssertNotNil(owner.terminalApplicationError)
+    XCTAssertTrue(owner.reloadFiles())
+    XCTAssertEqual(calls, 2)
+    XCTAssertFalse(owner.terminalApplicationPending)
+    XCTAssertNil(owner.terminalApplicationError)
+  }
+
+  func testRemovalRetryKeepsRemovalIntentAfterRevisionConflict() throws {
+    XCTAssertTrue(owner.save(.fontSize, value: "17", expected: try owner.source()))
+    let draft = SettingsFieldDraft(text: "17")
+    draft.expected = try owner.source()
+    draft.dirty = true
+    draft.removesOverride = true
+    XCTAssertTrue(owner.save(.backgroundOpacity, value: "0.6", expected: try owner.source()))
+    XCTAssertFalse(draft.commit(.fontSize, configuration: owner))
+    XCTAssertTrue(draft.removesOverride)
+    draft.expected = try owner.source()
+    XCTAssertTrue(draft.commit(.fontSize, configuration: owner))
+    XCTAssertFalse(
+      owner.current.configSourcePresence.contains(ConfigurationSetting.fontSize.rawValue))
+  }
+
+  func testNativeNavigationHistoryAndSearchReveal() {
+    let navigation = SettingsNavigationModel()
+    XCTAssertFalse(navigation.canGoBack)
+    navigation.select("Terminal")
+    navigation.select("Browser")
+    navigation.goBack()
+    XCTAssertEqual(navigation.category, "Terminal")
+    XCTAssertTrue(navigation.canGoForward)
+    navigation.search = "opacity"
+    navigation.reveal(.backgroundOpacity)
+    XCTAssertEqual(navigation.category, "Interface")
+    XCTAssertEqual(navigation.search, "")
+    XCTAssertEqual(navigation.revealedSetting, .backgroundOpacity)
+    XCTAssertFalse(navigation.canGoForward)
+    navigation.goBack()
+    XCTAssertEqual(navigation.category, "Terminal")
+    navigation.goForward()
+    XCTAssertEqual(navigation.category, "Interface")
+    navigation.search = "no match"
+    navigation.search = ""
+    XCTAssertEqual(navigation.category, "Interface")
+  }
+
+  func testNativeSplitSidebarAndTrackingToolbarOwnWindowChrome() throws {
+    let controller = SettingsWindowController(configuration: owner)
+    let window = try XCTUnwrap(controller.window)
+    let split = try XCTUnwrap(window.contentViewController as? NSSplitViewController)
+    XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
+    XCTAssertEqual(window.toolbarStyle, .unified)
+    XCTAssertEqual(split.splitViewItems.count, 2)
+    XCTAssertTrue(split.splitViewItems[0].allowsFullHeightLayout)
+    XCTAssertEqual(split.splitViewItems[0].behavior, .sidebar)
+    let sidebar = try XCTUnwrap(
+      split.splitViewItems[0].viewController as? SettingsSidebarController)
+    XCTAssertEqual(sidebar.tableView.style, .sourceList)
+    XCTAssertEqual(sidebar.tableView.numberOfRows, 6)
+    XCTAssertEqual(sidebar.searchField.placeholderString, "Search Settings")
+    let separator = window.toolbar?.items.first as? NSTrackingSeparatorToolbarItem
+    XCTAssertTrue(separator?.splitView === split.splitView)
+    XCTAssertEqual(window.title, "Interface")
+    let navigation = try XCTUnwrap(
+      window.toolbar?.items.compactMap { $0 as? NSToolbarItemGroup }.first)
+    XCTAssertFalse(navigation.subitems[0].isEnabled)
+    XCTAssertFalse(navigation.subitems[1].isEnabled)
+    sidebar.tableView.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    XCTAssertEqual(window.title, "Terminal")
+    XCTAssertTrue(navigation.subitems[0].isEnabled)
+    navigation.selectedIndex = 0
+    NSApp.sendAction(try XCTUnwrap(navigation.action), to: navigation.target, from: navigation)
+    XCTAssertEqual(window.title, "Interface")
+    XCTAssertTrue(navigation.subitems[1].isEnabled)
+    navigation.selectedIndex = 1
+    NSApp.sendAction(try XCTUnwrap(navigation.action), to: navigation.target, from: navigation)
+    XCTAssertEqual(window.title, "Terminal")
+    controller.close()
+  }
+
+  func testSettingsWindowOwnershipIsIndependentOfFirstResponder() {
+    let controller = SettingsWindowController(configuration: owner)
+    XCTAssertTrue(SettingsWindowController.owns(controller.window))
+    let panel = controller.window as? NSPanel
+    XCTAssertEqual(panel?.isFloatingPanel, true)
+    XCTAssertEqual(panel?.level, .floating)
+    XCTAssertEqual(panel?.hidesOnDeactivate, true)
+    XCTAssertEqual(panel?.becomesKeyOnlyIfNeeded, false)
+    XCTAssertEqual(panel?.canBecomeKey, true)
+    XCTAssertEqual(panel?.canBecomeMain, false)
+    let unrelated = NSWindow()
+    XCTAssertFalse(SettingsWindowController.owns(unrelated))
+    XCTAssertFalse(SettingsWindowController.owns(nil))
+    controller.close()
+  }
+
+  func testSettingsFormExtendsUnderTitlebarWithSafeContentInset() throws {
+    let controller = SettingsWindowController(configuration: owner)
+    controller.present()
+    let window = try XCTUnwrap(controller.window)
+    let split = try XCTUnwrap(window.contentViewController as? NSSplitViewController)
+    let sidebar = try XCTUnwrap(
+      split.splitViewItems[0].viewController as? SettingsSidebarController)
+    sidebar.tableView.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    window.setContentSize(NSSize(width: 850, height: 450))
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+    func scrollView(in view: NSView) -> NSScrollView? {
+      if let scroll = view as? NSScrollView { return scroll }
+      return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+    }
+    let scroll = try XCTUnwrap(scrollView(in: split.splitViewItems[1].viewController.view))
+    let frame = scroll.convert(scroll.bounds, to: nil)
+    let titlebarHeight = window.contentView!.bounds.height - window.contentLayoutRect.height
+    XCTAssertGreaterThan(titlebarHeight, 0)
+    XCTAssertEqual(frame.maxY, window.contentView!.bounds.maxY, accuracy: 1)
+    XCTAssertGreaterThanOrEqual(scroll.contentInsets.top, titlebarHeight)
+    controller.close()
+  }
+}

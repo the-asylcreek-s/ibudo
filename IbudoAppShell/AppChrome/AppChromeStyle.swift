@@ -41,12 +41,16 @@ enum AppChromeStyle {
   static let windowOverlay = IbudoTheme.foreground.opacity(0.13)
   static let separator = IbudoTheme.foreground.opacity(0.10)
   static let resizeHandleFill = Color.clear
-  static let regionFill = IbudoTheme.backgroundSurface
-  static let regionRaisedFill = IbudoTheme.background.opacity(0.66)
-  static let regionSunkenFill = IbudoTheme.backgroundSurface
-  static let inspectorFill = IbudoTheme.background.opacity(0.84)
-  static let chromeFill = IbudoTheme.background.opacity(0.70)
-  static let activityFill = IbudoTheme.background.opacity(0.72)
+  @MainActor static var regionFill: Color { IbudoTheme.backgroundSurface }
+  @MainActor static var regionRaisedFill: Color { backgroundFill(0.66) }
+  @MainActor static var regionSunkenFill: Color { IbudoTheme.backgroundSurface }
+  @MainActor static var inspectorFill: Color { backgroundFill(0.84) }
+  @MainActor static var chromeFill: Color { backgroundFill(0.70) }
+  @MainActor static var activityFill: Color { backgroundFill(0.72) }
+
+  @MainActor private static func backgroundFill(_ strength: Double) -> Color {
+    IbudoTheme.background.opacity(strength * IbudoTheme.backgroundOpacity)
+  }
   static let selectedFill = IbudoTheme.accent.opacity(0.20)
   static let selectedStroke = IbudoTheme.accent.opacity(0.34)
   static let selectedTabFill = IbudoTheme.foreground.opacity(0.075)

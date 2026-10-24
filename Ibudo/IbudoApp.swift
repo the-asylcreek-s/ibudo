@@ -974,6 +974,7 @@ struct IbudoApp: App {
     }
     .defaultSize(width: 1200, height: 800)
     .commands {
+      CommandGroup(replacing: .appSettings) { settingsMenuButton }
       CommandGroup(after: IbudoCommandMenuDescriptor.primaryViewCommandPlacement) {
         newTabMenuButton
         openBrowserMenuButton

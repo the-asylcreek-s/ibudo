@@ -1,0 +1,160 @@
+import Foundation
+import IbudoCore
+
+public enum ConfigurationSettingCategory: String, CaseIterable, Sendable {
+  case interface = "Interface"
+  case terminal = "Terminal"
+  case browser = "Browser"
+  case shortcuts = "Shortcuts"
+  case startupAndStorage = "Startup & Storage"
+}
+
+public enum ConfigurationSettingApplyTiming: String, Sendable {
+  case live = "Applies immediately"
+  case terminalReload = "Reloads supported local terminals"
+  case restart = "Requires restart"
+  case nextLaunch = "Applies on next app launch"
+}
+
+public enum ConfigurationSettingControlKind: Equatable, Sendable {
+  case text
+  case toggle
+  case number
+  case opacity
+  case choice([String])
+}
+
+public enum ConfigurationSetting: String, CaseIterable, Identifiable, Sendable {
+  case backgroundOpacity = "appearance.background_opacity"
+  case backgroundGlass = "appearance.background_glass"
+  case ghosttyConfigPath = "ghostty.config_path"
+  case ghosttyReadUserConfig = "ghostty.read_user_config"
+  case fontFamily = "terminal.profile.global.font_family"
+  case fontSize = "terminal.profile.global.font_size"
+  case shellIntegration = "terminal.profile.global.shell_integration"
+  case lastPaneExit = "terminal.when_last_pane_exits"
+  case searchEngine = "browser.default_search_engine"
+  case pullRequestDestination = "browser.pull_request_open_destination"
+  case leader = "keymap.leader"
+  case leaderTimeout = "keymap.leader_timeout_ms"
+  case restoreOnStartup = "session.restore_on_startup"
+  case githubCacheTTL = "storage.github_cache_ttl_minutes"
+  case runtimeLogRetention = "storage.runtime_log_retention_days"
+
+  public var id: String { rawValue }
+
+  public var category: ConfigurationSettingCategory {
+    switch self {
+    case .backgroundOpacity, .backgroundGlass: .interface
+    case .ghosttyConfigPath, .ghosttyReadUserConfig, .fontFamily, .fontSize,
+      .shellIntegration, .lastPaneExit: .terminal
+    case .searchEngine, .pullRequestDestination: .browser
+    case .leader, .leaderTimeout: .shortcuts
+    case .restoreOnStartup, .githubCacheTTL, .runtimeLogRetention: .startupAndStorage
+    }
+  }
+
+  public var label: String {
+    switch self {
+    case .backgroundOpacity: "Background opacity"
+    case .backgroundGlass: "Background glass"
+    case .ghosttyConfigPath: "Ghostty config path"
+    case .ghosttyReadUserConfig: "Read Ghostty user config"
+    case .fontFamily: "Font family"
+    case .fontSize: "Font size"
+    case .shellIntegration: "Shell integration"
+    case .lastPaneExit: "When the last pane exits"
+    case .searchEngine: "Default search engine"
+    case .pullRequestDestination: "Open pull requests in"
+    case .leader: "Leader shortcut"
+    case .leaderTimeout: "Leader timeout (milliseconds)"
+    case .restoreOnStartup: "Restore on startup"
+    case .githubCacheTTL: "GitHub cache lifetime (minutes)"
+    case .runtimeLogRetention: "Runtime log retention (days)"
+    }
+  }
+
+  public var help: String {
+    switch self {
+    case .backgroundOpacity: "Adjust window background opacity."
+    case .backgroundGlass: "Choose the window background glass effect."
+    case .ghosttyConfigPath: "The user-authored Ghostty configuration file."
+    case .ghosttyReadUserConfig: "Inherit terminal appearance from Ghostty configuration."
+    case .fontFamily, .fontSize:
+      "An explicit terminal override. Use Ghostty/default removes this key and follows Ghostty, then Ibudo fallback defaults."
+    case .shellIntegration:
+      "Override shell integration. Reload cannot rerun an existing shell's startup scripts."
+    case .lastPaneExit: "Choose what happens when a workspace's final terminal exits."
+    case .searchEngine: "Search provider used for browser search input."
+    case .pullRequestDestination: "Choose the browser used to open GitHub pull requests."
+    case .leader: "A shortcut prefix for leader bindings in keymap.jsonc."
+    case .leaderTimeout: "Time to wait for a shortcut after the leader."
+    case .restoreOnStartup: "Choose whether the next launch restores the last session."
+    case .githubCacheTTL: "How long GitHub cached results remain fresh."
+    case .runtimeLogRetention: "How long runtime logs are retained."
+    }
+  }
+
+  public var applyTiming: ConfigurationSettingApplyTiming {
+    switch self {
+    case .backgroundOpacity, .backgroundGlass: .live
+    case .ghosttyConfigPath, .ghosttyReadUserConfig, .fontFamily, .fontSize, .shellIntegration:
+      .terminalReload
+    case .restoreOnStartup: .nextLaunch
+    default: .restart
+    }
+  }
+
+  public var allowsRemoval: Bool {
+    self == .fontFamily || self == .fontSize || self == .shellIntegration
+  }
+
+  public var controlKind: ConfigurationSettingControlKind {
+    switch self {
+    case .backgroundOpacity: .opacity
+    case .backgroundGlass:
+      .choice([IbudoConfig.BackgroundGlass.off, .regular, .clear].map(\.rawValue))
+    case .ghosttyReadUserConfig, .shellIntegration: .toggle
+    case .fontSize, .leaderTimeout, .githubCacheTTL, .runtimeLogRetention: .number
+    case .lastPaneExit:
+      .choice([TerminalLastPaneExitPolicy.newTerminal, .closeWorkspaceTab].map(\.rawValue))
+    case .searchEngine: .choice(BrowserSearchEngine.allCases.map(\.rawValue))
+    case .pullRequestDestination: .choice(GitHubPullRequestOpenDestination.allCases.map(\.rawValue))
+    case .restoreOnStartup:
+      .choice([IbudoConfig.RestoreOnStartup.lastSession, .empty].map(\.rawValue))
+    default: .text
+    }
+  }
+
+  /// An unquoted value suitable for a field draft, not a measured Ghostty value.
+  public func value(in config: IbudoConfig) -> String {
+    switch self {
+    case .backgroundOpacity: String(config.appearance.backgroundOpacity)
+    case .backgroundGlass: config.appearance.backgroundGlass.rawValue
+    case .ghosttyConfigPath: config.ghostty.configPath
+    case .ghosttyReadUserConfig: String(config.ghostty.readUserConfig)
+    case .fontFamily: config.terminal.global.fontFamily
+    case .fontSize: String(config.terminal.global.fontSize)
+    case .shellIntegration: String(config.terminal.global.shellIntegration)
+    case .lastPaneExit: config.terminal.whenLastPaneExits.rawValue
+    case .searchEngine: config.browser.defaultSearchEngine.rawValue
+    case .pullRequestDestination: config.browser.pullRequestOpenDestination.rawValue
+    case .leader: config.keymap.leader.normalized
+    case .leaderTimeout: String(config.keymap.leaderTimeoutMilliseconds)
+    case .restoreOnStartup: config.session.restoreOnStartup.rawValue
+    case .githubCacheTTL: String(config.storage.githubCacheTTLMinutes)
+    case .runtimeLogRetention: String(config.storage.runtimeLogRetentionDays)
+    }
+  }
+
+  public func tomlValue(_ value: String) -> String {
+    switch controlKind {
+    case .text, .choice:
+      return "\"" + value.replacingOccurrences(of: "\\", with: "\\\\")
+        .replacingOccurrences(of: "\"", with: "\\\"")
+        .replacingOccurrences(of: "\n", with: "\\n")
+        .replacingOccurrences(of: "\t", with: "\\t") + "\""
+    default: return value.trimmingCharacters(in: .whitespaces)
+    }
+  }
+}
