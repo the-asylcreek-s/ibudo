@@ -1,0 +1,178 @@
+import AppKit
+import IbudoAppShell
+import SwiftUI
+
+@MainActor
+final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
+  private let model: SettingsNavigationModel
+  private let configuration: AppConfigurationOwner
+  private weak var previousWindow: NSWindow?
+  private var splitController: NSSplitViewController?
+  private var sidebarController: SettingsSidebarController?
+  private static let navigationIdentifier = NSToolbarItem.Identifier("settings.navigation")
+  private static let reloadIdentifier = NSToolbarItem.Identifier("settings.reload")
+
+  init(configuration: AppConfigurationOwner) {
+    self.configuration = configuration
+    model = SettingsNavigationModel()
+    let window = SettingsNativeWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 850, height: 640),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+      backing: .buffered, defer: false)
+    window.isFloatingPanel = true
+    window.level = .floating
+    window.hidesOnDeactivate = true
+    window.becomesKeyOnlyIfNeeded = false
+    window.title = model.title
+    window.isOpaque = false
+    window.backgroundColor = .clear
+    window.titlebarAppearsTransparent = false
+    window.titlebarSeparatorStyle = .automatic
+    window.toolbarStyle = .unified
+    window.identifier = NSUserInterfaceItemIdentifier("ibudo.settings")
+    window.minSize = NSSize(width: 680, height: 450)
+    window.isReleasedWhenClosed = false
+    super.init(window: window)
+    window.delegate = self
+    model.changed = { [weak self] in self?.synchronizeNavigation() }
+    installContent()
+    window.center()
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  func present() {
+    if NSApp.keyWindow !== window { previousWindow = NSApp.keyWindow }
+    showWindow(nil)
+    window?.makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
+  }
+
+  func windowWillClose(_ notification: Notification) {
+    configuration.cancelPreview()
+    model.drafts.removeAll()
+    installContent()
+    previousWindow?.makeKeyAndOrderFront(nil)
+  }
+
+  private func installContent() {
+    guard let window else { return }
+    let contentSize = window.contentView?.bounds.size ?? NSSize(width: 850, height: 640)
+    let split = NSSplitViewController()
+    split.splitView.isVertical = true
+    split.splitView.dividerStyle = .thin
+    let sidebar = SettingsSidebarController(navigation: model)
+    let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
+    sidebarItem.allowsFullHeightLayout = true
+    sidebarItem.canCollapse = false
+    sidebarItem.minimumThickness = 210
+    sidebarItem.maximumThickness = 280
+    let detail = NSHostingController(
+      rootView: SettingsRootView(configuration: configuration, navigation: model)
+        .background(SettingsWindowBackground()))
+    detail.sizingOptions = []
+    detail.sceneBridgingOptions = []
+    let detailItem = NSSplitViewItem(viewController: detail)
+    detailItem.minimumThickness = 430
+    split.addSplitViewItem(sidebarItem)
+    split.addSplitViewItem(detailItem)
+    splitController = split
+    sidebarController = sidebar
+    window.contentViewController = split
+    window.setContentSize(contentSize)
+    split.splitView.setPosition(230, ofDividerAt: 0)
+
+    let toolbar = NSToolbar(identifier: "ibudo.settings.toolbar")
+    toolbar.delegate = self
+    toolbar.displayMode = .iconOnly
+    toolbar.allowsUserCustomization = false
+    window.toolbar = toolbar
+    synchronizeNavigation()
+  }
+
+  private func synchronizeNavigation() {
+    window?.title = model.title
+    sidebarController?.synchronize()
+    for item in window?.toolbar?.items ?? [] {
+      if let group = item as? NSToolbarItemGroup,
+        group.itemIdentifier == Self.navigationIdentifier
+      {
+        group.subitems[0].isEnabled = model.canGoBack
+        group.subitems[1].isEnabled = model.canGoForward
+      }
+    }
+  }
+
+  func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+    [
+      .sidebarTrackingSeparator, Self.navigationIdentifier, .flexibleSpace,
+      Self.reloadIdentifier,
+    ]
+  }
+
+  func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+    toolbarDefaultItemIdentifiers(toolbar)
+  }
+
+  func toolbar(
+    _ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+    willBeInsertedIntoToolbar flag: Bool
+  ) -> NSToolbarItem? {
+    if identifier == .sidebarTrackingSeparator, let splitController {
+      return NSTrackingSeparatorToolbarItem(
+        identifier: identifier, splitView: splitController.splitView, dividerIndex: 0)
+    }
+    if identifier == Self.navigationIdentifier {
+      let group = NSToolbarItemGroup(
+        itemIdentifier: identifier,
+        images: [
+          NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: "Back")!,
+          NSImage(systemSymbolName: "chevron.forward", accessibilityDescription: "Forward")!,
+        ], selectionMode: .momentary, labels: ["Back", "Forward"], target: self,
+        action: #selector(navigate(_:)))
+      group.label = "Navigation"
+      group.isNavigational = true
+      group.controlRepresentation = .expanded
+      group.autovalidates = false
+      for subitem in group.subitems { subitem.autovalidates = false }
+      group.subitems[0].isEnabled = model.canGoBack
+      group.subitems[1].isEnabled = model.canGoForward
+      return group
+    }
+    let item = NSToolbarItem(itemIdentifier: identifier)
+    item.target = self
+    item.autovalidates = false
+    switch identifier {
+    case Self.reloadIdentifier:
+      item.label = "Reload Files"
+      item.image = NSImage(
+        systemSymbolName: "arrow.clockwise", accessibilityDescription: "Reload Files")
+      item.action = #selector(reloadFiles)
+    default: return nil
+    }
+    item.toolTip = item.label
+    return item
+  }
+
+  @objc private func navigate(_ sender: NSToolbarItemGroup) {
+    if sender.selectedIndex == 0 { model.goBack() }
+    if sender.selectedIndex == 1 { model.goForward() }
+  }
+  @objc private func reloadFiles() { configuration.reloadFiles() }
+
+  static func owns(_ window: NSWindow?) -> Bool { window is SettingsNativeWindow }
+}
+
+private final class SettingsNativeWindow: NSPanel {
+  override var canBecomeKey: Bool { true }
+  override var canBecomeMain: Bool { false }
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+      event.charactersIgnoringModifiers?.lowercased() == "w"
+    {
+      performClose(nil)
+      return true
+    }
+    return super.performKeyEquivalent(with: event)
+  }
+}

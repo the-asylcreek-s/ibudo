@@ -51,6 +51,9 @@ final class WindowGlassBackgroundRootView: NSView {
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     configureGlassEffectView()
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(appearanceDidChange), name: AppAppearanceState.didChange,
+      object: nil)
   }
 
   @available(*, unavailable)
@@ -69,13 +72,18 @@ final class WindowGlassBackgroundRootView: NSView {
   }
 
   func updateTheme(glassStyle: WindowGlassStyle = IbudoTheme.backgroundGlass) {
-    layer?.backgroundColor = NSColor.clear.cgColor
+    layer?.backgroundColor =
+      glassStyle == .off ? IbudoTheme.nsBackgroundSurface.cgColor : NSColor.clear.cgColor
     WindowGlassEffectConfiguration.apply(
       to: glassEffectView,
       tintColor: WindowGlassEffectConfiguration.tintColor,
       glassStyle: glassStyle
     )
     updateTitlebarInset()
+  }
+
+  @objc private func appearanceDidChange() {
+    updateTheme()
   }
 
   func updateTitlebarInset(from themeFrame: NSView?) {

@@ -73,7 +73,8 @@ public final class WindowAppearanceController {
     to window: NSWindow?,
     workspaceSwitcherModel: @escaping @MainActor () -> WorkspaceSwitcherModel = { .placeholder },
     workspaceTabStripModel: @escaping @MainActor () -> WorkspaceTabStripModel = { .placeholder },
-    onWorkspaceTabDragCancelled: @escaping @MainActor (WorkspaceID, WorkspaceTabDragCancellation) -> Void = { _, _ in },
+    onWorkspaceTabDragCancelled:
+      @escaping @MainActor (WorkspaceID, WorkspaceTabDragCancellation) -> Void = { _, _ in },
     dispatchWorkspaceAction:
       @escaping @MainActor (
         ActionRequest,
@@ -161,6 +162,15 @@ public final class WindowAppearanceController {
   public func refreshAppManagedTitlebarAccessory(for window: NSWindow?) {
     guard let window else { return }
     Self.appManagedTitlebarAccessoryCoordinators[ObjectIdentifier(window)]?.refresh()
+  }
+
+  static func refreshEffectiveAppearance() {
+    for coordinator in appManagedTitlebarAccessoryCoordinators.values {
+      coordinator.refreshAppearance()
+    }
+    for coordinator in nativeTitlebarCoordinators.values {
+      coordinator.refreshAppearance()
+    }
   }
 
   @MainActor

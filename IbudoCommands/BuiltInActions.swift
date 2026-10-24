@@ -108,7 +108,8 @@ public enum BuiltInActions {
   ) -> [ActionDescriptor] {
     return commandPaletteDescriptors(
       availability: shellActions.openCommandPaletteAvailability,
-      handler: { _, context, _ in shellActions.openCommandPalette(context) }
+      handler: { _, context, _ in shellActions.openCommandPalette(context) },
+      settingsHandler: shellActions.openSettings
     )
       + workspaceActionDescriptors(actions: workspaceActions)
       + workspaceTabDescriptors(actions: workspaceTabActions)

@@ -248,6 +248,7 @@ enum RuntimeLaunchComposition {
       inputs.git.githubWorkflowExecutorFactory?(runtime, productionExecutor) ?? productionExecutor
     try gitHubWorkflowExecutorReference.bind(executor)
     try gitHubWorkflowExecutorReference.requireBound()
+    runtime.settingsConfiguration = terminal.configurationOwner
     foundation.runtimeReference.runtime = runtime
     scheduleInitialRuntimeWork(runtime, persistence: persistence, coordinator: coordinator)
     return runtime

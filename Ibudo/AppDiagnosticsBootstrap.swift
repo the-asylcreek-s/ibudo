@@ -99,7 +99,7 @@ enum AppDiagnosticsBootstrap {
   }
 
   static func bootstrapConfiguration(
-    bootstrapper: ConfigurationBootstrapper = ConfigurationBootstrapper(),
+    bootstrapper: ConfigurationBootstrapper = DebugSettingsEnvironment.configurationBootstrapper(),
     recorder: AppLifecycleRecording,
     runtimeTraceRecorder: RuntimeTraceRecorder
   ) -> ConfigurationBootstrapResult? {
@@ -111,7 +111,7 @@ enum AppDiagnosticsBootstrap {
   }
 
   static func bootstrapConfigurationWithTrace(
-    bootstrapper: ConfigurationBootstrapper = ConfigurationBootstrapper(),
+    bootstrapper: ConfigurationBootstrapper = DebugSettingsEnvironment.configurationBootstrapper(),
     recorder: AppLifecycleRecording,
     runtimeTraceRecorder: RuntimeTraceRecorder
   ) -> TracedConfigurationBootstrap {
@@ -172,13 +172,20 @@ enum AppDiagnosticsBootstrap {
   }
 
   static func runtimeTraceURL(bundle: Bundle = .main) -> URL {
-    DiagnosticsPathResolver(storageNamespace: storageNamespace(bundle: bundle)).runtimeTraceURL
+    if let root = DebugSettingsEnvironment.root() {
+      return root.appendingPathComponent("runtime-trace.ndjson")
+    }
+    return DiagnosticsPathResolver(storageNamespace: storageNamespace(bundle: bundle))
+      .runtimeTraceURL
   }
 
   static func databasePathResolver(
     bundle: Bundle = .main,
     environment: [String: String] = ProcessInfo.processInfo.environment
   ) -> DatabasePathResolver {
+    if let root = DebugSettingsEnvironment.root(environment: environment) {
+      return .testing(databaseURL: root.appendingPathComponent("ibudo.sqlite"))
+    }
     if environment["IBUDO_SSH_CREDENTIAL_PROTECTED_ADD"] == "1" {
       guard
         let rootPath = environment["IBUDO_SSH_CREDENTIAL_ACCEPTANCE_STORAGE_ROOT"],

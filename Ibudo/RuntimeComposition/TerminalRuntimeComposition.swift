@@ -12,6 +12,7 @@ struct TerminalRuntimeCompositionAssembly {
   let tmuxIdentityRegistry: TmuxIdentityRegistry
   let bootstrap: TerminalRuntimeBootstrap
   let configActions: TerminalConfigActionHandlers
+  let configurationOwner: AppConfigurationOwner?
   let tmuxContextProvider: TmuxContextProvider
 }
 
@@ -72,25 +73,27 @@ extension TerminalRuntimeBootstrap {
       )
     )
     let registryAssembly = launchAssembly.registryAssembly
+    let configurationOwner = inputs.core.configuration.map {
+      AppConfigurationOwner(configuration: $0, activityEventStore: activityEventStore)
+    }
+    let reloadCoordinator = TerminalConfigReloadCoordinator(
+      storeProvider: { workspaceStoreReference.resolved().selectedTabStore },
+      allStoreProvider: { workspaceStoreReference.resolved().workspaces.map(\.tabStore) },
+      registry: registryAssembly.registry, activityEventStore: activityEventStore)
+    configurationOwner?.applyTerminals = reloadCoordinator.reload
+    launchAssembly.bootstrap.configurationProvider = { configurationOwner?.current }
+    let configurationProvider = TerminalConfigReloadConfigurationProvider(
+      configuration: inputs.core.configuration, owner: configurationOwner)
+
     return TerminalRuntimeCompositionAssembly(
       registryAssembly: registryAssembly,
       localControlRuntimeIdentity: localControlRuntimeIdentity,
       localControlEndpointReference: localControlEndpointReference,
       tmuxIdentityRegistry: TmuxIdentityRegistry(),
       bootstrap: launchAssembly.bootstrap,
-      configActions: makeConfigurationActions(
-        inputs: TerminalRuntimeConfigurationInputs(
-          configuration: inputs.core.configuration,
-          storeProvider: { [workspaceStoreReference] in
-            workspaceStoreReference.resolved().selectedTabStore
-          },
-          allStoreProvider: { [workspaceStoreReference] in
-            workspaceStoreReference.resolved().workspaces.map(\.tabStore)
-          },
-          registry: registryAssembly.registry,
-          activityEventStore: activityEventStore
-        )
-      ),
+      configActions: TerminalConfigActionHandlers.reloadBacked(
+        reloadCoordinator, configurationProvider: configurationProvider),
+      configurationOwner: configurationOwner,
       tmuxContextProvider: TmuxContextProvider(runner: inputs.tools.tmuxCommandRunner)
     )
   }

@@ -33,8 +33,14 @@ enum IbudoTheme {
   static let codeFontName = "Maple Mono"
   static let translucentSidebarEnabled = true
   static let contrastReference = 60
-  static let backgroundOpacity = 0.35
-  static let backgroundGlass = WindowGlassStyle.regular
+  @MainActor static var backgroundOpacity: Double { AppAppearanceState.shared.opacity }
+  @MainActor static var backgroundGlass: WindowGlassStyle {
+    switch AppAppearanceState.shared.glass {
+    case "off": .off
+    case "clear": .clear
+    default: .regular
+    }
+  }
 
   static let accent = Color(hex: accentHex)
   static let background = Color(hex: backgroundHex)
@@ -42,9 +48,11 @@ enum IbudoTheme {
   static let selectedText = Color(hex: selectedTextHex)
   static let nsBackground = NSColor(hex: backgroundHex)
   static let nsForeground = NSColor(hex: foregroundHex)
-  static let nsBackgroundSurface = NSColor(hex: backgroundHex).withAlphaComponent(backgroundOpacity)
+  @MainActor static var nsBackgroundSurface: NSColor {
+    nsBackground.withAlphaComponent(backgroundOpacity)
+  }
 
-  static var backgroundSurface: Color {
+  @MainActor static var backgroundSurface: Color {
     background.opacity(backgroundOpacity)
   }
 

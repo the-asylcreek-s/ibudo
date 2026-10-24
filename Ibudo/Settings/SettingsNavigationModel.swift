@@ -1,0 +1,65 @@
+import IbudoStorage
+import Observation
+
+@MainActor @Observable
+final class SettingsNavigationModel {
+  static let filesCategory = "Files & Diagnostics"
+  static let categories = ConfigurationSettingCategory.allCases.map(\.rawValue) + [filesCategory]
+  private(set) var category = ConfigurationSettingCategory.interface.rawValue
+  var search = "" { didSet { changed?() } }
+  private(set) var revealedSetting: ConfigurationSetting?
+  private(set) var history = [ConfigurationSettingCategory.interface.rawValue]
+  private var historyIndex = 0
+  var drafts: [ConfigurationSetting: SettingsFieldDraft] = [:]
+  @ObservationIgnored var changed: (() -> Void)?
+
+  var canGoBack: Bool { historyIndex > 0 }
+  var canGoForward: Bool { historyIndex + 1 < history.count }
+  var title: String { search.isEmpty ? category : "Search Results" }
+
+  func select(_ category: String) {
+    guard Self.categories.contains(category) else { return }
+    search = ""
+    revealedSetting = nil
+    if self.category != category {
+      history = Array(history.prefix(historyIndex + 1))
+      history.append(category)
+      historyIndex = history.count - 1
+      self.category = category
+    }
+    changed?()
+  }
+
+  func reveal(_ setting: ConfigurationSetting) {
+    select(setting.category.rawValue)
+    revealedSetting = setting
+  }
+
+  func goBack() {
+    guard canGoBack else { return }
+    historyIndex -= 1
+    restoreHistoryEntry()
+  }
+
+  func goForward() {
+    guard canGoForward else { return }
+    historyIndex += 1
+    restoreHistoryEntry()
+  }
+
+  private func restoreHistoryEntry() {
+    search = ""
+    revealedSetting = nil
+    category = history[historyIndex]
+    changed?()
+  }
+
+  func draft(for setting: ConfigurationSetting, configuration: AppConfigurationOwner)
+    -> SettingsFieldDraft
+  {
+    if let draft = drafts[setting] { return draft }
+    let draft = SettingsFieldDraft(text: setting.value(in: configuration.current.config))
+    drafts[setting] = draft
+    return draft
+  }
+}
