@@ -652,6 +652,8 @@ targets:
           - SSHRemoteCWDReceiptDelayProxyTests.swift
           - StorageLaunchBootstrapTests.swift
           - TerminalConfigReloadCoordinatorTests.swift
+          - SettingsConfigurationTests.swift
+          - SettingsAppearanceTests.swift
           - TerminalMetadataCoordinatorTests.swift
           - TmuxEventForwarderTests.swift
           - TerminalMetadataTestScheduler.swift
@@ -954,6 +956,8 @@ targets:
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TestSupport/SessionRestoreFixture.swift
       - IbudoTests/TerminalConfigReloadCoordinatorTests.swift
+      - IbudoTests/SettingsConfigurationTests.swift
+      - IbudoTests/SettingsAppearanceTests.swift
       - IbudoTests/TerminalMetadataCoordinatorTests.swift
       - IbudoTests/TmuxEventForwarderTests.swift
       - IbudoTests/TerminalMetadataTestScheduler.swift

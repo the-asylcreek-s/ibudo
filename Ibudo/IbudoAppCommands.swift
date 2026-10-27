@@ -158,6 +158,20 @@ import SwiftUI
     }
 
     @ViewBuilder
+    var settingsMenuButton: some View {
+      let descriptor = Self.nativeMenuShortcutDescriptor(
+        for: "settings.open", shortcutMap: runtime?.commandRoutingRuntime.shortcutMap)
+      let button = Button(Self.menuTitle("Settings…", for: "settings.open",
+        shortcutMap: runtime?.commandRoutingRuntime.shortcutMap)) {
+          guard let runtime else { return }
+          if CommandRoutingLaunchBootstrap.consumeKeyboardMenuFallbackIfHandled(NSApp.currentEvent) { return }
+          _ = runtime.actionDispatcher.dispatch(ActionRequest(id: "settings.open"),
+            context: AppShellRouteContextProvider.currentActionContext())
+        }
+      Self.applyNativeMenuShortcut(button, descriptor: descriptor).disabled(runtime == nil)
+    }
+
+    @ViewBuilder
     var newTabMenuButton: some View {
       let title = Self.newTabMenuTitle(
         shortcutMap: runtime?.commandRoutingRuntime.shortcutMap
@@ -276,6 +290,7 @@ import SwiftUI
     }
 
     fileprivate func dispatchKeyboardMenuShortcutIfPresent() -> Bool {
+      if SettingsWindowController.owns(NSApp.keyWindow) { return true }
       if let event = NSApp.currentEvent, event.type == .keyDown,
         CommandPaletteKeyboardInput.owns(event.window),
         ShortcutEventAdapter.keyEvent(from: event) == nil

@@ -638,6 +638,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
   static func runtime(
     adapter: RecordingBootstrapTerminalRuntimeAdapter,
     database: AppDatabase? = nil,
+    configuration: ConfigurationBootstrapResult? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     activityEventStore: ActivityEventStore? = nil,
     defaultTerminalCWD: String = "/tmp/ibudo-bootstrap",
@@ -652,7 +653,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
       resolvedDatabase = try StorageTestFixture.migratedDatabase()
     }
     return try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
+      configuration: configuration,
       database: resolvedDatabase,
       runtimeTraceRecorder: runtimeTraceRecorder ?? RuntimeLaunchBootstrapTests.testTraceRecorder(),
       activityEventStore: activityEventStore,

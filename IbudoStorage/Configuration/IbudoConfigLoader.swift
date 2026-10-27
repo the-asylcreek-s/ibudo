@@ -49,15 +49,20 @@ public struct IbudoConfigLoader {
 
     do {
       let source = try String(contentsOf: url, encoding: .utf8)
+      return loadConfig(source: source, sourceURL: url)
+    } catch {
+      return failure(url: url, location: nil, summary: "Invalid TOML config")
+    }
+  }
+
+  public func loadConfig(source: String, sourceURL url: URL) -> IbudoConfigLoadResult {
+    do {
       let values = try SimpleTomlParser().parse(source, including: Self.knownKeys)
       var config = IbudoConfig.defaults
       try apply(values: values, to: &config)
       return IbudoConfigLoadResult(
-        config: config,
-        state: .loaded,
-        diagnostics: [],
-        sourcePresence: ConfigurationSourcePresence(Set(values.keys))
-      )
+        config: config, state: .loaded, diagnostics: [],
+        sourcePresence: ConfigurationSourcePresence(Set(values.keys)))
     } catch let error as ConfigValidationError {
       return failure(url: url, location: error.location, summary: error.summary)
     } catch {

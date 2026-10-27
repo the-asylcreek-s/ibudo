@@ -1,0 +1,200 @@
+import AppKit
+import IbudoStorage
+import Observation
+import SwiftUI
+
+struct SettingsRootView: View {
+  let configuration: AppConfigurationOwner
+  @Bindable var navigation: SettingsNavigationModel
+
+  private var matches: [ConfigurationSetting] {
+    ConfigurationSetting.allCases.filter {
+      "\($0.label) \($0.help) \($0.rawValue)".localizedCaseInsensitiveContains(navigation.search)
+    }
+  }
+
+  var body: some View {
+    ScrollViewReader { proxy in
+      Form {
+        if configuration.operationError != nil || configuration.terminalApplicationError != nil {
+          Section("Needs attention") {
+            if let error = configuration.operationError {
+              Text(error).foregroundStyle(.red).textSelection(.enabled)
+            }
+            if let error = configuration.terminalApplicationError {
+              Text(error).foregroundStyle(.red).textSelection(.enabled)
+            }
+          }
+        }
+        if !navigation.search.isEmpty {
+          searchResults
+        } else if navigation.category == SettingsNavigationModel.filesCategory {
+          SettingsFilesView(configuration: configuration)
+        } else {
+          settingsControls
+        }
+      }
+      .formStyle(.grouped)
+      .onChange(of: navigation.revealedSetting) { _, setting in
+        if let setting { proxy.scrollTo(setting, anchor: .center) }
+      }
+    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  @ViewBuilder private var searchResults: some View {
+    if matches.isEmpty {
+      Section { Text("No settings match your search.").foregroundStyle(.secondary) }
+    }
+    ForEach(ConfigurationSettingCategory.allCases, id: \.rawValue) { category in
+      let settings = matches.filter { $0.category == category }
+      if !settings.isEmpty {
+        Section(category.rawValue) {
+          ForEach(settings) { setting in
+            Button {
+              navigation.reveal(setting)
+            } label: {
+              LabeledContent {
+                Image(systemName: "chevron.forward").foregroundStyle(.tertiary)
+              } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                  Text(setting.label)
+                  Text(setting.rawValue).font(.caption).foregroundStyle(.secondary)
+                }
+              }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+          }
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private var settingsControls: some View {
+    switch navigation.category {
+    case ConfigurationSettingCategory.interface.rawValue:
+      settingsSection(
+        "Appearance", settings: [.backgroundOpacity, .backgroundGlass],
+        footer: "Appearance changes apply immediately.")
+    case ConfigurationSettingCategory.terminal.rawValue:
+      settingsSection("Ghostty", settings: [.ghosttyConfigPath, .ghosttyReadUserConfig])
+      settingsSection(
+        "Terminal overrides", settings: [.fontFamily, .fontSize, .shellIntegration],
+        footer:
+          "Changes reload supported local terminals. Existing SSH sessions require a restart. Shell integration cannot rerun shell startup scripts."
+      )
+      settingsSection("Behavior", settings: [.lastPaneExit])
+    case ConfigurationSettingCategory.browser.rawValue:
+      settingsSection("Browser", settings: [.searchEngine, .pullRequestDestination])
+    case ConfigurationSettingCategory.shortcuts.rawValue:
+      settingsSection("Leader shortcut", settings: [.leader, .leaderTimeout])
+      SettingsSourceFileView(configuration: configuration, file: .keymap)
+      if configuration.keymapPendingRestart {
+        Section { Text("Keymap changes pending restart").foregroundStyle(.orange) }
+      }
+    case ConfigurationSettingCategory.startupAndStorage.rawValue:
+      settingsSection("Startup", settings: [.restoreOnStartup])
+      settingsSection("Storage", settings: [.githubCacheTTL, .runtimeLogRetention])
+    default:
+      EmptyView()
+    }
+  }
+
+  private func settingsSection(
+    _ title: String, settings: [ConfigurationSetting], footer: String? = nil
+  )
+    -> some View
+  {
+    Section {
+      ForEach(settings) { setting in
+        SettingsFieldView(
+          setting: setting, configuration: configuration,
+          field: navigation.draft(for: setting, configuration: configuration)
+        )
+        .id(setting)
+      }
+    } header: {
+      Text(title)
+    } footer: {
+      if let footer { Text(footer) }
+    }
+  }
+}
+
+private struct SettingsFilesView: View {
+  let configuration: AppConfigurationOwner
+  var body: some View {
+    Group {
+      SettingsSourceFileView(configuration: configuration, file: .config)
+      SettingsSourceFileView(configuration: configuration, file: .keymap)
+      Section {
+        LabeledContent("Config", value: configuration.current.configState.rawValue)
+        LabeledContent("Keymap", value: configuration.current.keymapState.rawValue)
+        if configuration.keymapPendingRestart {
+          Text("Keymap changes pending restart").foregroundStyle(.orange)
+        }
+      } header: {
+        Text("Current load status")
+      } footer: {
+        Text(
+          "Missing sources use defaults. Invalid sources retain the previous valid values, or startup defaults."
+        )
+      }
+      Section("Diagnostics") {
+        if configuration.current.diagnostics.isEmpty {
+          Text("No current source diagnostics.").foregroundStyle(.secondary)
+        }
+        ForEach(Array(configuration.current.diagnostics.prefix(100).enumerated()), id: \.offset) {
+          _, diagnostic in
+          VStack(alignment: .leading, spacing: 3) {
+            Text("\(diagnostic.domain.rawValue) · \(diagnostic.severity.rawValue)").font(
+              .caption.bold())
+            Text(String(diagnostic.summary.prefix(2000)))
+            if let location = diagnostic.location { Text(location).font(.caption) }
+            Text(
+              "Recovery: \(diagnostic.recovery.rawValue). Open the source, correct it, then Reload Files."
+            )
+            .font(.caption).foregroundStyle(.secondary)
+          }.textSelection(.enabled)
+        }
+      }
+      if let summary = configuration.terminalSummary {
+        Section("Last terminal reload") {
+          LabeledContent("Applied", value: String(summary.appliedCount))
+          LabeledContent("Unchanged", value: String(summary.unchangedCount))
+          LabeledContent("Skipped", value: String(summary.skippedCount))
+          LabeledContent("Failed", value: String(summary.failedCount))
+        }
+      }
+    }
+  }
+}
+
+struct SettingsSourceFileView: View {
+  let configuration: AppConfigurationOwner
+  let file: ConfigurationTemplateFile
+  private var url: URL {
+    file == .config ? configuration.current.paths.configURL : configuration.current.paths.keymapURL
+  }
+  var body: some View {
+    Section {
+      LabeledContent {
+        Button(file == .config ? "Open Config" : "Open Keymap") {
+          if !NSWorkspace.shared.open(url) { configuration.reportOpenFailure() }
+        }
+      } label: {
+        Text(url.path).font(.callout.monospaced()).textSelection(.enabled)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      LabeledContent("Default template") {
+        Button("Create Default File") { configuration.createDefault(file) }
+      }
+    } header: {
+      Text(file == .config ? "Config source" : "Keymap source")
+    } footer: {
+      Text(
+        file == .config
+          ? "Create only if missing; existing files are never replaced."
+          : "Bindings take effect after restarting Ibudo. Create only if missing; existing files are never replaced."
+      )
+    }
+  }
+}

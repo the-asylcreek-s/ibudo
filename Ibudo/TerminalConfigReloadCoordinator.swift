@@ -151,16 +151,23 @@ final class TerminalConfigReloadCoordinator {
 final class TerminalConfigReloadConfigurationProvider {
   private var current: ConfigurationBootstrapResult?
   private let bootstrapper: ConfigurationBootstrapper
+  let owner: AppConfigurationOwner?
 
   init(
     configuration: ConfigurationBootstrapResult?,
-    bootstrapper: ConfigurationBootstrapper? = nil
+    bootstrapper: ConfigurationBootstrapper? = nil,
+    owner: AppConfigurationOwner? = nil
   ) {
     self.current = configuration
+    self.owner = owner
     self.bootstrapper = bootstrapper ?? Self.bootstrapper(for: configuration)
   }
 
   func configurationForReload() -> ConfigurationBootstrapResult? {
+    if let owner {
+      owner.reloadFiles()
+      return owner.current
+    }
     guard let current else { return nil }
 
     do {
@@ -223,7 +230,11 @@ extension TerminalConfigActionHandlers {
             ))
         }
         return MainActor.assumeIsolated {
-          _ = coordinator.reload(configuration: configurationProvider.configurationForReload())
+          if let owner = configurationProvider.owner {
+            owner.reloadFiles(forceTerminalReload: true)
+          } else {
+            _ = coordinator.reload(configuration: configurationProvider.configurationForReload())
+          }
           return .succeeded(ActionDispatchReceipt(actionID: "terminal.reload_config"))
         }
       }

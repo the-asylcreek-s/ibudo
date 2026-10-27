@@ -22,6 +22,8 @@ final class IbudoRuntime {
   lazy var activityDiagnostics = makeActivityDiagnosticsOwner()
   var diagnosticsStorageMetadata: (recovery: DatabaseRecoveryState, pending: [Int])?
   var diagnosticsWriter: RuntimeTraceFileWriter?
+  var settingsConfiguration: AppConfigurationOwner?
+  var settingsWindowController: SettingsWindowController?
   let configuration: ConfigurationBootstrapResult?
   let database: AppDatabase
   let activityEventStore: ActivityEventStore
