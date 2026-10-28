@@ -34,8 +34,9 @@ public struct RootSearchEngine: Sendable {
       }
       let boostedScore =
         match.score + contextBoost(row: row, activeSurfaceContexts: activeSurfaceContexts)
-        + min(usage[row.actionID ?? ActionID("")] ?? 0, 50)
-      return (row.scored(boostedScore, matchedRanges: match.ranges), boostedScore)
+      return (
+        row.scored(boostedScore, matchedRanges: match.ranges), match.score, usage[row.usageID] ?? 0
+      )
     }.map(\.row)
 
     return RootSearchResult(
@@ -58,10 +59,10 @@ public struct RootSearchEngine: Sendable {
       rows: rows,
       limit: min(remaining, Self.recentSectionLimit)
     ) { row in
-      guard let actionID = row.actionID, let score = usage[actionID] else {
+      guard let score = usage[row.usageID], score > 0 else {
         return nil
       }
-      return (row, score)
+      return (row.scored(0, matchedRanges: []), score, 0)
     }.map(\.row)
     let recentRowIDs = Set(recentRowsArray.map(\.id))
 
@@ -111,13 +112,13 @@ public struct RootSearchEngine: Sendable {
   private func topMatches<Row>(
     rows: [Row],
     limit: Int,
-    match: (Row) -> (row: RootSearchRow, score: Int)?
-  ) -> [(row: RootSearchRow, score: Int)] {
+    match: (Row) -> (row: RootSearchRow, score: Int, usage: Int)?
+  ) -> [(row: RootSearchRow, score: Int, usage: Int)] {
     guard limit > 0 else {
       return []
     }
 
-    var selected: [(row: RootSearchRow, score: Int)] = []
+    var selected: [(row: RootSearchRow, score: Int, usage: Int)] = []
     selected.reserveCapacity(limit)
 
     for row in rows {
@@ -139,7 +140,7 @@ public struct RootSearchEngine: Sendable {
     return selected.sorted(by: ranksBefore)
   }
 
-  private func worstMatchIndex(in matches: [(row: RootSearchRow, score: Int)]) -> Int? {
+  private func worstMatchIndex(in matches: [(row: RootSearchRow, score: Int, usage: Int)]) -> Int? {
     guard var worstIndex = matches.indices.first else {
       return nil
     }
@@ -151,11 +152,17 @@ public struct RootSearchEngine: Sendable {
   }
 
   private func ranksBefore(
-    _ left: (row: RootSearchRow, score: Int),
-    _ right: (row: RootSearchRow, score: Int)
+    _ left: (row: RootSearchRow, score: Int, usage: Int),
+    _ right: (row: RootSearchRow, score: Int, usage: Int)
   ) -> Bool {
     if left.score != right.score {
       return left.score > right.score
+    }
+    if left.usage != right.usage {
+      return left.usage > right.usage
+    }
+    if left.row.score != right.row.score {
+      return left.row.score > right.row.score
     }
     let titleOrder = left.row.title.localizedStandardCompare(right.row.title)
     if titleOrder != .orderedSame {
