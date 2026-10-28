@@ -45,10 +45,10 @@ struct GitSidebarExpandableDiff: View {
       }
     }
     .onChange(of: file) { reset() }
-    .onChange(of: context.repositoryID) { reset() }
-    .onChange(of: context.sourcePaneContentID) { reset() }
+    .onChange(of: GitSidebarDiffPresentationIdentity(context)) { reset() }
+    .onChange(of: context.sourcePaneContentID) { invalidateActionContext() }
     .onChange(of: context.contextGeneration) {
-      if nativeInteraction == nil { reset() }
+      if nativeInteraction == nil { invalidateActionContext() }
       else {
         // Native generations identify acquisitions, not a different file or repository.
         task?.cancel()
@@ -230,13 +230,17 @@ struct GitSidebarExpandableDiff: View {
     }
   }
 
-  private func reset() {
+  private func invalidateActionContext() {
     task?.cancel()
     task = nil
-    expansion = nil
     failure = nil
     commentFile = nil
     commentContextLines = 3
     selectionGroup.clear()
+  }
+
+  private func reset() {
+    invalidateActionContext()
+    expansion = nil
   }
 }

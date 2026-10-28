@@ -183,6 +183,31 @@ final class GitRepositoryExecutionRuntime {
     return GitFocusedRepositoryExecution(discovery: discovery, bundle: bundle)
   }
 
+  // Focus can change without changing the directory or the authenticated Git connection.
+  // Rebind ownership synchronously so the panel never disables itself for rediscovery.
+  func retainedExecution(
+    for target: GitFocusedRepoTarget, using bundle: GitRepositoryServiceBundle?
+  ) -> GitFocusedRepositoryExecution? {
+    guard followedTabID == target.workspaceTabID, discoveryRequests[target.workspaceTabID] == nil,
+      let retained = discoveries[target.workspaceTabID], retained.target.hasSameRepositorySource(as: target),
+      let bundle, focused[target.workspaceTabID] === bundle, isCurrent(bundle),
+      retained.result.repositories.contains(bundle.repositoryID),
+      bundle.repositoryID.endpoint == (target.endpoint ?? .local),
+      retained.result.context == GitRepositoryDiscoveryContext(path: target.localCWD, endpoint: target.endpoint ?? .local)
+    else { return nil }
+    if case .ssh = bundle.repositoryID.endpoint {
+      guard let source = sources[target.sourcePaneContentID], source.0 == target.executionID,
+        source.1.isCurrent() else { return nil }
+    }
+    let discovery = GitRepositoryDiscoveryResult(
+      context: retained.result.context, repositories: retained.result.repositories,
+      selection: GitRepositoryDiscoverySelection(context: retained.result.context, repositoryID: bundle.repositoryID))
+    discoveries[target.workspaceTabID] = RetainedDiscovery(
+      target: target, result: discovery, remoteBackend: retained.remoteBackend)
+    repositoryStatuses.updateSource(target)
+    return GitFocusedRepositoryExecution(discovery: discovery, bundle: bundle)
+  }
+
   private func resolveSelection(
     _ repositoryID: GitRepositoryID, target: GitFocusedRepoTarget, requestID: GitRequestID
   ) async throws -> GitFocusedRepositoryExecution? {
