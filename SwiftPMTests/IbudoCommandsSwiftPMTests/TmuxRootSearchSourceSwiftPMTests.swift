@@ -250,6 +250,27 @@ struct TmuxRootSearchSourceSwiftPMTests {
     result.sections.flatMap(\.rows).map(\.id)
   }
 
+  @Test func usageFollowsServerTargetAcrossIbudoPanes() {
+    func rows(_ paneID: PaneContentID, _ socket: String) -> [RootSearchRow] {
+      var tmux = Self.availableTmux()
+      tmux.socketPath = socket
+      let captured = ActionContextSnapshot(
+        deliveryTargetPane: PaneActionContext(
+          id: paneID, index: 0, kind: .terminal, title: "Terminal",
+          resolvedTerminalContext: Self.resolved(paneID: paneID, tmux: tmux)))
+      return TmuxRootSearchSource().rows(
+        context: RootSearchContext(
+          capturedActionContext: captured, activeContexts: [.terminalPane], paletteOpen: false))
+    }
+    let first = rows("one", "/tmp/tmux-one")
+    let otherPane = rows("two", "/tmp/tmux-one")
+    let otherServer = rows("one", "/tmp/tmux-two")
+    #expect(!first.isEmpty)
+    #expect(first.map(\.id) != otherPane.map(\.id))
+    #expect(first.map(\.usageID) == otherPane.map(\.usageID))
+    #expect(first.map(\.usageID) != otherServer.map(\.usageID))
+  }
+
   private static func context(tmux: TmuxTerminalContextProviderSnapshot) -> ActionContextSnapshot {
     ActionContextSnapshot(
       deliveryTargetPane: PaneActionContext(
@@ -282,7 +303,9 @@ struct TmuxRootSearchSourceSwiftPMTests {
   private static func availableTmux(
     status: TerminalContextProviderStatus = .available,
     activeSessionID: String = "$1",
-    capabilities: [TmuxTerminalContextSwitchCapability] = [.selectSession, .selectWindow, .selectPane],
+    capabilities: [TmuxTerminalContextSwitchCapability] = [
+      .selectSession, .selectWindow, .selectPane,
+    ],
     clientIdentity: TmuxClientSnapshot? = TmuxClientSnapshot(
       clientTarget: "client-1",
       sessionID: "$1",
@@ -304,12 +327,16 @@ struct TmuxRootSearchSourceSwiftPMTests {
       activePaneCurrentCommand: "vim",
       activePanePID: 1234,
       selectableSessions: [
-        TmuxSessionSnapshot(id: "$1", name: "main", isAttached: true, isActive: activeSessionID == "$1"),
-        TmuxSessionSnapshot(id: "$2", name: "api", isAttached: true, isActive: activeSessionID == "$2"),
+        TmuxSessionSnapshot(
+          id: "$1", name: "main", isAttached: true, isActive: activeSessionID == "$1"),
+        TmuxSessionSnapshot(
+          id: "$2", name: "api", isAttached: true, isActive: activeSessionID == "$2"),
       ],
       selectableWindows: [
-        TmuxWindowSnapshot(sessionID: activeSessionID, id: "@1", index: 1, name: "server", isActive: true),
-        TmuxWindowSnapshot(sessionID: activeSessionID, id: "@2", index: 2, name: "editor", isActive: false),
+        TmuxWindowSnapshot(
+          sessionID: activeSessionID, id: "@1", index: 1, name: "server", isActive: true),
+        TmuxWindowSnapshot(
+          sessionID: activeSessionID, id: "@2", index: 2, name: "editor", isActive: false),
         TmuxWindowSnapshot(sessionID: "$9", id: "@9", index: 9, name: "other", isActive: false),
       ],
       selectablePanes: [

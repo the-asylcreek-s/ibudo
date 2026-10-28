@@ -696,14 +696,9 @@ public final class CommandPaletteController {
   }
 
   private func recordUsageIfNeeded(_ actionID: ActionID, sourceRow: RootSearchRow?) {
-    guard
-      sourceRow?.kind != .file,
-      sourceRow?.kind != .ssh,
-      !SSHSecretInsertionActionID.contains(actionID)
-    else {
-      return
-    }
-    recordUsage(actionID)
+    guard !SSHSecretInsertionActionID.contains(actionID) else { return }
+    // Dynamic results share dispatch commands, but their usage belongs to the selected item.
+    recordUsage(sourceRow?.actionID == nil ? sourceRow?.usageID ?? actionID : actionID)
   }
 
   public func openActionList() {

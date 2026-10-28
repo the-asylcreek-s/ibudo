@@ -2,21 +2,30 @@ import Foundation
 import IbudoCore
 
 public struct RemoteToolRootSearchSource: Sendable {
-  public init() {}
+  private let endpoint: GitRepositoryEndpoint?
+
+  public init(endpoint: GitRepositoryEndpoint? = nil) {
+    self.endpoint = endpoint
+  }
 
   public func rows(context: RootSearchContext) -> [RootSearchRow] {
     guard let snapshot = RemoteToolActions.snapshot(in: context.capturedActionContext) else {
       return []
     }
+    let scope =
+      endpoint.map { RootSearchRow.usageScope(for: $0) }
+      ?? "session:\(snapshot.address.remoteCapabilitySessionID)"
     return snapshot.registrations.flatMap { registration -> [RootSearchRow] in
       switch registration.address.toolKind {
       case .tmux:
         guard registration.capabilities.contains("tmux.select") else { return [] }
         return (registration.tmux?.targets ?? []).map { target in
           row(
-            registration: registration, suffix: "\(target.kind.rawValue):\(target.id)",
+            registration: registration, scope: scope,
+            suffix: "\(target.kind.rawValue):\(target.id)",
             title: "Switch to tmux \(target.kind.rawValue): \(target.name)",
-            subtitle: "Remote · \(target.subtitle ?? target.kind.rawValue.capitalized)", primaryTitle: "Switch",
+            subtitle: "Remote · \(target.subtitle ?? target.kind.rawValue.capitalized)",
+            primaryTitle: "Switch",
             actionID: RemoteToolActions.selectTmux,
             payload: [
               "target_kind": .string(target.kind.rawValue), "target_id": .string(target.id),
@@ -29,7 +38,7 @@ public struct RemoteToolRootSearchSource: Sendable {
           let separator = path.lastIndex(of: "/")!
           let parent = separator == path.startIndex ? "/" : String(path[..<separator])
           return row(
-            registration: registration, suffix: path,
+            registration: registration, scope: scope, suffix: path,
             title: String(path[path.index(after: separator)...]),
             subtitle: "Remote · \(parent)", primaryTitle: "Open in nvim - Current Window",
             actionID: RemoteToolActions.openNvim, payload: ["remote_path": .string(path)],
@@ -51,7 +60,7 @@ public struct RemoteToolRootSearchSource: Sendable {
   }
 
   private func row(
-    registration: RemoteToolRegistration, suffix: String, title: String,
+    registration: RemoteToolRegistration, scope: String, suffix: String, title: String,
     subtitle: String = "Remote tool", primaryTitle: String = "Select",
     actionID: ActionID, payload: [String: ActionPayload], searchableText: String? = nil
   ) -> RootSearchRow {
@@ -67,7 +76,13 @@ public struct RemoteToolRootSearchSource: Sendable {
       secondaryActions: actionID == RemoteToolActions.openNvim
         ? [
           nvimSplitAction("Open in nvim - Vertical Split", mode: .verticalSplit, payload: payload),
-          nvimSplitAction("Open in nvim - Horizontal Split", mode: .horizontalSplit, payload: payload),
-        ] : [], searchableText: searchableText ?? title)
+          nvimSplitAction(
+            "Open in nvim - Horizontal Split", mode: .horizontalSplit, payload: payload),
+        ] : [], searchableText: searchableText ?? title,
+      usageID: RootSearchRow.itemUsageID(
+        "remote-tool", scope, registration.address.toolKind.rawValue,
+        registration.address.toolKind == .tmux
+          ? registration.tmux?.serverID ?? registration.address.toolInstanceID : "",
+        suffix))
   }
 }
