@@ -6,6 +6,58 @@ import XCTest
 
 @MainActor
 final class GitSidebarDiffStateTests: XCTestCase {
+  func testPresentationIsNotReusedAcrossDirectoryTabOrEndpointChanges() async {
+    let rows = [GitChangedFile(path: "same")]
+    let remote = GitRepositoryEndpoint.ssh(SSHPaneLaunchIdentity.testProfile(address: "other-host"))
+    for next in [context(rows, cwd: "/test/subdirectory"), context(rows, tab: "other-tab"),
+      context(rows, endpoint: remote)] {
+      let state = GitSidebarDiffState()
+      let original = file("original")
+      let provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in original })
+      await state.reload(context: context(rows), provider: provider)
+      await state.prepare(paths: ["same"], provider: provider)
+      await state.reload(context: next, provider: .unavailable)
+      XCTAssertTrue(state.files.isEmpty)
+      XCTAssertTrue(state.expanded.isEmpty)
+    }
+  }
+
+  func testSameDirectoryPaneSwitchRetainsPreviewsAndRejectsOldReads() async {
+    for pane: PaneContentID in ["pane", "other-pane"] {
+      let state = GitSidebarDiffState()
+      let rows = [GitChangedFile(path: "same")]
+      let original = file("original")
+      let immediate = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in original })
+      await state.reload(context: context(rows), provider: immediate)
+      await state.prepare(paths: ["same"], provider: immediate)
+      let syntax = state.syntaxState(for: "same")
+      let started = expectation(description: "old read started")
+      var pending: CheckedContinuation<DiffFile, Never>?
+      let deferred = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in
+        await withCheckedContinuation { pending = $0; started.fulfill() }
+      })
+      state.toggle("same", fileCount: 1, provider: deferred)
+      await fulfillment(of: [started], timeout: 2)
+
+      var receivedPane: PaneContentID?
+      let replacement = file("replacement")
+      let next = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { context, _, _ in
+        receivedPane = context.sourcePaneContentID
+        return replacement
+      })
+      await state.reload(context: context(rows, pane: pane, generation: 2), provider: next)
+      XCTAssertEqual(state.expanded, ["same"])
+      XCTAssertNotNil(state.files["same"], "Switching context must not blank the loaded diff")
+      XCTAssertTrue(state.syntaxState(for: "same") === syntax)
+      await state.prepare(paths: ["same"], provider: next)
+      XCTAssertEqual(receivedPane, pane)
+      XCTAssertEqual(state.files["same"], replacement)
+      pending?.resume(returning: file("stale"))
+      for _ in 0..<20 { await Task.yield() }
+      XCTAssertEqual(state.files["same"], replacement)
+    }
+  }
+
   func testTabSuspensionRetainsCompletedPreviewAndSyntaxUntilOwnerChanges() async {
     let state = GitSidebarDiffState()
     let diff = file("same")
@@ -612,16 +664,18 @@ final class GitSidebarDiffStateTests: XCTestCase {
       sizeClass: .renderable, sizeReasons: [], hunks: [], fallback: nil)
   }
 
-  private func context(_ files: [GitChangedFile], root: String = "/test") -> GitFocusedRepoContext {
-    let repositoryID = GitRepositoryID(root: root)
+  private func context(_ files: [GitChangedFile], root: String = "/test",
+    pane: PaneContentID = "pane", generation: Int = 1, cwd: String? = nil,
+    tab: WorkspaceTabID = "tab", endpoint: GitRepositoryEndpoint = .local) -> GitFocusedRepoContext {
+    let repositoryID = GitRepositoryID(root: root, endpoint: endpoint)
     let snapshot = GitRepositorySnapshot(repositoryID: repositoryID, displayName: "test",
       branch: GitBranchSnapshot(currentName: "main"),
       workingTree: GitWorkingTreeSnapshot(changedFiles: files), recentHistory: [], stashes: [],
       availability: GitRepositoryAvailability(state: .available))
-    return GitFocusedRepoContext(workspaceID: "workspace", workspaceTabID: "tab",
-      sourcePaneContentID: "pane", sourcePaneTitle: "Terminal", sourcePaneIndex: 0,
-      localCWD: root, cwdSource: .shellReported, terminalProviderGeneration: 1,
+    return GitFocusedRepoContext(workspaceID: "workspace", workspaceTabID: tab,
+      sourcePaneContentID: pane, sourcePaneTitle: "Terminal", sourcePaneIndex: 0,
+      localCWD: cwd ?? root, cwdSource: .shellReported, terminalProviderGeneration: 1,
       repositoryID: repositoryID, repoRoot: root, pathKind: .directory, snapshot: snapshot,
-      resolvedAt: Date(timeIntervalSince1970: 1), requestID: GitRequestID("request"), contextGeneration: 1)
+      resolvedAt: Date(timeIntervalSince1970: 1), requestID: GitRequestID("request"), contextGeneration: generation)
   }
 }

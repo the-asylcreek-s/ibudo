@@ -18,6 +18,25 @@ Resource revisions remain monotonic across removal and return to an earlier
 context. Freshness recovery invalidates outstanding work; ordinary heartbeat
 renewal does not. Combined changes retain all applicable consequences.
 
+### Same-directory Git presentation
+
+Git request and action ownership still changes when focus moves between panes or
+tmux targets. Completed sidebar diffs, syntax colors, and expanded context lines
+are retained when workspace, tab, repository endpoint/root, CWD, and diff mode
+remain unchanged. Revalidation replaces those previews without first blanking
+them. Old requests and conflict actions cannot publish into the new owner.
+Different endpoints are distinct even when their directory paths match.
+
+This separates visible diff retention from execution authorization. It does not
+suppress repository refreshes or change Files-panel targeting.
+
+When the directory and execution connection are unchanged, Git also reuses the
+resolved repository and service bundle. Source ownership advances synchronously,
+without disabling the panel or awaiting discovery/cache reads. Repository status
+summaries and an explicit repository selection are retained. A different remote
+connection, unavailable source, directory change, pending resolution, or explicit
+repository selection still takes the normal discovery/validation path.
+
 ## Producer inventory
 
 | Producer | Ownership and changes |

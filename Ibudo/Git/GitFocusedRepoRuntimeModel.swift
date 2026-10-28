@@ -293,6 +293,8 @@ final class GitFocusedRepoRuntimeModel {
       return false
     }
 
+    let retainedExecution = repositoryID == nil && self.target != nil && !isRetargeting && state.resolvedContext != nil
+      ? executionRuntime?.retainedExecution(for: target, using: executionBundle) : nil
     #if DEBUG
       traceRetargetDifference(from: self.target, to: target)
     #endif
@@ -308,16 +310,21 @@ final class GitFocusedRepoRuntimeModel {
     resetNativePresentation()
     let requestID = GitRequestID(UUID().uuidString)
     currentRequestID = requestID
-    isRetargeting = state.resolvedContext != nil
+    isRetargeting = retainedExecution == nil && state.resolvedContext != nil
     projectRemoteSync(nil)
-    if !isRetargeting {
+    if !isRetargeting && retainedExecution == nil {
       state = .resolving(target: target, requestID: requestID)
     }
     traceState(.resolving, target: target, requestID: requestID, repoRoot: nil)
 
     let result: GitRepositoryResolution
     var execution: GitFocusedRepositoryExecution?
-    if let executionRuntime {
+    if let retainedExecution, let repositoryID = retainedExecution.discovery.selectedRepositoryID {
+      execution = retainedExecution
+      result = .resolved(root: repositoryID.root, originalPath: target.localCWD,
+        pathKind: state.resolvedContext?.pathKind.flatMap { GitRepositoryResolvedPathKind(rawValue: $0.rawValue) },
+        endpoint: repositoryID.endpoint)
+    } else if let executionRuntime {
       do {
         execution = try await executionRuntime.resolve(target, selecting: repositoryID, requestID: requestID)
         if let repositoryID = execution?.discovery.selectedRepositoryID {
@@ -348,7 +355,9 @@ final class GitFocusedRepoRuntimeModel {
       return false
     }
     let cachedModel: GitRepositoryStoreModel? =
-      if let repositoryID = result.repositoryID {
+      if retainedExecution != nil {
+        repositoryModel
+      } else if let repositoryID = result.repositoryID {
         await cacheLookup(repositoryID)
       } else {
         nil
