@@ -26,6 +26,11 @@ final class RecordingTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   var metadataSignalsDuringPrepare: [TerminalMetadataSignal] = []
   var prepareResults: [PaneContentID: TerminalAdapterPrepareResult] = [:]
   var closeResults: [PaneContentID: TerminalClosePolicyResult] = [:]
+  var sessionsPreservedOnExit: Set<PaneContentID> = []
+
+  func preservesSessionOnApplicationExit(_ paneContentID: PaneContentID) -> Bool {
+    sessionsPreservedOnExit.contains(paneContentID)
+  }
   var snapshots: [PaneContentID: TerminalRuntimeDebugSnapshot] = [:]
   var focusedPaneContentIDs: [PaneContentID] = []
   var blurredPaneContentIDs: [PaneContentID] = []

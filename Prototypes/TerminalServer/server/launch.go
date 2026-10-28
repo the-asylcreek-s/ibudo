@@ -1,0 +1,100 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+type launchCommand struct {
+	Kind      string   `json:"kind"`
+	Value     string   `json:"value,omitempty"`
+	Arguments []string `json:"arguments,omitempty"`
+}
+
+func (s *server) launch(r request) (*exec.Cmd, error) {
+	base := s.command("/bin/zsh", "-f")
+	env := make(map[string]string)
+	for _, entry := range base.Env {
+		key, value, _ := strings.Cut(entry, "=")
+		env[key] = value
+	}
+	if r.Environment != nil {
+		env = r.Environment
+		base.Dir = env["HOME"]
+	}
+	if r.CWD != "" {
+		base.Dir = r.CWD
+	}
+	entries := make([]string, 0, len(env))
+	for key, value := range env {
+		if key == "" || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(value, 0) {
+			return nil, fmt.Errorf("invalid environment")
+		}
+		entries = append(entries, key+"="+value)
+	}
+	sort.Strings(entries)
+	args := []string{"/bin/zsh", "-f"}
+	login := false
+	if r.Command != nil {
+		switch r.Command.Kind {
+		case "shell":
+			if strings.TrimSpace(r.Command.Value) == "" || len(r.Command.Arguments) != 0 {
+				return nil, fmt.Errorf("invalid shell command")
+			}
+			args = []string{"/bin/bash", "--noprofile", "--norc", "-c", "exec -l " + r.Command.Value}
+		case "direct":
+			if len(r.Command.Arguments) == 0 || r.Command.Arguments[0] == "" || r.Command.Value != "" {
+				return nil, fmt.Errorf("invalid direct command")
+			}
+			args = append([]string(nil), r.Command.Arguments...)
+		default:
+			return nil, fmt.Errorf("unknown command kind %q", r.Command.Kind)
+		}
+	} else if r.Environment != nil {
+		shell := env["SHELL"]
+		if shell == "" {
+			shell = "/bin/sh"
+		}
+		args = []string{shell}
+		login = true
+	}
+	for _, arg := range args {
+		if strings.ContainsRune(arg, 0) {
+			return nil, fmt.Errorf("invalid command argument")
+		}
+	}
+	path, err := executablePath(args[0], env["PATH"], base.Dir)
+	if err != nil {
+		return nil, err
+	}
+	// Resolve explicitly before exec.Command: Go otherwise searches the server PATH.
+	cmd := exec.Command(path, args[1:]...)
+	cmd.Args = args
+	if login {
+		cmd.Args[0] = "-" + filepath.Base(args[0])
+	}
+	cmd.Env = entries
+	cmd.Dir = base.Dir
+	return cmd, nil
+}
+
+func executablePath(name, path, cwd string) (string, error) {
+	if strings.ContainsRune(name, '/') {
+		return name, nil
+	}
+	for _, dir := range filepath.SplitList(path) {
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(cwd, dir)
+		}
+		candidate := filepath.Join(dir, name)
+		info, err := os.Stat(candidate)
+		if err == nil && !info.IsDir() && info.Mode()&0111 != 0 {
+			return filepath.Abs(candidate)
+		}
+	}
+	return "", fmt.Errorf("command %q not found in requested PATH", name)
+}

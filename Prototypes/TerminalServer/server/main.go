@@ -1,0 +1,538 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/creack/pty"
+)
+
+type request struct {
+	ExpectedServerPID int               `json:"expectedServerPID,omitempty"`
+	Op                string            `json:"op"`
+	Backend           string            `json:"backend"`
+	TerminalID        string            `json:"terminalID"`
+	Data              []byte            `json:"data"`
+	Cols              int               `json:"cols"`
+	Rows              int               `json:"rows"`
+	CWD               string            `json:"cwd"`
+	Environment       map[string]string `json:"environment"`
+	Command           *launchCommand    `json:"command"`
+	Appearance        *appearance       `json:"appearance"`
+}
+type event struct {
+	ProtocolVersion int     `json:"protocolVersion,omitempty"`
+	Type            string  `json:"type"`
+	Data            []byte  `json:"data,omitempty"`
+	TerminalID      string  `json:"terminalID,omitempty"`
+	Backend         string  `json:"backend,omitempty"`
+	PID             int     `json:"pid,omitempty"`
+	ServerPID       int     `json:"serverPID,omitempty"`
+	Sequence        uint64  `json:"sequence"`
+	Cols            int     `json:"cols,omitempty"`
+	Rows            int     `json:"rows,omitempty"`
+	Message         string  `json:"message,omitempty"`
+	Busy            bool    `json:"busy"`
+	Exited          bool    `json:"exited"`
+	ExitCode        *int    `json:"exitCode,omitempty"`
+	Terminals       []event `json:"terminals,omitempty"`
+}
+type viewer struct {
+	conn     net.Conn
+	out      chan event
+	overflow sync.Once
+}
+
+func (v *viewer) send(e event) {
+	select {
+	case v.out <- e:
+	default:
+		v.overflow.Do(func() {
+			log.Printf("viewer queue overflow: backend=%s sequence=%d pending=%d", e.Backend, e.Sequence, len(v.out))
+			v.conn.Close()
+		})
+	}
+}
+
+type terminal struct {
+	mu              sync.Mutex
+	backend         string
+	id              string
+	exitCode        *int
+	pid, cols, rows int
+	sequence        uint64
+	master          *os.File
+	cmd             *exec.Cmd
+	emu             *emulator
+	viewers         map[*viewer]bool
+	exited          bool
+}
+
+func (t *terminal) event(kind string, data []byte) event {
+	return event{Type: kind, Data: data, TerminalID: t.id, Busy: t.busy(), Exited: t.exited, ExitCode: t.exitCode, Backend: t.backend, PID: t.pid, ServerPID: os.Getpid(), Sequence: t.sequence, Cols: t.cols, Rows: t.rows}
+}
+
+type server struct {
+	mu           sync.Mutex
+	dir, tmux    string
+	terminals    map[string]*terminal
+	cancelledIDs map[string]bool
+	appearance   *appearance
+}
+
+func (s *server) command(name string, args ...string) *exec.Cmd {
+	c := exec.Command(name, args...)
+	c.Dir = filepath.Join(s.dir, "scratch")
+	c.Env = []string{"HOME=" + filepath.Join(s.dir, "shell-home"), "PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", "TERM=xterm-256color", "LANG=en_US.UTF-8", "SHELL=/bin/zsh", "PS1=prototype% "}
+	return c
+}
+func (s *server) tmuxCommand(args ...string) *exec.Cmd {
+	return s.command(s.tmux, append([]string{"-S", filepath.Join(s.dir, "tmux.sock"), "-f", "/dev/null"}, args...)...)
+}
+func (s *server) get(r request, cols, rows int) (*terminal, error) {
+	backend := r.Backend
+	id := r.TerminalID
+	if id == "" {
+		id = backend
+	}
+	if len(id) > 256 || strings.ContainsAny(id, "\x00\r\n") {
+		return nil, fmt.Errorf("invalid terminalID")
+	}
+	if backend == "tmux" && id != "tmux" {
+		return nil, fmt.Errorf("named terminals currently require ghostty")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t := s.terminals[id]; t != nil {
+		if t.backend != backend {
+			return nil, fmt.Errorf("terminal backend mismatch")
+		}
+		return t, nil
+	}
+	if s.cancelledIDs[id] {
+		return nil, fmt.Errorf("terminal closed before creation")
+	}
+	t := &terminal{id: id, backend: backend, cols: cols, rows: rows, viewers: make(map[*viewer]bool)}
+	if backend == "ghostty" {
+		var err error
+		t.cmd, err = s.launch(r)
+		if err != nil {
+			return nil, err
+		}
+		config := r.Appearance
+		if config == nil {
+			config = s.appearance
+		}
+		if config != nil {
+			if err := config.validate(); err != nil {
+				return nil, err
+			}
+		}
+		t.master, err = pty.StartWithSize(t.cmd, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+		if err != nil {
+			return nil, err
+		}
+		t.pid = t.cmd.Process.Pid
+		t.emu, err = newEmulator(cols, rows, int(t.master.Fd()))
+		if err == nil {
+			err = t.emu.applyAppearance(config)
+		}
+		if err != nil {
+			if t.emu != nil {
+				t.emu.close()
+			}
+			t.cmd.Process.Kill()
+			t.master.Close()
+			t.cmd.Wait()
+			return nil, err
+		}
+		go t.read()
+	} else if backend == "tmux" {
+		if s.tmux == "" {
+			return nil, fmt.Errorf("tmux is not installed")
+		}
+		out, err := s.tmuxCommand("new-session", "-d", "-s", "prototype", "-x", strconv.Itoa(cols), "-y", strconv.Itoa(rows), "/bin/zsh -f").CombinedOutput()
+		if err != nil {
+			return nil, fmt.Errorf("tmux: %s: %w", out, err)
+		}
+		for _, args := range [][]string{{"set-option", "-g", "status", "off"}, {"set-option", "-g", "prefix", "None"}, {"set-option", "-g", "window-size", "latest"}} {
+			if err := s.tmuxCommand(args...).Run(); err != nil {
+				return nil, err
+			}
+		}
+		out, err = s.tmuxCommand("display-message", "-p", "-t", "prototype:0.0", "#{pane_pid}").Output()
+		if err != nil {
+			return nil, err
+		}
+		t.pid, err = strconv.Atoi(strings.TrimSpace(string(out)))
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		return nil, fmt.Errorf("unknown backend %q", backend)
+	}
+	s.terminals[id] = t
+	return t, nil
+}
+func (t *terminal) read() {
+	b := make([]byte, 32768)
+	for {
+		n, err := t.master.Read(b)
+		if n > 0 {
+			t.mu.Lock()
+			t.emu.write(b[:n])
+			t.sequence++
+			e := t.event("output", append([]byte(nil), b[:n]...))
+			for v := range t.viewers {
+				v.send(e)
+			}
+			t.mu.Unlock()
+		}
+		if err != nil {
+			break
+		}
+	}
+	t.cmd.Wait()
+	t.mu.Lock()
+	t.master.Close()
+	code := t.cmd.ProcessState.ExitCode()
+	if status, ok := t.cmd.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		code = -int(status.Signal())
+	}
+	t.exitCode = &code
+	t.exited = true
+	for v := range t.viewers {
+		v.send(t.event("exited", nil))
+	}
+	t.mu.Unlock()
+}
+func dimensions(cols, rows int) (int, int) {
+	if cols < 2 || cols > 500 {
+		cols = 100
+	}
+	if rows < 2 || rows > 250 {
+		rows = 30
+	}
+	return cols, rows
+}
+func (s *server) handle(conn net.Conn) {
+	v := &viewer{conn: conn, out: make(chan event, 128)}
+	done := make(chan struct{})
+	go func() {
+		defer conn.Close()
+		enc := json.NewEncoder(conn)
+		for {
+			select {
+			case e := <-v.out:
+				conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+				if enc.Encode(e) != nil {
+					return
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
+	var t *terminal
+	var carrier *os.File
+	var carrierCmd *exec.Cmd
+	defer func() {
+		if t != nil {
+			t.mu.Lock()
+			delete(t.viewers, v)
+			t.mu.Unlock()
+		}
+		if carrier != nil {
+			carrier.Close()
+			carrierCmd.Process.Kill()
+			carrierCmd.Wait()
+		}
+		close(done)
+		conn.Close()
+	}()
+	scan := bufio.NewScanner(conn)
+	scan.Buffer(make([]byte, 4096), 4*1024*1024)
+	for scan.Scan() {
+		var r request
+		if err := json.Unmarshal(scan.Bytes(), &r); err != nil {
+			v.send(event{Type: "error", Message: err.Error()})
+			continue
+		}
+		if r.ExpectedServerPID != 0 && r.ExpectedServerPID != os.Getpid() {
+			v.send(event{Type: "server-replaced"})
+			continue
+		}
+		if r.Op == "list" {
+			result := event{Type: "list", ServerPID: os.Getpid(), Terminals: []event{}}
+			s.mu.Lock()
+			for _, item := range s.terminals {
+				item.mu.Lock()
+				result.Terminals = append(result.Terminals, item.event("status", nil))
+				item.mu.Unlock()
+			}
+			s.mu.Unlock()
+			v.send(result)
+			continue
+		}
+		if r.Op == "hello" {
+			v.send(event{Type: "hello", ProtocolVersion: protocolVersion, ServerPID: os.Getpid()})
+			continue
+		}
+		if r.Op == "terminate" && t == nil {
+			s.mu.Lock()
+			target := s.terminals[r.TerminalID]
+			// An explicit close can race an in-flight first attachment. Reserve
+			// cancellation under the same lock as creation, without spawning.
+			if target == nil && r.TerminalID != "" && len(r.TerminalID) <= 256 && !strings.ContainsAny(r.TerminalID, "\x00\r\n") {
+				if s.cancelledIDs == nil {
+					s.cancelledIDs = make(map[string]bool)
+				}
+				s.cancelledIDs[r.TerminalID] = true
+			}
+			s.mu.Unlock()
+			if target == nil {
+				v.send(event{Type: "missing", TerminalID: r.TerminalID})
+			} else {
+				target.mu.Lock()
+				if target.cmd != nil {
+					target.terminate()
+				} else {
+					s.tmuxCommand("kill-session", "-t", "prototype").Run()
+				}
+				v.send(target.event("terminated", nil))
+				target.mu.Unlock()
+			}
+			continue
+		}
+		if r.Op == "attach" {
+			if t != nil {
+				v.send(event{Type: "error", Message: "already attached"})
+				continue
+			}
+			cols, rows := dimensions(r.Cols, r.Rows)
+			var err error
+			t, err = s.get(r, cols, rows)
+			if err != nil {
+				v.send(event{Type: "error", Message: err.Error()})
+				continue
+			}
+			t.mu.Lock()
+			if t.exited {
+				v.send(t.event("exited", nil))
+				t.mu.Unlock()
+				continue
+			}
+			if t.backend == "ghostty" {
+				if r.Appearance != nil {
+					if err := r.Appearance.validate(); err != nil {
+						v.send(event{Type: "error", Message: err.Error()})
+						t.mu.Unlock()
+						continue
+					}
+					if err := t.emu.applyAppearance(r.Appearance); err != nil {
+						v.send(event{Type: "error", Message: err.Error()})
+						t.mu.Unlock()
+						continue
+					}
+				}
+				t.cols, t.rows = cols, rows
+				t.emu.resize(cols, rows)
+				pty.Setsize(t.master, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+				data, err := t.emu.snapshot()
+				if err != nil {
+					v.send(event{Type: "error", Message: err.Error()})
+				} else {
+					v.send(t.event("snapshot", data))
+					t.viewers[v] = true
+				}
+			} else {
+				carrierCmd = s.tmuxCommand("attach-session", "-t", "prototype")
+				carrier, err = pty.StartWithSize(carrierCmd, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+				if err != nil {
+					v.send(event{Type: "error", Message: err.Error()})
+				} else {
+					t.cols, t.rows = cols, rows
+					v.send(t.event("snapshot", []byte("\x1bc")))
+					p := carrier
+					go func() {
+						b := make([]byte, 32768)
+						for {
+							n, err := p.Read(b)
+							if n > 0 {
+								t.mu.Lock()
+								t.sequence++
+								e := t.event("output", append([]byte(nil), b[:n]...))
+								t.mu.Unlock()
+								v.send(e)
+							}
+							if err != nil {
+								return
+							}
+						}
+					}()
+				}
+			}
+			v.send(t.event("status", nil))
+			t.mu.Unlock()
+			continue
+		}
+		if t == nil {
+			v.send(event{Type: "error", Message: "attach first"})
+			continue
+		}
+		if r.TerminalID != "" && r.TerminalID != t.id {
+			v.send(event{Type: "error", Message: "operation terminalID differs from attached terminal"})
+			continue
+		}
+		// PTY writes may block until the child drains input. Keep the state lock
+		// available so the output reader can keep draining the child's output.
+		if r.Op == "input" {
+			var err error
+			if carrier != nil {
+				_, err = carrier.Write(r.Data)
+			} else if t.master != nil {
+				_, err = t.master.Write(r.Data)
+			}
+			if err != nil {
+				v.send(event{Type: "error", Message: err.Error()})
+			}
+			continue
+		}
+		t.mu.Lock()
+		switch r.Op {
+		case "terminate":
+			if !t.exited {
+				if t.cmd != nil {
+					t.terminate()
+				} else {
+					s.tmuxCommand("kill-session", "-t", "prototype").Run()
+				}
+			} else {
+				v.send(t.event("exited", nil))
+			}
+		case "configure":
+			if r.Appearance == nil {
+				v.send(event{Type: "error", Message: "appearance required"})
+			} else if err := r.Appearance.validate(); err != nil {
+				v.send(event{Type: "error", Message: err.Error()})
+			} else if t.emu != nil {
+				if err := t.emu.applyAppearance(r.Appearance); err != nil {
+					v.send(event{Type: "error", Message: err.Error()})
+				} else {
+					t.sequence++
+					update := t.event("output", t.emu.cursorSequence())
+					for viewer := range t.viewers {
+						viewer.send(update)
+					}
+					v.send(t.event("status", nil))
+				}
+			}
+		case "resize":
+			cols, rows := dimensions(r.Cols, r.Rows)
+			t.cols, t.rows = cols, rows
+			if carrier != nil {
+				pty.Setsize(carrier, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+			} else if t.emu != nil {
+				t.emu.resize(cols, rows)
+				pty.Setsize(t.master, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+			}
+			v.send(t.event("status", nil))
+		case "status":
+			v.send(t.event("status", nil))
+		case "snapshot":
+			if t.emu != nil {
+				data, err := t.emu.snapshot()
+				if err != nil {
+					v.send(event{Type: "error", Message: err.Error()})
+				} else {
+					v.send(t.event("snapshot", data))
+				}
+			} else {
+				s.tmuxCommand("refresh-client", "-S").Run()
+				v.send(t.event("status", nil))
+			}
+		case "detach":
+			t.mu.Unlock()
+			return
+		default:
+			v.send(event{Type: "error", Message: "unknown operation"})
+		}
+		t.mu.Unlock()
+	}
+}
+func main() {
+	socket := flag.String("socket", "", "private Unix socket path")
+	dir := flag.String("state-dir", "", "isolated state directory")
+	appearancePath := flag.String("appearance", "", "copied lab appearance JSON")
+	ensure := flag.Bool("ensure", false, "start or reuse the detached local server")
+	flag.Parse()
+	if *ensure {
+		if err := ensureServer(*socket, *dir, *appearancePath); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	appearance, err := loadAppearance(*appearancePath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if *socket == "" || *dir == "" {
+		log.Fatal("--socket and --state-dir required")
+	}
+	abs, err := filepath.Abs(*dir)
+	if err != nil {
+		log.Fatal(err)
+	}
+	*dir = abs
+	for _, p := range []string{*dir, filepath.Dir(*socket), filepath.Join(*dir, "shell-home"), filepath.Join(*dir, "scratch")} {
+		if err := os.MkdirAll(p, 0700); err != nil {
+			log.Fatal(err)
+		}
+	}
+	tmux, _ := exec.LookPath("tmux")
+	s := &server{dir: *dir, tmux: tmux, terminals: make(map[string]*terminal), appearance: appearance}
+	listener, err := net.Listen("unix", *socket)
+	if err != nil {
+		log.Fatal(err)
+	}
+	os.Chmod(*socket, 0600)
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		<-sig
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for _, t := range s.terminals {
+			t.mu.Lock()
+			if t.cmd != nil {
+				t.terminate()
+			} else {
+				s.tmuxCommand("kill-server").Run()
+			}
+			t.mu.Unlock()
+		}
+		os.Remove(*socket)
+		os.Exit(0)
+	}()
+	log.Printf("listening on %s, server pid %d", *socket, os.Getpid())
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		go s.handle(conn)
+	}
+}

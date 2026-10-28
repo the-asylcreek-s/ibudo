@@ -489,7 +489,15 @@ extension RuntimeLaunchBootstrap {
     nvimLifecycle: LocalControlNvimProviderLifecycle,
     tmuxLifecycle: LocalControlTmuxIdentityLifecycle
   ) throws -> LocalControlEndpointLifecycle? {
-    let store = LocalControlDiscoveryStore()
+    #if IBUDO_SERVER_LAB
+      let controlRoot = DebugSettingsEnvironment.root()!
+        .appendingPathComponent("control", isDirectory: true)
+      let store = LocalControlDiscoveryStore(
+        candidates: [controlRoot],
+        discoveryRecordURL: controlRoot.appendingPathComponent("endpoint.json"))
+    #else
+      let store = LocalControlDiscoveryStore()
+    #endif
     return try LocalControlEndpointRuntime.start(
       store: store,
       identity: identity,

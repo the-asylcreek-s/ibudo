@@ -109,29 +109,13 @@ enum TerminalHardwareKeyRouter {
     }
 
     private static func directControlInputForAppKit(keyCode: UInt16) -> Data? {
+        // Navigation keys must reach Ghostty so its current cursor mode and
+        // keyboard protocol determine the bytes, including application cursors.
         switch keyCode {
         case 0x33:
             Data([0x7F])
         case 0x30:
             Data([0x09])
-        case 0x75:
-            Data("\u{1B}[3~".utf8)
-        case 0x73:
-            Data("\u{1B}[H".utf8)
-        case 0x77:
-            Data("\u{1B}[F".utf8)
-        case 0x74:
-            Data("\u{1B}[5~".utf8)
-        case 0x79:
-            Data("\u{1B}[6~".utf8)
-        case 0x7B:
-            Data("\u{1B}[D".utf8)
-        case 0x7C:
-            Data("\u{1B}[C".utf8)
-        case 0x7D:
-            Data("\u{1B}[B".utf8)
-        case 0x7E:
-            Data("\u{1B}[A".utf8)
         default:
             nil
         }

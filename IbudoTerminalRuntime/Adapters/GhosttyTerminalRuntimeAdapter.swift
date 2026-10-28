@@ -40,17 +40,21 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   internal let sshSessionFactory: SSHTerminalSessionFactory
   internal let configRenderer = TerminalConfigSandwichRenderer()
 
+  internal var localServerSocketPath: String?
+
   internal var handles: [PaneContentID: GhosttyTerminalHandle] = [:]
   internal var retiredHosts: [PaneContentID: NSView] = [:]
   internal var failedHosts: [PaneContentID: NSView] = [:]
 
   public init(
+    localServerSocketPath: String? = nil,
     shellIntegrationResourcesURL: URL? = Bundle.main.resourceURL,
     shellIntegrationProcessEnvironment: [String: String] = ProcessInfo.processInfo.environment,
     shellIntegrationFileExists: @escaping (String) -> Bool = {
       FileManager.default.fileExists(atPath: $0)
     }
   ) {
+    self.localServerSocketPath = localServerSocketPath
     surfaceReadinessPolicy = .production
     closeConfirmationPredicate = Self.ghosttyNeedsCloseConfirmation
     self.shellIntegrationResourcesURL = shellIntegrationResourcesURL
@@ -123,8 +127,19 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
         )
       )
       : baseEnvironment
+    var serverEnvironment = shellIntegrationProcessEnvironment.merging(launchEnvironment) { _, new in new }
+    serverEnvironment["TERM"] = "xterm-256color"
+    serverEnvironment["COLORTERM"] = "truecolor"
+    serverEnvironment["TERM_PROGRAM"] = "ghostty"
+    let localServerSession = localServerSocketPath.map {
+      LocalServerTerminalSession(
+        socketPath: $0, terminalID: request.paneContentID.rawValue,
+        cwd: request.requestedCWD,
+        environment: serverEnvironment
+      )
+    }
     let options = TerminalSurfaceOptions(
-      backend: .exec,
+      backend: localServerSession.map { .inMemory($0.memory) } ?? .exec,
       workingDirectory: request.requestedCWD,
       context: .split
     )
@@ -169,6 +184,16 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     let delegate = GhosttyTerminalDelegate(adapter: self, handle: handle, viewState: viewState)
     handle.delegate = delegate
     terminalView.delegate = delegate
+    handle.localServerSession = localServerSession
+    localServerSession?.onConnectionStatus = { [weak terminalView] message in
+      terminalView?.showConnectionStatus(message)
+    }
+    localServerSession?.controller = viewState.controller
+    localServerSession?.onExit = { [weak self, weak handle] code in
+      guard let self, let handle, handle.isLive else { return }
+      handle.childExitReport = .statusOnly(code < 0 ? .signaled(signal: -code) : .exited(code: code))
+      self.emitProcessExitIfNeeded(for: handle)
+    }
     handles[request.paneContentID] = handle
     retiredHosts[request.paneContentID] = nil
     failedHosts[request.paneContentID] = nil
@@ -374,10 +399,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       return .skipped(paneContentID, reason: "terminal_not_running")
     }
     let reloadConfiguration = configurationWithAdapterEnvironment(configuration, handle: handle)
-    guard handle.effectiveConfiguration.fingerprint != reloadConfiguration.fingerprint else {
-      return .unchanged(paneContentID, fingerprint: reloadConfiguration.fingerprint)
-    }
-
+    // Imported files can change without changing the generated config or its fingerprint.
     let didApply = handle.viewState.controller.updateConfigSource(
       configSource(for: reloadConfiguration))
     guard didApply else {
@@ -390,6 +412,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     }
 
     handle.effectiveConfiguration = reloadConfiguration
+    handle.localServerSession?.reloadConfiguration()
     return .applied(paneContentID, fingerprint: reloadConfiguration.fingerprint)
   }
 

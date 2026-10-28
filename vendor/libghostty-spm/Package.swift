@@ -1,5 +1,11 @@
 // swift-tools-version: 6.0
 import PackageDescription
+import Foundation
+
+let localFramework = "BinaryTarget/GhosttyKit.xcframework"
+let useLocalFramework = FileManager.default.fileExists(
+    atPath: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent(localFramework).path
+)
 
 let package = Package(
     name: "GhosttyKit",
@@ -30,7 +36,8 @@ let package = Package(
         .target(
             name: "GhosttyTerminal",
             dependencies: ["GhosttyKit", "MSDisplayLink"],
-            path: "Sources/GhosttyTerminal"
+            path: "Sources/GhosttyTerminal",
+            swiftSettings: useLocalFramework ? [.define("GHOSTTY_HOST_CONFIGURATION")] : []
         ),
         .target(
             name: "ShellCraftKit",
@@ -43,14 +50,15 @@ let package = Package(
             path: "Sources/GhosttyTheme",
             exclude: ["LICENSE"]
         ),
-        .binaryTarget(
+        useLocalFramework ? .binaryTarget(name: "libghostty", path: localFramework) : .binaryTarget(
             name: "libghostty",
             url: "https://github.com/Lakr233/libghostty-spm/releases/download/storage.1.2.3/GhosttyKit.xcframework.zip",
             checksum: "e0cab3f4170b7c7120c7cd4f163b1f97ff9eacddd9751f2d51345d8f388d7020"
         ),
         .testTarget(
             name: "GhosttyKitTest",
-            dependencies: ["GhosttyKit", "GhosttyTerminal", "GhosttyTheme", "ShellCraftKit"]
+            dependencies: ["GhosttyKit", "GhosttyTerminal", "GhosttyTheme", "ShellCraftKit"],
+            swiftSettings: useLocalFramework ? [.define("GHOSTTY_HOST_CONFIGURATION")] : []
         ),
     ]
 )

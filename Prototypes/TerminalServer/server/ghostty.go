@@ -1,0 +1,207 @@
+package main
+
+/*
+#include <ghostty/vt.h>
+#include <stdlib.h>
+#include <unistd.h>
+static void reply(GhosttyTerminal t, void *ctx, const uint8_t *data, size_t len) {
+    int fd = (int)(intptr_t)ctx;
+    // The PTY is the sole reply destination, even while no viewer is attached.
+    while (len) { ssize_t n = write(fd, data, len); if (n <= 0) break; data += n; len -= n; }
+}
+static bool query_size(GhosttyTerminal t, void *ctx, GhosttySizeReportSize *size) {
+    *size = (GhosttySizeReportSize){0};
+    return ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_COLS, &size->columns) == GHOSTTY_SUCCESS &&
+           ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_ROWS, &size->rows) == GHOSTTY_SUCCESS;
+}
+static GhosttyTerminal new_terminal(int cols, int rows, int fd) {
+    GhosttyTerminal t = NULL;
+    if (ghostty_terminal_new(NULL, &t, (GhosttyTerminalOptions){cols, rows, 2000}) != GHOSTTY_SUCCESS) return NULL;
+    ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_USERDATA, (void *)(intptr_t)fd);
+    ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_WRITE_PTY, reply);
+    ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SIZE, query_size);
+    // Match the native lab renderer's configured defaults in canonical state.
+    GhosttyColorRgb foreground = {0xe6, 0xe9, 0xef};
+    GhosttyColorRgb background = {0x14, 0x18, 0x20};
+    ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND, &foreground);
+    ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &background);
+    return t;
+}
+static int snapshot(GhosttyTerminal t, uint8_t **out, size_t *len, int plain) {
+    GhosttyFormatter f;
+    GhosttyFormatterTerminalOptions options = {0};
+    options.size = sizeof(options);
+    options.emit = plain ? GHOSTTY_FORMATTER_FORMAT_PLAIN : GHOSTTY_FORMATTER_FORMAT_VT;
+    options.extra.size = sizeof(options.extra);
+    options.extra.palette = true;
+    options.extra.modes = true;
+    options.extra.scrolling_region = true;
+    options.extra.tabstops = true;
+    options.extra.pwd = true;
+    options.extra.keyboard = true;
+    options.extra.screen.size = sizeof(options.extra.screen);
+    options.extra.screen.cursor = true;
+    options.extra.screen.style = true;
+    options.extra.screen.hyperlink = true;
+    options.extra.screen.protection = true;
+    options.extra.screen.kitty_keyboard = true;
+    options.extra.screen.charsets = true;
+    GhosttySelection selection = {.size = sizeof(selection)};
+    if (plain == 2) {
+        uint16_t cols = 0, rows = 0;
+        ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_COLS, &cols);
+        ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_ROWS, &rows);
+        GhosttyPoint first = {.tag = GHOSTTY_POINT_TAG_ACTIVE, .value.coordinate = {0, 0}};
+        GhosttyPoint last = {.tag = GHOSTTY_POINT_TAG_ACTIVE, .value.coordinate = {cols - 1, rows - 1}};
+        int result = ghostty_terminal_grid_ref(t, first, &selection.start);
+        if (result) return result;
+        result = ghostty_terminal_grid_ref(t, last, &selection.end);
+        if (result) return result;
+        options.selection = &selection;
+    }
+    int result = ghostty_formatter_terminal_new(NULL, &f, t, options);
+    if (result) return result;
+    result = ghostty_formatter_format_alloc(f, NULL, out, len);
+    ghostty_formatter_free(f);
+    return result;
+}
+*/
+import "C"
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"unsafe"
+)
+
+type emulator struct{ terminal C.GhosttyTerminal }
+
+func newEmulator(cols, rows, fd int) (*emulator, error) {
+	t := C.new_terminal(C.int(cols), C.int(rows), C.int(fd))
+	if t == nil {
+		return nil, fmt.Errorf("Ghostty allocation failed")
+	}
+	return &emulator{t}, nil
+}
+func (e *emulator) write(b []byte) {
+	if len(b) > 0 {
+		C.ghostty_terminal_vt_write(e.terminal, (*C.uint8_t)(unsafe.Pointer(&b[0])), C.size_t(len(b)))
+	}
+}
+func (e *emulator) resize(cols, rows int) {
+	C.ghostty_terminal_resize(e.terminal, C.uint16_t(cols), C.uint16_t(rows), 8, 16)
+}
+func (e *emulator) snapshot() ([]byte, error) {
+	var p *C.uint8_t
+	var n C.size_t
+	if r := C.snapshot(e.terminal, &p, &n, 0); r != 0 {
+		return nil, fmt.Errorf("Ghostty formatter: %d", r)
+	}
+	defer C.ghostty_free(nil, p, n)
+	// RIS clears the viewer's previous parser state before canonical reconstruction.
+	result := append([]byte("\x1bc"), e.cursorSequence()...)
+	result = append(result, C.GoBytes(unsafe.Pointer(p), C.int(n))...)
+	// The formatter omits dynamic cursor color. Reset stale replay RGB when
+	// absent; otherwise restore the current color, including application OSC12.
+	// The formatter reconstructs screen state and PWD, but omits window title.
+	var title C.GhosttyString
+	if C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_TITLE, unsafe.Pointer(&title)) == C.GHOSTTY_SUCCESS && title.len > 0 {
+		text := C.GoStringN((*C.char)(unsafe.Pointer(title.ptr)), C.int(title.len))
+		text = strings.Map(func(r rune) rune {
+			if r < 32 || r == 127 {
+				return -1
+			}
+			return r
+		}, text)
+		result = append(result, []byte("\x1b]2;"+text+"\x07")...)
+	}
+	return result, nil
+}
+func (e *emulator) cursorSequence() []byte {
+	var cursor C.GhosttyColorRgb
+	if C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_COLOR_CURSOR, unsafe.Pointer(&cursor)) == C.GHOSTTY_SUCCESS {
+		return []byte(fmt.Sprintf("\x1b]12;rgb:%02x/%02x/%02x\a", cursor.r, cursor.g, cursor.b))
+	}
+	return []byte("\x1b]112\a")
+}
+
+func (e *emulator) close() { C.ghostty_terminal_free(e.terminal) }
+
+func (e *emulator) applyAppearance(a *appearance) error {
+	if a == nil {
+		return nil
+	}
+	color := func(value string) C.GhosttyColorRgb {
+		rgb, _ := appearanceRGB(value) // Validated before the server starts.
+		return C.GhosttyColorRgb{r: C.uint8_t(rgb[0]), g: C.uint8_t(rgb[1]), b: C.uint8_t(rgb[2])}
+	}
+	set := func(option C.GhosttyTerminalOption, value unsafe.Pointer) error {
+		if result := C.ghostty_terminal_set(e.terminal, option, value); result != C.GHOSTTY_SUCCESS {
+			return fmt.Errorf("appearance option %d: %d", option, result)
+		}
+		return nil
+	}
+	for key, option := range map[string]C.GhosttyTerminalOption{
+		"foreground": C.GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND,
+		"background": C.GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND,
+	} {
+		value := color(a.Colors[key])
+		if err := set(option, unsafe.Pointer(&value)); err != nil {
+			return err
+		}
+	}
+	var cursorPointer unsafe.Pointer
+	if rgb, err := appearanceRGB(a.Colors["cursor-color"]); err == nil {
+		cursor := C.GhosttyColorRgb{r: C.uint8_t(rgb[0]), g: C.uint8_t(rgb[1]), b: C.uint8_t(rgb[2])}
+		cursorPointer = unsafe.Pointer(&cursor)
+	}
+	if err := set(C.GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, cursorPointer); err != nil {
+		return err
+	}
+	var palette [256]C.GhosttyColorRgb
+	if result := C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_COLOR_PALETTE, unsafe.Pointer(&palette[0])); result != C.GHOSTTY_SUCCESS {
+		return fmt.Errorf("appearance palette: %d", result)
+	}
+	for key, value := range a.Palette {
+		index, _ := strconv.Atoi(key)
+		palette[index] = color(value)
+	}
+	if err := set(C.GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, unsafe.Pointer(&palette[0])); err != nil {
+		return err
+	}
+	style := map[string]C.GhosttyTerminalCursorStyle{"bar": C.GHOSTTY_TERMINAL_CURSOR_STYLE_BAR,
+		"block": C.GHOSTTY_TERMINAL_CURSOR_STYLE_BLOCK, "underline": C.GHOSTTY_TERMINAL_CURSOR_STYLE_UNDERLINE}[a.CursorStyle]
+	if err := set(C.GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE, unsafe.Pointer(&style)); err != nil {
+		return err
+	}
+	blink := C.bool(a.CursorBlink)
+	return set(C.GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_BLINK, unsafe.Pointer(&blink))
+}
+
+// activeText is used by parser roundtrip checks, independently of VT extras.
+func (e *emulator) activeText() ([]byte, error) {
+	var p *C.uint8_t
+	var n C.size_t
+	if r := C.snapshot(e.terminal, &p, &n, 1); r != 0 {
+		return nil, fmt.Errorf("Ghostty text formatter: %d", r)
+	}
+	defer C.ghostty_free(nil, p, n)
+	return C.GoBytes(unsafe.Pointer(p), C.int(n)), nil
+}
+
+// Parser-state inspection for focused snapshot regressions.
+func (e *emulator) cursorPosition() (uint16, uint16) {
+	var x, y C.uint16_t
+	C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_CURSOR_X, unsafe.Pointer(&x))
+	C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_CURSOR_Y, unsafe.Pointer(&y))
+	return uint16(x), uint16(y)
+}
+func (e *emulator) visibleText() ([]byte, error) {
+	var p *C.uint8_t
+	var n C.size_t
+	if r := C.snapshot(e.terminal, &p, &n, 2); r != 0 {
+		return nil, fmt.Errorf("Ghostty visible formatter: %d", r)
+	}
+	defer C.ghostty_free(nil, p, n)
+	return C.GoBytes(unsafe.Pointer(p), C.int(n)), nil
+}

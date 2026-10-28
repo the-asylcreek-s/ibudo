@@ -1,0 +1,101 @@
+import Darwin
+import Foundation
+
+/// Ordered writes and one outstanding read delivery bound client memory and keep socket I/O off AppKit.
+final class LocalServerConnection: @unchecked Sendable {
+  private let descriptor: Int32
+  private let writer = DispatchQueue(label: "ibudo.local-server.writer")
+  private let lock = NSLock()
+  private var stopped = false
+  private var queuedBytes = 0
+
+  init(path: String) throws {
+    descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard descriptor >= 0 else { throw POSIXError(.EIO) }
+    var address = sockaddr_un()
+    address.sun_family = sa_family_t(AF_UNIX)
+    let bytes = Array(path.utf8CString)
+    guard bytes.count <= MemoryLayout.size(ofValue: address.sun_path) else {
+      Darwin.close(descriptor)
+      throw POSIXError(.ENAMETOOLONG)
+    }
+    withUnsafeMutableBytes(of: &address.sun_path) { destination in
+      bytes.withUnsafeBytes { destination.copyBytes(from: $0) }
+    }
+    let result = withUnsafePointer(to: &address) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        Darwin.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+      }
+    }
+    guard result == 0 else {
+      let code = POSIXErrorCode(rawValue: errno) ?? .EIO
+      Darwin.close(descriptor)
+      throw POSIXError(code)
+    }
+    var enabled: Int32 = 1
+    setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
+    var timeout = timeval(tv_sec: 2, tv_usec: 0)
+    setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+  }
+
+  func start(receive: @escaping @Sendable (Data) -> Void, ended: @escaping @Sendable () -> Void) {
+    DispatchQueue.global(qos: .userInitiated).async { [self] in
+      var buffer = [UInt8](repeating: 0, count: 65_536)
+      var pending = Data()
+      while true {
+        let count = Darwin.read(descriptor, &buffer, buffer.count)
+        if count < 0 && errno == EINTR { continue }
+        guard count > 0 else { break }
+        pending.append(contentsOf: buffer.prefix(count))
+        // A snapshot can contain substantial history, but malformed framing cannot grow indefinitely.
+        guard pending.count <= 64 * 1024 * 1024 else { break }
+        while let newline = pending.firstIndex(of: 10) {
+          let line = Data(pending[..<newline])
+          pending.removeSubrange(...newline)
+          receive(line)
+        }
+      }
+      stop()
+      writer.async { [self] in Darwin.close(descriptor) }
+      ended()
+    }
+  }
+
+  func send(_ object: [String: Any]) {
+    guard var data = try? JSONSerialization.data(withJSONObject: object) else { return }
+    data.append(10)
+    lock.lock()
+    guard !stopped, queuedBytes + data.count <= 4 * 1024 * 1024 else {
+      lock.unlock()
+      stop()
+      return
+    }
+    queuedBytes += data.count
+    lock.unlock()
+    let payload = data
+    writer.async { [self] in
+      payload.withUnsafeBytes { raw in
+        guard let base = raw.baseAddress else { return }
+        var written = 0
+        while written < raw.count {
+          let count = Darwin.write(descriptor, base.advanced(by: written), raw.count - written)
+          if count < 0 && errno == EINTR { continue }
+          guard count > 0 else { shutdown(descriptor, SHUT_RDWR); break }
+          written += count
+        }
+      }
+      lock.lock()
+      queuedBytes -= payload.count
+      lock.unlock()
+    }
+  }
+
+  /// Enqueue after writes so an intentional terminate is delivered before renderer disposal.
+  func stop() {
+    lock.lock()
+    guard !stopped else { lock.unlock(); return }
+    stopped = true
+    lock.unlock()
+    writer.async { [self] in shutdown(descriptor, SHUT_RDWR) }
+  }
+}

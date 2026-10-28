@@ -10,6 +10,9 @@ import GhosttyKit
 
 public final class InMemoryTerminalSession: @unchecked Sendable {
     private let lock = NSLock()
+    // Resize callbacks can run while Ghostty holds its I/O mutex. They must
+    // not acquire the surface lock held by receive/readViewportText.
+    private let metricsLock = NSLock()
     private var surface: ghostty_surface_t?
     private var lastResize: InMemoryTerminalViewport?
     private var cellWidthPixels: UInt32 = 0
@@ -111,8 +114,8 @@ public final class InMemoryTerminalSession: @unchecked Sendable {
     }
 
     func updateCellMetrics(_ size: TerminalGridMetrics) {
-        lock.lock()
-        defer { lock.unlock() }
+        metricsLock.lock()
+        defer { metricsLock.unlock() }
         cellWidthPixels = size.cellWidthPixels
         cellHeightPixels = size.cellHeightPixels
     }
@@ -216,10 +219,10 @@ public final class InMemoryTerminalSession: @unchecked Sendable {
     }
 
     private func dispatchResize(_ resize: InMemoryTerminalViewport) {
-        lock.lock()
+        metricsLock.lock()
         let mergedResize = mergedResize(resize)
         guard mergedResize != lastResize else {
-            lock.unlock()
+            metricsLock.unlock()
             TerminalDebugLog.log(
                 .metrics,
                 "resize unchanged cols=\(mergedResize.columns) rows=\(mergedResize.rows) pixels=\(mergedResize.widthPixels)x\(mergedResize.heightPixels) cell=\(mergedResize.cellWidthPixels)x\(mergedResize.cellHeightPixels)"
@@ -227,7 +230,7 @@ public final class InMemoryTerminalSession: @unchecked Sendable {
             return
         }
         lastResize = mergedResize
-        lock.unlock()
+        metricsLock.unlock()
 
         TerminalDebugLog.log(
             .metrics,

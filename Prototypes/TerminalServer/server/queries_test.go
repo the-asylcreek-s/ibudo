@@ -1,0 +1,70 @@
+package main
+
+import (
+	"os"
+	"syscall"
+	"testing"
+)
+
+// No viewer is involved: every reply must be written once to the PTY destination.
+func TestCanonicalQueries(t *testing.T) {
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Close()
+	defer write.Close()
+	fd := int(read.Fd())
+	if err := syscall.SetNonblock(fd, true); err != nil {
+		t.Fatal(err)
+	}
+	terminal, err := newEmulator(91, 37, int(write.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer terminal.close()
+	query := func(input, expected string) {
+		t.Helper()
+		// Feed byte by byte to exercise the persistent DCS and OSC parsers.
+		for _, b := range []byte(input) {
+			terminal.write([]byte{b})
+		}
+		var got []byte
+		for {
+			var buffer [1024]byte
+			n, err := syscall.Read(fd, buffer[:])
+			if n > 0 {
+				got = append(got, buffer[:n]...)
+			}
+			if err == syscall.EAGAIN {
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n == 0 {
+				break
+			}
+		}
+		if string(got) != expected {
+			t.Errorf("query %q: got %q, want %q", input, got, expected)
+		}
+	}
+	query("\x1b]10;?\a\x1b]11;?\a\x1b]12;?\a", "\x1b]10;rgb:e6e6/e9e9/efef\a\x1b]11;rgb:1414/1818/2020\a\x1b]12;rgb:e6e6/e9e9/efef\a")
+	query("\x1bP$qm\x1b\\", "\x1bP1$r0m\x1b\\")
+	query("\x1b[1;3;38;2;17;34;51m\x1bP$qm\x1b\\", "\x1bP1$r0;1;3;38:2::17:34:51m\x1b\\")
+	query("\x1b[0m\x1bP$qm\x1b\\", "\x1bP1$r0m\x1b\\")
+	query("\x1bP$qz\x1b\\", "\x1bP0$r\x1b\\")
+	query("\x1b[3;20r\x1bP$qr\x1b\\", "\x1bP1$r3;20r\x1b\\")
+	query("\x1b]10;#112233\x1b\\\x1b]10;?\x1b\\", "\x1b]10;rgb:1111/2222/3333\x1b\\")
+	query("\x1b]10;#abcdef\a\x1b]10;?\a", "\x1b]10;rgb:abab/cdcd/efef\a")
+	query("\x1b]11;#334455\a\x1b]11;?\a", "\x1b]11;rgb:3333/4444/5555\a")
+	query("\x1b]4;1;#123456;2;#abcdef\a\x1b]4;1;?;2;?\a", "\x1b]4;1;rgb:1212/3434/5656\a\x1b]4;2;rgb:abab/cdcd/efef\a")
+	// Ghostty color.Name.default(.black) is #1d1f21; reset restores that palette entry.
+	query("\x1b]4;0;#112233\a\x1b]104;0\a\x1b]4;0;?\a", "\x1b]4;0;rgb:1d1d/1f1f/2121\a")
+	query("\x1b]12;#123456\a\x1b]12;?\a", "\x1b]12;rgb:1212/3434/5656\a")
+	query("\x1b]110\a\x1b]111\a\x1b]112\a\x1b]10;?\a\x1b]11;?\a\x1b]12;?\a", "\x1b]10;rgb:e6e6/e9e9/efef\a\x1b]11;rgb:1414/1818/2020\a\x1b]12;rgb:e6e6/e9e9/efef\a")
+	query("\x1b[18t", "\x1b[8;37;91t")
+	terminal.resize(103, 41)
+	query("\x1b[18t", "\x1b[8;41;103t")
+}

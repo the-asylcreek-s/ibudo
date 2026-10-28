@@ -5,6 +5,10 @@ import GhosttyTerminal
 import IbudoCore
 
 extension GhosttyTerminalRuntimeAdapter {
+  public func preservesSessionOnApplicationExit(_ paneContentID: PaneContentID) -> Bool {
+    handles[paneContentID]?.localServerSession != nil
+  }
+
   public func close(
     _ paneContentID: PaneContentID,
     reason: TerminalCloseReason
@@ -40,9 +44,8 @@ extension GhosttyTerminalRuntimeAdapter {
     let hasLiveSSHSession = handle.sshSession != nil
     let ghosttyNeedsConfirmation =
       handle.state == .running && closeConfirmationPredicate(paneContentID, handle.view)
-    let shouldConfirmClose =
-      handle.state == .running
-      && (hasLiveSSHSession || ghosttyNeedsConfirmation)
+    let shouldConfirmClose = handle.localServerSession.map { $0.hasStarted && $0.busy }
+      ?? (handle.state == .running && (hasLiveSSHSession || ghosttyNeedsConfirmation))
 
     switch reason {
     case .userRequested where shouldConfirmClose:
@@ -64,6 +67,7 @@ extension GhosttyTerminalRuntimeAdapter {
 
     handle.stateBeforeClose = handle.state
     handle.state = .closing
+    handle.localServerSession?.terminate()
     handle.closeSSHSessionIfNeeded()
     handle.view.setSurfaceVisible(false)
   }
@@ -291,6 +295,7 @@ extension GhosttyTerminalRuntimeAdapter {
     handle.surfaceCreationRetryWorkItem?.cancel()
     handle.surfaceCreationRetryWorkItem = nil
     handle.surfaceReadiness.recordSurfaceAttached()
+    handle.localServerSession?.attachSurface()
     handle.state = .running
     handle.sshOutputBridge?.flushIfSurfaceAvailable()
     scheduleDeferredResize(for: paneContentID)
@@ -302,6 +307,7 @@ extension GhosttyTerminalRuntimeAdapter {
       return
     }
     handle.surfaceReadiness.recordSurfaceDetached()
+    handle.localServerSession?.detachSurface()
     guard handle.sshSession == nil else {
       return
     }
@@ -315,6 +321,7 @@ extension GhosttyTerminalRuntimeAdapter {
       return
     }
 
+    guard handle.localServerSession == nil else { return }
     handle.state = .closing
     guard !processAlive else {
       return

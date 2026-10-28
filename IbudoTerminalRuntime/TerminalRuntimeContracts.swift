@@ -774,10 +774,15 @@ public protocol SSHProcessEvidenceReportingAdapter: AnyObject {
 
 @MainActor
 public protocol TerminalClosePreflightingAdapter: AnyObject {
+  func preservesSessionOnApplicationExit(_ paneContentID: PaneContentID) -> Bool
   func preflightClose(
     _ paneContentID: PaneContentID,
     reason: TerminalCloseReason
   ) -> TerminalClosePolicyResult
+}
+
+extension TerminalClosePreflightingAdapter {
+  public func preservesSessionOnApplicationExit(_ paneContentID: PaneContentID) -> Bool { false }
 }
 
 @MainActor

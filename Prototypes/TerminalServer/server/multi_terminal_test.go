@@ -1,0 +1,269 @@
+package main
+
+import (
+	"encoding/json"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func testServer(t *testing.T) *server {
+	t.Helper()
+	dir := t.TempDir()
+	for _, name := range []string{"scratch", "shell-home"} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &server{dir: dir, terminals: make(map[string]*terminal)}
+	t.Cleanup(func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for _, term := range s.terminals {
+			term.mu.Lock()
+			term.terminate()
+			term.mu.Unlock()
+		}
+	})
+	return s
+}
+
+type wireClient struct {
+	conn    net.Conn
+	encoder *json.Encoder
+	decoder *json.Decoder
+}
+
+func connectTest(t *testing.T, s *server) *wireClient {
+	t.Helper()
+	serverConn, clientConn := net.Pipe()
+	go s.handle(serverConn)
+	t.Cleanup(func() { clientConn.Close() })
+	return &wireClient{clientConn, json.NewEncoder(clientConn), json.NewDecoder(clientConn)}
+}
+func (c *wireClient) send(t *testing.T, r request) {
+	t.Helper()
+	c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	if err := c.encoder.Encode(r); err != nil {
+		t.Fatal(err)
+	}
+}
+func (c *wireClient) until(t *testing.T, match func(event) bool) event {
+	t.Helper()
+	c.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for {
+		var e event
+		if err := c.decoder.Decode(&e); err != nil {
+			t.Fatal(err)
+		}
+		if e.Type == "error" {
+			t.Fatal(e.Message)
+		}
+		if match(e) {
+			return e
+		}
+	}
+}
+func (c *wireClient) kind(t *testing.T, kind string) event {
+	return c.until(t, func(e event) bool { return e.Type == kind })
+}
+
+func TestIndependentPTYReconnectAndTermination(t *testing.T) {
+	s := testServer(t)
+	first, second := connectTest(t, s), connectTest(t, s)
+	oneDir, _ := filepath.EvalSymlinks(t.TempDir())
+	twoDir, _ := filepath.EvalSymlinks(t.TempDir())
+	env := map[string]string{"HOME": filepath.Join(s.dir, "shell-home"), "PATH": "/usr/bin:/bin", "TERM": "xterm-256color", "PS1": "ready> "}
+	first.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "pane-one", Cols: 80, Rows: 24, CWD: oneDir, Environment: env})
+	a := first.kind(t, "snapshot")
+	second.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "pane-two", Cols: 100, Rows: 30, CWD: twoDir, Environment: env})
+	b := second.kind(t, "snapshot")
+	if a.PID == b.PID || a.TerminalID != "pane-one" || b.TerminalID != "pane-two" {
+		t.Fatalf("incorrect identities: %+v %+v", a, b)
+	}
+	first.send(t, request{Op: "input", Data: []byte("printf '\\nONE:%s\\n' \"$PWD\"\r")})
+	first.until(t, func(e event) bool { return strings.Contains(string(e.Data), "ONE:"+oneDir) })
+	second.send(t, request{Op: "input", Data: []byte("printf '\\nTWO:%s\\n' \"$PWD\"\r")})
+	second.until(t, func(e event) bool { return strings.Contains(string(e.Data), "TWO:"+twoDir) })
+	first.send(t, request{Op: "resize", Cols: 91, Rows: 31})
+	first.until(t, func(e event) bool { return e.Type == "status" && e.Cols == 91 })
+	first.conn.Close()
+	replacement := connectTest(t, s)
+	replacement.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "pane-one", Cols: 91, Rows: 31, CWD: twoDir, Environment: env})
+	restored := replacement.kind(t, "snapshot")
+	if restored.PID != a.PID || !strings.Contains(string(restored.Data), "ONE:"+oneDir) {
+		t.Fatalf("reattach lost process/history: %+v", restored)
+	}
+	replacement.send(t, request{Op: "input", Data: []byte("sleep 60\r")})
+	// Read status until job control has moved the foreground group off the shell.
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		replacement.send(t, request{Op: "status"})
+		status := replacement.kind(t, "status")
+		if status.Busy {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("foreground job never reported busy")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	replacement.send(t, request{Op: "terminate"})
+	exited := replacement.kind(t, "exited")
+	if !exited.Exited || exited.ExitCode == nil || *exited.ExitCode != -9 {
+		t.Fatalf("missing exit evidence: %+v", exited)
+	}
+	second.send(t, request{Op: "input", Data: []byte("printf '\\nSIBLING_ALIVE\\n'\r")})
+	alive := second.until(t, func(e event) bool { return strings.Contains(string(e.Data), "\r\nSIBLING_ALIVE\r\n") })
+	if alive.PID != b.PID || alive.Cols != 100 || alive.Rows != 30 {
+		t.Fatalf("sibling changed: %+v", alive)
+	}
+	reexit := connectTest(t, s)
+	reexit.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "pane-one", Cols: 80, Rows: 24})
+	if e := reexit.kind(t, "exited"); e.PID != a.PID {
+		t.Fatal("exited terminal was replaced")
+	}
+	inventory := connectTest(t, s)
+	inventory.send(t, request{Op: "list"})
+	if e := inventory.kind(t, "list"); len(e.Terminals) != 2 {
+		t.Fatalf("inventory: %+v", e)
+	}
+}
+
+func TestBackendIdentityAndLegacyAttach(t *testing.T) {
+	s := testServer(t)
+	a, err := s.get(request{Backend: "ghostty"}, 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.get(request{Backend: "ghostty", TerminalID: "ghostty"}, 80, 24)
+	if err != nil || a != b {
+		t.Fatal("legacy ID compatibility lost")
+	}
+	if _, err := s.get(request{Backend: "invalid", TerminalID: "ghostty"}, 80, 24); err == nil {
+		t.Fatal("backend collision accepted")
+	}
+}
+
+func TestNaturalExitPreservesCodeAndTombstone(t *testing.T) {
+	s := testServer(t)
+	client := connectTest(t, s)
+	client.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "exit-pane", Cols: 80, Rows: 24})
+	before := client.kind(t, "snapshot")
+	client.send(t, request{Op: "input", Data: []byte("exit 7\r")})
+	exited := client.kind(t, "exited")
+	if exited.ExitCode == nil || *exited.ExitCode != 7 || !exited.Exited {
+		t.Fatalf("wrong exit: %+v", exited)
+	}
+	again := connectTest(t, s)
+	again.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "exit-pane", Cols: 80, Rows: 24})
+	after := again.kind(t, "exited")
+	if after.PID != before.PID || after.ExitCode == nil || *after.ExitCode != 7 {
+		t.Fatalf("exit tombstone changed: %+v", after)
+	}
+}
+
+func TestUnattachedTerminateNeverCreatesAndSurvivesViewerDetach(t *testing.T) {
+	s := testServer(t)
+	viewer := connectTest(t, s)
+	viewer.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "detached", Cols: 80, Rows: 24})
+	before := viewer.kind(t, "snapshot")
+	viewer.conn.Close()
+	sibling := connectTest(t, s)
+	sibling.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "survivor", Cols: 80, Rows: 24})
+	siblingPID := sibling.kind(t, "snapshot").PID
+	control := connectTest(t, s)
+	control.send(t, request{Op: "terminate", TerminalID: "missing"})
+	control.kind(t, "missing")
+	control.send(t, request{Op: "terminate", TerminalID: "detached"})
+	if e := control.kind(t, "terminated"); e.PID != before.PID {
+		t.Fatal("wrong terminated process")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		control.send(t, request{Op: "list"})
+		e := control.kind(t, "list")
+		if len(e.Terminals) != 2 {
+			t.Fatal("terminate created a terminal")
+		}
+		closed := false
+		for _, item := range e.Terminals {
+			if item.TerminalID == "survivor" && (item.Exited || item.PID != siblingPID) {
+				t.Fatal("control terminate affected sibling")
+			}
+			if item.TerminalID == "detached" {
+				closed = item.Exited
+			}
+		}
+		if closed {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("detached process did not exit")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestTerminateBeforeFirstAttachCancelsDelayedCreation(t *testing.T) {
+	s := testServer(t)
+	control := connectTest(t, s)
+	control.send(t, request{Op: "terminate", TerminalID: "late-pane"})
+	control.kind(t, "missing")
+	if _, err := s.get(request{Backend: "ghostty", TerminalID: "late-pane"}, 80, 24); err == nil {
+		t.Fatal("delayed attach created closed pane")
+	}
+	if len(s.terminals) != 0 {
+		t.Fatal("cancellation spawned a process")
+	}
+}
+
+func TestReconnectRefreshesAppearancePreservingTUICursor(t *testing.T) {
+	s := testServer(t)
+	initial, err := loadAppearance("../appearance/appearance.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewer := connectTest(t, s)
+	viewer.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "appearance-pane", Cols: 80, Rows: 24, Appearance: initial})
+	before := viewer.kind(t, "snapshot")
+	viewer.conn.Close()
+	// Model output from an app while its viewer is disconnected.
+	term := s.terminals["appearance-pane"]
+	term.mu.Lock()
+	term.emu.write([]byte("\x1b[2 q\x1b[?1h"))
+	term.mu.Unlock()
+	current, err := loadAppearance("../appearance/appearance.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	current.Colors["foreground"] = "#123456"
+	current.Palette["1"] = "#654321"
+	current.CursorStyle = "underline"
+	current.CursorBlink = true
+	replacement := connectTest(t, s)
+	replacement.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "appearance-pane", Cols: 80, Rows: 24, Appearance: current})
+	after := replacement.kind(t, "snapshot")
+	if after.PID != before.PID {
+		t.Fatal("appearance refresh restarted shell")
+	}
+	text := string(after.Data)
+	if !strings.Contains(text, "\x1b]4;1;rgb:65/43/21") || !strings.Contains(text, "\x1b[2 q") || !strings.Contains(text, "\x1b[?1h") {
+		t.Fatalf("appearance/cursor/mode not restored")
+	}
+	term.mu.Lock()
+	// Reset must use new configuration defaults, proving this updated defaults
+	// without forcing those defaults onto the app's current cursor.
+	term.emu.write([]byte("\x1b[0 q"))
+	reset, err := term.emu.snapshot()
+	term.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(string(reset), "\x1b[3 q") {
+		t.Fatal("new default cursor was not applied")
+	}
+}

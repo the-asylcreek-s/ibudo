@@ -8,6 +8,12 @@ swift_sources := "Package.swift Ibudo IbudoAppShell IbudoBrowserRuntime IbudoCom
 default:
     @just --list
 
+terminal-prototype *args:
+    ./Prototypes/TerminalServer/run.sh {{args}}
+
+terminal-server-app *args:
+    ./Prototypes/TerminalServer/full-app-run.sh {{args}}
+
 remote-helper-format:
     cd RemoteHelpers/ibudo-remote && go fmt ./...
 

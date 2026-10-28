@@ -249,7 +249,13 @@ struct IbudoApp: App {
           ) {
             return HeadlessTerminalRuntimeAdapter()
           }
-          return GhosttyTerminalRuntimeAdapter()
+          #if IBUDO_SERVER_LAB
+            return GhosttyTerminalRuntimeAdapter(
+              localServerSocketPath: DebugSettingsEnvironment.root()!
+                .appendingPathComponent("server/server.sock").path)
+          #else
+            return GhosttyTerminalRuntimeAdapter()
+          #endif
         },
         terminalMetadataProjectionInvalidationObserver: {
           workspaceTabActionContextProjection?.refresh()
@@ -795,6 +801,7 @@ struct IbudoApp: App {
           postDispatchObserver: runtime?.postDispatchObserver
         )
       }
+      LocalServerStartupView {
       MainWindowView(
         commandPaletteController: runtime?.commandPaletteController,
         currentActionContext: currentActionContext,
@@ -971,6 +978,7 @@ struct IbudoApp: App {
         onWindowResolved: onWindowResolved
       )
       .environment(\.gitAuthorAvatarProvider, runtime?.gitAuthorAvatarProvider ?? .unavailable)
+      }
     }
     .defaultSize(width: 1200, height: 800)
     .commands {

@@ -5,6 +5,7 @@ import IbudoCore
 
 @MainActor
 final class IbudoGhosttyTerminalView: TerminalView {
+  private var connectionStatusLabel: NSTextField?
   private let paneContentID: PaneContentID
   private weak var adapter: GhosttyTerminalRuntimeAdapter?
 
@@ -21,6 +22,30 @@ final class IbudoGhosttyTerminalView: TerminalView {
   @available(*, unavailable)
   required init?(coder _: NSCoder) {
     fatalError("init(coder:) has not been implemented")
+  }
+
+  func showConnectionStatus(_ message: String?) {
+    guard let message else {
+      connectionStatusLabel?.removeFromSuperview()
+      connectionStatusLabel = nil
+      return
+    }
+    if connectionStatusLabel == nil {
+      let label = NSTextField(wrappingLabelWithString: message)
+      label.translatesAutoresizingMaskIntoConstraints = false
+      label.textColor = .labelColor
+      label.backgroundColor = .windowBackgroundColor
+      label.drawsBackground = true
+      label.setAccessibilityIdentifier("ibudo-local-server-status")
+      addSubview(label)
+      NSLayoutConstraint.activate([
+        label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+        label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
+        label.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+      ])
+      connectionStatusLabel = label
+    }
+    connectionStatusLabel?.stringValue = message
   }
 
   override func keyDown(with event: NSEvent) {
@@ -163,6 +188,7 @@ final class GhosttyTerminalDelegate: TerminalSurfaceTitleDelegate,
   func terminalDidResize(_ size: TerminalGridMetrics) {
     guard isCurrent else { return }
     viewState?.terminalDidResize(size)
+    handle?.localServerSession?.resizeRequested(size)
   }
 
   func terminalDidChangeFocus(_ focused: Bool) {

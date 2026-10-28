@@ -91,26 +91,41 @@ struct TerminalHardwareKeyRouterTests {
     }
 
     @Test
-    func `routes app kit arrow keys directly for in memory backends`() {
+    func `routes app kit navigation through mode aware ghostty encoding`() {
         let session = InMemoryTerminalSession(write: { _ in }, resize: { _ in })
-        #expect(
-            TerminalHardwareKeyRouter.routeAppKit(
-                keyCode: 0x7B,
-                backend: .inMemory(session)
-            ) == .data(Data("\u{1B}[D".utf8))
-        )
-        #expect(
-            TerminalHardwareKeyRouter.routeAppKit(
-                keyCode: 0x75,
-                backend: .inMemory(session)
-            ) == .data(Data("\u{1B}[3~".utf8))
-        )
-        #expect(
-            TerminalHardwareKeyRouter.routeAppKit(
-                keyCode: 0x30,
-                backend: .inMemory(session)
-            ) == .data(Data([0x09]))
-        )
+        let keys: [(UInt16, ghostty_input_key_e)] = [
+            (0x7B, GHOSTTY_KEY_ARROW_LEFT), (0x7C, GHOSTTY_KEY_ARROW_RIGHT),
+            (0x7D, GHOSTTY_KEY_ARROW_DOWN), (0x7E, GHOSTTY_KEY_ARROW_UP),
+            (0x73, GHOSTTY_KEY_HOME), (0x77, GHOSTTY_KEY_END),
+            (0x74, GHOSTTY_KEY_PAGE_UP), (0x79, GHOSTTY_KEY_PAGE_DOWN),
+            (0x75, GHOSTTY_KEY_DELETE),
+        ]
+        for (keyCode, key) in keys {
+            #expect(
+                TerminalHardwareKeyRouter.routeAppKit(
+                    keyCode: keyCode, backend: .inMemory(session)
+                ) == .ghostty(key)
+            )
+            for modifiers: TerminalInputModifiers in [[], .shift, .ctrl, .alt] {
+                #expect(
+                    TerminalHardwareKeyRouter.routeAppKit(
+                        keyCode: keyCode, backend: .inMemory(session), modifiers: modifiers
+                    ) == .ghostty(key)
+                )
+            }
+        }
+    }
+
+    @Test
+    func `preserves app kit unmodified tab and backspace direct input`() {
+        let session = InMemoryTerminalSession(write: { _ in }, resize: { _ in })
+        for (keyCode, byte): (UInt16, UInt8) in [(0x30, 0x09), (0x33, 0x7F)] {
+            #expect(
+                TerminalHardwareKeyRouter.routeAppKit(
+                    keyCode: keyCode, backend: .inMemory(session)
+                ) == .data(Data([byte]))
+            )
+        }
     }
 
     @Test

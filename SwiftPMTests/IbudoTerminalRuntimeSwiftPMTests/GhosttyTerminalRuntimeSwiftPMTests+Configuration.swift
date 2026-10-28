@@ -594,7 +594,7 @@ extension GhosttyTerminalRuntimeSPMTests {
     )
   }
 
-  @Test func testGhosttySPMAdapterReportsReloadUnchangedForMatchingFingerprint() {
+  @Test func testGhosttySPMAdapterAppliesExplicitReloadForMatchingFingerprint() {
     let adapter = GhosttyTerminalRuntimeAdapter()
     let paneID = PaneContentID("pane-config")
     let configuration = EffectiveTerminalConfiguration(
@@ -615,7 +615,7 @@ extension GhosttyTerminalRuntimeSPMTests {
 
     let result = adapter.reloadConfiguration(configuration, for: paneID, source: .explicitAction)
 
-    #expect(result == .unchanged(paneID, fingerprint: "config-17"))
+    #expect(result == .applied(paneID, fingerprint: "config-17"))
     #expect(adapter.debugSnapshot(for: paneID)?.configFingerprint == "config-17")
   }
 

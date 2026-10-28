@@ -1,0 +1,280 @@
+import Foundation
+import GhosttyTerminal
+
+@MainActor
+final class LocalServerTerminalSession {
+  let socketPath: String
+  let terminalID: String
+  let cwd: String?
+  let environment: [String: String]
+  weak var controller: TerminalController?
+  var onConnectionStatus: ((String?) -> Void)?
+  var onExit: ((Int32) -> Void)?
+  private(set) var busy = true
+  private(set) var hasStarted = false
+  private var connection: LocalServerConnection?
+  private var requestedGrid: Grid?
+  private var acknowledgedGrid: Grid?
+  private var surfaceAttached = false
+  private var retired = false
+  private var terminating = false
+  private var generation = 0
+  private var retryCount = 0
+  private var connectionTask: Task<Void, Never>?
+  private var startupToken: UUID?
+  private var serverPID: Int?
+  private var statusTask: Task<Void, Never>?
+  private var retryTask: Task<Void, Never>?
+  private var queryFilter = LocalServerQueryFilter()
+  private var receivedSnapshot = false
+
+  private struct Grid: Equatable {
+    let columns: Int
+    let rows: Int
+  }
+
+  lazy var memory = InMemoryTerminalSession(
+    write: { [weak self] data in
+      Task { @MainActor [weak self] in
+        guard let self, receivedSnapshot, !terminating else { return }
+        busy = true
+        connection?.send(["op": "input", "data": data.base64EncodedString()])
+      }
+    },
+    resize: { [weak self] size in
+      Task { @MainActor [weak self] in
+        self?.acknowledge(columns: Int(size.columns), rows: Int(size.rows))
+      }
+    }
+  )
+
+  init(socketPath: String, terminalID: String, cwd: String?, environment: [String: String]) {
+    self.socketPath = socketPath
+    self.terminalID = terminalID
+    self.cwd = cwd
+    self.environment = environment
+  }
+
+  func attachSurface() {
+    surfaceAttached = true
+    connectWhenReady()
+  }
+
+  func resizeRequested(_ size: TerminalGridMetrics) {
+    requestedGrid = Grid(columns: Int(size.columns), rows: Int(size.rows))
+    connectWhenReady()
+  }
+
+  private func acknowledge(columns: Int, rows: Int) {
+    acknowledgedGrid = Grid(columns: columns, rows: rows)
+    if let connection {
+      connection.send(["op": "resize", "cols": columns, "rows": rows])
+    } else {
+      connectWhenReady()
+    }
+  }
+
+  func detachSurface() {
+    surfaceAttached = false
+    requestedGrid = nil
+    disconnect()
+  }
+
+  func retire() {
+    retired = true
+    disconnect()
+  }
+
+  func terminate() {
+    terminating = true
+    var request: [String: Any] = ["op": "terminate", "terminalID": terminalID]
+    if let serverPID { request["expectedServerPID"] = serverPID }
+    if let connection {
+      // Keep termination behind an in-flight first attach on the same ordered stream.
+      connection.send(request)
+      return
+    }
+    // An explicit close must also work between renderer attachments.
+    if let control = try? LocalServerConnection(path: socketPath) {
+      control.start(receive: { _ in }, ended: {})
+      control.send(request)
+      control.stop()
+    }
+  }
+
+  func reloadConfiguration() {
+    guard let appearance = appearanceObject() else { return }
+    connection?.send(["op": "configure", "appearance": appearance])
+  }
+
+  private func appearanceObject() -> [String: Any]? {
+    guard let appearance = controller?.resolvedAppearance,
+      let data = try? JSONEncoder().encode(appearance)
+    else { return nil }
+    return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+  }
+
+  private func connectWhenReady() {
+    guard !retired, !terminating, surfaceAttached, connection == nil,
+      connectionTask == nil, retryTask == nil,
+      let requestedGrid, requestedGrid == acknowledgedGrid,
+      requestedGrid.columns > 0, requestedGrid.rows > 0
+    else { return }
+    onConnectionStatus?(hasStarted ? "Reconnecting to local server…" : "Connecting to local server…")
+    let token = UUID()
+    startupToken = token
+    connectionTask = Task { @MainActor [weak self] in
+      guard let self else { return }
+      defer {
+        if startupToken == token {
+          connectionTask = nil
+          startupToken = nil
+        }
+      }
+      do {
+        try await LocalServerService.shared.ensureRunning(socketPath: socketPath)
+        guard !Task.isCancelled, startupToken == token, !retired, !terminating, surfaceAttached else { return }
+        connectToServer()
+      } catch {
+        guard !Task.isCancelled, startupToken == token else { return }
+        onConnectionStatus?("Local server unavailable. Retrying…\n\(error.localizedDescription)")
+        retryConnection()
+      }
+    }
+  }
+
+  private func connectToServer() {
+    guard connection == nil, let requestedGrid, requestedGrid == acknowledgedGrid else { return }
+    guard let hostConfiguration = controller?.resolvedHostConfiguration else {
+      onConnectionStatus?("Resolved Ghostty configuration is unavailable. Rebuild Ibudo Server Lab.")
+      return
+    }
+    do {
+      let client = try LocalServerConnection(path: socketPath)
+      generation += 1
+      let expectedGeneration = generation
+      connection = client
+      queryFilter = LocalServerQueryFilter()
+      receivedSnapshot = false
+      client.start(receive: { [weak self] line in
+        // Backpressure the reader until AppKit consumes this event, instead of enqueueing unlimited Tasks.
+        let delivered = DispatchSemaphore(value: 0)
+        Task { @MainActor [weak self] in
+          defer { delivered.signal() }
+          guard let self, generation == expectedGeneration else { return }
+          receive(line)
+        }
+        delivered.wait()
+      }, ended: { [weak self] in
+        Task { @MainActor [weak self] in
+          guard let self, generation == expectedGeneration else { return }
+          connection = nil
+          statusTask?.cancel()
+          statusTask = nil
+          busy = true
+          receivedSnapshot = false
+          onConnectionStatus?("Reconnecting to local server…")
+          retryConnection()
+        }
+      })
+      var request: [String: Any] = [
+        "op": "attach", "backend": "ghostty", "terminalID": terminalID,
+        "cols": requestedGrid.columns, "rows": requestedGrid.rows,
+        "environment": environment.merging(hostConfiguration.environment) { _, configured in configured }
+      ]
+      if let command = hostConfiguration.command,
+        let data = try? JSONEncoder().encode(command),
+        let object = try? JSONSerialization.jsonObject(with: data)
+      { request["command"] = object }
+      if let serverPID { request["expectedServerPID"] = serverPID }
+      if let cwd { request["cwd"] = cwd }
+      if let appearance = appearanceObject() { request["appearance"] = appearance }
+      client.send(request)
+      statusTask?.cancel()
+      statusTask = Task { @MainActor [weak self] in
+        while !Task.isCancelled {
+          try? await Task.sleep(for: .milliseconds(250))
+          guard !Task.isCancelled, let self, generation == expectedGeneration else { return }
+          connection?.send(["op": "status"])
+        }
+      }
+    } catch {
+      onConnectionStatus?("Local server disconnected. Reconnecting…")
+      retryConnection()
+    }
+  }
+
+  private func retryConnection() {
+    guard !retired, !terminating, surfaceAttached, retryTask == nil else { return }
+    retryCount = min(retryCount + 1, 5)
+    let delay = retryCount
+    retryTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(delay))
+      guard !Task.isCancelled, let self else { return }
+      retryTask = nil
+      connectWhenReady()
+    }
+  }
+
+  private func disconnect() {
+    generation += 1
+    startupToken = nil
+    connectionTask?.cancel()
+    connectionTask = nil
+    statusTask?.cancel()
+    statusTask = nil
+    retryTask?.cancel()
+    retryTask = nil
+    connection?.stop()
+    connection = nil
+    busy = !terminating
+    receivedSnapshot = false
+  }
+
+  private func receive(_ line: Data) {
+    guard let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+      let type = event["type"] as? String
+    else { return }
+    if type == "server-replaced" {
+      terminating = true
+      disconnect()
+      busy = false
+      onConnectionStatus?("The local server restarted. This terminal's process has ended. Close this pane and open a new terminal.")
+      return
+    }
+    if let pid = event["serverPID"] as? Int { serverPID = pid }
+    if (event["pid"] as? Int ?? 0) > 0 { hasStarted = true }
+    busy = event["busy"] as? Bool ?? busy
+    if type == "exited" {
+      terminating = true
+      onConnectionStatus?(nil)
+      onExit?(Int32(event["exitCode"] as? Int ?? 0))
+      return
+    }
+    if type == "error" {
+      // Keep transport failures separate from real child exit.
+      feed(Data("\r\n[Ibudo server: \(event["message"] as? String ?? "request failed")]\r\n".utf8))
+      return
+    }
+    guard let encoded = event["data"] as? String, let data = Data(base64Encoded: encoded) else { return }
+    feed(queryFilter.receive(data))
+    if type == "snapshot" {
+      receivedSnapshot = true
+      retryCount = 0
+      onConnectionStatus?(nil)
+    }
+  }
+
+  private func feed(_ data: Data) {
+    guard surfaceAttached, let controller else { return }
+    controller.tick()
+    // Palette snapshots can fill Ghostty's 64-message mailbox while receive holds its I/O lock.
+    var offset = data.startIndex
+    while offset < data.endIndex {
+      let end = min(offset + 32, data.endIndex)
+      memory.receive(Data(data[offset..<end]))
+      controller.tick()
+      offset = end
+    }
+  }
+}

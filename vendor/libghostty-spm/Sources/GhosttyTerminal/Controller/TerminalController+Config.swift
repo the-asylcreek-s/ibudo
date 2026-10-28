@@ -9,10 +9,11 @@ import GhosttyKit
 extension TerminalController {
     @discardableResult
     public func updateConfigSource(_ source: ConfigSource) -> Bool {
-        guard source != configSource else { return true }
-
         switch Self.prepareConfig(source: source) {
         case let .success(value):
+            // Appearance changes must resolve from the last accepted reload.
+            baseConfigSource = source
+            baseConfigTemplate = value.renderedContents
             applyPreparedConfigToRuntime(value, source: source)
             return true
 

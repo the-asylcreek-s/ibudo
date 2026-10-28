@@ -14,6 +14,7 @@ included:
   - IbudoTests
   - IbudoWebAssets
   - SwiftPMTests
+  - Prototypes/TerminalServer/app
 
 disabled_rules:
   - closure_parameter_position
