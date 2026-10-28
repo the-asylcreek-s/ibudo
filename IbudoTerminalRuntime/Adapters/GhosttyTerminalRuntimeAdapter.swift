@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import Darwin
 import Foundation
 import GhosttyTerminal
 import IbudoCore
@@ -127,10 +128,21 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
         )
       )
       : baseEnvironment
-    var serverEnvironment = shellIntegrationProcessEnvironment.merging(launchEnvironment) { _, new in new }
-    serverEnvironment["TERM"] = "xterm-256color"
-    serverEnvironment["COLORTERM"] = "truecolor"
-    serverEnvironment["TERM_PROGRAM"] = "ghostty"
+    let effectiveConfiguration = launchConfiguration(
+      request.effectiveConfiguration,
+      baseEnvironment: baseEnvironment,
+      launchEnvironment: launchEnvironment
+    )
+    let viewState = TerminalViewState(
+      configSource: configSource(for: effectiveConfiguration),
+      theme: TerminalTheme()
+    )
+    // Constructing the controller above initializes Ghostty's process locale.
+    let serverEnvironment = LocalServerLaunchEnvironment.make(
+      inherited: shellIntegrationProcessEnvironment,
+      initializedLanguage: getenv("LANG").map { String(cString: $0) },
+      overrides: launchEnvironment
+    )
     let localServerSession = localServerSocketPath.map {
       LocalServerTerminalSession(
         socketPath: $0, terminalID: request.paneContentID.rawValue,
@@ -142,15 +154,6 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       backend: localServerSession.map { .inMemory($0.memory) } ?? .exec,
       workingDirectory: request.requestedCWD,
       context: .split
-    )
-    let effectiveConfiguration = launchConfiguration(
-      request.effectiveConfiguration,
-      baseEnvironment: baseEnvironment,
-      launchEnvironment: launchEnvironment
-    )
-    let viewState = TerminalViewState(
-      configSource: configSource(for: effectiveConfiguration),
-      theme: TerminalTheme()
     )
     let acceptedConfiguration = acceptedInitialConfiguration(
       effectiveConfiguration,

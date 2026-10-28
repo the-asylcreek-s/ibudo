@@ -214,3 +214,24 @@ transition. Both show terminal headers below workspace tabs. Screenshots and
 unchanged server/shell inventories are in `evidence/splash-inset-2026-10-28/`.
 The independent reviewer inspected both corrected layouts and found no remaining
 issues. Build, strict/deep signing verification and file-length lint passed.
+
+## Locale handoff correction — 2026-10-28
+
+The adapter captured the GUI process environment before Ghostty initialized its
+macOS locale. Server-owned shells received that stale snapshot as their complete
+environment and fell back to `C`, even while the daemon had `en_US.UTF-8`.
+With the user's Unicode prompt this reproduced `ls  ls` redraw artifacts; the
+same shell/config/input with UTF-8 rendered each command once.
+
+Server launch environment assembly now follows TerminalController construction.
+It refreshes LANG from Ghostty's initialized process environment, applies explicit
+launch overrides afterward, and retains resolved Ghostty configuration overrides
+as the final layer. Existing LC_* values are preserved. Reattaching still retains
+the original shell process and environment.
+
+Four focused tests pass, including three missing/empty/stale-LANG cases and locale
+override precedence. A terminal created through the rebuilt app had UTF-8 locale,
+five clean `ls` prompt lines, and zero duplicate redraws before/after viewer
+reconnect. Its PID remained 75450 on server 28715. Evidence is under
+`evidence/locale-2026-10-28/`. The verified new terminal is left open in Tab 4;
+the original tabs and running shells remain intact with their original environment.
