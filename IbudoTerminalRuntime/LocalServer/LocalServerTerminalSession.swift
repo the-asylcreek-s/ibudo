@@ -120,7 +120,6 @@ final class LocalServerTerminalSession {
       let requestedGrid, requestedGrid == acknowledgedGrid,
       requestedGrid.columns > 0, requestedGrid.rows > 0
     else { return }
-    onConnectionStatus?(hasStarted ? "Reconnecting to local server…" : "Connecting to local server…")
     let token = UUID()
     startupToken = token
     connectionTask = Task { @MainActor [weak self] in
