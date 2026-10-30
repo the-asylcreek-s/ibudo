@@ -16,7 +16,8 @@ static bool query_size(GhosttyTerminal t, void *ctx, GhosttySizeReportSize *size
 }
 static GhosttyTerminal new_terminal(int cols, int rows, int fd) {
     GhosttyTerminal t = NULL;
-    if (ghostty_terminal_new(NULL, &t, (GhosttyTerminalOptions){cols, rows, 2000}) != GHOSTTY_SUCCESS) return NULL;
+    // max_scrollback is bytes, despite the header's "lines"; match Ghostty's default scrollback-limit.
+    if (ghostty_terminal_new(NULL, &t, (GhosttyTerminalOptions){cols, rows, 10000000}) != GHOSTTY_SUCCESS) return NULL;
     ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_USERDATA, (void *)(intptr_t)fd);
     ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_WRITE_PTY, reply);
     ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SIZE, query_size);

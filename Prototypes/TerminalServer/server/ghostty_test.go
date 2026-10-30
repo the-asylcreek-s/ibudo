@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"testing"
 )
 
@@ -70,5 +71,25 @@ func TestSnapshotReplaysWindowTitle(t *testing.T) {
 	}
 	if !bytes.Contains(snapshot, []byte("\x1b]2;project — editor\x07")) {
 		t.Fatal("snapshot omitted title")
+	}
+}
+
+func TestSnapshotKeepsDeepScrollback(t *testing.T) {
+	source, err := newEmulator(80, 24, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.close()
+	for i := 1; i <= 5000; i++ {
+		source.write([]byte(fmt.Sprintf("L%05d\r\n", i)))
+	}
+	data, err := source.snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, marker := range []string{"L00001", "L02500", "L05000"} {
+		if !bytes.Contains(data, []byte(marker)) {
+			t.Fatalf("snapshot lost %q", marker)
+		}
 	}
 }

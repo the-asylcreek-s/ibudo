@@ -354,7 +354,32 @@ Evidence: `evidence/resync-2026-10-30/`.
   layout with fresh shells. A SIGTERM stop removed the socket; reopen started a new
   server from the bundled helper.
 
-Not changed: the headless 2,000-line history limit. After any resync or reconnect
-the client keeps only the server's retained history. After the server restarts,
-live-terminal counts were below the pane count (9, then 7, of 10). Lazy attachment
-of unvisited panes is the likely cause but was not verified.
+After the server restarts, live-terminal counts are below the pane count because
+panes attach lazily: a shell starts only when its pane is first shown. Tracing
+confirmed the lab layout has 9 terminals, and opening the last unvisited tab
+raised the count from 6 to 9.
+
+## Headless scrollback (2026-10-30)
+
+The server's headless terminal used `max_scrollback = 2000`. The C header calls
+this "lines", but libghostty treats it as bytes (`Screen.zig`, `PageList.zig`),
+so history was clamped to its minimum: about 1,100–2,000 lines. The "2,000-line
+snapshot limit" noted earlier was this byte limit. The server now uses
+10,000,000 bytes, Ghostty's default `scrollback-limit`. That is the same limit the
+client's own Ghostty surface keeps. Passing a user-configured
+`scrollback-limit` to the server is deferred.
+
+- At 80 columns, 10 MB holds about 9,000 lines. A worst-case full-history
+  snapshot is about 0.9 MB and is built in about 10 ms. A full terminal uses
+  about 18 MB of server RSS.
+- `TestSnapshotKeepsDeepScrollback` checks that markers from a 5,000-line history
+  are retained; it fails with the old value. The full Go race suite passes.
+- Live lab server: markers L00001, L02500 and L05000 survived both a lag-triggered
+  resync snapshot and a reconnect snapshot.
+- Retained lines depend on width because the limit is in bytes. With a 5,000-line
+  history, all lines were kept at 80 and 120 columns. The oldest kept line was
+  L01246 at 188 columns and L02069 at 250.
+- In-app quit and relaunch with a very wide pane: the history restored down to
+  L01010 and ended at `HIST_DONE`. The output was visible about 3–5 s after
+  launch, and no unresponsiveness was observed. The replay time was not measured
+  separately. Evidence: `evidence/scrollback-2026-10-30/`.
