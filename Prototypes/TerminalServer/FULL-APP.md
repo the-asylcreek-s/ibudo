@@ -235,3 +235,96 @@ five clean `ls` prompt lines, and zero duplicate redraws before/after viewer
 reconnect. Its PID remained 75450 on server 28715. Evidence is under
 `evidence/locale-2026-10-28/`. The verified new terminal is left open in Tab 4;
 the original tabs and running shells remain intact with their original environment.
+
+## Hidden terminal graphics memory checkpoint (2026-10-28)
+
+The active layout contained three workspace tabs, eight split slots and nine
+terminal sessions. Tab 1 had two split slots with three terminal tabs, Tab 2 had
+two terminals, and Tab 3 had four. With Tab 3 selected, five terminals were hidden.
+The original viewer footprint was 648.5 MiB, including 380.8 MiB attributed to
+IOSurfaces; the daemon was 26.8 MiB, excluding shell/child processes.
+
+Server-backed terminal hosts now report pane-tab visibility and actual window
+attachment to Ghostty. The native macOS Metal patch trims hidden swap-chain
+render targets to 1x1, keeping the layer's last presented image. It preserves
+terminal/parser state, history, selection, viewport, server subscription and
+metadata processing. Returning to the pane forces redraw and recreates targets
+at their normal dimensions. It does not destroy/reconnect the terminal, unload
+font resources, or remove renderer threads. Direct local and SSH handles do not
+receive this new host visibility policy.
+
+Trimming acquires GPU permits without waiting and returns every acquired permit
+on all paths. It skips busy frames rather than blocking under the draw lock;
+there is no deferred trim retry in this checkpoint. Target resizing and direct
+AppKit draws use the same mutex. Renderer visibility is restored before drawing.
+
+After visiting all nine terminals, including the nested terminal tab, and
+returning to Tab 3, footprint was 386.7 MiB with 109.4 MiB of IOSurfaces. After
+additional history, Neovim and output stress tests and removing the disposable
+test panes, footprint was 440.7 MiB and IOSurfaces remained 109.4 MiB. These are
+same-layout observations, not a matched production-Ibudo benchmark or a claim
+that all background memory is freed. Server footprint after the test terminals
+was 34.1 MiB; exited-terminal cleanup remains separate work.
+
+Evidence: `evidence/hidden-rendering-2026-10-28/` and the earlier baseline in
+`evidence/memory-2026-10-28/`.
+
+- 38 focused component tests passed, including host visibility, window detach
+  and stale-host reparenting checks. Native library and full isolated app builds,
+  strict/deep signature verification, and file-length lint passed (zero serious
+  findings).
+- A controlled-rate 3,500-line history run retained the same viewport starting at
+  line 0566 and the same text selection across hiding/showing. This is older than
+  the daemon's 2,000-line snapshot limit and confirms the client state was kept.
+- Neovim retained cursor row 250 and its viewport across repeated workspace
+  switching. The captured cursor/viewport region matched exactly. A subsequent
+  `j` key moved to row 251 without a focus click. Split creation/removal exercised
+  resizing; further switching during background output completed without hangs.
+- Background output reached all 80 steps; the persisted title changed to
+  BACKGROUND-048 while the terminal was hidden. A separate hidden shell exited
+  with code 7 and its pane was removed by the app.
+- All pre-existing terminal identities, shell PIDs, tab IDs and pane IDs survived.
+  The original Tab 3 is selected; disposable test panes were removed.
+- Independent quality review found no confirmed blocker in the change. It
+  specifically checked nonblocking permit acquisition, visibility ordering,
+  existing metadata delivery and retained terminal state.
+
+An unpaced 3,500-line burst in a visible test pane overflowed the existing
+128-event viewer queue and triggered reconnect. The server log records the same
+failure before this change at 14:57:10 and 15:09:53, and during this check at
+16:09:05. Sustained-output backpressure and preserving history across those
+reconnects remain unresolved integration gaps. This memory change does not fix
+that transport policy. Remote remains deferred.
+
+### Neovim tab-switch beachball investigation (2026-10-28)
+
+A user-reported delay/beachball after the memory checkpoint was reproduced with
+Neovim open in Tab 1. The captured main-thread stack was blocked in
+`SessionPersistenceCoordinator.recordDispatch` → `SessionStore.replaceCurrentSession`
+→ the shared GRDB `DatabaseQueue`. Its worker was decoding file-search cache rows,
+including ISO8601 dates. One 29,765-row load took 14,840 ms, of which 14,066 ms was
+materialization. This sample did not implicate renderer trimming or the server.
+
+`FileSearchIndexStore` now fetches a coherent snapshot of root/status/row copies
+inside the read transaction, then releases the queue before decoding, search
+scoring/sorting, and measurement callbacks. Retained-generation batches retain
+their own root identity for validation. Session-save tracing now includes the
+actual write duration while preserving separate success/failure event names.
+
+Verification:
+
+- All three concurrent-write regression cases fail on the previous implementation
+  and pass with the repair; existing 26 file-search storage tests and all 43
+  session-persistence component tests pass. File-length lint has no serious violations.
+- Fourteen real tab switches completed without the reproduced stall. Tab-switch
+  session saves measured 6–29 ms while a background cache decode took 4,501 ms.
+- The local server PID, all ten live PTY identities/PIDs, and the user's Neovim
+  processes survived the client restart. The three-tab layout remains intact.
+- Independent quality review found no correctness issue in the storage repair.
+- Evidence: `evidence/tab-hang-2026-10-28/`, including before/after process samples
+  and trace records. The cache was not cleared for this verification.
+
+SQL row fetching still shares the persistence queue; this repair removes the
+observed multi-second decoding blockade, not every possible storage delay.
+Remote remains deferred. The memory optimization and this repair remain
+uncommitted pending user acceptance.
