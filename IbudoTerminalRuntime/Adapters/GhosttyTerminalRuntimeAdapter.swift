@@ -21,7 +21,8 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalMetadataReportingAdapter,
   TerminalRuntimeConfigurationReloadingAdapter,
   TerminalClipboardPasteDeliveringAdapter,
-  TerminalKeyInputDeliveringAdapter
+  TerminalKeyInputDeliveringAdapter,
+  TerminalRenderingVisibilityAdapter
 {
   internal var imagePasteHandler: (@MainActor (PaneContentID) -> Bool)?
   public var sshProcessEvidenceHandler: SSHProcessEvidenceHandler?

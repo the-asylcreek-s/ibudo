@@ -398,6 +398,52 @@ extension TerminalRuntimeBootstrapTests {
     XCTAssertNil(firstHostedView.superview)
   }
 
+  func testTerminalRenderingVisibilityFollowsTabSelectionAndWindowAttachment() {
+    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    _ = registry.prepareLocalTerminal(Self.launchRequest(paneContentID: "pane-1"))
+    let host = TerminalHostContainerView(
+      registry: registry, paneContentID: "pane-1", isFocused: false)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+
+    XCTAssertEqual(adapter.renderingVisibility["pane-1"], false)
+    window.contentView = host
+    XCTAssertEqual(adapter.renderingVisibility["pane-1"], true)
+    host.update(paneContentID: "pane-1", isFocused: false, isVisible: false)
+    XCTAssertEqual(adapter.renderingVisibility["pane-1"], false)
+    host.update(paneContentID: "pane-1", isFocused: false, isVisible: true)
+    XCTAssertEqual(adapter.renderingVisibility["pane-1"], true)
+    window.contentView = nil
+    XCTAssertEqual(adapter.renderingVisibility["pane-1"], false)
+  }
+
+  func testDetachedStaleHostDoesNotHideTerminalReparentedToAnotherHost() {
+    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    _ = registry.prepareLocalTerminal(Self.launchRequest(paneContentID: "pane-1"))
+    let oldHost = TerminalHostContainerView(
+      registry: registry, paneContentID: "pane-1", isFocused: false)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let root = NSView()
+    window.contentView = root
+    root.addSubview(oldHost)
+    let replacement = TerminalHostContainerView(
+      registry: registry, paneContentID: "pane-1", isFocused: false)
+    root.addSubview(replacement)
+    XCTAssertEqual(adapter.renderingVisibility["pane-1"], true)
+
+    oldHost.removeFromSuperview()
+    XCTAssertEqual(adapter.renderingVisibility["pane-1"], true)
+  }
+
   func testTerminalHostContainerRoutesResizeThroughRegistry() throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)

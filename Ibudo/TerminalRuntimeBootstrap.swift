@@ -520,6 +520,7 @@ public final class TerminalRuntimeBootstrap {
             repairCoordinator: hostRepairCoordinator,
             paneContentID: request.paneContentID,
             isFocused: request.isKeyboardFocused,
+            isVisible: request.isVisible,
             sshContext: request.paneContent.sshTerminalContext,
             reconnectSSHProfile: { [weak self] profileID in
               await self?.reconnectSSHProfile(profileID) ?? false

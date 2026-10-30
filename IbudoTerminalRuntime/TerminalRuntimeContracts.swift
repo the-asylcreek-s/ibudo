@@ -747,6 +747,11 @@ public protocol TerminalKeyInputDeliveringAdapter: AnyObject {
 }
 
 @MainActor
+public protocol TerminalRenderingVisibilityAdapter: AnyObject {
+  func setRenderingVisible(_ visible: Bool, for paneContentID: PaneContentID)
+}
+
+@MainActor
 public protocol TerminalObservedFocusReportingAdapter: AnyObject {
   var observedFocusHandler: TerminalObservedFocusHandler? { get set }
 }

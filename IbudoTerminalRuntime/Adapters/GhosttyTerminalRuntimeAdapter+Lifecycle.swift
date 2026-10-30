@@ -5,6 +5,13 @@ import GhosttyTerminal
 import IbudoCore
 
 extension GhosttyTerminalRuntimeAdapter {
+  public func setRenderingVisible(_ visible: Bool, for paneContentID: PaneContentID) {
+    guard let handle = handles[paneContentID], handle.isLive,
+      handle.localServerSession != nil
+    else { return }
+    handle.view.setSurfaceVisible(visible)
+  }
+
   public func preservesSessionOnApplicationExit(_ paneContentID: PaneContentID) -> Bool {
     handles[paneContentID]?.localServerSession != nil
   }
