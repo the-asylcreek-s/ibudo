@@ -623,7 +623,7 @@ public struct EffectiveShortcutMap: Equatable, Sendable {
   }
 }
 
-private enum ShortcutKeymapEligibility {
+enum ShortcutKeymapEligibility {
   static func allows(_ actionID: ActionID) -> Bool {
     !ineligibleActionIDs.contains(actionID)
   }

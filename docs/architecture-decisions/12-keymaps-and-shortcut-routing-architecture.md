@@ -9,8 +9,10 @@ Status: agreed.
 - Shortcut conflicts are checked only across overlapping contexts.
 - The same shortcut may be valid in non-overlapping contexts.
 - Shortcuts are stored in `~/.config/ibudo/keymap.jsonc`.
-- The settings GUI writes directly to `keymap.jsonc`.
-- Shortcut changes are hot-reloaded.
+- Users edit `keymap.jsonc` in an IDE with a bundled, registry-generated JSON Schema.
+- New files use an object with `$schema` and a `keymap` array; existing array-root files remain supported.
+- The keymap editor and shortcut recorder GUI are deferred; see [editor setup](../keymaps.md).
+- Shortcut changes currently require restarting Ibudo. Keymap hot reload is deferred.
 - `null` disables a default binding.
 - Disabled and unbound shortcuts pass through to the focused surface.
 - Ibudo app actions win only when a matching keymap binding claims the key in the focused context.
@@ -56,21 +58,18 @@ Responder order:
 | Order | Responder | Responsibility |
 | --- | --- | --- |
 | 1 | Command palette responder | Owns keyboard input in its host window, except native system commands |
-| 2 | Shortcut recorder | Captures new shortcut recordings |
-| 3 | Modal responder | Handles active modal-specific keys |
-| 4 | Composer responder | Handles composer editing and submit shortcuts |
-| 5 | Native input responder | Preserves focused input editing behavior |
-| 6 | App action responder | Dispatches available Ibudo actions |
-| 7 | Terminal passthrough | Sends unclaimed keys to terminal or SSH terminal |
-| 8 | AppKit passthrough | Lets macOS handle remaining keys |
+| 2 | Modal responder | Handles active modal-specific keys |
+| 3 | Composer responder | Handles composer editing and submit shortcuts |
+| 4 | Native input responder | Preserves focused input editing behavior |
+| 5 | App action responder | Dispatches available Ibudo actions |
+| 6 | Terminal passthrough | Sends unclaimed keys to terminal or SSH terminal |
+| 7 | AppKit passthrough | Lets macOS handle remaining keys |
 
 Routing rule:
 
 ```text
 if palette open in event window:
   palette owns key, except native system commands
-else if shortcut recorder active:
-  recorder owns key
 else if modal/composer owns key:
   dispatch to that surface
 else if focused input should receive key:

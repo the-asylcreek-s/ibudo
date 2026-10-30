@@ -1,0 +1,75 @@
+# Editing keymaps
+
+Edit `~/.config/ibudo/keymap.jsonc` in your editor. The file supports comments and contains the complete keymap, so removing a binding removes it from your configuration. New files contain a top-level `$schema` reference and a `keymap` array. Existing array-root files remain supported and are never rewritten automatically.
+
+Save the file, then restart Ibudo to apply the bindings. Keymap hot reload is not part of this change.
+
+Ibudo bundles an offline JSON Schema at:
+
+```text
+/Applications/Ibudo.app/Contents/Resources/schemas/keymap.schema.json
+```
+
+New files reference the schema inside the app bundle that created them, including IbudoDebug and apps installed elsewhere. Supporting editors discover it through `$schema` without a separate schema mapping. If you move the app after creating the keymap, update that reference. Reload the editor's language server after updating the app if suggestions are stale.
+
+The schema checks the static file contract. Ibudo still checks shortcut syntax, conflicts, current action availability, and identifiers such as pane IDs. A schema-valid binding can be unavailable in the current app state.
+
+## Binding forms
+
+```jsonc
+{
+  "$schema": "file:///Applications/Ibudo.app/Contents/Resources/schemas/keymap.schema.json",
+  "keymap": [
+    {
+      "context": "Workspace",
+      "bindings": {
+        "cmd-p": "command_palette.open",
+        "cmd-1": ["workspace_tab.goto", { "index": 1 }],
+        "cmd-t": null,
+        "<leader> w c": "workspace_tab.create"
+      }
+    }
+  ]
+}
+```
+
+This is a small example, not a replacement for your existing map. Use an action string when no required payload is needed. For parameterized actions, start with `["", {}]` and request completion inside the first string, then inside the payload object. `null` disables the shortcut in that context.
+
+## Existing files
+
+To enable in-file discovery for an existing array-root file, wrap the entire existing array in an object with `$schema` and `keymap`, as above. Preserve all your groups, bindings, and comments. `$schema` is optional for Ibudo itself and is used only by your editor; Ibudo never fetches it. A `$schema` property inside a group or a top-of-file comment does not establish the document schema in the tested JSON language server.
+
+Both forms have the same binding semantics. For automatic suggestions, use the wrapper in an editor with JSONC and JSON Schema support.
+
+## Development and IbudoDebug
+
+The checked-in schema is `Ibudo/schemas/keymap.schema.json`. Generate it after changing action metadata:
+
+```sh
+just keymap-schema-generate
+just keymap-schema-check
+```
+
+`just generate`, and therefore the normal build recipes, reject a stale schema. The generator uses the action registry, remote-tool descriptors, and the routing exclusion policy. Do not edit the generated JSON manually. Payload types and required fields come from `ActionPayloadSchema`; semantic restrictions outside that metadata remain runtime checks.
+
+Run the Swift tests and real Neovim/jsonls checks with:
+
+```sh
+just keymap-schema-test
+```
+
+The editor check uses an isolated buffer and LSP configuration. It finds `vscode-json-language-server` on PATH or in Neovim's Mason installation. Set `IBUDO_JSON_LANGUAGE_SERVER` to override that executable. No npm dependency is added to the app.
+
+Both app targets include the schema. With the shared DerivedData path, IbudoDebug's schema is normally:
+
+```text
+~/Library/Developer/Xcode/DerivedData/ibudo-dev/Build/Products/Debug/IbudoDebug.app/Contents/Resources/schemas/keymap.schema.json
+```
+
+Fresh Debug keymaps reference that bundle automatically. Existing keymaps keep their original content. Use a fresh fixture to check template generation and automatic schema discovery. An `IBUDO_DEBUG_SETTINGS_ROOT` fixture places the keymap under `<root>/config/keymap.jsonc`. To validate a bundle and a generated keymap together:
+
+```sh
+nvim --headless -u NONE -i NONE -n -l scripts/verify-keymap-schema.lua \
+  "$HOME/Library/Developer/Xcode/DerivedData/ibudo-dev/Build/Products/Debug/IbudoDebug.app/Contents/Resources/schemas/keymap.schema.json" \
+  /absolute/path/to/debug-fixture/config/keymap.jsonc
+```

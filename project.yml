@@ -72,6 +72,7 @@ targetTemplates:
           - shell-integration
           - tool-integrations
           - remote-helpers
+          - schemas
       - path: Ibudo/Assets.xcassets
         buildPhase: resources
       - path: Ibudo/shell-integration
@@ -81,6 +82,9 @@ targetTemplates:
         type: folder
         buildPhase: resources
       - path: Ibudo/remote-helpers
+        type: folder
+        buildPhase: resources
+      - path: Ibudo/schemas
         type: folder
         buildPhase: resources
     info:
