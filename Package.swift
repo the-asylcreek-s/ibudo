@@ -8,6 +8,7 @@ let package = Package(
     .macOS(.v14)
   ],
   products: [
+    .executable(name: "ibudo-keymap-schema", targets: ["IbudoKeymapSchemaTool"]),
     .library(
       name: "IbudoCore",
       targets: ["IbudoCore"]),
@@ -44,6 +45,10 @@ let package = Package(
     .package(path: "vendor/libghostty-spm"),
   ],
   targets: [
+    .executableTarget(
+      name: "IbudoKeymapSchemaTool",
+      dependencies: ["IbudoCommands", "IbudoCore"],
+      path: "Tools/IbudoKeymapSchemaTool"),
     .target(
       name: "IbudoCore",
       path: "IbudoCore"),
