@@ -328,3 +328,33 @@ SQL row fetching still shares the persistence queue; this repair removes the
 observed multi-second decoding blockade, not every possible storage delay.
 Remote remains deferred. The memory optimization and this repair remain
 uncommitted pending user acceptance.
+
+## Sustained-output resync (2026-10-30)
+
+A viewer whose 128-event queue fills is no longer disconnected. The server stops
+queueing its output, keeps draining the PTY, and once the queue empties sends one
+canonical snapshot followed by later output in sequence order. Deferred status and
+exit events follow that snapshot. Viewers without an emulator (control/list and
+the tmux comparison) keep the old close-on-overflow behavior. The client resets
+its query filter on every snapshot so skipped partial escapes cannot swallow the
+snapshot's leading reset. Each lagging viewer connection logs one
+`viewer lagging, will resync` line.
+
+Evidence: `evidence/resync-2026-10-30/`.
+
+- `backpressure_test.go` failed on the old server with `viewer queue overflow` and
+  EOF; it passes (5/5 repeats) with the resync. Full Go race suite passes.
+- Bundled helper on a throwaway socket: 50,000-line burst with a 3 s reader stall
+  produced one resync snapshot then 174 ordered output events; still attached.
+- In-app after a graceful server restart: a ~38 MB burst (200,000 numbered lines)
+  logged one resync for that pane, no overflow or reconnect overlay, workspace tab
+  switching stayed responsive, output ended at L200000 and input still worked.
+- Server SIGKILL with the app open: every pane showed the "local server restarted"
+  overlay; the replacement server created no shells. Quit/reopen restored the
+  layout with fresh shells. A SIGTERM stop removed the socket; reopen started a new
+  server from the bundled helper.
+
+Not changed: the headless 2,000-line history limit. After any resync or reconnect
+the client keeps only the server's retained history. After the server restarts,
+live-terminal counts were below the pane count (9, then 7, of 10). Lazy attachment
+of unvisited panes is the likely cause but was not verified.

@@ -54,17 +54,67 @@ type viewer struct {
 	conn     net.Conn
 	out      chan event
 	overflow sync.Once
+	lagged   sync.Once
+
+	// A lagging viewer skips queued output and later receives one canonical
+	// snapshot, so a burst never disconnects it or blocks the PTY reader.
+	// Lock order: terminal.mu before viewer.mu.
+	mu       sync.Mutex
+	term     *terminal
+	stale    bool
+	deferred []event
 }
 
 func (v *viewer) send(e event) {
-	select {
-	case v.out <- e:
-	default:
-		v.overflow.Do(func() {
-			log.Printf("viewer queue overflow: backend=%s sequence=%d pending=%d", e.Backend, e.Sequence, len(v.out))
-			v.conn.Close()
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !v.stale {
+		select {
+		case v.out <- e:
+			return
+		default:
+		}
+		if v.term == nil || v.term.emu == nil {
+			v.overflow.Do(func() {
+				log.Printf("viewer queue overflow: backend=%s sequence=%d pending=%d", e.Backend, e.Sequence, len(v.out))
+				v.conn.Close()
+			})
+			return
+		}
+		v.stale = true
+		v.lagged.Do(func() {
+			log.Printf("viewer lagging, will resync: terminal=%s sequence=%d", e.TerminalID, e.Sequence)
 		})
 	}
+	// The resync snapshot supersedes skipped output; other events still matter.
+	if e.Type != "output" && e.Type != "snapshot" {
+		v.deferred = append(v.deferred, e)
+	}
+}
+
+// resync runs on the writer once the queue drains. While stale, send enqueues
+// nothing, so every later output event follows the snapshot's sequence.
+func (v *viewer) resync() ([]event, error) {
+	v.mu.Lock()
+	t := v.term
+	// Producers stop queueing once stale, so an empty queue here stays empty
+	// and every skipped output precedes the snapshot.
+	ready := v.stale && len(v.out) == 0
+	v.mu.Unlock()
+	if !ready {
+		return nil, nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	data, err := t.emu.snapshot()
+	if err != nil {
+		return nil, err
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	events := append([]event{t.event("snapshot", data)}, v.deferred...)
+	v.stale, v.deferred = false, nil
+	return events, nil
 }
 
 type terminal struct {
@@ -237,9 +287,17 @@ func (s *server) handle(conn net.Conn) {
 		for {
 			select {
 			case e := <-v.out:
-				conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-				if enc.Encode(e) != nil {
+				resynced, err := v.resync()
+				if err != nil {
+					log.Printf("viewer resync failed: %v", err)
 					return
+				}
+				events := append([]event{e}, resynced...)
+				for _, e := range events {
+					conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+					if enc.Encode(e) != nil {
+						return
+					}
 				}
 			case <-done:
 				return
@@ -356,6 +414,9 @@ func (s *server) handle(conn net.Conn) {
 					v.send(event{Type: "error", Message: err.Error()})
 				} else {
 					v.send(t.event("snapshot", data))
+					v.mu.Lock()
+					v.term = t
+					v.mu.Unlock()
 					t.viewers[v] = true
 				}
 			} else {

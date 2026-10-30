@@ -256,6 +256,8 @@ final class LocalServerTerminalSession {
       return
     }
     guard let encoded = event["data"] as? String, let data = Data(base64Encoded: encoded) else { return }
+    // A lagging viewer's resync snapshot follows skipped output; drop any partial escape it left behind.
+    if type == "snapshot" { queryFilter = LocalServerQueryFilter() }
     feed(queryFilter.receive(data))
     if type == "snapshot" {
       receivedSnapshot = true
