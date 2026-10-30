@@ -129,7 +129,7 @@ final class AppConfigurationOwner {
 
   func reportOpenFailure() {
     fail(
-      "Unable to open the source in an external editor. Copy its path and choose a text editor.",
+      "Unable to open the source. Choose an editor from the Open menu, or copy its path.",
       code: "settings_open_failed")
   }
 

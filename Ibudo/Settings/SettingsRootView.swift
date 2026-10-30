@@ -174,12 +174,27 @@ struct SettingsSourceFileView: View {
   private var url: URL {
     file == .config ? configuration.current.paths.configURL : configuration.current.paths.keymapURL
   }
+  // Known editors are listed explicitly; Launch Services also offers browsers and Notes for text.
+  private static let editorBundleIDs = [
+    "dev.zed.Zed", "com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92", "com.sublimetext.4",
+    "com.barebones.bbedit", "com.panic.Nova", "com.apple.dt.Xcode", "com.apple.TextEdit",
+  ]
+  private var installedEditors: [URL] {
+    Self.editorBundleIDs.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+  }
   var body: some View {
     Section {
       LabeledContent {
-        Button(file == .config ? "Open Config" : "Open Keymap") {
+        Menu(file == .config ? "Open Config" : "Open Keymap") {
+          ForEach(installedEditors, id: \.self) { app in
+            Button(FileManager.default.displayName(atPath: app.path)) { open(with: app) }
+          }
+          Divider()
+          Button("Choose Application…") { chooseApplication() }
+        } primaryAction: {
           if !NSWorkspace.shared.open(url) { configuration.reportOpenFailure() }
         }
+        .fixedSize()
       } label: {
         Text(url.path).font(.callout.monospaced()).textSelection(.enabled)
           .fixedSize(horizontal: false, vertical: true)
@@ -196,5 +211,24 @@ struct SettingsSourceFileView: View {
           : "Bindings take effect after restarting Ibudo. Create only if missing; existing files are never replaced."
       )
     }
+  }
+
+  private func open(with app: URL) {
+    Task {
+      do {
+        try await NSWorkspace.shared.open(
+          [url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+      } catch {
+        configuration.reportOpenFailure()
+      }
+    }
+  }
+
+  private func chooseApplication() {
+    let panel = NSOpenPanel()
+    panel.directoryURL = URL(fileURLWithPath: "/Applications")
+    panel.allowedContentTypes = [.application]
+    panel.prompt = "Open"
+    if panel.runModal() == .OK, let app = panel.url { open(with: app) }
   }
 }
