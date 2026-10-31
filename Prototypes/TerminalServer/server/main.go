@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -21,17 +22,17 @@ import (
 )
 
 type request struct {
-	ExpectedServerPID int               `json:"expectedServerPID,omitempty"`
-	Op                string            `json:"op"`
-	Backend           string            `json:"backend"`
-	TerminalID        string            `json:"terminalID"`
-	Data              []byte            `json:"data"`
-	Cols              int               `json:"cols"`
-	Rows              int               `json:"rows"`
-	CWD               string            `json:"cwd"`
-	Environment       map[string]string `json:"environment"`
-	Command           *launchCommand    `json:"command"`
-	Appearance        *appearance       `json:"appearance"`
+	Op          string            `json:"op"`
+	Backend     string            `json:"backend"`
+	TerminalID  string            `json:"terminalID"`
+	Data        []byte            `json:"data"`
+	Cols        int               `json:"cols"`
+	Rows        int               `json:"rows"`
+	CWD         string            `json:"cwd"`
+	Environment map[string]string `json:"environment"`
+	Command     *launchCommand    `json:"command"`
+	Appearance  *appearance       `json:"appearance"`
+	Recreate    bool              `json:"recreate,omitempty"`
 }
 type event struct {
 	ProtocolVersion int     `json:"protocolVersion,omitempty"`
@@ -141,6 +142,10 @@ type server struct {
 	terminals    map[string]*terminal
 	cancelledIDs map[string]bool
 	appearance   *appearance
+	// ledger holds every terminal ID created and not yet closed, persisted so a
+	// replacement server can report lost sessions instead of spawning new shells.
+	ledger map[string]bool
+	lost   map[string]bool
 }
 
 func (s *server) command(name string, args ...string) *exec.Cmd {
@@ -175,8 +180,25 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 	if s.cancelledIDs[id] {
 		return nil, fmt.Errorf("terminal closed before creation")
 	}
+	if s.lost[id] {
+		if !r.Recreate {
+			return nil, errLost
+		}
+		delete(s.lost, id)
+	}
 	t := &terminal{id: id, backend: backend, cols: cols, rows: rows, viewers: make(map[*viewer]bool)}
 	if backend == "ghostty" {
+		// Record before spawning: a shell the ledger misses would be silently
+		// recreated by the next server instead of being reported lost.
+		if err := s.remember(id); err != nil {
+			return nil, err
+		}
+		created := false
+		defer func() {
+			if !created {
+				s.forget(id)
+			}
+		}()
 		var err error
 		t.cmd, err = s.launch(r)
 		if err != nil {
@@ -209,6 +231,7 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 			t.cmd.Wait()
 			return nil, err
 		}
+		created = true
 		go t.read()
 	} else if backend == "tmux" {
 		if s.tmux == "" {
@@ -329,10 +352,6 @@ func (s *server) handle(conn net.Conn) {
 			v.send(event{Type: "error", Message: err.Error()})
 			continue
 		}
-		if r.ExpectedServerPID != 0 && r.ExpectedServerPID != os.Getpid() {
-			v.send(event{Type: "server-replaced"})
-			continue
-		}
 		if r.Op == "list" {
 			result := event{Type: "list", ServerPID: os.Getpid(), Terminals: []event{}}
 			s.mu.Lock()
@@ -360,6 +379,7 @@ func (s *server) handle(conn net.Conn) {
 				}
 				s.cancelledIDs[r.TerminalID] = true
 			}
+			s.forget(r.TerminalID)
 			s.mu.Unlock()
 			if target == nil {
 				v.send(event{Type: "missing", TerminalID: r.TerminalID})
@@ -383,6 +403,10 @@ func (s *server) handle(conn net.Conn) {
 			cols, rows := dimensions(r.Cols, r.Rows)
 			var err error
 			t, err = s.get(r, cols, rows)
+			if errors.Is(err, errLost) {
+				v.send(event{Type: "lost", TerminalID: r.TerminalID})
+				continue
+			}
 			if err != nil {
 				v.send(event{Type: "error", Message: err.Error()})
 				continue
@@ -471,6 +495,11 @@ func (s *server) handle(conn net.Conn) {
 				v.send(event{Type: "error", Message: err.Error()})
 			}
 			continue
+		}
+		if r.Op == "terminate" {
+			s.mu.Lock()
+			s.forget(t.id)
+			s.mu.Unlock()
 		}
 		t.mu.Lock()
 		switch r.Op {
@@ -565,6 +594,9 @@ func main() {
 	}
 	tmux, _ := exec.LookPath("tmux")
 	s := &server{dir: *dir, tmux: tmux, terminals: make(map[string]*terminal), appearance: appearance}
+	if err := s.loadLedger(); err != nil {
+		log.Fatal(err)
+	}
 	listener, err := net.Listen("unix", *socket)
 	if err != nil {
 		log.Fatal(err)

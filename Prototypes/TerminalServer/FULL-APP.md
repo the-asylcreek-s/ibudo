@@ -152,15 +152,15 @@ and theme-following cursor. Server-restart process continuity is still not claim
 
 - This proves the local server works inside Ibudo's existing app structure.
   Remote transport and managed SSH integration remain outside this slice.
-- The server must remain alive for process continuity. Server restart recovery,
-  durable PTY history and orphan reconciliation are not implemented.
+- The server must remain alive for process continuity. Durable PTY history and
+  orphan reconciliation are not implemented. A replacement server reports
+  earlier terminals as lost instead of respawning them (see "Durable terminal
+  identity" below).
 - The lab does not install Ibudo's nvim/tmux helper integrations into the user's
   configuration. The terminal's own shell integration and local-control endpoint
   are present; remote/tool-provider behavior is not claimed by these checks.
 - The helper now ships inside the isolated development app. Release artifact
-  publication, notarization and persistent server-instance reconciliation remain
-  separate work. The runtime replacement guard uses a process ID, not a durable
-  server identity across viewer launches or PID reuse.
+  publication and notarization remain separate work.
 
 ## Bundled startup and themed loading screen — 2026-10-28
 
@@ -383,3 +383,36 @@ client's own Ghostty surface keeps. Passing a user-configured
   L01010 and ended at `HIST_DONE`. The output was visible about 3–5 s after
   launch, and no unresponsiveness was observed. The replay time was not measured
   separately. Evidence: `evidence/scrollback-2026-10-30/`.
+
+## Durable terminal identity (2026-10-30)
+
+Before this change, attaching an unknown terminal ID created a shell. After the
+server died, restored panes silently got fresh shells, and the only guard was the
+server's PID (`expectedServerPID` / `server-replaced`). That guard has been
+removed.
+
+- The server records each terminal ID in `<state-dir>/terminals.json` before
+  spawning it (atomic temp-file plus rename). If the write fails, the attach
+  fails and nothing spawns. Terminating an ID removes it.
+- At startup, every recorded ID is treated as lost. Attaching a lost ID returns
+  `lost` and spawns nothing. Only `recreate: true` starts a fresh shell under the
+  same ID. See `server/PROTOCOL.md`.
+- The client shows a full-pane, themed overlay (`LocalServerPaneStatusView`,
+  passed in from the app as a view factory) with a "Start New Shell" button.
+  The button focuses that pane's terminal, because the overlay swallows the click
+  that would normally focus it.
+- This matches tmux semantics: the processes die with the server. Recreating is
+  explicit, as with tmux-resurrect.
+- Verified: Go race suite; `verify-startup.py` (6/6, including
+  `replacement_reports_lost_without_spawning`). In the app:
+  - A normal quit and relaunch kept the same server and shell PIDs.
+  - Killing the server with SIGKILL (app open or quit) spawned 0 shells, and the
+    panes showed the overlay.
+  - "Start New Shell" recreated the shell, and typing reached it without a click
+    (text-selected, button-only and sibling-pane cases).
+  - Evidence: `evidence/identity-2026-10-30/`.
+- Known gaps:
+  - Reconciliation is lazy, per pane on first attach. There is no startup sweep.
+  - Terminals that exit on their own stay in the ledger. After a later server
+    death, such a pane shows "lost" instead of its exit status. It never
+    respawns. This belongs with tombstone cleanup.

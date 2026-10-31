@@ -9,6 +9,8 @@ final class LocalServerTerminalSession {
   let environment: [String: String]
   weak var controller: TerminalController?
   var onConnectionStatus: ((String?) -> Void)?
+  /// This terminal's process ended with a previous server. Nothing respawns until `startNewShell`.
+  var onSessionLost: (() -> Void)?
   var onExit: ((Int32) -> Void)?
   private(set) var busy = true
   private(set) var hasStarted = false
@@ -22,7 +24,8 @@ final class LocalServerTerminalSession {
   private var retryCount = 0
   private var connectionTask: Task<Void, Never>?
   private var startupToken: UUID?
-  private var serverPID: Int?
+  private var lost = false
+  private var recreate = false
   private var statusTask: Task<Void, Never>?
   private var retryTask: Task<Void, Never>?
   private var queryFilter = LocalServerQueryFilter()
@@ -87,8 +90,7 @@ final class LocalServerTerminalSession {
 
   func terminate() {
     terminating = true
-    var request: [String: Any] = ["op": "terminate", "terminalID": terminalID]
-    if let serverPID { request["expectedServerPID"] = serverPID }
+    let request: [String: Any] = ["op": "terminate", "terminalID": terminalID]
     if let connection {
       // Keep termination behind an in-flight first attach on the same ordered stream.
       connection.send(request)
@@ -100,6 +102,14 @@ final class LocalServerTerminalSession {
       control.send(request)
       control.stop()
     }
+  }
+
+  func startNewShell() {
+    guard lost else { return }
+    lost = false
+    recreate = true
+    onConnectionStatus?(nil)
+    connectWhenReady()
   }
 
   func reloadConfiguration() {
@@ -115,7 +125,7 @@ final class LocalServerTerminalSession {
   }
 
   private func connectWhenReady() {
-    guard !retired, !terminating, surfaceAttached, connection == nil,
+    guard !retired, !terminating, !lost, surfaceAttached, connection == nil,
       connectionTask == nil, retryTask == nil,
       let requestedGrid, requestedGrid == acknowledgedGrid,
       requestedGrid.columns > 0, requestedGrid.rows > 0
@@ -185,7 +195,7 @@ final class LocalServerTerminalSession {
         let data = try? JSONEncoder().encode(command),
         let object = try? JSONSerialization.jsonObject(with: data)
       { request["command"] = object }
-      if let serverPID { request["expectedServerPID"] = serverPID }
+      if recreate { request["recreate"] = true }
       if let cwd { request["cwd"] = cwd }
       if let appearance = appearanceObject() { request["appearance"] = appearance }
       client.send(request)
@@ -226,7 +236,7 @@ final class LocalServerTerminalSession {
     retryTask = nil
     connection?.stop()
     connection = nil
-    busy = !terminating
+    busy = !terminating && !lost
     receivedSnapshot = false
   }
 
@@ -234,14 +244,13 @@ final class LocalServerTerminalSession {
     guard let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
       let type = event["type"] as? String
     else { return }
-    if type == "server-replaced" {
-      terminating = true
+    if type == "lost" {
       disconnect()
+      lost = true
       busy = false
-      onConnectionStatus?("The local server restarted. This terminal's process has ended. Close this pane and open a new terminal.")
+      onSessionLost?()
       return
     }
-    if let pid = event["serverPID"] as? Int { serverPID = pid }
     if (event["pid"] as? Int ?? 0) > 0 { hasStarted = true }
     busy = event["busy"] as? Bool ?? busy
     if type == "exited" {
@@ -261,6 +270,7 @@ final class LocalServerTerminalSession {
     feed(queryFilter.receive(data))
     if type == "snapshot" {
       receivedSnapshot = true
+      recreate = false
       retryCount = 0
       onConnectionStatus?(nil)
     }

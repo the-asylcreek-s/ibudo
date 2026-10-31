@@ -251,8 +251,10 @@ struct IbudoApp: App {
           }
           #if IBUDO_SERVER_LAB
             return GhosttyTerminalRuntimeAdapter(
-              localServerSocketPath: DebugSettingsEnvironment.root()!
-                .appendingPathComponent("server/server.sock").path)
+              localServer: (
+                DebugSettingsEnvironment.root()!.appendingPathComponent("server/server.sock").path,
+                LocalServerPaneStatusView.hostingView
+              ))
           #else
             return GhosttyTerminalRuntimeAdapter()
           #endif

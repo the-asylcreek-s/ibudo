@@ -38,16 +38,19 @@ with tempfile.TemporaryDirectory(prefix='start-', dir=root) as temp:
         assert ensure().returncode == 0
         assert request({'op':'hello'})['serverPID'] == pid
         checks['reuse_same_server'] = True
-        response = request({'op':'attach', 'expectedServerPID':-1, 'terminalID':'lost', 'backend':'ghostty'})
-        assert response['type'] == 'server-replaced'
-        assert request({'op':'list'}).get('terminals', []) == []
-        checks['replacement_does_not_spawn_shell'] = True
+        shell = request({'op':'attach', 'terminalID':'kept', 'backend':'ghostty', 'cols':80, 'rows':24})['pid']
         os.kill(pid, signal.SIGKILL)
         pid = None
         time.sleep(.2)
+        try: os.kill(shell, signal.SIGKILL)
+        except ProcessLookupError: pass
         assert ensure().returncode == 0
         pid = request({'op':'hello'})['serverPID']
         checks['stale_socket_recovered'] = True
+        response = request({'op':'attach', 'terminalID':'kept', 'backend':'ghostty', 'cols':80, 'rows':24})
+        assert response['type'] == 'lost', response
+        assert request({'op':'list'}).get('terminals', []) == []
+        checks['replacement_reports_lost_without_spawning'] = True
         os.kill(pid, signal.SIGTERM)
         pid = None
         for _ in range(50):

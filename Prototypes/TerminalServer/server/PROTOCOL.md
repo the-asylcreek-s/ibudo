@@ -10,6 +10,11 @@ detaches the viewer; it does not terminate the shell.
   apply only on creation. Appearance defaults refresh before each attachment
   snapshot, preserving application cursor overrides. Supplying environment launches interactive `/bin/zsh`
   with that complete environment, preserving shell-integration variables.
+  The server records created IDs in `terminals.json` in its state directory
+  until they are terminated. A replacement server treats every recorded ID as
+  lost: attaching one returns `lost` (with `terminalID`) and spawns nothing,
+  unless the request sets `recreate: true`, which starts a fresh shell under
+  that ID. Terminating a lost ID forgets it.
 - `input`: base64 `data`, delivered to the attached PTY.
 - `resize`: `cols`, `rows`, scoped to the attached terminal.
 - `snapshot`: canonical screen, scrollback, modes, cwd, title and current cursor shape/blink reconstruction.

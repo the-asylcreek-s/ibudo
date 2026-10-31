@@ -43,20 +43,26 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   internal let configRenderer = TerminalConfigSandwichRenderer()
 
   internal var localServerSocketPath: String?
+  internal var makeLocalServerStatusView: LocalServerStatusViewFactory?
 
   internal var handles: [PaneContentID: GhosttyTerminalHandle] = [:]
   internal var retiredHosts: [PaneContentID: NSView] = [:]
   internal var failedHosts: [PaneContentID: NSView] = [:]
 
+  /// Builds the app-themed view covering a pane while its server terminal is unavailable.
+  public typealias LocalServerStatusViewFactory =
+    @MainActor (_ message: String, _ actionTitle: String?, _ action: (() -> Void)?) -> NSView
+
   public init(
-    localServerSocketPath: String? = nil,
+    localServer: (socketPath: String, makeStatusView: LocalServerStatusViewFactory)? = nil,
     shellIntegrationResourcesURL: URL? = Bundle.main.resourceURL,
     shellIntegrationProcessEnvironment: [String: String] = ProcessInfo.processInfo.environment,
     shellIntegrationFileExists: @escaping (String) -> Bool = {
       FileManager.default.fileExists(atPath: $0)
     }
   ) {
-    self.localServerSocketPath = localServerSocketPath
+    localServerSocketPath = localServer?.socketPath
+    makeLocalServerStatusView = localServer?.makeStatusView
     surfaceReadinessPolicy = .production
     closeConfirmationPredicate = Self.ghosttyNeedsCloseConfirmation
     self.shellIntegrationResourcesURL = shellIntegrationResourcesURL
@@ -189,8 +195,18 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     handle.delegate = delegate
     terminalView.delegate = delegate
     handle.localServerSession = localServerSession
-    localServerSession?.onConnectionStatus = { [weak terminalView] message in
-      terminalView?.showConnectionStatus(message)
+    if let localServerSession, let makeStatusView = makeLocalServerStatusView {
+      localServerSession.onConnectionStatus = { [weak terminalView] message in
+        terminalView?.showConnectionStatus(message.map { makeStatusView($0, nil, nil) })
+      }
+      localServerSession.onSessionLost = { [weak terminalView, weak localServerSession] in
+        terminalView?.showConnectionStatus(
+          makeStatusView("This terminal's session ended when the local server stopped.", "Start New Shell") {
+            // The overlay swallows the click that would normally focus this pane.
+            terminalView?.window?.makeFirstResponder(terminalView)
+            localServerSession?.startNewShell()
+          })
+      }
     }
     localServerSession?.controller = viewState.controller
     localServerSession?.onExit = { [weak self, weak handle] code in

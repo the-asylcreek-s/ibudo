@@ -5,7 +5,7 @@ import IbudoCore
 
 @MainActor
 final class IbudoGhosttyTerminalView: TerminalView {
-  private var connectionStatusLabel: NSTextField?
+  private var connectionStatusView: NSView?
   private let paneContentID: PaneContentID
   private weak var adapter: GhosttyTerminalRuntimeAdapter?
 
@@ -24,28 +24,18 @@ final class IbudoGhosttyTerminalView: TerminalView {
     fatalError("init(coder:) has not been implemented")
   }
 
-  func showConnectionStatus(_ message: String?) {
-    guard let message else {
-      connectionStatusLabel?.removeFromSuperview()
-      connectionStatusLabel = nil
-      return
-    }
-    if connectionStatusLabel == nil {
-      let label = NSTextField(wrappingLabelWithString: message)
-      label.translatesAutoresizingMaskIntoConstraints = false
-      label.textColor = .labelColor
-      label.backgroundColor = .windowBackgroundColor
-      label.drawsBackground = true
-      label.setAccessibilityIdentifier("ibudo-local-server-status")
-      addSubview(label)
-      NSLayoutConstraint.activate([
-        label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-        label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
-        label.topAnchor.constraint(equalTo: topAnchor, constant: 12),
-      ])
-      connectionStatusLabel = label
-    }
-    connectionStatusLabel?.stringValue = message
+  func showConnectionStatus(_ statusView: NSView?) {
+    connectionStatusView?.removeFromSuperview()
+    connectionStatusView = statusView
+    guard let statusView else { return }
+    statusView.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(statusView)
+    NSLayoutConstraint.activate([
+      statusView.leadingAnchor.constraint(equalTo: leadingAnchor),
+      statusView.trailingAnchor.constraint(equalTo: trailingAnchor),
+      statusView.topAnchor.constraint(equalTo: topAnchor),
+      statusView.bottomAnchor.constraint(equalTo: bottomAnchor),
+    ])
   }
 
   override func keyDown(with event: NSEvent) {
