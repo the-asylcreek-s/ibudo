@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"net"
 	"os"
@@ -67,6 +68,16 @@ func (c *wireClient) until(t *testing.T, match func(event) bool) event {
 		}
 	}
 }
+
+// output waits for text in the accumulated output; a PTY read can split it across events.
+func (c *wireClient) output(t *testing.T, text string) event {
+	t.Helper()
+	var seen []byte
+	return c.until(t, func(e event) bool {
+		seen = append(seen, e.Data...)
+		return bytes.Contains(seen, []byte(text))
+	})
+}
 func (c *wireClient) kind(t *testing.T, kind string) event {
 	return c.until(t, func(e event) bool { return e.Type == kind })
 }
@@ -85,9 +96,9 @@ func TestIndependentPTYReconnectAndTermination(t *testing.T) {
 		t.Fatalf("incorrect identities: %+v %+v", a, b)
 	}
 	first.send(t, request{Op: "input", Data: []byte("printf '\\nONE:%s\\n' \"$PWD\"\r")})
-	first.until(t, func(e event) bool { return strings.Contains(string(e.Data), "ONE:"+oneDir) })
+	first.output(t, "ONE:"+oneDir)
 	second.send(t, request{Op: "input", Data: []byte("printf '\\nTWO:%s\\n' \"$PWD\"\r")})
-	second.until(t, func(e event) bool { return strings.Contains(string(e.Data), "TWO:"+twoDir) })
+	second.output(t, "TWO:"+twoDir)
 	first.send(t, request{Op: "resize", Cols: 91, Rows: 31})
 	first.until(t, func(e event) bool { return e.Type == "status" && e.Cols == 91 })
 	first.conn.Close()
@@ -117,7 +128,7 @@ func TestIndependentPTYReconnectAndTermination(t *testing.T) {
 		t.Fatalf("missing exit evidence: %+v", exited)
 	}
 	second.send(t, request{Op: "input", Data: []byte("printf '\\nSIBLING_ALIVE\\n'\r")})
-	alive := second.until(t, func(e event) bool { return strings.Contains(string(e.Data), "\r\nSIBLING_ALIVE\r\n") })
+	alive := second.output(t, "\r\nSIBLING_ALIVE\r\n")
 	if alive.PID != b.PID || alive.Cols != 100 || alive.Rows != 30 {
 		t.Fatalf("sibling changed: %+v", alive)
 	}

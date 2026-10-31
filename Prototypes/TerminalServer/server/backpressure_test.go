@@ -42,7 +42,7 @@ func TestSlowViewerResynchronizesInsteadOfDisconnecting(t *testing.T) {
 		t.Fatal("burst never overflowed the viewer queue; the reproduction is too small")
 	}
 	c.send(t, request{Op: "input", Data: []byte("printf '%s\\n' STILL_ATTACHED\r")})
-	c.until(t, func(e event) bool { return strings.Contains(string(e.Data), "STILL_ATTACHED\r\n") })
+	c.output(t, "STILL_ATTACHED\r\n")
 }
 
 func TestResyncWaitsForQueuedOutput(t *testing.T) {

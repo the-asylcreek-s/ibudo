@@ -41,7 +41,7 @@ func TestCommandEnvironmentAndReconnect(t *testing.T) {
 				t.Fatalf("reattach changed process: %+v", restored)
 			}
 			next.send(t, request{Op: "input", Data: []byte("continued\r")})
-			next.until(t, func(e event) bool { return strings.Contains(string(e.Data), "AFTER:original:continued") })
+			next.output(t, "AFTER:original:continued")
 		})
 	}
 }
@@ -89,5 +89,5 @@ func TestShellCommandLoadsLoginStartup(t *testing.T) {
 	c.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "login", Command: &launchCommand{Kind: "shell", Value: "/bin/zsh"}, Environment: map[string]string{"HOME": home, "ZDOTDIR": home, "PATH": "/usr/bin:/bin", "TERM": "xterm-256color"}})
 	c.kind(t, "snapshot")
 	c.send(t, request{Op: "input", Data: []byte("printf '\\nSTARTUP:%s\\n' \"$LOGIN_STARTUP\"\r")})
-	c.until(t, func(e event) bool { return strings.Contains(string(e.Data), "STARTUP:loaded") })
+	c.output(t, "STARTUP:loaded")
 }
