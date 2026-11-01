@@ -56,6 +56,30 @@ final class LocalServerTerminalSession {
     self.terminalID = terminalID
     self.cwd = cwd
     self.environment = environment
+    probeStatus()
+  }
+
+  /// A pane restored without being shown never attaches, but closing it must still confirm a running job.
+  private func probeStatus() {
+    // An unreachable server has no shell to protect, so never spawn one here.
+    guard let probe = try? LocalServerConnection(path: socketPath) else { return }
+    let terminalID = terminalID
+    probe.start(receive: { [weak self] line in
+      probe.stop()
+      guard let reply = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+        let status = (reply["terminals"] as? [[String: Any]])?
+          .first(where: { $0["terminalID"] as? String == terminalID }),
+        (status["pid"] as? Int ?? 0) > 0, status["exited"] as? Bool != true
+      else { return }
+      let busy = status["busy"] as? Bool ?? true
+      Task { @MainActor [weak self] in
+        // Events from an attach that won the race are authoritative.
+        guard let self, !hasStarted, !terminating, !lost else { return }
+        hasStarted = true
+        self.busy = busy
+      }
+    }, ended: {})
+    probe.send(["op": "list"])
   }
 
   func attachSurface() {

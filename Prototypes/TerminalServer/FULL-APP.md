@@ -430,3 +430,11 @@ removed.
   single-pane tab, so it has no sibling to orphan. No orphan path was found.
 - Known gap: a pane closed while the server is unreachable keeps its ledger
   entry. That entry is only an ID and never respawns.
+- Close confirmation for unshown panes: a pane not shown since relaunch never
+  attaches, so it never learned its shell was running, and closing it skipped
+  the busy prompt and killed the job. Each session now asks the server for its
+  status once at creation, without starting the server. Verified in the app
+  after relaunch: a busy unshown tab returned `confirmation_required`, and an
+  idle one closed without a prompt. The probe's busy value is not refreshed
+  until the pane is shown, so a job that ends while the pane stays hidden
+  still prompts, matching how a detached pane is already treated.
