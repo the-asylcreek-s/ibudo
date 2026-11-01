@@ -21,6 +21,8 @@ public struct TerminalResolvedHostConfiguration: Codable, Sendable {
     public var environment: [String: String]
     public var cursorColor: String?
     public var cursorText: String?
+    /// Ghostty's `scrollback-limit`, in bytes.
+    public var scrollbackLimit: UInt
 }
 
 extension TerminalController {

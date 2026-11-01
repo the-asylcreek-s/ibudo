@@ -213,7 +213,8 @@ final class LocalServerTerminalSession {
       var request: [String: Any] = [
         "op": "attach", "backend": "ghostty", "terminalID": terminalID,
         "cols": requestedGrid.columns, "rows": requestedGrid.rows,
-        "environment": environment.merging(hostConfiguration.environment) { _, configured in configured }
+        "environment": environment.merging(hostConfiguration.environment) { _, configured in configured },
+        "scrollbackLimit": hostConfiguration.scrollbackLimit
       ]
       if let command = hostConfiguration.command,
         let data = try? JSONEncoder().encode(command),

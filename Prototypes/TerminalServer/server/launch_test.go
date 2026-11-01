@@ -91,3 +91,29 @@ func TestShellCommandLoadsLoginStartup(t *testing.T) {
 	c.send(t, request{Op: "input", Data: []byte("printf '\\nSTARTUP:%s\\n' \"$LOGIN_STARTUP\"\r")})
 	c.output(t, "STARTUP:loaded")
 }
+
+func TestScrollbackLimitAppliesOnCreation(t *testing.T) {
+	s := testServer(t)
+	command := &launchCommand{Kind: "direct", Arguments: []string{"/bin/sh", "-c", "seq -f L%05g 1 200; printf DONE; read answer"}}
+	snapshot := func(id string, limit *uint64) string {
+		c := connectTest(t, s)
+		c.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: id, Cols: 80, Rows: 24, Command: command, Environment: map[string]string{"PATH": "/usr/bin:/bin"}, ScrollbackLimit: limit})
+		data := string(c.kind(t, "snapshot").Data)
+		if !strings.Contains(data, "DONE") {
+			c.output(t, "DONE")
+			c.send(t, request{Op: "snapshot"})
+			data = string(c.kind(t, "snapshot").Data)
+		}
+		c.conn.Close()
+		return data
+	}
+	none := uint64(0)
+	if limited := snapshot("limited", &none); strings.Contains(limited, "L00001") || !strings.Contains(limited, "L00200") {
+		t.Fatalf("scrollbackLimit 0 kept history: %q", limited)
+	}
+	snapshot("default", nil)
+	// An existing terminal keeps the limit it was created with.
+	if kept := snapshot("default", &none); !strings.Contains(kept, "L00001") {
+		t.Fatalf("default limit lost history: %q", kept)
+	}
+}

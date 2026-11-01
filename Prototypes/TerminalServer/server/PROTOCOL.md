@@ -7,7 +7,9 @@ detaches the viewer; it does not terminate the shell.
 - `attach`: `backend: "ghostty"`, stable `terminalID`, `cols`, `rows`, optional
   `cwd`, `environment` string dictionary, and `appearance`. A new ID creates a
   PTY; an existing ID reattaches the same PTY. Startup cwd/environment
-  apply only on creation. Appearance defaults refresh before each attachment
+  apply only on creation, as does optional `scrollbackLimit`: Ghostty's
+  `scrollback-limit` in bytes for the headless emulator, defaulting to Ghostty's
+  10,000,000. Appearance defaults refresh before each attachment
   snapshot, preserving application cursor overrides. Supplying environment launches interactive `/bin/zsh`
   with that complete environment, preserving shell-integration variables.
   The server records created IDs in `terminals.json` in its state directory

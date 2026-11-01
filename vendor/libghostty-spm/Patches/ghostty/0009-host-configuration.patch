@@ -31,7 +31,7 @@ new file mode 100644
 index 00000000..deb2bfad
 --- /dev/null
 +++ b/src/config/HostConfiguration.zig
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,51 @@
 +const std = @import("std");
 +const Config = @import("Config.zig");
 +
@@ -68,6 +68,8 @@ index 00000000..deb2bfad
 +    try writeColor(stream, self.config.@"cursor-color");
 +    try stream.objectField("cursorText");
 +    try writeColor(stream, self.config.@"cursor-text");
++    try stream.objectField("scrollbackLimit");
++    try stream.write(self.config.@"scrollback-limit");
 +    try stream.endObject();
 +}
 +

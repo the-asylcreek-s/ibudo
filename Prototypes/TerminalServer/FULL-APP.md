@@ -366,8 +366,8 @@ this "lines", but libghostty treats it as bytes (`Screen.zig`, `PageList.zig`),
 so history was clamped to its minimum: about 1,100–2,000 lines. The "2,000-line
 snapshot limit" noted earlier was this byte limit. The server now uses
 10,000,000 bytes, Ghostty's default `scrollback-limit`. That is the same limit the
-client's own Ghostty surface keeps. Passing a user-configured
-`scrollback-limit` to the server is deferred.
+client's own Ghostty surface keeps. The user's `scrollback-limit` now reaches
+the server; see the next section.
 
 - At 80 columns, 10 MB holds about 9,000 lines. A worst-case full-history
   snapshot is about 0.9 MB and is built in about 10 ms. A full terminal uses
@@ -383,6 +383,32 @@ client's own Ghostty surface keeps. Passing a user-configured
   L01010 and ended at `HIST_DONE`. The output was visible about 3–5 s after
   launch, and no unresponsiveness was observed. The replay time was not measured
   separately. Evidence: `evidence/scrollback-2026-10-30/`.
+
+## Configured scrollback limit (2026-11-01)
+
+`attach` carries `scrollbackLimit`, Ghostty's finalized `scrollback-limit`,
+exported through `ghostty_config_host_configuration`. `ghostty_config_get`
+cannot read `usize` values. The server passes it unchanged as `max_scrollback`.
+Omitting it keeps 10,000,000.
+
+- Units: bytes, default 10 MB (`Config.zig`). Ghostty's own `Termio` passes
+  the value straight to `max_scrollback`. Retention is page-granular: at 80
+  columns every value up to about 1 MB keeps the same minimum of about 790
+  lines.
+- Creation only, like Ghostty ("only affect new terminal surfaces"). The C API
+  has no setter for a running terminal, and a reattach ignores the field.
+- Renderer: the native surface applies the same config limit to the replayed
+  snapshot, so visible history is the smaller of the server's creation limit
+  and the surface's current limit. After a config change and relaunch, an
+  older terminal keeps its server limit while its new surface uses the new one.
+- `TestScrollbackLimitAppliesOnCreation` covers `0`, the default, and a
+  reattach that cannot change the limit.
+- Lab check at 253 columns, `seq` of 5,000 lines: a tab created with
+  `scrollback-limit = 100000` kept L04808–L05000 on the server, and a tab
+  created before the change kept L02218–L05000. With the default config
+  restored and the app relaunched, the native views scrolled to the same
+  oldest lines. With the renderer at 100 KB, the older tab showed only from
+  L04808. Evidence: `evidence/scrollback-limit-2026-11-01/`.
 
 ## Durable terminal identity (2026-10-30)
 

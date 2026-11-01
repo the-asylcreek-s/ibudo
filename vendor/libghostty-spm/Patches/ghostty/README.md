@@ -27,13 +27,15 @@ modifications inside ad-hoc build script edits.
 Call after `ghostty_config_finalize`; release the returned bytes with
 `ghostty_string_free`. Allocation failure returns an empty string.
 
-The JSON contains `command`, `environment`, `cursorColor`, and `cursorText`.
+The JSON contains `command`, `environment`, `cursorColor`, `cursorText`, and
+`scrollbackLimit`.
 `command` is null, `{"kind":"shell","value":"..."}`, or
 `{"kind":"direct","arguments":["..."]}`. Arguments come directly from
 Ghostty's parsed command, including empty arguments from repeated literal
 spaces. `environment` is the finalized configured environment map, not the
 process environment. Each cursor field is null, `"#rrggbb"`,
-`"cell-foreground"`, or `"cell-background"`.
+`"cell-foreground"`, or `"cell-background"`. `scrollbackLimit` is Ghostty's
+`scrollback-limit` in bytes.
 
 The isolated terminal prototype builds Ghostty 1.3.1 at
 `332b2aefc6e72d363aa93ab6ecfc86eeeeb5ed28` with Zig 0.15.2 through

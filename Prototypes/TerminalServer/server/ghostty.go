@@ -14,10 +14,10 @@ static bool query_size(GhosttyTerminal t, void *ctx, GhosttySizeReportSize *size
     return ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_COLS, &size->columns) == GHOSTTY_SUCCESS &&
            ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_ROWS, &size->rows) == GHOSTTY_SUCCESS;
 }
-static GhosttyTerminal new_terminal(int cols, int rows, int fd) {
+static GhosttyTerminal new_terminal(int cols, int rows, int fd, size_t max_scrollback) {
     GhosttyTerminal t = NULL;
-    // max_scrollback is bytes, despite the header's "lines"; match Ghostty's default scrollback-limit.
-    if (ghostty_terminal_new(NULL, &t, (GhosttyTerminalOptions){cols, rows, 10000000}) != GHOSTTY_SUCCESS) return NULL;
+    // max_scrollback is bytes, despite the header's "lines", like Ghostty's scrollback-limit.
+    if (ghostty_terminal_new(NULL, &t, (GhosttyTerminalOptions){cols, rows, max_scrollback}) != GHOSTTY_SUCCESS) return NULL;
     ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_USERDATA, (void *)(intptr_t)fd);
     ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_WRITE_PTY, reply);
     ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SIZE, query_size);
@@ -77,8 +77,14 @@ import (
 
 type emulator struct{ terminal C.GhosttyTerminal }
 
+// defaultScrollbackLimit is Ghostty's default scrollback-limit, in bytes.
+const defaultScrollbackLimit = 10_000_000
+
 func newEmulator(cols, rows, fd int) (*emulator, error) {
-	t := C.new_terminal(C.int(cols), C.int(rows), C.int(fd))
+	return newEmulatorWithScrollback(cols, rows, fd, defaultScrollbackLimit)
+}
+func newEmulatorWithScrollback(cols, rows, fd int, scrollbackLimit uint64) (*emulator, error) {
+	t := C.new_terminal(C.int(cols), C.int(rows), C.int(fd), C.size_t(scrollbackLimit))
 	if t == nil {
 		return nil, fmt.Errorf("Ghostty allocation failed")
 	}

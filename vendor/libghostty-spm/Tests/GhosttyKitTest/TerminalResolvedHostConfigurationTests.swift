@@ -43,6 +43,7 @@ struct TerminalResolvedHostConfigurationTests {
         env = IBUDO_REMOVED=discard
         cursor-color = #12abef
         cursor-text = cell-background
+        scrollback-limit = 123456
         """.write(to: imported, atomically: true, encoding: .utf8)
         let controller = TerminalController(
             configSource: .generatedSandwich(
@@ -57,6 +58,7 @@ struct TerminalResolvedHostConfigurationTests {
         #expect(config.environment["IBUDO_REMOVED"] == nil)
         #expect(config.cursorColor == "#12abef")
         #expect(config.cursorText == "cell-background")
+        #expect(config.scrollbackLimit == 123_456)
         #expect(controller.resolvedAppearance?.colors["cursor-color"] == "#12abef")
 
         #expect(controller.updateConfigSource(.generated("""
@@ -73,6 +75,7 @@ struct TerminalResolvedHostConfigurationTests {
         #expect(reloaded.environment == ["LAST": "literal 'quote' $dollar=equals"])
         #expect(reloaded.cursorColor == "cell-foreground")
         #expect(reloaded.cursorText == "#abcdef")
+        #expect(reloaded.scrollbackLimit == 10_000_000)
         #expect(controller.resolvedAppearance?.colors["cursor-color"] == "cell-foreground")
     }
 }

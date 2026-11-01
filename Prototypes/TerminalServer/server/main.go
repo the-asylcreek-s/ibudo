@@ -32,7 +32,9 @@ type request struct {
 	Environment map[string]string `json:"environment"`
 	Command     *launchCommand    `json:"command"`
 	Appearance  *appearance       `json:"appearance"`
-	Recreate    bool              `json:"recreate,omitempty"`
+	// ScrollbackLimit is Ghostty's scrollback-limit in bytes, applied on creation.
+	ScrollbackLimit *uint64 `json:"scrollbackLimit"`
+	Recreate        bool    `json:"recreate,omitempty"`
 }
 type event struct {
 	ProtocolVersion int     `json:"protocolVersion,omitempty"`
@@ -239,7 +241,11 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 			return nil, err
 		}
 		t.pid = t.cmd.Process.Pid
-		t.emu, err = newEmulator(cols, rows, int(t.master.Fd()))
+		scrollbackLimit := uint64(defaultScrollbackLimit)
+		if r.ScrollbackLimit != nil {
+			scrollbackLimit = *r.ScrollbackLimit
+		}
+		t.emu, err = newEmulatorWithScrollback(cols, rows, int(t.master.Fd()), scrollbackLimit)
 		if err == nil {
 			err = t.emu.applyAppearance(config)
 		}
