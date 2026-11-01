@@ -411,8 +411,22 @@ removed.
   - "Start New Shell" recreated the shell, and typing reached it without a click
     (text-selected, button-only and sibling-pane cases).
   - Evidence: `evidence/identity-2026-10-30/`.
-- Known gaps:
-  - Reconciliation is lazy, per pane on first attach. There is no startup sweep.
-  - Terminals that exit on their own stay in the ledger. After a later server
-    death, such a pane shows "lost" instead of its exit status. It never
-    respawns. This belongs with tombstone cleanup.
+- Reconciliation is lazy, per pane on first attach. There is no startup sweep:
+  one that kills whatever the app's layout lacks could kill running sessions.
+
+## Exited terminals and tombstones (2026-11-01)
+
+- A natural exit records its code in the ledger. After a server restart,
+  attaching that ID returns `exited` with the code, so the app's exit policy
+  closes or replaces the pane, as it would have without the restart.
+- The client acknowledges `exited` with `terminate`. Terminating an ID, whether
+  from a pane close or an acknowledgement, removes it from `list` and the
+  ledger, frees its emulator once the shell has exited, and blocks late
+  attaches. Previously every exited or closed terminal kept its emulator
+  (about 18 MB) until the server stopped.
+- Orphan check: closing a tab that had not been shown since relaunch still
+  terminated its shell, because restored panes get runtime entries even though
+  they attach lazily. The exit router's sibling `destroy` path only runs for a
+  single-pane tab, so it has no sibling to orphan. No orphan path was found.
+- Known gap: a pane closed while the server is unreachable keeps its ledger
+  entry. That entry is only an ID and never respawns.

@@ -14,12 +14,25 @@ import (
 // ended with that server, so attaching must not silently start a fresh shell.
 var errLost = errors.New("terminal session was lost when the local server stopped")
 
+// exitedError marks a terminal whose shell exited before a previous server
+// stopped. The app applies its exit policy instead of seeing a lost session.
+type exitedError struct{ code int }
+
+func (e exitedError) Error() string { return fmt.Sprintf("terminal exited with code %d", e.code) }
+
+// ledgerEntry is one open pane's terminal. ExitCode is set once its shell
+// exits and kept until the app closes the pane.
+type ledgerEntry struct {
+	ID       string `json:"id"`
+	ExitCode *int   `json:"exitCode,omitempty"`
+}
+
 func (s *server) ledgerPath() string { return filepath.Join(s.dir, "terminals.json") }
 
 // loadLedger runs once at startup: every recorded ID belonged to a previous
 // server instance, so none of them can still be attached.
 func (s *server) loadLedger() error {
-	s.ledger, s.lost = make(map[string]bool), make(map[string]bool)
+	s.ledger, s.lost = make(map[string]*int), make(map[string]bool)
 	data, err := os.ReadFile(s.ledgerPath())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -27,22 +40,33 @@ func (s *server) loadLedger() error {
 	if err != nil {
 		return err
 	}
-	var ids []string
-	if err := json.Unmarshal(data, &ids); err != nil {
-		return err
+	var entries []ledgerEntry
+	if err := json.Unmarshal(data, &entries); err != nil {
+		// Ledgers written before exit codes were recorded hold bare IDs.
+		var ids []string
+		if json.Unmarshal(data, &ids) != nil {
+			return err
+		}
+		entries = nil
+		for _, id := range ids {
+			entries = append(entries, ledgerEntry{ID: id})
+		}
 	}
-	for _, id := range ids {
-		s.ledger[id], s.lost[id] = true, true
+	for _, entry := range entries {
+		s.ledger[entry.ID] = entry.ExitCode
+		if entry.ExitCode == nil {
+			s.lost[entry.ID] = true
+		}
 	}
 	return nil
 }
 
-// remember and forget require s.mu.
+// remember, recordExit and forget require s.mu.
 func (s *server) remember(id string) error {
 	if s.ledger == nil {
-		s.ledger = make(map[string]bool)
+		s.ledger = make(map[string]*int)
 	}
-	s.ledger[id] = true
+	s.ledger[id] = nil
 	if err := s.saveLedger(); err != nil {
 		delete(s.ledger, id)
 		return fmt.Errorf("record terminal: %w", err)
@@ -50,9 +74,21 @@ func (s *server) remember(id string) error {
 	return nil
 }
 
+func (s *server) recordExit(id string, code int) {
+	// A pane closed while its shell was exiting is already forgotten.
+	if _, ok := s.ledger[id]; !ok {
+		return
+	}
+	s.ledger[id] = &code
+	// A failed write leaves the entry running, so a restart reports it lost.
+	if err := s.saveLedger(); err != nil {
+		log.Printf("terminal ledger write failed: %v", err)
+	}
+}
+
 func (s *server) forget(id string) {
 	delete(s.lost, id)
-	if s.ledger[id] {
+	if _, ok := s.ledger[id]; ok {
 		delete(s.ledger, id)
 		// A stale entry only makes a closed ID report lost later, never respawn.
 		if err := s.saveLedger(); err != nil {
@@ -65,12 +101,12 @@ func (s *server) saveLedger() error {
 	if s.dir == "" {
 		return nil
 	}
-	ids := make([]string, 0, len(s.ledger))
-	for id := range s.ledger {
-		ids = append(ids, id)
+	entries := make([]ledgerEntry, 0, len(s.ledger))
+	for id, code := range s.ledger {
+		entries = append(entries, ledgerEntry{ID: id, ExitCode: code})
 	}
-	sort.Strings(ids)
-	data, _ := json.Marshal(ids)
+	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
+	data, _ := json.Marshal(entries)
 	temp := s.ledgerPath() + ".tmp"
 	if err := os.WriteFile(temp, data, 0600); err != nil {
 		return err

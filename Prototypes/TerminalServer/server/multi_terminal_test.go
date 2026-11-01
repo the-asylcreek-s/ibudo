@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -23,6 +24,8 @@ func testServer(t *testing.T) *server {
 	t.Cleanup(func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		// Shells killed here record their exits after TempDir removal starts.
+		s.dir = ""
 		for _, term := range s.terminals {
 			term.mu.Lock()
 			term.terminate()
@@ -132,14 +135,16 @@ func TestIndependentPTYReconnectAndTermination(t *testing.T) {
 	if alive.PID != b.PID || alive.Cols != 100 || alive.Rows != 30 {
 		t.Fatalf("sibling changed: %+v", alive)
 	}
+	// A closed pane's terminal is gone, and a late attach must not resurrect it.
 	reexit := connectTest(t, s)
 	reexit.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "pane-one", Cols: 80, Rows: 24})
-	if e := reexit.kind(t, "exited"); e.PID != a.PID {
-		t.Fatal("exited terminal was replaced")
+	var late event
+	if err := reexit.decoder.Decode(&late); err != nil || late.Type != "error" {
+		t.Fatalf("late attach: %+v err=%v", late, err)
 	}
 	inventory := connectTest(t, s)
 	inventory.send(t, request{Op: "list"})
-	if e := inventory.kind(t, "list"); len(e.Terminals) != 2 {
+	if e := inventory.kind(t, "list"); len(e.Terminals) != 1 || e.Terminals[0].TerminalID != "pane-two" {
 		t.Fatalf("inventory: %+v", e)
 	}
 }
@@ -193,25 +198,13 @@ func TestUnattachedTerminateNeverCreatesAndSurvivesViewerDetach(t *testing.T) {
 	if e := control.kind(t, "terminated"); e.PID != before.PID {
 		t.Fatal("wrong terminated process")
 	}
+	control.send(t, request{Op: "list"})
+	e := control.kind(t, "list")
+	if len(e.Terminals) != 1 || e.Terminals[0].TerminalID != "survivor" || e.Terminals[0].Exited || e.Terminals[0].PID != siblingPID {
+		t.Fatalf("control terminate affected inventory: %+v", e)
+	}
 	deadline := time.Now().Add(3 * time.Second)
-	for {
-		control.send(t, request{Op: "list"})
-		e := control.kind(t, "list")
-		if len(e.Terminals) != 2 {
-			t.Fatal("terminate created a terminal")
-		}
-		closed := false
-		for _, item := range e.Terminals {
-			if item.TerminalID == "survivor" && (item.Exited || item.PID != siblingPID) {
-				t.Fatal("control terminate affected sibling")
-			}
-			if item.TerminalID == "detached" {
-				closed = item.Exited
-			}
-		}
-		if closed {
-			break
-		}
+	for syscall.Kill(before.PID, 0) == nil {
 		if time.Now().After(deadline) {
 			t.Fatal("detached process did not exit")
 		}

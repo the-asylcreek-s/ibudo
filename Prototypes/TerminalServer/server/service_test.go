@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestProbeServerRejectsIncompatibleEndpoint(t *testing.T) {
@@ -113,7 +114,79 @@ func TestUnrecordableTerminalIsNotCreated(t *testing.T) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.terminals) != 0 || s.ledger["unrecorded"] {
+	if _, recorded := s.ledger["unrecorded"]; len(s.terminals) != 0 || recorded {
 		t.Fatal("created a shell the ledger does not record")
+	}
+}
+
+func TestExitedTerminalReportsExitAfterRestart(t *testing.T) {
+	first := testServer(t)
+	client := connectTest(t, first)
+	client.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "done", Cols: 80, Rows: 24})
+	client.kind(t, "snapshot")
+	client.send(t, request{Op: "input", Data: []byte("exit 7\r")})
+	client.kind(t, "exited")
+	// The exit is recorded after viewers are notified.
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		data, _ := os.ReadFile(filepath.Join(first.dir, "terminals.json"))
+		if string(data) == `[{"id":"done","exitCode":7}]` {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("ledger=%q", data)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	replacement := testServer(t)
+	replacement.dir = first.dir
+	if err := replacement.loadLedger(); err != nil {
+		t.Fatal(err)
+	}
+	if replacement.lost["done"] {
+		t.Fatal("exited terminal was reported lost")
+	}
+	viewer := connectTest(t, replacement)
+	viewer.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "done", Cols: 80, Rows: 24, Recreate: true})
+	if e := viewer.kind(t, "exited"); e.ExitCode == nil || *e.ExitCode != 7 {
+		t.Fatalf("unexpected response: %+v", e)
+	}
+	// The app acknowledges the exit once its policy has handled the pane.
+	viewer.send(t, request{Op: "terminate", TerminalID: "done"})
+	viewer.kind(t, "missing")
+	replacement.mu.Lock()
+	created := len(replacement.terminals)
+	replacement.mu.Unlock()
+	if created != 0 {
+		t.Fatal("exited terminal spawned a shell")
+	}
+	if data, err := os.ReadFile(filepath.Join(first.dir, "terminals.json")); err != nil || string(data) != "[]" {
+		t.Fatalf("ledger=%q err=%v", data, err)
+	}
+}
+
+func TestClosingExitedTerminalReleasesIt(t *testing.T) {
+	s := testServer(t)
+	client := connectTest(t, s)
+	client.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "closing", Cols: 80, Rows: 24})
+	client.kind(t, "snapshot")
+	client.send(t, request{Op: "input", Data: []byte("exit 3\r")})
+	client.kind(t, "exited")
+	term := s.terminals["closing"]
+	client.send(t, request{Op: "terminate"})
+	client.kind(t, "exited")
+	s.mu.Lock()
+	_, recorded := s.ledger["closing"]
+	remaining := len(s.terminals)
+	s.mu.Unlock()
+	term.mu.Lock()
+	released := term.emu == nil
+	term.mu.Unlock()
+	if remaining != 0 || recorded || !released {
+		t.Fatalf("terminals=%d recorded=%v released=%v", remaining, recorded, released)
+	}
+	if _, err := s.get(request{Backend: "ghostty", TerminalID: "closing"}, 80, 24); err == nil {
+		t.Fatal("late attach resurrected a closed pane")
 	}
 }

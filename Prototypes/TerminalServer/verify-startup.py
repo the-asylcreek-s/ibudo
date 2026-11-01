@@ -39,6 +39,16 @@ with tempfile.TemporaryDirectory(prefix='start-', dir=root) as temp:
         assert request({'op':'hello'})['serverPID'] == pid
         checks['reuse_same_server'] = True
         shell = request({'op':'attach', 'terminalID':'kept', 'backend':'ghostty', 'cols':80, 'rows':24})['pid']
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(3)
+            client.connect(endpoint)
+            client.sendall(json.dumps({'op':'attach', 'terminalID':'done', 'backend':'ghostty', 'cols':80, 'rows':24}).encode() + b'\n')
+            client.sendall(json.dumps({'op':'input', 'data':'ZXhpdCA0DQ=='}).encode() + b'\n')  # "exit 4\r"
+            events = client.makefile('rb')
+            while json.loads(events.readline())['type'] != 'exited': pass
+        for _ in range(50):
+            if '"exitCode":4' in (state/'terminals.json').read_text(): break
+            time.sleep(.05)
         os.kill(pid, signal.SIGKILL)
         pid = None
         time.sleep(.2)
@@ -51,6 +61,12 @@ with tempfile.TemporaryDirectory(prefix='start-', dir=root) as temp:
         assert response['type'] == 'lost', response
         assert request({'op':'list'}).get('terminals', []) == []
         checks['replacement_reports_lost_without_spawning'] = True
+        response = request({'op':'attach', 'terminalID':'done', 'backend':'ghostty', 'cols':80, 'rows':24})
+        assert response['type'] == 'exited' and response['exitCode'] == 4, response
+        assert request({'op':'terminate', 'terminalID':'done'})['type'] == 'missing'
+        assert request({'op':'list'}).get('terminals', []) == []
+        assert json.loads((state/'terminals.json').read_text()) == [{'id':'kept'}]
+        checks['exit_before_restart_reported_then_forgotten'] = True
         os.kill(pid, signal.SIGTERM)
         pid = None
         for _ in range(50):

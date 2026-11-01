@@ -254,6 +254,11 @@ final class LocalServerTerminalSession {
     if (event["pid"] as? Int ?? 0) > 0 { hasStarted = true }
     busy = event["busy"] as? Bool ?? busy
     if type == "exited" {
+      // The exit policy closes or replaces this pane, so release the server's tombstone.
+      // A pane close already sent terminate.
+      if !terminating {
+        connection?.send(["op": "terminate", "terminalID": terminalID])
+      }
       terminating = true
       onConnectionStatus?(nil)
       onExit?(Int32(event["exitCode"] as? Int ?? 0))

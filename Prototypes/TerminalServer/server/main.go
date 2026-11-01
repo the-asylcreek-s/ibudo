@@ -75,7 +75,8 @@ func (v *viewer) send(e event) {
 			return
 		default:
 		}
-		if v.term == nil || v.term.emu == nil {
+		// Only Ghostty terminals can resync; emu itself is guarded by terminal.mu.
+		if v.term == nil || v.term.backend != "ghostty" {
 			v.overflow.Do(func() {
 				log.Printf("viewer queue overflow: backend=%s sequence=%d pending=%d", e.Backend, e.Sequence, len(v.out))
 				v.conn.Close()
@@ -107,13 +108,18 @@ func (v *viewer) resync() ([]event, error) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	data, err := t.emu.snapshot()
-	if err != nil {
-		return nil, err
+	var events []event
+	// A released terminal has exited, so its deferred events are all that remain.
+	if t.emu != nil {
+		data, err := t.emu.snapshot()
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, t.event("snapshot", data))
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	events := append([]event{t.event("snapshot", data)}, v.deferred...)
+	events = append(events, v.deferred...)
 	v.stale, v.deferred = false, nil
 	return events, nil
 }
@@ -130,6 +136,17 @@ type terminal struct {
 	emu             *emulator
 	viewers         map[*viewer]bool
 	exited          bool
+	// closed means the app closed this terminal's pane, so nothing reattaches.
+	closed bool
+}
+
+// release frees the emulator once the shell has exited and its pane is closed.
+// Requires t.mu.
+func (t *terminal) release() {
+	if t.exited && t.closed && t.emu != nil {
+		t.emu.close()
+		t.emu = nil
+	}
 }
 
 func (t *terminal) event(kind string, data []byte) event {
@@ -142,9 +159,10 @@ type server struct {
 	terminals    map[string]*terminal
 	cancelledIDs map[string]bool
 	appearance   *appearance
-	// ledger holds every terminal ID created and not yet closed, persisted so a
-	// replacement server can report lost sessions instead of spawning new shells.
-	ledger map[string]bool
+	// ledger holds every terminal ID created and not yet closed, with its exit
+	// code once the shell exits. It is persisted so a replacement server reports
+	// lost sessions instead of spawning new shells.
+	ledger map[string]*int
 	lost   map[string]bool
 }
 
@@ -178,7 +196,10 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 		return t, nil
 	}
 	if s.cancelledIDs[id] {
-		return nil, fmt.Errorf("terminal closed before creation")
+		return nil, fmt.Errorf("terminal closed")
+	}
+	if code := s.ledger[id]; code != nil {
+		return nil, exitedError{*code}
 	}
 	if s.lost[id] {
 		if !r.Recreate {
@@ -232,7 +253,7 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 			return nil, err
 		}
 		created = true
-		go t.read()
+		go s.read(t)
 	} else if backend == "tmux" {
 		if s.tmux == "" {
 			return nil, fmt.Errorf("tmux is not installed")
@@ -260,7 +281,7 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 	s.terminals[id] = t
 	return t, nil
 }
-func (t *terminal) read() {
+func (s *server) read(t *terminal) {
 	b := make([]byte, 32768)
 	for {
 		n, err := t.master.Read(b)
@@ -290,7 +311,28 @@ func (t *terminal) read() {
 	for v := range t.viewers {
 		v.send(t.event("exited", nil))
 	}
+	t.release()
 	t.mu.Unlock()
+	s.mu.Lock()
+	s.recordExit(t.id, code)
+	s.mu.Unlock()
+}
+
+// close ends a terminal's record once the app has closed its pane: a late
+// attach must not resurrect it, and its tombstone is no longer needed.
+// Requires s.mu; the caller terminates the process and releases it.
+func (s *server) close(id string) *terminal {
+	t := s.terminals[id]
+	if t != nil && t.backend != "ghostty" {
+		return t
+	}
+	delete(s.terminals, id)
+	if s.cancelledIDs == nil {
+		s.cancelledIDs = make(map[string]bool)
+	}
+	s.cancelledIDs[id] = true
+	s.forget(id)
+	return t
 }
 func dimensions(cols, rows int) (int, int) {
 	if cols < 2 || cols > 500 {
@@ -370,23 +412,21 @@ func (s *server) handle(conn net.Conn) {
 		}
 		if r.Op == "terminate" && t == nil {
 			s.mu.Lock()
-			target := s.terminals[r.TerminalID]
+			var target *terminal
 			// An explicit close can race an in-flight first attachment. Reserve
 			// cancellation under the same lock as creation, without spawning.
-			if target == nil && r.TerminalID != "" && len(r.TerminalID) <= 256 && !strings.ContainsAny(r.TerminalID, "\x00\r\n") {
-				if s.cancelledIDs == nil {
-					s.cancelledIDs = make(map[string]bool)
-				}
-				s.cancelledIDs[r.TerminalID] = true
+			if r.TerminalID != "" && len(r.TerminalID) <= 256 && !strings.ContainsAny(r.TerminalID, "\x00\r\n") {
+				target = s.close(r.TerminalID)
 			}
-			s.forget(r.TerminalID)
 			s.mu.Unlock()
 			if target == nil {
 				v.send(event{Type: "missing", TerminalID: r.TerminalID})
 			} else {
 				target.mu.Lock()
 				if target.cmd != nil {
+					target.closed = true
 					target.terminate()
+					target.release()
 				} else {
 					s.tmuxCommand("kill-session", "-t", "prototype").Run()
 				}
@@ -405,6 +445,11 @@ func (s *server) handle(conn net.Conn) {
 			t, err = s.get(r, cols, rows)
 			if errors.Is(err, errLost) {
 				v.send(event{Type: "lost", TerminalID: r.TerminalID})
+				continue
+			}
+			var exited exitedError
+			if errors.As(err, &exited) {
+				v.send(event{Type: "exited", TerminalID: r.TerminalID, Exited: true, ExitCode: &exited.code})
 				continue
 			}
 			if err != nil {
@@ -498,7 +543,7 @@ func (s *server) handle(conn net.Conn) {
 		}
 		if r.Op == "terminate" {
 			s.mu.Lock()
-			s.forget(t.id)
+			s.close(t.id)
 			s.mu.Unlock()
 		}
 		t.mu.Lock()
@@ -512,6 +557,10 @@ func (s *server) handle(conn net.Conn) {
 				}
 			} else {
 				v.send(t.event("exited", nil))
+			}
+			if t.cmd != nil {
+				t.closed = true
+				t.release()
 			}
 		case "configure":
 			if r.Appearance == nil {
