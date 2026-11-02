@@ -38,6 +38,7 @@ final class LocalServerTerminalSession {
 
   lazy var memory = InMemoryTerminalSession(
     write: { [weak self] data in
+    ghosttyEncodesNavigationKeys: true,
       Task { @MainActor [weak self] in
         guard let self, receivedSnapshot, !terminating else { return }
         busy = true

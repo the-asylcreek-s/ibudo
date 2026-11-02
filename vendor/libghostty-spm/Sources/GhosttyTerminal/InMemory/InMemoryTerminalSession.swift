@@ -19,11 +19,17 @@ public final class InMemoryTerminalSession: @unchecked Sendable {
     private var cellHeightPixels: UInt32 = 0
     private let writeHandler: @Sendable (Data) -> Void
     private let resizeHandler: @Sendable (InMemoryTerminalViewport) -> Void
+    /// When true, unmodified navigation keys go through Ghostty so its cursor
+    /// mode and keyboard protocol choose the bytes. Otherwise they send fixed
+    /// escapes.
+    let ghosttyEncodesNavigationKeys: Bool
 
     public init(
+        ghosttyEncodesNavigationKeys: Bool = false,
         write: @escaping @Sendable (Data) -> Void,
         resize: @escaping @Sendable (InMemoryTerminalViewport) -> Void
     ) {
+        self.ghosttyEncodesNavigationKeys = ghosttyEncodesNavigationKeys
         writeHandler = write
         resizeHandler = resize
     }
