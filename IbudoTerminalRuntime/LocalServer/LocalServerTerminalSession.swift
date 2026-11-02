@@ -5,12 +5,13 @@ import GhosttyTerminal
 final class LocalServerTerminalSession {
   let socketPath: String
   let terminalID: String
-  let cwd: String?
+  /// The pane's current directory, sent with every attach so a recreated shell starts where the pane was.
+  var cwd: String?
   let environment: [String: String]
   weak var controller: TerminalController?
   var onConnectionStatus: ((String?) -> Void)?
-  /// This terminal's process ended with a previous server. Nothing respawns until `startNewShell`.
-  var onSessionLost: (() -> Void)?
+  /// Starting a replacement for a lost shell failed. Nothing respawns until `startNewShell`.
+  var onRecreateFailed: ((String) -> Void)?
   var onExit: ((Int32) -> Void)?
   private(set) var busy = true
   private(set) var hasStarted = false
@@ -37,8 +38,8 @@ final class LocalServerTerminalSession {
   }
 
   lazy var memory = InMemoryTerminalSession(
-    write: { [weak self] data in
     ghosttyEncodesNavigationKeys: true,
+    write: { [weak self] data in
       Task { @MainActor [weak self] in
         guard let self, receivedSnapshot, !terminating else { return }
         busy = true
@@ -222,7 +223,11 @@ final class LocalServerTerminalSession {
         let object = try? JSONSerialization.jsonObject(with: data)
       { request["command"] = object }
       if recreate { request["recreate"] = true }
-      if let cwd { request["cwd"] = cwd }
+      // Like production launches, start in the home directory when the pane's directory is gone.
+      var isDirectory: ObjCBool = false
+      if let cwd, FileManager.default.fileExists(atPath: cwd, isDirectory: &isDirectory), isDirectory.boolValue {
+        request["cwd"] = cwd
+      }
       if let appearance = appearanceObject() { request["appearance"] = appearance }
       client.send(request)
       statusTask?.cancel()
@@ -271,10 +276,10 @@ final class LocalServerTerminalSession {
       let type = event["type"] as? String
     else { return }
     if type == "lost" {
+      // Like a production relaunch, replace the shell that ended with a previous server.
       disconnect()
-      lost = true
-      busy = false
-      onSessionLost?()
+      recreate = true
+      connectWhenReady()
       return
     }
     if (event["pid"] as? Int ?? 0) > 0 { hasStarted = true }
@@ -291,6 +296,13 @@ final class LocalServerTerminalSession {
       return
     }
     if type == "error" {
+      if recreate, !receivedSnapshot {
+        disconnect()
+        lost = true
+        busy = false
+        onRecreateFailed?(event["message"] as? String ?? "request failed")
+        return
+      }
       // Keep transport failures separate from real child exit.
       feed(Data("\r\n[Ibudo server: \(event["message"] as? String ?? "request failed")]\r\n".utf8))
       return

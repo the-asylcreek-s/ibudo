@@ -199,9 +199,9 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       localServerSession.onConnectionStatus = { [weak terminalView] message in
         terminalView?.showConnectionStatus(message.map { makeStatusView($0, nil, nil) })
       }
-      localServerSession.onSessionLost = { [weak terminalView, weak localServerSession] in
+      localServerSession.onRecreateFailed = { [weak terminalView, weak localServerSession] message in
         terminalView?.showConnectionStatus(
-          makeStatusView("This terminal's session ended when the local server stopped.", "Start New Shell") {
+          makeStatusView("Couldn't start a new shell after the local server stopped.\n\(message)", "Start New Shell") {
             // The overlay swallows the click that would normally focus this pane.
             terminalView?.window?.makeFirstResponder(terminalView)
             localServerSession?.startNewShell()
@@ -351,6 +351,12 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   }
 
   func terminalDidChangeWorkingDirectory(_ paneContentID: PaneContentID, path: String) {
+    // Mirror the pane's reported directory, which applies the same policy.
+    if let localServerSession = handles[paneContentID]?.localServerSession,
+      case .accepted(let cwd) = TerminalMetadataPolicy().acceptWorkingDirectory(path)
+    {
+      localServerSession.cwd = cwd
+    }
     workingDirectoryHandler?(paneContentID, path)
     emitMetadata(paneContentID, .workingDirectory(path))
   }
