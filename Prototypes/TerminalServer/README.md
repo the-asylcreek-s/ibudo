@@ -33,7 +33,7 @@ just terminal-prototype --no-build
 just terminal-prototype --stop
 ```
 
-The first build downloads pinned Ghostty source and Zig 0.15.2 from their official projects. It needs Go, Python 3, tmux, Xcode, xcodegen and just. The tested tmux version is 3.8. Subsequent builds reuse `.build/terminal-prototype`. If the server build changes, the launcher refuses to reuse the old process. Stop the disposable server explicitly, then launch again. Stopping the server ends its test shells; closing the app only detaches.
+The first build downloads pinned Ghostty source and Zig 0.15.2 from their official projects. It needs Go, Python 3, tmux, Xcode, xcodegen and just. The tested tmux version is 3.8. Subsequent builds reuse `.build/terminal-server` (server) and `.build/terminal-prototype` (lab app). If the server build changes, the launcher refuses to reuse the old process. Stop the disposable server explicitly, then launch again. Stopping the server ends its test shells; closing the app only detaches.
 
 ## Isolation
 
@@ -68,13 +68,13 @@ For tmux, the Go server starts a private session. Each viewer connection creates
 
 Headless Ghostty is pinned to `9f62873bf195e4d8a762d768a1405a5f2f7b1697`. The native renderer uses the repository's existing `storage.1.2.3` binary. These are different versions, so replay compatibility needs runtime checks.
 
-The upstream allocating formatter exports the active screen. The experiment patches the pinned formatter to include the primary screen beneath an active alternate screen. This patch is build-local and reproducible through `patch-formatter.py`.
+The upstream allocating formatter exports the active screen. The experiment patches the pinned formatter to include the primary screen beneath an active alternate screen. The patches live in `TerminalServer/Patches/ghostty-vt/` and apply to a build-local checkout.
 
 Native snapshot replay exposed a lock inversion between `receive` and a resize callback. The worktree splits surface ownership and cell metrics locks in `InMemoryTerminalSession`. A large palette snapshot also filled Ghostty's app mailbox while the main thread fed the parser. The prototype drains app events between bounded input batches. These changes require production review before promotion.
 
 The direct server answers terminal queries. The native presentation parser must not answer the same queries again. A small streaming filter removes the query families exercised here before native replay. This proves a route but is not a complete production protocol. A typed distinction between user input and terminal-generated replies would be preferable.
 
-Zig 0.15.2 could not resolve arm64 entries in this machine's newer SDK metadata. `prepare-sdk.py` prepares a private SDK metadata view under the build directory. It does not edit the installed SDK.
+Zig 0.15.2 could not resolve arm64 entries in this machine's newer SDK metadata. `scripts/zig-sdk-shim.py` prepares a private SDK metadata view under the build directory. It does not edit the installed SDK.
 
 ## Scope of the evidence
 

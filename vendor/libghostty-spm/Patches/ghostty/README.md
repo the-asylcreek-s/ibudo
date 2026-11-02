@@ -37,18 +37,19 @@ process environment. Each cursor field is null, `"#rrggbb"`,
 `"cell-foreground"`, or `"cell-background"`. `scrollbackLimit` is Ghostty's
 `scrollback-limit` in bytes.
 
-The isolated terminal prototype builds Ghostty 1.3.1 at
-`332b2aefc6e72d363aa93ab6ecfc86eeeeb5ed28` with Zig 0.15.2 through
-`Prototypes/TerminalServer/build-native.sh` from the repository root. The script
-owns the disposable `.build/terminal-prototype/ghostty-native` checkout and
-resets it before a rebuild. It requires Xcode's Metal Toolchain; install that
+Ibudo builds Ghostty 1.3.1 at `332b2aefc6e72d363aa93ab6ecfc86eeeeb5ed28` with
+Zig 0.15.2 through `just ghosttykit-build` (`scripts/build-ghosttykit.sh`). The
+script owns the disposable `.build/ghosttykit/ghostty` checkout and resets it
+before a rebuild. `just ghosttykit-verify-fresh` fails when the artifact is
+missing or older than these patches. It requires Xcode's Metal Toolchain; install that
 component with `xcodebuild -downloadComponent MetalToolchain` if absent, then
 run `xcrun --kill-cache` to clear any cached missing-tool result.
 
 The generated arm64 framework lives at `BinaryTarget/GhosttyKit.xcframework`.
 Its presence selects the local SwiftPM binary and enables
 `GHOSTTY_HOST_CONFIGURATION` for GhosttyTerminal and its tests. Without that
-artifact, the manifest retains the published remote binary. Remove the local
+artifact, the manifest retains the published remote binary, which lacks
+0009 and 0010; the `IbudoServerLab` build fails in that case. Remove the local
 framework to return to the remote binary.
 
 The native build uses Zig's LLVM archiver to combine static libraries. Apple's

@@ -1,0 +1,28 @@
+#!/bin/bash
+# IbudoServerLab post-build: require the patched GhosttyKit, then embed the terminal server.
+set -euo pipefail
+ROOT="${SRCROOT:?}"
+SOURCE="$ROOT/.build/terminal-server"
+"$ROOT/scripts/build-ghosttykit.sh" --check
+"$ROOT/scripts/build-terminal-server.sh" --check
+# Without the local framework, SwiftPM silently links the unpatched upstream GhosttyKit.
+# Only the patched build exports this symbol, and the lab calls it.
+EXECUTABLE="$TARGET_BUILD_DIR/$EXECUTABLE_PATH"
+[[ ! -f "$EXECUTABLE.debug.dylib" ]] || EXECUTABLE="$EXECUTABLE.debug.dylib"
+# grep must read all of nm's output; an early exit fails the pipeline with SIGPIPE.
+if ! /usr/bin/nm "$EXECUTABLE" | grep ' T _ghostty_config_host_configuration$' >/dev/null; then
+  echo "error: $EXECUTABLE_NAME links the unpatched GhosttyKit. Run just ghosttykit-build, then rebuild (reset package caches if this persists)." >&2
+  exit 1
+fi
+HELPERS="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
+mkdir -p "$HELPERS/vt/lib"
+cp "$SOURCE/terminal-server" "$HELPERS/terminal-server"
+cp -L "$SOURCE/vt/lib/"*.dylib "$HELPERS/vt/lib/"
+/usr/bin/install_name_tool -delete_rpath "$SOURCE/vt/lib" \
+  -add_rpath '@executable_path/vt/lib' "$HELPERS/terminal-server"
+IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:--}"
+[[ -n "$IDENTITY" ]] || IDENTITY=-
+for library in "$HELPERS/vt/lib/"*.dylib; do
+  /usr/bin/codesign --force --sign "$IDENTITY" "$library"
+done
+/usr/bin/codesign --force --sign "$IDENTITY" "$HELPERS/terminal-server"

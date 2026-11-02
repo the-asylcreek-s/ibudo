@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Give Zig 0.15's linker arm64 aliases for new SDK arm64e-only stubs.
-Only copies link metadata inside the prototype build directory.
+Only copies link metadata inside the given build directory.
 """
 from pathlib import Path
 import subprocess
@@ -11,7 +11,9 @@ source = Path(subprocess.check_output(['/usr/bin/xcrun', '--sdk', 'macosx', '--s
 older = Path('/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk')
 if older.exists():
     source = older
-if 'arm64-macos' in (source/'usr/lib/libSystem.tbd').read_text():
+# Later documents in the file describe re-exported libraries; only libSystem's own counts.
+libsystem_targets = next(line for line in (source/'usr/lib/libSystem.tbd').read_text().splitlines() if line.startswith('targets:'))
+if 'arm64-macos' in libsystem_targets:
     sys.exit(0)
 dest = build/'sdk'
 dest.mkdir(exist_ok=True)

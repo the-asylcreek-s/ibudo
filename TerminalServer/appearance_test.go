@@ -8,7 +8,7 @@ import (
 )
 
 func TestAppearanceDefaultsSurviveColorReset(t *testing.T) {
-	a, err := loadAppearance("../appearance/appearance.json")
+	a, err := loadAppearance("testdata/appearance/appearance.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestAppearanceDefaultsSurviveColorReset(t *testing.T) {
 }
 
 func TestSnapshotRestoresCurrentCursorInsteadOfRendererResetDefault(t *testing.T) {
-	a, err := loadAppearance("../appearance/appearance.json")
+	a, err := loadAppearance("testdata/appearance/appearance.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestSnapshotRestoresCurrentCursorInsteadOfRendererResetDefault(t *testing.T
 func TestCursorDefaultReconfigureAndApplicationOverride(t *testing.T) {
 	for _, token := range []string{"", "cell-foreground", "cell-background"} {
 		t.Run(token, func(t *testing.T) {
-			a, err := loadAppearance("../appearance/appearance.json")
+			a, err := loadAppearance("testdata/appearance/appearance.json")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -193,7 +193,7 @@ func TestDynamicCursorQueriesAndReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer e.close()
-	a, err := loadAppearance("../appearance/appearance.json")
+	a, err := loadAppearance("testdata/appearance/appearance.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestDynamicCursorQueriesAndReset(t *testing.T) {
 
 func TestConfigureUpdatesAttachedCursorWithoutReplacingProcess(t *testing.T) {
 	s := testServer(t)
-	a, err := loadAppearance("../appearance/appearance.json")
+	a, err := loadAppearance("testdata/appearance/appearance.json")
 	if err != nil {
 		t.Fatal(err)
 	}

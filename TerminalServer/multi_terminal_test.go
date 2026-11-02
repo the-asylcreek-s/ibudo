@@ -227,7 +227,7 @@ func TestTerminateBeforeFirstAttachCancelsDelayedCreation(t *testing.T) {
 
 func TestReconnectRefreshesAppearancePreservingTUICursor(t *testing.T) {
 	s := testServer(t)
-	initial, err := loadAppearance("../appearance/appearance.json")
+	initial, err := loadAppearance("testdata/appearance/appearance.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +240,7 @@ func TestReconnectRefreshesAppearancePreservingTUICursor(t *testing.T) {
 	term.mu.Lock()
 	term.emu.write([]byte("\x1b[2 q\x1b[?1h"))
 	term.mu.Unlock()
-	current, err := loadAppearance("../appearance/appearance.json")
+	current, err := loadAppearance("testdata/appearance/appearance.json")
 	if err != nil {
 		t.Fatal(err)
 	}

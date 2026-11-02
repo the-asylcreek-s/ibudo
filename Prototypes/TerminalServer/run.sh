@@ -14,11 +14,11 @@ if [[ "$MODE" != --build-only ]]; then
   /usr/bin/pkill -x IbudoTerminalLab 2>/dev/null || true
 fi
 if [[ "$MODE" == --stop ]]; then
-  python3 "$ROOT/Prototypes/TerminalServer/service.py" stop "$STATE" "$BUILD/terminal-server"
+  python3 "$ROOT/Prototypes/TerminalServer/service.py" stop "$STATE" "$ROOT/.build/terminal-server/terminal-server"
   exit
 fi
 if [[ "$MODE" != --no-build ]]; then
-  "$ROOT/Prototypes/TerminalServer/build-server.sh" > "$BUILD/server-build.log" 2>&1 || {
+  "$ROOT/scripts/build-terminal-server.sh" > "$BUILD/server-build.log" 2>&1 || {
     tail -60 "$BUILD/server-build.log" >&2; exit 1;
   }
   cd "$ROOT"
@@ -38,7 +38,7 @@ PY
 fi
 if [[ "$MODE" == --build-only ]]; then printf '%s\n' "$APP"; exit; fi
 cp "$APP/Contents/Resources/appearance/appearance.json" "$STATE/appearance.json"
-python3 "$ROOT/Prototypes/TerminalServer/service.py" start "$STATE" "$BUILD/terminal-server"
+python3 "$ROOT/Prototypes/TerminalServer/service.py" start "$STATE" "$ROOT/.build/terminal-server/terminal-server"
 ARGS=(--socket "$STATE/server.sock" --state-dir "$STATE")
 if [[ "$MODE" == --verify ]]; then ARGS+=(--verify); fi
 if [[ "$MODE" == --verify-appearance ]]; then ARGS+=(--verify-appearance); fi

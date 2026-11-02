@@ -15,10 +15,10 @@ if [[ "$MODE" == --stop ]]; then
   exit
 fi
 if [[ "$MODE" != --no-build ]]; then
-  "$ROOT/Prototypes/TerminalServer/build-native.sh" > "$BUILD/native-build.log" 2>&1 || {
+  "$ROOT/scripts/build-ghosttykit.sh" > "$BUILD/native-build.log" 2>&1 || {
     tail -60 "$BUILD/native-build.log" >&2; exit 1;
   }
-  "$ROOT/Prototypes/TerminalServer/build-server.sh" > "$BUILD/server-build.log" 2>&1 || {
+  "$ROOT/scripts/build-terminal-server.sh" > "$BUILD/server-build.log" 2>&1 || {
     tail -60 "$BUILD/server-build.log" >&2; exit 1;
   }
   cd "$ROOT"

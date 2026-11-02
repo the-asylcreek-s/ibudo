@@ -151,7 +151,7 @@ targets:
       - path: Prototypes/TerminalServer/app
       - path: Prototypes/TerminalServer/fixtures
         type: folder
-      - path: Prototypes/TerminalServer/appearance
+      - path: TerminalServer/testdata/appearance
         type: folder
     info:
       path: Prototypes/TerminalServer/Info.plist
@@ -202,7 +202,7 @@ targets:
       - app
     postBuildScripts:
       - name: Embed local terminal server
-        script: '"$SRCROOT/Prototypes/TerminalServer/embed-server.sh"'
+        script: '"$SRCROOT/scripts/embed-terminal-server.sh"'
         basedOnDependencyAnalysis: false
     settings:
       base:

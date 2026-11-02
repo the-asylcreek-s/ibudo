@@ -422,7 +422,7 @@ removed.
   fails and nothing spawns. Terminating an ID removes it.
 - At startup, every recorded ID is treated as lost. Attaching a lost ID returns
   `lost` and spawns nothing. Only `recreate: true` starts a fresh shell under the
-  same ID. See `server/PROTOCOL.md`.
+  same ID. See `TerminalServer/PROTOCOL.md`.
 - The client shows a full-pane, themed overlay (`LocalServerPaneStatusView`,
   passed in from the app as a view factory) with a "Start New Shell" button.
   The button focuses that pane's terminal, because the overlay swallows the click
