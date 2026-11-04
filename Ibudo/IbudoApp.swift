@@ -244,20 +244,7 @@ struct IbudoApp: App {
               return sshSecretInsertionEvidenceTerminalAdapter
             }
           #endif
-          if AppDiagnosticsBootstrap.isRunningUnderXCTest(
-            environment: ProcessInfo.processInfo.environment
-          ) {
-            return HeadlessTerminalRuntimeAdapter()
-          }
-          #if IBUDO_SERVER_LAB
-            return GhosttyTerminalRuntimeAdapter(
-              localServer: (
-                DebugSettingsEnvironment.root()!.appendingPathComponent("server/server.sock").path,
-                LocalServerPaneStatusView.hostingView
-              ))
-          #else
-            return GhosttyTerminalRuntimeAdapter()
-          #endif
+          return LocalTerminalServer.makeTerminalRuntimeAdapter()
         },
         terminalMetadataProjectionInvalidationObserver: {
           workspaceTabActionContextProjection?.refresh()
@@ -268,7 +255,9 @@ struct IbudoApp: App {
         terminalMetadataVisiblePaneSync: { workspaceTabID, paneContent in
           workspaceTabActionContextProjection?.bonsplitSurface(for: workspaceTabID)?
             .updatePaneContent(paneContent)
-        }
+        },
+        // Closed server terminals outlive the saved layout, so their IDs cannot be reused.
+        paneContentIDGenerator: .uuid()
       )
       initializedRuntime.installActivityDiagnostics(storage: storage, writer: diagnosticsRuntime.writer, restorePlan: restorePlan)
       workspaceTabActionContextProjection = WorkspaceTabActionContextProjection(

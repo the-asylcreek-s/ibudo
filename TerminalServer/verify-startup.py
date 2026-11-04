@@ -12,7 +12,8 @@ import threading
 import time
 
 helper = str(Path(sys.argv[1]).resolve())
-root = Path.home() / 'Library/Application Support/IbudoServerLab/verification'
+# Scratch state outside every app's storage namespace; short enough for the 104-byte socket limit.
+root = Path.home() / 'Library/Caches/ibudo-terminal-server-verification'
 root.mkdir(parents=True, exist_ok=True)
 checks = {}
 with tempfile.TemporaryDirectory(prefix='start-', dir=root) as temp:

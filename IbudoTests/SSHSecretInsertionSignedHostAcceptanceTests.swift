@@ -62,7 +62,8 @@ final class SSHSecretInsertionSignedHostAcceptanceTests: XCTestCase {
       },
       raceValue: secret)
     let sessionFactory = SSHSecretInsertionControlledSessionFactory(secretByteCount: secret.count)
-    let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: sessionFactory)
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      localServerSocketPath: "/nonexistent/ibudo-test.sock", sshSessionFactory: sessionFactory)
     let fixture = try SSHSecretInsertionEvidenceRuntimeFixture(
       root: runtimeRoot,
       adapter: adapter,

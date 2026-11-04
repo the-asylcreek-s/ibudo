@@ -9,7 +9,7 @@ import Testing
 @MainActor
 struct GhosttyTerminalRuntimeSPMTests {
   @Test func realFactoryReportsExecSuccessAndWaitExitForMatchingGeneration() async throws {
-    let adapter = GhosttyTerminalRuntimeAdapter()
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
     let registry = TerminalRuntimeRegistry(adapter: adapter)
     let paneID = PaneContentID("pane-ssh-real-true")
     let request = sshProcessEvidencePreparationRequest(
@@ -35,7 +35,7 @@ struct GhosttyTerminalRuntimeSPMTests {
   }
 
   @Test func profileWrapperReportsMissingExecutableExit() async throws {
-    let adapter = GhosttyTerminalRuntimeAdapter()
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
     let registry = TerminalRuntimeRegistry(adapter: adapter)
     let paneID = PaneContentID("pane-ssh-real-missing")
     let request = sshProcessEvidencePreparationRequest(
@@ -126,7 +126,7 @@ struct GhosttyTerminalRuntimeSPMTests {
 
   @Test func surfaceDetachDoesNotChangeRunningSSHProcessEvidence() {
     let factory = RecordingSSHTerminalSessionFactory()
-    let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath, sshSessionFactory: factory)
     let registry = TerminalRuntimeRegistry(adapter: adapter)
     let paneID = PaneContentID("pane-ssh-process-detach")
 
@@ -140,7 +140,7 @@ struct GhosttyTerminalRuntimeSPMTests {
 
   @Test func testGhosttySPMAdapterDelaysSSHStartUntilSurfaceAttach() throws {
     let factory = RecordingSSHTerminalSessionFactory()
-    let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath, sshSessionFactory: factory)
     let paneID = PaneContentID("pane-ssh")
     let request = SSHTerminalLaunchRequest(
       workspaceTabID: "tab-ssh",
@@ -173,7 +173,7 @@ struct GhosttyTerminalRuntimeSPMTests {
 
   @Test func testGhosttySPMAdapterDoesNotStartOrForwardSSHInputBeforeSurfaceAttach() throws {
     let factory = RecordingSSHTerminalSessionFactory()
-    let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath, sshSessionFactory: factory)
     let paneID = PaneContentID("pane-ssh-input")
 
     _ = adapter.prepareSSHTerminal(
@@ -192,7 +192,7 @@ struct GhosttyTerminalRuntimeSPMTests {
 
   @Test func testGhosttySPMAdapterForwardsSSHInputToHostManagedSessionAfterAttach() throws {
     let factory = RecordingSSHTerminalSessionFactory()
-    let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath, sshSessionFactory: factory)
     let paneID = PaneContentID("pane-ssh-input-attached")
 
     _ = adapter.prepareSSHTerminal(
@@ -215,7 +215,7 @@ struct GhosttyTerminalRuntimeSPMTests {
 
   @Test func testGhosttySPMAdapterReportsSSHProcessExitThroughRuntimeHandler() throws {
     let factory = RecordingSSHTerminalSessionFactory()
-    let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath, sshSessionFactory: factory)
     let paneID = PaneContentID("pane-ssh-exit")
     var reports: [(PaneContentID, TerminalProcessExitReport)] = []
     adapter.processExitHandler = { paneContentID, report in
@@ -250,7 +250,7 @@ struct GhosttyTerminalRuntimeSPMTests {
     async throws
   {
     let factory = RecordingSSHTerminalSessionFactory()
-    let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath, sshSessionFactory: factory)
     let paneID = PaneContentID("pane-ssh-close-exit")
     var reports: [(PaneContentID, TerminalProcessExitReport)] = []
     adapter.processExitHandler = { paneContentID, report in
@@ -285,6 +285,7 @@ struct GhosttyTerminalRuntimeSPMTests {
   @Test func testGhosttySPMAdapterClosesSSHHostManagedSessionOnceAcrossCloseAndDestroy() throws {
     let factory = RecordingSSHTerminalSessionFactory()
     let adapter = GhosttyTerminalRuntimeAdapter(
+      localServerSocketPath: unreachableLocalServerSocketPath,
       closeConfirmationPredicate: { _, _ in false },
       sshSessionFactory: factory
     )
@@ -318,6 +319,7 @@ struct GhosttyTerminalRuntimeSPMTests {
   {
     let factory = RecordingSSHTerminalSessionFactory()
     let adapter = GhosttyTerminalRuntimeAdapter(
+      localServerSocketPath: unreachableLocalServerSocketPath,
       closeConfirmationPredicate: { _, _ in false },
       sshSessionFactory: factory
     )
@@ -357,6 +359,7 @@ struct GhosttyTerminalRuntimeSPMTests {
   @Test func sshClosePreflightNeverSignalsUntilPostAcceptanceTermination() throws {
     let factory = RecordingSSHTerminalSessionFactory()
     let adapter = GhosttyTerminalRuntimeAdapter(
+      localServerSocketPath: unreachableLocalServerSocketPath,
       closeConfirmationPredicate: { _, _ in false },
       sshSessionFactory: factory
     )
@@ -395,7 +398,7 @@ struct GhosttyTerminalRuntimeSPMTests {
     throws
   {
     let factory = RecordingSSHTerminalSessionFactory()
-    let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath, sshSessionFactory: factory)
     let paneID = PaneContentID("pane-ssh-detach-running")
 
     _ = adapter.prepareSSHTerminal(
@@ -426,6 +429,7 @@ struct GhosttyTerminalRuntimeSPMTests {
     var predicateRequests: [PaneContentID] = []
     let factory = RecordingSSHTerminalSessionFactory()
     let adapter = GhosttyTerminalRuntimeAdapter(
+      localServerSocketPath: unreachableLocalServerSocketPath,
       closeConfirmationPredicate: { paneContentID, _ in
         predicateRequests.append(paneContentID)
         return true
@@ -466,6 +470,7 @@ struct GhosttyTerminalRuntimeSPMTests {
     var predicateRequests: [PaneContentID] = []
     let factory = RecordingSSHTerminalSessionFactory()
     let adapter = GhosttyTerminalRuntimeAdapter(
+      localServerSocketPath: unreachableLocalServerSocketPath,
       closeConfirmationPredicate: { paneContentID, _ in
         predicateRequests.append(paneContentID)
         return false
@@ -588,7 +593,7 @@ struct GhosttyTerminalRuntimeSPMTests {
   }
 
   @Test func testGhosttySPMAdapterReportsAttachFailureForMissingSSHExecutable() {
-    let adapter = GhosttyTerminalRuntimeAdapter()
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
     let paneID = PaneContentID("pane-ssh-missing-executable")
     var lifecycleEvents: [(PaneContentID, TerminalRuntimeState, TerminalRuntimeFailureCode?)] = []
     adapter.lifecycleHandler = { paneContentID, state, failureCode in

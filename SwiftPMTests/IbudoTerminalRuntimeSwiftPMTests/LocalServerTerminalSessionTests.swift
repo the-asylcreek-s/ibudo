@@ -13,7 +13,7 @@ struct LocalServerTerminalSessionTests {
     try FileManager.default.createDirectory(atPath: current, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(atPath: current) }
     let adapter = GhosttyTerminalRuntimeAdapter(
-      localServer: ("/nonexistent/ibudo-test.sock", { _, _, _ in NSView() }))
+      localServer: (unreachableLocalServerSocketPath, { _, _, _ in NSView() }))
     let paneID = PaneContentID("pane-local-server-cwd")
     _ = adapter.prepare(
       LocalTerminalLaunchRequest(

@@ -1,4 +1,0 @@
-# Local runtime captures and compiler logs; reproducible checks live alongside the sources.
-evidence/
-__pycache__/
-*.pyc

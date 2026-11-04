@@ -42,8 +42,8 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   internal let sshSessionFactory: SSHTerminalSessionFactory
   internal let configRenderer = TerminalConfigSandwichRenderer()
 
-  internal var localServerSocketPath: String?
-  internal var makeLocalServerStatusView: LocalServerStatusViewFactory?
+  internal let localServerSocketPath: String
+  internal let makeLocalServerStatusView: LocalServerStatusViewFactory?
 
   internal var handles: [PaneContentID: GhosttyTerminalHandle] = [:]
   internal var retiredHosts: [PaneContentID: NSView] = [:]
@@ -54,15 +54,15 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     @MainActor (_ message: String, _ actionTitle: String?, _ action: (() -> Void)?) -> NSView
 
   public init(
-    localServer: (socketPath: String, makeStatusView: LocalServerStatusViewFactory)? = nil,
+    localServer: (socketPath: String, makeStatusView: LocalServerStatusViewFactory),
     shellIntegrationResourcesURL: URL? = Bundle.main.resourceURL,
     shellIntegrationProcessEnvironment: [String: String] = ProcessInfo.processInfo.environment,
     shellIntegrationFileExists: @escaping (String) -> Bool = {
       FileManager.default.fileExists(atPath: $0)
     }
   ) {
-    localServerSocketPath = localServer?.socketPath
-    makeLocalServerStatusView = localServer?.makeStatusView
+    localServerSocketPath = localServer.socketPath
+    makeLocalServerStatusView = localServer.makeStatusView
     surfaceReadinessPolicy = .production
     closeConfirmationPredicate = Self.ghosttyNeedsCloseConfirmation
     self.shellIntegrationResourcesURL = shellIntegrationResourcesURL
@@ -71,44 +71,15 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     sshSessionFactory = FoundationSSHTerminalSessionFactory()
   }
 
-  init(sshSessionFactory: SSHTerminalSessionFactory) {
-    surfaceReadinessPolicy = .production
-    closeConfirmationPredicate = Self.ghosttyNeedsCloseConfirmation
-    shellIntegrationResourcesURL = Bundle.main.resourceURL
-    shellIntegrationProcessEnvironment = ProcessInfo.processInfo.environment
-    shellIntegrationFileExists = { FileManager.default.fileExists(atPath: $0) }
-    self.sshSessionFactory = sshSessionFactory
-  }
-
-  init(
-    closeConfirmationPredicate: @MainActor @escaping (PaneContentID, TerminalView) -> Bool,
-    sshSessionFactory: SSHTerminalSessionFactory = FoundationSSHTerminalSessionFactory()
-  ) {
-    surfaceReadinessPolicy = .production
-    self.closeConfirmationPredicate = closeConfirmationPredicate
-    shellIntegrationResourcesURL = Bundle.main.resourceURL
-    shellIntegrationProcessEnvironment = ProcessInfo.processInfo.environment
-    shellIntegrationFileExists = { FileManager.default.fileExists(atPath: $0) }
-    self.sshSessionFactory = sshSessionFactory
-  }
-
   internal init(
-    surfaceReadinessPolicy: GhosttySurfaceReadinessPolicy,
+    localServerSocketPath: String,
+    surfaceReadinessPolicy: GhosttySurfaceReadinessPolicy = .production,
+    closeConfirmationPredicate: @MainActor @escaping (PaneContentID, TerminalView) -> Bool =
+      GhosttyTerminalRuntimeAdapter.ghosttyNeedsCloseConfirmation,
     sshSessionFactory: SSHTerminalSessionFactory = FoundationSSHTerminalSessionFactory()
   ) {
-    self.surfaceReadinessPolicy = surfaceReadinessPolicy
-    self.closeConfirmationPredicate = Self.ghosttyNeedsCloseConfirmation
-    shellIntegrationResourcesURL = Bundle.main.resourceURL
-    shellIntegrationProcessEnvironment = ProcessInfo.processInfo.environment
-    shellIntegrationFileExists = { FileManager.default.fileExists(atPath: $0) }
-    self.sshSessionFactory = sshSessionFactory
-  }
-
-  internal init(
-    surfaceReadinessPolicy: GhosttySurfaceReadinessPolicy,
-    closeConfirmationPredicate: @MainActor @escaping (PaneContentID, TerminalView) -> Bool,
-    sshSessionFactory: SSHTerminalSessionFactory = FoundationSSHTerminalSessionFactory()
-  ) {
+    self.localServerSocketPath = localServerSocketPath
+    makeLocalServerStatusView = nil
     self.surfaceReadinessPolicy = surfaceReadinessPolicy
     self.closeConfirmationPredicate = closeConfirmationPredicate
     shellIntegrationResourcesURL = Bundle.main.resourceURL
@@ -150,15 +121,13 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       initializedLanguage: getenv("LANG").map { String(cString: $0) },
       overrides: launchEnvironment
     )
-    let localServerSession = localServerSocketPath.map {
-      LocalServerTerminalSession(
-        socketPath: $0, terminalID: request.paneContentID.rawValue,
-        cwd: request.requestedCWD,
-        environment: serverEnvironment
-      )
-    }
+    let localServerSession = LocalServerTerminalSession(
+      socketPath: localServerSocketPath, terminalID: request.paneContentID.rawValue,
+      cwd: request.requestedCWD,
+      environment: serverEnvironment
+    )
     let options = TerminalSurfaceOptions(
-      backend: localServerSession.map { .inMemory($0.memory) } ?? .exec,
+      backend: .inMemory(localServerSession.memory),
       workingDirectory: request.requestedCWD,
       context: .split
     )
@@ -195,7 +164,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     handle.delegate = delegate
     terminalView.delegate = delegate
     handle.localServerSession = localServerSession
-    if let localServerSession, let makeStatusView = makeLocalServerStatusView {
+    if let makeStatusView = makeLocalServerStatusView {
       localServerSession.onConnectionStatus = { [weak terminalView] message in
         terminalView?.showConnectionStatus(message.map { makeStatusView($0, nil, nil) })
       }
@@ -208,8 +177,8 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
           })
       }
     }
-    localServerSession?.controller = viewState.controller
-    localServerSession?.onExit = { [weak self, weak handle] code in
+    localServerSession.controller = viewState.controller
+    localServerSession.onExit = { [weak self, weak handle] code in
       guard let self, let handle, handle.isLive else { return }
       handle.childExitReport = .statusOnly(code < 0 ? .signaled(signal: -code) : .exited(code: code))
       self.emitProcessExitIfNeeded(for: handle)

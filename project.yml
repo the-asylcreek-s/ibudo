@@ -143,40 +143,10 @@ targetTemplates:
           - $(SRCROOT)/IbudoWebAssets/NativeSyntax
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/NativeSyntax/engine.js
+      - name: Embed local terminal server
+        script: '"$SRCROOT/scripts/embed-terminal-server.sh"'
+        basedOnDependencyAnalysis: false
 targets:
-  IbudoTerminalLab:
-    type: application
-    platform: macOS
-    sources:
-      - path: Prototypes/TerminalServer/app
-      - path: Prototypes/TerminalServer/fixtures
-        type: folder
-      - path: TerminalServer/testdata/appearance
-        type: folder
-    info:
-      path: Prototypes/TerminalServer/Info.plist
-      properties:
-        CFBundleDisplayName: Ibudo Terminal Lab
-        IbudoStorageNamespace: IbudoTerminalLab
-        NSPrincipalClass: NSApplication
-        NSHighResolutionCapable: true
-        LSApplicationCategoryType: public.app-category.developer-tools
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.ibudo.app.terminal-lab
-        PRODUCT_NAME: IbudoTerminalLab
-        CODE_SIGN_IDENTITY: "-"
-        CODE_SIGN_STYLE: Manual
-        DEVELOPMENT_TEAM: ""
-        ENABLE_HARDENED_RUNTIME: NO
-        GENERATE_INFOPLIST_FILE: NO
-        INFOPLIST_FILE: Prototypes/TerminalServer/Info.plist
-    dependencies:
-      - sdk: AppKit.framework
-      - package: GhosttyKit
-        product: GhosttyTerminal
-      - package: GhosttyKit
-        product: GhosttyKit
   Ibudo:
     templates:
       - app
@@ -197,21 +167,6 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.ibudo.app.debug
         PRODUCT_DISPLAY_NAME: Ibudo Debug
         PRODUCT_NAME: IbudoDebug
-  IbudoServerLab:
-    templates:
-      - app
-    postBuildScripts:
-      - name: Embed local terminal server
-        script: '"$SRCROOT/scripts/embed-terminal-server.sh"'
-        basedOnDependencyAnalysis: false
-    settings:
-      base:
-        CODE_SIGN_ENTITLEMENTS: Ibudo/IbudoDebug.entitlements
-        IBUDO_STORAGE_NAMESPACE: IbudoServerLab
-        PRODUCT_BUNDLE_IDENTIFIER: com.ibudo.app.server-lab
-        PRODUCT_DISPLAY_NAME: Ibudo Server Lab
-        PRODUCT_NAME: IbudoServerLab
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) IBUDO_SERVER_LAB"
   IbudoCore:
     type: library.static
     platform: macOS
@@ -1296,14 +1251,6 @@ schemes:
     analyze:
       config: Debug
     archive:
-      config: Debug
-  IbudoServerLab:
-    build:
-      targets:
-        IbudoServerLab: all
-    run:
-      config: Debug
-    analyze:
       config: Debug
   IbudoUnitTests:
     build:

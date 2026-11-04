@@ -16,6 +16,7 @@ struct GhosttyTerminalRuntimeRealChildRaceTests {
       return status
     })
     let adapter = GhosttyTerminalRuntimeAdapter(
+      localServerSocketPath: unreachableLocalServerSocketPath,
       sshSessionFactory: FoundationSSHTerminalSessionFactory(childProcessReaper: reaper)
     )
     let registry = TerminalRuntimeRegistry(adapter: adapter)
@@ -58,6 +59,7 @@ struct GhosttyTerminalRuntimeRealChildRaceTests {
       return status
     })
     let adapter = GhosttyTerminalRuntimeAdapter(
+      localServerSocketPath: unreachableLocalServerSocketPath,
       sshSessionFactory: FoundationSSHTerminalSessionFactory(childProcessReaper: reaper)
     )
     let registry = TerminalRuntimeRegistry(adapter: adapter)

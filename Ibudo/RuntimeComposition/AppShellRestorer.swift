@@ -27,6 +27,7 @@ struct RuntimeLaunchWorkspaceStoreInputs {
   let restorePlan: SessionRestorePlan?
   let workspaceIDGenerator: WorkspaceIDGenerator
   let workspaceTabIDGenerator: WorkspaceTabIDGenerator
+  let paneContentIDGenerator: PaneContentIDGenerator
   let defaultTerminalCWD: String
   let workspaceTabLifecycleRecorder: WorkspaceTabTraceRecorder
   let runtimeTraceRecorder: RuntimeTraceRecorder
@@ -53,7 +54,7 @@ enum AppShellRestorer {
         workspaceStore: WorkspaceStore(
           idGenerator: inputs.workspaceIDGenerator,
           tabIDGenerator: inputs.workspaceTabIDGenerator,
-          paneContentIDGenerator: newPaneIDGenerator(),
+          paneContentIDGenerator: inputs.paneContentIDGenerator,
           defaultTerminalCWD: inputs.defaultTerminalCWD,
           lifecycleRecorder: inputs.workspaceTabLifecycleRecorder,
           workspaceLifecycleRecorder: inputs.workspaceTabLifecycleRecorder,
@@ -149,7 +150,7 @@ enum AppShellRestorer {
         selectedWorkspaceID: selectedWorkspaceID,
         idGenerator: inputs.workspaceIDGenerator,
         tabIDGenerator: inputs.workspaceTabIDGenerator,
-        paneContentIDGenerator: newPaneIDGenerator(),
+        paneContentIDGenerator: inputs.paneContentIDGenerator,
         defaultTerminalCWD: inputs.defaultTerminalCWD,
         lifecycleRecorder: inputs.workspaceTabLifecycleRecorder,
         workspaceLifecycleRecorder: inputs.workspaceTabLifecycleRecorder,
@@ -158,15 +159,6 @@ enum AppShellRestorer {
       initialTerminalLaunchMode: launchMode,
       didApplyRestoredState: true
     )
-  }
-
-  private static func newPaneIDGenerator() -> PaneContentIDGenerator {
-    #if IBUDO_SERVER_LAB
-      // Closed server terminals outlive the saved layout, so their IDs cannot be reused.
-      return .uuid()
-    #else
-      return .deterministic(prefix: "pane")
-    #endif
   }
 
   private static func restoredWorkspaceRecords(

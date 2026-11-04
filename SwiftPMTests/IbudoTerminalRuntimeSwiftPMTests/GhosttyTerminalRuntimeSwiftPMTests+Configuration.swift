@@ -14,7 +14,7 @@ extension GhosttyTerminalRuntimeSPMTests {
     try Data("#!/bin/sh\ntest -z \"$IBUDO_REMOTE_CWD_CHANNEL\"\n".utf8).write(to: executable)
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
     defer { try? FileManager.default.removeItem(at: executable) }
-    let adapter = GhosttyTerminalRuntimeAdapter()
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
     let registry = TerminalRuntimeRegistry(adapter: adapter)
     let paneID = PaneContentID("pane-ssh-real-private-cwd-channel")
     let staleChannel = "stale-caller-channel-real-pty"
@@ -51,7 +51,7 @@ extension GhosttyTerminalRuntimeSPMTests {
 
   @Test func testSSHRemoteCWDChannelStaysOutOfGhosttyConfigurationAndDebugFacts() throws {
     let factory = RecordingSSHTerminalSessionFactory()
-    let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath, sshSessionFactory: factory)
     let registry = TerminalRuntimeRegistry(adapter: adapter)
     let paneID = PaneContentID("pane-ssh-private-cwd-channel")
     let pathSentinel = "/SSH_GHOSTTY_REMOTE_CWD_PATH_SENTINEL"
@@ -192,7 +192,7 @@ extension GhosttyTerminalRuntimeSPMTests {
   }
 
   @Test func testGhosttySPMAdapterRetainsRequestedLaunchContext() {
-    let adapter = GhosttyTerminalRuntimeAdapter()
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
     let paneID = PaneContentID("pane-ghostty")
 
     let result = adapter.prepare(
@@ -266,7 +266,7 @@ extension GhosttyTerminalRuntimeSPMTests {
   }
 
   @Test func testGhosttySPMAdapterStoresSanitizedLaunchEnvironmentInSnapshot() {
-    let adapter = GhosttyTerminalRuntimeAdapter()
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
     let paneID = PaneContentID("pane-ghostty")
     let nul = String(UnicodeScalar(0)!)
     let environment = [
@@ -304,7 +304,7 @@ extension GhosttyTerminalRuntimeSPMTests {
   }
 
   @Test func testGhosttySPMAdapterStoresLaunchEnvironmentInRenderedGhosttyConfig() {
-    let adapter = GhosttyTerminalRuntimeAdapter()
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
     let paneID = PaneContentID("pane-ghostty")
 
     _ = adapter.prepare(
@@ -331,7 +331,7 @@ extension GhosttyTerminalRuntimeSPMTests {
   }
 
   @Test func testGhosttySPMAdapterUsesEffectiveTerminalConfiguration() {
-    let adapter = GhosttyTerminalRuntimeAdapter()
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
     let paneID = PaneContentID("pane-config")
 
     _ = adapter.prepare(
@@ -355,7 +355,7 @@ extension GhosttyTerminalRuntimeSPMTests {
   }
 
   @Test func testGhosttySPMAdapterDoesNotAppendDefaultThemeOverGeneratedConfig() {
-    let adapter = GhosttyTerminalRuntimeAdapter()
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
     let paneID = PaneContentID("pane-theme")
 
     _ = adapter.prepare(
@@ -381,7 +381,7 @@ extension GhosttyTerminalRuntimeSPMTests {
   }
 
   @Test func testGhosttySPMAdapterUsesSandwichSlicesAsExecutableConfig() {
-    let adapter = GhosttyTerminalRuntimeAdapter()
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
     let paneID = PaneContentID("pane-sandwich")
 
     _ = adapter.prepare(
@@ -409,6 +409,7 @@ extension GhosttyTerminalRuntimeSPMTests {
 
   @Test func testGhosttySPMAdapterAddsShellIntegrationEnvironmentToEffectiveConfiguration() {
     let adapter = GhosttyTerminalRuntimeAdapter(
+      localServer: (unreachableLocalServerSocketPath, { _, _, _ in NSView() }),
       shellIntegrationResourcesURL: URL(
         fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources"),
       shellIntegrationProcessEnvironment: [:],
@@ -447,6 +448,7 @@ extension GhosttyTerminalRuntimeSPMTests {
 
   @Test func testGhosttySPMAdapterReportsInjectedShellIntegrationDuringPrepare() {
     let adapter = GhosttyTerminalRuntimeAdapter(
+      localServer: (unreachableLocalServerSocketPath, { _, _, _ in NSView() }),
       shellIntegrationResourcesURL: URL(
         fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources"),
       shellIntegrationProcessEnvironment: [:],
@@ -479,6 +481,7 @@ extension GhosttyTerminalRuntimeSPMTests {
 
   @Test func testGhosttySPMAdapterReportsUnavailableShellIntegrationWhenBootstrapIsMissing() {
     let adapter = GhosttyTerminalRuntimeAdapter(
+      localServer: (unreachableLocalServerSocketPath, { _, _, _ in NSView() }),
       shellIntegrationResourcesURL: URL(
         fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources"),
       shellIntegrationProcessEnvironment: [:],
@@ -504,6 +507,7 @@ extension GhosttyTerminalRuntimeSPMTests {
 
   @Test func testGhosttySPMAdapterReportsDisabledShellIntegrationAndDoesNotInjectEnvironment() {
     let adapter = GhosttyTerminalRuntimeAdapter(
+      localServer: (unreachableLocalServerSocketPath, { _, _, _ in NSView() }),
       shellIntegrationResourcesURL: URL(
         fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources"),
       shellIntegrationProcessEnvironment: [:],
@@ -539,6 +543,7 @@ extension GhosttyTerminalRuntimeSPMTests {
 
   @Test func testGhosttySPMAdapterDoesNotFollowImportedConfigForShellIntegrationStatus() {
     let adapter = GhosttyTerminalRuntimeAdapter(
+      localServer: (unreachableLocalServerSocketPath, { _, _, _ in NSView() }),
       shellIntegrationResourcesURL: URL(
         fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources"),
       shellIntegrationProcessEnvironment: [:],
@@ -570,7 +575,7 @@ extension GhosttyTerminalRuntimeSPMTests {
   }
 
   @Test func testGhosttySPMAdapterDoesNotStoreRejectedInitialEffectiveConfiguration() {
-    let adapter = GhosttyTerminalRuntimeAdapter()
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
     let paneID = PaneContentID("pane-invalid-config")
 
     _ = adapter.prepare(
@@ -595,7 +600,7 @@ extension GhosttyTerminalRuntimeSPMTests {
   }
 
   @Test func testGhosttySPMAdapterAppliesExplicitReloadForMatchingFingerprint() {
-    let adapter = GhosttyTerminalRuntimeAdapter()
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
     let paneID = PaneContentID("pane-config")
     let configuration = EffectiveTerminalConfiguration(
       contents: "font-size = 17\n",

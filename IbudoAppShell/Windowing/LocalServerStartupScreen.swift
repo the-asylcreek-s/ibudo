@@ -19,7 +19,7 @@ public struct LocalServerStartupScreen: View {
           .resizable()
           .frame(width: 64, height: 64)
           .accessibilityHidden(true)
-        Text("Ibudo Server Lab")
+        Text("Ibudo")
           .font(IbudoTheme.swiftUIFont(size: 22, weight: .semibold))
         if let failure {
           Text("Couldn't start the local server.")

@@ -84,6 +84,7 @@ enum RuntimePersistenceComposition {
           restorePlan: inputs.persistence.restorePlan,
           workspaceIDGenerator: inputs.persistence.workspaceIDGenerator,
           workspaceTabIDGenerator: inputs.persistence.workspaceTabIDGenerator,
+          paneContentIDGenerator: inputs.persistence.paneContentIDGenerator,
           defaultTerminalCWD: inputs.terminal.defaultCWD,
           workspaceTabLifecycleRecorder: foundation.workspaceTabLifecycleRecorder,
           runtimeTraceRecorder: foundation.traceRecorder,

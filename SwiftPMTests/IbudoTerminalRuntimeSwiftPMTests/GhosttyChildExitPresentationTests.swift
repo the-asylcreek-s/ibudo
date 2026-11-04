@@ -10,7 +10,7 @@ struct GhosttyChildExitPresentationTests {
   @Test
   func savedSSHOptsIntoHostPresentation() throws {
     let factory = RecordingSSHTerminalSessionFactory()
-    let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath, sshSessionFactory: factory)
     let profile = try SSHProfile(
       displayName: "Saved", address: "example.com", createdAt: Date(), updatedAt: Date())
     let identity = try SSHPaneLaunchIdentity(profile: profile)
@@ -32,7 +32,7 @@ struct GhosttyChildExitPresentationTests {
   @Test(arguments: [false, true])
   func presentationSurvivesEarlyLateAndDuplicateExitCallbacks(childCallbackFirst: Bool) throws {
     let factory = RecordingSSHTerminalSessionFactory()
-    let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath, sshSessionFactory: factory)
     let profile = try SSHProfile(
       displayName: "Saved", address: "example.com", createdAt: Date(), updatedAt: Date())
     var reports: [TerminalProcessExitReport] = []

@@ -320,3 +320,26 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
 private enum SessionRestoreTestError: Error {
   case invalidBrowserPayload
 }
+
+extension RuntimeLaunchBootstrapSessionRestoreTests {
+  func testUUIDPaneContentIDGeneratorNamesPanesAddedAfterRestore() throws {
+    let harness = try Self.harness(restoreOnStartup: .lastSession, paneContentIDGenerator: .uuid())
+    let runtime = harness.runtime
+    let restoredIDs = Set(try XCTUnwrap(runtime.workspaceTabStore.selectedTab).paneContents.map(\.id))
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
+    )
+    _ = try XCTUnwrap(projection.selectedBonsplitSurface())
+
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "pane.split_right"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    let paneIDs = Set(try XCTUnwrap(runtime.workspaceTabStore.selectedTab).paneContents.map(\.id))
+    let addedIDs = paneIDs.subtracting(restoredIDs)
+    XCTAssertEqual(addedIDs.count, 1)
+    XCTAssertNotNil(addedIDs.first.flatMap { UUID(uuidString: $0.rawValue) }, "\(addedIDs)")
+  }
+}

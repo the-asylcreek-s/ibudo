@@ -46,7 +46,8 @@ enum SSHOpenSSHTerminalHarness {
     let factory = SSHOpenSSHCapturingSessionFactory(
       cleanupWaitAttempts: cleanupWaitAttempts,
       invocationOverride: useOriginalInvocation ? invocation : nil)
-    let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      localServerSocketPath: "/nonexistent/ibudo-test.sock", sshSessionFactory: factory)
     let traceSink = SSHOpenSSHTraceSink()
     let runtimeTraceRecorder = RuntimeTraceRecorder(lineSink: traceSink.append)
     let registry = TerminalRuntimeRegistry(

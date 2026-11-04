@@ -10,13 +10,7 @@ struct LocalServerStartupView<Content: View>: View {
   @State private var attempt = 0
 
   private var socketPath: String? {
-    #if IBUDO_SERVER_LAB
-      guard !AppDiagnosticsBootstrap.isRunningUnderXCTest(environment: ProcessInfo.processInfo.environment)
-      else { return nil }
-      return DebugSettingsEnvironment.root()?.appendingPathComponent("server/server.sock").path
-    #else
-      return nil
-    #endif
+    LocalTerminalServer.isRunningUnderXCTest ? nil : LocalTerminalServer.socketPath
   }
 
   var body: some View {

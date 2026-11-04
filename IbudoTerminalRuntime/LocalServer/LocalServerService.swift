@@ -11,7 +11,7 @@ public actor LocalServerService {
       .appendingPathComponent("Contents/Helpers/terminal-server")
     let task = Task.detached {
       guard FileManager.default.isExecutableFile(atPath: executable.path) else {
-        throw ServiceError("The bundled terminal server is missing. Rebuild Ibudo Server Lab.")
+        throw ServiceError("The bundled terminal server is missing. Rebuild Ibudo.")
       }
       let process = Process()
       process.executableURL = executable

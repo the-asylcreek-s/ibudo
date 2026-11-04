@@ -181,7 +181,7 @@ final class LocalServerTerminalSession {
   private func connectToServer() {
     guard connection == nil, let requestedGrid, requestedGrid == acknowledgedGrid else { return }
     guard let hostConfiguration = controller?.resolvedHostConfiguration else {
-      onConnectionStatus?("Resolved Ghostty configuration is unavailable. Rebuild Ibudo Server Lab.")
+      onConnectionStatus?("Resolved Ghostty configuration is unavailable. Rebuild Ibudo.")
       return
     }
     do {

@@ -216,12 +216,7 @@ enum RuntimeLaunchBootstrap {
     workspaceTabIDGenerator: WorkspaceTabIDGenerator = .uuid(),
     defaultTerminalCWD: String = TerminalDefaultCWDResolver().defaultLocalCWD(),
     terminalRuntimeAdapterFactory: @escaping TerminalRuntimeAdapterFactory = { _, _, _ in
-      if AppDiagnosticsBootstrap.isRunningUnderXCTest(
-        environment: ProcessInfo.processInfo.environment
-      ) {
-        return HeadlessTerminalRuntimeAdapter()
-      }
-      return GhosttyTerminalRuntimeAdapter()
+      LocalTerminalServer.makeTerminalRuntimeAdapter()
     },
     sshRemoteCapabilityRuntimeFactory:
       @escaping @MainActor () -> (any SSHRemoteCapabilityRuntimeManaging)? = {
@@ -239,6 +234,7 @@ enum RuntimeLaunchBootstrap {
       (@MainActor (WorkspaceTabID, PaneContentRecord) -> Void)? = nil,
     restoreApplicationCoordinatorHook: (@MainActor (SessionPersistenceCoordinator) -> Void)? = nil,
     workspaceIDGenerator: WorkspaceIDGenerator = .uuid(),
+    paneContentIDGenerator: PaneContentIDGenerator = .deterministic(prefix: "pane"),
     localFilePreviewChooser: @escaping LocalFilePreviewChooser = defaultLocalFilePreviewChooser,
     localFilePreviewLoader: LocalFilePreviewRuntimeLoader? = nil,
     localFileTreeLoader: LocalFileTreeRuntimeLoader? = nil,
@@ -356,7 +352,8 @@ enum RuntimeLaunchBootstrap {
         sessionPersistenceScheduler: sessionPersistenceScheduler,
         workspaceTabIDGenerator: workspaceTabIDGenerator,
         restoreApplicationCoordinatorHook: restoreApplicationCoordinatorHook,
-        workspaceIDGenerator: workspaceIDGenerator
+        workspaceIDGenerator: workspaceIDGenerator,
+        paneContentIDGenerator: paneContentIDGenerator
       ),
       terminal: RuntimeLaunchInputs.Terminal(
         defaultCWD: defaultTerminalCWD,
@@ -489,17 +486,8 @@ extension RuntimeLaunchBootstrap {
     nvimLifecycle: LocalControlNvimProviderLifecycle,
     tmuxLifecycle: LocalControlTmuxIdentityLifecycle
   ) throws -> LocalControlEndpointLifecycle? {
-    #if IBUDO_SERVER_LAB
-      let controlRoot = DebugSettingsEnvironment.root()!
-        .appendingPathComponent("control", isDirectory: true)
-      let store = LocalControlDiscoveryStore(
-        candidates: [controlRoot],
-        discoveryRecordURL: controlRoot.appendingPathComponent("endpoint.json"))
-    #else
-      let store = LocalControlDiscoveryStore()
-    #endif
     return try LocalControlEndpointRuntime.start(
-      store: store,
+      store: LocalControlDiscoveryStore(),
       identity: identity,
       workspaceStore: workspaceStore,
       dispatcher: commandRoutingRuntime.dispatcher,

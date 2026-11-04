@@ -8,12 +8,6 @@ swift_sources := "Package.swift Ibudo IbudoAppShell IbudoBrowserRuntime IbudoCom
 default:
     @just --list
 
-terminal-prototype *args:
-    ./Prototypes/TerminalServer/run.sh {{args}}
-
-terminal-server-app *args:
-    ./Prototypes/TerminalServer/full-app-run.sh {{args}}
-
 remote-helper-format:
     cd RemoteHelpers/ibudo-remote && go fmt ./...
 
@@ -72,7 +66,8 @@ remote-helper-verify-app-bundles: build build-debug-app
     ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping "$(product_path "{{scheme}}")/Contents/Resources/remote-helpers"
     ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping "$(product_path "{{debug_scheme}}")/Contents/Resources/remote-helpers"
 
-generate:
+# Every app build embeds the terminal server and links the patched GhosttyKit, so build both first.
+generate: ghosttykit-build terminal-server-build
     xcodegen generate --spec project.yml
 
 format:
