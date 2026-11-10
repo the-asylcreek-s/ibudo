@@ -3,45 +3,63 @@ import Foundation
 /// Coalesces pane requests; the helper also serializes startup across app processes.
 public actor LocalServerService {
   public static let shared = LocalServerService()
-  /// Receives the ID of every server `ensureRunning` reaches, before it returns.
+  /// Receives the ID of every server `ensureRunning` or `restart` reaches, before it returns.
   /// The server gives that ID to the shells it starts.
   @MainActor public static var serverReady: ((String) -> Void)?
-  private var pending: [String: Task<String, Error>] = [:]
+  private var pending: [String: Task<Reached, Error>] = [:]
 
-  public func ensureRunning(socketPath: String) async throws {
+  /// The running server speaks another protocol than the bundled one; only `restart` replaces it.
+  public struct IncompatibleServer: Error {}
+  private typealias Reached = (id: String, outdated: Bool)
+
+  /// Returns whether the server it reached was built from other sources than the bundled one.
+  @discardableResult
+  public func ensureRunning(socketPath: String) async throws -> Bool {
     if let task = pending[socketPath] { return try await report(task.value) }
-    let executable = Bundle.main.bundleURL
-      .appendingPathComponent("Contents/Helpers/terminal-server")
-    let task = Task.detached {
-      guard FileManager.default.isExecutableFile(atPath: executable.path) else {
-        throw ServiceError("The bundled terminal server is missing. Rebuild Ibudo.")
-      }
-      let process = Process()
-      process.executableURL = executable
-      process.arguments = ["--ensure", "--socket", socketPath, "--state-dir",
-        URL(fileURLWithPath: socketPath).deletingLastPathComponent().path]
-      let output = Pipe()
-      let errors = Pipe()
-      process.standardInput = FileHandle.nullDevice
-      process.standardOutput = output
-      process.standardError = errors
-      try process.run()
-      // Each output is at most one short line, so reading them in turn cannot block the helper.
-      let id = output.fileHandleForReading.readDataToEndOfFile()
-      let data = errors.fileHandleForReading.readDataToEndOfFile()
-      process.waitUntilExit()
-      guard process.terminationStatus == 0 else {
-        throw ServiceError(String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
-      }
-      return String(decoding: id, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-    }
+    let task = Task.detached { try Self.runHelper("--ensure", socketPath: socketPath) }
     pending[socketPath] = task
     defer { pending[socketPath] = nil }
-    try await report(task.value)
+    return try await report(task.value)
   }
 
-  private func report(_ id: String) async {
-    await MainActor.run { Self.serverReady?(id) }
+  /// Replaces an outdated or incompatible server with the bundled one, ending the shells it owns.
+  public func restart(socketPath: String) async throws {
+    try await report(Task.detached { try Self.runHelper("--restart", socketPath: socketPath) }.value)
+  }
+
+  @discardableResult
+  private func report(_ reached: Reached) async -> Bool {
+    await MainActor.run { Self.serverReady?(reached.id) }
+    return reached.outdated
+  }
+
+  private static func runHelper(_ mode: String, socketPath: String) throws -> Reached {
+    let executable = Bundle.main.bundleURL
+      .appendingPathComponent("Contents/Helpers/terminal-server")
+    guard FileManager.default.isExecutableFile(atPath: executable.path) else {
+      throw ServiceError("The bundled terminal server is missing. Rebuild Ibudo.")
+    }
+    let process = Process()
+    process.executableURL = executable
+    process.arguments = [mode, "--socket", socketPath, "--state-dir",
+      URL(fileURLWithPath: socketPath).deletingLastPathComponent().path]
+    let output = Pipe()
+    let errors = Pipe()
+    process.standardInput = FileHandle.nullDevice
+    process.standardOutput = output
+    process.standardError = errors
+    try process.run()
+    // Each output is at most two short lines, so reading them in turn cannot block the helper.
+    let result = output.fileHandleForReading.readDataToEndOfFile()
+    let data = errors.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    // The helper's status for a live server that speaks another protocol.
+    if process.terminationStatus == 3 { throw IncompatibleServer() }
+    guard process.terminationStatus == 0 else {
+      throw ServiceError(String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+    let lines = String(decoding: result, as: UTF8.self).split(whereSeparator: \.isNewline)
+    return (String(lines.first ?? ""), lines.dropFirst().contains("outdated"))
   }
 
   private struct ServiceError: LocalizedError {

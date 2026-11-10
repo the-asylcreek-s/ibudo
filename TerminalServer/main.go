@@ -47,6 +47,7 @@ type event struct {
 	PID             int     `json:"pid,omitempty"`
 	ServerPID       int     `json:"serverPID,omitempty"`
 	ServerID        string  `json:"serverID,omitempty"`
+	Build           string  `json:"build,omitempty"`
 	Sequence        uint64  `json:"sequence"`
 	Cols            int     `json:"cols,omitempty"`
 	Rows            int     `json:"rows,omitempty"`
@@ -426,7 +427,7 @@ func (s *server) handle(conn net.Conn) {
 			continue
 		}
 		if r.Op == "hello" {
-			v.send(event{Type: "hello", ProtocolVersion: protocolVersion, ServerPID: os.Getpid(), ServerID: s.id})
+			v.send(event{Type: "hello", ProtocolVersion: protocolVersion, ServerPID: os.Getpid(), ServerID: s.id, Build: buildID})
 			continue
 		}
 		if r.Op == "terminate" && t == nil {
@@ -636,13 +637,21 @@ func main() {
 	dir := flag.String("state-dir", "", "isolated state directory")
 	appearancePath := flag.String("appearance", "", "copied lab appearance JSON")
 	ensure := flag.Bool("ensure", false, "start or reuse the detached local server")
+	restart := flag.Bool("restart", false, "like --ensure, but first stop a server other than this build")
 	flag.Parse()
-	if *ensure {
-		id, err := ensureServer(*socket, *dir, *appearancePath)
+	if *ensure || *restart {
+		id, outdated, err := ensureServer(*socket, *dir, *appearancePath, *restart)
+		if errors.Is(err, errIncompatible) {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(3)
+		}
 		if err != nil {
 			log.Fatal(err)
 		}
 		fmt.Println(id)
+		if outdated {
+			fmt.Println("outdated")
+		}
 		return
 	}
 	appearance, err := loadAppearance(*appearancePath)

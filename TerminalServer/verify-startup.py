@@ -39,6 +39,10 @@ with tempfile.TemporaryDirectory(prefix='start-', dir=root) as temp:
         assert ensure().returncode == 0
         assert request({'op':'hello'})['serverPID'] == pid
         checks['reuse_same_server'] = True
+        restart = subprocess.run([helper, '--restart'] + command[2:], capture_output=True, text=True, timeout=12)
+        assert restart.returncode == 0 and restart.stdout.split() == ensure().stdout.split(), restart
+        assert request({'op':'hello'})['serverPID'] == pid
+        checks['restart_keeps_current_server'] = True
         shell = request({'op':'attach', 'terminalID':'kept', 'backend':'ghostty', 'cols':80, 'rows':24})['pid']
         with socket.socket(socket.AF_UNIX) as client:
             client.settimeout(3)
@@ -85,7 +89,7 @@ with tempfile.TemporaryDirectory(prefix='start-', dir=root) as temp:
             thread.start()
             result = ensure()
             thread.join(timeout=3)
-            assert result.returncode != 0 and 'incompatible' in result.stderr
+            assert result.returncode == 3 and 'incompatible' in result.stderr
             assert Path(endpoint).exists()
             checks['incompatible_live_endpoint_preserved'] = True
         Path(endpoint).unlink()

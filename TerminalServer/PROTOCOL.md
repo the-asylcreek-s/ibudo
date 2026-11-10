@@ -41,9 +41,18 @@ detaches the viewer; it does not terminate the shell.
   get SIGHUP, as when a terminal window closes, then SIGKILL two seconds later.
 - `detach`: close the viewer connection.
 - `list`: no attachment required; returns `terminals`, an array of status objects.
-- `hello`: no attachment required; returns `protocolVersion` (2), `serverPID`, and
-  `serverID`, random per server process. `--ensure` prints the ID of the server it
-  found or started.
+- `hello`: no attachment required; returns `protocolVersion` (2), `serverPID`,
+  `serverID`, random per server process, and `build`, the fingerprint of the sources
+  the server was built from (absent in development builds and servers older than it).
+
+The helper starts and updates the server:
+
+- `--ensure` prints the ID of the server it found or started. A second line,
+  `outdated`, follows when that server reports another `build` than the helper's. A
+  server that speaks another protocol is left alone and the helper exits with status 3.
+- `--restart` does the same, but first stops a server that is outdated or speaks
+  another protocol. Stopping a server ends every shell it owns; their IDs stay in the
+  ledger, so the replacement reports them `lost`.
 
 Events `snapshot`, `output`, `status`, and `exited` include `terminalID`, `backend`,
 `pid`, `serverPID`, `sequence`, `cols`, `rows`, `busy`, and `exited`. An `exited`

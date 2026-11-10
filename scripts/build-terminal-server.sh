@@ -83,7 +83,9 @@ fi
 toolchain="$(awk '$1 == "toolchain" { print $2 }' "$SERVER/go.mod")"
 [[ -n "$toolchain" ]]
 SERVER_FINGERPRINT="$(server_fingerprint)"
-(cd "$SERVER" && go_env GOTOOLCHAIN="$toolchain" go build -trimpath -buildvcs=false -o "$BUILD/terminal-server.new" .)
+# The fingerprint is the server's build identity: the app offers a restart when a running server reports another.
+(cd "$SERVER" && go_env GOTOOLCHAIN="$toolchain" go build -trimpath -buildvcs=false \
+  -ldflags "-X main.buildID=$SERVER_FINGERPRINT" -o "$BUILD/terminal-server.new" .)
 mv "$BUILD/terminal-server.new" "$BUILD/terminal-server"
 printf '%s\n' "$SERVER_FINGERPRINT" > "$BUILD/terminal-server.fingerprint"
 printf '%s\n' "$BUILD/terminal-server"

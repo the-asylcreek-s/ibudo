@@ -15,8 +15,14 @@ import (
 
 const protocolVersion = 2
 
-// An answering but incompatible endpoint is never replaced: it may own live terminals.
-func probeServer(path string) (event, error) {
+// buildID identifies the sources this binary was built from. scripts/build-terminal-server.sh
+// sets it; it is empty in development builds, which never call a running server outdated.
+var buildID string
+
+var errIncompatible = errors.New("incompatible local server; restart it to use this version of Ibudo")
+
+// greet returns the hello of whatever server answers on path, compatible or not.
+func greet(path string) (event, error) {
 	conn, err := net.DialTimeout("unix", path, time.Second)
 	if err != nil {
 		return event{}, err
@@ -30,23 +36,51 @@ func probeServer(path string) (event, error) {
 	if err := json.NewDecoder(conn).Decode(&response); err != nil {
 		return event{}, err
 	}
-	if response.Type != "hello" || response.ProtocolVersion != protocolVersion || response.ServerPID <= 0 || response.ServerID == "" {
-		return event{}, fmt.Errorf("incompatible local server; close its terminals before updating it")
+	if response.Type != "hello" || response.ServerPID <= 1 {
+		return event{}, fmt.Errorf("unexpected reply from local server")
 	}
 	return response, nil
 }
 
-// ensureServer returns the ID of the server it found or started.
-func ensureServer(socketPath, stateDir, appearancePath string) (string, error) {
+// An answering but incompatible endpoint is never replaced unasked: it may own live terminals.
+func probeServer(path string) (event, error) {
+	response, err := greet(path)
+	if err != nil {
+		return event{}, err
+	}
+	if response.ProtocolVersion != protocolVersion || response.ServerID == "" {
+		return event{}, errIncompatible
+	}
+	return response, nil
+}
+
+// stopServer ends a running server, and with it every shell it owns.
+func stopServer(pid int, deadline time.Time) error {
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return err
+	}
+	for !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+		if time.Now().After(deadline) {
+			return fmt.Errorf("local server (pid %d) did not stop", pid)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return nil
+}
+
+// ensureServer returns the ID of the server it found or started, and whether that
+// server was built from other sources than this helper. With restart, a server
+// that is outdated or incompatible is stopped and replaced instead.
+func ensureServer(socketPath, stateDir, appearancePath string, restart bool) (string, bool, error) {
 	if !filepath.IsAbs(socketPath) || !filepath.IsAbs(stateDir) {
-		return "", fmt.Errorf("absolute --socket and --state-dir required")
+		return "", false, fmt.Errorf("absolute --socket and --state-dir required")
 	}
 	if err := os.MkdirAll(stateDir, 0700); err != nil {
-		return "", err
+		return "", false, err
 	}
 	lock, err := os.OpenFile(filepath.Join(stateDir, "startup.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	defer lock.Close()
 	deadline := time.Now().Add(8 * time.Second)
@@ -56,38 +90,47 @@ func ensureServer(socketPath, stateDir, appearancePath string) (string, error) {
 			break
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(deadline) {
-			return "", fmt.Errorf("local server startup lock: %w", err)
+			return "", false, fmt.Errorf("local server startup lock: %w", err)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+	outdated := func(hello event) bool { return buildID != "" && hello.Build != buildID }
 	hello, err := probeServer(socketPath)
+	if restart && (errors.Is(err, errIncompatible) || err == nil && outdated(hello)) {
+		if running, err := greet(socketPath); err == nil {
+			if err = stopServer(running.ServerPID, deadline); err != nil {
+				return "", false, err
+			}
+		}
+		hello, err = probeServer(socketPath)
+	}
 	if err == nil {
-		return hello.ServerID, nil
+		return hello.ServerID, outdated(hello), nil
 	}
 	if !errors.Is(err, syscall.ENOENT) && !errors.Is(err, syscall.ECONNREFUSED) {
-		return "", err
+		return "", false, err
 	}
 	// Only a refused socket is stale. Timeouts and malformed responses are not evidence of absence.
 	if errors.Is(err, syscall.ECONNREFUSED) {
 		info, statErr := os.Lstat(socketPath)
 		if statErr != nil {
-			return "", statErr
+			return "", false, statErr
 		}
 		if info.Mode()&os.ModeSocket == 0 {
-			return "", fmt.Errorf("refusing to replace non-socket path: %s", socketPath)
+			return "", false, fmt.Errorf("refusing to replace non-socket path: %s", socketPath)
 		}
 		if err = os.Remove(socketPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return "", err
+			return "", false, err
 		}
 	}
 	executable, err := os.Executable()
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	output, err := os.OpenFile(filepath.Join(stateDir, "server.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	defer output.Close()
 	command := exec.Command(executable, "--socket", socketPath, "--state-dir", stateDir)
@@ -97,20 +140,20 @@ func ensureServer(socketPath, stateDir, appearancePath string) (string, error) {
 	command.Stdout, command.Stderr = output, output
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err = command.Start(); err != nil {
-		return "", err
+		return "", false, err
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- command.Wait() }()
 	for time.Now().Before(deadline) {
 		if hello, err := probeServer(socketPath); err == nil {
-			return hello.ServerID, os.WriteFile(filepath.Join(stateDir, "server.pid"), []byte(strconv.Itoa(hello.ServerPID)), 0600)
+			return hello.ServerID, false, os.WriteFile(filepath.Join(stateDir, "server.pid"), []byte(strconv.Itoa(hello.ServerPID)), 0600)
 		}
 		select {
 		case err := <-exited:
-			return "", fmt.Errorf("local server exited during startup (%v); see server.log", err)
+			return "", false, fmt.Errorf("local server exited during startup (%v); see server.log", err)
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
 	// Do not kill a potentially healthy server merely because readiness timed out.
-	return "", fmt.Errorf("local server startup timed out; see server.log")
+	return "", false, fmt.Errorf("local server startup timed out; see server.log")
 }
