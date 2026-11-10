@@ -4,7 +4,9 @@ import IbudoPaneRuntime
 
 @MainActor
 final class LocalControlRuntimeIdentity {
-  let appBootID: String
+  /// Shells send this back to prove they belong to the app. Once the terminal server runs, it is
+  /// the server's ID, which the server gives its shells, so it survives app relaunches.
+  private(set) var appBootID: String
   let instanceID: String
   private let nowProvider: () -> Date
   private(set) var contextGeneration: Int
@@ -13,13 +15,18 @@ final class LocalControlRuntimeIdentity {
   init(
     appBootID: String = UUID().uuidString,
     instanceID: String = UUID().uuidString,
-    contextGeneration: Int = 1,
+    // A millisecond clock, so a relaunch does not reissue generations an earlier launch gave out under the same server ID.
+    contextGeneration: Int = Int(Date().timeIntervalSince1970 * 1000),
     now: @escaping () -> Date = Date.init
   ) {
     self.appBootID = appBootID
     self.instanceID = instanceID
     self.contextGeneration = contextGeneration
     self.nowProvider = now
+  }
+
+  func adoptServerID(_ serverID: String) {
+    appBootID = serverID
   }
 
   func advanceContextGeneration() {

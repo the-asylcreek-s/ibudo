@@ -15,6 +15,8 @@ type launchCommand struct {
 	Arguments []string `json:"arguments,omitempty"`
 }
 
+const serverIDEnvironmentKey = "IBUDO_APP_BOOT_ID"
+
 func (s *server) launch(r request) (*exec.Cmd, error) {
 	base := s.command("/bin/zsh", "-f")
 	env := make(map[string]string)
@@ -28,6 +30,11 @@ func (s *server) launch(r request) (*exec.Cmd, error) {
 	}
 	if r.CWD != "" {
 		base.Dir = r.CWD
+	}
+	// Local-control requests from a shell must name the server that started it: unlike the app,
+	// that server outlives every launch the shell is attached to.
+	if _, ok := env[serverIDEnvironmentKey]; ok {
+		env[serverIDEnvironmentKey] = s.id
 	}
 	entries := make([]string, 0, len(env))
 	for key, value := range env {

@@ -31,12 +31,12 @@ func TestProbeServerRejectsIncompatibleEndpoint(t *testing.T) {
 				defer conn.Close()
 				var r request
 				json.NewDecoder(conn).Decode(&r)
-				json.NewEncoder(conn).Encode(event{Type: "hello", ProtocolVersion: version, ServerPID: 42})
+				json.NewEncoder(conn).Encode(event{Type: "hello", ProtocolVersion: version, ServerPID: 42, ServerID: "server-1"})
 			}()
-			pid, err := probeServer(path)
+			hello, err := probeServer(path)
 			if version == protocolVersion {
-				if err != nil || pid != 42 {
-					t.Fatalf("pid=%d err=%v", pid, err)
+				if err != nil || hello.ServerPID != 42 || hello.ServerID != "server-1" {
+					t.Fatalf("hello=%+v err=%v", hello, err)
 				}
 			} else if err == nil {
 				t.Fatal("accepted incompatible server")

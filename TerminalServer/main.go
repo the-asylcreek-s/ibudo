@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -44,6 +46,7 @@ type event struct {
 	Backend         string  `json:"backend,omitempty"`
 	PID             int     `json:"pid,omitempty"`
 	ServerPID       int     `json:"serverPID,omitempty"`
+	ServerID        string  `json:"serverID,omitempty"`
 	Sequence        uint64  `json:"sequence"`
 	Cols            int     `json:"cols,omitempty"`
 	Rows            int     `json:"rows,omitempty"`
@@ -156,7 +159,9 @@ func (t *terminal) event(kind string, data []byte) event {
 }
 
 type server struct {
-	mu           sync.Mutex
+	mu sync.Mutex
+	// id is random per server process, so shells can tell this server from a replacement.
+	id           string
 	dir, tmux    string
 	terminals    map[string]*terminal
 	cancelledIDs map[string]bool
@@ -413,7 +418,7 @@ func (s *server) handle(conn net.Conn) {
 			continue
 		}
 		if r.Op == "hello" {
-			v.send(event{Type: "hello", ProtocolVersion: protocolVersion, ServerPID: os.Getpid()})
+			v.send(event{Type: "hello", ProtocolVersion: protocolVersion, ServerPID: os.Getpid(), ServerID: s.id})
 			continue
 		}
 		if r.Op == "terminate" && t == nil {
@@ -625,9 +630,11 @@ func main() {
 	ensure := flag.Bool("ensure", false, "start or reuse the detached local server")
 	flag.Parse()
 	if *ensure {
-		if err := ensureServer(*socket, *dir, *appearancePath); err != nil {
+		id, err := ensureServer(*socket, *dir, *appearancePath)
+		if err != nil {
 			log.Fatal(err)
 		}
+		fmt.Println(id)
 		return
 	}
 	appearance, err := loadAppearance(*appearancePath)
@@ -648,7 +655,11 @@ func main() {
 		}
 	}
 	tmux, _ := exec.LookPath("tmux")
-	s := &server{dir: *dir, tmux: tmux, terminals: make(map[string]*terminal), appearance: appearance}
+	id := make([]byte, 16)
+	if _, err := rand.Read(id); err != nil {
+		log.Fatal(err)
+	}
+	s := &server{id: hex.EncodeToString(id), dir: *dir, tmux: tmux, terminals: make(map[string]*terminal), appearance: appearance}
 	if err := s.loadLedger(); err != nil {
 		log.Fatal(err)
 	}

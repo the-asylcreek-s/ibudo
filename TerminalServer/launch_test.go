@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -43,6 +44,26 @@ func TestCommandEnvironmentAndReconnect(t *testing.T) {
 			next.send(t, request{Op: "input", Data: []byte("continued\r")})
 			next.output(t, "AFTER:original:continued")
 		})
+	}
+}
+
+func TestLaunchReplacesAppBootIDWithServerID(t *testing.T) {
+	s := testServer(t)
+	s.id = "server-1"
+	cmd, err := s.launch(request{Environment: map[string]string{serverIDEnvironmentKey: "app-launch", "PATH": "/bin"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(cmd.Env, serverIDEnvironmentKey+"=server-1") {
+		t.Fatalf("env: %v", cmd.Env)
+	}
+	// Panes without local control have no ID to replace.
+	cmd, err = s.launch(request{Environment: map[string]string{"PATH": "/bin"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cmd.Env) != 1 {
+		t.Fatalf("env: %v", cmd.Env)
 	}
 }
 

@@ -11,7 +11,8 @@ detaches the viewer; it does not terminate the shell.
   `scrollback-limit` in bytes for the headless emulator, defaulting to Ghostty's
   10,000,000. Appearance defaults refresh before each attachment
   snapshot, preserving application cursor overrides. Supplying environment launches interactive `/bin/zsh`
-  with that complete environment, preserving shell-integration variables.
+  with that complete environment, preserving shell-integration variables,
+  except that a supplied `IBUDO_APP_BOOT_ID` is replaced with the server ID.
   The server records created IDs in `terminals.json` in its state directory
   until they are terminated, adding `exitCode` once a shell exits. A
   replacement server treats every recorded ID without an exit code as lost:
@@ -38,6 +39,9 @@ detaches the viewer; it does not terminate the shell.
   wait/reaping has completed.
 - `detach`: close the viewer connection.
 - `list`: no attachment required; returns `terminals`, an array of status objects.
+- `hello`: no attachment required; returns `protocolVersion` (2), `serverPID`, and
+  `serverID`, random per server process. `--ensure` prints the ID of the server it
+  found or started.
 
 Events `snapshot`, `output`, `status`, and `exited` include `terminalID`, `backend`,
 `pid`, `serverPID`, `sequence`, `cols`, `rows`, `busy`, and `exited`. An `exited`
