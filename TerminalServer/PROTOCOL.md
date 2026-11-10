@@ -4,14 +4,15 @@ Private Unix socket, newline-delimited JSON. Byte payloads (`data`) use base64.
 Each viewer connection attaches to one terminal. A dropped connection only
 detaches the viewer; it does not terminate the shell.
 
-- `attach`: `backend: "ghostty"`, stable `terminalID`, `cols`, `rows`, optional
+- `attach`: `backend: "ghostty"`, stable `terminalID`, `cols`, `rows` (missing sizes
+  default to 100×30; larger ones are clamped to 4096×2048), optional
   `cwd`, `environment` string dictionary, and `appearance`. A new ID creates a
   PTY; an existing ID reattaches the same PTY. Startup cwd/environment
   apply only on creation, as does optional `scrollbackLimit`: Ghostty's
   `scrollback-limit` in bytes for the headless emulator, defaulting to Ghostty's
   10,000,000. Appearance defaults refresh before each attachment
-  snapshot, preserving application cursor overrides. Supplying environment launches interactive `/bin/zsh`
-  with that complete environment, preserving shell-integration variables,
+  snapshot, preserving application cursor overrides. Supplying environment launches its `SHELL`
+  as a login shell with that complete environment, preserving shell-integration variables,
   except that a supplied `IBUDO_APP_BOOT_ID` is replaced with the server ID.
   The server records created IDs in `terminals.json` in its state directory
   until they are terminated, adding `exitCode` once a shell exits. A
@@ -36,7 +37,8 @@ detaches the viewer; it does not terminate the shell.
   it closes a pane and to acknowledge `exited`.
   The control client
   closes after receiving its acknowledgement. `terminated` does not assert that
-  wait/reaping has completed.
+  wait/reaping has completed: the shell's and the foreground job's process groups
+  get SIGHUP, as when a terminal window closes, then SIGKILL two seconds later.
 - `detach`: close the viewer connection.
 - `list`: no attachment required; returns `terminals`, an array of status objects.
 - `hello`: no attachment required; returns `protocolVersion` (2), `serverPID`, and

@@ -345,14 +345,22 @@ func (s *server) close(id string) *terminal {
 	s.forget(id)
 	return t
 }
+
+const (
+	maxCols = 4096
+	maxRows = 2048
+)
+
+// A missing size gets the default grid. An oversized one is clamped, so the
+// PTY stays as close as possible to the pane the app drew.
 func dimensions(cols, rows int) (int, int) {
-	if cols < 2 || cols > 500 {
+	if cols < 2 {
 		cols = 100
 	}
-	if rows < 2 || rows > 250 {
+	if rows < 2 {
 		rows = 30
 	}
-	return cols, rows
+	return min(cols, maxCols), min(rows, maxRows)
 }
 func (s *server) handle(conn net.Conn) {
 	v := &viewer{conn: conn, out: make(chan event, 128)}
@@ -683,7 +691,12 @@ func main() {
 			}
 			t.mu.Unlock()
 		}
+		// Stop accepting clients, then outlive the hangup grace so nothing survives the server.
+		// s.mu stays held: these exits are not recorded, so the next server reports the terminals lost.
 		os.Remove(*socket)
+		for deadline := time.Now().Add(hangupGrace + time.Second); s.running() && time.Now().Before(deadline); {
+			time.Sleep(20 * time.Millisecond)
+		}
 		os.Exit(0)
 	}()
 	log.Printf("listening on %s, server pid %d", *socket, os.Getpid())

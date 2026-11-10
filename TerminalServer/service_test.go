@@ -190,3 +190,12 @@ func TestClosingExitedTerminalReleasesIt(t *testing.T) {
 		t.Fatal("late attach resurrected a closed pane")
 	}
 }
+
+func TestOversizedGridIsClamped(t *testing.T) {
+	if cols, rows := dimensions(maxCols+20, 60); cols != maxCols || rows != 60 {
+		t.Fatalf("got %dx%d", cols, rows)
+	}
+	if cols, rows := dimensions(0, maxRows+1); cols != 100 || rows != maxRows {
+		t.Fatalf("got %dx%d", cols, rows)
+	}
+}

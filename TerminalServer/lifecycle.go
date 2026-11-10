@@ -2,8 +2,12 @@ package main
 
 import (
 	"syscall"
+	"time"
 	"unsafe"
 )
+
+// How long a closed terminal's processes have to act on SIGHUP before SIGKILL.
+const hangupGrace = 2 * time.Second
 
 // Job-control shells place a foreground application in a different process
 // group. Closing the terminal must terminate that job as well as its shell.
@@ -24,12 +28,35 @@ func (t *terminal) busy() bool {
 	return group > 0 && group != t.pid
 }
 
+// Hang up first, as closing a terminal window does: the shell saves its state
+// and hangs up its background jobs, which a SIGKILL would leave running.
 func (t *terminal) terminate() {
 	if t.exited {
 		return
 	}
+	groups := []int{t.pid}
 	if group := t.foregroundGroup(); group > 0 && group != t.pid {
-		syscall.Kill(-group, syscall.SIGKILL)
+		groups = append(groups, group)
 	}
-	syscall.Kill(-t.pid, syscall.SIGKILL)
+	for _, group := range groups {
+		syscall.Kill(-group, syscall.SIGHUP)
+	}
+	time.AfterFunc(hangupGrace, func() {
+		for _, group := range groups {
+			syscall.Kill(-group, syscall.SIGKILL)
+		}
+	})
+}
+
+// running reports whether any terminal's shell is still alive. Requires s.mu.
+func (s *server) running() bool {
+	for _, t := range s.terminals {
+		t.mu.Lock()
+		alive := t.cmd != nil && !t.exited
+		t.mu.Unlock()
+		if alive {
+			return true
+		}
+	}
+	return false
 }

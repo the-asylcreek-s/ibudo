@@ -3,9 +3,12 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -85,6 +88,8 @@ func (c *wireClient) kind(t *testing.T, kind string) event {
 	return c.until(t, func(e event) bool { return e.Type == kind })
 }
 
+var jobPattern = regexp.MustCompile(`JOB:(\d+):`)
+
 func TestIndependentPTYReconnectAndTermination(t *testing.T) {
 	s := testServer(t)
 	first, second := connectTest(t, s), connectTest(t, s)
@@ -111,6 +116,13 @@ func TestIndependentPTYReconnectAndTermination(t *testing.T) {
 	if restored.PID != a.PID || !strings.Contains(string(restored.Data), "ONE:"+oneDir) {
 		t.Fatalf("reattach lost process/history: %+v", restored)
 	}
+	replacement.send(t, request{Op: "input", Data: []byte("sleep 61 & printf '\\nJOB:%s:\\n' $!\r")})
+	var seen []byte
+	replacement.until(t, func(e event) bool {
+		seen = append(seen, e.Data...)
+		return jobPattern.Match(seen)
+	})
+	background, _ := strconv.Atoi(string(jobPattern.FindSubmatch(seen)[1]))
 	replacement.send(t, request{Op: "input", Data: []byte("sleep 60\r")})
 	// Read status until job control has moved the foreground group off the shell.
 	deadline := time.Now().Add(3 * time.Second)
@@ -127,8 +139,16 @@ func TestIndependentPTYReconnectAndTermination(t *testing.T) {
 	}
 	replacement.send(t, request{Op: "terminate"})
 	exited := replacement.kind(t, "exited")
-	if !exited.Exited || exited.ExitCode == nil || *exited.ExitCode != -9 {
+	if !exited.Exited || exited.ExitCode == nil || *exited.ExitCode != -int(syscall.SIGHUP) {
 		t.Fatalf("missing exit evidence: %+v", exited)
+	}
+	// The hangup reaches the shell, which hangs up its background job; a kill would orphan it.
+	for deadline := time.Now().Add(time.Second); !errors.Is(syscall.Kill(background, 0), syscall.ESRCH); {
+		if time.Now().After(deadline) {
+			syscall.Kill(background, syscall.SIGKILL)
+			t.Fatalf("background job %d survived its terminal", background)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	second.send(t, request{Op: "input", Data: []byte("printf '\\nSIBLING_ALIVE\\n'\r")})
 	alive := second.output(t, "\r\nSIBLING_ALIVE\r\n")
