@@ -37,8 +37,8 @@ func TestSnapshotReplayPlacement(t *testing.T) {
 			defer restored.close()
 			source.write([]byte(fixture.input))
 			if fixture.name == "history_resize" {
-				source.resize(57, 19)
-				restored.resize(57, 19)
+				source.resize(57, 19, 0, 0)
+				restored.resize(57, 19, 0, 0)
 			}
 			snapshot, err := source.snapshot()
 			if err != nil {

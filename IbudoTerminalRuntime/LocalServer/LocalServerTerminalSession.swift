@@ -37,6 +37,13 @@ final class LocalServerTerminalSession {
     let rows: Int
   }
 
+  /// The surface's cell size in pixels. The server needs it for the PTY's pixel size and pixel size queries.
+  private struct CellSize: Equatable {
+    var width = 0
+    var height = 0
+  }
+  private var cellSize = CellSize()
+
   lazy var memory = InMemoryTerminalSession(
     ghosttyEncodesNavigationKeys: true,
     write: { [weak self] data in
@@ -91,16 +98,30 @@ final class LocalServerTerminalSession {
 
   func resizeRequested(_ size: TerminalGridMetrics) {
     requestedGrid = Grid(columns: Int(size.columns), rows: Int(size.rows))
+    let cells = CellSize(width: Int(size.cellWidthPixels), height: Int(size.cellHeightPixels))
+    if cells != cellSize {
+      cellSize = cells
+      // A font or display change can alter the cell size after the grid was acknowledged, or without changing it.
+      if let acknowledgedGrid { sendResize(acknowledgedGrid) }
+    }
     connectWhenReady()
   }
 
   private func acknowledge(columns: Int, rows: Int) {
-    acknowledgedGrid = Grid(columns: columns, rows: rows)
-    if let connection {
-      connection.send(["op": "resize", "cols": columns, "rows": rows])
+    let grid = Grid(columns: columns, rows: rows)
+    acknowledgedGrid = grid
+    if connection != nil {
+      sendResize(grid)
     } else {
       connectWhenReady()
     }
+  }
+
+  private func sendResize(_ grid: Grid) {
+    connection?.send([
+      "op": "resize", "cols": grid.columns, "rows": grid.rows,
+      "cellWidth": cellSize.width, "cellHeight": cellSize.height
+    ])
   }
 
   func detachSurface() {
@@ -215,6 +236,7 @@ final class LocalServerTerminalSession {
       var request: [String: Any] = [
         "op": "attach", "backend": "ghostty", "terminalID": terminalID,
         "cols": requestedGrid.columns, "rows": requestedGrid.rows,
+        "cellWidth": cellSize.width, "cellHeight": cellSize.height,
         "environment": environment.merging(hostConfiguration.environment) { _, configured in configured },
         "scrollbackLimit": hostConfiguration.scrollbackLimit
       ]

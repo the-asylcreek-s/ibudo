@@ -5,7 +5,9 @@ Each viewer connection attaches to one terminal. A dropped connection only
 detaches the viewer; it does not terminate the shell.
 
 - `attach`: `backend: "ghostty"`, stable `terminalID`, `cols`, `rows` (missing sizes
-  default to 100×30; larger ones are clamped to 4096×2048), optional
+  default to 100×30; larger ones are clamped to 4096×2048), optional `cellWidth` and
+  `cellHeight` (the viewer's cell size in pixels, for the PTY's pixel size and pixel
+  size reports; both are zero without them), optional
   `cwd`, `environment` string dictionary, and `appearance`. A new ID creates a
   PTY; an existing ID reattaches the same PTY. Startup cwd/environment
   apply only on creation, as does optional `scrollbackLimit`: Ghostty's
@@ -22,7 +24,7 @@ detaches the viewer; it does not terminate the shell.
   Attaching a recorded exited ID returns `exited` with its `exitCode` and spawns
   nothing. Terminating a lost or exited ID forgets it.
 - `input`: base64 `data`, delivered to the attached PTY.
-- `resize`: `cols`, `rows`, scoped to the attached terminal.
+- `resize`: `cols`, `rows`, optional `cellWidth` and `cellHeight`, scoped to the attached terminal.
 - `snapshot`: canonical screen, scrollback, modes, cwd, title and current cursor shape/blink reconstruction.
 - `status`: current identity, dimensions, process state, and `busy` (foreground
   process group differs from shell group). This is an observation, not a lock

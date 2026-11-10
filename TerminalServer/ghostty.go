@@ -11,8 +11,15 @@ static void reply(GhosttyTerminal t, void *ctx, const uint8_t *data, size_t len)
 }
 static bool query_size(GhosttyTerminal t, void *ctx, GhosttySizeReportSize *size) {
     *size = (GhosttySizeReportSize){0};
-    return ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_COLS, &size->columns) == GHOSTTY_SUCCESS &&
-           ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_ROWS, &size->rows) == GHOSTTY_SUCCESS;
+    uint32_t width = 0, height = 0;
+    if (ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_COLS, &size->columns) != GHOSTTY_SUCCESS ||
+        ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_ROWS, &size->rows) != GHOSTTY_SUCCESS) return false;
+    // Pixel sizes are zero until a viewer has sent its cell size.
+    ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_WIDTH_PX, &width);
+    ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_HEIGHT_PX, &height);
+    size->cell_width = width / size->columns;
+    size->cell_height = height / size->rows;
+    return true;
 }
 static GhosttyTerminal new_terminal(int cols, int rows, int fd, size_t max_scrollback) {
     GhosttyTerminal t = NULL;
@@ -95,8 +102,10 @@ func (e *emulator) write(b []byte) {
 		C.ghostty_terminal_vt_write(e.terminal, (*C.uint8_t)(unsafe.Pointer(&b[0])), C.size_t(len(b)))
 	}
 }
-func (e *emulator) resize(cols, rows int) {
-	C.ghostty_terminal_resize(e.terminal, C.uint16_t(cols), C.uint16_t(rows), 8, 16)
+
+// resize takes the cell size in pixels, zero when the viewer did not send one.
+func (e *emulator) resize(cols, rows, cellWidth, cellHeight int) {
+	C.ghostty_terminal_resize(e.terminal, C.uint16_t(cols), C.uint16_t(rows), C.uint32_t(cellWidth), C.uint32_t(cellHeight))
 }
 func (e *emulator) snapshot() ([]byte, error) {
 	var p *C.uint8_t

@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"os"
 	"os/exec"
@@ -37,6 +38,9 @@ type request struct {
 	// ScrollbackLimit is Ghostty's scrollback-limit in bytes, applied on creation.
 	ScrollbackLimit *uint64 `json:"scrollbackLimit"`
 	Recreate        bool    `json:"recreate,omitempty"`
+	// CellWidth and CellHeight are the viewer's cell size in pixels, for pixel size reports.
+	CellWidth  int `json:"cellWidth"`
+	CellHeight int `json:"cellHeight"`
 }
 type event struct {
 	ProtocolVersion int     `json:"protocolVersion,omitempty"`
@@ -242,7 +246,7 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 				return nil, err
 			}
 		}
-		t.master, err = pty.StartWithSize(t.cmd, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+		t.master, err = pty.StartWithSize(t.cmd, winsize(r, cols, rows))
 		if err != nil {
 			return nil, err
 		}
@@ -362,6 +366,29 @@ func dimensions(cols, rows int) (int, int) {
 		rows = 30
 	}
 	return min(cols, maxCols), min(rows, maxRows)
+}
+
+// maxCellSize bounds a cell's width and height in pixels.
+const maxCellSize = 1024
+
+func cellSize(r request) (int, int) {
+	return min(max(r.CellWidth, 0), maxCellSize), min(max(r.CellHeight, 0), maxCellSize)
+}
+
+// The PTY size carries the grid's size in pixels too: programs read it before asking the terminal.
+func winsize(r request, cols, rows int) *pty.Winsize {
+	cellWidth, cellHeight := cellSize(r)
+	return &pty.Winsize{
+		Cols: uint16(cols), Rows: uint16(rows),
+		X: uint16(min(cols*cellWidth, math.MaxUint16)), Y: uint16(min(rows*cellHeight, math.MaxUint16)),
+	}
+}
+
+// resize applies the request's grid to the emulator and the PTY. Requires t.mu.
+func (t *terminal) resize(r request, cols, rows int) {
+	cellWidth, cellHeight := cellSize(r)
+	t.emu.resize(cols, rows, cellWidth, cellHeight)
+	pty.Setsize(t.master, winsize(r, cols, rows))
 }
 func (s *server) handle(conn net.Conn) {
 	v := &viewer{conn: conn, out: make(chan event, 128)}
@@ -496,8 +523,7 @@ func (s *server) handle(conn net.Conn) {
 					}
 				}
 				t.cols, t.rows = cols, rows
-				t.emu.resize(cols, rows)
-				pty.Setsize(t.master, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+				t.resize(r, cols, rows)
 				data, err := t.emu.snapshot()
 				if err != nil {
 					v.send(event{Type: "error", Message: err.Error()})
@@ -605,8 +631,7 @@ func (s *server) handle(conn net.Conn) {
 			if carrier != nil {
 				pty.Setsize(carrier, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
 			} else if t.emu != nil {
-				t.emu.resize(cols, rows)
-				pty.Setsize(t.master, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+				t.resize(r, cols, rows)
 			}
 			v.send(t.event("status", nil))
 		case "status":

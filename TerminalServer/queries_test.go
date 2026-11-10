@@ -65,6 +65,11 @@ func TestCanonicalQueries(t *testing.T) {
 	query("\x1b]12;#123456\a\x1b]12;?\a", "\x1b]12;rgb:1212/3434/5656\a")
 	query("\x1b]110\a\x1b]111\a\x1b]112\a\x1b]10;?\a\x1b]11;?\a\x1b]12;?\a", "\x1b]10;rgb:e6e6/e9e9/efef\a\x1b]11;rgb:1414/1818/2020\a\x1b]12;rgb:e6e6/e9e9/efef\a")
 	query("\x1b[18t", "\x1b[8;37;91t")
-	terminal.resize(103, 41)
+	// Pixel sizes are unknown until a viewer sends its cell size.
+	query("\x1b[14t\x1b[16t", "\x1b[4;0;0t\x1b[6;0;0t")
+	terminal.resize(103, 41, 9, 18)
 	query("\x1b[18t", "\x1b[8;41;103t")
+	query("\x1b[14t\x1b[16t", "\x1b[4;738;927t\x1b[6;18;9t")
+	// The title is never reported: output could set one and have it typed into the shell.
+	query("\x1b]2;echo injected\a\x1b[21t", "")
 }
