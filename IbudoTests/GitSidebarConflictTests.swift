@@ -110,6 +110,32 @@ final class GitSidebarConflictTests: XCTestCase {
     XCTAssertTrue(state.conflictQueue.entries.isEmpty)
   }
 
+  func testSameDirectoryPaneSwitchDropsQueuedConflictActionsAndLateResults() async throws {
+    let state = GitSidebarDiffState()
+    let first = try snapshot("<<<<<<< current\na\n=======\nb\n>>>>>>> incoming\n")
+    let second = try snapshot("resolved externally\n")
+    var oldProvider = provider(first)
+    let started = expectation(description: "old pane action started")
+    var pending: CheckedContinuation<GitSidebarConflictPresentation?, Never>?
+    oldProvider.conflictAction = { _, _, _ in
+      await withCheckedContinuation { pending = $0; started.fulfill() }
+    }
+    await state.reload(context: context(), provider: oldProvider)
+    await state.prepare(paths: ["file.txt"], provider: oldProvider)
+    state.performConflict(.accept(regionID: 0, choice: .current), path: "file.txt", provider: oldProvider)
+    await fulfillment(of: [started], timeout: 2)
+    let newProvider = provider(second)
+    await state.reload(context: context(pane: "other-pane", generation: 2), provider: newProvider)
+    XCTAssertTrue(state.conflictQueue.entries.isEmpty)
+    XCTAssertTrue(state.conflictBusy.isEmpty)
+    await state.prepare(paths: ["file.txt"], provider: newProvider)
+    XCTAssertEqual(state.conflicts["file.txt"]?.snapshot, second)
+    pending?.resume(returning: GitSidebarConflictPresentation(snapshot: first, canUndo: true))
+    for _ in 0..<100 { await Task.yield() }
+    XCTAssertEqual(state.conflicts["file.txt"]?.snapshot, second)
+    XCTAssertTrue(state.conflictBusy.isEmpty)
+  }
+
   func testUncertainActionRereadsCurrentContentWithoutUndo() async throws {
     let state = GitSidebarDiffState()
     let original = try snapshot("<<<<<<< current\na\n=======\nb\n>>>>>>> incoming\n<<<<<<< current\nc\n=======\nd\n>>>>>>> incoming\n")
@@ -325,16 +351,17 @@ final class GitSidebarConflictTests: XCTestCase {
       currentLabel: "current", incomingLabel: "incoming", diff: diff)
   }
 
-  private func context(root: String = "/test", conflicted: Bool = true, paths: [String] = ["file.txt"]) -> GitFocusedRepoContext {
+  private func context(root: String = "/test", conflicted: Bool = true, paths: [String] = ["file.txt"],
+    pane: PaneContentID = "pane", generation: Int = 1) -> GitFocusedRepoContext {
     let repositoryID = GitRepositoryID(root: root)
     let files = paths.map { GitChangedFile(path: $0, status: conflicted ? .conflicted : .modified,
       stagedState: conflicted ? .none : .modified, unstagedState: conflicted ? .modified : .none) }
     let snapshot = GitRepositorySnapshot(repositoryID: repositoryID, displayName: "test",
       branch: GitBranchSnapshot(currentName: "main"), workingTree: GitWorkingTreeSnapshot(changedFiles: files),
       recentHistory: [], stashes: [], availability: GitRepositoryAvailability(state: .available))
-    return GitFocusedRepoContext(workspaceID: "workspace", workspaceTabID: "tab", sourcePaneContentID: "pane",
+    return GitFocusedRepoContext(workspaceID: "workspace", workspaceTabID: "tab", sourcePaneContentID: pane,
       sourcePaneTitle: "Terminal", sourcePaneIndex: 0, localCWD: root, cwdSource: .shellReported,
       terminalProviderGeneration: 1, repositoryID: repositoryID, repoRoot: root, pathKind: .directory,
-      snapshot: snapshot, resolvedAt: Date(), requestID: GitRequestID("request"), contextGeneration: 1)
+      snapshot: snapshot, resolvedAt: Date(), requestID: GitRequestID("request"), contextGeneration: generation)
   }
 }

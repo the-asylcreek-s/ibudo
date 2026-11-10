@@ -72,6 +72,7 @@ targetTemplates:
           - shell-integration
           - tool-integrations
           - remote-helpers
+          - schemas
       - path: Ibudo/Assets.xcassets
         buildPhase: resources
       - path: Ibudo/shell-integration
@@ -81,6 +82,9 @@ targetTemplates:
         type: folder
         buildPhase: resources
       - path: Ibudo/remote-helpers
+        type: folder
+        buildPhase: resources
+      - path: Ibudo/schemas
         type: folder
         buildPhase: resources
     info:
@@ -532,6 +536,7 @@ targets:
           - GitBranchInputHostedAppTests.swift
           - GitBranchModalSessionHostedAppTests.swift
           - GitBranchPickerDeferredPresentationHostedAppTests.swift
+          - PaletteFrecencyHostedAppTests.swift
           - GitBranchInputShutdownHostedAppTests.swift
           - GitHubPullRequestModalHostedAppTests.swift
           - GitHubPullRequestModalConfirmationHostedAppTests.swift
@@ -1134,6 +1139,7 @@ targets:
       - IbudoTests/GitPanelRepositoryPickerHostedTests.swift
       - IbudoTests/GitBranchModalSessionHostedAppTests.swift
       - IbudoTests/GitBranchPickerDeferredPresentationHostedAppTests.swift
+      - IbudoTests/PaletteFrecencyHostedAppTests.swift
       - IbudoTests/GitBranchInputShutdownHostedAppTests.swift
       - IbudoTests/GitHubPullRequestModalHostedAppTests.swift
       - IbudoTests/GitHubPullRequestModalConfirmationHostedAppTests.swift

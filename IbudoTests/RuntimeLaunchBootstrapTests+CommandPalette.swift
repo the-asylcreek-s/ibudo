@@ -768,7 +768,8 @@ extension RuntimeLaunchBootstrapTests {
       runtimeTraceRecorder: runtimeTraceRecorder,
       copyToPasteboard: { _ in },
       usageScores: {
-        loader.load()
+        if loader.loadCount == 0 { return loader.load() }
+        return try CommandUsageStore(database: database).frecencyScores()
       }
     )
 

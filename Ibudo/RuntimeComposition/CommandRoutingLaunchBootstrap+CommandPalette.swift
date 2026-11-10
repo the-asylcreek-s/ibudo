@@ -659,6 +659,7 @@ final class CommandUsageScoreCache: @unchecked Sendable {
   private var hasLoaded = false
   private var scoreGeneration = 0
   private var pendingLoadTask: Task<Void, Never>?
+  private var lastWriteTask: Task<Void, Never>?
   private var pendingWriteTasks: [UUID: Task<Void, Never>] = [:]
   var onScoresChanged: (@MainActor () -> Void)?
   private(set) var scores: [ActionID: Int] = [:]
@@ -698,17 +699,26 @@ final class CommandUsageScoreCache: @unchecked Sendable {
 
   func record(_ actionID: ActionID) {
     scoreGeneration += 1
-    scores[actionID, default: 0] += 1
-    hasLoaded = true
-    onScoresChanged?()
+    let generation = scoreGeneration
+    let previousWrite = lastWriteTask
     let recordUse = recordUse
+    let loadScores = loadScores
     let taskID = UUID()
     let task = Task(priority: .utility) { @MainActor [weak self] in
-      await Task.detached(priority: .utility) {
+      await previousWrite?.value
+      let updated = await Task.detached(priority: .utility) {
         try? recordUse(actionID)
+        return try? loadScores()
       }.value
+      if let self, self.scoreGeneration == generation, let updated {
+        self.scores = updated
+        self.hasLoaded = true
+        self.onScoresChanged?()
+      }
       self?.pendingWriteTasks.removeValue(forKey: taskID)
+      if self?.scoreGeneration == generation { self?.lastWriteTask = nil }
     }
+    lastWriteTask = task
     pendingWriteTasks[taskID] = task
   }
 

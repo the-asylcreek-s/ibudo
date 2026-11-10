@@ -3,7 +3,7 @@ scheme := "Ibudo"
 debug_scheme := "IbudoDebug"
 destination := "platform=macOS,arch=arm64"
 derived_data := "~/Library/Developer/Xcode/DerivedData/ibudo-dev"
-swift_sources := "Package.swift Ibudo IbudoAppShell IbudoBrowserRuntime IbudoCommands IbudoCore IbudoDiagnostics IbudoDiffRuntime IbudoPaneRuntime IbudoServices IbudoStorage IbudoTerminalRuntime IbudoTests IbudoWebAssets SwiftPMTests"
+swift_sources := "Package.swift Ibudo IbudoAppShell IbudoBrowserRuntime IbudoCommands IbudoCore IbudoDiagnostics IbudoDiffRuntime IbudoPaneRuntime IbudoServices IbudoStorage IbudoTerminalRuntime IbudoTests IbudoWebAssets SwiftPMTests Tools"
 
 default:
     @just --list
@@ -66,8 +66,18 @@ remote-helper-verify-app-bundles: build build-debug-app
     ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping "$(product_path "{{scheme}}")/Contents/Resources/remote-helpers"
     ./scripts/verify-ibudo-remote-bundle.sh --compare-shipping "$(product_path "{{debug_scheme}}")/Contents/Resources/remote-helpers"
 
+keymap-schema-generate:
+    swift run ibudo-keymap-schema --write Ibudo/schemas/keymap.schema.json
+
+keymap-schema-check:
+    swift run ibudo-keymap-schema --check Ibudo/schemas/keymap.schema.json
+
+keymap-schema-test: keymap-schema-check
+    swift test --filter KeymapJSONSchemaSwiftPMTests
+    nvim --headless -u NONE -i NONE -n -l scripts/verify-keymap-schema.lua Ibudo/schemas/keymap.schema.json
+
 # Every app build embeds the terminal server and links the patched GhosttyKit, so build both first.
-generate: ghosttykit-build terminal-server-build
+generate: keymap-schema-check ghosttykit-build terminal-server-build
     xcodegen generate --spec project.yml
 
 format:

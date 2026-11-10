@@ -6,6 +6,30 @@ import XCTest
 
 @MainActor
 final class GitSidebarSyntaxStateTests: XCTestCase {
+  func testPaneSwitchRetainsColorsWhileRevalidatingSource() async {
+    let state = GitSidebarSyntaxState()
+    let original = file()
+    var provider = GitSidebarDiffProvider.unavailable
+    provider.contextFile = { _, _, _, _ in original }
+    provider.syntaxHighlight = { text, _ in
+      text.isEmpty ? [] : [NativeSyntaxToken(offset: 0, length: 3, color: "#ff0000")]
+    }
+    await state.load(file: original, context: context(), provider: provider)
+    let started = expectation(description: "new pane source revalidation")
+    var pending: CheckedContinuation<DiffFile, Never>?
+    provider.contextFile = { _, _, _, _ in
+      await withCheckedContinuation { pending = $0; started.fulfill() }
+    }
+    let refresh = Task {
+      await state.load(file: original, context: context(pane: "other-pane", generation: 2), provider: provider)
+    }
+    await fulfillment(of: [started], timeout: 2)
+    XCTAssertNotNil(state.highlights, "A pane switch must not flash uncolored text")
+    pending?.resume(returning: original)
+    await refresh.value
+    XCTAssertNotNil(state.highlights)
+  }
+
   func testSyntaxFailuresReportOnceAndCancellationStaysQuiet() async {
     let state = GitSidebarSyntaxState()
     let original = file()
@@ -186,11 +210,11 @@ final class GitSidebarSyntaxStateTests: XCTestCase {
         ])], fallback: nil, lane: .unstaged)
   }
 
-  private func context(root: String = "/test") -> GitFocusedRepoContext {
-    GitFocusedRepoContext(workspaceID: "workspace", workspaceTabID: "tab", sourcePaneContentID: "pane",
+  private func context(root: String = "/test", pane: PaneContentID = "pane", generation: Int = 1) -> GitFocusedRepoContext {
+    GitFocusedRepoContext(workspaceID: "workspace", workspaceTabID: "tab", sourcePaneContentID: pane,
       sourcePaneTitle: "Terminal", sourcePaneIndex: 0, localCWD: root, cwdSource: .shellReported,
       terminalProviderGeneration: 1, repositoryID: GitRepositoryID(root: root), repoRoot: root,
       pathKind: .directory, snapshot: nil, resolvedAt: Date(timeIntervalSince1970: 1),
-      requestID: GitRequestID("request"), contextGeneration: 1)
+      requestID: GitRequestID("request"), contextGeneration: generation)
   }
 }

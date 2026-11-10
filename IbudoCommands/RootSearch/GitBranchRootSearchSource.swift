@@ -66,7 +66,10 @@ public struct GitBranchRootSearchSource: Sendable {
         branch.remoteQualifiedDisplayName,
         branch.upstreamDisplayName,
         branch.upstreamFullRefName,
-      ].compactMap { $0 }.joined(separator: " ")
+      ].compactMap { $0 }.joined(separator: " "),
+      usageID: RootSearchRow.itemUsageID(
+        "git-branch", RootSearchRow.usageScope(for: repositoryID.endpoint), repositoryID.root,
+        branch.fullRefName)
     )
   }
 

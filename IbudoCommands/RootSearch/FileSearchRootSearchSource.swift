@@ -115,10 +115,15 @@ public struct FileSearchRootSearchSource: Sendable {
           shortcutLabel: nil,
           primaryAction: primaryAction,
           secondaryActions: secondaryActions,
-          searchableText: "\(record.basename) \(record.relativePath)"
+          searchableText: "\(record.basename) \(record.relativePath)",
+          usageID: Self.usageID(for: record)
         ))
     }
     return rows
+  }
+
+  public static func usageID(for record: FileSearchRecord) -> ActionID {
+    RootSearchRow.itemUsageID("file", record.rootPath, record.relativePath)
   }
 
   private static func availableNvimTarget(

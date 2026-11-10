@@ -219,10 +219,21 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
     actionSource.rows(context: searchContext)
       + composerRows(context: searchContext)
       + tmuxSource.rows(context: searchContext)
-      + RemoteToolRootSearchSource().rows(context: searchContext)
+      + remoteToolRows(context: searchContext)
       + SnippetRootSearchSource(snippets: snippets()).rows(context: searchContext)
       + SSHProfileRootSearchSource(profiles: inputs.sshProfilesProvider()).rows(
         context: searchContext)
+  }
+
+  func remoteToolRows(context: RootSearchContext) -> [RootSearchRow] {
+    let captured = context.capturedActionContext
+    let paneID = RemoteToolPaletteContext.owningPaneID(in: captured)
+    let tab = captured.workspaceTab.flatMap { tabContext in
+      inputs.runtimeReference.runtime?.tabStore(containing: tabContext.id)?.tabs
+        .first { $0.id == tabContext.id }
+    }
+    let identity = tab?.paneContents.first { $0.id == paneID }?.sshTerminalContext?.launchIdentity
+    return RemoteToolRootSearchSource(endpoint: identity.map { .ssh($0) }).rows(context: context)
   }
 
   func composerRows(context: RootSearchContext) -> [RootSearchRow] {

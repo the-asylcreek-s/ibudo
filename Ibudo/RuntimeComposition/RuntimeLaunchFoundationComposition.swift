@@ -131,7 +131,10 @@ enum RuntimeLaunchFoundationComposition {
         try runtimeTraceRecorder.withSpan(
           name: "storage.command_usage.record_use",
           category: .storage,
-          attributes: ["action.id": .string(actionID.rawValue)]
+          attributes: [
+            "action.id": .string(
+              actionID.rawValue.hasPrefix("palette-item:") ? "palette-item" : actionID.rawValue)
+          ]
         ) {
           try usageStore.recordUse(actionID: actionID)
         }

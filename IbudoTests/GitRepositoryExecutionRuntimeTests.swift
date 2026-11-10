@@ -3,12 +3,112 @@ import IbudoCommands
 @testable import IbudoCore
 import IbudoDiagnostics
 import IbudoServices
+import Observation
 import XCTest
 
 @testable import IbudoAppShell
 
 @MainActor
 final class GitRepositoryExecutionRuntimeTests: XCTestCase {
+  func testSameDirectoryProviderChangeDoesNotDisablePanelOrRediscoverRepository() async throws {
+    let remote = try remoteContext(host: "same-directory.invalid", pane: "one")
+    let transport = ExecutionDiscoveryTransport()
+    let store = GitRepositoryStore()
+    let runtime = executionRuntime(remote: remote, transport: transport, store: store)
+    let model = selectionModel(runtime: runtime, cacheLookup: { await store.model(for: $0) })
+    defer { model.close() }
+    _ = await model.retargetAndResolve(try target(remote.0, runtime: runtime))
+    await model.selectRepository(GitRepositoryID(root: "/work/zeta", endpoint: remote.1.endpoint))
+    let before = try XCTUnwrap(model.state.resolvedContext)
+    let bundle = try XCTUnwrap(model.executionBundle)
+    let retargeted = expectation(description: "panel must not enter disabled retargeting state")
+    retargeted.isInverted = true
+    withObservationTracking { _ = model.isRetargeting } onChange: { retargeted.fulfill() }
+    var next = remote.0
+    next.providerGeneration = 2
+    _ = await model.retargetAndResolve(try target(next, runtime: runtime))
+    await fulfillment(of: [retargeted], timeout: 0.1)
+    let after = try XCTUnwrap(model.state.resolvedContext)
+    XCTAssertEqual(after.repositoryID, before.repositoryID)
+    XCTAssertEqual(after.repoRoot, "/work/zeta", "Retain the user's selection within a multi-repository directory")
+    XCTAssertEqual(after.terminalProviderGeneration, 2)
+    XCTAssertGreaterThan(after.contextGeneration, before.contextGeneration)
+    XCTAssertTrue(model.executionBundle === bundle)
+    let requests = await transport.requests
+    XCTAssertEqual(requests.filter { $0.method == .discover }.count, 1)
+    XCTAssertEqual(runtime.repositoryStatuses.target?.terminalProviderGeneration, 2)
+    let oldReceipt = try GitSidebarRefreshReceipt(
+      workspaceID: before.workspaceID, workspaceTabID: before.workspaceTabID,
+      sourcePaneContentID: before.sourcePaneContentID, resolvedContextGeneration: before.contextGeneration,
+      terminalProviderGeneration: before.terminalProviderGeneration, repositoryID: before.repositoryID, repoRoot: before.repoRoot)
+    XCTAssertFalse(model.matches(oldReceipt), "An old acquisition cannot publish through the new owner")
+  }
+
+  func testSameDirectoryLocalPaneSwitchReusesResolutionWithoutDisablingPanel() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let store = GitRepositoryStore()
+    let runtime = GitRepositoryExecutionRuntime(repositoryStore: store,
+      operationQueue: GitOperationQueue(repositoryStore: store), captureRemote: { _ in
+        throw GitRemoteTransportError.staleContext
+      })
+    let cacheReads = ExecutionRefreshCounts()
+    let model = selectionModel(runtime: runtime, cacheLookup: { id in
+      await cacheReads.increment()
+      return await store.model(for: id)
+    })
+    defer { model.close() }
+    func localTarget(_ pane: PaneContentID) -> GitFocusedRepoTarget {
+      GitFocusedRepoTarget(workspaceID: "workspace", workspaceTabID: "tab", sourcePaneContentID: pane,
+        sourcePaneTitle: pane.rawValue, sourcePaneIndex: 0, localCWD: repo.path, cwdSource: .shellReported)
+    }
+    _ = await model.retargetAndResolve(localTarget("one"))
+    let before = try XCTUnwrap(model.state.resolvedContext)
+    let retargeted = expectation(description: "local pane switch must not disable panel")
+    retargeted.isInverted = true
+    withObservationTracking { _ = model.isRetargeting } onChange: { retargeted.fulfill() }
+    _ = await model.retargetAndResolve(localTarget("two"))
+    await fulfillment(of: [retargeted], timeout: 0.1)
+    let after = try XCTUnwrap(model.state.resolvedContext)
+    XCTAssertEqual(after.sourcePaneContentID, "two")
+    XCTAssertEqual(after.sourcePaneTitle, "two")
+    XCTAssertEqual(after.repositoryID, before.repositoryID)
+    XCTAssertGreaterThan(after.contextGeneration, before.contextGeneration)
+    let readCount = await cacheReads.value
+    XCTAssertEqual(readCount, 1, "Same-directory rebind must not wait for another cache lookup")
+  }
+
+  func testRetainedResolutionStillRediscoversOnConnectionAndDirectoryChanges() async throws {
+    let remote = try remoteContext(host: "reconnect.invalid", pane: "one")
+    var live = remote.0
+    var available = true
+    let transport = ExecutionDiscoveryTransport()
+    let store = GitRepositoryStore()
+    let runtime = GitRepositoryExecutionRuntime(repositoryStore: store,
+      operationQueue: GitOperationQueue(repositoryStore: store), captureRemote: { context in
+        let receipt = try XCTUnwrap(GitRemoteExecutionReceipt(endpoint: remote.1.endpoint,
+          terminalTarget: context.contextTarget))
+        return .init(receipt: receipt, transport: transport,
+          isCurrent: { available && live.contextTarget == receipt.terminalTarget })
+      })
+    let model = selectionModel(runtime: runtime, cacheLookup: { await store.model(for: $0) })
+    defer { model.close() }
+    _ = await model.retargetAndResolve(try target(live, runtime: runtime))
+    live.remoteConnectionGeneration = .init()
+    live.remoteCapabilitySessionID = "replacement"
+    _ = await model.retargetAndResolve(try target(live, runtime: runtime))
+    XCTAssertEqual(model.executionBundle?.receipt?.terminalTarget.remoteCapabilitySessionID, "replacement")
+    live.remoteCWD = RemoteLocation(authority: "reconnect.invalid", path: "/elsewhere", trust: .reported)
+    await transport.setRoots(["/elsewhere"])
+    let movedTarget = try target(live, runtime: runtime)
+    _ = await model.retargetAndResolve(movedTarget)
+    XCTAssertEqual(model.state.resolvedContext?.repoRoot, "/elsewhere")
+    let requests = await transport.requests
+    XCTAssertEqual(requests.filter { $0.method == .discover }.count, 3)
+    available = false
+    XCTAssertNil(runtime.retainedExecution(for: movedTarget, using: model.executionBundle))
+  }
+
   func testWarmPickerSelectionValidatesOnlySelectedRootsAndPublishesMatchingCachedRows() async throws {
     let remote = try remoteContext(host: "warm.invalid", pane: "one")
     let transport = ExecutionDiscoveryTransport()

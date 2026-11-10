@@ -18,8 +18,7 @@ final class GitSidebarSyntaxState {
 
   func load(file: DiffFile, context: GitFocusedRepoContext, provider: GitSidebarDiffProvider) async {
     let next = GitSidebarSyntaxRequest(file: file, revision: GitSidebarDiffRevision(context))
-    if request?.file != file || request?.revision.repositoryID != next.revision.repositoryID
-      || request?.revision.source != next.revision.source || request?.revision.generation != next.revision.generation {
+    if request?.file != file || request?.revision.presentation != next.revision.presentation {
       highlights = nil
       highlightedSource = nil
       hasReportedFailure = false

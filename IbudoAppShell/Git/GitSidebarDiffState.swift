@@ -54,14 +54,30 @@ public struct GitSidebarDiffProvider: Sendable {
     statistics: { _, _ in throw CancellationError() }, file: { _, _, _ in throw CancellationError() })
 }
 
-struct GitSidebarDiffRevision: Hashable {
+// Loaded pixels belong to a directory; pane generations still own requests and actions.
+struct GitSidebarDiffPresentationIdentity: Hashable {
+  let workspaceID: WorkspaceID
+  let workspaceTabID: WorkspaceTabID
   let repositoryID: GitRepositoryID
+  let cwd: String
+
+  init(_ context: GitFocusedRepoContext) {
+    workspaceID = context.workspaceID
+    workspaceTabID = context.workspaceTabID
+    repositoryID = context.repositoryID
+    cwd = context.localCWD
+  }
+}
+
+struct GitSidebarDiffRevision: Hashable {
+  let presentation: GitSidebarDiffPresentationIdentity
+  var repositoryID: GitRepositoryID { presentation.repositoryID }
   let source: PaneContentID
   let generation: Int
   let updatedAt: Date
 
   init(_ context: GitFocusedRepoContext) {
-    repositoryID = context.repositoryID
+    presentation = GitSidebarDiffPresentationIdentity(context)
     source = context.sourcePaneContentID
     generation = context.contextGeneration
     updatedAt = context.snapshot?.cacheFreshness?.updatedAt ?? context.resolvedAt
@@ -103,9 +119,11 @@ final class GitSidebarDiffState {
     let sameOwner = context?.repositoryID == next?.repositoryID
       && context?.sourcePaneContentID == next?.sourcePaneContentID
       && (preservePresentationAcrossGenerations || context?.contextGeneration == next?.contextGeneration)
+    let samePresentation = context.map(GitSidebarDiffPresentationIdentity.init)
+      == next.map(GitSidebarDiffPresentationIdentity.init)
     let sameMode = self.mode == mode
     #if DEBUG
-      if (!sameOwner || !sameMode), let next {
+      if (!samePresentation || !sameMode), let next {
         var diagnostic = GitSidebarDiagnostic(.contextReset, mode: mode)
         diagnostic.outcome = .succeeded
         diagnostic.count = files.count
@@ -114,8 +132,19 @@ final class GitSidebarDiffState {
       }
     #endif
     self.mode = mode
-    if !sameOwner { reviewed.removeAll() }
-    if !sameOwner || !sameMode { stop() }
+    if !samePresentation { reviewed.removeAll() }
+    if !samePresentation || !sameMode { stop() }
+    if !sameOwner {
+      // Retained previews cannot retain conflict action authority from the previous pane.
+      for path in conflicts.keys { files.removeValue(forKey: path) }
+      conflicts.removeAll()
+      conflictEpochs.removeAll()
+      conflictEligibility.removeAll()
+      conflictQueue.removeAll()
+      activeConflictActionID = nil
+      conflictActionFailures.removeAll()
+      syntaxStates.values.forEach { $0.cancel() }
+    }
     // A refresh supersedes pending reads but keeps completed previews visible.
     epoch = UUID()
     reviewTask?.cancel()
@@ -127,14 +156,14 @@ final class GitSidebarDiffState {
     let previouslyFailed = statisticsFailed
     statisticsFailed = false
     context = next
-    if !sameOwner || !sameMode { expanded.removeAll(); mostRecentPath = nil }
+    if !samePresentation || !sameMode { expanded.removeAll(); mostRecentPath = nil }
     guard let next else { expanded.removeAll(); return }
     provider.reconcileConflictHistory(next)
     let paths = Set(next.snapshot?.workingTree.changedFiles.filter { Self.includes($0, mode: mode) }.map(\.path) ?? [])
     expanded.formIntersection(paths)
     if let selectedPath, paths.contains(selectedPath) {
       expanded.formIntersection([selectedPath])
-      if !sameOwner || !sameMode || mostRecentPath != selectedPath {
+      if !samePresentation || !sameMode || mostRecentPath != selectedPath {
         expanded = [selectedPath]
       }
       mostRecentPath = selectedPath

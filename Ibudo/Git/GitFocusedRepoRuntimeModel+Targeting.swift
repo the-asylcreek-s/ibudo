@@ -2,6 +2,12 @@ import IbudoCore
 import IbudoServices
 
 extension GitFocusedRepoTarget {
+  func hasSameRepositorySource(as other: GitFocusedRepoTarget) -> Bool {
+    workspaceID == other.workspaceID && workspaceTabID == other.workspaceTabID
+      && endpoint == other.endpoint && executionID == other.executionID && localCWD == other.localCWD
+      && (endpoint == nil || endpoint == .local || sourcePaneContentID == other.sourcePaneContentID)
+  }
+
   func hasSameRetargetIdentity(as other: GitFocusedRepoTarget) -> Bool {
     endpoint == other.endpoint
       && executionID == other.executionID

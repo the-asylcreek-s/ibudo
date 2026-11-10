@@ -30,6 +30,7 @@ public struct TmuxRootSearchSource: Sendable {
     return pane.tmux.selectableSessions.map { session in
       row(
         id: "tmux-session:\(session.id):\(pane.paneID.rawValue)",
+        usageID: pane.usageID(kind: "session", target: session.id),
         title: switchTitle("tmux session", label: displayLabel(session.name)),
         subtitle: session.isActive == true ? "Current session" : "Session",
         actionID: "tool.tmux.select_session",
@@ -53,6 +54,7 @@ public struct TmuxRootSearchSource: Sendable {
       .map { window in
         row(
           id: "tmux-window:\(window.id):\(pane.paneID.rawValue)",
+          usageID: pane.usageID(kind: "window", target: window.id),
           title: switchTitle("tmux window", label: windowLabel(window)),
           subtitle: windowSubtitle(window),
           actionID: "tool.tmux.select_window",
@@ -79,6 +81,7 @@ public struct TmuxRootSearchSource: Sendable {
       .map { tmuxPane in
         return row(
           id: "tmux-pane:\(tmuxPane.id):\(pane.paneID.rawValue)",
+          usageID: pane.usageID(kind: "pane", target: tmuxPane.id),
           title: switchTitle("tmux pane", label: paneLabel(tmuxPane)),
           subtitle: paneSubtitle(tmuxPane, windowName: activeWindowName(pane.tmux)),
           actionID: "tool.tmux.select_pane",
@@ -97,6 +100,7 @@ public struct TmuxRootSearchSource: Sendable {
 
   private func row(
     id: String,
+    usageID: ActionID,
     title: String,
     subtitle: String?,
     actionID: ActionID,
@@ -120,7 +124,8 @@ public struct TmuxRootSearchSource: Sendable {
         enabled: true
       ),
       secondaryActions: [],
-      searchableText: searchableText
+      searchableText: searchableText,
+      usageID: usageID
     )
   }
 
@@ -213,4 +218,10 @@ public struct TmuxRootSearchSource: Sendable {
 private struct TmuxRootSearchPane: Sendable {
   let paneID: PaneContentID
   let tmux: TmuxTerminalContextProviderSnapshot
+
+  func usageID(kind: String, target: String) -> ActionID {
+    let server = tmux.socketPath ?? tmux.socketName ?? "pane:\(paneID.rawValue)"
+    return RootSearchRow.itemUsageID(
+      "tmux", server, tmux.serverPID.map(String.init) ?? "", kind, target)
+  }
 }

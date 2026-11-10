@@ -1,11 +1,63 @@
 import Foundation
 import IbudoCore
-import Testing
-
 @testable import IbudoStorage
+import Testing
 
 @Suite("IbudoKeymapLoader")
 struct IbudoKeymapLoaderSwiftPMTests {
+  @Test
+  func wrapperPreservesArrayOrderingDuplicateResolutionAndLeaderBindings() throws {
+    let groups = """
+      [
+        { "context": "Workspace", "bindings": {
+          "cmd-p": "command_palette.open",
+          "cmd-t": null,
+          "cmd-p": "settings.open",
+          "<leader> w c": "workspace_tab.create"
+        } },
+        { "context": "Workspace", "bindings": {
+          "cmd-p": ["pane.rename", {"title":"Work"}]
+        } }
+      ]
+      """
+    let wrapped = """
+      {
+        // Editor metadata must not interfere with ordered keymap parsing.
+        "extra": {"keymap": [{"unrelated": true}]},
+        "keymap": \(groups),
+        "$schema": "https://example.invalid/keymap.schema.json"
+      }
+      """
+    let legacy = IbudoKeymapLoader().loadKeymap(from: try writeKeymap(groups))
+    let url = try writeKeymap(wrapped)
+    let result = IbudoKeymapLoader().loadKeymap(from: url)
+    #expect(result.state == .loaded)
+    #expect(result.keymap == legacy.keymap)
+    #expect(result.diagnostics.map(\.summary) == legacy.diagnostics.map(\.summary))
+    #expect(result.diagnostics.count == 2)
+    #expect(result.keymap.bindings.last?.value.actionID == "pane.rename")
+    #expect(try String(contentsOf: url, encoding: .utf8) == wrapped)
+  }
+
+  @Test(arguments: ["{\"keymap\":[]}", "{\"$schema\":\"./schema.json\",\"keymap\":[]}"])
+  func wrappedEmptyMapDoesNotRestoreDefaults(_ source: String) throws {
+    let result = IbudoKeymapLoader().loadKeymap(from: try writeKeymap(source))
+    #expect(result.state == .loaded)
+    #expect(result.keymap.bindingEntries.isEmpty)
+    #expect(result.diagnostics.isEmpty)
+  }
+
+  @Test(arguments: [
+    "{}", "{\"$schema\":\"./schema.json\"}", "{\"keymap\":{}}",
+    "{\"keymap\":[1]}", "{\"keymap\":null}", "{\"$schema\":42,\"keymap\":[]}",
+    "{\"$schema\":null,\"keymap\":[]}",
+  ])
+  func malformedWrapperIsRejected(_ source: String) throws {
+    let result = IbudoKeymapLoader().loadKeymap(from: try writeKeymap(source))
+    #expect(result.state == .defaulted)
+    #expect(result.diagnostics.first?.severity == .error)
+  }
+
   @Test
   func defaultNewTerminalPaneShortcutIsAvailableAcrossWorkspaceTabPanes() throws {
     let binding = try #require(
