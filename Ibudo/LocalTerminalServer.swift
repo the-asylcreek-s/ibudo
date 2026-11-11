@@ -1,6 +1,7 @@
 import Foundation
 import IbudoAppShell
 import IbudoCore
+import IbudoStorage
 import IbudoTerminalRuntime
 
 /// Local terminal panes run on the bundled server, which keeps its state beside the app's database.
@@ -12,6 +13,16 @@ enum LocalTerminalServer {
         AppStorageNamespace.resolve(from: Bundle.main.infoDictionary), isDirectory: true)
       .appendingPathComponent("server/server.sock")
       .path
+  }
+
+  /// Run before runtime construction, which may start fresh local panes.
+  static func cleanUpResetSessions(in store: SessionStore) throws {
+    guard !isRunningUnderXCTest else { return }
+    let ids = try store.pendingResetTerminalIDs()
+    if !ids.isEmpty {
+      try LocalServerService.closeResetTerminals(ids, socketPath: socketPath)
+    }
+    try store.acknowledgeResetTerminalCleanup(ids)
   }
 
   /// Tests run on the headless adapter, so they never start or attach to a server.

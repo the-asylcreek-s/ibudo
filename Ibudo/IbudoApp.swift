@@ -167,6 +167,7 @@ struct IbudoApp: App {
       )
       let terminalDefaultCWDResolver = TerminalDefaultCWDResolver()
       let defaultTerminalCWD = terminalDefaultCWDResolver.defaultLocalCWD()
+      try LocalTerminalServer.cleanUpResetSessions(in: SessionStore(database: storage.database))
       let restorePlan = try AppSessionRestoreBootstrap.plan(
         sessionStore: SessionStore(database: storage.database),
         configuration: configuration,

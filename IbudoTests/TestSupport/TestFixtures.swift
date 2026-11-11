@@ -46,6 +46,7 @@ enum StorageTestFixture {
     let database = try AppDatabase.open(at: databaseURL)
     _ = try MigrationRunner(migrations: [
       .initialSchema, .commandUsageSchema, .activityEventsSchema, .workspaceSessionSchema,
+      .sessionResetCleanup,
     ]).migrate(database)
     return database
   }

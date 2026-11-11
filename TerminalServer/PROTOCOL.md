@@ -80,3 +80,20 @@ are not part of this protocol; their upstream format is not stable across releas
 
 Ghostty is the only backend. Attachments with another backend or without an
 explicit terminal ID are rejected before creating a terminal.
+
+Image replay uploads canonical stored RGB/RGBA pixels, including decoded PNGs,
+then restores pinned and Unicode-placeholder placements. Placements are emitted
+with their text rows so scrollback carries images with the corresponding content.
+Replay commands use `q=2` and do not advance the cursor. Pending direct image
+chunks are restored before parser continuation. Animation playback and relative
+placements are not covered by this replay path; this is not a binary graphics
+state snapshot. The existing direct-only image transport policy remains in place.
+
+Session reset keeps open terminals running. In the GUI database, reset records
+local terminal IDs in `session_reset_terminals` in the same transaction that
+clears saved layouts. On next launch, before constructing terminal runtimes, the
+app excludes IDs saved again and invokes the packaged helper with
+`--close-terminals --socket PATH`, supplying a JSON array of IDs on stdin. The
+helper uses the existing `hello`/`terminate` protocol and waits for each close
+acknowledgement. An absent server needs no process cleanup and is not started.
+Failures retain the database intent for retry; acknowledged cleanup is idempotent.

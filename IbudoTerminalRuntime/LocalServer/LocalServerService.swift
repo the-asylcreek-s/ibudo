@@ -62,6 +62,34 @@ public actor LocalServerService {
     return (String(lines.first ?? ""), lines.dropFirst().contains("outdated"))
   }
 
+  /// The helper acknowledges each close; failures retain the database cleanup intent.
+  public nonisolated static func closeResetTerminals(_ ids: [String], socketPath: String) throws {
+    let process = Process()
+    process.executableURL = Bundle.main.bundleURL.appendingPathComponent(
+      "Contents/Helpers/IbudoTerminalServer.app/Contents/MacOS/terminal-server")
+    process.arguments = ["--close-terminals", "--socket", socketPath]
+    let input = Pipe()
+    let errors = Pipe()
+    process.standardInput = input
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = errors
+    try process.run()
+    do {
+      try input.fileHandleForWriting.write(contentsOf: JSONEncoder().encode(ids))
+      try input.fileHandleForWriting.close()
+    } catch {
+      try? input.fileHandleForWriting.close()
+      process.terminate()
+      process.waitUntilExit()
+      throw error
+    }
+    let detail = errors.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    guard process.terminationStatus == 0 else {
+      throw ServiceError("Session reset cleanup failed: " + String(decoding: detail, as: UTF8.self))
+    }
+  }
+
   private struct ServiceError: LocalizedError {
     let message: String
     init(_ message: String) { self.message = message }

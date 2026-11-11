@@ -42,7 +42,7 @@ Uses upstream blank-row handling; keeps cursor shape and replay ordering.
 +            screen.extra = original.extra.screen;
 +            try replayCursor(screen, 0, 0, writer);
 +        }
-+        try writer.writeAll("\x1b[?1049h\x1b[0m\x1b(B\x0f");
++        try writer.writeAll("\x1b[?1049h\x1b[H\x1b[0m\x1b(B\x0f");
 +    }
 +    var screen = formatterpkg.ScreenFormatter.init(original.terminal.screens.active, opts);
 +    try screen.format(writer);

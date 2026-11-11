@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"net"
@@ -591,7 +592,22 @@ func main() {
 	dir := flag.String("state-dir", "", "isolated state directory")
 	ensure := flag.Bool("ensure", false, "start or reuse the detached local server")
 	restart := flag.Bool("restart", false, "like --ensure, but first stop a server other than this build")
+	closeTerminals := flag.Bool("close-terminals", false, "close reset session IDs supplied as a JSON array on stdin")
 	flag.Parse()
+	if *closeTerminals {
+		var ids []string
+		data, err := io.ReadAll(io.LimitReader(os.Stdin, 4*1024*1024+1))
+		if err != nil || len(data) > 4*1024*1024 {
+			log.Fatal("invalid reset input")
+		}
+		if err := json.Unmarshal(data, &ids); err != nil {
+			log.Fatal(err)
+		}
+		if err := closeResetTerminals(*socket, ids); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if *ensure || *restart {
 		id, outdated, err := ensureServer(*socket, *dir, *restart)
 		if errors.Is(err, errIncompatible) {
