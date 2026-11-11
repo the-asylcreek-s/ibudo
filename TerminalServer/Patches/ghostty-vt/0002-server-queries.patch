@@ -1,219 +1,30 @@
-Server-owned terminal queries in the headless stream handler.
+Preserve negative XTGETTCAP replies for unconfigured TN and unknown keys.
+All supported capability, DECRQSS and color replies use upstream v1.
 
-Answers DECRQSS, XTGETTCAP and OSC colour queries from the headless terminal, using
-the same DECRQSS encoding as Ghostty's app handler (src/termio/stream_handler.zig).
-A cursor colour reset clears the override instead of copying today's default.
-
-diff --git a/src/terminal/stream_terminal.zig b/src/terminal/stream_terminal.zig
-index e3d42c51e..5dda7e985 100644
 --- a/src/terminal/stream_terminal.zig
 +++ b/src/terminal/stream_terminal.zig
-@@ -3,6 +3,7 @@ const build_options = @import("terminal_options");
- const testing = std.testing;
- const apc = @import("apc.zig");
- const csi = @import("csi.zig");
-+const dcs = @import("dcs.zig");
- const device_attributes = @import("device_attributes.zig");
- const device_status = @import("device_status.zig");
- const stream = @import("stream.zig");
-@@ -42,6 +43,7 @@ pub const Handler = struct {
-     /// to send commands to the terminal emulator. This is used by
-     /// the kitty graphics protocol.
-     apc_handler: apc.Handler = .{},
-+    dcs_handler: dcs.Handler = .{},
- 
-     /// Default cursor style used by DECSCUSR reset (CSI 0 q).
-     default_cursor: bool = true,
-@@ -118,6 +120,7 @@ pub const Handler = struct {
- 
-     pub fn deinit(self: *Handler) void {
-         self.apc_handler.deinit();
-+        self.dcs_handler.deinit();
-     }
- 
-     pub fn vt(
-@@ -256,7 +259,7 @@ pub const Handler = struct {
-             .end_hyperlink => self.terminal.screens.active.endHyperlink(),
-             .semantic_prompt => try self.terminal.semanticPrompt(value),
-             .mouse_shape => self.terminal.mouse_shape = value,
--            .color_operation => try self.colorOperation(value.op, &value.requests),
-+            .color_operation => try self.colorOperation(value.op, &value.requests, value.terminator),
-             .kitty_color_report => try self.kittyColorOperation(value),
- 
-             // APC
-@@ -277,12 +280,9 @@ pub const Handler = struct {
-             .report_pwd => self.reportPwd(value.url),
-             .xtversion => self.reportXtversion(),
- 
--            // No supported DCS commands have any terminal-modifying effects,
--            // but they may in the future. For now we just ignore it.
--            .dcs_hook,
--            .dcs_put,
--            .dcs_unhook,
--            => {},
-+            .dcs_hook => try self.dcsCommand(self.dcs_handler.hook(self.terminal.gpa(), value)),
-+            .dcs_put => try self.dcsCommand(self.dcs_handler.put(value)),
-+            .dcs_unhook => try self.dcsCommand(self.dcs_handler.unhook()),
- 
-             // Have no terminal-modifying effect
-             .show_desktop_notification,
-@@ -594,10 +594,100 @@ pub const Handler = struct {
-         }
-     }
- 
-+    // Ibudo prototype: server-owned terminal queries.
-+    fn dcsCommand(self: *Handler, command: ?dcs.Command) !void {
-+        var cmd = command orelse return;
-+        defer cmd.deinit();
-+        const write = self.effects.write_pty orelse return;
-+        switch (cmd) {
-+            .decrqss => |decrqss| {
-+                var response: [128]u8 = undefined;
-+                var response_stream = std.io.fixedBufferStream(&response);
-+                const writer = response_stream.writer();
-+
-+                // Offset the response_stream position to just past the response prefix.
-+                // We will write the "payload" (if any) below. If no payload is
-+                // written then we send an invalid DECRPSS response.
-+                const prefix_fmt = "\x1bP{d}$r";
-+                const prefix_len = std.fmt.comptimePrint(prefix_fmt, .{0}).len;
-+                response_stream.pos = prefix_len;
-+
-+                switch (decrqss) {
-+                    // Invalid or unhandled request
-+                    .none => {},
-+
-+                    .sgr => {
-+                        const buf = try self.terminal.printAttributes(response_stream.buffer[response_stream.pos..]);
-+
-+                        // printAttributes wrote into our buffer, so adjust the response_stream
-+                        // position
-+                        response_stream.pos += buf.len;
-+
-+                        try writer.writeByte('m');
-+                    },
-+
-+                    .decscusr => {
-+                        const blink = self.terminal.modes.get(.cursor_blinking);
-+                        const style: u8 = switch (self.terminal.screens.active.cursor.cursor_style) {
-+                            .block => if (blink) 1 else 2,
-+                            .underline => if (blink) 3 else 4,
-+                            .bar => if (blink) 5 else 6,
-+
-+                            // Below here, the cursor styles aren't represented by
-+                            // DECSCUSR so we map it to some other style.
-+                            .block_hollow => if (blink) 1 else 2,
-+                        };
-+                        try writer.print("{d} q", .{style});
-+                    },
-+
-+                    .decstbm => {
-+                        try writer.print("{d};{d}r", .{
-+                            self.terminal.scrolling_region.top + 1,
-+                            self.terminal.scrolling_region.bottom + 1,
-+                        });
-+                    },
-+
-+                    .decslrm => {
-+                        // We only send a valid response when left and right
-+                        // margin mode (DECLRMM) is enabled.
-+                        if (self.terminal.modes.get(.enable_left_and_right_margin)) {
-+                            try writer.print("{d};{d}s", .{
-+                                self.terminal.scrolling_region.left + 1,
-+                                self.terminal.scrolling_region.right + 1,
-+                            });
+@@ -867,12 +867,22 @@
+                 if (self.effects.write_pty == null) return;
+                 const map = comptime terminfo.ghostty.xtgettcapMap();
+                 while (gettcap.next()) |key| {
+                     if (std.mem.eql(u8, key, encoded_tn_key)) {
+-                        self.writeTerminfoName();
++                        if (self.terminfo_name) |name| {
++                            if (name.len > 0 and name.len <= max_terminfo_name_bytes) {
++                                self.writeTerminfoName();
++                                continue;
++                            }
 +                        }
-+                    },
-+                }
-+
-+                // Our response is valid if we have a response payload
-+                const valid = response_stream.pos > prefix_len;
-+
-+                // Write the terminator
-+                try writer.writeAll("\x1b\\");
-+
-+                // Write the response prefix into the buffer
-+                _ = try std.fmt.bufPrint(response[0..prefix_len], prefix_fmt, .{@intFromBool(valid)});
-+                response[response_stream.pos] = 0;
-+                write(self, response[0..response_stream.pos :0]);
-+            },
-+            .xtgettcap => |*request| {
-+                while (request.next()) |key| {
-+                    write(self, "\x1bP0+r");
-+                    const terminated = try self.terminal.gpa().dupeZ(u8, key);
-+                    defer self.terminal.gpa().free(terminated);
-+                    write(self, terminated);
-+                    write(self, "\x1b\\");
-+                }
-+            },
-+            .tmux => {},
-+        }
-+    }
-+
-     fn colorOperation(
-         self: *Handler,
-         op: osc_color.Operation,
-         requests: *const osc_color.List,
-+        terminator: @import("osc.zig").Terminator,
-     ) !void {
-         _ = op;
-         if (requests.count() == 0) return;
-@@ -636,7 +726,7 @@ pub const Handler = struct {
-                     .dynamic => |dynamic| switch (dynamic) {
-                         .foreground => self.terminal.colors.foreground.reset(),
-                         .background => self.terminal.colors.background.reset(),
--                        .cursor => self.terminal.colors.cursor.reset(),
-+                        .cursor => self.terminal.colors.cursor.override = null,
-                         .pointer_foreground,
-                         .pointer_background,
-                         .tektronix_foreground,
-@@ -659,9 +749,37 @@ pub const Handler = struct {
-                     mask.* = .initEmpty();
-                 },
- 
--                .query,
--                .reset_special,
--                => {},
-+                .query => |kind| report: {
-+                    const write = self.effects.write_pty orelse break :report;
-+                    const color = switch (kind) {
-+                        .palette => |i| self.terminal.colors.palette.current[i],
-+                        .dynamic => |dynamic| switch (dynamic) {
-+                            .foreground => self.terminal.colors.foreground.get() orelse break :report,
-+                            .background => self.terminal.colors.background.get() orelse break :report,
-+                            .cursor => self.terminal.colors.cursor.get() orelse
-+                                self.terminal.colors.foreground.get() orelse break :report,
-+                            else => break :report,
-+                        },
-+                        .special => break :report,
-+                    };
-+                    var buffer: [128]u8 = undefined;
-+                    var output = std.io.fixedBufferStream(&buffer);
-+                    const writer = output.writer();
-+                    switch (kind) {
-+                        .palette => |i| try writer.print("\x1b]4;{d};", .{i}),
-+                        .dynamic => |dynamic| try writer.print("\x1b]{d};", .{@intFromEnum(dynamic)}),
-+                        .special => unreachable,
-+                    }
-+                    try writer.print("rgb:{x:0>4}/{x:0>4}/{x:0>4}", .{
-+                        @as(u16, color.r) * 257,
-+                        @as(u16, color.g) * 257,
-+                        @as(u16, color.b) * 257,
-+                    });
-+                    try writer.writeAll(terminator.string());
-+                    buffer[output.pos] = 0;
-+                    write(self, buffer[0..output.pos :0]);
-+                },
-+                .reset_special => {},
-             }
-         }
-     }
-@@ -692,7 +810,7 @@ pub const Handler = struct {
-                     .special => |special| switch (special) {
-                         .foreground => self.terminal.colors.foreground.reset(),
-                         .background => self.terminal.colors.background.reset(),
--                        .cursor => self.terminal.colors.cursor.reset(),
-+                        .cursor => self.terminal.colors.cursor.override = null,
-                         else => {},
-                     },
-                 },
++                    } else if (map.get(key)) |response| {
++                        self.writePty(response);
+                         continue;
+                     }
+-                    self.writePty(map.get(key) orelse continue);
++                    // Native viewers suppress queries: do not leave the program waiting.
++                    self.writePty("\x1bP0+r");
++                    self.writePty(key);
++                    self.writePty("\x1b\\");
+                 }
+             },
+
+             .tmux => {},

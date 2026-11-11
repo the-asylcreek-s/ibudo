@@ -64,6 +64,16 @@ func TestCanonicalQueries(t *testing.T) {
 	query("\x1b]4;0;#112233\a\x1b]104;0\a\x1b]4;0;?\a", "\x1b]4;0;rgb:1d1d/1f1f/2121\a")
 	query("\x1b]12;#123456\a\x1b]12;?\a", "\x1b]12;rgb:1212/3434/5656\a")
 	query("\x1b]110\a\x1b]111\a\x1b]112\a\x1b]10;?\a\x1b]11;?\a\x1b]12;?\a", "\x1b]10;rgb:e6e6/e9e9/efef\a\x1b]11;rgb:1414/1818/2020\a\x1b]12;rgb:e6e6/e9e9/efef\a")
+	// v1 answers these without host callbacks; each query gets one server reply.
+	query("\x1b[c", "\x1b[?62;22c")
+	query("\x1b[>c", "\x1b[>1;0;0c")
+	query("\x1b[>q", "\x1bP>|libghostty\x1b\\")
+	query("\x1bP+q436f\x1b\\", "\x1bP1+r436F=323536\x1b\\")
+	query("\x1bP+q544e;FFFF\x1b\\", "\x1bP0+r544E\x1b\\\x1bP0+rFFFF\x1b\\")
+	if err := terminal.configureTerminfo([]string{"TERM=xterm-256color"}); err != nil {
+		t.Fatal(err)
+	}
+	query("\x1bP+q544e;FFFF\x1b\\", "\x1bP1+r544E=787465726D2D323536636F6C6F72\x1b\\\x1bP0+rFFFF\x1b\\")
 	query("\x1b[18t", "\x1b[8;37;91t")
 	// Pixel sizes are unknown until a viewer sends its cell size.
 	query("\x1b[14t\x1b[16t", "\x1b[4;0;0t\x1b[6;0;0t")

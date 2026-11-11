@@ -38,6 +38,10 @@ terminal-server-lint: terminal-server-build
 terminal-server-test: terminal-server-build
     ./scripts/build-terminal-server.sh go test -race -count=1 ./...
 
+# Standalone public-API checks; binary snapshots are not the native client's wire format.
+terminal-server-vt1-probe: terminal-server-build
+    ./TerminalServer/Experiments/run-vt1-probe.sh
+
 terminal-server-verify-fresh:
     ./scripts/build-terminal-server.sh --check
 

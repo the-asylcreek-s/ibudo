@@ -23,8 +23,14 @@ static bool query_size(GhosttyTerminal t, void *ctx, GhosttySizeReportSize *size
 }
 static GhosttyTerminal new_terminal(int cols, int rows, int fd, size_t max_scrollback) {
     GhosttyTerminal t = NULL;
-    // max_scrollback is bytes, despite the header's "lines", like Ghostty's scrollback-limit.
-    if (ghostty_terminal_new(NULL, &t, (GhosttyTerminalOptions){cols, rows, max_scrollback}) != GHOSTTY_SUCCESS) return NULL;
+    if (ghostty_terminal_new(NULL, &t, cols, rows) != GHOSTTY_SUCCESS) return NULL;
+    // Bound unfinished escape payloads; never silently emit a corrupt replay.
+    size_t continuation_limit = 1024 * 1024;
+    if (ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &max_scrollback) != GHOSTTY_SUCCESS ||
+        ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES, &continuation_limit) != GHOSTTY_SUCCESS) {
+        ghostty_terminal_free(t);
+        return NULL;
+    }
     ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_USERDATA, (void *)(intptr_t)fd);
     ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_WRITE_PTY, reply);
     ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SIZE, query_size);
@@ -37,38 +43,26 @@ static GhosttyTerminal new_terminal(int cols, int rows, int fd, size_t max_scrol
 }
 static int snapshot(GhosttyTerminal t, uint8_t **out, size_t *len, int plain) {
     GhosttyFormatter f;
-    GhosttyFormatterTerminalOptions options = {0};
-    options.size = sizeof(options);
-    options.emit = plain ? GHOSTTY_FORMATTER_FORMAT_PLAIN : GHOSTTY_FORMATTER_FORMAT_VT;
-    options.extra.size = sizeof(options.extra);
-    options.extra.palette = true;
-    options.extra.modes = true;
-    options.extra.scrolling_region = true;
-    options.extra.tabstops = true;
-    options.extra.pwd = true;
-    options.extra.keyboard = true;
-    options.extra.screen.size = sizeof(options.extra.screen);
-    options.extra.screen.cursor = true;
-    options.extra.screen.style = true;
-    options.extra.screen.hyperlink = true;
-    options.extra.screen.protection = true;
-    options.extra.screen.kitty_keyboard = true;
-    options.extra.screen.charsets = true;
-    GhosttySelection selection = {.size = sizeof(selection)};
+    int result = ghostty_formatter_terminal_new(NULL, &f, t);
+    if (result) return result;
+    GhosttyFormatterFormat format = plain ? GHOSTTY_FORMATTER_FORMAT_PLAIN : GHOSTTY_FORMATTER_FORMAT_VT;
+    GhosttyFormatterExtras extras = GHOSTTY_FORMATTER_EXTRAS_ALL;
+    result = ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_EMIT, &format);
+    if (!result) result = ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_EXTRAS, &extras);
+    if (result) { ghostty_formatter_free(f); return result; }
+    GhosttySelection selection = {0};
     if (plain == 2) {
         uint16_t cols = 0, rows = 0;
         ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_COLS, &cols);
         ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_ROWS, &rows);
         GhosttyPoint first = {.tag = GHOSTTY_POINT_TAG_ACTIVE, .value.coordinate = {0, 0}};
         GhosttyPoint last = {.tag = GHOSTTY_POINT_TAG_ACTIVE, .value.coordinate = {cols - 1, rows - 1}};
-        int result = ghostty_terminal_grid_ref(t, first, &selection.start);
-        if (result) return result;
+        result = ghostty_terminal_grid_ref(t, first, &selection.start);
+        if (result) { ghostty_formatter_free(f); return result; }
         result = ghostty_terminal_grid_ref(t, last, &selection.end);
-        if (result) return result;
-        options.selection = &selection;
+        if (!result) result = ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_SELECTION, &selection);
+        if (result) { ghostty_formatter_free(f); return result; }
     }
-    int result = ghostty_formatter_terminal_new(NULL, &f, t, options);
-    if (result) return result;
     result = ghostty_formatter_format_alloc(f, NULL, out, len);
     ghostty_formatter_free(f);
     return result;
@@ -131,7 +125,14 @@ func (e *emulator) snapshot() ([]byte, error) {
 		}, text)
 		result = append(result, []byte("\x1b]2;"+text+"\x07")...)
 	}
-	return result, nil
+	// Append last: subsequent output must finish the same UTF-8/VT sequence.
+	var continuation *C.uint8_t
+	var length C.size_t
+	if r := C.ghostty_terminal_continuation_alloc(e.terminal, nil, &continuation, &length); r != C.GHOSTTY_SUCCESS {
+		return nil, fmt.Errorf("Ghostty continuation unavailable: %d", r)
+	}
+	defer C.ghostty_free(nil, continuation, length)
+	return append(result, C.GoBytes(unsafe.Pointer(continuation), C.int(length))...), nil
 }
 func (e *emulator) cursorSequence() []byte {
 	var cursor C.GhosttyColorRgb
@@ -142,6 +143,27 @@ func (e *emulator) cursorSequence() []byte {
 }
 
 func (e *emulator) close() { C.ghostty_terminal_free(e.terminal) }
+
+func (e *emulator) configureTerminfo(environment []string) error {
+	for _, entry := range environment {
+		name, found := strings.CutPrefix(entry, "TERM=")
+		if !found {
+			continue
+		}
+		// An unrepresentable name stays unknown and gets a negative TN reply.
+		if len(name) > 128 {
+			return nil
+		}
+		data := C.CString(name)
+		defer C.free(unsafe.Pointer(data))
+		value := C.GhosttyString{ptr: (*C.uint8_t)(unsafe.Pointer(data)), len: C.size_t(len(name))}
+		if result := C.ghostty_terminal_set(e.terminal, C.GHOSTTY_TERMINAL_OPT_TERMINFO_NAME, unsafe.Pointer(&value)); result != C.GHOSTTY_SUCCESS {
+			return fmt.Errorf("Ghostty terminfo name: %d", result)
+		}
+		return nil
+	}
+	return nil
+}
 
 func (e *emulator) applyAppearance(a *appearance) error {
 	if a == nil {
@@ -185,8 +207,8 @@ func (e *emulator) applyAppearance(a *appearance) error {
 	if err := set(C.GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, unsafe.Pointer(&palette[0])); err != nil {
 		return err
 	}
-	style := map[string]C.GhosttyTerminalCursorStyle{"bar": C.GHOSTTY_TERMINAL_CURSOR_STYLE_BAR,
-		"block": C.GHOSTTY_TERMINAL_CURSOR_STYLE_BLOCK, "underline": C.GHOSTTY_TERMINAL_CURSOR_STYLE_UNDERLINE}[a.CursorStyle]
+	style := map[string]C.GhosttyCursorStyle{"bar": C.GHOSTTY_CURSOR_STYLE_BAR,
+		"block": C.GHOSTTY_CURSOR_STYLE_BLOCK, "underline": C.GHOSTTY_CURSOR_STYLE_UNDERLINE}[a.CursorStyle]
 	if err := set(C.GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE, unsafe.Pointer(&style)); err != nil {
 		return err
 	}

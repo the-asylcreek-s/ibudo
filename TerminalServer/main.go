@@ -43,23 +43,24 @@ type request struct {
 	CellHeight int `json:"cellHeight"`
 }
 type event struct {
-	ProtocolVersion int     `json:"protocolVersion,omitempty"`
-	Type            string  `json:"type"`
-	Data            []byte  `json:"data,omitempty"`
-	TerminalID      string  `json:"terminalID,omitempty"`
-	Backend         string  `json:"backend,omitempty"`
-	PID             int     `json:"pid,omitempty"`
-	ServerPID       int     `json:"serverPID,omitempty"`
-	ServerID        string  `json:"serverID,omitempty"`
-	Build           string  `json:"build,omitempty"`
-	Sequence        uint64  `json:"sequence"`
-	Cols            int     `json:"cols,omitempty"`
-	Rows            int     `json:"rows,omitempty"`
-	Message         string  `json:"message,omitempty"`
-	Busy            bool    `json:"busy"`
-	Exited          bool    `json:"exited"`
-	ExitCode        *int    `json:"exitCode,omitempty"`
-	Terminals       []event `json:"terminals,omitempty"`
+	ProtocolVersion int              `json:"protocolVersion,omitempty"`
+	Type            string           `json:"type"`
+	Data            []byte           `json:"data,omitempty"`
+	TerminalID      string           `json:"terminalID,omitempty"`
+	Backend         string           `json:"backend,omitempty"`
+	PID             int              `json:"pid,omitempty"`
+	ServerPID       int              `json:"serverPID,omitempty"`
+	ServerID        string           `json:"serverID,omitempty"`
+	Build           string           `json:"build,omitempty"`
+	Sequence        uint64           `json:"sequence"`
+	Cols            int              `json:"cols,omitempty"`
+	Rows            int              `json:"rows,omitempty"`
+	Message         string           `json:"message,omitempty"`
+	Busy            bool             `json:"busy"`
+	Exited          bool             `json:"exited"`
+	ExitCode        *int             `json:"exitCode,omitempty"`
+	Terminals       []event          `json:"terminals,omitempty"`
+	Context         *terminalContext `json:"context,omitempty"`
 }
 type viewer struct {
 	conn     net.Conn
@@ -256,6 +257,9 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 			scrollbackLimit = *r.ScrollbackLimit
 		}
 		t.emu, err = newEmulatorWithScrollback(cols, rows, int(t.master.Fd()), scrollbackLimit)
+		if err == nil {
+			err = t.emu.configureTerminfo(t.cmd.Env)
+		}
 		if err == nil {
 			err = t.emu.applyAppearance(config)
 		}
@@ -636,6 +640,15 @@ func (s *server) handle(conn net.Conn) {
 			v.send(t.event("status", nil))
 		case "status":
 			v.send(t.event("status", nil))
+		case "context":
+			context, err := t.emu.context()
+			if err != nil {
+				v.send(event{Type: "error", Message: err.Error()})
+			} else {
+				response := t.event("context", nil)
+				response.Context = context
+				v.send(response)
+			}
 		case "snapshot":
 			if t.emu != nil {
 				data, err := t.emu.snapshot()

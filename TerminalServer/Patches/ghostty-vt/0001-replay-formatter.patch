@@ -1,15 +1,9 @@
-Replay formatter for server snapshots.
+Ibudo ANSI reconnect: restore both screens and cells before modes.
+Uses upstream blank-row handling; keeps cursor shape and replay ordering.
 
-Normal text exports keep their trimming behaviour. VT replay (used to reattach a
-viewer that starts at RIS) advances through blank bottom rows, rebuilds cells before
-restoring modes, restores the cursor after tab stops and margins, and replays the
-real cursor shape and blink.
-
-diff --git a/src/terminal/c/formatter.zig b/src/terminal/c/formatter.zig
-index 5b4504c8c..10dc1f8a9 100644
 --- a/src/terminal/c/formatter.zig
 +++ b/src/terminal/c/formatter.zig
-@@ -203,7 +203,13 @@ pub fn format_alloc(
+@@ -349,7 +349,13 @@
      defer aw.deinit();
  
      switch (wrapper.kind) {
@@ -24,11 +18,10 @@ index 5b4504c8c..10dc1f8a9 100644
      }
  
      const buf = aw.toOwnedSlice() catch return .out_of_memory;
-@@ -473,3 +479,98 @@ test "format html" {
-     try testing.expect(written > 0);
-     try testing.expect(std.mem.indexOf(u8, buf[0..written], "Html") != null);
+@@ -1009,3 +1015,97 @@
+     try testing.expectEqual(Result.unsupported, set(null, unknown, &yes));
+     try testing.expectEqual(Result.unsupported, get(null, unknown, null));
  }
-+
 +
 +// The viewer starts at RIS. Reconstruct cells before restoring modes that alter
 +// printing, then restore cursor after tab stops and margins have moved it.
@@ -40,7 +33,7 @@ index 5b4504c8c..10dc1f8a9 100644
 +    try t.format(writer);
 +
 +    var opts = original.opts;
-+    opts.replay_rows = true;
++    opts.trim = false;
 +    opts.unwrap = true;
 +    if (original.terminal.screens.active_key == .alternate) {
 +        if (original.terminal.screens.get(.primary)) |primary| {
@@ -63,14 +56,14 @@ index 5b4504c8c..10dc1f8a9 100644
 +    // Screen switching has already happened. Reissuing 1049 would clear it.
 +    const modes = @import("../modes.zig");
 +    if (original.extra.modes) {
-+        inline for (@typeInfo(modes.Mode).@"enum".fields) |field| {
-+            const mode: modes.Mode = @enumFromInt(field.value);
++        inline for (@typeInfo(modes.Mode).@"enum".field_names, @typeInfo(modes.Mode).@"enum".field_values) |field, field_value| {
++            const mode: modes.Mode = @fromBackingInt(field_value);
 +            switch (mode) {
 +                .alt_screen_legacy, .alt_screen, .alt_screen_save_cursor_clear_enter, .save_cursor => {},
 +                else => {
 +                    const current = original.terminal.modes.get(mode);
-+                    if (current != @field(original.terminal.modes.default, field.name)) {
-+                        const tag: modes.ModeTag = @bitCast(@intFromEnum(mode));
++                    if (current != @field(original.terminal.modes.default, field)) {
++                        const tag: modes.ModeTag = @bitCast(@backingInt(mode));
 +                        try writer.print("\x1b[{s}{d}{s}", .{ if (tag.ansi) "" else "?", tag.value, if (current) "h" else "l" });
 +                    }
 +                },
@@ -111,7 +104,7 @@ index 5b4504c8c..10dc1f8a9 100644
 +            // recreate that flag, including a wide cell ending at the edge.
 +            var cell_opts = screen.opts;
 +            cell_opts.trim = false;
-+            var cell = formatterpkg.PageFormatter.init(&cursor.page_pin.node.data, cell_opts);
++            var cell = formatterpkg.PageFormatter.init(cursor.page_pin.node.page(), cell_opts);
 +            cell.start_x = cell_x;
 +            cell.end_x = cursor.x;
 +            cell.start_y = cursor.page_pin.y;
@@ -123,31 +116,3 @@ index 5b4504c8c..10dc1f8a9 100644
 +    screen.extra.cursor = false;
 +    try screen.format(writer);
 +}
-diff --git a/src/terminal/formatter.zig b/src/terminal/formatter.zig
-index a375b4dd7..6b3debafd 100644
---- a/src/terminal/formatter.zig
-+++ b/src/terminal/formatter.zig
-@@ -95,6 +95,8 @@ pub const Options = struct {
-     /// is currently only space characters (0x20).
-     trim: bool = true,
- 
-+    replay_rows: bool = false,
-+
-     /// Replace matching Unicode codepoints with some other values.
-     /// This will use the last matching range found in the list.
-     codepoint_map: ?std.MultiArrayList(CodepointMap) = .{},
-@@ -785,6 +787,14 @@ pub const PageListFormatter = struct {
-                 }
-             }
-         }
-+        if (self.opts.replay_rows and self.opts.emit == .vt) {
-+            if (page_state) |state| {
-+                // rows includes the separator after the last physical row.
-+                if (state.rows > 1) for (0..state.rows - 1) |_| {
-+                    try writer.writeAll("\x1b[0m\r\n");
-+                };
-+            }
-+        }
-     }
- };
- 

@@ -11,7 +11,7 @@ BUILD="$ROOT/.build/terminal-server"
 SOURCE="$BUILD/ghostty"
 APP="$BUILD/IbudoTerminalServer.app"
 BINARY="$APP/Contents/MacOS/terminal-server"
-REV=9f62873bf195e4d8a762d768a1405a5f2f7b1697
+REV=0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec # libghostty-vt 1.0.0
 MODE="${1:-build}"
 case "$MODE" in build|--check) [[ $# -le 1 ]] ;; go) ;; *) echo "Usage: $0 [--check | go <args>]" >&2; exit 2 ;; esac
 
@@ -53,7 +53,7 @@ fi
 mkdir -p "$BUILD"
 VT_FINGERPRINT="$(vt_fingerprint)"
 if [[ ! -f "$BUILD/vt/lib/libghostty-vt.dylib" || "$(cat "$BUILD/vt.fingerprint" 2>/dev/null)" != "$VT_FINGERPRINT" ]]; then
-  ZIG="$("$ROOT/scripts/zig-toolchain.sh")"
+  ZIG="$("$ROOT/scripts/zig-toolchain.sh" 0.17.0)"
   # The pinned commit hash verifies the fetched tree; patches always start from it.
   if [[ ! -d "$SOURCE/.git" ]]; then
     git init -q "$SOURCE"
@@ -68,18 +68,19 @@ if [[ ! -f "$BUILD/vt/lib/libghostty-vt.dylib" || "$(cat "$BUILD/vt.fingerprint"
   for patch in "$SERVER"/Patches/ghostty-vt/*.patch; do
     git -C "$SOURCE" apply "$patch"
   done
-  python3 "$ROOT/scripts/zig-sdk-shim.py" "$BUILD"
-  export ZIG_GLOBAL_CACHE_DIR="$BUILD/zig-global"
-  # Zig's TLS client intermittently fails against deps.files.ghostty.org. Fetched
-  # packages stay cached, so each attempt resumes where the previous one stopped.
+  # Keep package downloads apart from the compiler cache (required by Zig 0.17).
+  # Fetch only the headless library's dependencies, using upstream's verified list.
   for attempt in 1 2 3 4 5; do
-    (cd "$SOURCE" && "$ZIG" build --fetch=all) && break
+    (cd "$SOURCE" && PATH="$(dirname "$ZIG"):$PATH" TMPDIR="$BUILD" \
+      ZIG_GLOBAL_CACHE_DIR="$BUILD/vt-packages" \
+      ./nix/build-support/fetch-zig-cache.sh deps/libghostty-vt.txt) && break
     [[ $attempt -lt 5 ]] || exit 1
     sleep 2
   done
   rm -rf "$BUILD/vt" "$BUILD/vt.fingerprint"
-  (cd "$SOURCE" && PATH="$BUILD/tool-bin:$PATH" \
-    "$ZIG" build -Demit-lib-vt -Demit-xcframework=false -Doptimize=ReleaseFast -p "$BUILD/vt")
+  (cd "$SOURCE" && ZIG_GLOBAL_CACHE_DIR="$BUILD/zig-0.17-global" \
+    "$ZIG" build --system "$BUILD/vt-packages/p" \
+    -Demit-lib-vt -Demit-xcframework=false -Doptimize=ReleaseFast -p "$BUILD/vt")
   printf '%s\n' "$VT_FINGERPRINT" > "$BUILD/vt.fingerprint"
 fi
 

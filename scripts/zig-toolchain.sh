@@ -2,9 +2,13 @@
 # Prints the path of the pinned Zig compiler, downloading and verifying it on first use.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION=0.15.2
-# From https://ziglang.org/download/index.json.
-SHA256=3cc2bab367e185cdfb27501c4b30b1b0653c28d9f73df8dc91488e66ece5fa6b
+VERSION="${1:-0.15.2}"
+# From https://ziglang.org/download/index.json. GhosttyKit still needs 0.15.2.
+case "$VERSION" in
+  0.15.2) SHA256=3cc2bab367e185cdfb27501c4b30b1b0653c28d9f73df8dc91488e66ece5fa6b ;;
+  0.17.0) SHA256=b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a ;;
+  *) echo "Unsupported Zig version: $VERSION" >&2; exit 1 ;;
+esac
 DEST="$ROOT/.build/zig/$VERSION"
 [[ "$(uname -m)" == arm64 ]] || { echo "Only arm64 macOS is supported." >&2; exit 1; }
 if [[ ! -x "$DEST/zig" ]]; then

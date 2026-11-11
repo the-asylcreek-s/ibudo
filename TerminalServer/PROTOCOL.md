@@ -29,6 +29,13 @@ detaches the viewer; it does not terminate the shell.
 - `status`: current identity, dimensions, process state, and `busy` (foreground
   process group differs from shell group). This is an observation, not a lock
   against a job starting after the response.
+- `context`: attached Ghostty terminal only. Returns a `context` event with the
+  usual identity/sequence and a `context` object containing `text` (active screen
+  only, without scrollback), `title`, `pwd` (the shell-reported OSC 7 URI),
+  `screen` (`primary` or `alternate`), zero-based `cursorX`/`cursorY`, and
+  `atPrompt` (OSC 133 prompt/input marker, false if unavailable). These are
+  program-reported values, not verified OS process or filesystem state. It is a
+  read-only observation of one output sequence and emits no keystrokes.
 - `configure`: `appearance` with `colors` (foreground/background/cursor-color
   RGB hex), `palette` (string indices to RGB hex), `cursorStyle` and `cursorBlink`.
 - `terminate`: attached terminal, or an unattached control connection with an
@@ -62,6 +69,12 @@ event includes `exitCode` (negative signal number for signal exit, e.g. -9 for S
 tombstone, in memory and in the ledger, until it is terminated, so restoration
 cannot accidentally launch a replacement.
 Errors use `type: "error"` and `message`.
+
+ANSI snapshots retain up to 1 MiB of unfinished VT/UTF-8 input and append it
+after reconstructed state. If that limit is exceeded while a sequence is still
+unfinished, a snapshot returns an error rather than silently losing parser state;
+it can succeed again once output reaches a replayable boundary. Binary snapshots
+are not part of this protocol; their upstream format is not stable across releases.
 
 Omitting terminalID retains legacy backend-as-ID behavior. The tmux comparison
 backend remains a single legacy `tmux` terminal; named terminals use Ghostty.
