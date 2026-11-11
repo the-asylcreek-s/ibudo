@@ -128,29 +128,40 @@ func ensureServer(socketPath, stateDir, appearancePath string, restart bool) (st
 	if err != nil {
 		return "", false, err
 	}
-	output, err := os.OpenFile(filepath.Join(stateDir, "server.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	// The server starts as an application of its own. The Dock's Force Quit signals every process
+	// in the app's coalition, however a child detaches, and removes the launchd jobs the app
+	// bootstrapped; an application opened through LaunchServices is neither.
+	bundle := filepath.Dir(filepath.Dir(filepath.Dir(executable)))
+	if filepath.Ext(bundle) != ".app" {
+		return "", false, fmt.Errorf("the local server must run from its application bundle: %s", executable)
+	}
+	// open appends to the log; creating it here keeps it private.
+	logPath := filepath.Join(stateDir, "server.log")
+	output, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		return "", false, err
 	}
 	defer output.Close()
-	command := exec.Command(executable, "--socket", socketPath, "--state-dir", stateDir)
+	// -W keeps open running for as long as the server does, which is how a failed start shows.
+	open := exec.Command("/usr/bin/open", "-W", "-g", "-j", "-n", "--stdout", logPath, "--stderr", logPath, bundle,
+		"--args", "--socket", socketPath, "--state-dir", stateDir)
 	if appearancePath != "" {
-		command.Args = append(command.Args, "--appearance", appearancePath)
+		open.Args = append(open.Args, "--appearance", appearancePath)
 	}
-	command.Stdout, command.Stderr = output, output
-	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err = command.Start(); err != nil {
+	open.Stdout, open.Stderr = output, output
+	if err = open.Start(); err != nil {
 		return "", false, err
 	}
+	defer open.Process.Kill()
 	exited := make(chan error, 1)
-	go func() { exited <- command.Wait() }()
+	go func() { exited <- open.Wait() }()
 	for time.Now().Before(deadline) {
 		if hello, err := probeServer(socketPath); err == nil {
 			return hello.ServerID, false, os.WriteFile(filepath.Join(stateDir, "server.pid"), []byte(strconv.Itoa(hello.ServerPID)), 0600)
 		}
 		select {
-		case err := <-exited:
-			return "", false, fmt.Errorf("local server exited during startup (%v); see server.log", err)
+		case <-exited:
+			return "", false, fmt.Errorf("local server exited during startup; see server.log")
 		case <-time.After(50 * time.Millisecond):
 		}
 	}

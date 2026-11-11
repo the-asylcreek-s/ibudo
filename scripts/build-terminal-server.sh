@@ -1,5 +1,6 @@
 #!/bin/bash
 # Builds the headless libghostty-vt and the terminal server into .build/terminal-server.
+# The server is an application bundle: it is started through LaunchServices.
 #   build-terminal-server.sh            build (incremental)
 #   build-terminal-server.sh --check    fail unless the build matches the current sources
 #   build-terminal-server.sh go <args>  run go in TerminalServer with the libghostty-vt cgo flags
@@ -8,6 +9,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SERVER="$ROOT/TerminalServer"
 BUILD="$ROOT/.build/terminal-server"
 SOURCE="$BUILD/ghostty"
+APP="$BUILD/IbudoTerminalServer.app"
+BINARY="$APP/Contents/MacOS/terminal-server"
 REV=9f62873bf195e4d8a762d768a1405a5f2f7b1697
 MODE="${1:-build}"
 case "$MODE" in build|--check) [[ $# -le 1 ]] ;; go) ;; *) echo "Usage: $0 [--check | go <args>]" >&2; exit 2 ;; esac
@@ -31,14 +34,14 @@ vt_fingerprint() {
 server_fingerprint() {
   { vt_fingerprint
     cd "$SERVER"
-    find . -maxdepth 1 \( -name '*.go' ! -name '*_test.go' -o -name go.mod -o -name go.sum \) | LC_ALL=C sort |
+    find . -maxdepth 1 \( -name '*.go' ! -name '*_test.go' -o -name go.mod -o -name go.sum -o -name Info.plist \) | LC_ALL=C sort |
       while read -r file; do printf '%s\n' "$file"; cat "$file"; done
   } | shasum -a 256 | cut -d' ' -f1
 }
 
 if [[ "$MODE" == --check ]]; then
   # Both stamps: a failed Go build can leave an older server beside a newer libghostty-vt.
-  if [[ ! -x "$BUILD/terminal-server" || "$(cat "$BUILD/terminal-server.fingerprint" 2>/dev/null)" != "$(server_fingerprint)" ||
+  if [[ ! -x "$BINARY" || "$(cat "$BUILD/terminal-server.fingerprint" 2>/dev/null)" != "$(server_fingerprint)" ||
         ! -f "$BUILD/vt/lib/libghostty-vt.dylib" || "$(cat "$BUILD/vt.fingerprint" 2>/dev/null)" != "$(vt_fingerprint)" ]]; then
     echo "The terminal server build is missing or stale. Run just terminal-server-build." >&2
     exit 1
@@ -86,6 +89,8 @@ SERVER_FINGERPRINT="$(server_fingerprint)"
 # The fingerprint is the server's build identity: the app offers a restart when a running server reports another.
 (cd "$SERVER" && go_env GOTOOLCHAIN="$toolchain" go build -trimpath -buildvcs=false \
   -ldflags "-X main.buildID=$SERVER_FINGERPRINT" -o "$BUILD/terminal-server.new" .)
-mv "$BUILD/terminal-server.new" "$BUILD/terminal-server"
+mkdir -p "$APP/Contents/MacOS"
+cp "$SERVER/Info.plist" "$APP/Contents/Info.plist"
+mv "$BUILD/terminal-server.new" "$BINARY"
 printf '%s\n' "$SERVER_FINGERPRINT" > "$BUILD/terminal-server.fingerprint"
-printf '%s\n' "$BUILD/terminal-server"
+printf '%s\n' "$BINARY"

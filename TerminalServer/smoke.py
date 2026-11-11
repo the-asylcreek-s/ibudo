@@ -14,7 +14,7 @@ root = Path(__file__).resolve().parents[1]
 state = root / '.build' / ('ts-smoke-' + str(os.getpid()))
 state.mkdir(mode=0o700)
 path = state / 's'
-server = subprocess.Popen([str(root/'.build/terminal-server/terminal-server'), '--socket', str(path), '--state-dir', str(state)], stderr=subprocess.PIPE)
+server = subprocess.Popen([str(root/'.build/terminal-server/IbudoTerminalServer.app/Contents/MacOS/terminal-server'), '--socket', str(path), '--state-dir', str(state)], stderr=subprocess.PIPE)
 
 def send(sock, **value):
     sock.sendall(json.dumps(value).encode()+b'\n')

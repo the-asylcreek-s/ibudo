@@ -20,14 +20,18 @@ if ! /usr/bin/nm "${GHOSTTY_BINARIES[@]}" | grep ' T _ghostty_config_host_config
   exit 1
 fi
 HELPERS="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
-mkdir -p "$HELPERS/vt/lib"
-cp "$SOURCE/terminal-server" "$HELPERS/terminal-server"
-cp -L "$SOURCE/vt/lib/"*.dylib "$HELPERS/vt/lib/"
+SERVER="$HELPERS/IbudoTerminalServer.app"
+rm -rf "$SERVER"
+mkdir -p "$HELPERS"
+cp -R "$SOURCE/IbudoTerminalServer.app" "$SERVER"
+mkdir "$SERVER/Contents/Frameworks"
+cp -L "$SOURCE/vt/lib/"*.dylib "$SERVER/Contents/Frameworks/"
+/usr/bin/plutil -replace CFBundleIdentifier -string "$PRODUCT_BUNDLE_IDENTIFIER.terminal-server" "$SERVER/Contents/Info.plist"
 /usr/bin/install_name_tool -delete_rpath "$SOURCE/vt/lib" \
-  -add_rpath '@executable_path/vt/lib' "$HELPERS/terminal-server"
+  -add_rpath '@executable_path/../Frameworks' "$SERVER/Contents/MacOS/terminal-server"
 IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:--}"
 [[ -n "$IDENTITY" ]] || IDENTITY=-
-for library in "$HELPERS/vt/lib/"*.dylib; do
+for library in "$SERVER/Contents/Frameworks/"*.dylib; do
   /usr/bin/codesign --force --sign "$IDENTITY" "$library"
 done
-/usr/bin/codesign --force --sign "$IDENTITY" "$HELPERS/terminal-server"
+/usr/bin/codesign --force --sign "$IDENTITY" "$SERVER"

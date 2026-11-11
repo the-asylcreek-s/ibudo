@@ -35,7 +35,7 @@ public actor LocalServerService {
 
   private static func runHelper(_ mode: String, socketPath: String) throws -> Reached {
     let executable = Bundle.main.bundleURL
-      .appendingPathComponent("Contents/Helpers/terminal-server")
+      .appendingPathComponent("Contents/Helpers/IbudoTerminalServer.app/Contents/MacOS/terminal-server")
     guard FileManager.default.isExecutableFile(atPath: executable.path) else {
       throw ServiceError("The bundled terminal server is missing. Rebuild Ibudo.")
     }
