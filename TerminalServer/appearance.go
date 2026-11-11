@@ -1,38 +1,17 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 )
 
-// The lab uses one copied appearance resource for the renderer and canonical
-// parser. Production will use Ibudo's configuration loader instead.
+// Appearance comes from the native renderer on attachment and configuration reload.
 type appearance struct {
 	Colors      map[string]string `json:"colors"`
 	Palette     map[string]string `json:"palette"`
 	CursorStyle string            `json:"cursorStyle"`
 	CursorBlink bool              `json:"cursorBlink"`
-}
-
-func loadAppearance(path string) (*appearance, error) {
-	if path == "" {
-		return nil, nil
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	var value appearance
-	if err := json.Unmarshal(data, &value); err != nil {
-		return nil, err
-	}
-	if err := value.validate(); err != nil {
-		return nil, err
-	}
-	return &value, nil
 }
 
 func (value *appearance) validate() error {

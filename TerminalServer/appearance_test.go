@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"syscall"
 	"testing"
@@ -250,4 +251,19 @@ func TestConfigureUpdatesAttachedCursorWithoutReplacingProcess(t *testing.T) {
 			t.Fatalf("configuration update lost identity/order: %+v", update)
 		}
 	}
+}
+
+func loadAppearance(path string) (*appearance, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var value appearance
+	if err := json.Unmarshal(data, &value); err != nil {
+		return nil, err
+	}
+	if err := value.validate(); err != nil {
+		return nil, err
+	}
+	return &value, nil
 }

@@ -162,7 +162,7 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertFalse(harness.traceLines.contains("IBUDO_SOCKET_PATH"))
   }
 
-  func testRestoredTerminalLaunchFailureKeepsPaneAndRedactsDiagnostics() throws {
+  func testRestoredTerminalPreparationFailureKeepsPaneAndRedactsDiagnostics() throws {
     let harness = try Self.harness(
       restoreOnStartup: .lastSession,
       failedTerminalPaneIDs: ["pane-c"]
@@ -178,12 +178,12 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertEqual(try harness.sessionStore.currentSessionRows(), harness.savedRows)
 
     let event = try XCTUnwrap(try harness.activityEventStore.recent(limit: 1).first?.draft)
-    XCTAssertEqual(event.eventType, "terminal.restore.launch.failed")
+    XCTAssertEqual(event.eventType, "terminal.restore.prepare.failed")
     XCTAssertEqual(event.context.paneID, "pane-c")
     XCTAssertNil(event.metadata["environment"])
     XCTAssertNil(event.metadata["SECRET_TOKEN"])
     XCTAssertFalse(harness.traceLines.contains("raw-secret"))
-    XCTAssertTrue(harness.traceLines.contains("terminal.restore.launch_failed"))
+    XCTAssertTrue(harness.traceLines.contains("terminal.restore.prepare_failed"))
   }
 
   func testRecoveredDefaultPlanBuildsRecoveredRuntimeAndPreparesOnlyFreshDefaultTerminals() throws {

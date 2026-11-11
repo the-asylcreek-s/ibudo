@@ -113,7 +113,6 @@ public struct ConfigurationTemplateWriter {
 
     [session]
     restore_on_startup = \(tomlString(config.session.restoreOnStartup.rawValue))
-    restore_terminal_scrollback = \(config.session.restoreTerminalScrollback)
     restore_composer_draft = \(tomlString(config.session.restoreComposerDraft.rawValue))
 
     [storage]

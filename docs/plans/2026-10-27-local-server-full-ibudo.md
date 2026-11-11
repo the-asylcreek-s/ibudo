@@ -1,5 +1,7 @@
 # Local server in full Ibudo implementation plan
 
+Status: historical prototype plan, superseded by the bundled-server implementation. Both Ibudo and IbudoDebug now use the server for every local pane; the lab targets, direct local-shell path, tmux comparison backend, and appearance-file startup option have been removed. Current behavior is documented in [the local protocol](../../TerminalServer/PROTOCOL.md) and [the restore model](../architecture-decisions/03-persistence-and-restore-model.md). The original plan below records the earlier isolation and compatibility requirements.
+
 Goal: Run the actual Ibudo app with independent local server-owned terminals across tabs, panes and splits, in an isolated IbudoServerLab build.
 
 Architecture: Keep the current workspace, pane, command, metadata, configuration and persistence machinery. Add an optional local-server transport behind GhosttyTerminalRuntimeAdapter; production targets keep .exec. The local server identifies terminals by stable pane identity and survives app exit. Remote transport and managed SSH changes are excluded.

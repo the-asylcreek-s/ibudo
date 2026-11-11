@@ -71,7 +71,7 @@ func stopServer(pid int, deadline time.Time) error {
 // ensureServer returns the ID of the server it found or started, and whether that
 // server was built from other sources than this helper. With restart, a server
 // that is outdated or incompatible is stopped and replaced instead.
-func ensureServer(socketPath, stateDir, appearancePath string, restart bool) (string, bool, error) {
+func ensureServer(socketPath, stateDir string, restart bool) (string, bool, error) {
 	if !filepath.IsAbs(socketPath) || !filepath.IsAbs(stateDir) {
 		return "", false, fmt.Errorf("absolute --socket and --state-dir required")
 	}
@@ -145,9 +145,6 @@ func ensureServer(socketPath, stateDir, appearancePath string, restart bool) (st
 	// -W keeps open running for as long as the server does, which is how a failed start shows.
 	open := exec.Command("/usr/bin/open", "-W", "-g", "-j", "-n", "--stdout", logPath, "--stderr", logPath, bundle,
 		"--args", "--socket", socketPath, "--state-dir", stateDir)
-	if appearancePath != "" {
-		open.Args = append(open.Args, "--appearance", appearancePath)
-	}
 	open.Stdout, open.Stderr = output, output
 	if err = open.Start(); err != nil {
 		return "", false, err

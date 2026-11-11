@@ -2,7 +2,6 @@ import Foundation
 
 /// Canonical parser boundary: the headless Ghostty parser answers these queries, so
 /// the native presentation parser must not answer them a second time.
-/// tmux's carrier stream must never pass through this filter.
 final class LocalServerQueryFilter {
     private var pending = [UInt8]()
     private(set) var filteredQueries = 0

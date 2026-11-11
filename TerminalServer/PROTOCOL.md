@@ -4,7 +4,7 @@ Private Unix socket, newline-delimited JSON. Byte payloads (`data`) use base64.
 Each viewer connection attaches to one terminal. A dropped connection only
 detaches the viewer; it does not terminate the shell.
 
-- `attach`: `backend: "ghostty"`, stable `terminalID`, `cols`, `rows` (missing sizes
+- `attach`: `backend: "ghostty"`, required nonempty stable `terminalID`, `cols`, `rows` (missing sizes
   default to 100×30; larger ones are clamped to 4096×2048), optional `cellWidth` and
   `cellHeight` (the viewer's cell size in pixels, for the PTY's pixel size and pixel
   size reports; both are zero without them), optional
@@ -61,7 +61,9 @@ The helper starts and updates the server:
   server that speaks another protocol is left alone and the helper exits with status 3.
 - `--restart` does the same, but first stops a server that is outdated or speaks
   another protocol. Stopping a server ends every shell it owns; their IDs stay in the
-  ledger, so the replacement reports them `lost`.
+  ledger, so the replacement reports them `lost`. Graceful shutdown disconnects
+  clients before ending shells, rather than delivering ordinary `exited` events
+  that would close their panes.
 
 Events `snapshot`, `output`, `status`, and `exited` include `terminalID`, `backend`,
 `pid`, `serverPID`, `sequence`, `cols`, `rows`, `busy`, and `exited`. An `exited`
@@ -76,5 +78,5 @@ unfinished, a snapshot returns an error rather than silently losing parser state
 it can succeed again once output reaches a replayable boundary. Binary snapshots
 are not part of this protocol; their upstream format is not stable across releases.
 
-Omitting terminalID retains legacy backend-as-ID behavior. The tmux comparison
-backend remains a single legacy `tmux` terminal; named terminals use Ghostty.
+Ghostty is the only backend. Attachments with another backend or without an
+explicit terminal ID are rejected before creating a terminal.

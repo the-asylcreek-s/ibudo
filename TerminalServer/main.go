@@ -15,7 +15,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -86,8 +85,8 @@ func (v *viewer) send(e event) {
 			return
 		default:
 		}
-		// Only Ghostty terminals can resync; emu itself is guarded by terminal.mu.
-		if v.term == nil || v.term.backend != "ghostty" {
+		// An unattached connection has no terminal state to resync.
+		if v.term == nil {
 			v.overflow.Do(func() {
 				log.Printf("viewer queue overflow: backend=%s sequence=%d pending=%d", e.Backend, e.Sequence, len(v.out))
 				v.conn.Close()
@@ -137,7 +136,6 @@ func (v *viewer) resync() ([]event, error) {
 
 type terminal struct {
 	mu              sync.Mutex
-	backend         string
 	id              string
 	exitCode        *int
 	pid, cols, rows int
@@ -161,17 +159,17 @@ func (t *terminal) release() {
 }
 
 func (t *terminal) event(kind string, data []byte) event {
-	return event{Type: kind, Data: data, TerminalID: t.id, Busy: t.busy(), Exited: t.exited, ExitCode: t.exitCode, Backend: t.backend, PID: t.pid, ServerPID: os.Getpid(), Sequence: t.sequence, Cols: t.cols, Rows: t.rows}
+	return event{Type: kind, Data: data, TerminalID: t.id, Busy: t.busy(), Exited: t.exited, ExitCode: t.exitCode, Backend: "ghostty", PID: t.pid, ServerPID: os.Getpid(), Sequence: t.sequence, Cols: t.cols, Rows: t.rows}
 }
 
 type server struct {
 	mu sync.Mutex
 	// id is random per server process, so shells can tell this server from a replacement.
 	id           string
-	dir, tmux    string
+	dir          string
 	terminals    map[string]*terminal
+	connections  map[net.Conn]bool
 	cancelledIDs map[string]bool
-	appearance   *appearance
 	// ledger holds every terminal ID created and not yet closed, with its exit
 	// code once the shell exits. It is persisted so a replacement server reports
 	// lost sessions instead of spawning new shells.
@@ -185,27 +183,17 @@ func (s *server) command(name string, args ...string) *exec.Cmd {
 	c.Env = []string{"HOME=" + filepath.Join(s.dir, "shell-home"), "PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", "TERM=xterm-256color", "LANG=en_US.UTF-8", "SHELL=/bin/zsh", "PS1=prototype% "}
 	return c
 }
-func (s *server) tmuxCommand(args ...string) *exec.Cmd {
-	return s.command(s.tmux, append([]string{"-S", filepath.Join(s.dir, "tmux.sock"), "-f", "/dev/null"}, args...)...)
-}
 func (s *server) get(r request, cols, rows int) (*terminal, error) {
-	backend := r.Backend
+	if r.Backend != "ghostty" {
+		return nil, fmt.Errorf("unsupported backend %q", r.Backend)
+	}
 	id := r.TerminalID
-	if id == "" {
-		id = backend
-	}
-	if len(id) > 256 || strings.ContainsAny(id, "\x00\r\n") {
+	if id == "" || len(id) > 256 || strings.ContainsAny(id, "\x00\r\n") {
 		return nil, fmt.Errorf("invalid terminalID")
-	}
-	if backend == "tmux" && id != "tmux" {
-		return nil, fmt.Errorf("named terminals currently require ghostty")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if t := s.terminals[id]; t != nil {
-		if t.backend != backend {
-			return nil, fmt.Errorf("terminal backend mismatch")
-		}
 		return t, nil
 	}
 	if s.cancelledIDs[id] {
@@ -220,84 +208,56 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 		}
 		delete(s.lost, id)
 	}
-	t := &terminal{id: id, backend: backend, cols: cols, rows: rows, viewers: make(map[*viewer]bool)}
-	if backend == "ghostty" {
-		// Record before spawning: a shell the ledger misses would be silently
-		// recreated by the next server instead of being reported lost.
-		if err := s.remember(id); err != nil {
-			return nil, err
-		}
-		created := false
-		defer func() {
-			if !created {
-				s.forget(id)
-			}
-		}()
-		var err error
-		t.cmd, err = s.launch(r)
-		if err != nil {
-			return nil, err
-		}
-		config := r.Appearance
-		if config == nil {
-			config = s.appearance
-		}
-		if config != nil {
-			if err := config.validate(); err != nil {
-				return nil, err
-			}
-		}
-		t.master, err = pty.StartWithSize(t.cmd, winsize(r, cols, rows))
-		if err != nil {
-			return nil, err
-		}
-		t.pid = t.cmd.Process.Pid
-		scrollbackLimit := uint64(defaultScrollbackLimit)
-		if r.ScrollbackLimit != nil {
-			scrollbackLimit = *r.ScrollbackLimit
-		}
-		t.emu, err = newEmulatorWithScrollback(cols, rows, int(t.master.Fd()), scrollbackLimit)
-		if err == nil {
-			err = t.emu.configureTerminfo(t.cmd.Env)
-		}
-		if err == nil {
-			err = t.emu.applyAppearance(config)
-		}
-		if err != nil {
-			if t.emu != nil {
-				t.emu.close()
-			}
-			t.cmd.Process.Kill()
-			t.master.Close()
-			t.cmd.Wait()
-			return nil, err
-		}
-		created = true
-		go s.read(t)
-	} else if backend == "tmux" {
-		if s.tmux == "" {
-			return nil, fmt.Errorf("tmux is not installed")
-		}
-		out, err := s.tmuxCommand("new-session", "-d", "-s", "prototype", "-x", strconv.Itoa(cols), "-y", strconv.Itoa(rows), "/bin/zsh -f").CombinedOutput()
-		if err != nil {
-			return nil, fmt.Errorf("tmux: %s: %w", out, err)
-		}
-		for _, args := range [][]string{{"set-option", "-g", "status", "off"}, {"set-option", "-g", "prefix", "None"}, {"set-option", "-g", "window-size", "latest"}} {
-			if err := s.tmuxCommand(args...).Run(); err != nil {
-				return nil, err
-			}
-		}
-		out, err = s.tmuxCommand("display-message", "-p", "-t", "prototype:0.0", "#{pane_pid}").Output()
-		if err != nil {
-			return nil, err
-		}
-		t.pid, err = strconv.Atoi(strings.TrimSpace(string(out)))
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		return nil, fmt.Errorf("unknown backend %q", backend)
+	t := &terminal{id: id, cols: cols, rows: rows, viewers: make(map[*viewer]bool)}
+	// Record before spawning: a shell the ledger misses would be silently
+	// recreated by the next server instead of being reported lost.
+	if err := s.remember(id); err != nil {
+		return nil, err
 	}
+	created := false
+	defer func() {
+		if !created {
+			s.forget(id)
+		}
+	}()
+	var err error
+	t.cmd, err = s.launch(r)
+	if err != nil {
+		return nil, err
+	}
+	config := r.Appearance
+	if config != nil {
+		if err := config.validate(); err != nil {
+			return nil, err
+		}
+	}
+	t.master, err = pty.StartWithSize(t.cmd, winsize(r, cols, rows))
+	if err != nil {
+		return nil, err
+	}
+	t.pid = t.cmd.Process.Pid
+	scrollbackLimit := uint64(defaultScrollbackLimit)
+	if r.ScrollbackLimit != nil {
+		scrollbackLimit = *r.ScrollbackLimit
+	}
+	t.emu, err = newEmulatorWithScrollback(cols, rows, int(t.master.Fd()), scrollbackLimit)
+	if err == nil {
+		err = t.emu.configureTerminfo(t.cmd.Env)
+	}
+	if err == nil {
+		err = t.emu.applyAppearance(config)
+	}
+	if err != nil {
+		if t.emu != nil {
+			t.emu.close()
+		}
+		t.cmd.Process.Kill()
+		t.master.Close()
+		t.cmd.Wait()
+		return nil, err
+	}
+	created = true
+	go s.read(t)
 	s.terminals[id] = t
 	return t, nil
 }
@@ -343,9 +303,6 @@ func (s *server) read(t *terminal) {
 // Requires s.mu; the caller terminates the process and releases it.
 func (s *server) close(id string) *terminal {
 	t := s.terminals[id]
-	if t != nil && t.backend != "ghostty" {
-		return t
-	}
 	delete(s.terminals, id)
 	if s.cancelledIDs == nil {
 		s.cancelledIDs = make(map[string]bool)
@@ -395,6 +352,17 @@ func (t *terminal) resize(r request, cols, rows int) {
 	pty.Setsize(t.master, winsize(r, cols, rows))
 }
 func (s *server) handle(conn net.Conn) {
+	s.mu.Lock()
+	if s.connections == nil {
+		s.connections = make(map[net.Conn]bool)
+	}
+	s.connections[conn] = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.connections, conn)
+		s.mu.Unlock()
+	}()
 	v := &viewer{conn: conn, out: make(chan event, 128)}
 	done := make(chan struct{})
 	go func() {
@@ -421,18 +389,11 @@ func (s *server) handle(conn net.Conn) {
 		}
 	}()
 	var t *terminal
-	var carrier *os.File
-	var carrierCmd *exec.Cmd
 	defer func() {
 		if t != nil {
 			t.mu.Lock()
 			delete(t.viewers, v)
 			t.mu.Unlock()
-		}
-		if carrier != nil {
-			carrier.Close()
-			carrierCmd.Process.Kill()
-			carrierCmd.Wait()
 		}
 		close(done)
 		conn.Close()
@@ -474,13 +435,9 @@ func (s *server) handle(conn net.Conn) {
 				v.send(event{Type: "missing", TerminalID: r.TerminalID})
 			} else {
 				target.mu.Lock()
-				if target.cmd != nil {
-					target.closed = true
-					target.terminate()
-					target.release()
-				} else {
-					s.tmuxCommand("kill-session", "-t", "prototype").Run()
-				}
+				target.closed = true
+				target.terminate()
+				target.release()
 				v.send(target.event("terminated", nil))
 				target.mu.Unlock()
 			}
@@ -513,57 +470,29 @@ func (s *server) handle(conn net.Conn) {
 				t.mu.Unlock()
 				continue
 			}
-			if t.backend == "ghostty" {
-				if r.Appearance != nil {
-					if err := r.Appearance.validate(); err != nil {
-						v.send(event{Type: "error", Message: err.Error()})
-						t.mu.Unlock()
-						continue
-					}
-					if err := t.emu.applyAppearance(r.Appearance); err != nil {
-						v.send(event{Type: "error", Message: err.Error()})
-						t.mu.Unlock()
-						continue
-					}
-				}
-				t.cols, t.rows = cols, rows
-				t.resize(r, cols, rows)
-				data, err := t.emu.snapshot()
-				if err != nil {
+			if r.Appearance != nil {
+				if err := r.Appearance.validate(); err != nil {
 					v.send(event{Type: "error", Message: err.Error()})
-				} else {
-					v.send(t.event("snapshot", data))
-					v.mu.Lock()
-					v.term = t
-					v.mu.Unlock()
-					t.viewers[v] = true
+					t.mu.Unlock()
+					continue
 				}
+				if err := t.emu.applyAppearance(r.Appearance); err != nil {
+					v.send(event{Type: "error", Message: err.Error()})
+					t.mu.Unlock()
+					continue
+				}
+			}
+			t.cols, t.rows = cols, rows
+			t.resize(r, cols, rows)
+			data, err := t.emu.snapshot()
+			if err != nil {
+				v.send(event{Type: "error", Message: err.Error()})
 			} else {
-				carrierCmd = s.tmuxCommand("attach-session", "-t", "prototype")
-				carrier, err = pty.StartWithSize(carrierCmd, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
-				if err != nil {
-					v.send(event{Type: "error", Message: err.Error()})
-				} else {
-					t.cols, t.rows = cols, rows
-					v.send(t.event("snapshot", []byte("\x1bc")))
-					p := carrier
-					go func() {
-						b := make([]byte, 32768)
-						for {
-							n, err := p.Read(b)
-							if n > 0 {
-								t.mu.Lock()
-								t.sequence++
-								e := t.event("output", append([]byte(nil), b[:n]...))
-								t.mu.Unlock()
-								v.send(e)
-							}
-							if err != nil {
-								return
-							}
-						}
-					}()
-				}
+				v.send(t.event("snapshot", data))
+				v.mu.Lock()
+				v.term = t
+				v.mu.Unlock()
+				t.viewers[v] = true
 			}
 			v.send(t.event("status", nil))
 			t.mu.Unlock()
@@ -581,9 +510,7 @@ func (s *server) handle(conn net.Conn) {
 		// available so the output reader can keep draining the child's output.
 		if r.Op == "input" {
 			var err error
-			if carrier != nil {
-				_, err = carrier.Write(r.Data)
-			} else if t.master != nil {
+			if t.master != nil {
 				_, err = t.master.Write(r.Data)
 			}
 			if err != nil {
@@ -600,18 +527,12 @@ func (s *server) handle(conn net.Conn) {
 		switch r.Op {
 		case "terminate":
 			if !t.exited {
-				if t.cmd != nil {
-					t.terminate()
-				} else {
-					s.tmuxCommand("kill-session", "-t", "prototype").Run()
-				}
+				t.terminate()
 			} else {
 				v.send(t.event("exited", nil))
 			}
-			if t.cmd != nil {
-				t.closed = true
-				t.release()
-			}
+			t.closed = true
+			t.release()
 		case "configure":
 			if r.Appearance == nil {
 				v.send(event{Type: "error", Message: "appearance required"})
@@ -632,9 +553,7 @@ func (s *server) handle(conn net.Conn) {
 		case "resize":
 			cols, rows := dimensions(r.Cols, r.Rows)
 			t.cols, t.rows = cols, rows
-			if carrier != nil {
-				pty.Setsize(carrier, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
-			} else if t.emu != nil {
+			if t.emu != nil {
 				t.resize(r, cols, rows)
 			}
 			v.send(t.event("status", nil))
@@ -657,9 +576,6 @@ func (s *server) handle(conn net.Conn) {
 				} else {
 					v.send(t.event("snapshot", data))
 				}
-			} else {
-				s.tmuxCommand("refresh-client", "-S").Run()
-				v.send(t.event("status", nil))
 			}
 		case "detach":
 			t.mu.Unlock()
@@ -673,12 +589,11 @@ func (s *server) handle(conn net.Conn) {
 func main() {
 	socket := flag.String("socket", "", "private Unix socket path")
 	dir := flag.String("state-dir", "", "isolated state directory")
-	appearancePath := flag.String("appearance", "", "copied lab appearance JSON")
 	ensure := flag.Bool("ensure", false, "start or reuse the detached local server")
 	restart := flag.Bool("restart", false, "like --ensure, but first stop a server other than this build")
 	flag.Parse()
 	if *ensure || *restart {
-		id, outdated, err := ensureServer(*socket, *dir, *appearancePath, *restart)
+		id, outdated, err := ensureServer(*socket, *dir, *restart)
 		if errors.Is(err, errIncompatible) {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(3)
@@ -691,10 +606,6 @@ func main() {
 			fmt.Println("outdated")
 		}
 		return
-	}
-	appearance, err := loadAppearance(*appearancePath)
-	if err != nil {
-		log.Fatal(err)
 	}
 	if *socket == "" || *dir == "" {
 		log.Fatal("--socket and --state-dir required")
@@ -709,12 +620,11 @@ func main() {
 			log.Fatal(err)
 		}
 	}
-	tmux, _ := exec.LookPath("tmux")
 	id := make([]byte, 16)
 	if _, err := rand.Read(id); err != nil {
 		log.Fatal(err)
 	}
-	s := &server{id: hex.EncodeToString(id), dir: *dir, tmux: tmux, terminals: make(map[string]*terminal), appearance: appearance}
+	s := &server{id: hex.EncodeToString(id), dir: *dir, terminals: make(map[string]*terminal)}
 	if err := s.loadLedger(); err != nil {
 		log.Fatal(err)
 	}
@@ -729,13 +639,14 @@ func main() {
 		<-sig
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		// A server stop loses shells; it is not a pane's ordinary process exit.
+		// Include clients whose first attach is still in flight, before killing any shell.
+		for conn := range s.connections {
+			conn.Close()
+		}
 		for _, t := range s.terminals {
 			t.mu.Lock()
-			if t.cmd != nil {
-				t.terminate()
-			} else {
-				s.tmuxCommand("kill-server").Run()
-			}
+			t.terminate()
 			t.mu.Unlock()
 		}
 		// Stop accepting clients, then outlive the hangup grace so nothing survives the server.

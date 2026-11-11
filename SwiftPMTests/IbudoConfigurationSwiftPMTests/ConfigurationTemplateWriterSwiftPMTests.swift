@@ -113,6 +113,7 @@ struct ConfigurationTemplateWriterSwiftPMTests {
     #expect(template.contains("default_search_engine = \"google\""))
     #expect(template.contains("pull_request_open_destination = \"embedded_browser\""))
     #expect(!template.contains("background_blur"))
+    #expect(!template.contains("restore_terminal_scrollback"))
     #expect(!template.contains("[terminal.profile.global]"))
     #expect(template.contains("keep_recent = 321"))
   }

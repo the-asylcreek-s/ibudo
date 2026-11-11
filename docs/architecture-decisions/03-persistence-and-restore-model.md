@@ -1,14 +1,15 @@
 # Persistence And Restore Model
 
-Status: agreed.
+Status: agreed. Local terminal behavior updated for the bundled server on 2026-11-11.
 
 - Composer drafts restore during the running session only.
 - Composer drafts do not restore after normal app restart.
 - Composer drafts may restore only for crash recovery.
 - Comment chips are composer-draft state and are cleared on send, discard, or app quit.
-- Restore layout and intent, not live process state.
-- Restore terminal and SSH panes as fresh sessions at their last known cwd/context.
-- Do not restore terminal scrollback initially.
+- SQLite restores window, workspace, tab, pane, and layout records. Persisted pane IDs identify local server terminals.
+- Local panes reattach to surviving server terminals. App quit detaches viewers; explicit pane closure terminates the terminal.
+- SSH panes still start fresh connections from saved context.
+- Local process and scrollback state survives in the server while it runs. Server restart loses that state; the app recreates lost shells from the prepared cwd and launch configuration. Recorded shell exits still go through the exit policy.
 - Session snapshots are written only by actions that explicitly opt into persistence.
 
 State storage:
@@ -22,9 +23,10 @@ State storage:
 | Pane tab titles | SQLite | Restore custom titles; last program title is display fallback |
 | Pane slots | SQLite | Recreate split leaves and selected pane tab |
 | Pane contents | SQLite | Recreate terminal/SSH/file/changes panes after app restart |
-| Terminal cwd | SQLite | Restore as startup cwd |
-| Terminal process | Runtime only | Not restored |
-| Terminal scrollback | Runtime only | Not restored initially |
+| Terminal cwd | SQLite | Fallback launch directory for creation or recreation; reattachment does not change the surviving shell's cwd |
+| Local terminal process | Terminal server | Reattach while the server survives; recreate a lost shell after server restart |
+| Local terminal screen and scrollback | Terminal server memory | Replay canonical state on attachment; no durable checkpoint across server restart |
+| Local terminal IDs and exit codes | Server `terminals.json` ledger | Distinguish lost and exited terminals after server restart; does not store layout or terminal history |
 | SSH session process | Runtime only | Not restored |
 | SSH host/config/cwd | SQLite | Restore as fresh reconnect candidate |
 | File preview path | SQLite | Reopen read-only preview |
@@ -49,8 +51,8 @@ Restore order:
 5. Load workspace tabs and selected workspace tab
 6. Rebuild Bonsplit layout per workspace tab
 7. Reattach pane content records to Bonsplit pane tab IDs
-8. Recreate visible native views first
-9. Start terminal/SSH panes as fresh sessions from saved cwd/context
+8. Ensure the local server is ready before revealing workspace content
+9. Create visible native views; attach local terminals by pane ID and launch SSH sessions
 10. Refresh git/file metadata asynchronously
 11. Restore best-effort focus
 ```
@@ -60,9 +62,10 @@ Startup restore settings:
 ```toml
 [session]
 restore_on_startup = "last_session" # last_session | empty
-restore_terminal_scrollback = false
 restore_composer_draft = "crash_only" # never | crash_only
 ```
+
+Local scrollback preservation is automatic while the server survives. The retired `restore_terminal_scrollback` key is ignored in existing configs and is no longer generated.
 
 Snapshot policy:
 
@@ -70,3 +73,7 @@ Snapshot policy:
 - Layout, tab, pane, title, cwd, sidebar, and focus changes can trigger coalesced snapshot writes.
 - Hover, transient focus effects, command palette search text, composer visibility, and temporary panel loading state do not trigger snapshot writes.
 - If a restored pane target is invalid, Ibudo keeps the workspace usable, drops the invalid pane content, records a restore warning in the activity log, and restores focus to the first valid terminal-like pane.
+
+The GUI remains the owner of these session records. Retiring its snapshot writer requires the server-owned session migration described in [the server architecture design](../specs/2026-10-27-ibudo-server-architecture-design.md#delivery-and-migration).
+
+`Reset Session Restore` clears saved GUI session records only. It does not terminate server terminals, and there is no inventory reconciliation that removes terminals omitted from the restored UI. Resetting the records can therefore leave running terminals without restored panes.

@@ -169,18 +169,37 @@ func TestIndependentPTYReconnectAndTermination(t *testing.T) {
 	}
 }
 
-func TestBackendIdentityAndLegacyAttach(t *testing.T) {
+func TestAttachRequiresExplicitIDAndGhosttyBackend(t *testing.T) {
 	s := testServer(t)
-	a, err := s.get(request{Backend: "ghostty"}, 80, 24)
+	for _, r := range []request{
+		{Backend: "ghostty"},
+		{Backend: "tmux", TerminalID: "tmux"},
+		{Backend: "invalid", TerminalID: "pane"},
+	} {
+		client := connectTest(t, s)
+		r.Op = "attach"
+		client.send(t, r)
+		var response event
+		if err := client.decoder.Decode(&response); err != nil || response.Type != "error" {
+			t.Fatalf("request=%+v response=%+v err=%v", r, response, err)
+		}
+	}
+	s.mu.Lock()
+	created, recorded := len(s.terminals), len(s.ledger)
+	s.mu.Unlock()
+	if created != 0 || recorded != 0 {
+		t.Fatal("invalid attachment created a terminal or ledger entry")
+	}
+	a, err := s.get(request{Backend: "ghostty", TerminalID: "pane"}, 80, 24)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := s.get(request{Backend: "ghostty", TerminalID: "ghostty"}, 80, 24)
+	b, err := s.get(request{Backend: "ghostty", TerminalID: "pane"}, 80, 24)
 	if err != nil || a != b {
-		t.Fatal("legacy ID compatibility lost")
+		t.Fatal("reattach replaced the terminal")
 	}
-	if _, err := s.get(request{Backend: "invalid", TerminalID: "ghostty"}, 80, 24); err == nil {
-		t.Fatal("backend collision accepted")
+	if _, err := s.get(request{Backend: "tmux", TerminalID: "pane"}, 80, 24); err == nil {
+		t.Fatal("unsupported backend attached to an existing terminal")
 	}
 }
 

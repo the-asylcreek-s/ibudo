@@ -33,7 +33,6 @@ struct TerminalCWDResolutionWarning: Equatable {
   let workspaceTabID: WorkspaceTabID
   let paneContentID: PaneContentID
   let diagnosticCode: String
-  let resolvedCWD: String
 }
 
 @MainActor
@@ -127,11 +126,6 @@ struct TerminalRuntimeExitInputs {
   let focusPane: @MainActor @Sendable (PaneContentID, WorkspaceTabID) -> Void
 }
 
-private struct TerminalCWDResolution {
-  let resolvedCWD: String
-  let warning: TerminalCWDResolutionWarning?
-}
-
 @MainActor
 final class TerminalLaunchCWDResolver {
   private let defaultTerminalCWD: String
@@ -161,8 +155,7 @@ final class TerminalLaunchCWDResolver {
       TerminalCWDResolutionWarning(
         workspaceTabID: workspaceTabID,
         paneContentID: paneContentID,
-        diagnosticCode: "invalid_inherited_cwd",
-        resolvedCWD: defaultTerminalCWD
+        diagnosticCode: "invalid_inherited_cwd"
       )
     )
     return defaultTerminalCWD
@@ -198,7 +191,7 @@ public final class TerminalRuntimeBootstrap {
   private let localControlEnvironmentProvider: TerminalLocalControlEnvironmentProvider?
   private let processEnvironmentProvider: @MainActor () -> [String: String]
   private let hostRepairCoordinator = TerminalHostRepairCoordinator()
-  private var recordedRestoredLaunchPaneIDs = Set<PaneContentID>()
+  private var recordedRestoredPreparationPaneIDs = Set<PaneContentID>()
 
   init(
     registry: TerminalRuntimeRegistry,
@@ -403,29 +396,26 @@ public final class TerminalRuntimeBootstrap {
     isRestoredLaunch: Bool
   ) {
     let environment = terminalEnvironment(for: paneContent, in: workspaceTabID)
-    let cwdResolution = terminalCWD(for: paneContent, in: workspaceTabID)
-    let shouldRecordRestoredLaunch =
-      isRestoredLaunch && recordedRestoredLaunchPaneIDs.insert(paneContent.id).inserted
-    if shouldRecordRestoredLaunch, let warning = cwdResolution.warning {
-      recordRestoreCWDFallback(warning)
-    }
+    let requestedCWD = terminalCWD(for: paneContent, in: workspaceTabID)
+    let shouldRecordRestoredPreparation =
+      isRestoredLaunch && recordedRestoredPreparationPaneIDs.insert(paneContent.id).inserted
     let result = registry.prepareLocalTerminal(
       LocalTerminalLaunchRequest(
         workspaceTabID: workspaceTabID,
         paneContentID: paneContent.id,
         paneIndex: paneContent.displayIndex,
-        requestedCWD: cwdResolution.resolvedCWD,
+        requestedCWD: requestedCWD,
         environment: environment,
         profileID: paneContent.terminalContext?.terminalProfileID,
         effectiveConfiguration: configResolver?(paneContent, environment, configurationProvider?() ?? configuration)
       )
     )
-    if shouldRecordRestoredLaunch {
-      recordRestoredLaunch(
+    if shouldRecordRestoredPreparation {
+      recordRestoredPreparation(
         result,
         workspaceTabID: workspaceTabID,
         paneContentID: paneContent.id,
-        requestedCWD: cwdResolution.resolvedCWD,
+        requestedCWD: requestedCWD,
         paneKind: .terminal
       )
     }
@@ -467,7 +457,7 @@ public final class TerminalRuntimeBootstrap {
       )
     }
     if isRestoredLaunch {
-      recordRestoredLaunch(
+      recordRestoredPreparation(
         result,
         workspaceTabID: workspaceTabID,
         paneContentID: paneContent.id,
@@ -559,26 +549,16 @@ public final class TerminalRuntimeBootstrap {
   private func terminalCWD(
     for paneContent: PaneContentRecord,
     in workspaceTabID: WorkspaceTabID
-  ) -> TerminalCWDResolution {
+  ) -> String {
     let requestedCWD =
       paneContent.terminalContext?.effectiveCWD
       ?? paneContent.terminalContext?.requestedCWD
       ?? defaultTerminalCWD
-    let resolvedCWD = cwdResolver.resolve(
+    return cwdResolver.resolve(
       requestedCWD: requestedCWD,
       workspaceTabID: workspaceTabID,
       paneContentID: paneContent.id
     )
-    let warning =
-      resolvedCWD == requestedCWD
-      ? nil
-      : TerminalCWDResolutionWarning(
-        workspaceTabID: workspaceTabID,
-        paneContentID: paneContent.id,
-        diagnosticCode: "invalid_inherited_cwd",
-        resolvedCWD: resolvedCWD
-      )
-    return TerminalCWDResolution(resolvedCWD: resolvedCWD, warning: warning)
   }
 
   private func terminalEnvironment(
@@ -615,25 +595,7 @@ public final class TerminalRuntimeBootstrap {
     return environment
   }
 
-  private func recordRestoreCWDFallback(_ warning: TerminalCWDResolutionWarning) {
-    guard let runtimeTraceRecorder else {
-      return
-    }
-    Self.recordTraceEvent(
-      TerminalRuntimeTraceEvent(
-        name: "terminal.restore.cwd_fallback",
-        workspaceTabID: warning.workspaceTabID,
-        paneContentID: warning.paneContentID,
-        effectiveCWD: warning.resolvedCWD,
-        state: .recorded,
-        metadataAttributes: ["diagnostic.code": warning.diagnosticCode]
-      ),
-      runtimeTraceRecorder: runtimeTraceRecorder,
-      activityEventStore: activityEventStore
-    )
-  }
-
-  private func recordRestoredLaunch(
+  private func recordRestoredPreparation(
     _ result: TerminalPrepareResult,
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
@@ -650,9 +612,9 @@ public final class TerminalRuntimeBootstrap {
     case (.sshTerminal, _?):
       name = "ssh.restore.launch_failed"
     case (_, nil):
-      name = "terminal.restore.launch"
+      name = "terminal.restore.prepare"
     case (_, _?):
-      name = "terminal.restore.launch_failed"
+      name = "terminal.restore.prepare_failed"
     }
     Self.recordTraceEvent(
       TerminalRuntimeTraceEvent(
