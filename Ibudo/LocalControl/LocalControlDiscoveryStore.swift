@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import IbudoCommands
+import IbudoCore
 
 final class LocalControlDiscoveryStore {
   enum StartupError: Error, Equatable {
@@ -145,6 +146,31 @@ final class LocalControlDiscoveryStore {
     }
   }
 
+  /// Rewrites the record with a new boot ID, unless another app has published its own since.
+  func republish(_ publication: Publication, appBootID: String) -> Publication {
+    let record = publication.record
+    let updated = Publication(
+      directoryURL: publication.directoryURL,
+      socketPath: publication.socketPath,
+      record: LocalControlDiscoveryRecord(
+        protocolName: record.protocolName,
+        schemaVersion: record.schemaVersion,
+        appBootID: appBootID,
+        instanceID: record.instanceID,
+        pid: record.pid,
+        bundleID: record.bundleID,
+        socketPath: record.socketPath,
+        startedAt: record.startedAt,
+        capabilities: record.capabilities,
+        actions: record.actions
+      )
+    )
+    if let current = try? readDiscoveryRecord(), current.instanceID == record.instanceID {
+      try? publish(updated)
+    }
+    return updated
+  }
+
   func readDiscoveryRecord() throws -> LocalControlDiscoveryRecord? {
     guard fileManager.fileExists(atPath: discoveryRecordURL.path) else {
       return nil
@@ -190,12 +216,15 @@ final class LocalControlDiscoveryStore {
     return path.utf8.count < MemoryLayout.size(ofValue: address.sun_path)
   }
 
+  /// Each app flavour has its own socket directory, so its shells keep a valid
+  /// `IBUDO_SOCKET_PATH` across relaunches whichever flavours are running.
   private static func defaultCandidates(currentUserID: Int = Int(getuid())) -> [URL] {
-    [
+    let namespace = AppStorageNamespace.resolve(from: Bundle.main.infoDictionary)
+    return [
       URL(fileURLWithPath: "/tmp/ibudo-\(currentUserID)", isDirectory: true),
       FileManager.default.temporaryDirectory
         .appendingPathComponent("ibudo-\(currentUserID)", isDirectory: true),
-    ]
+    ].map { $0.appendingPathComponent(namespace, isDirectory: true) }
   }
 
   private static func defaultDiscoveryRecordURL(currentUserID: Int) -> URL {

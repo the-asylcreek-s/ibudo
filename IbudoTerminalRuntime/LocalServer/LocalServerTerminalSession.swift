@@ -1,0 +1,356 @@
+import Foundation
+import GhosttyTerminal
+
+@MainActor
+final class LocalServerTerminalSession {
+  let socketPath: String
+  let terminalID: String
+  /// The pane's current directory, sent with every attach so a recreated shell starts where the pane was.
+  var cwd: String?
+  let environment: [String: String]
+  weak var controller: TerminalController?
+  var onConnectionStatus: ((String?) -> Void)?
+  /// Starting a replacement for a lost shell failed. Nothing respawns until `startNewShell`.
+  var onRecreateFailed: ((String) -> Void)?
+  var onExit: ((Int32) -> Void)?
+  private(set) var busy = true
+  private(set) var hasStarted = false
+  private var connection: LocalServerConnection?
+  private var requestedGrid: Grid?
+  private var acknowledgedGrid: Grid?
+  private var surfaceAttached = false
+  private var retired = false
+  private var terminating = false
+  private var generation = 0
+  private var retryCount = 0
+  private var connectionTask: Task<Void, Never>?
+  private var startupToken: UUID?
+  private var lost = false
+  private var recreate = false
+  private var statusTask: Task<Void, Never>?
+  private var retryTask: Task<Void, Never>?
+  private var queryFilter = LocalServerQueryFilter()
+  private var receivedSnapshot = false
+
+  private struct Grid: Equatable {
+    let columns: Int
+    let rows: Int
+  }
+
+  /// The surface's cell size in pixels. The server needs it for the PTY's pixel size and pixel size queries.
+  private struct CellSize: Equatable {
+    var width = 0
+    var height = 0
+  }
+  private var cellSize = CellSize()
+
+  lazy var memory = InMemoryTerminalSession(
+    ghosttyEncodesNavigationKeys: true,
+    write: { [weak self] data in
+      Task { @MainActor [weak self] in
+        guard let self, receivedSnapshot, !terminating else { return }
+        busy = true
+        connection?.send(["op": "input", "data": data.base64EncodedString()])
+      }
+    },
+    resize: { [weak self] size in
+      Task { @MainActor [weak self] in
+        self?.acknowledge(columns: Int(size.columns), rows: Int(size.rows))
+      }
+    }
+  )
+
+  init(socketPath: String, terminalID: String, cwd: String?, environment: [String: String]) {
+    self.socketPath = socketPath
+    self.terminalID = terminalID
+    self.cwd = cwd
+    self.environment = environment
+    probeStatus()
+  }
+
+  /// A pane restored without being shown never attaches, but closing it must still confirm a running job.
+  private func probeStatus() {
+    // An unreachable server has no shell to protect, so never spawn one here.
+    guard let probe = try? LocalServerConnection(path: socketPath) else { return }
+    let terminalID = terminalID
+    probe.start(receive: { [weak self] line in
+      probe.stop()
+      guard let reply = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+        let status = (reply["terminals"] as? [[String: Any]])?
+          .first(where: { $0["terminalID"] as? String == terminalID }),
+        (status["pid"] as? Int ?? 0) > 0, status["exited"] as? Bool != true
+      else { return }
+      let busy = status["busy"] as? Bool ?? true
+      Task { @MainActor [weak self] in
+        // Events from an attach that won the race are authoritative.
+        guard let self, !hasStarted, !terminating, !lost else { return }
+        hasStarted = true
+        self.busy = busy
+      }
+    }, ended: {})
+    probe.send(["op": "list"])
+  }
+
+  func attachSurface() {
+    surfaceAttached = true
+    connectWhenReady()
+  }
+
+  func resizeRequested(_ size: TerminalGridMetrics) {
+    requestedGrid = Grid(columns: Int(size.columns), rows: Int(size.rows))
+    let cells = CellSize(width: Int(size.cellWidthPixels), height: Int(size.cellHeightPixels))
+    if cells != cellSize {
+      cellSize = cells
+      // A font or display change can alter the cell size after the grid was acknowledged, or without changing it.
+      if let acknowledgedGrid { sendResize(acknowledgedGrid) }
+    }
+    connectWhenReady()
+  }
+
+  private func acknowledge(columns: Int, rows: Int) {
+    let grid = Grid(columns: columns, rows: rows)
+    acknowledgedGrid = grid
+    if connection != nil {
+      sendResize(grid)
+    } else {
+      connectWhenReady()
+    }
+  }
+
+  private func sendResize(_ grid: Grid) {
+    connection?.send([
+      "op": "resize", "cols": grid.columns, "rows": grid.rows,
+      "cellWidth": cellSize.width, "cellHeight": cellSize.height
+    ])
+  }
+
+  func detachSurface() {
+    surfaceAttached = false
+    requestedGrid = nil
+    disconnect()
+  }
+
+  func retire() {
+    retired = true
+    disconnect()
+  }
+
+  func terminate() {
+    terminating = true
+    let request: [String: Any] = ["op": "terminate", "terminalID": terminalID]
+    if let connection {
+      // Keep termination behind an in-flight first attach on the same ordered stream.
+      connection.send(request)
+      return
+    }
+    // An explicit close must also work between renderer attachments.
+    if let control = try? LocalServerConnection(path: socketPath) {
+      control.start(receive: { _ in }, ended: {})
+      control.send(request)
+      control.stop()
+    }
+  }
+
+  func startNewShell() {
+    guard lost else { return }
+    lost = false
+    recreate = true
+    onConnectionStatus?(nil)
+    connectWhenReady()
+  }
+
+  func reloadConfiguration() {
+    guard let appearance = appearanceObject() else { return }
+    connection?.send(["op": "configure", "appearance": appearance])
+  }
+
+  private func appearanceObject() -> [String: Any]? {
+    guard let appearance = controller?.resolvedAppearance,
+      let data = try? JSONEncoder().encode(appearance)
+    else { return nil }
+    return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+  }
+
+  private func connectWhenReady() {
+    guard !retired, !terminating, !lost, surfaceAttached, connection == nil,
+      connectionTask == nil, retryTask == nil,
+      let requestedGrid, requestedGrid == acknowledgedGrid,
+      requestedGrid.columns > 0, requestedGrid.rows > 0
+    else { return }
+    let token = UUID()
+    startupToken = token
+    connectionTask = Task { @MainActor [weak self] in
+      guard let self else { return }
+      defer {
+        if startupToken == token {
+          connectionTask = nil
+          startupToken = nil
+        }
+      }
+      do {
+        try await LocalServerService.shared.ensureRunning(socketPath: socketPath)
+        guard !Task.isCancelled, startupToken == token, !retired, !terminating, surfaceAttached else { return }
+        connectToServer()
+      } catch {
+        guard !Task.isCancelled, startupToken == token else { return }
+        onConnectionStatus?("Local server unavailable. Retrying…\n\(error.localizedDescription)")
+        retryConnection()
+      }
+    }
+  }
+
+  private func connectToServer() {
+    guard connection == nil, let requestedGrid, requestedGrid == acknowledgedGrid else { return }
+    guard let hostConfiguration = controller?.resolvedHostConfiguration else {
+      onConnectionStatus?("Resolved Ghostty configuration is unavailable. Rebuild Ibudo.")
+      return
+    }
+    do {
+      let client = try LocalServerConnection(path: socketPath)
+      generation += 1
+      let expectedGeneration = generation
+      connection = client
+      queryFilter = LocalServerQueryFilter()
+      receivedSnapshot = false
+      client.start(receive: { [weak self] line in
+        // Backpressure the reader until AppKit consumes this event, instead of enqueueing unlimited Tasks.
+        let delivered = DispatchSemaphore(value: 0)
+        Task { @MainActor [weak self] in
+          defer { delivered.signal() }
+          guard let self, generation == expectedGeneration else { return }
+          receive(line)
+        }
+        delivered.wait()
+      }, ended: { [weak self] in
+        Task { @MainActor [weak self] in
+          guard let self, generation == expectedGeneration else { return }
+          connection = nil
+          statusTask?.cancel()
+          statusTask = nil
+          busy = true
+          receivedSnapshot = false
+          onConnectionStatus?("Reconnecting to local server…")
+          retryConnection()
+        }
+      })
+      var request: [String: Any] = [
+        "op": "attach", "backend": "ghostty", "terminalID": terminalID,
+        "cols": requestedGrid.columns, "rows": requestedGrid.rows,
+        "cellWidth": cellSize.width, "cellHeight": cellSize.height,
+        "environment": environment.merging(hostConfiguration.environment) { _, configured in configured },
+        "scrollbackLimit": hostConfiguration.scrollbackLimit
+      ]
+      if let command = hostConfiguration.command,
+        let data = try? JSONEncoder().encode(command),
+        let object = try? JSONSerialization.jsonObject(with: data)
+      { request["command"] = object }
+      if recreate { request["recreate"] = true }
+      // Like production launches, start in the home directory when the pane's directory is gone.
+      var isDirectory: ObjCBool = false
+      if let cwd, FileManager.default.fileExists(atPath: cwd, isDirectory: &isDirectory), isDirectory.boolValue {
+        request["cwd"] = cwd
+      }
+      if let appearance = appearanceObject() { request["appearance"] = appearance }
+      client.send(request)
+      statusTask?.cancel()
+      statusTask = Task { @MainActor [weak self] in
+        while !Task.isCancelled {
+          try? await Task.sleep(for: .milliseconds(250))
+          guard !Task.isCancelled, let self, generation == expectedGeneration else { return }
+          connection?.send(["op": "status"])
+        }
+      }
+    } catch {
+      onConnectionStatus?("Local server disconnected. Reconnecting…")
+      retryConnection()
+    }
+  }
+
+  private func retryConnection() {
+    guard !retired, !terminating, surfaceAttached, retryTask == nil else { return }
+    retryCount = min(retryCount + 1, 5)
+    let delay = retryCount
+    retryTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(delay))
+      guard !Task.isCancelled, let self else { return }
+      retryTask = nil
+      connectWhenReady()
+    }
+  }
+
+  private func disconnect() {
+    generation += 1
+    startupToken = nil
+    connectionTask?.cancel()
+    connectionTask = nil
+    statusTask?.cancel()
+    statusTask = nil
+    retryTask?.cancel()
+    retryTask = nil
+    connection?.stop()
+    connection = nil
+    busy = !terminating && !lost
+    receivedSnapshot = false
+  }
+
+  private func receive(_ line: Data) {
+    guard let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+      let type = event["type"] as? String
+    else { return }
+    if type == "lost" {
+      // Like a production relaunch, replace the shell that ended with a previous server.
+      disconnect()
+      recreate = true
+      connectWhenReady()
+      return
+    }
+    if (event["pid"] as? Int ?? 0) > 0 { hasStarted = true }
+    busy = event["busy"] as? Bool ?? busy
+    if type == "exited" {
+      // The exit policy closes or replaces this pane, so release the server's tombstone.
+      // A pane close already sent terminate.
+      if !terminating {
+        connection?.send(["op": "terminate", "terminalID": terminalID])
+      }
+      terminating = true
+      onConnectionStatus?(nil)
+      onExit?(Int32(event["exitCode"] as? Int ?? 0))
+      return
+    }
+    if type == "error" {
+      if recreate, !receivedSnapshot {
+        disconnect()
+        lost = true
+        busy = false
+        onRecreateFailed?(event["message"] as? String ?? "request failed")
+        return
+      }
+      // Keep transport failures separate from real child exit.
+      feed(Data("\r\n[Ibudo server: \(event["message"] as? String ?? "request failed")]\r\n".utf8))
+      return
+    }
+    guard let encoded = event["data"] as? String, let data = Data(base64Encoded: encoded) else { return }
+    // A lagging viewer's resync snapshot follows skipped output; drop any partial escape it left behind.
+    if type == "snapshot" { queryFilter = LocalServerQueryFilter() }
+    feed(queryFilter.receive(data))
+    if type == "snapshot" {
+      receivedSnapshot = true
+      recreate = false
+      retryCount = 0
+      onConnectionStatus?(nil)
+    }
+  }
+
+  private func feed(_ data: Data) {
+    guard surfaceAttached, let controller else { return }
+    controller.tick()
+    // Palette snapshots can fill Ghostty's 64-message mailbox while receive holds its I/O lock.
+    var offset = data.startIndex
+    while offset < data.endIndex {
+      let end = min(offset + 32, data.endIndex)
+      memory.receive(Data(data[offset..<end]))
+      controller.tick()
+      offset = end
+    }
+  }
+}

@@ -1,16 +1,16 @@
 # Terminal Shell Integration
 
-Status: agreed.
+Status: agreed. Local terminal behavior updated for the bundled server on 2026-11-11.
 
-- Pane tabs own terminal lifecycle.
+- Pane actions create and explicitly close local terminals; the server owns their PTYs and process lifetime.
 - SwiftUI/AppKit view mounting does not own terminal lifecycle.
-- Local terminal panes use native Ghostty/libghostty surfaces.
-- SSH terminal panes use the same lifecycle model with remote context.
+- Local terminal panes use native Ghostty surfaces fed by the bundled server, which owns the canonical headless Ghostty terminal state.
+- Managed SSH still uses an app-owned host PTY and remote context; it has not moved to the local terminal server.
 - Surface creation waits for a real window and non-zero pane size.
 - Surface destruction happens only when the pane closes, the app shuts down, or the pane is explicitly replaced.
 - Terminal process exit closes the pane tab.
 - There is no exited-pane state day one.
-- Open terminal/SSH panes restore as fresh sessions from saved context.
+- Open local panes reattach by persisted pane ID. Server loss triggers shell recreation; managed SSH panes reconnect from saved context.
 - Shell integration is used for app coordination, not command intelligence.
 - Ghostty/libghostty runtime events are the first source for local terminal metadata.
 - Ibudo shell hooks are deferred until a specific missing signal is proven.
@@ -20,7 +20,7 @@ Lifecycle states:
 | State | Meaning |
 | --- | --- |
 | `pending_surface` | Pane exists, but the native terminal surface is not ready yet. |
-| `running` | Surface exists and the shell/session is active. |
+| `running` | Native surface is attached. Local server connection/recovery status is tracked separately; this state alone does not prove a shell is running. |
 | `destroyed` | Pane closed and the native surface was released. |
 
 Terminal context:
@@ -54,7 +54,7 @@ Cwd rules:
 - Panels use `effective_cwd` from the focused terminal/SSH pane.
 - New terminal panes inherit `effective_cwd` from the previously focused terminal/SSH pane.
 - New workspace tabs inherit `effective_cwd` from the previously focused terminal/SSH pane.
-- Restore starts fresh terminal/SSH sessions from the last saved `effective_cwd`.
+- Local restore supplies the saved `effective_cwd` as a fallback launch directory. An existing server terminal ignores it and keeps its live cwd. New or recreated shells use the validated directory. SSH retains its saved remote context.
 - If no cwd signal has arrived, Ibudo uses `requested_cwd`.
 - Invalid or unavailable cwd reports do not break terminal usage.
 
@@ -140,10 +140,11 @@ Close confirmations:
 
 | Situation | Confirm? |
 | --- | --- |
-| User closes pane with active shell | Use Ghostty/libghostty confirm signal. |
+| User closes a local pane | Confirm when the server reports a started, busy terminal. |
+| User closes a managed SSH pane | Use the app-owned SSH close policy. |
 | User runs `exit` | No. |
 | SSH session exits | No. |
-| App quits with active panes | Confirm only panes where Ghostty says confirmation is needed. |
+| App quits with active panes | Local server terminals survive and do not require quit confirmation. Managed SSH panes still use their close preflight. |
 | Last pane exits | No. |
 
 Ibudo does not define long-running-command thresholds.
@@ -157,8 +158,9 @@ Launch model:
 | SSH session | yes |
 | One-shot command panes | no |
 | Restart exited panes | no |
-| Process restore | no |
-| Scrollback restore | no |
+| Local process reattachment | yes, while the server survives |
+| Local screen and scrollback replay | yes, from the live server |
+| Durable process or scrollback recovery after server restart | no; lost shells are recreated |
 
 Configuration inheritance:
 
@@ -187,6 +189,8 @@ Terminal actions:
 | `terminal.clear` | Clear visible terminal buffer if Ghostty supports it. |
 | `terminal.copy_context` | Copy terminal diagnostic context. |
 
+Local restore emits `terminal.restore.prepare` or `terminal.restore.prepare_failed` during viewer preparation. These events do not assert that a shell was launched or reattached. Startup cwd validation remains separate from the surviving shell's current directory.
+
 Diagnostics:
 
 | Action ID | Output |
@@ -214,8 +218,8 @@ Tests:
 | Focus propagation | Focused pane updates panels and composer target. |
 | Exit behavior | Process exit closes pane. |
 | Last-pane behavior | Respects `terminal.when_last_pane_exits`. |
-| Restore | Open panes restore as fresh sessions from saved `effective_cwd`. |
-| Close confirmation | Uses Ghostty confirm signal only. |
+| Restore | Local panes reattach with the same PID/history while the server survives; lost shells are recreated after server restart. Managed SSH reconnects separately. |
+| Close confirmation | Local panes use server busy state; managed SSH uses its existing close policy. |
 | Key routing | App shortcuts win only when registered; unclaimed keys pass through. |
 | Shell integration failure | Falls back to startup cwd and logs diagnostics. |
 

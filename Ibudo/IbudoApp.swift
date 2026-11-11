@@ -167,6 +167,7 @@ struct IbudoApp: App {
       )
       let terminalDefaultCWDResolver = TerminalDefaultCWDResolver()
       let defaultTerminalCWD = terminalDefaultCWDResolver.defaultLocalCWD()
+      try LocalTerminalServer.cleanUpResetSessions(in: SessionStore(database: storage.database))
       let restorePlan = try AppSessionRestoreBootstrap.plan(
         sessionStore: SessionStore(database: storage.database),
         configuration: configuration,
@@ -244,12 +245,7 @@ struct IbudoApp: App {
               return sshSecretInsertionEvidenceTerminalAdapter
             }
           #endif
-          if AppDiagnosticsBootstrap.isRunningUnderXCTest(
-            environment: ProcessInfo.processInfo.environment
-          ) {
-            return HeadlessTerminalRuntimeAdapter()
-          }
-          return GhosttyTerminalRuntimeAdapter()
+          return LocalTerminalServer.makeTerminalRuntimeAdapter()
         },
         terminalMetadataProjectionInvalidationObserver: {
           workspaceTabActionContextProjection?.refresh()
@@ -260,7 +256,9 @@ struct IbudoApp: App {
         terminalMetadataVisiblePaneSync: { workspaceTabID, paneContent in
           workspaceTabActionContextProjection?.bonsplitSurface(for: workspaceTabID)?
             .updatePaneContent(paneContent)
-        }
+        },
+        // Closed server terminals outlive the saved layout, so their IDs cannot be reused.
+        paneContentIDGenerator: .uuid()
       )
       initializedRuntime.installActivityDiagnostics(storage: storage, writer: diagnosticsRuntime.writer, restorePlan: restorePlan)
       workspaceTabActionContextProjection = WorkspaceTabActionContextProjection(
@@ -795,6 +793,7 @@ struct IbudoApp: App {
           postDispatchObserver: runtime?.postDispatchObserver
         )
       }
+      LocalServerStartupView {
       MainWindowView(
         commandPaletteController: runtime?.commandPaletteController,
         currentActionContext: currentActionContext,
@@ -971,6 +970,7 @@ struct IbudoApp: App {
         onWindowResolved: onWindowResolved
       )
       .environment(\.gitAuthorAvatarProvider, runtime?.gitAuthorAvatarProvider ?? .unavailable)
+      }
     }
     .defaultSize(width: 1200, height: 800)
     .commands {

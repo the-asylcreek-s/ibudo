@@ -10,6 +10,7 @@ func terminalHostView(
   repairCoordinator: TerminalHostRepairCoordinator,
   paneContentID: PaneContentID,
   isFocused: Bool,
+  isVisible: Bool = true,
   sshContext: SSHTerminalPaneContext? = nil,
   reconnectSSHProfile: @escaping @MainActor (UUID) async -> Bool = { _ in false }
 ) -> some View {
@@ -18,7 +19,8 @@ func terminalHostView(
       registry: registry,
       repairCoordinator: repairCoordinator,
       paneContentID: paneContentID,
-      isFocused: isFocused
+      isFocused: isFocused,
+      isVisible: isVisible
     )
     if let sshContext, case .profile(let profileID, _, _) = sshContext.launchIdentity {
       SSHStartupProgressView(
@@ -82,6 +84,7 @@ final class TerminalHostContainerView: NSView {
   private let repairCoordinator: TerminalHostRepairCoordinator
   private var paneContentID: PaneContentID
   private var isFocused: Bool
+  private var isVisible: Bool
   private var focusedPaneContentID: PaneContentID?
   private var focusPresentation: TerminalHostFocusPresentation?
   private var hostedView: NSView?
@@ -95,12 +98,14 @@ final class TerminalHostContainerView: NSView {
     registry: TerminalRuntimeRegistry,
     repairCoordinator: TerminalHostRepairCoordinator = TerminalHostRepairCoordinator(),
     paneContentID: PaneContentID,
-    isFocused: Bool
+    isFocused: Bool,
+    isVisible: Bool = true
   ) {
     self.registry = registry
     self.repairCoordinator = repairCoordinator
     self.paneContentID = paneContentID
     self.isFocused = isFocused
+    self.isVisible = isVisible
     super.init(frame: .zero)
     repairCoordinator.register(self)
     installHost(for: paneContentID)
@@ -118,18 +123,23 @@ final class TerminalHostContainerView: NSView {
     fatalError("init(coder:) has not been implemented")
   }
 
-  func update(paneContentID: PaneContentID, isFocused: Bool) {
+  func update(paneContentID: PaneContentID, isFocused: Bool, isVisible: Bool = true) {
     let paneChanged = paneContentID != self.paneContentID
     self.isFocused = isFocused
+    self.isVisible = isVisible
 
     let needsHostInstall = paneChanged || !hostedViewIsAttached
     guard needsHostInstall else {
       applyHostedFrame()
       routeResizeIfNeeded()
+      routeRenderingVisibility()
       routeFocusPresentationIfNeeded()
       return
     }
 
+    if paneChanged && hostedViewIsAttached {
+      registry.setRenderingVisible(false, for: self.paneContentID)
+    }
     self.paneContentID = paneContentID
     installHost(for: paneContentID)
     routeFocusPresentationIfNeeded()
@@ -139,6 +149,7 @@ final class TerminalHostContainerView: NSView {
     ensureHostedViewAttached()
     applyHostedFrame()
     routeResizeIfNeeded()
+    routeRenderingVisibility()
     if let window, hostedView?.window === window {
       registry.hostDidAttach(paneContentID)
     }
@@ -162,6 +173,7 @@ final class TerminalHostContainerView: NSView {
       ensureHostedViewAttached()
     }
     routeResizeIfNeeded()
+    routeRenderingVisibility()
     guard window != nil else {
       focusedPaneContentID = nil
       focusPresentation = nil
@@ -198,6 +210,13 @@ final class TerminalHostContainerView: NSView {
     hostedView = nextHostedView
     lastResize = nil
     routeResizeIfNeeded()
+    routeRenderingVisibility()
+  }
+
+  private func routeRenderingVisibility() {
+    // A cached terminal can already belong to a replacement host during layout.
+    guard hostedViewIsAttached else { return }
+    registry.setRenderingVisible(isVisible && window != nil, for: paneContentID)
   }
 
   private var hostedViewIsAttached: Bool {
@@ -290,17 +309,19 @@ private struct TerminalHostView: NSViewRepresentable {
   let repairCoordinator: TerminalHostRepairCoordinator
   let paneContentID: PaneContentID
   let isFocused: Bool
+  let isVisible: Bool
 
   func makeNSView(context: Context) -> TerminalHostContainerView {
     return TerminalHostContainerView(
       registry: registry,
       repairCoordinator: repairCoordinator,
       paneContentID: paneContentID,
-      isFocused: isFocused
+      isFocused: isFocused,
+      isVisible: isVisible
     )
   }
 
   func updateNSView(_ nsView: TerminalHostContainerView, context: Context) {
-    nsView.update(paneContentID: paneContentID, isFocused: isFocused)
+    nsView.update(paneContentID: paneContentID, isFocused: isFocused, isVisible: isVisible)
   }
 }

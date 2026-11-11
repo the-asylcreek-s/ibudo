@@ -291,6 +291,30 @@ final class LocalControlEndpointTests: XCTestCase {
     XCTAssertTrue(FileManager.default.fileExists(atPath: oldPublication.socketPath))
   }
 
+  func testRepublishUpdatesOnlyItsOwnDiscoveryRecord() throws {
+    let directory = try LocalControlEndpointTestDirectory()
+    let store = LocalControlDiscoveryStore(
+      candidates: [directory.url],
+      discoveryRecordURL: directory.url.appendingPathComponent("endpoint.json"),
+      currentUserID: Int(getuid())
+    )
+    func publication(_ instanceID: String) throws -> LocalControlDiscoveryStore.Publication {
+      try store.preparePublication(
+        appBootID: "boot-1", instanceID: instanceID, bundleID: "com.ibudo.tests",
+        pid: getpid(), capabilities: [], actions: [])
+    }
+    let own = try publication("own-instance")
+    try store.publish(own)
+
+    let republished = store.republish(own, appBootID: "server-1")
+    XCTAssertEqual(try store.readDiscoveryRecord()?.appBootID, "server-1")
+
+    try store.publish(try publication("other-instance"))
+    _ = store.republish(republished, appBootID: "server-2")
+    XCTAssertEqual(try store.readDiscoveryRecord()?.instanceID, "other-instance")
+    XCTAssertEqual(try store.readDiscoveryRecord()?.appBootID, "boot-1")
+  }
+
   func testLongTemporaryDirectoryDoesNotProduceOverLimitSocketPath() throws {
     let longDirectory = URL(fileURLWithPath: "/" + String(repeating: "x", count: 140))
     let validDirectory = try LocalControlEndpointTestDirectory()

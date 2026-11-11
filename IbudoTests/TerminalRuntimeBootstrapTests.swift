@@ -875,12 +875,18 @@ private final class RecordingBootstrapSSHRemoteCapabilityRuntime:
 
 @MainActor
 final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAdapter,
+  TerminalRenderingVisibilityAdapter,
   TerminalObservedFocusReportingAdapter,
   TerminalWorkingDirectoryReportingAdapter,
   TerminalMetadataReportingAdapter,
   SSHTerminalRuntimeAdapter
 {
   private var hosts: [PaneContentID: NSView] = [:]
+  private(set) var renderingVisibility: [PaneContentID: Bool] = [:]
+
+  func setRenderingVisible(_ visible: Bool, for paneContentID: PaneContentID) {
+    renderingVisibility[paneContentID] = visible
+  }
   private(set) var prepareRequests: [LocalTerminalLaunchRequest] = []
   private(set) var sshPrepareRequests: [SSHTerminalLaunchRequest] = []
   private(set) var sshPrepareCalledOnMainThread = false

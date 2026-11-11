@@ -5,6 +5,7 @@ import IbudoCore
 
 @MainActor
 final class IbudoGhosttyTerminalView: TerminalView {
+  private var connectionStatusView: NSView?
   private let paneContentID: PaneContentID
   private weak var adapter: GhosttyTerminalRuntimeAdapter?
 
@@ -21,6 +22,20 @@ final class IbudoGhosttyTerminalView: TerminalView {
   @available(*, unavailable)
   required init?(coder _: NSCoder) {
     fatalError("init(coder:) has not been implemented")
+  }
+
+  func showConnectionStatus(_ statusView: NSView?) {
+    connectionStatusView?.removeFromSuperview()
+    connectionStatusView = statusView
+    guard let statusView else { return }
+    statusView.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(statusView)
+    NSLayoutConstraint.activate([
+      statusView.leadingAnchor.constraint(equalTo: leadingAnchor),
+      statusView.trailingAnchor.constraint(equalTo: trailingAnchor),
+      statusView.topAnchor.constraint(equalTo: topAnchor),
+      statusView.bottomAnchor.constraint(equalTo: bottomAnchor),
+    ])
   }
 
   override func keyDown(with event: NSEvent) {
@@ -163,6 +178,7 @@ final class GhosttyTerminalDelegate: TerminalSurfaceTitleDelegate,
   func terminalDidResize(_ size: TerminalGridMetrics) {
     guard isCurrent else { return }
     viewState?.terminalDidResize(size)
+    handle?.localServerSession?.resizeRequested(size)
   }
 
   func terminalDidChangeFocus(_ focused: Bool) {

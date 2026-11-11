@@ -10,9 +10,9 @@ struct SSHProfileMigrationSwiftPMTests {
   func defaultMigrationsRetainLaunchAttemptRecencyBeforeCredentials() throws {
     let database = try StorageTestFixture.migratedDatabase()
 
-    #expect(DatabaseMigration.defaultMigrations.map(\.version) == Array(1...11))
-    #expect(Set(DatabaseMigration.defaultMigrations.map(\.version)).count == 11)
-    #expect(Set(DatabaseMigration.defaultMigrations.map(\.identifier)).count == 11)
+    #expect(DatabaseMigration.defaultMigrations.map(\.version) == Array(1...12))
+    #expect(Set(DatabaseMigration.defaultMigrations.map(\.version)).count == 12)
+    #expect(Set(DatabaseMigration.defaultMigrations.map(\.identifier)).count == 12)
     #expect(DatabaseMigration.defaultMigrations.map(\.identifier)[7] == "008_ssh_profile_launch_attempt")
     #expect(
       DatabaseMigration.sshProfileLaunchAttemptSchema.statements

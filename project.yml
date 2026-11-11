@@ -147,6 +147,9 @@ targetTemplates:
           - $(SRCROOT)/IbudoWebAssets/NativeSyntax
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/NativeSyntax/engine.js
+      - name: Embed local terminal server
+        script: '"$SRCROOT/scripts/embed-terminal-server.sh"'
+        basedOnDependencyAnalysis: false
 targets:
   Ibudo:
     templates:

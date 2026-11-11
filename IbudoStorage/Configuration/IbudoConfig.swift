@@ -45,7 +45,7 @@ public struct IbudoConfig: Equatable, Sendable {
     ),
     keymap: Keymap(leader: Shortcut("ctrl-,"), leaderTimeoutMilliseconds: 500),
     session: Session(
-      restoreOnStartup: .lastSession, restoreTerminalScrollback: false,
+      restoreOnStartup: .lastSession,
       restoreComposerDraft: .crashOnly),
     storage: Storage(
       composerSentLimit: 50, recentLocationsLimit: 100, githubCacheTTLMinutes: 10,
@@ -104,7 +104,6 @@ public struct IbudoConfig: Equatable, Sendable {
 
   public struct Session: Equatable, Sendable {
     public var restoreOnStartup: RestoreOnStartup
-    public var restoreTerminalScrollback: Bool
     public var restoreComposerDraft: RestoreComposerDraft
   }
 

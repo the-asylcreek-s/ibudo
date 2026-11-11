@@ -83,70 +83,8 @@ extension GhosttyTerminalRuntimeSPMTests {
     #expect(readiness.pendingResize == nil)
   }
 
-  @Test func testGhosttySPMAdapterRequiresConfirmationWhenGhosttyPredicateRequiresIt() {
-    var predicateRequests: [PaneContentID] = []
-    let adapter = GhosttyTerminalRuntimeAdapter(closeConfirmationPredicate: { paneID, _ in
-      predicateRequests.append(paneID)
-      return true
-    })
-    let paneID = PaneContentID("pane-ghostty")
-
-    _ = adapter.prepare(
-      LocalTerminalLaunchRequest(
-        workspaceTabID: "tab-1",
-        paneContentID: paneID,
-        paneIndex: 1,
-        requestedCWD: "/tmp/ghostty-cwd"
-      )
-    )
-    adapter.terminalDidAttachSurface(paneID)
-
-    switch adapter.close(paneID, reason: .userRequested) {
-    case .requiresConfirmation(let prompt):
-      #expect(prompt.id == "terminal-close-pane-ghostty")
-      #expect(prompt.title == "Close Terminal?")
-    default:
-      Issue.record("Expected close confirmation for running Ghostty terminal")
-    }
-    #expect(adapter.debugSnapshot(for: paneID)?.state == .running)
-    #expect(predicateRequests == [paneID])
-
-    XCTAssertEqual(
-      adapter.close(paneID, reason: .userConfirmed("terminal-close-pane-ghostty")),
-      .closed(paneID)
-    )
-    #expect(predicateRequests == [paneID, paneID])
-    #expect(adapter.debugSnapshot(for: paneID)?.state == .closing)
-  }
-
-  @Test
-  func testGhosttySPMAdapterClosesRunningShellWithoutConfirmationWhenGhosttyPredicateAllowsIt() {
-    var predicateRequests: [PaneContentID] = []
-    let adapter = GhosttyTerminalRuntimeAdapter(
-      closeConfirmationPredicate: { paneContentID, _ in
-        predicateRequests.append(paneContentID)
-        return false
-      }
-    )
-    let paneID = PaneContentID("pane-ghostty")
-
-    _ = adapter.prepare(
-      LocalTerminalLaunchRequest(
-        workspaceTabID: "tab-1",
-        paneContentID: paneID,
-        paneIndex: 1,
-        requestedCWD: "/tmp/ghostty-cwd"
-      )
-    )
-    adapter.terminalDidAttachSurface(paneID)
-
-    #expect(adapter.close(paneID, reason: .userRequested) == .closed(paneID))
-    #expect(predicateRequests == [paneID])
-    #expect(adapter.debugSnapshot(for: paneID)?.state == .closing)
-  }
-
   @Test func testGhosttySPMAdapterReportsSurfaceCreationFailure() {
-    let adapter = GhosttyTerminalRuntimeAdapter()
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
     let paneID = PaneContentID("pane-ghostty")
     var lifecycleEvents: [(PaneContentID, TerminalRuntimeState, TerminalRuntimeFailureCode?)] = []
     adapter.lifecycleHandler = { paneContentID, state, failureCode in
@@ -176,7 +114,7 @@ extension GhosttyTerminalRuntimeSPMTests {
   }
 
   @Test func testGhosttySPMAdapterReturnsDiagnosticHostAfterSurfaceFailure() {
-    let adapter = GhosttyTerminalRuntimeAdapter()
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
     let paneID = PaneContentID("pane-ghostty")
 
     _ = adapter.prepare(
@@ -203,7 +141,7 @@ extension GhosttyTerminalRuntimeSPMTests {
   }
 
   @Test func testGhosttySPMAdapterStoresLatestPendingResizeWithoutFailingSurface() {
-    let adapter = GhosttyTerminalRuntimeAdapter()
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
     let paneID = PaneContentID("pane-ghostty")
 
     _ = adapter.prepare(
@@ -226,222 +164,8 @@ extension GhosttyTerminalRuntimeSPMTests {
     )
   }
 
-  @Test func testGhosttySPMAdapterReportsUnknownExitWhenCloseHasNoChildExitMetadata() {
-    let adapter = GhosttyTerminalRuntimeAdapter()
-    let paneID = PaneContentID("pane-ghostty-exit")
-    var reports: [(PaneContentID, TerminalProcessExitReport)] = []
-    adapter.processExitHandler = { paneContentID, report in
-      reports.append((paneContentID, report))
-    }
-
-    _ = adapter.prepare(
-      LocalTerminalLaunchRequest(
-        workspaceTabID: "tab-1",
-        paneContentID: paneID,
-        paneIndex: 1,
-        requestedCWD: "/tmp/ghostty-cwd"
-      )
-    )
-    adapter.terminalDidAttachSurface(paneID)
-
-    adapter.terminalDidClose(paneID, processAlive: false)
-
-    #expect(adapter.debugSnapshot(for: paneID)?.state == .closing)
-    #expect(reports.map(\.0) == [paneID])
-    XCTAssertEqual(
-      reports.map(\.1),
-      [.unknown(source: .ghosttyCloseWithoutExitMetadata)]
-    )
-  }
-
-  @Test func testGhosttySPMAdapterReportsUnknownExitAfterConfirmedClose() {
-    let adapter = GhosttyTerminalRuntimeAdapter()
-    let paneID = PaneContentID("pane-ghostty-exit")
-    var reports: [TerminalProcessExitReport] = []
-    adapter.processExitHandler = { _, report in
-      reports.append(report)
-    }
-
-    _ = adapter.prepare(
-      LocalTerminalLaunchRequest(
-        workspaceTabID: "tab-1",
-        paneContentID: paneID,
-        paneIndex: 1,
-        requestedCWD: "/tmp/ghostty-cwd"
-      )
-    )
-    adapter.terminalDidAttachSurface(paneID)
-
-    XCTAssertEqual(
-      adapter.close(paneID, reason: .userConfirmed("terminal-close-pane-ghostty-exit")),
-      .closed(paneID)
-    )
-    adapter.terminalDidClose(paneID, processAlive: false)
-    adapter.terminalDidClose(paneID, processAlive: false)
-
-    #expect(reports == [.unknown(source: .ghosttyCloseWithoutExitMetadata)])
-  }
-
-  @Test func testGhosttySPMAdapterReportsUnknownExitAfterAliveCloseCallback() {
-    let adapter = GhosttyTerminalRuntimeAdapter()
-    let paneID = PaneContentID("pane-ghostty-exit")
-    var reports: [TerminalProcessExitReport] = []
-    adapter.processExitHandler = { _, report in
-      reports.append(report)
-    }
-
-    _ = adapter.prepare(
-      LocalTerminalLaunchRequest(
-        workspaceTabID: "tab-1",
-        paneContentID: paneID,
-        paneIndex: 1,
-        requestedCWD: "/tmp/ghostty-cwd"
-      )
-    )
-    adapter.terminalDidAttachSurface(paneID)
-
-    adapter.terminalDidClose(paneID, processAlive: true)
-    adapter.terminalDidClose(paneID, processAlive: false)
-    adapter.terminalDidClose(paneID, processAlive: false)
-
-    #expect(reports == [.unknown(source: .ghosttyCloseWithoutExitMetadata)])
-  }
-
-  @Test func testGhosttySPMAdapterUsesChildExitMetadataWhenAvailableBeforeClose() {
-    let adapter = GhosttyTerminalRuntimeAdapter()
-    let paneID = PaneContentID("pane-ghostty-exit")
-    var reports: [(PaneContentID, TerminalProcessExitReport)] = []
-    adapter.processExitHandler = { paneContentID, report in
-      reports.append((paneContentID, report))
-    }
-
-    _ = adapter.prepare(
-      LocalTerminalLaunchRequest(
-        workspaceTabID: "tab-1",
-        paneContentID: paneID,
-        paneIndex: 1,
-        requestedCWD: "/tmp/ghostty-cwd"
-      )
-    )
-    adapter.terminalDidAttachSurface(paneID)
-    adapter.terminalDidReceiveChildExit(
-      paneID,
-      exitCode: 7,
-      runtimeMilliseconds: 320
-    )
-
-    #expect(reports.count == 0)
-
-    adapter.terminalDidClose(paneID, processAlive: false)
-
-    #expect(reports.map(\.0) == [paneID])
-    XCTAssertEqual(
-      reports.map(\.1),
-      [
-        TerminalProcessExitReport(
-          status: .exited(code: 7),
-          runtimeDurationNanos: 320_000_000,
-          source: .ghosttyChildExited
-        )
-      ]
-    )
-  }
-
-  @Test func testGhosttySPMAdapterUsesChildExitMetadataReceivedAfterConfirmedClose() {
-    let adapter = GhosttyTerminalRuntimeAdapter()
-    let paneID = PaneContentID("pane-ghostty-exit")
-    var reports: [TerminalProcessExitReport] = []
-    adapter.processExitHandler = { _, report in
-      reports.append(report)
-    }
-
-    _ = adapter.prepare(
-      LocalTerminalLaunchRequest(
-        workspaceTabID: "tab-1",
-        paneContentID: paneID,
-        paneIndex: 1,
-        requestedCWD: "/tmp/ghostty-cwd"
-      )
-    )
-    adapter.terminalDidAttachSurface(paneID)
-
-    XCTAssertEqual(
-      adapter.close(paneID, reason: .userConfirmed("terminal-close-pane-ghostty-exit")),
-      .closed(paneID)
-    )
-    adapter.terminalDidReceiveChildExit(
-      paneID,
-      exitCode: 7,
-      runtimeMilliseconds: 320
-    )
-
-    #expect(reports.count == 0)
-
-    adapter.terminalDidClose(paneID, processAlive: false)
-
-    XCTAssertEqual(
-      reports,
-      [
-        TerminalProcessExitReport(
-          status: .exited(code: 7),
-          runtimeDurationNanos: 320_000_000,
-          source: .ghosttyChildExited
-        )
-      ]
-    )
-  }
-
-  @Test func testGhosttySPMAdapterEmitsProcessExitOnlyOnce() {
-    let adapter = GhosttyTerminalRuntimeAdapter()
-    let paneID = PaneContentID("pane-ghostty-exit")
-    var reports: [TerminalProcessExitReport] = []
-    adapter.processExitHandler = { _, report in
-      reports.append(report)
-    }
-
-    _ = adapter.prepare(
-      LocalTerminalLaunchRequest(
-        workspaceTabID: "tab-1",
-        paneContentID: paneID,
-        paneIndex: 1,
-        requestedCWD: "/tmp/ghostty-cwd"
-      )
-    )
-    adapter.terminalDidAttachSurface(paneID)
-
-    adapter.terminalDidClose(paneID, processAlive: false)
-    adapter.terminalDidClose(paneID, processAlive: false)
-
-    #expect(reports.count == 1)
-    #expect(reports.first == .unknown(source: .ghosttyCloseWithoutExitMetadata))
-  }
-
-  @Test func testGhosttySPMAdapterDoesNotReportExitWhenCloseSaysProcessStillAlive() {
-    let adapter = GhosttyTerminalRuntimeAdapter()
-    let paneID = PaneContentID("pane-ghostty-exit")
-    var reports: [TerminalProcessExitReport] = []
-    adapter.processExitHandler = { _, report in
-      reports.append(report)
-    }
-
-    _ = adapter.prepare(
-      LocalTerminalLaunchRequest(
-        workspaceTabID: "tab-1",
-        paneContentID: paneID,
-        paneIndex: 1,
-        requestedCWD: "/tmp/ghostty-cwd"
-      )
-    )
-    adapter.terminalDidAttachSurface(paneID)
-
-    adapter.terminalDidClose(paneID, processAlive: true)
-
-    #expect(adapter.debugSnapshot(for: paneID)?.state == .closing)
-    #expect(reports == [])
-  }
-
   @Test func testGhosttyDelegateRoutesMetadataSignalsThroughAdapter() throws {
-    let adapter = GhosttyTerminalRuntimeAdapter()
+    let adapter = GhosttyTerminalRuntimeAdapter(localServerSocketPath: unreachableLocalServerSocketPath)
     let paneID = PaneContentID("pane-ghostty-metadata")
     var signals: [(PaneContentID, TerminalMetadataSignal)] = []
     adapter.metadataHandler = { paneContentID, signal in

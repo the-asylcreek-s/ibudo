@@ -3,6 +3,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 
+@MainActor
 struct LocalControlTraceRecorder {
   private let runtimeTraceRecorder: RuntimeTraceRecorder
   private let identity: LocalControlRuntimeIdentity

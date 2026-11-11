@@ -128,7 +128,7 @@ extension TerminalRuntimeBootstrapTests {
     XCTAssertNil(event.metadata["GITHUB_TOKEN"])
   }
 
-  func testRestoredTerminalLaunchUsesHydratedCWDAndFallsBackWhenInvalid() throws {
+  func testRestoredTerminalPreparationSelectsFallbackCWDWithoutClaimingShellChanged() throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let registry = TerminalRuntimeRegistry(adapter: adapter)
     let defaultCWD = try Self.temporaryDirectory()
@@ -242,27 +242,18 @@ extension TerminalRuntimeBootstrapTests {
     XCTAssertEqual(attributes["pane_content_id"] as? String, "pane-restored-invalid")
     XCTAssertNil(attributes["environment"])
 
-    let restoreFallback = try XCTUnwrap(lines.record(named: "terminal.restore.cwd_fallback"))
-    let restoreFallbackAttributes = try XCTUnwrap(restoreFallback["attributes"] as? [String: Any])
-    XCTAssertEqual(restoreFallbackAttributes["workspace_tab_id"] as? String, "tab-restored-b")
-    XCTAssertEqual(restoreFallbackAttributes["pane_content_id"] as? String, "pane-restored-invalid")
-    XCTAssertEqual(restoreFallbackAttributes["effective_cwd"] as? String, defaultCWD.path)
-    XCTAssertNil(restoreFallbackAttributes["environment"])
+    XCTAssertNil(try lines.record(named: "terminal.restore.cwd_fallback"))
+    XCTAssertNil(try lines.record(named: "terminal.restore.launch"))
 
-    let launchRecords = try lines.records(named: "terminal.restore.launch")
-    XCTAssertEqual(launchRecords.count, 2)
-    XCTAssertFalse(String(describing: launchRecords).contains("CUSTOM_VALUE"))
-    XCTAssertFalse(String(describing: launchRecords).contains("SAFE_FLAG"))
+    let preparationRecords = try lines.records(named: "terminal.restore.prepare")
+    XCTAssertEqual(preparationRecords.count, 2)
+    XCTAssertFalse(String(describing: preparationRecords).contains("CUSTOM_VALUE"))
+    XCTAssertFalse(String(describing: preparationRecords).contains("SAFE_FLAG"))
 
-    let event = try XCTUnwrap(try activityEventStore.recent(limit: 1).first?.draft)
-    XCTAssertEqual(event.eventType, "terminal.restore.cwd_fallback")
-    XCTAssertEqual(event.context.workspaceTabID, "tab-restored-b")
-    XCTAssertEqual(event.context.paneID, "pane-restored-invalid")
-    XCTAssertEqual(event.context.cwd, defaultCWD.path)
-    XCTAssertNil(event.metadata["environment"])
+    XCTAssertTrue(try activityEventStore.recent(limit: 10).isEmpty)
   }
 
-  func testRestoredLaunchDiagnosticsDoNotIncludeRawEnvironmentOrCommandText() throws {
+  func testRestoredPreparationDiagnosticsDoNotIncludeRawEnvironmentOrCommandText() throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     adapter.prepareResult = .failed(
       TerminalRuntimeFailure(
@@ -305,18 +296,18 @@ extension TerminalRuntimeBootstrapTests {
       restoredTerminalPaneIDs: ["pane-restored-secret"]
     )
 
-    let launchFailure = try XCTUnwrap(lines.record(named: "terminal.restore.launch_failed"))
-    let attributes = try XCTUnwrap(launchFailure["attributes"] as? [String: Any])
+    let preparationFailure = try XCTUnwrap(lines.record(named: "terminal.restore.prepare_failed"))
+    let attributes = try XCTUnwrap(preparationFailure["attributes"] as? [String: Any])
     XCTAssertEqual(attributes["workspace_tab_id"] as? String, "tab-restored")
     XCTAssertEqual(attributes["pane_content_id"] as? String, "pane-restored-secret")
     XCTAssertEqual(attributes["diagnostic.code"] as? String, "terminalRuntimeUnavailable")
     XCTAssertNil(attributes["environment"])
     XCTAssertNil(attributes["command_text"])
-    XCTAssertFalse(String(describing: launchFailure).contains("raw-secret"))
-    XCTAssertFalse(String(describing: launchFailure).contains("SECRET_TOKEN"))
+    XCTAssertFalse(String(describing: preparationFailure).contains("raw-secret"))
+    XCTAssertFalse(String(describing: preparationFailure).contains("SECRET_TOKEN"))
 
     let event = try XCTUnwrap(try activityEventStore.recent(limit: 1).first?.draft)
-    XCTAssertEqual(event.eventType, "terminal.restore.launch.failed")
+    XCTAssertEqual(event.eventType, "terminal.restore.prepare.failed")
     XCTAssertEqual(event.context.workspaceTabID, "tab-restored")
     XCTAssertEqual(event.context.paneID, "pane-restored-secret")
     XCTAssertEqual(event.diagnosticCode, "terminalRuntimeUnavailable")
@@ -325,7 +316,7 @@ extension TerminalRuntimeBootstrapTests {
     XCTAssertNil(event.metadata["SECRET_TOKEN"])
   }
 
-  func testRestoredLaunchTracesDoNotRequireActivityEventStore() throws {
+  func testRestoredPreparationTracesDoNotRequireActivityEventStore() throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let registry = TerminalRuntimeRegistry(adapter: adapter)
     let lines = RuntimeTraceLineSink()
@@ -355,8 +346,8 @@ extension TerminalRuntimeBootstrapTests {
       restoredTerminalPaneIDs: ["pane-restored"]
     )
 
-    XCTAssertNotNil(try lines.record(named: "terminal.restore.cwd_fallback"))
-    XCTAssertNotNil(try lines.record(named: "terminal.restore.launch"))
+    XCTAssertNil(try lines.record(named: "terminal.restore.cwd_fallback"))
+    XCTAssertNotNil(try lines.record(named: "terminal.restore.prepare"))
   }
 
   func testTerminalHostContainerSwapsHostedViewWhenPaneContentIDChanges() throws {
@@ -396,6 +387,52 @@ extension TerminalRuntimeBootstrapTests {
     XCTAssertIdentical(container.subviews.first, adapter.hostView(for: secondPaneID))
     XCTAssertNotIdentical(container.subviews.first, firstHostedView)
     XCTAssertNil(firstHostedView.superview)
+  }
+
+  func testTerminalRenderingVisibilityFollowsTabSelectionAndWindowAttachment() {
+    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    _ = registry.prepareLocalTerminal(Self.launchRequest(paneContentID: "pane-1"))
+    let host = TerminalHostContainerView(
+      registry: registry, paneContentID: "pane-1", isFocused: false)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+
+    XCTAssertEqual(adapter.renderingVisibility["pane-1"], false)
+    window.contentView = host
+    XCTAssertEqual(adapter.renderingVisibility["pane-1"], true)
+    host.update(paneContentID: "pane-1", isFocused: false, isVisible: false)
+    XCTAssertEqual(adapter.renderingVisibility["pane-1"], false)
+    host.update(paneContentID: "pane-1", isFocused: false, isVisible: true)
+    XCTAssertEqual(adapter.renderingVisibility["pane-1"], true)
+    window.contentView = nil
+    XCTAssertEqual(adapter.renderingVisibility["pane-1"], false)
+  }
+
+  func testDetachedStaleHostDoesNotHideTerminalReparentedToAnotherHost() {
+    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    _ = registry.prepareLocalTerminal(Self.launchRequest(paneContentID: "pane-1"))
+    let oldHost = TerminalHostContainerView(
+      registry: registry, paneContentID: "pane-1", isFocused: false)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let root = NSView()
+    window.contentView = root
+    root.addSubview(oldHost)
+    let replacement = TerminalHostContainerView(
+      registry: registry, paneContentID: "pane-1", isFocused: false)
+    root.addSubview(replacement)
+    XCTAssertEqual(adapter.renderingVisibility["pane-1"], true)
+
+    oldHost.removeFromSuperview()
+    XCTAssertEqual(adapter.renderingVisibility["pane-1"], true)
   }
 
   func testTerminalHostContainerRoutesResizeThroughRegistry() throws {

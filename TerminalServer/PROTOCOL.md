@@ -1,0 +1,99 @@
+# Local terminal server protocol
+
+Private Unix socket, newline-delimited JSON. Byte payloads (`data`) use base64.
+Each viewer connection attaches to one terminal. A dropped connection only
+detaches the viewer; it does not terminate the shell.
+
+- `attach`: `backend: "ghostty"`, required nonempty stable `terminalID`, `cols`, `rows` (missing sizes
+  default to 100×30; larger ones are clamped to 4096×2048), optional `cellWidth` and
+  `cellHeight` (the viewer's cell size in pixels, for the PTY's pixel size and pixel
+  size reports; both are zero without them), optional
+  `cwd`, `environment` string dictionary, and `appearance`. A new ID creates a
+  PTY; an existing ID reattaches the same PTY. Startup cwd/environment
+  apply only on creation, as does optional `scrollbackLimit`: Ghostty's
+  `scrollback-limit` in bytes for the headless emulator, defaulting to Ghostty's
+  10,000,000. Appearance defaults refresh before each attachment
+  snapshot, preserving application cursor overrides. Supplying environment launches its `SHELL`
+  as a login shell with that complete environment, preserving shell-integration variables,
+  except that a supplied `IBUDO_APP_BOOT_ID` is replaced with the server ID.
+  The server records created IDs in `terminals.json` in its state directory
+  until they are terminated, adding `exitCode` once a shell exits. A
+  replacement server treats every recorded ID without an exit code as lost:
+  attaching one returns `lost` (with `terminalID`) and spawns nothing, unless
+  the request sets `recreate: true`, which starts a fresh shell under that ID.
+  Attaching a recorded exited ID returns `exited` with its `exitCode` and spawns
+  nothing. Terminating a lost or exited ID forgets it.
+- `input`: base64 `data`, delivered to the attached PTY.
+- `resize`: `cols`, `rows`, optional `cellWidth` and `cellHeight`, scoped to the attached terminal.
+- `snapshot`: canonical screen, scrollback, modes, cwd, title and current cursor shape/blink reconstruction.
+- `status`: current identity, dimensions, process state, and `busy` (foreground
+  process group differs from shell group). This is an observation, not a lock
+  against a job starting after the response.
+- `context`: attached Ghostty terminal only. Returns a `context` event with the
+  usual identity/sequence and a `context` object containing `text` (active screen
+  only, without scrollback), `title`, `pwd` (the shell-reported OSC 7 URI),
+  `screen` (`primary` or `alternate`), zero-based `cursorX`/`cursorY`, and
+  `atPrompt` (OSC 133 prompt/input marker, false if unavailable). These are
+  program-reported values, not verified OS process or filesystem state. It is a
+  read-only observation of one output sequence and emits no keystrokes.
+- `configure`: `appearance` with `colors` (foreground/background/cursor-color
+  RGB hex), `palette` (string indices to RGB hex), `cursorStyle` and `cursorBlink`.
+- `terminate`: attached terminal, or an unattached control connection with an
+  existing `terminalID`. The latter never creates a terminal and returns
+  `terminated` when termination was requested, or `missing`. Either way the ID
+  is closed: it leaves `list` and the ledger, and a later attach returns an
+  error instead of creating a closed pane. The app sends `terminate` both when
+  it closes a pane and to acknowledge `exited`.
+  The control client
+  closes after receiving its acknowledgement. `terminated` does not assert that
+  wait/reaping has completed: the shell's and the foreground job's process groups
+  get SIGHUP, as when a terminal window closes, then SIGKILL two seconds later.
+- `detach`: close the viewer connection.
+- `list`: no attachment required; returns `terminals`, an array of status objects.
+- `hello`: no attachment required; returns `protocolVersion` (2), `serverPID`,
+  `serverID`, random per server process, and `build`, the fingerprint of the sources
+  the server was built from (absent in development builds and servers older than it).
+
+The helper starts and updates the server:
+
+- `--ensure` prints the ID of the server it found or started. A second line,
+  `outdated`, follows when that server reports another `build` than the helper's. A
+  server that speaks another protocol is left alone and the helper exits with status 3.
+- `--restart` does the same, but first stops a server that is outdated or speaks
+  another protocol. Stopping a server ends every shell it owns; their IDs stay in the
+  ledger, so the replacement reports them `lost`. Graceful shutdown disconnects
+  clients before ending shells, rather than delivering ordinary `exited` events
+  that would close their panes.
+
+Events `snapshot`, `output`, `status`, and `exited` include `terminalID`, `backend`,
+`pid`, `serverPID`, `sequence`, `cols`, `rows`, `busy`, and `exited`. An `exited`
+event includes `exitCode` (negative signal number for signal exit, e.g. -9 for SIGKILL). An exited ID remains a
+tombstone, in memory and in the ledger, until it is terminated, so restoration
+cannot accidentally launch a replacement.
+Errors use `type: "error"` and `message`.
+
+ANSI snapshots retain up to 1 MiB of unfinished VT/UTF-8 input and append it
+after reconstructed state. If that limit is exceeded while a sequence is still
+unfinished, a snapshot returns an error rather than silently losing parser state;
+it can succeed again once output reaches a replayable boundary. Binary snapshots
+are not part of this protocol; their upstream format is not stable across releases.
+
+Ghostty is the only backend. Attachments with another backend or without an
+explicit terminal ID are rejected before creating a terminal.
+
+Image replay uploads canonical stored RGB/RGBA pixels, including decoded PNGs,
+then restores pinned and Unicode-placeholder placements. Placements are emitted
+with their text rows so scrollback carries images with the corresponding content.
+Replay commands use `q=2` and do not advance the cursor. Pending direct image
+chunks are restored before parser continuation. Animation playback and relative
+placements are not covered by this replay path; this is not a binary graphics
+state snapshot. The existing direct-only image transport policy remains in place.
+
+Session reset keeps open terminals running. In the GUI database, reset records
+local terminal IDs in `session_reset_terminals` in the same transaction that
+clears saved layouts. On next launch, before constructing terminal runtimes, the
+app excludes IDs saved again and invokes the packaged helper with
+`--close-terminals --socket PATH`, supplying a JSON array of IDs on stdin. The
+helper uses the existing `hello`/`terminate` protocol and waits for each close
+acknowledgement. An absent server needs no process cleanup and is not started.
+Failures retain the database intent for retry; acknowledged cleanup is idempotent.

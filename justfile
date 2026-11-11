@@ -26,6 +26,35 @@ remote-helper-verify:
 remote-helper-verify-fresh:
     ./scripts/build-ibudo-remote.sh --check
 
+terminal-server-format:
+    cd TerminalServer && go fmt ./...
+
+terminal-server-build:
+    ./scripts/build-terminal-server.sh
+
+terminal-server-lint: terminal-server-build
+    ./scripts/build-terminal-server.sh go vet ./...
+
+terminal-server-test: terminal-server-build
+    ./scripts/build-terminal-server.sh go test -race -count=1 ./...
+
+# Standalone public-API checks; binary snapshots are not the native client's wire format.
+terminal-server-vt1-probe: terminal-server-build
+    ./TerminalServer/Experiments/run-vt1-probe.sh
+
+terminal-server-verify-fresh:
+    ./scripts/build-terminal-server.sh --check
+
+terminal-server-verify-startup helper=".build/terminal-server/IbudoTerminalServer.app/Contents/MacOS/terminal-server": terminal-server-build
+    python3 TerminalServer/verify-startup.py "{{helper}}"
+
+# Ghostty 1.3.1 with vendor patches 0009 and 0010, built into vendor/libghostty-spm/BinaryTarget.
+ghosttykit-build:
+    ./scripts/build-ghosttykit.sh
+
+ghosttykit-verify-fresh:
+    ./scripts/build-ghosttykit.sh --check
+
 remote-helper-verify-app-bundles: build build-debug-app
     #!/usr/bin/env sh
     set -eu
@@ -51,7 +80,8 @@ keymap-schema-test: keymap-schema-check
     swift test --filter KeymapJSONSchemaSwiftPMTests
     nvim --headless -u NONE -i NONE -n -l scripts/verify-keymap-schema.lua Ibudo/schemas/keymap.schema.json
 
-generate: keymap-schema-check
+# Every app build embeds the terminal server and links the patched GhosttyKit, so build both first.
+generate: keymap-schema-check ghosttykit-build terminal-server-build
     xcodegen generate --spec project.yml
 
 format:
@@ -276,7 +306,7 @@ check: format-check lint
 install-app-test:
     python3 -B -m unittest discover -s scripts -p 'test_install_app.py'
 
-verify: check swiftpm-test unit-test component-test integration-test remote-helper-lint remote-helper-test remote-helper-verify-fresh install-app-test
+verify: check swiftpm-test unit-test component-test integration-test remote-helper-lint remote-helper-test remote-helper-verify-fresh terminal-server-lint terminal-server-test install-app-test
 
 verify-packaging: remote-helper-verify-fresh remote-helper-verify-app-bundles install-app-test
 

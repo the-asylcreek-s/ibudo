@@ -98,6 +98,7 @@ final class GhosttyTerminalHandle {
   var deferredResizeWorkItem: DispatchWorkItem?
   var immediateDeferredResizeWorkItem: DispatchWorkItem?
   var isApplyingDeferredResize = false
+  var localServerSession: LocalServerTerminalSession?
   var pendingSSHLaunch: GhosttyPendingSSHLaunch?
   var sshSession: HostManagedSSHTerminalSession?
   var sshSessionBox: HostManagedSSHTerminalSessionBox?
@@ -158,6 +159,8 @@ final class GhosttyTerminalHandle {
     immediateDeferredResizeWorkItem = nil
     childExitReport = nil
     didEmitProcessExit = true
+    localServerSession?.retire()
+    localServerSession = nil
     closeSSHSessionIfNeeded()
     pendingSSHLaunch = nil
     sshOutputBridge = nil

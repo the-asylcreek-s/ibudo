@@ -758,7 +758,7 @@ struct BuiltInActionCatalogSwiftPMTests {
       ActionConfirmationPrompt(
         id: "reset-session-restore",
         title: "Reset Session Restore",
-        message: "Clear saved session restore state?",
+        message: "Clear saved session restore state? Open terminals keep running. Local sessions not saved again will close on the next launch.",
         destructive: true
       )
     )

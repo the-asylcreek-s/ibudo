@@ -48,6 +48,22 @@ struct IbudoConfigLoaderSwiftPMTests {
     #expect(result.diagnostics.isEmpty)
   }
 
+  @Test(arguments: [false, true])
+  func retiredScrollbackSettingDoesNotResetExistingConfig(enabled: Bool) {
+    let result = IbudoConfigLoader().loadConfig(
+      source: """
+        [session]
+        restore_on_startup = "empty"
+        restore_terminal_scrollback = \(enabled)
+        """,
+      sourceURL: URL(fileURLWithPath: "/unused/config.toml"))
+
+    #expect(result.state == .loaded)
+    #expect(result.config.session.restoreOnStartup == .empty)
+    #expect(!result.sourcePresence.contains("session.restore_terminal_scrollback"))
+    #expect(result.diagnostics.isEmpty)
+  }
+
   @Test
   func missingKeymapConfigUsesDefaults() throws {
     let url = try writeConfig(

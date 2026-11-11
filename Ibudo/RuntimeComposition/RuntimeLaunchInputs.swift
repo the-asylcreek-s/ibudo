@@ -58,6 +58,7 @@ struct RuntimeLaunchInputs {
     let workspaceTabIDGenerator: WorkspaceTabIDGenerator
     let restoreApplicationCoordinatorHook: (@MainActor (SessionPersistenceCoordinator) -> Void)?
     let workspaceIDGenerator: WorkspaceIDGenerator
+    let paneContentIDGenerator: PaneContentIDGenerator
   }
 
   struct Terminal {

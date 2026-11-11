@@ -50,8 +50,11 @@ enum TerminalHardwareKeyRouter {
         keyCode: UInt16,
         backend: TerminalSessionBackend
     ) -> TerminalHardwareKeyDelivery {
-        if case .inMemory = backend,
-           let data = directControlInputForAppKit(keyCode: keyCode)
+        if case let .inMemory(session) = backend,
+           let data = directControlInputForAppKit(
+               keyCode: keyCode,
+               ghosttyEncodesNavigation: session.ghosttyEncodesNavigationKeys
+           )
         {
             return .data(data)
         }
@@ -108,12 +111,22 @@ enum TerminalHardwareKeyRouter {
         }
     }
 
-    private static func directControlInputForAppKit(keyCode: UInt16) -> Data? {
+    private static func directControlInputForAppKit(
+        keyCode: UInt16,
+        ghosttyEncodesNavigation: Bool
+    ) -> Data? {
         switch keyCode {
         case 0x33:
             Data([0x7F])
         case 0x30:
             Data([0x09])
+        default:
+            ghosttyEncodesNavigation ? nil : fixedNavigationInputForAppKit(keyCode: keyCode)
+        }
+    }
+
+    private static func fixedNavigationInputForAppKit(keyCode: UInt16) -> Data? {
+        switch keyCode {
         case 0x75:
             Data("\u{1B}[3~".utf8)
         case 0x73:

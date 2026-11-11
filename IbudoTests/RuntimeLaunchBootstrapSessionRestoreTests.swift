@@ -22,7 +22,8 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     restoreApplicationCoordinatorHook: (@MainActor (SessionPersistenceCoordinator) -> Void)? = nil,
     localFileTreeLoader: LocalFileTreeRuntimeLoader? = nil,
     localFileWatchStarter: LocalFileWatchStarter? = nil,
-    localFilePreviewLoader: FilePreviewRuntimeLoader? = nil
+    localFilePreviewLoader: FilePreviewRuntimeLoader? = nil,
+    paneContentIDGenerator: PaneContentIDGenerator = .deterministic(prefix: "pane")
   ) throws -> SessionRestoreHarness {
     let database = try StorageTestFixture.migratedDatabase()
     let sessionStore = SessionStore(database: database)
@@ -53,6 +54,7 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
       defaultTerminalCWD: "/Users/example",
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
       restoreApplicationCoordinatorHook: restoreApplicationCoordinatorHook,
+      paneContentIDGenerator: paneContentIDGenerator,
       localFilePreviewLoader: localFilePreviewLoader,
       localFileTreeLoader: localFileTreeLoader,
       localFileWatchStarter: localFileWatchStarter

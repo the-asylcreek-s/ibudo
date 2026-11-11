@@ -1,12 +1,12 @@
 # Startup And App Bootstrap Flow
 
-Status: agreed.
+Status: agreed. Local terminal behavior updated for the bundled server on 2026-11-11.
 
 - Ibudo uses a phased hybrid startup model.
 - Startup must make the app usable without waiting on terminal surfaces, SSH helper checks, Git refreshes, file metadata, caches, or indexes.
 - Config load, DB open/migration, and restore planning happen before UI restore.
 - Terminal and SSH runtime creation happens after restored pane intent exists.
-- Startup warnings are visible and durable, but non-blocking unless no usable window can be created.
+- Startup warnings are generally non-blocking. The local-server startup screen gates workspace content until the service is ready or the user resolves a required restart.
 
 Startup coordinator:
 
@@ -30,7 +30,7 @@ Startup phases:
 6. Build restore plan from session tables
 7. Create main window and app shell
 8. Apply window, workspace, tab, layout, sidebar, drawer, and focus restore
-9. Create visible terminal and SSH surfaces lazily after pane mount and non-zero size
+9. Ensure the local server is ready, then reveal workspace content and create visible terminal/SSH surfaces after pane mount and non-zero size
 10. Start restored SSH sessions and helper bootstrap when needed
 11. Refresh Git, file metadata, recent locations, caches, and indexes asynchronously
 ```
@@ -68,7 +68,7 @@ DB recovery must preserve the moved-aside file for inspection. Session state is 
 
 Restore behavior:
 
-- Restore intent, not live process state.
+- Restore GUI structure and pane identity from SQLite. Reattach local terminal views to server-owned live process state.
 - Restore valid records even when other records are invalid.
 - Drop invalid pane/content records only.
 - Record restore warnings for dropped records.
@@ -79,14 +79,14 @@ Restored terminal panes:
 
 | Data | Behavior |
 | --- | --- |
-| cwd/context | Start fresh shell at saved `effective_cwd`. |
-| live process | Not restored. |
-| scrollback | Not restored initially. |
+| cwd/context | Supply a validated fallback launch cwd. Reattachment preserves the surviving shell's cwd. |
+| live process | Reattach by persisted pane ID if it survives. A lost terminal gets a fresh shell; an exited terminal follows the exit policy. |
+| screen and scrollback | Replay the live server's canonical state. It is not durably checkpointed across server restart. |
 | previous command | Never rerun. |
 | last submitted command | Never replay. |
-| pane startup command | Not rerun for restored panes. |
+| configured launch command | Ignored when attaching to an existing terminal. Used when creating or recreating a terminal. |
 
-Pane startup commands are allowed only for newly created/config-authored panes, not for panes restored from a prior app session.
+Reattachment never replays terminal input. After server loss, recreation starts a new process using the current launch configuration; it does not resume the previous job. The terminal ledger stores IDs and exit codes, not processes or history.
 
 Restored SSH panes:
 
@@ -101,7 +101,7 @@ Ghostty behavior:
 
 - Ghostty resource/config paths are resolved during startup.
 - Ghostty terminal surfaces are not a hard prerequisite for restoring the app shell.
-- Pane tabs own terminal lifecycle.
+- Pane actions control explicit close. Local process lifetime belongs to the server; disposing a viewer only detaches it.
 - Surface creation waits for a real window and non-zero pane size.
 - Visible panes create surfaces first.
 - Hidden pane surfaces are warmed only when an explicit policy says to warm them.
@@ -115,7 +115,7 @@ Startup warning surfaces:
 | Status bar warning indicator | Compact visible signal after launch. |
 | Diagnostics detail/export | Phase timings, redacted metadata, recovery details, and subsystem logs. |
 
-Startup warnings should not use blocking modals unless the app cannot create a usable window.
+The local-server startup screen is an explicit gate before workspace content. It offers retry on failure, a required restart for an incompatible protocol, and Restart Server or Not Now for an outdated compatible build. Restarting ends the server's shells. Other startup warnings remain non-blocking unless the app cannot create a usable window.
 
 Component boundaries:
 
@@ -127,7 +127,9 @@ Component boundaries:
 | `DatabaseBootstrapper` | Open SQLite, run migrations, recover DB when needed, and return store handles. |
 | `SessionRestorePlanner` | Read session tables, validate records, and build typed restore plan. |
 | `AppShellRestorer` | Apply window, workspace, tab, Bonsplit layout, sidebar, drawer, and focus state. |
-| `TerminalRuntimeRegistry` | Lazily create Ghostty surfaces after pane mount and real size. |
+| `TerminalRuntimeRegistry` | Prepare native terminal hosts and route lifecycle events. |
+| `LocalServerStartup` / `LocalServerService` | Ensure the bundled server is reachable and handle the update/restart decision. |
+| `LocalServerTerminalSession` | Attach by pane ID after grid readiness, reconnect, replay state, and recreate lost shells. |
 | `SSHSessionBootstrapper` | Start SSH panes and helper probe/install/hello for Ibudo-owned SSH sessions. |
 | `StartupWarningStore` | Feed Activity Log, status bar warning indicator, and diagnostics export. |
 
@@ -140,7 +142,7 @@ Testing:
 | DB recovery | Corrupt DB is moved aside, fresh DB is migrated, and default session launches. |
 | Restore planning | Valid records restore; invalid records are dropped with warnings. |
 | Empty restore | Predefined workspace, default tab, and local terminal are created. |
-| Terminal restore | Fresh shell starts at saved cwd and previous commands are not rerun. |
+| Terminal restore | Same pane ID reattaches to the surviving PID/history. Server loss recreates a shell; exited terminals follow exit policy. No input is replayed. |
 | SSH restore | Interactive SSH starts and helper bootstrap runs in parallel. |
 | Helper failure | Remote panels degrade without breaking the SSH terminal. |
 | Ghostty surface timing | Surface creation waits for mounted pane with non-zero size. |

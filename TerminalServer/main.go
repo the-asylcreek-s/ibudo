@@ -1,0 +1,684 @@
+package main
+
+import (
+	"bufio"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"math"
+	"net"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/creack/pty"
+)
+
+type request struct {
+	Op          string            `json:"op"`
+	Backend     string            `json:"backend"`
+	TerminalID  string            `json:"terminalID"`
+	Data        []byte            `json:"data"`
+	Cols        int               `json:"cols"`
+	Rows        int               `json:"rows"`
+	CWD         string            `json:"cwd"`
+	Environment map[string]string `json:"environment"`
+	Command     *launchCommand    `json:"command"`
+	Appearance  *appearance       `json:"appearance"`
+	// ScrollbackLimit is Ghostty's scrollback-limit in bytes, applied on creation.
+	ScrollbackLimit *uint64 `json:"scrollbackLimit"`
+	Recreate        bool    `json:"recreate,omitempty"`
+	// CellWidth and CellHeight are the viewer's cell size in pixels, for pixel size reports.
+	CellWidth  int `json:"cellWidth"`
+	CellHeight int `json:"cellHeight"`
+}
+type event struct {
+	ProtocolVersion int              `json:"protocolVersion,omitempty"`
+	Type            string           `json:"type"`
+	Data            []byte           `json:"data,omitempty"`
+	TerminalID      string           `json:"terminalID,omitempty"`
+	Backend         string           `json:"backend,omitempty"`
+	PID             int              `json:"pid,omitempty"`
+	ServerPID       int              `json:"serverPID,omitempty"`
+	ServerID        string           `json:"serverID,omitempty"`
+	Build           string           `json:"build,omitempty"`
+	Sequence        uint64           `json:"sequence"`
+	Cols            int              `json:"cols,omitempty"`
+	Rows            int              `json:"rows,omitempty"`
+	Message         string           `json:"message,omitempty"`
+	Busy            bool             `json:"busy"`
+	Exited          bool             `json:"exited"`
+	ExitCode        *int             `json:"exitCode,omitempty"`
+	Terminals       []event          `json:"terminals,omitempty"`
+	Context         *terminalContext `json:"context,omitempty"`
+}
+type viewer struct {
+	conn     net.Conn
+	out      chan event
+	overflow sync.Once
+	lagged   sync.Once
+
+	// A lagging viewer skips queued output and later receives one canonical
+	// snapshot, so a burst never disconnects it or blocks the PTY reader.
+	// Lock order: terminal.mu before viewer.mu.
+	mu       sync.Mutex
+	term     *terminal
+	stale    bool
+	deferred []event
+}
+
+func (v *viewer) send(e event) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !v.stale {
+		select {
+		case v.out <- e:
+			return
+		default:
+		}
+		// An unattached connection has no terminal state to resync.
+		if v.term == nil {
+			v.overflow.Do(func() {
+				log.Printf("viewer queue overflow: backend=%s sequence=%d pending=%d", e.Backend, e.Sequence, len(v.out))
+				v.conn.Close()
+			})
+			return
+		}
+		v.stale = true
+		v.lagged.Do(func() {
+			log.Printf("viewer lagging, will resync: terminal=%s sequence=%d", e.TerminalID, e.Sequence)
+		})
+	}
+	// The resync snapshot supersedes skipped output; other events still matter.
+	if e.Type != "output" && e.Type != "snapshot" {
+		v.deferred = append(v.deferred, e)
+	}
+}
+
+// resync runs on the writer once the queue drains. While stale, send enqueues
+// nothing, so every later output event follows the snapshot's sequence.
+func (v *viewer) resync() ([]event, error) {
+	v.mu.Lock()
+	t := v.term
+	// Producers stop queueing once stale, so an empty queue here stays empty
+	// and every skipped output precedes the snapshot.
+	ready := v.stale && len(v.out) == 0
+	v.mu.Unlock()
+	if !ready {
+		return nil, nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var events []event
+	// A released terminal has exited, so its deferred events are all that remain.
+	if t.emu != nil {
+		data, err := t.emu.snapshot()
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, t.event("snapshot", data))
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	events = append(events, v.deferred...)
+	v.stale, v.deferred = false, nil
+	return events, nil
+}
+
+type terminal struct {
+	mu              sync.Mutex
+	id              string
+	exitCode        *int
+	pid, cols, rows int
+	sequence        uint64
+	master          *os.File
+	cmd             *exec.Cmd
+	emu             *emulator
+	viewers         map[*viewer]bool
+	exited          bool
+	// closed means the app closed this terminal's pane, so nothing reattaches.
+	closed bool
+}
+
+// release frees the emulator once the shell has exited and its pane is closed.
+// Requires t.mu.
+func (t *terminal) release() {
+	if t.exited && t.closed && t.emu != nil {
+		t.emu.close()
+		t.emu = nil
+	}
+}
+
+func (t *terminal) event(kind string, data []byte) event {
+	return event{Type: kind, Data: data, TerminalID: t.id, Busy: t.busy(), Exited: t.exited, ExitCode: t.exitCode, Backend: "ghostty", PID: t.pid, ServerPID: os.Getpid(), Sequence: t.sequence, Cols: t.cols, Rows: t.rows}
+}
+
+type server struct {
+	mu sync.Mutex
+	// id is random per server process, so shells can tell this server from a replacement.
+	id           string
+	dir          string
+	terminals    map[string]*terminal
+	connections  map[net.Conn]bool
+	cancelledIDs map[string]bool
+	// ledger holds every terminal ID created and not yet closed, with its exit
+	// code once the shell exits. It is persisted so a replacement server reports
+	// lost sessions instead of spawning new shells.
+	ledger map[string]*int
+	lost   map[string]bool
+}
+
+func (s *server) command(name string, args ...string) *exec.Cmd {
+	c := exec.Command(name, args...)
+	c.Dir = filepath.Join(s.dir, "scratch")
+	c.Env = []string{"HOME=" + filepath.Join(s.dir, "shell-home"), "PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", "TERM=xterm-256color", "LANG=en_US.UTF-8", "SHELL=/bin/zsh", "PS1=prototype% "}
+	return c
+}
+func (s *server) get(r request, cols, rows int) (*terminal, error) {
+	if r.Backend != "ghostty" {
+		return nil, fmt.Errorf("unsupported backend %q", r.Backend)
+	}
+	id := r.TerminalID
+	if id == "" || len(id) > 256 || strings.ContainsAny(id, "\x00\r\n") {
+		return nil, fmt.Errorf("invalid terminalID")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t := s.terminals[id]; t != nil {
+		return t, nil
+	}
+	if s.cancelledIDs[id] {
+		return nil, fmt.Errorf("terminal closed")
+	}
+	if code := s.ledger[id]; code != nil {
+		return nil, exitedError{*code}
+	}
+	if s.lost[id] {
+		if !r.Recreate {
+			return nil, errLost
+		}
+		delete(s.lost, id)
+	}
+	t := &terminal{id: id, cols: cols, rows: rows, viewers: make(map[*viewer]bool)}
+	// Record before spawning: a shell the ledger misses would be silently
+	// recreated by the next server instead of being reported lost.
+	if err := s.remember(id); err != nil {
+		return nil, err
+	}
+	created := false
+	defer func() {
+		if !created {
+			s.forget(id)
+		}
+	}()
+	var err error
+	t.cmd, err = s.launch(r)
+	if err != nil {
+		return nil, err
+	}
+	config := r.Appearance
+	if config != nil {
+		if err := config.validate(); err != nil {
+			return nil, err
+		}
+	}
+	t.master, err = pty.StartWithSize(t.cmd, winsize(r, cols, rows))
+	if err != nil {
+		return nil, err
+	}
+	t.pid = t.cmd.Process.Pid
+	scrollbackLimit := uint64(defaultScrollbackLimit)
+	if r.ScrollbackLimit != nil {
+		scrollbackLimit = *r.ScrollbackLimit
+	}
+	t.emu, err = newEmulatorWithScrollback(cols, rows, int(t.master.Fd()), scrollbackLimit)
+	if err == nil {
+		err = t.emu.configureTerminfo(t.cmd.Env)
+	}
+	if err == nil {
+		err = t.emu.applyAppearance(config)
+	}
+	if err != nil {
+		if t.emu != nil {
+			t.emu.close()
+		}
+		t.cmd.Process.Kill()
+		t.master.Close()
+		t.cmd.Wait()
+		return nil, err
+	}
+	created = true
+	go s.read(t)
+	s.terminals[id] = t
+	return t, nil
+}
+func (s *server) read(t *terminal) {
+	b := make([]byte, 32768)
+	for {
+		n, err := t.master.Read(b)
+		if n > 0 {
+			t.mu.Lock()
+			t.emu.write(b[:n])
+			t.sequence++
+			e := t.event("output", append([]byte(nil), b[:n]...))
+			for v := range t.viewers {
+				v.send(e)
+			}
+			t.mu.Unlock()
+		}
+		if err != nil {
+			break
+		}
+	}
+	t.cmd.Wait()
+	t.mu.Lock()
+	t.master.Close()
+	code := t.cmd.ProcessState.ExitCode()
+	if status, ok := t.cmd.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		code = -int(status.Signal())
+	}
+	t.exitCode = &code
+	t.exited = true
+	for v := range t.viewers {
+		v.send(t.event("exited", nil))
+	}
+	t.release()
+	t.mu.Unlock()
+	s.mu.Lock()
+	s.recordExit(t.id, code)
+	s.mu.Unlock()
+}
+
+// close ends a terminal's record once the app has closed its pane: a late
+// attach must not resurrect it, and its tombstone is no longer needed.
+// Requires s.mu; the caller terminates the process and releases it.
+func (s *server) close(id string) *terminal {
+	t := s.terminals[id]
+	delete(s.terminals, id)
+	if s.cancelledIDs == nil {
+		s.cancelledIDs = make(map[string]bool)
+	}
+	s.cancelledIDs[id] = true
+	s.forget(id)
+	return t
+}
+
+const (
+	maxCols = 4096
+	maxRows = 2048
+)
+
+// A missing size gets the default grid. An oversized one is clamped, so the
+// PTY stays as close as possible to the pane the app drew.
+func dimensions(cols, rows int) (int, int) {
+	if cols < 2 {
+		cols = 100
+	}
+	if rows < 2 {
+		rows = 30
+	}
+	return min(cols, maxCols), min(rows, maxRows)
+}
+
+// maxCellSize bounds a cell's width and height in pixels.
+const maxCellSize = 1024
+
+func cellSize(r request) (int, int) {
+	return min(max(r.CellWidth, 0), maxCellSize), min(max(r.CellHeight, 0), maxCellSize)
+}
+
+// The PTY size carries the grid's size in pixels too: programs read it before asking the terminal.
+func winsize(r request, cols, rows int) *pty.Winsize {
+	cellWidth, cellHeight := cellSize(r)
+	return &pty.Winsize{
+		Cols: uint16(cols), Rows: uint16(rows),
+		X: uint16(min(cols*cellWidth, math.MaxUint16)), Y: uint16(min(rows*cellHeight, math.MaxUint16)),
+	}
+}
+
+// resize applies the request's grid to the emulator and the PTY. Requires t.mu.
+func (t *terminal) resize(r request, cols, rows int) {
+	cellWidth, cellHeight := cellSize(r)
+	t.emu.resize(cols, rows, cellWidth, cellHeight)
+	pty.Setsize(t.master, winsize(r, cols, rows))
+}
+func (s *server) handle(conn net.Conn) {
+	s.mu.Lock()
+	if s.connections == nil {
+		s.connections = make(map[net.Conn]bool)
+	}
+	s.connections[conn] = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.connections, conn)
+		s.mu.Unlock()
+	}()
+	v := &viewer{conn: conn, out: make(chan event, 128)}
+	done := make(chan struct{})
+	go func() {
+		defer conn.Close()
+		enc := json.NewEncoder(conn)
+		for {
+			select {
+			case e := <-v.out:
+				resynced, err := v.resync()
+				if err != nil {
+					log.Printf("viewer resync failed: %v", err)
+					return
+				}
+				events := append([]event{e}, resynced...)
+				for _, e := range events {
+					conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+					if enc.Encode(e) != nil {
+						return
+					}
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
+	var t *terminal
+	defer func() {
+		if t != nil {
+			t.mu.Lock()
+			delete(t.viewers, v)
+			t.mu.Unlock()
+		}
+		close(done)
+		conn.Close()
+	}()
+	scan := bufio.NewScanner(conn)
+	scan.Buffer(make([]byte, 4096), 4*1024*1024)
+	for scan.Scan() {
+		var r request
+		if err := json.Unmarshal(scan.Bytes(), &r); err != nil {
+			v.send(event{Type: "error", Message: err.Error()})
+			continue
+		}
+		if r.Op == "list" {
+			result := event{Type: "list", ServerPID: os.Getpid(), Terminals: []event{}}
+			s.mu.Lock()
+			for _, item := range s.terminals {
+				item.mu.Lock()
+				result.Terminals = append(result.Terminals, item.event("status", nil))
+				item.mu.Unlock()
+			}
+			s.mu.Unlock()
+			v.send(result)
+			continue
+		}
+		if r.Op == "hello" {
+			v.send(event{Type: "hello", ProtocolVersion: protocolVersion, ServerPID: os.Getpid(), ServerID: s.id, Build: buildID})
+			continue
+		}
+		if r.Op == "terminate" && t == nil {
+			s.mu.Lock()
+			var target *terminal
+			// An explicit close can race an in-flight first attachment. Reserve
+			// cancellation under the same lock as creation, without spawning.
+			if r.TerminalID != "" && len(r.TerminalID) <= 256 && !strings.ContainsAny(r.TerminalID, "\x00\r\n") {
+				target = s.close(r.TerminalID)
+			}
+			s.mu.Unlock()
+			if target == nil {
+				v.send(event{Type: "missing", TerminalID: r.TerminalID})
+			} else {
+				target.mu.Lock()
+				target.closed = true
+				target.terminate()
+				target.release()
+				v.send(target.event("terminated", nil))
+				target.mu.Unlock()
+			}
+			continue
+		}
+		if r.Op == "attach" {
+			if t != nil {
+				v.send(event{Type: "error", Message: "already attached"})
+				continue
+			}
+			cols, rows := dimensions(r.Cols, r.Rows)
+			var err error
+			t, err = s.get(r, cols, rows)
+			if errors.Is(err, errLost) {
+				v.send(event{Type: "lost", TerminalID: r.TerminalID})
+				continue
+			}
+			var exited exitedError
+			if errors.As(err, &exited) {
+				v.send(event{Type: "exited", TerminalID: r.TerminalID, Exited: true, ExitCode: &exited.code})
+				continue
+			}
+			if err != nil {
+				v.send(event{Type: "error", Message: err.Error()})
+				continue
+			}
+			t.mu.Lock()
+			if t.exited {
+				v.send(t.event("exited", nil))
+				t.mu.Unlock()
+				continue
+			}
+			if r.Appearance != nil {
+				if err := r.Appearance.validate(); err != nil {
+					v.send(event{Type: "error", Message: err.Error()})
+					t.mu.Unlock()
+					continue
+				}
+				if err := t.emu.applyAppearance(r.Appearance); err != nil {
+					v.send(event{Type: "error", Message: err.Error()})
+					t.mu.Unlock()
+					continue
+				}
+			}
+			t.cols, t.rows = cols, rows
+			t.resize(r, cols, rows)
+			data, err := t.emu.snapshot()
+			if err != nil {
+				v.send(event{Type: "error", Message: err.Error()})
+			} else {
+				v.send(t.event("snapshot", data))
+				v.mu.Lock()
+				v.term = t
+				v.mu.Unlock()
+				t.viewers[v] = true
+			}
+			v.send(t.event("status", nil))
+			t.mu.Unlock()
+			continue
+		}
+		if t == nil {
+			v.send(event{Type: "error", Message: "attach first"})
+			continue
+		}
+		if r.TerminalID != "" && r.TerminalID != t.id {
+			v.send(event{Type: "error", Message: "operation terminalID differs from attached terminal"})
+			continue
+		}
+		// PTY writes may block until the child drains input. Keep the state lock
+		// available so the output reader can keep draining the child's output.
+		if r.Op == "input" {
+			var err error
+			if t.master != nil {
+				_, err = t.master.Write(r.Data)
+			}
+			if err != nil {
+				v.send(event{Type: "error", Message: err.Error()})
+			}
+			continue
+		}
+		if r.Op == "terminate" {
+			s.mu.Lock()
+			s.close(t.id)
+			s.mu.Unlock()
+		}
+		t.mu.Lock()
+		switch r.Op {
+		case "terminate":
+			if !t.exited {
+				t.terminate()
+			} else {
+				v.send(t.event("exited", nil))
+			}
+			t.closed = true
+			t.release()
+		case "configure":
+			if r.Appearance == nil {
+				v.send(event{Type: "error", Message: "appearance required"})
+			} else if err := r.Appearance.validate(); err != nil {
+				v.send(event{Type: "error", Message: err.Error()})
+			} else if t.emu != nil {
+				if err := t.emu.applyAppearance(r.Appearance); err != nil {
+					v.send(event{Type: "error", Message: err.Error()})
+				} else {
+					t.sequence++
+					update := t.event("output", t.emu.cursorSequence())
+					for viewer := range t.viewers {
+						viewer.send(update)
+					}
+					v.send(t.event("status", nil))
+				}
+			}
+		case "resize":
+			cols, rows := dimensions(r.Cols, r.Rows)
+			t.cols, t.rows = cols, rows
+			if t.emu != nil {
+				t.resize(r, cols, rows)
+			}
+			v.send(t.event("status", nil))
+		case "status":
+			v.send(t.event("status", nil))
+		case "context":
+			context, err := t.emu.context()
+			if err != nil {
+				v.send(event{Type: "error", Message: err.Error()})
+			} else {
+				response := t.event("context", nil)
+				response.Context = context
+				v.send(response)
+			}
+		case "snapshot":
+			if t.emu != nil {
+				data, err := t.emu.snapshot()
+				if err != nil {
+					v.send(event{Type: "error", Message: err.Error()})
+				} else {
+					v.send(t.event("snapshot", data))
+				}
+			}
+		case "detach":
+			t.mu.Unlock()
+			return
+		default:
+			v.send(event{Type: "error", Message: "unknown operation"})
+		}
+		t.mu.Unlock()
+	}
+}
+func main() {
+	socket := flag.String("socket", "", "private Unix socket path")
+	dir := flag.String("state-dir", "", "isolated state directory")
+	ensure := flag.Bool("ensure", false, "start or reuse the detached local server")
+	restart := flag.Bool("restart", false, "like --ensure, but first stop a server other than this build")
+	closeTerminals := flag.Bool("close-terminals", false, "close reset session IDs supplied as a JSON array on stdin")
+	flag.Parse()
+	if *closeTerminals {
+		var ids []string
+		data, err := io.ReadAll(io.LimitReader(os.Stdin, 4*1024*1024+1))
+		if err != nil || len(data) > 4*1024*1024 {
+			log.Fatal("invalid reset input")
+		}
+		if err := json.Unmarshal(data, &ids); err != nil {
+			log.Fatal(err)
+		}
+		if err := closeResetTerminals(*socket, ids); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if *ensure || *restart {
+		id, outdated, err := ensureServer(*socket, *dir, *restart)
+		if errors.Is(err, errIncompatible) {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(3)
+		}
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(id)
+		if outdated {
+			fmt.Println("outdated")
+		}
+		return
+	}
+	if *socket == "" || *dir == "" {
+		log.Fatal("--socket and --state-dir required")
+	}
+	abs, err := filepath.Abs(*dir)
+	if err != nil {
+		log.Fatal(err)
+	}
+	*dir = abs
+	for _, p := range []string{*dir, filepath.Dir(*socket), filepath.Join(*dir, "shell-home"), filepath.Join(*dir, "scratch")} {
+		if err := os.MkdirAll(p, 0700); err != nil {
+			log.Fatal(err)
+		}
+	}
+	id := make([]byte, 16)
+	if _, err := rand.Read(id); err != nil {
+		log.Fatal(err)
+	}
+	s := &server{id: hex.EncodeToString(id), dir: *dir, terminals: make(map[string]*terminal)}
+	if err := s.loadLedger(); err != nil {
+		log.Fatal(err)
+	}
+	listener, err := net.Listen("unix", *socket)
+	if err != nil {
+		log.Fatal(err)
+	}
+	os.Chmod(*socket, 0600)
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		<-sig
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		// A server stop loses shells; it is not a pane's ordinary process exit.
+		// Include clients whose first attach is still in flight, before killing any shell.
+		for conn := range s.connections {
+			conn.Close()
+		}
+		for _, t := range s.terminals {
+			t.mu.Lock()
+			t.terminate()
+			t.mu.Unlock()
+		}
+		// Stop accepting clients, then outlive the hangup grace so nothing survives the server.
+		// s.mu stays held: these exits are not recorded, so the next server reports the terminals lost.
+		os.Remove(*socket)
+		for deadline := time.Now().Add(hangupGrace + time.Second); s.running() && time.Now().Before(deadline); {
+			time.Sleep(20 * time.Millisecond)
+		}
+		os.Exit(0)
+	}()
+	log.Printf("listening on %s, server pid %d", *socket, os.Getpid())
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		go s.handle(conn)
+	}
+}

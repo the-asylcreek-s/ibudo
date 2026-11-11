@@ -483,12 +483,14 @@ final class SessionPersistenceCoordinator {
 
   @discardableResult
   private func write(reason: String, snapshot: SessionRowSnapshot) -> Bool {
+    let startedAt = Date()
     do {
       try sessionStore.replaceCurrentSession(snapshot, updatedAt: snapshot.updatedAt)
       let span = runtimeTraceRecorder?.startSpan(
         name: "storage.session.write",
         category: .storage,
-        attributes: ["reason": .string(reason)]
+        attributes: ["reason": .string(reason)],
+        startedAt: startedAt
       )
       span?.finish(
         status: .succeeded,
@@ -507,16 +509,17 @@ final class SessionPersistenceCoordinator {
       )
       return true
     } catch {
-      traceWriteFailure(reason: reason, error: error)
+      traceWriteFailure(reason: reason, error: error, startedAt: startedAt)
       return false
     }
   }
 
-  private func traceWriteFailure(reason: String, error: Error) {
+  private func traceWriteFailure(reason: String, error: Error, startedAt: Date = Date()) {
     let span = runtimeTraceRecorder?.startSpan(
       name: "storage.session.write_failed",
       category: .storage,
-      attributes: ["reason": .string(reason)]
+      attributes: ["reason": .string(reason)],
+      startedAt: startedAt
     )
     span?.finish(
       status: .failed,

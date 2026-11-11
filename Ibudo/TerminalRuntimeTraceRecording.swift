@@ -255,7 +255,7 @@ extension TerminalRuntimeBootstrap {
   private static func runtimeTraceStatus(for event: TerminalRuntimeTraceEvent) -> RuntimeTraceStatus
   {
     switch event.name {
-    case "terminal.lifecycle.surface_failed", "terminal.restore.launch_failed",
+    case "terminal.lifecycle.surface_failed", "terminal.restore.prepare_failed",
       "ssh.launch_failed", "ssh.restore.launch_failed":
       .failed
     case "terminal.ssh.remote_tool_operation"
@@ -302,14 +302,8 @@ extension TerminalRuntimeBootstrap {
         spanContext: spanContext,
         activityEventStore: activityEventStore
       )
-    case "terminal.restore.cwd_fallback":
-      recordRestoreCWDFallbackActivity(
-        event,
-        spanContext: spanContext,
-        activityEventStore: activityEventStore
-      )
-    case "terminal.restore.launch_failed":
-      recordRestoreLaunchFailureActivity(
+    case "terminal.restore.prepare_failed":
+      recordRestorePreparationFailureActivity(
         event,
         spanContext: spanContext,
         activityEventStore: activityEventStore
@@ -415,47 +409,19 @@ extension TerminalRuntimeBootstrap {
     )
   }
 
-  private static func recordRestoreCWDFallbackActivity(
+  private static func recordRestorePreparationFailureActivity(
     _ event: TerminalRuntimeTraceEvent,
     spanContext: RuntimeTraceContext,
     activityEventStore: ActivityEventStore
   ) {
+    let diagnosticCode = event.failureCode?.rawValue ?? "terminal_restore_prepare_failed"
     _ = try? activityEventStore.append(
       ActivityEventDraft(
         category: .terminal,
-        eventType: "terminal.restore.cwd_fallback",
-        severity: .warning,
-        status: .recovered,
-        summary: "Restored terminal cwd fell back to default",
-        diagnosticCode: event.metadataAttributes["diagnostic.code"] ?? "invalid_inherited_cwd",
-        recovery: .autoRecovered,
-        context: ActivityEventContext(
-          workspaceTabID: event.workspaceTabID,
-          paneID: event.paneContentID,
-          paneKind: .terminal,
-          cwd: event.effectiveCWD,
-          scopeType: .pane,
-          scopeID: event.paneContentID.rawValue
-        ),
-        traceID: spanContext.traceID,
-        spanID: spanContext.spanID
-      )
-    )
-  }
-
-  private static func recordRestoreLaunchFailureActivity(
-    _ event: TerminalRuntimeTraceEvent,
-    spanContext: RuntimeTraceContext,
-    activityEventStore: ActivityEventStore
-  ) {
-    let diagnosticCode = event.failureCode?.rawValue ?? "terminal_restore_launch_failed"
-    _ = try? activityEventStore.append(
-      ActivityEventDraft(
-        category: .terminal,
-        eventType: "terminal.restore.launch.failed",
+        eventType: "terminal.restore.prepare.failed",
         severity: .error,
         status: .failed,
-        summary: "Restored terminal launch failed",
+        summary: "Restored terminal preparation failed",
         diagnosticCode: diagnosticCode,
         recovery: .retryable,
         context: ActivityEventContext(

@@ -32,7 +32,7 @@ struct SSHCredentialMigrationSwiftPMTests {
     let result = try MigrationRunner(migrations: [.sshCredentialSchema]).migrate(database)
 
     #expect(result.schemaVersion == 9)
-    #expect(DatabaseMigration.defaultMigrations.map(\.version) == Array(1...11))
+    #expect(DatabaseMigration.defaultMigrations.map(\.version) == Array(1...12))
     try database.queue.read { db in
       #expect(
         try Row.fetchAll(
@@ -160,7 +160,7 @@ struct SSHCredentialMigrationSwiftPMTests {
 
     let second = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
 
-    #expect(second.schemaVersion == 11)
+    #expect(second.schemaVersion == 12)
     #expect(second.appliedMigrations.isEmpty)
     #expect(try database.tableExists("ssh_profile_credential_links_legacy_invalid"))
   }

@@ -747,6 +747,11 @@ public protocol TerminalKeyInputDeliveringAdapter: AnyObject {
 }
 
 @MainActor
+public protocol TerminalRenderingVisibilityAdapter: AnyObject {
+  func setRenderingVisible(_ visible: Bool, for paneContentID: PaneContentID)
+}
+
+@MainActor
 public protocol TerminalObservedFocusReportingAdapter: AnyObject {
   var observedFocusHandler: TerminalObservedFocusHandler? { get set }
 }
@@ -774,10 +779,15 @@ public protocol SSHProcessEvidenceReportingAdapter: AnyObject {
 
 @MainActor
 public protocol TerminalClosePreflightingAdapter: AnyObject {
+  func preservesSessionOnApplicationExit(_ paneContentID: PaneContentID) -> Bool
   func preflightClose(
     _ paneContentID: PaneContentID,
     reason: TerminalCloseReason
   ) -> TerminalClosePolicyResult
+}
+
+extension TerminalClosePreflightingAdapter {
+  public func preservesSessionOnApplicationExit(_ paneContentID: PaneContentID) -> Bool { false }
 }
 
 @MainActor

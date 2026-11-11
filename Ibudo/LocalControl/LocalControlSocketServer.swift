@@ -480,7 +480,7 @@ final class LocalControlEndpointRuntime: LocalControlEndpointLifecycle {
   ) -> LocalControlSocketServer
 
   private let store: LocalControlDiscoveryStore
-  private let publication: LocalControlDiscoveryStore.Publication
+  private var publication: LocalControlDiscoveryStore.Publication
   private let server: LocalControlSocketServer
 
   @MainActor
@@ -606,5 +606,9 @@ final class LocalControlEndpointRuntime: LocalControlEndpointLifecycle {
   func stop() {
     server.stop()
     store.cleanUp(publication)
+  }
+
+  func republish(appBootID: String) {
+    publication = store.republish(publication, appBootID: appBootID)
   }
 }
