@@ -116,19 +116,49 @@ final class ManagedSSHConnectionRuntime {
 
   /// Explicit pane/tab/workspace close only. App termination leaves owner resources running.
   func close(paneIDs: Set<PaneContentID>) async throws {
-    try recordClosePending(paneIDs)
-    for paneID in paneIDs {
-      let task = tasks[paneID]
-      task?.cancel()
-      await task?.value
-      guard let context = currentPane(paneID)?.sshTerminalContext else { continue }
-      try await closeConnection(context)
+    do {
+      try recordClosePending(paneIDs)
+      for paneID in paneIDs {
+        let task = tasks[paneID]
+        task?.cancel()
+        await task?.value
+        guard let context = currentPane(paneID)?.sshTerminalContext else { continue }
+        try await closeConnection(context)
+      }
+    } catch PreparationError.persistenceUnavailable {
+      throw CloseFailure.persistenceUnavailable
+    } catch ServerServiceError.staleIdentity {
+      throw CloseFailure.ownerChanged
+    } catch ServerServiceError.invalidResponse {
+      throw CloseFailure.invalidResponse
+    }
+  }
+
+  enum CloseFailure: Error {
+    case persistenceUnavailable, ownerChanged, invalidResponse
+
+    var code: String {
+      switch self {
+      case .persistenceUnavailable: "managed_ssh_close_persistence_failed"
+      case .ownerChanged: "managed_ssh_close_owner_changed"
+      case .invalidResponse: "managed_ssh_close_invalid_response"
+      }
+    }
+
+    var message: String {
+      switch self {
+      case .persistenceUnavailable: "The SSH close intent could not be saved. The layout was kept."
+      case .ownerChanged:
+        "The SSH owner could not verify the original session. The layout was kept."
+      case .invalidResponse:
+        "The SSH owner returned an invalid close response. The layout was kept."
+      }
     }
   }
 
   private func closeConnection(_ context: SSHTerminalPaneContext) async throws {
     if let resource = context.serverResource {
-      _ = try await service.closeConnection(resource)
+      try await service.closeConnectionForRemoval(resource)
     } else if let pending = context.pendingServerConnection {
       try await service.closePendingConnection(pending)
     }

@@ -35,12 +35,32 @@ func closePendingSSHReset(path string, intent managedResetIntent) error {
 			}
 			return nil
 		}
-		if hello.Identity.Epoch != intent.Epoch {
-			return errors.New("reset pending epoch mismatch")
+		if reply.Error == nil || reply.Error.Code != "missing_connection" {
+			return readErr
 		}
 		reply, err = resetHostCall(path, &hello.Identity, "ssh.exchange.status", sshExchangeRequest{ID: intent.OperationID})
 		if err != nil {
-			return err
+			if reply.Error == nil || reply.Error.Code != "missing_operation" {
+				return err
+			}
+			// Recheck the durable ledger after observing no receipt. A connect may
+			// have published its resource between the first lookup and expiry.
+			recheck, lookupErr := resetHostCall(path, &hello.Identity, "ssh.connections.operation", struct {
+				OperationID string `json:"operationID"`
+			}{intent.OperationID})
+			if lookupErr != nil {
+				if recheck.Error != nil && recheck.Error.Code == "missing_connection" {
+					return nil
+				}
+				return lookupErr
+			}
+			if time.Now().After(deadline) {
+				return errors.New("reset pending connection unconfirmed")
+			}
+			continue
+		}
+		if hello.Identity.Epoch != intent.Epoch {
+			return errors.New("reset pending epoch mismatch")
 		}
 		var receipt sshExchangeReceipt
 		if json.Unmarshal(reply.Result, &receipt) != nil || receipt.ID != intent.OperationID {

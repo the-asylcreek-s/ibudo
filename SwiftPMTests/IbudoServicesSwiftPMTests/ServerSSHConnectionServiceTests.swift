@@ -58,6 +58,35 @@ struct ServerSSHConnectionServiceTests {
     }
   }
 
+  @Test
+  func retiredConnectionRemovalRequiresExactTerminalState() async throws {
+    for state in ["lost", "disconnected", "failed", "connected", "connecting"] {
+      for replaceTerminal in [false, true] {
+        let transport = SSHConnectionServiceStub(
+          epoch: "replacement", replaceTerminal: replaceTerminal, state: state)
+        let service = ServerSSHService(client: ServerServiceClient(transport: transport))
+        let allowed = !replaceTerminal && ["lost", "disconnected", "failed"].contains(state)
+        do {
+          try await service.closeConnectionForRemoval(Self.resource)
+          #expect(allowed)
+        } catch {
+          #expect(!allowed)
+        }
+        #expect(await transport.methods == ["server.info", "ssh.connections.read"])
+      }
+    }
+  }
+
+  @Test
+  func removalRejectsAnotherInstallationBeforeReading() async throws {
+    let transport = SSHConnectionServiceStub(epoch: "replacement", serverID: "other", state: "lost")
+    let service = ServerSSHService(client: ServerServiceClient(transport: transport))
+    await #expect(throws: ServerServiceError.staleIdentity) {
+      try await service.closeConnectionForRemoval(Self.resource)
+    }
+    #expect(await transport.methods == ["server.info"])
+  }
+
   static let resource = ServerSSHConnectionResource(
     owner: ServerIdentity(serverID: "owner", epoch: "epoch"), connectionID: "connection",
     generation: "generation", terminalID: "terminal", profileID: "profile", profileRevision: 1)
@@ -65,11 +94,18 @@ struct ServerSSHConnectionServiceTests {
 
 private actor SSHConnectionServiceStub: ServerServiceTransport {
   let epoch: String
+  let serverID: String
+  let state: String
   let replaceTerminal: Bool
   let operationID: String?
   var methods: [String] = []
 
-  init(epoch: String, replaceTerminal: Bool = false, operationID: String? = nil) {
+  init(
+    epoch: String, replaceTerminal: Bool = false, operationID: String? = nil,
+    serverID: String = "owner", state: String = "connected"
+  ) {
+    self.serverID = serverID
+    self.state = state
     self.epoch = epoch
     self.replaceTerminal = replaceTerminal
     self.operationID = operationID
@@ -91,13 +127,13 @@ private actor SSHConnectionServiceStub: ServerServiceTransport {
           as? [String: Any])
       if replaceTerminal { resource["terminalID"] = "replacement" }
       if let operationID { resource["operationID"] = operationID }
-      result = ["resource": resource, "state": "connected", "closed": false]
+      result = ["resource": resource, "state": state, "closed": false]
     }
     return try JSONSerialization.data(withJSONObject: [
       "type": "service",
       "service": [
         "version": 1, "id": try #require(service["id"] as? String),
-        "identity": ["serverID": "owner", "epoch": epoch], "revision": 0, "result": result,
+        "identity": ["serverID": serverID, "epoch": epoch], "revision": 0, "result": result,
       ],
     ])
   }

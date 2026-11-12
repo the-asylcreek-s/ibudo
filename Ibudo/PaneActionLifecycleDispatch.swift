@@ -324,7 +324,7 @@ extension PaneActionHandlers {
       try await closeManagedSSH(managedPaneIDs)
       try Task.checkCancellation()
     } catch {
-      return ManagedSSHExplicitClose.failure(actionID: "pane.close")
+      return ManagedSSHExplicitClose.failure(actionID: "pane.close", error: error)
     }
     guard isContextCurrent(), selectedTabID == store.selectedTabID,
       ManagedSSHExplicitClose.layoutIsCurrent(tab, in: store)

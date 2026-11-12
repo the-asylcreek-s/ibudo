@@ -153,7 +153,7 @@ final class WorkspacePaneRuntimeCoordinator {
         try await terminalRuntimeBootstrap.closeManagedSSH(paneIDs: paneIDs)
         try Task.checkCancellation()
       } catch {
-        return unconfirmedManagedClose(plan, paneID: firstPaneID)
+        return unconfirmedManagedClose(plan, paneID: firstPaneID, error: error)
       }
       guard selectedWorkspaceID == workspaceStore.selectedWorkspaceID,
         deletionPlanIsCurrent(plan),
@@ -182,10 +182,12 @@ final class WorkspacePaneRuntimeCoordinator {
   }
 
   private func unconfirmedManagedClose(
-    _ plan: WorkspaceDeletionPlan, paneID: PaneContentID
+    _ plan: WorkspaceDeletionPlan, paneID: PaneContentID, error: Error? = nil
   ) -> WorkspaceDeletionRuntimeResult {
     workspaceStore.recordDeleteBlocked(
-      for: plan.workspaceID, diagnosticCode: "managed_ssh_close_unconfirmed")
+      for: plan.workspaceID,
+      diagnosticCode: (error as? ManagedSSHConnectionRuntime.CloseFailure)?.code
+        ?? "managed_ssh_close_unconfirmed")
     return .failed(TerminalRuntimeFailure(code: .terminalRuntimeUnavailable, paneContentID: paneID))
   }
 

@@ -79,6 +79,13 @@ func TestManagedResetUsesExactResourceAndAcknowledgesRepeatedClose(t *testing.T)
 		t.Fatal("reset left staged connect available for submit")
 	}
 
+	for _, epoch := range []string{"epoch", "previous"} {
+		pending.Epoch = epoch
+		pending.OperationID = "88888888-2222-3333-4444-555555555555"
+		if err := closeResetTerminals(socket, []string{key(pending)}); err != nil {
+			t.Fatalf("absent operation in %s: %v", epoch, err)
+		}
+	}
 }
 
 func TestManagedResetRejectsUnknownOrMalformedTaggedIntentBeforeDial(t *testing.T) {

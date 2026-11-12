@@ -79,6 +79,24 @@ extension ServerSSHService {
     return snapshot
   }
 
+  /// Closing a restored pane may reconcile a retired run of the same installation.
+  /// This does not authorize attachment or mutations against an old resource.
+  public func closeConnectionForRemoval(_ resource: ServerSSHConnectionResource) async throws {
+    let owner = try await identity()
+    guard owner.serverID == resource.owner.serverID else { throw ServerServiceError.staleIdentity }
+    if owner == resource.owner {
+      _ = try await closeConnection(resource)
+      return
+    }
+    let result = try await client.execute(
+      method: "ssh.connections.read", payload: SSHConnectionReference(resource),
+      identity: owner, returning: ServerSSHConnectionSnapshot.self)
+    let snapshot = try validateConnection(result.value, resource: resource)
+    guard snapshot.closed || [.lost, .disconnected, .failed].contains(snapshot.state) else {
+      throw ServerServiceError.staleIdentity
+    }
+  }
+
   public func filesRequest(
     _ payload: Data, resource: ServerSSHConnectionResource, sessionID: String
   ) async throws

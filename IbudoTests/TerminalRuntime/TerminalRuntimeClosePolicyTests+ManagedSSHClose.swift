@@ -97,6 +97,28 @@ extension TerminalRuntimeClosePolicyTests {
     XCTAssertEqual(adapter.destroyedPaneContentIDs, destroyedBefore)
   }
 
+  func testManagedSSHExitDuringExplicitCloseWaitsForAcknowledgement() async throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let runtime = try Self.runtime(adapter: adapter)
+    let surface = try Self.selectedSurface(runtime)
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)
+    let store = runtime.workspaceTabStore
+    let result = await PaneActionHandlers.dispatchCloseAcknowledged(
+      target: PaneActionTarget(tabID: "tab-1", paneID: "pane-1", paneIDWasRequested: true),
+      context: runtime.currentActionContext(focusedWindowID: "window-1"),
+      store: store, terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+      managedSSHPaneIDs: ["pane-1"],
+      closeManagedSSH: { _ in
+        XCTAssertTrue(store.updateSSHClosePending(true, for: "pane-1"))
+        adapter.emitProcessExit("pane-1", status: .exited(code: 0))
+        XCTAssertEqual(store.selectedTab?.paneContents.map(\.id), ["pane-1", "pane-2"])
+        await Task.yield()
+      }, surfaceForTab: { _ in surface })
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
+    XCTAssertEqual(store.selectedTab?.paneContents.map(\.id), ["pane-2"])
+  }
+
   func testManagedSSHBusyPaneCloseDoesNotContactOwnerBeforeConfirmation() async throws {
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)

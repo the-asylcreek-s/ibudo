@@ -682,7 +682,7 @@ extension WorkspaceTabActionHandlers {
       try await closeManagedSSH(managedPaneIDs)
       try Task.checkCancellation()
     } catch {
-      return ManagedSSHExplicitClose.failure(actionID: "workspace_tab.close")
+      return ManagedSSHExplicitClose.failure(actionID: "workspace_tab.close", error: error)
     }
     guard isContextCurrent(), selectedTabID == store.selectedTabID,
       ManagedSSHExplicitClose.layoutIsCurrent(tab, in: store)
@@ -779,13 +779,16 @@ enum ManagedSSHExplicitClose {
         == tab.paneContents.map { $0.sshTerminalContext?.launchIdentity }
   }
 
-  static func failure(actionID: ActionID) -> ActionDispatchResult {
-    .failed(
+  static func failure(actionID: ActionID, error: Error? = nil) -> ActionDispatchResult {
+    let cause = error as? ManagedSSHConnectionRuntime.CloseFailure
+    let message =
+      cause?.message ?? "The SSH owner has not acknowledged closing. The layout was kept."
+    return .failed(
       ActionDispatchFailure(
-        message: "The SSH owner has not acknowledged closing. The layout was kept.",
+        message: message,
         diagnostic: ActionDispatchDiagnostic(
           actionID: actionID, domain: .system, severity: .error, recovery: .retryable,
-          message: "The SSH owner has not acknowledged closing. The layout was kept.",
-          diagnosticCode: "managed_ssh_close_unconfirmed")))
+          message: message,
+          diagnosticCode: cause?.code ?? "managed_ssh_close_unconfirmed")))
   }
 }
