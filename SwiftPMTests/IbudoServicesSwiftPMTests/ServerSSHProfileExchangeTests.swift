@@ -6,6 +6,64 @@ import Testing
 @testable import IbudoServices
 
 struct ServerSSHProfileExchangeTests {
+  @Test(arguments: ["ssh.files.request", "ssh.profiles.create"])
+  func rejectedBusyBeginWaitsForCapacityWithoutReplayingSubmit(_ method: String) async throws {
+    let transport = ProfileExchangeStub(result: "accepted", busyBegins: 2)
+    let result = try await makeExchange(transport).execute(
+      method: method, payload: ExchangeValue(value: "request"), returning: ExchangeValue.self)
+    #expect(result.value.value == "accepted")
+    #expect(await transport.requestCounts["ssh.exchange.begin"] == 3)
+    #expect(await transport.requestCounts["ssh.exchange.submit"] == 1)
+    #expect(await transport.activeReceiptCount == 0)
+  }
+
+  @Test
+  func persistentBusyBeginStopsWithoutSubmitting() async throws {
+    let transport = ProfileExchangeStub(result: "", busyBegins: 10_000)
+    do {
+      _ = try await makeExchange(transport).submit(
+        method: "ssh.profiles.create", payload: ExchangeValue(value: "request"))
+      Issue.record("Expected busy error")
+    } catch let ServerServiceError.remote(code, _) {
+      #expect(code == "busy")
+    }
+    let attempts = await transport.requestCounts["ssh.exchange.begin", default: 0]
+    #expect(attempts > 1 && attempts <= 41)
+    #expect(await transport.requestCounts["ssh.exchange.submit"] == nil)
+    #expect(await transport.activeReceiptCount == 0)
+  }
+
+  @Test
+  func cancelledCapacityWaitDoesNotAllocateOrSubmit() async throws {
+    let transport = ProfileExchangeStub(result: "", busyBegins: 10_000)
+    let exchange = makeExchange(transport)
+    let task = Task {
+      try await exchange.submit(
+        method: "ssh.profiles.create", payload: ExchangeValue(value: "request"))
+    }
+    await transport.waitForBegin()
+    task.cancel()
+    do {
+      _ = try await task.value
+      Issue.record("Expected cancellation")
+    } catch is CancellationError {}
+    #expect(await transport.requestCounts["ssh.exchange.begin"] == 1)
+    #expect(await transport.requestCounts["ssh.exchange.submit"] == nil)
+    #expect(await transport.activeReceiptCount == 0)
+  }
+
+  @Test
+  func uncertainBeginIsNeverRetried() async throws {
+    let transport = ProfileExchangeStub(result: "", failBegin: true)
+    do {
+      _ = try await makeExchange(transport).submit(
+        method: "ssh.profiles.create", payload: ExchangeValue(value: "request"))
+      Issue.record("Expected disconnected error")
+    } catch ServerServiceError.disconnected {}
+    #expect(await transport.requestCounts["ssh.exchange.begin"] == 1)
+    #expect(await transport.requestCounts["ssh.exchange.submit"] == nil)
+  }
+
   @Test
   func largePayloadAndResultUseBoundedPagesAndResolveLostSubmit() async throws {
     let value = String(repeating: "λ", count: 1_100_000)
@@ -195,6 +253,8 @@ private actor ProfileExchangeStub: ServerServiceTransport {
   private let pauseAppend: Bool
   private let pauseBegin: Bool
   private let runningOnSubmit: Bool
+  private var busyBegins: Int
+  private let failBegin: Bool
   private var beginAccepted = false
   private var beginReply: CheckedContinuation<Void, Never>?
   private var beginWaiters: [CheckedContinuation<Void, Never>] = []
@@ -214,7 +274,8 @@ private actor ProfileExchangeStub: ServerServiceTransport {
 
   init(
     result: String, terminalError: Bool = false, failPage: Bool = false, pauseAppend: Bool = false,
-    pauseBegin: Bool = false, runningOnSubmit: Bool = false
+    pauseBegin: Bool = false, runningOnSubmit: Bool = false,
+    busyBegins: Int = 0, failBegin: Bool = false
   ) {
     self.result = result
     self.terminalError = terminalError
@@ -222,6 +283,8 @@ private actor ProfileExchangeStub: ServerServiceTransport {
     self.pauseAppend = pauseAppend
     self.pauseBegin = pauseBegin
     self.runningOnSubmit = runningOnSubmit
+    self.busyBegins = busyBegins
+    self.failBegin = failBegin
   }
 
   func allowPages() { failPage = false }
@@ -266,6 +329,14 @@ private actor ProfileExchangeStub: ServerServiceTransport {
     var reply: [String: Any]
     switch method {
     case "ssh.exchange.begin":
+      if failBegin { throw ServerServiceError.disconnected }
+      if busyBegins > 0 {
+        busyBegins -= 1
+        beginAccepted = true
+        for waiter in beginWaiters { waiter.resume() }
+        beginWaiters.removeAll()
+        throw ServerServiceError.remote(code: "busy", message: "Exchange slots are full")
+      }
       guard activeReceiptCount < 8 else {
         throw ServerServiceError.remote(code: "busy", message: "Exchange slots are full")
       }

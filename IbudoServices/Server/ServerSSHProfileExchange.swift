@@ -107,13 +107,7 @@ struct SSHProfileExchange: Sendable {
     let data = try JSONEncoder().encode(payload)
     guard data.count <= Self.requestLimit else { throw ServerServiceError.tooLarge }
     let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    // Keep an accepted begin ID when cancellation arrives with its reply, so
-    // staging cleanup can still release the server slot.
-    let receipt = try await Task.detached {
-      let receipt: Receipt = try await call(
-        "begin", Begin(method: method, size: data.count, digest: digest))
-      return receipt
-    }.value
+    let receipt = try await begin(Begin(method: method, size: data.count, digest: digest))
     guard UUID(uuidString: receipt.id) != nil, receipt.state == "staging", receipt.received == 0
     else { throw ServerServiceError.invalidResponse }
     do {
@@ -158,6 +152,27 @@ struct SSHProfileExchange: Sendable {
         await release(receipt.id)
       }
       throw error
+    }
+  }
+
+  private func begin(_ request: Begin) async throws -> Receipt {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    while true {
+      try Task.checkCancellation()
+      do {
+        // Keep an accepted ID when cancellation arrives with its reply, so the
+        // caller can release staging. Only an explicit busy rejection is retried.
+        return try await Task.detached {
+          let receipt: Receipt = try await call("begin", request)
+          return receipt
+        }.value
+      } catch let ServerServiceError.remote(code, message) where code == "busy" {
+        try Task.checkCancellation()
+        guard ContinuousClock.now < deadline else {
+          throw ServerServiceError.remote(code: code, message: message)
+        }
+        try await Task.sleep(for: .milliseconds(50))
+      }
     }
   }
 
