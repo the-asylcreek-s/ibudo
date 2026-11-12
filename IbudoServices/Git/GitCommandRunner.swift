@@ -130,6 +130,8 @@ public struct GitCommandResult: Sendable, Equatable {
 
 public protocol GitCommandRunning: Sendable {
   var boundRepositoryID: GitRepositoryID? { get }
+  var usesServerRepositoryPaths: Bool { get }
+  func repositoryID(forRoot root: String) -> GitRepositoryID
   func run(_ request: GitCommandRequest) async -> GitCommandResult
   func run(
     _ request: GitCommandRequest, onStart: @escaping @Sendable () -> Void
@@ -138,9 +140,14 @@ public protocol GitCommandRunning: Sendable {
 
 extension GitCommandRunning {
   public var boundRepositoryID: GitRepositoryID? { nil }
+  public var usesServerRepositoryPaths: Bool { false }
 
   public func repositoryID(forRoot root: String) -> GitRepositoryID {
-    GitRepositoryID(root: root, endpoint: boundRepositoryID?.endpoint ?? .local)
+    if let boundRepositoryID, GitRepositoryPath.lexicalRoot(root) == boundRepositoryID.root {
+      return boundRepositoryID
+    }
+    if usesServerRepositoryPaths { return GitRepositoryID(serverCanonicalRoot: root) }
+    return GitRepositoryID(root: root, endpoint: boundRepositoryID?.endpoint ?? .local)
   }
 
   public func run(

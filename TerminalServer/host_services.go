@@ -43,6 +43,7 @@ type hostInfo struct {
 
 type hostServices struct {
 	identity hostIdentity
+	git      *hostGit
 	mu       sync.Mutex
 	revision uint64
 	changed  chan struct{}
@@ -53,7 +54,7 @@ func newHostServices(dir, epoch string) (*hostServices, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &hostServices{identity: hostIdentity{id, epoch}, changed: make(chan struct{})}, nil
+	return &hostServices{identity: hostIdentity{id, epoch}, changed: make(chan struct{}), git: newHostGit()}, nil
 }
 
 func (h *hostServices) currentRevision() uint64 {
@@ -99,7 +100,13 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 	case "server.info":
 		hostname, _ := os.Hostname()
 		home, _ := os.UserHomeDir()
-		result = hostInfo{hostname, home, runtime.GOOS, []string{"server.info", "changes.wait", "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch", "ports.scan"}}
+		result = hostInfo{hostname, home, runtime.GOOS, []string{"server.info", "changes.wait", "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch", "ports.scan", "git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch"}}
+	case "git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch":
+		var code string
+		result, code = h.git.execute(ctx, req.Method, req.Payload)
+		if code != "" {
+			return fail(code, "Git service: "+code)
+		}
 	case "ports.scan":
 		result = scanHostPorts(ctx)
 	case "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch":

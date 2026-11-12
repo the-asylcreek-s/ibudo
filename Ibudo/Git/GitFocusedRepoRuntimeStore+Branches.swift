@@ -614,9 +614,13 @@ extension GitFocusedRepoRuntimeStore {
     }
   }
 
-  private func rejectedBranchTarget(_ request: ActionRequest, context: ActionContextSnapshot) -> GitBranchWorkflowTarget? {
-    guard case .string(let root) = request.payload["repository_id"], let repositoryID = context.repo?.repositoryID,
-      GitRepositoryID(root: root, endpoint: repositoryID.endpoint) == repositoryID else { return nil }
+  private func rejectedBranchTarget(_ request: ActionRequest, context: ActionContextSnapshot)
+    -> GitBranchWorkflowTarget?
+  {
+    guard case .string(let root) = request.payload["repository_id"],
+      let repositoryID = context.repo?.repositoryID,
+      GitRepositoryPath.lexicalRoot(root) == repositoryID.root
+    else { return nil }
     switch request.id.rawValue {
     case GitBranchActionID.createBranch.rawValue:
       guard case .string(let name) = request.payload["name"] else { return nil }

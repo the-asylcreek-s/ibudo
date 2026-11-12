@@ -1,0 +1,175 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"ibudo-remote/gitrepository"
+	"os"
+	"time"
+)
+
+type hostGitJob struct {
+	done                 chan struct{}
+	acknowledged         bool
+	sizes                [3]int
+	owner                string
+	request              gitrepository.Request
+	fingerprint          []byte
+	lease                *hostGitLease
+	state                string
+	didStart             bool
+	result               *gitrepository.Result
+	stdout, stderr, data []byte
+	reserved             int
+	cancel               context.CancelFunc
+	completed            time.Time
+}
+type hostGitStatus struct {
+	State       string                `json:"state"`
+	DidStart    bool                  `json:"didStart"`
+	Result      *gitrepository.Result `json:"result,omitempty"`
+	StdoutBytes int                   `json:"stdoutBytes"`
+	StderrBytes int                   `json:"stderrBytes"`
+	DataBytes   int                   `json:"dataBytes"`
+}
+
+func (job *hostGitJob) snapshot() hostGitStatus {
+	return hostGitStatus{job.state, job.didStart, job.result, job.sizes[0], job.sizes[1], job.sizes[2]}
+}
+func (g *hostGit) startLocked(r hostGitRequest) (any, string) {
+	request := r.Request
+	if r.ID == "" || len(r.ID) > 128 || request.InputBytes < 0 || request.InputBytes > gitrepository.MaximumInputBytes || request.StdoutLimit > 64*1024*1024 || request.StderrLimit > 64*1024*1024 || request.ResponseLimit > 64*1024*1024 || request.ResponseLimit < 0 {
+		return nil, "invalid_request"
+	}
+	if request.Method != "git.discover" && !g.service.ValidateBinding(request.Repository, request.Root) {
+		return nil, "invalid_repository"
+	}
+	fingerprint, _ := json.Marshal(struct {
+		Request gitrepository.Request
+		Lease   string
+	}{request, r.Lease})
+	if existing := g.jobs[r.ID]; existing != nil {
+		if existing.owner != r.Owner || !bytes.Equal(existing.fingerprint, fingerprint) {
+			return nil, "operation_exists"
+		}
+		return existing.snapshot(), ""
+	}
+	var lease *hostGitLease
+	if r.Lease != "" || gitRequiresLease(request) {
+		lease = g.leases[request.Root]
+		if lease == nil || lease.revoked || lease.owner != r.Owner || lease.token != r.Lease {
+			return nil, "lease_lost"
+		}
+	}
+	input := g.inputs[r.ID]
+	if request.InputBytes > 0 {
+		if input == nil || input.owner != r.Owner || input.repository != request.Repository || input.root != request.Root || int64(len(input.data)) != request.InputBytes {
+			return nil, "incomplete_input"
+		}
+	} else if input != nil {
+		return nil, "incomplete_input"
+	}
+	dataLimit := gitrepository.ChunkBytes
+	if request.Method == "git.conflictRead" || request.Method == "git.replace" || request.Method == "git.conflictStage" {
+		dataLimit = 64 * 1024 * 1024
+	}
+	reserve := int(request.StdoutLimit+request.StderrLimit) + int(request.ResponseLimit) + dataLimit
+	unacknowledged := 0
+	for _, existing := range g.jobs {
+		if !existing.acknowledged {
+			unacknowledged++
+		}
+	}
+	if len(g.jobs) >= 4096 || unacknowledged >= 128 || g.bytesLocked()+reserve > gitAggregateBytes {
+		return nil, "busy"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+	job := &hostGitJob{done: make(chan struct{}), owner: r.Owner, request: request, fingerprint: fingerprint, lease: lease, state: "queued", reserved: reserve + int(request.InputBytes), cancel: cancel}
+	g.jobs[r.ID] = job
+	delete(g.inputs, r.ID)
+	if lease != nil {
+		lease.active++
+		g.touchLeaseLocked(request.Root, lease)
+	}
+	go g.run(ctx, job, input, dataLimit)
+	return job.snapshot(), ""
+}
+func (g *hostGit) run(ctx context.Context, job *hostGitJob, input *hostGitInput, dataLimit int) {
+	defer job.cancel()
+	var file *os.File
+	var result gitrepository.Result
+	if input != nil {
+		var err error
+		file, err = os.CreateTemp("", "ibudo-git-input-*")
+		if err == nil {
+			err = os.Remove(file.Name())
+		}
+		if err == nil {
+			_, err = file.Write(input.data)
+		}
+		if err == nil {
+			_, err = file.Seek(0, 0)
+		}
+		if err != nil {
+			if file != nil {
+				file.Close()
+			}
+			g.complete(job, gitrepository.Result{ExitCode: 1, Code: "input_failed"}, dataLimit)
+			return
+		}
+		defer file.Close()
+	}
+	if ctx.Err() != nil {
+		result = gitrepository.Result{ExitCode: 1, Cancelled: true}
+	} else {
+		result = g.service.Execute(ctx, job.request, file, func(event gitrepository.Event) error {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			switch event.Kind {
+			case "started":
+				job.didStart = true
+				job.state = "running"
+			case "stdout", "body":
+				limit := int(job.request.StdoutLimit)
+				if job.request.ResponseLimit > 0 {
+					limit = int(job.request.ResponseLimit)
+				}
+				if len(job.stdout)+len(event.Data) > limit {
+					return errors.New("too_large")
+				}
+				job.stdout = append(job.stdout, event.Data...)
+			case "stderr":
+				if len(job.stderr)+len(event.Data) > int(job.request.StderrLimit) {
+					return errors.New("too_large")
+				}
+				job.stderr = append(job.stderr, event.Data...)
+			}
+			return nil
+		})
+	}
+	g.complete(job, result, dataLimit)
+}
+func (g *hostGit) complete(job *hostGitJob, result gitrepository.Result, dataLimit int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(result.Data) > dataLimit {
+		result = gitrepository.Result{ExitCode: 1, Code: "too_large", DidStart: result.DidStart}
+	}
+	job.data = result.Data
+	result.Data = nil
+	job.result = &result
+	job.didStart = job.didStart || result.DidStart
+	job.state = "completed"
+	close(job.done)
+	job.completed = time.Now()
+	job.sizes = [3]int{len(job.stdout), len(job.stderr), len(job.data)}
+	job.reserved = len(job.stdout) + len(job.stderr) + len(job.data)
+	if job.lease != nil {
+		job.lease.active--
+		if job.lease.revoked && job.lease.active == 0 && g.leases[job.request.Root] == job.lease {
+			delete(g.leases, job.request.Root)
+		}
+	}
+}

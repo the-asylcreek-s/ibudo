@@ -188,3 +188,31 @@ func captureEnvironment(ctx context.Context, root, shell, home string, baseline 
 	}
 	return result, nil
 }
+
+// LaunchdBaseline excludes inherited repository credentials and refreshes the
+// login session inputs before the repository shell is evaluated.
+func LaunchdBaseline(ctx context.Context) (map[string]string, error) {
+	if runtime.GOOS != "darwin" {
+		return nil, errors.New("unsupported_host")
+	}
+	account, err := user.Current()
+	if err != nil {
+		return nil, err
+	}
+	baseline := map[string]string{"HOME": account.HomeDir, "USER": account.Username, "LOGNAME": account.Username, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TERM": "dumb"}
+	result := map[string]string{}
+	for _, key := range sessionKeys {
+		data, err := privateProcess(ctx, "/bin/launchctl", []string{"getenv", key}, baseline, account.HomeDir, false, 128*1024)
+		if err != nil {
+			return nil, err
+		}
+		value := strings.TrimSuffix(string(data), "\n")
+		if strings.ContainsRune(value, 0) {
+			return nil, errors.New("invalid_environment")
+		}
+		if value != "" {
+			result[key] = value
+		}
+	}
+	return result, nil
+}

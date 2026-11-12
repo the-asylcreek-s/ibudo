@@ -65,8 +65,17 @@ public struct GitHubService: Sendable {
     guard currentDirectory.hasPrefix("/"), currentDirectory != "/" else {
       throw GitHubServiceError.repositoryUnresolved
     }
-    let repository = GitRepositoryID(
-      root: currentDirectory, endpoint: GitHubEnvironmentScope.current?.repositoryID.endpoint ?? .local)
+    let repository: GitRepositoryID
+    if let scope = GitHubEnvironmentScope.current, scope.remoteBackend != nil {
+      guard GitRepositoryPath.lexicalRoot(currentDirectory) == scope.repositoryID.root else {
+        throw GitHubServiceError.repositoryUnresolved
+      }
+      repository = scope.repositoryID
+    } else {
+      repository = GitRepositoryID(
+        root: currentDirectory,
+        endpoint: GitHubEnvironmentScope.current?.repositoryID.endpoint ?? .local)
+    }
     guard repository.root != "/" else { throw GitHubServiceError.repositoryUnresolved }
     return try await GitHubEnvironmentScope.withRepository(repository) {
       let candidate = try await GitHubRepositoryDiscovery(

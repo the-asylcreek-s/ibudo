@@ -53,6 +53,16 @@ public struct GitRepositoryResolution: Sendable, Equatable {
     )
   }
 
+  public static func resolved(
+    repositoryID: GitRepositoryID, originalPath: String? = nil,
+    pathKind: GitRepositoryResolvedPathKind? = nil
+  ) -> GitRepositoryResolution {
+    GitRepositoryResolution(
+      repositoryID: repositoryID, repoRoot: repositoryID.root,
+      originalPath: originalPath, pathKind: pathKind,
+      availability: GitRepositoryAvailability(state: .available), error: nil)
+  }
+
   public static func unavailable(
     error: GitContractError,
     originalPath: String? = nil,
@@ -112,7 +122,8 @@ public final class GitRepositoryResolver: @unchecked Sendable {
       )
     }
 
-    let preliminaryPathKind: GitRepositoryResolvedPathKind = isDirectory.boolValue ? .directory : .file
+    let preliminaryPathKind: GitRepositoryResolvedPathKind =
+      isDirectory.boolValue ? .directory : .file
     let candidateDirectory = candidateDirectory(for: inputURL, isDirectory: isDirectory.boolValue)
     let result = await commandRunner.run(
       GitCommandRequest(

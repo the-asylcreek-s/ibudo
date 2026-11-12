@@ -8,9 +8,10 @@ struct GitHubRemoteURLResolver: Sendable {
   func resolve(_ remoteURL: String, root: String) async throws -> GitHubRepositoryID {
     let candidate = try GitHubPublishedHeadResolver.repositoryID(remoteURL)
     guard requiresTranslation(remoteURL, candidate: candidate) else { return candidate }
-    if let scope = GitHubEnvironmentScope.current, scope.repositoryID.endpoint != .local {
+    if let scope = GitHubEnvironmentScope.current, scope.remoteBackend != nil {
       let inspection = try await scope.inspect(host: candidate.host, remoteURL: remoteURL)
-      return try GitHubRepositoryID(host: inspection.hostname!, nameWithOwner: candidate.nameWithOwner)
+      return try GitHubRepositoryID(
+        host: inspection.hostname!, nameWithOwner: candidate.nameWithOwner)
     }
     let resolver = RepositoryEnvironmentResolver()
     let environment: [String: String]
@@ -33,9 +34,10 @@ struct GitHubRemoteURLResolver: Sendable {
   {
     let candidate = try GitHubPublishedHeadResolver.repositoryID(remoteURL)
     guard requiresTranslation(remoteURL, candidate: candidate) else { return candidate }
-    if let scope = GitHubEnvironmentScope.current, scope.repositoryID.endpoint != .local {
+    if let scope = GitHubEnvironmentScope.current, scope.remoteBackend != nil {
       let inspection = try await scope.inspect(host: candidate.host, remoteURL: remoteURL)
-      return try GitHubRepositoryID(host: inspection.hostname!, nameWithOwner: candidate.nameWithOwner)
+      return try GitHubRepositoryID(
+        host: inspection.hostname!, nameWithOwner: candidate.nameWithOwner)
     }
     let directories = (environment["PATH"] ?? "/usr/bin:/bin").split(
       separator: ":", omittingEmptySubsequences: false)

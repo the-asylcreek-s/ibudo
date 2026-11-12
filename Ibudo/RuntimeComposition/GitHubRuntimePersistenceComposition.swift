@@ -126,7 +126,16 @@ enum GitHubRuntimePersistenceComposition {
     }
     let runCleanup: GitHubPullRequestMutationService.RunCleanup
     if let cleanupService {
-      runCleanup = { record in await cleanupService.run(record) }
+      runCleanup = { record in
+        guard
+          let repositoryID = record.workingRepositoryID ?? record.cleanupBindings?.localRepositoryID
+        else { return await cleanupService.run(record) }
+        return await GitHubEnvironmentScope.withRepository(
+          repositoryID, backend: await backendProvider(repositoryID)
+        ) {
+          await cleanupService.run(record)
+        }
+      }
     } else {
       runCleanup = { record in
         let progress =
@@ -158,9 +167,12 @@ enum GitHubRuntimePersistenceComposition {
       repositoryStore: repositoryStore, operationCoordinator: operationCoordinator,
       restoration: restoration,
       reconcileUnresolved: { record in
-        guard let repositoryID = record.workingRepositoryID ?? record.cleanupBindings?.localRepositoryID
+        guard
+          let repositoryID = record.workingRepositoryID ?? record.cleanupBindings?.localRepositoryID
         else { return nil }
-        return await GitHubEnvironmentScope.withRepository(repositoryID, backend: await backendProvider(repositoryID)) {
+        return await GitHubEnvironmentScope.withRepository(
+          repositoryID, backend: await backendProvider(repositoryID)
+        ) {
           await reconciliationService.reconcile(record)
         }
       },

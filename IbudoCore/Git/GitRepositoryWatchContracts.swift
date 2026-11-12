@@ -178,7 +178,9 @@ public struct GitSidebarRefreshReceipt: Sendable, Equatable, Hashable {
     repoRoot: String
   ) throws {
     guard repoRoot.hasPrefix("/"), !repoRoot.contains("\0"),
-      GitRepositoryPath.normalizedRoot(repoRoot, endpoint: repositoryID.endpoint) == repositoryID.root
+      GitRepositoryPath.lexicalRoot(repoRoot) == repositoryID.root
+        || GitRepositoryPath.normalizedRoot(repoRoot, endpoint: repositoryID.endpoint)
+          == repositoryID.root
     else {
       throw GitRepositoryWatchContractError.repositoryMismatch
     }

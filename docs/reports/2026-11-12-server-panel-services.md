@@ -57,3 +57,41 @@ Files first compile and Go race tests passed per worker, including contained sym
 - Scope limits: this verifies the macOS local server bridge; cross-device connection setup remains IBD-5. Managed SSH server-owned lifetime is still IBD-11. Linux implementation remains deferred.
 
 Next: IBD-10 Git, then IBD-11 managed SSH, IBD-13 Snippets and IBD-14 Activity. Parent IBD-4 remains in progress.
+
+## IBD-10 implementation design checkpoint
+
+Sol inspected owning code and approved reusing the Go helper through a narrow exported gitrepository facade. GitOperationQueue will retain Swift workflow policy while a server-owned repository lease spans its complete closure. Commands receive accepted in-memory IDs/status; lost responses query status, never blindly execute again. Chunked transfer preserves Git bounds without expanding all service envelopes. Server binds repositories and receipts to installation/epoch. Host GitHub environment must use a fresh macOS session baseline per workflow, not the long-lived process inherited environment.
+
+Worker /root/git_implementation owns Git/GitHub/server/client/test code. Go phase then Swift integration; root owns GUI acceptance and final review. IBD-10 is in progress, not verified. Root created disposable fixture `.build/server-panel-acceptance/git` with one committed tracked file, a modified line and an untracked file, using repository-local test author config only. No Git implementation completion claim yet.
+
+IBD-9/12 commit: a66759dc. Memory verified UUID 8e96b3d5-5f70-4580-9e2d-ab6d04e6ac72; Kaneo IBD-9 and IBD-12 marked done and read back. Disposable Python listener PID86981 was verified by its exact command and stopped after acceptance; its fixture script remains available for reruns.
+
+## IBD-10 native checkpoint, still in progress
+
+- Fresh Git build passed initial headless discovery/status/diff/stage/unstage, recorded in `.build/server-panel-acceptance/git-headless.json`. Native stage/unstage, branch creation and stash creation passed.
+- Native apply-stash preflight failed with `lease_lost`, reported as unknown outcome; direct fixture inspection confirmed no tracked worktree change. Worker reproduced the classifier rejecting `hash-object --no-filters -- <paths>` without a mutation lease. Narrow read-only allowance implemented with regression proving `hash-object -w` still requires the lease. Full Go race passed 8.909s; fresh Sol review APPROVE. Native retest awaits rebuilt Debug server.
+- User supplied `/Users/asyl/Documents/test-prs` with ignored `.env.auth` for PR workflow checks. No credential contents displayed. Actual IbudoDebug refresh showed four open PRs. Native PR #12 Checkout completed, branch became `p3`, and direct Git status confirmed clean worktree tracking `origin/p3`. No GitHub PR was created, closed or merged.
+- User requires formatting all touched code, especially Go. Worker reports 81 Swift files formatter-idempotent and 23 Go files gofmt-clean; manifest `.build/server-panel-formatted-files.txt`. Formatting exposed file-length limits, addressed by cohesive test/model splits; focused Xcode revalidation remains running.
+- Git remains in progress. Stash retry, conflict acceptance, managed SSH Git acceptance and final build/verification remain before completion.
+
+### IBD-10 follow-up acceptance
+
+- Fresh final Debug build passed. Debug GUI quit and only Debug server explicitly restarted with bundled helper. Native Apply Stash now succeeds; tracked.txt changed exactly to Changed second line and the stash remains.
+- Native conflict Use both failed with unsupported file metadata. Worker reproduces against disposable copy via live server; root fixture remains UU. Metadata-rejection branch investigation pending, no cause yet confirmed.
+- User-authorized test-prs copied to previously absent /Users/asyl/Documents/test-prs on mini, including ignored auth file with mode600. Native managed mini reached Ready; remote repository/history, disposable file diff/stage/unstage passed, with direct remote index verification. Test session closed normally. Remote PR actions remain disabled with remote-unavailable message despite active Git. Investigation pending. Local test-prs restored to main with clean worktree after PR12 checkout check.
+
+### Confirmed Git acceptance fixes
+
+Conflict metadata rejection traced to system-added com.apple.macl, matching an allowance already present in Swift. Narrow Go policy parity preserves rejection of missing/changed/unexpected attrs and added ACL. Full helper race suite passed; server race passed8.696s; all bundled helper artifacts synced/fresh. Fresh Debug native Use both, Stage resolved and Commit PASSED. Index contains Main line then Side line, no unmerged entries; fixture commit942ddb4 and clean worktree.
+
+Remote PR readiness failure confirmed via file probes and runtime falsification: transport bind/capability/channel/currentness all pass, but GitHub capture awaited full coalescer drain. SSH acquisitions6.5–7.1s versus polling~5.08s leave queue permanently nonempty. Switching Git panel to Files and waiting18s produced readiness schedule/provider/available; returning to Git enabled Refresh PR. Worker adding blocked-refresh regression and moving context capture after resolution but before refresh drain. Temporary probes in three Swift files must be removed before completion.
+
+Current verification: final conflict policy Sol APPROVE, helper race10.666s/server race8.696s. Current bundled server with GUI absent passed fresh discovery/status/diff/stage/unstage and restored index. just terminal-server-lint passed; go vet of affected helper remotegit/remotegithub/gitrepository passed. Full remote-helper-lint fails unchanged internal/remotetool/actions.go:106 unreachable return, confirmed present in HEAD; left out of scope.
+
+Readiness final approach uses store didUpdateResolvedContext at completed retarget and accepted coordinated snapshot publication, weak runtime capture. Sol APPROVE. Extended regression confirms readiness before first blocked acquisition completes and branch/HEAD update after its publication while second acquisition remains blocked. Broader component fixtures adjusted to explicit local resolver/bundle and correct test synchronization; final rerun pending. No timer/coalescer behavior changes.
+
+### Remaining remote PR acceptance boundary
+
+Clean readiness build: fresh native mini session enables PR Refresh directly, no Files-switch workaround. Request still fails. Complete probes prove optional remote.<name>.gh-resolved absence accepted, valid UTF8/empty output, preferred origin selected, then HTTP status0/failure timeout/outcome uncertain.
+
+Direct mini repository-scoped gh REST and equivalent GraphQL metadata query both succeed after direnv fixture approval. Worker drove exact deployed ibudo-remote independently of GUI: handshake/discovery pass, github.begin~0.75s, fresh GraphQL and REST each time out~15.38s without response. Thus this remaining failure is helper process network path, not GUI queue or environment startup. Little Snitch is running on mini; system proxy unset. No firewall cause yet proven. Read-only traffic export requires administrator and sudo-n unavailable. User async question about pending/blocked ibudo-remote -> api.github.com connection sent; no network rules changed. Worker checking DNS, then removing temporary probes. Git completion remains pending native remote PR read/checkout acceptance.

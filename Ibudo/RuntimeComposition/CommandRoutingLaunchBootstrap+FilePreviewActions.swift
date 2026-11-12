@@ -35,7 +35,8 @@ extension CommandRoutingLaunchBootstrap {
     )
     let externalActions = FilePreviewExternalActions(
       modelLookup: builderInputs.runtimeStore.model(for:),
-      serverFiles: inputs.inputs.files.localPreviewLoader == nil ? inputs.inputs.files.services.server : nil,
+      serverFiles: inputs.inputs.files.localPreviewLoader == nil
+        ? inputs.inputs.files.services.server : nil,
       copyToPasteboard: inputs.inputs.presentation.pasteboardCopyResult
     )
     let runtimeStore = builderInputs.runtimeStore
@@ -107,10 +108,11 @@ extension CommandRoutingLaunchBootstrap {
         builderInputs.resolvedWorkspaceStore().workspaces
           .flatMap { $0.tabStore.tabs }.flatMap { $0.paneContents }
           .compactMap { $0.filePreviewContext?.location.remote })
-      let commentLocations = Set(builderInputs.resolvedWorkspaceStore().workspaces
-        .flatMap { $0.tabStore.tabs }.flatMap {
-          $0.composerState.composerDraft.sourceComments.compactMap { $0.location.remote }
-        })
+      let commentLocations = Set(
+        builderInputs.resolvedWorkspaceStore().workspaces
+          .flatMap { $0.tabStore.tabs }.flatMap {
+            $0.composerState.composerDraft.sourceComments.compactMap { $0.location.remote }
+          })
       remoteRuntime.retainLocations(liveLocations.union(commentLocations))
       do {
         try remoteRuntime.capture(location, target: target)

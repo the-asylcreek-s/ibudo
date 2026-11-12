@@ -5,11 +5,19 @@ public struct ServerFilesWatchSource: LocalFileWatchSource {
   public let service: ServerFilesService
   public init(service: ServerFilesService) { self.service = service }
 
-  public func stream(for scope: LocalFileWatchScope) async -> AsyncStream<LocalFileWatchSourceItem> {
+  public func stream(for scope: LocalFileWatchScope) async -> AsyncStream<LocalFileWatchSourceItem>
+  {
     AsyncStream { continuation in
       let task = Task {
-        struct Request: Encodable, Sendable { let root: String; let path: String?; let after: UInt64 }
-        struct Change: Decodable, Sendable { let after: UInt64; let changed: Bool }
+        struct Request: Encodable, Sendable {
+          let root: String
+          let path: String?
+          let after: UInt64
+        }
+        struct Change: Decodable, Sendable {
+          let after: UInt64
+          let changed: Bool
+        }
         var after: UInt64 = 0
         var previousOwner: ServerIdentity?
         while !Task.isCancelled {
@@ -17,12 +25,16 @@ public struct ServerFilesWatchSource: LocalFileWatchSource {
             let owner = try await service.identity()
             if previousOwner != owner { after = 0 }
             previousOwner = owner
-            let change = try await service.client.execute(method: "files.watch",
-              payload: Request(root: scope.watchRootPath, path: {
-                if case .previewPane(let preview) = scope { return preview.watchedFilePath }
-                return nil
-              }(), after: after), identity: owner,
-              timeout: 30, returning: Change.self).value
+            let change = try await service.client.execute(
+              method: "files.watch",
+              payload: Request(
+                root: scope.watchRootPath,
+                path: {
+                  if case .previewPane(let preview) = scope { return preview.watchedFilePath }
+                  return nil
+                }(), after: after), identity: owner,
+              timeout: 30, returning: Change.self
+            ).value
             if after == 0 || change.changed {
               let path: String
               switch scope {
@@ -34,8 +46,12 @@ public struct ServerFilesWatchSource: LocalFileWatchSource {
             after = change.after
           } catch {
             guard !Task.isCancelled else { break }
-            continuation.yield(.failure(LocalFileWatchFailure(scope: scope, reason: .unavailable,
-              diagnosticCode: "file_watch.server_unavailable", message: "Files server is unavailable.")))
+            continuation.yield(
+              .failure(
+                LocalFileWatchFailure(
+                  scope: scope, reason: .unavailable,
+                  diagnosticCode: "file_watch.server_unavailable",
+                  message: "Files server is unavailable.")))
             // Keep the subscription alive across an explicit server replacement.
             after = 0
             try? await Task.sleep(for: .seconds(2))

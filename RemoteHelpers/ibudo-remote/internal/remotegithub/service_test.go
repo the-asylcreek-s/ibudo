@@ -374,3 +374,27 @@ func TestUnknownEnterpriseInspectionUsesStoredLogin(t *testing.T) {
 		t.Fatal(result)
 	}
 }
+
+func TestWorkflowBaselineProviderRefreshesWithoutInheritedSecrets(t *testing.T) {
+	service, request := fixture(t)
+	t.Setenv("GH_TOKEN", "inherited-must-not-leak")
+	calls := 0
+	service.baselineProvider = func(context.Context) (map[string]string, error) {
+		calls++
+		return map[string]string{"PATH": "/usr/bin:/bin", "GH_TOKEN": strings.Repeat("x", calls)}, nil
+	}
+	service.resolve = func(_ context.Context, _ string, baseline map[string]string) (map[string]string, error) {
+		if baseline["GH_TOKEN"] != strings.Repeat("x", calls) {
+			t.Fatal("stale or inherited baseline")
+		}
+		return copyEnvironment(baseline), nil
+	}
+	first := execute(service, request)
+	second := execute(service, request)
+	if first.Context == "" || second.Context == "" || calls != 2 {
+		t.Fatal("provider not refreshed")
+	}
+	if service.contexts[first.Context].environment["GH_TOKEN"] != "x" || service.contexts[second.Context].environment["GH_TOKEN"] != "xx" {
+		t.Fatal("workflow environment changed")
+	}
+}

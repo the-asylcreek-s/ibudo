@@ -191,7 +191,7 @@ func validArguments(arguments []string) bool {
 		if strings.ContainsRune(argument, 0) || len(argument) > 65536 {
 			return false
 		}
-		for _, prefix := range []string{"--exec", "--upload-pack", "--receive-pack", "--ext-diff", "--output=", "--git-dir", "--work-tree", "--config-env", "--exec-path"} {
+		for _, prefix := range []string{"--exec", "--upload-pack", "--receive-pack", "--ext-diff", "--output", "--git-dir", "--work-tree", "--config-env", "--exec-path"} {
 			if strings.HasPrefix(argument, prefix) {
 				return false
 			}

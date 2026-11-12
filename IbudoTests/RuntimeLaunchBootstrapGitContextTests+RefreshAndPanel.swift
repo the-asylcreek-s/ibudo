@@ -242,6 +242,55 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertEqual(model.activeRefreshSlices, [])
   }
 
+  func testGitHubTargetBecomesReadyBeforeContextRefreshCompletes() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let head = try GitObjectID(String(repeating: "1", count: 40))
+    let snapshot = GitRepositorySnapshot(
+      repositoryID: GitRepositoryID(root: repo.path), displayName: "project",
+      branch: GitBranchSnapshot(currentName: "main"),
+      branches: [
+        GitBranchEntry(
+          fullRefName: "refs/heads/main", displayName: "main",
+          kind: .local, objectID: head, isCurrent: true)
+      ],
+      availability: GitRepositoryAvailability(state: .available))
+    let harness = RuntimeGitRefreshHarness(snapshot: snapshot)
+    await harness.holdNextAcquisition()
+    let runtime = try makeCoordinatedRuntime(repositoryURL: repo, harness: harness)
+    let reconcile = Task { await runtime.reconcileGitFocusedRepoRuntime() }
+    let started = await harness.waitForAcquisitionCount(1)
+    XCTAssertTrue(started)
+    let tabID = try XCTUnwrap(runtime.currentActionContext().workspaceTab?.id)
+    let readyBeforeRefresh = await waitUntilGitContext {
+      guard let targetID = runtime.gitHubWorkflowCoordinator.localTargets[tabID] else {
+        return false
+      }
+      return runtime.gitHubWorkflowCoordinator.readyTargetIDs.contains(targetID)
+    }
+    let model = try focusedGitModel(in: runtime)
+    _ = await model.requestCoordinatedRefresh(
+      effect: GitRepositoryRefreshEffect(
+        repositorySlices: [.branch, .workingTree], triggers: [.watcher], requestCount: 1))
+    await harness.holdNextAcquisition()
+    await harness.releaseHeldAcquisition()
+    let nextStarted = await harness.waitForAcquisitionCount(2)
+    XCTAssertTrue(nextStarted)
+    let branchUpdatedBeforeDrain = await waitUntilGitContext {
+      guard let targetID = runtime.gitHubWorkflowCoordinator.localTargets[tabID],
+        let target = runtime.gitHubWorkflowCoordinator.targets[targetID]
+      else { return false }
+      return target.localFullRef == "refs/heads/main" && target.localHeadObjectID == head
+    }
+    await harness.releaseHeldAcquisition()
+    await reconcile.value
+    XCTAssertTrue(
+      readyBeforeRefresh, "GitHub readiness must not wait for the refresh queue to drain")
+    XCTAssertTrue(
+      branchUpdatedBeforeDrain,
+      "Published branch identity must update before the refresh queue drains")
+  }
+
   func testContextRefreshRevalidatesCachedFailureUntilItsNewResultArrives() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
@@ -264,9 +313,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let refresh = Task { await model.requestCoordinatedRefresh(effect: effect) }
     let started = await harness.waitForAcquisitionCount(count + 1)
     XCTAssertTrue(started)
-    let transient = nativeWorkspaceTabGitPanelTransientState(tabID: model.workspaceTabID, runtime: runtime)
+    let transient = nativeWorkspaceTabGitPanelTransientState(
+      tabID: model.workspaceTabID, runtime: runtime)
     XCTAssertEqual(transient.workingTreeRefreshPhase, .revalidating)
-    let panel = GitPanelModel(state: GitFocusedRepoPanelState(state: model.state), transient: transient)
+    let panel = GitPanelModel(
+      state: GitFocusedRepoPanelState(state: model.state), transient: transient)
     XCTAssertNil(panel.workingTreeRefreshMessage)
     await harness.releaseHeldAcquisition()
     _ = await refresh.value

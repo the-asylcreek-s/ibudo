@@ -470,6 +470,7 @@ targets:
           - FileWatchProductionSmokeTests.swift
           - GitRepositoryWatchProductionSmokeTests.swift
           - GitRepositoryExecutionRuntimeTests.swift
+          - GitRepositoryExecutionRuntimeTests+Local.swift
           - GitRepositoryExecutionRecoveryTests.swift
           - GitRepositoryStatusRuntimeTests.swift
           - GitRefreshCoordinatorTests.swift
@@ -562,6 +563,7 @@ targets:
           - RuntimeLaunchBootstrapFileTreeTests+ActionsAndFilters.swift
           - RuntimeLaunchBootstrapFileTreeTests+DirectoryWatchAndPreview.swift
           - RuntimeLaunchBootstrapFileTreeTests+PresentationAndRoot.swift
+          - RuntimeLaunchBootstrapFileTreeTests+RootResolution.swift
           - RuntimeLaunchBootstrapFileTreeTests+RefreshAndFailures.swift
           - RuntimeLaunchBootstrapFileTreeTests+RestorationAndRevalidation.swift
           - RuntimeLaunchBootstrapFileTreeTests+Search.swift
@@ -841,6 +843,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests+ActionsAndFilters.swift
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests+DirectoryWatchAndPreview.swift
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests+PresentationAndRoot.swift
+      - IbudoTests/RuntimeLaunchBootstrapFileTreeTests+RootResolution.swift
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests+RefreshAndFailures.swift
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests+RestorationAndRevalidation.swift
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests+Search.swift
@@ -981,6 +984,7 @@ targets:
       - IbudoTests/BrowserNavigationWebKitTests.swift
       - IbudoTests/GitRepositoryWatchProductionSmokeTests.swift
       - IbudoTests/GitRepositoryExecutionRuntimeTests.swift
+      - IbudoTests/GitRepositoryExecutionRuntimeTests+Local.swift
       - IbudoTests/GitRepositoryExecutionRecoveryTests.swift
       - IbudoTests/GitRepositoryStatusRuntimeTests.swift
       - IbudoTests/GitRefreshCoordinatorTests.swift

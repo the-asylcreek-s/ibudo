@@ -15,9 +15,10 @@ struct GitHubNativePullRequestCheckout: Sendable {
       guard let scope = GitHubEnvironmentScope.current else { return refusal(didStart: false) }
       let repositories = Set([id.repositoryID, presentation.headRepositoryID].compactMap { $0 })
       let runner: any GitCommandRunning
-      if repository.endpoint == .local {
+      if repository.endpoint == .local, scope.remoteBackend == nil {
         let environment = try await scope.environment(using: environmentResolver)
-        runner = GitHubCheckoutEnvironmentGitRunner(base: self.runner, environment: environment,
+        runner = GitHubCheckoutEnvironmentGitRunner(
+          base: self.runner, environment: environment,
           repositories: repositories, credentialResolver: credentialResolver)
       } else {
         runner = GitHubRemoteCheckoutGitRunner(base: self.runner, repositories: Array(repositories))

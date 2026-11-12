@@ -95,7 +95,8 @@ struct FilePreviewExternalActions {
           diagnosticCode: "remote_preview_local_action_unavailable"))
     }
     if let serverFiles {
-      return performServerAction(target, location: location, service: serverFiles,
+      return performServerAction(
+        target, location: location, service: serverFiles,
         open: false)
     }
     guard pathIsAllowed(location) else {
@@ -132,12 +133,15 @@ struct FilePreviewExternalActions {
     return .succeeded
   }
 
-  private func performServerAction(_ target: FilePreviewPaneActionTarget, location: LocalFileLocation,
-    service: ServerFilesService, open: Bool) -> FilePreviewActionResult {
+  private func performServerAction(
+    _ target: FilePreviewPaneActionTarget, location: LocalFileLocation,
+    service: ServerFilesService, open: Bool
+  ) -> FilePreviewActionResult {
     Task { @MainActor in
       do {
         let owner = try await service.identity()
-        _ = try await service.stat(root: location.rootPath ?? "/", path: location.path, identity: owner)
+        _ = try await service.stat(
+          root: location.rootPath ?? "/", path: location.path, identity: owner)
         guard model(for: target)?.context.location.local == location else { return }
         let url = URL(fileURLWithPath: location.path)
         _ = open ? openExternally(url) : revealInFinder(url)

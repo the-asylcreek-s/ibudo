@@ -91,7 +91,8 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let childPath = directory.appendingPathComponent("Sources", isDirectory: true).path
     defer { try? FileManager.default.removeItem(at: directory) }
     let loader = SuspendedFileTreeLoader()
-    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),

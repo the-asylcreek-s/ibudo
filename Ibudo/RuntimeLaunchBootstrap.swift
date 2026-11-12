@@ -334,9 +334,11 @@ enum RuntimeLaunchBootstrap {
         activityEventStore: activityEventStore,
         recorder: recorder,
         usageScores: usageScores,
-        localPortScanner: localPortScanner ?? ServerPortScanner(
-          client: ServerServiceClient(transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)),
-          isLocal: true)
+        localPortScanner: localPortScanner
+          ?? ServerPortScanner(
+            client: ServerServiceClient(
+              transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)),
+            isLocal: true)
       ),
       presentation: RuntimeLaunchInputs.Presentation(
         copyToPasteboard: copyToPasteboard,
@@ -815,12 +817,14 @@ extension RuntimeLaunchBootstrap {
       }
     }
 
-    let includesRepoPath = !ComposerActionReporting.contains(request.id)
+    let includesRepoPath =
+      !ComposerActionReporting.contains(request.id)
       && request.id != "tool.nvim.add_comment"
       && GitHistoryStashTracePrivacy.includesRepositoryPath(for: request.id)
     if let repoPath = context.repo?.root, includesRepoPath,
       context.repo?.repositoryID.endpoint == .local,
-      !ActivityLaunchRecorder.isRemoteGit(context, actionID: request.id) {
+      !ActivityLaunchRecorder.isRemoteGit(context, actionID: request.id)
+    {
       attributes["context.repo_path"] = .string(boundedContextPath(repoPath))
     }
 
@@ -947,7 +951,7 @@ extension RuntimeLaunchBootstrap {
   ) -> [String: RuntimeTraceAttributeValue] {
     (ComposerActionReporting.contains(request.id)
       ? ComposerActionReporting.resultAttributes(result) : traceAttributes(for: result)).merging(
-      browserDispatchTraceAttributes(request: request, context: context, result: result),
-      uniquingKeysWith: { _, browserTarget in browserTarget })
+        browserDispatchTraceAttributes(request: request, context: context, result: result),
+        uniquingKeysWith: { _, browserTarget in browserTarget })
   }
 }

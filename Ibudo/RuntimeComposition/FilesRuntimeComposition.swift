@@ -22,8 +22,9 @@ struct FilesRuntimeAssembly {
 
 @MainActor
 enum FilesRuntimeComposition {
-  static let serverFiles = ServerFilesService(client: ServerServiceClient(
-    transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)))
+  static let serverFiles = ServerFilesService(
+    client: ServerServiceClient(
+      transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)))
   private struct PreviewTreeInputs {
     let services: FilesRuntimeServices
     let previewLoader: LocalFilePreviewRuntimeLoader?

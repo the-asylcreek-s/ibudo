@@ -71,7 +71,7 @@ public struct GitRemoteResult: Codable, Sendable, Equatable {
   public let stdoutTruncated: Bool
   public let stderrTruncated: Bool
   public let code: String?
-  public let data: Data?
+  public var data: Data?
   public let size: Int64?
   public let kind: String?
 }

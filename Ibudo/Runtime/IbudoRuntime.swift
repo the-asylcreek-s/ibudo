@@ -43,7 +43,8 @@ final class IbudoRuntime {
   let gitHubOperationCoordinator: GitHubOperationCoordinator
   let gitHubRunCleanup: GitHubPullRequestMutationService.RunCleanup
   let gitOperationQueue: GitOperationQueue
-  lazy var gitAuthorAvatarService = GitAuthorAvatarService(executor: gitHubHTTPExecutor, gitRunner: gitCommandRunner)
+  lazy var gitAuthorAvatarService = GitAuthorAvatarService(
+    executor: gitHubHTTPExecutor, gitRunner: gitCommandRunner)
   let gitHubHTTPExecutor: any GitHubHTTPExecuting
   let gitHubBackendProvider: GitHubBackendProvider
   let gitCommandRunner: any GitCommandRunning
@@ -60,7 +61,8 @@ final class IbudoRuntime {
     traceRecorder: runtimeTraceRecorder,
     backendProvider: gitHubBackendProvider,
     resolveRepository: { [gitHubHTTPExecutor, gitCommandRunner] root in
-      try await GitHubService(executor: gitHubHTTPExecutor, gitRunner: gitCommandRunner).resolveRepository(at: root)
+      try await GitHubService(executor: gitHubHTTPExecutor, gitRunner: gitCommandRunner)
+        .resolveRepository(at: root)
     },
     resolvePublishedHead: { [gitHubHTTPExecutor, gitCommandRunner] localRepositoryID, upstream in
       try await GitHubPublishedHeadResolver(
@@ -356,6 +358,10 @@ final class IbudoRuntime {
       dispatchObservedAction: terminalReference.dispatchObservedAction
     )
     terminalReference.bind(to: self)
+    gitFocusedRepoRuntimeStore.didUpdateResolvedContext = { [weak self] context in
+      // Readiness follows accepted context changes, not the polling queue becoming idle.
+      _ = self?.gitHubWorkflowCoordinator.captureLocalContext(context)
+    }
   }
 }
 
@@ -468,7 +474,8 @@ extension IbudoRuntime {
     )
     let context = tabID.flatMap { actionContext(tabID: $0) } ?? currentActionContextSnapshot()
     if let root = presentation.state.rootContext, root.isRemote {
-      presentation.uploadProfileID = terminalRuntimeRegistry.uploadSessionOptions()
+      presentation.uploadProfileID =
+        terminalRuntimeRegistry.uploadSessionOptions()
         .first { $0.id == root.sourcePaneContentID }?.profileID
     }
     presentation.remoteHelperRetryAvailable = actionDispatcher.canDispatch(
@@ -510,11 +517,6 @@ extension IbudoRuntime {
     await gitRuntimeCoordinator.reconcileFocusedRepoRuntime(
       context: currentActionContextSnapshot()
     )
-    if let tabID = currentActionContextSnapshot().workspaceTab?.id,
-      let context = gitFocusedRepoRuntimeStore.model(for: tabID)?.state.resolvedContext
-    {
-      _ = gitHubWorkflowCoordinator.captureLocalContext(context)
-    }
   }
 
   func scheduleGitFocusedRepoRuntimeReconcile() {
@@ -526,7 +528,8 @@ extension IbudoRuntime {
   func selectGitRepository(_ repositoryID: GitRepositoryID, context: ActionContextSnapshot) async {
     guard let tabID = context.workspaceTab?.id,
       let model = gitFocusedRepoRuntimeStore.model(for: tabID),
-      gitFocusedRepoRuntimeStore.actionContext(context, matches: model) else { return }
+      gitFocusedRepoRuntimeStore.actionContext(context, matches: model)
+    else { return }
     await model.selectRepository(repositoryID)
     await reconcileGitFocusedRepoRuntime()
   }

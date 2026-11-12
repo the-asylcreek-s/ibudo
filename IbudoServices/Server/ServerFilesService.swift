@@ -30,7 +30,10 @@ public actor ServerFilesService {
     public let revision: String
     public let hasMore: Bool
   }
-  struct PathRequest: Encodable, Sendable { let root: String; let path: String }
+  struct PathRequest: Encodable, Sendable {
+    let root: String
+    let path: String
+  }
   struct ReadRequest: Encodable, Sendable {
     let root: String
     let path: String
@@ -40,14 +43,21 @@ public actor ServerFilesService {
     let expected_revision: String?
   }
   public func stat(root: String, path: String, identity: ServerIdentity) async throws -> Metadata {
-    try await client.execute(method: "files.stat", payload: PathRequest(root: root, path: path),
-      identity: identity, returning: Metadata.self).value
+    try await client.execute(
+      method: "files.stat", payload: PathRequest(root: root, path: path),
+      identity: identity, returning: Metadata.self
+    ).value
   }
-  public func read(root: String, path: String, offset: Int, revision: String? = nil,
-    identity: ServerIdentity, limit: Int = 65_536) async throws -> Chunk {
-    let chunk = try await client.execute(method: "files.read",
-      payload: ReadRequest(root: root, path: path, offset: offset,
-        max_bytes: limit, expected_revision: revision), identity: identity, returning: Chunk.self).value
+  public func read(
+    root: String, path: String, offset: Int, revision: String? = nil,
+    identity: ServerIdentity, limit: Int = 65_536
+  ) async throws -> Chunk {
+    let chunk = try await client.execute(
+      method: "files.read",
+      payload: ReadRequest(
+        root: root, path: path, offset: offset,
+        max_bytes: limit, expected_revision: revision), identity: identity, returning: Chunk.self
+    ).value
     guard chunk.kind == "file", chunk.offset == offset, chunk.size >= offset,
       chunk.data.count <= limit, chunk.data.count <= chunk.size - offset,
       chunk.hasMore == (offset + chunk.data.count < chunk.size),
@@ -59,14 +69,30 @@ public actor ServerFilesService {
 
   public func list(_ request: LocalFileTreeListRequest) async -> LocalFileTreeListResult {
     struct Payload: Encodable, Sendable {
-      let root: String; let path: String; let showHidden: Bool; let showNoise: Bool
+      let root: String
+      let path: String
+      let showHidden: Bool
+      let showNoise: Bool
     }
-    struct Entry: Decodable, Sendable { let name: String; let kind: String; let size: Int; let modified: Double? }
+    struct Entry: Decodable, Sendable {
+      let name: String
+      let kind: String
+      let size: Int
+      let modified: Double?
+    }
     struct Listing: Decodable, Sendable {
-      let entries: [Entry]; let limited: Bool; let token: String; let pages: Int
+      let entries: [Entry]
+      let limited: Bool
+      let token: String
+      let pages: Int
     }
-    struct Page: Encodable, Sendable { let token: String; let page: Int; let root: String }
-    let identity = try? FileTreeRequestIdentity(workspaceID: request.workspaceID,
+    struct Page: Encodable, Sendable {
+      let token: String
+      let page: Int
+      let root: String
+    }
+    let identity = try? FileTreeRequestIdentity(
+      workspaceID: request.workspaceID,
       workspaceTabID: request.workspaceTabID, panelMode: request.panelMode,
       rootPath: request.rootPath, directoryPath: request.directoryPath,
       sourcePaneContentID: request.sourcePaneContentID,
@@ -77,25 +103,36 @@ public actor ServerFilesService {
     do {
       guard let identity else { throw ServerServiceError.invalidResponse }
       let owner = try await self.identity()
-      let reply = try await client.execute(method: "files.list",
-        payload: Payload(root: identity.rootPath, path: identity.directoryPath,
-          showHidden: request.filters.showHiddenDotfiles, showNoise: request.filters.showStaticNoise),
-        identity: owner, returning: Listing.self).value
+      let reply = try await client.execute(
+        method: "files.list",
+        payload: Payload(
+          root: identity.rootPath, path: identity.directoryPath,
+          showHidden: request.filters.showHiddenDotfiles, showNoise: request.filters.showStaticNoise
+        ),
+        identity: owner, returning: Listing.self
+      ).value
       guard reply.pages >= 0, reply.pages <= 124 else { throw ServerServiceError.invalidResponse }
       var values = reply.entries
       for page in 0..<reply.pages {
-        values += try await client.execute(method: "files.page",
-          payload: Page(token: reply.token, page: page, root: request.rootPath), identity: owner, returning: [Entry].self).value
+        values += try await client.execute(
+          method: "files.page",
+          payload: Page(token: reply.token, page: page, root: request.rootPath), identity: owner,
+          returning: [Entry].self
+        ).value
       }
       let entries = try values.map { entry in
-        try FileTreeEntry(rootPath: identity.rootPath,
+        try FileTreeEntry(
+          rootPath: identity.rootPath,
           absolutePath: (identity.directoryPath as NSString).appendingPathComponent(entry.name),
-          kind: Self.entryKind(entry.kind, path: entry.name), byteSize: entry.kind == "file" ? entry.size : nil,
+          kind: Self.entryKind(entry.kind, path: entry.name),
+          byteSize: entry.kind == "file" ? entry.size : nil,
           modificationDate: entry.modified.map { Date(timeIntervalSince1970: $0) })
       }
       listing = FileTreePolicy.prepareListing(entries: entries, filters: request.filters)
       listing.isLimited = listing.isLimited || reply.limited
-      if reply.limited { listing.totalEntryCount = max(listing.totalEntryCount, listing.rowLimit + 1) }
+      if reply.limited {
+        listing.totalEntryCount = max(listing.totalEntryCount, listing.rowLimit + 1)
+      }
       state = .loaded(listing, identity)
       loaded = true
     } catch ServerServiceError.remote(let code, _) {
@@ -111,9 +148,12 @@ public actor ServerFilesService {
     } catch {
       state = identity.map { .failed(.failedListing, $0) } ?? .unavailable(.invalidPath)
     }
-    return LocalFileTreeListResult(identity: identity, state: state,
-      diagnostics: LocalFileTreeDiagnostics(request: request, returnedRowCount: listing.entries.count,
-        totalEntryCount: listing.totalEntryCount, rowLimit: listing.rowLimit, isLimited: listing.isLimited,
+    return LocalFileTreeListResult(
+      identity: identity, state: state,
+      diagnostics: LocalFileTreeDiagnostics(
+        request: request, returnedRowCount: listing.entries.count,
+        totalEntryCount: listing.totalEntryCount, rowLimit: listing.rowLimit,
+        isLimited: listing.isLimited,
         resultState: loaded ? .loaded : .failed, executedOnMainThread: false))
   }
 

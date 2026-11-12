@@ -21,7 +21,8 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let database = try AppDatabase.open(at: databaseURL)
     do {
       _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
-      let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
+      let runtime = try RuntimeLaunchBootstrap.runtime(
+        filesServices: .localFixture,
         configuration: nil,
         database: database,
         runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -57,7 +58,8 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let database = try AppDatabase.open(at: databaseURL)
     do {
       _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
-      let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
+      let runtime = try RuntimeLaunchBootstrap.runtime(
+        filesServices: .localFixture,
         configuration: nil,
         database: database,
         runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -125,7 +127,8 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       encoding: .utf8
     )
     defer { try? FileManager.default.removeItem(at: directory) }
-    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),

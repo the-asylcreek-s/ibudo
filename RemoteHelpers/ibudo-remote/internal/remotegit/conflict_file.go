@@ -216,7 +216,7 @@ func (f *conflictFile) replace(data []byte, gitDir, path string, validate func()
 		return conflictError("unsupported")
 	}
 	copied, err := conflictXattrs(target)
-	if err != nil || !bytes.Equal(encodedConflictXattrs(copied), encodedConflictXattrs(f.attrs)) {
+	if err != nil || !preservesConflictAttributes(f.attrs, copied) {
 		return conflictError("unsupported")
 	}
 	if err = target.Sync(); err != nil {
@@ -248,7 +248,7 @@ func (f *conflictFile) replace(data []byte, gitDir, path string, validate func()
 		return conflictError("uncertain")
 	}
 	installedAttrs, err := conflictXattrs(target)
-	if err != nil || !bytes.Equal(encodedConflictXattrs(installedAttrs), encodedConflictXattrs(f.attrs)) {
+	if err != nil || !preservesConflictAttributes(f.attrs, installedAttrs) {
 		return conflictError("uncertain")
 	}
 	after, err := target.Stat()

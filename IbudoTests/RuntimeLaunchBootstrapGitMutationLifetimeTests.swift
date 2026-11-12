@@ -22,12 +22,19 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let model = try focusedGitModel(in: runtime)
     var activity: [ActivityEventDraft] = []
     let lines = OSAllocatedUnfairLock(initialState: [String]())
-    let store = GitFocusedRepoRuntimeStore(resolver: original.resolver, cacheLookup: original.cacheLookup,
-      refresher: original.refresher, stageFile: original.stageFile, unstageFile: original.unstageFile,
+    let store = GitFocusedRepoRuntimeStore(
+      resolver: original.resolver, cacheLookup: original.cacheLookup,
+      refresher: original.refresher, stageFile: original.stageFile,
+      unstageFile: original.unstageFile,
       stageFiles: original.stageFiles, unstageFiles: original.unstageFiles,
       stageAll: original.stageAll, unstageAll: original.unstageAll, commit: original.commit,
       traceRecorder: RuntimeTraceRecorder(lineSink: { line in lines.withLock { $0.append(line) } }),
       recordActivity: { activity.append($0) })
+    let repositoryStore = GitRepositoryStore()
+    model.executionBundle = try GitRepositoryServiceBundle(
+      localRepositoryID: context.repositoryID, repositoryStore: repositoryStore,
+      operationQueue: GitOperationQueue(repositoryStore: repositoryStore),
+      contextGeneration: { _ in nil })
     store.models[context.workspaceTabID] = model
     var event = GitSidebarDiagnostic(.load, mode: .unstaged, path: "private-file.swift")
     event.outcome = .failed
@@ -42,17 +49,25 @@ extension RuntimeLaunchBootstrapGitContextTests {
       store.recordSidebarDiagnostic(context, event)
     }
     XCTAssertEqual(activity.count, 1)
-    model.markUnavailable(.noTerminalContext, workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID)
+    model.markUnavailable(
+      .noTerminalContext, workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID)
     event.outcome = .failed
     store.recordSidebarDiagnostic(context, event)
     XCTAssertEqual(activity.count, 1, "An obsolete repository must not create an Activity alert")
-    let profile = try SSHProfileEditableDraft(displayName: "Secret host", address: "secret.invalid", username: "secret-user")
-      .makeProfile(id: UUID(), createdAt: .distantPast, updatedAt: .distantPast)
-    let remote = GitRepositoryID(root: "/secret-root", endpoint: .ssh(try SSHPaneLaunchIdentity(profile: profile)))
-    let remoteContext = GitFocusedRepoContext(workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID,
-      sourcePaneContentID: context.sourcePaneContentID, sourcePaneTitle: "secret-pane", sourcePaneIndex: 0,
-      localCWD: "/secret-root", cwdSource: context.cwdSource, repositoryID: remote, repoRoot: remote.root,
-      resolvedAt: Date(), requestID: context.requestID, contextGeneration: context.contextGeneration)
+    let profile = try SSHProfileEditableDraft(
+      displayName: "Secret host", address: "secret.invalid", username: "secret-user"
+    )
+    .makeProfile(id: UUID(), createdAt: .distantPast, updatedAt: .distantPast)
+    let remote = GitRepositoryID(
+      root: "/secret-root", endpoint: .ssh(try SSHPaneLaunchIdentity(profile: profile)))
+    let remoteContext = GitFocusedRepoContext(
+      workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID,
+      sourcePaneContentID: context.sourcePaneContentID, sourcePaneTitle: "secret-pane",
+      sourcePaneIndex: 0,
+      localCWD: "/secret-root", cwdSource: context.cwdSource, repositoryID: remote,
+      repoRoot: remote.root,
+      resolvedAt: Date(), requestID: context.requestID, contextGeneration: context.contextGeneration
+    )
     store.recordSidebarDiagnostic(remoteContext, event)
     let trace = try XCTUnwrap(lines.withLock { $0.last })
     XCTAssertTrue(trace.contains("git.sidebar.load.failed"))
@@ -68,68 +83,105 @@ extension RuntimeLaunchBootstrapGitContextTests {
     await runtime.reconcileGitFocusedRepoRuntime()
     let context = try resolvedContext(in: runtime)
     var activity: [ActivityEventDraft] = []
-    let model = GitFocusedRepoRuntimeModel(workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID,
-      resolver: { _, _ in fatalError() }, cacheLookup: { _ in nil }, refresher: { _ in fatalError() },
+    let model = GitFocusedRepoRuntimeModel(
+      workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID,
+      resolver: { _, _ in fatalError() }, cacheLookup: { _ in nil },
+      refresher: { _ in fatalError() },
       stageFile: { _ in fatalError() }, unstageFile: { _ in fatalError() },
       stageFiles: { _ in fatalError() }, unstageFiles: { _ in fatalError() },
-      stageAll: { _ in fatalError() }, unstageAll: { _ in fatalError() }, commit: { _ in fatalError() },
+      stageAll: { _ in fatalError() }, unstageAll: { _ in fatalError() },
+      commit: { _ in fatalError() },
       traceRecorder: nil, recordActivity: { activity.append($0) })
-    let mutation = GitFocusedRepoMutation.revert(GitFocusedRepoRevertMutation(context: context,
-      files: [GitChangedFile(path: "private-file.swift")], operationID: GitOperationID("revert-test"), requestID: GitRequestID("revert-test")))
-    model.recordMutationActivity(mutation, execution: .succeeded(GitOperationCompletion(refreshDomains: [.status],
-      commandStartedDisposition: .succeeded, commandStartObserved: true)))
+    let mutation = GitFocusedRepoMutation.revert(
+      GitFocusedRepoRevertMutation(
+        context: context,
+        files: [GitChangedFile(path: "private-file.swift")],
+        operationID: GitOperationID("revert-test"), requestID: GitRequestID("revert-test")))
+    model.recordMutationActivity(
+      mutation,
+      execution: .succeeded(
+        GitOperationCompletion(
+          refreshDomains: [.status],
+          commandStartedDisposition: .succeeded, commandStartObserved: true)))
     XCTAssertEqual(activity.count, 1)
     XCTAssertEqual(activity.first?.eventType, "git.revert_file.succeeded")
     XCTAssertFalse(String(describing: activity).contains("private-file.swift"))
   }
 
   func testHunkActivityAndTracesCoverBothLanesAndEndpointsWithoutDuplicates() throws {
-    let profile = try SSHProfileEditableDraft(displayName: "private-host", address: "private.invalid", username: "private-user")
-      .makeProfile(id: UUID(), createdAt: .distantPast, updatedAt: .distantPast)
-    let remote = GitRepositoryID(root: "/private-remote-root", endpoint: .ssh(try SSHPaneLaunchIdentity(profile: profile)))
+    let profile = try SSHProfileEditableDraft(
+      displayName: "private-host", address: "private.invalid", username: "private-user"
+    )
+    .makeProfile(id: UUID(), createdAt: .distantPast, updatedAt: .distantPast)
+    let remote = GitRepositoryID(
+      root: "/private-remote-root", endpoint: .ssh(try SSHPaneLaunchIdentity(profile: profile)))
     for repository in [GitRepositoryID(root: "/local-repo"), remote] {
       for lane in [DiffLaneIdentity.unstaged, .staged] {
         for outcome in ["success", "failure", "uncertain", "not-started"] {
           var activity: [ActivityEventDraft] = []
           let lines = OSAllocatedUnfairLock(initialState: [String]())
-          let model = GitFocusedRepoRuntimeModel(workspaceID: "workspace", workspaceTabID: "tab",
-            resolver: { _, _ in fatalError() }, cacheLookup: { _ in nil }, refresher: { _ in fatalError() },
+          let model = GitFocusedRepoRuntimeModel(
+            workspaceID: "workspace", workspaceTabID: "tab",
+            resolver: { _, _ in fatalError() }, cacheLookup: { _ in nil },
+            refresher: { _ in fatalError() },
             stageFile: { _ in fatalError() }, unstageFile: { _ in fatalError() },
             stageFiles: { _ in fatalError() }, unstageFiles: { _ in fatalError() },
-            stageAll: { _ in fatalError() }, unstageAll: { _ in fatalError() }, commit: { _ in fatalError() },
-            traceRecorder: RuntimeTraceRecorder(lineSink: { line in lines.withLock { $0.append(line) } }),
+            stageAll: { _ in fatalError() }, unstageAll: { _ in fatalError() },
+            commit: { _ in fatalError() },
+            traceRecorder: RuntimeTraceRecorder(lineSink: { line in
+              lines.withLock { $0.append(line) }
+            }),
             recordActivity: { activity.append($0) })
-          let context = GitFocusedRepoContext(workspaceID: "workspace", workspaceTabID: "tab",
+          let context = GitFocusedRepoContext(
+            workspaceID: "workspace", workspaceTabID: "tab",
             sourcePaneContentID: "pane", sourcePaneTitle: "private-pane", sourcePaneIndex: 0,
-            localCWD: repository.root, cwdSource: .shellReported, repositoryID: repository, repoRoot: repository.root,
+            localCWD: repository.root, cwdSource: .shellReported, repositoryID: repository,
+            repoRoot: repository.root,
             resolvedAt: Date(), requestID: GitRequestID("context-request"), contextGeneration: 1)
-          let file = try XCTUnwrap(GitUnifiedPatchParser().parse(Data(
-            "diff --git a/private-file.swift b/private-file.swift\n--- a/private-file.swift\n+++ b/private-file.swift\n@@ -4,3 +4,3 @@\n-private-before\n+private-after\n context\n-private-tail\n+private-tail-after\n".utf8),
-            lane: lane, generation: 0, renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0)).files.first)
-          let mutation = GitFocusedRepoMutation.hunk(GitFocusedRepoHunkMutation(context: context,
-            file: file, hunk: try XCTUnwrap(file.hunks?.first), anchorLine: file.hunks?.first?.lines.first,
-            operationID: GitOperationID("hunk-operation"),
-            requestID: GitRequestID("hunk-request")))
+          let file = try XCTUnwrap(
+            GitUnifiedPatchParser().parse(
+              Data(
+                "diff --git a/private-file.swift b/private-file.swift\n--- a/private-file.swift\n+++ b/private-file.swift\n@@ -4,3 +4,3 @@\n-private-before\n+private-after\n context\n-private-tail\n+private-tail-after\n"
+                  .utf8),
+              lane: lane, generation: 0, renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0)
+            ).files.first)
+          let mutation = GitFocusedRepoMutation.hunk(
+            GitFocusedRepoHunkMutation(
+              context: context,
+              file: file, hunk: try XCTUnwrap(file.hunks?.first),
+              anchorLine: file.hunks?.first?.lines.first,
+              operationID: GitOperationID("hunk-operation"),
+              requestID: GitRequestID("hunk-request")))
           let isStage = lane == .unstaged
           let action = isStage ? "git.stage_hunk" : "git.unstage_hunk"
           model.publishMutationRequested(mutation)
           if outcome == "success" {
-            model.recordMutationActivity(mutation, execution: .succeeded(GitOperationCompletion(refreshDomains: [.status],
-              commandStartedDisposition: .succeeded, commandStartObserved: true)))
+            model.recordMutationActivity(
+              mutation,
+              execution: .succeeded(
+                GitOperationCompletion(
+                  refreshDomains: [.status],
+                  commandStartedDisposition: .succeeded, commandStartObserved: true)))
             model.publishSuccessfulMutation(mutation)
           } else {
-            let failure = GitContractError(code: .commandFailed, operationFamily: isStage ? .stage : .unstage,
+            let failure = GitContractError(
+              code: .commandFailed, operationFamily: isStage ? .stage : .unstage,
               diagnosticCode: outcome == "uncertain" ? "git_outcome_uncertain" : "git_hunk_changed",
               retrySuitability: .retryAfterUserAction, message: "private-error token=private-token")
-            let execution: GitFocusedRepoMutationExecution = outcome == "not-started" ? .failed(failure)
-              : .succeeded(GitOperationCompletion(refreshDomains: [.status], commandStartedDisposition: .failed(failure),
-                commandStartObserved: true, outcomeUncertain: outcome == "uncertain"))
+            let execution: GitFocusedRepoMutationExecution =
+              outcome == "not-started"
+              ? .failed(failure)
+              : .succeeded(
+                GitOperationCompletion(
+                  refreshDomains: [.status], commandStartedDisposition: .failed(failure),
+                  commandStartObserved: true, outcomeUncertain: outcome == "uncertain"))
             model.recordMutationActivity(mutation, execution: execution)
             model.publishFailedMutation(mutation, error: failure)
           }
           XCTAssertEqual(activity.count, 1, "\(lane) \(repository.endpoint) \(outcome)")
           let event = try XCTUnwrap(activity.first)
-          XCTAssertEqual(event.eventType, "\(action).\(outcome == "success" ? "succeeded" : "failed")")
+          XCTAssertEqual(
+            event.eventType, "\(action).\(outcome == "success" ? "succeeded" : "failed")")
           XCTAssertEqual(event.actionID, mutation.actionID)
           XCTAssertEqual(event.metadata["operation_id"], .string("hunk-operation"))
           XCTAssertEqual(event.metadata["request_id"], .string("hunk-request"))
@@ -147,19 +199,24 @@ extension RuntimeLaunchBootstrapGitContextTests {
           if outcome == "success" {
             XCTAssertEqual(event.summary, isStage ? "Staged one hunk." : "Unstaged one hunk.")
           } else if outcome != "uncertain" {
-            XCTAssertEqual(event.summary, "Could not \(isStage ? "stage" : "unstage") the hunk. Refresh the diff before retrying.")
+            XCTAssertEqual(
+              event.summary,
+              "Could not \(isStage ? "stage" : "unstage") the hunk. Refresh the diff before retrying."
+            )
           } else {
             XCTAssertTrue(event.summary.contains("unknown") || event.summary.contains("uncertain"))
           }
           let trace = lines.withLock { $0.joined(separator: "\n") }
           XCTAssertTrue(trace.contains("\(action).requested"))
-          XCTAssertTrue(trace.contains("\(action).\(outcome == "success" ? "succeeded" : "failed")"))
+          XCTAssertTrue(
+            trace.contains("\(action).\(outcome == "success" ? "succeeded" : "failed")"))
           XCTAssertTrue(trace.contains("hunk-operation"))
           XCTAssertTrue(trace.contains("hunk-request"))
           XCTAssertTrue(trace.contains("hunk.old.start"))
           XCTAssertTrue(trace.contains("hunk.new.count"))
           for line in lines.withLock({ $0 }) where line.contains("\"hunk.scope\"") {
-            let record = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+            let record = try XCTUnwrap(
+              JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
             let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
             XCTAssertEqual(attributes["hunk.old.count"] as? Int, 1)
             XCTAssertEqual(attributes["hunk.new.count"] as? Int, 1)
@@ -173,7 +230,8 @@ extension RuntimeLaunchBootstrapGitContextTests {
           if repository.endpoint != .local {
             XCTAssertFalse(trace.contains("private-"))
             XCTAssertFalse(String(describing: activity).contains("private-"))
-            XCTAssertEqual(event.metadata["command_start_observed"], .bool(outcome != "not-started"))
+            XCTAssertEqual(
+              event.metadata["command_start_observed"], .bool(outcome != "not-started"))
             XCTAssertEqual(event.metadata["outcome_uncertain"], .bool(outcome == "uncertain"))
           }
           let count = activity.count
@@ -194,31 +252,44 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let completed = expectation(description: "Mutation completed after retarget")
     let lines = OSAllocatedUnfairLock(initialState: [String]())
     var model: GitFocusedRepoRuntimeModel!
-    model = GitFocusedRepoRuntimeModel(workspaceID: "workspace", workspaceTabID: "tab",
-      resolver: { _, _ in fatalError() }, cacheLookup: { _ in nil }, refresher: { _ in fatalError() },
+    model = GitFocusedRepoRuntimeModel(
+      workspaceID: "workspace", workspaceTabID: "tab",
+      resolver: { _, _ in fatalError() }, cacheLookup: { _ in nil },
+      refresher: { _ in fatalError() },
       beginCoordinatedMutation: { _, _ in
         model.markUnavailable(.noTerminalContext, workspaceID: "workspace", workspaceTabID: "tab")
       }, endCoordinatedMutation: { _, _ in completed.fulfill() },
       stageFile: { _ in fatalError() }, unstageFile: { _ in fatalError() },
       stageFiles: { _ in fatalError() }, unstageFiles: { _ in fatalError() },
-      stageAll: { _ in fatalError() }, unstageAll: { _ in fatalError() }, commit: { _ in fatalError() },
+      stageAll: { _ in fatalError() }, unstageAll: { _ in fatalError() },
+      commit: { _ in fatalError() },
       traceRecorder: RuntimeTraceRecorder(lineSink: { line in lines.withLock { $0.append(line) } }),
       recordActivity: { activity.append($0) })
-    let context = GitFocusedRepoContext(workspaceID: "workspace", workspaceTabID: "tab",
+    let context = GitFocusedRepoContext(
+      workspaceID: "workspace", workspaceTabID: "tab",
       sourcePaneContentID: "pane", sourcePaneTitle: "Terminal", sourcePaneIndex: 0,
-      localCWD: "/local-repo", cwdSource: .shellReported, repositoryID: GitRepositoryID(root: "/local-repo"), repoRoot: "/local-repo",
+      localCWD: "/local-repo", cwdSource: .shellReported,
+      repositoryID: GitRepositoryID(root: "/local-repo"), repoRoot: "/local-repo",
       resolvedAt: Date(), requestID: GitRequestID("context"), contextGeneration: 0)
     model.replaceStateForTesting(.resolved(context))
-    let file = try XCTUnwrap(GitUnifiedPatchParser().parse(Data(
-      "diff --git a/file.swift b/file.swift\n--- a/file.swift\n+++ b/file.swift\n@@ -1 +1 @@\n-old\n+new\n".utf8),
-      lane: .unstaged, generation: 0, renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0)).files.first)
-    let mutation = GitFocusedRepoMutation.hunk(GitFocusedRepoHunkMutation(context: context,
-      file: file, hunk: try XCTUnwrap(file.hunks?.first), operationID: GitOperationID("retargeted-hunk"),
-      requestID: GitRequestID("retargeted-request")))
+    let file = try XCTUnwrap(
+      GitUnifiedPatchParser().parse(
+        Data(
+          "diff --git a/file.swift b/file.swift\n--- a/file.swift\n+++ b/file.swift\n@@ -1 +1 @@\n-old\n+new\n"
+            .utf8),
+        lane: .unstaged, generation: 0, renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0)
+      ).files.first)
+    let mutation = GitFocusedRepoMutation.hunk(
+      GitFocusedRepoHunkMutation(
+        context: context,
+        file: file, hunk: try XCTUnwrap(file.hunks?.first),
+        operationID: GitOperationID("retargeted-hunk"),
+        requestID: GitRequestID("retargeted-request")))
     // A missing execution bundle fails after the mutation boundary has retargeted the model.
     XCTAssertEqual(model.startMutation(.started(mutation)), .succeeded)
     await fulfillment(of: [completed], timeout: 2)
-    XCTAssertNil(model.lastInlineFailure, "Do not show the old repository's failure in the new sidebar")
+    XCTAssertNil(
+      model.lastInlineFailure, "Do not show the old repository's failure in the new sidebar")
     XCTAssertEqual(activity.count, 1)
     XCTAssertEqual(activity.first?.eventType, "git.stage_hunk.failed")
     XCTAssertEqual(activity.first?.metadata["operation_id"], .string("retargeted-hunk"))
@@ -231,41 +302,59 @@ extension RuntimeLaunchBootstrapGitContextTests {
   func testHunkCapturedSelectionRefusesRetargetAndClearsBusyState() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
-    let changed = snapshot(repoRoot: canonicalPath(repo), files: [
-      GitChangedFile(path: "sample.txt", status: .modified, unstagedState: .modified, bucket: .unstaged),
-      GitChangedFile(path: "sibling.txt", status: .modified, unstagedState: .modified, bucket: .unstaged)
-    ])
+    let changed = snapshot(
+      repoRoot: canonicalPath(repo),
+      files: [
+        GitChangedFile(
+          path: "sample.txt", status: .modified, unstagedState: .modified, bucket: .unstaged),
+        GitChangedFile(
+          path: "sibling.txt", status: .modified, unstagedState: .modified, bucket: .unstaged),
+      ])
     let refresher = RecordingGitRefreshService(snapshots: [changed])
-    let runtime = try makeRuntime(defaultTerminalCWD: repo.path, gitRepositoryRefresh: { await refresher.refresh($0) })
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repo.path, gitRepositoryRefresh: { await refresher.refresh($0) })
     await runtime.reconcileGitFocusedRepoRuntime()
     let model = try focusedGitModel(in: runtime)
     let context = try resolvedContext(in: runtime)
-    let parsed = GitUnifiedPatchParser().parse(Data("diff --git a/sample.txt b/sample.txt\n--- a/sample.txt\n+++ b/sample.txt\n@@ -1 +1 @@\n-old\n+new\n".utf8),
+    let parsed = GitUnifiedPatchParser().parse(
+      Data(
+        "diff --git a/sample.txt b/sample.txt\n--- a/sample.txt\n+++ b/sample.txt\n@@ -1 +1 @@\n-old\n+new\n"
+          .utf8),
       lane: .unstaged, generation: 0, renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 0))
     let file = try XCTUnwrap(parsed.files.first)
     let hunk = try XCTUnwrap(file.hunks?.first)
     let coordinator = model.mutationCoordinator
-    guard case .started(let mutation) = coordinator.prepareHunk(context: context, file: file, hunk: hunk) else {
+    guard
+      case .started(let mutation) = coordinator.prepareHunk(
+        context: context, file: file, hunk: hunk)
+    else {
       return XCTFail("Hunk should prepare the captured selection")
     }
     XCTAssertEqual(mutation.actionID, "git.stage_hunk")
     XCTAssertFalse(model.isBulkOperationPending)
-    guard case .started(let sibling) = coordinator.prepareFile(context: context, path: "sibling.txt", operation: .stage) else {
+    guard
+      case .started(let sibling) = coordinator.prepareFile(
+        context: context, path: "sibling.txt", operation: .stage)
+    else {
       return XCTFail("An unrelated file must remain stageable during hunk staging")
     }
     coordinator.finish(sibling)
     guard case .refused = coordinator.prepareHunk(context: context, file: file, hunk: hunk),
-      case .refused = coordinator.prepareBulk(context: context, operation: .stage) else {
+      case .refused = coordinator.prepareBulk(context: context, operation: .stage)
+    else {
       return XCTFail("Mutations must not overlap a pending hunk")
     }
     coordinator.finish(mutation)
     XCTAssertFalse(model.isBulkOperationPending)
-    guard case .started(let retry) = coordinator.prepareHunk(context: context, file: file, hunk: hunk) else {
+    guard
+      case .started(let retry) = coordinator.prepareHunk(context: context, file: file, hunk: hunk)
+    else {
       return XCTFail("Hunk controls should be available after completion")
     }
     coordinator.finish(retry)
     let provider = runtime.gitFocusedRepoRuntimeStore.sidebarDiffProvider
-    model.markUnavailable(.noTerminalContext, workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID)
+    model.markUnavailable(
+      .noTerminalContext, workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID)
     XCTAssertNotNil(provider.applyHunk?(context, file, hunk, nil))
   }
 
@@ -280,17 +369,22 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let context = try resolvedContext(in: runtime)
     let files = try XCTUnwrap(context.snapshot?.workingTree.changedFiles)
     XCTAssertFalse(files.isEmpty)
-    guard case .started(let mutation) = model.mutationCoordinator.prepareRevert(context: context, files: files) else {
+    guard
+      case .started(let mutation) = model.mutationCoordinator.prepareRevert(
+        context: context, files: files)
+    else {
       return XCTFail("Revert should prepare the captured unstaged selection")
     }
     XCTAssertTrue(model.isBulkOperationPending)
-    guard case .refused = model.mutationCoordinator.prepareBulk(context: context, operation: .stage) else {
+    guard case .refused = model.mutationCoordinator.prepareBulk(context: context, operation: .stage)
+    else {
       return XCTFail("Staging must not overlap Revert")
     }
     model.mutationCoordinator.finish(mutation)
     XCTAssertFalse(model.isBulkOperationPending)
     let provider = runtime.gitFocusedRepoRuntimeStore.sidebarDiffProvider
-    model.markUnavailable(.noTerminalContext, workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID)
+    model.markUnavailable(
+      .noTerminalContext, workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID)
     XCTAssertNotNil(provider.revert?(context, files))
     XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "keep\n")
   }
@@ -298,9 +392,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
   func testCommitCompletionPreservesDraftEditedWhilePending() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
-    let staged = snapshot(repoRoot: canonicalPath(repo), files: [
-      GitChangedFile(path: "README.md", stagedState: .modified, bucket: .staged)
-    ])
+    let staged = snapshot(
+      repoRoot: canonicalPath(repo),
+      files: [
+        GitChangedFile(path: "README.md", stagedState: .modified, bucket: .staged)
+      ])
     let refresher = RecordingGitRefreshService(snapshots: [staged])
     let runtime = try makeRuntime(
       defaultTerminalCWD: repo.path,
@@ -309,19 +405,24 @@ extension RuntimeLaunchBootstrapGitContextTests {
     await runtime.reconcileGitFocusedRepoRuntime()
     let model = try focusedGitModel(in: runtime)
     model.updateCommitDraft("  first commit  ")
-    guard case .started(let mutation) = model.mutationCoordinator.prepareCommit(
-      context: model.state.resolvedContext, message: model.commitDraft
-    ) else { return XCTFail("Commit should start") }
+    guard
+      case .started(let mutation) = model.mutationCoordinator.prepareCommit(
+        context: model.state.resolvedContext, message: model.commitDraft
+      )
+    else { return XCTFail("Commit should start") }
     model.updateCommitDraft("next commit")
     model.publishSuccessfulMutation(mutation)
     XCTAssertEqual(model.commitDraft, "next commit")
     model.mutationCoordinator.finish(mutation)
 
-    guard case .started(let unchanged) = model.mutationCoordinator.prepareCommit(
-      context: model.state.resolvedContext, message: model.commitDraft
-    ) else { return XCTFail("Second commit should start") }
+    guard
+      case .started(let unchanged) = model.mutationCoordinator.prepareCommit(
+        context: model.state.resolvedContext, message: model.commitDraft
+      )
+    else { return XCTFail("Second commit should start") }
     let target = try XCTUnwrap(model.target)
-    model.markUnavailable(.noTerminalContext, workspaceID: target.workspaceID, workspaceTabID: target.workspaceTabID)
+    model.markUnavailable(
+      .noTerminalContext, workspaceID: target.workspaceID, workspaceTabID: target.workspaceTabID)
     model.clearSubmittedCommitDraft(unchanged)
     _ = await model.retargetAndResolve(target)
     XCTAssertEqual(model.commitDraft, "")
@@ -334,22 +435,28 @@ extension RuntimeLaunchBootstrapGitContextTests {
     await runtime.reconcileGitFocusedRepoRuntime()
     let model = try focusedGitModel(in: runtime)
     let context = try resolvedContext(in: runtime)
-    let mutation = GitFocusedRepoMutation.bulk(GitFocusedRepoBulkMutation(
-      context: context, operation: .stage,
-      operationID: GitOperationID("failure-detail"), requestID: GitRequestID("failure-detail")
-    ))
+    let mutation = GitFocusedRepoMutation.bulk(
+      GitFocusedRepoBulkMutation(
+        context: context, operation: .stage,
+        operationID: GitOperationID("failure-detail"), requestID: GitRequestID("failure-detail")
+      ))
     let detail = "The index is locked by another Git process. token=private-token-value"
-    model.publishFailedMutation(mutation, error: GitContractError(
-      code: .commandFailed, operationFamily: .stage, diagnosticCode: "git_index_locked",
-      retrySuitability: .retryAfterUserAction, message: detail
-    ))
+    model.publishFailedMutation(
+      mutation,
+      error: GitContractError(
+        code: .commandFailed, operationFamily: .stage, diagnosticCode: "git_index_locked",
+        retrySuitability: .retryAfterUserAction, message: detail
+      ))
     XCTAssertEqual(model.lastInlineFailure?.message, GitDiagnosticText.domainMessage(detail))
     let events = try runtime.activityEventStore.recent(limit: 10)
     XCTAssertFalse(events.contains { $0.draft.message?.contains("index is locked") == true })
-    model.publishFailedMutation(mutation, error: GitErrorClassifier.uncertainOutcome(
-      repoRoot: context.repoRoot, family: .stage
-    ))
-    XCTAssertEqual(model.lastInlineFailure?.recovery,
+    model.publishFailedMutation(
+      mutation,
+      error: GitErrorClassifier.uncertainOutcome(
+        repoRoot: context.repoRoot, family: .stage
+      ))
+    XCTAssertEqual(
+      model.lastInlineFailure?.recovery,
       "Refresh Git status and inspect the result before another operation.")
   }
 
@@ -366,16 +473,20 @@ extension RuntimeLaunchBootstrapGitContextTests {
     await runtime.reconcileGitFocusedRepoRuntime()
     let model = try focusedGitModel(in: runtime)
     let context = try resolvedContext(in: runtime)
-    let mutation = GitFocusedRepoMutation.bulk(GitFocusedRepoBulkMutation(
-      context: context, operation: .stage,
-      operationID: GitOperationID("readback"), requestID: GitRequestID("readback")
-    ))
+    let mutation = GitFocusedRepoMutation.bulk(
+      GitFocusedRepoBulkMutation(
+        context: context, operation: .stage,
+        operationID: GitOperationID("readback"), requestID: GitRequestID("readback")
+      ))
     model.publishSuccessfulMutation(mutation)
-    await model.refreshAfterMutation(mutation, completion: GitOperationCompletion(refreshDomains: [.status]))
+    await model.refreshAfterMutation(
+      mutation, completion: GitOperationCompletion(refreshDomains: [.status]))
     XCTAssertEqual(model.lastInlineFailure?.diagnosticCode, "git_mutation_refresh_failed")
-    XCTAssertEqual(model.lastInlineFailure?.message,
+    XCTAssertEqual(
+      model.lastInlineFailure?.message,
       "Git completed the operation, but the panel could not refresh.")
-    XCTAssertEqual(model.lastInlineFailure?.recovery,
+    XCTAssertEqual(
+      model.lastInlineFailure?.recovery,
       "Refresh Git status to see the result. Do not repeat the operation.")
     let requests = await refresher.requests()
     XCTAssertEqual(requests.count, 2)
@@ -396,7 +507,9 @@ extension RuntimeLaunchBootstrapGitContextTests {
         var activity: [ActivityEventDraft] = []
         let model = GitFocusedRepoRuntimeModel(
           workspaceID: target.workspaceID, workspaceTabID: target.workspaceTabID,
-          resolver: { path, _ in .resolved(root: path, originalPath: path, pathKind: .repositoryRoot, endpoint: endpoint) },
+          resolver: { path, _ in
+            .resolved(root: path, originalPath: path, pathKind: .repositoryRoot, endpoint: endpoint)
+          },
           cacheLookup: { _ in nil },
           refresher: { _ in fatalError("Coordinated refresh must own readback") },
           coordinatedRefresh: { _, _, _, _ in acceptance },
@@ -411,11 +524,14 @@ extension RuntimeLaunchBootstrapGitContextTests {
         )
         _ = await model.retargetAndResolve(target)
         let context = try XCTUnwrap(model.state.resolvedContext)
-        let mutation = GitFocusedRepoMutation.bulk(GitFocusedRepoBulkMutation(
-          context: context, operation: .stage,
-          operationID: GitOperationID("coordinated-readback"), requestID: GitRequestID("coordinated-readback")
-        ))
-        await model.refreshAfterMutation(mutation, completion: GitOperationCompletion(refreshDomains: [.status]))
+        let mutation = GitFocusedRepoMutation.bulk(
+          GitFocusedRepoBulkMutation(
+            context: context, operation: .stage,
+            operationID: GitOperationID("coordinated-readback"),
+            requestID: GitRequestID("coordinated-readback")
+          ))
+        await model.refreshAfterMutation(
+          mutation, completion: GitOperationCompletion(refreshDomains: [.status]))
         if acceptance == .superseded {
           XCTAssertNil(model.lastInlineFailure)
           XCTAssertTrue(activity.isEmpty)
@@ -425,7 +541,9 @@ extension RuntimeLaunchBootstrapGitContextTests {
         XCTAssertTrue(activity.contains { $0.eventType == "git.mutation.refresh_failed" })
         if endpoint != .local {
           XCTAssertNil(activity.first?.context.repoPath)
-          XCTAssertEqual(activity.first?.message, "Git completed the operation, but the panel could not refresh.")
+          XCTAssertEqual(
+            activity.first?.message, "Git completed the operation, but the panel could not refresh."
+          )
         }
       }
     }
@@ -434,9 +552,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
   func testFailedCommitDetailSurvivesReadbackAndAutomaticRefreshUntilManualRefresh() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
-    let staged = snapshot(repoRoot: canonicalPath(repo), files: [
-      GitChangedFile(path: "README.md", stagedState: .modified, bucket: .staged)
-    ])
+    let staged = snapshot(
+      repoRoot: canonicalPath(repo),
+      files: [
+        GitChangedFile(path: "README.md", stagedState: .modified, bucket: .staged)
+      ])
     let refresher = RecordingGitRefreshService(snapshots: [staged, staged, staged, staged])
     let failure = GitContractError(
       code: .commandFailed, operationFamily: .commit, diagnosticCode: "git_hook_failed",
@@ -445,7 +565,10 @@ extension RuntimeLaunchBootstrapGitContextTests {
     let runtime = try makeRuntime(
       defaultTerminalCWD: repo.path,
       gitRepositoryRefresh: { await refresher.refresh($0) },
-      gitCommit: { _ in GitOperationCompletion(refreshDomains: [.status], commandStartedDisposition: .failed(failure)) }
+      gitCommit: { _ in
+        GitOperationCompletion(
+          refreshDomains: [.status], commandStartedDisposition: .failed(failure))
+      }
     )
     await runtime.reconcileGitFocusedRepoRuntime()
     let model = try focusedGitModel(in: runtime)
@@ -463,7 +586,10 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertEqual(model.commitDraft, "commit draft")
     await model.refreshSnapshot(kind: .automatic, operationID: nil)
     XCTAssertEqual(model.lastInlineFailure?.message, failure.message)
-    XCTAssertEqual(try runtime.activityEventStore.recent(limit: 10).filter { $0.draft.eventType == "git.commit.failed" }.count, 1)
+    XCTAssertEqual(
+      try runtime.activityEventStore.recent(limit: 10).filter {
+        $0.draft.eventType == "git.commit.failed"
+      }.count, 1)
     await model.refreshSnapshot(kind: .manual, operationID: nil)
     XCTAssertNil(model.lastInlineFailure)
   }

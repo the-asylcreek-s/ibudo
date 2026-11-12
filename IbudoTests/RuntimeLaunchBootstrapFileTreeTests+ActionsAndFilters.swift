@@ -19,7 +19,8 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     try "readme".write(to: file, atomically: true, encoding: .utf8)
     defer { try? FileManager.default.removeItem(at: directory) }
     let loader = RecordingFileTreeLoader()
-    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -68,7 +69,8 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       encoding: .utf8
     )
     defer { try? FileManager.default.removeItem(at: directory) }
-    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -144,7 +146,8 @@ extension RuntimeLaunchBootstrapFileTreeTests {
   func testFileTreeRefreshDoesNotRetryFailedSearchFromObsoleteSamePathIdentity() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -213,7 +216,8 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let searcher = SuspendedFileSearchCachedSearcher()
-    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -277,7 +281,8 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     try "app".write(to: file, atomically: true, encoding: .utf8)
     defer { try? FileManager.default.removeItem(at: directory) }
     let pasteboard = RecordingPasteboard()
-    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -319,7 +324,8 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       try? FileManager.default.removeItem(at: secondDirectory)
     }
     let pasteboard = RecordingPasteboard()
-    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -354,7 +360,8 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     try "readme".write(to: file, atomically: true, encoding: .utf8)
     defer { try? FileManager.default.removeItem(at: directory) }
     let pasteboard = RecordingPasteboard()
-    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -409,7 +416,8 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       try? FileManager.default.removeItem(at: outside.deletingLastPathComponent())
     }
     let external = RecordingFileTreeExternalAdapters(revealResult: false, openResult: true)
-    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -450,7 +458,8 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let database = try StorageTestFixture.migratedDatabase()
     let activityEventStore = ActivityEventStore(database: database)
-    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -486,7 +495,8 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let database = try StorageTestFixture.migratedDatabase()
     let activityEventStore = ActivityEventStore(database: database)
-    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -520,7 +530,8 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let loader = RecordingFileTreeLoader()
-    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -561,7 +572,8 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let loader = RecordingFileTreeLoader()
-    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -596,7 +608,8 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       try? FileManager.default.removeItem(at: secondDirectory)
     }
     let loader = RecordingFileTreeLoader()
-    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -633,7 +646,8 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let loader = RecordingFileTreeLoader()
-    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -714,7 +728,8 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     try "readme".write(to: file, atomically: true, encoding: .utf8)
     defer { try? FileManager.default.removeItem(at: directory) }
     let traceLines = TraceLineSink()
-    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue),

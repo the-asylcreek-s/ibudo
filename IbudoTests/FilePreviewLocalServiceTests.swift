@@ -295,35 +295,49 @@ final class ServerFilePreviewServiceTests: XCTestCase {
       let payload = service["payload"] as! [String: Any]
       let value: [String: Any]
       switch service["method"] as! String {
-      case "server.info": value = ["hostname": "host", "home": "/owner", "os": "darwin", "methods": []]
+      case "server.info":
+        value = ["hostname": "host", "home": "/owner", "os": "darwin", "methods": []]
       case "files.stat": value = ["kind": "file", "size": bytes.count]
       case "files.read":
         let offset = payload["offset"] as! Int
         let count = min(payload["max_bytes"] as! Int, bytes.count - offset)
-        value = ["kind": "file", "size": bytes.count, "offset": offset,
+        value = [
+          "kind": "file", "size": bytes.count, "offset": offset,
           "data": bytes.subdata(in: offset..<(offset + count)).base64EncodedString(),
-          "revision": "revision", "hasMore": offset + count < bytes.count]
+          "revision": "revision", "hasMore": offset + count < bytes.count,
+        ]
       default: throw ServerServiceError.unsupported
       }
-      return try JSONSerialization.data(withJSONObject: ["type": "service", "service": [
-        "version": 1, "id": service["id"]!, "identity": ["serverID": "owner", "epoch": "epoch"],
-        "revision": 0, "result": value,
-      ]])
+      return try JSONSerialization.data(withJSONObject: [
+        "type": "service",
+        "service": [
+          "version": 1, "id": service["id"]!, "identity": ["serverID": "owner", "epoch": "epoch"],
+          "revision": 0, "result": value,
+        ],
+      ])
     }
   }
 
   func testImageUsesLeasedServerBytesWithoutOpeningOriginalPath() async throws {
-    let bytes = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=")!
-    let service = ServerFilePreviewService(service: ServerFilesService(client:
-      ServerServiceClient(transport: Transport(bytes: bytes))))
-    var result: FilePreviewRuntimeLoadResult? = await service.load(try request(path: "/server-only/preview.png"))
+    let bytes = Data(
+      base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII="
+    )!
+    let service = ServerFilePreviewService(
+      service: ServerFilesService(
+        client:
+          ServerServiceClient(transport: Transport(bytes: bytes))))
+    var result: FilePreviewRuntimeLoadResult? = await service.load(
+      try request(path: "/server-only/preview.png"))
     let cacheURL: URL
     if case .image(let image) = result?.content {
       cacheURL = image.url
       XCTAssertNotEqual(image.url.path, "/server-only/preview.png")
       XCTAssertNotNil(image.resourceLease)
       XCTAssertEqual(try Data(contentsOf: image.url), bytes)
-    } else { return XCTFail("Expected cached image") }
+    } else {
+      return XCTFail("Expected cached image")
+    }
     result = nil
     XCTAssertFalse(FileManager.default.fileExists(atPath: cacheURL.path))
   }
@@ -331,8 +345,10 @@ final class ServerFilePreviewServiceTests: XCTestCase {
   func testQuickLookDocumentDoesNotInheritImageByteLimit() async throws {
     var bytes = Data("%PDF-1.7\n".utf8)
     bytes.append(Data(repeating: 0, count: 32 * 1_024 * 1_024))
-    let service = ServerFilePreviewService(service: ServerFilesService(client:
-      ServerServiceClient(transport: Transport(bytes: bytes))))
+    let service = ServerFilePreviewService(
+      service: ServerFilesService(
+        client:
+          ServerServiceClient(transport: Transport(bytes: bytes))))
     let result = await service.load(try request(path: "/server-only/large.pdf"))
     guard case .nativeDocument(let document) = result.content else {
       return XCTFail("Expected leased Quick Look document, got \(result.resolution)")
@@ -344,8 +360,10 @@ final class ServerFilePreviewServiceTests: XCTestCase {
 
   func testServerTextRetainsByteAndLineTruncation() async throws {
     let bytes = Data(String(repeating: "line\n", count: 30_000).utf8)
-    let service = ServerFilePreviewService(service: ServerFilesService(client:
-      ServerServiceClient(transport: Transport(bytes: bytes))),
+    let service = ServerFilePreviewService(
+      service: ServerFilesService(
+        client:
+          ServerServiceClient(transport: Transport(bytes: bytes))),
       limits: LocalFilePreviewLimits(textReadByteLimit: 70_000, textLineLimit: 20))
     let result = await service.load(try request(path: "/server-only/large.txt"))
     guard case .text(let content) = result.content else { return XCTFail("Expected text") }
@@ -356,8 +374,11 @@ final class ServerFilePreviewServiceTests: XCTestCase {
   }
 
   private func request(path: String) throws -> FilePreviewRuntimeLoadRequest {
-    FilePreviewRuntimeLoadRequest(requestID: "request", identity: FilePreviewRequestIdentity(
-      workspaceID: "workspace", tabID: "tab", paneID: "pane",
-      location: try LocalFileLocation(path: path, rootPath: "/server-only"), generation: .initial))
+    FilePreviewRuntimeLoadRequest(
+      requestID: "request",
+      identity: FilePreviewRequestIdentity(
+        workspaceID: "workspace", tabID: "tab", paneID: "pane",
+        location: try LocalFileLocation(path: path, rootPath: "/server-only"), generation: .initial)
+    )
   }
 }

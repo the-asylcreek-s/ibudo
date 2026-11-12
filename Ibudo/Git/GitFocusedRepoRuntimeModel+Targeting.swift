@@ -4,7 +4,8 @@ import IbudoServices
 extension GitFocusedRepoTarget {
   func hasSameRepositorySource(as other: GitFocusedRepoTarget) -> Bool {
     workspaceID == other.workspaceID && workspaceTabID == other.workspaceTabID
-      && endpoint == other.endpoint && executionID == other.executionID && localCWD == other.localCWD
+      && endpoint == other.endpoint && executionID == other.executionID
+      && localCWD == other.localCWD
       && (endpoint == nil || endpoint == .local || sourcePaneContentID == other.sourcePaneContentID)
   }
 
@@ -34,7 +35,8 @@ extension GitFocusedRepoPathKind {
 }
 
 extension GitFocusedRepoRuntimeModel {
-  func stateUpdatingSourceDisplayMetadata(from target: GitFocusedRepoTarget) -> GitFocusedRepoState? {
+  func stateUpdatingSourceDisplayMetadata(from target: GitFocusedRepoTarget) -> GitFocusedRepoState?
+  {
     guard let context = state.resolvedContext,
       context.sourcePaneTitle != target.sourcePaneTitle
         || context.sourcePaneIndex != target.sourcePaneIndex
@@ -57,12 +59,35 @@ extension GitFocusedRepoRuntimeModel {
 
   func selectRepository(_ repositoryID: GitRepositoryID) async {
     guard repositoryCandidates.contains(repositoryID), let discoveryContext,
-      let executionRuntime, let context = state.resolvedContext, let target else { return }
+      let executionRuntime, let context = state.resolvedContext, let target
+    else { return }
     traceAction("git.repository.selected", actionID: "git.refresh", rowPath: nil)
     executionRuntime.select(repositoryID, in: discoveryContext, tabID: context.workspaceTabID)
     invalidateBranchActionContextEpoch()
     if await retargetAndResolve(target, selecting: repositoryID) {
       refreshFromUserAction()
     }
+  }
+}
+
+extension GitFocusedRepoContext {
+  func replacingSnapshot(_ snapshot: GitRepositorySnapshot?) -> GitFocusedRepoContext {
+    GitFocusedRepoContext(
+      workspaceID: workspaceID,
+      workspaceTabID: workspaceTabID,
+      sourcePaneContentID: sourcePaneContentID,
+      sourcePaneTitle: sourcePaneTitle,
+      sourcePaneIndex: sourcePaneIndex,
+      localCWD: localCWD,
+      cwdSource: cwdSource,
+      terminalProviderGeneration: terminalProviderGeneration,
+      repositoryID: repositoryID,
+      repoRoot: repoRoot,
+      pathKind: pathKind,
+      snapshot: snapshot,
+      resolvedAt: resolvedAt,
+      requestID: requestID,
+      contextGeneration: contextGeneration
+    )
   }
 }

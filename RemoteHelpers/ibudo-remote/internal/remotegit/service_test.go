@@ -334,3 +334,11 @@ func TestGitHubCheckoutCommandForms(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectDiffOutputFileArguments(t *testing.T) {
+	for _, args := range [][]string{{"diff", "--output", "victim"}, {"diff", "--output=victim"}} {
+		if validArguments(args) {
+			t.Fatalf("write option allowed: %v", args)
+		}
+	}
+}

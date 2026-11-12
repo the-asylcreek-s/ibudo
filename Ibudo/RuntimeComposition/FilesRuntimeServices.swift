@@ -12,9 +12,13 @@ struct FilesRuntimeServices {
   let server: ServerFilesService?
 
   static func server(_ service: ServerFilesService) -> Self {
-    Self(preview: { await ServerFilePreviewService(service: service).load($0) },
+    Self(
+      preview: { await ServerFilePreviewService(service: service).load($0) },
       tree: { await service.list($0) }, index: { await service.rebuild($0) },
-      watch: { await LocalFileWatchService(source: ServerFilesWatchSource(service: service)).startWatching($0) },
+      watch: {
+        await LocalFileWatchService(source: ServerFilesWatchSource(service: service)).startWatching(
+          $0)
+      },
       server: service)
   }
 }

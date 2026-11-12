@@ -161,7 +161,7 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
       let live = focusedRepoStore.model(for: tabID)?.state.resolvedContext,
       let repo = context.repo
     else { return false }
-    return live.repositoryID.root == GitRepositoryPath.normalizedRoot(repo.root, endpoint: live.repositoryID.endpoint)
+    return live.repositoryID.root == GitRepositoryPath.lexicalRoot(repo.root)
       && live.contextGeneration == repo.contextGeneration
   }
 
