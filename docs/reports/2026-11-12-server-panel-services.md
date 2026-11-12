@@ -95,3 +95,28 @@ Readiness final approach uses store didUpdateResolvedContext at completed retarg
 Clean readiness build: fresh native mini session enables PR Refresh directly, no Files-switch workaround. Request still fails. Complete probes prove optional remote.<name>.gh-resolved absence accepted, valid UTF8/empty output, preferred origin selected, then HTTP status0/failure timeout/outcome uncertain.
 
 Direct mini repository-scoped gh REST and equivalent GraphQL metadata query both succeed after direnv fixture approval. Worker drove exact deployed ibudo-remote independently of GUI: handshake/discovery pass, github.begin~0.75s, fresh GraphQL and REST each time out~15.38s without response. Thus this remaining failure is helper process network path, not GUI queue or environment startup. Little Snitch is running on mini; system proxy unset. No firewall cause yet proven. Read-only traffic export requires administrator and sudo-n unavailable. User async question about pending/blocked ibudo-remote -> api.github.com connection sent; no network rules changed. Worker checking DNS, then removing temporary probes. Git completion remains pending native remote PR read/checkout acceptance.
+
+Follow-up comparison confirms helper TCP443 stays ESTABLISHED during a15.003s timeout, while gh succeeds0.911s at the same peer. Standard proxy variables absent. TLS/HTTP or process filtering remains unresolved. Evidence `.build/server-mini-helper-network-comparison.log`.
+
+## IBD-11 shared storage prerequisite
+
+Swift bootstrap/recovery now takes a stable sibling exclusive lock and publishes generation-bound readiness. Go takes a shared lock across validation, opening the existing schema12 database, the operation, and closing. Persisted binding permits restart without GUI bootstrap; missing or mismatched storage is rejected.
+
+Worker reports Go race prerequisite tests passed1.554s, including interoperability with a real Swift-created database, retained invalid profiles and ordered identities, binding reload, no-create, schema rejection, locking/cancellation and explicit managed attach rejection. Swift bootstrap/export and LocalServerTerminalSession tests passed. Storage Sol specification and quality reviews approved. Production managed SSH has not switched yet.
+
+SQLite module fetched directly and verified against the official sum.golang.org module/mod checksums retrieved through mini. Checksum verification was not disabled. Evidence `.build/ssh-sqlite-official-checksum.txt` and `.build/ssh-go-prerequisites.log`. All30 changed Go files were gofmt-clean at this checkpoint.
+
+
+## IBD-11 reviewed prerequisite checkpoint
+
+Shared database access, canonical Go profile reads/CRUD, native-compatible argv and recovery fingerprints, typed profile services, and explicit managed attachment are implemented. Production SSH still uses its existing path. Recovery/import, bounded payload transfers, persistent connection/helper/transfer ownership, protected local insertion and native composition remain unfinished.
+
+Final Sol specification and quality reviews approved the scoped prerequisite. Fixes preserve native Unicode/UUID handling, credential normalization, malformed-record diagnostic order, distinct single/list overflow behavior, concurrent owner pinning and pre-read invalidation cursors. Native fixtures contain471 list results including465 malformed combinations, plus470 single-record reads; Go matches both. A deterministic cursor regression confirms that a concurrent commit cannot be acknowledged by an older snapshot.
+
+Verification:
+- Full Go race suite passed9.735s; final cursor-specific race regression passed1.984s.
+- Swift selected suites passed10 tests: terminal1, storage5, service4. Swift also read back the Go-written profile mutation.
+- All21Go and11Swift files in the34-file prerequisite manifest are formatter-idempotent. Repository file_length passed across1620 files with67 warnings and no errors; diff check passed.
+- Fresh IbudoDebug build and deep strict signature verification passed. Only the Debug helper was restarted. Native app startup, restored clean Git fixture, new terminal input/output marker and closing that temporary tab passed. App quit confirmed, production Ibudo untouched.
+
+Evidence: `.build/ssh-checkpoint-go.log`, `ssh-cursor-race.log`, `ssh-checkpoint-swift.log`, `ssh-checkpoint-interop-verify.log`, `ssh-checkpoint-file-length.log`, `ssh-checkpoint-debug-build.log`. Manifest `.build/ssh-prerequisite-manifest.json` records exact scope. Whole `go mod verify` reports missing ziphash for the existing local ibudo-remote replacement; fetched SQLite/uniseg releases matched official checksums, verification was never disabled.

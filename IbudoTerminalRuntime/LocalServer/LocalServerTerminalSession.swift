@@ -3,6 +3,12 @@ import GhosttyTerminal
 
 @MainActor
 final class LocalServerTerminalSession {
+  struct ManagedResource: Equatable, Sendable {
+    let connectionID: String
+    let generation: String
+  }
+
+  let managedResource: ManagedResource?
   let socketPath: String
   let terminalID: String
   /// The pane's current directory, sent with every attach so a recreated shell starts where the pane was.
@@ -60,7 +66,11 @@ final class LocalServerTerminalSession {
     }
   )
 
-  init(socketPath: String, terminalID: String, cwd: String?, environment: [String: String]) {
+  init(
+    socketPath: String, terminalID: String, cwd: String?, environment: [String: String],
+    managedResource: ManagedResource? = nil
+  ) {
+    self.managedResource = managedResource
     self.socketPath = socketPath
     self.terminalID = terminalID
     self.cwd = cwd
@@ -73,21 +83,22 @@ final class LocalServerTerminalSession {
     // An unreachable server has no shell to protect, so never spawn one here.
     guard let probe = try? LocalServerConnection(path: socketPath) else { return }
     let terminalID = terminalID
-    probe.start(receive: { [weak self] line in
-      probe.stop()
-      guard let reply = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-        let status = (reply["terminals"] as? [[String: Any]])?
-          .first(where: { $0["terminalID"] as? String == terminalID }),
-        (status["pid"] as? Int ?? 0) > 0, status["exited"] as? Bool != true
-      else { return }
-      let busy = status["busy"] as? Bool ?? true
-      Task { @MainActor [weak self] in
-        // Events from an attach that won the race are authoritative.
-        guard let self, !hasStarted, !terminating, !lost else { return }
-        hasStarted = true
-        self.busy = busy
-      }
-    }, ended: {})
+    probe.start(
+      receive: { [weak self] line in
+        probe.stop()
+        guard let reply = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+          let status = (reply["terminals"] as? [[String: Any]])?
+            .first(where: { $0["terminalID"] as? String == terminalID }),
+          (status["pid"] as? Int ?? 0) > 0, status["exited"] as? Bool != true
+        else { return }
+        let busy = status["busy"] as? Bool ?? true
+        Task { @MainActor [weak self] in
+          // Events from an attach that won the race are authoritative.
+          guard let self, !hasStarted, !terminating, !lost else { return }
+          hasStarted = true
+          self.busy = busy
+        }
+      }, ended: {})
     probe.send(["op": "list"])
   }
 
@@ -120,7 +131,7 @@ final class LocalServerTerminalSession {
   private func sendResize(_ grid: Grid) {
     connection?.send([
       "op": "resize", "cols": grid.columns, "rows": grid.rows,
-      "cellWidth": cellSize.width, "cellHeight": cellSize.height
+      "cellWidth": cellSize.width, "cellHeight": cellSize.height,
     ])
   }
 
@@ -136,6 +147,11 @@ final class LocalServerTerminalSession {
   }
 
   func terminate() {
+    // Managed connection teardown is an explicit service operation owned by its coordinator.
+    guard managedResource == nil else {
+      retire()
+      return
+    }
     terminating = true
     let request: [String: Any] = ["op": "terminate", "terminalID": terminalID]
     if let connection {
@@ -152,7 +168,7 @@ final class LocalServerTerminalSession {
   }
 
   func startNewShell() {
-    guard lost else { return }
+    guard lost, managedResource == nil else { return }
     lost = false
     recreate = true
     onConnectionStatus?(nil)
@@ -189,7 +205,8 @@ final class LocalServerTerminalSession {
       }
       do {
         try await LocalServerService.shared.ensureRunning(socketPath: socketPath)
-        guard !Task.isCancelled, startupToken == token, !retired, !terminating, surfaceAttached else { return }
+        guard !Task.isCancelled, startupToken == token, !retired, !terminating, surfaceAttached
+        else { return }
         connectToServer()
       } catch {
         guard !Task.isCancelled, startupToken == token else { return }
@@ -212,43 +229,57 @@ final class LocalServerTerminalSession {
       connection = client
       queryFilter = LocalServerQueryFilter()
       receivedSnapshot = false
-      client.start(receive: { [weak self] line in
-        // Backpressure the reader until AppKit consumes this event, instead of enqueueing unlimited Tasks.
-        let delivered = DispatchSemaphore(value: 0)
-        Task { @MainActor [weak self] in
-          defer { delivered.signal() }
-          guard let self, generation == expectedGeneration else { return }
-          receive(line)
-        }
-        delivered.wait()
-      }, ended: { [weak self] in
-        Task { @MainActor [weak self] in
-          guard let self, generation == expectedGeneration else { return }
-          connection = nil
-          statusTask?.cancel()
-          statusTask = nil
-          busy = true
-          receivedSnapshot = false
-          onConnectionStatus?("Reconnecting to local server…")
-          retryConnection()
-        }
-      })
+      client.start(
+        receive: { [weak self] line in
+          // Backpressure the reader until AppKit consumes this event, instead of enqueueing unlimited Tasks.
+          let delivered = DispatchSemaphore(value: 0)
+          Task { @MainActor [weak self] in
+            defer { delivered.signal() }
+            guard let self, generation == expectedGeneration else { return }
+            receive(line)
+          }
+          delivered.wait()
+        },
+        ended: { [weak self] in
+          Task { @MainActor [weak self] in
+            guard let self, generation == expectedGeneration else { return }
+            connection = nil
+            statusTask?.cancel()
+            statusTask = nil
+            busy = true
+            receivedSnapshot = false
+            onConnectionStatus?("Reconnecting to local server…")
+            retryConnection()
+          }
+        })
       var request: [String: Any] = [
         "op": "attach", "backend": "ghostty", "terminalID": terminalID,
         "cols": requestedGrid.columns, "rows": requestedGrid.rows,
         "cellWidth": cellSize.width, "cellHeight": cellSize.height,
-        "environment": environment.merging(hostConfiguration.environment) { _, configured in configured },
-        "scrollbackLimit": hostConfiguration.scrollbackLimit
+        "scrollbackLimit": hostConfiguration.scrollbackLimit,
       ]
-      if let command = hostConfiguration.command,
-        let data = try? JSONEncoder().encode(command),
-        let object = try? JSONSerialization.jsonObject(with: data)
-      { request["command"] = object }
-      if recreate { request["recreate"] = true }
-      // Like production launches, start in the home directory when the pane's directory is gone.
-      var isDirectory: ObjCBool = false
-      if let cwd, FileManager.default.fileExists(atPath: cwd, isDirectory: &isDirectory), isDirectory.boolValue {
-        request["cwd"] = cwd
+      if let managedResource {
+        request["managed"] = [
+          "connectionID": managedResource.connectionID, "generation": managedResource.generation,
+        ]
+      } else {
+        request["environment"] = environment.merging(hostConfiguration.environment) {
+          _, configured in configured
+        }
+        if let command = hostConfiguration.command,
+          let data = try? JSONEncoder().encode(command),
+          let object = try? JSONSerialization.jsonObject(with: data)
+        {
+          request["command"] = object
+        }
+        if recreate { request["recreate"] = true }
+        // Like production launches, start in the home directory when the pane's directory is gone.
+        var isDirectory: ObjCBool = false
+        if let cwd, FileManager.default.fileExists(atPath: cwd, isDirectory: &isDirectory),
+          isDirectory.boolValue
+        {
+          request["cwd"] = cwd
+        }
       }
       if let appearance = appearanceObject() { request["appearance"] = appearance }
       client.send(request)
@@ -297,6 +328,13 @@ final class LocalServerTerminalSession {
     guard let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
       let type = event["type"] as? String
     else { return }
+    if type == "lost", managedResource != nil {
+      disconnect()
+      lost = true
+      busy = false
+      onConnectionStatus?("The managed SSH connection is no longer available.")
+      return
+    }
     if type == "lost" {
       // Like a production relaunch, replace the shell that ended with a previous server.
       disconnect()
@@ -309,7 +347,7 @@ final class LocalServerTerminalSession {
     if type == "exited" {
       // The exit policy closes or replaces this pane, so release the server's tombstone.
       // A pane close already sent terminate.
-      if !terminating {
+      if !terminating, managedResource == nil {
         connection?.send(["op": "terminate", "terminalID": terminalID])
       }
       terminating = true
@@ -318,6 +356,13 @@ final class LocalServerTerminalSession {
       return
     }
     if type == "error" {
+      if managedResource != nil, !receivedSnapshot {
+        disconnect()
+        lost = true
+        busy = false
+        onConnectionStatus?("The managed SSH connection is no longer available.")
+        return
+      }
       if recreate, !receivedSnapshot {
         disconnect()
         lost = true
@@ -329,7 +374,9 @@ final class LocalServerTerminalSession {
       feed(Data("\r\n[Ibudo server: \(event["message"] as? String ?? "request failed")]\r\n".utf8))
       return
     }
-    guard let encoded = event["data"] as? String, let data = Data(base64Encoded: encoded) else { return }
+    guard let encoded = event["data"] as? String, let data = Data(base64Encoded: encoded) else {
+      return
+    }
     // A lagging viewer's resync snapshot follows skipped output; drop any partial escape it left behind.
     if type == "snapshot" { queryFilter = LocalServerQueryFilter() }
     feed(queryFilter.receive(data))

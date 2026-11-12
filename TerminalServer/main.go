@@ -25,17 +25,18 @@ import (
 )
 
 type request struct {
-	Service     *hostRequest      `json:"service,omitempty"`
-	Op          string            `json:"op"`
-	Backend     string            `json:"backend"`
-	TerminalID  string            `json:"terminalID"`
-	Data        []byte            `json:"data"`
-	Cols        int               `json:"cols"`
-	Rows        int               `json:"rows"`
-	CWD         string            `json:"cwd"`
-	Environment map[string]string `json:"environment"`
-	Command     *launchCommand    `json:"command"`
-	Appearance  *appearance       `json:"appearance"`
+	Managed     *managedTerminalReference `json:"managed,omitempty"`
+	Service     *hostRequest              `json:"service,omitempty"`
+	Op          string                    `json:"op"`
+	Backend     string                    `json:"backend"`
+	TerminalID  string                    `json:"terminalID"`
+	Data        []byte                    `json:"data"`
+	Cols        int                       `json:"cols"`
+	Rows        int                       `json:"rows"`
+	CWD         string                    `json:"cwd"`
+	Environment map[string]string         `json:"environment"`
+	Command     *launchCommand            `json:"command"`
+	Appearance  *appearance               `json:"appearance"`
 	// ScrollbackLimit is Ghostty's scrollback-limit in bytes, applied on creation.
 	ScrollbackLimit *uint64 `json:"scrollbackLimit"`
 	Recreate        bool    `json:"recreate,omitempty"`
@@ -137,6 +138,7 @@ func (v *viewer) resync() ([]event, error) {
 }
 
 type terminal struct {
+	managed         *managedTerminalReference
 	mu              sync.Mutex
 	id              string
 	exitCode        *int
@@ -197,7 +199,13 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if t := s.terminals[id]; t != nil {
+		if err := validateManagedAttachment(r, t.managed); err != nil {
+			return nil, err
+		}
 		return t, nil
+	}
+	if r.Managed != nil {
+		return nil, errManagedTerminalUnavailable
 	}
 	if s.cancelledIDs[id] {
 		return nil, fmt.Errorf("terminal closed")
@@ -442,7 +450,9 @@ func (s *server) handle(conn net.Conn) {
 			// An explicit close can race an in-flight first attachment. Reserve
 			// cancellation under the same lock as creation, without spawning.
 			if r.TerminalID != "" && len(r.TerminalID) <= 256 && !strings.ContainsAny(r.TerminalID, "\x00\r\n") {
-				target = s.close(r.TerminalID)
+				if owned := s.terminals[r.TerminalID]; owned == nil || owned.managed == nil {
+					target = s.close(r.TerminalID)
+				}
 			}
 			s.mu.Unlock()
 			if target == nil {
@@ -530,6 +540,10 @@ func (s *server) handle(conn net.Conn) {
 			if err != nil {
 				v.send(event{Type: "error", Message: err.Error()})
 			}
+			continue
+		}
+		if r.Op == "terminate" && t.managed != nil {
+			v.send(event{Type: "error", Message: "managed_disconnect_required"})
 			continue
 		}
 		if r.Op == "terminate" {
