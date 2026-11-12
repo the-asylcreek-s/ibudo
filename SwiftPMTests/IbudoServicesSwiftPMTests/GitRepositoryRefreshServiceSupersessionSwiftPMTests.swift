@@ -59,4 +59,35 @@ extension GitRepositoryRefreshServiceSwiftPMTests {
     #expect(model.currentSnapshot.branches == [seededBranch])
     #expect(model.lastKnownGoodSnapshot?.branches == [seededBranch])
   }
+
+  @Test
+  func branchRefreshReadsAgainWhenACheckoutMovesHeadMidRead() async throws {
+    let repo = try RefreshTemporaryGitRepository()
+    defer { try? repo.remove() }
+    let runner = CheckoutDuringBranchReadRunner(repo: repo)
+    let service = GitRepositoryRefreshService(
+      repositoryStore: GitRepositoryStore(), commandRunner: runner)
+
+    let outcome = await service.refresh(repoRoot: repo.root.path, slices: [.branch])
+
+    #expect(outcome.error == nil)
+    #expect(outcome.snapshot?.branch.currentName == "other")
+    #expect(await runner.branchReads == 2)
+  }
+}
+
+/// Switches branches the first time the refs are listed, as a checkout racing the read would.
+private actor CheckoutDuringBranchReadRunner: GitCommandRunning {
+  let repo: RefreshTemporaryGitRepository
+  private(set) var branchReads = 0
+
+  init(repo: RefreshTemporaryGitRepository) { self.repo = repo }
+
+  func run(_ request: GitCommandRequest) async -> GitCommandResult {
+    if request.arguments.first == "for-each-ref", request.arguments.last == "refs/remotes" {
+      branchReads += 1
+      if branchReads == 1 { try? repo.git(["checkout", "-b", "other"]) }
+    }
+    return await SynchronousGitCommandRunner().run(request)
+  }
 }

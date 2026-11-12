@@ -86,6 +86,78 @@ final class ServerGitServiceTests: XCTestCase {
     XCTAssertFalse(service.isCurrent(binding))
   }
 
+  func testLeaseSurvivesAnUnansweredRenewalButNotARejectedOne() async throws {
+    let transport = GitServerStub()
+    let service = ServerGitService(client: ServerServiceClient(transport: transport))
+    let bindings = try await service.discover(path: "/server-only/repository")
+    let binding = try XCTUnwrap(bindings.first)
+    let queue = GitOperationQueue(operationScope: { context, operation in
+      try await service.operation(context, execute: operation)
+    })
+    _ = try await queue.enqueue(Self.operation(binding)) { _ in
+      let scope = try XCTUnwrap(ServerGitOperationScope.current)
+      _ = try await scope.lease()
+      await transport.setMode(.renewUnanswered)
+      await scope.renew()
+      _ = try await scope.lease()
+      await transport.setMode(.renewRejected)
+      await scope.renew()
+      do {
+        _ = try await scope.lease()
+        XCTFail("A lease the server rejected stayed usable")
+      } catch {}
+      return GitOperationCompletion()
+    }
+  }
+
+  func testWatchStartsOverAfterAnUnansweredWaitAndAServerRestart() async throws {
+    let transport = GitServerStub()
+    let service = ServerGitService(client: ServerServiceClient(transport: transport))
+    let bindings = try await service.discover(path: "/server-only/repository")
+    let repositoryID = try XCTUnwrap(bindings.first).repositoryID
+    let layout = try Self.watchLayout(repositoryID)
+    for mode in [GitServerStub.Mode.watchUnanswered, .epochChanged] {
+      let subscription = await service.startWatching(layout, retryDelay: .milliseconds(1))
+      await transport.setMode(mode)
+      var items = subscription.items.makeAsyncIterator()
+      // The gap may hide a change, so recovery asks for a full refresh.
+      let item = await items.next()
+      XCTAssertEqual(item, .signal(.droppedDetail))
+      subscription.stop()
+    }
+  }
+
+  func testWatchStartsEvenWhenOpeningItGoesUnanswered() async throws {
+    let transport = GitServerStub()
+    let known = ServerGitService(client: ServerServiceClient(transport: transport))
+    let bindings = try await known.discover(path: "/server-only/repository")
+    let layout = try Self.watchLayout(try XCTUnwrap(bindings.first).repositoryID)
+    for mode in [GitServerStub.Mode.firstWatchUnanswered, .discoveryUnanswered] {
+      // A service that has not bound the repository has to discover it first.
+      let service = ServerGitService(client: ServerServiceClient(transport: transport))
+      await transport.setMode(mode)
+      let subscription = await service.startWatching(layout, retryDelay: .milliseconds(1))
+      guard case .started = subscription.startOutcome else {
+        return XCTFail("A watch that could not open on \(mode) was given up")
+      }
+      var items = subscription.items.makeAsyncIterator()
+      let item = await items.next()
+      XCTAssertEqual(item, .signal(.droppedDetail))
+      subscription.stop()
+    }
+  }
+
+  private static func watchLayout(_ repositoryID: GitRepositoryID) throws
+    -> GitRepositoryWatchLayout
+  {
+    let git = repositoryID.root + "/.git"
+    return try GitRepositoryWatchLayout(
+      repositoryID: repositoryID, worktreeRoot: repositoryID.root, worktreeGitDirectory: git,
+      commonGitDirectory: git, indexPath: git + "/index", headPath: git + "/HEAD",
+      refsDirectory: git + "/refs", packedRefsPath: git + "/packed-refs",
+      stashRefPath: git + "/refs/stash")
+  }
+
   func testGitHubReadWorkflowSharesServerLeaseAcrossParallelCommands() async throws {
     let transport = GitServerStub()
     let service = ServerGitService(client: ServerServiceClient(transport: transport))
@@ -154,7 +226,10 @@ final class ServerGitServiceTests: XCTestCase {
 }
 
 private actor GitServerStub: ServerServiceTransport {
-  enum Mode { case normal, lostReply, unknown, epochChanged }
+  enum Mode {
+    case normal, lostReply, unknown, epochChanged, renewUnanswered, renewRejected, watchUnanswered
+    case firstWatchUnanswered, discoveryUnanswered
+  }
   struct Counts: Sendable {
     var starts = 0
     var statuses = 0
@@ -189,8 +264,24 @@ private actor GitServerStub: ServerServiceTransport {
     case "git.lease.acquire":
       count.acquires += 1
       result = ["lease": "lease"]
-    case "git.lease.renew": result = ["lease": "lease"]
+    case "git.lease.renew":
+      if mode == .renewUnanswered { throw ServerServiceError.disconnected }
+      if mode == .renewRejected { error = ["code": "lease_lost", "message": "lost"] }
+      result = ["lease": "lease"]
     case "git.lease.release": count.releases += 1
+    case "git.watch":
+      if mode == .firstWatchUnanswered {
+        mode = .normal
+        throw ServerServiceError.disconnected
+      }
+      if (payload["after"] as! [Any]).isEmpty == false {
+        if mode == .watchUnanswered {
+          mode = .normal
+          throw ServerServiceError.disconnected
+        }
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      result = ["after": [1], "changed": false, "droppedDetail": false]
     case "git.command.input":
       count.chunks.append(Data(base64Encoded: payload["data"] as! String)!.count)
     case "git.command.start":
@@ -216,8 +307,13 @@ private actor GitServerStub: ServerServiceTransport {
       if !discovery && (mode == .lostReply || mode == .unknown) {
         throw ServerServiceError.disconnected
       }
+      if discovery && mode == .discoveryUnanswered { throw ServerServiceError.disconnected }
     case "git.command.status":
       count.statuses += 1
+      if mode == .discoveryUnanswered {
+        mode = .normal
+        throw ServerServiceError.disconnected
+      }
       if mode == .unknown {
         error = ["code": "unknown_operation", "message": "unknown"]
       } else {

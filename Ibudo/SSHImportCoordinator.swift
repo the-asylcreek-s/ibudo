@@ -88,6 +88,8 @@ final class SSHImportCoordinator {
           )
         } catch ServerServiceError.remote(let code, _) where code == "ssh_operation_unconfirmed" {
           return .failure(.unconfirmed)
+        } catch ServerServiceError.remote(let code, _) where code == "ssh_operation_outcome_lost" {
+          return .failure(.outcomeLost)
         } catch is CancellationError { return .cancelled } catch {
           return .failure(.confirmationFailed)
         }
@@ -154,6 +156,11 @@ final class SSHImportCoordinator {
     case .failure(let code):
       if code == .unconfirmed, unconfirmedImport == nil, let preview, let selection {
         unconfirmedImport = (preview, selection)
+      } else if code == .outcomeLost {
+        // The server no longer has the import's result, so offering it again can
+        // never settle. The profile list shows what it did.
+        unconfirmedImport = nil
+        refreshProfiles()
       }
       (resultCode, errorCode) = ("failed", .confirmationFailed)
     }

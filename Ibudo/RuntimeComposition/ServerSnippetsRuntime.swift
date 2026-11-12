@@ -85,7 +85,19 @@ final class ServerSnippetsRuntime {
     do {
       if mutation, let pending {
         // Recovery only checks the original receipt. A second submission never replays it.
-        let succeeded = try await recover(pending.operation)
+        let succeeded: Bool
+        do {
+          succeeded = try await recover(pending.operation)
+        } catch let error as ServerServiceError where Self.receiptIsSettledOrGone(error) {
+          // A receipt dies with the server run that issued it and expires after ten
+          // minutes. Holding a dead one would refuse every later snippet change.
+          self.pending = nil
+          refresh()
+          return failure(
+            request,
+            "The previous snippet change could not be confirmed. Check the list before saving again."
+          )
+        }
         self.pending = nil
         refresh()
         if pending.request == request {
@@ -161,6 +173,13 @@ final class ServerSnippetsRuntime {
         request, "The snippet change is unconfirmed. Retry checks its original receipt.")
     } catch {
       return failure(request, "The snippet server is unavailable. Your draft has been kept.")
+    }
+  }
+
+  private static func receiptIsSettledOrGone(_ error: ServerServiceError) -> Bool {
+    switch error {
+    case .staleIdentity, .remote: true
+    default: false
     }
   }
 

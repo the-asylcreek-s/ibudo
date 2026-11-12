@@ -90,11 +90,16 @@ public actor ServerGitOperationScope {
       owner: service.owner, operationID: operationID, repository: binding.repository.token,
       root: binding.repository.root, lease: token)
   }
-  private func renew() async {
+  func renew() async {
     guard !lost else { return }
     do {
       let _: ServerServiceResult<Lease> = try await service.execute(
         method: "git.lease.renew", payload: payload(), identity: binding.identity)
+    } catch ServerServiceError.timeout, ServerServiceError.disconnected,
+      ServerServiceError.transport
+    {
+      // The server may never have seen this renewal. It keeps the lease for
+      // 45 seconds, so the next attempts can still save a running command.
     } catch { lost = true }
   }
   private func release(_ token: String) async {

@@ -199,6 +199,26 @@ final class ServerSnippetsRuntimeTests: XCTestCase {
     XCTAssertTrue(runtime.hasPendingMutation)
   }
 
+  func testReceiptTheServerLostStopsBlockingLaterSaves() async throws {
+    for lost in [
+      ServerServiceError.staleIdentity,
+      .remote(code: "missing_operation", message: "Missing"),
+    ] {
+      let service = SnippetRuntimeServiceFixture(snippets: [])
+      let runtime = ServerSnippetsRuntime(service: service, recover: { _ in throw lost })
+      let request = ActionRequest(
+        id: "snippet.create", payload: ["title": .string("title"), "body": .string("body")])
+      for expectedWrites in [1, 1, 2] {
+        let result = await runtime.dispatch(
+          request, context: ActionContextSnapshot(), confirmation: .none
+        ) { _ in .unavailable }
+        guard case .failed = result else { return XCTFail("Expected a failed save") }
+        let writes = await service.createCount
+        XCTAssertEqual(writes, expectedWrites)
+      }
+    }
+  }
+
   func testReceiptRecoveryFinishesOriginalSaveWithoutCreatingAgain() async throws {
     let service = SnippetRuntimeServiceFixture(snippets: [])
     let recovery = SnippetReceiptRecorder()

@@ -83,6 +83,10 @@ struct ServerFilePreviewService: Sendable {
       return (.text(availability), .text(textContent), first.size)
     case .image where first.size > limits.imageByteLimit:
       return (.oversized(byteCount: first.size, limit: limits.imageByteLimit), .empty, first.size)
+    case .quickLookCandidate where first.size > limits.quickLookByteLimit:
+      return (
+        .oversized(byteCount: first.size, limit: limits.quickLookByteLimit), .empty, first.size
+      )
     case .image, .quickLookCandidate:
       let lease = try makeResource(ext: ext)
       let handle = try FileHandle(forWritingTo: lease.url)

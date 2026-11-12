@@ -28,11 +28,19 @@ public actor ServerSSHProfileActionBackend {
     -> ServerSSHProfileMutationResult?
   {
     if let pending {
+      // A receipt dies with the server run that issued it and expires after ten
+      // minutes. Holding a dead one would refuse every later profile change.
       guard try await service.identity() == pending.owner else {
-        throw Self.unconfirmed
+        self.pending = nil
+        throw Self.outcomeLost
       }
       let result: ServerSSHProfileMutationResult
-      do { result = try await service.mutationResult(operationID: pending.receiptID) } catch {
+      do {
+        result = try await service.mutationResult(operationID: pending.receiptID)
+      } catch ServerServiceError.remote(let code, _) where code != "operation_pending" {
+        self.pending = nil
+        throw Self.outcomeLost
+      } catch {
         throw Self.unconfirmed
       }
       self.pending = nil
@@ -111,6 +119,14 @@ public actor ServerSSHProfileActionBackend {
     .remote(
       code: "ssh_operation_unconfirmed",
       message: "The SSH profile change is unconfirmed. Retry to check its original receipt.")
+  }
+
+  private static var outcomeLost: ServerServiceError {
+    .remote(
+      code: "ssh_operation_outcome_lost",
+      message:
+        "The server no longer has the result of the profile change. Check the profile list before trying again."
+    )
   }
 
   private static func requireAuthorized(_ result: ServerSSHProfileMutationResult) throws

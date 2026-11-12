@@ -5,6 +5,7 @@ import Observation
 public enum SSHImportConfirmationFailureCode: String, Equatable, Sendable {
   case confirmationFailed = "confirmation_failed"
   case unconfirmed = "operation_unconfirmed"
+  case outcomeLost = "operation_outcome_lost"
 }
 
 public enum SSHImportConfirmationResult: Equatable, Sendable {
@@ -94,6 +95,11 @@ public final class SSHImportPreviewState {
   public var isPresented: Bool { preview != nil }
   public var isConfirming: Bool { activeConfirmationGeneration != nil }
 
+  /// A preview whose import the server lost track of can only be closed.
+  public var canConfirm: Bool {
+    !isConfirming && confirmationResult != .failure(.outcomeLost)
+  }
+
   public var acceptedCount: Int {
     preview?.outcomes.count { if case .accepted = $0 { true } else { false } } ?? 0
   }
@@ -127,6 +133,8 @@ public final class SSHImportPreviewState {
     case .unconfirmed:
       return
         "The import is unconfirmed. Keep the same selection and retry to check its original result."
+    case .outcomeLost:
+      return "The import could not be confirmed. Check your SSH profiles before importing again."
     }
   }
 
@@ -204,7 +212,7 @@ public final class SSHImportPreviewState {
   public func confirm(
     using confirmation: SSHImportConfirmation
   ) async {
-    guard preview != nil, !isConfirming else { return }
+    guard preview != nil, canConfirm else { return }
     let profiles = selectedProfiles
     nextConfirmationGeneration += 1
     let generation = nextConfirmationGeneration

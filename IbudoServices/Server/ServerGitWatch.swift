@@ -13,42 +13,82 @@ extension ServerGitService {
     let droppedDetail: Bool
   }
 
-  public func startWatching(_ layout: GitRepositoryWatchLayout) async
-    -> any GitRepositoryWatchSubscription
-  {
+  private typealias OpenWatch = (binding: ServerGitRepositoryBinding, cursor: [UInt64])
+
+  public func startWatching(
+    _ layout: GitRepositoryWatchLayout, retryDelay: Duration = .seconds(2)
+  ) async -> any GitRepositoryWatchSubscription {
+    let opened: OpenWatch?
     do {
-      let binding = try await binding(for: layout.repositoryID)
-      let first = try await watch(binding, after: [])
-      let (items, continuation) = AsyncStream<GitRepositoryWatchItem>.makeStream(
-        bufferingPolicy: .bufferingNewest(16))
-      let task = Task {
-        var cursor = first.after ?? []
-        defer { continuation.finish() }
-        while !Task.isCancelled {
-          do {
-            let next = try await watch(binding, after: cursor)
-            if next.changed || next.after == nil
-              || zip(cursor, next.after ?? []).contains(where: { $1 < $0 })
-            {
-              continuation.yield(.signal(.droppedDetail))
-            }
-            cursor = next.after ?? []
-          } catch {
-            if !Task.isCancelled {
-              invalidate(binding.identity)
-              continuation.yield(.signal(.failure("server_git_watch_unavailable")))
-            }
-            return
-          }
-        }
-      }
-      continuation.onTermination = { _ in task.cancel() }
-      return ServerGitWatchSubscription(
-        items: items, startOutcome: .started(at: Date()), task: task)
+      opened = try await openWatch(layout.repositoryID)
+    } catch where Self.watchCanRecover(error) {
+      // A lost reply or a restarted server says nothing about the repository,
+      // and nothing starts a failed watch again, so the task below keeps trying.
+      opened = nil
     } catch {
       return ServerGitWatchSubscription(
         items: AsyncStream { $0.finish() },
         startOutcome: .failed(diagnosticCode: "server_git_watch_unavailable"), task: nil)
+    }
+    let (items, continuation) = AsyncStream<GitRepositoryWatchItem>.makeStream(
+      bufferingPolicy: .bufferingNewest(16))
+    let task = Task {
+      var open = opened
+      defer { continuation.finish() }
+      while !Task.isCancelled {
+        do {
+          guard let current = open else {
+            try await Task.sleep(for: retryDelay)
+            open = try await openWatch(layout.repositoryID)
+            // The gap may hide a change.
+            continuation.yield(.signal(.droppedDetail))
+            continue
+          }
+          let next = try await watch(current.binding, after: current.cursor)
+          if next.changed || next.after == nil
+            || zip(current.cursor, next.after ?? []).contains(where: { $1 < $0 })
+          {
+            continuation.yield(.signal(.droppedDetail))
+          }
+          open = (current.binding, next.after ?? [])
+        } catch where Self.watchCanRecover(error) && !Task.isCancelled {
+          if case ServerServiceError.staleIdentity = error, let open {
+            invalidate(open.binding.identity)
+          }
+          open = nil
+        } catch {
+          if !Task.isCancelled {
+            if let open { invalidate(open.binding.identity) }
+            continuation.yield(.signal(.failure("server_git_watch_unavailable")))
+          }
+          return
+        }
+      }
+    }
+    continuation.onTermination = { _ in task.cancel() }
+    return ServerGitWatchSubscription(
+      items: items, startOutcome: .started(at: Date()), task: task)
+  }
+
+  /// Binds the repository and takes the cursor that later waits continue from.
+  private func openWatch(_ repositoryID: GitRepositoryID) async throws -> OpenWatch {
+    let binding = try await binding(for: repositoryID)
+    do {
+      return (binding, try await watch(binding, after: []).after ?? [])
+    } catch ServerServiceError.staleIdentity {
+      invalidate(binding.identity)
+      throw ServerServiceError.staleIdentity
+    }
+  }
+
+  private static func watchCanRecover(_ error: Error) -> Bool {
+    switch error {
+    case ServerServiceError.timeout, ServerServiceError.disconnected, ServerServiceError.transport,
+      ServerServiceError.staleIdentity, GitRemoteTransportError.staleContext,
+      // Rebinding found the server but lost its discovery, which only reads.
+      GitRemoteTransportError.interrupted:
+      true
+    default: false
     }
   }
 

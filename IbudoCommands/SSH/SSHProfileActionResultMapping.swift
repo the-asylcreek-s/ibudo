@@ -109,6 +109,11 @@ extension SSHProfileActionHandlers {
       return failure(
         actionID, "The profile change is unconfirmed. Retry to check its original receipt.", code,
         recovery: .retryable)
+    case ServerServiceError.remote(let code, _) where code == "ssh_operation_outcome_lost":
+      return failure(
+        actionID,
+        "The profile change could not be confirmed. Check the profile list before trying again.",
+        code)
     case ServerServiceError.remote(let code, _) where code == "ssh_operation_pending":
       return failure(actionID, "An SSH profile change is in progress.", code)
     case ServerServiceError.remote(let code, _) where code == "ssh_previous_operation_resolved":

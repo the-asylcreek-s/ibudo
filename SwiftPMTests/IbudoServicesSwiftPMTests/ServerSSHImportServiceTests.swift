@@ -31,6 +31,31 @@ struct ServerSSHImportServiceTests {
     #expect(await transport.activeCount == 0)
   }
 
+  @Test(arguments: [false, true])
+  func importWhoseReceiptTheServerLostStopsBlockingLaterImports(retries: Bool) async throws {
+    let transport = try SSHImportTransport(failCommitPage: true)
+    let session = ServerSSHImportSession(
+      service: ServerSSHService(client: ServerServiceClient(transport: transport)))
+    let preview = try await session.load(ownerPath: nil)
+    guard case .warned(let candidate) = try #require(preview.outcomes.first) else { return }
+    let selection = try SSHImportSelection(
+      warnedProfileIDs: [candidate.profile.id],
+      acknowledgedExecutableRiskProfileIDs: [candidate.profile.id])
+    let selected = preview.confirmationProfiles(selection: selection)
+    for code in ["ssh_operation_unconfirmed"] + (retries ? ["ssh_operation_outcome_lost"] : []) {
+      do {
+        _ = try await session.confirm(profiles: selected, selection: selection)
+        Issue.record("Expected an unresolved import")
+      } catch {
+        guard case ServerServiceError.remote(let actual, _) = error else { throw error }
+        #expect(actual == code)
+      }
+      await transport.expireReceipts()
+    }
+    _ = try await session.load(ownerPath: nil)
+    #expect(await transport.commitCount == 1)
+  }
+
   @Test
   func nativeImportRejectsAlteredSelectionAndReleasesCancelledPreview() async throws {
     let transport = try SSHImportTransport()
@@ -123,6 +148,7 @@ private actor SSHImportTransport: ServerServiceTransport {
 
   func replaceOwner() { owner = "replacement" }
   func allowCommitPage() { failCommitPage = false }
+  func expireReceipts() { entries.removeAll() }
 
   func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
     let envelope = try #require(JSONSerialization.jsonObject(with: request) as? [String: Any])
@@ -138,7 +164,15 @@ private actor SSHImportTransport: ServerServiceTransport {
       if method == "ssh.exchange.begin" {
         entries[id] = Entry(method: try #require(payload["method"] as? String))
       }
-      var entry = try #require(entries[id])
+      guard var entry = entries[id] else {
+        return try JSONSerialization.data(withJSONObject: [
+          "type": "service",
+          "service": [
+            "version": 1, "id": requestID, "identity": ["serverID": owner, "epoch": "epoch"],
+            "revision": 1, "error": ["code": "missing_operation", "message": "Missing"],
+          ],
+        ])
+      }
       switch method {
       case "ssh.exchange.begin": break
       case "ssh.exchange.append":

@@ -358,6 +358,17 @@ final class ServerFilePreviewServiceTests: XCTestCase {
     XCTAssertEqual((attributes[.size] as? NSNumber)?.intValue, bytes.count)
   }
 
+  func testQuickLookDocumentOverItsOwnLimitIsNotCopied() async throws {
+    let bytes = Data("%PDF-1.7\n".utf8) + Data(repeating: 0, count: 4_096)
+    let service = ServerFilePreviewService(
+      service: ServerFilesService(
+        client:
+          ServerServiceClient(transport: Transport(bytes: bytes))),
+      limits: LocalFilePreviewLimits(quickLookByteLimit: 1_024))
+    let result = await service.load(try request(path: "/server-only/large.pdf"))
+    XCTAssertEqual(result.resolution, .oversized(byteCount: bytes.count, limit: 1_024))
+  }
+
   func testServerTextRetainsByteAndLineTruncation() async throws {
     let bytes = Data(String(repeating: "line\n", count: 30_000).utf8)
     let service = ServerFilePreviewService(

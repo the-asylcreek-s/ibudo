@@ -30,25 +30,29 @@ struct ServerSSHServiceTests {
     #expect(await transport.mutations.count == 1)
   }
 
-  @Test
-  func pendingNativeProfileWriteCannotResolveAgainstNewEpoch() async throws {
+  @Test(arguments: [false, true])
+  func pendingNativeProfileWriteIsGivenUpOnceItsReceiptIsGone(expired: Bool) async throws {
     let transport = SSHServiceStub()
     let backend = ServerSSHProfileActionBackend(
       service: ServerSSHService(client: ServerServiceClient(transport: transport)))
     let operation = ServerSSHProfileActionBackend.Operation.create(
       try SSHProfileEditableDraft(displayName: "Fixture", address: "host"))
     _ = try? await backend.mutate(operation)
-    await transport.resolveCreate()
-    await transport.replaceEpoch()
-    do {
-      _ = try await backend.mutate(operation)
-      Issue.record("Expected uncertain original epoch")
-    } catch {
-      guard case ServerServiceError.remote(let code, _) = error else { throw error }
-      #expect(code == "ssh_operation_unconfirmed")
+    if expired { await transport.expireReceipt() } else { await transport.replaceEpoch() }
+    // The retry that finds the receipt gone must not send the write again; the
+    // one after it is a new decision by the user.
+    for (code, writes) in [("ssh_operation_outcome_lost", 1), ("ssh_operation_unconfirmed", 2)] {
+      do {
+        _ = try await backend.mutate(operation)
+        Issue.record("Expected an unresolved write")
+      } catch {
+        guard case ServerServiceError.remote(let actual, _) = error else { throw error }
+        #expect(actual == code)
+      }
+      #expect(await transport.mutations.count == writes)
     }
-    #expect(await transport.mutations.count == 1)
   }
+
   @Test
   func lostCreateReplyDoesNotReplayAndDraftHasNoOwnerMetadata() async throws {
     let transport = SSHServiceStub()
@@ -118,6 +122,7 @@ private actor SSHServiceStub: ServerServiceTransport {
   private var owner = "owner"
   private var epoch = "epoch"
   private var resolvedCreate = false
+  private var expired = false
   private(set) var mutations: [Data] = []
   private var operationID = UUID().uuidString
   private var operation = ""
@@ -127,6 +132,7 @@ private actor SSHServiceStub: ServerServiceTransport {
 
   func replaceServer() { owner = "replacement" }
   func replaceEpoch() { epoch = "replacement-epoch" }
+  func expireReceipt() { expired = true }
   func resolveCreate() {
     resolvedCreate = true
     state = "completed"
@@ -175,6 +181,16 @@ private actor SSHServiceStub: ServerServiceTransport {
       state = "completed"
       result = receipt()
     case "ssh.exchange.status":
+      if expired {
+        expired = false
+        return try JSONSerialization.data(withJSONObject: [
+          "type": "service",
+          "service": [
+            "version": 1, "id": id, "identity": ["serverID": owner, "epoch": epoch],
+            "revision": 1, "error": ["code": "missing_operation", "message": "Missing"],
+          ],
+        ])
+      }
       guard resolvedCreate else { throw ServerServiceError.disconnected }
       result = receipt()
     case "ssh.exchange.page":

@@ -13,7 +13,14 @@ public actor ServerSSHImportSession {
   public init(service: ServerSSHService) { self.service = service }
 
   public func load(ownerPath: String?) async throws -> SSHImportPreview {
-    guard !isConfirming, pendingReceiptID == nil else { throw Self.unconfirmed }
+    guard !isConfirming else { throw Self.unconfirmed }
+    if pendingReceiptID != nil {
+      // Whatever the earlier import did is settled or unknowable by now, and
+      // the new preview shows which profiles exist.
+      _ = try await pendingResult()
+      pendingReceiptID = nil
+      pendingSelection = nil
+    }
     generation += 1
     let current = generation
     let previous = preview
@@ -36,14 +43,17 @@ public actor ServerSSHImportSession {
     defer { isConfirming = false }
     try Task.checkCancellation()
     let result: [SSHProfile]
-    if let pendingReceiptID {
-      guard pendingSelection == selection, try await service.identity() == preview.cursor.identity
-      else {
-        throw Self.unconfirmed
+    if pendingReceiptID != nil {
+      guard pendingSelection == selection else { throw Self.unconfirmed }
+      guard let settled = try await pendingResult() else {
+        self.preview = nil
+        pendingReceiptID = nil
+        pendingSelection = nil
+        throw ServerServiceError.remote(
+          code: "ssh_operation_outcome_lost",
+          message: "The server no longer has the result of this import.")
       }
-      do { result = try await service.importResult(operationID: pendingReceiptID) } catch {
-        throw Self.unconfirmed
-      }
+      result = settled
       try? await service.discardImport(preview)
     } else {
       do {
@@ -58,6 +68,21 @@ public actor ServerSSHImportSession {
     pendingReceiptID = nil
     pendingSelection = nil
     return result.count
+  }
+
+  /// The pending import's result, or nil once the server cannot answer for it.
+  /// A receipt dies with the server run that issued it and expires after ten
+  /// minutes, and holding a dead one would block every later import.
+  private func pendingResult() async throws -> [SSHProfile]? {
+    guard let preview, let pendingReceiptID else { return nil }
+    do {
+      guard try await service.identity() == preview.cursor.identity else { return nil }
+      return try await service.importResult(operationID: pendingReceiptID)
+    } catch ServerServiceError.remote(let code, _) where code != "operation_pending" {
+      return nil
+    } catch {
+      throw Self.unconfirmed
+    }
   }
 
   public func cancel() async {
