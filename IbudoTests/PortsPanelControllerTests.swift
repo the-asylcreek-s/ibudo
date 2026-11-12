@@ -158,4 +158,58 @@ final class PortsPanelControllerTests: XCTestCase {
           process: LocalPortProcessMetadata(pid: 123, lsofCommandName: "node"))
       ], freshness: LocalPortFreshness(refreshedAt: date ?? self.date, staleAfter: 5))
   }
+
+  func testRemoteHostCannotCopyOrOpenViewerLocalhost() async throws {
+    let base = snapshot()
+    let remote = LocalPortSnapshot(
+      status: base.status, listeners: base.listeners,
+      freshness: base.freshness,
+      host: PortHost(
+        identity: ServerIdentity(serverID: "remote", epoch: "one"), name: "Mac A", isLocal: false))
+    var actions = 0
+    let controller = PortsPanelController(
+      scan: { _ in remote },
+      copyURL: { _ in
+        actions += 1
+        return true
+      },
+      openURL: { _ in
+        actions += 1
+        return true
+      },
+      now: { self.date })
+    await controller.activate()
+    let row = try XCTUnwrap(controller.snapshot.listeners.first)
+    await controller.perform(.copyURL, listener: row)
+    await controller.perform(.openInSystemBrowser, listener: row)
+    XCTAssertEqual(actions, 0)
+    XCTAssertFalse(controller.canUseListenerURLs)
+    XCTAssertEqual(controller.hostLabel, "Mac A · TCP listeners")
+  }
+
+  func testActionDoesNotCrossAnOwnerEpochChangeDuringRefresh() async throws {
+    var clock = date
+    var epoch = "old"
+    var opens = 0
+    let controller = PortsPanelController(
+      scan: { _ in
+        let base = self.snapshot(at: clock)
+        return LocalPortSnapshot(
+          status: base.status, listeners: base.listeners,
+          freshness: base.freshness,
+          host: PortHost(
+            identity: ServerIdentity(serverID: "same-installation", epoch: epoch),
+            name: "This Mac", isLocal: true))
+      },
+      openURL: { _ in
+        opens += 1
+        return true
+      }, now: { clock })
+    await controller.activate()
+    let row = try XCTUnwrap(controller.snapshot.listeners.first)
+    clock = clock.addingTimeInterval(6)
+    epoch = "replacement"
+    await controller.perform(.openInSystemBrowser, listener: row)
+    XCTAssertEqual(opens, 0)
+  }
 }

@@ -9,6 +9,8 @@ import Observation
 @MainActor
 @Observable
 final class FileTreeRuntimeStore {
+  @ObservationIgnored var serverFiles: ServerFilesService?
+  @ObservationIgnored var serverActionMetadata: ServerFilesService.Metadata?
   private var models: [WorkspaceTabID: FileTreeRuntimeModel] = [:]
   @ObservationIgnored private var remoteLoader: RemoteFileTreeRuntimeLoader?
   @ObservationIgnored private var remoteSourceContext: (PaneContentID) -> TerminalLikeActionContext? = { _ in nil }
@@ -450,7 +452,20 @@ final class FileTreeRuntimeStore {
         return .failure(result)
       }
       var isDirectory = ObjCBool(false)
-      let exists = FileManager.default.fileExists(atPath: normalizedPath, isDirectory: &isDirectory)
+      let exists: Bool
+      if serverFiles != nil {
+        // The command adapter supplies authoritative server metadata. Availability
+        // uses the rendered snapshot and never probes the viewer filesystem.
+        let entry = model.state.directoryStates.values.lazy.compactMap { state -> FileTreeEntry? in
+          guard case .loaded(let listing, _) = state else { return nil }
+          return listing.entries.first { $0.absolutePath == normalizedPath }
+        }.first
+        exists = serverActionMetadata != nil || entry != nil || normalizedPath == rootContext.rootPath
+        isDirectory = ObjCBool(serverActionMetadata.map { $0.kind == "directory" }
+          ?? (entry.map { FileTreePolicy.isContainerKind($0.kind) } ?? (normalizedPath == rootContext.rootPath)))
+      } else {
+        exists = FileManager.default.fileExists(atPath: normalizedPath, isDirectory: &isDirectory)
+      }
       if requireExistingPath, !exists {
         return .failure(
           failed(target.actionID, "File tree path does not exist.", "file_tree_path_missing"))
@@ -552,6 +567,7 @@ final class FileTreeRuntimeStore {
     }
     switch validatedPath(path, rootPath: rootPath, actionID: actionID) {
     case .success(let normalizedPath):
+      if serverFiles != nil { return .success(normalizedPath) }
       var isDirectory = ObjCBool(false)
       guard FileManager.default.fileExists(atPath: normalizedPath, isDirectory: &isDirectory) else {
         return .failure(
@@ -584,7 +600,7 @@ final class FileTreeRuntimeStore {
         failed(actionID, "File tree action payload is invalid.", "invalid_file_tree_action_payload")
       )
     }
-    guard resolvedPath(normalizedPath, isContainedIn: rootPath) else {
+    guard serverFiles != nil || resolvedPath(normalizedPath, isContainedIn: rootPath) else {
       return .failure(
         failed(actionID, "File tree path is outside its root.", "file_tree_path_outside_root"))
     }

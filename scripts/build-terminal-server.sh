@@ -32,7 +32,8 @@ vt_fingerprint() {
   } | shasum -a 256 | cut -d' ' -f1
 }
 server_fingerprint() {
-  { vt_fingerprint
+  { find "$ROOT/RemoteHelpers/ibudo-remote" -type f \( -name '*.go' ! -name '*_test.go' -o -name go.mod -o -name go.sum \) | LC_ALL=C sort | xargs shasum -a 256
+    vt_fingerprint
     cd "$SERVER"
     find . -maxdepth 1 \( -name '*.go' ! -name '*_test.go' -o -name go.mod -o -name go.sum -o -name Info.plist \) | LC_ALL=C sort |
       while read -r file; do printf '%s\n' "$file"; cat "$file"; done

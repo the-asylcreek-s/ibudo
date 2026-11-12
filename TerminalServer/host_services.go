@@ -99,7 +99,15 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 	case "server.info":
 		hostname, _ := os.Hostname()
 		home, _ := os.UserHomeDir()
-		result = hostInfo{hostname, home, runtime.GOOS, []string{"server.info", "changes.wait"}}
+		result = hostInfo{hostname, home, runtime.GOOS, []string{"server.info", "changes.wait", "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch", "ports.scan"}}
+	case "ports.scan":
+		result = scanHostPorts(ctx)
+	case "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch":
+		var code string
+		result, code = executeHostFiles(ctx, req.Method, req.Payload, h.identity)
+		if code != "" {
+			return fail(code, "Files service: "+code)
+		}
 	case "changes.wait":
 		var payload struct {
 			After *uint64 `json:"after"`

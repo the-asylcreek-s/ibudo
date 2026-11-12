@@ -35,6 +35,7 @@ extension CommandRoutingLaunchBootstrap {
     )
     let externalActions = FilePreviewExternalActions(
       modelLookup: builderInputs.runtimeStore.model(for:),
+      serverFiles: inputs.inputs.files.localPreviewLoader == nil ? inputs.inputs.files.services.server : nil,
       copyToPasteboard: inputs.inputs.presentation.pasteboardCopyResult
     )
     let runtimeStore = builderInputs.runtimeStore

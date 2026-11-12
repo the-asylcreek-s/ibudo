@@ -72,6 +72,7 @@ struct RuntimeLaunchInputs {
   }
 
   struct Files {
+    let services: FilesRuntimeServices
     let localPreviewChooser: LocalFilePreviewChooser
     let localPreviewLoader: LocalFilePreviewRuntimeLoader?
     let localTreeLoader: LocalFileTreeRuntimeLoader?

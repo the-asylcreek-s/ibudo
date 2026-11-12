@@ -150,6 +150,7 @@ struct WorkspaceRuntimeAccess {
 @MainActor
 enum RuntimeLaunchBootstrap {
   static func runtime(
+    filesServices: FilesRuntimeServices? = nil,
     configuration: ConfigurationBootstrapResult?,
     database: AppDatabase,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
@@ -292,7 +293,7 @@ enum RuntimeLaunchBootstrap {
       semaphore, timeout in
       semaphore.wait(timeout: .now() + timeout) == .success
     },
-    localPortScanner: any LocalPortScanning = LocalPortScanner(),
+    localPortScanner: (any LocalPortScanning)? = nil,
     localControlEndpointFactory: @escaping LocalControlEndpointFactory =
       defaultLocalControlEndpointFactory
   ) throws -> IbudoRuntime {
@@ -333,7 +334,9 @@ enum RuntimeLaunchBootstrap {
         activityEventStore: activityEventStore,
         recorder: recorder,
         usageScores: usageScores,
-        localPortScanner: localPortScanner
+        localPortScanner: localPortScanner ?? ServerPortScanner(
+          client: ServerServiceClient(transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)),
+          isLocal: true)
       ),
       presentation: RuntimeLaunchInputs.Presentation(
         copyToPasteboard: copyToPasteboard,
@@ -365,6 +368,7 @@ enum RuntimeLaunchBootstrap {
         metadataVisiblePaneSync: terminalMetadataVisiblePaneSync
       ),
       files: RuntimeLaunchInputs.Files(
+        services: filesServices ?? .server(FilesRuntimeComposition.serverFiles),
         localPreviewChooser: localFilePreviewChooser,
         localPreviewLoader: localFilePreviewLoader,
         localTreeLoader: localFileTreeLoader,

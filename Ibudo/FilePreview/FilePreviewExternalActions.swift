@@ -2,9 +2,11 @@ import AppKit
 import Foundation
 import IbudoCommands
 import IbudoCore
+import IbudoServices
 
 @MainActor
 struct FilePreviewExternalActions {
+  private let serverFiles: ServerFilesService?
   private let modelLookup: (PaneContentID) -> FilePreviewRuntimeModel?
   private let copyToPasteboard: (String) -> Bool
   private let revealInFinder: (URL) -> Bool
@@ -13,6 +15,7 @@ struct FilePreviewExternalActions {
 
   init(
     modelLookup: @escaping (PaneContentID) -> FilePreviewRuntimeModel?,
+    serverFiles: ServerFilesService? = nil,
     copyToPasteboard: @escaping (String) -> Bool = { value in
       NSPasteboard.general.clearContents()
       return NSPasteboard.general.setString(value, forType: .string)
@@ -27,6 +30,7 @@ struct FilePreviewExternalActions {
     pathIsAllowed: @escaping (LocalFileLocation) -> Bool = LocalFilePreviewPathValidator()
       .resolvedPathIsContained
   ) {
+    self.serverFiles = serverFiles
     self.modelLookup = modelLookup
     self.copyToPasteboard = copyToPasteboard
     self.revealInFinder = revealInFinder
@@ -90,6 +94,10 @@ struct FilePreviewExternalActions {
           reason: "This action requires a local file.",
           diagnosticCode: "remote_preview_local_action_unavailable"))
     }
+    if let serverFiles {
+      return performServerAction(target, location: location, service: serverFiles,
+        open: false)
+    }
     guard pathIsAllowed(location) else {
       return failed(
         target, "File preview path is outside its root.", "file_preview_path_outside_root")
@@ -111,12 +119,29 @@ struct FilePreviewExternalActions {
           reason: "This action requires a local file.",
           diagnosticCode: "remote_preview_local_action_unavailable"))
     }
+    if let serverFiles {
+      return performServerAction(target, location: location, service: serverFiles, open: true)
+    }
     guard pathIsAllowed(location) else {
       return failed(
         target, "File preview path is outside its root.", "file_preview_path_outside_root")
     }
     guard openExternally(URL(fileURLWithPath: model.context.location.path)) else {
       return failed(target, "File preview path could not be opened.", "file_preview_open_failed")
+    }
+    return .succeeded
+  }
+
+  private func performServerAction(_ target: FilePreviewPaneActionTarget, location: LocalFileLocation,
+    service: ServerFilesService, open: Bool) -> FilePreviewActionResult {
+    Task { @MainActor in
+      do {
+        let owner = try await service.identity()
+        _ = try await service.stat(root: location.rootPath ?? "/", path: location.path, identity: owner)
+        guard model(for: target)?.context.location.local == location else { return }
+        let url = URL(fileURLWithPath: location.path)
+        _ = open ? openExternally(url) : revealInFinder(url)
+      } catch { return }
     }
     return .succeeded
   }

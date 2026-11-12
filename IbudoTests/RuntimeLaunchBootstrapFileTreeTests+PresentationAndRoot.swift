@@ -13,7 +13,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
   func testFilesSidebarEntrypointPersistsVisibleFilesPanelForActionContext() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -49,7 +49,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       try? FileManager.default.removeItem(at: secondDirectory)
     }
     let loader = RecordingFileTreeLoader()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -143,7 +143,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
   {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -181,7 +181,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       try? FileManager.default.removeItem(at: secondDirectory)
     }
     let adapter = RecordingRuntimeMetadataTerminalAdapter()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -211,7 +211,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let loader = RecordingFileTreeLoader()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -252,7 +252,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let loader = RecordingFileTreeLoader()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -319,7 +319,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let traceLines = TraceLineSink()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue),
@@ -363,7 +363,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       try? FileManager.default.removeItem(at: secondDirectory)
     }
     let traceLines = TraceLineSink()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue),
@@ -395,7 +395,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let unavailableTraces = TraceLineSink()
     let remoteTraces = TraceLineSink()
 
-    let noContextRuntime = try RuntimeLaunchBootstrap.runtime(
+    let noContextRuntime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: noContextTraces.enqueue),
@@ -420,7 +420,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
 
     await noContextRuntime.reconcileFileTreeRuntimes()
 
-    let unavailableRuntime = try RuntimeLaunchBootstrap.runtime(
+    let unavailableRuntime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: unavailableTraces.enqueue),
@@ -429,7 +429,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     )
     await unavailableRuntime.reconcileFileTreeRuntimes()
 
-    let remoteRuntime = try RuntimeLaunchBootstrap.runtime(
+    let remoteRuntime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: remoteTraces.enqueue),
@@ -476,7 +476,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let database = try StorageTestFixture.migratedDatabase()
     let activityEventStore = ActivityEventStore(database: database)
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -526,7 +526,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let database = try StorageTestFixture.migratedDatabase()
     let activityEventStore = ActivityEventStore(database: database)
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -566,7 +566,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let database = try StorageTestFixture.migratedDatabase()
     let activityEventStore = ActivityEventStore(database: database)
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -601,7 +601,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let database = try StorageTestFixture.migratedDatabase()
     let activityEventStore = ActivityEventStore(database: database)
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -619,7 +619,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
   func testOutsideRootListingResultSurfacesThroughRuntimeBootstrap() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -647,7 +647,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let loader = RecordingFileTreeLoader()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -677,7 +677,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       try? FileManager.default.removeItem(at: secondDirectory)
     }
     let loader = SuspendedFileTreeLoader()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -745,7 +745,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       try? FileManager.default.removeItem(at: secondDirectory)
     }
     let loader = RecordingFileTreeLoader()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -783,7 +783,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       try? FileManager.default.removeItem(at: secondDirectory)
     }
     let loader = RecordingFileTreeLoader()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -826,7 +826,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       at: Date(timeIntervalSince1970: 1)
     )
     let loader = RecordingFileTreeLoader()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -867,7 +867,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       try? FileManager.default.removeItem(at: secondDirectory)
     }
     let loader = RecordingFileTreeLoader()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -970,7 +970,7 @@ private func assertRuntimeUnavailableState(
   file: StaticString = #filePath,
   line: UInt = #line
 ) async throws {
-  let runtime = try RuntimeLaunchBootstrap.runtime(
+  let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
     configuration: nil,
     database: StorageTestFixture.migratedDatabase(),
     runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),

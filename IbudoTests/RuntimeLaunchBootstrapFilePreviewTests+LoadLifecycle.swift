@@ -18,7 +18,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     let fileURL = directory.appendingPathComponent("notes.txt")
     try "Loaded preview".write(to: fileURL, atomically: true, encoding: .utf8)
     let lines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
@@ -48,7 +48,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     let database = try StorageTestFixture.migratedDatabase()
     let scheduler = TestSessionPersistenceScheduler()
     let lines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
@@ -393,7 +393,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let fileURL = directory.appendingPathComponent("closable.txt")
     try "Closable".write(to: fileURL, atomically: true, encoding: .utf8)
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -450,7 +450,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     let fileURL = directory.appendingPathComponent("survivor-focus.txt")
     try "Survivor".write(to: fileURL, atomically: true, encoding: .utf8)
     let adapter = RecordingRuntimeMetadataTerminalAdapter()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -515,7 +515,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let fileURL = directory.appendingPathComponent("sole-preview.txt")
     try "Sole preview".write(to: fileURL, atomically: true, encoding: .utf8)
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: Self.configuration(lastPaneExitPolicy: .closeWorkspaceTab),
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -558,7 +558,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let fileURL = directory.appendingPathComponent("tab-preview.txt")
     try "Tab preview".write(to: fileURL, atomically: true, encoding: .utf8)
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -597,7 +597,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let fileURL = directory.appendingPathComponent("workspace-preview.txt")
     try "Workspace preview".write(to: fileURL, atomically: true, encoding: .utf8)
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -633,7 +633,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     let fileURL = directory.appendingPathComponent("existing.txt")
     try "Existing".write(to: fileURL, atomically: true, encoding: .utf8)
     let lines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
@@ -659,7 +659,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
   func testFileTreeOpenPreviewRequiresActiveFilesPanelAndCreatesNoPane() throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -685,7 +685,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let first = directory.appendingPathComponent("first.txt")
     try "First".write(to: first, atomically: true, encoding: .utf8)
-    let runtime = try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),

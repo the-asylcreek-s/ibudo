@@ -82,6 +82,7 @@ extension CommandRoutingLaunchBootstrap {
       },
       refresh: makeFileTreeRefreshHandler(inputs),
       openPreview: { target, context in
+        runtimeStore.performServerAction(target, context: context) {
         let result = runtimeStore.openPreview(
           target,
           context: context,
@@ -97,38 +98,47 @@ extension CommandRoutingLaunchBootstrap {
           return previewActions.open(request, previewContext).filePreviewActionResult
         }
         return recordResult(result, target, context)
+        }
       },
       copyPath: { target, context in
+        runtimeStore.performServerAction(target, context: context) {
         let result = runtimeStore.copyPath(
           target,
           context: context,
           externalActions: externalActions
         )
         return recordResult(result, target, context)
+        }
       },
       copyRelativePath: { target, context in
+        runtimeStore.performServerAction(target, context: context) {
         let result = runtimeStore.copyRelativePath(
           target,
           context: context,
           externalActions: externalActions
         )
         return recordResult(result, target, context)
+        }
       },
       revealInFinder: { target, context in
+        runtimeStore.performServerAction(target, context: context) {
         let result = runtimeStore.revealInFinder(
           target,
           context: context,
           externalActions: externalActions
         )
         return recordResult(result, target, context)
+        }
       },
       openExternally: { target, context in
+        runtimeStore.performServerAction(target, context: context) {
         let result = runtimeStore.openExternally(
           target,
           context: context,
           externalActions: externalActions
         )
         return recordResult(result, target, context)
+        }
       },
       toggleDotfiles: { target, context in
         let result = runtimeStore.toggleDotfiles(target, context: context)

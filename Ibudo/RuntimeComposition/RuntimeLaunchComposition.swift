@@ -25,6 +25,7 @@ enum RuntimeLaunchComposition {
         terminalRegistry: terminal.registryAssembly.registry)
       let filesRuntime = FilesRuntimeComposition.makeSearchWatchAssembly(
         inputs: FilesRuntimeComposition.SearchWatchInputs(
+          services: inputs.files.services,
           database: inputs.core.database,
           runtimeSearcher: inputs.files.searchRuntimeSearcher,
           localWatchStarter: inputs.files.localWatchStarter,

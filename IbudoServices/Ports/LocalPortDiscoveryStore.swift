@@ -162,7 +162,8 @@ public actor LocalPortDiscoveryStore {
     )
     let span = diagnostics?.startRefreshSpan(request: request)
     let task = Task {
-      let snapshot = await scanner.scan(requestID: request.requestID, generation: request.refreshGeneration)
+      let snapshot = await scanner.scan(
+        requestID: request.requestID, generation: request.refreshGeneration)
       self.finishScannerTask(snapshot)
     }
     pending = PendingScan(
@@ -247,7 +248,8 @@ public actor LocalPortDiscoveryStore {
       diagnostics: [LocalPortDiagnostic(code: .portsScanCancelled, message: "cancelled")]
     )
     if let span = active.span {
-      diagnostics?.recordSnapshotDiagnostics(scannerSnapshot.diagnostics, span: span, commandLabel: commandLabel(for: scannerSnapshot))
+      diagnostics?.recordSnapshotDiagnostics(
+        scannerSnapshot.diagnostics, span: span, commandLabel: commandLabel(for: scannerSnapshot))
       diagnostics?.finishRefreshSpan(span, snapshot: scannerSnapshot)
     }
     let snapshot = publishedSnapshot(from: scannerSnapshot)
@@ -282,7 +284,8 @@ public actor LocalPortDiscoveryStore {
       serviceSpan.finish(status: .cancelled)
     }
     let snapshot = currentSnapshot ?? scannerSnapshot
-    return LocalPortRefreshOutcome(kind: .stale, request: request, scannerSnapshot: scannerSnapshot, snapshot: snapshot)
+    return LocalPortRefreshOutcome(
+      kind: .stale, request: request, scannerSnapshot: scannerSnapshot, snapshot: snapshot)
   }
 
   private func publishedSnapshot(from scannerSnapshot: LocalPortSnapshot) -> LocalPortSnapshot {
@@ -300,7 +303,8 @@ public actor LocalPortDiscoveryStore {
         scannedAt: scannerSnapshot.scannedAt,
         listeners: acceptedSnapshot.listeners,
         freshness: acceptedSnapshot.freshness,
-        diagnostics: scannerSnapshot.diagnostics
+        diagnostics: scannerSnapshot.diagnostics,
+        host: acceptedSnapshot.host
       )
     case .idle, .refreshing:
       return scannerSnapshot
