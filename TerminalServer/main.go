@@ -167,8 +167,9 @@ func (t *terminal) event(kind string, data []byte) event {
 }
 
 type server struct {
-	mu   sync.Mutex
-	host *hostServices
+	mu         sync.Mutex
+	host       *hostServices
+	helperRoot string
 	// id is random per server process, so shells can tell this server from a replacement.
 	id           string
 	dir          string
@@ -598,6 +599,10 @@ func (s *server) handle(conn net.Conn) {
 		case "status":
 			v.send(t.event("status", nil))
 		case "context":
+			if t.emu == nil {
+				v.send(event{Type: "error", Message: "terminal closed"})
+				break
+			}
 			context, err := t.emu.context()
 			if err != nil {
 				v.send(event{Type: "error", Message: err.Error()})
@@ -629,6 +634,7 @@ func main() {
 	dir := flag.String("state-dir", "", "isolated state directory")
 	ensure := flag.Bool("ensure", false, "start or reuse the detached local server")
 	restart := flag.Bool("restart", false, "like --ensure, but first stop a server other than this build")
+	helperRoot := flag.String("helper-root", "", "owner helper artifact bundle (standalone server)")
 	closeTerminals := flag.Bool("close-terminals", false, "close reset session IDs supplied as a JSON array on stdin")
 	flag.Parse()
 	if *closeTerminals {
@@ -677,7 +683,7 @@ func main() {
 	if _, err := rand.Read(id); err != nil {
 		log.Fatal(err)
 	}
-	s := &server{id: hex.EncodeToString(id), dir: *dir, terminals: make(map[string]*terminal)}
+	s := &server{id: hex.EncodeToString(id), dir: *dir, helperRoot: *helperRoot, terminals: make(map[string]*terminal)}
 	s.host, err = newHostServices(*dir, s.id)
 	if err != nil {
 		log.Fatal(err)

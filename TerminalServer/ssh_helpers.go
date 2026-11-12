@@ -1,0 +1,250 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"ibudo-remote/sshclient"
+)
+
+type sshHelperSnapshot struct {
+	Generation   string                 `json:"generation"`
+	SessionID    string                 `json:"sessionID"`
+	State        string                 `json:"state"`
+	Diagnostic   string                 `json:"diagnostic,omitempty"`
+	Capabilities []sshclient.Capability `json:"capabilities,omitempty"`
+	CWD          *sshclient.CWDEvent    `json:"cwd,omitempty"`
+}
+type sshHelperSession struct {
+	mu           sync.Mutex
+	primary      *sshclient.Client
+	filesystem   *sshclient.Client
+	installation *sshclient.Installation
+	closed       bool
+}
+
+func (h *sshHelperSession) close() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.closed = true
+	if h.primary != nil {
+		h.primary.Close()
+	}
+	if h.filesystem != nil {
+		h.filesystem.Close()
+	}
+	h.primary, h.filesystem, h.installation = nil, nil, nil
+}
+func (s *server) publishSSHHelper(c *sshConnection, h *sshHelperSession, snapshot sshHelperSnapshot) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c.helper != h || c.snapshot.State != sshConnected {
+		return
+	}
+	c.snapshot.Helper = &snapshot
+	// CWD and helper sessions are process-local observations, never restored as
+	// live capabilities from the terminal ledger.
+	if s.host != nil {
+		s.host.invalidate()
+	}
+}
+
+func (s *server) failSSHHelper(c *sshConnection, h *sshHelperSession, snapshot sshHelperSnapshot) {
+	h.close()
+	snapshot.State, snapshot.Diagnostic, snapshot.CWD = "unavailable", "helper_unavailable", nil
+	snapshot.Capabilities = nil
+	s.publishSSHHelper(c, h, snapshot)
+}
+
+func (s *server) startSSHHelpers(ctx context.Context, c *sshConnection, directory string) {
+	generation, err := sshNewUUID()
+	if err != nil {
+		return
+	}
+	sessionID, err := sshNewUUID()
+	if err != nil {
+		return
+	}
+	h := &sshHelperSession{}
+	s.mu.Lock()
+	if c.snapshot.State != sshConnected || c.cwdChannel == nil {
+		s.mu.Unlock()
+		return
+	}
+	c.helper = h
+	channelConfiguration := c.cwdChannel.Configuration()
+	root := s.helperRoot
+	s.mu.Unlock()
+	if root == "" {
+		if gui := containingOwnerGUI(); gui != "" {
+			root = filepath.Join(gui, "Contents", "Resources", "remote-helpers")
+		}
+	}
+	snapshot := sshHelperSnapshot{Generation: generation, SessionID: sessionID, State: "bootstrapping"}
+	s.publishSSHHelper(c, h, snapshot)
+	fail := func() {
+		s.failSSHHelper(c, h, snapshot)
+	}
+	if root == "" {
+		fail()
+		return
+	}
+	catalog, err := sshclient.LoadCatalog(root)
+	if err != nil {
+		fail()
+		return
+	}
+	run := func(ctx context.Context, command string, input []byte) ([]byte, error) {
+		return runSSHHelper(ctx, c.profile, directory, command, input)
+	}
+	installation, err := sshclient.Install(ctx, catalog, run)
+	if err != nil {
+		fail()
+		return
+	}
+	start := func(transport sshclient.Transport) (*sshclient.Client, error) {
+		process, err := startSSHHelper(ctx, c.profile, directory, installation.TransportCommand(transport))
+		if err != nil {
+			return nil, err
+		}
+		client, err := sshclient.Connect(ctx, process, transport, installation.Artifact)
+		if err != nil {
+			return nil, err
+		}
+		if !process.stderr.empty() {
+			client.Close()
+			return nil, errors.New("helper stderr before handshake")
+		}
+		return client, nil
+	}
+	primary, err := start(sshclient.Primary)
+	if err != nil {
+		fail()
+		return
+	}
+	filesystem, err := start(sshclient.Filesystem)
+	if err != nil {
+		primary.Close()
+		fail()
+		return
+	}
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		primary.Close()
+		filesystem.Close()
+		return
+	}
+	h.primary, h.filesystem, h.installation = primary, filesystem, installation
+	h.mu.Unlock()
+	configuration, _ := json.Marshal(map[string]string{"method": "control.configure_remote_cwd", "channel": channelConfiguration})
+	configureCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	response, configurationError := primary.Request(configureCtx, sshclient.ControlChannel, configuration)
+	cancel()
+	clear(configuration)
+	channelConfiguration = ""
+	var configured struct {
+		Status                  string `json:"status"`
+		ConfigurationGeneration uint64 `json:"configurationGeneration"`
+	}
+	if configurationError != nil || response.MessageKind != "response" || json.Unmarshal(response.Payload, &configured) != nil || configured.Status != "configured" || configured.ConfigurationGeneration == 0 {
+		snapshot.Diagnostic = "cwd_unavailable"
+	}
+	snapshot.State = "ready"
+	snapshot.Capabilities = append(primary.Capabilities(), filesystem.Capabilities()...)
+	s.publishSSHHelper(c, h, snapshot)
+	go func() {
+		cleanupCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		installation.Cleanup(cleanupCtx, run)
+	}()
+	state := sshclient.CWDState{Generation: configured.ConfigurationGeneration}
+	events := make(chan sshclient.Frame)
+	go func() {
+		defer close(events)
+		for {
+			frame, err := primary.NextEvent(ctx)
+			if err != nil {
+				return
+			}
+			select {
+			case events <- frame:
+			case <-ctx.Done():
+				return
+			case <-primary.Done():
+				return
+			}
+		}
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			h.close()
+			return
+		case <-primary.Done():
+			fail()
+			return
+		case <-filesystem.Done():
+			fail()
+			return
+		case frame, ok := <-events:
+			if !ok {
+				fail()
+				return
+			}
+			event, err := sshclient.DecodeCWDEvent(frame)
+			if err != nil {
+				snapshot.CWD = nil
+				snapshot.Diagnostic = "cwd_unavailable"
+				s.publishSSHHelper(c, h, snapshot)
+				continue
+			}
+			if state.Accept(event) {
+				snapshot.CWD = state.Current
+				s.publishSSHHelper(c, h, snapshot)
+			}
+		}
+	}
+}
+
+func (h *hostServices) executeSSHFiles(ctx context.Context, payload json.RawMessage) (any, string) {
+	var request struct {
+		ConnectionID string `json:"connectionID"`
+		Generation   string `json:"generation"`
+		Payload      []byte `json:"payload"`
+	}
+	if decodeSSHRequest(payload, &request) != nil || len(request.Payload) == 0 || len(request.Payload) > 1024*1024 {
+		return nil, "invalid_request"
+	}
+	if h.owner == nil {
+		return nil, "unavailable"
+	}
+	s := h.owner
+	s.mu.Lock()
+	c := s.sshConnections[request.ConnectionID]
+	if c == nil || c.snapshot.Resource.Generation != request.Generation {
+		s.mu.Unlock()
+		return nil, "stale_generation"
+	}
+	helper := c.helper
+	if c.snapshot.State != sshConnected || helper == nil || c.snapshot.Helper == nil || c.snapshot.Helper.State != "ready" {
+		s.mu.Unlock()
+		return nil, "helper_unavailable"
+	}
+	s.mu.Unlock()
+	helper.mu.Lock()
+	client, closed := helper.filesystem, helper.closed
+	helper.mu.Unlock()
+	if closed || client == nil {
+		return nil, "helper_unavailable"
+	}
+	frame, err := client.Request(ctx, sshclient.FilesystemChannel, request.Payload)
+	if err != nil {
+		return nil, "helper_unavailable"
+	}
+	return frame, ""
+}

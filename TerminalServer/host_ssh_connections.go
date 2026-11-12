@@ -29,7 +29,7 @@ func (h *hostServices) executeSSHConnections(ctx context.Context, method string,
 	if c.snapshot.Resource.Generation != ref.Generation {
 		return nil, "stale_generation"
 	}
-	if method == "ssh.disconnect" {
+	if method == "ssh.disconnect" || method == "ssh.close" {
 		switch c.snapshot.State {
 		case sshAccepted:
 			c.snapshot.State, c.snapshot.EndedAt = sshDisconnected, time.Now().UnixMilli()
@@ -42,6 +42,17 @@ func (h *hostServices) executeSSHConnections(ctx context.Context, method string,
 			if t := s.terminals[c.snapshot.Resource.TerminalID]; t != nil {
 				t.mu.Lock()
 				t.terminate()
+				t.mu.Unlock()
+			}
+			s.sshChangedLocked(c)
+		}
+		if method == "ssh.close" {
+			c.snapshot.Closed = true
+			if t := s.terminals[c.snapshot.Resource.TerminalID]; t != nil {
+				delete(s.terminals, t.id)
+				t.mu.Lock()
+				t.closed = true
+				t.release()
 				t.mu.Unlock()
 			}
 			s.sshChangedLocked(c)

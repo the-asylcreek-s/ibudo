@@ -134,6 +134,31 @@ else:
 	if _, code := sshConnectionRequest(t, s.host, "ssh.disconnect", ref); code != "" {
 		t.Fatal("repeat disconnect failed", code)
 	}
+	term.mu.Lock()
+	retained := term.emu != nil
+	term.mu.Unlock()
+	if !retained {
+		t.Fatal("disconnect discarded terminal replay")
+	}
+	if _, code := sshConnectionRequest(t, s.host, "ssh.close", stale); code != "stale_generation" {
+		t.Fatal(code)
+	}
+	if _, code := sshConnectionRequest(t, s.host, "ssh.close", ref); code != "" {
+		t.Fatal(code)
+	}
+	term.mu.Lock()
+	released := term.emu == nil && term.closed
+	term.mu.Unlock()
+	s.mu.Lock()
+	retainedTombstone := s.managedLedger[term.id] != nil && s.terminals[term.id] == nil
+	s.mu.Unlock()
+	if !released || !retainedTombstone {
+		t.Fatal("explicit close failed to release replay or preserve tombstone")
+	}
+	if _, code := sshConnectionRequest(t, s.host, "ssh.close", ref); code != "" {
+		t.Fatal("repeat final close", code)
+	}
+
 }
 
 func TestSSHManagedLedgerNeverRecreatesAfterRestart(t *testing.T) {

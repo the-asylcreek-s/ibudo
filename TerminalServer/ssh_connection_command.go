@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"ibudo-remote/sshclient"
 )
 
 func sshOwnerEnvironment() ([]string, string, error) {
@@ -58,7 +60,7 @@ func sshShellCommand(executable string, arguments []string) string {
 	return strings.Join(words, " ")
 }
 
-func sshOwnerCommand(profile sshProfile) (*exec.Cmd, string, error) {
+func sshOwnerCommand(profile sshProfile, locator string) (*exec.Cmd, string, error) {
 	base, err := sshProfileArguments(profile)
 	if err != nil {
 		return nil, "", err
@@ -76,7 +78,7 @@ func sshOwnerCommand(profile sshProfile) (*exec.Cmd, string, error) {
 		os.RemoveAll(directory)
 		return nil, "", errors.New("SSH socket path too long")
 	}
-	cmd := sshOwnerScript("/usr/bin/ssh", base, directory)
+	cmd := sshOwnerScript("/usr/bin/ssh", base, directory, sshclient.SessionCommand(locator))
 	cmd.Env, cmd.Dir = env, home
 	return cmd, directory, nil
 }
@@ -84,11 +86,15 @@ func sshOwnerCommand(profile sshProfile) (*exec.Cmd, string, error) {
 // The owner and PTY slave share the controlling terminal so ordinary OpenSSH
 // host-key/password interaction stays available. Only the server owns this
 // script; loss of a viewer cannot run its cleanup trap.
-func sshOwnerScript(executable string, base []string, directory string) *exec.Cmd {
+func sshOwnerScript(executable string, base []string, directory string, remoteSession ...string) *exec.Cmd {
 	socket := filepath.Join(directory, "s")
 	owner := sshShellCommand(executable, append([]string{"-M", "-N", "-S", socket, "-o", "ControlPersist=no"}, base...))
 	check := sshShellCommand(executable, []string{"-F", "/dev/null", "-S", socket, "-O", "check", "ibudo-owned-connection"})
-	session := sshShellCommand(executable, sshSlaveArguments(base, socket, true))
+	sessionArgs := sshSlaveArguments(base, socket, true)
+	if len(remoteSession) > 0 && remoteSession[0] != "" {
+		sessionArgs = append(sessionArgs, remoteSession[0])
+	}
+	session := sshShellCommand(executable, sessionArgs)
 	script := fmt.Sprintf(`owner= session= check=
 cleanup() {
   trap - EXIT HUP INT TERM

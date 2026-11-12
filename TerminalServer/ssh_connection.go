@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"time"
+
+	"ibudo-remote/sshclient"
 )
 
 type sshConnectionState string
@@ -30,6 +32,8 @@ type sshConnectionResource struct {
 }
 
 type sshConnectionSnapshot struct {
+	Closed    bool                  `json:"closed"`
+	Helper    *sshHelperSnapshot    `json:"helper,omitempty"`
 	Resource  sshConnectionResource `json:"resource"`
 	State     sshConnectionState    `json:"state"`
 	Error     string                `json:"error,omitempty"`
@@ -41,13 +45,16 @@ type sshConnectionSnapshot struct {
 // Mutable connection state belongs to server.mu, like terminal registration.
 // A viewer owns neither the lifetime context nor the private master directory.
 type sshConnection struct {
-	snapshot  *sshConnectionSnapshot
-	profile   sshProfile
-	directory string
-	cancel    context.CancelFunc
+	snapshot   *sshConnectionSnapshot
+	profile    sshProfile
+	directory  string
+	cancel     context.CancelFunc
+	cwdChannel *sshclient.CWDChannel
+	helper     *sshHelperSession
 }
 
 func (s *server) restoreSSHConnectionLocked(terminalID string, snapshot *sshConnectionSnapshot) error {
+	snapshot.Helper = nil
 	r := snapshot.Resource
 	if r.TerminalID != terminalID || !sshUUID(r.ConnectionID) || !sshUUID(r.Generation) || !sshUUID(r.ProfileID) || r.Owner.ServerID == "" || r.Owner.Epoch == "" || r.ProfileRevision == 0 || s.sshConnections[r.ConnectionID] != nil {
 		return errors.New("invalid managed connection ledger")
@@ -89,6 +96,15 @@ func (s *server) sshTerminalExitedLocked(t *terminal, code int) {
 	if c.cancel != nil {
 		c.cancel()
 	}
+	if c.helper != nil {
+		c.helper.close()
+		c.helper = nil
+	}
+	c.snapshot.Helper = nil
+	if c.cwdChannel != nil {
+		c.cwdChannel.Clear()
+		c.cwdChannel = nil
+	}
 	if c.snapshot.State == sshDisconnecting || code == 0 {
 		c.snapshot.State = sshDisconnected
 	} else {
@@ -110,9 +126,18 @@ func (s *server) launchSSHConnection(c *sshConnection, cols, rows int) {
 	}
 	c.snapshot.State = sshStarting
 	s.sshChangedLocked(c)
-	command, directory, err := sshOwnerCommand(c.profile)
+	channel, err := sshclient.NewCWDChannel()
+	if err != nil {
+		c.snapshot.State, c.snapshot.Error = sshFailed, "launch_failed"
+		s.sshChangedLocked(c)
+		return
+	}
+	c.cwdChannel = channel
+	command, directory, err := sshOwnerCommand(c.profile, channel.Locator())
 	if err != nil {
 		c.snapshot.State, c.snapshot.Error, c.snapshot.EndedAt = sshFailed, "launch_failed", time.Now().UnixMilli()
+		c.cwdChannel.Clear()
+		c.cwdChannel = nil
 		s.sshChangedLocked(c)
 		return
 	}
@@ -124,6 +149,8 @@ func (s *server) launchSSHConnection(c *sshConnection, cols, rows int) {
 		os.RemoveAll(directory)
 		c.directory = ""
 		c.snapshot.State, c.snapshot.Error, c.snapshot.EndedAt = sshFailed, "launch_failed", time.Now().UnixMilli()
+		c.cwdChannel.Clear()
+		c.cwdChannel = nil
 		s.sshChangedLocked(c)
 		return
 	}
@@ -149,6 +176,7 @@ func (s *server) observeSSHAuthentication(ctx context.Context, c *sshConnection,
 			if c.snapshot.State == sshAuthenticating {
 				c.snapshot.State = sshConnected
 				s.sshChangedLocked(c)
+				go s.startSSHHelpers(ctx, c, directory)
 			}
 			s.mu.Unlock()
 			return
