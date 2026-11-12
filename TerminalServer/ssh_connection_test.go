@@ -189,6 +189,34 @@ func TestSSHManagedLedgerNeverRecreatesAfterRestart(t *testing.T) {
 	}
 }
 
+func TestSSHManagedLedgerDropsClosedRecordsAtRestart(t *testing.T) {
+	s := testServer(t)
+	open, closed := testSSHConnectionSnapshot(), testSSHConnectionSnapshot()
+	closed.Resource.ConnectionID, closed.Resource.TerminalID = "99999999-2222-3333-4444-555555555555", "ssh-closed"
+	closed.State, closed.Closed = sshDisconnected, true
+	s.managedLedger = map[string]*sshConnectionSnapshot{open.Resource.TerminalID: open, closed.Resource.TerminalID: closed}
+	for id := range s.managedLedger {
+		if err := s.remember(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replacement := &server{dir: s.dir, terminals: map[string]*terminal{}}
+	if err := replacement.loadLedger(); err != nil {
+		t.Fatal(err)
+	}
+	if len(replacement.ledger) != 1 || len(replacement.sshConnections) != 1 || replacement.managedLedger[open.Resource.TerminalID] == nil {
+		t.Fatal("restart kept a closed record or dropped an open one")
+	}
+	data, err := os.ReadFile(replacement.ledgerPath())
+	if err != nil || strings.Contains(string(data), closed.Resource.ConnectionID) {
+		t.Fatal("closed record survived in the stored ledger", err)
+	}
+	// The dropped ID still names a managed resource, never a local shell.
+	if _, err := replacement.get(request{Backend: "ghostty", TerminalID: closed.Resource.TerminalID, Recreate: true}, 80, 24); !errors.Is(err, errManagedTerminalUnavailable) {
+		t.Fatal(err)
+	}
+}
+
 func TestSSHSlaveAndOwnerEnvironmentCannotUseViewerLaunchSettings(t *testing.T) {
 	t.Setenv("IBUDO_REMOTE_CWD_CHANNEL", "private")
 	t.Setenv("SSH_ASKPASS", "/evil")

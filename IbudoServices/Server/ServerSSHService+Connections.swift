@@ -88,12 +88,25 @@ extension ServerSSHService {
       _ = try await closeConnection(resource)
       return
     }
-    let result = try await client.execute(
-      method: "ssh.connections.read", payload: SSHConnectionReference(resource),
-      identity: owner, returning: ServerSSHConnectionSnapshot.self)
-    let snapshot = try validateConnection(result.value, resource: resource)
-    guard snapshot.closed || [.lost, .disconnected, .failed].contains(snapshot.state) else {
-      throw ServerServiceError.staleIdentity
+    do {
+      let result = try await client.execute(
+        method: "ssh.connections.read", payload: SSHConnectionReference(resource),
+        identity: owner, returning: ServerSSHConnectionSnapshot.self)
+      let snapshot = try validateConnection(result.value, resource: resource)
+      if snapshot.closed { return }
+      guard [.lost, .disconnected, .failed].contains(snapshot.state) else {
+        throw ServerServiceError.staleIdentity
+      }
+      // The server drops only closed records when it starts, so an ended record
+      // left open would stay in its ledger for good.
+      let closed = try await SSHProfileExchange(client: client, identity: owner).execute(
+        method: "ssh.close", payload: SSHConnectionReference(resource),
+        returning: ServerSSHConnectionSnapshot.self)
+      guard try validateConnection(closed.value, resource: resource).closed else {
+        throw ServerServiceError.invalidResponse
+      }
+    } catch ServerServiceError.remote(let code, _) where code == "missing_connection" {
+      // A record closed before an earlier restart is already gone.
     }
   }
 

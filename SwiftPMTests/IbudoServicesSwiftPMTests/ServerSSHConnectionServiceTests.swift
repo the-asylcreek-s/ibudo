@@ -59,7 +59,7 @@ struct ServerSSHConnectionServiceTests {
   }
 
   @Test
-  func retiredConnectionRemovalRequiresExactTerminalState() async throws {
+  func retiredConnectionRemovalClosesOnlyAnExactEndedRecord() async throws {
     for state in ["lost", "disconnected", "failed", "connected", "connecting"] {
       for replaceTerminal in [false, true] {
         let transport = SSHConnectionServiceStub(
@@ -72,9 +72,21 @@ struct ServerSSHConnectionServiceTests {
         } catch {
           #expect(!allowed)
         }
-        #expect(await transport.methods == ["server.info", "ssh.connections.read"])
+        let methods = await transport.methods
+        #expect(methods.prefix(2) == ["server.info", "ssh.connections.read"])
+        // Only a closed record is dropped when the server next starts.
+        #expect(methods.contains("ssh.exchange.submit") == allowed)
+        #expect(await transport.closed == allowed)
       }
     }
+  }
+
+  @Test
+  func retiredConnectionRemovalAcceptsARecordTheServerDropped() async throws {
+    let transport = SSHConnectionServiceStub(epoch: "replacement", missing: true)
+    let service = ServerSSHService(client: ServerServiceClient(transport: transport))
+    try await service.closeConnectionForRemoval(Self.resource)
+    #expect(await transport.methods == ["server.info", "ssh.connections.read"])
   }
 
   @Test
@@ -98,17 +110,21 @@ private actor SSHConnectionServiceStub: ServerServiceTransport {
   let state: String
   let replaceTerminal: Bool
   let operationID: String?
+  let missing: Bool
   var methods: [String] = []
+  var closed = false
+  private var received = 0
 
   init(
     epoch: String, replaceTerminal: Bool = false, operationID: String? = nil,
-    serverID: String = "owner", state: String = "connected"
+    serverID: String = "owner", state: String = "connected", missing: Bool = false
   ) {
     self.serverID = serverID
     self.state = state
     self.epoch = epoch
     self.replaceTerminal = replaceTerminal
     self.operationID = operationID
+    self.missing = missing
   }
 
   func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
@@ -116,25 +132,50 @@ private actor SSHConnectionServiceStub: ServerServiceTransport {
     let service = try #require(envelope["service"] as? [String: Any])
     let method = try #require(service["method"] as? String)
     methods.append(method)
-    var result: [String: Any]
+    var reply: [String: Any] = [
+      "version": 1, "id": try #require(service["id"] as? String),
+      "identity": ["serverID": serverID, "epoch": epoch], "revision": 0,
+    ]
     if method == "server.info" {
-      result = ["hostname": "owner", "home": "/home/owner", "os": "darwin", "methods": []]
+      reply["result"] = ["hostname": "owner", "home": "/home/owner", "os": "darwin", "methods": []]
+    } else if method.hasPrefix("ssh.exchange.") {
+      reply["result"] = try exchangeResult(method, payload: service["payload"])
+    } else if missing {
+      reply["error"] = ["code": "missing_connection", "message": "Missing"]
     } else {
       #expect(method == (operationID == nil ? "ssh.connections.read" : "ssh.connections.operation"))
-      var resource = try #require(
-        JSONSerialization.jsonObject(
-          with: JSONEncoder().encode(ServerSSHConnectionServiceTests.resource))
-          as? [String: Any])
-      if replaceTerminal { resource["terminalID"] = "replacement" }
-      if let operationID { resource["operationID"] = operationID }
-      result = ["resource": resource, "state": state, "closed": false]
+      reply["result"] = try snapshot()
     }
-    return try JSONSerialization.data(withJSONObject: [
-      "type": "service",
-      "service": [
-        "version": 1, "id": try #require(service["id"] as? String),
-        "identity": ["serverID": serverID, "epoch": epoch], "revision": 0, "result": result,
-      ],
-    ])
+    return try JSONSerialization.data(withJSONObject: ["type": "service", "service": reply])
+  }
+
+  private func snapshot() throws -> [String: Any] {
+    var resource = try #require(
+      JSONSerialization.jsonObject(
+        with: JSONEncoder().encode(ServerSSHConnectionServiceTests.resource))
+        as? [String: Any])
+    if replaceTerminal { resource["terminalID"] = "replacement" }
+    if let operationID { resource["operationID"] = operationID }
+    return ["resource": resource, "state": state, "closed": closed]
+  }
+
+  /// The one exchange these tests submit is `ssh.close`.
+  private func exchangeResult(_ method: String, payload: Any?) throws -> [String: Any] {
+    let id = "11111111-2222-3333-4444-555555555555"
+    let payload = try #require(payload as? [String: Any])
+    if method == "ssh.exchange.begin" { #expect(payload["method"] as? String == "ssh.close") }
+    if method == "ssh.exchange.append" {
+      let encoded = try #require(payload["data"] as? String)
+      received += try #require(Data(base64Encoded: encoded)).count
+    }
+    if method == "ssh.exchange.submit" { closed = true }
+    let output = try JSONSerialization.data(withJSONObject: snapshot())
+    if method == "ssh.exchange.page" {
+      return ["id": id, "offset": 0, "size": output.count, "data": output.base64EncodedString()]
+    }
+    return [
+      "id": id, "state": closed ? "completed" : "staging", "received": received,
+      "size": output.count, "revision": 0,
+    ]
   }
 }

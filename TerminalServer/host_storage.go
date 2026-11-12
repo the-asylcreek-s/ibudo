@@ -137,7 +137,9 @@ func (s *hostStorage) withBinding(ctx context.Context, binding hostStorageBindin
 		return errStorageBootstrapRequired
 	}
 	uri := url.URL{Scheme: "file", Path: binding.DatabasePath}
-	query := url.Values{"mode": {"rw"}, "_foreign_keys": {"on"}, "_busy_timeout": {"5000"}}
+	// Deferred transactions fail at once, without the busy wait, when the app
+	// writes between this owner's read and its write.
+	query := url.Values{"mode": {"rw"}, "_foreign_keys": {"on"}, "_busy_timeout": {"5000"}, "_txlock": {"immediate"}}
 	uri.RawQuery = query.Encode()
 	db, err := sql.Open("sqlite3", uri.String())
 	if err != nil {

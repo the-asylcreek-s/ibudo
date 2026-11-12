@@ -130,6 +130,45 @@ func TestStorageLeaseWaitHonorsCancellation(t *testing.T) {
 	}
 }
 
+// The app writes this database too. A transaction that read before taking the
+// write lock fails its own write at once if the app wrote in between, so the
+// owner holds the lock from the start and the app's busy wait orders the two.
+func TestStorageTransactionHoldsTheWriteLockBeforeReading(t *testing.T) {
+	s, b := storageFixture(t)
+	app, err := sql.Open("sqlite3", "file:"+b.DatabasePath+"?_busy_timeout=0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	if _, err = app.Exec("CREATE TABLE counter(value INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	err = s.withDatabase(context.Background(), func(db *sql.DB) error {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		var count int
+		if err := tx.QueryRow("SELECT COUNT(*) FROM counter").Scan(&count); err != nil {
+			return err
+		}
+		if _, err := app.Exec("BEGIN IMMEDIATE"); err == nil {
+			t.Fatal("app began a write between the owner's read and write")
+		}
+		if _, err := tx.Exec("INSERT INTO counter VALUES (2)"); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = app.Exec("INSERT INTO counter VALUES (1)"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestStorageRejectsUnsupportedAndCorruptSchema(t *testing.T) {
 	for _, change := range []string{"DELETE FROM schema_migrations WHERE version=7", "INSERT INTO schema_migrations VALUES(13)", "DROP TABLE schema_migrations"} {
 		t.Run(change, func(t *testing.T) {

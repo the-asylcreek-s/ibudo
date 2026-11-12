@@ -8,26 +8,20 @@ import (
 	"testing"
 )
 
-func TestManagedResetUsesExactResourceAndAcknowledgesRepeatedClose(t *testing.T) {
-	s := testServer(t)
-	s.host = &hostServices{owner: s, identity: hostIdentity{"installation", "epoch"}, changed: make(chan struct{}), sshExchanges: newSSHExchanges()}
-	snapshot := testSSHConnectionSnapshot()
-	snapshot.Resource.TerminalID = "ssh-" + snapshot.Resource.ConnectionID
-	snapshot.State = sshDisconnected
-	snapshot.Resource.OperationID = "44444444-2222-3333-4444-555555555555"
-	s.sshConnections = map[string]*sshConnection{snapshot.Resource.ConnectionID: {snapshot: snapshot}}
-	s.managedLedger = map[string]*sshConnectionSnapshot{snapshot.Resource.TerminalID: snapshot}
+// The socket lives outside t.TempDir, whose path can exceed the sun_path limit.
+func resetTestSocket(t *testing.T, s *server) string {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "ib-reset-managed-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(dir)
+	t.Cleanup(func() { os.RemoveAll(dir) })
 	socket := filepath.Join(dir, "s")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	t.Cleanup(func() { listener.Close() })
 	go func() {
 		for {
 			conn, err := listener.Accept()
@@ -37,11 +31,26 @@ func TestManagedResetUsesExactResourceAndAcknowledgesRepeatedClose(t *testing.T)
 			go s.handle(conn)
 		}
 	}()
+	return socket
+}
+
+func resetTestKey(intent managedResetIntent) string {
+	data, _ := json.Marshal(intent)
+	return managedResetPrefix + string(data)
+}
+
+func TestManagedResetUsesExactResourceAndAcknowledgesRepeatedClose(t *testing.T) {
+	s := testServer(t)
+	s.host = &hostServices{owner: s, identity: hostIdentity{"installation", "epoch"}, changed: make(chan struct{}), sshExchanges: newSSHExchanges()}
+	snapshot := testSSHConnectionSnapshot()
+	snapshot.Resource.TerminalID = "ssh-" + snapshot.Resource.ConnectionID
+	snapshot.State = sshDisconnected
+	snapshot.Resource.OperationID = "44444444-2222-3333-4444-555555555555"
+	s.sshConnections = map[string]*sshConnection{snapshot.Resource.ConnectionID: {snapshot: snapshot}}
+	s.managedLedger = map[string]*sshConnectionSnapshot{snapshot.Resource.TerminalID: snapshot}
+	socket := resetTestSocket(t, s)
 	intent := managedResetIntent{Kind: "managedSSH", PaneID: "pane", ServerID: "installation", Epoch: "epoch", ConnectionID: snapshot.Resource.ConnectionID, Generation: snapshot.Resource.Generation, TerminalID: snapshot.Resource.TerminalID}
-	key := func(value managedResetIntent) string {
-		data, _ := json.Marshal(value)
-		return managedResetPrefix + string(data)
-	}
+	key := resetTestKey
 	wrong := intent
 	wrong.Generation = "99999999-2222-3333-4444-555555555555"
 	if err := closeResetTerminals(socket, []string{key(wrong)}); err == nil {
@@ -84,6 +93,40 @@ func TestManagedResetUsesExactResourceAndAcknowledgesRepeatedClose(t *testing.T)
 		pending.OperationID = "88888888-2222-3333-4444-555555555555"
 		if err := closeResetTerminals(socket, []string{key(pending)}); err != nil {
 			t.Fatalf("absent operation in %s: %v", epoch, err)
+		}
+	}
+}
+
+// A reset that can never succeed blocks every later app launch, so cleanup of
+// a resource this owner no longer holds must be acknowledged.
+func TestManagedResetClosesRetiredRecordAndAcknowledgesAbsentResources(t *testing.T) {
+	s := testServer(t)
+	s.host = &hostServices{owner: s, identity: hostIdentity{"installation", "current"}, changed: make(chan struct{}), sshExchanges: newSSHExchanges()}
+	snapshot := testSSHConnectionSnapshot()
+	snapshot.Resource.TerminalID = "ssh-" + snapshot.Resource.ConnectionID
+	snapshot.State = sshLost
+	s.sshConnections = map[string]*sshConnection{snapshot.Resource.ConnectionID: {snapshot: snapshot}}
+	s.managedLedger = map[string]*sshConnectionSnapshot{snapshot.Resource.TerminalID: snapshot}
+	socket := resetTestSocket(t, s)
+	retired := managedResetIntent{Kind: "managedSSH", PaneID: "pane", ServerID: "installation", Epoch: "epoch", ConnectionID: snapshot.Resource.ConnectionID, Generation: snapshot.Resource.Generation, TerminalID: snapshot.Resource.TerminalID}
+	if err := closeResetTerminals(socket, []string{resetTestKey(retired)}); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	closed := snapshot.Closed
+	s.mu.Unlock()
+	if !closed {
+		t.Fatal("reset left a retired run's record open")
+	}
+	unknown := retired
+	unknown.ConnectionID = "99999999-2222-3333-4444-555555555555"
+	unknown.TerminalID = "ssh-" + unknown.ConnectionID
+	foreign := retired
+	foreign.ServerID = "replaced-installation"
+	pending := managedResetIntent{Kind: "pendingSSH", PaneID: "pane", ServerID: "replaced-installation", Epoch: "epoch", OperationID: "88888888-2222-3333-4444-555555555555"}
+	for name, intent := range map[string]managedResetIntent{"unknown connection": unknown, "another installation": foreign, "another installation's pending connect": pending} {
+		if err := closeResetTerminals(socket, []string{resetTestKey(intent)}); err != nil {
+			t.Fatalf("%s: %v", name, err)
 		}
 	}
 }

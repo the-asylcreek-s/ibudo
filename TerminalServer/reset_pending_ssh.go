@@ -14,7 +14,7 @@ func closePendingSSHReset(path string, intent managedResetIntent) error {
 		return err
 	}
 	if hello.Identity.ServerID != intent.ServerID {
-		return errors.New("reset owner mismatch")
+		return nil
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {

@@ -95,14 +95,19 @@ func closeManagedReset(path string, intent managedResetIntent) error {
 	if err != nil {
 		return err
 	}
+	// Another installation, or an owner with no record of the connection, holds
+	// nothing to close. Failing here would block every later app launch.
 	if hello.Identity.ServerID != intent.ServerID {
-		return errors.New("reset owner mismatch")
+		return nil
 	}
 	ref := managedTerminalReference{ConnectionID: intent.ConnectionID, Generation: intent.Generation}
 	read := func() (sshConnectionSnapshot, error) {
 		reply, err := resetHostCall(path, &hello.Identity, "ssh.connections.read", ref)
 		var snapshot sshConnectionSnapshot
 		if err != nil {
+			if reply.Error != nil && reply.Error.Code == "missing_connection" {
+				return sshConnectionSnapshot{Closed: true}, nil
+			}
 			return snapshot, err
 		}
 		if json.Unmarshal(reply.Result, &snapshot) != nil || snapshot.Resource.Owner != (hostIdentity{ServerID: intent.ServerID, Epoch: intent.Epoch}) || snapshot.Resource.ConnectionID != intent.ConnectionID || snapshot.Resource.Generation != intent.Generation || snapshot.Resource.TerminalID != intent.TerminalID {
@@ -117,10 +122,8 @@ func closeManagedReset(path string, intent managedResetIntent) error {
 	if snapshot.Closed {
 		return nil
 	}
-	if hello.Identity.Epoch != intent.Epoch {
-		if snapshot.State == sshLost || snapshot.State == sshDisconnected || snapshot.State == sshFailed {
-			return nil
-		}
+	// A retired run's ended record is closed too, so a restart can drop it.
+	if hello.Identity.Epoch != intent.Epoch && snapshot.State != sshLost && snapshot.State != sshDisconnected && snapshot.State != sshFailed {
 		return errors.New("reset epoch mismatch")
 	}
 	input, _ := json.Marshal(ref)

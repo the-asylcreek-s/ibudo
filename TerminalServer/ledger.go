@@ -58,6 +58,12 @@ func (s *server) loadLedger() error {
 	}
 	changed := false
 	for _, entry := range entries {
+		// A closed pane's connection ended with the previous server. Dropping
+		// its record here keeps the ledger from growing with every connection.
+		if entry.Managed != nil && entry.Managed.Closed {
+			changed = true
+			continue
+		}
 		s.ledger[entry.ID] = entry.ExitCode
 		if entry.Managed != nil {
 			if err := s.restoreSSHConnectionLocked(entry.ID, entry.Managed); err != nil {

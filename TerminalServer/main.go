@@ -209,7 +209,9 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 		}
 		return t, nil
 	}
-	if r.Managed != nil || s.managedLedger[id] != nil {
+	// Closed managed records are dropped at restart, so the ID prefix is what
+	// still marks them as never recreatable.
+	if r.Managed != nil || s.managedLedger[id] != nil || strings.HasPrefix(id, "ssh-") {
 		return nil, errManagedTerminalUnavailable
 	}
 	if s.cancelledIDs[id] {
