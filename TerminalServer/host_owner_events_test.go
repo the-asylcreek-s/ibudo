@@ -318,3 +318,47 @@ func TestOwnerSSHNeverAuthenticatedAttemptCannotSucceed(t *testing.T) {
 		t.Fatal(rows)
 	}
 }
+
+func TestManagedCloseHelperActivityPreservesUnexpectedLoss(t *testing.T) {
+	for _, requested := range []bool{false, true} {
+		t.Run(fmt.Sprint(requested), func(t *testing.T) {
+			h := ownerActivityHost(t)
+			c := &sshConnection{snapshot: &sshConnectionSnapshot{State: sshConnected, Resource: sshConnectionResource{ConnectionID: "connection", Generation: "generation", TerminalID: "terminal"}, Helper: &sshHelperSnapshot{Generation: "helper", SessionID: "session", State: "ready"}}}
+			s := &server{host: h, sshConnections: map[string]*sshConnection{"connection": c}}
+			s.recordSSHConnectionOwnerEvent(c)
+			if requested {
+				c.snapshot.State = sshDisconnecting
+				c.snapshot.Closed = true
+			}
+			term := &terminal{id: "terminal", managed: &managedTerminalReference{ConnectionID: "connection", Generation: "generation"}}
+			code := 130
+			s.recordTerminalOwnerEvent(term.id, "exited", &code, requested)
+			s.sshTerminalExitedLocked(term, code)
+			found := false
+			for _, row := range ownerActivityRows(t, h) {
+				if row.Category == "terminal" {
+					expected := "failed"
+					if requested {
+						expected = "succeeded"
+					}
+					if row.Status != expected {
+						t.Fatalf("terminal classification: %+v", row)
+					}
+				}
+				if row.Category != "remote_helper" {
+					continue
+				}
+				found = true
+				if requested && (row.Status != "succeeded" || row.EventType != "ssh.helper.ended") {
+					t.Fatalf("intentional close: %+v", row)
+				}
+				if !requested && (row.Status != "failed" || row.DiagnosticCode == nil || *row.DiagnosticCode != "helper_unavailable") {
+					t.Fatalf("unexpected loss: %+v", row)
+				}
+			}
+			if !found {
+				t.Fatal("missing helper outcome")
+			}
+		})
+	}
+}

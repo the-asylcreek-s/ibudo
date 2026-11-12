@@ -40,7 +40,7 @@ final class ManagedSSHConnectionRuntime {
       do {
         if context.closePending {
           try await closeConnection(context)
-          registry.clearManagedSSHProjection(for: pane.id)
+          registry.clearManagedSSHProjection(for: pane.id, reason: .connectionEnded)
           workspaceStore().workspace(containingPaneContentID: pane.id)?.tabStore
             .updateSSHTerminalProcessState(.exited, for: pane.id)
           publish(pane.id)
@@ -101,6 +101,10 @@ final class ManagedSSHConnectionRuntime {
           if updated.closed || [.disconnected, .failed, .lost].contains(updated.state) { return }
         }
       } catch {
+        if Task.isCancelled, currentPane(pane.id)?.sshTerminalContext?.closePending == true {
+          registry.clearManagedSSHProjection(for: pane.id, reason: .connectionCancelled)
+          return
+        }
         registry.recordManagedSSHPreparationFailure(for: pane.id)
         if let owner = workspaceStore().workspace(containingPaneContentID: pane.id) {
           owner.tabStore.updateSSHTerminalProcessState(.launchFailed, for: pane.id)

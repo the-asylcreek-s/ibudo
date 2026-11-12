@@ -292,7 +292,7 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 		return nil, err
 	}
 	created = true
-	s.recordTerminalOwnerEvent(id, "created", nil)
+	s.recordTerminalOwnerEvent(id, "created", nil, false)
 	go s.read(t)
 	s.terminals[id] = t
 	return t, nil
@@ -330,7 +330,13 @@ func (s *server) read(t *terminal) {
 	t.release()
 	t.mu.Unlock()
 	s.mu.Lock()
-	s.recordTerminalOwnerEvent(t.id, "exited", &code)
+	intentional := false
+	if t.managed != nil {
+		if c := s.sshConnections[t.managed.ConnectionID]; c != nil && c.snapshot.Resource.Generation == t.managed.Generation {
+			intentional = c.snapshot.State == sshDisconnecting || c.snapshot.Closed
+		}
+	}
+	s.recordTerminalOwnerEvent(t.id, "exited", &code, intentional)
 	s.recordExit(t.id, code)
 	s.sshTerminalExitedLocked(t, code)
 	s.mu.Unlock()

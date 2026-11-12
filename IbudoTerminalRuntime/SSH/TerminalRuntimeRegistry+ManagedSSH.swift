@@ -74,8 +74,11 @@ extension TerminalRuntimeRegistry {
     clearManagedSSHProjection(for: paneContentID)
   }
 
-  public func clearManagedSSHProjection(for paneContentID: PaneContentID) {
-    applySSHStartupEvent(.stopped(.remoteServicesUnavailable(nil)), for: paneContentID)
+  public func clearManagedSSHProjection(
+    for paneContentID: PaneContentID,
+    reason: SSHStartupFailure = .remoteServicesUnavailable(nil)
+  ) {
+    applySSHStartupEvent(.stopped(reason), for: paneContentID)
     guard let generation = sshRemoteCapabilityGenerations[paneContentID] else { return }
     applySSHRemoteCapabilitySnapshot(
       SSHRemoteCapabilitySnapshot(paneContentID: paneContentID, generation: generation))
@@ -101,7 +104,10 @@ extension TerminalRuntimeRegistry {
           .execSucceeded, paneContentID: paneContentID, generation: process.generation)
       }
     case .disconnected, .failed, .lost:
-      clearManagedSSHProjection(for: paneContentID)
+      clearManagedSSHProjection(
+        for: paneContentID,
+        reason: snapshot.state == .disconnected ? .connectionEnded : .remoteServicesUnavailable(nil)
+      )
       if process.state == .launching {
         sshProcessLifecycleStore.apply(
           .launchFailed(.runtimeUnavailable), paneContentID: paneContentID,
@@ -114,7 +120,10 @@ extension TerminalRuntimeRegistry {
           paneContentID: paneContentID, generation: process.generation)
       }
       return
-    case .accepted, .starting, .disconnecting: break
+    case .disconnecting:
+      clearManagedSSHProjection(for: paneContentID, reason: .connectionCancelled)
+      return
+    case .accepted, .starting: break
     }
     let capability = SSHRemoteCapabilitySnapshot(
       ownerHelper: snapshot.helper, paneContentID: paneContentID, generation: generation)

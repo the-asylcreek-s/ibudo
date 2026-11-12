@@ -394,6 +394,11 @@ extension TerminalRuntimeClosePolicyTests {
       try await close.value
       XCTFail("Expected unavailable owner close")
     } catch {}
+    XCTAssertNotEqual(
+      runtime.terminalRuntimeRegistry.sshStartupProgress(for: "pane-1")?.phase,
+      .stopped(.remoteServicesUnavailable(nil)))
+    XCTAssertNotEqual(
+      store.selectedTab?.paneContents.first?.sshTerminalContext?.processState, .launchFailed)
     XCTAssertNil(runtime.terminalRuntimeRegistry.managedSSHResource(for: "pane-1"))
     XCTAssertEqual(store.selectedTab?.paneContents.first?.sshTerminalContext?.closePending, true)
     XCTAssertEqual(

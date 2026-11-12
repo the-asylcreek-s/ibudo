@@ -67,7 +67,7 @@ func (s *server) loadLedger() error {
 		if entry.ExitCode == nil {
 			s.lost[entry.ID] = true
 			if !entry.Lost {
-				s.recordTerminalOwnerEvent(entry.ID, "lost", nil)
+				s.recordTerminalOwnerEvent(entry.ID, "lost", nil, false)
 				changed = true
 			}
 		}

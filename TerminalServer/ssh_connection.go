@@ -118,6 +118,9 @@ func (s *server) sshTerminalExitedLocked(t *terminal, code int) {
 	if c.snapshot.Helper != nil {
 		lost := *c.snapshot.Helper
 		lost.State = "lost"
+		if c.snapshot.State == sshDisconnecting || c.snapshot.Closed || code == 0 {
+			lost.State = "ended"
+		}
 		s.recordSSHHelperOwnerEvent(c, lost)
 	}
 	c.snapshot.Helper = nil

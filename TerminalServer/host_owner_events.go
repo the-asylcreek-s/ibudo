@@ -41,7 +41,7 @@ func ownerEvent(id, operationID, category, kind, status string, metadata map[str
 	return hostActivityEvent{ID: id, OperationID: operationID, Category: category, EventType: kind, Severity: severity, Status: status, Metadata: metadata}
 }
 
-func (s *server) recordTerminalOwnerEvent(id, kind string, code *int) {
+func (s *server) recordTerminalOwnerEvent(id, kind string, code *int, intentional bool) {
 	if s.host == nil {
 		return
 	}
@@ -53,9 +53,12 @@ func (s *server) recordTerminalOwnerEvent(id, kind string, code *int) {
 	}
 	if code != nil {
 		metadata["exit_code"] = *code
-		if *code != 0 {
+		if *code != 0 && !intentional {
 			status = "failed"
 		}
+	}
+	if intentional {
+		metadata["reason"] = "intentional_close"
 	}
 	eventID := ownerEventID("terminal", s.id, id, kind)
 	event := ownerEvent(eventID, "", "terminal", "terminal."+kind, status, metadata)
@@ -123,7 +126,7 @@ func (s *server) recordSSHHelperOwnerEvent(c *sshConnection, snapshot sshHelperS
 		return
 	}
 	status := "succeeded"
-	if snapshot.State != "ready" {
+	if snapshot.State != "ready" && snapshot.State != "ended" {
 		status = "failed"
 	}
 	event := ownerEvent(ownerEventID("helper", c.snapshot.Resource.ConnectionID, snapshot.Generation, snapshot.State), c.snapshot.Resource.OperationID, "remote_helper", "ssh.helper."+snapshot.State, status, map[string]any{"resource_id": c.snapshot.Resource.ConnectionID, "generation": snapshot.Generation})

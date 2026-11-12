@@ -1,12 +1,41 @@
 import Foundation
 import IbudoCore
-import Testing
-
 @testable import IbudoTerminalRuntime
+import Testing
 
 @MainActor
 @Suite("SSHStartupProjectionSwiftPMTests")
 struct SSHStartupProjectionSwiftPMTests {
+  @Test(arguments: ["disconnecting", "disconnected", "failed", "lost"])
+  func managedCloseDoesNotEmitUnavailableWarning(state: String) throws {
+    let adapter = CWDRecordingTerminalAdapter()
+    adapter.evidenceDuringPrepare = .execSucceeded
+    var traces: [TerminalRuntimeTraceEvent] = []
+    let registry = TerminalRuntimeRegistry(
+      adapter: adapter, sshRemoteCapabilityRuntime: CWDRecordingCapabilityRuntime(),
+      traceRecorder: { traces.append($0) })
+    let request = try request()
+    _ = registry.prepareSSHTerminal(request)
+    let snapshot = try JSONDecoder().decode(
+      ServerSSHConnectionSnapshot.self,
+      from: Data(
+        """
+        {"resource":{"owner":{"serverID":"owner","epoch":"epoch"},"connectionID":"connection",
+        "generation":"generation","terminalID":"terminal","profileID":"profile","profileRevision":1},
+        "state":"\(state)","closed":\(state == "disconnecting" || state == "disconnected"),"exitCode":130}
+        """.utf8))
+    registry.sshRemoteCWDBindings[request.paneContentID]?.managedResource = snapshot.resource
+    registry.applySSHStartupEvent(.helperReady, for: request.paneContentID)
+    registry.applySSHStartupEvent(.directoryTrackingAccepted, for: request.paneContentID)
+    traces.removeAll()
+    registry.applyManagedSSHConnection(snapshot, for: request.paneContentID)
+    let warned = traces.contains {
+      $0.metadataAttributes["ssh_startup_reason"] == "remote_services_unavailable"
+    }
+    #expect(warned == (state == "failed" || state == "lost"))
+    #expect(registry.sshStartupProgress(for: request.paneContentID)?.phase != .ready)
+  }
+
   @Test func unavailableManagedOwnerClearsReadyProgressWithoutInventingProcessExit() throws {
     let adapter = CWDRecordingTerminalAdapter()
     adapter.evidenceDuringPrepare = .execSucceeded
