@@ -1,0 +1,121 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"testing"
+)
+
+func TestSSHConnectReceiptSurvivesLostReplyWithoutDuplicateProcess(t *testing.T) {
+	h := nativeSSHHost(t)
+	s := testServer(t)
+	s.host, h.owner = h, s
+	// OpenSSH stays in its handshake on a local proxy. No remote host is used.
+	proxy := "exec /bin/sleep 60"
+	draft := sshProfileDraft{DisplayName: "owned connection", Address: "example.invalid", sshProfileOptions: sshProfileOptions{ProxyCommand: &proxy}}
+	profilePayload, _ := json.Marshal(sshProfileMutation{Draft: &draft})
+	result, code := h.executeSSHProfiles(context.Background(), "ssh.profiles.create", profilePayload)
+	if code != "" {
+		t.Fatal(code)
+	}
+	profile := result.(sshProfileMutationResult).Profile
+	if profile == nil {
+		t.Fatal(result)
+	}
+	payload, _ := json.Marshal(map[string]any{"profileID": profile.ID, "expectedRevision": profile.Revision})
+	id := sshExchangeStage(t, h, "ssh.connect", payload)
+	submit, _ := json.Marshal(sshExchangeRequest{ID: id})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	reply := h.execute(ctx, hostRequest{Version: 1, ID: "lost", Identity: &h.identity, Method: "ssh.exchange.submit", Payload: submit})
+	if reply.Error == nil || reply.Error.Code != "cancelled" {
+		t.Fatal(reply.Error)
+	}
+	data, _ := sshExchangeResult(t, h, id)
+	var accepted sshConnectionSnapshot
+	if err := json.Unmarshal(data, &accepted); err != nil {
+		t.Fatal(err)
+	}
+	if accepted.State != sshAccepted || accepted.Resource.ProfileRevision != profile.Revision || accepted.Resource.Owner != h.identity {
+		t.Fatal(accepted)
+	}
+	ref := managedTerminalReference{accepted.Resource.ConnectionID, accepted.Resource.Generation}
+	waitSSHState(t, h, ref, sshAuthenticating)
+	if reply := sshExchangeCall(t, h, "submit", sshExchangeRequest{ID: id}); reply.Error != nil {
+		t.Fatal(reply.Error)
+	}
+	again, _ := sshExchangeResult(t, h, id)
+	if !bytes.Equal(data, again) {
+		t.Fatal("receipt changed or replayed")
+	}
+	s.mu.Lock()
+	count, terminals := len(s.sshConnections), len(s.terminals)
+	s.mu.Unlock()
+	if count != 1 || terminals != 1 {
+		t.Fatal("duplicate owned resource", count, terminals)
+	}
+	// The stored launch snapshot remains revision 1 after a profile edit.
+	draft.Address = "changed.invalid"
+	update, _ := json.Marshal(sshProfileMutation{ID: profile.ID, ExpectedRevision: profile.Revision, Draft: &draft})
+	if _, code := h.executeSSHProfiles(context.Background(), "ssh.profiles.update", update); code != "" {
+		t.Fatal(code)
+	}
+	s.mu.Lock()
+	address := s.sshConnections[ref.ConnectionID].profile.Address
+	s.mu.Unlock()
+	if address != "example.invalid" {
+		t.Fatal("live launch snapshot changed")
+	}
+	if _, code := h.connectSSH(context.Background(), payload); code != "stale_revision" {
+		t.Fatal("stale profile launched", code)
+	}
+	disconnect, _ := json.Marshal(ref)
+	disconnectID := sshExchangeStage(t, h, "ssh.disconnect", disconnect)
+	if reply := sshExchangeCall(t, h, "submit", sshExchangeRequest{ID: disconnectID}); reply.Error != nil {
+		t.Fatal(reply.Error)
+	}
+	sshExchangeResult(t, h, disconnectID)
+	waitSSHState(t, h, ref, sshDisconnected)
+	if reply := sshExchangeCall(t, h, "release", sshExchangeRequest{ID: id}); reply.Error != nil {
+		t.Fatal(reply.Error)
+	}
+	if reply := sshExchangeCall(t, h, "submit", sshExchangeRequest{ID: id}); reply.Error == nil || reply.Error.Code != "missing_operation" {
+		t.Fatal("released receipt recreated connection", reply.Error)
+	}
+}
+
+func TestSSHConnectRejectsViewerExecutableAndEnvironment(t *testing.T) {
+	h := &hostServices{owner: &server{}}
+	for _, payload := range []string{
+		`{"profileID":"11111111-2222-3333-4444-555555555555","expectedRevision":1,"environment":{"SSH_AUTH_SOCK":"viewer"}}`,
+		`{"profileID":"11111111-2222-3333-4444-555555555555","expectedRevision":1,"command":{"executable":"/bin/sh"}}`,
+		`{"profileID":"11111111-2222-3333-4444-555555555555","expectedRevision":0}`,
+	} {
+		if _, code := h.connectSSH(context.Background(), json.RawMessage(payload)); code != "invalid_request" {
+			t.Fatal(code)
+		}
+	}
+}
+
+func TestSSHDisconnectAcceptedResourcePreventsLaunch(t *testing.T) {
+	s := testServer(t)
+	h := &hostServices{owner: s, changed: make(chan struct{})}
+	s.host = h
+	snapshot := testSSHConnectionSnapshot()
+	snapshot.State = sshAccepted
+	c := &sshConnection{snapshot: snapshot}
+	s.sshConnections = map[string]*sshConnection{snapshot.Resource.ConnectionID: c}
+	s.managedLedger = map[string]*sshConnectionSnapshot{snapshot.Resource.TerminalID: snapshot}
+	if err := s.remember(snapshot.Resource.TerminalID); err != nil {
+		t.Fatal(err)
+	}
+	ref := managedTerminalReference{snapshot.Resource.ConnectionID, snapshot.Resource.Generation}
+	if _, code := sshConnectionRequest(t, h, "ssh.disconnect", ref); code != "" {
+		t.Fatal(code)
+	}
+	s.launchSSHConnection(c, 80, 24)
+	if len(s.terminals) != 0 || snapshot.State != sshDisconnected {
+		t.Fatal("cancelled accepted launch spawned")
+	}
+}

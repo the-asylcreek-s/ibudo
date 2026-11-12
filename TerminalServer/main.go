@@ -178,8 +178,10 @@ type server struct {
 	// ledger holds every terminal ID created and not yet closed, with its exit
 	// code once the shell exits. It is persisted so a replacement server reports
 	// lost sessions instead of spawning new shells.
-	ledger map[string]*int
-	lost   map[string]bool
+	ledger         map[string]*int
+	managedLedger  map[string]*sshConnectionSnapshot
+	sshConnections map[string]*sshConnection
+	lost           map[string]bool
 }
 
 func (s *server) command(name string, args ...string) *exec.Cmd {
@@ -204,7 +206,7 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 		}
 		return t, nil
 	}
-	if r.Managed != nil {
+	if r.Managed != nil || s.managedLedger[id] != nil {
 		return nil, errManagedTerminalUnavailable
 	}
 	if s.cancelledIDs[id] {
@@ -219,23 +221,30 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 		}
 		delete(s.lost, id)
 	}
-	t := &terminal{id: id, cols: cols, rows: rows, viewers: make(map[*viewer]bool)}
-	// Record before spawning: a shell the ledger misses would be silently
-	// recreated by the next server instead of being reported lost.
-	if err := s.remember(id); err != nil {
+	cmd, err := s.launch(r)
+	if err != nil {
 		return nil, err
+	}
+	return s.startTerminalLocked(r, cols, rows, cmd, nil)
+}
+
+// The caller holds s.mu across registration and PTY creation. A managed resource
+// is never briefly visible as an ordinary, recreatable local terminal.
+func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, managed *managedTerminalReference) (*terminal, error) {
+	id := r.TerminalID
+	t := &terminal{id: id, cols: cols, rows: rows, cmd: cmd, managed: managed, viewers: make(map[*viewer]bool)}
+	if _, exists := s.ledger[id]; managed == nil || !exists {
+		if err := s.remember(id); err != nil {
+			return nil, err
+		}
 	}
 	created := false
 	defer func() {
-		if !created {
+		if !created && managed == nil {
 			s.forget(id)
 		}
 	}()
 	var err error
-	t.cmd, err = s.launch(r)
-	if err != nil {
-		return nil, err
-	}
 	config := r.Appearance
 	if config != nil {
 		if err := config.validate(); err != nil {
@@ -306,6 +315,7 @@ func (s *server) read(t *terminal) {
 	t.mu.Unlock()
 	s.mu.Lock()
 	s.recordExit(t.id, code)
+	s.sshTerminalExitedLocked(t, code)
 	s.mu.Unlock()
 }
 
@@ -450,7 +460,7 @@ func (s *server) handle(conn net.Conn) {
 			// An explicit close can race an in-flight first attachment. Reserve
 			// cancellation under the same lock as creation, without spawning.
 			if r.TerminalID != "" && len(r.TerminalID) <= 256 && !strings.ContainsAny(r.TerminalID, "\x00\r\n") {
-				if owned := s.terminals[r.TerminalID]; owned == nil || owned.managed == nil {
+				if owned := s.terminals[r.TerminalID]; s.managedLedger[r.TerminalID] == nil && (owned == nil || owned.managed == nil) {
 					target = s.close(r.TerminalID)
 				}
 			}
@@ -672,6 +682,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	s.host.owner = s
 	if err := s.loadLedger(); err != nil {
 		log.Fatal(err)
 	}

@@ -165,7 +165,7 @@ func (h *hostServices) executeSSHExchange(method string, payload json.RawMessage
 
 func sshExchangeMethod(method string) bool {
 	switch method {
-	case "ssh.import.preview", "ssh.import.commit", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid":
+	case "ssh.connect", "ssh.disconnect", "ssh.import.preview", "ssh.import.commit", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid":
 		return true
 	default:
 		return false
@@ -193,7 +193,9 @@ func (h *hostServices) runSSHExchange(entry *sshExchange) {
 				code = h.writeSSHProfileList(ctx, entry.input, writer)
 			} else {
 				var result any
-				if entry.method == "ssh.import.preview" || entry.method == "ssh.import.commit" {
+				if entry.method == "ssh.connect" || entry.method == "ssh.disconnect" {
+					result, code = h.executeSSHConnections(ctx, entry.method, entry.input)
+				} else if entry.method == "ssh.import.preview" || entry.method == "ssh.import.commit" {
 					result, code = h.executeSSHImport(ctx, entry.method, entry.input, entry.id)
 				} else {
 					result, code = h.executeSSHProfiles(ctx, entry.method, entry.input)
@@ -206,7 +208,7 @@ func (h *hostServices) runSSHExchange(entry *sshExchange) {
 		}
 	}
 	revision := entry.receipt.Revision
-	if sshProfileMethodMutates(entry.method) || entry.method == "ssh.import.commit" {
+	if sshProfileMethodMutates(entry.method) || entry.method == "ssh.import.commit" || entry.method == "ssh.connect" || entry.method == "ssh.disconnect" {
 		revision = h.currentRevision()
 	}
 	x := h.sshExchanges

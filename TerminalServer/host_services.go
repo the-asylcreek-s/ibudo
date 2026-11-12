@@ -43,6 +43,7 @@ type hostInfo struct {
 }
 
 type hostServices struct {
+	owner        *server
 	identity     hostIdentity
 	git          *hostGit
 	storage      *hostStorage
@@ -103,7 +104,7 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 	case "server.info":
 		hostname, _ := os.Hostname()
 		home, _ := os.UserHomeDir()
-		result = hostInfo{hostname, home, runtime.GOOS, []string{"server.info", "changes.wait", "storage.bind", "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid", "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch", "ports.scan", "git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch"}, directOwnerGUI(ctx)}
+		result = hostInfo{hostname, home, runtime.GOOS, []string{"server.info", "changes.wait", "storage.bind", "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release", "ssh.connections.read", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid", "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch", "ports.scan", "git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch"}, directOwnerGUI(ctx)}
 	case "storage.bind":
 		if !directOwnerGUI(ctx) {
 			return fail("local_owner_required", "Storage binding requires the direct owning GUI.")
@@ -124,6 +125,12 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		result, code = h.git.execute(ctx, req.Method, req.Payload)
 		if code != "" {
 			return fail(code, "Git service: "+code)
+		}
+	case "ssh.connections.read":
+		var code string
+		result, code = h.executeSSHConnections(ctx, req.Method, req.Payload)
+		if code != "" {
+			return fail(code, "SSH connection: "+code)
 		}
 	case "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid":
 		var code string

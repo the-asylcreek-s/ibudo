@@ -120,3 +120,14 @@ Verification:
 - Fresh IbudoDebug build and deep strict signature verification passed. Only the Debug helper was restarted. Native app startup, restored clean Git fixture, new terminal input/output marker and closing that temporary tab passed. App quit confirmed, production Ibudo untouched.
 
 Evidence: `.build/ssh-checkpoint-go.log`, `ssh-cursor-race.log`, `ssh-checkpoint-swift.log`, `ssh-checkpoint-interop-verify.log`, `ssh-checkpoint-file-length.log`, `ssh-checkpoint-debug-build.log`. Manifest `.build/ssh-prerequisite-manifest.json` records exact scope. Whole `go mod verify` reports missing ziphash for the existing local ibudo-remote replacement; fetched SQLite/uniseg releases matched official checksums, verification was never disabled.
+
+
+## IBD-11 connection owner checkpoint
+
+Go now owns the SSH master and ordinary interactive PTY. Connect snapshots the exact stored profile revision, uses the owner's environment, and publishes a connection/generation/terminal resource through the existing retained operation receipt. Viewer detach leaves the process alive; explicit exact-generation disconnect ends it. The terminal ledger retains managed identity so a replacement server cannot recreate a local shell for that ID.
+
+Full Go race suite passed in 18.459s, focused lifecycle tests in 1.992s, and server vet passed. Root independently checked all nine manifest hashes and `gofmt` output; `git diff --check` passed. Sol specification and quality reviews approved. Exited-terminal replay retention is intentional; exact-generation pane-close finalization remains a required native lifecycle integration step.
+
+Actual mini acceptance used a separate current helper and a private SQLite backup of Debug profiles, with IbudoDebug absent. Lost submit was resolved, repeated submit returned the same resource, two viewers detached, a later viewer reattached to the same PID, and the remote shell answered another command. Stale generation was rejected and explicit disconnect completed. The fixture helper exited. Production and Debug services were untouched. Evidence `.build/ssh-connection-real-mini.log`, `.build/ssh-connection-{go-full,focused,vet}.log`, `.build/ssh-connection-manifest.json`. A first direct `go build` lacked the required libghostty include flags; the documented `scripts/build-terminal-server.sh go build` succeeded.
+
+This checkpoint does not switch native SSH. Helper/CWD/transfer ownership, protected local insertion and native composition remain next, followed by actual GUI quit/reopen acceptance.

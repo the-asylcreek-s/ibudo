@@ -23,8 +23,9 @@ func (e exitedError) Error() string { return fmt.Sprintf("terminal exited with c
 // ledgerEntry is one open pane's terminal. ExitCode is set once its shell
 // exits and kept until the app closes the pane.
 type ledgerEntry struct {
-	ID       string `json:"id"`
-	ExitCode *int   `json:"exitCode,omitempty"`
+	ID       string                 `json:"id"`
+	ExitCode *int                   `json:"exitCode,omitempty"`
+	Managed  *sshConnectionSnapshot `json:"managed,omitempty"`
 }
 
 func (s *server) ledgerPath() string { return filepath.Join(s.dir, "terminals.json") }
@@ -33,6 +34,8 @@ func (s *server) ledgerPath() string { return filepath.Join(s.dir, "terminals.js
 // server instance, so none of them can still be attached.
 func (s *server) loadLedger() error {
 	s.ledger, s.lost = make(map[string]*int), make(map[string]bool)
+	s.managedLedger = make(map[string]*sshConnectionSnapshot)
+	s.sshConnections = make(map[string]*sshConnection)
 	data, err := os.ReadFile(s.ledgerPath())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -54,6 +57,11 @@ func (s *server) loadLedger() error {
 	}
 	for _, entry := range entries {
 		s.ledger[entry.ID] = entry.ExitCode
+		if entry.Managed != nil {
+			if err := s.restoreSSHConnectionLocked(entry.ID, entry.Managed); err != nil {
+				return err
+			}
+		}
 		if entry.ExitCode == nil {
 			s.lost[entry.ID] = true
 		}
@@ -103,7 +111,7 @@ func (s *server) saveLedger() error {
 	}
 	entries := make([]ledgerEntry, 0, len(s.ledger))
 	for id, code := range s.ledger {
-		entries = append(entries, ledgerEntry{ID: id, ExitCode: code})
+		entries = append(entries, ledgerEntry{ID: id, ExitCode: code, Managed: s.managedLedger[id]})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
 	data, _ := json.Marshal(entries)
