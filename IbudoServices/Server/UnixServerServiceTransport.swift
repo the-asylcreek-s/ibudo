@@ -34,8 +34,16 @@ public struct UnixServerServiceTransport: ServerServiceTransport {
     guard request.count <= 64 * 1024 else { throw ServerServiceError.tooLarge }
     guard timeout.isFinite, timeout > 0, timeout <= 30 else { throw ServerServiceError.timeout }
     let deadline = ProcessInfo.processInfo.systemUptime + timeout
-    let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-    guard fd >= 0 else { throw ServerServiceError.transport(errno) }
+    let fd = try NativeDescriptorInheritance.withCreationOrFork {
+      let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+      guard descriptor >= 0 else { throw ServerServiceError.transport(errno) }
+      guard fcntl(descriptor, F_SETFD, FD_CLOEXEC) == 0 else {
+        let code = errno
+        Darwin.close(descriptor)
+        throw ServerServiceError.transport(code)
+      }
+      return descriptor
+    }
     defer { Darwin.close(fd) }
     guard fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { throw ServerServiceError.transport(errno) }
     var noSignal: Int32 = 1

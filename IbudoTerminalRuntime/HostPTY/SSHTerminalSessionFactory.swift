@@ -441,12 +441,14 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
     let pid = argv.withCStringArray { argvPointers in
       environmentPairs.withCStringArray { environmentPointers in
         executable.withCString { executablePointer in
-          forkpty(&masterFD, nil, nil, nil).withChildExec {
-            Darwin.close(execErrorPipe[0])
-            execve(executablePointer, argvPointers, environmentPointers)
-            let execError = errno
-            _ = SSHExecErrorPipeWriter.write(execError, to: execErrorPipe[1])
-            _exit(127)
+          NativeDescriptorInheritance.withCreationOrFork {
+            forkpty(&masterFD, nil, nil, nil).withChildExec {
+              Darwin.close(execErrorPipe[0])
+              execve(executablePointer, argvPointers, environmentPointers)
+              let execError = errno
+              _ = SSHExecErrorPipeWriter.write(execError, to: execErrorPipe[1])
+              _exit(127)
+            }
           }
         }
       }

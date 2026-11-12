@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import IbudoCore
 
 /// Ordered writes and one outstanding read delivery bound client memory and keep socket I/O off AppKit.
 final class LocalServerConnection: @unchecked Sendable {
@@ -10,8 +11,16 @@ final class LocalServerConnection: @unchecked Sendable {
   private var queuedBytes = 0
 
   init(path: String) throws {
-    descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
-    guard descriptor >= 0 else { throw POSIXError(.EIO) }
+    descriptor = try NativeDescriptorInheritance.withCreationOrFork {
+      let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+      guard fd >= 0 else { throw POSIXError(.EIO) }
+      guard fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 else {
+        let code = POSIXErrorCode(rawValue: errno) ?? .EIO
+        Darwin.close(fd)
+        throw POSIXError(code)
+      }
+      return fd
+    }
     var address = sockaddr_un()
     address.sun_family = sa_family_t(AF_UNIX)
     let bytes = Array(path.utf8CString)
@@ -80,7 +89,10 @@ final class LocalServerConnection: @unchecked Sendable {
         while written < raw.count {
           let count = Darwin.write(descriptor, base.advanced(by: written), raw.count - written)
           if count < 0 && errno == EINTR { continue }
-          guard count > 0 else { shutdown(descriptor, SHUT_RDWR); break }
+          guard count > 0 else {
+            shutdown(descriptor, SHUT_RDWR)
+            break
+          }
           written += count
         }
       }
@@ -93,7 +105,10 @@ final class LocalServerConnection: @unchecked Sendable {
   /// Enqueue after writes so an intentional terminate is delivered before renderer disposal.
   func stop() {
     lock.lock()
-    guard !stopped else { lock.unlock(); return }
+    guard !stopped else {
+      lock.unlock()
+      return
+    }
     stopped = true
     lock.unlock()
     writer.async { [self] in shutdown(descriptor, SHUT_RDWR) }

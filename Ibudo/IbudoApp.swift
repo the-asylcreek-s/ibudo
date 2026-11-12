@@ -9,12 +9,7 @@ import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
 import SwiftUI
-struct SSHCredentialProductionCompositionInstallation {
-  let runtime: SSHCredentialRuntimeComposition
-  let saveAuthorizationBridge:
-    SSHCredentialSaveAuthorizationBridge<SSHProfileEditorCredentialSaveRequest>
-  let startupRepairTask: Task<SSHCredentialCoordinationResult, Never>
-}
+
 @main
 struct IbudoApp: App {
   @MainActor static private(set) var sshCredentialProductionComposition:
@@ -85,6 +80,7 @@ struct IbudoApp: App {
       runtimeTraceRecorder: runtimeTraceRecorder
     )
     let storage = storageBootstrap.result
+    ManagedSSHServerBootstrap.start(storage: storage, recorder: lifecycleRecorder)
     do {
       let activityStore = ActivityEventStore(database: storage.database)
       let sshProfileStore = SSHProfileStore(database: storage.database)
@@ -260,14 +256,17 @@ struct IbudoApp: App {
         // Closed server terminals outlive the saved layout, so their IDs cannot be reused.
         paneContentIDGenerator: .uuid()
       )
-      initializedRuntime.installActivityDiagnostics(storage: storage, writer: diagnosticsRuntime.writer, restorePlan: restorePlan)
+      initializedRuntime.installActivityDiagnostics(
+        storage: storage, writer: diagnosticsRuntime.writer, restorePlan: restorePlan)
       workspaceTabActionContextProjection = WorkspaceTabActionContextProjection(
         selectedTabStore: { initializedRuntime.selectedWorkspaceTabStore },
         tabStoreForTab: { initializedRuntime.tabStore(containing: $0) },
         paneLayoutLifecycleRecorder: initializedRuntime.workspaceTabLifecycleRecorder
           as? PaneLayoutLifecycleRecording,
         bonsplitSurfaceRegistry: initializedRuntime.bonsplitWorkspaceTabSurfaceRegistry,
-        sshProfileDisplayName: { initializedRuntime.diffRuntimeCoordinator.sshProfileDisplayName($0) },
+        sshProfileDisplayName: {
+          initializedRuntime.diffRuntimeCoordinator.sshProfileDisplayName($0)
+        },
         paneContentRenderer: initializedRuntime.terminalRuntimeBootstrap.paneContentRenderer(
           renderFilePreview: initializedRuntime.filePreviewPaneContentRenderer {
             workspaceTabActionContextProjection?.composerProjection(for: $0)
@@ -794,182 +793,190 @@ struct IbudoApp: App {
         )
       }
       LocalServerStartupView {
-      MainWindowView(
-        commandPaletteController: runtime?.commandPaletteController,
-        currentActionContext: currentActionContext,
-        sidebarActionContext: { runtime?.currentActionContextSnapshot(focusedWindowID: "main-window") ?? ActionContextSnapshot() },
-        imagePastePresentation: runtime?.imagePasteOwner?.presentation,
-        leaderKeyIsPending: { runtime?.commandRoutingRuntime.leaderRoutingState.isPending(in: $0) ?? false },
-        composerProjection: composerProjection,
-        updateComposerDraft: updateComposerDraft,
-        removeComposerSourceComment: { tabID, commentID in
-          removeWorkspaceTabComposerSourceComment(
-            tabID: tabID, commentID: commentID, runtime: runtime,
-            refresh: { workspaceTabActionContextProjection?.refresh() })
-        },
-        openComposerSourceComment: { tabID, commentID in
-          openWorkspaceTabComposerSourceComment(
-            tabID: tabID, commentID: commentID, runtime: runtime,
-            projection: workspaceTabActionContextProjection)
-        },
-        removeAllComposerSourceComments: removeAllComposerSourceComments,
-        dispatchComposerAction: dispatchComposerAction,
-        recordComposerFocusTrace: recordComposerFocusTrace,
-        currentBonsplitSurface: { _ in
-          workspaceTabActionContextProjection?.selectedBonsplitSurface()
-        },
-        workspaceTabStripModel: workspaceTabStripModel,
-        rightSidebarState: rightSidebarState,
-        fileTreePanelPresentation: {
-          runtime?.fileTreePanelPresentation() ?? .unavailable
-        },
-        gitPanelState: {
-          guard
-            let runtime,
-            let state = runtime.gitFocusedRepoRuntimeStore.model(
-              for: runtime.workspaceTabStore.selectedTabID
-            )?.state
-          else {
-            return .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
-          }
-          return GitFocusedRepoPanelState(state: state)
-        },
-        gitSidebarDiffProvider: runtime?.gitFocusedRepoRuntimeStore.sidebarDiffProvider ?? .unavailable,
-        gitPanelTransientState: {
-          guard let runtime else {
-            return GitPanelTransientState()
-          }
-          return nativeWorkspaceTabGitPanelTransientState(
-            tabID: runtime.workspaceTabStore.selectedTabID,
-            runtime: runtime
-          )
-        },
-        updateGitCommitDraft: { draft in
-          guard let runtime else {
-            return
-          }
-          _ = runtime.gitFocusedRepoRuntimeStore.updateCommitDraft(
-            draft,
-            context: currentActionContext()
-          )
-        },
-        updateGitPanelInteraction: { interaction in
-          guard let runtime else {
-            return
-          }
-          let context = currentActionContext()
-          switch interaction {
-          case .selectRepository(let repositoryID, let capturedContext):
-            Task { await runtime.selectGitRepository(repositoryID, context: capturedContext) }
-          case .selectTab(let tab):
-            runtime.selectGitPanelTab(tab, context: context)
-          case .selectPath(let path):
-            _ = runtime.gitFocusedRepoRuntimeStore.selectPanelPath(path, context: context)
-          case .setExpandedNodeIDs(let nodeIDs):
-            _ = runtime.gitFocusedRepoRuntimeStore.setExpandedPanelNodeIDs(
-              nodeIDs,
-              context: context
-            )
-          case .toggleExpandedNodeID(let nodeID, let defaultNodeIDs):
-            _ = runtime.gitFocusedRepoRuntimeStore.toggleExpandedPanelNodeID(
-              nodeID,
-              defaultNodeIDs: defaultNodeIDs,
-              context: context
-            )
-          case .setScrollAnchor(let anchor):
-            _ = runtime.gitFocusedRepoRuntimeStore.setPanelScrollAnchor(
-              anchor,
-              context: context
-            )
-          case .selectPullRequestFilter(let filter):
+        MainWindowView(
+          commandPaletteController: runtime?.commandPaletteController,
+          currentActionContext: currentActionContext,
+          sidebarActionContext: {
+            runtime?.currentActionContextSnapshot(focusedWindowID: "main-window")
+              ?? ActionContextSnapshot()
+          },
+          imagePastePresentation: runtime?.imagePasteOwner?.presentation,
+          leaderKeyIsPending: {
+            runtime?.commandRoutingRuntime.leaderRoutingState.isPending(in: $0) ?? false
+          },
+          composerProjection: composerProjection,
+          updateComposerDraft: updateComposerDraft,
+          removeComposerSourceComment: { tabID, commentID in
+            removeWorkspaceTabComposerSourceComment(
+              tabID: tabID, commentID: commentID, runtime: runtime,
+              refresh: { workspaceTabActionContextProjection?.refresh() })
+          },
+          openComposerSourceComment: { tabID, commentID in
+            openWorkspaceTabComposerSourceComment(
+              tabID: tabID, commentID: commentID, runtime: runtime,
+              projection: workspaceTabActionContextProjection)
+          },
+          removeAllComposerSourceComments: removeAllComposerSourceComments,
+          dispatchComposerAction: dispatchComposerAction,
+          recordComposerFocusTrace: recordComposerFocusTrace,
+          currentBonsplitSurface: { _ in
+            workspaceTabActionContextProjection?.selectedBonsplitSurface()
+          },
+          workspaceTabStripModel: workspaceTabStripModel,
+          rightSidebarState: rightSidebarState,
+          fileTreePanelPresentation: {
+            runtime?.fileTreePanelPresentation() ?? .unavailable
+          },
+          gitPanelState: {
             guard
-              let targetID = runtime.gitFocusedRepoRuntimeStore
-                .currentActionGitHubProjection(context: context)?.repositoryTargetID
-            else { break }
-            _ = dispatchWorkspaceTabAction(
-              ActionRequest(
-                id: "github.select_pull_request_list",
-                payload: [
-                  "target_id": .string(targetID),
-                  "filter": .string(filter.rawValue),
-                  "current_branch": .string(
-                    String(
-                      runtime.gitFocusedRepoRuntimeStore
-                        .currentActionGitHubProjection(context: context)?
-                        .repository?.selectedList.showsCurrentBranch ?? false)),
-                ]))
-          }
-        },
-        selectFileTreeEntry: { entryID in
-          runtime?.selectFileTreeEntry(entryID)
-        },
-        updateFileTreeSearchQuery: { identity, query in
-          runtime?.updateFileTreePanelSearchQuery(query, expectedIdentity: identity)
-        },
-        snippets: { runtime?.snippets ?? [] },
-        snippetsLoadState: { runtime?.snippetsLoadState ?? .idle },
-        sshProfilesSnapshot: { sshProfileSearchRuntime?.snapshot ?? .initialLoading },
-        sshProfilesProjection: { sshProfileSearchRuntime?.panelProjection },
-        sshProfilesInvalidationState: sshProfilesInvalidationState,
-        sshProfilesPanelState: sshProfilesPanelState,
-        dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
-        dispatchGitBranchAction: dispatchGitBranchAction,
-        dispatchGitRemoteSyncAction: dispatchGitRemoteSyncAction,
-        dispatchSnippetAction: dispatchSnippetAction,
-        dispatchSSHAction: dispatchSSHAction,
-        dispatchAsyncSSHAction: dispatchAsyncSSHAction,
-        authorizeSSHCredentialSave: { request, currentDraft in
-          guard let sshCredentialSaveAuthorizationBridge else { return .rejected }
-          return sshCredentialSaveAuthorizationBridge.begin(
-            request: request,
-            currentDraft: currentDraft)
-        },
-        confirmSSHCredentialSave: { snapshot, confirmationID in
-          sshCredentialSaveAuthorizationBridge?.confirm(
-            snapshot: snapshot,
-            confirmationID: confirmationID)
-        },
-        coordinateSSHCredentialSave: { request in
-          guard let sshCredentialRuntime else {
-            return SSHProfileEditorCredentialSaveResult(
-              coordinationResult: failedSSHCredentialResult(),
-              authoritativeProfile: nil)
-          }
-          do {
-            let result = await sshCredentialRuntime.saveWithAuthoritativeProfile(
-              try request.coordinationRequest())
-            return SSHProfileEditorCredentialSaveResult(
-              coordinationResult: result.coordinationResult,
-              authoritativeProfile: result.authoritativeProfile)
-          } catch {
-            return SSHProfileEditorCredentialSaveResult(
-              coordinationResult: failedSSHCredentialResult(),
-              authoritativeProfile: nil)
-          }
-        },
-        cancelSSHCredentialSaveAuthorization: {
-          sshCredentialSaveAuthorizationBridge?.invalidate()
-        },
-        loadConfiguredSSHCredentials: { profileID in
-          try sshCredentialRuntime?.configuredCredentials(profileID: profileID) ?? [:]
-        },
-        focusTransitionCoordinator: runtime?.focusTransitionCoordinator,
-        snippetEditIntentState: snippetEditIntentState,
-        sshProfileActionPresentationState: sshProfileActionPresentationState,
-        sshImportPreviewState: sshImportPreviewState,
-        cancelSSHImport: { sshImportCoordinator?.cancel() },
-        confirmSSHImport: { profiles in
-          guard let sshImportCoordinator else { return .failure(.confirmationFailed) }
-          return await sshImportCoordinator.confirm(profiles)
-        },
-        refreshSnippets: { runtime?.refreshSnippets() },
-        refreshSSHProfiles: { sshProfileSearchRuntime?.refresh() },
-        portsPanelController: runtime?.portsPanelController ?? PortsPanelController(),
-        makeDiagnosticsControllerForWindow: { runtime?.imagePasteActivityPanel(windowID: $0) ?? ActivityDiagnosticsPanelController() },
-        refreshTitlebarTitleVisibility: windowAppearanceController.refreshTitlebarTitleVisibility,
-        onWindowResolved: onWindowResolved
-      )
-      .environment(\.gitAuthorAvatarProvider, runtime?.gitAuthorAvatarProvider ?? .unavailable)
+              let runtime,
+              let state = runtime.gitFocusedRepoRuntimeStore.model(
+                for: runtime.workspaceTabStore.selectedTabID
+              )?.state
+            else {
+              return .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
+            }
+            return GitFocusedRepoPanelState(state: state)
+          },
+          gitSidebarDiffProvider: runtime?.gitFocusedRepoRuntimeStore.sidebarDiffProvider
+            ?? .unavailable,
+          gitPanelTransientState: {
+            guard let runtime else {
+              return GitPanelTransientState()
+            }
+            return nativeWorkspaceTabGitPanelTransientState(
+              tabID: runtime.workspaceTabStore.selectedTabID,
+              runtime: runtime
+            )
+          },
+          updateGitCommitDraft: { draft in
+            guard let runtime else {
+              return
+            }
+            _ = runtime.gitFocusedRepoRuntimeStore.updateCommitDraft(
+              draft,
+              context: currentActionContext()
+            )
+          },
+          updateGitPanelInteraction: { interaction in
+            guard let runtime else {
+              return
+            }
+            let context = currentActionContext()
+            switch interaction {
+            case .selectRepository(let repositoryID, let capturedContext):
+              Task { await runtime.selectGitRepository(repositoryID, context: capturedContext) }
+            case .selectTab(let tab):
+              runtime.selectGitPanelTab(tab, context: context)
+            case .selectPath(let path):
+              _ = runtime.gitFocusedRepoRuntimeStore.selectPanelPath(path, context: context)
+            case .setExpandedNodeIDs(let nodeIDs):
+              _ = runtime.gitFocusedRepoRuntimeStore.setExpandedPanelNodeIDs(
+                nodeIDs,
+                context: context
+              )
+            case .toggleExpandedNodeID(let nodeID, let defaultNodeIDs):
+              _ = runtime.gitFocusedRepoRuntimeStore.toggleExpandedPanelNodeID(
+                nodeID,
+                defaultNodeIDs: defaultNodeIDs,
+                context: context
+              )
+            case .setScrollAnchor(let anchor):
+              _ = runtime.gitFocusedRepoRuntimeStore.setPanelScrollAnchor(
+                anchor,
+                context: context
+              )
+            case .selectPullRequestFilter(let filter):
+              guard
+                let targetID = runtime.gitFocusedRepoRuntimeStore
+                  .currentActionGitHubProjection(context: context)?.repositoryTargetID
+              else { break }
+              _ = dispatchWorkspaceTabAction(
+                ActionRequest(
+                  id: "github.select_pull_request_list",
+                  payload: [
+                    "target_id": .string(targetID),
+                    "filter": .string(filter.rawValue),
+                    "current_branch": .string(
+                      String(
+                        runtime.gitFocusedRepoRuntimeStore
+                          .currentActionGitHubProjection(context: context)?
+                          .repository?.selectedList.showsCurrentBranch ?? false)),
+                  ]))
+            }
+          },
+          selectFileTreeEntry: { entryID in
+            runtime?.selectFileTreeEntry(entryID)
+          },
+          updateFileTreeSearchQuery: { identity, query in
+            runtime?.updateFileTreePanelSearchQuery(query, expectedIdentity: identity)
+          },
+          snippets: { runtime?.snippets ?? [] },
+          snippetsLoadState: { runtime?.snippetsLoadState ?? .idle },
+          sshProfilesSnapshot: { sshProfileSearchRuntime?.snapshot ?? .initialLoading },
+          sshProfilesProjection: { sshProfileSearchRuntime?.panelProjection },
+          sshProfilesInvalidationState: sshProfilesInvalidationState,
+          sshProfilesPanelState: sshProfilesPanelState,
+          dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
+          dispatchGitBranchAction: dispatchGitBranchAction,
+          dispatchGitRemoteSyncAction: dispatchGitRemoteSyncAction,
+          dispatchSnippetAction: dispatchSnippetAction,
+          dispatchSSHAction: dispatchSSHAction,
+          dispatchAsyncSSHAction: dispatchAsyncSSHAction,
+          authorizeSSHCredentialSave: { request, currentDraft in
+            guard let sshCredentialSaveAuthorizationBridge else { return .rejected }
+            return sshCredentialSaveAuthorizationBridge.begin(
+              request: request,
+              currentDraft: currentDraft)
+          },
+          confirmSSHCredentialSave: { snapshot, confirmationID in
+            sshCredentialSaveAuthorizationBridge?.confirm(
+              snapshot: snapshot,
+              confirmationID: confirmationID)
+          },
+          coordinateSSHCredentialSave: { request in
+            guard let sshCredentialRuntime else {
+              return SSHProfileEditorCredentialSaveResult(
+                coordinationResult: failedSSHCredentialResult(),
+                authoritativeProfile: nil)
+            }
+            do {
+              let result = await sshCredentialRuntime.saveWithAuthoritativeProfile(
+                try request.coordinationRequest())
+              return SSHProfileEditorCredentialSaveResult(
+                coordinationResult: result.coordinationResult,
+                authoritativeProfile: result.authoritativeProfile)
+            } catch {
+              return SSHProfileEditorCredentialSaveResult(
+                coordinationResult: failedSSHCredentialResult(),
+                authoritativeProfile: nil)
+            }
+          },
+          cancelSSHCredentialSaveAuthorization: {
+            sshCredentialSaveAuthorizationBridge?.invalidate()
+          },
+          loadConfiguredSSHCredentials: { profileID in
+            try sshCredentialRuntime?.configuredCredentials(profileID: profileID) ?? [:]
+          },
+          focusTransitionCoordinator: runtime?.focusTransitionCoordinator,
+          snippetEditIntentState: snippetEditIntentState,
+          sshProfileActionPresentationState: sshProfileActionPresentationState,
+          sshImportPreviewState: sshImportPreviewState,
+          cancelSSHImport: { sshImportCoordinator?.cancel() },
+          confirmSSHImport: { profiles in
+            guard let sshImportCoordinator else { return .failure(.confirmationFailed) }
+            return await sshImportCoordinator.confirm(profiles)
+          },
+          refreshSnippets: { runtime?.refreshSnippets() },
+          refreshSSHProfiles: { sshProfileSearchRuntime?.refresh() },
+          portsPanelController: runtime?.portsPanelController ?? PortsPanelController(),
+          makeDiagnosticsControllerForWindow: {
+            runtime?.imagePasteActivityPanel(windowID: $0) ?? ActivityDiagnosticsPanelController()
+          },
+          refreshTitlebarTitleVisibility: windowAppearanceController.refreshTitlebarTitleVisibility,
+          onWindowResolved: onWindowResolved
+        )
+        .environment(\.gitAuthorAvatarProvider, runtime?.gitAuthorAvatarProvider ?? .unavailable)
       }
     }
     .defaultSize(width: 1200, height: 800)

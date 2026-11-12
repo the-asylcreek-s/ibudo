@@ -37,6 +37,7 @@ public struct ServerInfo: Decodable, Sendable {
   public let home: String
   public let os: String
   public let methods: [String]
+  public let directOwnerGUI: Bool?
 }
 
 public struct ServerHandshake: Sendable {

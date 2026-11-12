@@ -142,7 +142,7 @@ let package = Package(
       path: "SwiftPMTests/IbudoCommandsSwiftPMTests"),
     .testTarget(
       name: "IbudoTerminalRuntimeSwiftPMTests",
-      dependencies: ["IbudoCore", "IbudoTerminalRuntime"],
+      dependencies: ["IbudoCore", "IbudoTerminalRuntime", "IbudoServices"],
       path: "SwiftPMTests/IbudoTerminalRuntimeSwiftPMTests"),
     .testTarget(
       name: "IbudoBrowserRuntimeSwiftPMTests",

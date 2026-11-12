@@ -19,21 +19,28 @@ public struct DatabaseServerReadiness: Codable, Equatable, Sendable {
 extension DatabaseBootstrapResult {
   /// Publish only while this result still describes the bootstrapped database.
   public func publishServerReadiness(installationID: String) throws -> DatabaseServerReadiness {
+    try DatabaseServerReadiness(
+      databasePath: databaseURL.path, installationID: installationID,
+      schemaVersion: schemaVersion, databaseGeneration: databaseGeneration
+    ).publish()
+  }
+}
+
+extension DatabaseServerReadiness {
+  /// Publish an immutable bootstrap snapshot off the main actor. It cannot
+  /// authorize a replaced database generation or another installation.
+  public func publish() throws -> DatabaseServerReadiness {
+    let databaseURL = URL(fileURLWithPath: databasePath)
     let lease = try DatabaseAccessLease(databaseURL: databaseURL)
     defer { withExtendedLifetime(lease) {} }
-    let generationURL = URL(fileURLWithPath: databaseURL.path + ".generation")
+    let generationURL = URL(fileURLWithPath: databasePath + ".generation")
     guard
       try String(contentsOf: generationURL, encoding: .utf8) == databaseGeneration,
       !installationID.isEmpty
-    else {
-      throw CocoaError(.fileReadUnknown)
-    }
-    let readiness = DatabaseServerReadiness(
-      databasePath: databaseURL.path, installationID: installationID,
-      schemaVersion: schemaVersion, databaseGeneration: databaseGeneration)
+    else { throw CocoaError(.fileReadUnknown) }
     let url = URL(fileURLWithPath: databaseURL.path + ".readiness.json")
-    try JSONEncoder().encode(readiness).write(to: url, options: .atomic)
+    try JSONEncoder().encode(self).write(to: url, options: .atomic)
     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-    return readiness
+    return self
   }
 }
