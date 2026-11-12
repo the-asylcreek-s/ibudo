@@ -214,19 +214,17 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
     let context = runtime.currentActionContext(focusedWindowID: "window-1")
     guard
       case .requiresConfirmation(let prompt) =
-        runtime.actionDispatcher.dispatch(request, context: context)
+        try await runtime.actionDispatcher.dispatchAsync(request, context: context)
     else {
       return XCTFail("Expected delete confirmation")
     }
 
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        request,
-        context: context,
-        confirmation: .confirmed(prompt.id)
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "ssh.delete_profile"))
+    let deleted = try await runtime.actionDispatcher.dispatchAsync(
+      request,
+      context: context,
+      confirmation: .confirmed(prompt.id)
     )
+    XCTAssertEqual(deleted, .succeeded(ActionDispatchReceipt(actionID: "ssh.delete_profile")))
     await profileRuntime.waitForPendingLoadForTesting()
 
     XCTAssertTrue(profileRuntime.validProfiles.isEmpty)
@@ -343,16 +341,14 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
       ),
       .succeeded(ActionDispatchReceipt(actionID: "ssh.open_create_profile_modal"))
     )
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(
-          id: "ssh.edit_profile",
-          payload: ["profile_id": .string(profile.id.uuidString)]
-        ),
-        context: context
+    let edited = try await runtime.actionDispatcher.dispatchAsync(
+      ActionRequest(
+        id: "ssh.edit_profile",
+        payload: ["profile_id": .string(profile.id.uuidString)]
       ),
-      .succeeded(ActionDispatchReceipt(actionID: "ssh.edit_profile"))
+      context: context
     )
+    XCTAssertEqual(edited, .succeeded(ActionDispatchReceipt(actionID: "ssh.edit_profile")))
     XCTAssertEqual(
       runtime.actionDispatcher.dispatch(
         ActionRequest(id: "ssh.import_openssh_config"),
@@ -376,18 +372,16 @@ final class SSHProfilesRuntimePublicationTests: XCTestCase {
       displayName: "Created",
       address: "created.example.com"
     )
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(
-          id: "ssh.create_profile",
-          payload: [
-            "draft": .string(try SSHProfileActionDraftPayload.encode(draft))
-          ]
-        ),
-        context: context
+    let created = try await runtime.actionDispatcher.dispatchAsync(
+      ActionRequest(
+        id: "ssh.create_profile",
+        payload: [
+          "draft": .string(try SSHProfileActionDraftPayload.encode(draft))
+        ]
       ),
-      .succeeded(ActionDispatchReceipt(actionID: "ssh.create_profile"))
+      context: context
     )
+    XCTAssertEqual(created, .succeeded(ActionDispatchReceipt(actionID: "ssh.create_profile")))
     await profileRuntime.waitForPendingLoadForTesting()
     await Task.yield()
     await runtime.commandPaletteController.waitForPendingSearchForTesting()

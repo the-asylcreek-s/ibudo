@@ -51,7 +51,7 @@ struct GitChangesDiffServiceSwiftPMTests {
 
     let requests = await runner.requests
     #expect(requests.count == 1)
-    #expect(Array(requests[0].arguments.suffix(2)) == ["--", "two.txt"])
+    #expect(Array(requests[0].arguments.suffix(2)) == ["--", ":(literal)two.txt"])
     #expect(file.displayPath == "two.txt")
     #expect(file.hunks?.first?.lines.count == 2)
     #expect(file.loadState == nil)

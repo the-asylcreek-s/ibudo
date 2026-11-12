@@ -1,5 +1,4 @@
 import Foundation
-import GhosttyTerminal
 import IbudoAppShell
 import IbudoCore
 import IbudoServices

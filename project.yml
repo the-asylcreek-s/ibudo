@@ -1165,6 +1165,7 @@ targets:
       - IbudoTests/ServerSnippetsRuntimeTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceSentinels.swift
+      - IbudoTests/SSHProfilesRuntimeIntegrationTestSupport.swift
       - IbudoTests/SSHProfilesHostedAppShellPublicationTests.swift
       - IbudoTests/SSHCredentialKeychainProtectedAddTests.swift
       - IbudoTests/SSHCredentialPrivacyAcceptanceSentinels.swift

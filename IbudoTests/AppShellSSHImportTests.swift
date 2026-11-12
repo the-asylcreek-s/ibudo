@@ -236,7 +236,11 @@ final class AppShellSSHImportTests: XCTestCase {
         event.draft.metadata["result"] == .string("cancelled")
       })
     XCTAssertEqual(cancelledEvent.draft.status, .blocked)
-    for event in events { XCTAssertEqual(Set(event.draft.metadata.keys), allowed) }
+    for event in events {
+      XCTAssertEqual(
+        Set(event.draft.metadata.keys), allowed.union(["producer_kind", "producer_instance"]))
+      XCTAssertEqual(event.draft.metadata["producer_kind"], .string("client"))
+    }
     for trace in traces {
       let json = try XCTUnwrap(
         JSONSerialization.jsonObject(with: Data(trace.utf8)) as? [String: Any])

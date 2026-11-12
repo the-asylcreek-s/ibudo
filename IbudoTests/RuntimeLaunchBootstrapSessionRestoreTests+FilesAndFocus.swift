@@ -305,7 +305,8 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
     XCTAssertEqual(event.context.paneID, "pane-ssh-invalid")
     XCTAssertEqual(event.context.paneKind, .sshTerminal)
     XCTAssertEqual(event.diagnosticCode, "invalid_ssh_terminal_context")
-    XCTAssertTrue(event.metadata.isEmpty)
+    XCTAssertEqual(Set(event.metadata.keys), ["producer_kind", "producer_instance"])
+    XCTAssertEqual(event.metadata["producer_kind"], .string("client"))
     XCTAssertFalse(harness.traceLines.contains("-bad"))
     XCTAssertFalse(harness.traceLines.contains(#""argv""#))
   }

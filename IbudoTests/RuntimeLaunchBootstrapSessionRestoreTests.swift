@@ -43,6 +43,7 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     let traceLines = SessionRestoreTraceLineSink()
     let activityEventStore = ActivityEventStore(database: database)
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: Self.configuration(restoreOnStartup: restoreOnStartup),
       database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue),
@@ -57,6 +58,9 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
       paneContentIDGenerator: paneContentIDGenerator,
       localFilePreviewLoader: localFilePreviewLoader,
       localFileTreeLoader: localFileTreeLoader,
+      gitFocusedRepoResolver: { path, requestID in
+        await GitRepositoryResolver().resolve(path: path, requestID: requestID)
+      },
       localFileWatchStarter: localFileWatchStarter
     )
     return SessionRestoreHarness(

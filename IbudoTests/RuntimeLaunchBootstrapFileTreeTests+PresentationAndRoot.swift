@@ -519,7 +519,8 @@ extension RuntimeLaunchBootstrapFileTreeTests {
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       copyToPasteboard: { _ in },
       defaultTerminalCWD: directory.path,
-      localFileTreeLoader: { request in await loader.load(request) }
+      localFileTreeLoader: { request in await loader.load(request) },
+      localSnippetStore: SnippetStore(database: database)
     )
     await runtime.reconcileFileTreeRuntimes()
 

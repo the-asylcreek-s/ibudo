@@ -785,7 +785,7 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
       copyToPasteboard: { _ in },
       importOpenSSHConfig: importOpenSSHConfig,
       sshProfileSearchRuntime: profileRuntime,
-      sshProfileActions: fixtureProfileActions(
+      sshProfileActions: .storeFixture(
         storage: storage, runtime: profileRuntime, present: presentation),
       sshCurrentProfileRead: profileRead ?? storage.profile(id:),
       sshProfileActionPresentation: presentation,

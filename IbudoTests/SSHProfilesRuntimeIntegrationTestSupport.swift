@@ -6,8 +6,12 @@ import IbudoStorage
 
 @testable import IbudoAppShell
 
-extension SSHProfilesRuntimeIntegrationTests {
-  static func fixtureProfileActions(
+#if !IBUDO_COMPONENT_TESTS
+  @testable import IbudoDebug
+#endif
+
+extension SSHProfileActionHandlers {
+  static func storeFixture(
     storage: SSHProfileStore,
     runtime: SSHProfileRuntimeStore,
     present:
