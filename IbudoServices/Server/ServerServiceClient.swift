@@ -8,25 +8,28 @@ public protocol ServerServiceTransport: Sendable {
 /// Every call opens one independent connection. No terminal attachment or local fallback.
 public struct ServerServiceClient: Sendable {
   private let transport: any ServerServiceTransport
+  private let recordFailure: @Sendable (ServerServiceFailure) -> Void
 
-  public init(transport: any ServerServiceTransport) {
+  public init(
+    transport: any ServerServiceTransport,
+    recordFailure: @escaping @Sendable (ServerServiceFailure) -> Void =
+      ServerServiceDiagnostics.shared.record
+  ) {
     self.transport = transport
+    self.recordFailure = recordFailure
   }
 
   public func handshake(expectedServerID: String? = nil) async throws -> ServerHandshake {
     let response: Response<ServerInfo> = try await call(
-      method: "server.info", identity: nil, payload: Empty(), timeout: 5)
-    if let expectedServerID, response.identity.serverID != expectedServerID {
-      throw ServerServiceError.staleIdentity
-    }
+      method: "server.info", identity: nil, payload: Empty(), timeout: 5,
+      expectedServerID: expectedServerID)
     return ServerHandshake(info: response.result!, cursor: response.cursor)
   }
 
   public func waitForChanges(after cursor: ServerChangeCursor) async throws -> ServerChangeCursor {
     let response: Response<Empty> = try await call(
       method: "changes.wait", identity: cursor.identity,
-      payload: Wait(after: cursor.revision), timeout: 30)
-    guard response.revision >= cursor.revision else { throw ServerServiceError.invalidResponse }
+      payload: Wait(after: cursor.revision), timeout: 30, minimumRevision: cursor.revision)
     return response.cursor
   }
 
@@ -41,9 +44,32 @@ public struct ServerServiceClient: Sendable {
   }
 
   private func call<Payload: Encodable, Result: Decodable>(
-    method: String, identity: ServerIdentity?, payload: Payload, timeout: TimeInterval
+    method: String, identity: ServerIdentity?, payload: Payload, timeout: TimeInterval,
+    expectedServerID: String? = nil, minimumRevision: UInt64? = nil
   ) async throws -> Response<Result> {
     let id = UUID().uuidString
+    let startedAt = Date()
+    do {
+      let response: Response<Result> = try await performCall(
+        id: id, method: method, identity: identity, payload: payload, timeout: timeout)
+      if let expectedServerID, response.identity.serverID != expectedServerID {
+        throw ServerServiceError.staleIdentity
+      }
+      if let minimumRevision, response.revision < minimumRevision {
+        throw ServerServiceError.invalidResponse
+      }
+      return response
+    } catch {
+      recordFailure(
+        ServerServiceFailure(
+          method: method, requestID: id, error: error, owner: identity, startedAt: startedAt))
+      throw error
+    }
+  }
+
+  private func performCall<Payload: Encodable, Result: Decodable>(
+    id: String, method: String, identity: ServerIdentity?, payload: Payload, timeout: TimeInterval
+  ) async throws -> Response<Result> {
     let request = Envelope(
       service: Request(
         version: 1, id: id, identity: identity, method: method, payload: payload))

@@ -165,7 +165,9 @@ func (h *hostServices) executeSSHExchange(method string, payload json.RawMessage
 
 func sshExchangeMethod(method string) bool {
 	switch method {
-	case "ssh.copy.begin", "ssh.upload.home", "ssh.upload.begin", "ssh.files.request", "ssh.connect", "ssh.disconnect", "ssh.close", "ssh.import.preview", "ssh.import.commit", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid":
+	case "ssh.paste.create", "ssh.paste.cleanup", "ssh.paste.release":
+		return true
+	case "ssh.tools.action", "ssh.copy.begin", "ssh.upload.home", "ssh.upload.begin", "ssh.files.request", "ssh.connect", "ssh.disconnect", "ssh.close", "ssh.import.preview", "ssh.import.commit", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid":
 		return true
 	default:
 		return false
@@ -193,7 +195,11 @@ func (h *hostServices) runSSHExchange(entry *sshExchange) {
 				code = h.writeSSHProfileList(ctx, entry.input, writer)
 			} else {
 				var result any
-				if entry.method == "ssh.copy.begin" {
+				if entry.method == "ssh.paste.create" || entry.method == "ssh.paste.cleanup" || entry.method == "ssh.paste.release" {
+					result, code = h.executeSSHPaste(ctx, entry.method, entry.input)
+				} else if entry.method == "ssh.tools.action" {
+					result, code = h.executeSSHTools(ctx, entry.method, entry.input)
+				} else if entry.method == "ssh.copy.begin" {
 					result, code = h.beginSSHCopy(ctx, entry.input)
 				} else if entry.method == "ssh.upload.home" {
 					result, code = h.sshUploadHome(ctx, entry.input)
@@ -201,7 +207,9 @@ func (h *hostServices) runSSHExchange(entry *sshExchange) {
 					result, code = h.beginSSHUpload(entry.input)
 				} else if entry.method == "ssh.files.request" {
 					result, code = h.executeSSHFiles(ctx, entry.input)
-				} else if entry.method == "ssh.connect" || entry.method == "ssh.disconnect" || entry.method == "ssh.close" {
+				} else if entry.method == "ssh.connect" {
+					result, code = h.connectSSH(ctx, entry.input, entry.id)
+				} else if entry.method == "ssh.disconnect" || entry.method == "ssh.close" {
 					result, code = h.executeSSHConnections(ctx, entry.method, entry.input)
 				} else if entry.method == "ssh.import.preview" || entry.method == "ssh.import.commit" {
 					result, code = h.executeSSHImport(ctx, entry.method, entry.input, entry.id)

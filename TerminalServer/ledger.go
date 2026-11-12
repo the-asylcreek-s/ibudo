@@ -23,6 +23,7 @@ func (e exitedError) Error() string { return fmt.Sprintf("terminal exited with c
 // ledgerEntry is one open pane's terminal. ExitCode is set once its shell
 // exits and kept until the app closes the pane.
 type ledgerEntry struct {
+	Lost     bool                   `json:"lost,omitempty"`
 	ID       string                 `json:"id"`
 	ExitCode *int                   `json:"exitCode,omitempty"`
 	Managed  *sshConnectionSnapshot `json:"managed,omitempty"`
@@ -55,6 +56,7 @@ func (s *server) loadLedger() error {
 			entries = append(entries, ledgerEntry{ID: id})
 		}
 	}
+	changed := false
 	for _, entry := range entries {
 		s.ledger[entry.ID] = entry.ExitCode
 		if entry.Managed != nil {
@@ -64,7 +66,15 @@ func (s *server) loadLedger() error {
 		}
 		if entry.ExitCode == nil {
 			s.lost[entry.ID] = true
+			if !entry.Lost {
+				s.recordTerminalOwnerEvent(entry.ID, "lost", nil)
+				changed = true
+			}
 		}
+	}
+	if changed {
+		// Evidence persistence must not prevent the owner from starting.
+		_ = s.saveLedger()
 	}
 	return nil
 }
@@ -111,7 +121,7 @@ func (s *server) saveLedger() error {
 	}
 	entries := make([]ledgerEntry, 0, len(s.ledger))
 	for id, code := range s.ledger {
-		entries = append(entries, ledgerEntry{ID: id, ExitCode: code, Managed: s.managedLedger[id]})
+		entries = append(entries, ledgerEntry{ID: id, Lost: s.lost[id], ExitCode: code, Managed: s.managedLedger[id]})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
 	data, _ := json.Marshal(entries)

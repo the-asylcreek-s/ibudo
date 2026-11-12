@@ -9,6 +9,52 @@ import XCTest
 
 @MainActor
 final class SSHSecretInsertionRuntimeCompositionTests: XCTestCase {
+  func testProtectedPreflightRejectionDoesNotRetrieveOrDeliver() async {
+    let fixture = SSHSecretInsertionRuntimeCompositionFixture()
+    let composition = fixture.makeComposition(prepareDelivery: { _, _ in nil })
+    let outcome = await composition.execute(.loginPassword)
+    XCTAssertEqual(outcome, .unavailable)
+    XCTAssertTrue(fixture.retrievedCredentialIDs.values.isEmpty)
+    XCTAssertTrue(fixture.deliveries.isEmpty)
+  }
+
+  func testFocusChangeDuringProtectedPreflightCancelsBeforeRetrieval() async {
+    let fixture = SSHSecretInsertionRuntimeCompositionFixture()
+    var cancelled = false
+    let composition = fixture.makeComposition(prepareDelivery: { _, _ in
+      fixture.focusRealized = false
+      return SSHSecretInsertionPreparedDelivery(
+        deliver: { _ in
+          XCTFail("Stale focus must not deliver")
+          return .delivered
+        },
+        cancel: { cancelled = true })
+    })
+    let outcome = await composition.execute(.loginPassword)
+    XCTAssertEqual(outcome, .unavailable)
+    XCTAssertTrue(fixture.retrievedCredentialIDs.values.isEmpty)
+    XCTAssertTrue(cancelled)
+  }
+
+  func testProtectedDeliveryIsPreparedBeforeRetrievalAndCancelledAfterward() async {
+    let fixture = SSHSecretInsertionRuntimeCompositionFixture()
+    var events: [String] = []
+    fixture.postRetrievalMutation = { events.append("retrieved") }
+    let composition = fixture.makeComposition(prepareDelivery: { _, _ in
+      events.append("prepared")
+      return SSHSecretInsertionPreparedDelivery(
+        deliver: { bytes in
+          XCTAssertEqual(bytes, fixture.secret)
+          events.append("delivered")
+          return .delivered
+        },
+        cancel: { events.append("cancelled") })
+    })
+    let outcome = await composition.execute(.loginPassword)
+    XCTAssertEqual(outcome, .inserted)
+    XCTAssertEqual(events, ["prepared", "retrieved", "delivered", "cancelled"])
+  }
+
   func testFeedbackMapperKeepsPaletteAndKeymapCopyBoundedAndIdentical() {
     let cases: [(SSHSecretInsertionResult, String)] = [
       (
@@ -446,6 +492,11 @@ private final class SSHSecretInsertionRuntimeCompositionFixture: @unchecked Send
 
   func makeComposition(
     scheduler: SSHSecretRetrievalScheduler? = nil,
+    prepareDelivery:
+      (
+        @MainActor (PaneContentID, SSHProcessGeneration) async ->
+          SSHSecretInsertionPreparedDelivery?
+      )? = nil,
     awaitPostRetrievalReadiness: @escaping @MainActor () async -> Bool = { true }
   ) -> SSHSecretInsertionRuntimeComposition {
     return SSHSecretInsertionRuntimeComposition(
@@ -498,6 +549,7 @@ private final class SSHSecretInsertionRuntimeCompositionFixture: @unchecked Send
             Delivery(paneContentID: paneID, generation: generation, bytes: bytes))
           return self.deliveryResult
         },
+        prepareDelivery: prepareDelivery,
         awaitPostRetrievalReadiness: awaitPostRetrievalReadiness))
   }
 }

@@ -189,6 +189,9 @@ extension PaneActionHandlers {
     activityEventStore: ActivityEventStore? = nil,
     lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
     confirmation: ActionDispatchConfirmation,
+    managedSSHPaneIDs: Set<PaneContentID> = [],
+    preflightOnly: Bool = false,
+    managedSSHCloseAcknowledged: Bool = false,
     onPaneClosed: PaneClosedHandler? = nil,
     onTabClosed: WorkspaceTabClosedHandler? = nil,
     claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?,
@@ -219,6 +222,9 @@ extension PaneActionHandlers {
         runtimeTraceRecorder: runtimeTraceRecorder,
         activityEventStore: activityEventStore,
         confirmation: confirmation,
+        managedSSHPaneIDs: managedSSHPaneIDs,
+        preflightOnly: preflightOnly,
+        managedSSHCloseAcknowledged: managedSSHCloseAcknowledged,
         onTabClosed: onTabClosed
       )
     }
@@ -257,11 +263,77 @@ extension PaneActionHandlers {
       return result
     }
 
+    if preflightOnly { return succeeded("pane.close") }
+    let managedPaneIDs = managedSSHPaneIDs.union(
+      ManagedSSHExplicitClose.persistedPaneIDs(in: [closeContext.closingPane].compactMap { $0 }))
+    if !managedSSHCloseAcknowledged && !managedPaneIDs.isEmpty {
+      return ManagedSSHExplicitClose.failure(actionID: "pane.close")
+    }
     return completePaneClose(
       surface.performClose(paneContentID: paneID),
       context: closeContext,
       shouldDestroyTerminalAfterClose: shouldDestroyTerminalAfterClose
     )
+  }
+
+  static func dispatchCloseAcknowledged(
+    target: PaneActionTarget,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry?,
+    runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
+    activityEventStore: ActivityEventStore? = nil,
+    lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
+    confirmation: ActionDispatchConfirmation = .none,
+    managedSSHPaneIDs: Set<PaneContentID>,
+    closeManagedSSH: (@MainActor (Set<PaneContentID>) async throws -> Void)?,
+    isContextCurrent: @MainActor () -> Bool = { true },
+    execute: ActionDispatchExecutor = { $0() },
+    onPaneClosed: PaneClosedHandler? = nil,
+    onTabClosed: WorkspaceTabClosedHandler? = nil,
+    claimPaneKeyboardFocus: PaneKeyboardFocusClaimer? = nil,
+    isPaneKeyboardFocused: PaneKeyboardFocusStatusChecker? = nil,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) async -> ActionDispatchResult {
+    let pane = target.tabID.flatMap { tabID in
+      target.paneID.flatMap { paneRecord($0, in: tabID, store: store) }
+    }
+    let managedPaneIDs = managedSSHPaneIDs.union(
+      ManagedSSHExplicitClose.persistedPaneIDs(in: [pane].compactMap { $0 }))
+    let dispatch: @MainActor @Sendable (Bool, Bool) -> ActionDispatchResult = {
+      preflightOnly, acknowledged in
+      dispatchClose(
+        target: target, context: context, store: store,
+        terminalRuntimeRegistry: terminalRuntimeRegistry,
+        runtimeTraceRecorder: runtimeTraceRecorder, activityEventStore: activityEventStore,
+        lastPaneExitPolicy: lastPaneExitPolicy, confirmation: confirmation,
+        managedSSHPaneIDs: managedPaneIDs, preflightOnly: preflightOnly,
+        managedSSHCloseAcknowledged: acknowledged,
+        onPaneClosed: onPaneClosed, onTabClosed: onTabClosed,
+        claimPaneKeyboardFocus: claimPaneKeyboardFocus,
+        isPaneKeyboardFocused: isPaneKeyboardFocused, surfaceForTab: surfaceForTab)
+    }
+    let preflight = execute { dispatch(!managedPaneIDs.isEmpty, false) }
+    guard !managedPaneIDs.isEmpty, case .succeeded = preflight else { return preflight }
+    guard let closeManagedSSH,
+      let tab = store.tabs.first(where: { $0.id == target.tabID })
+    else { return ManagedSSHExplicitClose.failure(actionID: "pane.close") }
+    let selectedTabID = store.selectedTabID
+    do {
+      try Task.checkCancellation()
+      try await closeManagedSSH(managedPaneIDs)
+      try Task.checkCancellation()
+    } catch {
+      return ManagedSSHExplicitClose.failure(actionID: "pane.close")
+    }
+    guard isContextCurrent(), selectedTabID == store.selectedTabID,
+      ManagedSSHExplicitClose.layoutIsCurrent(tab, in: store)
+    else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Pane context changed while closing.", diagnosticCode: "stale_pane_close"))
+    }
+    return execute { dispatch(false, true) }
   }
 
   private static func completePaneClose(
@@ -386,6 +458,9 @@ extension PaneActionHandlers {
     runtimeTraceRecorder: RuntimeTraceRecorder?,
     activityEventStore: ActivityEventStore?,
     confirmation: ActionDispatchConfirmation,
+    managedSSHPaneIDs: Set<PaneContentID>,
+    preflightOnly: Bool,
+    managedSSHCloseAcknowledged: Bool,
     onTabClosed: WorkspaceTabClosedHandler?
   ) -> ActionDispatchResult {
     guard let closingPane = paneRecord(paneID, in: tabID, store: store) else {
@@ -397,7 +472,10 @@ extension PaneActionHandlers {
       store: store,
       terminalRuntimeRegistry: terminalRuntimeRegistry,
       confirmation: confirmation,
-      onTabClosed: onTabClosed
+      onTabClosed: onTabClosed,
+      managedSSHPaneIDs: managedSSHPaneIDs,
+      preflightOnly: preflightOnly,
+      managedSSHCloseAcknowledged: managedSSHCloseAcknowledged
     )
     if case .requiresConfirmation(let prompt) = result, let activityEventStore {
       TerminalActivityEventRecorder.recordCloseConfirmationRequired(

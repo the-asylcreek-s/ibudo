@@ -23,6 +23,25 @@ extension WorkspaceTabStore {
   }
 
   @discardableResult
+  public func updateSSHServerConnection(
+    resource: ServerSSHConnectionResource?, pending: ServerSSHPendingConnection?,
+    for paneContentID: PaneContentID
+  ) -> Bool {
+    updateSSHTerminalContext(for: paneContentID) { context in
+      context.serverResource = resource
+      context.pendingServerConnection = pending
+    }
+  }
+
+  @discardableResult
+  public func updateSSHClosePending(_ closePending: Bool, for paneContentID: PaneContentID) -> Bool
+  {
+    updateSSHTerminalContext(for: paneContentID) { context in
+      context.closePending = closePending
+    }
+  }
+
+  @discardableResult
   public func recordTerminalReportedCWD(
     _ cwd: String,
     for paneContentID: PaneContentID

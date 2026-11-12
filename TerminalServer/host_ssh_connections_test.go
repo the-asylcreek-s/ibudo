@@ -37,7 +37,7 @@ func TestSSHConnectReceiptSurvivesLostReplyWithoutDuplicateProcess(t *testing.T)
 	if err := json.Unmarshal(data, &accepted); err != nil {
 		t.Fatal(err)
 	}
-	if accepted.State != sshAccepted || accepted.Resource.ProfileRevision != profile.Revision || accepted.Resource.Owner != h.identity {
+	if accepted.Resource.OperationID != id || accepted.State != sshAccepted || accepted.Resource.ProfileRevision != profile.Revision || accepted.Resource.Owner != h.identity {
 		t.Fatal(accepted)
 	}
 	ref := managedTerminalReference{accepted.Resource.ConnectionID, accepted.Resource.Generation}
@@ -54,6 +54,21 @@ func TestSSHConnectReceiptSurvivesLostReplyWithoutDuplicateProcess(t *testing.T)
 	s.mu.Unlock()
 	if count != 1 || terminals != 1 {
 		t.Fatal("duplicate owned resource", count, terminals)
+	}
+	h.sshExchanges.expire(id)
+	operationPayload, _ := json.Marshal(map[string]string{"operationID": id})
+	resolved, resolvedCode := h.executeSSHConnections(context.Background(), "ssh.connections.operation", operationPayload)
+	if resolvedCode != "" || resolved.(sshConnectionSnapshot).Resource != accepted.Resource {
+		t.Fatal("expired receipt lost accepted resource", resolvedCode)
+	}
+	replacement := &server{dir: s.dir, terminals: map[string]*terminal{}}
+	if err := replacement.loadLedger(); err != nil {
+		t.Fatal(err)
+	}
+	restoredHost := &hostServices{owner: replacement}
+	restored, restoredCode := restoredHost.executeSSHConnections(context.Background(), "ssh.connections.operation", operationPayload)
+	if restoredCode != "" || restored.(sshConnectionSnapshot).Resource != accepted.Resource || restored.(sshConnectionSnapshot).State != sshLost {
+		t.Fatal("restart lost operation association", restoredCode)
 	}
 	// The stored launch snapshot remains revision 1 after a profile edit.
 	draft.Address = "changed.invalid"
@@ -77,8 +92,8 @@ func TestSSHConnectReceiptSurvivesLostReplyWithoutDuplicateProcess(t *testing.T)
 	}
 	sshExchangeResult(t, h, disconnectID)
 	waitSSHState(t, h, ref, sshDisconnected)
-	if reply := sshExchangeCall(t, h, "release", sshExchangeRequest{ID: id}); reply.Error != nil {
-		t.Fatal(reply.Error)
+	if reply := sshExchangeCall(t, h, "release", sshExchangeRequest{ID: id}); reply.Error == nil || reply.Error.Code != "missing_operation" {
+		t.Fatal("expired receipt must remain absent", reply.Error)
 	}
 	if reply := sshExchangeCall(t, h, "submit", sshExchangeRequest{ID: id}); reply.Error == nil || reply.Error.Code != "missing_operation" {
 		t.Fatal("released receipt recreated connection", reply.Error)

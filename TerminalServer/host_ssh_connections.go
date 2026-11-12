@@ -15,6 +15,22 @@ func (h *hostServices) executeSSHConnections(ctx context.Context, method string,
 	if method == "ssh.connect" {
 		return h.connectSSH(ctx, payload)
 	}
+	if method == "ssh.connections.operation" {
+		var request struct {
+			OperationID string `json:"operationID"`
+		}
+		if decodeSSHRequest(payload, &request) != nil || !sshUUID(request.OperationID) {
+			return nil, "invalid_request"
+		}
+		h.owner.mu.Lock()
+		defer h.owner.mu.Unlock()
+		for _, snapshot := range h.owner.managedLedger {
+			if snapshot.Resource.OperationID == request.OperationID {
+				return *snapshot, ""
+			}
+		}
+		return nil, "missing_connection"
+	}
 	var ref managedTerminalReference
 	if decodeSSHRequest(payload, &ref) != nil || !sshUUID(ref.ConnectionID) || !sshUUID(ref.Generation) {
 		return nil, "invalid_request"
@@ -63,7 +79,7 @@ func (h *hostServices) executeSSHConnections(ctx context.Context, method string,
 	return *c.snapshot, ""
 }
 
-func (h *hostServices) connectSSH(ctx context.Context, payload json.RawMessage) (any, string) {
+func (h *hostServices) connectSSH(ctx context.Context, payload json.RawMessage, operationIDs ...string) (any, string) {
 	var request struct {
 		ProfileID        string `json:"profileID"`
 		ExpectedRevision uint64 `json:"expectedRevision"`
@@ -123,7 +139,10 @@ func (h *hostServices) connectSSH(ctx context.Context, payload json.RawMessage) 
 		return nil, "unavailable"
 	}
 	terminalID := "ssh-" + connectionID
-	snapshot := &sshConnectionSnapshot{Resource: sshConnectionResource{h.identity, connectionID, generation, terminalID, profile.ID, profile.Revision}, State: sshAccepted}
+	snapshot := &sshConnectionSnapshot{Resource: sshConnectionResource{Owner: h.identity, ConnectionID: connectionID, Generation: generation, TerminalID: terminalID, ProfileID: profile.ID, ProfileRevision: profile.Revision}, State: sshAccepted}
+	if len(operationIDs) == 1 {
+		snapshot.Resource.OperationID = operationIDs[0]
+	}
 	c := &sshConnection{snapshot: snapshot, profile: profile}
 	s := h.owner
 	s.mu.Lock()
@@ -140,6 +159,7 @@ func (h *hostServices) connectSSH(ctx context.Context, payload json.RawMessage) 
 		return nil, "state_persistence_failed"
 	}
 	s.sshConnections[connectionID] = c
+	s.recordSSHConnectionOwnerEvent(c)
 	h.invalidate()
 	cols, rows := dimensions(request.Cols, request.Rows)
 	go s.launchSSHConnection(c, cols, rows)

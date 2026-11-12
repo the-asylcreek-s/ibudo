@@ -10,11 +10,11 @@ struct SSHProfileActionMissingConfirmationSwiftPMTests {
   private let profileID = UUID(uuidString: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")!
 
   @Test
-  func issuedOperationConfirmationIsConsumedWhenCurrentRowDisappears() throws {
+  func issuedOperationConfirmationIsConsumedWhenCurrentRowDisappears() async throws {
     for scenario in try Self.scenarios(profileID: profileID) {
       let dispatcher = try Self.dispatcher(scenario.recorder)
       guard
-        case .requiresConfirmation(let prompt) = dispatcher.dispatch(
+        case .requiresConfirmation(let prompt) = try await dispatcher.dispatchAsync(
           scenario.request,
           context: .init()
         )
@@ -23,7 +23,7 @@ struct SSHProfileActionMissingConfirmationSwiftPMTests {
         continue
       }
       scenario.recorder.readResult = nil
-      let missing = dispatcher.dispatch(
+      let missing = try await dispatcher.dispatchAsync(
         scenario.request,
         context: .init(),
         confirmation: .confirmed(prompt.id)
@@ -33,7 +33,7 @@ struct SSHProfileActionMissingConfirmationSwiftPMTests {
       #expect(scenario.recorder.totalMutations == 0)
 
       try scenario.restore()
-      let replay = dispatcher.dispatch(
+      let replay = try await dispatcher.dispatchAsync(
         scenario.request,
         context: .init(),
         confirmation: .confirmed(prompt.id)
@@ -45,12 +45,12 @@ struct SSHProfileActionMissingConfirmationSwiftPMTests {
   }
 
   @Test
-  func forgedConfirmationOnMissingRowCannotRefreshOrMutate() throws {
+  func forgedConfirmationOnMissingRowCannotRefreshOrMutate() async throws {
     let scenarios = try Self.scenarios(profileID: profileID)
     for (index, scenario) in scenarios.enumerated() {
       let sourceDispatcher = try Self.dispatcher(scenario.recorder)
       guard
-        case .requiresConfirmation(let prompt) = sourceDispatcher.dispatch(
+        case .requiresConfirmation(let prompt) = try await sourceDispatcher.dispatchAsync(
           scenario.request,
           context: .init()
         )
@@ -61,7 +61,7 @@ struct SSHProfileActionMissingConfirmationSwiftPMTests {
       let missingRecorder = try ReviewRecorder()
       missingRecorder.readResult = nil
       let missingDispatcher = try Self.dispatcher(missingRecorder)
-      let forged = missingDispatcher.dispatch(
+      let forged = try await missingDispatcher.dispatchAsync(
         scenario.request,
         context: .init(),
         confirmation: .confirmed(prompt.id)
@@ -71,7 +71,8 @@ struct SSHProfileActionMissingConfirmationSwiftPMTests {
       #expect(missingRecorder.totalMutations == 0)
 
       if index < 3 {
-        let unconfirmed = missingDispatcher.dispatch(scenario.request, context: .init())
+        let unconfirmed = try await missingDispatcher.dispatchAsync(
+          scenario.request, context: .init())
         #expect(Self.failureCode(unconfirmed) == "ssh_profile_missing")
         #expect(missingRecorder.refreshCount == 1)
         #expect(missingRecorder.totalMutations == 0)
@@ -80,13 +81,13 @@ struct SSHProfileActionMissingConfirmationSwiftPMTests {
   }
 
   @Test
-  func issuedRecoveryConfirmationTerminatesAcrossInterReadOutcomes() throws {
+  func issuedRecoveryConfirmationTerminatesAcrossInterReadOutcomes() async throws {
     for outcome in RecoveryTerminalOutcome.allCases {
       let recorder = try Self.recoveryRecorder(profileID: profileID)
       let request = try Self.recoveryRequest(profileID)
       let dispatcher = try Self.dispatcher(recorder)
       guard
-        case .requiresConfirmation(let operationPrompt) = dispatcher.dispatch(
+        case .requiresConfirmation(let operationPrompt) = try await dispatcher.dispatchAsync(
           request,
           context: .init()
         )
@@ -95,7 +96,7 @@ struct SSHProfileActionMissingConfirmationSwiftPMTests {
         continue
       }
       try outcome.apply(to: recorder, profileID: profileID)
-      let result = dispatcher.dispatch(
+      let result = try await dispatcher.dispatchAsync(
         request,
         context: .init(),
         confirmation: .confirmed(operationPrompt.id)
@@ -114,7 +115,7 @@ struct SSHProfileActionMissingConfirmationSwiftPMTests {
         }
         #expect(recorder.refreshCount == 0)
         #expect(
-          dispatcher.dispatch(
+          try await dispatcher.dispatchAsync(
             request,
             context: .init(),
             confirmation: .confirmed(conflictPrompt.id)
@@ -124,7 +125,7 @@ struct SSHProfileActionMissingConfirmationSwiftPMTests {
       }
       #expect(recorder.totalMutations == 0)
       recorder.recoveryOutcome = .available(try Self.recoveryIntent(id: profileID))
-      let replay = dispatcher.dispatch(
+      let replay = try await dispatcher.dispatchAsync(
         request,
         context: .init(),
         confirmation: .confirmed(operationPrompt.id)
@@ -136,12 +137,12 @@ struct SSHProfileActionMissingConfirmationSwiftPMTests {
   }
 
   @Test
-  func forgedRecoveryConfirmationCannotUseTerminalInterReadOutcome() throws {
+  func forgedRecoveryConfirmationCannotUseTerminalInterReadOutcome() async throws {
     let sourceRecorder = try Self.recoveryRecorder(profileID: profileID)
     let request = try Self.recoveryRequest(profileID)
     let sourceDispatcher = try Self.dispatcher(sourceRecorder)
     guard
-      case .requiresConfirmation(let prompt) = sourceDispatcher.dispatch(
+      case .requiresConfirmation(let prompt) = try await sourceDispatcher.dispatchAsync(
         request,
         context: .init()
       )
@@ -153,7 +154,7 @@ struct SSHProfileActionMissingConfirmationSwiftPMTests {
     for outcome in RecoveryTerminalOutcome.allCases {
       let recorder = try Self.recoveryRecorder(profileID: profileID)
       try outcome.apply(to: recorder, profileID: profileID)
-      let forged = try Self.dispatcher(recorder).dispatch(
+      let forged = try await Self.dispatcher(recorder).dispatchAsync(
         request,
         context: .init(),
         confirmation: .confirmed(prompt.id)
@@ -170,7 +171,7 @@ struct SSHProfileActionMissingConfirmationSwiftPMTests {
       try Self.deletionIntent(id: profileID)
     )
     #expect(
-      try Self.dispatcher(presentationRecorder).dispatch(
+      try await Self.dispatcher(presentationRecorder).dispatchAsync(
         Self.editRequest(profileID),
         context: .init()
       ).isSucceeded

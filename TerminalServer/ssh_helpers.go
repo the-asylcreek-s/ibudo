@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,6 +21,7 @@ type sshHelperSnapshot struct {
 	CWD          *sshclient.CWDEvent    `json:"cwd,omitempty"`
 }
 type sshHelperSession struct {
+	tools        *sshToolBridge
 	context      context.Context
 	cancel       context.CancelFunc
 	mu           sync.Mutex
@@ -34,6 +36,9 @@ func (h *sshHelperSession) close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.closed = true
+	if h.tools != nil {
+		h.tools.close()
+	}
 	if h.cancel != nil {
 		h.cancel()
 	}
@@ -55,6 +60,7 @@ func (s *server) publishSSHHelper(c *sshConnection, h *sshHelperSession, snapsho
 	if c.helper != h || c.snapshot.State != sshConnected {
 		return
 	}
+	s.recordSSHHelperOwnerEvent(c, snapshot)
 	c.snapshot.Helper = &snapshot
 	// CWD and helper sessions are process-local observations, never restored as
 	// live capabilities from the terminal ledger.
@@ -161,6 +167,26 @@ func (s *server) startSSHHelpers(ctx context.Context, c *sshConnection, director
 	response, configurationError := primary.Request(configureCtx, sshclient.ControlChannel, configuration)
 	cancel()
 	clear(configuration)
+	address := sshclient.ToolSessionAddress{RemoteCapabilitySessionID: sessionID, PaneContentID: c.snapshot.Resource.TerminalID, ConnectionGeneration: c.snapshot.Resource.Generation}
+	tools := newSSHToolBridge(primary, address)
+	toolConfiguration, _ := json.Marshal(map[string]any{"method": "control.configure_remote_tools", "address": address, "channel": channelConfiguration})
+	toolCtx, toolCancel := context.WithTimeout(ctx, 5*time.Second)
+	toolResponse, toolError := primary.Request(toolCtx, sshclient.ControlChannel, toolConfiguration)
+	toolCancel()
+	clear(toolConfiguration)
+	var toolConfigured struct {
+		Status string `json:"status"`
+	}
+	if toolError != nil || toolResponse.MessageKind != "response" || json.Unmarshal(toolResponse.Payload, &toolConfigured) != nil || toolConfigured.Status != "configured" {
+		tools.close()
+	}
+	h.mu.Lock()
+	if h.closed {
+		tools.close()
+	} else {
+		h.tools = tools
+	}
+	h.mu.Unlock()
 	channelConfiguration = ""
 	var configured struct {
 		Status                  string `json:"status"`
@@ -180,6 +206,10 @@ func (s *server) startSSHHelpers(ctx context.Context, c *sshConnection, director
 	h.mu.Unlock()
 	s.mu.Lock()
 	c.git = &hostGit{leaseIdle: gitLeaseIdle, retainActiveLeases: true, service: remoteGit, leases: map[string]*hostGitLease{}, jobs: map[string]*hostGitJob{}, inputs: map[string]*hostGitInput{}}
+	if s.host != nil {
+		c.git.recordOwnerEvent = s.host.recordOwnerEvent
+	}
+	c.git.activityScope = c.snapshot.Resource.ConnectionID + "/" + c.snapshot.Resource.Generation + "/" + sessionID
 	c.gitSessionID = sessionID
 	s.mu.Unlock()
 	snapshot.State = "ready"
@@ -224,6 +254,15 @@ func (s *server) startSSHHelpers(ctx context.Context, c *sshConnection, director
 				fail()
 				return
 			}
+			if frame.MessageKind != "event" || !strings.HasPrefix(frame.RequestID, "cwd-") {
+				if err := tools.accept(frame); err != nil && frame.MessageKind == "request" {
+					_ = primary.ReplyTool(frame.RequestID, "tool_unavailable")
+				}
+				if s.host != nil {
+					s.host.invalidate()
+				}
+				continue
+			}
 			event, err := sshclient.DecodeCWDEvent(frame)
 			if err != nil {
 				snapshot.CWD = nil
@@ -243,6 +282,7 @@ func (h *hostServices) executeSSHFiles(ctx context.Context, payload json.RawMess
 	var request struct {
 		ConnectionID string `json:"connectionID"`
 		Generation   string `json:"generation"`
+		SessionID    string `json:"sessionID,omitempty"`
 		Payload      []byte `json:"payload"`
 	}
 	if decodeSSHRequest(payload, &request) != nil || len(request.Payload) == 0 || len(request.Payload) > 1024*1024 {
@@ -263,6 +303,10 @@ func (h *hostServices) executeSSHFiles(ctx context.Context, payload json.RawMess
 		s.mu.Unlock()
 		return nil, "helper_unavailable"
 	}
+	if request.SessionID != "" && c.snapshot.Helper.SessionID != request.SessionID {
+		s.mu.Unlock()
+		return nil, "stale_session"
+	}
 	s.mu.Unlock()
 	helper.mu.Lock()
 	client, closed := helper.filesystem, helper.closed
@@ -273,6 +317,12 @@ func (h *hostServices) executeSSHFiles(ctx context.Context, payload json.RawMess
 	frame, err := client.Request(ctx, sshclient.FilesystemChannel, request.Payload)
 	if err != nil {
 		return nil, "helper_unavailable"
+	}
+	s.mu.Lock()
+	current := c.helper == helper && c.snapshot.State == sshConnected && c.snapshot.Helper != nil && c.snapshot.Helper.State == "ready" && (request.SessionID == "" || c.snapshot.Helper.SessionID == request.SessionID)
+	s.mu.Unlock()
+	if !current {
+		return nil, "stale_session"
 	}
 	return frame, ""
 }

@@ -5,6 +5,47 @@ import Testing
 @testable import IbudoServices
 
 struct ServerSSHImportServiceTests {
+  @Test
+  func nativeImportRetryReadsOriginalReceiptWithoutReconfirmation() async throws {
+    let transport = try SSHImportTransport(failCommitPage: true)
+    let session = ServerSSHImportSession(
+      service: ServerSSHService(client: ServerServiceClient(transport: transport)))
+    let preview = try await session.load(ownerPath: "/owner/.ssh/config")
+    guard case .warned(let candidate) = try #require(preview.outcomes.first) else { return }
+    let selection = try SSHImportSelection(
+      warnedProfileIDs: [candidate.profile.id],
+      acknowledgedExecutableRiskProfileIDs: [candidate.profile.id])
+    let selected = preview.confirmationProfiles(selection: selection)
+    for _ in 0..<2 {
+      do {
+        _ = try await session.confirm(profiles: selected, selection: selection)
+        Issue.record("Expected uncertain import")
+      } catch {
+        guard case ServerServiceError.remote(let code, _) = error else { throw error }
+        #expect(code == "ssh_operation_unconfirmed")
+      }
+    }
+    await transport.allowCommitPage()
+    #expect(try await session.confirm(profiles: selected, selection: selection) == 1)
+    #expect(await transport.commitCount == 1)
+    #expect(await transport.activeCount == 0)
+  }
+
+  @Test
+  func nativeImportRejectsAlteredSelectionAndReleasesCancelledPreview() async throws {
+    let transport = try SSHImportTransport()
+    let session = ServerSSHImportSession(
+      service: ServerSSHService(client: ServerServiceClient(transport: transport)))
+    let preview = try await session.load(ownerPath: nil)
+    guard case .warned(let candidate) = try #require(preview.outcomes.first) else { return }
+    do {
+      _ = try await session.confirm(profiles: [candidate.profile], selection: .defaults)
+      Issue.record("Expected missing risk acknowledgement refusal")
+    } catch { #expect(error as? ServerServiceError == .invalidResponse) }
+    #expect(await transport.commitCount == 0)
+    await session.cancel()
+    #expect(await transport.activeCount == 0)
+  }
   @Test(arguments: [false, true])
   func confirmationSendsSelectionAndAcknowledgementAgainstRetainedOwnerPreview(redirect: Bool)
     async throws
@@ -63,11 +104,14 @@ private actor SSHImportTransport: ServerServiceTransport {
   private let redirect: Bool
   private var entries: [String: Entry] = [:]
   private var owner = "owner"
+  private var failCommitPage: Bool
+  private(set) var commitCount = 0
   private(set) var commitPayload: Data?
   var activeCount: Int { entries.count }
 
-  init(redirect: Bool = false) throws {
+  init(redirect: Bool = false, failCommitPage: Bool = false) throws {
     self.redirect = redirect
+    self.failCommitPage = failCommitPage
     let profile = try SSHProfile(
       displayName: "warned", address: "host",
       supportedOptions: SSHProfileOptions(proxyCommand: "nc %h %p"),
@@ -78,6 +122,7 @@ private actor SSHImportTransport: ServerServiceTransport {
   }
 
   func replaceOwner() { owner = "replacement" }
+  func allowCommitPage() { failCommitPage = false }
 
   func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
     let envelope = try #require(JSONSerialization.jsonObject(with: request) as? [String: Any])
@@ -103,6 +148,7 @@ private actor SSHImportTransport: ServerServiceTransport {
         if entry.method == "ssh.import.preview" {
           entry.output = try JSONEncoder().encode(preview)
         } else {
+          commitCount += 1
           commitPayload = entry.input
           let profile = try SSHProfile(
             displayName: "committed", address: "host", createdAt: Date(timeIntervalSince1970: 1),
@@ -131,6 +177,9 @@ private actor SSHImportTransport: ServerServiceTransport {
         "revision": 0,
       ]
       if method == "ssh.exchange.page" {
+        if failCommitPage && entry.method == "ssh.import.commit" {
+          throw ServerServiceError.disconnected
+        }
         let offset = try #require(payload["offset"] as? Int)
         result = [
           "id": id, "offset": offset, "size": entry.output.count,

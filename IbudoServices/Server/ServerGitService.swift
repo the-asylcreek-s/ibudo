@@ -4,11 +4,35 @@ import IbudoCore
 public final class ServerGitService: @unchecked Sendable {
   let client: ServerServiceClient
   let owner = UUID().uuidString
+  let sshConnection: ServerSSHGitConnection?
   private let lock = NSLock()
   private var identity: ServerIdentity?
   private var repositories: [GitRepositoryID: ServerGitRepositoryBinding] = [:]
 
-  public init(client: ServerServiceClient) { self.client = client }
+  public init(client: ServerServiceClient) {
+    self.client = client
+    sshConnection = nil
+  }
+
+  init(client: ServerServiceClient, sshConnection: ServerSSHGitConnection) {
+    self.client = client
+    self.sshConnection = sshConnection
+  }
+
+  func execute<Payload: Encodable & Sendable, Value: Decodable & Sendable>(
+    method: String, payload: Payload, identity: ServerIdentity,
+    returning: Value.Type = Value.self
+  ) async throws -> ServerServiceResult<Value> {
+    if let sshConnection {
+      guard identity == sshConnection.resource.owner else { throw ServerServiceError.staleIdentity }
+      return try await client.execute(
+        method: "ssh." + method,
+        payload: ServerSSHGitRequest(connection: sshConnection, operation: payload),
+        identity: identity, returning: returning)
+    }
+    return try await client.execute(
+      method: method, payload: payload, identity: identity, returning: returning)
+  }
 
   public func isCurrent(_ binding: ServerGitRepositoryBinding) -> Bool {
     lock.withLock { identity == binding.identity && repositories[binding.repositoryID] == binding }
@@ -27,6 +51,15 @@ public final class ServerGitService: @unchecked Sendable {
     }
   }
 
+  func cachedBinding(for repositoryID: GitRepositoryID) -> ServerGitRepositoryBinding? {
+    lock.withLock {
+      guard let binding = repositories[repositoryID], binding.identity == identity else {
+        return nil
+      }
+      return binding
+    }
+  }
+
   public func binding(for repositoryID: GitRepositoryID) async throws -> ServerGitRepositoryBinding
   {
     if let cached = lock.withLock({ repositories[repositoryID] }), isCurrent(cached) {
@@ -41,8 +74,25 @@ public final class ServerGitService: @unchecked Sendable {
   }
 
   public func discover(path: String) async throws -> [ServerGitRepositoryBinding] {
-    let handshake = try await client.handshake()
-    guard handshake.info.methods.contains("git.command.start") else {
+    try await discoverResult(path: path).bindings
+  }
+
+  func discoverResponse(path: String) async throws -> GitRemoteResponse {
+    try await discoverResult(path: path).response
+  }
+
+  private func discoverResult(path: String) async throws -> (
+    response: GitRemoteResponse, bindings: [ServerGitRepositoryBinding]
+  ) {
+    let handshake = try await client.handshake(
+      expectedServerID: sshConnection?.resource.owner.serverID)
+    if let sshConnection, handshake.cursor.identity != sshConnection.resource.owner {
+      throw ServerServiceError.staleIdentity
+    }
+    guard
+      handshake.info.methods.contains(
+        sshConnection == nil ? "git.command.start" : "ssh.git.command.start")
+    else {
       throw ServerServiceError.unsupported
     }
     let identity = handshake.cursor.identity
@@ -61,7 +111,7 @@ public final class ServerGitService: @unchecked Sendable {
       guard self.identity == identity else { throw GitRemoteTransportError.staleContext }
       for binding in bindings { repositories[binding.repositoryID] = binding }
     }
-    return bindings
+    return (response, bindings)
   }
 
   public func performGit(

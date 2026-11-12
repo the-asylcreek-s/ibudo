@@ -1,7 +1,8 @@
 import Foundation
-@testable import IbudoCommands
 import IbudoCore
 import Testing
+
+@testable import IbudoCommands
 
 @MainActor
 @Suite("SSHProfileActionReviewSwiftPMTests")
@@ -10,21 +11,21 @@ struct SSHProfileActionReviewSwiftPMTests {
   private let wrongID = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!
 
   @Test
-  func openCreateMapsEveryTypedPresentationEffect() throws {
+  func openCreateMapsEveryTypedPresentationEffect() async throws {
     let recorder = try ReviewRecorder()
     let dispatcher = try Self.dispatcher(recorder)
     let request = ActionRequest(id: "ssh.open_create_profile_modal")
     let sensitiveSentinel = "presentation-secret-sentinel"
     let wrongActionID: ActionID = "ssh.injected_wrong_action"
 
-    #expect(dispatcher.dispatch(request, context: .init()).isSucceeded)
+    #expect(try await dispatcher.dispatchAsync(request, context: .init()).isSucceeded)
     recorder.presentationEffect = .unavailable
-    let unavailable = dispatcher.dispatch(request, context: .init())
+    let unavailable = try await dispatcher.dispatchAsync(request, context: .init())
     #expect(unavailable.unavailableCode == "ssh_profile_presentation_unavailable")
     #expect(unavailable.unavailableReason == "SSH profile presentation is unavailable.")
     #expect(unavailable.unavailableReason?.contains(sensitiveSentinel) == false)
     recorder.presentationEffect = .failed
-    let failed = dispatcher.dispatch(request, context: .init())
+    let failed = try await dispatcher.dispatchAsync(request, context: .init())
     #expect(failed.failureCode == "ssh_profile_presentation_failed")
     #expect(failed.failureMessage == "SSH profile presentation failed.")
     #expect(failed.failureActionID == request.id)
@@ -34,18 +35,18 @@ struct SSHProfileActionReviewSwiftPMTests {
   }
 
   @Test
-  func validEditMapsTypedPresentationEffectsAndRejectsWrongCurrentIdentity() throws {
+  func validEditMapsTypedPresentationEffectsAndRejectsWrongCurrentIdentity() async throws {
     let recorder = try ReviewRecorder()
     recorder.readResult = .valid(try Self.profile(id: requestedID, revision: 4))
     let dispatcher = try Self.dispatcher(recorder)
     let request = Self.editRequest(requestedID)
-    #expect(dispatcher.dispatch(request, context: .init()).isSucceeded)
+    #expect(try await dispatcher.dispatchAsync(request, context: .init()).isSucceeded)
     recorder.presentationEffect = .unavailable
-    let unavailable = dispatcher.dispatch(request, context: .init())
+    let unavailable = try await dispatcher.dispatchAsync(request, context: .init())
     #expect(unavailable.unavailableCode == "ssh_profile_presentation_unavailable")
     #expect(unavailable.unavailableReason == "SSH profile presentation is unavailable.")
     recorder.presentationEffect = .failed
-    let failed = dispatcher.dispatch(request, context: .init())
+    let failed = try await dispatcher.dispatchAsync(request, context: .init())
     #expect(failed.failureCode == "ssh_profile_presentation_failed")
     #expect(failed.failureMessage == "SSH profile presentation failed.")
     #expect(failed.failureActionID == request.id)
@@ -54,14 +55,14 @@ struct SSHProfileActionReviewSwiftPMTests {
     recorder.presentations.removeAll()
     recorder.readResult = .valid(try Self.profile(id: wrongID, revision: 4))
     recorder.presentationEffect = .succeeded
-    let result = dispatcher.dispatch(request, context: .init())
+    let result = try await dispatcher.dispatchAsync(request, context: .init())
     #expect(result.unavailableCode == "ssh_profile_unavailable")
     #expect(recorder.presentations.isEmpty)
     #expect(recorder.totalMutations == 0)
   }
 
   @Test
-  func invalidEditPreservesRecoveryMissingFailedAndUnavailableDistinctions() throws {
+  func invalidEditPreservesRecoveryMissingFailedAndUnavailableDistinctions() async throws {
     let recorder = try ReviewRecorder()
     recorder.readResult = .invalid(
       try SSHProfileInvalidResult(profileID: requestedID, reasonCodes: [.emptyAddress])
@@ -70,13 +71,13 @@ struct SSHProfileActionReviewSwiftPMTests {
     let request = Self.editRequest(requestedID)
 
     recorder.recoveryOutcome = .missing
-    let missing = dispatcher.dispatch(request, context: .init())
+    let missing = try await dispatcher.dispatchAsync(request, context: .init())
     #expect(missing.unavailableCode == "ssh_profile_unavailable")
     #expect(recorder.refreshCount == 1)
     #expect(recorder.presentations.isEmpty)
 
     recorder.recoveryOutcome = .failed(.transactionFailed)
-    let failed = dispatcher.dispatch(request, context: .init())
+    let failed = try await dispatcher.dispatchAsync(request, context: .init())
     #expect(failed.failureCode == "ssh_profile_transaction_failed")
     #expect(recorder.refreshCount == 1)
     #expect(recorder.presentations.isEmpty)
@@ -88,13 +89,13 @@ struct SSHProfileActionReviewSwiftPMTests {
         token: try SSHInvalidProfileDeletionToken(encodedValue: "AQID")
       )
     )
-    #expect(dispatcher.dispatch(request, context: .init()).isSucceeded)
+    #expect(try await dispatcher.dispatchAsync(request, context: .init()).isSucceeded)
     #expect(recorder.presentations.count == 1)
     #expect(recorder.totalMutations == 0)
   }
 
   @Test
-  func recoveryMissingMapsTypedRefreshUnavailableAndFailureWithoutMutation() throws {
+  func recoveryMissingMapsTypedRefreshUnavailableAndFailureWithoutMutation() async throws {
     let recorder = try ReviewRecorder()
     recorder.readResult = .invalid(
       try SSHProfileInvalidResult(profileID: requestedID, reasonCodes: [.emptyAddress])
@@ -103,12 +104,12 @@ struct SSHProfileActionReviewSwiftPMTests {
     let dispatcher = try Self.dispatcher(recorder)
     let request = try Self.recoveryRequest(requestedID, token: "AQID")
     recorder.refreshEffect = .unavailable
-    let unavailable = dispatcher.dispatch(request, context: .init())
+    let unavailable = try await dispatcher.dispatchAsync(request, context: .init())
     #expect(unavailable.unavailableCode == "ssh_profile_refresh_unavailable")
     #expect(unavailable.unavailableReason == "SSH profile refresh is unavailable.")
 
     recorder.refreshEffect = .failed
-    let failed = dispatcher.dispatch(request, context: .init())
+    let failed = try await dispatcher.dispatchAsync(request, context: .init())
     #expect(failed.failureCode == "ssh_profile_refresh_failed")
     #expect(failed.failureMessage == "SSH profile refresh failed.")
     #expect(failed.failureActionID == request.id)
@@ -117,13 +118,13 @@ struct SSHProfileActionReviewSwiftPMTests {
   }
 
   @Test
-  func mutationSuccessMissingAndConflictAcknowledgementMapTypedRefreshEffects() throws {
+  func mutationSuccessMissingAndConflictAcknowledgementMapTypedRefreshEffects() async throws {
     let recorder = try ReviewRecorder()
     recorder.readResult = .valid(try Self.profile(id: requestedID, revision: 3))
     let dispatcher = try Self.dispatcher(recorder)
     let create = try Self.createRequest()
     recorder.refreshEffect = .unavailable
-    let unavailable = dispatcher.dispatch(create, context: .init())
+    let unavailable = try await dispatcher.dispatchAsync(create, context: .init())
     #expect(unavailable.unavailableCode == "ssh_profile_refresh_unavailable")
     #expect(unavailable.unavailableReason == "SSH profile refresh is unavailable.")
     #expect(recorder.createdDrafts.count == 1)
@@ -131,7 +132,7 @@ struct SSHProfileActionReviewSwiftPMTests {
     recorder.updateOutcome = .missing
     recorder.refreshEffect = .failed
     let update = try Self.updateRequest(requestedID, revision: 3)
-    let failed = dispatcher.dispatch(update, context: .init())
+    let failed = try await dispatcher.dispatchAsync(update, context: .init())
     #expect(failed.failureCode == "ssh_profile_refresh_failed")
     #expect(failed.failureMessage == "SSH profile refresh failed.")
     #expect(failed.failureActionID == update.id)
@@ -139,15 +140,17 @@ struct SSHProfileActionReviewSwiftPMTests {
 
     recorder.readResult = .valid(try Self.profile(id: requestedID, revision: 4))
     recorder.refreshEffect = .succeeded
-    guard case .requiresConfirmation(let conflict) = dispatcher.dispatch(
-      update,
-      context: .init()
-    ) else {
+    guard
+      case .requiresConfirmation(let conflict) = try await dispatcher.dispatchAsync(
+        update,
+        context: .init()
+      )
+    else {
       Issue.record("Expected current-state conflict")
       return
     }
     recorder.refreshEffect = .unavailable
-    let conflictRefresh = dispatcher.dispatch(
+    let conflictRefresh = try await dispatcher.dispatchAsync(
       update,
       context: .init(),
       confirmation: .confirmed(conflict.id)
@@ -158,7 +161,9 @@ struct SSHProfileActionReviewSwiftPMTests {
   }
 
   @Test
-  func forgedConflictAcknowledgementCannotRefreshAndRegisteredAcknowledgementIsOneShot() throws {
+  func forgedConflictAcknowledgementCannotRefreshAndRegisteredAcknowledgementIsOneShot()
+    async throws
+  {
     let recorder = try ReviewRecorder()
     recorder.readResult = .valid(try Self.profile(id: requestedID, revision: 8))
     let dispatcher = try Self.dispatcher(recorder)
@@ -173,7 +178,7 @@ struct SSHProfileActionReviewSwiftPMTests {
     )
 
     #expect(
-      dispatcher.dispatch(
+      try await dispatcher.dispatchAsync(
         request,
         context: .init(),
         confirmation: .confirmed(forged)
@@ -182,15 +187,17 @@ struct SSHProfileActionReviewSwiftPMTests {
     #expect(recorder.refreshCount == 0)
     #expect(recorder.updatedRevisions.isEmpty)
 
-    guard case .requiresConfirmation(let prompt) = dispatcher.dispatch(
-      request,
-      context: .init()
-    ) else {
+    guard
+      case .requiresConfirmation(let prompt) = try await dispatcher.dispatchAsync(
+        request,
+        context: .init()
+      )
+    else {
       Issue.record("Expected registered conflict")
       return
     }
     #expect(
-      dispatcher.dispatch(
+      try await dispatcher.dispatchAsync(
         request,
         context: .init(),
         confirmation: .confirmed(prompt.id)
@@ -198,7 +205,7 @@ struct SSHProfileActionReviewSwiftPMTests {
     )
     #expect(recorder.refreshCount == 1)
     #expect(
-      dispatcher.dispatch(
+      try await dispatcher.dispatchAsync(
         request,
         context: .init(),
         confirmation: .confirmed(prompt.id)
@@ -208,7 +215,7 @@ struct SSHProfileActionReviewSwiftPMTests {
   }
 
   @Test
-  func currentIdentityMismatchBlocksEveryProfileActionAndCommandConfirmationBypass() throws {
+  func currentIdentityMismatchBlocksEveryProfileActionAndCommandConfirmationBypass() async throws {
     let wrongProfile = try Self.profile(id: wrongID, revision: 5)
     let recorder = try ReviewRecorder()
     recorder.readResult = .valid(wrongProfile)
@@ -226,19 +233,21 @@ struct SSHProfileActionReviewSwiftPMTests {
     ]
 
     for request in requests {
-      let result = dispatcher.dispatch(request, context: .init())
+      let result = try await dispatcher.dispatchAsync(request, context: .init())
       #expect(result.unavailableCode == "ssh_profile_unavailable")
     }
     let delete = Self.revisionRequest("ssh.delete_profile", requestedID, revision: 5)
-    guard case .requiresConfirmation(let deletePrompt) = dispatcher.dispatch(
-      delete,
-      context: .init()
-    ) else {
+    guard
+      case .requiresConfirmation(let deletePrompt) = try await dispatcher.dispatchAsync(
+        delete,
+        context: .init()
+      )
+    else {
       Issue.record("Expected delete confirmation")
       return
     }
     #expect(
-      dispatcher.dispatch(
+      try await dispatcher.dispatchAsync(
         delete,
         context: .init(),
         confirmation: .confirmed(deletePrompt.id)
@@ -249,7 +258,7 @@ struct SSHProfileActionReviewSwiftPMTests {
   }
 
   @Test
-  func invalidTokenAndRecoveryIntentIdentityMismatchCannotPresentOrMutate() throws {
+  func invalidTokenAndRecoveryIntentIdentityMismatchCannotPresentOrMutate() async throws {
     let recorder = try ReviewRecorder()
     recorder.readResult = .invalid(
       try SSHProfileInvalidResult(profileID: requestedID, reasonCodes: [.emptyAddress])
@@ -263,7 +272,8 @@ struct SSHProfileActionReviewSwiftPMTests {
     )
     let dispatcher = try Self.dispatcher(recorder)
     #expect(
-      dispatcher.dispatch(Self.editRequest(requestedID), context: .init()).unavailableCode
+      try await dispatcher.dispatchAsync(Self.editRequest(requestedID), context: .init())
+        .unavailableCode
         == "ssh_profile_unavailable"
     )
 
@@ -275,7 +285,8 @@ struct SSHProfileActionReviewSwiftPMTests {
       )
     )
     #expect(
-      dispatcher.dispatch(Self.editRequest(requestedID), context: .init()).unavailableCode
+      try await dispatcher.dispatchAsync(Self.editRequest(requestedID), context: .init())
+        .unavailableCode
         == "ssh_profile_unavailable"
     )
     #expect(recorder.presentations.isEmpty)
@@ -283,7 +294,7 @@ struct SSHProfileActionReviewSwiftPMTests {
   }
 
   @Test
-  func updateLocalCommandTransitionMatrixMatchesCorePolicyAtHandlerBoundary() throws {
+  func updateLocalCommandTransitionMatrixMatchesCorePolicyAtHandlerBoundary() async throws {
     let cases: [(SSHYesNo?, String?, SSHYesNo?, String?, Bool)] = [
       (nil, nil, .yes, "introduced", true),
       (.no, nil, .yes, "enabled", true),
@@ -308,14 +319,14 @@ struct SSHProfileActionReviewSwiftPMTests {
         revision: 2,
         draft: Self.draft(permitLocalCommand: nextPermit, localCommand: nextCommand)
       )
-      let result = dispatcher.dispatch(request, context: .init())
+      let result = try await dispatcher.dispatchAsync(request, context: .init())
       #expect(result.requiresConfirmation == requiresPrompt)
       #expect(recorder.updatedRevisions.count == (requiresPrompt ? 0 : 1))
     }
   }
 
   @Test
-  func sameIDValidBackedActionsTreatCurrentInvalidRowAsStale() throws {
+  func sameIDValidBackedActionsTreatCurrentInvalidRowAsStale() async throws {
     let invalid = try SSHProfileInvalidResult(
       profileID: requestedID,
       reasonCodes: [.invalidRevision]
@@ -328,12 +339,12 @@ struct SSHProfileActionReviewSwiftPMTests {
       let recorder = try ReviewRecorder()
       recorder.readResult = .invalid(invalid)
       let dispatcher = try Self.dispatcher(recorder)
-      try Self.expectConflictRefreshOnly(request, dispatcher: dispatcher, recorder: recorder)
+      try await Self.expectConflictRefreshOnly(request, dispatcher: dispatcher, recorder: recorder)
     }
 
     let favoriteRecorder = try ReviewRecorder()
     favoriteRecorder.readResult = .invalid(invalid)
-    let favoriteResult = try Self.dispatcher(favoriteRecorder).dispatch(
+    let favoriteResult = try await Self.dispatcher(favoriteRecorder).dispatchAsync(
       Self.favoriteRequest(requestedID, revision: 4),
       context: .init()
     )
@@ -345,25 +356,29 @@ struct SSHProfileActionReviewSwiftPMTests {
     deleteRecorder.readResult = .invalid(invalid)
     let deleteDispatcher = try Self.dispatcher(deleteRecorder)
     let delete = Self.revisionRequest("ssh.delete_profile", requestedID, revision: 4)
-    guard case .requiresConfirmation(let deletePrompt) = deleteDispatcher.dispatch(
-      delete,
-      context: .init()
-    ) else {
+    guard
+      case .requiresConfirmation(let deletePrompt) = try await deleteDispatcher.dispatchAsync(
+        delete,
+        context: .init()
+      )
+    else {
       Issue.record("Expected exact delete confirmation")
       return
     }
-    guard case .requiresConfirmation(let conflictPrompt) = deleteDispatcher.dispatch(
-      delete,
-      context: .init(),
-      confirmation: .confirmed(deletePrompt.id)
-    ) else {
+    guard
+      case .requiresConfirmation(let conflictPrompt) = try await deleteDispatcher.dispatchAsync(
+        delete,
+        context: .init(),
+        confirmation: .confirmed(deletePrompt.id)
+      )
+    else {
       Issue.record("Expected same-ID kind conflict")
       return
     }
     #expect(deleteRecorder.refreshCount == 0)
     #expect(deleteRecorder.totalMutations == 0)
     #expect(
-      deleteDispatcher.dispatch(
+      try await deleteDispatcher.dispatchAsync(
         delete,
         context: .init(),
         confirmation: .confirmed(conflictPrompt.id)
@@ -374,13 +389,13 @@ struct SSHProfileActionReviewSwiftPMTests {
   }
 
   @Test
-  func sameIDInvalidBackedActionsTreatCurrentValidRowAsStale() throws {
+  func sameIDInvalidBackedActionsTreatCurrentValidRowAsStale() async throws {
     let current = try Self.profile(id: requestedID, revision: 6)
 
     let recoveryRecorder = try ReviewRecorder()
     recoveryRecorder.readResult = .valid(current)
     let recoveryDispatcher = try Self.dispatcher(recoveryRecorder)
-    try Self.expectConflictRefreshOnly(
+    try await Self.expectConflictRefreshOnly(
       Self.recoveryRequest(requestedID, token: "AQID"),
       dispatcher: recoveryDispatcher,
       recorder: recoveryRecorder
@@ -390,25 +405,29 @@ struct SSHProfileActionReviewSwiftPMTests {
     deleteRecorder.readResult = .valid(current)
     let deleteDispatcher = try Self.dispatcher(deleteRecorder)
     let invalidDelete = Self.invalidDeleteRequest(requestedID, token: "AQID")
-    guard case .requiresConfirmation(let deletePrompt) = deleteDispatcher.dispatch(
-      invalidDelete,
-      context: .init()
-    ) else {
+    guard
+      case .requiresConfirmation(let deletePrompt) = try await deleteDispatcher.dispatchAsync(
+        invalidDelete,
+        context: .init()
+      )
+    else {
       Issue.record("Expected exact invalid-row delete confirmation")
       return
     }
-    guard case .requiresConfirmation(let conflictPrompt) = deleteDispatcher.dispatch(
-      invalidDelete,
-      context: .init(),
-      confirmation: .confirmed(deletePrompt.id)
-    ) else {
+    guard
+      case .requiresConfirmation(let conflictPrompt) = try await deleteDispatcher.dispatchAsync(
+        invalidDelete,
+        context: .init(),
+        confirmation: .confirmed(deletePrompt.id)
+      )
+    else {
       Issue.record("Expected same-ID kind conflict")
       return
     }
     #expect(deleteRecorder.refreshCount == 0)
     #expect(deleteRecorder.totalMutations == 0)
     #expect(
-      deleteDispatcher.dispatch(
+      try await deleteDispatcher.dispatchAsync(
         invalidDelete,
         context: .init(),
         confirmation: .confirmed(conflictPrompt.id)
@@ -419,12 +438,12 @@ struct SSHProfileActionReviewSwiftPMTests {
   }
 
   @Test
-  func editAlwaysPresentsTheCurrentlyResolvedSameIDRowKind() throws {
+  func editAlwaysPresentsTheCurrentlyResolvedSameIDRowKind() async throws {
     let recorder = try ReviewRecorder()
     recorder.readResult = .valid(try Self.profile(id: requestedID, revision: 2))
     let dispatcher = try Self.dispatcher(recorder)
     let request = Self.editRequest(requestedID)
-    #expect(dispatcher.dispatch(request, context: .init()).isSucceeded)
+    #expect(try await dispatcher.dispatchAsync(request, context: .init()).isSucceeded)
 
     recorder.readResult = .invalid(
       try SSHProfileInvalidResult(profileID: requestedID, reasonCodes: [.emptyAddress])
@@ -444,7 +463,7 @@ struct SSHProfileActionReviewSwiftPMTests {
       sourceProvenance: provenance
     )
     recorder.recoveryOutcome = .available(recoveryIntent)
-    #expect(dispatcher.dispatch(request, context: .init()).isSucceeded)
+    #expect(try await dispatcher.dispatchAsync(request, context: .init()).isSucceeded)
 
     recorder.recoveryOutcome = .unavailable
     let deletionIntent = SSHInvalidProfileDeletionIntent(
@@ -452,10 +471,10 @@ struct SSHProfileActionReviewSwiftPMTests {
       token: try SSHInvalidProfileDeletionToken(encodedValue: "BAUG")
     )
     recorder.invalidTokenOutcome = .succeeded(deletionIntent)
-    #expect(dispatcher.dispatch(request, context: .init()).isSucceeded)
+    #expect(try await dispatcher.dispatchAsync(request, context: .init()).isSucceeded)
 
     recorder.readResult = .valid(try Self.profile(id: requestedID, revision: 3))
-    #expect(dispatcher.dispatch(request, context: .init()).isSucceeded)
+    #expect(try await dispatcher.dispatchAsync(request, context: .init()).isSucceeded)
     #expect(recorder.presentations.count == 4)
     guard case .edit(_, let firstRevision, _) = recorder.presentations[0],
       case .recovery(let presentedRecovery) = recorder.presentations[1],
@@ -477,10 +496,10 @@ struct SSHProfileActionReviewSwiftPMTests {
   }
 
   @Test
-  func issuedCommandConfirmationsBecomeConflictsWhenCurrentStateChanges() throws {
+  func issuedCommandConfirmationsBecomeConflictsWhenCurrentStateChanges() async throws {
     let updateRecorder = try ReviewRecorder()
     updateRecorder.readResult = .valid(try Self.profile(id: requestedID, revision: 4))
-    try Self.expectIssuedOperationBecomesConflict(
+    try await Self.expectIssuedOperationBecomesConflict(
       Self.updateRequest(
         requestedID,
         revision: 4,
@@ -500,7 +519,7 @@ struct SSHProfileActionReviewSwiftPMTests {
         localCommand: "original-command"
       )
     )
-    try Self.expectIssuedOperationBecomesConflict(
+    try await Self.expectIssuedOperationBecomesConflict(
       Self.revisionRequest("ssh.duplicate_profile", requestedID, revision: 4),
       recorder: duplicateRecorder
     ) {
@@ -521,7 +540,7 @@ struct SSHProfileActionReviewSwiftPMTests {
     recoveryRecorder.recoveryOutcome = .available(
       try Self.recoveryIntent(requestedID, token: "AQID", address: "old.example.com")
     )
-    try Self.expectIssuedOperationBecomesConflict(
+    try await Self.expectIssuedOperationBecomesConflict(
       Self.recoveryRequest(
         requestedID,
         token: "AQID",
@@ -536,10 +555,10 @@ struct SSHProfileActionReviewSwiftPMTests {
   }
 
   @Test
-  func issuedDeleteConfirmationsBecomeConflictsWhenRevisionOrTokenChanges() throws {
+  func issuedDeleteConfirmationsBecomeConflictsWhenRevisionOrTokenChanges() async throws {
     let validRecorder = try ReviewRecorder()
     validRecorder.readResult = .valid(try Self.profile(id: requestedID, revision: 4))
-    try Self.expectIssuedOperationBecomesConflict(
+    try await Self.expectIssuedOperationBecomesConflict(
       Self.revisionRequest("ssh.delete_profile", requestedID, revision: 4),
       recorder: validRecorder
     ) {
@@ -553,7 +572,7 @@ struct SSHProfileActionReviewSwiftPMTests {
     invalidRecorder.invalidTokenOutcome = .succeeded(
       try Self.deletionIntent(requestedID, token: "AQID")
     )
-    try Self.expectIssuedOperationBecomesConflict(
+    try await Self.expectIssuedOperationBecomesConflict(
       Self.invalidDeleteRequest(requestedID, token: "AQID"),
       recorder: invalidRecorder
     ) {
@@ -564,7 +583,7 @@ struct SSHProfileActionReviewSwiftPMTests {
   }
 
   @Test
-  func operationConfirmationsRequireIssuanceAndAreOneShot() throws {
+  func operationConfirmationsRequireIssuanceAndAreOneShot() async throws {
     let request = try Self.updateRequest(
       requestedID,
       revision: 4,
@@ -573,10 +592,12 @@ struct SSHProfileActionReviewSwiftPMTests {
     let sourceRecorder = try ReviewRecorder()
     sourceRecorder.readResult = .valid(try Self.profile(id: requestedID, revision: 4))
     let sourceDispatcher = try Self.dispatcher(sourceRecorder)
-    guard case .requiresConfirmation(let prompt) = sourceDispatcher.dispatch(
-      request,
-      context: .init()
-    ) else {
+    guard
+      case .requiresConfirmation(let prompt) = try await sourceDispatcher.dispatchAsync(
+        request,
+        context: .init()
+      )
+    else {
       Issue.record("Expected operation confirmation")
       return
     }
@@ -585,22 +606,24 @@ struct SSHProfileActionReviewSwiftPMTests {
     recorder.readResult = .valid(try Self.profile(id: requestedID, revision: 4))
     let dispatcher = try Self.dispatcher(recorder)
     #expect(
-      dispatcher.dispatch(
+      try await dispatcher.dispatchAsync(
         request,
         context: .init(),
         confirmation: .confirmed(prompt.id)
       ).failureCode == "ssh_invalid_profile_confirmation"
     )
     #expect(recorder.totalMutations == 0)
-    guard case .requiresConfirmation(let issued) = dispatcher.dispatch(
-      request,
-      context: .init()
-    ) else {
+    guard
+      case .requiresConfirmation(let issued) = try await dispatcher.dispatchAsync(
+        request,
+        context: .init()
+      )
+    else {
       Issue.record("Expected issued operation confirmation")
       return
     }
     #expect(
-      dispatcher.dispatch(
+      try await dispatcher.dispatchAsync(
         request,
         context: .init(),
         confirmation: .confirmed(issued.id)
@@ -609,7 +632,7 @@ struct SSHProfileActionReviewSwiftPMTests {
     #expect(recorder.updatedRevisions.count == 1)
     #expect(recorder.refreshCount == 1)
     #expect(
-      dispatcher.dispatch(
+      try await dispatcher.dispatchAsync(
         request,
         context: .init(),
         confirmation: .confirmed(issued.id)
@@ -620,8 +643,8 @@ struct SSHProfileActionReviewSwiftPMTests {
   }
 }
 
-private extension SSHProfileActionReviewSwiftPMTests {
-  static func dispatcher(_ recorder: ReviewRecorder) throws -> ActionDispatcher {
+extension SSHProfileActionReviewSwiftPMTests {
+  fileprivate static func dispatcher(_ recorder: ReviewRecorder) throws -> ActionDispatcher {
     let profileActions = SSHProfileActionHandlers(
       readProfile: recorder.readProfile,
       readRecoveryIntent: recorder.readRecoveryIntent,
@@ -645,7 +668,7 @@ private extension SSHProfileActionReviewSwiftPMTests {
     )
   }
 
-  static func draft(
+  fileprivate static func draft(
     permitLocalCommand: SSHYesNo? = nil,
     localCommand: String? = nil
   ) throws -> SSHProfileEditableDraft {
@@ -665,7 +688,7 @@ private extension SSHProfileActionReviewSwiftPMTests {
     )
   }
 
-  static func profile(
+  fileprivate static func profile(
     id: UUID,
     revision: UInt64,
     permitLocalCommand: SSHYesNo? = nil,
@@ -679,18 +702,18 @@ private extension SSHProfileActionReviewSwiftPMTests {
     )
   }
 
-  static func editRequest(_ id: UUID) -> ActionRequest {
+  fileprivate static func editRequest(_ id: UUID) -> ActionRequest {
     ActionRequest(id: "ssh.edit_profile", payload: ["profile_id": .string(id.uuidString)])
   }
 
-  static func createRequest() throws -> ActionRequest {
+  fileprivate static func createRequest() throws -> ActionRequest {
     ActionRequest(
       id: "ssh.create_profile",
       payload: ["draft": .string(try SSHProfileActionDraftPayload.encode(draft()))]
     )
   }
 
-  static func updateRequest(
+  fileprivate static func updateRequest(
     _ id: UUID,
     revision: UInt64,
     draft: SSHProfileEditableDraft? = nil
@@ -705,7 +728,7 @@ private extension SSHProfileActionReviewSwiftPMTests {
     )
   }
 
-  static func recoveryRequest(
+  fileprivate static func recoveryRequest(
     _ id: UUID,
     token: String,
     draft: SSHProfileEditableDraft? = nil
@@ -720,7 +743,7 @@ private extension SSHProfileActionReviewSwiftPMTests {
     )
   }
 
-  static func recoveryIntent(
+  fileprivate static func recoveryIntent(
     _ id: UUID,
     token: String,
     address: String
@@ -732,7 +755,7 @@ private extension SSHProfileActionReviewSwiftPMTests {
     )
   }
 
-  static func deletionIntent(
+  fileprivate static func deletionIntent(
     _ id: UUID,
     token: String
   ) throws -> SSHInvalidProfileDeletionIntent {
@@ -742,7 +765,7 @@ private extension SSHProfileActionReviewSwiftPMTests {
     )
   }
 
-  static func revisionRequest(
+  fileprivate static func revisionRequest(
     _ actionID: ActionID,
     _ id: UUID,
     revision: UInt64
@@ -756,7 +779,7 @@ private extension SSHProfileActionReviewSwiftPMTests {
     )
   }
 
-  static func favoriteRequest(_ id: UUID, revision: UInt64) -> ActionRequest {
+  fileprivate static func favoriteRequest(_ id: UUID, revision: UInt64) -> ActionRequest {
     ActionRequest(
       id: "ssh.set_profile_favorite",
       payload: [
@@ -767,7 +790,7 @@ private extension SSHProfileActionReviewSwiftPMTests {
     )
   }
 
-  static func invalidDeleteRequest(_ id: UUID, token: String) -> ActionRequest {
+  fileprivate static func invalidDeleteRequest(_ id: UUID, token: String) -> ActionRequest {
     ActionRequest(
       id: "ssh.delete_profile",
       payload: [
@@ -777,22 +800,24 @@ private extension SSHProfileActionReviewSwiftPMTests {
     )
   }
 
-  static func expectConflictRefreshOnly(
+  fileprivate static func expectConflictRefreshOnly(
     _ request: ActionRequest,
     dispatcher: ActionDispatcher,
     recorder: ReviewRecorder
-  ) throws {
-    guard case .requiresConfirmation(let conflictPrompt) = dispatcher.dispatch(
-      request,
-      context: .init()
-    ) else {
+  ) async throws {
+    guard
+      case .requiresConfirmation(let conflictPrompt) = try await dispatcher.dispatchAsync(
+        request,
+        context: .init()
+      )
+    else {
       Issue.record("Expected same-ID kind conflict")
       return
     }
     #expect(recorder.refreshCount == 0)
     #expect(recorder.totalMutations == 0)
     #expect(
-      dispatcher.dispatch(
+      try await dispatcher.dispatchAsync(
         request,
         context: .init(),
         confirmation: .confirmed(conflictPrompt.id)
@@ -801,7 +826,7 @@ private extension SSHProfileActionReviewSwiftPMTests {
     #expect(recorder.refreshCount == 1)
     #expect(recorder.totalMutations == 0)
     #expect(
-      dispatcher.dispatch(
+      try await dispatcher.dispatchAsync(
         request,
         context: .init(),
         confirmation: .confirmed(conflictPrompt.id)
@@ -810,32 +835,36 @@ private extension SSHProfileActionReviewSwiftPMTests {
     #expect(recorder.refreshCount == 1)
   }
 
-  static func expectIssuedOperationBecomesConflict(
+  fileprivate static func expectIssuedOperationBecomesConflict(
     _ request: ActionRequest,
     recorder: ReviewRecorder,
     mutateCurrentState: () throws -> Void
-  ) throws {
+  ) async throws {
     let dispatcher = try Self.dispatcher(recorder)
-    guard case .requiresConfirmation(let operationPrompt) = dispatcher.dispatch(
-      request,
-      context: .init()
-    ) else {
+    guard
+      case .requiresConfirmation(let operationPrompt) = try await dispatcher.dispatchAsync(
+        request,
+        context: .init()
+      )
+    else {
       Issue.record("Expected operation confirmation")
       return
     }
     try mutateCurrentState()
-    guard case .requiresConfirmation(let conflictPrompt) = dispatcher.dispatch(
-      request,
-      context: .init(),
-      confirmation: .confirmed(operationPrompt.id)
-    ) else {
+    guard
+      case .requiresConfirmation(let conflictPrompt) = try await dispatcher.dispatchAsync(
+        request,
+        context: .init(),
+        confirmation: .confirmed(operationPrompt.id)
+      )
+    else {
       Issue.record("Expected stale conflict confirmation")
       return
     }
     #expect(recorder.refreshCount == 0)
     #expect(recorder.totalMutations == 0)
     #expect(
-      dispatcher.dispatch(
+      try await dispatcher.dispatchAsync(
         request,
         context: .init(),
         confirmation: .confirmed(conflictPrompt.id)
@@ -846,136 +875,32 @@ private extension SSHProfileActionReviewSwiftPMTests {
   }
 
 }
-
-final class ReviewRecorder: @unchecked Sendable {
-  private let lock = NSLock()
-  var readResult: SSHProfileReadResult?
-  var recoveryOutcome: SSHProfileRecoveryReadOutcome = .unavailable
-  var invalidTokenOutcome: SSHProfileMutationOutcome<SSHInvalidProfileDeletionIntent> = .unavailable
-  var presentationEffect: SSHProfileActionEffectResult = .succeeded
-  var refreshEffect: SSHProfileActionEffectResult = .succeeded
-  var createOutcome: SSHProfileMutationOutcome<SSHProfile>
-  var updateOutcome: SSHProfileMutationOutcome<SSHProfile>
-  var recoverOutcome: SSHProfileMutationOutcome<SSHProfile>
-  var duplicateOutcome: SSHProfileMutationOutcome<SSHProfile>
-  var deleteOutcome: SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement> = .succeeded(.init())
-  var deleteInvalidOutcome: SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement> = .succeeded(.init())
-  var favoriteOutcome: SSHProfileMutationOutcome<SSHProfile>
-  var presentations: [SSHProfileActionPresentationRequest] = []
-  private(set) var createdDrafts: [SSHProfileEditableDraft] = []
-  private(set) var updatedRevisions: [SSHProfileRevision] = []
-  private(set) var recoveredTokens: [SSHProfileRecoveryToken] = []
-  private(set) var duplicatedRevisions: [SSHProfileRevision] = []
-  private(set) var deletedValidRevisions: [SSHProfileRevision] = []
-  private(set) var deletedInvalidTokens: [SSHInvalidProfileDeletionToken] = []
-  private(set) var favoriteRevisions: [SSHProfileRevision] = []
-  private(set) var refreshCount = 0
-
-  init() throws {
-    let fallback = try SSHProfile(
-      displayName: "Fallback",
-      address: "fallback.example.com",
-      createdAt: Date(timeIntervalSince1970: 1),
-      updatedAt: Date(timeIntervalSince1970: 1)
-    )
-    createOutcome = .succeeded(fallback)
-    updateOutcome = .succeeded(fallback)
-    recoverOutcome = .succeeded(fallback)
-    duplicateOutcome = .succeeded(fallback)
-    favoriteOutcome = .succeeded(fallback)
-  }
-
-  var totalMutations: Int {
-    createdDrafts.count + updatedRevisions.count + recoveredTokens.count
-      + duplicatedRevisions.count + deletedValidRevisions.count
-      + deletedInvalidTokens.count + favoriteRevisions.count
-  }
-
-  func readProfile(_ id: UUID) throws -> SSHProfileReadResult? { lock.withLock { readResult } }
-  func readRecoveryIntent(_ id: UUID) throws -> SSHProfileRecoveryReadOutcome {
-    lock.withLock { recoveryOutcome }
-  }
-  func readInvalidDeletionToken(
-    _ id: UUID
-  ) throws -> SSHProfileMutationOutcome<SSHInvalidProfileDeletionIntent> {
-    lock.withLock { invalidTokenOutcome }
-  }
-  func createProfile(_ draft: SSHProfileEditableDraft) throws -> SSHProfileMutationOutcome<SSHProfile> {
-    lock.withLock { createdDrafts.append(draft); return createOutcome }
-  }
-  func updateProfile(
-    _ id: UUID,
-    _ revision: SSHProfileRevision,
-    _ draft: SSHProfileEditableDraft
-  ) throws -> SSHProfileMutationOutcome<SSHProfile> {
-    lock.withLock { updatedRevisions.append(revision); return updateOutcome }
-  }
-  func recoverProfile(
-    _ id: UUID,
-    _ token: SSHProfileRecoveryToken,
-    _ draft: SSHProfileEditableDraft
-  ) throws -> SSHProfileMutationOutcome<SSHProfile> {
-    lock.withLock { recoveredTokens.append(token); return recoverOutcome }
-  }
-  func duplicateProfile(
-    _ id: UUID,
-    _ revision: SSHProfileRevision
-  ) throws -> SSHProfileMutationOutcome<SSHProfile> {
-    lock.withLock { duplicatedRevisions.append(revision); return duplicateOutcome }
-  }
-  func deleteProfile(
-    _ id: UUID,
-    _ revision: SSHProfileRevision
-  ) throws -> SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement> {
-    lock.withLock { deletedValidRevisions.append(revision); return deleteOutcome }
-  }
-  func deleteInvalidProfile(
-    _ id: UUID,
-    _ token: SSHInvalidProfileDeletionToken
-  ) throws -> SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement> {
-    lock.withLock { deletedInvalidTokens.append(token); return deleteInvalidOutcome }
-  }
-  func setFavorite(
-    _ id: UUID,
-    _ revision: SSHProfileRevision,
-    _ isFavorite: Bool
-  ) throws -> SSHProfileMutationOutcome<SSHProfile> {
-    lock.withLock { favoriteRevisions.append(revision); return favoriteOutcome }
-  }
-  func refresh() -> SSHProfileActionEffectResult {
-    lock.withLock { refreshCount += 1; return refreshEffect }
-  }
-  func present(_ request: SSHProfileActionPresentationRequest) -> SSHProfileActionEffectResult {
-    lock.withLock { presentations.append(request); return presentationEffect }
-  }
-}
-
-private extension ActionDispatchResult {
-  var isSucceeded: Bool {
+extension ActionDispatchResult {
+  fileprivate var isSucceeded: Bool {
     guard case .succeeded = self else { return false }
     return true
   }
-  var requiresConfirmation: Bool {
+  fileprivate var requiresConfirmation: Bool {
     guard case .requiresConfirmation = self else { return false }
     return true
   }
-  var failureCode: String? {
+  fileprivate var failureCode: String? {
     guard case .failed(let failure) = self else { return nil }
     return failure.diagnostic.diagnosticCode
   }
-  var unavailableCode: String? {
+  fileprivate var unavailableCode: String? {
     guard case .unavailable(let unavailable) = self else { return nil }
     return unavailable.diagnosticCode
   }
-  var unavailableReason: String? {
+  fileprivate var unavailableReason: String? {
     guard case .unavailable(let unavailable) = self else { return nil }
     return unavailable.reason
   }
-  var failureMessage: String? {
+  fileprivate var failureMessage: String? {
     guard case .failed(let failure) = self else { return nil }
     return failure.message
   }
-  var failureActionID: ActionID? {
+  fileprivate var failureActionID: ActionID? {
     guard case .failed(let failure) = self else { return nil }
     return failure.diagnostic.actionID
   }

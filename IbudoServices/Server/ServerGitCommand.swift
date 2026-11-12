@@ -54,7 +54,7 @@ extension ServerGitService {
         chunk.offset = offset
         chunk.data = input.subdata(
           in: offset..<min(input.count, offset + GitRemoteLimits.chunkBytes))
-        let _: ServerServiceResult<Empty> = try await client.execute(
+        let _: ServerServiceResult<Empty> = try await execute(
           method: "git.command.input", payload: chunk, identity: identity)
       }
       try Task.checkCancellation()
@@ -63,14 +63,14 @@ extension ServerGitService {
       dispatched = true
       let status: Status<Result>
       do {
-        status = try await client.execute(
+        status = try await execute(
           method: "git.command.start",
           payload: Start(owner: owner, id: reference.id, lease: lease, request: request),
           identity: identity, returning: Status<Result>.self
         ).value
       } catch {
         // The server may have accepted the command. Query its receipt; never submit again.
-        status = try await client.execute(
+        status = try await execute(
           method: "git.command.status", payload: reference,
           identity: identity, returning: Status<Result>.self
         ).value
@@ -86,7 +86,7 @@ extension ServerGitService {
           throw ServerServiceError.invalidResponse
         }
         try Task.checkCancellation()
-        current = try await client.execute(
+        current = try await execute(
           method: "git.command.status", payload: reference,
           identity: identity, returning: Status<Result>.self
         ).value
@@ -98,15 +98,15 @@ extension ServerGitService {
         reference, identity: identity, stream: "stderr", count: current.stderrBytes)
       let data = try await pages(
         reference, identity: identity, stream: "data", count: current.dataBytes)
-      _ = try? await client.execute(
+      _ = try? await execute(
         method: "git.command.ack", payload: reference,
         identity: identity, returning: Empty.self)
       return CommandOutput(result: result, stdout: stdout, stderr: stderr, data: data)
     } catch {
       if dispatched {
-        let client = client
+        let service = self
         _ = await Task.detached {
-          try? await client.execute(
+          try? await service.execute(
             method: "git.command.cancel", payload: reference,
             identity: identity, returning: Empty.self)
         }.value
@@ -129,7 +129,7 @@ extension ServerGitService {
       var request = reference
       request.stream = stream
       request.page = offset / (512 * 1024)
-      let page = try await client.execute(
+      let page = try await execute(
         method: "git.command.page", payload: request,
         identity: identity, returning: Page.self
       ).value

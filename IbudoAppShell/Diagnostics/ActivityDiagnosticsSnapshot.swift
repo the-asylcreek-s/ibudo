@@ -39,10 +39,15 @@ public struct ActivityDiagnosticsRestore: Equatable, Sendable {
   public let terminalCount: Int
   public let sshTerminalCount: Int
   public enum Warning: String, Sendable {
-    case unknown, invalidJSON = "invalid_json", unsupportedVersion = "unsupported_version"
-    case missingBaseWorkspace = "missing_base_workspace", selectedWorkspaceMissing = "selected_workspace_missing"
-    case selectedTabMissing = "selected_tab_missing", missingRestorablePanes = "missing_restorable_panes"
-    case workspaceMissingTabs = "workspace_missing_tabs", legacyWorkspaceRecovered = "legacy_workspace_recovered"
+    case unknown
+    case invalidJSON = "invalid_json"
+    case unsupportedVersion = "unsupported_version"
+    case missingBaseWorkspace = "missing_base_workspace"
+    case selectedWorkspaceMissing = "selected_workspace_missing"
+    case selectedTabMissing = "selected_tab_missing"
+    case missingRestorablePanes = "missing_restorable_panes"
+    case workspaceMissingTabs = "workspace_missing_tabs"
+    case legacyWorkspaceRecovered = "legacy_workspace_recovered"
     case missingTerminalContext = "missing_terminal_context"
     case missingSSHTerminalContext = "missing_ssh_terminal_context"
     case invalidSSHTerminalContext = "invalid_ssh_terminal_context"
@@ -53,18 +58,24 @@ public struct ActivityDiagnosticsRestore: Equatable, Sendable {
     case invalidBrowserContext = "invalid_browser_context"
     case unsupportedBrowserURL = "unsupported_browser_url"
     case unsupportedPaneKind = "unsupported_pane_kind"
-    case missingLayout = "missing_layout", invalidLayout = "invalid_layout"
-    case layoutMissingPanes = "layout_missing_panes", layoutMissingTab = "layout_missing_tab"
-    case duplicateLayout = "duplicate_layout", layoutTabMismatch = "layout_tab_mismatch"
+    case missingLayout = "missing_layout"
+    case invalidLayout = "invalid_layout"
+    case layoutMissingPanes = "layout_missing_panes"
+    case layoutMissingTab = "layout_missing_tab"
+    case duplicateLayout = "duplicate_layout"
+    case layoutTabMismatch = "layout_tab_mismatch"
     case layoutVersionMismatch = "layout_version_mismatch"
   }
   public let warnings: [Warning]
   public let warningCount: Int
   public let sshPanesWithLiveIdentity: Int
   public let sshPanesWithRegistrations: Int
-  public init(mode: Mode, workspaceCount: Int, tabCount: Int, terminalCount: Int,
-              sshTerminalCount: Int, warningCount: Int, warnings: [Warning] = [], sshPanesWithLiveIdentity: Int,
-              sshPanesWithRegistrations: Int) {
+  public init(
+    mode: Mode, workspaceCount: Int, tabCount: Int, terminalCount: Int,
+    sshTerminalCount: Int, warningCount: Int, warnings: [Warning] = [],
+    sshPanesWithLiveIdentity: Int,
+    sshPanesWithRegistrations: Int
+  ) {
     self.mode = mode
     self.workspaceCount = workspaceCount
     self.tabCount = tabCount
@@ -82,20 +93,25 @@ public struct ActivityDiagnosticsSnapshot: Equatable, Sendable {
   public let context: ActionContextDiagnosticsReport
   public let database: DiagnosticsRead<DatabaseDiagnosticsReport>
   public let failures: DiagnosticsRead<[FailedActivityDiagnosticsReport]>
+  public let ownerRecording: DiagnosticsRead<OwnerActivityRecordingHealth>
   public let writer: RuntimeTraceWriterHealth?
   public let services: ActivityDiagnosticsServices
   public let remoteLifecycle: [RemoteToolDiagnosticHistory.Entry]
   public let restore: ActivityDiagnosticsRestore?
 
-  public init(capturedAt: Date, context: ActionContextDiagnosticsReport,
-              database: DiagnosticsRead<DatabaseDiagnosticsReport>,
-              failures: DiagnosticsRead<[FailedActivityDiagnosticsReport]>,
-              writer: RuntimeTraceWriterHealth?, services: ActivityDiagnosticsServices,
-              remoteLifecycle: [RemoteToolDiagnosticHistory.Entry], restore: ActivityDiagnosticsRestore?) {
+  public init(
+    capturedAt: Date, context: ActionContextDiagnosticsReport,
+    database: DiagnosticsRead<DatabaseDiagnosticsReport>,
+    failures: DiagnosticsRead<[FailedActivityDiagnosticsReport]>,
+    writer: RuntimeTraceWriterHealth?, services: ActivityDiagnosticsServices,
+    remoteLifecycle: [RemoteToolDiagnosticHistory.Entry], restore: ActivityDiagnosticsRestore?,
+    ownerRecording: DiagnosticsRead<OwnerActivityRecordingHealth> = .unknown
+  ) {
     self.capturedAt = capturedAt
     self.context = context
     self.database = database
     self.failures = failures
+    self.ownerRecording = ownerRecording
     self.writer = writer
     self.services = services
     self.remoteLifecycle = Array(remoteLifecycle.suffix(RemoteToolDiagnosticHistory.maximumCount))

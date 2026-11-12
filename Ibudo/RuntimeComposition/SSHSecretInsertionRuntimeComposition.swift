@@ -71,6 +71,8 @@ final class SSHSecretInsertionRuntimeComposition {
     let retrieve: SSHSecretInsertionCoordinator.Retrieval
     let scheduler: SSHSecretRetrievalScheduler
     let deliver: @MainActor (Data, PaneContentID, SSHProcessGeneration) -> SSHSecretDeliveryResult
+    let prepareDelivery:
+      @MainActor (PaneContentID, SSHProcessGeneration) async -> SSHSecretInsertionPreparedDelivery?
     let diagnostics: SSHSecretInsertionDiagnostics.Sink
     let awaitPostRetrievalReadiness: @MainActor () async -> Bool
 
@@ -96,6 +98,11 @@ final class SSHSecretInsertionRuntimeComposition {
       deliver:
         @escaping @MainActor (Data, PaneContentID, SSHProcessGeneration) ->
         SSHSecretDeliveryResult,
+      prepareDelivery:
+        (
+          @MainActor (PaneContentID, SSHProcessGeneration) async ->
+            SSHSecretInsertionPreparedDelivery?
+        )? = nil,
       diagnostics: @escaping SSHSecretInsertionDiagnostics.Sink = { _ in },
       awaitPostRetrievalReadiness: @escaping @MainActor () async -> Bool = { true }
     ) {
@@ -110,6 +117,11 @@ final class SSHSecretInsertionRuntimeComposition {
       self.retrieve = retrieve
       self.scheduler = scheduler
       self.deliver = deliver
+      self.prepareDelivery =
+        prepareDelivery ?? { paneID, generation in
+          SSHSecretInsertionPreparedDelivery(
+            deliver: { deliver($0, paneID, generation) }, cancel: {})
+        }
       self.diagnostics = diagnostics
       self.awaitPostRetrievalReadiness = awaitPostRetrievalReadiness
     }
@@ -194,18 +206,30 @@ final class SSHSecretInsertionRuntimeComposition {
     else {
       return SSHSecretInsertionResult(outcome: .unavailable)
     }
-    return await coordinator.insertResult(target: captured.target) { [weak self] target, bytes in
-      guard let self,
-        await self.dependencies.awaitPostRetrievalReadiness(),
-        self.resolve(
-          purpose,
-          window: self.dependencies.resolveWindow(),
-          requiresRealizedFocus: true,
-          allowingInFlight: target) == captured
-      else { return .unavailable }
-      return Self.mapDelivery(
-        self.dependencies.deliver(bytes, target.paneContentID, target.processGeneration))
-    }
+    var prepared: SSHSecretInsertionPreparedDelivery?
+    defer { prepared?.cancel() }
+    return await coordinator.insertResult(
+      target: captured.target,
+      authorizeBeforeRetrieval: { [weak self] in
+        guard let self else { return false }
+        prepared = await self.dependencies.prepareDelivery(
+          captured.target.paneContentID, captured.target.processGeneration)
+        return prepared != nil
+          && self.resolve(
+            purpose, window: self.dependencies.resolveWindow(), requiresRealizedFocus: true,
+            allowingInFlight: captured.target) == captured
+      },
+      deliver: { [weak self] target, bytes in
+        guard let self,
+          await self.dependencies.awaitPostRetrievalReadiness(),
+          self.resolve(
+            purpose,
+            window: self.dependencies.resolveWindow(),
+            requiresRealizedFocus: true,
+            allowingInFlight: target) == captured
+        else { return .unavailable }
+        return Self.mapDelivery(prepared?.deliver(bytes) ?? .unavailable)
+      })
   }
 
   func actionHandlers() -> SSHSecretInsertionActionHandlers {
@@ -340,13 +364,20 @@ extension SSHSecretInsertionRuntimeComposition {
             return nil
           }
           guard let context = pane.sshTerminalContext else { return .localTerminal }
+          if let resource = context.serverResource,
+            resource.owner != ManagedSSHServerBootstrap.localOwnerIdentity
+          {
+            return nil
+          }
           switch context.launchIdentity {
           case .profile(let profileID, _, _): return .profile(profileID)
           }
         },
         readProfile: { profileID in
           do {
-            guard let result = try inputs.ssh.readProfile(profileID) else { return .missing }
+            guard let result = try inputs.ssh.readLocalCredentialProfile(profileID) else {
+              return .missing
+            }
             guard case .valid = result else { return .invalid }
             return .valid
           } catch {
@@ -372,7 +403,12 @@ extension SSHSecretInsertionRuntimeComposition {
           return registry.isFocusRealized(paneID, in: window)
         },
         supportsDelivery: { paneID, generation in
-          registry.supportsSSHSecretDelivery(
+          if let resource = registry.managedSSHResource(for: paneID) {
+            return resource.owner == ManagedSSHServerBootstrap.localOwnerIdentity
+              && registry.managedSSHSecretResource(to: paneID, expectedGeneration: generation)
+                == resource
+          }
+          return registry.supportsSSHSecretDelivery(
             to: paneID,
             expectedGeneration: generation)
         },
@@ -382,6 +418,16 @@ extension SSHSecretInsertionRuntimeComposition {
             bytes,
             to: paneID,
             expectedGeneration: generation)
+        },
+        prepareDelivery: { paneID, generation in
+          if registry.managedSSHResource(for: paneID) != nil {
+            return await SSHSecretInsertionPreparedDelivery.managed(
+              registry: registry, paneID: paneID, generation: generation)
+          }
+          return SSHSecretInsertionPreparedDelivery(
+            deliver: { bytes in
+              registry.deliverSSHSecret(bytes, to: paneID, expectedGeneration: generation)
+            }, cancel: {})
         },
         diagnostics: inputs.ssh.secretInsertionDiagnostics,
         awaitPostRetrievalReadiness: { await awaitApplicationReadiness() }))

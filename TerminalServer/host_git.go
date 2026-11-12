@@ -38,6 +38,8 @@ type hostGitExecutor interface {
 }
 
 type hostGit struct {
+	recordOwnerEvent   func(hostActivityEvent)
+	activityScope      string
 	retainActiveLeases bool
 	leaseIdle          time.Duration
 	mu                 sync.Mutex

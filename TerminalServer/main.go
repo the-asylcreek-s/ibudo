@@ -20,6 +20,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/creack/pty"
 )
@@ -138,6 +139,7 @@ func (v *viewer) resync() ([]event, error) {
 }
 
 type terminal struct {
+	protectedInput  sshProtectedInputGate
 	managed         *managedTerminalReference
 	mu              sync.Mutex
 	id              string
@@ -261,7 +263,19 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 	if r.ScrollbackLimit != nil {
 		scrollbackLimit = *r.ScrollbackLimit
 	}
-	t.emu, err = newEmulatorWithScrollback(cols, rows, int(t.master.Fd()), scrollbackLimit)
+	if managed != nil {
+		err = prepareSSHProtectedPTY(t)
+	}
+	if err == nil {
+		var raw syscall.RawConn
+		raw, err = t.master.SyscallConn()
+		if err == nil {
+			controlErr := raw.Control(func(fd uintptr) { t.emu, err = newEmulatorWithScrollback(cols, rows, int(fd), scrollbackLimit) })
+			if controlErr != nil {
+				err = controlErr
+			}
+		}
+	}
 	if err == nil {
 		err = t.emu.configureTerminfo(t.cmd.Env)
 	}
@@ -278,6 +292,7 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 		return nil, err
 	}
 	created = true
+	s.recordTerminalOwnerEvent(id, "created", nil)
 	go s.read(t)
 	s.terminals[id] = t
 	return t, nil
@@ -315,6 +330,7 @@ func (s *server) read(t *terminal) {
 	t.release()
 	t.mu.Unlock()
 	s.mu.Lock()
+	s.recordTerminalOwnerEvent(t.id, "exited", &code)
 	s.recordExit(t.id, code)
 	s.sshTerminalExitedLocked(t, code)
 	s.mu.Unlock()
@@ -371,7 +387,12 @@ func winsize(r request, cols, rows int) *pty.Winsize {
 func (t *terminal) resize(r request, cols, rows int) {
 	cellWidth, cellHeight := cellSize(r)
 	t.emu.resize(cols, rows, cellWidth, cellHeight)
-	pty.Setsize(t.master, winsize(r, cols, rows))
+	if raw, err := t.master.SyscallConn(); err == nil {
+		size := winsize(r, cols, rows)
+		raw.Control(func(fd uintptr) {
+			syscall.Syscall(syscall.SYS_IOCTL, fd, syscall.TIOCSWINSZ, uintptr(unsafe.Pointer(size)))
+		})
+	}
 }
 func (s *server) handle(conn net.Conn) {
 	s.mu.Lock()
@@ -546,7 +567,7 @@ func (s *server) handle(conn net.Conn) {
 		if r.Op == "input" {
 			var err error
 			if t.master != nil {
-				_, err = t.master.Write(r.Data)
+				err = s.writeSSHOrdinaryInput(t, r.Data)
 			}
 			if err != nil {
 				v.send(event{Type: "error", Message: err.Error()})
@@ -697,10 +718,19 @@ func main() {
 		log.Fatal(err)
 	}
 	os.Chmod(*socket, 0600)
+	protectedListener, err := s.listenSSHProtected(*socket + ".protected")
+	if err != nil {
+		log.Printf("protected input unavailable: %v", err)
+	} else {
+		defer protectedListener.Close()
+	}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
 		<-sig
+		if protectedListener != nil {
+			protectedListener.Close()
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		// A server stop loses shells; it is not a pane's ordinary process exit.

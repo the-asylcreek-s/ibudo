@@ -10,6 +10,7 @@ import IbudoTerminalRuntime
 /// helper receives a verified binding after startup, without blocking AppKit.
 @MainActor
 enum ManagedSSHServerBootstrap {
+  private(set) static var localOwnerIdentity: ServerIdentity?
   private static var binding: Task<ServerSSHService, Error>?
 
   private static var configuration:
@@ -43,6 +44,7 @@ enum ManagedSSHServerBootstrap {
         let published = try await Task.detached { try readiness.publish() }.value
         let _: ServerServiceResult<BindingReply> = try await service.client.execute(
           method: "storage.bind", payload: published, identity: identity)
+        localOwnerIdentity = identity
         return service
       } catch {
         // Retrying this bootstrap is safe; profile and connection mutations

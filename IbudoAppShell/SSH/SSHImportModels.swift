@@ -4,6 +4,7 @@ import Observation
 
 public enum SSHImportConfirmationFailureCode: String, Equatable, Sendable {
   case confirmationFailed = "confirmation_failed"
+  case unconfirmed = "operation_unconfirmed"
 }
 
 public enum SSHImportConfirmationResult: Equatable, Sendable {
@@ -120,8 +121,13 @@ public final class SSHImportPreviewState {
   public var selectedCount: Int { selectedProfiles.count }
 
   public var confirmationFailureMessage: String? {
-    guard case .failure = confirmationResult else { return nil }
-    return "SSH profiles could not be imported."
+    guard case .failure(let code) = confirmationResult else { return nil }
+    switch code {
+    case .confirmationFailed: return "SSH profiles could not be imported."
+    case .unconfirmed:
+      return
+        "The import is unconfirmed. Keep the same selection and retry to check its original result."
+    }
   }
 
   public var rootFailureMessage: String? {
@@ -144,6 +150,15 @@ public final class SSHImportPreviewState {
     warnedProfileIDs = []
     acknowledgedExecutableRiskProfileIDs = []
     confirmationResult = nil
+  }
+
+  public func presentUnconfirmed(_ preview: SSHImportPreview, selection: SSHImportSelection) {
+    guard !isConfirming else { return }
+    present(preview)
+    acceptedProfileIDs = selection.acceptedProfileIDs
+    warnedProfileIDs = selection.warnedProfileIDs
+    acknowledgedExecutableRiskProfileIDs = selection.acknowledgedExecutableRiskProfileIDs
+    confirmationResult = .failure(.unconfirmed)
   }
 
   public func setAcceptedSelected(_ profileID: UUID, selected: Bool) {

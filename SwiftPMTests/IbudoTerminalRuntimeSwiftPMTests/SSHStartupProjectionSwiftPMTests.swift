@@ -7,6 +7,32 @@ import Testing
 @MainActor
 @Suite("SSHStartupProjectionSwiftPMTests")
 struct SSHStartupProjectionSwiftPMTests {
+  @Test func unavailableManagedOwnerClearsReadyProgressWithoutInventingProcessExit() throws {
+    let adapter = CWDRecordingTerminalAdapter()
+    adapter.evidenceDuringPrepare = .execSucceeded
+    var traces: [TerminalRuntimeTraceEvent] = []
+    let registry = TerminalRuntimeRegistry(
+      adapter: adapter, sshRemoteCapabilityRuntime: CWDRecordingCapabilityRuntime(),
+      traceRecorder: { traces.append($0) })
+    let request = try request()
+    _ = registry.prepareSSHTerminal(request)
+    registry.applySSHStartupEvent(.helperReady, for: request.paneContentID)
+    registry.applySSHStartupEvent(.directoryTrackingAccepted, for: request.paneContentID)
+    #expect(registry.sshStartupProgress(for: request.paneContentID)?.phase == .ready)
+
+    registry.clearManagedSSHProjection(for: request.paneContentID)
+    #expect(
+      registry.sshStartupProgress(for: request.paneContentID)?.phase
+        == .stopped(.remoteServicesUnavailable(nil)))
+    #expect(registry.sshProcessSnapshot(for: request.paneContentID)?.state == .running)
+    #expect(
+      traces.last { $0.name == "terminal.ssh.startup_transition" }?
+        .metadataAttributes["ssh_startup_reason"] == "remote_services_unavailable")
+    let traceCount = traces.count
+    registry.clearManagedSSHProjection(for: request.paneContentID)
+    #expect(traces.count == traceCount)
+  }
+
   @Test func helperReadySchedulesDeadlineAndOnlyAuthenticatedCWDCanRecover() throws {
     let adapter = CWDRecordingTerminalAdapter()
     adapter.evidenceDuringPrepare = .execSucceeded
@@ -156,7 +182,8 @@ struct SSHStartupProjectionSwiftPMTests {
       SSHRemoteCapabilityDiagnosticEvent(
         operation: .bootstrapHelper, role: .bootstrap, state: .bootstrapping, result: .succeeded),
       for: request.paneContentID)
-    #expect(registry.sshStartupProgress(for: request.paneContentID)?.completedStages.isEmpty == true)
+    #expect(
+      registry.sshStartupProgress(for: request.paneContentID)?.completedStages.isEmpty == true)
     registry.updateSSHStartupDiagnostic(
       SSHRemoteCapabilityDiagnosticEvent(
         operation: .installShellIntegration, role: nil, state: .bootstrapping, result: .reused),
@@ -170,7 +197,8 @@ struct SSHStartupProjectionSwiftPMTests {
     ] {
       registry.updateSSHStartupDiagnostic(
         SSHRemoteCapabilityDiagnosticEvent(
-          operation: .installToolIntegrations, role: .bootstrap, state: .bootstrapping, result: result),
+          operation: .installToolIntegrations, role: .bootstrap, state: .bootstrapping,
+          result: result),
         for: request.paneContentID)
       let progress = try #require(registry.sshStartupProgress(for: request.paneContentID))
       #expect(progress.toolIntegrationStatus == status)

@@ -25,3 +25,7 @@ Stable event ID per accepted owner operation, update start/completion under same
 ## Verification
 
 Swift-created database fixtures prove legacy preservation, attribution/reclassification/cap, filters/order/retention, malformed metadata, unavailable storage. Cross-process insert/update/prune refresh works without GRDB dependence or cached handles. Zero/two viewers, lost replies, receipt retries/server restart produce one event and correct final update. Swift pagination/reconnect/stale generation/reveal/cancellation/retained paths. Adapt ActivityHistorySwiftPMTests, ActivityEventStoreSwiftPMTests, diagnostics panel/owner and CommandRoutingLaunchBootstrapTests+Activity. Native Debug quit/server completion/reopen verifies headless history. Formatting, file_length and appropriate project generation required.
+
+## Observability audit acceptance
+
+The user explicitly requires traces and Activity for prior and ongoing server work. `docs/reports/2026-11-12-server-observability-audit.md` records current source coverage and gaps. History transport alone does not satisfy this task. Implement the owner hooks above, bounded headless structured traces and typed service-failure traces; preserve separate client facts and privacy allowlists. Reconcile started prior-epoch operations honestly without replay. Verify zero/two viewers, GUI-closed completion, duplicate receipt traffic, cross-process history refresh and redaction. Temporary upload/PR diagnostic probes must be removed before completion.

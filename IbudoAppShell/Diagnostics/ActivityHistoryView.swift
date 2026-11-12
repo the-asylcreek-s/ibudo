@@ -27,18 +27,22 @@ struct ActivityHistoryView: View {
         ProgressView("Reading activity…").controlSize(.small)
       }
       if controller.events.isEmpty && !controller.isReadingEvents && controller.eventsError == nil {
-        ContentUnavailableView("No activity yet", systemImage: "clock",
+        ContentUnavailableView(
+          "No activity yet", systemImage: "clock",
           description: Text("App activity will appear here as it happens."))
       } else {
         ScrollViewReader { proxy in
           ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
               ForEach(controller.events) { event in
-                ActivityHistoryRow(event: event, expanded: Binding(
-                  get: { controller.expandedEventIDs.contains(event.id) },
-                  set: { controller.setEventExpanded($0, id: event.id) }
-                ), copyRemotePath: { controller.copyRetainedRemotePath(eventID: event.id) })
-                  .id(event.id)
+                ActivityHistoryRow(
+                  event: event,
+                  expanded: Binding(
+                    get: { controller.expandedEventIDs.contains(event.id) },
+                    set: { controller.setEventExpanded($0, id: event.id) }
+                  ), copyRemotePath: { controller.copyRetainedRemotePath(eventID: event.id) }
+                )
+                .id(event.id)
                 Divider()
               }
               if controller.hasOlderEvents {
@@ -76,15 +80,21 @@ private struct ActivityHistoryRow: View {
       VStack(alignment: .leading, spacing: 7) {
         if let message = event.message, !message.isEmpty { Text(message) }
         if let path = event.retainedRemotePath {
-          detail(event.eventType == "ssh.file_upload" ? "Copied file path" : "Uploaded image path", path)
-          Button(event.retainedPathIsDirectory ? "Copy remote directory"
-            : event.retainedPathIsLocal ? "Copy local path" : "Copy remote paths", systemImage: "doc.on.doc", action: copyRemotePath)
-            .accessibilityIdentifier("activity.copy-remote-path.\(event.id)")
+          detail(
+            event.eventType == "ssh.file_upload" ? "Copied file path" : "Uploaded image path", path)
+          Button(
+            event.retainedPathIsDirectory
+              ? "Copy remote directory"
+              : event.retainedPathIsLocal ? "Copy local path" : "Copy remote paths",
+            systemImage: "doc.on.doc", action: copyRemotePath
+          )
+          .accessibilityIdentifier("activity.copy-remote-path.\(event.id)")
         }
         if let recovery = event.recovery { detail("Recovery", recoveryText(recovery)) }
         if let code = event.diagnosticCode { detail("Diagnostic code", code) }
         if let duration = event.durationMS { detail("Duration", "\(duration) ms") }
         detail("Time", event.occurredAt.formatted(date: .complete, time: .complete))
+        detail("Source", event.producerLabel)
         if !event.eventType.isEmpty { detail("Event", event.eventType) }
         if let action = event.action { detail("Action", action) }
       }

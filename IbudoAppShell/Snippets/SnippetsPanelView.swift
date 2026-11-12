@@ -39,6 +39,7 @@ struct SnippetsPanelView: View {
         SnippetsPanelFailure(message: failureMessage)
       }
     }
+    .disabled(state.isDispatching)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 }

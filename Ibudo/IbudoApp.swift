@@ -37,6 +37,7 @@ struct IbudoApp: App {
   init() {
     let diagnosticsRuntime = AppDiagnosticsBootstrap.runtime()
     let runtimeTraceRecorder = diagnosticsRuntime.traceRecorder
+    ServerServiceTraceComposition.bind(to: runtimeTraceRecorder)
     let lifecycleRecorder = DiagnosticLifecycleRecorder(traceRecorder: runtimeTraceRecorder)
     self.lifecycleRecorder = lifecycleRecorder
     let integrationFailures = LocalToolIntegrationApplicationInstaller.install(
@@ -83,7 +84,13 @@ struct IbudoApp: App {
     ManagedSSHServerBootstrap.start(storage: storage, recorder: lifecycleRecorder)
     do {
       let activityStore = ActivityEventStore(database: storage.database)
-      let sshProfileStore = SSHProfileStore(database: storage.database)
+      let sshService = ServerSSHService(
+        client: ServerServiceClient(
+          transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)))
+      let snippetsService = ServerSnippetsService(
+        client: ServerServiceClient(
+          transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)))
+      let sshProfileBackend = ServerSSHProfileActionBackend(service: sshService)
       let sshCredentialStore = SSHCredentialStore(database: storage.database)
       let sshCredentialKeychainStore = SSHCredentialKeychainStore()
       #if DEBUG
@@ -105,7 +112,7 @@ struct IbudoApp: App {
         let sshCredentialRetrieve = liveSSHCredentialRetrieve
       #endif
       let sshProfileSearchRuntime = SSHProfileRuntimeStore(
-        loadProfiles: sshProfileStore.listProfiles)
+        loadProfiles: { try await sshService.profiles().value })
       let sshProfileRuntimeViewObservation = SSHProfileRuntimeViewObservation(
         store: sshProfileSearchRuntime,
         invalidationState: sshProfilesInvalidationState
@@ -127,8 +134,7 @@ struct IbudoApp: App {
       let sshImportCoordinator = SSHImportCoordinator(
         state: sshImportPreviewState,
         chooseConfig: RuntimeLaunchBootstrap.defaultSSHImportConfigChooser,
-        loadPreview: OpenSSHConfigImporter().preview(rootURL:),
-        confirmProfiles: RuntimeLaunchBootstrap.makeSSHImportConfirmation(store: sshProfileStore),
+        serverSession: ServerSSHImportSession(service: sshService),
         recordDiagnostic: { diagnostic in
           RuntimeLaunchBootstrap.recordSSHImportDiagnostic(
             diagnostic, runtimeTraceRecorder: runtimeTraceRecorder,
@@ -194,24 +200,20 @@ struct IbudoApp: App {
           return sshImportCoordinator.beginImport()
         },
         sshProfileSearchRuntime: sshProfileSearchRuntime,
+        sshService: sshService,
+        sshProfileBackend: sshProfileBackend,
         sshProfileActionPresentation: { request in
           Task { @MainActor in
             _ = sshProfileActionPresentationState.present(request)
           }
           return .succeeded
         },
-        sshCoordinateProfileDeletion: { target in
-          switch target {
-          case .valid(let profileID, let revision):
-            return await sshCredentialRuntime.deleteProfile(
-              profileID: profileID,
-              expectedRevision: revision)
-          case .invalid(let profileID, let token):
-            return await sshCredentialRuntime.deleteInvalidProfile(
-              profileID: profileID,
-              token: token)
-          }
-        },
+        sshCoordinateProfileDeletion: ServerSSHProfileDeletionComposition(
+          backend: sshProfileBackend,
+          credentials: sshCredentialStore,
+          credentialRuntime: sshCredentialRuntime,
+          refreshProfiles: { sshProfileSearchRuntime.refresh() }
+        ).delete,
         sshCoordinateCredentialDeletion: { profileID, revision, purpose in
           await sshCredentialRuntime.deletePurpose(
             profileID: profileID,
@@ -254,7 +256,8 @@ struct IbudoApp: App {
             .updatePaneContent(paneContent)
         },
         // Closed server terminals outlive the saved layout, so their IDs cannot be reused.
-        paneContentIDGenerator: .uuid()
+        paneContentIDGenerator: .uuid(),
+        snippetsService: snippetsService
       )
       initializedRuntime.installActivityDiagnostics(
         storage: storage, writer: diagnosticsRuntime.writer, restorePlan: restorePlan)
@@ -339,28 +342,10 @@ struct IbudoApp: App {
         workspaceSwitcherModelProvider: {
           initializedRuntime.workspaceStore.workspaceSwitcherModel()
         },
-        dispatchAction: { request, confirmation in
-          let context = initializedRuntime.currentActionContext(focusedWindowID: "main-window")
-          let result = initializedRuntime.commandRoutingRuntime
-            .dispatchSuppressingActionMediatedObservations(request) {
-              RuntimeLaunchBootstrap.dispatchWithTrace(
-                request,
-                context: context,
-                runtime: initializedRuntime.commandRoutingRuntime,
-                source: "pane_surface",
-                confirmation: confirmation,
-                tracing: appActionTraceContext(
-                  runtime: initializedRuntime, recorder: lifecycleRecorder)
-              )
-            }
-          observeRuntimePostDispatch(
-            runtime: initializedRuntime,
-            request: request,
-            result: result
-          )
-          workspaceTabActionContextProjection?.refresh()
-          return result
-        }
+        dispatchAction: makePaneSurfaceActionDispatcher(
+          runtime: initializedRuntime,
+          tracing: appActionTraceContext(runtime: initializedRuntime, recorder: lifecycleRecorder),
+          refresh: { workspaceTabActionContextProjection?.refresh() })
       )
       workspaceTabActionContextProjection?.composerCommentSourceIsAvailable = { comment, tabID in
         initializedRuntime.composerCommentSourceIsAvailable(comment, tabID: tabID)
@@ -461,6 +446,14 @@ struct IbudoApp: App {
             )
           }
 
+          if let result = dispatchCloseActionIfAsync(
+            request, context: currentActionContext(), confirmation: confirmation, runtime: runtime,
+            source: "workspace_switcher",
+            tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
+            refresh: { workspaceTabActionContextProjection?.refresh() }
+          ) {
+            return result
+          }
           let result = runtime.commandRoutingRuntime
             .dispatchSuppressingActionMediatedObservations(request) {
               workspaceTabActionContextProjection?.dispatchWorkspaceAction(
@@ -501,6 +494,13 @@ struct IbudoApp: App {
             )
           }
           let context = currentActionContext()
+          if let result = dispatchCloseActionIfAsync(
+            request, context: context, runtime: runtime, source: "workspace_tab",
+            tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
+            refresh: { workspaceTabActionContextProjection?.refresh() }
+          ) {
+            return result
+          }
           if let result = dispatchGitPanelActionIfAsync(
             request,
             context: context,
@@ -621,31 +621,10 @@ struct IbudoApp: App {
           isVisible: sidebarState.isVisible
         )
       }
-      let dispatchSnippetAction:
-        @MainActor @Sendable (
-          ActionRequest,
-          ActionContextSnapshot,
-          ActionDispatchConfirmation
-        ) -> ActionDispatchResult = { request, context, confirmation in
-          guard let runtime else {
-            return .unavailable(
-              ActionUnavailable(
-                reason: "Snippet runtime is not available.",
-                diagnosticCode: "missing_snippet_runtime"
-              )
-            )
-          }
-          let result = RuntimeLaunchBootstrap.dispatchWithTrace(
-            request,
-            context: context,
-            runtime: runtime.commandRoutingRuntime,
-            source: "snippets_panel",
-            confirmation: confirmation,
-            tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
-          )
-          observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
-          return result
-        }
+      let dispatchAsyncSnippetAction = makeAsyncSnippetPanelDispatcher(
+        runtime: runtime, recorder: lifecycleRecorder)
+      let dispatchSnippetAction = makeSnippetPanelDispatcher(
+        runtime: runtime, recorder: lifecycleRecorder)
       let dispatchSSHAction:
         @MainActor @Sendable (
           ActionRequest,
@@ -920,6 +899,7 @@ struct IbudoApp: App {
           dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
           dispatchGitBranchAction: dispatchGitBranchAction,
           dispatchGitRemoteSyncAction: dispatchGitRemoteSyncAction,
+          dispatchAsyncSnippetAction: dispatchAsyncSnippetAction,
           dispatchSnippetAction: dispatchSnippetAction,
           dispatchSSHAction: dispatchSSHAction,
           dispatchAsyncSSHAction: dispatchAsyncSSHAction,

@@ -55,6 +55,17 @@ extension TerminalRuntimeRegistry {
 
   public func performRemoteToolAction(_ action: RemoteToolActionRequest) async throws {
     let paneID = PaneContentID(action.address.paneContentID)
+    if managedSSHResource(for: paneID) != nil {
+      let started = ContinuousClock.now
+      do {
+        try await performManagedSSHRemoteToolAction(action)
+        recordManagedRemoteToolAction(action, started: started, error: nil)
+      } catch {
+        recordManagedRemoteToolAction(action, started: started, error: error)
+        throw error
+      }
+      return
+    }
     guard let snapshot = remoteToolSnapshots[paneID], snapshot.isFresh(at: Date()),
       snapshot.address == action.address.session,
       let runtime = sshRemoteCapabilityRuntime as? any SSHRemoteToolRuntimeManaging

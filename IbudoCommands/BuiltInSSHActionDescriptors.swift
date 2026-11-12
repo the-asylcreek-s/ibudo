@@ -92,7 +92,7 @@ extension BuiltInActions {
         sideEffects: [.mutatesExternalState],
         recordsActivity: true,
         availability: actions.profileActions.availability,
-        handler: actions.profileActions.createProfile
+        asyncHandler: actions.profileActions.createProfile
       ),
       descriptor(
         id: "ssh.edit_profile",
@@ -102,7 +102,7 @@ extension BuiltInActions {
         payloadSchema: sshProfileIDPayloadSchema,
         recordsActivity: true,
         availability: actions.profileActions.availability,
-        handler: actions.profileActions.editProfile
+        asyncHandler: actions.profileActions.editProfile
       ),
       descriptor(
         id: "ssh.update_profile",
@@ -113,7 +113,7 @@ extension BuiltInActions {
         sideEffects: [.mutatesExternalState],
         recordsActivity: true,
         availability: actions.profileActions.availability,
-        handler: actions.profileActions.updateProfile
+        asyncHandler: actions.profileActions.updateProfile
       ),
       descriptor(
         id: "ssh.recover_profile",
@@ -124,7 +124,7 @@ extension BuiltInActions {
         sideEffects: [.mutatesExternalState],
         recordsActivity: true,
         availability: actions.profileActions.availability,
-        handler: actions.profileActions.recoverProfile
+        asyncHandler: actions.profileActions.recoverProfile
       ),
       descriptor(
         id: "ssh.duplicate_profile",
@@ -135,7 +135,7 @@ extension BuiltInActions {
         sideEffects: [.mutatesExternalState],
         recordsActivity: true,
         availability: actions.profileActions.availability,
-        handler: actions.profileActions.duplicateProfile
+        asyncHandler: actions.profileActions.duplicateProfile
       ),
       descriptor(
         id: "ssh.delete_profile",
@@ -146,8 +146,7 @@ extension BuiltInActions {
         sideEffects: [.mutatesExternalState],
         recordsActivity: true,
         availability: actions.profileActions.availability,
-        asyncHandler: actions.profileActions.deleteProfileAsync,
-        handler: actions.profileActions.deleteProfile
+        asyncHandler: actions.profileActions.deleteProfile
       ),
       descriptor(
         id: "ssh.delete_profile_credential",
@@ -158,8 +157,7 @@ extension BuiltInActions {
         sideEffects: [.mutatesExternalState],
         recordsActivity: true,
         availability: actions.profileActions.availability,
-        asyncHandler: actions.profileActions.deleteCredentialAsync,
-        handler: actions.profileActions.deleteCredential
+        asyncHandler: actions.profileActions.deleteCredential
       ),
       descriptor(
         id: SSHSecretInsertionActionID.loginPassword,
@@ -197,7 +195,7 @@ extension BuiltInActions {
         sideEffects: [.mutatesExternalState],
         recordsActivity: true,
         availability: actions.profileActions.availability,
-        handler: actions.profileActions.setProfileFavorite
+        asyncHandler: actions.profileActions.setProfileFavorite
       ),
       descriptor(
         id: "ssh.import_openssh_config",

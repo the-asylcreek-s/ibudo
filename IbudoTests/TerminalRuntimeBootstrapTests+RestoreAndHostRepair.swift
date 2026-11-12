@@ -389,6 +389,53 @@ extension TerminalRuntimeBootstrapTests {
     XCTAssertNil(firstHostedView.superview)
   }
 
+  func testTerminalHostReplacesPlaceholderAfterAsynchronousPreparation() {
+    for repairThroughCoordinator in [false, true] {
+      let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+      let registry = TerminalRuntimeRegistry(adapter: adapter)
+      let repairCoordinator = TerminalHostRepairCoordinator()
+      let paneID = PaneContentID("pane-delayed")
+      let otherPaneID = PaneContentID("pane-focused")
+      _ = registry.prepareLocalTerminal(Self.launchRequest(paneContentID: otherPaneID))
+      let delayed = TerminalHostContainerView(
+        registry: registry, repairCoordinator: repairCoordinator,
+        paneContentID: paneID, isFocused: false)
+      delayed.setFrameSize(NSSize(width: 640, height: 480))
+      let placeholder = delayed.subviews.first
+      let focused = TerminalHostContainerView(
+        registry: registry, paneContentID: otherPaneID, isFocused: true)
+      let window = NSWindow(
+        contentRect: NSRect(x: -10_000, y: -10_000, width: 800, height: 600),
+        styleMask: [.borderless], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      defer { window.close() }
+      let root = NSView()
+      window.contentView = root
+      root.addSubview(delayed)
+      root.addSubview(focused)
+      let focusBeforePreparation = adapter.focusedPaneContentIDs
+
+      _ = registry.prepareLocalTerminal(Self.launchRequest(paneContentID: paneID))
+      let prepared = adapter.hostView(for: paneID)
+      XCTAssertNotIdentical(delayed.subviews.first, prepared)
+
+      if repairThroughCoordinator {
+        repairCoordinator.repairHost(for: paneID)
+      } else {
+        delayed.update(paneContentID: paneID, isFocused: false)
+      }
+
+      XCTAssertIdentical(delayed.subviews.first, prepared)
+      XCTAssertNil(placeholder?.superview)
+      XCTAssertEqual(adapter.renderingVisibility[paneID], true)
+      XCTAssertEqual(
+        adapter.resizeRequests.filter { $0.paneContentID == paneID }.last?.size,
+        CGSize(width: 640, height: 480))
+      XCTAssertEqual(adapter.focusedPaneContentIDs, focusBeforePreparation)
+      XCTAssertEqual(registry.focusedPaneID, otherPaneID)
+    }
+  }
+
   func testTerminalRenderingVisibilityFollowsTabSelectionAndWindowAttachment() {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let registry = TerminalRuntimeRegistry(adapter: adapter)

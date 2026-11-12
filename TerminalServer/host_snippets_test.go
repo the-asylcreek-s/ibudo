@@ -1,0 +1,275 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+	"time"
+)
+
+func snippetFixture(t *testing.T) *hostServices {
+	t.Helper()
+	storage, _ := storageFixture(t)
+	if err := storage.withDatabase(context.Background(), func(db *sql.DB) error {
+		_, err := db.Exec("CREATE TABLE snippets(id TEXT PRIMARY KEY,title TEXT NOT NULL,body TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL)")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return &hostServices{storage: storage, snippets: newSnippetExchanges(), changed: make(chan struct{})}
+}
+func snippetRun(t *testing.T, h *hostServices, method string, request snippetRequest) (snippetReply, uint64, string) {
+	t.Helper()
+	input, _ := json.Marshal(request)
+	var output bytes.Buffer
+	revision, code := h.writeSnippetOperation(context.Background(), method, bytes.NewReader(input), &output)
+	var reply snippetReply
+	if code == "" {
+		if err := json.Unmarshal(output.Bytes(), &reply); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return reply, revision, code
+}
+func TestSnippetsIdentityValidationAndExactBody(t *testing.T) {
+	h := snippetFixture(t)
+	body := " \r\nline one\r\nline two\x00\n "
+	request := snippetRequest{ID: "arbitrary / id\x00", Title: "\u0085\u2007same title\u3000\r\n", Body: body}
+	reply, revision, code := snippetRun(t, h, "create", request)
+	if code != "" || revision != 1 || reply.Snippet.Title != "same title" || reply.Snippet.Body != body || reply.Snippet.ID != request.ID {
+		t.Fatalf("%+v %d %s", reply, revision, code)
+	}
+	if _, _, code = snippetRun(t, h, "create", request); code != "duplicate_id" {
+		t.Fatal(code)
+	}
+	if h.currentRevision() != 1 {
+		t.Fatal("duplicate invalidated")
+	}
+	request.ID = "second"
+	if _, revision, code = snippetRun(t, h, "create", request); code != "" || revision != 2 {
+		t.Fatal(revision, code)
+	}
+	for _, draft := range []snippetRequest{{ID: "blank", Title: "\u0085\u2028", Body: "body"}, {ID: "blank", Title: "title", Body: "\u2007\r\n"}} {
+		if _, _, code := snippetRun(t, h, "create", draft); code != "invalid_snippet" {
+			t.Fatal(code)
+		}
+	}
+	if h.currentRevision() != 2 {
+		t.Fatal("validation invalidated")
+	}
+	for _, method := range []string{"read", "update", "delete"} {
+		reply, revision, code := snippetRun(t, h, method, snippetRequest{ID: "missing", Title: "valid", Body: "valid"})
+		if code != "" || revision != 2 || reply.Snippet != nil || reply.Deleted {
+			t.Fatal(method, reply, revision, code)
+		}
+	}
+	reply, revision, code = snippetRun(t, h, "delete", request)
+	if code != "" || revision != 3 || !reply.Deleted {
+		t.Fatal(reply, revision, code)
+	}
+}
+func TestSnippetsDatesOrderingAndLastWriterWins(t *testing.T) {
+	h := snippetFixture(t)
+	err := h.storage.withDatabase(context.Background(), func(db *sql.DB) error {
+		for _, row := range [][3]string{{"c", "Alpha", "2026-11-12T01:00:00Z"}, {"b", "alpha", "2026-11-12T01:00:00.000Z"}, {"a", "Zulu", "2026-11-12T01:00:00.001Z"}} {
+			if _, err := db.Exec("INSERT INTO snippets VALUES(?,?,?,'2020-01-01T00:00:00Z',?)", row[0], row[1], "body", row[2]); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	revision, code := h.writeSnippetOperation(context.Background(), "list", strings.NewReader("{}"), &output)
+	if code != "" || revision != 0 {
+		t.Fatal(revision, code)
+	}
+	decoder := json.NewDecoder(&output)
+	for _, id := range []string{"a", "b", "c"} {
+		var s hostSnippet
+		if err := decoder.Decode(&s); err != nil || s.ID != id {
+			t.Fatal(s, err)
+		}
+	}
+	first, firstRevision, code := snippetRun(t, h, "update", snippetRequest{ID: "a", Title: "first", Body: "one"})
+	if code != "" || firstRevision != 1 || first.Snippet.CreatedAt != "2020-01-01T00:00:00Z" {
+		t.Fatal(first, firstRevision, code)
+	}
+	if len(first.Snippet.UpdatedAt) != len("2026-11-12T01:00:00.000Z") {
+		t.Fatal(first.Snippet.UpdatedAt)
+	}
+	second, secondRevision, code := snippetRun(t, h, "update", snippetRequest{ID: "a", Title: "second", Body: "two"})
+	if code != "" || secondRevision != 2 || second.Snippet.Body != "two" {
+		t.Fatal(second, secondRevision, code)
+	}
+	read, readRevision, code := snippetRun(t, h, "read", snippetRequest{ID: "a"})
+	if code != "" || readRevision != secondRevision || read.Snippet.Body != "two" {
+		t.Fatal(read, readRevision, code)
+	}
+	if firstRevision >= secondRevision {
+		t.Fatal("first snapshot hides later change")
+	}
+}
+
+type snippetFailWriter struct{}
+
+func (snippetFailWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+func TestSnippetsRollbackBeforeInvalidation(t *testing.T) {
+	h := snippetFixture(t)
+	revision, code := h.writeSnippetOperation(context.Background(), "create", strings.NewReader(`{"id":"rollback","title":"title","body":"body"}`), snippetFailWriter{})
+	if code == "" || revision != 0 {
+		t.Fatal(revision, code)
+	}
+	reply, revision, code := snippetRun(t, h, "read", snippetRequest{ID: "rollback"})
+	if code != "" || revision != 0 || reply.Snippet != nil {
+		t.Fatal(reply, revision, code)
+	}
+	// A trigger rejects the write before the result is spooled or revision advances.
+	if err := h.storage.withDatabase(context.Background(), func(db *sql.DB) error {
+		_, err := db.Exec("CREATE TRIGGER reject_insert BEFORE INSERT ON snippets BEGIN SELECT RAISE(ABORT,'fixture'); END")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, revision, code = snippetRun(t, h, "create", snippetRequest{ID: "reject", Title: "title", Body: "body"}); code == "" || revision != 0 {
+		t.Fatal(revision, code)
+	}
+}
+func snippetExchangeCall(t *testing.T, h *hostServices, method string, request snippetExchangeRequest) any {
+	t.Helper()
+	payload, _ := json.Marshal(request)
+	value, code := h.executeSnippetExchange("snippets.exchange."+method, payload)
+	if code != "" {
+		t.Fatal(method, code)
+	}
+	return value
+}
+func TestSnippetsLargeExchangeAndNoReplay(t *testing.T) {
+	h := snippetFixture(t)
+	// Above both normal envelopes and the SSH exchange's 16MiB request cap.
+	body := strings.Repeat("long body\r\n\x00", 1500000)
+	input, _ := json.Marshal(snippetRequest{ID: "large", Title: "Large", Body: body})
+	digest := sha256.Sum256(input)
+	receipt := snippetExchangeCall(t, h, "begin", snippetExchangeRequest{Method: "create", Size: int64(len(input)), Digest: hex.EncodeToString(digest[:])}).(snippetReceipt)
+	id := receipt.ID
+	t.Cleanup(func() { h.snippets.mu.Lock(); defer h.snippets.mu.Unlock(); h.snippets.remove(id) })
+	for offset := 0; offset < len(input); offset += snippetChunkSize {
+		snippetExchangeCall(t, h, "append", snippetExchangeRequest{ID: id, Offset: int64(offset), Data: input[offset:min(offset+snippetChunkSize, len(input))]})
+	}
+	snippetExchangeCall(t, h, "submit", snippetExchangeRequest{ID: id})
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		receipt = snippetExchangeCall(t, h, "status", snippetExchangeRequest{ID: id}).(snippetReceipt)
+		if receipt.State == "completed" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timeout")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if receipt.Error != "" || receipt.Revision != 1 {
+		t.Fatal(receipt)
+	}
+	var output bytes.Buffer
+	for offset := int64(0); offset < receipt.Size; {
+		value := snippetExchangeCall(t, h, "page", snippetExchangeRequest{ID: id, Offset: offset})
+		encoded, _ := json.Marshal(value)
+		if len(encoded) > 64*1024 {
+			t.Fatal("page exceeds bounded envelope")
+		}
+		var page struct{ Data []byte }
+		if err := json.Unmarshal(encoded, &page); err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Data) == 0 || len(page.Data) > snippetChunkSize {
+			t.Fatal("bad chunk")
+		}
+		output.Write(page.Data)
+		offset += int64(len(page.Data))
+	}
+	var reply snippetReply
+	if err := json.Unmarshal(output.Bytes(), &reply); err != nil || reply.Snippet.Body != body {
+		t.Fatal("body changed", err)
+	}
+	again := snippetExchangeCall(t, h, "submit", snippetExchangeRequest{ID: id}).(snippetReceipt)
+	if again.Revision != 1 || h.currentRevision() != 1 {
+		t.Fatal("replayed mutation")
+	}
+	snippetExchangeCall(t, h, "release", snippetExchangeRequest{ID: id})
+	payload, _ := json.Marshal(snippetExchangeRequest{ID: id})
+	if _, code := h.executeSnippetExchange("snippets.exchange.submit", payload); code != "missing_operation" {
+		t.Fatal(code)
+	}
+	// Lists stream the same large record without the response envelope cap.
+	var listed bytes.Buffer
+	if revision, code := h.writeSnippetOperation(context.Background(), "list", strings.NewReader("{}"), &listed); code != "" || revision != 1 {
+		t.Fatal(revision, code)
+	}
+	var record hostSnippet
+	if err := json.NewDecoder(&listed).Decode(&record); err != nil || record.Body != body {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(io.Discard, &listed); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type snippetBlockingWriter struct {
+	entered chan struct{}
+	release chan struct{}
+	bytes.Buffer
+}
+
+func (w *snippetBlockingWriter) Write(data []byte) (int, error) {
+	select {
+	case <-w.entered:
+	default:
+		close(w.entered)
+		<-w.release
+	}
+	return w.Buffer.Write(data)
+}
+func TestSnippetsConcurrentSnapshotDoesNotHideLaterCommit(t *testing.T) {
+	h := snippetFixture(t)
+	if _, _, code := snippetRun(t, h, "create", snippetRequest{ID: "id", Title: "before", Body: "before"}); code != "" {
+		t.Fatal(code)
+	}
+	writer := &snippetBlockingWriter{entered: make(chan struct{}), release: make(chan struct{})}
+	type result struct {
+		revision uint64
+		code     string
+	}
+	snapshot := make(chan result, 1)
+	go func() {
+		revision, code := h.writeSnippetOperation(context.Background(), "list", strings.NewReader("{}"), writer)
+		snapshot <- result{revision, code}
+	}()
+	<-writer.entered
+	mutation := make(chan result, 1)
+	go func() {
+		revision, code := h.writeSnippetOperation(context.Background(), "update", strings.NewReader(`{"id":"id","title":"after","body":"after"}`), io.Discard)
+		mutation <- result{revision, code}
+	}()
+	close(writer.release)
+	before, after := <-snapshot, <-mutation
+	if before.code != "" || after.code != "" || before.revision != 1 || after.revision != 2 {
+		t.Fatal(before, after)
+	}
+	var record hostSnippet
+	if err := json.NewDecoder(&writer.Buffer).Decode(&record); err != nil || record.Body != "before" {
+		t.Fatal(record, err)
+	}
+	if h.currentRevision() <= before.revision {
+		t.Fatal("snapshot cursor hides subsequent mutation")
+	}
+}

@@ -174,7 +174,10 @@ enum RuntimeLaunchBootstrap {
             diagnosticCode: "missing_ssh_import_runtime"))
       },
     sshProfileSearchRuntime: SSHProfileRuntimeStore? = nil,
-    sshCurrentProfileRead: (@Sendable (UUID) throws -> SSHProfileReadResult?)? = nil,
+    sshProfileActions: SSHProfileActionHandlers? = nil,
+    sshService: ServerSSHService? = nil,
+    sshProfileBackend: ServerSSHProfileActionBackend? = nil,
+    sshCurrentProfileRead: (@Sendable (UUID) async throws -> SSHProfileReadResult?)? = nil,
     sshProfileActionPresentation:
       @escaping @Sendable (SSHProfileActionPresentationRequest) ->
       SSHProfileActionEffectResult = { _ in .unavailable },
@@ -265,6 +268,8 @@ enum RuntimeLaunchBootstrap {
       GitHubProductionWorkflowCoordinator.LifecycleTestSeam = .init(),
     localFileWatchStarter: LocalFileWatchStarter? = nil,
     snippetLoader: SnippetRuntimeLoader? = nil,
+    localSnippetStore: SnippetStore? = nil,
+    snippetsService: (any ServerSnippetsServing)? = nil,
     fileTreeRevealInFinder: @escaping @MainActor @Sendable (URL) -> Bool = { url in
       NSWorkspace.shared.activateFileViewerSelecting([url])
       return true
@@ -297,13 +302,21 @@ enum RuntimeLaunchBootstrap {
     localControlEndpointFactory: @escaping LocalControlEndpointFactory =
       defaultLocalControlEndpointFactory
   ) throws -> IbudoRuntime {
-    let sshProfileStore = SSHProfileStore(database: database)
+    let connectionService = sshService
+    let sshService =
+      sshService
+      ?? ServerSSHService(
+        client: ServerServiceClient(
+          transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)))
+    let sshProfileBackend = sshProfileBackend ?? ServerSSHProfileActionBackend(service: sshService)
+    let sshCredentialProfileStore = SSHProfileStore(database: database)
     let sshCredentialStore = SSHCredentialStore(database: database)
     let sshCredentialKeychainStore = SSHCredentialKeychainStore()
     let profileSearchRuntime =
       sshProfileSearchRuntime
-      ?? SSHProfileRuntimeStore(loadProfiles: sshProfileStore.listProfiles)
-    let currentProfileRead = sshCurrentProfileRead ?? sshProfileStore.profile(id:)
+      ?? SSHProfileRuntimeStore(loadProfiles: { try await sshService.profiles().value })
+    let currentProfileRead: @Sendable (UUID) async throws -> SSHProfileReadResult? =
+      sshCurrentProfileRead ?? { try await sshService.profile(id: $0) }
     let recordLaunchAttemptDiagnostic =
       sshLaunchAttemptDiagnosticRecorder ?? { diagnostic in
         guard let runtimeTraceRecorder else { return }
@@ -377,6 +390,8 @@ enum RuntimeLaunchBootstrap {
         searchRuntimeSearcher: fileSearchRuntimeSearcher,
         localWatchStarter: localFileWatchStarter,
         snippetLoader: snippetLoader,
+        localSnippetStore: localSnippetStore,
+        snippetsService: snippetsService,
         treeRevealInFinder: fileTreeRevealInFinder,
         treeOpenExternally: fileTreeOpenExternally
       ),
@@ -428,17 +443,21 @@ enum RuntimeLaunchBootstrap {
         localControlEndpointFactory: localControlEndpointFactory
       ),
       ssh: RuntimeLaunchInputs.SSH(
+        profileActions: sshProfileActions,
+        connectionService: connectionService,
+        resumePendingMutation: { try await sshProfileBackend.resumePendingMutation($0) },
         profileSnapshot: { profileSearchRuntime.validProfiles },
         resolveProfileIdentity: { profileID in
-          guard case .valid(let profile) = try currentProfileRead(profileID) else {
+          guard case .valid(let profile) = try await currentProfileRead(profileID) else {
             return nil
           }
           return try? SSHPaneLaunchIdentity(profile: profile)
         },
-        readProfile: sshProfileStore.profile(id:),
-        readRecoveryIntent: sshProfileStore.recoveryIntent(id:),
+        readProfile: currentProfileRead,
+        readLocalCredentialProfile: sshCredentialProfileStore.profile(id:),
+        readRecoveryIntent: { try await sshService.recoveryIntent(id: $0) },
         readInvalidDeletionToken: { profileID in
-          switch try sshProfileStore.invalidDeletionToken(id: profileID) {
+          switch try await sshService.invalidDeletionToken(id: profileID) {
           case .succeeded(let token):
             return .succeeded(
               SSHInvalidProfileDeletionIntent(profileID: profileID, token: token))
@@ -448,13 +467,13 @@ enum RuntimeLaunchBootstrap {
           case .failed(let code): return .failed(code)
           }
         },
-        createProfile: sshProfileStore.createProfile(draft:),
-        updateProfile: sshProfileStore.updateProfile(id:expectedRevision:draft:),
-        recoverProfile: sshProfileStore.recoverProfile(id:token:draft:),
-        duplicateProfile: sshProfileStore.duplicateProfile(sourceID:expectedRevision:),
-        deleteProfile: sshProfileStore.deleteProfile(id:expectedRevision:),
-        deleteInvalidProfile: sshProfileStore.deleteInvalidProfile(id:token:),
-        setFavorite: sshProfileStore.setFavorite(id:expectedRevision:isFavorite:),
+        createProfile: { try await sshProfileBackend.profileMutation(.create($0)) },
+        updateProfile: { try await sshProfileBackend.profileMutation(.update($0, $1, $2)) },
+        recoverProfile: { try await sshProfileBackend.profileMutation(.recover($0, $1, $2)) },
+        duplicateProfile: { try await sshProfileBackend.profileMutation(.duplicate($0, $1)) },
+        deleteProfile: { try await sshProfileBackend.deletion(.delete($0, $1)) },
+        deleteInvalidProfile: { try await sshProfileBackend.deletion(.deleteInvalid($0, $1)) },
+        setFavorite: { try await sshProfileBackend.profileMutation(.favorite($0, $1, $2)) },
         coordinateProfileDeletion: sshCoordinateProfileDeletion,
         coordinateCredentialDeletion: sshCoordinateCredentialDeletion,
         presentProfileAction: sshProfileActionPresentation,
@@ -466,7 +485,9 @@ enum RuntimeLaunchBootstrap {
         publishPaneProjection: profileSearchRuntime.publishPaneProjection,
         launchAttemptClock: sshLaunchAttemptClock,
         launchAttemptScheduler: sshLaunchAttemptScheduler,
-        recordLaunchAttempt: sshRecordLaunchAttempt ?? sshProfileStore.recordLaunchAttempt(id:at:),
+        recordLaunchAttempt: sshRecordLaunchAttempt ?? { _, _ in
+          .succeeded(SSHProfileMutationAcknowledgement())
+        },
         recordLaunchAttemptDiagnostic: recordLaunchAttemptDiagnostic,
         credentialReferences: sshCredentialReferences ?? sshCredentialStore.references(profileID:),
         retrieveCredential: sshCredentialRetrieve ?? { credentialID in

@@ -1,0 +1,196 @@
+import Foundation
+import IbudoCore
+import IbudoPaneRuntime
+import IbudoServices
+import IbudoTerminalRuntime
+
+/// Persists the original operation before submit and the exact resource before attachment.
+@MainActor
+final class ManagedSSHConnectionRuntime {
+  private let service: ServerSSHService
+  private let registry: TerminalRuntimeRegistry
+  private let workspaceStore: () -> WorkspaceStore
+  private let persist: () -> Bool
+  private let didUpdate: (PaneContentRecord, WorkspaceTabID) -> Void
+  private let didPrepare: (PaneContentID) -> Void
+  private var tasks: [PaneContentID: Task<Void, Never>] = [:]
+
+  init(
+    service: ServerSSHService, registry: TerminalRuntimeRegistry,
+    workspaceStore: @escaping () -> WorkspaceStore, persist: @escaping () -> Bool,
+    didUpdate: @escaping (PaneContentRecord, WorkspaceTabID) -> Void,
+    didPrepare: @escaping (PaneContentID) -> Void = { _ in }
+  ) {
+    self.service = service
+    self.registry = registry
+    self.workspaceStore = workspaceStore
+    self.persist = persist
+    self.didUpdate = didUpdate
+    self.didPrepare = didPrepare
+  }
+
+  func prepare(
+    _ pane: PaneContentRecord, in tabID: WorkspaceTabID, isRestored: Bool,
+    configuration: EffectiveTerminalConfiguration?
+  ) {
+    guard tasks[pane.id] == nil, let context = pane.sshTerminalContext else { return }
+    tasks[pane.id] = Task { [weak self] in
+      guard let self else { return }
+      defer { tasks[pane.id] = nil }
+      do {
+        if context.closePending {
+          try await closeConnection(context)
+          registry.clearManagedSSHProjection(for: pane.id)
+          workspaceStore().workspace(containingPaneContentID: pane.id)?.tabStore
+            .updateSSHTerminalProcessState(.exited, for: pane.id)
+          publish(pane.id)
+          return
+        }
+        let snapshot: ServerSSHConnectionSnapshot
+        var pending = context.pendingServerConnection
+        if let resource = context.serverResource {
+          snapshot = try await service.connection(resource)
+        } else if let operation = pending {
+          snapshot = try await service.pendingConnectionResult(operation)
+        } else {
+          guard !isRestored, case .profile(let profileID, let revision, _) = context.launchIdentity
+          else { throw PreparationError.missingResource }
+          snapshot = try await service.connect(profileID: profileID, revision: revision) {
+            [weak self] operation in
+            try Task.checkCancellation()
+            guard let self else { throw PreparationError.missingPane }
+            try await self.recordPending(operation, paneID: pane.id)
+          }
+          pending = currentPane(pane.id)?.sshTerminalContext?.pendingServerConnection
+        }
+        try Task.checkCancellation()
+        guard currentPane(pane.id)?.sshTerminalContext?.closePending != true else {
+          throw CancellationError()
+        }
+        guard case .profile(let profileID, let revision, _) = context.launchIdentity,
+          UUID(uuidString: snapshot.resource.profileID) == profileID,
+          snapshot.resource.profileRevision == revision.rawValue
+        else { throw PreparationError.resourceMismatch }
+        guard currentPane(pane.id) != nil else {
+          _ = try await service.closeConnection(snapshot.resource)
+          if let pending { try await service.releaseConnectionReceipt(pending) }
+          return
+        }
+        if context.serverResource == nil {
+          try recordResource(snapshot.resource, paneID: pane.id)
+          if let pending { try await service.releaseConnectionReceipt(pending) }
+        }
+        try Task.checkCancellation()
+        guard currentPane(pane.id)?.sshTerminalContext?.closePending != true else {
+          throw CancellationError()
+        }
+        let result = registry.prepareManagedSSHTerminal(
+          ManagedSSHTerminalPreparationRequest(
+            workspaceTabID: tabID, paneContentID: pane.id, paneIndex: pane.displayIndex,
+            launchIdentity: context.launchIdentity, resource: snapshot.resource,
+            effectiveConfiguration: configuration))
+        guard result.failureCode == nil else { throw PreparationError.viewerUnavailable }
+        didPrepare(pane.id)
+        registry.applyManagedSSHConnection(snapshot, for: pane.id)
+        await registry.refreshManagedSSHTools(for: pane.id)
+        while !Task.isCancelled, currentPane(pane.id) != nil {
+          try await Task.sleep(for: .milliseconds(500))
+          let updated = try await service.connection(snapshot.resource)
+          registry.applyManagedSSHConnection(updated, for: pane.id)
+          await registry.refreshManagedSSHTools(for: pane.id)
+          if updated.closed || [.disconnected, .failed, .lost].contains(updated.state) { return }
+        }
+      } catch {
+        registry.recordManagedSSHPreparationFailure(for: pane.id)
+        if let owner = workspaceStore().workspace(containingPaneContentID: pane.id) {
+          owner.tabStore.updateSSHTerminalProcessState(.launchFailed, for: pane.id)
+          publish(pane.id)
+        }
+      }
+    }
+  }
+
+  func managedPaneIDs(in paneIDs: Set<PaneContentID>) -> Set<PaneContentID> {
+    Set(paneIDs.filter { currentPane($0)?.sshTerminalContext != nil })
+  }
+
+  /// Explicit pane/tab/workspace close only. App termination leaves owner resources running.
+  func close(paneIDs: Set<PaneContentID>) async throws {
+    try recordClosePending(paneIDs)
+    for paneID in paneIDs {
+      let task = tasks[paneID]
+      task?.cancel()
+      await task?.value
+      guard let context = currentPane(paneID)?.sshTerminalContext else { continue }
+      try await closeConnection(context)
+    }
+  }
+
+  private func closeConnection(_ context: SSHTerminalPaneContext) async throws {
+    if let resource = context.serverResource {
+      _ = try await service.closeConnection(resource)
+    } else if let pending = context.pendingServerConnection {
+      try await service.closePendingConnection(pending)
+    }
+  }
+
+  private func recordClosePending(_ paneIDs: Set<PaneContentID>) throws {
+    var previous: [PaneContentID: Bool] = [:]
+    for paneID in paneIDs {
+      guard let owner = workspaceStore().workspace(containingPaneContentID: paneID),
+        let context = currentPane(paneID)?.sshTerminalContext
+      else { continue }
+      previous[paneID] = context.closePending
+      owner.tabStore.updateSSHClosePending(true, for: paneID)
+    }
+    guard !previous.isEmpty else { return }
+    guard persist() else {
+      for (paneID, closePending) in previous {
+        workspaceStore().workspace(containingPaneContentID: paneID)?.tabStore
+          .updateSSHClosePending(closePending, for: paneID)
+      }
+      throw PreparationError.persistenceUnavailable
+    }
+    for paneID in previous.keys { publish(paneID) }
+  }
+
+  private func recordPending(_ operation: ServerSSHPendingConnection, paneID: PaneContentID) throws
+  {
+    guard let owner = workspaceStore().workspace(containingPaneContentID: paneID),
+      currentPane(paneID)?.sshTerminalContext?.closePending == false,
+      owner.tabStore.updateSSHServerConnection(resource: nil, pending: operation, for: paneID)
+    else { throw PreparationError.missingPane }
+    guard persist() else { throw PreparationError.persistenceUnavailable }
+    publish(paneID)
+  }
+
+  private func recordResource(_ resource: ServerSSHConnectionResource, paneID: PaneContentID) throws
+  {
+    guard let owner = workspaceStore().workspace(containingPaneContentID: paneID),
+      let previous = currentPane(paneID)?.sshTerminalContext,
+      owner.tabStore.updateSSHServerConnection(resource: resource, pending: nil, for: paneID)
+    else { throw PreparationError.missingPane }
+    guard persist() else {
+      owner.tabStore.updateSSHServerConnection(
+        resource: previous.serverResource, pending: previous.pendingServerConnection, for: paneID)
+      throw PreparationError.persistenceUnavailable
+    }
+    publish(paneID)
+  }
+
+  private func currentPane(_ paneID: PaneContentID) -> PaneContentRecord? {
+    workspaceStore().workspace(containingPaneContentID: paneID)?.tabStore.tabs
+      .lazy.flatMap(\.paneContents).first { $0.id == paneID }
+  }
+
+  private func publish(_ paneID: PaneContentID) {
+    guard let owner = workspaceStore().workspace(containingPaneContentID: paneID),
+      let tabID = owner.workspaceTabID, let pane = currentPane(paneID)
+    else { return }
+    didUpdate(pane, tabID)
+  }
+
+  private enum PreparationError: Error {
+    case missingResource, resourceMismatch, missingPane, persistenceUnavailable, viewerUnavailable
+  }
+}

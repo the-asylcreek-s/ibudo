@@ -89,11 +89,21 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   }
 
   public func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    prepareServerViewer(request)
+  }
+
+  func prepareServerViewer(
+    _ request: LocalTerminalLaunchRequest,
+    managedResource: ServerSSHConnectionResource? = nil,
+    managedGeneration: SSHProcessGeneration? = nil
+  ) -> TerminalAdapterPrepareResult {
     if let handle = handles[request.paneContentID] {
       return .prepared(request.paneContentID, state: handle.state)
     }
 
-    let shellIntegrationStatus = shellIntegrationStatus(for: request)
+    let shellIntegrationStatus: TerminalShellIntegrationStatus =
+      managedResource == nil
+      ? shellIntegrationStatus(for: request) : .disabled
     let baseEnvironment = GhosttyLaunchEnvironment.sanitized(request.environment)
     let launchEnvironment =
       shellIntegrationStatus == .injected
@@ -122,9 +132,13 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       overrides: launchEnvironment
     )
     let localServerSession = LocalServerTerminalSession(
-      socketPath: localServerSocketPath, terminalID: request.paneContentID.rawValue,
-      cwd: request.requestedCWD,
-      environment: serverEnvironment
+      socketPath: localServerSocketPath,
+      terminalID: managedResource?.terminalID ?? request.paneContentID.rawValue,
+      cwd: managedResource == nil ? request.requestedCWD : nil,
+      environment: managedResource == nil ? serverEnvironment : [:],
+      managedResource: managedResource.map {
+        .init(connectionID: $0.connectionID, generation: $0.generation)
+      }
     )
     let options = TerminalSurfaceOptions(
       backend: .inMemory(localServerSession.memory),
@@ -164,13 +178,19 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     handle.delegate = delegate
     terminalView.delegate = delegate
     handle.localServerSession = localServerSession
+    handle.managedSSHResource = managedResource
+    handle.managedSSHProcessGeneration = managedGeneration
     if let makeStatusView = makeLocalServerStatusView {
       localServerSession.onConnectionStatus = { [weak terminalView] message in
         terminalView?.showConnectionStatus(message.map { makeStatusView($0, nil, nil) })
       }
-      localServerSession.onRecreateFailed = { [weak terminalView, weak localServerSession] message in
+      localServerSession.onRecreateFailed = {
+        [weak terminalView, weak localServerSession] message in
         terminalView?.showConnectionStatus(
-          makeStatusView("Couldn't start a new shell after the local server stopped.\n\(message)", "Start New Shell") {
+          makeStatusView(
+            "Couldn't start a new shell after the local server stopped.\n\(message)",
+            "Start New Shell"
+          ) {
             // The overlay swallows the click that would normally focus this pane.
             terminalView?.window?.makeFirstResponder(terminalView)
             localServerSession?.startNewShell()
@@ -180,7 +200,8 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     localServerSession.controller = viewState.controller
     localServerSession.onExit = { [weak self, weak handle] code in
       guard let self, let handle, handle.isLive else { return }
-      handle.childExitReport = .statusOnly(code < 0 ? .signaled(signal: -code) : .exited(code: code))
+      handle.childExitReport = .statusOnly(
+        code < 0 ? .signaled(signal: -code) : .exited(code: code))
       self.emitProcessExitIfNeeded(for: handle)
     }
     handles[request.paneContentID] = handle

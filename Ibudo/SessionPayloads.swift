@@ -367,12 +367,18 @@ enum SessionSSHTerminalContextSanitizer {
       resolvedDisplayLabel: context.resolvedDisplayLabel,
       requestedRemoteCWD: context.requestedRemoteCWD,
       titleMetadata: context.titleMetadata,
-      startupIntent: context.startupIntent
+      startupIntent: context.startupIntent,
+      serverResource: context.serverResource,
+      pendingServerConnection: context.pendingServerConnection,
+      closePending: context.closePending
     )
   }
 }
 
 private struct SessionSSHTerminalContextPayloadV1: Codable, Equatable {
+  let closePending: Bool
+  let pendingServerConnection: ServerSSHPendingConnection?
+  let serverResource: ServerSSHConnectionResource?
   let launchIdentity: SSHPaneLaunchIdentity
   let resolvedDisplayLabel: String
   let requestedRemoteCWD: RemoteLocation?
@@ -381,6 +387,9 @@ private struct SessionSSHTerminalContextPayloadV1: Codable, Equatable {
 
   init(_ context: SSHTerminalPaneContext) {
     let sanitized = SessionSSHTerminalContextSanitizer.sanitized(context)
+    pendingServerConnection = sanitized.pendingServerConnection
+    serverResource = sanitized.serverResource
+    closePending = sanitized.closePending
     launchIdentity = sanitized.launchIdentity
     resolvedDisplayLabel = sanitized.resolvedDisplayLabel
     requestedRemoteCWD = sanitized.requestedRemoteCWD
@@ -389,6 +398,9 @@ private struct SessionSSHTerminalContextPayloadV1: Codable, Equatable {
   }
 
   private enum CodingKeys: String, CodingKey {
+    case pendingServerConnection
+    case serverResource
+    case closePending
     case launchIdentity
     case resolvedDisplayLabel
     case requestedRemoteCWD
@@ -398,6 +410,11 @@ private struct SessionSSHTerminalContextPayloadV1: Codable, Equatable {
 
   init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
+    pendingServerConnection = try container.decodeIfPresent(
+      ServerSSHPendingConnection.self, forKey: .pendingServerConnection)
+    serverResource = try container.decodeIfPresent(
+      ServerSSHConnectionResource.self, forKey: .serverResource)
+    closePending = try container.decodeIfPresent(Bool.self, forKey: .closePending) ?? false
     launchIdentity = try container.decode(SSHPaneLaunchIdentity.self, forKey: .launchIdentity)
     resolvedDisplayLabel =
       try container.decodeIfPresent(String.self, forKey: .resolvedDisplayLabel)
@@ -416,6 +433,9 @@ private struct SessionSSHTerminalContextPayloadV1: Codable, Equatable {
 
   func encode(to encoder: Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encodeIfPresent(serverResource, forKey: .serverResource)
+    try container.encodeIfPresent(pendingServerConnection, forKey: .pendingServerConnection)
+    if closePending { try container.encode(true, forKey: .closePending) }
     try container.encode(launchIdentity, forKey: .launchIdentity)
     try container.encode(resolvedDisplayLabel, forKey: .resolvedDisplayLabel)
     try container.encodeIfPresent(requestedRemoteCWD, forKey: .requestedRemoteCWD)
@@ -430,7 +450,10 @@ private struct SessionSSHTerminalContextPayloadV1: Codable, Equatable {
         resolvedDisplayLabel: resolvedDisplayLabel,
         requestedRemoteCWD: requestedRemoteCWD,
         titleMetadata: titleMetadata,
-        startupIntent: startupIntent
+        startupIntent: startupIntent,
+        serverResource: serverResource,
+        pendingServerConnection: pendingServerConnection,
+        closePending: closePending
       )
     )
   }

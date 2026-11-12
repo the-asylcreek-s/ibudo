@@ -223,7 +223,7 @@ final class SSHRemoteCWDCompositionBindingTests: XCTestCase {
       processGeneration: binding.processGeneration,
       capabilityGeneration: capabilityGeneration,
       remoteCapabilitySessionID: sessionID,
-      channel: binding.channel,
+      channel: binding.channel!,
       launchIdentity: binding.launchIdentity,
       snapshot: snapshot,
       diagnostic: snapshot == nil ? .cleared : .accepted

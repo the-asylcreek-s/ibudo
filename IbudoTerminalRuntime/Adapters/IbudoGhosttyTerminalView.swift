@@ -27,9 +27,26 @@ final class IbudoGhosttyTerminalView: TerminalView {
   func showConnectionStatus(_ statusView: NSView?) {
     connectionStatusView?.removeFromSuperview()
     connectionStatusView = statusView
-    guard let statusView else { return }
+    // Hide the stale Metal frame, so the status can share the window's theme
+    // instead of covering terminal text with a solid background.
+    isHidden = statusView != nil
+    installConnectionStatusView()
+  }
+
+  override func viewWillMove(toSuperview newSuperview: NSView?) {
+    connectionStatusView?.removeFromSuperview()
+    super.viewWillMove(toSuperview: newSuperview)
+  }
+
+  override func viewDidMoveToSuperview() {
+    super.viewDidMoveToSuperview()
+    installConnectionStatusView()
+  }
+
+  private func installConnectionStatusView() {
+    guard let statusView = connectionStatusView, let superview else { return }
     statusView.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(statusView)
+    superview.addSubview(statusView, positioned: .above, relativeTo: self)
     NSLayoutConstraint.activate([
       statusView.leadingAnchor.constraint(equalTo: leadingAnchor),
       statusView.trailingAnchor.constraint(equalTo: trailingAnchor),

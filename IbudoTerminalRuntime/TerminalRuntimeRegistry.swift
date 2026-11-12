@@ -35,7 +35,8 @@ public final class TerminalRuntimeRegistry {
   internal var remoteToolPublicationRevisions: [PaneContentID: UInt64] = [:]
   internal var remoteToolTransitionRevisions: [PaneContentID: UInt64] = [:]
   internal var remoteToolSnapshots: [PaneContentID: RemoteToolProviderSnapshot] = [:]
-  internal var remoteCommentHandler: (@MainActor (RemoteNvimCommentRequest) -> RemoteNvimCommentResult)?
+  internal var remoteCommentHandler:
+    (@MainActor (RemoteNvimCommentRequest) -> RemoteNvimCommentResult)?
   internal var remoteToolTransitionHandler:
     (@MainActor (PaneContentID, RemoteToolProviderSnapshot?) -> Void)?
   internal var sshRemoteCWDSnapshots: [PaneContentID: SSHRemoteCWDSnapshot] = [:]
@@ -44,6 +45,16 @@ public final class TerminalRuntimeRegistry {
   internal var remoteToolDiagnosticHistory = RemoteToolDiagnosticHistory()
   internal var entries: [PaneContentID: Entry] = [:]
   internal var hostViews: [PaneContentID: NSView] = [:]
+  internal var managedSSHFilesRequest:
+    (@Sendable (ServerSSHConnectionResource, String, Data) async throws -> RemoteCapabilityFrame)?
+  internal var managedSSHGitTransport:
+    (
+      @MainActor (ServerSSHConnectionResource, String, GitRemoteExecutionReceipt) throws ->
+        any GitRemoteTransporting
+    )?
+  internal var managedSSHTransferRequest:
+    (@Sendable (ServerSSHConnectionResource, String, String, Data) async throws -> Data)?
+  internal let managedSSHRemoteTools = ManagedSSHRemoteToolCoordinator()
   internal var remoteFilesFocusRevision: UInt64 = 0
   internal var focusedPaneContentID: PaneContentID? {
     didSet {
@@ -414,9 +425,10 @@ public final class TerminalRuntimeRegistry {
       entries[request.paneContentID]?.prepareResult = result
       return result
     }
+    let channel = SSHRemoteCWDChannel()
     let binding = SSHRemoteCWDProcessBinding(
       processGeneration: processSnapshot.generation,
-      channel: SSHRemoteCWDChannel(),
+      channel: channel,
       launchIdentity: request.launchIdentity,
       capabilityEnvironment: SSHTerminalLaunchRequest.environmentWithoutRemoteCWDChannel(
         request.environment
@@ -428,7 +440,7 @@ public final class TerminalRuntimeRegistry {
     let generationRequest = SSHTerminalLaunchRequest(
       preparation: request,
       generation: processSnapshot.generation,
-      remoteCWDChannel: binding.channel,
+      remoteCWDChannel: channel,
       ownedConnection: ownedConnection
     )
 

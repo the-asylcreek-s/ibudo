@@ -1,0 +1,320 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"ibudo-remote/gitrepository"
+	"ibudo-remote/sshclient"
+)
+
+const ownerSecret = "private-body-output-password-value"
+
+func ownerActivityHost(t *testing.T) *hostServices {
+	t.Helper()
+	a, _ := activityFixture(t)
+	return &hostServices{activity: a, storage: a.storage, identity: a.identity, changed: make(chan struct{})}
+}
+func ownerActivityRows(t *testing.T, h *hostServices) []hostActivityRecord {
+	t.Helper()
+	page := activityRead(t, h.activity, "activity.history", `{"limit":100}`).(hostActivityPage)
+	data, _ := json.Marshal(page)
+	if bytes.Contains(data, []byte(ownerSecret)) {
+		t.Fatal("private owner input entered Activity")
+	}
+	if health := h.activity.health(); health.Failures != 0 {
+		t.Fatalf("recording failure: %+v", health)
+	}
+	return page.Events
+}
+
+type ownerGitExecutor struct {
+	finish                 chan struct{}
+	interrupted, skipStart bool
+}
+
+func (*ownerGitExecutor) ValidateBinding(string, string) bool { return true }
+func (*ownerGitExecutor) Close()                              {}
+func (e *ownerGitExecutor) Execute(ctx context.Context, r gitrepository.Request, input *os.File, emit func(gitrepository.Event) error) gitrepository.Result {
+	_ = emit(gitrepository.Event{Kind: "dispatched"})
+	if !e.skipStart {
+		_ = emit(gitrepository.Event{Kind: "started"})
+	}
+	select {
+	case <-ctx.Done():
+		return gitrepository.Result{DidStart: true, Cancelled: true, ExitCode: 1}
+	case <-e.finish:
+	}
+	if e.interrupted {
+		return gitrepository.Result{DidStart: !e.skipStart, ExitCode: 1, Code: "interrupted"}
+	}
+	_ = emit(gitrepository.Event{Kind: "stderr", Data: []byte(ownerSecret)})
+	return gitrepository.Result{DidStart: true, ExitCode: 1, Code: ownerSecret}
+}
+
+func TestOwnerGitAcceptedAndFinalIgnoreViewersAndReceiptRetries(t *testing.T) {
+	for _, scope := range []string{"", "connection/generation/session"} {
+		t.Run(fmt.Sprintf("scope-%s", scope), func(t *testing.T) {
+			h := ownerActivityHost(t)
+			executor := &ownerGitExecutor{finish: make(chan struct{})}
+			g := &hostGit{service: executor, leaseIdle: time.Hour, recordOwnerEvent: h.recordOwnerEvent, activityScope: scope, leases: map[string]*hostGitLease{}, jobs: map[string]*hostGitJob{}, inputs: map[string]*hostGitInput{}}
+			lease := &hostGitLease{owner: "viewer", token: "lease", touched: time.Now()}
+			g.leases["/repo"] = lease
+			t.Cleanup(func() {
+				if lease.timer != nil {
+					lease.timer.Stop()
+				}
+			})
+			request := hostGitRequest{ID: "accepted", Owner: "viewer", OperationID: "workflow", Lease: "lease", Request: gitrepository.Request{Method: "git.run", Repository: "repo", Root: "/repo", Arguments: []string{"add", "--", ownerSecret}, StderrLimit: 1024}}
+			if _, code := gitCall(g, "git.command.start", request); code != "" {
+				t.Fatal(code)
+			}
+			started := ownerActivityRows(t, h)
+			if len(started) != 1 || started[0].Status != "started" {
+				t.Fatal(started)
+			}
+			if err := h.storage.withDatabase(context.Background(), func(db *sql.DB) error {
+				_, err := db.Exec(`UPDATE activity_events SET attention_state='unread'`)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			// Two visible readers and a repeated accepted request do not produce rows.
+			for range 2 {
+				_ = ownerActivityRows(t, h)
+				if _, code := gitCall(g, "git.command.start", request); code != "" {
+					t.Fatal(code)
+				}
+			}
+			close(executor.finish)
+			status := gitWait(t, g, request)
+			if status.Result == nil || status.Result.ExitCode != 1 {
+				t.Fatal(status)
+			}
+			receipt := hostGitRequest{ID: request.ID, Owner: request.Owner, Repository: "repo", Root: "/repo", Stream: "stderr"}
+			for _, method := range []string{"git.command.status", "git.command.page", "git.command.ack", "git.command.status"} {
+				if _, code := gitCall(g, method, receipt); code != "" {
+					t.Fatal(method, code)
+				}
+			}
+			if _, code := gitCall(g, "git.command.start", request); code != "" {
+				t.Fatal(code)
+			}
+			rows := ownerActivityRows(t, h)
+			if len(rows) != 1 || rows[0].Status != "failed" || rows[0].OccurredAt != started[0].OccurredAt || rows[0].AttentionState != "unread" || rows[0].Metadata["operation_id"] != "workflow" {
+				t.Fatal(rows)
+			}
+			if rows[0].Metadata["transport"] != map[bool]string{true: "local", false: "ssh"}[scope == ""] {
+				t.Fatal(rows)
+			}
+		})
+	}
+	for _, request := range []gitrepository.Request{{Method: "git.run", Arguments: []string{"status"}, GitHubContext: "context"}, {Method: "github.inspect", GitHubContext: "context"}, {Method: "github.http", HTTPMethod: "GET", GitHubContext: "context"}} {
+		if gitOwnerMutation(request) {
+			t.Fatal("read classified as mutation", request.Method)
+		}
+	}
+}
+
+func TestOwnerTransferCancellationAndUnconfirmedCommit(t *testing.T) {
+	for _, state := range []string{"receiving", "finalizing"} {
+		t.Run(state, func(t *testing.T) {
+			h := ownerActivityHost(t)
+			event := ownerEvent("transfer", "transfer", "ssh", "ssh.transfer", "started", map[string]any{"operation": "transfer"})
+			h.recordOwnerEvent(event)
+			j := &sshUploadJob{status: sshUploadStatus{ID: "transfer", State: state, Received: 42}, cancel: func() {}, activity: &event, activityStarted: time.Now(), recordOwnerEvent: h.recordOwnerEvent}
+			j.failLocked(context.Canceled)
+			j.failLocked(errors.New(ownerSecret))
+			j.recordOwnerOutcomeLocked()
+			rows := ownerActivityRows(t, h)
+			if len(rows) != 1 || rows[0].Status != "blocked" || rows[0].Metadata["bytes"] != float64(42) {
+				t.Fatal(rows)
+			}
+			expected := "cancelled"
+			if state == "finalizing" {
+				expected = "unconfirmed"
+			}
+			if rows[0].DiagnosticCode == nil || *rows[0].DiagnosticCode != expected {
+				t.Fatal(rows)
+			}
+		})
+	}
+}
+
+func TestOwnerSSHTransitionsExcludeRepeatedHelperCWD(t *testing.T) {
+	h := ownerActivityHost(t)
+	s := &server{host: h}
+	c := &sshConnection{snapshot: &sshConnectionSnapshot{State: sshAccepted, Resource: sshConnectionResource{ConnectionID: "connection", Generation: "generation", OperationID: "workflow"}}}
+	s.recordSSHConnectionOwnerEvent(c)
+	s.recordSSHConnectionOwnerEvent(c)
+	c.snapshot.State = sshConnected
+	s.recordSSHConnectionOwnerEvent(c)
+	helper := &sshHelperSession{}
+	c.helper = helper
+	snapshot := sshHelperSnapshot{Generation: "helper-generation", State: "ready", CWD: &sshclient.CWDEvent{}}
+	s.publishSSHHelper(c, helper, snapshot)
+	s.publishSSHHelper(c, helper, snapshot)
+	s.failSSHHelper(c, helper, snapshot)
+	s.failSSHHelper(c, helper, snapshot)
+	rows := ownerActivityRows(t, h)
+	if len(rows) != 3 {
+		t.Fatal(rows)
+	}
+	count := map[string]int{}
+	for _, row := range rows {
+		count[row.EventType]++
+	}
+	if count["ssh.connection.connected"] != 1 || count["ssh.helper.ready"] != 1 || count["ssh.helper.unavailable"] != 1 {
+		t.Fatal(count)
+	}
+}
+
+func TestOwnerTerminalLossPendingBeforeBindingAndRepeatedStartup(t *testing.T) {
+	h := ownerActivityHost(t)
+	storage := h.storage
+	storage.mu.Lock()
+	binding := storage.binding
+	storage.binding = nil
+	storage.mu.Unlock()
+	dir := t.TempDir()
+	data, _ := json.Marshal([]ledgerEntry{{ID: ownerSecret}})
+	if err := os.WriteFile(filepath.Join(dir, "terminals.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := &server{id: "new-epoch", host: h, dir: dir}
+	if err := s.loadLedger(); err != nil {
+		t.Fatal(err)
+	}
+	if health := h.activity.health(); health.Pending != 1 {
+		t.Fatal(health)
+	}
+	storage.mu.Lock()
+	storage.binding = binding
+	storage.mu.Unlock()
+	if err := h.activity.storageReady(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.loadLedger(); err != nil {
+		t.Fatal(err)
+	}
+	page := activityRead(t, h.activity, "activity.history", `{"limit":100}`).(hostActivityPage)
+	if len(page.Events) != 1 || page.Events[0].EventType != "terminal.lost" {
+		t.Fatal(page)
+	}
+	data, _ = json.Marshal(page)
+	if bytes.Contains(data, []byte(ownerSecret)) {
+		t.Fatal("terminal identifier leaked")
+	}
+}
+
+func TestOwnerSnippetRecordsOnlyCommittedMutationAndSafeOperationID(t *testing.T) {
+	h := ownerActivityHost(t)
+	if err := h.storage.withDatabase(context.Background(), func(db *sql.DB) error {
+		_, err := db.Exec(`CREATE TABLE snippets(id TEXT PRIMARY KEY,title TEXT NOT NULL,body TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	input := `{"id":"id","title":"` + ownerSecret + `","body":"` + ownerSecret + `"}`
+	if _, code := h.writeSnippetOperation(context.Background(), "create", strings.NewReader(input), io.Discard, "exchange"); code != "" {
+		t.Fatal(code)
+	}
+	for _, method := range []string{"read", "delete", "delete"} {
+		if _, code := h.writeSnippetOperation(context.Background(), method, strings.NewReader(`{"id":"id"}`), io.Discard, "exchange-"+method); code != "" {
+			t.Fatal(code)
+		}
+	}
+	rows := ownerActivityRows(t, h)
+	if len(rows) != 2 {
+		t.Fatal(rows)
+	}
+	for _, row := range rows {
+		if row.Status != "succeeded" || row.Category != "system" {
+			t.Fatal(row)
+		}
+	}
+	if _, code := h.writeSnippetOperation(context.Background(), "create", strings.NewReader(input), snippetFailWriter{}, "rollback"); code != "storage_unavailable" {
+		t.Fatal(code)
+	}
+	if len(ownerActivityRows(t, h)) != 2 {
+		t.Fatal("rolled-back snippet wrote an event")
+	}
+}
+
+func TestOwnerSSHGitDispatchedInterruptedOutcomeRemainsUnconfirmed(t *testing.T) {
+	for _, didStart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("started-%t", didStart), func(t *testing.T) {
+			h := ownerActivityHost(t)
+			executor := &ownerGitExecutor{finish: make(chan struct{}), interrupted: true, skipStart: !didStart}
+			g := &hostGit{service: executor, leaseIdle: time.Hour, recordOwnerEvent: h.recordOwnerEvent, activityScope: "ssh/generation/session", leases: map[string]*hostGitLease{}, jobs: map[string]*hostGitJob{}, inputs: map[string]*hostGitInput{}}
+			lease := &hostGitLease{owner: "viewer", token: "lease", touched: time.Now()}
+			g.leases["/repo"] = lease
+			t.Cleanup(func() {
+				if lease.timer != nil {
+					lease.timer.Stop()
+				}
+			})
+			request := hostGitRequest{ID: "accepted", Owner: "viewer", OperationID: "workflow", Lease: "lease", Request: gitrepository.Request{Method: "git.run", Repository: "repo", Root: "/repo", Arguments: []string{"add", "--", ownerSecret}}}
+			if _, code := gitCall(g, "git.command.start", request); code != "" {
+				t.Fatal(code)
+			}
+			close(executor.finish)
+			_ = gitWait(t, g, request)
+			if _, code := gitCall(g, "git.command.start", request); code != "" {
+				t.Fatal(code)
+			}
+			rows := ownerActivityRows(t, h)
+			if len(rows) != 1 || rows[0].Status != "blocked" || rows[0].DiagnosticCode == nil || *rows[0].DiagnosticCode != "unconfirmed" || rows[0].Metadata["uncertain"] != true || rows[0].Metadata["dispatched"] != true || rows[0].Metadata["did_start"] != didStart || rows[0].Metadata["outcome"] != "unconfirmed" {
+				t.Fatal(rows)
+			}
+		})
+	}
+}
+
+func TestOwnerSSHNeverAuthenticatedAttemptCannotSucceed(t *testing.T) {
+	for _, initial := range []sshConnectionState{sshAccepted, sshAuthenticating} {
+		for _, code := range []int{0, 1} {
+			t.Run(fmt.Sprintf("%s-exit-%d", initial, code), func(t *testing.T) {
+				h := ownerActivityHost(t)
+				c := &sshConnection{snapshot: &sshConnectionSnapshot{State: sshAccepted, Resource: sshConnectionResource{ConnectionID: "connection", Generation: "generation", OperationID: "workflow", TerminalID: "terminal"}}}
+				s := &server{host: h, sshConnections: map[string]*sshConnection{"connection": c}}
+				s.recordSSHConnectionOwnerEvent(c)
+				c.snapshot.State = initial
+				s.recordSSHConnectionOwnerEvent(c)
+				s.sshTerminalExitedLocked(&terminal{id: "terminal", managed: &managedTerminalReference{ConnectionID: "connection", Generation: "generation"}}, code)
+				rows := ownerActivityRows(t, h)
+				expected := "blocked"
+				if code != 0 {
+					expected = "failed"
+				}
+				if len(rows) != 1 || rows[0].Status != expected || rows[0].Metadata["exit_code"] != float64(code) {
+					t.Fatal(rows)
+				}
+			})
+		}
+	}
+	h := ownerActivityHost(t)
+	c := &sshConnection{snapshot: &sshConnectionSnapshot{State: sshAccepted, Resource: sshConnectionResource{ConnectionID: "connection", Generation: "generation", OperationID: "workflow"}}}
+	s := &server{host: h}
+	s.recordSSHConnectionOwnerEvent(c)
+	c.snapshot.State = sshAuthenticating
+	s.recordSSHConnectionOwnerEvent(c)
+	c.snapshot.State = sshDisconnecting
+	s.recordSSHConnectionOwnerEvent(c)
+	c.snapshot.State = sshDisconnected
+	s.recordSSHConnectionOwnerEvent(c)
+	rows := ownerActivityRows(t, h)
+	if len(rows) != 1 || rows[0].Status != "blocked" || rows[0].DiagnosticCode == nil || *rows[0].DiagnosticCode != "cancelled" {
+		t.Fatal(rows)
+	}
+}

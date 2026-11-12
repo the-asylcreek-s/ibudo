@@ -10,7 +10,20 @@ import IbudoDiffRuntime
 import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
+import Observation
 import SwiftUI
+
+@MainActor
+@Observable
+private final class SnippetsPresentationState {
+  var snippets: [Snippet]
+  var loadState: SnippetsPanelLoadState
+
+  init(snippets: [Snippet], loadState: SnippetsPanelLoadState) {
+    self.snippets = snippets
+    self.loadState = loadState
+  }
+}
 
 @MainActor
 final class IbudoRuntime {
@@ -138,7 +151,8 @@ final class IbudoRuntime {
   let browserExternalURLOpener: BrowserExternalURLOpener
   let browserPasteboardCopyResult: @Sendable (String) -> Bool
   let diffRendererRuntimeStore: DiffRendererRuntimeStore
-  let snippetStore: SnippetStore
+  let snippetStore: SnippetStore?
+  let serverSnippets: ServerSnippetsRuntime?
   let snippetLoader: SnippetRuntimeLoader
   let actionDispatcher: ActionDispatcher
   let localControlRuntimeIdentity: LocalControlRuntimeIdentity
@@ -160,8 +174,15 @@ final class IbudoRuntime {
   let sessionLifecycleRuntimeCoordinator: SessionLifecycleRuntimeCoordinator
   private let terminalToolRuntimeReference: TerminalToolRuntimeReference
   let terminalToolRuntimeCoordinator: TerminalToolRuntimeCoordinator
-  private(set) var snippets: [Snippet]
-  private(set) var snippetsLoadState: SnippetsPanelLoadState
+  private let snippetsPresentationState: SnippetsPresentationState
+  private(set) var snippets: [Snippet] {
+    get { snippetsPresentationState.snippets }
+    set { snippetsPresentationState.snippets = newValue }
+  }
+  private(set) var snippetsLoadState: SnippetsPanelLoadState {
+    get { snippetsPresentationState.loadState }
+    set { snippetsPresentationState.loadState = newValue }
+  }
   private var snippetLoadGeneration = 0
   private let refreshSSHProfileSnapshot: @MainActor () -> Void
   private let refreshSSHProfilePaneSnapshot: @MainActor () -> Void
@@ -206,7 +227,8 @@ final class IbudoRuntime {
     diffRendererRuntimeStore: DiffRendererRuntimeStore,
     diffDocumentProviderFactory: DiffRuntimeCoordinator.DocumentProviderFactory?,
     changesPaneRuntimeDependencies: ChangesPaneRuntimeDependencies,
-    snippetStore: SnippetStore,
+    snippetStore: SnippetStore?,
+    serverSnippets: ServerSnippetsRuntime?,
     snippetLoader: @escaping SnippetRuntimeLoader,
     snippets: [Snippet],
     snippetsLoadState: SnippetsPanelLoadState,
@@ -270,9 +292,10 @@ final class IbudoRuntime {
     self.browserPasteboardCopyResult = browserPasteboardCopyResult
     self.diffRendererRuntimeStore = diffRendererRuntimeStore
     self.snippetStore = snippetStore
+    self.serverSnippets = serverSnippets
     self.snippetLoader = snippetLoader
-    self.snippets = snippets
-    self.snippetsLoadState = snippetsLoadState
+    self.snippetsPresentationState = SnippetsPresentationState(
+      snippets: snippets, loadState: snippetsLoadState)
     self.refreshSSHProfileSnapshot = refreshSSHProfileSnapshot
     self.refreshSSHProfilePaneSnapshot = refreshSSHProfilePaneSnapshot
     self.actionDispatcher = actionDispatcher
@@ -679,9 +702,20 @@ extension IbudoRuntime {
   }
 
   func refreshSnippets() {
+    if let serverSnippets {
+      serverSnippets.didChange = { [weak self, weak serverSnippets] in
+        guard let self, let serverSnippets else { return }
+        self.snippets = serverSnippets.snippets
+        self.snippetsLoadState = serverSnippets.loadState
+        self.commandPaletteController.refreshResultsIfOpen()
+        self.workspaceProjectionInvalidationObserver?()
+      }
+      serverSnippets.refresh()
+      return
+    }
     snippetLoadGeneration += 1
     do {
-      snippets = try snippetStore.listSnippets()
+      snippets = try snippetStore?.listSnippets() ?? []
       snippetsLoadState = .idle
     } catch {
       snippets = []
@@ -694,7 +728,7 @@ extension IbudoRuntime {
     guard snippetsLoadState == .loading else {
       return
     }
-    scheduleSnippetsLoad()
+    if serverSnippets != nil { refreshSnippets() } else { scheduleSnippetsLoad() }
   }
 
   private func scheduleSnippetsLoad() {

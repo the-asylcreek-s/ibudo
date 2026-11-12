@@ -255,16 +255,14 @@ final class SessionPersistenceCoordinator {
     }
   }
 
-  func writeNow(reason: String) {
-    guard shouldWriteOrTraceSkip(reason: reason) else {
-      return
-    }
-    guard let snapshot = captureSnapshot(reason: reason) else {
-      return
-    }
-    if write(reason: reason, snapshot: snapshot) {
-      cancelPendingDebouncedWrite(supersededBy: reason)
-    }
+  @discardableResult
+  func writeNow(reason: String) -> Bool {
+    guard shouldWriteOrTraceSkip(reason: reason),
+      let snapshot = captureSnapshot(reason: reason),
+      write(reason: reason, snapshot: snapshot)
+    else { return false }
+    cancelPendingDebouncedWrite(supersededBy: reason)
+    return true
   }
 
   func flush(reason: String = "flush") {

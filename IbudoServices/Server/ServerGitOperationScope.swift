@@ -41,7 +41,7 @@ public actor ServerGitOperationScope {
     while true {
       try Task.checkCancellation()
       do {
-        let result = try await service.client.execute(
+        let result = try await service.execute(
           method: "git.lease.acquire",
           payload: payload(), identity: binding.identity, returning: Lease.self
         ).value
@@ -72,7 +72,9 @@ public actor ServerGitOperationScope {
     lost = true
     renewal?.cancel()
     acquisition?.cancel()
-    if let token { await release(token) }
+    let released = token
+    token = nil
+    if let released { await release(released) }
   }
 
   private struct Lease: Decodable, Sendable { let lease: String }
@@ -91,17 +93,17 @@ public actor ServerGitOperationScope {
   private func renew() async {
     guard !lost else { return }
     do {
-      let _: ServerServiceResult<Lease> = try await service.client.execute(
+      let _: ServerServiceResult<Lease> = try await service.execute(
         method: "git.lease.renew", payload: payload(), identity: binding.identity)
     } catch { lost = true }
   }
   private func release(_ token: String) async {
     var payload = payload()
     payload.lease = token
-    let client = service.client
+    let service = service
     let identity = binding.identity
     _ = await Task.detached { [payload] in
-      try? await client.execute(
+      try? await service.execute(
         method: "git.lease.release", payload: payload,
         identity: identity, returning: ServerGitService.Empty.self)
     }.value

@@ -6,6 +6,50 @@ import Testing
 
 struct ServerSSHServiceTests {
   @Test
+  func nativeProfileRetryResolvesOriginalReceiptAndRejectsDifferentWrite() async throws {
+    let transport = SSHServiceStub()
+    let backend = ServerSSHProfileActionBackend(
+      service: ServerSSHService(client: ServerServiceClient(transport: transport)))
+    let operation = ServerSSHProfileActionBackend.Operation.create(
+      try SSHProfileEditableDraft(displayName: "Fixture", address: "host"))
+    for attempt in [
+      operation, .create(try SSHProfileEditableDraft(displayName: "Other", address: "host")),
+      operation,
+    ] {
+      do {
+        _ = try await backend.mutate(attempt)
+        Issue.record("Expected unresolved receipt")
+      } catch {
+        guard case ServerServiceError.remote(let code, _) = error else { throw error }
+        #expect(code == "ssh_operation_unconfirmed")
+      }
+    }
+    #expect(await transport.mutations.count == 1)
+    await transport.resolveCreate()
+    #expect(try await backend.mutate(operation).outcome == .unavailable)
+    #expect(await transport.mutations.count == 1)
+  }
+
+  @Test
+  func pendingNativeProfileWriteCannotResolveAgainstNewEpoch() async throws {
+    let transport = SSHServiceStub()
+    let backend = ServerSSHProfileActionBackend(
+      service: ServerSSHService(client: ServerServiceClient(transport: transport)))
+    let operation = ServerSSHProfileActionBackend.Operation.create(
+      try SSHProfileEditableDraft(displayName: "Fixture", address: "host"))
+    _ = try? await backend.mutate(operation)
+    await transport.resolveCreate()
+    await transport.replaceEpoch()
+    do {
+      _ = try await backend.mutate(operation)
+      Issue.record("Expected uncertain original epoch")
+    } catch {
+      guard case ServerServiceError.remote(let code, _) = error else { throw error }
+      #expect(code == "ssh_operation_unconfirmed")
+    }
+    #expect(await transport.mutations.count == 1)
+  }
+  @Test
   func lostCreateReplyDoesNotReplayAndDraftHasNoOwnerMetadata() async throws {
     let transport = SSHServiceStub()
     let service = ServerSSHService(client: ServerServiceClient(transport: transport))
@@ -72,6 +116,8 @@ struct ServerSSHServiceTests {
 
 private actor SSHServiceStub: ServerServiceTransport {
   private var owner = "owner"
+  private var epoch = "epoch"
+  private var resolvedCreate = false
   private(set) var mutations: [Data] = []
   private var operationID = UUID().uuidString
   private var operation = ""
@@ -80,6 +126,12 @@ private actor SSHServiceStub: ServerServiceTransport {
   private var state = "staging"
 
   func replaceServer() { owner = "replacement" }
+  func replaceEpoch() { epoch = "replacement-epoch" }
+  func resolveCreate() {
+    resolvedCreate = true
+    state = "completed"
+    output = Data("{\"outcome\":\"unavailable\"}".utf8)
+  }
 
   func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
     #expect(request.count <= 64 * 1_024)
@@ -123,7 +175,8 @@ private actor SSHServiceStub: ServerServiceTransport {
       state = "completed"
       result = receipt()
     case "ssh.exchange.status":
-      throw ServerServiceError.disconnected
+      guard resolvedCreate else { throw ServerServiceError.disconnected }
+      result = receipt()
     case "ssh.exchange.page":
       let offset = try #require(payload["offset"] as? Int)
       result = [
@@ -137,7 +190,7 @@ private actor SSHServiceStub: ServerServiceTransport {
     return try JSONSerialization.data(withJSONObject: [
       "type": "service",
       "service": [
-        "version": 1, "id": id, "identity": ["serverID": owner, "epoch": "epoch"],
+        "version": 1, "id": id, "identity": ["serverID": owner, "epoch": epoch],
         "revision": 1, "result": result,
       ],
     ])

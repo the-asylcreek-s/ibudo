@@ -1,0 +1,70 @@
+import Foundation
+
+/// Exact owner process and connection identity. Restoring this reference never launches SSH.
+public struct ServerSSHConnectionResource: Codable, Hashable, Sendable {
+  public let owner: ServerIdentity
+  public let connectionID: String
+  public let generation: String
+  public let terminalID: String
+  public let profileID: String
+  public let profileRevision: UInt64
+  public let operationID: String?
+
+  public init(
+    owner: ServerIdentity, connectionID: String, generation: String, terminalID: String,
+    profileID: String, profileRevision: UInt64, operationID: String? = nil
+  ) {
+    self.owner = owner
+    self.connectionID = connectionID
+    self.generation = generation
+    self.terminalID = terminalID
+    self.profileID = profileID
+    self.profileRevision = profileRevision
+    self.operationID = operationID
+  }
+}
+
+public struct ServerSSHConnectionSnapshot: Decodable, Sendable {
+  public enum State: String, Decodable, Sendable {
+    case accepted, starting, authenticating, connected, disconnecting, disconnected, failed, lost
+  }
+
+  public let resource: ServerSSHConnectionResource
+  public let state: State
+  public let closed: Bool
+  public let helper: ServerSSHHelperSnapshot?
+  public let error: String?
+  public let exitCode: Int?
+  public let startedAt: Int64?
+  public let endedAt: Int64?
+}
+
+public struct ServerSSHHelperSnapshot: Decodable, Sendable {
+  public struct CWD: Decodable, Sendable {
+    public let method: String
+    public let configurationGeneration: UInt64
+    public let reporterInstanceID: String
+    public let reportSequence: UInt64
+    public let shell: String
+    public let path: String?
+    public let invalidCurrent: Bool?
+  }
+
+  public let generation: String
+  public let sessionID: String
+  public let state: String
+  public let diagnostic: String?
+  public let capabilities: [String]?
+  public let cwd: CWD?
+}
+
+/// Persisted before submitting a new connection. Restore only resolves this receipt.
+public struct ServerSSHPendingConnection: Codable, Hashable, Sendable {
+  public let owner: ServerIdentity
+  public let operationID: String
+
+  public init(owner: ServerIdentity, operationID: String) {
+    self.owner = owner
+    self.operationID = operationID
+  }
+}

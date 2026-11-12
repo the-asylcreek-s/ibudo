@@ -218,6 +218,7 @@ func (j *sshUploadJob) runCopy(copyCtx context.Context, reader sshFileRequester,
 		return
 	}
 	j.status.State, j.status.Result = "completed", &result
+	j.recordOwnerOutcomeLocked()
 	j.idle.Stop()
 	j.cancel()
 	j.upload.Close()

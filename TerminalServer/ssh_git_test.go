@@ -134,3 +134,59 @@ func TestSSHGitRejectsWrongHelperSession(t *testing.T) {
 		t.Fatal(code)
 	}
 }
+
+func TestSSHGitCapabilitiesUseLazyGitChannel(t *testing.T) {
+	git, remote, _ := sshGitFixture(t)
+	snapshot := testSSHConnectionSnapshot()
+	snapshot.State = sshConnected
+	snapshot.Helper = &sshHelperSnapshot{State: "ready", SessionID: "current", Capabilities: []sshclient.Capability{"control", "filesystem.transport", "remote_tool.ingress"}}
+	c := &sshConnection{snapshot: snapshot, gitSessionID: "current", git: git}
+	s := &server{sshConnections: map[string]*sshConnection{snapshot.Resource.ConnectionID: c}}
+	h := &hostServices{owner: s}
+	payload := func(generation, session string) json.RawMessage {
+		value, _ := json.Marshal(map[string]any{"connectionID": snapshot.Resource.ConnectionID, "generation": generation, "sessionID": session, "operation": struct{}{}})
+		return value
+	}
+	for _, request := range []json.RawMessage{payload("old", "current"), payload(snapshot.Resource.Generation, "old")} {
+		if _, code := h.executeSSHGit(context.Background(), "ssh.git.capabilities", request); code != "stale_generation" {
+			t.Fatalf("stale capability query: %q", code)
+		}
+	}
+	remote.client.Close()
+	starts := 0
+	start := remote.start
+	remote.start = func() (*sshclient.Client, error) {
+		starts++
+		return start()
+	}
+	request := payload(snapshot.Resource.Generation, "current")
+	result, code := h.executeSSHGit(context.Background(), "ssh.git.capabilities", request)
+	if code != "" || starts != 1 {
+		t.Fatalf("lazy Git handshake: starts=%d, code=%q", starts, code)
+	}
+	capabilities := result.(sshGitCapabilities).Capabilities
+	found := false
+	for _, capability := range capabilities {
+		found = found || capability == "github.http"
+	}
+	if !found {
+		t.Fatalf("Git channel did not expose GitHub support: %v", capabilities)
+	}
+	git.mu.Lock()
+	jobs, leases := len(git.jobs), len(git.leases)
+	git.mu.Unlock()
+	if jobs != 0 || leases != 0 {
+		t.Fatal("capability query dispatched work")
+	}
+	remote.client.Close()
+	remote.start = func() (*sshclient.Client, error) {
+		client, err := start()
+		s.mu.Lock()
+		c.snapshot.Helper = &sshHelperSnapshot{State: "ready", SessionID: "replacement"}
+		s.mu.Unlock()
+		return client, err
+	}
+	if _, code := h.executeSSHGit(context.Background(), "ssh.git.capabilities", request); code != "stale_generation" {
+		t.Fatalf("replaced helper capability query: %q", code)
+	}
+}

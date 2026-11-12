@@ -4,7 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+
+	"ibudo-remote/sshclient"
 )
+
+type sshGitCapabilities struct {
+	Capabilities []sshclient.Capability `json:"capabilities"`
+}
 
 func (h *hostServices) executeSSHGit(ctx context.Context, method string, payload json.RawMessage) (any, string) {
 	var request struct {
@@ -34,7 +40,32 @@ func (h *hostServices) executeSSHGit(ctx context.Context, method string, payload
 		s.mu.Unlock()
 		return nil, "helper_unavailable"
 	}
+	if method == "ssh.git.capabilities" && c.snapshot.Helper.SessionID != request.SessionID {
+		s.mu.Unlock()
+		return nil, "stale_generation"
+	}
 	s.mu.Unlock()
+	if method == "ssh.git.capabilities" {
+		remote, ok := git.service.(*sshRemoteGit)
+		if !ok {
+			return nil, "helper_unavailable"
+		}
+		client, _, err := remote.connection()
+		if err != nil {
+			return nil, "helper_unavailable"
+		}
+		// Lazy negotiation can outlive helper replacement or disconnect.
+		s.mu.Lock()
+		current := s.sshConnections[request.ConnectionID]
+		valid := current == c && c.git == git && c.gitSessionID == request.SessionID &&
+			c.snapshot.Resource.Generation == request.Generation && c.snapshot.State == sshConnected &&
+			c.snapshot.Helper != nil && c.snapshot.Helper.State == "ready" && c.snapshot.Helper.SessionID == request.SessionID
+		s.mu.Unlock()
+		if !valid {
+			return nil, "stale_generation"
+		}
+		return sshGitCapabilities{Capabilities: client.Capabilities()}, ""
+	}
 	operation, _ := json.Marshal(request.Operation)
 	return git.execute(ctx, strings.TrimPrefix(method, "ssh."), operation)
 }

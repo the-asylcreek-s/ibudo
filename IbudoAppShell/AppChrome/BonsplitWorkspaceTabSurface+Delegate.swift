@@ -45,13 +45,17 @@ extension BonsplitWorkspaceTabSurface {
   }
 
   public func splitTabBar(_ controller: BonsplitController, shouldClosePane pane: PaneID) -> Bool {
-    guard !isApplyingProgrammaticSplit else {
+    guard !isApplyingProgrammaticSplit, !isApplyingProgrammaticClose else {
       return true
     }
     guard let paneContentID = selectedPaneContentID(for: pane) else {
       return false
     }
 
+    if requiresAcknowledgedClose(paneContentID) {
+      _ = requestCloseFromBonsplitTabChrome(paneContentID: paneContentID)
+      return false
+    }
     return closePaneContentThroughStore(paneContentID)
   }
 
@@ -70,7 +74,16 @@ extension BonsplitWorkspaceTabSurface {
       return false
     }
 
+    if requiresAcknowledgedClose(paneContentID) {
+      _ = requestCloseFromBonsplitTabChrome(paneContentID: paneContentID)
+      return false
+    }
     return closePaneContentThroughStore(paneContentID)
+  }
+
+  private func requiresAcknowledgedClose(_ paneID: PaneContentID) -> Bool {
+    guard let context = contentByID[paneID]?.sshTerminalContext else { return false }
+    return context.serverResource != nil || context.pendingServerConnection != nil
   }
 
   public func splitTabBar(

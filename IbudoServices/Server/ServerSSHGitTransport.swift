@@ -1,0 +1,223 @@
+import Foundation
+import IbudoCore
+
+/// The viewer keeps only repository aliases and receipts. The server owns Git and authentication.
+public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransporting {
+  private let service: ServerSSHService
+  private let git: ServerGitService
+  private let connection: ServerSSHGitConnection
+  private let receipt: GitRemoteExecutionReceipt
+  private var githubScopes: [String: (ServerGitRepositoryBinding, ServerGitOperationScope)] = [:]
+  private var uncertain = false
+
+  public init(
+    service: ServerSSHService, connection: ServerSSHGitConnection,
+    receipt: GitRemoteExecutionReceipt
+  ) {
+    self.service = service
+    self.connection = connection
+    self.receipt = receipt
+    git = ServerGitService(client: service.client, sshConnection: connection)
+  }
+
+  public func performGit(
+    _ request: GitRemoteRequest, receipt: GitRemoteExecutionReceipt,
+    input: Data, onStart: @escaping @Sendable () -> Void
+  ) async throws -> GitRemoteResponse {
+    try await validate(receipt)
+    guard input.count == (request.inputBytes ?? 0) else { throw GitRemoteTransportError.tooLarge }
+    if request.method == .discover {
+      guard input.isEmpty, request.cwd == (receipt.repositoryRoot ?? receipt.terminalTarget.path)
+      else { throw GitRemoteTransportError.staleContext }
+      let response = try await git.discoverResponse(path: request.cwd ?? "/")
+      try await validate(receipt)
+      return response
+    }
+    let binding = try await binding(
+      repository: request.repository, root: request.root, receipt: receipt)
+    let scope: ServerGitOperationScope
+    let retained: Bool
+    if let context = request.githubContext {
+      guard let existing = githubScopes[context], existing.0 == binding else {
+        throw GitRemoteTransportError.staleContext
+      }
+      scope = existing.1
+      retained = true
+    } else {
+      scope = ServerGitOperationScope(
+        service: git, binding: binding, operationID: UUID().uuidString)
+      retained = false
+    }
+    do {
+      let response = try await ServerGitOperationScope.$current.withValue(scope) {
+        try await git.performGit(request, binding: binding, input: input, onStart: onStart)
+      }
+      if response.result.code == "interrupted" {
+        throw GitRemoteTransportError.interrupted(
+          didStart: response.result.didStart, dispatched: true)
+      }
+      if !retained { await scope.end() }
+      do { try await validate(receipt) } catch {
+        throw GitRemoteTransportError.interrupted(
+          didStart: response.result.didStart, dispatched: true)
+      }
+      return response
+    } catch {
+      if !Task.isCancelled || !isReadOnly(request) {
+        await recordUncertainty(error)
+      }
+      if !retained { await scope.end() }
+      throw error
+    }
+  }
+
+  public func supportsGitHub(receipt: GitRemoteExecutionReceipt) async -> Bool {
+    do {
+      return try await gitHubCapability(receipt: receipt)
+    } catch { return false }
+  }
+
+  private func gitHubCapability(receipt: GitRemoteExecutionReceipt) async throws -> Bool {
+    try await validate(receipt)
+    let response = try await service.client.execute(
+      method: "ssh.git.capabilities",
+      payload: ServerSSHGitRequest(connection: connection, operation: EmptyGitOperation()),
+      identity: connection.resource.owner, timeout: 30, returning: ServerSSHGitCapabilities.self)
+    try await validate(receipt)
+    return response.value.capabilities.contains("github.http")
+  }
+
+  public func performGitHub(
+    _ request: GitHubRemoteRequest, receipt: GitRemoteExecutionReceipt, input: Data
+  ) async throws -> GitHubRemoteResponse {
+    guard try await gitHubCapability(receipt: receipt) else {
+      throw GitRemoteTransportError.unavailable
+    }
+    guard input.count <= 1_048_576, input.count == (request.inputBytes ?? 0),
+      (request.responseLimit ?? 0) >= 0, (request.responseLimit ?? 0) <= 8_388_608
+    else { throw GitRemoteTransportError.tooLarge }
+    let binding = try await binding(
+      repository: request.repository, root: request.root, receipt: receipt)
+    let scope: ServerGitOperationScope
+    if request.method == .begin {
+      scope = ServerGitOperationScope(
+        service: git, binding: binding, operationID: UUID().uuidString)
+    } else {
+      guard let context = request.context, let existing = githubScopes[context],
+        existing.0 == binding
+      else { throw GitRemoteTransportError.staleContext }
+      scope = existing.1
+    }
+    do {
+      let response = try await ServerGitOperationScope.$current.withValue(scope) {
+        try await git.performGitHub(request, binding: binding, input: input)
+      }
+      if response.result.outcome == "uncertain" {
+        throw GitRemoteTransportError.interrupted(didStart: false, dispatched: true)
+      }
+      do { try await validate(receipt) } catch {
+        throw GitRemoteTransportError.interrupted(didStart: false, dispatched: true)
+      }
+      if request.method == .begin {
+        if let context = response.result.context {
+          githubScopes[context] = (binding, scope)
+        } else {
+          await scope.end()
+        }
+      } else if request.method == .end, let context = request.context {
+        githubScopes[context] = nil
+        await scope.end()
+      }
+      return response
+    } catch {
+      await recordUncertainty(error)
+      if request.method == .begin { await scope.end() }
+      if request.method == .end, let context = request.context {
+        githubScopes[context] = nil
+        await scope.end()
+      }
+      throw error
+    }
+  }
+
+  @discardableResult
+  private func validate(_ candidate: GitRemoteExecutionReceipt) async throws
+    -> ServerSSHConnectionSnapshot
+  {
+    do {
+      guard !uncertain, receipt.hasSameConnection(as: candidate),
+        candidate.terminalTarget.remoteCapabilitySessionID == connection.sessionID
+      else { throw GitRemoteTransportError.staleContext }
+      let snapshot = try await service.connection(connection.resource)
+      guard !uncertain, snapshot.state == .connected, !snapshot.closed,
+        snapshot.helper?.state == "ready", snapshot.helper?.sessionID == connection.sessionID
+      else { throw GitRemoteTransportError.staleContext }
+      return snapshot
+    } catch {
+      if error is CancellationError { throw error }
+      uncertain = true
+      await endScopes()
+      throw error
+    }
+  }
+
+  private func binding(
+    repository: String?, root: String?, receipt: GitRemoteExecutionReceipt
+  ) async throws -> ServerGitRepositoryBinding {
+    guard let repository, let root, receipt.repositoryRoot == nil || receipt.repositoryRoot == root
+    else {
+      throw GitRemoteTransportError.invalidRepository
+    }
+    guard let binding = git.cachedBinding(for: GitRepositoryID(serverCanonicalRoot: root)),
+      binding.repository.token == repository, binding.repository.root == root
+    else {
+      throw GitRemoteTransportError.invalidRepository
+    }
+    return binding
+  }
+
+  private func recordUncertainty(_ error: Error) async {
+    if case GitRemoteTransportError.interrupted(_, dispatched: true) = error {
+      uncertain = true
+      await endScopes()
+    }
+  }
+
+  private func isReadOnly(_ request: GitRemoteRequest) -> Bool {
+    guard request.githubContext == nil else { return false }
+    switch request.method {
+    case .discover, .read, .stat, .markerStat, .conflictRead: return true
+    case .replace, .conflictStage: return false
+    case .run:
+      var arguments = request.arguments ?? []
+      if arguments.first == "--literal-pathspecs" { arguments.removeFirst() }
+      guard let command = arguments.first else { return false }
+      // Match the owner's known read commands; unknown shapes retain mutation uncertainty.
+      switch command {
+      case "ls-files", "check-attr", "rev-parse", "status", "for-each-ref", "rev-list", "log",
+        "diff", "cat-file", "show-ref", "check-ref-format", "ls-remote":
+        return true
+      case "config":
+        return arguments.count == 3 && arguments[1] == "--get"
+          && arguments[2].hasPrefix("remote.") && arguments[2].hasSuffix(".gh-resolved")
+      case "remote":
+        return arguments.count == 1 || arguments == ["remote", "-v"]
+          || arguments.dropFirst().first == "get-url"
+      case "stash":
+        return arguments.dropFirst().first == "list" || arguments.dropFirst().first == "show"
+      case "symbolic-ref":
+        return arguments.count >= 2 && arguments.last?.hasPrefix("-") == false
+          && arguments.dropFirst().dropLast().allSatisfy {
+            ["--quiet", "-q", "--short"].contains($0)
+          }
+      default: return false
+      }
+    }
+  }
+
+  private func endScopes() async {
+    let scopes = githubScopes.values.map { $0.1 }
+    githubScopes.removeAll()
+    for scope in scopes { await scope.end() }
+  }
+}

@@ -1,0 +1,131 @@
+import Foundation
+import IbudoCore
+
+extension ServerSSHService {
+  public func connect(
+    profileID: UUID, revision: SSHProfileRevision, cols: Int = 80, rows: Int = 24,
+    beforeSubmit: (@Sendable (ServerSSHPendingConnection) async throws -> Void)? = nil
+  ) async throws -> ServerSSHConnectionSnapshot {
+    let owner = try await identity()
+    let exchange = SSHProfileExchange(client: client, identity: owner)
+    let receipt = try await exchange.submit(
+      method: "ssh.connect",
+      payload: SSHConnectRequest(
+        profileID: profileID, expectedRevision: revision.rawValue, cols: cols, rows: rows),
+      beforeSubmit: { operationID in
+        try await beforeSubmit?(ServerSSHPendingConnection(owner: owner, operationID: operationID))
+      })
+    let result = try await exchange.result(
+      receipt, returning: ServerSSHConnectionSnapshot.self, releaseResult: beforeSubmit == nil)
+    guard result.value.resource.owner == result.cursor.identity,
+      result.value.resource.profileID.caseInsensitiveCompare(profileID.uuidString) == .orderedSame,
+      result.value.resource.profileRevision == revision.rawValue
+    else { throw ServerServiceError.invalidResponse }
+    return result.value
+  }
+
+  public func pendingConnectionResult(_ operation: ServerSSHPendingConnection) async throws
+    -> ServerSSHConnectionSnapshot
+  {
+    guard try await identity() == operation.owner else { throw ServerServiceError.staleIdentity }
+    struct Request: Encodable, Sendable { let operationID: String }
+    let snapshot = try await client.execute(
+      method: "ssh.connections.operation", payload: Request(operationID: operation.operationID),
+      identity: operation.owner, returning: ServerSSHConnectionSnapshot.self
+    ).value
+    guard snapshot.resource.owner == operation.owner,
+      snapshot.resource.operationID == operation.operationID
+    else { throw ServerServiceError.staleIdentity }
+    return snapshot
+  }
+
+  public func releaseConnectionReceipt(_ operation: ServerSSHPendingConnection) async throws {
+    guard try await identity() == operation.owner else { throw ServerServiceError.staleIdentity }
+    await SSHProfileExchange(client: client, identity: operation.owner).release(
+      operation.operationID)
+  }
+
+  /// Resolve the original connect receipt after a lost response without launching again.
+  public func connectionResult(operationID: String) async throws -> ServerSSHConnectionSnapshot {
+    let owner = try await identity()
+    let exchange = SSHProfileExchange(client: client, identity: owner)
+    let receipt = try await exchange.receipt(id: operationID)
+    let snapshot = try await exchange.result(
+      receipt, returning: ServerSSHConnectionSnapshot.self
+    ).value
+    guard snapshot.resource.owner == owner else { throw ServerServiceError.staleIdentity }
+    return snapshot
+  }
+
+  public func connection(_ resource: ServerSSHConnectionResource) async throws
+    -> ServerSSHConnectionSnapshot
+  {
+    try await requireOwner(resource)
+    let result = try await client.execute(
+      method: "ssh.connections.read", payload: SSHConnectionReference(resource),
+      identity: resource.owner, returning: ServerSSHConnectionSnapshot.self)
+    return try validateConnection(result.value, resource: resource)
+  }
+
+  public func closeConnection(_ resource: ServerSSHConnectionResource) async throws
+    -> ServerSSHConnectionSnapshot
+  {
+    try await requireOwner(resource)
+    let result = try await SSHProfileExchange(client: client, identity: resource.owner).execute(
+      method: "ssh.close", payload: SSHConnectionReference(resource),
+      returning: ServerSSHConnectionSnapshot.self)
+    let snapshot = try validateConnection(result.value, resource: resource)
+    guard snapshot.closed else { throw ServerServiceError.invalidResponse }
+    return snapshot
+  }
+
+  public func filesRequest(
+    _ payload: Data, resource: ServerSSHConnectionResource, sessionID: String
+  ) async throws
+    -> RemoteCapabilityFrame
+  {
+    try await requireOwner(resource)
+    return try await SSHProfileExchange(client: client, identity: resource.owner).execute(
+      method: "ssh.files.request",
+      payload: SSHFilesRequest(
+        connectionID: resource.connectionID, generation: resource.generation, sessionID: sessionID,
+        payload: payload),
+      returning: RemoteCapabilityFrame.self
+    ).value
+  }
+
+  func requireOwner(_ resource: ServerSSHConnectionResource) async throws {
+    guard try await identity() == resource.owner else { throw ServerServiceError.staleIdentity }
+  }
+
+  private func validateConnection(
+    _ snapshot: ServerSSHConnectionSnapshot, resource: ServerSSHConnectionResource
+  ) throws -> ServerSSHConnectionSnapshot {
+    guard snapshot.resource == resource else { throw ServerServiceError.invalidResponse }
+    return snapshot
+  }
+}
+
+struct SSHConnectionReference: Encodable, Sendable {
+  let connectionID: String
+  let generation: String
+
+  init(_ resource: ServerSSHConnectionResource) {
+    connectionID = resource.connectionID
+    generation = resource.generation
+  }
+}
+
+private struct SSHConnectRequest: Encodable, Sendable {
+  let profileID: UUID
+  let expectedRevision: UInt64
+  let cols: Int
+  let rows: Int
+}
+
+private struct SSHFilesRequest: Encodable, Sendable {
+  let connectionID: String
+  let generation: String
+  let sessionID: String
+  let payload: Data
+}

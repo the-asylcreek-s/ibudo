@@ -20,15 +20,19 @@ type sshUploadStatus struct {
 	Error        string                 `json:"error,omitempty"`
 }
 type sshUploadJob struct {
-	copy       bool
-	mu         sync.Mutex
-	status     sshUploadStatus
-	sessionID  string
-	upload     *sshclient.Upload
-	cancel     context.CancelFunc
-	idle       *time.Timer
-	lastOffset int64
-	lastData   []byte
+	recordOwnerEvent                 func(hostActivityEvent)
+	activity                         *hostActivityEvent
+	activityStarted                  time.Time
+	activityFinal, activityCancelled bool
+	copy                             bool
+	mu                               sync.Mutex
+	status                           sshUploadStatus
+	sessionID                        string
+	upload                           *sshclient.Upload
+	cancel                           context.CancelFunc
+	idle                             *time.Timer
+	lastOffset                       int64
+	lastData                         []byte
 }
 
 func (j *sshUploadJob) terminal() bool {
@@ -49,6 +53,8 @@ func (j *sshUploadJob) failLocked(err error) {
 	} else {
 		j.status.State = "failed"
 	}
+	j.activityCancelled = errors.Is(err, context.Canceled)
+	j.recordOwnerOutcomeLocked()
 	j.lastData = nil
 	if j.idle != nil {
 		j.idle.Stop()
@@ -110,6 +116,9 @@ func (h *hostServices) beginSSHUpload(payload json.RawMessage) (any, string) {
 		c.uploads = map[string]*sshUploadJob{}
 	}
 	c.uploads[id] = j
+	event := ownerEvent(ownerEventID("transfer", request.ConnectionID, request.Generation, id), id, "ssh", "ssh.transfer", "started", map[string]any{"operation": "transfer", "transport": "ssh"})
+	j.recordOwnerEvent, j.activity, j.activityStarted = h.recordOwnerEvent, &event, time.Now()
+	h.recordOwnerEvent(event)
 	directory := c.directory
 	accepted := j.status
 	go func() {
@@ -241,6 +250,7 @@ func (h *hostServices) executeSSHUpload(method string, payload json.RawMessage) 
 				return
 			}
 			j.status.State, j.status.Result = "completed", &result
+			j.recordOwnerOutcomeLocked()
 			j.idle.Stop()
 			j.cancel()
 			j.upload.Close()

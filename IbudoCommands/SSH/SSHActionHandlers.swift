@@ -48,7 +48,7 @@ public struct SSHActionHandlers: Sendable {
 
   public init(
     resolveProfileIdentity:
-      @escaping @Sendable (UUID) throws -> SSHPaneLaunchIdentity? = { _ in nil },
+      @escaping @Sendable (UUID) async throws -> SSHPaneLaunchIdentity? = { _ in nil },
     availability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     importOpenSSHConfigAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in
       .unavailable(
@@ -77,7 +77,9 @@ public struct SSHActionHandlers: Sendable {
           reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
     },
     uploadFiles: @escaping ActionHandler = { _, _, _ in
-      .unavailable(ActionUnavailable(reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
+      .unavailable(
+        ActionUnavailable(
+          reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
     },
     profileActions: SSHProfileActionHandlers = .unavailable,
     secretInsertionActions: SSHSecretInsertionActionHandlers = .unavailable,
@@ -100,15 +102,12 @@ public struct SSHActionHandlers: Sendable {
       guard let profileID = Self.profileID(from: request) else {
         return SSHProfileConnectionPreparation(.invalidProfileID)
       }
-      let outcome = await Task.detached(priority: .userInitiated) {
-        do {
-          return SSHProfileResolutionOutcome.resolved(
-            try resolveProfileIdentity(profileID)
-          )
-        } catch {
-          return SSHProfileResolutionOutcome.failed
-        }
-      }.value
+      let outcome: SSHProfileResolutionOutcome
+      do {
+        outcome = .resolved(try await resolveProfileIdentity(profileID))
+      } catch {
+        outcome = .failed
+      }
       try Task.checkCancellation()
       return SSHProfileConnectionPreparation(outcome)
     }

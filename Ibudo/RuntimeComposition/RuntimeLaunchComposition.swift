@@ -128,8 +128,7 @@ enum RuntimeLaunchComposition {
       }
       runtime.diffRuntimeCoordinator.nativeConflictStore = runtime.gitFocusedRepoRuntimeStore
       runtime.diffRuntimeCoordinator.sshProfileDisplayName = { id in
-        guard case .valid(let profile) = try? inputs.ssh.readProfile(id) else { return nil }
-        return profile.displayName
+        inputs.ssh.profileSnapshot().first { $0.id == id }?.displayName
       }
       runtime.diffRuntimeCoordinator.openNativeFilePreview = {
         [weak runtime] paneID, captured, sourcePaneID, path in
@@ -217,6 +216,7 @@ enum RuntimeLaunchComposition {
       diffDocumentProviderFactory: diff.documentProviderFactory,
       changesPaneRuntimeDependencies: git.changesRuntimeDependencies,
       snippetStore: foundation.snippetStore,
+      serverSnippets: foundation.serverSnippets,
       snippetLoader: foundation.snippetLoader,
       snippets: foundation.initialSnippets,
       snippetsLoadState: foundation.initialSnippetLoadState,
@@ -244,8 +244,10 @@ enum RuntimeLaunchComposition {
       tmuxProviderRefreshWait: inputs.tools.tmuxProviderRefreshWait,
       refreshSSHProfileSnapshot: inputs.ssh.refreshProfiles,
       refreshSSHProfilePaneSnapshot: {
+        let profiles = inputs.ssh.profileSnapshot()
         SSHProfilePaneNames.refresh(
-          in: persistence.activeWorkspaceStore, readProfile: inputs.ssh.readProfile
+          in: persistence.activeWorkspaceStore,
+          readProfile: { id in profiles.first { $0.id == id }.map(SSHProfileReadResult.valid) }
         ) { tabID, pane in
           foundation.surfaceRegistry.surface(for: tabID)?.updatePaneContent(pane)
           if let context = pane.filePreviewContext {

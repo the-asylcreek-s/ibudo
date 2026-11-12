@@ -62,6 +62,7 @@ extension BuiltInActions {
         payloadSchema: workspaceTabIDPayloadSchema,
         sideEffects: [.mutatesSession],
         availability: { _, _ in .available },
+        asyncHandler: actions.closeAsync,
         handler: actions.close
       ),
       descriptor(

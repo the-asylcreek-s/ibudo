@@ -2,6 +2,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
+import IbudoServices
 import IbudoTerminalRuntime
 
 @MainActor
@@ -77,6 +78,48 @@ extension TerminalRuntimeBootstrap {
         }
       )
     )
+    if let service = inputs.ssh.connectionService {
+      launchAssembly.registryAssembly.registry.bindManagedSSHFilesRequest {
+        resource, sessionID, payload in
+        try await service.filesRequest(payload, resource: resource, sessionID: sessionID)
+      }
+      launchAssembly.registryAssembly.registry.bindManagedSSHGitTransport {
+        resource, sessionID, receipt in
+        ServerSSHGitTransport(
+          service: service,
+          connection: ServerSSHGitConnection(resource: resource, sessionID: sessionID),
+          receipt: receipt)
+      }
+      launchAssembly.registryAssembly.registry.bindManagedSSHTransferRequest {
+        resource, sessionID, method, payload in
+        try await service.transferRequest(
+          resource: resource, sessionID: sessionID, method: method, payload: payload)
+      }
+      launchAssembly.registryAssembly.registry.bindManagedSSHTools(
+        ManagedSSHRemoteToolOperations(
+          read: { try await service.tools($0, sessionID: $1) },
+          claim: { try await service.claimToolComment($0, sessionID: $1, id: $2, owner: $3) },
+          reply: {
+            try await service.replyToolComment($0, sessionID: $1, id: $2, owner: $3, rejection: $4)
+          },
+          action: { try await service.toolAction($0, sessionID: $1, payload: $2) }))
+      launchAssembly.bootstrap.managedSSHRuntime = ManagedSSHConnectionRuntime(
+        service: service, registry: launchAssembly.registryAssembly.registry,
+        workspaceStore: { workspaceStoreReference.resolved() },
+        persist: {
+          foundation.persistenceSchedulingReference.coordinator?.writeNow(reason: "ssh.connection")
+            == true
+        },
+        didUpdate: { pane, tabID in
+          inputs.ssh.refreshProfiles()
+          foundation.surfaceRegistry.surface(for: tabID)?.updatePaneContent(pane)
+          foundation.runtimeReference.runtime?
+            .refreshActionContextProjectionWithoutCommandPaletteRefresh()
+        },
+        didPrepare: { [weak bootstrap = launchAssembly.bootstrap] paneID in
+          bootstrap?.repairPreparedTerminalHost(paneID)
+        })
+    }
     let registryAssembly = launchAssembly.registryAssembly
     let configurationOwner = inputs.core.configuration.map {
       AppConfigurationOwner(configuration: $0, activityEventStore: activityEventStore)

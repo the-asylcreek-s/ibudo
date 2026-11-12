@@ -11,6 +11,8 @@ import (
 )
 
 type hostGitJob struct {
+	activity             *hostActivityEvent
+	started              time.Time
 	done                 chan struct{}
 	acknowledged         bool
 	sizes                [3]int
@@ -90,6 +92,18 @@ func (g *hostGit) startLocked(r hostGitRequest) (any, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
 	job := &hostGitJob{done: make(chan struct{}), owner: r.Owner, request: request, fingerprint: fingerprint, lease: lease, state: "queued", reserved: reserve + int(request.InputBytes), cancel: cancel}
 	g.jobs[r.ID] = job
+	if g.recordOwnerEvent != nil && gitOwnerMutation(request) {
+		operationID := r.OperationID
+		if operationID == "" {
+			operationID = r.ID
+		}
+		event := ownerEvent(ownerEventID("git", g.activityScope, r.Owner, r.ID), operationID, "git", "git.operation", "started", map[string]any{"operation": "mutation", "transport": "local"})
+		if g.activityScope != "" {
+			event.Metadata["transport"] = "ssh"
+		}
+		job.activity, job.started = &event, time.Now()
+		g.recordOwnerEvent(event)
+	}
 	delete(g.inputs, r.ID)
 	if lease != nil {
 		lease.active++
@@ -168,6 +182,33 @@ func (g *hostGit) complete(job *hostGitJob, result gitrepository.Result, dataLim
 	job.state = "completed"
 	close(job.done)
 	job.completed = time.Now()
+	if job.activity != nil && g.recordOwnerEvent != nil {
+		event := *job.activity
+		event.Status = "succeeded"
+		if result.ExitCode != 0 || result.Code != "" || result.Cancelled || result.TimedOut || result.Failure != "" {
+			event.Status, event.Severity = "failed", "warning"
+			event.DiagnosticCode = "git_failed"
+		}
+		if result.Cancelled {
+			event.DiagnosticCode = "cancelled"
+		}
+		if result.TimedOut {
+			event.DiagnosticCode = "timed_out"
+		}
+		// Dispatch can precede a lost final reply even after a started frame.
+		// Neither receipt loss nor helper loss proves the mutation failed.
+		uncertain := job.dispatched && (result.Code == "interrupted" || (!job.didStart && (result.Cancelled || result.TimedOut)))
+		if uncertain {
+			event.Status, event.Severity, event.DiagnosticCode = "blocked", "warning", "unconfirmed"
+		}
+		duration := time.Since(job.started).Milliseconds()
+		event.DurationMS = &duration
+		event.Metadata = map[string]any{"operation": "mutation", "transport": job.activity.Metadata["transport"], "exit_code": result.ExitCode, "did_start": job.didStart, "dispatched": job.dispatched, "cancelled": result.Cancelled, "timed_out": result.TimedOut, "uncertain": uncertain}
+		if uncertain {
+			event.Metadata["outcome"] = "unconfirmed"
+		}
+		g.recordOwnerEvent(event)
+	}
 	job.sizes = [3]int{len(job.stdout), len(job.stderr), len(job.data)}
 	job.reserved = len(job.stdout) + len(job.stderr) + len(job.data)
 	if job.lease != nil {

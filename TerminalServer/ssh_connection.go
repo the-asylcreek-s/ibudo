@@ -23,6 +23,7 @@ const (
 )
 
 type sshConnectionResource struct {
+	OperationID     string       `json:"operationID,omitempty"`
 	Owner           hostIdentity `json:"owner"`
 	ConnectionID    string       `json:"connectionID"`
 	Generation      string       `json:"generation"`
@@ -45,15 +46,19 @@ type sshConnectionSnapshot struct {
 // Mutable connection state belongs to server.mu, like terminal registration.
 // A viewer owns neither the lifetime context nor the private master directory.
 type sshConnection struct {
-	snapshot     *sshConnectionSnapshot
-	profile      sshProfile
-	directory    string
-	cancel       context.CancelFunc
-	cwdChannel   *sshclient.CWDChannel
-	helper       *sshHelperSession
-	git          *hostGit
-	gitSessionID string
-	uploads      map[string]*sshUploadJob
+	activityConnected                             bool
+	activityState                                 sshConnectionState
+	activityHelperGeneration, activityHelperState string
+	snapshot                                      *sshConnectionSnapshot
+	profile                                       sshProfile
+	directory                                     string
+	cancel                                        context.CancelFunc
+	cwdChannel                                    *sshclient.CWDChannel
+	helper                                        *sshHelperSession
+	git                                           *hostGit
+	gitSessionID                                  string
+	uploads                                       map[string]*sshUploadJob
+	pastes                                        map[string]*sshPasteDirectory
 }
 
 func (s *server) restoreSSHConnectionLocked(terminalID string, snapshot *sshConnectionSnapshot) error {
@@ -65,15 +70,21 @@ func (s *server) restoreSSHConnectionLocked(terminalID string, snapshot *sshConn
 	if s.host != nil && r.Owner.ServerID != s.host.identity.ServerID {
 		return errors.New("managed connection installation mismatch")
 	}
+	wasLive := false
 	switch snapshot.State {
 	case sshAccepted, sshStarting, sshAuthenticating, sshConnected, sshDisconnecting:
+		wasLive = true
 		snapshot.State, snapshot.Error = sshLost, "server_restarted"
 	case sshDisconnected, sshFailed, sshLost:
 	default:
 		return errors.New("invalid managed connection state")
 	}
 	s.managedLedger[terminalID] = snapshot
-	s.sshConnections[r.ConnectionID] = &sshConnection{snapshot: snapshot}
+	c := &sshConnection{snapshot: snapshot}
+	s.sshConnections[r.ConnectionID] = c
+	if wasLive {
+		s.recordSSHConnectionOwnerEvent(c)
+	}
 	return nil
 }
 
@@ -83,6 +94,7 @@ func (s *server) sshChangedLocked(connection *sshConnection) {
 	if err := s.saveLedger(); err != nil {
 		connection.snapshot.Error = "state_persistence_failed"
 	}
+	s.recordSSHConnectionOwnerEvent(connection)
 	if s.host != nil {
 		s.host.invalidate()
 	}
@@ -102,6 +114,11 @@ func (s *server) sshTerminalExitedLocked(t *terminal, code int) {
 	if c.helper != nil {
 		c.helper.close()
 		c.helper = nil
+	}
+	if c.snapshot.Helper != nil {
+		lost := *c.snapshot.Helper
+		lost.State = "lost"
+		s.recordSSHHelperOwnerEvent(c, lost)
 	}
 	c.snapshot.Helper = nil
 	if c.cwdChannel != nil {

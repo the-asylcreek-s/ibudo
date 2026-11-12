@@ -5,6 +5,7 @@ import IbudoBrowserRuntime
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
+import IbudoServices
 import IbudoTerminalRuntime
 
 typealias RuntimeLaunchWorkspaceTabStoreLookup =
@@ -49,85 +50,6 @@ extension CommandRoutingLaunchBootstrap {
       workspaceTabStore: workspaceTabStore
     )
   }
-  private static func makeSnippetActions(
-    inputs: RuntimeLaunchInputs,
-    foundation: RuntimeLaunchFoundationAssembly,
-    terminalRegistry: TerminalRuntimeRegistry,
-    workspaceTabStore: @escaping RuntimeLaunchWorkspaceTabStoreLookup
-  ) -> SnippetActionHandlers {
-    let snippetStore = foundation.snippetStore
-    let runtimeReference = foundation.runtimeReference
-    let openSnippetEditor = inputs.presentation.openSnippetEditor
-    let openSnippetCreateEditor = inputs.presentation.openSnippetCreateEditor
-    let copyToPasteboard = inputs.presentation.copyToPasteboard
-    return SnippetActionHandlers(
-      snippet: { id in try snippetStore.snippet(id: id) },
-      create: { draft in
-        let snippet = try snippetStore.create(
-          id: SnippetID(UUID().uuidString),
-          draft: draft,
-          at: Date()
-        )
-        runOnMainActor { runtimeReference.runtime?.refreshSnippets() }
-        return snippet
-      },
-      openCreateModal: {
-        runOnMainActor(openSnippetCreateEditor)
-      },
-      edit: { id in
-        guard let snippet = try snippetStore.snippet(id: id) else {
-          return
-        }
-        runOnMainActor {
-          guard let runtime = runtimeReference.runtime else {
-            openSnippetEditor(snippet)
-            return
-          }
-          runtime.openSnippetEditor(snippet, sendIntent: openSnippetEditor)
-        }
-      },
-      update: { id, draft in
-        let snippet = try snippetStore.update(id: id, draft: draft, at: Date())
-        runOnMainActor { runtimeReference.runtime?.refreshSnippets() }
-        return snippet
-      },
-      delete: { id in
-        let didDelete = try snippetStore.delete(id: id)
-        if didDelete {
-          runOnMainActor { runtimeReference.runtime?.refreshSnippets() }
-        }
-        return didDelete
-      },
-      copyBody: { text in
-        runOnMainActor { copyToPasteboard(text) }
-      },
-      pasteIntoComposer: { context, body in
-        MainActor.assumeIsolated {
-          guard let tabID = context.workspaceTab?.id,
-            let store = workspaceTabStore(context),
-            let tab = store.tabs.first(where: { $0.id == tabID })
-          else {
-            return .unavailable(
-              ActionUnavailable(
-                reason: "The focused composer is no longer available.",
-                diagnosticCode: "missing_composer_target"
-              ))
-          }
-          _ = store.updateComposerDraftBody(
-            tab.composerState.composerDraft.bodyText + body,
-            for: tabID
-          )
-          runtimeReference.runtime?.refreshActionContextProjection()
-          return .succeeded
-        }
-      },
-      pasteSnippet: { paneContentID, body in
-        MainActor.assumeIsolated {
-          snippetPasteResult(from: terminalRegistry.pasteText(body, to: paneContentID))
-        }
-      }
-    )
-  }
   private static func makeSSHActions(
     inputs: RuntimeLaunchInputs,
     foundation: RuntimeLaunchFoundationAssembly,
@@ -135,23 +57,26 @@ extension CommandRoutingLaunchBootstrap {
     workspaceTabStore: @escaping RuntimeLaunchWorkspaceTabStoreLookup
   ) -> SSHActionHandlers {
     let importOpenSSHConfig = inputs.presentation.importOpenSSHConfig
-    let profileActions = SSHProfileActionHandlers(
-      readProfile: inputs.ssh.readProfile,
-      readRecoveryIntent: inputs.ssh.readRecoveryIntent,
-      readInvalidDeletionToken: inputs.ssh.readInvalidDeletionToken,
-      createProfile: inputs.ssh.createProfile,
-      updateProfile: inputs.ssh.updateProfile,
-      recoverProfile: inputs.ssh.recoverProfile,
-      duplicateProfile: inputs.ssh.duplicateProfile,
-      deleteProfile: inputs.ssh.deleteProfile,
-      deleteInvalidProfile: inputs.ssh.deleteInvalidProfile,
-      setFavorite: inputs.ssh.setFavorite,
-      requestCredentialDeletion: { _, _, _ in .succeeded },
-      coordinateProfileDeletion: inputs.ssh.coordinateProfileDeletion,
-      coordinateCredentialDeletion: inputs.ssh.coordinateCredentialDeletion,
-      refresh: inputs.ssh.refreshProfileAction,
-      present: inputs.ssh.presentProfileAction
-    )
+    let profileActions =
+      inputs.ssh.profileActions
+      ?? SSHProfileActionHandlers(
+        resumePendingMutation: inputs.ssh.resumePendingMutation,
+        readProfile: inputs.ssh.readProfile,
+        readRecoveryIntent: inputs.ssh.readRecoveryIntent,
+        readInvalidDeletionToken: inputs.ssh.readInvalidDeletionToken,
+        createProfile: inputs.ssh.createProfile,
+        updateProfile: inputs.ssh.updateProfile,
+        recoverProfile: inputs.ssh.recoverProfile,
+        duplicateProfile: inputs.ssh.duplicateProfile,
+        deleteProfile: inputs.ssh.deleteProfile,
+        deleteInvalidProfile: inputs.ssh.deleteInvalidProfile,
+        setFavorite: inputs.ssh.setFavorite,
+        requestCredentialDeletion: { _, _, _ in .succeeded },
+        coordinateProfileDeletion: inputs.ssh.coordinateProfileDeletion,
+        coordinateCredentialDeletion: inputs.ssh.coordinateCredentialDeletion,
+        refresh: inputs.ssh.refreshProfileAction,
+        present: inputs.ssh.presentProfileAction
+      )
     let secretInsertionActions = SSHSecretInsertionRuntimeComposition.live(
       inputs: inputs,
       foundation: foundation,
@@ -197,8 +122,9 @@ extension CommandRoutingLaunchBootstrap {
       uploadFiles: { request, context, _ in
         guard Thread.isMainThread else { return .unavailable(uploadFilesUnavailable) }
         return MainActor.assumeIsolated {
-          guard foundation.runtimeReference.runtime?.openUploadPicker(
-            context: context, request: request) == true
+          guard
+            foundation.runtimeReference.runtime?.openUploadPicker(
+              context: context, request: request) == true
           else { return .unavailable(uploadFilesUnavailable) }
           return .succeeded(ActionDispatchReceipt(actionID: request.id))
         }
@@ -484,7 +410,8 @@ extension CommandRoutingLaunchBootstrap {
           guard let runtime = runtimeReference.runtime else {
             return .unavailable(nvimUnavailable("nvim_instance_missing"))
           }
-          let result = runtime.terminalToolRuntimeCoordinator.addCommentFromRegisteredNvim(request, context: context)
+          let result = runtime.terminalToolRuntimeCoordinator.addCommentFromRegisteredNvim(
+            request, context: context)
           if case .succeeded = result { runtime.workspaceProjectionInvalidationObserver?() }
           return result
         }
@@ -588,29 +515,6 @@ extension CommandRoutingLaunchBootstrap {
       MainActor.assumeIsolated(operation)
     } else {
       Task { @MainActor in operation() }
-    }
-  }
-  private nonisolated static func snippetPasteResult(
-    from result: TerminalPasteDeliveryResult
-  ) -> SnippetPasteResult {
-    switch result {
-    case .delivered:
-      return .succeeded
-    case .unavailable(_, let reason, let code):
-      return .unavailable(ActionUnavailable(reason: reason, diagnosticCode: code))
-    case .failed(_, let message, let code):
-      return .failed(
-        ActionDispatchFailure(
-          message: message,
-          diagnostic: ActionDispatchDiagnostic(
-            actionID: "snippet.paste",
-            domain: .terminal,
-            severity: .error,
-            recovery: .retryable,
-            message: message,
-            diagnosticCode: code
-          )
-        ))
     }
   }
   private static func liveBrowserPaneContentIDs(in store: WorkspaceStore) -> Set<PaneContentID> {
