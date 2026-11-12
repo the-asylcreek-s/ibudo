@@ -145,3 +145,21 @@ Evidence: `.build/ssh-helper-packaged-acceptance-v3.log`, `.build/ssh-helper-deb
 This is packaged server and helper acceptance. Production native managed SSH actions still use the old implementation. Git/upload/tool integration, native adapters and protected insertion remain required before IBD-11 completion.
 
 Quality review also found that an oversized encoded frame could consume a pending request slot before any bytes were written. A live filesystem-helper regression reproduced exhaustion after 33 rejected 800 KiB requests. Frame validation now precedes pending/history registration, and the complete sshclient race suite passed in 3.446s. Both Sol reviews approve the final 25-file manifest. Packaged acceptance v3 passed against that exact source after rebuild and signature verification. Evidence `.build/ssh-helper-oversize-{red,green}.log`.
+
+
+## IBD-10 final remote PR acceptance, 2026-11-12
+
+After the user reported mini network permissions ready, unchanged packaged Debug build b76c4f5c passed native PR refresh and checkout. Four open PRs loaded. PR12 Checkout reached clean p3 at 3323836edf3476eda94be9c74d5ca137768e03c8; native branch selection restored clean main at f40f07d543ffcb3b386dd5d813cef419b0a0d9c9. Test SSH pane closed and Debug quit. No PR changed remotely, no token values logged and no application/network changes for this retry. The specific Little Snitch rule was not inspected.
+
+Evidence `.build/git-mini-pr-acceptance.json`, `.build/git-mini-pr-restored.log` and actual CUA/remote Git observations in this thread at 07:12–07:19 UTC. IBD-10 is now complete. IBD-11 managed SSH remains active; Snippets and Activity remain pending.
+
+
+## Managed SSH Git and transfer checkpoint
+
+The persistent owner now runs lazy Git transports and retained Git jobs, bounded upload chunks/commit receipts, remote copies, and existing tool installation. Copy rejects same-file replacement across profile aliases and ports. Strict4096request budgets trigger transport replacement before dispatch, draining accepted requests without replay. Final acknowledged replies remain readable after retirement.
+
+Sol specification and final quality rechecks approved all26manifest files. Regressions reproduced and fixed alias replacement and retirement reply loss. Real bundled-helper boundary tests cross4096requests during copy and concurrent Git commit, verifying one commit/hook and source revision checks. Full server/helper race suites passed; final client race3.559s and targeted server copy/Git race10.867s passed after the reply fix. Server/sshclient vet, all26hashes, gofmt and diffcheck passed. Full helper vet retains unrelated existing actions.go106 failure.
+
+Actual-mini v3 with GUI absent and zero viewers passed Git discovery/stage/unstage, lost/duplicate operation receipts,230400-byte upload/duplicate chunks/lost commit acknowledgement, copy digest and stale session rejection. Own test fixtures/process cleaned. The subsequent tiny reply-race correction has red/green tests; exact reviewed26files built independently from HEAD plus the manifest as v4, excluding ongoing native work. Build SHA2561887b3821348086492b0ee49a2b0688ef6dd0c6de10bd63b0ed9446d52b60a0c, log `.build/ssh-transfer-probe-v4/build.log`. Scratch source snapshot removed.
+
+A257MiB mini baseline was stopped by300s harness timeout at23724032bytes, before the budget boundary; it is not counted as a successful large-transfer test or budget reproduction. Local real-limit tests supply that coverage. Evidence `.build/ssh-rollover-*.log`, `.build/ssh-retirement-*.log`, `.build/ssh-git-transfer-real-mini-v3.log`. Native production cutover and full tool bridge remain incomplete and outside this checkpoint.

@@ -165,7 +165,7 @@ func (h *hostServices) executeSSHExchange(method string, payload json.RawMessage
 
 func sshExchangeMethod(method string) bool {
 	switch method {
-	case "ssh.files.request", "ssh.connect", "ssh.disconnect", "ssh.close", "ssh.import.preview", "ssh.import.commit", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid":
+	case "ssh.copy.begin", "ssh.upload.home", "ssh.upload.begin", "ssh.files.request", "ssh.connect", "ssh.disconnect", "ssh.close", "ssh.import.preview", "ssh.import.commit", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid":
 		return true
 	default:
 		return false
@@ -193,7 +193,13 @@ func (h *hostServices) runSSHExchange(entry *sshExchange) {
 				code = h.writeSSHProfileList(ctx, entry.input, writer)
 			} else {
 				var result any
-				if entry.method == "ssh.files.request" {
+				if entry.method == "ssh.copy.begin" {
+					result, code = h.beginSSHCopy(ctx, entry.input)
+				} else if entry.method == "ssh.upload.home" {
+					result, code = h.sshUploadHome(ctx, entry.input)
+				} else if entry.method == "ssh.upload.begin" {
+					result, code = h.beginSSHUpload(entry.input)
+				} else if entry.method == "ssh.files.request" {
 					result, code = h.executeSSHFiles(ctx, entry.input)
 				} else if entry.method == "ssh.connect" || entry.method == "ssh.disconnect" || entry.method == "ssh.close" {
 					result, code = h.executeSSHConnections(ctx, entry.method, entry.input)

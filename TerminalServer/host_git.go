@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"ibudo-remote/gitrepository"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -30,13 +31,20 @@ type hostGitRequest struct {
 	Page        int                   `json:"page"`
 	After       []uint64              `json:"after"`
 }
+type hostGitExecutor interface {
+	ValidateBinding(string, string) bool
+	Execute(context.Context, gitrepository.Request, *os.File, func(gitrepository.Event) error) gitrepository.Result
+	Close()
+}
+
 type hostGit struct {
-	leaseIdle time.Duration
-	mu        sync.Mutex
-	service   *gitrepository.Service
-	leases    map[string]*hostGitLease
-	jobs      map[string]*hostGitJob
-	inputs    map[string]*hostGitInput
+	retainActiveLeases bool
+	leaseIdle          time.Duration
+	mu                 sync.Mutex
+	service            hostGitExecutor
+	leases             map[string]*hostGitLease
+	jobs               map[string]*hostGitJob
+	inputs             map[string]*hostGitInput
 }
 type hostGitInput struct {
 	owner, repository, root string
@@ -74,7 +82,7 @@ func (g *hostGit) cleanLocked() {
 		}
 	}
 	for root, lease := range g.leases {
-		if now.Sub(lease.touched) > g.leaseIdle {
+		if now.Sub(lease.touched) > g.leaseIdle && !(g.retainActiveLeases && lease.active > 0) {
 			g.revokeLocked(root, lease)
 		}
 	}
@@ -304,6 +312,9 @@ func (g *hostGit) touchLeaseLocked(root string, lease *hostGitLease) {
 		defer g.mu.Unlock()
 		if g.leases[root] != lease || lease.revoked {
 			return
+		}
+		if g.retainActiveLeases && lease.active > 0 {
+			lease.touched = time.Now()
 		}
 		remaining := g.leaseIdle - time.Since(lease.touched)
 		if remaining > 0 {

@@ -20,6 +20,7 @@ type hostGitJob struct {
 	lease                *hostGitLease
 	state                string
 	didStart             bool
+	dispatched           bool
 	result               *gitrepository.Result
 	stdout, stderr, data []byte
 	reserved             int
@@ -27,6 +28,7 @@ type hostGitJob struct {
 	completed            time.Time
 }
 type hostGitStatus struct {
+	Dispatched  bool                  `json:"dispatched"`
 	State       string                `json:"state"`
 	DidStart    bool                  `json:"didStart"`
 	Result      *gitrepository.Result `json:"result,omitempty"`
@@ -36,7 +38,7 @@ type hostGitStatus struct {
 }
 
 func (job *hostGitJob) snapshot() hostGitStatus {
-	return hostGitStatus{job.state, job.didStart, job.result, job.sizes[0], job.sizes[1], job.sizes[2]}
+	return hostGitStatus{job.dispatched, job.state, job.didStart, job.result, job.sizes[0], job.sizes[1], job.sizes[2]}
 }
 func (g *hostGit) startLocked(r hostGitRequest) (any, string) {
 	request := r.Request
@@ -128,6 +130,8 @@ func (g *hostGit) run(ctx context.Context, job *hostGitJob, input *hostGitInput,
 			g.mu.Lock()
 			defer g.mu.Unlock()
 			switch event.Kind {
+			case "dispatched":
+				job.dispatched = true
 			case "started":
 				job.didStart = true
 				job.state = "running"

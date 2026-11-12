@@ -14,6 +14,9 @@ import (
 )
 
 type Client struct {
+	retiring     bool
+	requestCount int
+	incoming     map[string]bool
 	queuedBytes  map[Channel]int
 	queuedFrames map[Channel]int
 	mu           sync.Mutex
@@ -118,10 +121,19 @@ func (c *Client) StartRequest(channel Channel, payload []byte) (*Request, error)
 	if c.transport == Git {
 		limit = 8
 	}
-	if c.err != nil || len(c.pending) >= limit || len(c.seen) >= 4096 {
+	if c.err != nil || len(c.pending) >= limit {
 		c.mu.Unlock()
 		return nil, ErrClosed
 	}
+	budget := 4096
+	if c.transport == Primary {
+		budget = 1024
+	}
+	if c.retiring || c.requestCount >= budget {
+		c.mu.Unlock()
+		return nil, ErrRequestBudget
+	}
+	c.requestCount++
 	c.pending[id], c.seen[id] = r, true
 	c.mu.Unlock()
 	if err := c.writeLine(line); err != nil {
@@ -137,32 +149,32 @@ func (c *Client) Request(ctx context.Context, channel Channel, payload []byte) (
 	return r.Next(ctx)
 }
 func (c *Client) next(ctx context.Context, q *frameQueue) (Frame, error) {
+	var frame queuedFrame
 	select {
-	case frame := <-q.frames:
-		c.mu.Lock()
-		q.bytes -= frame.wireBytes
-		c.queuedBytes[frame.frame.Channel] -= frame.wireBytes
-		c.queuedFrames[frame.frame.Channel]--
-		c.mu.Unlock()
-		return frame.frame, nil
+	case frame = <-q.frames:
 	default:
+		select {
+		case frame = <-q.frames:
+		case <-ctx.Done():
+			return Frame{}, ctx.Err()
+		case <-c.done:
+			// Retirement closes done after queuing the final acknowledged reply.
+			select {
+			case frame = <-q.frames:
+			default:
+				c.mu.Lock()
+				err := c.err
+				c.mu.Unlock()
+				return Frame{}, err
+			}
+		}
 	}
-	select {
-	case frame := <-q.frames:
-		c.mu.Lock()
-		q.bytes -= frame.wireBytes
-		c.queuedBytes[frame.frame.Channel] -= frame.wireBytes
-		c.queuedFrames[frame.frame.Channel]--
-		c.mu.Unlock()
-		return frame.frame, nil
-	case <-ctx.Done():
-		return Frame{}, ctx.Err()
-	case <-c.done:
-		c.mu.Lock()
-		err := c.err
-		c.mu.Unlock()
-		return Frame{}, err
-	}
+	c.mu.Lock()
+	q.bytes -= frame.wireBytes
+	c.queuedBytes[frame.frame.Channel] -= frame.wireBytes
+	c.queuedFrames[frame.frame.Channel]--
+	c.mu.Unlock()
+	return frame.frame, nil
 }
 func (r *Request) Next(ctx context.Context) (Frame, error) {
 	frame, err := r.client.next(ctx, r.queue)
@@ -241,6 +253,7 @@ drain:
 	}
 	c.mu.Unlock()
 	c.writeLocked(Frame{ProtocolVersion: 1, Channel: r.channel, RequestID: r.id, Sequence: sequence, MessageKind: protocol.CancellationKind, Payload: []byte{}})
+	c.closeIfDrained()
 	if c.transport == Git {
 		time.AfterFunc(3*time.Second, func() {
 			c.mu.Lock()
@@ -267,7 +280,12 @@ func (c *Client) read(reader *bufio.Reader) {
 		}
 		c.mu.Lock()
 		err = c.acceptLocked(frame, len(line))
+		drained := c.retiring && len(c.pending) == 0 && len(c.incoming) == 0
 		c.mu.Unlock()
+		if drained && err == nil {
+			c.fail(ErrClosed)
+			return
+		}
 		if err != nil {
 			c.fail(err)
 			return
@@ -332,7 +350,18 @@ func (c *Client) acceptLocked(frame Frame, rawSize ...int) error {
 		return c.enqueueLocked(c.events, frame, wireBytes)
 	}
 	if frame.Channel == RemoteToolChannel && frame.MessageKind == protocol.RequestKind && frame.Sequence == 0 && !c.seen[frame.RequestID] && len(c.seen) < 4096 {
+		if len(c.incoming) >= 32 {
+			return ErrProtocol
+		}
+		if c.incoming == nil {
+			c.incoming = map[string]bool{}
+		}
+		c.incoming[frame.RequestID] = true
 		c.seen[frame.RequestID] = true
+		return c.enqueueLocked(c.events, frame, wireBytes)
+	}
+	if frame.Channel == RemoteToolChannel && frame.MessageKind == protocol.CancellationKind && frame.Sequence == 1 && c.incoming[frame.RequestID] {
+		delete(c.incoming, frame.RequestID)
 		return c.enqueueLocked(c.events, frame, wireBytes)
 	}
 	return ErrProtocol

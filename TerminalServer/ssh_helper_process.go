@@ -61,6 +61,10 @@ func startSSHHelper(ctx context.Context, profile sshProfile, directory, remoteCo
 		}
 	}
 	cmd.Env = filtered
+	return startSSHHelperCommand(ctx, cmd)
+}
+
+func startSSHHelperCommand(ctx context.Context, cmd *exec.Cmd) (*sshHelperProcess, error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	inputRead, inputWrite, err := os.Pipe()
 	if err != nil {

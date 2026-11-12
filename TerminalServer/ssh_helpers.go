@@ -20,17 +20,27 @@ type sshHelperSnapshot struct {
 	CWD          *sshclient.CWDEvent    `json:"cwd,omitempty"`
 }
 type sshHelperSession struct {
+	context      context.Context
+	cancel       context.CancelFunc
 	mu           sync.Mutex
 	primary      *sshclient.Client
-	filesystem   *sshclient.Client
+	filesystem   *sshFilesystem
 	installation *sshclient.Installation
 	closed       bool
+	git          *sshRemoteGit
 }
 
 func (h *sshHelperSession) close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.closed = true
+	if h.cancel != nil {
+		h.cancel()
+	}
+	if h.git != nil {
+		h.git.Close()
+		h.git = nil
+	}
 	if h.primary != nil {
 		h.primary.Close()
 	}
@@ -69,7 +79,9 @@ func (s *server) startSSHHelpers(ctx context.Context, c *sshConnection, director
 	if err != nil {
 		return
 	}
-	h := &sshHelperSession{}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	h := &sshHelperSession{context: ctx, cancel: cancel}
 	s.mu.Lock()
 	if c.snapshot.State != sshConnected || c.cwdChannel == nil {
 		s.mu.Unlock()
@@ -106,6 +118,8 @@ func (s *server) startSSHHelpers(ctx context.Context, c *sshConnection, director
 		fail()
 		return
 	}
+	// Optional editor integrations never prevent the terminal or files helper from starting.
+	_ = installation.InstallTools(ctx, filepath.Join(filepath.Dir(root), "tool-integrations"), run)
 	start := func(transport sshclient.Transport) (*sshclient.Client, error) {
 		process, err := startSSHHelper(ctx, c.profile, directory, installation.TransportCommand(transport))
 		if err != nil {
@@ -139,7 +153,8 @@ func (s *server) startSSHHelpers(ctx context.Context, c *sshConnection, director
 		filesystem.Close()
 		return
 	}
-	h.primary, h.filesystem, h.installation = primary, filesystem, installation
+	files := newSSHFilesystem(filesystem, func() (*sshclient.Client, error) { return start(sshclient.Filesystem) })
+	h.primary, h.filesystem, h.installation = primary, files, installation
 	h.mu.Unlock()
 	configuration, _ := json.Marshal(map[string]string{"method": "control.configure_remote_cwd", "channel": channelConfiguration})
 	configureCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -154,6 +169,19 @@ func (s *server) startSSHHelpers(ctx context.Context, c *sshConnection, director
 	if configurationError != nil || response.MessageKind != "response" || json.Unmarshal(response.Payload, &configured) != nil || configured.Status != "configured" || configured.ConfigurationGeneration == 0 {
 		snapshot.Diagnostic = "cwd_unavailable"
 	}
+	remoteGit := &sshRemoteGit{start: func() (*sshclient.Client, error) { return start(sshclient.Git) }, bindings: map[string]sshGitBinding{}, contexts: map[string]sshGitContext{}}
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		remoteGit.Close()
+		return
+	}
+	h.git = remoteGit
+	h.mu.Unlock()
+	s.mu.Lock()
+	c.git = &hostGit{leaseIdle: gitLeaseIdle, retainActiveLeases: true, service: remoteGit, leases: map[string]*hostGitLease{}, jobs: map[string]*hostGitJob{}, inputs: map[string]*hostGitInput{}}
+	c.gitSessionID = sessionID
+	s.mu.Unlock()
 	snapshot.State = "ready"
 	snapshot.Capabilities = append(primary.Capabilities(), filesystem.Capabilities()...)
 	s.publishSSHHelper(c, h, snapshot)
@@ -188,7 +216,7 @@ func (s *server) startSSHHelpers(ctx context.Context, c *sshConnection, director
 		case <-primary.Done():
 			fail()
 			return
-		case <-filesystem.Done():
+		case <-files.Done():
 			fail()
 			return
 		case frame, ok := <-events:

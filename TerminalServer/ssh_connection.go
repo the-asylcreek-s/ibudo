@@ -45,12 +45,15 @@ type sshConnectionSnapshot struct {
 // Mutable connection state belongs to server.mu, like terminal registration.
 // A viewer owns neither the lifetime context nor the private master directory.
 type sshConnection struct {
-	snapshot   *sshConnectionSnapshot
-	profile    sshProfile
-	directory  string
-	cancel     context.CancelFunc
-	cwdChannel *sshclient.CWDChannel
-	helper     *sshHelperSession
+	snapshot     *sshConnectionSnapshot
+	profile      sshProfile
+	directory    string
+	cancel       context.CancelFunc
+	cwdChannel   *sshclient.CWDChannel
+	helper       *sshHelperSession
+	git          *hostGit
+	gitSessionID string
+	uploads      map[string]*sshUploadJob
 }
 
 func (s *server) restoreSSHConnectionLocked(terminalID string, snapshot *sshConnectionSnapshot) error {

@@ -1,5 +1,13 @@
 # Server-panel implementation resume
 
+## Current override, 2026-11-12 07:24 UTC
+
+IBD-10 Git acceptance is now complete. Native mini PR refresh loaded PRs 12, 10, 9 and 8, and PR12 checkout reached clean p3 at 3323836edf3476eda94be9c74d5ca137768e03c8. Native branch selection restored clean main at f40f07d543ffcb3b386dd5d813cef419b0a0d9c9. Test SSH pane closed and Debug quit. Evidence `.build/git-mini-pr-acceptance.json` and `.build/git-mini-pr-restored.log`, recovered from the actual 07:12–07:19 CUA/SSH tool results. User reported mini permissions ready; specific Little Snitch rule was not inspected. No code/network changes needed for retry. Earlier network-blocked entries below are historical.
+
+New user instruction: all newly spawned subagents/delegates use `service_tier: default`, standard speed. This overrides earlier AGENTS instruction to omit service tier. T3 delegate API advertises `target.options.serviceTier: "default"`; use that explicit option. Current collaboration spawn API has no tier control, so do not use it for new agents.
+
+Active worker `/root/ssh_implementation` owns uncommitted Go Git/upload/copy/tool work and then native integration. Root owns durable tracking, acceptance, reviews and commits. Latest completed checkpoint b76c4f5c. No root build active. Snippets and Activity remain pending.
+
 2026-11-12. /Users/asyl/Documents/ibudo, branch feat/server-panel-services. User authorized all IBD-4 work, Sol loop, real IbudoDebug GUI acceptance, sensible decisions, commits, no worktree. Format all touched code, especially gofmt. Root owns docs/memory/Kaneo/GUI/fixtures/commits. Preserve production Ibudo and unrelated data. User exclusively permits Debug app/helper open/close/restart. Managed SSH test profile mini.
 
 ## Contract and durable plans
@@ -129,3 +137,32 @@ Fresh Debug build v3 and deep strict signature verification passed. Actual GUI s
 Worker /root/ssh_implementation continues remaining Git/upload/tool integration, native async profile/runtime adapters and protected insertion. Source held until root checkpoint commit. Root owns docs/Kaneo/memory/GUI/commits. Final native managed-SSH panel workflow and quit/reopen same visible mini session remain required. No complete IBD-11 claim; Git remote PR timeout and Snippets/Activity still open.
 
 Formatting audit before helper changes: all 70 committed Go files gofmt-clean; all 116 Swift files lint exit0 with 11 style warnings using `.build/ssh-swift-format.json`. Default and xcrun formatter reject existing `.swift-format` missing orderedImports.shouldGroupImports; prior compatible config adds that key only. Do not modify repository formatting config as unrelated cleanup. All new helper Go files separately verified.
+
+
+## Git and transfer review checkpoint, 2026-11-12
+
+Worker held18files in `.build/ssh-transfer-manifest.json`. Server race14.951s/helper all-package race/server+sshclient vet passed. Full helper vet has known untouched actions.go106 failure. No Swift in this checkpoint. Sol spec found same-file replacement bypass through different host aliases/ports. Root corrected ssh_copy.go to use same-connection path shortcut and always compare destination revision across connections. Root added actual-helper regression with two connections differing by address/port; red `.build/ssh-copy-alias-red.log`, green all TestSSHCopy race2.011s `.build/ssh-copy-alias-green.log`. Manifest two hashes updated, all18hashes/gofmt and diffcheck verified. Fresh spec recheck then quality required before commit.
+
+Root actual-mini acceptance on immutable `.build/ssh-transfer-probe-v2/terminal-server` passed GUI absent/zero viewers, discovery/status/stage/unstage, accepted/lost-ack Git receipt, 230400byte chunk upload with duplicate chunks and lost commit ack, server-owned copy with matching digest, stale helper session denial. `.build/ssh-git-transfer-real-mini-v2.log`. V2 binary predates alias fix; that correction has separate regression evidence, final built checkpoint still needs reacceptance. Initial harness used unsupported rm --cached; corrected to native --literal-pathspecs reset --. Isolated server stopped and own unique mini fixture removed. Script `.build/server-panel-acceptance/ssh_git_transfer_socket_probe.py`.
+
+Worker adds native contracts/adapters/restore and tool messages in separate files outside this manifest. Do not commit those pending changes with transfer checkpoint. Root owns ssh_copy.go/test until review complete; other manifest files held. IBD-11 incomplete. Latest user requires every new delegate standard/default tier; T3 options explicitly serviceTier default.
+
+Sol specification recheck APPROVE after alias correction, all18manifest hashes verified. Quality review is next. Worker owns shared DerivedData for focused native resource projection/restore tests; root must not build Xcode concurrently.
+
+Delegation clarification: user questioned nested SSH agents. Current native agent roster has no SSH-worker children; worker reports none this resumed turn and retained checkpoint says no worker delegation. Earlier tool history not independently audited. Root explicitly instructed SSH worker not to spawn/delegate any agents and to leave all review/delegation to root. Preserve this rule in future worker briefs.
+
+
+## Transport request budget blocker
+
+Sol quality review found4096history cap leaves filesystem/Git clients unusable without renewal. Root verified cap exists on both helper and client; no eviction/limit increase acceptable. Existing worker now implements distinct pre-dispatch ErrRequestBudget, retiring transports that drain accepted work, filesystem replacement retaining helper/CWD session, and Git binding renewal/retry only on guaranteed undispatched budget rejection. No nested delegates. Manifest expands for this fix; prior quality approval absent.
+
+Root attempted actual257MiBcopy on immutable v2, `.build/ssh-large-copy-red-mini.log`, script `.build/server-panel-acceptance/ssh_large_copy_socket_probe.py`. It timed out at harness300s while still receiving23724032of269484032bytes, well before4096request boundary. This is throughput-limited acceptance, NOT reproduction or proof of budget bug. Finally stopped own server and removed own mini fixture; final absence check follows. Worker uses actual bundled helper warmed4094smallreads then220KBcopy to cross real4096cap efficiently, plus Git/draining/no-replay regression. Need root rerun standard mini script against corrected binary, fresh reviews and commit.
+
+Rollover implementation now26files in refreshed `.build/ssh-transfer-manifest.json`, source held. New immutable probev3 SHA25648dfbdcd3ab571ce9847b38e4b020297d888100818bad1417356793b0210fb47. Local actual4096boundary copy/source-change regression5.812s, accepted concurrent Git commit/no-replay4.507s, client admission/no-wire/drain4.220s. Full server race22.516s and helper allpackages pass, logs `.build/ssh-rollover-{copy-tests,git-tests,client-tests,server-full,remote-full}.log`. Root checked26hashes/gofmt/diff. Root standard mini probev3 currently running, `.build/ssh-git-transfer-real-mini-v3.log`; no Xcode build. Large-mini fixture absence confirmed. Fresh quality recheck required before commit. Expanded manifest includes incoming tool request/reply client primitives needed by client.go, excludes unfinished server ssh_tools.go/tests and all nativeSwift.
+
+Root standard-mini v3 acceptance PASS exit0 with same checks asv2 and own cleanup. All test/build jobs now stopped. Quality recheck next; then selective26-file checkpoint commit only if approved.
+
+
+Latest quality recheck found final reply vs done select race in sshclient.next. Root fixed only client.go + retirement_test.go: on done selection check queue before returning close error; all delivery paths share credit accounting. New regression queues ack/closesdone during evaluation of second select after initial emptyqueue check. Old code failed attempt0 `.build/ssh-retirement-reply-red.log`; full sshclient race3.559s `.build/ssh-retirement-reply-green.log`, all server TestSSHCopy|TestSSHGit race10.867s `.build/ssh-retirement-server-green.log`. Two manifest hashes refreshed; all26gofmt/hash and diffcheck verified. No root jobs. Fresh narrow quality recheck pending before selective checkpoint commit. Worker continues separate native restore/reset adapters; no GUI/native cutover yet.
+
+Final quality recheck APPROVE all26hashes. Exact reviewed26-file source snapshot plusHEAD independently compiled tests and built v4, SHA2561887b3821348086492b0ee49a2b0688ef6dd0c6de10bd63b0ed9446d52b60a0c; snapshot removed. Selective checkpoint commit follows; native/toolserver edits remain excluded. No root build/test active.
