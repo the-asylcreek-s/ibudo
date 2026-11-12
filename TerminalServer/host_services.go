@@ -1,0 +1,140 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"runtime"
+	"sync"
+	"time"
+)
+
+const hostProtocolVersion = 1
+const hostPayloadLimit = 2 * 1024 * 1024
+
+type hostRequest struct {
+	Version  int             `json:"version"`
+	ID       string          `json:"id"`
+	Identity *hostIdentity   `json:"identity,omitempty"`
+	Method   string          `json:"method"`
+	Payload  json.RawMessage `json:"payload"`
+}
+
+type hostServiceError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+type hostResponse struct {
+	Version  int               `json:"version"`
+	ID       string            `json:"id"`
+	Identity hostIdentity      `json:"identity"`
+	Revision uint64            `json:"revision"`
+	Result   json.RawMessage   `json:"result,omitempty"`
+	Error    *hostServiceError `json:"error,omitempty"`
+}
+
+type hostInfo struct {
+	Hostname string   `json:"hostname"`
+	Home     string   `json:"home"`
+	OS       string   `json:"os"`
+	Methods  []string `json:"methods"`
+}
+
+type hostServices struct {
+	identity hostIdentity
+	mu       sync.Mutex
+	revision uint64
+	changed  chan struct{}
+}
+
+func newHostServices(dir, epoch string) (*hostServices, error) {
+	id, err := loadHostIdentity(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &hostServices{identity: hostIdentity{id, epoch}, changed: make(chan struct{})}, nil
+}
+
+func (h *hostServices) currentRevision() uint64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.revision
+}
+
+// Revisions are invalidation cursors, not a history of events. Clients refresh
+// authoritative reads after a change or a new epoch, rather than replaying writes.
+func (h *hostServices) invalidate() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.revision++
+	close(h.changed)
+	h.changed = make(chan struct{})
+}
+
+func (h *hostServices) execute(ctx context.Context, req hostRequest) hostResponse {
+	response := hostResponse{Version: hostProtocolVersion, ID: req.ID}
+	fail := func(code, message string) hostResponse {
+		response.Error = &hostServiceError{code, message}
+		return response
+	}
+	if h == nil {
+		return fail("unavailable", "Host services are unavailable.")
+	}
+	response.Identity, response.Revision = h.identity, h.currentRevision()
+	if req.Version != hostProtocolVersion {
+		return fail("incompatible", "Unsupported host service protocol.")
+	}
+	if req.ID == "" || len(req.ID) > 128 || len(req.Payload) > hostPayloadLimit {
+		return fail("invalid_request", "Invalid host service request.")
+	}
+	if req.Method != "server.info" && (req.Identity == nil || *req.Identity != h.identity) {
+		return fail("stale_identity", "The owning server or its process has changed. Refresh before retrying.")
+	}
+	if req.Identity != nil && *req.Identity != h.identity {
+		return fail("stale_identity", "The owning server or its process has changed. Refresh before retrying.")
+	}
+	var result any
+	switch req.Method {
+	case "server.info":
+		hostname, _ := os.Hostname()
+		home, _ := os.UserHomeDir()
+		result = hostInfo{hostname, home, runtime.GOOS, []string{"server.info", "changes.wait"}}
+	case "changes.wait":
+		var payload struct {
+			After *uint64 `json:"after"`
+		}
+		if json.Unmarshal(req.Payload, &payload) != nil || payload.After == nil {
+			return fail("invalid_request", "A revision cursor is required.")
+		}
+		h.mu.Lock()
+		revision, changed := h.revision, h.changed
+		h.mu.Unlock()
+		if *payload.After > revision {
+			return fail("stale_cursor", "Refresh after an invalid revision cursor.")
+		}
+		if *payload.After == revision {
+			timer := time.NewTimer(25 * time.Second)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return fail("cancelled", "The read was cancelled.")
+			case <-changed:
+			case <-timer.C:
+			}
+		}
+		response.Revision = h.currentRevision()
+		result = struct{}{}
+	default:
+		return fail("unsupported_method", "This server does not support the requested method.")
+	}
+	if ctx.Err() != nil {
+		return fail("cancelled", "The read was cancelled.")
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil || len(encoded) > hostPayloadLimit {
+		return fail("too_large", "Host service result exceeds its limit.")
+	}
+	response.Result = encoded
+	return response
+}

@@ -25,6 +25,7 @@ import (
 )
 
 type request struct {
+	Service     *hostRequest      `json:"service,omitempty"`
 	Op          string            `json:"op"`
 	Backend     string            `json:"backend"`
 	TerminalID  string            `json:"terminalID"`
@@ -164,7 +165,8 @@ func (t *terminal) event(kind string, data []byte) event {
 }
 
 type server struct {
-	mu sync.Mutex
+	mu   sync.Mutex
+	host *hostServices
 	// id is random per server process, so shells can tell this server from a replacement.
 	id           string
 	dir          string
@@ -401,11 +403,22 @@ func (s *server) handle(conn net.Conn) {
 	}()
 	scan := bufio.NewScanner(conn)
 	scan.Buffer(make([]byte, 4096), 4*1024*1024)
+	firstRequest := true
 	for scan.Scan() {
+		first := firstRequest
+		firstRequest = false
 		var r request
 		if err := json.Unmarshal(scan.Bytes(), &r); err != nil {
 			v.send(event{Type: "error", Message: err.Error()})
 			continue
+		}
+		if r.Op == "service" {
+			if !first || t != nil {
+				v.send(event{Type: "error", Message: "service requires a fresh connection"})
+				continue
+			}
+			s.serveHost(conn, scan, r.Service, len(scan.Bytes()))
+			return
 		}
 		if r.Op == "list" {
 			result := event{Type: "list", ServerPID: os.Getpid(), Terminals: []event{}}
@@ -641,6 +654,10 @@ func main() {
 		log.Fatal(err)
 	}
 	s := &server{id: hex.EncodeToString(id), dir: *dir, terminals: make(map[string]*terminal)}
+	s.host, err = newHostServices(*dir, s.id)
+	if err != nil {
+		log.Fatal(err)
+	}
 	if err := s.loadLedger(); err != nil {
 		log.Fatal(err)
 	}

@@ -1,0 +1,72 @@
+import Foundation
+
+/// Installation ownership is durable; the epoch changes whenever its process is replaced.
+public struct ServerIdentity: Codable, Hashable, Sendable {
+  public let serverID: String
+  public let epoch: String
+
+  public init(serverID: String, epoch: String) {
+    self.serverID = serverID
+    self.epoch = epoch
+  }
+}
+
+/// A resource must be resolved through its owning installation.
+public struct ServerResourceReference: Codable, Hashable, Sendable {
+  public let serverID: String
+  public let resourceID: String
+
+  public init(serverID: String, resourceID: String) {
+    self.serverID = serverID
+    self.resourceID = resourceID
+  }
+}
+
+public struct ServerChangeCursor: Equatable, Sendable {
+  public let identity: ServerIdentity
+  public let revision: UInt64
+
+  public init(identity: ServerIdentity, revision: UInt64) {
+    self.identity = identity
+    self.revision = revision
+  }
+}
+
+public struct ServerInfo: Decodable, Sendable {
+  public let hostname: String
+  public let home: String
+  public let os: String
+  public let methods: [String]
+}
+
+public struct ServerHandshake: Sendable {
+  public let info: ServerInfo
+  public let cursor: ServerChangeCursor
+
+  public init(info: ServerInfo, cursor: ServerChangeCursor) {
+    self.info = info
+    self.cursor = cursor
+  }
+}
+
+public enum ServerServiceError: Error, Equatable, Sendable {
+  case unsupported
+  case invalidResponse
+  case staleIdentity
+  case requestMismatch
+  case tooLarge
+  case timeout
+  case disconnected
+  case transport(Int32)
+  case remote(code: String, message: String)
+}
+
+public struct ServerServiceResult<Value: Sendable>: Sendable {
+  public let value: Value
+  public let cursor: ServerChangeCursor
+
+  public init(value: Value, cursor: ServerChangeCursor) {
+    self.value = value
+    self.cursor = cursor
+  }
+}

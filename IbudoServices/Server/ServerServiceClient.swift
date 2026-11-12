@@ -1,0 +1,107 @@
+import Foundation
+import IbudoCore
+
+public protocol ServerServiceTransport: Sendable {
+  func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data
+}
+
+/// Every call opens one independent connection. No terminal attachment or local fallback.
+public struct ServerServiceClient: Sendable {
+  private let transport: any ServerServiceTransport
+
+  public init(transport: any ServerServiceTransport) {
+    self.transport = transport
+  }
+
+  public func handshake(expectedServerID: String? = nil) async throws -> ServerHandshake {
+    let response: Response<ServerInfo> = try await call(
+      method: "server.info", identity: nil, payload: Empty(), timeout: 5)
+    if let expectedServerID, response.identity.serverID != expectedServerID {
+      throw ServerServiceError.staleIdentity
+    }
+    return ServerHandshake(info: response.result!, cursor: response.cursor)
+  }
+
+  public func waitForChanges(after cursor: ServerChangeCursor) async throws -> ServerChangeCursor {
+    let response: Response<Empty> = try await call(
+      method: "changes.wait", identity: cursor.identity,
+      payload: Wait(after: cursor.revision), timeout: 30)
+    guard response.revision >= cursor.revision else { throw ServerServiceError.invalidResponse }
+    return response.cursor
+  }
+
+  /// Domain adapters share envelope validation and never retry operations automatically.
+  public func execute<Payload: Encodable & Sendable, Value: Decodable & Sendable>(
+    method: String, payload: Payload, identity: ServerIdentity,
+    timeout: TimeInterval = 5, returning: Value.Type = Value.self
+  ) async throws -> ServerServiceResult<Value> {
+    let response: Response<Value> = try await call(
+      method: method, identity: identity, payload: payload, timeout: timeout)
+    return ServerServiceResult(value: response.result!, cursor: response.cursor)
+  }
+
+  private func call<Payload: Encodable, Result: Decodable>(
+    method: String, identity: ServerIdentity?, payload: Payload, timeout: TimeInterval
+  ) async throws -> Response<Result> {
+    let id = UUID().uuidString
+    let request = Envelope(
+      service: Request(
+        version: 1, id: id, identity: identity, method: method, payload: payload))
+    let encoded = try JSONEncoder().encode(request)
+    guard encoded.count <= 64 * 1024 else { throw ServerServiceError.tooLarge }
+    let data = try await transport.exchange(encoded, timeout: timeout)
+    try Task.checkCancellation()
+    guard data.count <= UnixServerServiceTransport.responseLimit else {
+      throw ServerServiceError.tooLarge
+    }
+    let header = try JSONDecoder().decode(Header.self, from: data)
+    if header.type == "error", header.message == "attach first" {
+      throw ServerServiceError.unsupported
+    }
+    guard header.type == "service" else { throw ServerServiceError.invalidResponse }
+    let response = try JSONDecoder().decode(Reply<Result>.self, from: data).service
+    guard response.version == 1 else { throw ServerServiceError.unsupported }
+    guard response.id == id else { throw ServerServiceError.requestMismatch }
+    guard !response.identity.serverID.isEmpty, !response.identity.epoch.isEmpty else {
+      throw ServerServiceError.invalidResponse
+    }
+    if let identity, response.identity != identity { throw ServerServiceError.staleIdentity }
+    if let error = response.error {
+      throw ServerServiceError.remote(code: error.code, message: error.message)
+    }
+    guard response.result != nil else { throw ServerServiceError.invalidResponse }
+    return response
+  }
+
+  private struct Empty: Codable {}
+  private struct Wait: Encodable { let after: UInt64 }
+  private struct Envelope<P: Encodable>: Encodable {
+    let op = "service"
+    let service: Request<P>
+  }
+  private struct Request<P: Encodable>: Encodable {
+    let version: Int
+    let id: String
+    let identity: ServerIdentity?
+    let method: String
+    let payload: P
+  }
+  private struct Header: Decodable {
+    let type: String
+    let message: String?
+  }
+  private struct Reply<R: Decodable>: Decodable { let service: Response<R> }
+  private struct RemoteError: Decodable {
+    let code: String
+    let message: String
+  }
+  private struct Response<R: Decodable>: Decodable {
+    let version: Int
+    let id: String
+    let identity: ServerIdentity
+    let revision: UInt64
+    let result: R?
+    let error: RemoteError?
+    var cursor: ServerChangeCursor { ServerChangeCursor(identity: identity, revision: revision) }
+  }
+}

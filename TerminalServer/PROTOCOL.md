@@ -97,3 +97,49 @@ app excludes IDs saved again and invokes the packaged helper with
 helper uses the existing `hello`/`terminate` protocol and waits for each close
 acknowledgement. An absent server needs no process cleanup and is not started.
 Failures retain the database intent for retry; acknowledged cleanup is idempotent.
+
+## Host services v1
+
+Host services use the same socket but an independent protocol. The first frame
+on a fresh connection selects service mode:
+
+```json
+{"op":"service","service":{"version":1,"id":"opaque-request-id","method":"server.info","payload":{}}}
+```
+
+The server sends one newline-delimited reply, then closes the connection:
+
+```json
+{"type":"service","service":{"version":1,"id":"opaque-request-id","identity":{"serverID":"persistent-installation-id","epoch":"process-id"},"revision":0,"result":{"hostname":"host","home":"/Users/owner","os":"darwin","methods":["server.info","changes.wait"]}}}
+```
+
+The installation ID is a random 128-bit lowercase hex value stored in
+`installation-id` in the state directory. It survives process replacement.
+Missing identity is created at startup; malformed identity fails startup.
+The epoch is the existing terminal `serverID`, which retains its process-local
+meaning. Services never attach, create, or write terminal replay state.
+
+After the handshake, requests include the complete expected `identity`.
+Clients validate version, echoed request ID, installation and epoch before using
+results. Resource references carry the installation ID as their owner.
+Errors replace `result` with `error: {"code":"...", "message":"..."}`.
+Unknown methods return `unsupported_method`; mismatched identity returns
+`stale_identity`. No automatic retry or local host fallback is permitted.
+
+`changes.wait` accepts `payload: {"after": revision}`. It returns the current
+revision immediately when newer, or waits up to 25 seconds. A successful timeout
+returns the unchanged revision. The cursor remains valid across connections in
+the same epoch. A future cursor returns `stale_cursor`; a changed epoch requires
+fresh reads. Revisions are invalidations, not a replayable event history. Domain
+services will increment this revision as they introduce writes and watchers.
+
+Requests are limited to 64 KiB; response envelopes to 2 MiB plus 4 KiB.
+The existing terminal scanner's 4 MiB ceiling also bounds initial parsing.
+Service execution has a 30-second deadline; disconnect or additional input
+cancels the request. Clients use a total deadline covering connect, write and
+read, close on cancellation, and accept fragmented newline framing. Services
+must be the first request; an attached viewer cannot switch modes.
+
+A terminal-only v2 server responds `{"type":"error","message":"attach first",...}`
+to the service request. Clients classify this immediately as unsupported and
+close the connection. They do not restart that server or disturb its terminals.
