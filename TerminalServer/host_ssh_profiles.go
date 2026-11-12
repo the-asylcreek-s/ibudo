@@ -60,6 +60,27 @@ func (h *hostServices) executeSSHProfiles(ctx context.Context, method string, pa
 				Profile *sshProfileReadResult `json:"profile"`
 			}{profile}
 			return tx.Commit()
+		case "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken":
+			var request struct {
+				ID string `json:"id"`
+			}
+			if decodeSSHRequest(payload, &request) != nil {
+				return errors.New("invalid_request")
+			}
+			reply, err := readSSHRecovery(ctx, db, request.ID, method == "ssh.profiles.invalidDeletionToken")
+			result = reply
+			return err
+		case "ssh.profiles.recover", "ssh.profiles.deleteInvalid":
+			var request sshRecoveryRequest
+			if decodeSSHRequest(payload, &request) != nil {
+				return errors.New("invalid_request")
+			}
+			mutation, err := mutateSSHRecovery(ctx, db, request, method == "ssh.profiles.deleteInvalid")
+			result = mutation
+			if err == nil && mutation.Outcome == "succeeded" {
+				h.invalidate()
+			}
+			return err
 		default:
 			var request sshProfileMutation
 			if decodeSSHRequest(payload, &request) != nil {
@@ -89,5 +110,14 @@ func (h *hostServices) executeSSHProfiles(ctx context.Context, method string, pa
 		return nil, "invalid_profile"
 	default:
 		return nil, "storage_unavailable"
+	}
+}
+
+func sshProfileMethodMutates(method string) bool {
+	switch method {
+	case "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recover", "ssh.profiles.deleteInvalid":
+		return true
+	default:
+		return false
 	}
 }

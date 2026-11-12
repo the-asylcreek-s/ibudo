@@ -1,0 +1,192 @@
+import CryptoKit
+import Foundation
+import IbudoCore
+
+/// The operation may have committed. Query its receipt before offering another write.
+public enum ServerSSHExchangeError: Error, Sendable {
+  case unconfirmed(operationID: String)
+}
+
+public struct ServerSSHProfileOperationReceipt: Decodable, Sendable {
+  public let id: String
+  public let state: String
+  public let received: Int
+  public let size: Int
+  public let revision: UInt64
+  public let error: String?
+}
+
+struct SSHProfileExchange: Sendable {
+  let client: ServerServiceClient
+  let identity: ServerIdentity
+  private static let chunkSize = 32 * 1_024
+  private static let requestLimit = SSHProfileEditingLimits.maxEncodedDraftByteCount + 8_192
+  private static let resultLimit = 256 * 1_024 * 1_024
+
+  typealias Receipt = ServerSSHProfileOperationReceipt
+
+  func execute<Request: Encodable & Sendable, Value: Decodable & Sendable>(
+    method: String, payload: Request, returning: Value.Type
+  ) async throws -> ServerServiceResult<Value> {
+    let receipt = try await submit(method: method, payload: payload)
+    return try await result(receipt, returning: returning)
+  }
+
+  func receipt(id: String) async throws -> Receipt {
+    guard UUID(uuidString: id) != nil else { throw ServerServiceError.invalidResponse }
+    let receipt: Receipt = try await call("status", ID(id: id))
+    guard receipt.id == id, ["staging", "running", "completed"].contains(receipt.state),
+      receipt.size >= 0, receipt.size <= Self.resultLimit
+    else { throw ServerServiceError.invalidResponse }
+    return receipt
+  }
+
+  func result<Value: Decodable & Sendable>(_ receipt: Receipt, returning: Value.Type) async throws
+    -> ServerServiceResult<Value>
+  {
+    guard receipt.state == "completed" else {
+      throw ServerServiceError.remote(
+        code: "operation_pending", message: "The SSH operation has not completed.")
+    }
+    if let code = receipt.error {
+      await release(receipt.id)
+      throw ServerServiceError.remote(code: code, message: "SSH operation: \(code)")
+    }
+    do {
+      var data = Data()
+      try await pages(receipt) { data.append($0) }
+      let value = try JSONDecoder().decode(Value.self, from: data)
+      await release(receipt.id)
+      return ServerServiceResult(value: value, cursor: cursor(receipt))
+    } catch { throw ServerSSHExchangeError.unconfirmed(operationID: receipt.id) }
+  }
+
+  func profiles() async throws -> ServerServiceResult<[SSHProfileReadResult]> {
+    let receipt = try await submit(method: "ssh.profiles.list", payload: Empty())
+    if let code = receipt.error {
+      await release(receipt.id)
+      throw ServerServiceError.remote(code: code, message: "SSH operation: \(code)")
+    }
+    do {
+      var profiles: [SSHProfileReadResult] = []
+      var pending = Data()
+      try await pages(receipt) { chunk in
+        pending.append(chunk)
+        while let newline = pending.firstIndex(of: 10) {
+          profiles.append(
+            try JSONDecoder().decode(SSHProfileReadResult.self, from: pending[..<newline]))
+          pending.removeSubrange(...newline)
+        }
+        // A single bounded profile can exceed the normal service response size.
+        guard pending.count <= 32 * 1_024 * 1_024 else { throw ServerServiceError.tooLarge }
+      }
+      guard pending.isEmpty else { throw ServerServiceError.invalidResponse }
+      await release(receipt.id)
+      return ServerServiceResult(value: profiles, cursor: cursor(receipt))
+    } catch {
+      await release(receipt.id)
+      throw error
+    }
+  }
+
+  private func submit<Request: Encodable & Sendable>(method: String, payload: Request) async throws
+    -> Receipt
+  {
+    let data = try JSONEncoder().encode(payload)
+    guard data.count <= Self.requestLimit else { throw ServerServiceError.tooLarge }
+    let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    let receipt: Receipt = try await call(
+      "begin", Begin(method: method, size: data.count, digest: digest))
+    guard UUID(uuidString: receipt.id) != nil, receipt.state == "staging", receipt.received == 0
+    else { throw ServerServiceError.invalidResponse }
+    do {
+      for offset in stride(from: 0, to: data.count, by: Self.chunkSize) {
+        let end = min(offset + Self.chunkSize, data.count)
+        let reply: Receipt = try await call(
+          "append", Chunk(id: receipt.id, offset: offset, data: data.subdata(in: offset..<end)))
+        guard reply.id == receipt.id, reply.state == "staging", reply.received == end else {
+          throw ServerServiceError.invalidResponse
+        }
+      }
+    } catch {
+      await release(receipt.id)
+      throw error
+    }
+    // Once submit is sent, only status is safe. A new submit ID would duplicate
+    // an accepted write whose acknowledgement was lost.
+    do {
+      var current: Receipt
+      do { current = try await call("submit", ID(id: receipt.id)) } catch {
+        current = try await call("status", ID(id: receipt.id))
+      }
+      let deadline = ContinuousClock.now.advanced(by: .seconds(60))
+      while true {
+        guard current.id == receipt.id, current.received == data.count,
+          current.size >= 0, current.size <= Self.resultLimit
+        else { throw ServerServiceError.invalidResponse }
+        if current.state == "completed" {
+          return current
+        }
+        guard current.state == "running", ContinuousClock.now < deadline else {
+          throw ServerServiceError.invalidResponse
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        current = try await call("status", ID(id: receipt.id))
+      }
+    } catch { throw ServerSSHExchangeError.unconfirmed(operationID: receipt.id) }
+  }
+
+  private func pages(_ receipt: Receipt, consume: (Data) throws -> Void) async throws {
+    var offset = 0
+    while offset < receipt.size {
+      let page: Page = try await call("page", PageRequest(id: receipt.id, offset: offset))
+      guard page.id == receipt.id, page.offset == offset, page.size == receipt.size,
+        page.data.count == min(Self.chunkSize, receipt.size - offset)
+      else { throw ServerServiceError.invalidResponse }
+      try consume(page.data)
+      offset += page.data.count
+    }
+  }
+
+  private func release(_ id: String) async {
+    await Task.detached {
+      let _: Receipt? = try? await call("release", ID(id: id))
+    }.value
+  }
+
+  private func cursor(_ receipt: Receipt) -> ServerChangeCursor {
+    ServerChangeCursor(identity: identity, revision: receipt.revision)
+  }
+
+  private func call<Request: Encodable & Sendable, Value: Decodable & Sendable>(
+    _ operation: String, _ payload: Request
+  ) async throws -> Value {
+    try await client.execute(
+      method: "ssh.exchange.\(operation)", payload: payload, identity: identity,
+      returning: Value.self
+    ).value
+  }
+
+  private struct Empty: Encodable, Sendable {}
+  private struct ID: Encodable, Sendable { let id: String }
+  private struct Begin: Encodable, Sendable {
+    let method: String
+    let size: Int
+    let digest: String
+  }
+  private struct Chunk: Encodable, Sendable {
+    let id: String
+    let offset: Int
+    let data: Data
+  }
+  private struct PageRequest: Encodable, Sendable {
+    let id: String
+    let offset: Int
+  }
+  private struct Page: Decodable, Sendable {
+    let id: String
+    let offset: Int
+    let data: Data
+    let size: Int
+  }
+}

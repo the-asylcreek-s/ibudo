@@ -113,6 +113,26 @@ struct DatabaseServerInteropSwiftPMTests {
       }
       if let profileID { individualReads[profileID.uuidString] = try store.profile(id: profileID) }
     }
+    struct RecoveryFixture: Encodable {
+      let outcome: String
+      var values: ServerSSHRecoveryValues?
+      var sourceProvenance: SSHProfileSourceProvenance?
+    }
+    let recoveries = try result.database.queue.read { db in
+      try individualReads.keys.reduce(into: [String: RecoveryFixture]()) { fixtures, rawID in
+        let profileID = UUID(uuidString: rawID)!
+        switch try SSHProfileRecoveryReader.candidate(id: profileID, in: db, observe: { _ in }) {
+        case .valid: fixtures[rawID] = RecoveryFixture(outcome: "valid")
+        case .recoverable(let values, let preserved):
+          fixtures[rawID] = RecoveryFixture(
+            outcome: "available", values: ServerSSHRecoveryValues(values),
+            sourceProvenance: preserved.provenance)
+        case .unavailableInvalid: fixtures[rawID] = RecoveryFixture(outcome: "unavailable")
+        case nil: fixtures[rawID] = RecoveryFixture(outcome: "missing")
+        }
+      }
+    }
+    try JSONEncoder().encode(recoveries).write(to: URL(fileURLWithPath: path + ".recoveries.json"))
     try JSONEncoder().encode(individualReads).write(
       to: URL(fileURLWithPath: path + ".individual-profiles.json"))
     #expect(reads.count == 6 + malformedCount)

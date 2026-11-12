@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"golang.org/x/text/encoding/unicode"
 	"strings"
 )
 
@@ -78,12 +79,20 @@ func readSSHRows(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]
 	}
 	return result, rows.Err()
 }
-func (r sshRow) text(key string) string { value, _ := r[key].(string); return value }
+func (r sshRow) rawText(key string) string { value, _ := r[key].(string); return value }
+
+// GRDB repairs malformed UTF-8 when SQLite TEXT is read as a String. Recovery
+// scalar readers use rawText because their native path decodes Data strictly.
+func (r sshRow) text(key string) string {
+	value, _ := unicode.UTF8.NewDecoder().String(r.rawText(key))
+	return value
+}
 func (r sshRow) optionalText(key string) *string {
 	value, ok := r[key].(string)
 	if !ok {
 		return nil
 	}
+	value, _ = unicode.UTF8.NewDecoder().String(value)
 	return &value
 }
 func (r sshRow) integer(key string) (int64, bool) { value, ok := r[key].(int64); return value, ok }

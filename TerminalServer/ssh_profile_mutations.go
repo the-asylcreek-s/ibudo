@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"math"
 	"strings"
 	"time"
 )
@@ -117,6 +118,9 @@ func mutateSSHProfile(ctx context.Context, db *sql.DB, method string, request ss
 	var updated sshProfile
 	switch method {
 	case "create", "update":
+		if previous != nil && previous.Revision >= math.MaxInt64 {
+			return result("unavailable"), nil
+		}
 		if request.Draft == nil {
 			return result("unavailable"), errors.New("invalid_request")
 		}

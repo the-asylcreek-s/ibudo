@@ -12,7 +12,9 @@ struct ServerSSHServiceTests {
     do {
       _ = try await service.create(SSHProfileEditableDraft(displayName: "Fixture", address: "host"))
       Issue.record("Expected lost response")
-    } catch { #expect(error as? ServerServiceError == .disconnected) }
+    } catch let ServerSSHExchangeError.unconfirmed(operationID) {
+      #expect(UUID(uuidString: operationID) != nil)
+    }
     let requests = await transport.mutations
     #expect(requests.count == 1)
     let request = try #require(JSONSerialization.jsonObject(with: requests[0]) as? [String: Any])
@@ -71,27 +73,66 @@ struct ServerSSHServiceTests {
 private actor SSHServiceStub: ServerServiceTransport {
   private var owner = "owner"
   private(set) var mutations: [Data] = []
+  private var operationID = UUID().uuidString
+  private var operation = ""
+  private var input = Data()
+  private var output = Data()
+  private var state = "staging"
 
   func replaceServer() { owner = "replacement" }
 
   func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
+    #expect(request.count <= 64 * 1_024)
     let envelope = try #require(JSONSerialization.jsonObject(with: request) as? [String: Any])
     let service = try #require(envelope["service"] as? [String: Any])
     let method = try #require(service["method"] as? String)
     let id = try #require(service["id"] as? String)
-    let result: [String: Any]
+    let payload = try #require(service["payload"] as? [String: Any])
+    var result: [String: Any]
     switch method {
     case "server.info":
       result = ["hostname": "owner", "home": "/owner", "os": "darwin", "methods": []]
-    case "ssh.profiles.list":
-      result = ["profiles": [["invalid": ["_0": ["reasonCodes": ["invalid_revision"]]]]]]
-    case "ssh.profiles.delete":
-      result = ["outcome": "local_authentication_required"]
-    case "ssh.profiles.create":
-      mutations.append(try JSONSerialization.data(withJSONObject: service))
+    case "ssh.exchange.begin":
+      operation = try #require(payload["method"] as? String)
+      input = Data()
+      state = "staging"
+      result = receipt()
+    case "ssh.exchange.append":
+      let encoded = try #require(payload["data"] as? String)
+      input.append(try #require(Data(base64Encoded: encoded)))
+      result = receipt()
+    case "ssh.exchange.submit":
+      state = "running"
+      if operation == "ssh.profiles.create" {
+        mutations.append(
+          try JSONSerialization.data(withJSONObject: [
+            "method": operation, "payload": JSONSerialization.jsonObject(with: input),
+          ]))
+        throw ServerServiceError.disconnected
+      }
+      if operation == "ssh.profiles.list" {
+        output = try JSONSerialization.data(withJSONObject: [
+          "invalid": ["_0": ["reasonCodes": ["invalid_revision"]]]
+        ])
+        output.append(10)
+      } else {
+        output = try JSONSerialization.data(withJSONObject: [
+          "outcome": "local_authentication_required"
+        ])
+      }
+      state = "completed"
+      result = receipt()
+    case "ssh.exchange.status":
       throw ServerServiceError.disconnected
-    default:
-      throw ServerServiceError.unsupported
+    case "ssh.exchange.page":
+      let offset = try #require(payload["offset"] as? Int)
+      result = [
+        "id": operationID, "offset": offset, "size": output.count,
+        "data": output.subdata(in: offset..<min(offset + 32 * 1_024, output.count))
+          .base64EncodedString(),
+      ]
+    case "ssh.exchange.release": result = receipt()
+    default: throw ServerServiceError.unsupported
     }
     return try JSONSerialization.data(withJSONObject: [
       "type": "service",
@@ -100,6 +141,13 @@ private actor SSHServiceStub: ServerServiceTransport {
         "revision": 1, "result": result,
       ],
     ])
+  }
+
+  private func receipt() -> [String: Any] {
+    [
+      "id": operationID, "state": state, "received": input.count, "size": output.count,
+      "revision": 1,
+    ]
   }
 }
 

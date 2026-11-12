@@ -42,12 +42,13 @@ type hostInfo struct {
 }
 
 type hostServices struct {
-	identity hostIdentity
-	git      *hostGit
-	storage  *hostStorage
-	mu       sync.Mutex
-	revision uint64
-	changed  chan struct{}
+	identity     hostIdentity
+	git          *hostGit
+	storage      *hostStorage
+	sshExchanges *sshExchanges
+	mu           sync.Mutex
+	revision     uint64
+	changed      chan struct{}
 }
 
 func newHostServices(dir, epoch string) (*hostServices, error) {
@@ -55,7 +56,7 @@ func newHostServices(dir, epoch string) (*hostServices, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &hostServices{identity: hostIdentity{id, epoch}, changed: make(chan struct{}), git: newHostGit(), storage: newHostStorage(dir, id)}, nil
+	return &hostServices{identity: hostIdentity{id, epoch}, changed: make(chan struct{}), git: newHostGit(), sshExchanges: newSSHExchanges(), storage: newHostStorage(dir, id)}, nil
 }
 
 func (h *hostServices) currentRevision() uint64 {
@@ -101,14 +102,14 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 	case "server.info":
 		hostname, _ := os.Hostname()
 		home, _ := os.UserHomeDir()
-		result = hostInfo{hostname, home, runtime.GOOS, []string{"server.info", "changes.wait", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch", "ports.scan", "git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch"}}
+		result = hostInfo{hostname, home, runtime.GOOS, []string{"server.info", "changes.wait", "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid", "files.list", "files.stat", "files.read", "files.search", "files.page", "files.watch", "ports.scan", "git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch"}}
 	case "git.command.start", "git.command.status", "git.command.input", "git.command.page", "git.command.cancel", "git.command.ack", "git.lease.acquire", "git.lease.renew", "git.lease.release", "git.watch":
 		var code string
 		result, code = h.git.execute(ctx, req.Method, req.Payload)
 		if code != "" {
 			return fail(code, "Git service: "+code)
 		}
-	case "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete":
+	case "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid":
 		var code string
 		result, code = h.executeSSHProfiles(ctx, req.Method, req.Payload)
 		if code != "" {
@@ -116,8 +117,14 @@ func (h *hostServices) execute(ctx context.Context, req hostRequest) hostRespons
 		}
 		// Reads retain the entry cursor. A commit after their SQLite snapshot
 		// must still wake changes.wait, even if it races response encoding.
-		if req.Method != "ssh.profiles.list" && req.Method != "ssh.profiles.read" {
+		if sshProfileMethodMutates(req.Method) {
 			response.Revision = h.currentRevision()
+		}
+	case "ssh.exchange.begin", "ssh.exchange.append", "ssh.exchange.submit", "ssh.exchange.status", "ssh.exchange.page", "ssh.exchange.release":
+		var code string
+		result, code = h.executeSSHExchange(req.Method, req.Payload)
+		if code != "" {
+			return fail(code, "SSH exchange: "+code)
 		}
 	case "ports.scan":
 		result = scanHostPorts(ctx)

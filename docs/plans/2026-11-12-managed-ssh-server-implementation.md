@@ -48,3 +48,43 @@ Source inspection during implementation, 2026-11-12. Existing parser is `IbudoSe
 - Preview IDs use the existing deterministic16-byte wrapping hash over sourceID, selector, declaration start line and occurrence ordinal, separated by NUL. Preview timestamps are epoch. Committing selected candidates assigns new UUIDs and one transaction timestamp, preserves provenance/options, rejects credential links and rolls back on cancellation/failure.
 - Declaration spans cover the whole Host block. Contributing spans exclude Include directives and retain source occurrence order. Preserve bounded sourceID/selector grapheme and byte limits, importer version and line limits.
 - Existing tests in `OpenSSHConfigImporterSwiftPMTests.swift` cover parser grammar, Include order, exact budgets, binary/unreadable inputs, hardlink/symlink identity, expansion restrictions, cancellation and partial failure. Swift-exported JSON previews provide a useful cross-language golden comparison. Native diagnostics contain bounded counts/duration/error codes, never raw config or profile content.
+
+## Helper ownership implementation map
+
+Read-only Sol source review after prerequisite commit9b9e8baf. No runtime behavior verified by this map.
+
+Smallest extraction: add exported `RemoteHelpers/ibudo-remote/sshclient`, following the existing `filesystem` and `gitrepository` wrappers. The server already imports this module through a local replace. Share protocol types/constants, hello canonical transcript, frame encoding/decoding and CWD channel generation. `internal/protocol.TransportState` is helper-side and cannot be the owner's client validator. Add client correlation/sequence handling in the facade. Existing Go frame decoding rejects unknown fields but accepts duplicate/missing zero-valued fields; preserve Swift's stricter exact-field and duplicate-key rejection.
+
+| Responsibility | Existing source | New owner |
+| --- | --- | --- |
+| SSH master/private mux | SSHOwnedConnection.swift | Go connection |
+| PTY launch | SSHSessionLauncher.swift | Go launch |
+| Artifact catalog/validation | SSHRemoteHelperBundleLocator.swift | sshclient |
+| Probe/install/start scripts | SSHRemoteHelperBootstrapCoordinator.swift, SSHRemoteHelperProbe.swift | sshclient |
+| Shell integration install | SSHRemoteShellIntegrationBootstrap.swift | Go preserves existing script |
+| Primary/filesystem framed client | SSHRemoteCapabilityProtocolTransport.swift | sshclient |
+| Helper readiness/CWD | SSHRemoteCapabilityStore.swift | Go connection state |
+| Lazy Git | SSHRemoteGitRuntime.swift, SSHRemoteGitTransport.swift | Go connection |
+| Upload/copy jobs | SSHUploadSession.swift, SSHFileCopySession.swift, SSHFileUploadTransfer.swift | Go jobs |
+| Context/UI/local file authorization | TerminalRuntimeRegistry+RemoteFiles.swift and composition | Native adapters |
+
+Connection details:
+- One private mkdtemp directory/socket `s`, maximum socket length86 bytes. Master command uses `ssh -M -N -S socket -o ControlPersist=no` plus base arguments.
+- Every slave reuses that socket with `-F /dev/null`, ControlPath, ControlMaster=no, ControlPersist=no, ProxyCommand=/usr/bin/false, ProxyJump=none and PermitLocalCommand=no. Strip base `-i`/`-F`; PTY additionally sets ClearAllForwardings=yes. Missing mux must not silently authenticate independently or rerun proxy/local commands.
+- Existing shell-owner trap ends master when PTY session exits. Preserve explicit process ownership, but GUI/viewer detach must not invoke termination.
+
+Protocol details:
+- Primary capabilities control/remote_tool.ingress; filesystem filesystem.transport; lazy Git git.transport with optional github.http. Protocol1/helper0.3.0. Per transport independent random32-byte challenge and secret. Verify HMAC-SHA256 canonical transcript, identity/version/platform/artifact digest/capabilities, constant-time MAC; release/zero secret/raw handshake buffers.
+- LF JSON/base64 frames max1MiB, undecoded input2MiB, per-channel64 frames/4MiB and32 outstanding requests, historical request IDs4096. Primary/filesystem request sequence0, terminal response1, cancellation1 with empty payload; cancellation tolerates one queued terminal response. Git has independent per-request sequences,8 pending ops,3s cancellation grace and preserved didStart/dispatched uncertainty.
+- Required primary/filesystem loss clears helper/CWD/tool/lazy Git state without declaring terminal disconnected. Accepted jobs must not inherit the request context cancelled by `host_connection.go` on viewer disconnect; use connection-owned contexts and receipts like Git.
+- Session launch carries only CWD locator, clears IBUDO_REMOTE_CWD_CHANNEL, waits up to30s for launcher3 then falls back to ordinary login shell. Existing Go CWD channel format is `v1.<rawURL-base64 32-byte secret>.<rawURL-base64 16-byte locator>`; no secret in argv/environment. Preserve events before configure ack, generation/epoch validation, authenticated reporter sequence0 then strictly increasing sequence, retired-reporter rejection and64-retired limit. Invalid current reports clear CWD.
+
+Artifact/install details:
+- Manifest1 max256KiB, artifact64MiB, canonical safe relative paths/unique platforms/lowercase SHA256/required capabilities. Local artifact must resolve within bundle, regular non-symlink, exact0755/size/digest.
+- Bounded NUL probe fields include uname/arch/home/exact self-check and optional integration readiness. Reuse requires decoded equality and canonical self-check bytes plus trailing LF.
+- Upload unique `ibudo-upload-<32 lowercase hex>` candidate0600, execute0700, verify exact self-check and success marker, chmod0755 then atomic rename. Preserve symlink checks and candidate-only cleanup.
+- Preserve established shell integration owner/mode/digest/render/lock/rollback/concurrent-install safeguards. Integration install is best effort; helper install and handshake are required.
+
+Transfers retain the existing upload protocol's8192-byte bounded header/reply, ready ack, exact byte count, SHA256 commit and collision policies. Lost acknowledgement after commit is unconfirmed, never replayed. Copy relays64KiB chunks with expected revision, validates source before/after, rejects same-file replacement and preserves cancellation/progress/local atomic publication.
+
+GUI lifetime traps to remove from ownership: SSHOwnedConnection deinit closes master; TerminalRuntimeRegistry+ImagePaste removes binding/closes master and is called by CloseLifecycle; protocol/Git/streaming-process deinits cancel children; upload object identity and weak-registry validators become stale on GUI loss. Replace identities with owner connection/generation/session IDs. Keep native pickers, security-scoped file authorization, clipboard/paste delivery and Keychain assistance. Replace concrete coordinator casts with narrow transport protocols where required, without redesigning panel presentation.

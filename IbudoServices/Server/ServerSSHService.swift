@@ -17,18 +17,26 @@ public actor ServerSSHService {
     return handshake.cursor.identity
   }
 
+  public func operationReceipt(id: String) async throws -> ServerSSHProfileOperationReceipt {
+    try await SSHProfileExchange(client: client, identity: identity()).receipt(id: id)
+  }
+
+  /// Retrieve a completed mutation after a lost response without repeating it.
+  public func mutationResult(operationID: String) async throws -> ServerSSHProfileMutationResult {
+    let exchange = try await SSHProfileExchange(client: client, identity: identity())
+    let receipt = try await exchange.receipt(id: operationID)
+    return try await exchange.result(receipt, returning: ServerSSHProfileMutationResult.self).value
+  }
+
   public func profiles() async throws -> ServerServiceResult<[SSHProfileReadResult]> {
-    struct Reply: Decodable, Sendable { let profiles: [SSHProfileReadResult] }
-    let reply = try await client.execute(
-      method: "ssh.profiles.list", payload: Empty(), identity: identity(), returning: Reply.self)
-    return ServerServiceResult(value: reply.value.profiles, cursor: reply.cursor)
+    try await SSHProfileExchange(client: client, identity: identity()).profiles()
   }
 
   public func profile(id: UUID) async throws -> SSHProfileReadResult? {
     struct Request: Encodable, Sendable { let id: UUID }
     struct Reply: Decodable, Sendable { let profile: SSHProfileReadResult? }
-    return try await client.execute(
-      method: "ssh.profiles.read", payload: Request(id: id), identity: identity(),
+    return try await exchange(
+      method: "ssh.profiles.read", payload: Request(id: id),
       returning: Reply.self
     )
     .value.profile
@@ -72,9 +80,8 @@ public actor ServerSSHService {
   private func mutate(_ operation: String, request: Mutation) async throws
     -> ServerSSHProfileMutationResult
   {
-    // Do not retry a write when the response is lost. Its revision may already have advanced.
-    let reply = try await client.execute(
-      method: "ssh.profiles.\(operation)", payload: request, identity: identity(),
+    let reply = try await exchange(
+      method: "ssh.profiles.\(operation)", payload: request,
       returning: ServerSSHProfileMutationResult.self)
     guard operation == "delete" || reply.value.outcome != .succeeded || reply.value.profile != nil
     else {
@@ -83,7 +90,12 @@ public actor ServerSSHService {
     return reply.value
   }
 
-  private struct Empty: Encodable, Sendable {}
+  func exchange<Payload: Encodable & Sendable, Value: Decodable & Sendable>(
+    method: String, payload: Payload, returning: Value.Type
+  ) async throws -> ServerServiceResult<Value> {
+    try await SSHProfileExchange(client: client, identity: identity()).execute(
+      method: method, payload: payload, returning: returning)
+  }
   private struct Mutation: Encodable, Sendable {
     var id: UUID?
     var expectedRevision: UInt64?

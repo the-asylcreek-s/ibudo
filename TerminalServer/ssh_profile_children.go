@@ -47,6 +47,32 @@ func readSSHProfileChildren(ctx context.Context, tx *sql.Tx, id string, p *sshPr
 			return "too_many_values", nil
 		}
 	}
+	if reason, err := readSSHCredentialChildren(ctx, tx, id, p, retainedLimit); reason != "" || err != nil {
+		return reason, err
+	}
+	environment, err := readSSHRows(ctx, tx, "SELECT position,"+sshBoundedText("name", 1024)+","+sshBoundedText("value", 16384)+" FROM ssh_profile_set_env WHERE profile_id=? ORDER BY position LIMIT 258", id)
+	if err != nil {
+		return "", err
+	}
+	if !listing && len(environment) > retainedLimit {
+		return "too_many_values", nil
+	}
+	for _, row := range environment[:min(len(environment), retainedLimit)] {
+		if _, ok := row.integer("position"); !ok {
+			return "invalid_environment_assignment", nil
+		}
+		if row.optionalText("name") == nil || row.optionalText("value") == nil {
+			return "invalid_environment_assignment", nil
+		}
+		p.Options.SetEnv = append(p.Options.SetEnv, sshEnvironmentAssignment{row.text("name"), row.text("value")})
+	}
+	if len(environment) > retainedLimit {
+		return "too_many_values", nil
+	}
+	return readSSHProvenanceChildren(ctx, tx, id, p, retainedLimit, listing)
+}
+
+func readSSHCredentialChildren(ctx context.Context, tx *sql.Tx, id string, p *sshProfile, retainedLimit int) (string, error) {
 	var legacy bool
 	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM ssh_profile_credential_links_legacy_invalid WHERE profile_id=?)", id).Scan(&legacy); err != nil {
 		return "", err
@@ -76,25 +102,10 @@ func readSSHProfileChildren(ctx context.Context, tx *sql.Tx, id string, p *sshPr
 	if tooManyLinks {
 		return "too_many_values", nil
 	}
-	environment, err := readSSHRows(ctx, tx, "SELECT position,"+sshBoundedText("name", 1024)+","+sshBoundedText("value", 16384)+" FROM ssh_profile_set_env WHERE profile_id=? ORDER BY position LIMIT 258", id)
-	if err != nil {
-		return "", err
-	}
-	if !listing && len(environment) > retainedLimit {
-		return "too_many_values", nil
-	}
-	for _, row := range environment[:min(len(environment), retainedLimit)] {
-		if _, ok := row.integer("position"); !ok {
-			return "invalid_environment_assignment", nil
-		}
-		if row.optionalText("name") == nil || row.optionalText("value") == nil {
-			return "invalid_environment_assignment", nil
-		}
-		p.Options.SetEnv = append(p.Options.SetEnv, sshEnvironmentAssignment{row.text("name"), row.text("value")})
-	}
-	if len(environment) > retainedLimit {
-		return "too_many_values", nil
-	}
+	return "", nil
+}
+
+func readSSHProvenanceChildren(ctx context.Context, tx *sql.Tx, id string, p *sshProfile, retainedLimit int, listing bool) (string, error) {
 	spans, err := readSSHRows(ctx, tx, "SELECT position,"+sshBoundedText("source_id", 4096)+",start_line,end_line FROM ssh_profile_provenance_spans WHERE profile_id=? ORDER BY position LIMIT 258", id)
 	if err != nil {
 		return "", err

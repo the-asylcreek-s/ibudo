@@ -9,7 +9,13 @@ enum SSHProfileInteropFixture {
     let source =
       "source_id='/fixture',source_host_selector='host',source_declaration_start_line=1,source_declaration_end_line=2,source_kind='openssh_config',source_importer_version=1"
     let cases: [(String, [String])] = [
+      ("address='-host'", []),
+      ("address=' host'", []),
       ("display_name=X'FF'", []),
+      ("display_name=CAST(X'FF' AS TEXT)", []),
+      ("id=id", ["INSERT INTO ssh_profile_tags VALUES (?,0,CAST(X'FF' AS TEXT))"]),
+      ("id=id", ["INSERT INTO ssh_profile_identity_files VALUES (?,0,CAST(X'FF' AS TEXT))"]),
+      ("id=id", ["INSERT INTO ssh_profile_set_env VALUES (?,0,'NAME',CAST(X'FF' AS TEXT))"]),
       ("profile_revision='broken'", []),
       ("port='broken'", []),
       ("is_favorite=2", []),
@@ -51,6 +57,15 @@ enum SSHProfileInteropFixture {
         ]
       ),
     ]
+    let repairShapes = ["E282", "80", "FFFF", "E228A1"]
+    let repairCases = repairShapes.flatMap { bytes in
+      [
+        (
+          "display_name=''", ["INSERT INTO ssh_profile_tags VALUES (?,0,CAST(X'\(bytes)' AS TEXT))"]
+        ),
+        ("display_name=CAST(X'\(bytes)' AS TEXT)", [String]()),
+      ]
+    }
     return try database.queue.write { db in
       try db.execute(
         sql:
@@ -79,6 +94,17 @@ enum SSHProfileInteropFixture {
             }
           }
         }
+      }
+      for malformed in repairCases {
+        ordinal += 1
+        let id = String(format: "F0000000-1111-2222-3333-%012d", ordinal)
+        try db.execute(
+          sql: """
+            INSERT INTO ssh_profiles (id,profile_revision,display_name,address,authentication_mode,is_favorite,created_at,updated_at)
+            VALUES (?,1,'Repair fixture','example.invalid','agent_or_default',0,1800000000,1800000000)
+            """, arguments: [id])
+        try db.execute(sql: "UPDATE ssh_profiles SET \(malformed.0) WHERE id=?", arguments: [id])
+        for statement in malformed.1 { try db.execute(sql: statement, arguments: [id]) }
       }
       return ordinal
     }
