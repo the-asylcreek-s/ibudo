@@ -140,6 +140,7 @@ public final class UploadPickerBrowser {
     }
   }
   private static func message(_ error: Error) -> String {
-    (error as? SSHFileUploadError)?.uploadPickerMessage ?? error.localizedDescription
+    if let error = error as? SSHRemoteFilesError { return error.uploadPickerMessage }
+    return (error as? SSHFileUploadError)?.uploadPickerMessage ?? error.localizedDescription
   }
 }
