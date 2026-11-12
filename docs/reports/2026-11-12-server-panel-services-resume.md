@@ -79,3 +79,21 @@ Recovery and bounded profile exchange implemented; production SSH remains unswit
 Real socket probe `.build/server-panel-acceptance/ssh_exchange_socket_probe.py` ran against a separate server/fixture with GUI absent. `.build/ssh-exchange-real-socket.log` confirms 680 native golden rows, immutable snapshot, lost submit resolved, repeated submit no duplicate mutation, native recovery match, fixture profile deletion and released receipts unavailable. No production storage used. This is service acceptance, not GUI composition acceptance.
 
 Next worker stage: owner-side OpenSSH import, then trusted local peer/binding adapter, complete persistent connections/PTY/helpers/CWD/transfers and native routing. Final mini quit/reopen same-connection acceptance remains required. IBD-11 stays in-progress. Root owns GUI/memory/Kaneo/commits; no root test/build active.
+
+
+## Latest remote PR diagnostic
+
+Fresh native IbudoDebug mini connect reached Ready, authenticated CWD selected `~/Documents/test-prs`, Git repository clean/main discovered. PR Refresh still returned repository-unresolved; action trace at 2026-11-12T05:22:06Z reports github_refresh_failed after 18.263s. Test SSH session exited; Debug quit confirmed through app inventory, production still running.
+
+A disposable remote helper SIGQUIT stack probe now isolates the wait to `net.(*netFD).connect` / `internal/poll.(*FD).WaitWrite`, before TLS, while HTTP transport waits for a connection. Only function names retained; no raw stacks/credentials saved. Evidence `.build/server-mini-helper-go-stack-v3.log`, probe `.build/server-panel-acceptance/mini_github_go_stack.py`. This narrows the earlier ambiguous TCP ESTABLISHED observation: OS socket state did not prove Go connect completed. Process filtering is still a hypothesis, not a confirmed cause. No network rules/source/binaries changed. Probe exited; one earlier diagnostic SSH child9574 was explicitly terminated after stderr pipe backpressure, corrected with concurrent drain. User async question asks whether Little Snitch on mini shows blocked/pending helper traffic. Continue SSH work without waiting.
+
+
+## OpenSSH importer verified checkpoint
+
+Go importer and native typed adapter now preserve native Includes, source identity, syntax/risks/provenance, resource limits and stable preview IDs. Sol found and fixed candidate-validation phase ordering before ordinal consumption. 44 native golden previews pass. Confirmation uses immutable retained owner preview plus selected IDs/risk acknowledgements; atomic preview claim allows only one confirmation and redirects subsequent requests to original operation receipt, without replay even after its result expires. Production native profile UI is still unswitched.
+
+Sol spec and quality APPROVE; exact 12-file manifest `.build/ssh-import-manifest.json` matched by root. Full Go race12.597s `.build/ssh-import-go-final.log`, 10 Swift tests/3suites `.build/ssh-import-once-swift-v2.log`; file_length1627 files/67warnings/0errors; generate passed. Root checked all8Go/4Swift files formatter-idempotent and diff clean. Independent real socket test `.build/ssh-import-real-socket.log` confirms GUI absent, retained source after file replacement, risk acknowledgement, lost submit resolution, duplicate-confirmation prevention, fresh IDs/shared timestamp/native provenance and fixture-row cleanup. First test script used wrong JSON key provenance, corrected to sourceProvenance; this was a probe error, no application fix.
+
+Fresh Debug build `.build/ssh-import-debug-build.log` PASS; deep strict signature verify PASS. Only Debug helper replaced, installation identity preserved. Actual GUI startup restored clean Git fixture; new terminal printed IBUDO_SSH_IMPORT_OK. Terminal exited normally; empty Tab7 remains, Debug app quit confirmed. Production untouched. No root build/test active.
+
+Next: direct-local peer/binding and descriptor inheritance protection, persistent connection/master/PTY/helpers/CWD/transfers, async native routing and final mini GUI quit/reopen same-connection acceptance. Read-only peer review decisions added to managed SSH plan; no Mach/XPC architecture needed under scoped ordinary-forwarder boundary. User's mini Little Snitch question remains pending.

@@ -1,0 +1,233 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+type sshImportSelection struct {
+	Accepted     []string `json:"acceptedProfileIDs"`
+	Warned       []string `json:"warnedProfileIDs"`
+	Acknowledged []string `json:"acknowledgedExecutableRiskProfileIDs"`
+	Defaults     bool     `json:"usesAcceptedDefaults"`
+}
+type sshImportCommitRequest struct {
+	PreviewID string             `json:"previewID"`
+	Selection sshImportSelection `json:"selection"`
+}
+type sshImportCommitResult struct {
+	Profiles                []sshProfile `json:"profiles"`
+	ConfirmationOperationID string       `json:"confirmationOperationID,omitempty"`
+}
+
+func (h *hostServices) executeSSHImport(ctx context.Context, method string, payload json.RawMessage, operationID string) (any, string) {
+	if method == "ssh.import.preview" {
+		var request struct {
+			Path *string `json:"path,omitempty"`
+		}
+		if decodeSSHRequest(payload, &request) != nil {
+			return nil, "invalid_request"
+		}
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, "unavailable"
+		}
+		path := filepath.Join(home, ".ssh", "config")
+		if request.Path != nil {
+			path = *request.Path
+		}
+		if !filepath.IsAbs(path) || len(path) > 4096 || strings.ContainsRune(path, 0) {
+			return nil, "invalid_request"
+		}
+		preview := previewSSHImport(ctx, path, home)
+		if ctx.Err() != nil {
+			return nil, "cancelled"
+		}
+		return preview, ""
+	}
+	if method != "ssh.import.commit" {
+		return nil, "unsupported_method"
+	}
+	var request sshImportCommitRequest
+	if decodeSSHRequest(payload, &request) != nil || !sshUUID(request.PreviewID) || !sshUUID(operationID) {
+		return nil, "invalid_request"
+	}
+	preview, code := h.sshImportPreview(request.PreviewID)
+	if code != "" {
+		return nil, code
+	}
+	selected, err := selectSSHImport(preview, request.Selection)
+	if err != nil {
+		return nil, "invalid_request"
+	}
+	prior, code := h.claimSSHImportPreview(request.PreviewID, operationID)
+	if code != "" {
+		return nil, code
+	}
+	if prior != "" {
+		return sshImportCommitResult{Profiles: []sshProfile{}, ConfirmationOperationID: prior}, ""
+	}
+	if len(selected) == 0 {
+		return sshImportCommitResult{Profiles: []sshProfile{}}, ""
+	}
+	if h.storage == nil {
+		return nil, "storage_bootstrap_required"
+	}
+	var result sshImportCommitResult
+	err = h.storage.withDatabase(ctx, func(db *sql.DB) error {
+		var err error
+		result.Profiles, err = commitSSHImport(ctx, db, selected)
+		if err == nil && len(result.Profiles) > 0 {
+			h.invalidate()
+		}
+		return err
+	})
+	switch {
+	case err == nil:
+		return result, ""
+	case errors.Is(err, errStorageBootstrapRequired):
+		return nil, "storage_bootstrap_required"
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return nil, "cancelled"
+	default:
+		return nil, "storage_unavailable"
+	}
+}
+
+// Confirmation consumes only profiles from the owner's retained preview. JSON
+// supplied by a viewer cannot inject provenance, credentials or executable text.
+func (h *hostServices) sshImportPreview(id string) (sshImportPreview, string) {
+	x := h.sshExchanges
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	entry := x.entries[id]
+	if entry == nil || entry.method != "ssh.import.preview" || entry.receipt.State != "completed" || entry.receipt.Error != "" || entry.output == nil {
+		return sshImportPreview{}, "missing_preview"
+	}
+	var preview sshImportPreview
+	if json.NewDecoder(io.NewSectionReader(entry.output, 0, entry.receipt.Size)).Decode(&preview) != nil {
+		return sshImportPreview{}, "unavailable"
+	}
+	entry.timer.Reset(sshExchangeLifetime)
+	return preview, ""
+}
+func selectSSHImport(preview sshImportPreview, selection sshImportSelection) ([]sshProfile, error) {
+	invalid := errors.New("invalid_selection")
+	sets := []map[string]bool{{}, {}, {}}
+	union := map[string]bool{}
+	for i, values := range [][]string{selection.Accepted, selection.Warned, selection.Acknowledged} {
+		if len(values) > 256 {
+			return nil, invalid
+		}
+		for _, raw := range values {
+			if !sshUUID(raw) {
+				return nil, invalid
+			}
+			id := strings.ToUpper(raw)
+			if sets[i][id] {
+				return nil, invalid
+			}
+			sets[i][id] = true
+			union[id] = true
+		}
+	}
+	if len(union) > 256 || (selection.Defaults && len(union) != 0) {
+		return nil, invalid
+	}
+	for id := range sets[0] {
+		if sets[1][id] {
+			return nil, invalid
+		}
+	}
+	for id := range sets[2] {
+		if !sets[1][id] {
+			return nil, invalid
+		}
+	}
+	profiles := []sshProfile{}
+	for _, outcome := range preview.Outcomes {
+		if outcome.Accepted != nil {
+			candidate := outcome.Accepted.Value
+			if (selection.Defaults && candidate.Selected) || (!selection.Defaults && sets[0][candidate.Profile.ID]) {
+				profiles = append(profiles, candidate.Profile)
+			}
+		}
+		if outcome.Warned != nil {
+			candidate := outcome.Warned.Value
+			if sets[1][candidate.Profile.ID] && sets[2][candidate.Profile.ID] {
+				profiles = append(profiles, candidate.Profile)
+			}
+		}
+	}
+	return profiles, nil
+}
+func commitSSHImport(ctx context.Context, db *sql.DB, selected []sshProfile) ([]sshProfile, error) {
+	result := []sshProfile{}
+	if len(selected) == 0 {
+		return result, nil
+	}
+	if len(selected) > 256 {
+		return nil, errors.New("invalid_selection")
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	timestamp := float64(time.Now().UnixNano())/1e9 - foundationEpochOffset
+	for _, profile := range selected {
+		if err = ctx.Err(); err != nil {
+			return nil, err
+		}
+		if len(profile.CredentialLinks) != 0 {
+			return nil, errors.New("invalid_credential_link")
+		}
+		profile.ID, err = sshNewUUID()
+		if err != nil {
+			return nil, err
+		}
+		profile.Revision = 1
+		profile.CreatedAt = timestamp
+		profile.UpdatedAt = timestamp
+		profile.LastSuccessfulConnectionAt = nil
+		profile.LastLaunchAttemptAt = nil
+		if reason := validateSSHProfile(profile); reason != "" {
+			return nil, errors.New(reason)
+		}
+		if err = writeSSHProfile(ctx, tx, profile, true); err != nil {
+			return nil, err
+		}
+		result = append(result, profile)
+	}
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// Claim before any database write. A later request can discover the original
+// receipt, but cannot import the same preview again even if that receipt expires.
+func (h *hostServices) claimSSHImportPreview(previewID, operationID string) (string, string) {
+	x := h.sshExchanges
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	entry := x.entries[previewID]
+	if entry == nil || entry.method != "ssh.import.preview" || entry.receipt.State != "completed" || entry.receipt.Error != "" {
+		return "", "missing_preview"
+	}
+	if prior := entry.receipt.ConfirmationOperationID; prior != "" {
+		return prior, ""
+	}
+	entry.receipt.ConfirmationOperationID = operationID
+	return "", ""
+}

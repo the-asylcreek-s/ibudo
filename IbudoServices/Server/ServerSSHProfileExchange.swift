@@ -14,6 +14,7 @@ public struct ServerSSHProfileOperationReceipt: Decodable, Sendable {
   public let size: Int
   public let revision: UInt64
   public let error: String?
+  public let confirmationOperationID: String?
 }
 
 struct SSHProfileExchange: Sendable {
@@ -41,7 +42,9 @@ struct SSHProfileExchange: Sendable {
     return receipt
   }
 
-  func result<Value: Decodable & Sendable>(_ receipt: Receipt, returning: Value.Type) async throws
+  func result<Value: Decodable & Sendable>(
+    _ receipt: Receipt, returning: Value.Type, releaseResult: Bool = true
+  ) async throws
     -> ServerServiceResult<Value>
   {
     guard receipt.state == "completed" else {
@@ -56,7 +59,7 @@ struct SSHProfileExchange: Sendable {
       var data = Data()
       try await pages(receipt) { data.append($0) }
       let value = try JSONDecoder().decode(Value.self, from: data)
-      await release(receipt.id)
+      if releaseResult { await release(receipt.id) }
       return ServerServiceResult(value: value, cursor: cursor(receipt))
     } catch { throw ServerSSHExchangeError.unconfirmed(operationID: receipt.id) }
   }
@@ -89,7 +92,7 @@ struct SSHProfileExchange: Sendable {
     }
   }
 
-  private func submit<Request: Encodable & Sendable>(method: String, payload: Request) async throws
+  func submit<Request: Encodable & Sendable>(method: String, payload: Request) async throws
     -> Receipt
   {
     let data = try JSONEncoder().encode(payload)
@@ -148,7 +151,7 @@ struct SSHProfileExchange: Sendable {
     }
   }
 
-  private func release(_ id: String) async {
+  func release(_ id: String) async {
     await Task.detached {
       let _: Receipt? = try? await call("release", ID(id: id))
     }.value

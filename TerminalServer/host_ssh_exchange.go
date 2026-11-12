@@ -31,12 +31,13 @@ type sshExchange struct {
 	timer              *time.Timer
 }
 type sshExchangeReceipt struct {
-	ID       string `json:"id"`
-	State    string `json:"state"`
-	Received int    `json:"received"`
-	Size     int64  `json:"size"`
-	Revision uint64 `json:"revision"`
-	Error    string `json:"error,omitempty"`
+	ID                      string `json:"id"`
+	State                   string `json:"state"`
+	Received                int    `json:"received"`
+	Size                    int64  `json:"size"`
+	Revision                uint64 `json:"revision"`
+	Error                   string `json:"error,omitempty"`
+	ConfirmationOperationID string `json:"confirmationOperationID,omitempty"`
 }
 type sshExchangeRequest struct {
 	ID     string `json:"id,omitempty"`
@@ -164,7 +165,7 @@ func (h *hostServices) executeSSHExchange(method string, payload json.RawMessage
 
 func sshExchangeMethod(method string) bool {
 	switch method {
-	case "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid":
+	case "ssh.import.preview", "ssh.import.commit", "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.create", "ssh.profiles.update", "ssh.profiles.favorite", "ssh.profiles.duplicate", "ssh.profiles.delete", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken", "ssh.profiles.recover", "ssh.profiles.deleteInvalid":
 		return true
 	default:
 		return false
@@ -192,7 +193,11 @@ func (h *hostServices) runSSHExchange(entry *sshExchange) {
 				code = h.writeSSHProfileList(ctx, entry.input, writer)
 			} else {
 				var result any
-				result, code = h.executeSSHProfiles(ctx, entry.method, entry.input)
+				if entry.method == "ssh.import.preview" || entry.method == "ssh.import.commit" {
+					result, code = h.executeSSHImport(ctx, entry.method, entry.input, entry.id)
+				} else {
+					result, code = h.executeSSHProfiles(ctx, entry.method, entry.input)
+				}
 				if code == "" && json.NewEncoder(writer).Encode(result) != nil {
 					code = "too_large"
 				}
@@ -201,7 +206,7 @@ func (h *hostServices) runSSHExchange(entry *sshExchange) {
 		}
 	}
 	revision := entry.receipt.Revision
-	if sshProfileMethodMutates(entry.method) {
+	if sshProfileMethodMutates(entry.method) || entry.method == "ssh.import.commit" {
 		revision = h.currentRevision()
 	}
 	x := h.sshExchanges
