@@ -7,6 +7,7 @@ struct GitFocusedRepoGitHubProjection {
   var currentPullRequestTargetID: String?
   var pullRequestTargetIDs: [GitHubPullRequestID: String] = [:]
   var operationOwnership: GitHubOperationOwnership?
+  var checkoutProgress: GitHubCheckoutProgress?
   var requiresRemoteSelection = false
   var supportsCurrentBranchFilter = false
   var remoteAvailable = false
@@ -18,7 +19,8 @@ extension GitFocusedRepoRuntimeModel {
     repository: GitHubRepositoryModel?, repositoryTargetID: String?,
     currentPullRequestTargetID: String?,
     pullRequestTargetIDs: [GitHubPullRequestID: String],
-    operationOwnership: GitHubOperationOwnership?, requiresRemoteSelection: Bool = false,
+    operationOwnership: GitHubOperationOwnership?, checkoutProgress: GitHubCheckoutProgress? = nil,
+    requiresRemoteSelection: Bool = false,
     supportsCurrentBranchFilter: Bool = false,
     accessFailure: GitHubFailureClass? = nil, remoteAvailable: Bool = false
   ) {
@@ -26,7 +28,7 @@ extension GitFocusedRepoRuntimeModel {
       repository: repository, repositoryTargetID: repositoryTargetID,
       currentPullRequestTargetID: currentPullRequestTargetID,
       pullRequestTargetIDs: pullRequestTargetIDs,
-      operationOwnership: operationOwnership,
+      operationOwnership: operationOwnership, checkoutProgress: checkoutProgress,
       requiresRemoteSelection: requiresRemoteSelection,
       supportsCurrentBranchFilter: supportsCurrentBranchFilter,
       remoteAvailable: remoteAvailable, accessFailure: accessFailure)

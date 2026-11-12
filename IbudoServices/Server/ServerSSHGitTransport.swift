@@ -35,7 +35,7 @@ public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransport
     }
     let binding = try await binding(
       repository: request.repository, root: request.root, receipt: receipt)
-    let scope: ServerGitOperationScope
+    let scope: ServerGitOperationScope?
     let retained: Bool
     if let context = request.githubContext {
       guard let existing = githubScopes[context], existing.0 == binding else {
@@ -43,6 +43,10 @@ public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransport
       }
       scope = existing.1
       retained = true
+    } else if isReadOnly(request) {
+      // Owner-approved reads can run while a checkout holds its workflow lease.
+      scope = nil
+      retained = false
     } else {
       scope = ServerGitOperationScope(
         service: git, binding: binding, operationID: UUID().uuidString)
@@ -56,7 +60,7 @@ public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransport
         throw GitRemoteTransportError.interrupted(
           didStart: response.result.didStart, dispatched: true)
       }
-      if !retained { await scope.end() }
+      if !retained { await scope?.end() }
       do { try await validate(receipt) } catch {
         throw GitRemoteTransportError.interrupted(
           didStart: response.result.didStart, dispatched: true)
@@ -66,7 +70,7 @@ public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransport
       if !Task.isCancelled || !isReadOnly(request) {
         await recordUncertainty(error)
       }
-      if !retained { await scope.end() }
+      if !retained { await scope?.end() }
       throw error
     }
   }
@@ -130,7 +134,9 @@ public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransport
       }
       return response
     } catch {
-      await recordUncertainty(error)
+      if !Task.isCancelled || !isReadOnly(request) {
+        await recordUncertainty(error)
+      }
       if request.method == .begin { await scope.end() }
       if request.method == .end, let context = request.context {
         githubScopes[context] = nil
@@ -184,7 +190,6 @@ public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransport
   }
 
   private func isReadOnly(_ request: GitRemoteRequest) -> Bool {
-    guard request.githubContext == nil else { return false }
     switch request.method {
     case .discover, .read, .stat, .markerStat, .conflictRead: return true
     case .replace, .conflictStage: return false
@@ -212,6 +217,13 @@ public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransport
           }
       default: return false
       }
+    }
+  }
+
+  private func isReadOnly(_ request: GitHubRemoteRequest) -> Bool {
+    switch request.method {
+    case .begin, .end, .inspect, .avatar: return true
+    case .http: return request.semantics == "read"
     }
   }
 

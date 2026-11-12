@@ -472,6 +472,7 @@ targets:
           - FileWatchProductionSmokeTests.swift
           - GitRepositoryWatchProductionSmokeTests.swift
           - GitRepositoryExecutionRuntimeTests.swift
+          - GitRepositoryExecutionRuntimeTests+GitHubRefresh.swift
           - GitRepositoryExecutionRuntimeTests+Local.swift
           - GitRepositoryExecutionRecoveryTests.swift
           - GitRepositoryStatusRuntimeTests.swift
@@ -990,6 +991,7 @@ targets:
       - IbudoTests/BrowserNavigationWebKitTests.swift
       - IbudoTests/GitRepositoryWatchProductionSmokeTests.swift
       - IbudoTests/GitRepositoryExecutionRuntimeTests.swift
+      - IbudoTests/GitRepositoryExecutionRuntimeTests+GitHubRefresh.swift
       - IbudoTests/GitRepositoryExecutionRuntimeTests+Local.swift
       - IbudoTests/GitRepositoryExecutionRecoveryTests.swift
       - IbudoTests/GitRepositoryStatusRuntimeTests.swift

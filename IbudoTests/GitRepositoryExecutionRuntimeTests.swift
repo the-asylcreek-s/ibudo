@@ -755,7 +755,7 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     XCTAssertFalse(unavailable)
   }
 
-  private func executionRuntime(
+  func executionRuntime(
     remote: (ResolvedTerminalContextSnapshot, GitRemoteExecutionReceipt),
     transport: ExecutionDiscoveryTransport, store: GitRepositoryStore
   ) -> GitRepositoryExecutionRuntime {
@@ -782,7 +782,10 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
   }
 
   func selectionModel(
-    runtime: GitRepositoryExecutionRuntime, cacheLookup: @escaping GitFocusedRepoRuntimeCacheLookup
+    runtime: GitRepositoryExecutionRuntime, cacheLookup: @escaping GitFocusedRepoRuntimeCacheLookup,
+    coordinatedRefresh: @escaping GitFocusedRepoCoordinatedRefresh = {
+      _, _, _, _ in .init(accepted: true, diagnosticCode: nil)
+    }
   ) -> GitFocusedRepoRuntimeModel {
     let completion = GitOperationCompletion(refreshDomains: [])
     let model = GitFocusedRepoRuntimeModel(
@@ -790,7 +793,7 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
       resolver: { _, _ in fatalError("Execution runtime owns discovery") },
       cacheLookup: cacheLookup,
       refresher: { _ in fatalError("Coordinated refresh owns acquisition") },
-      coordinatedRefresh: { _, _, _, _ in .init(accepted: true, diagnosticCode: nil) },
+      coordinatedRefresh: coordinatedRefresh,
       stageFile: { _ in completion }, unstageFile: { _ in completion },
       stageFiles: { _ in completion }, unstageFiles: { _ in completion },
       stageAll: { _ in completion }, unstageAll: { _ in completion }, commit: { _ in completion },
@@ -799,7 +802,7 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     return model
   }
 
-  private func target(
+  func target(
     _ context: ResolvedTerminalContextSnapshot, runtime: GitRepositoryExecutionRuntime
   ) throws -> GitFocusedRepoTarget {
     let source = try runtime.remoteSource(for: context)
@@ -811,7 +814,7 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
       executionID: source.0)
   }
 
-  private func remoteContext(host: String, pane: PaneContentID) throws -> (
+  func remoteContext(host: String, pane: PaneContentID) throws -> (
     ResolvedTerminalContextSnapshot, GitRemoteExecutionReceipt
   ) {
     let profile = try SSHProfileEditableDraft(displayName: "fixture", address: host)
@@ -838,7 +841,7 @@ actor ExecutionRefreshCounts {
   func increment() { value += 1 }
 }
 
-private actor ExecutionDiscoveryTransport: GitRemoteTransporting {
+actor ExecutionDiscoveryTransport: GitRemoteTransporting {
   var count = 0
   var requests: [GitRemoteRequest] = []
   var topLevel: String?

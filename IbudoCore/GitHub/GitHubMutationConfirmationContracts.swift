@@ -28,6 +28,11 @@ public struct GitHubPullRequestPresentationIdentity: Codable, Equatable, Hashabl
   }
 }
 
+public enum GitHubCheckoutProgress: Equatable, Sendable {
+  case running
+  case cancelling
+}
+
 public struct GitHubCheckoutConfirmationBinding: Codable, Equatable, Hashable, Sendable {
   public let presentation: GitHubPullRequestPresentationIdentity
   public let localRepositoryID: GitRepositoryID

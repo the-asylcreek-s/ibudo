@@ -17,6 +17,9 @@ extension GitHubProductionWorkflowCoordinator {
       }
     }
     guard let live = checkoutContext(invocation) else { return nil }
+    let executionBundle = invocation.authority.workspaceTabID.flatMap {
+      focusedRepoStore.model(for: $0)?.executionBundle
+    }
     let checkout = GitHubCheckoutPullRequestService(
       runner: gitRunner, queue: operationQueue,
       coordinator: operationCoordinator,
@@ -27,7 +30,8 @@ extension GitHubProductionWorkflowCoordinator {
       refreshLocal: { [weak self] domains in
         await self?.refreshLocal(
           invocation.authority, domains: domains,
-          operationID: "github-checkout-\(invocation.targetID)")
+          operationID: "github-checkout-\(invocation.targetID)",
+          executionBundle: executionBundle)
       },
       refreshCurrentPullRequest: { [weak self] in
         guard let workspaceTabID = invocation.authority.workspaceTabID else { return }
@@ -43,34 +47,50 @@ extension GitHubProductionWorkflowCoordinator {
     _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
   ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult {
     let repositoryID = invocation.authority.binding.localRepositoryID
-    if !GitHubEnvironmentScope.contains(repositoryID) {
-      return await GitHubEnvironmentScope.withRepository(
-        repositoryID, backend: await self.backendProvider(repositoryID)
-      ) {
-        await self.checkout(invocation)
-      }
-    }
     guard case .checkout(let authorization) = invocation.authorization,
       let checkout = checkoutServices.removeValue(forKey: invocation.targetID)
     else { return Self.unavailableMutation() }
-    await invocation.publishOperationState()
     let taskID = UUID()
     let task = Task {
-      await checkout.checkout(authorization, operationID: invocation.operationID)
+      let backend = await backendProvider(repositoryID)
+      return await checkout.checkout(
+        authorization, operationID: invocation.operationID, backend: backend)
     }
     activeCheckoutTasks[taskID] = task
+    activeCheckoutRepositories[taskID] = repositoryID
+    await invocation.publishOperationState()
     if let submissionID = Self.currentModalSubmissionID {
       checkoutModalSubmissionIDs.insert(submissionID)
     }
     let result = await task.value
     activeCheckoutTasks.removeValue(forKey: taskID)
+    activeCheckoutRepositories.removeValue(forKey: taskID)
     switch result {
     case .succeeded:
       return .init(dispatchResult: .succeeded, outcome: .applied)
+    case .cancelled:
+      return mutationUnavailable(
+        reason:
+          "Checkout was cancelled. Refresh Git to check the current branch before trying again.",
+        code: "github_checkout_cancelled")
+    case .outcomeUncertain:
+      return .init(
+        dispatchResult: .unavailable(
+          ActionUnavailable(
+            reason:
+              "Checkout may have completed. Refresh Git and check the current branch before trying again.",
+            diagnosticCode: "github_checkout_uncertain")),
+        outcome: .unresolved, diagnosticCode: "github_checkout_uncertain")
     default:
       return mutationUnavailable(
         reason: "The pull request was not checked out.",
         code: "github_checkout_not_applied")
+    }
+  }
+
+  func cancelCheckout(repositoryID: GitRepositoryID) {
+    for (id, repository) in activeCheckoutRepositories where repository == repositoryID {
+      activeCheckoutTasks[id]?.cancel()
     }
   }
 

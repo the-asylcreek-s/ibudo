@@ -36,7 +36,8 @@ struct GitHubNativePullRequestCheckout: Sendable {
         runner: runner)
       guard fetch.succeeded else { return fetch }
       let fetched = await run(["rev-parse", "--verify", "FETCH_HEAD"], repository, runner: runner)
-      guard fetched.succeeded, value(fetched) == presentation.headObjectID.rawValue else {
+      guard fetched.succeeded else { return fetched }
+      guard value(fetched) == presentation.headObjectID.rawValue else {
         return refusal()
       }
       let branch = presentation.headRefName
@@ -44,7 +45,7 @@ struct GitHubNativePullRequestCheckout: Sendable {
         ["rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"], repository, runner: runner)
       guard existing.didStart, !existing.cancelled, !existing.timedOut,
         !existing.stdoutTruncated, existing.exitCode == 0 || existing.exitCode == 1
-      else { return refusal() }
+      else { return existing }
       if existing.exitCode == 0 {
         guard value(existing) == presentation.headObjectID.rawValue else { return refusal() }
         return await run(["checkout", branch, "--"], repository, runner: runner)

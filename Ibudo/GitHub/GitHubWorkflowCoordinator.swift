@@ -37,6 +37,7 @@ final class GitHubWorkflowCoordinator {
   var pendingConfirmations: [ActionConfirmationID: PendingConfirmation] = [:]
   var isTerminating = false
   var activeMutationCount = 0
+  var checkoutProgress: [GitRepositoryID: GitHubCheckoutProgress] = [:]
   var activeReads: [UUID: ActiveRead] = [:]
   var mutationCompletionWaiters: [CheckedContinuation<Void, Never>] = []
   var terminationTask: Task<Bool, Never>?
@@ -140,6 +141,18 @@ final class GitHubWorkflowCoordinator {
     {
       return .unavailable(GitHubActionHandlers.remoteUnavailable())
     }
+    if request.id == "github.cancel_checkout" {
+      return checkoutProgress[target.localRepositoryID] == .running
+        ? .available : .unavailable(Self.staleAuthorityReason())
+    }
+    if Self.mutationActionIDs.contains(request.id),
+      checkoutProgress[target.localRepositoryID] != nil
+    {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "A pull request checkout is already running.",
+          diagnosticCode: "github_checkout_pending"))
+    }
     guard readyTargetIDs.contains(targetID) else {
       return .unavailable(Self.staleAuthorityReason())
     }
@@ -164,6 +177,15 @@ final class GitHubWorkflowCoordinator {
       return .unavailable(Self.staleAuthorityReason())
     }
     return .available
+  }
+
+  func cancelCheckout(targetID: String) async -> GitActionResult {
+    guard let target = targets[targetID], checkoutProgress[target.localRepositoryID] == .running
+    else { return .unavailable(Self.staleAuthorityReason()) }
+    checkoutProgress[target.localRepositoryID] = .cancelling
+    executorReference.executor.cancelCheckout(repositoryID: target.localRepositoryID)
+    await reprojectMatchingTargets(for: targetID)
+    return .succeeded
   }
 
   func openPullRequest(
@@ -837,7 +859,7 @@ final class GitHubWorkflowCoordinator {
       repository: repository, repositoryTargetID: targetID,
       currentPullRequestTargetID: nil,
       pullRequestTargetIDs: pullRequestTargetIDs,
-      operationOwnership: ownership,
+      operationOwnership: ownership, checkoutProgress: checkoutProgress[target.localRepositoryID],
       requiresRemoteSelection: target.publishedUpstream == nil && currentQuery == nil,
       supportsCurrentBranchFilter: target.supportsCurrentBranchFilter,
       accessFailure: accessFailures[target.localRepositoryID],
@@ -869,6 +891,16 @@ final class GitHubWorkflowCoordinator {
         diagnosticCode: result.diagnosticCode)
       return result
     }
+    if actionID == "github.checkout_pull_request" {
+      guard checkoutProgress[authority.binding.localRepositoryID] == nil else {
+        finishActivity(
+          operationID: operationID, actionID: actionID, outcome: .notApplied,
+          diagnosticCode: "github_checkout_pending")
+        return .init(
+          dispatchResult: .unavailable(Self.staleAuthorityReason()), outcome: .notApplied)
+      }
+      checkoutProgress[authority.binding.localRepositoryID] = .running
+    }
     let result = await hook(
       WorkflowMutationInvocation(
         targetID: targetID, authority: authority, formID: formID,
@@ -878,9 +910,13 @@ final class GitHubWorkflowCoordinator {
         publishOperationState: { [weak self] in
           await self?.reprojectMatchingTargets(for: targetID)
         }))
+    if actionID == "github.checkout_pull_request" {
+      checkoutProgress[authority.binding.localRepositoryID] = nil
+    }
     finishActivity(
       operationID: operationID, actionID: actionID, outcome: result.outcome,
       diagnosticCode: result.diagnosticCode)
+    if actionID == "github.checkout_pull_request" { await reprojectMatchingTargets(for: targetID) }
     return result
   }
 

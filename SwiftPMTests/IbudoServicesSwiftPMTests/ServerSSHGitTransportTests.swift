@@ -1,10 +1,47 @@
 import Foundation
-import XCTest
-
 @testable import IbudoCore
 @testable import IbudoServices
+import XCTest
 
 final class ServerSSHGitTransportTests: XCTestCase {
+  func testCheckoutReleasesManagedLeaseBeforePanelRefresh() async throws {
+    let fixture = try Fixture()
+    let binding = try await fixture.discover()
+    let backend = GitHubRemoteBackend(
+      transport: fixture.transport, receipt: fixture.receipt, binding: binding)
+    let facts = try GitHubMutationFixture()
+    let context = GitHubCheckoutLiveContext(
+      presentation: try facts.presentation(), localRepositoryID: backend.repositoryID,
+      localFullRef: "refs/heads/main", localHeadObjectID: facts.localOID,
+      workingTreeDirty: false)
+    let coordinator = GitHubOperationCoordinator(
+      loadUnresolved: { [] }, saveUnresolved: { _ in }, deleteUnresolved: { _ in })
+    try await coordinator.restoreUnresolved()
+    let service = GitHubCheckoutPullRequestService(
+      runner: RecordingNativeCheckoutRunner([.success()]), queue: GitOperationQueue(),
+      coordinator: coordinator,
+      observe: {
+        _ = try await GitHubEnvironmentScope.current?.remoteContext()
+        return context
+      },
+      refreshLocal: { _ in
+        let before = await fixture.wire.counts()
+        XCTAssertEqual(before.acquires, 1)
+        XCTAssertEqual(before.releases, 1, "Checkout must release before a separate refresh lease")
+        XCTAssertNil(GitHubEnvironmentScope.current)
+        do {
+          _ = try await fixture.transport.performGit(
+            fixture.request(binding), receipt: fixture.receipt, input: Data(), onStart: {})
+        } catch { XCTFail("Refresh failed: \(error)") }
+      }, refreshCurrentPullRequest: {})
+    let authorization = try await service.prepare(context)
+    let result = await service.checkout(authorization, operationID: "checkout", backend: backend)
+    XCTAssertEqual(result, .succeeded)
+    let counts = await fixture.wire.counts()
+    XCTAssertEqual(counts.acquires, 2)
+    XCTAssertEqual(counts.releases, 2)
+  }
+
   func testCancelledReadPreflightAndDispatchedReadDoNotPoisonCapture() async throws {
     for mode in [ManagedGitWire.Mode.cancelledConnectionRead, .cancelledCommand] {
       let fixture = try Fixture()
@@ -58,6 +95,73 @@ final class ServerSSHGitTransportTests: XCTestCase {
     } catch { XCTAssertEqual(error as? GitRemoteTransportError, .staleContext) }
     let counts = await fixture.wire.counts()
     XCTAssertEqual(counts.starts, 1)
+  }
+
+  func testCancelledGitHubScopedReadDoesNotPoisonCapture() async throws {
+    let fixture = try Fixture()
+    let binding = try await fixture.discover()
+    var begin = GitHubRemoteRequest(method: .begin)
+    begin.repository = binding.token
+    begin.root = binding.root
+    let context = try await fixture.transport.performGitHub(
+      begin, receipt: fixture.receipt, input: Data()).result.context
+    var read = fixture.request(binding)
+    read.arguments = ["rev-parse", "HEAD"]
+    read.githubContext = try XCTUnwrap(context)
+    await fixture.wire.setMode(.cancelledCommand)
+    let cancelled = Task { [read] in
+      do {
+        _ = try await fixture.transport.performGit(
+          read, receipt: fixture.receipt, input: Data(), onStart: {})
+        XCTFail("Expected cancelled contextual read")
+      } catch {}
+    }
+    await fixture.wire.waitForBlockedRequest()
+    cancelled.cancel()
+    await cancelled.value
+    await fixture.wire.setMode(.normal)
+    var end = GitHubRemoteRequest(method: .end)
+    end.repository = binding.token
+    end.root = binding.root
+    end.context = context
+    // The cancelled workflow loses its own lease; cleanup is best effort, as in production.
+    _ = try? await fixture.transport.performGitHub(end, receipt: fixture.receipt, input: Data())
+    let rediscovered = try await fixture.discover()
+    XCTAssertEqual(rediscovered, binding)
+  }
+
+  func testCancelledGitHubReadsPreserveCaptureButMutationDoesNot() async throws {
+    for (method, semantics) in [(GitHubRemoteMethod.inspect, "read"), (.http, "read"), (.http, "mutation")] {
+      let fixture = try Fixture()
+      let binding = try await fixture.discover()
+      var request = GitHubRemoteRequest(method: .begin)
+      request.repository = binding.token
+      request.root = binding.root
+      let context = try await fixture.transport.performGitHub(
+        request, receipt: fixture.receipt, input: Data()).result.context
+      var inspect = GitHubRemoteRequest(method: method)
+      inspect.semantics = semantics
+      inspect.repository = binding.token
+      inspect.root = binding.root
+      inspect.context = context
+      await fixture.wire.setMode(.cancelledCommand)
+      let cancelled = Task { [inspect] in
+        _ = try? await fixture.transport.performGitHub(inspect, receipt: fixture.receipt, input: Data())
+      }
+      await fixture.wire.waitForBlockedRequest()
+      cancelled.cancel()
+      await cancelled.value
+      await fixture.wire.setMode(.normal)
+      if semantics == "mutation" {
+        do {
+          _ = try await fixture.discover()
+          XCTFail("Cancelled HTTP mutation must invalidate capture")
+        } catch { XCTAssertEqual(error as? GitRemoteTransportError, .staleContext) }
+      } else {
+        let rediscovered = try await fixture.discover()
+        XCTAssertEqual(rediscovered, binding)
+      }
+    }
   }
 
   func testCancellationDoesNotHideConnectionGenerationMismatch() async throws {
@@ -284,6 +388,28 @@ final class ServerSSHGitTransportTests: XCTestCase {
     XCTAssertEqual(counts.acquires, 1)
     XCTAssertEqual(counts.releases, 1)
     XCTAssertEqual(counts.leases, ["lease", "lease", "lease"])
+  }
+
+  func testPanelReadDoesNotContendWithRetainedCheckoutLease() async throws {
+    let fixture = try Fixture()
+    let binding = try await fixture.discover()
+    var begin = GitHubRemoteRequest(method: .begin)
+    begin.repository = binding.token
+    begin.root = binding.root
+    let response = try await fixture.transport.performGitHub(
+      begin, receipt: fixture.receipt, input: Data())
+    var read = fixture.request(binding)
+    read.arguments = ["status", "--porcelain=v2", "-z"]
+    _ = try await fixture.transport.performGit(
+      read, receipt: fixture.receipt, input: Data(), onStart: {})
+    let counts = await fixture.wire.counts()
+    XCTAssertEqual(counts.acquires, 1, "Watcher reads must not wait for the checkout lease")
+    XCTAssertEqual(counts.leases, ["lease", ""])
+    var end = GitHubRemoteRequest(method: .end)
+    end.repository = binding.token
+    end.root = binding.root
+    end.context = response.result.context
+    _ = try await fixture.transport.performGitHub(end, receipt: fixture.receipt, input: Data())
   }
 
   func testUnknownRepositoryTokenCannotStartWork() async throws {

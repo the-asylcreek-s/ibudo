@@ -2570,6 +2570,35 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "github.cancel_checkout"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "target_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "target_id"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "github.checkout_pull_request"
                           }
                         ],
@@ -5551,6 +5580,10 @@
                         {
                           "const" : "git.unstage_folder",
                           "description" : "Unstage Folder"
+                        },
+                        {
+                          "const" : "github.cancel_checkout",
+                          "description" : "Cancel Pull Request Checkout"
                         },
                         {
                           "const" : "github.checkout_pull_request",

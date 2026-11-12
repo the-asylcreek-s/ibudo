@@ -62,6 +62,7 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
   var modalMutationOperationIDs: Set<String> = []
   var retainedModalMutationOperationIDs: Set<String> = []
   var activeCheckoutTasks: [UUID: Task<GitHubCheckoutResult, Never>] = [:]
+  var activeCheckoutRepositories: [UUID: GitRepositoryID] = [:]
   var checkoutModalSubmissionIDs: Set<UUID> = []
   let lifecycleTestSeam: LifecycleTestSeam
 
@@ -167,11 +168,17 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
 
   func refreshLocal(
     _ authority: GitHubWorkflowCoordinator.WorkflowAuthority,
-    domains: Set<GitOperationRefreshDomain>, operationID: String
+    domains: Set<GitOperationRefreshDomain>, operationID: String,
+    executionBundle: GitRepositoryServiceBundle? = nil
   ) async {
     guard let workspaceTabID = authority.workspaceTabID,
-      let model = focusedRepoStore.model(for: workspaceTabID)
+      let model = focusedRepoStore.model(for: workspaceTabID),
+      model.state.resolvedContext?.repositoryID == authority.binding.localRepositoryID
     else { return }
+    let operation = GitOperationID(operationID)
+    let executions = focusedRepoStore.executionRuntime
+    executions?.bindOperation(operation, bundle: executionBundle)
+    defer { executions?.bindOperation(operation, bundle: nil) }
     let routed = GitRefreshRoutingPolicy.effect(
       for: domains, operationID: GitOperationID(operationID),
       operationFamily: .branch)
@@ -182,7 +189,10 @@ final class GitHubProductionWorkflowCoordinator: GitHubWorkflowExecuting {
       operationIDs: routed.operationIDs,
       operationFamilies: routed.operationFamilies,
       triggers: routed.triggers, requestCount: routed.requestCount)
+    let repositoryID = authority.binding.localRepositoryID
+    await focusedRepoStore.beginCoordinatedMutation?(repositoryID, operation)
     _ = await model.requestCoordinatedRefresh(effect: effect)
+    await focusedRepoStore.endCoordinatedMutation?(repositoryID, operation)
   }
 
   func origin(for context: ActionContextSnapshot) -> GitPanelFocusOrigin? {
