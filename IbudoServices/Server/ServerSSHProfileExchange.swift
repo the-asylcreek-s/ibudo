@@ -30,7 +30,7 @@ struct SSHProfileExchange: Sendable {
     method: String, payload: Request, returning: Value.Type
   ) async throws -> ServerServiceResult<Value> {
     let receipt = try await submit(method: method, payload: payload)
-    return try await result(receipt, returning: returning)
+    return try await result(receipt, returning: returning, readOnly: isReadOnly(method))
   }
 
   func receipt(id: String) async throws -> Receipt {
@@ -43,7 +43,7 @@ struct SSHProfileExchange: Sendable {
   }
 
   func result<Value: Decodable & Sendable>(
-    _ receipt: Receipt, returning: Value.Type, releaseResult: Bool = true
+    _ receipt: Receipt, returning: Value.Type, releaseResult: Bool = true, readOnly: Bool = false
   ) async throws
     -> ServerServiceResult<Value>
   {
@@ -61,7 +61,13 @@ struct SSHProfileExchange: Sendable {
       let value = try JSONDecoder().decode(Value.self, from: data)
       if releaseResult { await release(receipt.id) }
       return ServerServiceResult(value: value, cursor: cursor(receipt))
-    } catch { throw ServerSSHExchangeError.unconfirmed(operationID: receipt.id) }
+    } catch {
+      if readOnly {
+        await release(receipt.id)
+        throw error
+      }
+      throw ServerSSHExchangeError.unconfirmed(operationID: receipt.id)
+    }
   }
 
   func profiles() async throws -> ServerServiceResult<[SSHProfileReadResult]> {
@@ -92,18 +98,27 @@ struct SSHProfileExchange: Sendable {
     }
   }
 
-  func submit<Request: Encodable & Sendable>(method: String, payload: Request) async throws
+  func submit<Request: Encodable & Sendable>(
+    method: String, payload: Request, beforeSubmit: (@Sendable (String) async throws -> Void)? = nil
+  ) async throws
     -> Receipt
   {
+    try Task.checkCancellation()
     let data = try JSONEncoder().encode(payload)
     guard data.count <= Self.requestLimit else { throw ServerServiceError.tooLarge }
     let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    let receipt: Receipt = try await call(
-      "begin", Begin(method: method, size: data.count, digest: digest))
+    // Keep an accepted begin ID when cancellation arrives with its reply, so
+    // staging cleanup can still release the server slot.
+    let receipt = try await Task.detached {
+      let receipt: Receipt = try await call(
+        "begin", Begin(method: method, size: data.count, digest: digest))
+      return receipt
+    }.value
     guard UUID(uuidString: receipt.id) != nil, receipt.state == "staging", receipt.received == 0
     else { throw ServerServiceError.invalidResponse }
     do {
       for offset in stride(from: 0, to: data.count, by: Self.chunkSize) {
+        try Task.checkCancellation()
         let end = min(offset + Self.chunkSize, data.count)
         let reply: Receipt = try await call(
           "append", Chunk(id: receipt.id, offset: offset, data: data.subdata(in: offset..<end)))
@@ -111,6 +126,14 @@ struct SSHProfileExchange: Sendable {
           throw ServerServiceError.invalidResponse
         }
       }
+      try Task.checkCancellation()
+    } catch {
+      await release(receipt.id)
+      throw error
+    }
+    do {
+      try await beforeSubmit?(receipt.id)
+      try Task.checkCancellation()
     } catch {
       await release(receipt.id)
       throw error
@@ -118,25 +141,43 @@ struct SSHProfileExchange: Sendable {
     // Once submit is sent, only status is safe. A new submit ID would duplicate
     // an accepted write whose acknowledgement was lost.
     do {
-      var current: Receipt
-      do { current = try await call("submit", ID(id: receipt.id)) } catch {
-        current = try await call("status", ID(id: receipt.id))
+      let initial: Receipt
+      do { initial = try await call("submit", ID(id: receipt.id)) } catch {
+        try Task.checkCancellation()
+        initial = try await call("status", ID(id: receipt.id))
       }
-      let deadline = ContinuousClock.now.advanced(by: .seconds(60))
-      while true {
-        guard current.id == receipt.id, current.received == data.count,
-          current.size >= 0, current.size <= Self.resultLimit
-        else { throw ServerServiceError.invalidResponse }
-        if current.state == "completed" {
-          return current
-        }
-        guard current.state == "running", ContinuousClock.now < deadline else {
-          throw ServerServiceError.invalidResponse
-        }
-        try await Task.sleep(for: .milliseconds(100))
-        current = try await call("status", ID(id: receipt.id))
+      return try await completed(receipt.id, received: data.count, initial: initial)
+    } catch {
+      guard isReadOnly(method) else {
+        throw ServerSSHExchangeError.unconfirmed(operationID: receipt.id)
       }
-    } catch { throw ServerSSHExchangeError.unconfirmed(operationID: receipt.id) }
+      // Running reads reject release. Wait independently of the cancelled
+      // caller, then free the completed spool and exchange slot.
+      Task.detached {
+        _ = try? await completed(receipt.id, received: data.count)
+        await release(receipt.id)
+      }
+      throw error
+    }
+  }
+
+  private func completed(_ id: String, received: Int, initial: Receipt? = nil) async throws
+    -> Receipt
+  {
+    var current: Receipt
+    if let initial { current = initial } else { current = try await call("status", ID(id: id)) }
+    let deadline = ContinuousClock.now.advanced(by: .seconds(60))
+    while true {
+      guard current.id == id, current.received == received,
+        current.size >= 0, current.size <= Self.resultLimit
+      else { throw ServerServiceError.invalidResponse }
+      if current.state == "completed" { return current }
+      guard current.state == "running", ContinuousClock.now < deadline else {
+        throw ServerServiceError.invalidResponse
+      }
+      try await Task.sleep(for: .milliseconds(100))
+      current = try await call("status", ID(id: id))
+    }
   }
 
   private func pages(_ receipt: Receipt, consume: (Data) throws -> Void) async throws {
@@ -161,10 +202,18 @@ struct SSHProfileExchange: Sendable {
     ServerChangeCursor(identity: identity, revision: receipt.revision)
   }
 
+  private func isReadOnly(_ method: String) -> Bool {
+    [
+      "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.recovery",
+      "ssh.profiles.invalidDeletionToken",
+    ].contains(method)
+  }
+
   private func call<Request: Encodable & Sendable, Value: Decodable & Sendable>(
     _ operation: String, _ payload: Request
   ) async throws -> Value {
-    try await client.execute(
+    try Task.checkCancellation()
+    return try await client.execute(
       method: "ssh.exchange.\(operation)", payload: payload, identity: identity,
       returning: Value.self
     ).value

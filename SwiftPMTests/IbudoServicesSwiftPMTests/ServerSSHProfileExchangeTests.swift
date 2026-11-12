@@ -84,6 +84,99 @@ struct ServerSSHProfileExchangeTests {
     #expect(await transport.requestCounts["ssh.exchange.submit"] == nil)
   }
 
+  @Test
+  func cancellationAfterAcceptedBeginReleasesStagingReceipt() async throws {
+    let transport = ProfileExchangeStub(result: "", pauseBegin: true)
+    let exchange = makeExchange(transport)
+    let task = Task { try await exchange.profiles() }
+    await transport.waitForBegin()
+    task.cancel()
+    await transport.finishBegin()
+    do {
+      _ = try await task.value
+      Issue.record("Expected cancellation")
+    } catch is CancellationError {}
+    #expect(await transport.requestCounts["ssh.exchange.release"] == 1)
+    #expect(await transport.requestCounts["ssh.exchange.append"] == nil)
+    #expect(await transport.requestCounts["ssh.exchange.submit"] == nil)
+    #expect(await transport.beginTaskWasCancelled == false)
+  }
+
+  @Test(arguments: [
+    "ssh.profiles.read", "ssh.profiles.recovery", "ssh.profiles.invalidDeletionToken",
+  ])
+  func failedReadResultReleasesReceipt(_ method: String) async throws {
+    let transport = ProfileExchangeStub(result: "read", failPage: true)
+    let exchange = makeExchange(transport)
+    do {
+      _ = try await exchange.execute(
+        method: method, payload: ExchangeValue(value: "request"), returning: ExchangeValue.self)
+      Issue.record("Expected disconnected result")
+    } catch ServerServiceError.disconnected {}
+    #expect(await transport.requestCounts["ssh.exchange.release"] == 1)
+  }
+
+  @Test(arguments: [
+    "ssh.profiles.list", "ssh.profiles.read", "ssh.profiles.recovery",
+    "ssh.profiles.invalidDeletionToken",
+  ])
+  func repeatedCancelledReadsReleaseSlotsBeforeExpiry(_ method: String) async throws {
+    let transport = ProfileExchangeStub(result: "read", runningOnSubmit: true)
+    let exchange = makeExchange(transport)
+    for count in 1...10 {
+      let task = Task {
+        if method == "ssh.profiles.list" {
+          _ = try await exchange.profiles()
+        } else {
+          _ = try await exchange.execute(
+            method: method, payload: ExchangeValue(value: "request"), returning: ExchangeValue.self)
+        }
+      }
+      await transport.waitForRunningStatus()
+      task.cancel()
+      do {
+        try await task.value
+        Issue.record("Expected cancellation")
+      } catch is CancellationError {
+      } catch {
+        Issue.record("Read cancellation retained an unconfirmed receipt: \(error)")
+      }
+      await transport.finishOperation()
+      try #require(await transport.waitForRelease(count: count))
+      #expect(await transport.activeReceiptCount == 0)
+    }
+    #expect(await transport.requestCounts["ssh.exchange.submit"] == 10)
+    #expect(await transport.releasedWhileRunning == false)
+  }
+
+  @Test(arguments: [
+    "ssh.profiles.create", "ssh.connect", "ssh.import.preview", "ssh.files.request",
+  ])
+  func acceptedCancellationRetainsNonReadReceiptWithoutReplay(_ method: String) async throws {
+    let transport = ProfileExchangeStub(result: "accepted", runningOnSubmit: true)
+    let exchange = makeExchange(transport)
+    let task = Task {
+      try await exchange.submit(
+        method: method, payload: ExchangeValue(value: "request"),
+        beforeSubmit: { id in #expect(id == transport.id) })
+    }
+    await transport.waitForRunningStatus()
+    task.cancel()
+    do {
+      _ = try await task.value
+      Issue.record("Expected unconfirmed operation")
+    } catch let ServerSSHExchangeError.unconfirmed(id) {
+      #expect(id == transport.id)
+      await transport.finishOperation()
+      #expect(await transport.requestCounts["ssh.exchange.release"] == nil)
+      let receipt = try await exchange.receipt(id: id)
+      let result = try await exchange.result(receipt, returning: ExchangeValue.self)
+      #expect(result.value.value == "accepted")
+      #expect(await transport.requestCounts["ssh.exchange.submit"] == 1)
+      #expect(await transport.requestCounts["ssh.exchange.release"] == 1)
+    }
+  }
+
   private func makeExchange(_ transport: ProfileExchangeStub) -> SSHProfileExchange {
     SSHProfileExchange(
       client: ServerServiceClient(transport: transport),
@@ -95,11 +188,21 @@ struct ServerSSHProfileExchangeTests {
 private struct ExchangeValue: Codable, Sendable { let value: String }
 
 private actor ProfileExchangeStub: ServerServiceTransport {
-  private let id = UUID().uuidString
+  nonisolated let id = UUID().uuidString
   private let result: String
   private let terminalError: Bool
   private var failPage: Bool
   private let pauseAppend: Bool
+  private let pauseBegin: Bool
+  private let runningOnSubmit: Bool
+  private var beginAccepted = false
+  private var beginReply: CheckedContinuation<Void, Never>?
+  private var beginWaiters: [CheckedContinuation<Void, Never>] = []
+  private var runningStatusStarted = false
+  private var runningStatusWaiters: [CheckedContinuation<Void, Never>] = []
+  private(set) var beginTaskWasCancelled = false
+  private(set) var activeReceiptCount = 0
+  private(set) var releasedWhileRunning = false
   private var appendStarted = false
   private var appendWaiters: [CheckedContinuation<Void, Never>] = []
   private var output = Data()
@@ -110,15 +213,42 @@ private actor ProfileExchangeStub: ServerServiceTransport {
   private(set) var requestCounts: [String: Int] = [:]
 
   init(
-    result: String, terminalError: Bool = false, failPage: Bool = false, pauseAppend: Bool = false
+    result: String, terminalError: Bool = false, failPage: Bool = false, pauseAppend: Bool = false,
+    pauseBegin: Bool = false, runningOnSubmit: Bool = false
   ) {
     self.result = result
     self.terminalError = terminalError
     self.failPage = failPage
     self.pauseAppend = pauseAppend
+    self.pauseBegin = pauseBegin
+    self.runningOnSubmit = runningOnSubmit
   }
 
   func allowPages() { failPage = false }
+  func waitForBegin() async {
+    if beginAccepted { return }
+    await withCheckedContinuation { beginWaiters.append($0) }
+  }
+  func finishBegin() {
+    beginReply?.resume()
+    beginReply = nil
+  }
+  func waitForRunningStatus() async {
+    if runningStatusStarted { return }
+    await withCheckedContinuation { runningStatusWaiters.append($0) }
+  }
+  func finishOperation() {
+    state = "completed"
+    runningStatusStarted = false
+  }
+  func waitForRelease(count: Int) async throws -> Bool {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+    while requestCounts["ssh.exchange.release", default: 0] < count {
+      guard ContinuousClock.now < deadline else { return false }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    return true
+  }
   func waitForAppend() async {
     if appendStarted { return }
     await withCheckedContinuation { appendWaiters.append($0) }
@@ -136,11 +266,23 @@ private actor ProfileExchangeStub: ServerServiceTransport {
     var reply: [String: Any]
     switch method {
     case "ssh.exchange.begin":
+      guard activeReceiptCount < 8 else {
+        throw ServerServiceError.remote(code: "busy", message: "Exchange slots are full")
+      }
+      activeReceiptCount += 1
       input = Data()
       output = Data()
       state = "staging"
+      runningStatusStarted = false
       expectedSize = try #require(payload["size"] as? Int)
       expectedDigest = try #require(payload["digest"] as? String)
+      if pauseBegin {
+        beginAccepted = true
+        for waiter in beginWaiters { waiter.resume() }
+        beginWaiters.removeAll()
+        await withCheckedContinuation { beginReply = $0 }
+        beginTaskWasCancelled = Task.isCancelled
+      }
       reply = receipt()
     case "ssh.exchange.append":
       #expect(payload["offset"] as? Int == input.count)
@@ -149,7 +291,7 @@ private actor ProfileExchangeStub: ServerServiceTransport {
       #expect(data.count <= 32 * 1_024)
       input.append(data)
       appendStarted = true
-      appendWaiters.forEach { $0.resume() }
+      for waiter in appendWaiters { waiter.resume() }
       appendWaiters.removeAll()
       if pauseAppend { try await Task.sleep(for: .seconds(10)) }
       reply = receipt()
@@ -158,9 +300,22 @@ private actor ProfileExchangeStub: ServerServiceTransport {
       #expect(
         SHA256.hash(data: input).map { String(format: "%02x", $0) }.joined() == expectedDigest)
       output = try JSONEncoder().encode(ExchangeValue(value: result))
-      state = "completed"
+      state = runningOnSubmit ? "running" : "completed"
       throw ServerServiceError.disconnected
-    case "ssh.exchange.status", "ssh.exchange.release": reply = receipt()
+    case "ssh.exchange.status":
+      if state == "running" {
+        runningStatusStarted = true
+        for waiter in runningStatusWaiters { waiter.resume() }
+        runningStatusWaiters.removeAll()
+      }
+      reply = receipt()
+    case "ssh.exchange.release":
+      if state == "running" {
+        releasedWhileRunning = true
+        throw ServerServiceError.remote(code: "invalid_request", message: "Operation is running")
+      }
+      activeReceiptCount -= 1
+      reply = receipt()
     case "ssh.exchange.page":
       if failPage { throw ServerServiceError.disconnected }
       let offset = try #require(payload["offset"] as? Int)
