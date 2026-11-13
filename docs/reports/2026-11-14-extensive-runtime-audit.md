@@ -133,3 +133,42 @@ Coverage gap: replacement-ID timer safety has no dedicated regression test;
 source inspection supports correctness. The reviewer did not rerun the runtime
 workloads, so approval is independent code review, not independent reproduction.
 Fable 5.2 Medium provided one read-only expert critique of the test strategy.
+
+## Production installation
+
+The user explicitly requested committing and installing the reviewed changes,
+then authorized restarting production. Implementation commit:
+`59cb04446d174c3e97e20ee41cefef430786fd04`.
+
+`just build` succeeded. Strict deep signature validation, shipping remote-helper
+comparison and server source-fingerprint checks passed before installation.
+The normal atomic installer replaced `/Applications/Ibudo.app`. Installed app,
+Swift library and nested server hashes match the signed build, and strict deep
+signature validation passed after installation.
+
+The GUI was quit cleanly and the installed helper's `--restart` replaced the
+production server. New server PID 20379, epoch
+`e4494ad66da4d0abb9b84727535d777f`, source fingerprint
+`2deb3068d6ad7cd6ae85c8dd4b39fbc798c24275a999e65b90e740dc3f3dd1d1`.
+The installed `--ensure` command reuses this server without an outdated warning.
+The reopened production GUI is PID 20445. The separate Debug server was untouched.
+
+The authorized restart ended the old five PTYs. All four original local terminal
+IDs now have fresh live shell PIDs; managed SSH reconnected and the native UI
+shows Ready. Workspace, workspace-tab and layout IDs are preserved. The SSH pane
+tab and connection received new IDs during reconnect, with seven pane-tab records
+before and after. Both workspace tabs and local panes were opened after restart.
+Only the temporary pre-install database backup was removed after verification;
+the production database was not replaced or reset.
+
+Immediately before installation, physical footprint was server 173 MiB, app
+183 MiB. With all five fresh PTYs opened after restart, server footprint was
+20 MiB and app 309 MiB. These measurements include a restart and fresh terminal
+history, so they do not isolate the fixes' memory savings. App footprint initially
+increased; an app memory improvement is not established. Repeated idle samples
+through approximately five minutes after launch held at server 20 MiB and app
+310 MiB with the same five live terminals. The app's RSS fell during idle while
+physical footprint did not. Memory acceptance remains incomplete for the app;
+IBD-24 stays open for app/residual-footprint investigation. Final idle samples
+are recorded in `.build/panel-stress/install/`. No forced GC or memory pressure
+was used to produce these numbers.
