@@ -8,7 +8,8 @@ extension GitFocusedRepoRuntimeStore {
     contextGeneration: Int, repository: GitHubRepositoryModel?,
     repositoryTargetID: String?, currentPullRequestTargetID: String?,
     pullRequestTargetIDs: [GitHubPullRequestID: String],
-    operationOwnership: GitHubOperationOwnership?, requiresRemoteSelection: Bool = false,
+    operationOwnership: GitHubOperationOwnership?, checkoutProgress: GitHubCheckoutProgress? = nil,
+    requiresRemoteSelection: Bool = false,
     supportsCurrentBranchFilter: Bool = false,
     accessFailure: GitHubFailureClass? = nil, remoteAvailable: Bool = false
   ) {
@@ -21,7 +22,7 @@ extension GitFocusedRepoRuntimeStore {
       repository: repository, repositoryTargetID: repositoryTargetID,
       currentPullRequestTargetID: currentPullRequestTargetID,
       pullRequestTargetIDs: pullRequestTargetIDs,
-      operationOwnership: operationOwnership,
+      operationOwnership: operationOwnership, checkoutProgress: checkoutProgress,
       requiresRemoteSelection: requiresRemoteSelection,
       supportsCurrentBranchFilter: supportsCurrentBranchFilter,
       accessFailure: accessFailure, remoteAvailable: remoteAvailable)

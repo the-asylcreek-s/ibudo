@@ -39,6 +39,7 @@ struct AppShellView: View {
   private let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
   private let dispatchGitBranchAction: GitBranchPickerDispatch
   private let dispatchGitRemoteSyncAction: GitPanelRemoteSyncDispatch
+  private let dispatchAsyncSnippetAction: SnippetsPanelAsyncActionDispatch?
   private let dispatchSnippetAction:
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
   private let dispatchSSHAction:
@@ -147,6 +148,7 @@ struct AppShellView: View {
             reason: "Action dispatch unavailable",
             diagnosticCode: "dispatch_unavailable")))
     }
+    self.dispatchAsyncSnippetAction = nil
     self.dispatchSnippetAction = { _, _, _ in
       .unavailable(
         ActionUnavailable(
@@ -269,6 +271,7 @@ struct AppShellView: View {
             reason: "Action dispatch unavailable",
             diagnosticCode: "dispatch_unavailable")))
     },
+    dispatchAsyncSnippetAction: SnippetsPanelAsyncActionDispatch? = nil,
     dispatchSnippetAction:
       @escaping (
         ActionRequest,
@@ -329,7 +332,9 @@ struct AppShellView: View {
     refreshSnippets: @escaping () -> Void = {},
     refreshSSHProfiles: @escaping () -> Void = {},
     portsPanelController: PortsPanelController = PortsPanelController(),
-    makeDiagnosticsController: @escaping () -> ActivityDiagnosticsPanelController = { ActivityDiagnosticsPanelController() },
+    makeDiagnosticsController: @escaping () -> ActivityDiagnosticsPanelController = {
+      ActivityDiagnosticsPanelController()
+    },
     onSidebarPresentationChanged: @escaping () -> Void = {},
     fileTreePanelViewState: FileTreePanelViewState = FileTreePanelViewState(),
     snippetsPanelState: SnippetsPanelState = SnippetsPanelState(),
@@ -372,6 +377,7 @@ struct AppShellView: View {
     self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
     self.dispatchGitBranchAction = dispatchGitBranchAction
     self.dispatchGitRemoteSyncAction = dispatchGitRemoteSyncAction
+    self.dispatchAsyncSnippetAction = dispatchAsyncSnippetAction
     self.dispatchSnippetAction = dispatchSnippetAction
     self.dispatchSSHAction = dispatchSSHAction
     self.dispatchAsyncSSHAction = dispatchAsyncSSHAction
@@ -545,8 +551,10 @@ struct AppShellView: View {
       .frame(height: AppChromeStyle.statusBarHeight)
       .onChange(of: imagePasteActivityEvent(), initial: true) { _, eventID in
         guard let eventID else { return }
-        guard case .succeeded = dispatchWorkspaceTabAction(
-          ActionRequest(id: "workspace_tab.show_activity_sidebar")) else { return }
+        guard
+          case .succeeded = dispatchWorkspaceTabAction(
+            ActionRequest(id: "workspace_tab.show_activity_sidebar"))
+        else { return }
         rightSidebarSplitController.restoreSidebar()
         sidebarPresentationRevision += 1
         makeDiagnosticsController().revealEvent(id: eventID.eventID)
@@ -620,7 +628,7 @@ struct AppShellView: View {
     Binding {
       snippetsPanelState.pendingDeleteConfirmation != nil
     } set: { isPresented in
-      if !isPresented {
+      if !isPresented, !snippetsPanelState.isDispatching {
         snippetsPanelState.pendingDeleteConfirmation = nil
       }
     }
@@ -659,11 +667,10 @@ struct AppShellView: View {
               submission: editor.submission)
             return
           }
-          sshProfilesPanelState.dispatch(
-            request,
-            context: currentActionContext(),
-            using: dispatchSSHAction
-          )
+          Task { @MainActor in
+            try? await sshProfilesPanelState.dispatchAsync(
+              request, context: currentActionContext(), using: dispatchAsyncSSHAction)
+          }
         },
         cancel: {
           sshProfilesPanelState.cancelEditor()
@@ -688,7 +695,8 @@ struct AppShellView: View {
         state: sshProfilesPanelState,
         presentsForEditor: true,
         context: currentActionContext,
-        dispatch: dispatchSSHAction
+        dispatch: dispatchSSHAction,
+        dispatchAsync: dispatchAsyncSSHAction
       )
     }
   }
@@ -743,14 +751,16 @@ struct AppShellView: View {
   private func deleteInvalidSSHProfile() {
     guard let review = sshProfilesPanelState.invalidProfileReview else { return }
     sshProfilesPanelState.invalidProfileReview = nil
-    sshProfilesPanelState.dispatch(
-      SSHProfilesPanelActionRequests.deleteInvalid(
-        profileID: review.profileID,
-        token: review.deletionToken
-      ),
-      context: currentActionContext(),
-      using: dispatchSSHAction
-    )
+    Task { @MainActor in
+      try? await sshProfilesPanelState.dispatchAsync(
+        SSHProfilesPanelActionRequests.deleteInvalid(
+          profileID: review.profileID,
+          token: review.deletionToken
+        ),
+        context: currentActionContext(),
+        using: dispatchAsyncSSHAction
+      )
+    }
   }
 
   private func matchingSSHProfile(
@@ -802,6 +812,8 @@ struct AppShellView: View {
         },
         cancel: { snippetsPanelState.cancelEditor() }
       )
+      .disabled(snippetsPanelState.isDispatching)
+      .interactiveDismissDisabled(snippetsPanelState.isDispatching)
       .id(editor.identity)
     }
   }
@@ -895,7 +907,19 @@ struct AppShellView: View {
     _ request: ActionRequest,
     _ confirmation: ActionDispatchConfirmation
   ) -> ActionDispatchResult {
-    snippetsPanelState.dispatchingSelection(
+    if let dispatchAsyncSnippetAction {
+      let pending = ActionDispatchResult.unavailable(
+        ActionUnavailable(
+          reason: "Snippet action is in progress.", diagnosticCode: "snippet_action_pending"))
+      guard !snippetsPanelState.isDispatching else { return pending }
+      snippetsPanelState.isDispatching = true
+      let context = snippetsPanelState.applyingSelection(to: currentActionContext())
+      dispatchAsyncSnippetAction(request, context, confirmation) { result in
+        snippetsPanelState.finishAsyncDispatch(request, result: result, refresh: refreshSnippets)
+      }
+      return pending
+    }
+    return snippetsPanelState.dispatchingSelection(
       request,
       confirmation: confirmation,
       baseContext: currentActionContext(),

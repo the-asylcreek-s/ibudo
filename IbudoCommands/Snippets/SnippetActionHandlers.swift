@@ -8,21 +8,23 @@ public enum SnippetPasteResult: Equatable, Sendable {
 }
 
 public struct SnippetActionHandlers: Sendable {
+  public var asyncHandler: AsyncActionHandler?
+
   public static let deleteConfirmationID = "delete-snippet"
 
   public let pasteAvailability: ActionAvailabilityEvaluator
   public let paste: ActionHandler
   public let copyAvailability: ActionAvailabilityEvaluator
   public let copy: ActionHandler
-  public let createAvailability: ActionAvailabilityEvaluator
+  public var createAvailability: ActionAvailabilityEvaluator
   public let create: ActionHandler
   public let openCreateModalAvailability: ActionAvailabilityEvaluator
   public let openCreateModal: ActionHandler
   public let editAvailability: ActionAvailabilityEvaluator
   public let edit: ActionHandler
-  public let updateAvailability: ActionAvailabilityEvaluator
+  public var updateAvailability: ActionAvailabilityEvaluator
   public let update: ActionHandler
-  public let deleteAvailability: ActionAvailabilityEvaluator
+  public var deleteAvailability: ActionAvailabilityEvaluator
   public let delete: ActionHandler
 
   public init(

@@ -398,6 +398,7 @@ targets:
           - AppShellWorkspaceTabIntegrationTests.swift
           - AppShellWorkspaceTabIntegrationTests+WorkspaceSwitcher.swift
           - AppShellSSHImportTests.swift
+          - AppShellSSHImportReceiptTests.swift
           - BrowserPaneViewModelTests.swift
           - BrowserNavigationWebKitTests.swift
           - CommandRoutingLaunchBootstrapRouteTests.swift
@@ -466,10 +467,13 @@ targets:
           - SSHSecretInsertionPrivacyAcceptanceTests.swift
           - SSHSecretInsertionProductionCompositionIntegrationTests.swift
           - SSHSecretInsertionSignedHostAcceptanceTests.swift
+          - SSHProtectedOwnerSignedAcceptanceTests.swift
           - SSHSecretInsertionEvidenceRuntimeFixture.swift
           - FileWatchProductionSmokeTests.swift
           - GitRepositoryWatchProductionSmokeTests.swift
           - GitRepositoryExecutionRuntimeTests.swift
+          - GitRepositoryExecutionRuntimeTests+GitHubRefresh.swift
+          - GitRepositoryExecutionRuntimeTests+Local.swift
           - GitRepositoryExecutionRecoveryTests.swift
           - GitRepositoryStatusRuntimeTests.swift
           - GitRefreshCoordinatorTests.swift
@@ -562,6 +566,7 @@ targets:
           - RuntimeLaunchBootstrapFileTreeTests+ActionsAndFilters.swift
           - RuntimeLaunchBootstrapFileTreeTests+DirectoryWatchAndPreview.swift
           - RuntimeLaunchBootstrapFileTreeTests+PresentationAndRoot.swift
+          - RuntimeLaunchBootstrapFileTreeTests+RootResolution.swift
           - RuntimeLaunchBootstrapFileTreeTests+RefreshAndFailures.swift
           - RuntimeLaunchBootstrapFileTreeTests+RestorationAndRevalidation.swift
           - RuntimeLaunchBootstrapFileTreeTests+Search.swift
@@ -618,6 +623,7 @@ targets:
           - CommandPaletteGitBranchCacheTests.swift
           - RuntimeLaunchBootstrapTests+CommandPaletteRelease.swift
           - RuntimeLaunchBootstrapSnippetsTests.swift
+          - ServerSnippetsRuntimeTests.swift
           - RuntimeLaunchBootstrapTests+NewTerminalPane.swift
           - RuntimeLaunchBootstrapTests+PaneNavigationAcceptance.swift
           - RuntimeLaunchBootstrapTests+PaneActions.swift
@@ -683,6 +689,7 @@ targets:
           - TerminalRuntime/TerminalRuntimeClosePolicyTests.swift
           - TerminalRuntime/TerminalRuntimeClosePolicyTests+ProcessExitAndWorkspacePersistence.swift
           - TerminalRuntime/TerminalRuntimeClosePolicyTests+SSHFailure.swift
+          - TerminalRuntime/TerminalRuntimeClosePolicyTests+ManagedSSHClose.swift
           - TerminalRuntimeBootstrapTests.swift
           - TerminalRuntimeBootstrapTestSupport.swift
           - TerminalRuntimeBootstrapTests+SSHProfileDispatch.swift
@@ -777,6 +784,7 @@ targets:
       - IbudoTests/AppShellBonsplitVisibilityTests.swift
       - IbudoTests/GhosttyHostResizeOrderingTests.swift
       - IbudoTests/AppShellSSHImportTests.swift
+      - IbudoTests/AppShellSSHImportReceiptTests.swift
       - IbudoTests/FilePreviewLocalServiceTests.swift
       - IbudoTests/FilePreviewSourceCommentTests.swift
       - IbudoTests/FilePreviewSourceCommentTestSupport.swift
@@ -841,6 +849,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests+ActionsAndFilters.swift
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests+DirectoryWatchAndPreview.swift
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests+PresentationAndRoot.swift
+      - IbudoTests/RuntimeLaunchBootstrapFileTreeTests+RootResolution.swift
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests+RefreshAndFailures.swift
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests+RestorationAndRevalidation.swift
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests+Search.swift
@@ -973,6 +982,7 @@ targets:
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests+ProcessExitAndWorkspacePersistence.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests+SSHFailure.swift
+      - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests+ManagedSSHClose.swift
       - IbudoTests/TerminalRuntimeBootstrapTests.swift
       - IbudoTests/TerminalRuntimeBootstrapTestSupport.swift
       - IbudoTests/TerminalRuntimeBootstrapTests+SSHProfileDispatch.swift
@@ -981,6 +991,8 @@ targets:
       - IbudoTests/BrowserNavigationWebKitTests.swift
       - IbudoTests/GitRepositoryWatchProductionSmokeTests.swift
       - IbudoTests/GitRepositoryExecutionRuntimeTests.swift
+      - IbudoTests/GitRepositoryExecutionRuntimeTests+GitHubRefresh.swift
+      - IbudoTests/GitRepositoryExecutionRuntimeTests+Local.swift
       - IbudoTests/GitRepositoryExecutionRecoveryTests.swift
       - IbudoTests/GitRepositoryStatusRuntimeTests.swift
       - IbudoTests/GitRefreshCoordinatorTests.swift
@@ -1150,8 +1162,10 @@ targets:
       - IbudoTests/WindowAppearancePlanTests.swift
       - IbudoTests/PaneRuntime/WorkspaceTabActionContextTests.swift
       - IbudoTests/RuntimeLaunchBootstrapSnippetsTests.swift
+      - IbudoTests/ServerSnippetsRuntimeTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceSentinels.swift
+      - IbudoTests/SSHProfilesRuntimeIntegrationTestSupport.swift
       - IbudoTests/SSHProfilesHostedAppShellPublicationTests.swift
       - IbudoTests/SSHCredentialKeychainProtectedAddTests.swift
       - IbudoTests/SSHCredentialPrivacyAcceptanceSentinels.swift
@@ -1163,6 +1177,7 @@ targets:
       - IbudoTests/SSHSecretInsertionPrivacyAcceptanceTests.swift
       - IbudoTests/SSHSecretInsertionProductionCompositionIntegrationTests.swift
       - IbudoTests/SSHSecretInsertionSignedHostAcceptanceTests.swift
+      - IbudoTests/SSHProtectedOwnerSignedAcceptanceTests.swift
       - IbudoTests/SSHSecretInsertionEvidenceRuntimeFixture.swift
       - IbudoTests/StorageLaunchBootstrapTests.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeFocusAttachmentTests.swift
@@ -1320,6 +1335,9 @@ schemes:
         IBUDO_SSH_CREDENTIAL_ACCEPTANCE_STORAGE_ROOT: "$(IBUDO_SSH_CREDENTIAL_ACCEPTANCE_STORAGE_ROOT)"
         IBUDO_SSH_SECRET_INSERTION_DEVELOPMENT_TEAM: "$(IBUDO_SSH_SECRET_INSERTION_DEVELOPMENT_TEAM)"
         IBUDO_SSH_SECRET_INSERTION_SIGNED_ACCEPTANCE: "$(IBUDO_SSH_SECRET_INSERTION_SIGNED_ACCEPTANCE)"
+        IBUDO_SSH_PROTECTED_OWNER_ACCEPTANCE: "$(IBUDO_SSH_PROTECTED_OWNER_ACCEPTANCE)"
+        IBUDO_SSH_PROTECTED_OWNER_RESOURCE_FILE: "$(IBUDO_SSH_PROTECTED_OWNER_RESOURCE_FILE)"
+        IBUDO_SSH_PROTECTED_OWNER_SOCKET_PATH: "$(IBUDO_SSH_PROTECTED_OWNER_SOCKET_PATH)"
       targets:
         - name: IbudoIntegrationTests
           parallelizable: false

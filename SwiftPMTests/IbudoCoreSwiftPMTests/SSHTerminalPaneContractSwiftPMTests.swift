@@ -5,6 +5,38 @@ import Testing
 @Suite("SSHTerminalPaneContractSwiftPMTests")
 struct SSHTerminalPaneContractSwiftPMTests {
   @Test
+  func managedResourceSurvivesCodableWithoutPersistingHelperState() throws {
+    let resource = ServerSSHConnectionResource(
+      owner: ServerIdentity(serverID: "owner", epoch: "epoch"), connectionID: "connection",
+      generation: "generation", terminalID: "terminal", profileID: "profile", profileRevision: 1)
+    let context = SSHTerminalPaneContext(
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod-web"),
+      remoteCapabilitySessionID: "live-helper-session", remoteCapabilityState: .unavailable,
+      serverResource: resource, closePending: true)
+    let data = try JSONEncoder().encode(context)
+    let restored = try JSONDecoder().decode(SSHTerminalPaneContext.self, from: data)
+    #expect(restored.serverResource == resource)
+    #expect(restored.closePending)
+    #expect(restored.remoteCapabilitySessionID == nil)
+    #expect(restored.remoteCapabilityState == .notStarted)
+    #expect(!String(decoding: data, as: UTF8.self).contains("live-helper-session"))
+  }
+
+  @Test
+  func pendingCloseSurvivesCodableWithOriginalOperation() throws {
+    let operation = ServerSSHPendingConnection(
+      owner: ServerIdentity(serverID: "owner", epoch: "epoch"), operationID: UUID().uuidString)
+    let context = SSHTerminalPaneContext(
+      launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "prod-web"),
+      pendingServerConnection: operation, closePending: true)
+    let restored = try JSONDecoder().decode(
+      SSHTerminalPaneContext.self, from: JSONEncoder().encode(context))
+    #expect(restored.pendingServerConnection == operation)
+    #expect(restored.closePending)
+    #expect(restored.serverResource == nil)
+  }
+
+  @Test
   func sshPaneContextKeepsRemoteStateSeparateFromLocalTerminalCWD() {
     let intent = SSHPaneLaunchIdentity.testProfile(address: "prod-web")
     let context = SSHTerminalPaneContext(
@@ -27,6 +59,7 @@ struct SSHTerminalPaneContractSwiftPMTests {
     #expect(context.remoteCapabilityState == .notStarted)
     #expect(context.processState == .notStarted)
     #expect(context.startupIntent == .sshSession)
+    #expect(!context.closePending)
     #expect(context.titleMetadata.programTitle == "ssh")
   }
 
@@ -62,6 +95,7 @@ struct SSHTerminalPaneContractSwiftPMTests {
     let context = try JSONDecoder().decode(SSHTerminalPaneContext.self, from: data)
 
     #expect(context.launchIdentity == SSHPaneLaunchIdentity.testProfile(address: "prod-web"))
+    #expect(!context.closePending)
     #expect(context.requestedRemoteCWD == nil)
     #expect(context.reportedRemoteCWD == nil)
     #expect(context.remoteCapabilitySessionID == nil)

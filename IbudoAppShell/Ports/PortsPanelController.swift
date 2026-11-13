@@ -24,7 +24,9 @@ public final class PortsPanelController {
     copyURL: @escaping @MainActor (String) -> Bool = { _ in false },
     openURL: @escaping @MainActor (URL) -> Bool = { _ in false },
     now: @escaping @MainActor () -> Date = Date.init,
-    recordAction: @escaping @MainActor (PortsPanelAction, PortsPanelActionOutcome) -> Void = { _, _ in }
+    recordAction: @escaping @MainActor (PortsPanelAction, PortsPanelActionOutcome) -> Void = {
+      _, _ in
+    }
   ) {
     self.scan = scan
     self.copyURL = copyURL
@@ -54,19 +56,31 @@ public final class PortsPanelController {
     }
   }
 
+  public var hostLabel: String {
+    snapshot.host.map { "\($0.name) · TCP listeners" } ?? "This Mac · TCP listeners"
+  }
+
+  public var canUseListenerURLs: Bool { snapshot.host?.isLocal ?? true }
+
   public func perform(_ action: PortsPanelAction, listener: LocalPortListener) async {
     guard !isRefreshing else { return }
+    let originalHost = snapshot.host?.identity
     actionMessage = nil
     if isStale(at: now()) || listener.freshness?.isStale(at: now()) == true {
       await refresh()
     }
     guard !isStale(at: now()),
+      originalHost == snapshot.host?.identity,
+      canUseListenerURLs,
       let current = snapshot.listeners.first(where: { $0.id == listener.id }),
       current.endpoints == listener.endpoints,
       current.freshness?.isStale(at: now()) != true,
       let url = LocalPortURLPolicy.url(for: current)
     else {
-      actionMessage = "This listener is no longer available. Refresh and try again."
+      actionMessage =
+        canUseListenerURLs
+        ? "This listener is no longer available. Refresh and try again."
+        : "Opening this host's ports requires a configured access route."
       recordAction(action, .unavailable)
       return
     }

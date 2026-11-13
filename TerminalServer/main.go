@@ -16,25 +16,30 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"syscall"
+	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/creack/pty"
 )
 
 type request struct {
-	Op          string            `json:"op"`
-	Backend     string            `json:"backend"`
-	TerminalID  string            `json:"terminalID"`
-	Data        []byte            `json:"data"`
-	Cols        int               `json:"cols"`
-	Rows        int               `json:"rows"`
-	CWD         string            `json:"cwd"`
-	Environment map[string]string `json:"environment"`
-	Command     *launchCommand    `json:"command"`
-	Appearance  *appearance       `json:"appearance"`
+	Managed     *managedTerminalReference `json:"managed,omitempty"`
+	Service     *hostRequest              `json:"service,omitempty"`
+	Op          string                    `json:"op"`
+	Backend     string                    `json:"backend"`
+	TerminalID  string                    `json:"terminalID"`
+	Data        []byte                    `json:"data"`
+	Cols        int                       `json:"cols"`
+	Rows        int                       `json:"rows"`
+	CWD         string                    `json:"cwd"`
+	Environment map[string]string         `json:"environment"`
+	Command     *launchCommand            `json:"command"`
+	Appearance  *appearance               `json:"appearance"`
 	// ScrollbackLimit is Ghostty's scrollback-limit in bytes, applied on creation.
 	ScrollbackLimit *uint64 `json:"scrollbackLimit"`
 	Recreate        bool    `json:"recreate,omitempty"`
@@ -136,6 +141,8 @@ func (v *viewer) resync() ([]event, error) {
 }
 
 type terminal struct {
+	protectedInput  sshProtectedInputGate
+	managed         *managedTerminalReference
 	mu              sync.Mutex
 	id              string
 	exitCode        *int
@@ -164,7 +171,9 @@ func (t *terminal) event(kind string, data []byte) event {
 }
 
 type server struct {
-	mu sync.Mutex
+	mu         sync.Mutex
+	host       *hostServices
+	helperRoot string
 	// id is random per server process, so shells can tell this server from a replacement.
 	id           string
 	dir          string
@@ -174,8 +183,10 @@ type server struct {
 	// ledger holds every terminal ID created and not yet closed, with its exit
 	// code once the shell exits. It is persisted so a replacement server reports
 	// lost sessions instead of spawning new shells.
-	ledger map[string]*int
-	lost   map[string]bool
+	ledger         map[string]*int
+	managedLedger  map[string]*sshConnectionSnapshot
+	sshConnections map[string]*sshConnection
+	lost           map[string]bool
 }
 
 func (s *server) command(name string, args ...string) *exec.Cmd {
@@ -195,7 +206,15 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if t := s.terminals[id]; t != nil {
+		if err := validateManagedAttachment(r, t.managed); err != nil {
+			return nil, err
+		}
 		return t, nil
+	}
+	// Closed managed records are dropped at restart, so the ID prefix is what
+	// still marks them as never recreatable.
+	if r.Managed != nil || s.managedLedger[id] != nil || strings.HasPrefix(id, "ssh-") {
+		return nil, errManagedTerminalUnavailable
 	}
 	if s.cancelledIDs[id] {
 		return nil, fmt.Errorf("terminal closed")
@@ -209,23 +228,30 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 		}
 		delete(s.lost, id)
 	}
-	t := &terminal{id: id, cols: cols, rows: rows, viewers: make(map[*viewer]bool)}
-	// Record before spawning: a shell the ledger misses would be silently
-	// recreated by the next server instead of being reported lost.
-	if err := s.remember(id); err != nil {
+	cmd, err := s.launch(r)
+	if err != nil {
 		return nil, err
+	}
+	return s.startTerminalLocked(r, cols, rows, cmd, nil)
+}
+
+// The caller holds s.mu across registration and PTY creation. A managed resource
+// is never briefly visible as an ordinary, recreatable local terminal.
+func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, managed *managedTerminalReference) (*terminal, error) {
+	id := r.TerminalID
+	t := &terminal{id: id, cols: cols, rows: rows, cmd: cmd, managed: managed, viewers: make(map[*viewer]bool)}
+	if _, exists := s.ledger[id]; managed == nil || !exists {
+		if err := s.remember(id); err != nil {
+			return nil, err
+		}
 	}
 	created := false
 	defer func() {
-		if !created {
+		if !created && managed == nil {
 			s.forget(id)
 		}
 	}()
 	var err error
-	t.cmd, err = s.launch(r)
-	if err != nil {
-		return nil, err
-	}
 	config := r.Appearance
 	if config != nil {
 		if err := config.validate(); err != nil {
@@ -241,7 +267,19 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 	if r.ScrollbackLimit != nil {
 		scrollbackLimit = *r.ScrollbackLimit
 	}
-	t.emu, err = newEmulatorWithScrollback(cols, rows, int(t.master.Fd()), scrollbackLimit)
+	if managed != nil {
+		err = prepareSSHProtectedPTY(t)
+	}
+	if err == nil {
+		var raw syscall.RawConn
+		raw, err = t.master.SyscallConn()
+		if err == nil {
+			controlErr := raw.Control(func(fd uintptr) { t.emu, err = newEmulatorWithScrollback(cols, rows, int(fd), scrollbackLimit) })
+			if controlErr != nil {
+				err = controlErr
+			}
+		}
+	}
 	if err == nil {
 		err = t.emu.configureTerminfo(t.cmd.Env)
 	}
@@ -258,6 +296,7 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 		return nil, err
 	}
 	created = true
+	s.recordTerminalOwnerEvent(id, "created", nil, false)
 	go s.read(t)
 	s.terminals[id] = t
 	return t, nil
@@ -295,7 +334,15 @@ func (s *server) read(t *terminal) {
 	t.release()
 	t.mu.Unlock()
 	s.mu.Lock()
+	intentional := false
+	if t.managed != nil {
+		if c := s.sshConnections[t.managed.ConnectionID]; c != nil && c.snapshot.Resource.Generation == t.managed.Generation {
+			intentional = c.snapshot.State == sshDisconnecting || c.snapshot.Closed
+		}
+	}
+	s.recordTerminalOwnerEvent(t.id, "exited", &code, intentional)
 	s.recordExit(t.id, code)
+	s.sshTerminalExitedLocked(t, code)
 	s.mu.Unlock()
 }
 
@@ -350,9 +397,27 @@ func winsize(r request, cols, rows int) *pty.Winsize {
 func (t *terminal) resize(r request, cols, rows int) {
 	cellWidth, cellHeight := cellSize(r)
 	t.emu.resize(cols, rows, cellWidth, cellHeight)
-	pty.Setsize(t.master, winsize(r, cols, rows))
+	if raw, err := t.master.SyscallConn(); err == nil {
+		size := winsize(r, cols, rows)
+		raw.Control(func(fd uintptr) {
+			syscall.Syscall(syscall.SYS_IOCTL, fd, syscall.TIOCSWINSZ, uintptr(unsafe.Pointer(size)))
+		})
+	}
 }
+
+// A handler panic must not take every live shell down with the process.
+// Tests keep panics fatal so they are not hidden.
+var recoverHandlerPanics = !testing.Testing()
+
 func (s *server) handle(conn net.Conn) {
+	defer func() {
+		if p := recover(); p != nil {
+			if !recoverHandlerPanics {
+				panic(p)
+			}
+			log.Printf("connection handler panic: %v\n%s", p, debug.Stack())
+		}
+	}()
 	s.mu.Lock()
 	if s.connections == nil {
 		s.connections = make(map[net.Conn]bool)
@@ -401,11 +466,22 @@ func (s *server) handle(conn net.Conn) {
 	}()
 	scan := bufio.NewScanner(conn)
 	scan.Buffer(make([]byte, 4096), 4*1024*1024)
+	firstRequest := true
 	for scan.Scan() {
+		first := firstRequest
+		firstRequest = false
 		var r request
 		if err := json.Unmarshal(scan.Bytes(), &r); err != nil {
 			v.send(event{Type: "error", Message: err.Error()})
 			continue
+		}
+		if r.Op == "service" {
+			if !first || t != nil {
+				v.send(event{Type: "error", Message: "service requires a fresh connection"})
+				continue
+			}
+			s.serveHost(conn, scan, r.Service, len(scan.Bytes()))
+			return
 		}
 		if r.Op == "list" {
 			result := event{Type: "list", ServerPID: os.Getpid(), Terminals: []event{}}
@@ -429,7 +505,9 @@ func (s *server) handle(conn net.Conn) {
 			// An explicit close can race an in-flight first attachment. Reserve
 			// cancellation under the same lock as creation, without spawning.
 			if r.TerminalID != "" && len(r.TerminalID) <= 256 && !strings.ContainsAny(r.TerminalID, "\x00\r\n") {
-				target = s.close(r.TerminalID)
+				if owned := s.terminals[r.TerminalID]; s.managedLedger[r.TerminalID] == nil && (owned == nil || owned.managed == nil) {
+					target = s.close(r.TerminalID)
+				}
 			}
 			s.mu.Unlock()
 			if target == nil {
@@ -512,11 +590,15 @@ func (s *server) handle(conn net.Conn) {
 		if r.Op == "input" {
 			var err error
 			if t.master != nil {
-				_, err = t.master.Write(r.Data)
+				err = s.writeSSHOrdinaryInput(t, r.Data)
 			}
 			if err != nil {
 				v.send(event{Type: "error", Message: err.Error()})
 			}
+			continue
+		}
+		if r.Op == "terminate" && t.managed != nil {
+			v.send(event{Type: "error", Message: "managed_disconnect_required"})
 			continue
 		}
 		if r.Op == "terminate" {
@@ -561,6 +643,10 @@ func (s *server) handle(conn net.Conn) {
 		case "status":
 			v.send(t.event("status", nil))
 		case "context":
+			if t.emu == nil {
+				v.send(event{Type: "error", Message: "terminal closed"})
+				break
+			}
 			context, err := t.emu.context()
 			if err != nil {
 				v.send(event{Type: "error", Message: err.Error()})
@@ -592,6 +678,7 @@ func main() {
 	dir := flag.String("state-dir", "", "isolated state directory")
 	ensure := flag.Bool("ensure", false, "start or reuse the detached local server")
 	restart := flag.Bool("restart", false, "like --ensure, but first stop a server other than this build")
+	helperRoot := flag.String("helper-root", "", "owner helper artifact bundle (standalone server)")
 	closeTerminals := flag.Bool("close-terminals", false, "close reset session IDs supplied as a JSON array on stdin")
 	flag.Parse()
 	if *closeTerminals {
@@ -640,7 +727,12 @@ func main() {
 	if _, err := rand.Read(id); err != nil {
 		log.Fatal(err)
 	}
-	s := &server{id: hex.EncodeToString(id), dir: *dir, terminals: make(map[string]*terminal)}
+	s := &server{id: hex.EncodeToString(id), dir: *dir, helperRoot: *helperRoot, terminals: make(map[string]*terminal)}
+	s.host, err = newHostServices(*dir, s.id)
+	if err != nil {
+		log.Fatal(err)
+	}
+	s.host.owner = s
 	if err := s.loadLedger(); err != nil {
 		log.Fatal(err)
 	}
@@ -649,10 +741,19 @@ func main() {
 		log.Fatal(err)
 	}
 	os.Chmod(*socket, 0600)
+	protectedListener, err := s.listenSSHProtected(*socket + ".protected")
+	if err != nil {
+		log.Printf("protected input unavailable: %v", err)
+	} else {
+		defer protectedListener.Close()
+	}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
 		<-sig
+		if protectedListener != nil {
+			protectedListener.Close()
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		// A server stop loses shells; it is not a pane's ordinary process exit.

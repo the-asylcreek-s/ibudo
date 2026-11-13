@@ -1,11 +1,60 @@
 import Foundation
 import Testing
 
-@testable import IbudoCore
+@_spi(SSHCapabilityLifecycle) @testable import IbudoCore
 @testable import IbudoTerminalRuntime
 
 @MainActor
 @Suite struct SSHRemoteFilesRuntimeSwiftPMTests {
+  @Test(arguments: ["stable", "session", "resource"])
+  func managedFilesUsesExactOwnerResourceAndRejectsLateSession(change: String) async throws {
+    let fixture = try Fixture()
+    let pane = fixture.target.paneContentID
+    let binding = try #require(fixture.registry.sshRemoteCWDBindings[pane])
+    let resource = ServerSSHConnectionResource(
+      owner: ServerIdentity(serverID: "owner", epoch: "epoch"),
+      connectionID: "connection", generation: "generation", terminalID: "terminal",
+      profileID: "profile", profileRevision: 1)
+    fixture.registry.sshRemoteCWDBindings[pane] = .init(
+      processGeneration: binding.processGeneration,
+      channel: nil, launchIdentity: binding.launchIdentity, capabilityEnvironment: [:],
+      managedResource: resource)
+    fixture.registry.bindManagedSSHFilesRequest { actual, session, payload in
+      #expect(actual == resource && session == "session")
+      let request = try #require(JSONSerialization.jsonObject(with: payload) as? [String: Any])
+      #expect(request["path"] as? String == "/project")
+      if change == "session" {
+        await MainActor.run { fixture.registry.sshRemoteCapabilityGenerations[pane]?.markEnded() }
+      } else if change == "resource" {
+        await MainActor.run {
+          let replacement = ServerSSHConnectionResource(
+            owner: resource.owner,
+            connectionID: "replacement", generation: resource.generation,
+            terminalID: resource.terminalID, profileID: resource.profileID,
+            profileRevision: resource.profileRevision)
+          fixture.registry.sshRemoteCWDBindings[pane] = .init(
+            processGeneration: binding.processGeneration, channel: nil,
+            launchIdentity: binding.launchIdentity, capabilityEnvironment: [:],
+            managedResource: replacement)
+        }
+      }
+      return RemoteCapabilityFrame(
+        protocolVersion: 1, channel: .filesystem,
+        requestID: .init(rawValue: "managed"), sequence: 1, messageKind: .response,
+        payload: Data("{\"entries\":[]}".utf8))
+    }
+    if change != "stable" {
+      await #expect(throws: SSHRemoteFilesError.staleContext) {
+        try await fixture.registry.readRemoteFiles(target: fixture.target, request: fixture.request)
+      }
+    } else {
+      #expect(
+        try await fixture.registry.readRemoteFiles(target: fixture.target, request: fixture.request)
+          == .list([]))
+    }
+    #expect(await fixture.runtime.requests == 0)
+  }
+
   @Test(arguments: [false, true])
   func focusABADiscardsLateSuccessAndFailure(fails: Bool) async throws {
     let fixture = try Fixture()
@@ -296,7 +345,8 @@ import Testing
       currentFile: change == "editor" ? "/project/changed.swift" : nil,
       buffers: change == "editor" ? ["/project/changed.swift"] : [])
     #expect(publications.count == 1)
-    #expect(publications.first == fixture.registry.remoteToolSnapshot(for: fixture.target.paneContentID))
+    #expect(
+      publications.first == fixture.registry.remoteToolSnapshot(for: fixture.target.paneContentID))
     let publishedTool = try #require(publications.first?.registrations.first)
     switch change {
     case "title": #expect(publishedTool.tmux?.targets.first?.name == "Updated title")
@@ -382,11 +432,15 @@ import Testing
   func savedResourceReadIgnoresCWDButRejectsConnectionAndFocusChanges(change: String) async throws {
     let fixture = try Fixture()
     let focus = PreviewFocus()
-    let source = try fixture.registry.captureRemoteResourceSource(target: fixture.target, root: "/saved")
+    let source = try fixture.registry.captureRemoteResourceSource(
+      target: fixture.target, root: "/saved")
     let request = try SSHRemoteFilesRequest(method: .stat, root: "/saved", path: "/saved/file")
     let task = Task {
-      try await fixture.registry.readCapturedRemotePreview(target: fixture.target, request: request,
-        authorization: .init(previewPaneContentID: "preview", sourceLaunchIdentity: fixture.authorization(focus: focus).sourceLaunchIdentity,
+      try await fixture.registry.readCapturedRemotePreview(
+        target: fixture.target, request: request,
+        authorization: .init(
+          previewPaneContentID: "preview",
+          sourceLaunchIdentity: fixture.authorization(focus: focus).sourceLaunchIdentity,
           sourceIdentity: source, focusRevision: focus.revision,
           currentFocusRevision: { _ in focus.revision }))
     }
@@ -398,8 +452,11 @@ import Testing
     case "connection": fixture.registry.sshRemoteCapabilityGenerations[pane] = .init()
     case "profile":
       let binding = try #require(fixture.registry.sshRemoteCWDBindings[pane])
-      fixture.registry.sshRemoteCWDBindings[pane] = .init(processGeneration: binding.processGeneration,
-        channel: binding.channel, launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "other"), capabilityEnvironment: [:])
+      fixture.registry.sshRemoteCWDBindings[pane] = .init(
+        processGeneration: binding.processGeneration,
+        channel: binding.channel,
+        launchIdentity: SSHPaneLaunchIdentity.testProfile(address: "other"),
+        capabilityEnvironment: [:])
     default: focus.revision += 1
     }
     await fixture.runtime.finish(fails: false)
@@ -573,7 +630,8 @@ private actor FilesRuntime: SSHRemoteCapabilityRuntimeManaging, SSHRemoteFilesRu
     target: TerminalContextTarget, request: SSHRemoteFilesRequest, root: String,
     processGeneration: SSHProcessGeneration, launchIdentity: SSHPaneLaunchIdentity
   ) async throws -> SSHRemoteFilesResponse {
-    try await readRemoteFiles(target: target, request: request,
+    try await readRemoteFiles(
+      target: target, request: request,
       processGeneration: processGeneration, launchIdentity: launchIdentity)
   }
   func waitForRequest() async { while continuation == nil { await Task.yield() } }

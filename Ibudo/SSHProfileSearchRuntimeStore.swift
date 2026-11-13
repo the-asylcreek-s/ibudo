@@ -2,7 +2,7 @@ import Foundation
 import IbudoAppShell
 import IbudoCore
 
-typealias SSHProfileRuntimeLoader = @Sendable () throws -> [SSHProfileReadResult]
+typealias SSHProfileRuntimeLoader = @Sendable () async throws -> [SSHProfileReadResult]
 
 enum SSHProfileLaunchAttemptFailureCode: String, Sendable, Equatable {
   case missing
@@ -105,7 +105,7 @@ final class SSHProfileRuntimeStore {
     let task = Task.detached(priority: .utility) {
       let result: LoadResult
       do {
-        result = .loaded(Self.loadedSnapshot(from: try loadProfiles()))
+        result = .loaded(Self.loadedSnapshot(from: try await loadProfiles()))
       } catch {
         result = .failed
       }

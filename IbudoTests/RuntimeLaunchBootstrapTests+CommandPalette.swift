@@ -319,6 +319,7 @@ extension RuntimeLaunchBootstrapTests {
     try "struct NeedleFile {}".write(to: fileURL, atomically: true, encoding: .utf8)
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: database,
       runtimeTraceRecorder: Self.testTraceRecorder(),

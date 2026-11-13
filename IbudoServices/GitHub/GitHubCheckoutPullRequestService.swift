@@ -45,6 +45,8 @@ public enum GitHubCheckoutResult: Equatable, Sendable {
   case stalePresentation
   case confirmationInvalid(GitHubConfirmationDecision)
   case operationExcluded
+  case cancelled
+  case outcomeUncertain
 }
 
 public actor GitHubCheckoutPullRequestService {
@@ -98,13 +100,10 @@ public actor GitHubCheckoutPullRequestService {
   }
 
   public func checkout(
-    _ authorization: GitHubCheckoutAuthorization, operationID: String
+    _ authorization: GitHubCheckoutAuthorization, operationID: String,
+    backend: GitHubRemoteBackend? = nil
   ) async -> GitHubCheckoutResult {
-    if !GitHubEnvironmentScope.contains(authorization.context.localRepositoryID) {
-      return await GitHubEnvironmentScope.withRepository(authorization.context.localRepositoryID) {
-        await self.checkout(authorization, operationID: operationID)
-      }
-    }
+    guard !Task.isCancelled else { return .cancelled }
     if authorization.context.workingTreeDirty {
       guard let id = authorization.confirmationID else {
         return .confirmationInvalid(.missing)
@@ -125,30 +124,42 @@ public actor GitHubCheckoutPullRequestService {
       repoRoot: captured.localRepositoryID.root, repositoryID: captured.localRepositoryID,
       requestID: GitRequestID(operationID), retrySuitability: .notRetryable)
     do {
-      let completion = try await queue.enqueue(request) { [self] operation in
-        guard
-          await coordinator.ownership(
-            for: captured.presentation.pullRequestID.repositoryID) == nil
-        else { throw Self.checkoutExcludedError(repoRoot: operation.request.repoRoot) }
-        guard let live = try? await observe(), live == captured else {
-          throw CheckoutRefusal.stale
+      // End the mutation's lease before panel refreshes acquire their own scopes.
+      let completion = try await GitHubEnvironmentScope.withRepository(
+        captured.localRepositoryID, backend: backend
+      ) {
+        try await queue.enqueue(request) { [self] operation in
+          guard
+            await coordinator.ownership(
+              for: captured.presentation.pullRequestID.repositoryID) == nil
+          else { throw Self.checkoutExcludedError(repoRoot: operation.request.repoRoot) }
+          guard let live = try? await observe(), live == captured else {
+            throw CheckoutRefusal.stale
+          }
+          guard
+            await coordinator.ownership(
+              for: captured.presentation.pullRequestID.repositoryID) == nil
+          else { throw Self.checkoutExcludedError(repoRoot: operation.request.repoRoot) }
+          let result = await GitHubNativePullRequestCheckout(
+            runner: runner, environmentResolver: environmentResolver,
+            credentialResolver: credentialResolver, timeout: timeout
+          ).checkout(captured)
+          if result.outcomeUncertain || result.cancelled {
+            throw GitContractError(
+              code: .commandFailed, repoRoot: operation.request.repoRoot, operationFamily: .branch,
+              diagnosticCode: result.outcomeUncertain
+                ? "github_checkout_uncertain" : "github_checkout_cancelled",
+              retrySuitability: .notRetryable, message: "Pull request checkout was interrupted.")
+          }
+          guard result.didStart else { throw CheckoutRefusal.notStarted }
+          let disposition: GitCommandStartedDisposition =
+            result.succeeded
+            ? .succeeded
+            : .failed(Self.checkoutCommandError(repoRoot: operation.request.repoRoot))
+          return GitOperationCompletion(
+            refreshDomains: [.branch, .status, .history],
+            commandStartedDisposition: disposition)
         }
-        guard
-          await coordinator.ownership(
-            for: captured.presentation.pullRequestID.repositoryID) == nil
-        else { throw Self.checkoutExcludedError(repoRoot: operation.request.repoRoot) }
-        let result = await GitHubNativePullRequestCheckout(
-          runner: runner, environmentResolver: environmentResolver,
-          credentialResolver: credentialResolver, timeout: timeout
-        ).checkout(captured)
-        guard result.didStart else { throw CheckoutRefusal.notStarted }
-        let disposition: GitCommandStartedDisposition =
-          result.succeeded
-          ? .succeeded
-          : .failed(Self.checkoutCommandError(repoRoot: operation.request.repoRoot))
-        return GitOperationCompletion(
-          refreshDomains: [.branch, .status, .history],
-          commandStartedDisposition: disposition)
       }
       guard let disposition = completion.commandStartedDisposition else {
         return .commandNotStarted
@@ -166,11 +177,17 @@ public actor GitHubCheckoutPullRequestService {
     {
       return .operationExcluded
     } catch CheckoutRefusal.stale {
-      return .stalePresentation
+      return Task.isCancelled ? .cancelled : .stalePresentation
     } catch CheckoutRefusal.notStarted {
       return .commandNotStarted
+    } catch let error as GitContractError where error.diagnosticCode == "github_checkout_uncertain"
+    {
+      return .outcomeUncertain
+    } catch let error as GitContractError where error.diagnosticCode == "github_checkout_cancelled"
+    {
+      return .cancelled
     } catch {
-      return .stalePresentation
+      return Task.isCancelled ? .cancelled : .stalePresentation
     }
   }
 

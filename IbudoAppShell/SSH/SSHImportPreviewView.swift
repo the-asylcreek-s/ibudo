@@ -68,7 +68,7 @@ public struct SSHImportPreviewView: View {
           Task { await state.confirm(using: confirm) }
         }
         .keyboardShortcut(.defaultAction)
-        .disabled(state.isConfirming)
+        .disabled(!state.canConfirm)
       }
     }
     .padding(20)

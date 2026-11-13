@@ -5,6 +5,41 @@ import XCTest
 
 @MainActor
 extension SessionSnapshotProjectionTests {
+  func testManagedResourceSurvivesSessionPayloadSanitization() throws {
+    var context = SessionRestoreFixture.sshTerminalContext(rawHost: "saved")
+    let resource = ServerSSHConnectionResource(
+      owner: ServerIdentity(serverID: "owner", epoch: "epoch"), connectionID: "connection",
+      generation: "generation", terminalID: "terminal", profileID: "profile", profileRevision: 1)
+    context.serverResource = resource
+    context.closePending = true
+    context.updateRemoteCapabilitySessionID("live-helper-session")
+    let payload = SessionRestoreFixture.panePayload(
+      id: PaneContentID("pane-managed"), tabID: WorkspaceTabID("tab-managed"), kind: .sshTerminal,
+      terminalContext: nil, sshTerminalContext: context)
+    let data = try JSONEncoder().encode(payload)
+    let restored = try JSONDecoder().decode(SessionPanePayloadV1.self, from: data)
+    XCTAssertEqual(restored.sshTerminalContext?.serverResource, resource)
+    XCTAssertEqual(restored.sshTerminalContext?.closePending, true)
+    XCTAssertNil(restored.sshTerminalContext?.remoteCapabilitySessionID)
+    XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("live-helper-session"))
+  }
+
+  func testPendingCloseSurvivesSessionPayloadSanitization() throws {
+    var context = SessionRestoreFixture.sshTerminalContext(rawHost: "saved")
+    let operation = ServerSSHPendingConnection(
+      owner: ServerIdentity(serverID: "owner", epoch: "epoch"), operationID: UUID().uuidString)
+    context.pendingServerConnection = operation
+    context.closePending = true
+    let payload = SessionRestoreFixture.panePayload(
+      id: PaneContentID("pane-managed"), tabID: WorkspaceTabID("tab-managed"), kind: .sshTerminal,
+      terminalContext: nil, sshTerminalContext: context)
+    let restored = try JSONDecoder().decode(
+      SessionPanePayloadV1.self, from: JSONEncoder().encode(payload))
+    XCTAssertEqual(restored.sshTerminalContext?.pendingServerConnection, operation)
+    XCTAssertEqual(restored.sshTerminalContext?.closePending, true)
+    XCTAssertNil(restored.sshTerminalContext?.serverResource)
+  }
+
   func testProjectionPersistsSSHTerminalContextSeparatelyFromLocalTerminalContext() throws {
     let liveSentinels = [
       "remoteCapabilitySessionID": "SSH_REMOTE_CAPABILITY_LIVE_SESSION_ID_SENTINEL",
@@ -233,8 +268,8 @@ extension SessionSnapshotProjectionTests {
 
     XCTAssertEqual(payload.version, 1)
     XCTAssertEqual(payload.sshTerminalContext?.launchIdentity, expectedIdentity)
+    XCTAssertEqual(payload.sshTerminalContext?.launchIdentity.displayLabel, profile.displayName)
     for excludedKey in [
-      "displayName",
       "credentialLinks",
       "tags",
       "isFavorite",

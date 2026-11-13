@@ -23,7 +23,8 @@ final class PaletteFrecencyHostedAppTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil, database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
-      copyToPasteboard: { text in copied.withLock { $0.append(text) } })
+      copyToPasteboard: { text in copied.withLock { $0.append(text) } },
+      localSnippetStore: snippets)
     runtime.refreshSnippets()
     let controller = runtime.commandPaletteController
     controller.open(context: runtime.currentActionContext(focusedWindowID: "window-1"))
@@ -54,7 +55,8 @@ final class PaletteFrecencyHostedAppTests: XCTestCase {
     let reopened = try RuntimeLaunchBootstrap.runtime(
       configuration: nil, database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
-      copyToPasteboard: { _ in })
+      copyToPasteboard: { _ in },
+      localSnippetStore: snippets)
     reopened.refreshSnippets()
     await reopened.waitForPendingCommandUsageLoad()
     reopened.commandPaletteController.open(

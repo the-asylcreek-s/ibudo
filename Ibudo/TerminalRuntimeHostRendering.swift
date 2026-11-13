@@ -15,13 +15,27 @@ func terminalHostView(
   reconnectSSHProfile: @escaping @MainActor (UUID) async -> Bool = { _ in false }
 ) -> some View {
   VStack(spacing: 0) {
-    TerminalHostView(
-      registry: registry,
-      repairCoordinator: repairCoordinator,
-      paneContentID: paneContentID,
-      isFocused: isFocused,
-      isVisible: isVisible
-    )
+    if let sshContext, case .profile(let profileID, _, _) = sshContext.launchIdentity,
+      sshContext.processState == .launchFailed,
+      registry.sshProcessSnapshot(for: paneContentID) == nil
+    {
+      // Owner lookup can fail before a viewer exists, leaving no adapter host to show recovery.
+      LocalServerPaneStatusView(
+        message:
+          "This SSH connection is unavailable. Reconnect to open a fresh connection to \(sshContext.resolvedDisplayLabel).",
+        actionTitle: "Reconnect",
+        action: {
+          Task { @MainActor in _ = await reconnectSSHProfile(profileID) }
+        })
+    } else {
+      TerminalHostView(
+        registry: registry,
+        repairCoordinator: repairCoordinator,
+        paneContentID: paneContentID,
+        isFocused: isFocused,
+        isVisible: isVisible
+      )
+    }
     if let sshContext, case .profile(let profileID, _, _) = sshContext.launchIdentity {
       SSHStartupProgressView(
         progress: sshContext.startupProgress, profileID: profileID,
@@ -56,8 +70,13 @@ final class TerminalHostRepairCoordinator {
   func repairVisibleHosts(_ requests: [PaneContentRenderRequest]) {
     pruneContainers()
     for request in requests where request.kind.isTerminalLike {
-      container(for: request.paneContentID)?.repairHost()
+      repairHost(for: request.paneContentID)
     }
+  }
+
+  func repairHost(for paneContentID: PaneContentID) {
+    pruneContainers()
+    container(for: paneContentID)?.repairHost()
   }
 
   private func container(for paneContentID: PaneContentID) -> TerminalHostContainerView? {
@@ -128,7 +147,7 @@ final class TerminalHostContainerView: NSView {
     self.isFocused = isFocused
     self.isVisible = isVisible
 
-    let needsHostInstall = paneChanged || !hostedViewIsAttached
+    let needsHostInstall = paneChanged || !hostedViewIsAttached || hostedViewNeedsReplacement
     guard needsHostInstall else {
       applyHostedFrame()
       routeResizeIfNeeded()
@@ -146,12 +165,16 @@ final class TerminalHostContainerView: NSView {
   }
 
   func repairHost() {
+    let replacesPlaceholder = hostedViewNeedsReplacement
     ensureHostedViewAttached()
     applyHostedFrame()
     routeResizeIfNeeded()
     routeRenderingVisibility()
     if let window, hostedView?.window === window {
       registry.hostDidAttach(paneContentID)
+    }
+    if replacesPlaceholder, isFocused, window?.isKeyWindow == true {
+      routeFocusPresentationIfNeeded()
     }
   }
 
@@ -199,8 +222,12 @@ final class TerminalHostContainerView: NSView {
   }
 
   private func installHost(for paneContentID: PaneContentID) {
-    hostedView?.removeFromSuperview()
     let nextHostedView = registry.hostView(for: paneContentID)
+    if hostedView !== nextHostedView {
+      focusedPaneContentID = nil
+      focusPresentation = nil
+    }
+    hostedView?.removeFromSuperview()
     if nextHostedView.superview !== self {
       nextHostedView.removeFromSuperview()
     }
@@ -226,8 +253,12 @@ final class TerminalHostContainerView: NSView {
     return hostedView.superview === self
   }
 
+  private var hostedViewNeedsReplacement: Bool {
+    registry.isLive(paneContentID) && hostedView !== registry.hostView(for: paneContentID)
+  }
+
   private func ensureHostedViewAttached() {
-    guard !hostedViewIsAttached else {
+    guard !hostedViewIsAttached || hostedViewNeedsReplacement else {
       return
     }
     installHost(for: paneContentID)

@@ -202,7 +202,7 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
     XCTAssertEqual(loader.callCount, 1)
   }
 
-  func testProductionActionsUseStorageAndRefreshImmediateAndAcknowledgedConflicts() async throws {
+  func testInjectedActionsRefreshImmediateAndAcknowledgedConflicts() async throws {
     let database = try StorageTestFixture.migratedDatabase()
     _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     let profile = try Self.profile(id: UUID(), name: "Action Target")
@@ -220,26 +220,28 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
     let baselineReads = loader.callCount
     let context = runtime.currentActionContext(focusedWindowID: "window-1")
 
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "ssh.open_create_profile_modal"),
-        context: context
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "ssh.open_create_profile_modal"))
+    let actionResult1 = try await runtime.actionDispatcher.dispatchAsync(
+      ActionRequest(id: "ssh.open_create_profile_modal"),
+      context: context
     )
     XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(
-          id: "ssh.edit_profile",
-          payload: ["profile_id": .string(profile.id.uuidString)]
-        ),
-        context: context
+      actionResult1,
+      .succeeded(ActionDispatchReceipt(actionID: "ssh.open_create_profile_modal"))
+    )
+    let actionResult2 = try await runtime.actionDispatcher.dispatchAsync(
+      ActionRequest(
+        id: "ssh.edit_profile",
+        payload: ["profile_id": .string(profile.id.uuidString)]
       ),
+      context: context
+    )
+    XCTAssertEqual(
+      actionResult2,
       .succeeded(ActionDispatchReceipt(actionID: "ssh.edit_profile"))
     )
     XCTAssertEqual(presentations.requests.count, 2)
 
-    let staleFavorite = runtime.actionDispatcher.dispatch(
+    let staleFavorite = try await runtime.actionDispatcher.dispatchAsync(
       ActionRequest(
         id: "ssh.set_profile_favorite",
         payload: [
@@ -275,25 +277,26 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
         "draft": .string(draft),
       ]
     )
-    let first = runtime.actionDispatcher.dispatch(staleUpdate, context: context)
+    let first = try await runtime.actionDispatcher.dispatchAsync(staleUpdate, context: context)
     guard case .requiresConfirmation(let conflict) = first else {
       return XCTFail("Expected conflict acknowledgement")
     }
     XCTAssertEqual(loader.callCount, baselineReads + 1)
 
+    let actionResult3 = try await runtime.actionDispatcher.dispatchAsync(
+      staleUpdate,
+      context: context,
+      confirmation: .confirmed(conflict.id)
+    )
     XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        staleUpdate,
-        context: context,
-        confirmation: .confirmed(conflict.id)
-      ),
+      actionResult3,
       .succeeded(ActionDispatchReceipt(actionID: "ssh.update_profile"))
     )
     await profileRuntime.waitForPendingLoadForTesting()
     XCTAssertEqual(loader.callCount, baselineReads + 2)
 
     let missingID = UUID()
-    let missingFavorite = runtime.actionDispatcher.dispatch(
+    let missingFavorite = try await runtime.actionDispatcher.dispatchAsync(
       ActionRequest(
         id: "ssh.set_profile_favorite",
         payload: [
@@ -320,16 +323,17 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
       ]
     )
     let recoveryConflict = try Self.conflictPrompt(
-      runtime.actionDispatcher.dispatch(recovery, context: context),
+      try await runtime.actionDispatcher.dispatchAsync(recovery, context: context),
       message: "Expected recovery conflict"
     )
     XCTAssertEqual(loader.callCount, baselineReads + 3)
+    let actionResult4 = try await runtime.actionDispatcher.dispatchAsync(
+      recovery,
+      context: context,
+      confirmation: .confirmed(recoveryConflict.id)
+    )
     XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        recovery,
-        context: context,
-        confirmation: .confirmed(recoveryConflict.id)
-      ),
+      actionResult4,
       .succeeded(ActionDispatchReceipt(actionID: "ssh.recover_profile"))
     )
     await profileRuntime.waitForPendingLoadForTesting()
@@ -343,16 +347,17 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
       ]
     )
     let duplicateConflict = try Self.conflictPrompt(
-      runtime.actionDispatcher.dispatch(duplicate, context: context),
+      try await runtime.actionDispatcher.dispatchAsync(duplicate, context: context),
       message: "Expected duplicate source revision conflict"
     )
     XCTAssertEqual(loader.callCount, baselineReads + 4)
+    let actionResult5 = try await runtime.actionDispatcher.dispatchAsync(
+      duplicate,
+      context: context,
+      confirmation: .confirmed(duplicateConflict.id)
+    )
     XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        duplicate,
-        context: context,
-        confirmation: .confirmed(duplicateConflict.id)
-      ),
+      actionResult5,
       .succeeded(ActionDispatchReceipt(actionID: "ssh.duplicate_profile"))
     )
     await profileRuntime.waitForPendingLoadForTesting()
@@ -366,11 +371,11 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
       ]
     )
     let deletePrompt = try Self.conflictPrompt(
-      runtime.actionDispatcher.dispatch(delete, context: context),
+      try await runtime.actionDispatcher.dispatchAsync(delete, context: context),
       message: "Expected delete confirmation"
     )
     let deleteConflict = try Self.conflictPrompt(
-      runtime.actionDispatcher.dispatch(
+      try await runtime.actionDispatcher.dispatchAsync(
         delete,
         context: context,
         confirmation: .confirmed(deletePrompt.id)
@@ -378,12 +383,13 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
       message: "Expected delete revision conflict"
     )
     XCTAssertEqual(loader.callCount, baselineReads + 5)
+    let actionResult6 = try await runtime.actionDispatcher.dispatchAsync(
+      delete,
+      context: context,
+      confirmation: .confirmed(deleteConflict.id)
+    )
     XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        delete,
-        context: context,
-        confirmation: .confirmed(deleteConflict.id)
-      ),
+      actionResult6,
       .succeeded(ActionDispatchReceipt(actionID: "ssh.delete_profile"))
     )
     await profileRuntime.waitForPendingLoadForTesting()
@@ -411,16 +417,17 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
       displayName: "Created Runtime",
       address: "created.example.com"
     )
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(
-          id: "ssh.create_profile",
-          payload: [
-            "draft": .string(try SSHProfileActionDraftPayload.encode(createdDraft))
-          ]
-        ),
-        context: runtime.currentActionContext(focusedWindowID: "window-1")
+    let actionResult7 = try await runtime.actionDispatcher.dispatchAsync(
+      ActionRequest(
+        id: "ssh.create_profile",
+        payload: [
+          "draft": .string(try SSHProfileActionDraftPayload.encode(createdDraft))
+        ]
       ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+    XCTAssertEqual(
+      actionResult7,
       .succeeded(ActionDispatchReceipt(actionID: "ssh.create_profile"))
     )
     await profileRuntime.waitForPendingLoadForTesting()
@@ -655,7 +662,6 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
       recency.attempts, [SSHProfilesLaunchAttempt(profileID: profile.id, at: timestamp)])
     XCTAssertEqual(loader.callCount, 2)
 
-
     reader.result = nil
     try await Self.connect(profile, in: runtime)
     scheduler.runAll()
@@ -704,7 +710,6 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
     let diagnosticText = String(describing: diagnostics.records)
     XCTAssertFalse(diagnosticText.contains(profile.id.uuidString))
     XCTAssertFalse(diagnosticText.contains(profile.displayName))
-
 
     reader.result = nil
     try await Self.connect(profile, in: runtime)
@@ -771,18 +776,22 @@ final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
           ))
       }
   ) throws -> IbudoRuntime {
-    try RuntimeLaunchBootstrap.runtime(
+    let database = try database ?? StorageTestFixture.migratedDatabase()
+    let storage = SSHProfileStore(database: database)
+    return try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
-      database: try database ?? StorageTestFixture.migratedDatabase(),
+      database: database,
       runtimeTraceRecorder: runtimeTraceRecorder ?? RuntimeTraceRecorder(lineSink: { _ in }),
       copyToPasteboard: { _ in },
       importOpenSSHConfig: importOpenSSHConfig,
       sshProfileSearchRuntime: profileRuntime,
-      sshCurrentProfileRead: profileRead,
+      sshProfileActions: .storeFixture(
+        storage: storage, runtime: profileRuntime, present: presentation),
+      sshCurrentProfileRead: profileRead ?? storage.profile(id:),
       sshProfileActionPresentation: presentation,
       sshLaunchAttemptClock: launchAttemptClock,
       sshLaunchAttemptScheduler: launchAttemptScheduler,
-      sshRecordLaunchAttempt: recordLaunchAttempt,
+      sshRecordLaunchAttempt: recordLaunchAttempt ?? storage.recordLaunchAttempt(id:at:),
       sshLaunchAttemptDiagnosticRecorder: recordLaunchAttemptDiagnostic,
       restorePlan: restorePlan,
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),

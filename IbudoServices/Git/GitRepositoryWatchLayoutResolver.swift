@@ -31,42 +31,42 @@ public final class GitRepositoryWatchLayoutResolver: @unchecked Sendable {
     }
 
     let worktreeGitDirectory = try await resolvedPath(
-      root: root,
+      repositoryID: repositoryID,
       arguments: ["rev-parse", "--absolute-git-dir"],
       requestID: requestID
     )
     let commonGitDirectory = try await resolvedPath(
-      root: root,
+      repositoryID: repositoryID,
       arguments: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
       requestID: requestID
     )
     let indexPath = try await resolvedPath(
-      root: root,
+      repositoryID: repositoryID,
       arguments: ["rev-parse", "--path-format=absolute", "--git-path", "index"],
       requestID: requestID
     )
     let headPath = try await resolvedPath(
-      root: root,
+      repositoryID: repositoryID,
       arguments: ["rev-parse", "--path-format=absolute", "--git-path", "HEAD"],
       requestID: requestID
     )
     let refsDirectory = try await resolvedPath(
-      root: root,
+      repositoryID: repositoryID,
       arguments: ["rev-parse", "--path-format=absolute", "--git-path", "refs"],
       requestID: requestID
     )
     let packedRefsPath = try await resolvedPath(
-      root: root,
+      repositoryID: repositoryID,
       arguments: ["rev-parse", "--path-format=absolute", "--git-path", "packed-refs"],
       requestID: requestID
     )
     let stashRefPath = try await resolvedPath(
-      root: root,
+      repositoryID: repositoryID,
       arguments: ["rev-parse", "--path-format=absolute", "--git-path", "refs/stash"],
       requestID: requestID
     )
     let resolvedRoot = try await resolvedPath(
-      root: root,
+      repositoryID: repositoryID,
       arguments: ["rev-parse", "--path-format=absolute", "--show-toplevel"],
       requestID: requestID
     )
@@ -93,13 +93,14 @@ public final class GitRepositoryWatchLayoutResolver: @unchecked Sendable {
   }
 
   private func resolvedPath(
-    root: String,
+    repositoryID: GitRepositoryID,
     arguments: [String],
     requestID: GitRequestID
   ) async throws -> String {
+    let root = repositoryID.root
     let result = await commandRunner.run(
       GitCommandRequest(
-        repoRoot: root,
+        repoRoot: root, repositoryID: repositoryID,
         arguments: arguments,
         timeout: timeout,
         requestID: requestID,
@@ -127,13 +128,15 @@ public final class GitRepositoryWatchLayoutResolver: @unchecked Sendable {
     }
 
     if output.hasPrefix("/") == false {
-      output = URL(fileURLWithPath: root, isDirectory: true)
+      output =
+        URL(fileURLWithPath: root, isDirectory: true)
         .appendingPathComponent(output)
         .standardizedFileURL.path
     }
     guard output.hasPrefix("/") else {
       throw GitRepositoryWatchLayoutResolverError.invalidResolvedPath(output)
     }
-    return URL(fileURLWithPath: output).resolvingSymlinksInPath().standardizedFileURL.path
+    return commandRunner.usesServerRepositoryPaths
+      ? GitRepositoryPath.lexicalRoot(output) : GitRepositoryPath.canonicalRoot(output)
   }
 }

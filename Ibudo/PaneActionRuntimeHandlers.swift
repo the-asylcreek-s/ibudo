@@ -125,6 +125,7 @@ extension PaneActionHandlers {
       splitDown: splitDownHandler(runtime),
       closeAvailability: closeAvailability(runtime),
       close: closeHandler(runtime),
+      closeAsync: closeAsyncHandler(runtime),
       focusAvailability: focusedAvailability(runtime),
       focus: focusHandler(runtime),
       focusLeftAvailability: focusAdjacentAvailability(runtime, direction: .left),
@@ -348,12 +349,44 @@ extension PaneActionHandlers {
         activityEventStore: runtime.activityEventStore,
         lastPaneExitPolicy: runtime.lastPaneExitPolicy,
         confirmation: confirmation,
+        managedSSHPaneIDs: runtime.terminalRuntimeBootstrap?.managedSSHPaneIDs(
+          in: Set([target.paneID].compactMap { $0 })) ?? [],
         onPaneClosed: runtime.onPaneClosed,
         onTabClosed: runtime.onTabClosed,
         claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
         isPaneKeyboardFocused: runtime.isPaneKeyboardFocused,
         surfaceForTab: runtime.surfaceForTab
       )
+    }
+  }
+
+  private static func closeAsyncHandler(_ runtime: PaneActionRuntimeContext) -> AsyncActionHandler {
+    { request, context, confirmation, execute in
+      let scoped = runtime.scoped(to: context)
+      let store = scoped.store()
+      let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+      let closeManagedSSH: (@MainActor (Set<PaneContentID>) async throws -> Void)?
+      if let bootstrap = scoped.terminalRuntimeBootstrap {
+        closeManagedSSH = { paneIDs in try await bootstrap.closeManagedSSH(paneIDs: paneIDs) }
+      } else {
+        closeManagedSSH = nil
+      }
+      return await dispatchCloseAcknowledged(
+        target: target, context: context, store: store,
+        terminalRuntimeRegistry: scoped.terminalRuntimeRegistry,
+        runtimeTraceRecorder: scoped.runtimeTraceRecorder,
+        activityEventStore: scoped.activityEventStore,
+        lastPaneExitPolicy: scoped.lastPaneExitPolicy,
+        confirmation: confirmation,
+        managedSSHPaneIDs: scoped.terminalRuntimeBootstrap?.managedSSHPaneIDs(
+          in: Set([target.paneID].compactMap { $0 })) ?? [],
+        closeManagedSSH: closeManagedSSH,
+        isContextCurrent: { runtime.store() === store },
+        execute: execute,
+        onPaneClosed: scoped.onPaneClosed, onTabClosed: scoped.onTabClosed,
+        claimPaneKeyboardFocus: scoped.claimPaneKeyboardFocus,
+        isPaneKeyboardFocused: scoped.isPaneKeyboardFocused,
+        surfaceForTab: scoped.surfaceForTab)
     }
   }
 

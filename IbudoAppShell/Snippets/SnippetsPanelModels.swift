@@ -208,7 +208,14 @@ public struct SnippetsPanelPendingDeleteConfirmation: Equatable, Sendable {
   }
 }
 
+public typealias SnippetsPanelAsyncActionDispatch =
+  @MainActor (
+    ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation,
+    @escaping @MainActor (ActionDispatchResult) -> Void
+  ) -> Void
+
 public struct SnippetsPanelState: Equatable, Sendable {
+  public var isDispatching = false
   public var query: String
   public var selectedSnippetID: SnippetID?
   public var editor: SnippetsPanelEditor?
@@ -341,6 +348,22 @@ public struct SnippetsPanelState: Equatable, Sendable {
     )
   }
 
+  public mutating func finishAsyncDispatch(
+    _ request: ActionRequest, result: ActionDispatchResult, refresh: () -> Void
+  ) {
+    isDispatching = false
+    switch request.id.rawValue {
+    case "snippet.create", "snippet.update": finishDraftDispatch(result, refresh: refresh)
+    case "snippet.delete":
+      guard case .string(let rawID) = request.payload["snippet_id"] else { return }
+      let confirmation = pendingDeleteConfirmation
+      finishDeleteDispatch(id: SnippetID(rawID), result: result, refresh: refresh)
+      if case .failed = result { pendingDeleteConfirmation = confirmation }
+      if case .unavailable = result { pendingDeleteConfirmation = confirmation }
+    default: finishNonMutatingDispatch(result)
+    }
+  }
+
   public func applyingSelection(to context: ActionContextSnapshot) -> ActionContextSnapshot {
     var nextContext = context
     applySelection(to: &nextContext)
@@ -381,6 +404,9 @@ public struct SnippetsPanelState: Equatable, Sendable {
     _ result: ActionDispatchResult,
     refresh: () -> Void
   ) {
+    if case .unavailable(let value) = result, value.diagnosticCode == "snippet_action_pending" {
+      return
+    }
     switch result {
     case .succeeded:
       editor = nil
@@ -400,6 +426,9 @@ public struct SnippetsPanelState: Equatable, Sendable {
     result: ActionDispatchResult,
     refresh: () -> Void
   ) {
+    if case .unavailable(let value) = result, value.diagnosticCode == "snippet_action_pending" {
+      return
+    }
     switch result {
     case .requiresConfirmation(let prompt):
       pendingDeleteConfirmation = SnippetsPanelPendingDeleteConfirmation(
@@ -425,6 +454,9 @@ public struct SnippetsPanelState: Equatable, Sendable {
   }
 
   private mutating func finishNonMutatingDispatch(_ result: ActionDispatchResult) {
+    if case .unavailable(let value) = result, value.diagnosticCode == "snippet_action_pending" {
+      return
+    }
     switch result {
     case .succeeded:
       failureMessage = nil

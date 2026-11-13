@@ -105,6 +105,23 @@ extension SSHProfileActionHandlers {
 
   static func actionFailure(_ actionID: ActionID, _ error: Error) -> ActionDispatchResult {
     switch error {
+    case ServerServiceError.remote(let code, _) where code == "ssh_operation_unconfirmed":
+      return failure(
+        actionID, "The profile change is unconfirmed. Retry to check its original receipt.", code,
+        recovery: .retryable)
+    case ServerServiceError.remote(let code, _) where code == "ssh_operation_outcome_lost":
+      return failure(
+        actionID,
+        "The profile change could not be confirmed. Check the profile list before trying again.",
+        code)
+    case ServerServiceError.remote(let code, _) where code == "ssh_operation_pending":
+      return failure(actionID, "An SSH profile change is in progress.", code)
+    case ServerServiceError.remote(let code, _) where code == "ssh_previous_operation_resolved":
+      return failure(
+        actionID, "The previous change finished. Refresh profiles before making another change.",
+        code)
+    case ServerServiceError.remote(let code, _) where code == "local_authentication_required":
+      return failure(actionID, "Manage saved credentials on the owning Mac.", code)
     case let codec as SSHProfileActionDraftCodecError:
       return failure(actionID, "SSH profile draft is invalid.", codec.rawValue)
     case SSHProfileActionPayloadError.invalidRevision:
@@ -123,7 +140,8 @@ extension SSHProfileActionHandlers {
   static func failure(
     _ actionID: ActionID,
     _ message: String,
-    _ diagnosticCode: String
+    _ diagnosticCode: String,
+    recovery: RecoveryKind = .needsUserAction
   ) -> ActionDispatchResult {
     .failed(
       ActionDispatchFailure(
@@ -132,7 +150,7 @@ extension SSHProfileActionHandlers {
           actionID: actionID,
           domain: .ssh,
           severity: .error,
-          recovery: .needsUserAction,
+          recovery: recovery,
           message: message,
           diagnosticCode: diagnosticCode
         )

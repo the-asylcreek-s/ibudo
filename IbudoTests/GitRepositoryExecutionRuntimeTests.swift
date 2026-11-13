@@ -1,15 +1,16 @@
 import Foundation
 import IbudoCommands
-@testable import IbudoCore
 import IbudoDiagnostics
 import IbudoServices
 import Observation
 import XCTest
 
 @testable import IbudoAppShell
+@testable import IbudoCore
 
 @MainActor
 final class GitRepositoryExecutionRuntimeTests: XCTestCase {
+
   func testSameDirectoryProviderChangeDoesNotDisablePanelOrRediscoverRepository() async throws {
     let remote = try remoteContext(host: "same-directory.invalid", pane: "one")
     let transport = ExecutionDiscoveryTransport()
@@ -23,14 +24,20 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     let bundle = try XCTUnwrap(model.executionBundle)
     let retargeted = expectation(description: "panel must not enter disabled retargeting state")
     retargeted.isInverted = true
-    withObservationTracking { _ = model.isRetargeting } onChange: { retargeted.fulfill() }
+    withObservationTracking {
+      _ = model.isRetargeting
+    } onChange: {
+      retargeted.fulfill()
+    }
     var next = remote.0
     next.providerGeneration = 2
     _ = await model.retargetAndResolve(try target(next, runtime: runtime))
     await fulfillment(of: [retargeted], timeout: 0.1)
     let after = try XCTUnwrap(model.state.resolvedContext)
     XCTAssertEqual(after.repositoryID, before.repositoryID)
-    XCTAssertEqual(after.repoRoot, "/work/zeta", "Retain the user's selection within a multi-repository directory")
+    XCTAssertEqual(
+      after.repoRoot, "/work/zeta",
+      "Retain the user's selection within a multi-repository directory")
     XCTAssertEqual(after.terminalProviderGeneration, 2)
     XCTAssertGreaterThan(after.contextGeneration, before.contextGeneration)
     XCTAssertTrue(model.executionBundle === bundle)
@@ -39,43 +46,12 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     XCTAssertEqual(runtime.repositoryStatuses.target?.terminalProviderGeneration, 2)
     let oldReceipt = try GitSidebarRefreshReceipt(
       workspaceID: before.workspaceID, workspaceTabID: before.workspaceTabID,
-      sourcePaneContentID: before.sourcePaneContentID, resolvedContextGeneration: before.contextGeneration,
-      terminalProviderGeneration: before.terminalProviderGeneration, repositoryID: before.repositoryID, repoRoot: before.repoRoot)
-    XCTAssertFalse(model.matches(oldReceipt), "An old acquisition cannot publish through the new owner")
-  }
-
-  func testSameDirectoryLocalPaneSwitchReusesResolutionWithoutDisablingPanel() async throws {
-    let repo = try makeGitRepository()
-    defer { try? FileManager.default.removeItem(at: repo) }
-    let store = GitRepositoryStore()
-    let runtime = GitRepositoryExecutionRuntime(repositoryStore: store,
-      operationQueue: GitOperationQueue(repositoryStore: store), captureRemote: { _ in
-        throw GitRemoteTransportError.staleContext
-      })
-    let cacheReads = ExecutionRefreshCounts()
-    let model = selectionModel(runtime: runtime, cacheLookup: { id in
-      await cacheReads.increment()
-      return await store.model(for: id)
-    })
-    defer { model.close() }
-    func localTarget(_ pane: PaneContentID) -> GitFocusedRepoTarget {
-      GitFocusedRepoTarget(workspaceID: "workspace", workspaceTabID: "tab", sourcePaneContentID: pane,
-        sourcePaneTitle: pane.rawValue, sourcePaneIndex: 0, localCWD: repo.path, cwdSource: .shellReported)
-    }
-    _ = await model.retargetAndResolve(localTarget("one"))
-    let before = try XCTUnwrap(model.state.resolvedContext)
-    let retargeted = expectation(description: "local pane switch must not disable panel")
-    retargeted.isInverted = true
-    withObservationTracking { _ = model.isRetargeting } onChange: { retargeted.fulfill() }
-    _ = await model.retargetAndResolve(localTarget("two"))
-    await fulfillment(of: [retargeted], timeout: 0.1)
-    let after = try XCTUnwrap(model.state.resolvedContext)
-    XCTAssertEqual(after.sourcePaneContentID, "two")
-    XCTAssertEqual(after.sourcePaneTitle, "two")
-    XCTAssertEqual(after.repositoryID, before.repositoryID)
-    XCTAssertGreaterThan(after.contextGeneration, before.contextGeneration)
-    let readCount = await cacheReads.value
-    XCTAssertEqual(readCount, 1, "Same-directory rebind must not wait for another cache lookup")
+      sourcePaneContentID: before.sourcePaneContentID,
+      resolvedContextGeneration: before.contextGeneration,
+      terminalProviderGeneration: before.terminalProviderGeneration,
+      repositoryID: before.repositoryID, repoRoot: before.repoRoot)
+    XCTAssertFalse(
+      model.matches(oldReceipt), "An old acquisition cannot publish through the new owner")
   }
 
   func testRetainedResolutionStillRediscoversOnConnectionAndDirectoryChanges() async throws {
@@ -84,11 +60,16 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     var available = true
     let transport = ExecutionDiscoveryTransport()
     let store = GitRepositoryStore()
-    let runtime = GitRepositoryExecutionRuntime(repositoryStore: store,
-      operationQueue: GitOperationQueue(repositoryStore: store), captureRemote: { context in
-        let receipt = try XCTUnwrap(GitRemoteExecutionReceipt(endpoint: remote.1.endpoint,
-          terminalTarget: context.contextTarget))
-        return .init(receipt: receipt, transport: transport,
+    let runtime = GitRepositoryExecutionRuntime(
+      repositoryStore: store,
+      operationQueue: GitOperationQueue(repositoryStore: store),
+      captureRemote: { context in
+        let receipt = try XCTUnwrap(
+          GitRemoteExecutionReceipt(
+            endpoint: remote.1.endpoint,
+            terminalTarget: context.contextTarget))
+        return .init(
+          receipt: receipt, transport: transport,
           isCurrent: { available && live.contextTarget == receipt.terminalTarget })
       })
     let model = selectionModel(runtime: runtime, cacheLookup: { await store.model(for: $0) })
@@ -97,8 +78,10 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     live.remoteConnectionGeneration = .init()
     live.remoteCapabilitySessionID = "replacement"
     _ = await model.retargetAndResolve(try target(live, runtime: runtime))
-    XCTAssertEqual(model.executionBundle?.receipt?.terminalTarget.remoteCapabilitySessionID, "replacement")
-    live.remoteCWD = RemoteLocation(authority: "reconnect.invalid", path: "/elsewhere", trust: .reported)
+    XCTAssertEqual(
+      model.executionBundle?.receipt?.terminalTarget.remoteCapabilitySessionID, "replacement")
+    live.remoteCWD = RemoteLocation(
+      authority: "reconnect.invalid", path: "/elsewhere", trust: .reported)
     await transport.setRoots(["/elsewhere"])
     let movedTarget = try target(live, runtime: runtime)
     _ = await model.retargetAndResolve(movedTarget)
@@ -109,7 +92,9 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     XCTAssertNil(runtime.retainedExecution(for: movedTarget, using: model.executionBundle))
   }
 
-  func testWarmPickerSelectionValidatesOnlySelectedRootsAndPublishesMatchingCachedRows() async throws {
+  func testWarmPickerSelectionValidatesOnlySelectedRootsAndPublishesMatchingCachedRows()
+    async throws
+  {
     let remote = try remoteContext(host: "warm.invalid", pane: "one")
     let transport = ExecutionDiscoveryTransport()
     let store = GitRepositoryStore()
@@ -127,7 +112,9 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
       XCTAssertEqual(model.executionBundle?.repositoryID, id)
       XCTAssertEqual(model.state.resolvedContext?.repositoryID, id)
       XCTAssertEqual(model.state.resolvedContext?.snapshot?.repositoryID, id)
-      XCTAssertEqual(model.state.resolvedContext?.snapshot?.workingTree.changedFiles.map(\.path), [id.root + ".txt"])
+      XCTAssertEqual(
+        model.state.resolvedContext?.snapshot?.workingTree.changedFiles.map(\.path),
+        [id.root + ".txt"])
       XCTAssertEqual(model.state.resolvedContext?.snapshot?.recentHistory.map(\.subject), [id.root])
     }
     model.selectPanelTab(.changes)
@@ -137,10 +124,14 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     XCTAssertEqual(requests.filter { $0.method == .discover }.count, 1)
     let validations = requests.filter { $0.method == .run }
     XCTAssertEqual(validations.map(\.root), [zeta.root, alpha.root, zeta.root])
-    XCTAssertTrue(validations.allSatisfy { $0.arguments == ["rev-parse", "--path-format=absolute", "--show-toplevel"] })
+    XCTAssertTrue(
+      validations.allSatisfy {
+        $0.arguments == ["rev-parse", "--path-format=absolute", "--show-toplevel"]
+      })
   }
 
-  func testPickerKeepsMatchingBundleWhileCacheLookupIsPendingAndRejectsLateSelection() async throws {
+  func testPickerKeepsMatchingBundleWhileCacheLookupIsPendingAndRejectsLateSelection() async throws
+  {
     let remote = try remoteContext(host: "rapid.invalid", pane: "one")
     let transport = ExecutionDiscoveryTransport()
     let store = GitRepositoryStore()
@@ -149,10 +140,12 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     let zeta = GitRepositoryID(root: "/work/zeta", endpoint: remote.1.endpoint)
     for id in [alpha, zeta] { await cacheSnapshot(id, in: store) }
     let gate = ExecutionSelectionCacheGate(repositoryID: zeta)
-    let model = selectionModel(runtime: runtime, cacheLookup: { id in
-      await gate.suspend(id)
-      return await store.model(for: id)
-    })
+    let model = selectionModel(
+      runtime: runtime,
+      cacheLookup: { id in
+        await gate.suspend(id)
+        return await store.model(for: id)
+      })
     defer { model.close() }
     _ = await model.retargetAndResolve(try target(remote.0, runtime: runtime))
     model.selectPanelTab(.history)
@@ -218,24 +211,35 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     var live = original.0
     let transport = ExecutionDiscoveryTransport()
     let store = GitRepositoryStore()
-    let runtime = GitRepositoryExecutionRuntime(repositoryStore: store,
-      operationQueue: GitOperationQueue(repositoryStore: store), captureRemote: { context in
-        let receipt = try XCTUnwrap(GitRemoteExecutionReceipt(endpoint: original.1.endpoint,
-          terminalTarget: context.contextTarget))
-        return .init(receipt: receipt, transport: transport, isCurrent: { live.contextTarget == receipt.terminalTarget })
+    let runtime = GitRepositoryExecutionRuntime(
+      repositoryStore: store,
+      operationQueue: GitOperationQueue(repositoryStore: store),
+      captureRemote: { context in
+        let receipt = try XCTUnwrap(
+          GitRemoteExecutionReceipt(
+            endpoint: original.1.endpoint,
+            terminalTarget: context.contextTarget))
+        return .init(
+          receipt: receipt, transport: transport,
+          isCurrent: { live.contextTarget == receipt.terminalTarget })
       })
     let zeta = GitRepositoryID(root: "/work/zeta", endpoint: original.1.endpoint)
-    _ = try await runtime.resolve(target(live, runtime: runtime), requestID: GitRequestID("initial"))
+    _ = try await runtime.resolve(
+      target(live, runtime: runtime), requestID: GitRequestID("initial"))
     live.providerGeneration = 2
-    _ = try await runtime.resolve(target(live, runtime: runtime), selecting: zeta, requestID: GitRequestID("provider"))
+    _ = try await runtime.resolve(
+      target(live, runtime: runtime), selecting: zeta, requestID: GitRequestID("provider"))
     live.remoteConnectionGeneration = .init()
     live.remoteCapabilitySessionID = "reconnected"
-    let reconnected = try await runtime.resolve(target(live, runtime: runtime), selecting: zeta,
+    let reconnected = try await runtime.resolve(
+      target(live, runtime: runtime), selecting: zeta,
       requestID: GitRequestID("connection"))
     XCTAssertEqual(reconnected.bundle?.receipt?.terminalTarget, live.contextTarget)
-    live.remoteCWD = RemoteLocation(authority: "context.invalid", path: "/elsewhere", trust: .reported)
+    live.remoteCWD = RemoteLocation(
+      authority: "context.invalid", path: "/elsewhere", trust: .reported)
     await transport.setRoots(["/elsewhere/repo"])
-    let moved = try await runtime.resolve(target(live, runtime: runtime), selecting: zeta, requestID: GitRequestID("cwd"))
+    let moved = try await runtime.resolve(
+      target(live, runtime: runtime), selecting: zeta, requestID: GitRequestID("cwd"))
     XCTAssertEqual(moved.bundle?.repositoryID.root, "/elsewhere/repo")
     let requests = await transport.requests
     XCTAssertEqual(requests.filter { $0.method == .discover }.count, 4)
@@ -253,13 +257,16 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     runtime.retain(tabs: [], panes: ["one"])
     await transport.release()
     let completed = try await pending.value
-    _ = try await runtime.resolve(target, selecting: completed.discovery.repositories[1],
+    _ = try await runtime.resolve(
+      target, selecting: completed.discovery.repositories[1],
       requestID: GitRequestID("reopened"))
     let requests = await transport.requests
     XCTAssertEqual(requests.map(\.method), [.discover, .discover])
   }
 
-  func testFailedSelectionValidationAfterTabRemovalCannotRestoreCandidatesThroughFallback() async throws {
+  func testFailedSelectionValidationAfterTabRemovalCannotRestoreCandidatesThroughFallback()
+    async throws
+  {
     let remote = try remoteContext(host: "closed-validation.invalid", pane: "one")
     let transport = ExecutionDiscoveryTransport()
     let store = GitRepositoryStore()
@@ -269,7 +276,9 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     let zeta = initial.discovery.repositories[1]
     await transport.setTopLevel("")
     await transport.suspendNextRun()
-    let pending = Task { try await runtime.resolve(target, selecting: zeta, requestID: GitRequestID("closed")) }
+    let pending = Task {
+      try await runtime.resolve(target, selecting: zeta, requestID: GitRequestID("closed"))
+    }
     await transport.waitUntilRunStarted()
     runtime.retain(tabs: [], panes: ["one"])
     await transport.release()
@@ -287,7 +296,8 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     let runtime = executionRuntime(remote: remote, transport: transport, store: store)
     let target = try target(remote.0, runtime: runtime)
     let discovery = try await runtime.resolve(target, requestID: GitRequestID("initial"))
-    runtime.select(discovery.discovery.repositories[1], in: discovery.discovery.context, tabID: "tab")
+    runtime.select(
+      discovery.discovery.repositories[1], in: discovery.discovery.context, tabID: "tab")
     _ = try await runtime.resolve(target, requestID: GitRequestID("ordinary"))
     let requests = await transport.requests
     XCTAssertEqual(requests.filter { $0.method == .discover }.count, 2)
@@ -299,15 +309,20 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     let transport = ExecutionDiscoveryTransport()
     let store = GitRepositoryStore()
     var isCurrent = true
-    let runtime = GitRepositoryExecutionRuntime(repositoryStore: store,
-      operationQueue: GitOperationQueue(repositoryStore: store), captureRemote: { _ in
+    let runtime = GitRepositoryExecutionRuntime(
+      repositoryStore: store,
+      operationQueue: GitOperationQueue(repositoryStore: store),
+      captureRemote: { _ in
         .init(receipt: remote.1, transport: transport, isCurrent: { isCurrent })
       })
     let target = try target(remote.0, runtime: runtime)
     let discovery = try await runtime.resolve(target, requestID: GitRequestID("initial"))
     await transport.suspendNextRun()
-    let pending = Task { try await runtime.resolve(target, selecting: discovery.discovery.repositories[1],
-      requestID: GitRequestID("validation")) }
+    let pending = Task {
+      try await runtime.resolve(
+        target, selecting: discovery.discovery.repositories[1],
+        requestID: GitRequestID("validation"))
+    }
     await transport.waitUntilRunStarted()
     isCurrent = false
     await transport.release()
@@ -341,49 +356,16 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     XCTAssertEqual(model.state.resolvedContext?.snapshot?.repositoryID, alpha)
   }
 
-  func testDeletedLocalGitDirectoryCannotReuseCandidateWhenEnclosingRepositoryAppears() async throws {
-    let directory = FileManager.default.homeDirectoryForCurrentUser
-      .appendingPathComponent("Documents/ibudo-selection-test-\(UUID().uuidString)")
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let alpha = directory.appendingPathComponent("alpha")
-    let zeta = directory.appendingPathComponent("zeta")
-    for folder in [alpha, zeta] {
-      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-      let result = await GitProcessCommandRunner().run(GitCommandRequest(repoRoot: folder.path,
-        arguments: ["init", "--quiet"], timeout: 3, requestID: GitRequestID("init")))
-      XCTAssertTrue(result.succeeded)
-    }
-    let store = GitRepositoryStore()
-    let runtime = GitRepositoryExecutionRuntime(repositoryStore: store,
-      operationQueue: GitOperationQueue(repositoryStore: store), captureRemote: { _ in
-        throw GitRemoteTransportError.unavailable
-      })
-    let model = selectionModel(runtime: runtime, cacheLookup: { await store.model(for: $0) })
-    defer { model.close() }
-    let target = GitFocusedRepoTarget(workspaceID: "workspace", workspaceTabID: "tab", sourcePaneContentID: "local",
-      sourcePaneTitle: "", sourcePaneIndex: 0, localCWD: directory.path, cwdSource: .shellReported)
-    _ = await model.retargetAndResolve(target)
-    XCTAssertEqual(model.repositoryCandidates.count, 2)
-    let zetaID = GitRepositoryID(root: zeta.path)
-    await cacheSnapshot(zetaID, in: store)
-    let enclosing = await GitProcessCommandRunner().run(GitCommandRequest(repoRoot: directory.path,
-      arguments: ["init", "--quiet"], timeout: 3, requestID: GitRequestID("enclosing")))
-    XCTAssertTrue(enclosing.succeeded)
-    try FileManager.default.removeItem(at: zeta.appendingPathComponent(".git"))
-    await model.selectRepository(zetaID)
-    XCTAssertEqual(model.state.resolvedContext?.repositoryID, GitRepositoryID(root: directory.path))
-    XCTAssertEqual(model.executionBundle?.repositoryID, GitRepositoryID(root: directory.path))
-    XCTAssertNil(model.state.resolvedContext?.snapshot)
-  }
-
   func testSamePathDifferentHostsKeepCapturedBundleAndSelection() async throws {
     let first = try remoteContext(host: "one.invalid", pane: "one")
     let second = try remoteContext(host: "two.invalid", pane: "two")
     let firstTransport = ExecutionDiscoveryTransport()
     let secondTransport = ExecutionDiscoveryTransport()
     let store = GitRepositoryStore()
-    let runtime = GitRepositoryExecutionRuntime(repositoryStore: store,
-      operationQueue: GitOperationQueue(repositoryStore: store), captureRemote: { context in
+    let runtime = GitRepositoryExecutionRuntime(
+      repositoryStore: store,
+      operationQueue: GitOperationQueue(repositoryStore: store),
+      captureRemote: { context in
         context.paneContentID == "one"
           ? .init(receipt: first.1, transport: firstTransport, isCurrent: { true })
           : .init(receipt: second.1, transport: secondTransport, isCurrent: { true })
@@ -395,11 +377,15 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     XCTAssertEqual(captured.repositoryID.root, "/work/alpha")
     runtime.publish(captured, for: "tab")
     runtime.capture(captured, paneID: "changes")
-    runtime.select(discovered.discovery.repositories[1], in: discovered.discovery.context, tabID: "tab")
-    let selection = try await runtime.resolve(firstTarget, selecting: discovered.discovery.repositories[1], requestID: GitRequestID("select"))
+    runtime.select(
+      discovered.discovery.repositories[1], in: discovered.discovery.context, tabID: "tab")
+    let selection = try await runtime.resolve(
+      firstTarget, selecting: discovered.discovery.repositories[1],
+      requestID: GitRequestID("select"))
     XCTAssertEqual(selection.bundle?.repositoryID.root, "/work/zeta")
     let secondTarget = try target(second.0, runtime: runtime)
-    let other = try await runtime.resolve(secondTarget, selecting: captured.repositoryID, requestID: GitRequestID("other"))
+    let other = try await runtime.resolve(
+      secondTarget, selecting: captured.repositoryID, requestID: GitRequestID("other"))
     runtime.publish(other.bundle, for: "tab")
     XCTAssertNotEqual(other.bundle?.repositoryID, captured.repositoryID)
     XCTAssertEqual(other.bundle?.repositoryID.root, captured.repositoryID.root)
@@ -414,34 +400,47 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     secondContext.paneContentID = "two"
     secondContext.remoteConnectionGeneration = .init()
     secondContext.remoteCapabilitySessionID = "other-session"
-    let secondReceipt = try XCTUnwrap(GitRemoteExecutionReceipt(endpoint: first.1.endpoint,
-      terminalTarget: secondContext.contextTarget))
+    let secondReceipt = try XCTUnwrap(
+      GitRemoteExecutionReceipt(
+        endpoint: first.1.endpoint,
+        terminalTarget: secondContext.contextTarget))
     let store = GitRepositoryStore()
-    let runtime = GitRepositoryExecutionRuntime(repositoryStore: store,
-      operationQueue: GitOperationQueue(repositoryStore: store), captureRemote: { context in
-        .init(receipt: context.paneContentID == "one" ? first.1 : secondReceipt,
+    let runtime = GitRepositoryExecutionRuntime(
+      repositoryStore: store,
+      operationQueue: GitOperationQueue(repositoryStore: store),
+      captureRemote: { context in
+        .init(
+          receipt: context.paneContentID == "one" ? first.1 : secondReceipt,
           transport: ExecutionDiscoveryTransport(), isCurrent: { true })
       })
-    let firstExecution = try await runtime.resolve(target(first.0, runtime: runtime), requestID: GitRequestID("first"))
-    let secondExecution = try await runtime.resolve(target(secondContext, runtime: runtime), requestID: GitRequestID("second"))
+    let firstExecution = try await runtime.resolve(
+      target(first.0, runtime: runtime), requestID: GitRequestID("first"))
+    let secondExecution = try await runtime.resolve(
+      target(secondContext, runtime: runtime), requestID: GitRequestID("second"))
     let firstBundle = try XCTUnwrap(firstExecution.bundle)
     let secondBundle = try XCTUnwrap(secondExecution.bundle)
     XCTAssertEqual(firstBundle.repositoryID, secondBundle.repositoryID)
     runtime.publish(firstBundle, for: "first-tab")
     runtime.publish(secondBundle, for: "second-tab")
-    let context = ChangesPaneContext(repoRoot: firstBundle.repositoryID.root, repositoryID: firstBundle.repositoryID,
-      sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "second-tab", sourcePaneContentID: "two")
+    let context = ChangesPaneContext(
+      repoRoot: firstBundle.repositoryID.root, repositoryID: firstBundle.repositoryID,
+      sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "second-tab", sourcePaneContentID: "two"
+    )
     XCTAssertTrue(runtime.captureSource(for: context) === secondBundle)
-    let receipt = try GitSidebarRefreshReceipt(workspaceID: "workspace", workspaceTabID: "second-tab",
+    let receipt = try GitSidebarRefreshReceipt(
+      workspaceID: "workspace", workspaceTabID: "second-tab",
       sourcePaneContentID: "two", resolvedContextGeneration: 1, terminalProviderGeneration: nil,
       repositoryID: secondBundle.repositoryID, repoRoot: secondBundle.repositoryID.root)
     let operationID = GitOperationID("original-operation")
     runtime.bindOperation(operationID, bundle: firstBundle)
     let request = GitCoalescedRefreshRequest(
-      acquisition: GitRepositoryRefreshAcquisitionIdentity(repositoryID: firstBundle.repositoryID, generation: 1),
+      acquisition: GitRepositoryRefreshAcquisitionIdentity(
+        repositoryID: firstBundle.repositoryID, generation: 1),
       requestedSlices: [.workingTree],
-      effect: GitRepositoryRefreshEffect(repositorySlices: [.workingTree], operationIDs: [operationID], triggers: [.mutation]),
-      consumerReceipts: [.sidebar(receipt)], createdAt: Date(), ownershipLease: GitRefreshOwnershipLease())
+      effect: GitRepositoryRefreshEffect(
+        repositorySlices: [.workingTree], operationIDs: [operationID], triggers: [.mutation]),
+      consumerReceipts: [.sidebar(receipt)], createdAt: Date(),
+      ownershipLease: GitRefreshOwnershipLease())
     let pinnedBundle = await runtime.bundle(for: request)
     XCTAssertTrue(pinnedBundle === firstBundle)
     runtime.bindOperation(operationID, bundle: nil)
@@ -454,8 +453,10 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     let transport = ExecutionDiscoveryTransport(suspended: true)
     let store = GitRepositoryStore()
     var isCurrent = true
-    let runtime = GitRepositoryExecutionRuntime(repositoryStore: store,
-      operationQueue: GitOperationQueue(repositoryStore: store), captureRemote: { _ in
+    let runtime = GitRepositoryExecutionRuntime(
+      repositoryStore: store,
+      operationQueue: GitOperationQueue(repositoryStore: store),
+      captureRemote: { _ in
         .init(receipt: remote.1, transport: transport, isCurrent: { isCurrent })
       })
     let captured = try target(remote.0, runtime: runtime)
@@ -476,14 +477,19 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     let id = GitRepositoryID(root: "/work/alpha", endpoint: remote.1.endpoint)
     let counts = ExecutionRefreshCounts()
     let coordinator = GitRefreshCoordinator(
-      resolveLayout: { _, _ in XCTFail("Remote path reached local watch resolver"); throw GitRemoteTransportError.unavailable },
+      resolveLayout: { _, _ in
+        XCTFail("Remote path reached local watch resolver")
+        throw GitRemoteTransportError.unavailable
+      },
       startWatching: { _ in fatalError("Remote watch started") },
       submit: { _, _, _ in await counts.increment() }, removeAllDemand: { _ in },
       remotePollInterval: .milliseconds(20))
-    let receipt = try GitSidebarRefreshReceipt(workspaceID: "workspace", workspaceTabID: "tab",
+    let receipt = try GitSidebarRefreshReceipt(
+      workspaceID: "workspace", workspaceTabID: "tab",
       sourcePaneContentID: "one", resolvedContextGeneration: 1, terminalProviderGeneration: nil,
       repositoryID: id, repoRoot: id.root)
-    let demand = try GitRepositoryDemand(id: GitRepositoryDemandID("sidebar"), repositoryID: id, source: .sidebar(receipt))
+    let demand = try GitRepositoryDemand(
+      id: GitRepositoryDemandID("sidebar"), repositoryID: id, source: .sidebar(receipt))
     await coordinator.reconcile(demands: [demand])
     try await Task.sleep(for: .milliseconds(65))
     let before = await counts.value
@@ -499,14 +505,21 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
   func testRemoteGitActivityFromChangesOmitsContextAndFailurePayload() throws {
     let remote = try remoteContext(host: "private-host.invalid", pane: "one")
     let id = GitRepositoryID(root: "/private-repository", endpoint: remote.1.endpoint)
-    let pane = PaneActionContext(id: "changes", index: 1, kind: .changes,
+    let pane = PaneActionContext(
+      id: "changes", index: 1, kind: .changes,
       title: "private-title", localCWD: "/private-cwd", remoteCWD: "/private-remote")
-    let context = ActionContextSnapshot(selectedPane: pane, deliveryTargetPane: pane,
-      repo: RepoActionContext(root: id.root, repositoryID: id, branch: nil, contextGeneration: 1,
+    let context = ActionContextSnapshot(
+      selectedPane: pane, deliveryTargetPane: pane,
+      repo: RepoActionContext(
+        root: id.root, repositoryID: id, branch: nil, contextGeneration: 1,
         hasStagedChanges: true, hasUnstagedChanges: true, selectedTarget: nil))
-    let draft = ActivityLaunchRecorder.draft(for: ActionDispatchFailure(message: "private-stderr",
-      diagnostic: ActionDispatchDiagnostic(actionID: "git.stage_file", domain: .git, severity: .error,
-        recovery: .needsUserAction, message: "private-stderr", diagnosticCode: "git_failed")), context: context)
+    let draft = ActivityLaunchRecorder.draft(
+      for: ActionDispatchFailure(
+        message: "private-stderr",
+        diagnostic: ActionDispatchDiagnostic(
+          actionID: "git.stage_file", domain: .git, severity: .error,
+          recovery: .needsUserAction, message: "private-stderr", diagnosticCode: "git_failed")),
+      context: context)
     XCTAssertNil(draft.context.cwd)
     XCTAssertNil(draft.context.repoPath)
     XCTAssertNil(draft.context.hostAlias)
@@ -514,9 +527,13 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     XCTAssertNil(draft.context.paneTitle)
     XCTAssertFalse(draft.summary.contains("private"))
     XCTAssertFalse(draft.message?.contains("private") == true)
-    for actionID in ["git.stage_file", "workspace_tab.toggle_git_sidebar", "pane.focus"] as [ActionID] {
-      let failure = ActionDispatchFailure(message: "Unavailable",
-        diagnostic: ActionDispatchDiagnostic(actionID: actionID, domain: .git, severity: .error,
+    for actionID in ["git.stage_file", "workspace_tab.toggle_git_sidebar", "pane.focus"]
+      as [ActionID]
+    {
+      let failure = ActionDispatchFailure(
+        message: "Unavailable",
+        diagnostic: ActionDispatchDiagnostic(
+          actionID: actionID, domain: .git, severity: .error,
           recovery: .needsUserAction, message: "Unavailable", diagnosticCode: "unavailable"))
       let event = ActivityLaunchRecorder.draft(for: failure, context: context)
       XCTAssertNil(event.context.repoPath)
@@ -524,7 +541,8 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
       XCTAssertNil(event.context.remoteContext)
       XCTAssertNil(event.context.paneTitle)
 
-      let attributes = RuntimeLaunchBootstrap.dispatchSpanAttributes(request: ActionRequest(id: actionID),
+      let attributes = RuntimeLaunchBootstrap.dispatchSpanAttributes(
+        request: ActionRequest(id: actionID),
         source: "test", context: context)
       XCTAssertNil(attributes["context.repo_path"])
     }
@@ -536,17 +554,25 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     for rendererFailure in [false, true] {
       let harness = ChangesPaneRuntimeHarness()
       let model = harness.makeModel(repoRoot: id.root, repositoryID: id)
-      defer { model.cancel(); harness.cancelAll() }
-      let status = GitRepositorySnapshot(repositoryID: id, displayName: "repo",
+      defer {
+        model.cancel()
+        harness.cancelAll()
+      }
+      let status = GitRepositorySnapshot(
+        repositoryID: id, displayName: "repo",
         availability: GitRepositoryAvailability(state: .available))
-      model.startRefresh(operationID: GitOperationID("mutation"), trigger: .mutation, acceptedStatus: status)
+      model.startRefresh(
+        operationID: GitOperationID("mutation"), trigger: .mutation, acceptedStatus: status)
       await harness.waitForAcquisitionCount(1)
       if rendererFailure {
         model.publishProjection(includeFileRail: true)
         await harness.sessionFactory.waitForSessionCount(1)
-        await harness.waitUntil { harness.sessionFactory.sessions.first?.renderedDocuments.isEmpty == false }
+        await harness.waitUntil {
+          harness.sessionFactory.sessions.first?.renderedDocuments.isEmpty == false
+        }
         harness.sessionFactory.sessions[0].failNextRender()
-        harness.completeNext(with: harness.snapshot(generation: model.generation, paths: ["One.swift"]))
+        harness.completeNext(
+          with: harness.snapshot(generation: model.generation, paths: ["One.swift"]))
         await harness.waitUntil { model.presentationState == .degraded }
         XCTAssertEqual(model.inlineFailure?.diagnosticCode, "renderer_failed")
       } else {
@@ -561,24 +587,35 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
   func testCapturedRefreshAfterSourceClosesPublishesUnavailableFailure() async throws {
     let remote = try remoteContext(host: "closed.invalid", pane: "one")
     let store = GitRepositoryStore()
-    let runtime = GitRepositoryExecutionRuntime(repositoryStore: store,
-      operationQueue: GitOperationQueue(repositoryStore: store), captureRemote: { _ in
+    let runtime = GitRepositoryExecutionRuntime(
+      repositoryStore: store,
+      operationQueue: GitOperationQueue(repositoryStore: store),
+      captureRemote: { _ in
         .init(receipt: remote.1, transport: ExecutionDiscoveryTransport(), isCurrent: { true })
       })
-    let execution = try await runtime.resolve(target(remote.0, runtime: runtime), requestID: GitRequestID("discover"))
+    let execution = try await runtime.resolve(
+      target(remote.0, runtime: runtime), requestID: GitRequestID("discover"))
     let bundle = try XCTUnwrap(execution.bundle)
     runtime.capture(bundle, paneID: "changes-pane")
     let harness = ChangesPaneRuntimeHarness()
-    let model = harness.makeModel(repoRoot: bundle.repositoryID.root, repositoryID: bundle.repositoryID, sharedRefresh: true)
-    defer { model.cancel(); harness.cancelAll() }
+    let model = harness.makeModel(
+      repoRoot: bundle.repositoryID.root, repositoryID: bundle.repositoryID, sharedRefresh: true)
+    defer {
+      model.cancel()
+      harness.cancelAll()
+    }
     model.setSharedVisibility(true)
     let demand = try XCTUnwrap(model.sharedRefreshDemand)
-    guard case .changesPane(let receipt) = demand.source else { return XCTFail("Missing Changes receipt") }
+    guard case .changesPane(let receipt) = demand.source else {
+      return XCTFail("Missing Changes receipt")
+    }
     let request = GitCoalescedRefreshRequest(
-      acquisition: GitRepositoryRefreshAcquisitionIdentity(repositoryID: bundle.repositoryID, generation: 1),
+      acquisition: GitRepositoryRefreshAcquisitionIdentity(
+        repositoryID: bundle.repositoryID, generation: 1),
       requestedSlices: [.workingTree],
       effect: GitRepositoryRefreshEffect(repositorySlices: [.workingTree], triggers: [.manual]),
-      consumerReceipts: [.changesPane(receipt)], createdAt: Date(), ownershipLease: GitRefreshOwnershipLease())
+      consumerReceipts: [.changesPane(receipt)], createdAt: Date(),
+      ownershipLease: GitRefreshOwnershipLease())
     let availableBundle = await runtime.bundle(for: request)
     XCTAssertTrue(availableBundle === bundle)
     runtime.retain(tabs: [], panes: ["changes-pane"])
@@ -597,11 +634,14 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
   func testResolvedRemoteRepositoryHasTerminalGitHubUnavailablePresentation() async throws {
     let remote = try remoteContext(host: "github.invalid", pane: "one")
     let store = GitRepositoryStore()
-    let executions = GitRepositoryExecutionRuntime(repositoryStore: store,
-      operationQueue: GitOperationQueue(repositoryStore: store), captureRemote: { _ in
+    let executions = GitRepositoryExecutionRuntime(
+      repositoryStore: store,
+      operationQueue: GitOperationQueue(repositoryStore: store),
+      captureRemote: { _ in
         .init(receipt: remote.1, transport: ExecutionDiscoveryTransport(), isCurrent: { true })
       })
-    let execution = try await executions.resolve(target(remote.0, runtime: executions), requestID: GitRequestID("github"))
+    let execution = try await executions.resolve(
+      target(remote.0, runtime: executions), requestID: GitRequestID("github"))
     let runtime = try makeRuntime(defaultTerminalCWD: "/work")
     await runtime.reconcileGitFocusedRepoRuntime()
     let model = try focusedGitModel(in: runtime)
@@ -612,7 +652,8 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     XCTAssertFalse(projection.createEligible)
     XCTAssertNil(projection.repositoryTargetID)
     let presentation = GitPanelPullRequestModel(projection: projection, isAttached: true)
-    XCTAssertEqual(presentation.statusMessage, "Pull requests are unavailable for remote Git contexts.")
+    XCTAssertEqual(
+      presentation.statusMessage, "Pull requests are unavailable for remote Git contexts.")
   }
 
   func testCapturedDependenciesRenewSameSourceGenerationWithoutFollowingFocus() async throws {
@@ -621,18 +662,25 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     var liveEndpoint = original.1.endpoint
     let transport = ExecutionDiscoveryTransport()
     let store = GitRepositoryStore()
-    let executions = GitRepositoryExecutionRuntime(repositoryStore: store,
-      operationQueue: GitOperationQueue(repositoryStore: store), captureRemote: { context in
-        let receipt = try XCTUnwrap(GitRemoteExecutionReceipt(endpoint: liveEndpoint,
-          terminalTarget: context.contextTarget))
-        return .init(receipt: receipt, transport: transport,
+    let executions = GitRepositoryExecutionRuntime(
+      repositoryStore: store,
+      operationQueue: GitOperationQueue(repositoryStore: store),
+      captureRemote: { context in
+        let receipt = try XCTUnwrap(
+          GitRemoteExecutionReceipt(
+            endpoint: liveEndpoint,
+            terminalTarget: context.contextTarget))
+        return .init(
+          receipt: receipt, transport: transport,
           isCurrent: { receipt.terminalTarget == liveContext.contextTarget })
       })
     executions.currentRemoteContext = { pane in pane == "source" ? liveContext : nil }
-    let execution = try await executions.resolve(target(liveContext, runtime: executions), requestID: GitRequestID("original"))
+    let execution = try await executions.resolve(
+      target(liveContext, runtime: executions), requestID: GitRequestID("original"))
     let bundle = try XCTUnwrap(execution.bundle)
     executions.capture(bundle, paneID: "changes")
-    let context = ChangesPaneContext(repoRoot: bundle.repositoryID.root, repositoryID: bundle.repositoryID,
+    let context = ChangesPaneContext(
+      repoRoot: bundle.repositoryID.root, repositoryID: bundle.repositoryID,
       sourceWorkspaceID: "workspace", sourceWorkspaceTabID: "tab", sourcePaneContentID: "source")
     let dependencies = ChangesPaneRuntimeDependencies(
       executionIsCurrent: { executions.isCurrent($0) },
@@ -641,19 +689,24 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
       bindExecution: { paneID, _ in executions.capturedBundle(for: paneID) },
       refreshStatus: { _, _ in throw GitRemoteTransportError.unavailable },
       acquireDiff: { _ in throw GitRemoteTransportError.unavailable },
-      mutateFile: { _, _, _ in throw GitRemoteTransportError.unavailable })
-      .bindingExecution(for: "changes", context: context)
+      mutateFile: { _, _, _ in throw GitRemoteTransportError.unavailable }
+    )
+    .bindingExecution(for: "changes", context: context)
     let initiallyValid = await dependencies.validateCapturedContext(context)
     XCTAssertTrue(initiallyValid)
     let operationID = GitOperationID("in-flight")
     executions.bindOperation(operationID, bundle: bundle)
-    let acceptedReadback = dependencies.bindRefreshExecution?(operationID, bundle.receipt) ?? dependencies
+    let acceptedReadback =
+      dependencies.bindRefreshExecution?(operationID, bundle.receipt) ?? dependencies
     let beforeReconnect = await transport.count
     liveContext.remoteConnectionGeneration = .init()
     liveContext.remoteCapabilitySessionID = "renewed-session"
-    let diffRequest = GitChangesDiffRequest(repoRoot: bundle.repositoryID.root, repositoryID: bundle.repositoryID,
-      paneContentID: "changes", requestID: GitRequestID("metadata"), documentID: "document", generation: 1,
-      sourceMode: .workingTree, workingTree: GitWorkingTreeSnapshot(), statusIdentity: GitChangesStatusIdentity("accepted"))
+    let diffRequest = GitChangesDiffRequest(
+      repoRoot: bundle.repositoryID.root, repositoryID: bundle.repositoryID,
+      paneContentID: "changes", requestID: GitRequestID("metadata"), documentID: "document",
+      generation: 1,
+      sourceMode: .workingTree, workingTree: GitWorkingTreeSnapshot(),
+      statusIdentity: GitChangesStatusIdentity("accepted"))
     do {
       _ = try await acceptedReadback.acquireDiff(diffRequest)
       XCTFail("Readback changed its execution after accepted status")
@@ -667,9 +720,11 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     XCTAssertEqual(renewed.receipt?.terminalTarget, liveContext.contextTarget)
     XCTAssertEqual(renewed.repositoryID, bundle.repositoryID)
     let request = GitCoalescedRefreshRequest(
-      acquisition: GitRepositoryRefreshAcquisitionIdentity(repositoryID: bundle.repositoryID, generation: 2),
+      acquisition: GitRepositoryRefreshAcquisitionIdentity(
+        repositoryID: bundle.repositoryID, generation: 2),
       requestedSlices: [.workingTree],
-      effect: GitRepositoryRefreshEffect(repositorySlices: [.workingTree], operationIDs: [operationID], triggers: [.mutation]),
+      effect: GitRepositoryRefreshEffect(
+        repositorySlices: [.workingTree], operationIDs: [operationID], triggers: [.mutation]),
       consumerReceipts: [], createdAt: Date(), ownershipLease: GitRefreshOwnershipLease())
     let pinned = await executions.bundle(for: request)
     XCTAssertTrue(pinned === bundle)
@@ -681,7 +736,8 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
       XCTFail("Deferred file acquisition changed its execution")
     } catch { XCTAssertEqual(error as? GitRemoteTransportError, .staleContext) }
     liveContext.remoteConnectionGeneration = .init()
-    liveContext.remoteCWD = RemoteLocation(authority: "same.invalid", path: "/elsewhere", trust: .reported)
+    liveContext.remoteCWD = RemoteLocation(
+      authority: "same.invalid", path: "/elsewhere", trust: .reported)
     await transport.setRoots(["/elsewhere/repo"])
     let outsideAuthority = await dependencies.validateCapturedContext(context)
     XCTAssertFalse(outsideAuthority)
@@ -699,34 +755,45 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     XCTAssertFalse(unavailable)
   }
 
-  private func executionRuntime(
+  func executionRuntime(
     remote: (ResolvedTerminalContextSnapshot, GitRemoteExecutionReceipt),
     transport: ExecutionDiscoveryTransport, store: GitRepositoryStore
   ) -> GitRepositoryExecutionRuntime {
-    GitRepositoryExecutionRuntime(repositoryStore: store,
-      operationQueue: GitOperationQueue(repositoryStore: store), captureRemote: { _ in
+    GitRepositoryExecutionRuntime(
+      repositoryStore: store,
+      operationQueue: GitOperationQueue(repositoryStore: store),
+      captureRemote: { _ in
         .init(receipt: remote.1, transport: transport, isCurrent: { true })
       })
   }
 
-  private func cacheSnapshot(_ id: GitRepositoryID, in store: GitRepositoryStore) async {
+  func cacheSnapshot(_ id: GitRepositoryID, in store: GitRepositoryStore) async {
     let request = await store.beginRefresh(repositoryID: id)
-    let snapshot = GitRepositorySnapshot(repositoryID: id, displayName: id.root,
+    let snapshot = GitRepositorySnapshot(
+      repositoryID: id, displayName: id.root,
       workingTree: GitWorkingTreeSnapshot(changedFiles: [GitChangedFile(path: id.root + ".txt")]),
-      recentHistory: [GitHistoryEntry(objectID: try! GitObjectID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
-        authorName: "Fixture", subject: id.root)],
+      recentHistory: [
+        GitHistoryEntry(
+          objectID: try! GitObjectID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+          authorName: "Fixture", subject: id.root)
+      ],
       availability: GitRepositoryAvailability(state: .available))
     _ = await store.completeRefresh(request: request, result: .success(snapshot))
   }
 
-  private func selectionModel(
-    runtime: GitRepositoryExecutionRuntime, cacheLookup: @escaping GitFocusedRepoRuntimeCacheLookup
+  func selectionModel(
+    runtime: GitRepositoryExecutionRuntime, cacheLookup: @escaping GitFocusedRepoRuntimeCacheLookup,
+    coordinatedRefresh: @escaping GitFocusedRepoCoordinatedRefresh = {
+      _, _, _, _ in .init(accepted: true, diagnosticCode: nil)
+    }
   ) -> GitFocusedRepoRuntimeModel {
     let completion = GitOperationCompletion(refreshDomains: [])
-    let model = GitFocusedRepoRuntimeModel(workspaceID: "workspace", workspaceTabID: "tab",
-      resolver: { _, _ in fatalError("Execution runtime owns discovery") }, cacheLookup: cacheLookup,
+    let model = GitFocusedRepoRuntimeModel(
+      workspaceID: "workspace", workspaceTabID: "tab",
+      resolver: { _, _ in fatalError("Execution runtime owns discovery") },
+      cacheLookup: cacheLookup,
       refresher: { _ in fatalError("Coordinated refresh owns acquisition") },
-      coordinatedRefresh: { _, _, _, _ in .init(accepted: true, diagnosticCode: nil) },
+      coordinatedRefresh: coordinatedRefresh,
       stageFile: { _ in completion }, unstageFile: { _ in completion },
       stageFiles: { _ in completion }, unstageFiles: { _ in completion },
       stageAll: { _ in completion }, unstageAll: { _ in completion }, commit: { _ in completion },
@@ -735,31 +802,46 @@ final class GitRepositoryExecutionRuntimeTests: XCTestCase {
     return model
   }
 
-  private func target(_ context: ResolvedTerminalContextSnapshot, runtime: GitRepositoryExecutionRuntime) throws -> GitFocusedRepoTarget {
+  func target(
+    _ context: ResolvedTerminalContextSnapshot, runtime: GitRepositoryExecutionRuntime
+  ) throws -> GitFocusedRepoTarget {
     let source = try runtime.remoteSource(for: context)
-    return GitFocusedRepoTarget(workspaceID: "workspace", workspaceTabID: "tab", sourcePaneContentID: context.paneContentID,
-      sourcePaneTitle: "", sourcePaneIndex: 0, localCWD: context.remoteCWD?.path ?? "/work", cwdSource: .sshRemote,
-      terminalProviderGeneration: context.providerGeneration, endpoint: source.1, executionID: source.0)
+    return GitFocusedRepoTarget(
+      workspaceID: "workspace", workspaceTabID: "tab", sourcePaneContentID: context.paneContentID,
+      sourcePaneTitle: "", sourcePaneIndex: 0, localCWD: context.remoteCWD?.path ?? "/work",
+      cwdSource: .sshRemote,
+      terminalProviderGeneration: context.providerGeneration, endpoint: source.1,
+      executionID: source.0)
   }
 
-  private func remoteContext(host: String, pane: PaneContentID) throws -> (ResolvedTerminalContextSnapshot, GitRemoteExecutionReceipt) {
+  func remoteContext(host: String, pane: PaneContentID) throws -> (
+    ResolvedTerminalContextSnapshot, GitRemoteExecutionReceipt
+  ) {
     let profile = try SSHProfileEditableDraft(displayName: "fixture", address: host)
       .makeProfile(createdAt: .distantPast, updatedAt: .distantPast)
-    let context = ResolvedTerminalContextSnapshot(workspaceID: "workspace", workspaceTabID: "tab",
-      paneContentID: pane, paneKind: .sshTerminal, resolvedAt: Date(), remoteConnectionGeneration: .init(),
-      remoteCapabilitySessionID: "private-session", remoteCWD: RemoteLocation(authority: host, path: "/work", trust: .reported),
+    let context = ResolvedTerminalContextSnapshot(
+      workspaceID: "workspace", workspaceTabID: "tab",
+      paneContentID: pane, paneKind: .sshTerminal, resolvedAt: Date(),
+      remoteConnectionGeneration: .init(),
+      remoteCapabilitySessionID: "private-session",
+      remoteCWD: RemoteLocation(authority: host, path: "/work", trust: .reported),
       cwdSource: .sshRemote)
-    return (context, try XCTUnwrap(GitRemoteExecutionReceipt(endpoint: .ssh(try SSHPaneLaunchIdentity(profile: profile)),
-      terminalTarget: context.contextTarget)))
+    return (
+      context,
+      try XCTUnwrap(
+        GitRemoteExecutionReceipt(
+          endpoint: .ssh(try SSHPaneLaunchIdentity(profile: profile)),
+          terminalTarget: context.contextTarget))
+    )
   }
 }
 
-private actor ExecutionRefreshCounts {
+actor ExecutionRefreshCounts {
   var value = 0
   func increment() { value += 1 }
 }
 
-private actor ExecutionDiscoveryTransport: GitRemoteTransporting {
+actor ExecutionDiscoveryTransport: GitRemoteTransporting {
   var count = 0
   var requests: [GitRemoteRequest] = []
   var topLevel: String?
@@ -782,17 +864,25 @@ private actor ExecutionDiscoveryTransport: GitRemoteTransporting {
     if count > 0 { return }
     await withCheckedContinuation { started = $0 }
   }
-  func release() { suspended = false; resume?.resume(); resume = nil }
-  func performGit(_ request: GitRemoteRequest, receipt: GitRemoteExecutionReceipt, input: Data,
-    onStart: @escaping @Sendable () -> Void) async throws -> GitRemoteResponse {
+  func release() {
+    suspended = false
+    resume?.resume()
+    resume = nil
+  }
+  func performGit(
+    _ request: GitRemoteRequest, receipt: GitRemoteExecutionReceipt, input: Data,
+    onStart: @escaping @Sendable () -> Void
+  ) async throws -> GitRemoteResponse {
     count += 1
     requests.append(request)
-    started?.resume(); started = nil
+    started?.resume()
+    started = nil
     if suspended { await withCheckedContinuation { resume = $0 } }
     if request.method == .run, pauseNextRun {
       pauseNextRun = false
       runStarted = true
-      runWaiter?.resume(); runWaiter = nil
+      runWaiter?.resume()
+      runWaiter = nil
       await withCheckedContinuation { resume = $0 }
     }
     let result: [String: Any] = [
@@ -800,9 +890,12 @@ private actor ExecutionDiscoveryTransport: GitRemoteTransporting {
       "exitCode": 0, "didStart": false, "timedOut": false, "cancelled": false,
       "stdoutTruncated": false, "stderrTruncated": false,
     ]
-    return GitRemoteResponse(result: try JSONDecoder().decode(GitRemoteResult.self,
-      from: JSONSerialization.data(withJSONObject: result)),
-      stdout: request.method == .run ? Data(((topLevel ?? request.root ?? "") + "\n").utf8) : Data())
+    return GitRemoteResponse(
+      result: try JSONDecoder().decode(
+        GitRemoteResult.self,
+        from: JSONSerialization.data(withJSONObject: result)),
+      stdout: request.method == .run ? Data(((topLevel ?? request.root ?? "") + "\n").utf8) : Data()
+    )
   }
 }
 
@@ -815,12 +908,16 @@ private actor ExecutionSelectionCacheGate {
   func suspend(_ id: GitRepositoryID) async {
     guard id == repositoryID else { return }
     suspended = true
-    started?.resume(); started = nil
+    started?.resume()
+    started = nil
     await withCheckedContinuation { resume = $0 }
   }
   func waitUntilStarted() async {
     if suspended { return }
     await withCheckedContinuation { started = $0 }
   }
-  func release() { resume?.resume(); resume = nil }
+  func release() {
+    resume?.resume()
+    resume = nil
+  }
 }

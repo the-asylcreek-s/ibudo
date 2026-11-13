@@ -21,7 +21,8 @@ private struct FileTreeHandlerInputs {
   let runtimeStore: FileTreeRuntimeStore
   let searchRuntimeStore: FileSearchRuntimeStore
   let previewActions: FilePreviewActionHandlers
-  let openRemotePreview: @MainActor @Sendable (RemoteFileLocation, ActionContextSnapshot) -> FilePreviewActionResult
+  let openRemotePreview:
+    @MainActor @Sendable (RemoteFileLocation, ActionContextSnapshot) -> FilePreviewActionResult
   let externalActions: FileTreeExternalActions
   let recordResult:
     @MainActor @Sendable (
@@ -82,53 +83,63 @@ extension CommandRoutingLaunchBootstrap {
       },
       refresh: makeFileTreeRefreshHandler(inputs),
       openPreview: { target, context in
-        let result = runtimeStore.openPreview(
-          target,
-          context: context,
-          openRemotePreview: inputs.openRemotePreview
-        ) { location, previewContext in
-          var payload: [String: ActionPayload] = [
-            "path": .string(location.path)
-          ]
-          if let rootPath = location.rootPath {
-            payload["root_path"] = .string(rootPath)
+        runtimeStore.performServerAction(target, context: context) {
+          let result = runtimeStore.openPreview(
+            target,
+            context: context,
+            openRemotePreview: inputs.openRemotePreview
+          ) { location, previewContext in
+            var payload: [String: ActionPayload] = [
+              "path": .string(location.path)
+            ]
+            if let rootPath = location.rootPath {
+              payload["root_path"] = .string(rootPath)
+            }
+            let request = ActionRequest(id: target.actionID, payload: payload)
+            return previewActions.open(request, previewContext).filePreviewActionResult
           }
-          let request = ActionRequest(id: target.actionID, payload: payload)
-          return previewActions.open(request, previewContext).filePreviewActionResult
+          return recordResult(result, target, context)
         }
-        return recordResult(result, target, context)
       },
       copyPath: { target, context in
-        let result = runtimeStore.copyPath(
-          target,
-          context: context,
-          externalActions: externalActions
-        )
-        return recordResult(result, target, context)
+        runtimeStore.performServerAction(target, context: context) {
+          let result = runtimeStore.copyPath(
+            target,
+            context: context,
+            externalActions: externalActions
+          )
+          return recordResult(result, target, context)
+        }
       },
       copyRelativePath: { target, context in
-        let result = runtimeStore.copyRelativePath(
-          target,
-          context: context,
-          externalActions: externalActions
-        )
-        return recordResult(result, target, context)
+        runtimeStore.performServerAction(target, context: context) {
+          let result = runtimeStore.copyRelativePath(
+            target,
+            context: context,
+            externalActions: externalActions
+          )
+          return recordResult(result, target, context)
+        }
       },
       revealInFinder: { target, context in
-        let result = runtimeStore.revealInFinder(
-          target,
-          context: context,
-          externalActions: externalActions
-        )
-        return recordResult(result, target, context)
+        runtimeStore.performServerAction(target, context: context) {
+          let result = runtimeStore.revealInFinder(
+            target,
+            context: context,
+            externalActions: externalActions
+          )
+          return recordResult(result, target, context)
+        }
       },
       openExternally: { target, context in
-        let result = runtimeStore.openExternally(
-          target,
-          context: context,
-          externalActions: externalActions
-        )
-        return recordResult(result, target, context)
+        runtimeStore.performServerAction(target, context: context) {
+          let result = runtimeStore.openExternally(
+            target,
+            context: context,
+            externalActions: externalActions
+          )
+          return recordResult(result, target, context)
+        }
       },
       toggleDotfiles: { target, context in
         let result = runtimeStore.toggleDotfiles(target, context: context)
@@ -186,7 +197,9 @@ extension CommandRoutingLaunchBootstrap {
     ) -> Void
   {
     { result, target, context in
-      guard target.remoteRootID == nil, context.lastTerminalLikePane?.resolvedTerminalContext?.paneKind != .sshTerminal else { return }
+      guard target.remoteRootID == nil,
+        context.lastTerminalLikePane?.resolvedTerminalContext?.paneKind != .sshTerminal
+      else { return }
       let resultStatus: String
       let traceStatus: RuntimeTraceStatus
       let diagnosticCode: String?
@@ -253,8 +266,10 @@ extension CommandRoutingLaunchBootstrap {
   {
     { result, target, context in
       traceResult(result, target, context)
-      guard target.remoteRootID == nil, context.lastTerminalLikePane?.resolvedTerminalContext?.paneKind != .sshTerminal,
-        case .failed(let failure) = result else {
+      guard target.remoteRootID == nil,
+        context.lastTerminalLikePane?.resolvedTerminalContext?.paneKind != .sshTerminal,
+        case .failed(let failure) = result
+      else {
         return result
       }
       _ = try? activityEventStore.append(

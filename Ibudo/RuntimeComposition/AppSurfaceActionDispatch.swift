@@ -1,0 +1,66 @@
+import IbudoCommands
+import IbudoCore
+
+@MainActor
+func makePaneSurfaceActionDispatcher(
+  runtime: IbudoRuntime, tracing: ActionDispatchTraceContext,
+  refresh: @escaping @MainActor () -> Void
+) -> @MainActor @Sendable (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult {
+  { request, confirmation in
+    let context = runtime.currentActionContext(focusedWindowID: "main-window")
+    if let result = dispatchCloseActionIfAsync(
+      request, context: context, confirmation: confirmation, runtime: runtime,
+      source: "pane_surface", tracing: tracing, refresh: refresh)
+    {
+      return result
+    }
+    let result = runtime.commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(
+      request
+    ) {
+      RuntimeLaunchBootstrap.dispatchWithTrace(
+        request, context: context, runtime: runtime.commandRoutingRuntime,
+        source: "pane_surface", confirmation: confirmation, tracing: tracing)
+    }
+    observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
+    refresh()
+    return result
+  }
+}
+
+/// UI callbacks stay synchronous while the action owns acknowledged close and layout mutation.
+@MainActor
+func dispatchCloseActionIfAsync(
+  _ request: ActionRequest, context: ActionContextSnapshot,
+  confirmation: ActionDispatchConfirmation = .none, runtime: IbudoRuntime,
+  source: String, tracing: ActionDispatchTraceContext,
+  refresh: @escaping @MainActor () -> Void
+) -> ActionDispatchResult? {
+  guard ["pane.close", "workspace_tab.close", "workspace.delete"].contains(request.id.rawValue),
+    runtime.actionDispatcher.requiresAsyncDispatch(request)
+  else { return nil }
+  Task { @MainActor in
+    let result: ActionDispatchResult
+    do {
+      let initial = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
+        request, context: context, runtime: runtime.commandRoutingRuntime,
+        source: source, confirmation: confirmation, tracing: tracing)
+      if case .requiresConfirmation(let prompt) = initial,
+        RuntimeLaunchBootstrap.confirmAction(prompt)
+      {
+        result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
+          request, context: context, runtime: runtime.commandRoutingRuntime,
+          source: source, confirmation: .confirmed(prompt.id), tracing: tracing)
+      } else {
+        result = initial
+      }
+    } catch {
+      result = .unavailable(
+        ActionUnavailable(
+          reason: "The close could not be confirmed. Try again.",
+          diagnosticCode: "managed_close_unconfirmed"))
+    }
+    observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
+    refresh()
+  }
+  return .succeeded(ActionDispatchReceipt(actionID: request.id))
+}

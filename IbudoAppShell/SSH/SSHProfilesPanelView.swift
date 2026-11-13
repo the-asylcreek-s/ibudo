@@ -46,7 +46,9 @@ public struct SSHProfilesPanelView: View {
         SSHProfilesPanelActionFailure(
           presentation: failure,
           retry: failure.offersRetry
-            ? { state.retryFailure(context: context(), using: dispatch) }
+            ? {
+              Task { try? await state.retryFailureAsync(context: context(), using: dispatchAsync) }
+            }
             : nil,
           dismiss: state.dismissFailure
         )
@@ -56,6 +58,7 @@ public struct SSHProfilesPanelView: View {
       }
       content
     }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(AppChromeStyle.regionSunkenFill)
   }
 
@@ -232,7 +235,7 @@ public struct SSHProfilesPanelView: View {
   }
 
   private func perform(_ request: ActionRequest) {
-    state.dispatch(request, context: context(), using: dispatch)
+    performAsync(request)
   }
 
   private func performAsync(_ request: ActionRequest) {
@@ -578,7 +581,7 @@ private struct SSHProfileConfirmationDialogModifier: ViewModifier {
         state.confirmationActionTitle,
         role: prompt.destructive ? .destructive : nil
       ) {
-        if let dispatchAsync, !presentsForEditor {
+        if let dispatchAsync {
           guard let captured = state.capturePendingConfirmationForAsyncDispatch() else { return }
           let capturedContext = context()
           Task { @MainActor in

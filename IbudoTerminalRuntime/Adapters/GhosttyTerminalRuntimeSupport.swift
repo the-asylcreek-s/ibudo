@@ -99,6 +99,8 @@ final class GhosttyTerminalHandle {
   var immediateDeferredResizeWorkItem: DispatchWorkItem?
   var isApplyingDeferredResize = false
   var localServerSession: LocalServerTerminalSession?
+  var managedSSHResource: ServerSSHConnectionResource?
+  var managedSSHProcessGeneration: SSHProcessGeneration?
   var pendingSSHLaunch: GhosttyPendingSSHLaunch?
   var sshSession: HostManagedSSHTerminalSession?
   var sshSessionBox: HostManagedSSHTerminalSessionBox?

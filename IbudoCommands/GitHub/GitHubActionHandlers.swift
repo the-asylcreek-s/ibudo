@@ -34,6 +34,7 @@ public struct GitHubActionHandlers: Sendable {
   public let createPullRequest: AsyncActionHandler
   public let openPullRequest: ActionHandler
   public let copyPullRequestURL: ActionHandler
+  public let cancelCheckout: AsyncActionHandler
   public let checkoutPullRequest: AsyncActionHandler
   public let closePullRequest: AsyncActionHandler
   public let openMergePullRequestModal: AsyncActionHandler
@@ -60,6 +61,7 @@ public struct GitHubActionHandlers: Sendable {
     checkoutPullRequest: @escaping ConfirmedMutation = {
       _, _, _ in .unavailable(unavailableRuntime())
     },
+    cancelCheckout: @escaping AsyncPresentation = { _, _ in .unavailable(unavailableRuntime()) },
     closePullRequest: @escaping ConfirmedMutation = {
       _, _, _ in .unavailable(unavailableRuntime())
     },
@@ -81,6 +83,7 @@ public struct GitHubActionHandlers: Sendable {
     self.openPullRequest = Self.openPullRequestAction(resolvedAvailability, openPullRequest)
     self.copyPullRequestURL = Self.presentationAction(
       resolvedAvailability, copyPullRequestURL)
+    self.cancelCheckout = Self.asyncPresentationAction(resolvedAvailability, cancelCheckout)
     self.checkoutPullRequest = Self.confirmedAction(resolvedAvailability, checkoutPullRequest)
     self.closePullRequest = Self.confirmedAction(resolvedAvailability, closePullRequest)
     self.openMergePullRequestModal = Self.asyncPresentationAction(

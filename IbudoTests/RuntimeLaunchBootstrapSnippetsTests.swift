@@ -544,7 +544,8 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
         terminalAdapter ?? RecordingPasteTerminalAdapter()
       },
       localFileWatchStarter: localFileWatchStarter,
-      snippetLoader: snippetLoader
+      snippetLoader: snippetLoader,
+      localSnippetStore: SnippetStore(database: database)
     )
     if waitForInitialSnippetLoad {
       runtime.refreshSnippets()
@@ -686,7 +687,7 @@ private func waitUntil(
 }
 
 @MainActor
-private final class RecordingPasteTerminalAdapter: TerminalRuntimeAdapter,
+final class RecordingPasteTerminalAdapter: TerminalRuntimeAdapter,
   TerminalClipboardPasteDeliveringAdapter
 {
   private var handles: Set<PaneContentID> = []

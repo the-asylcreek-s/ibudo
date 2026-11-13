@@ -16,7 +16,17 @@ struct GitPanelPullRequests: View {
         messageView(message, id: "github-pull-requests-access-state")
       }
       if let message = model.operationMessage {
-        messageView(message, id: "github-pull-requests-operation-state")
+        HStack {
+          messageView(message, id: "github-pull-requests-operation-state")
+          if model.checkoutProgress == .running, let targetID = model.repositoryTargetID {
+            Button("Cancel") {
+              _ = dispatch(
+                ActionRequest(
+                  id: "github.cancel_checkout", payload: ["target_id": .string(targetID)]))
+            }
+            .accessibilityIdentifier("github-cancel-checkout")
+          }
+        }
       }
 
       if let message = model.listMessage {

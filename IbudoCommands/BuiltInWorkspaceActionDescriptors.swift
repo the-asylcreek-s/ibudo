@@ -58,6 +58,7 @@ extension BuiltInActions {
         sideEffects: [.mutatesSession],
         requiresConfirmation: false,
         availability: actions.deleteAvailability,
+        asyncHandler: actions.deleteAsync,
         handler: actions.delete
       ),
       descriptor(

@@ -262,6 +262,29 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     case .failure(let error):
       return .failure(error)
     }
+    // These reads take no lease, so a checkout can move HEAD between them.
+    // The second pass reads the branch it settled on.
+    for _ in 0..<2 {
+      if let result = await readSettledBranches(
+        repoRoot: repoRoot, requestID: requestID, configuredRemoteNames: configuredRemoteNames)
+      {
+        return result
+      }
+    }
+    return .failure(branchParseFailure(repoRoot: repoRoot, "Current branch identity changed."))
+  }
+
+  /// Nil when HEAD moved while the branches were being read.
+  private func readSettledBranches(
+    repoRoot: String,
+    requestID: GitRequestID,
+    configuredRemoteNames: [GitRemoteName]
+  ) async -> Result<
+    (
+      snapshot: GitBranchSnapshot, entries: [GitBranchEntry], configuredRemoteNames: [GitRemoteName]
+    ),
+    GitContractError
+  >? {
     let initialHead: BranchHeadObservation
     switch await readBranchHeadObservation(repoRoot: repoRoot, requestID: requestID) {
     case .success(let observation):
@@ -303,14 +326,12 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
           case .success(let validatedFinalName) where validatedFinalName == finalHead.currentName:
             return .success((snapshot, entries, configuredRemoteNames))
           case .success:
-            return .failure(
-              branchParseFailure(repoRoot: repoRoot, "Current branch identity changed."))
+            return nil
           case .failure(let error):
             return .failure(error)
           }
         case .success:
-          return .failure(
-            branchParseFailure(repoRoot: repoRoot, "Current branch identity changed."))
+          return nil
         case .failure(let error):
           return .failure(error)
         }

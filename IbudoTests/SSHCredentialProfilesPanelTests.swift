@@ -186,8 +186,9 @@ final class SSHCredentialProfilesPanelTests: XCTestCase {
           profileActions: profileActions)))
     let state = SSHProfilesPanelState()
 
-    state.dispatch(request, context: ActionContextSnapshot()) { request, context, confirmation in
-      dispatcher.dispatch(request, context: context, confirmation: confirmation)
+    try await state.dispatchAsync(request, context: ActionContextSnapshot()) {
+      request, context, confirmation in
+      try await dispatcher.dispatchAsync(request, context: context, confirmation: confirmation)
     }
     try await state.confirmPendingAsync(context: ActionContextSnapshot()) {
       request, context, confirmation in
@@ -204,7 +205,7 @@ final class SSHCredentialProfilesPanelTests: XCTestCase {
     XCTAssertFalse(state.failedRequestNeedsConfirmation)
     XCTAssertEqual(SSHProfilesPanelActionFailurePresentation(state: state)?.offersRetry, false)
     var retryCount = 0
-    state.retryFailure(context: ActionContextSnapshot()) { _, _, _ in
+    try await state.retryFailureAsync(context: ActionContextSnapshot()) { _, _, _ in
       retryCount += 1
       return .succeeded(ActionDispatchReceipt(actionID: request.id))
     }
@@ -630,8 +631,9 @@ final class SSHCredentialProfilesPanelTests: XCTestCase {
       registry: try ActionRegistry.builtIns(
         sshActions: SSHActionHandlers(profileActions: profileActions)))
 
-    state.dispatch(request, context: ActionContextSnapshot()) { request, context, confirmation in
-      dispatcher.dispatch(request, context: context, confirmation: confirmation)
+    try await state.dispatchAsync(request, context: ActionContextSnapshot()) {
+      request, context, confirmation in
+      try await dispatcher.dispatchAsync(request, context: context, confirmation: confirmation)
     }
     let deletion = Task {
       try? await state.confirmPendingAsync(context: ActionContextSnapshot()) {

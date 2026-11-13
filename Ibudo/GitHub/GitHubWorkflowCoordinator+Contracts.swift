@@ -37,8 +37,13 @@ protocol GitHubWorkflowExecuting: AnyObject {
   func merge(
     _ invocation: GitHubWorkflowCoordinator.WorkflowMutationInvocation
   ) async -> GitHubWorkflowCoordinator.WorkflowMutationResult
+  func cancelCheckout(repositoryID: GitRepositoryID)
   func cancelActiveMutations()
   func terminatePresentations() async -> Bool
+}
+
+extension GitHubWorkflowExecuting {
+  func cancelCheckout(repositoryID: GitRepositoryID) {}
 }
 
 enum GitHubWorkflowExecutorBindingError: Error, Equatable {

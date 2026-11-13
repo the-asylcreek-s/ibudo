@@ -1,12 +1,11 @@
 import Foundation
+@testable import IbudoAppShell
 import IbudoBrowserRuntime
 import IbudoCommands
 import IbudoCore
 import IbudoServices
 import IbudoStorage
 import XCTest
-
-@testable import IbudoAppShell
 
 extension RuntimeLaunchBootstrapGitHubTests {
   func testDetachedLocalIdentityPreservesHeadAndDirtyStateWithoutSymbolicRef() throws {
@@ -432,6 +431,15 @@ extension RuntimeLaunchBootstrapGitHubTests {
         targetID: targetID, confirmation: .none)
     }
     await gate.waitUntilMutationStarted()
+    XCTAssertEqual(
+      runtime.gitHubWorkflowCoordinator.checkoutProgress[context.repositoryID], .running)
+    XCTAssertEqual(
+      runtime.gitHubWorkflowCoordinator.availability(
+        ActionRequest(id: "github.cancel_checkout", payload: ["target_id": .string(targetID)]),
+        context: Self.actionContext(context)), .available)
+    _ = await runtime.gitHubWorkflowCoordinator.cancelCheckout(targetID: targetID)
+    XCTAssertEqual(
+      runtime.gitHubWorkflowCoordinator.checkoutProgress[context.repositoryID], .cancelling)
     let termination = runtime.applicationWillTerminate()
     await gate.waitUntilPresentationsTerminated()
 
@@ -451,6 +459,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       mutationResult,
       .unavailable(GitHubActionHandlers.unavailableRuntime()))
     await termination.value
+    XCTAssertNil(runtime.gitHubWorkflowCoordinator.checkoutProgress[context.repositoryID])
     XCTAssertEqual(gate.terminationCount(), 1)
     XCTAssertEqual(
       try runtime.activityEventStore.count(filter: ActivityEventFilter(category: .github)), 1)

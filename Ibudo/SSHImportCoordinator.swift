@@ -2,6 +2,7 @@ import Foundation
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
+import IbudoServices
 
 typealias SSHImportConfigChooser = @MainActor @Sendable () -> URL?
 typealias SSHImportPreviewLoader = @Sendable (URL) async -> SSHImportPreview
@@ -38,6 +39,9 @@ final class SSHImportCoordinator {
   private let refreshProfiles: @MainActor @Sendable () -> Void
   private var importTask: Task<Void, Never>?
   private var importStartedAt: ContinuousClock.Instant?
+  private var serverSession: ServerSSHImportSession?
+  private var pendingDiscard: Task<Void, Never>?
+  private var unconfirmedImport: (preview: SSHImportPreview, selection: SSHImportSelection)?
 
   init(
     state: SSHImportPreviewState,
@@ -55,8 +59,51 @@ final class SSHImportCoordinator {
     self.refreshProfiles = refreshProfiles
   }
 
+  convenience init(
+    state: SSHImportPreviewState,
+    chooseConfig: @escaping SSHImportConfigChooser,
+    serverSession: ServerSSHImportSession,
+    recordDiagnostic: @escaping @MainActor @Sendable (SSHImportDiagnostic) -> Void = { _ in },
+    refreshProfiles: @escaping @MainActor @Sendable () -> Void = {}
+  ) {
+    self.init(
+      state: state, chooseConfig: chooseConfig,
+      loadPreview: { url in
+        do { return try await serverSession.load(ownerPath: url.path) } catch {
+          return try! SSHImportPreview(rootFailure: .unreadableRoot)
+        }
+      },
+      confirmProfiles: { profiles in
+        let selection = await MainActor.run {
+          try? SSHImportSelection(
+            acceptedProfileIDs: state.acceptedProfileIDs,
+            warnedProfileIDs: state.warnedProfileIDs,
+            acknowledgedExecutableRiskProfileIDs:
+              state.acknowledgedExecutableRiskProfileIDs.intersection(state.warnedProfileIDs))
+        }
+        guard let selection else { return .failure(.confirmationFailed) }
+        do {
+          return .succeeded(
+            importedCount: try await serverSession.confirm(profiles: profiles, selection: selection)
+          )
+        } catch ServerServiceError.remote(let code, _) where code == "ssh_operation_unconfirmed" {
+          return .failure(.unconfirmed)
+        } catch ServerServiceError.remote(let code, _) where code == "ssh_operation_outcome_lost" {
+          return .failure(.outcomeLost)
+        } catch is CancellationError { return .cancelled } catch {
+          return .failure(.confirmationFailed)
+        }
+      },
+      recordDiagnostic: recordDiagnostic, refreshProfiles: refreshProfiles)
+    self.serverSession = serverSession
+  }
+
   func beginImport() -> ActionDispatchResult {
     guard importTask == nil else {
+      return .succeeded(ActionDispatchReceipt(actionID: "ssh.import_openssh_config"))
+    }
+    if let unconfirmedImport {
+      state.presentUnconfirmed(unconfirmedImport.preview, selection: unconfirmedImport.selection)
       return .succeeded(ActionDispatchReceipt(actionID: "ssh.import_openssh_config"))
     }
     guard let selectedURL = chooseConfig() else {
@@ -64,7 +111,9 @@ final class SSHImportCoordinator {
       return .succeeded(ActionDispatchReceipt(actionID: "ssh.import_openssh_config"))
     }
     importStartedAt = .now
-    importTask = Task { [weak self, loadPreview] in
+    importTask = Task { [weak self, loadPreview, pendingDiscard] in
+      await pendingDiscard?.value
+      guard !Task.isCancelled else { return }
       let preview = await loadPreview(selectedURL)
       guard !Task.isCancelled, let self else { return }
       self.state.present(preview)
@@ -82,19 +131,38 @@ final class SSHImportCoordinator {
     recordDiagnostic(Self.diagnostic(operation: "preview", result: "cancelled"))
     importStartedAt = nil
     state.dismiss()
+    if let serverSession {
+      pendingDiscard = Task { await serverSession.cancel() }
+    }
   }
 
   func confirm(_ profiles: [SSHProfile]) async -> SSHImportConfirmationResult {
     let startedAt = ContinuousClock.now
+    let preview = state.preview
+    let selection = try? SSHImportSelection(
+      acceptedProfileIDs: state.acceptedProfileIDs,
+      warnedProfileIDs: state.warnedProfileIDs,
+      acknowledgedExecutableRiskProfileIDs:
+        state.acknowledgedExecutableRiskProfileIDs.intersection(state.warnedProfileIDs))
     let result = await confirmProfiles(profiles)
     let resultCode: String
     let errorCode: SSHImportBoundedErrorCode?
     switch result {
     case .succeeded:
+      unconfirmedImport = nil
       (resultCode, errorCode) = ("succeeded", nil)
       refreshProfiles()
     case .cancelled: (resultCode, errorCode) = ("cancelled", nil)
-    case .failure: (resultCode, errorCode) = ("failed", .confirmationFailed)
+    case .failure(let code):
+      if code == .unconfirmed, unconfirmedImport == nil, let preview, let selection {
+        unconfirmedImport = (preview, selection)
+      } else if code == .outcomeLost {
+        // The server no longer has the import's result, so offering it again can
+        // never settle. The profile list shows what it did.
+        unconfirmedImport = nil
+        refreshProfiles()
+      }
+      (resultCode, errorCode) = ("failed", .confirmationFailed)
     }
     recordDiagnostic(
       Self.diagnostic(

@@ -26,6 +26,7 @@ extension BuiltInActions {
         context: .workspace,
         payloadSchema: snippetIDPayloadSchema,
         availability: actions.pasteAvailability,
+        asyncHandler: actions.asyncHandler,
         handler: actions.paste
       ),
       descriptor(
@@ -35,6 +36,7 @@ extension BuiltInActions {
         context: .workspace,
         payloadSchema: snippetIDPayloadSchema,
         availability: actions.copyAvailability,
+        asyncHandler: actions.asyncHandler,
         handler: actions.copy
       ),
       descriptor(
@@ -45,6 +47,7 @@ extension BuiltInActions {
         payloadSchema: snippetDraftPayloadSchema,
         sideEffects: [.mutatesSession],
         availability: actions.createAvailability,
+        asyncHandler: actions.asyncHandler,
         handler: actions.create
       ),
       descriptor(
@@ -62,6 +65,7 @@ extension BuiltInActions {
         context: .workspace,
         payloadSchema: snippetIDPayloadSchema,
         availability: actions.editAvailability,
+        asyncHandler: actions.asyncHandler,
         handler: actions.edit
       ),
       descriptor(
@@ -72,6 +76,7 @@ extension BuiltInActions {
         payloadSchema: snippetUpdatePayloadSchema,
         sideEffects: [.mutatesSession],
         availability: actions.updateAvailability,
+        asyncHandler: actions.asyncHandler,
         handler: actions.update
       ),
       descriptor(
@@ -89,6 +94,7 @@ extension BuiltInActions {
           destructive: true
         ),
         availability: actions.deleteAvailability,
+        asyncHandler: actions.asyncHandler,
         handler: actions.delete
       ),
     ]

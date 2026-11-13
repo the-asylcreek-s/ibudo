@@ -905,7 +905,7 @@ private actor RefreshAcceptanceGate {
   }
 }
 
-private struct SynchronousGitCommandRunner: GitCommandRunning {
+struct SynchronousGitCommandRunner: GitCommandRunning {
   func run(_ request: GitCommandRequest) async -> GitCommandResult {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")

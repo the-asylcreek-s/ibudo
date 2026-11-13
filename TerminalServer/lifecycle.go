@@ -16,8 +16,15 @@ func (t *terminal) foregroundGroup() int {
 		return 0
 	}
 	var group int32
-	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, t.master.Fd(), syscall.TIOCGPGRP, uintptr(unsafe.Pointer(&group)))
-	if errno != 0 {
+	raw, err := t.master.SyscallConn()
+	if err != nil {
+		return 0
+	}
+	var errno syscall.Errno
+	err = raw.Control(func(fd uintptr) {
+		_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, fd, syscall.TIOCGPGRP, uintptr(unsafe.Pointer(&group)))
+	})
+	if err != nil || errno != 0 {
 		return 0
 	}
 	return int(group)

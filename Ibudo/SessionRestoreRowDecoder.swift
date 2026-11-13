@@ -335,9 +335,25 @@ extension SessionRestoreRowDecoder {
   private func restoredSSHTerminalContext(
     _ context: SSHTerminalPaneContext?
   ) -> SSHTerminalPaneContext? {
-    guard let context,
-      (try? SSHArgvBuilder().buildInvocation(for: context.launchIdentity)) != nil
-    else {
+    guard let context else { return nil }
+    if let pending = context.pendingServerConnection {
+      guard !pending.owner.serverID.isEmpty, !pending.owner.epoch.isEmpty,
+        UUID(uuidString: pending.operationID) != nil,
+        context.serverResource == nil
+      else { return nil }
+    }
+    if let resource = context.serverResource {
+      guard !resource.owner.serverID.isEmpty, !resource.owner.epoch.isEmpty,
+        UUID(uuidString: resource.connectionID) != nil,
+        UUID(uuidString: resource.generation) != nil,
+        resource.terminalID == "ssh-\(resource.connectionID)",
+        case .profile(let profileID, let revision, _) = context.launchIdentity,
+        UUID(uuidString: resource.profileID) == profileID,
+        resource.profileRevision == revision.rawValue
+      else { return nil }
+    } else if context.pendingServerConnection == nil,
+      (try? SSHArgvBuilder().buildInvocation(for: context.launchIdentity)) == nil
+    {
       return nil
     }
     return SessionSSHTerminalContextSanitizer.sanitized(context)

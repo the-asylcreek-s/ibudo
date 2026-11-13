@@ -149,7 +149,8 @@ final class GitRuntimeCoordinator {
       context: context,
       liveTabIDs: Set(workspaceStore.workspaces.flatMap { $0.tabStore.tabs.map(\.id) })
     )
-    guard let context = latestFocusedContext, gitFocusedRepoRuntimeStore.usesCoordinatedRefresh else {
+    guard let context = latestFocusedContext, gitFocusedRepoRuntimeStore.usesCoordinatedRefresh
+    else {
       return
     }
     gitFocusedRepoRuntimeStore.executionRuntime?.followRepositoryStatuses(
@@ -175,7 +176,8 @@ final class GitRuntimeCoordinator {
       presentedSlices: presentedSlices
     )
     guard let currentContext = latestFocusedContext else { return }
-    if didResolveNewContext, gitFocusedRepoRuntimeStore.sidebarDemand(context: currentContext) == nil,
+    if didResolveNewContext,
+      gitFocusedRepoRuntimeStore.sidebarDemand(context: currentContext) == nil,
       let oneShot = gitFocusedRepoRuntimeStore.sidebarDemand(
         context: currentContext,
         requiresVisiblePanel: false
@@ -328,9 +330,11 @@ final class GitRuntimeCoordinator {
         resolvedStashObjectID = nil
       case .stash(let ref, _):
         if stashObjectIDResolver == nil,
-          let bundle = gitFocusedRepoRuntimeStore.model(for: workspaceTabID)?.executionBundle {
+          let bundle = gitFocusedRepoRuntimeStore.model(for: workspaceTabID)?.executionBundle
+        {
           resolvedStashObjectID = try await bundle.capturedDiff.resolveStashObjectID(
-            repoRoot: initialContext.repoRoot, selector: ref, requestID: GitRequestID(UUID().uuidString))
+            repoRoot: initialContext.repoRoot, selector: ref,
+            requestID: GitRequestID(UUID().uuidString))
         } else {
           resolvedStashObjectID = try await (stashObjectIDResolver ?? resolveStashObjectID)(
             initialContext.repoRoot, ref, GitRequestID(UUID().uuidString))
@@ -800,7 +804,9 @@ final class GitRuntimeCoordinator {
     }
     if let resolvedContext {
       attributes["pane.id"] = .string(resolvedContext.sourcePaneContentID.rawValue)
-      if resolvedContext.repositoryID.endpoint == .local, let providerGeneration = resolvedContext.terminalProviderGeneration {
+      if resolvedContext.repositoryID.endpoint == .local,
+        let providerGeneration = resolvedContext.terminalProviderGeneration
+      {
         attributes["provider.generation"] = .number(Double(providerGeneration))
       }
       attributes["repository.identity"] = .string(

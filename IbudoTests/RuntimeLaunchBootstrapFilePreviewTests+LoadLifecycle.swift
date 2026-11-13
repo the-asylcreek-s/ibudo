@@ -19,6 +19,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     try "Loaded preview".write(to: fileURL, atomically: true, encoding: .utf8)
     let lines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
@@ -49,6 +50,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     let scheduler = TestSessionPersistenceScheduler()
     let lines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
@@ -252,7 +254,8 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     let first = await loader.waitForRequestCount(1)
     XCTAssertEqual(store.model(for: "preview-2")?.state, .idle)
     XCTAssertEqual(
-      adapter.state(for: "preview-2", expectedLocation: .local(locations[1])).presentationKind, .loading)
+      adapter.state(for: "preview-2", expectedLocation: .local(locations[1])).presentationKind,
+      .loading)
     for index in 1...2 {
       let request = await loader.waitForRequestCount(index)
       await loader.complete(
@@ -266,13 +269,15 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
 
     let replacement = try LocalFileLocation(path: "/workspace/replacement.txt")
     XCTAssertEqual(
-      adapter.state(for: first.identity.paneID, expectedLocation: .local(replacement)).presentationKind,
+      adapter.state(for: first.identity.paneID, expectedLocation: .local(replacement))
+        .presentationKind,
       .loading)
     let changed = previewLoadingSnapshot(locations: [replacement])
     let replaceTask = Task { await store.reconcile(workspaces: [changed]) }
     let replacementRequest = await loader.waitForRequestCount(3)
     XCTAssertEqual(
-      adapter.state(for: first.identity.paneID, expectedLocation: .local(replacement)).presentationKind,
+      adapter.state(for: first.identity.paneID, expectedLocation: .local(replacement))
+        .presentationKind,
       .loading)
     await loader.complete(
       replacementRequest, resolution: .text(.complete),
@@ -280,7 +285,8 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
       content: .text(LocalFilePreviewTextContent(text: "replacement", totalByteCount: 11)))
     await replaceTask.value
     XCTAssertEqual(
-      adapter.state(for: first.identity.paneID, expectedLocation: .local(replacement)).presentationKind,
+      adapter.state(for: first.identity.paneID, expectedLocation: .local(replacement))
+        .presentationKind,
       .readyText("replacement"))
   }
 
@@ -394,6 +400,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     let fileURL = directory.appendingPathComponent("closable.txt")
     try "Closable".write(to: fileURL, atomically: true, encoding: .utf8)
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -451,6 +458,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     try "Survivor".write(to: fileURL, atomically: true, encoding: .utf8)
     let adapter = RecordingRuntimeMetadataTerminalAdapter()
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -516,6 +524,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     let fileURL = directory.appendingPathComponent("sole-preview.txt")
     try "Sole preview".write(to: fileURL, atomically: true, encoding: .utf8)
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: Self.configuration(lastPaneExitPolicy: .closeWorkspaceTab),
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -559,6 +568,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     let fileURL = directory.appendingPathComponent("tab-preview.txt")
     try "Tab preview".write(to: fileURL, atomically: true, encoding: .utf8)
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -598,6 +608,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     let fileURL = directory.appendingPathComponent("workspace-preview.txt")
     try "Workspace preview".write(to: fileURL, atomically: true, encoding: .utf8)
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -634,6 +645,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     try "Existing".write(to: fileURL, atomically: true, encoding: .utf8)
     let lines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
@@ -660,6 +672,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -686,6 +699,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     let first = directory.appendingPathComponent("first.txt")
     try "First".write(to: first, atomically: true, encoding: .utf8)
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),

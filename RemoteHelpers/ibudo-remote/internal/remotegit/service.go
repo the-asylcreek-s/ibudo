@@ -187,12 +187,17 @@ func validArguments(arguments []string) bool {
 	default:
 		return false
 	}
+	options := true
 	for _, argument := range arguments {
 		if strings.ContainsRune(argument, 0) || len(argument) > 65536 {
 			return false
 		}
-		for _, prefix := range []string{"--exec", "--upload-pack", "--receive-pack", "--ext-diff", "--output=", "--git-dir", "--work-tree", "--config-env", "--exec-path"} {
-			if strings.HasPrefix(argument, prefix) {
+		options = options && argument != "--"
+		// Git accepts any unambiguous abbreviation of a long option.
+		name, _, _ := strings.Cut(argument, "=")
+		abbreviated := options && len(name) > 2 && strings.HasPrefix(name, "--")
+		for _, prefix := range []string{"--exec", "--upload-pack", "--receive-pack", "--ext-diff", "--output", "--git-dir", "--work-tree", "--config-env", "--exec-path"} {
+			if strings.HasPrefix(argument, prefix) || abbreviated && strings.HasPrefix(prefix, name) {
 				return false
 			}
 		}

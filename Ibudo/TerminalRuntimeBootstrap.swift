@@ -180,6 +180,7 @@ final class TerminalLaunchCWDResolver {
 @MainActor
 public final class TerminalRuntimeBootstrap {
   let registry: TerminalRuntimeRegistry
+  var managedSSHRuntime: ManagedSSHConnectionRuntime?
   var reconnectSSHProfile: @MainActor (UUID) async -> Bool = { _ in false }
   private let defaultTerminalCWD: String
   private let cwdResolver: TerminalLaunchCWDResolver
@@ -320,6 +321,22 @@ public final class TerminalRuntimeBootstrap {
     return TerminalRuntimeExitAssembly(router: terminalExitRouter)
   }
 
+  func managedSSHPaneIDs(in paneIDs: Set<PaneContentID>) -> Set<PaneContentID> {
+    managedSSHRuntime?.managedPaneIDs(in: paneIDs) ?? []
+  }
+
+  func repairPreparedTerminalHost(_ paneID: PaneContentID) {
+    hostRepairCoordinator.repairHost(for: paneID)
+  }
+
+  func closeManagedSSH(paneIDs: Set<PaneContentID>) async throws {
+    guard !paneIDs.isEmpty else { return }
+    guard let managedSSHRuntime else {
+      throw ServerServiceError.unsupported
+    }
+    try await managedSSHRuntime.close(paneIDs: paneIDs)
+  }
+
   func prepareExistingTerminals(
     in store: WorkspaceTabStore,
     launchMode: ExistingTerminalLaunchMode = .freshRuntime
@@ -407,7 +424,8 @@ public final class TerminalRuntimeBootstrap {
         requestedCWD: requestedCWD,
         environment: environment,
         profileID: paneContent.terminalContext?.terminalProfileID,
-        effectiveConfiguration: configResolver?(paneContent, environment, configurationProvider?() ?? configuration)
+        effectiveConfiguration: configResolver?(
+          paneContent, environment, configurationProvider?() ?? configuration)
       )
     )
     if shouldRecordRestoredPreparation {
@@ -429,6 +447,12 @@ public final class TerminalRuntimeBootstrap {
     guard let sshContext = paneContent.sshTerminalContext else {
       return
     }
+    if let managedSSHRuntime {
+      managedSSHRuntime.prepare(
+        paneContent, in: workspaceTabID, isRestored: isRestoredLaunch,
+        configuration: configResolver?(paneContent, [:], configurationProvider?() ?? configuration))
+      return
+    }
     guard let invocation = try? SSHArgvBuilder().buildInvocation(for: sshContext.launchIdentity)
     else {
       return
@@ -446,7 +470,8 @@ public final class TerminalRuntimeBootstrap {
         launchIdentity: sshContext.launchIdentity,
         argv: invocation,
         environment: environment,
-        effectiveConfiguration: configResolver?(paneContent, environment, configurationProvider?() ?? configuration)
+        effectiveConfiguration: configResolver?(
+          paneContent, environment, configurationProvider?() ?? configuration)
       )
     )
     if !isRestoredLaunch, result.failureCode != nil {

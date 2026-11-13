@@ -56,6 +56,7 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
   public let createEligible: Bool
   public let requiresRemoteSelection: Bool
   public let operationOwnership: GitHubOperationOwnership?
+  public let checkoutProgress: GitHubCheckoutProgress?
 
   public init(
     access: GitPanelPullRequestAccess,
@@ -73,7 +74,8 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
     failedCheckIDs: Set<GitHubPullRequestID> = [],
     createEligible: Bool? = nil,
     requiresRemoteSelection: Bool = false,
-    operationOwnership: GitHubOperationOwnership? = nil
+    operationOwnership: GitHubOperationOwnership? = nil,
+    checkoutProgress: GitHubCheckoutProgress? = nil
   ) {
     self.access = access
     self.repositoryTargetID = repositoryTargetID
@@ -91,6 +93,7 @@ public struct GitPanelPullRequestsProjection: Equatable, Sendable {
     self.createEligible = createEligible ?? current.isAcceptedNoCurrent
     self.requiresRemoteSelection = requiresRemoteSelection
     self.operationOwnership = operationOwnership
+    self.checkoutProgress = checkoutProgress
   }
 }
 
@@ -274,6 +277,7 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
   let listMessage: String?
   let isRefreshing: Bool
   let operationMessage: String?
+  let checkoutProgress: GitHubCheckoutProgress?
   let operationOwnership: GitHubOperationOwnership?
   let showsCreate: Bool
   let createButtonTitle: String
@@ -305,21 +309,27 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
       requiresRemoteSelection: projection.requiresRemoteSelection)
     listMessage = projection.access == .ready ? Self.listMessage(projection.list) : nil
     isRefreshing = projection.list.isLoading
-    operationMessage = projection.operationOwnership.map {
-      switch $0.state {
-      case .active: "GitHub operation in progress…"
-      case .persistingUnresolved, .deletingUnresolved: "Saving GitHub operation recovery…"
-      case .unresolved: "GitHub operation outcome is unresolved. Sync to recover."
-      case .applied: "GitHub operation applied."
-      case .notApplied: "GitHub operation was not applied."
+    checkoutProgress = projection.checkoutProgress
+    operationMessage =
+      projection.checkoutProgress.map {
+        $0 == .running ? "Checking out pull request…" : "Cancelling checkout…"
       }
-    }
+      ?? projection.operationOwnership.map {
+        switch $0.state {
+        case .active: "GitHub operation in progress…"
+        case .persistingUnresolved, .deletingUnresolved: "Saving GitHub operation recovery…"
+        case .unresolved: "GitHub operation outcome is unresolved. Sync to recover."
+        case .applied: "GitHub operation applied."
+        case .notApplied: "GitHub operation was not applied."
+        }
+      }
     operationOwnership = projection.operationOwnership
     showsCreate =
       isAttached && projection.access == .ready
       && projection.repositoryTargetID != nil
       && (projection.createEligible || projection.requiresRemoteSelection)
       && projection.operationOwnership?.excludesMutations != true
+      && projection.checkoutProgress == nil
     createButtonTitle = projection.requiresRemoteSelection ? "Select Remote" : "Create PR"
   }
 
@@ -376,7 +386,8 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
     case .notLoaded: "Sync to load pull requests."
     case .loading: "Loading pull requests…"
     case .ready: nil
-    case .unsupportedNetworkConfiguration: "Repository proxy or certificate settings are not supported by the GitHub connection."
+    case .unsupportedNetworkConfiguration:
+      "Repository proxy or certificate settings are not supported by the GitHub connection."
     case .environmentUnavailable: "Repository environment could not be loaded. Sync to retry."
     case .executableMissing: "GitHub CLI was not found in the repository environment."
     case .repositoryUnresolved: "GitHub repository could not be resolved."

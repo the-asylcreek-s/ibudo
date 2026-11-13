@@ -23,6 +23,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     let loader = OrderedFilePreviewLoader(order: order)
     let watcher = PreviewRuntimeFileWatchStarter(order: order)
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -109,6 +110,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     let order = PreviewRuntimeFileWatchOrderRecorder()
     let watcher = PreviewRuntimeFileWatchStarter(order: order)
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -223,6 +225,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     let loader = OrderedFilePreviewLoader(order: order)
     let watcher = PreviewRuntimeFileWatchStarter(order: order)
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -273,6 +276,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     let loader = OrderedFilePreviewLoader(order: order)
     let watcher = PreviewRuntimeFileWatchStarter(order: order)
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -339,6 +343,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     let loader = OrderedFilePreviewLoader(order: order)
     let watcher = PreviewRuntimeFileWatchStarter(order: order)
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -411,6 +416,7 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     let loader = OrderedFilePreviewLoader(order: order)
     let watcher = PreviewRuntimeFileWatchStarter(order: order)
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),

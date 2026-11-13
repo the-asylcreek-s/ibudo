@@ -708,6 +708,8 @@ private final class SSHProfilesDisposableAcceptanceHarness {
       copyToPasteboard: { _ in },
       pasteboardCopyResult: { _ in true },
       sshProfileSearchRuntime: profileRuntime,
+      sshProfileActions: .storeFixture(
+        storage: store, runtime: profileRuntime, present: { _ in .unavailable }),
       sshCurrentProfileRead: store.profile(id:),
       sshProfileActionPresentation: { _ in .unavailable },
       sshLaunchAttemptScheduler: { $0() },
@@ -726,7 +728,8 @@ private final class SSHProfilesDisposableAcceptanceHarness {
       id: "ssh.create_profile",
       payload: ["draft": .string(encodedDraft)]
     )
-    _ = dispatch(createRequest, context: context, runtime: runtime, recorder: lifecycleRecorder)
+    _ = try await dispatch(
+      createRequest, context: context, runtime: runtime, recorder: lifecycleRecorder)
     let updateRequest = ActionRequest(
       id: "ssh.update_profile",
       payload: [
@@ -735,7 +738,8 @@ private final class SSHProfilesDisposableAcceptanceHarness {
         "draft": .string(encodedDraft),
       ]
     )
-    _ = dispatch(updateRequest, context: context, runtime: runtime, recorder: lifecycleRecorder)
+    _ = try await dispatch(
+      updateRequest, context: context, runtime: runtime, recorder: lifecycleRecorder)
     let recoveryRequest = ActionRequest(
       id: "ssh.recover_profile",
       payload: [
@@ -744,7 +748,8 @@ private final class SSHProfilesDisposableAcceptanceHarness {
         "draft": .string(encodedDraft),
       ]
     )
-    _ = dispatch(recoveryRequest, context: context, runtime: runtime, recorder: lifecycleRecorder)
+    _ = try await dispatch(
+      recoveryRequest, context: context, runtime: runtime, recorder: lifecycleRecorder)
     guard
       case .succeeded(let invalidDeletionToken) = try store.invalidDeletionToken(
         id: SSHProfilesPrivacySentinels.invalidRevisionID)
@@ -756,7 +761,7 @@ private final class SSHProfilesDisposableAcceptanceHarness {
         "invalid_row_token": .string(invalidDeletionToken.encodedValue),
       ]
     )
-    let deletionPrompt = dispatch(
+    let deletionPrompt = try await dispatch(
       deletionRequest,
       context: context,
       runtime: runtime,
@@ -766,7 +771,7 @@ private final class SSHProfilesDisposableAcceptanceHarness {
       throw SSHProfilesAcceptanceFailure.invalidDeletion
     }
     guard
-      case .succeeded = dispatch(
+      case .succeeded = try await dispatch(
         deletionRequest,
         context: context,
         runtime: runtime,
@@ -847,17 +852,15 @@ private final class SSHProfilesDisposableAcceptanceHarness {
     runtime: IbudoRuntime,
     recorder: AppLifecycleRecording,
     confirmation: ActionDispatchConfirmation = .none
-  ) -> ActionDispatchResult {
-    runtime.commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(request) {
-      RuntimeLaunchBootstrap.dispatchWithTrace(
-        request,
-        context: context,
-        runtime: runtime.commandRoutingRuntime,
-        source: "ssh_profiles_privacy_acceptance",
-        confirmation: confirmation,
-        tracing: appActionTraceContext(runtime: runtime, recorder: recorder)
-      )
-    }
+  ) async throws -> ActionDispatchResult {
+    try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
+      request,
+      context: context,
+      runtime: runtime.commandRoutingRuntime,
+      source: "ssh_profiles_privacy_acceptance",
+      confirmation: confirmation,
+      tracing: appActionTraceContext(runtime: runtime, recorder: recorder)
+    )
   }
 
   private func loadedSnapshot(

@@ -18,7 +18,8 @@ public struct SSHCapturedUploadSession: Sendable {
   public let option: SSHUploadSessionOption
   let processGeneration: SSHProcessGeneration
   let launchIdentity: SSHPaneLaunchIdentity
-  let connection: SSHOwnedConnection
+  let connection: SSHOwnedConnection?
+  var managedResource: ServerSSHConnectionResource? = nil
   let generation: SSHCapabilityConnectionGeneration
   let sessionID: String
 }
@@ -26,7 +27,7 @@ public struct SSHCapturedUploadSession: Sendable {
 extension TerminalRuntimeRegistry {
   public func uploadSessionOptions() -> [SSHUploadSessionOption] {
     sshRemoteCWDBindings.compactMap { pane, binding in
-      guard let connection = binding.ownedConnection, !connection.isClosed,
+      guard binding.managedResource != nil || binding.ownedConnection?.isClosed == false,
         entries[pane]?.state == .running,
         let process = sshProcessLifecycleStore.snapshot(for: pane),
         process.state == .running, process.generation == binding.processGeneration
@@ -44,7 +45,7 @@ extension TerminalRuntimeRegistry {
 
   public func captureUploadSession(_ pane: PaneContentID) throws -> SSHCapturedUploadSession {
     guard let option = uploadSessionOptions().first(where: { $0.paneContentID == pane }),
-      let binding = sshRemoteCWDBindings[pane], let connection = binding.ownedConnection
+      let binding = sshRemoteCWDBindings[pane]
     else { throw SSHFileUploadError.staleSession }
     guard option.helperAvailable, let generation = sshRemoteCapabilityGenerations[pane],
       !generation.isEnded,
@@ -52,16 +53,20 @@ extension TerminalRuntimeRegistry {
     else { throw SSHFileUploadError.helperUnavailable }
     return SSHCapturedUploadSession(
       option: option, processGeneration: binding.processGeneration,
-      launchIdentity: binding.launchIdentity, connection: connection, generation: generation,
+      launchIdentity: binding.launchIdentity, connection: binding.ownedConnection,
+      managedResource: binding.managedResource, generation: generation,
       sessionID: sessionID)
   }
 
   public func validateUploadSession(_ session: SSHCapturedUploadSession) throws {
-    guard !session.generation.isEnded, !session.connection.isClosed else {
+    guard !session.generation.isEnded,
+      session.managedResource != nil || session.connection?.isClosed == false
+    else {
       throw SSHFileUploadError.staleSession
     }
     let current = try captureUploadSession(session.option.paneContentID)
     guard current.connection === session.connection,
+      current.managedResource == session.managedResource,
       current.processGeneration == session.processGeneration,
       current.launchIdentity == session.launchIdentity, current.generation == session.generation,
       current.sessionID == session.sessionID
@@ -70,6 +75,16 @@ extension TerminalRuntimeRegistry {
 
   public func uploadRemoteHome(_ session: SSHCapturedUploadSession) async throws -> String {
     try validateUploadSession(session)
+    if session.managedResource != nil {
+      struct Home: Decodable { let home: String }
+      let data = try await managedTransferRequest("ssh.upload.home", session: session)
+      let home = try JSONDecoder().decode(Home.self, from: data).home
+      guard SSHFileUploadTransfer.validDirectory(home) else {
+        throw SSHFileUploadError.protocolFailure
+      }
+      try validateUploadSession(session)
+      return home
+    }
     let store = try uploadStore(session)
     let handle = try await store.startUploadCommand(.home, session: session)
     defer { handle.cancel() }
@@ -90,7 +105,13 @@ extension TerminalRuntimeRegistry {
     -> SSHRemoteFilesResponse
   {
     try validateUploadSession(session)
-    let result = try await uploadStore(session).listUploadFolder(path, session: session)
+    let result: SSHRemoteFilesResponse
+    if session.managedResource != nil {
+      result = try await managedTransferFiles(
+        SSHRemoteFilesRequest(method: .list, root: "/", path: path), session: session)
+    } else {
+      result = try await uploadStore(session).listUploadFolder(path, session: session)
+    }
     try validateUploadSession(session)
     return result
   }
@@ -103,6 +124,11 @@ extension TerminalRuntimeRegistry {
     finalizing: @escaping @Sendable () async -> Void = {}
   ) async throws -> SSHFileUploadResult {
     try validateUploadSession(session)
+    if session.managedResource != nil {
+      return try await managedUpload(
+        .local(file), destination: destination, session: session,
+        collisionPolicy: collisionPolicy, progress: progress, finalizing: finalizing)
+    }
     let handle = try await uploadStore(session).startUploadCommand(.upload, session: session)
     return try await SSHFileUploadTransfer.upload(
       file, destination: destination, operationID: operationID,

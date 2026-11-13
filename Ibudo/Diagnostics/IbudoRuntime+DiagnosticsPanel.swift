@@ -1,23 +1,43 @@
 import IbudoAppShell
 import IbudoCore
+import IbudoServices
 
 extension IbudoRuntime {
   func makeActivityDiagnosticsPanelController(
-    copy: (@MainActor (String) -> Bool)? = nil
+    copy: (@MainActor (String) -> Bool)? = nil,
+    observeHistory: (
+      @MainActor (Int, String?, @escaping @MainActor ([ActivityHistoryEntry]) -> Void) async throws
+        -> Void
+    )? = nil
   ) -> ActivityDiagnosticsPanelController {
     let owner = activityDiagnostics
+    let service = ServerActivityService(
+      client: ServerServiceClient(
+        transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath)))
     return ActivityDiagnosticsPanelController(
-      read: { await owner.read() },
+      read: {
+        let snapshot = await owner.read()
+        let health: DiagnosticsRead<OwnerActivityRecordingHealth>
+        do {
+          health = .available(try await service.recordingHealth().value)
+        } catch is CancellationError { throw CancellationError() } catch { health = .failed }
+        return ActivityDiagnosticsSnapshot(
+          capturedAt: snapshot.capturedAt, context: snapshot.context, database: snapshot.database,
+          failures: snapshot.failures, writer: snapshot.writer, services: snapshot.services,
+          remoteLifecycle: snapshot.remoteLifecycle, restore: snapshot.restore,
+          ownerRecording: health)
+      },
       copy: copy ?? { [weak self] in self?.browserPasteboardCopyResult($0) ?? false },
       recordOpen: { owner.recordOpen() },
       recordRefresh: { owner.recordRefresh(snapshot: $0, durationMilliseconds: $1) },
       recordCopy: { owner.recordCopy(succeeded: $0, durationMilliseconds: $1) },
-      observeEvents: { [activityEventStore] limit, revealID, receive in
-        for try await records in activityEventStore.observeHistory(limit: limit, includingEventID: revealID) {
-          try Task.checkCancellation()
-          receive(records.map(ActivityHistoryEntry.init(record:)))
+      observeEvents: observeHistory ?? { limit, revealID, receive in
+        try await service.observeHistory(limit: limit, includingEventID: revealID) { records in
+          await receive(records.map(ActivityHistoryEntry.init(record:)))
         }
       },
-      recordEvents: { owner.recordHistory(action: $0, succeeded: $1, count: $2, durationMilliseconds: $3) })
+      recordEvents: {
+        owner.recordHistory(action: $0, succeeded: $1, count: $2, durationMilliseconds: $3)
+      })
   }
 }

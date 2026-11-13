@@ -156,10 +156,11 @@ public struct SSHTerminalLaunchRequest: Equatable, Sendable, CustomStringConvert
 
 struct SSHRemoteCWDProcessBinding: Sendable {
   let processGeneration: SSHProcessGeneration
-  let channel: SSHRemoteCWDChannel
+  let channel: SSHRemoteCWDChannel?
   let launchIdentity: SSHPaneLaunchIdentity
   let capabilityEnvironment: [String: String]
   var ownedConnection: SSHOwnedConnection? = nil
+  var managedResource: ServerSSHConnectionResource? = nil
 }
 
 public enum TerminalAdapterPrepareResult: Equatable, Sendable {

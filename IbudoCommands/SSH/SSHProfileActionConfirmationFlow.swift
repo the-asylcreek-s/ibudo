@@ -3,30 +3,34 @@ import IbudoCore
 
 extension SSHProfileActionHandlers {
   struct Dependencies: Sendable {
-    let readProfile: @Sendable (UUID) throws -> SSHProfileReadResult?
-    let readRecoveryIntent: @Sendable (UUID) throws -> SSHProfileRecoveryReadOutcome
+    let resumePendingMutation:
+      @Sendable (SSHProfileMutationRequest) async throws -> ServerSSHProfileMutationResult?
+    let readProfile: @Sendable (UUID) async throws -> SSHProfileReadResult?
+    let readRecoveryIntent: @Sendable (UUID) async throws -> SSHProfileRecoveryReadOutcome
     let readInvalidDeletionToken:
-      @Sendable (UUID) throws -> SSHProfileMutationOutcome<SSHInvalidProfileDeletionIntent>
+      @Sendable (UUID) async throws -> SSHProfileMutationOutcome<SSHInvalidProfileDeletionIntent>
     let createProfile:
-      @Sendable (SSHProfileEditableDraft) throws -> SSHProfileMutationOutcome<SSHProfile>
+      @Sendable (SSHProfileEditableDraft) async throws -> SSHProfileMutationOutcome<SSHProfile>
     let updateProfile:
-      @Sendable (UUID, SSHProfileRevision, SSHProfileEditableDraft) throws ->
+      @Sendable (UUID, SSHProfileRevision, SSHProfileEditableDraft) async throws ->
         SSHProfileMutationOutcome<SSHProfile>
     let recoverProfile:
-      @Sendable (UUID, SSHProfileRecoveryToken, SSHProfileEditableDraft) throws ->
+      @Sendable (UUID, SSHProfileRecoveryToken, SSHProfileEditableDraft) async throws ->
         SSHProfileMutationOutcome<SSHProfile>
     let duplicateProfile:
-      @Sendable (UUID, SSHProfileRevision) throws -> SSHProfileMutationOutcome<SSHProfile>
+      @Sendable (UUID, SSHProfileRevision) async throws -> SSHProfileMutationOutcome<SSHProfile>
     let deleteProfile:
-      @Sendable (UUID, SSHProfileRevision) throws -> SSHProfileMutationOutcome<
+      @Sendable (UUID, SSHProfileRevision) async throws -> SSHProfileMutationOutcome<
         SSHProfileMutationAcknowledgement
       >
     let deleteInvalidProfile:
-      @Sendable (UUID, SSHInvalidProfileDeletionToken) throws -> SSHProfileMutationOutcome<
+      @Sendable (UUID, SSHInvalidProfileDeletionToken) async throws -> SSHProfileMutationOutcome<
         SSHProfileMutationAcknowledgement
       >
     let setFavorite:
-      @Sendable (UUID, SSHProfileRevision, Bool) throws -> SSHProfileMutationOutcome<SSHProfile>
+      @Sendable (UUID, SSHProfileRevision, Bool) async throws -> SSHProfileMutationOutcome<
+        SSHProfile
+      >
     let requestCredentialDeletion:
       @Sendable (UUID, SSHProfileRevision, SSHCredentialPurpose) -> SSHProfileActionEffectResult
     let coordinateProfileDeletion:
@@ -192,7 +196,8 @@ extension SSHProfileActionHandlers {
         ActionConfirmationPrompt(
           id: id,
           title: "Confirm SSH command",
-          message: "LocalCommand or ProxyCommand can run a command on this Mac. Confirm this exact change.",
+          message:
+            "LocalCommand or ProxyCommand can run a command on this Mac. Confirm this exact change.",
           destructive: false
         )
       )

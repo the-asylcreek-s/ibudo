@@ -2,6 +2,18 @@ import Foundation
 import IbudoCore
 
 extension TerminalRuntimeRegistry {
+  public func managedSSHSecretResource(
+    to paneContentID: PaneContentID, expectedGeneration: SSHProcessGeneration
+  ) -> ServerSSHConnectionResource? {
+    guard let entry = entries[paneContentID], entry.isSSH, entry.state == .running,
+      let lifecycle = sshProcessLifecycleStore.snapshot(for: paneContentID),
+      lifecycle.state == .running, lifecycle.generation == expectedGeneration,
+      let binding = sshRemoteCWDBindings[paneContentID],
+      binding.processGeneration == expectedGeneration
+    else { return nil }
+    return binding.managedResource
+  }
+
   public func supportsSSHSecretDelivery(
     to paneContentID: PaneContentID,
     expectedGeneration: SSHProcessGeneration

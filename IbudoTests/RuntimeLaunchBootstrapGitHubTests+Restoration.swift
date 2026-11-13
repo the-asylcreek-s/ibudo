@@ -70,7 +70,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
         .resolved(root: path, originalPath: path, pathKind: .repositoryRoot)
       },
       githubHTTPExecutor: runner)
-    runtime.scheduleGitFocusedRepoRuntimeReconcile()
+    await runtime.reconcileGitFocusedRepoRuntime()
     let projected = await waitUntilGitContext {
       nativeWorkspaceTabGitPanelTransientState(
         tabID: runtime.workspaceTabStore.selectedTabID,

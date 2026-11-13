@@ -35,6 +35,8 @@ extension CommandRoutingLaunchBootstrap {
     )
     let externalActions = FilePreviewExternalActions(
       modelLookup: builderInputs.runtimeStore.model(for:),
+      serverFiles: inputs.inputs.files.localPreviewLoader == nil
+        ? inputs.inputs.files.services.server : nil,
       copyToPasteboard: inputs.inputs.presentation.pasteboardCopyResult
     )
     let runtimeStore = builderInputs.runtimeStore
@@ -86,8 +88,10 @@ extension CommandRoutingLaunchBootstrap {
       workspaceTabStoreForContext: inputs.earlyHandlers.workspaceTabStore)
     builderInputs.runtimeStore.openCapturedComment = makeFilePreviewCreationHandler(builderInputs)
     return { location, context in
+      let profiles = inputs.inputs.ssh.profileSnapshot()
       let location = SSHProfilePaneNames.resolve(
-        location, readProfile: inputs.inputs.ssh.readProfile)
+        location,
+        readProfile: { id in profiles.first { $0.id == id }.map(SSHProfileReadResult.valid) })
       guard
         let owner = builderInputs.resolvedWorkspaceStore().workspace(
           containingPaneContentID: location.sourcePaneContentID),
@@ -106,10 +110,11 @@ extension CommandRoutingLaunchBootstrap {
         builderInputs.resolvedWorkspaceStore().workspaces
           .flatMap { $0.tabStore.tabs }.flatMap { $0.paneContents }
           .compactMap { $0.filePreviewContext?.location.remote })
-      let commentLocations = Set(builderInputs.resolvedWorkspaceStore().workspaces
-        .flatMap { $0.tabStore.tabs }.flatMap {
-          $0.composerState.composerDraft.sourceComments.compactMap { $0.location.remote }
-        })
+      let commentLocations = Set(
+        builderInputs.resolvedWorkspaceStore().workspaces
+          .flatMap { $0.tabStore.tabs }.flatMap {
+            $0.composerState.composerDraft.sourceComments.compactMap { $0.location.remote }
+          })
       remoteRuntime.retainLocations(liveLocations.union(commentLocations))
       do {
         try remoteRuntime.capture(location, target: target)

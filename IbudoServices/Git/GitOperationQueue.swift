@@ -81,6 +81,9 @@ public actor GitOperationQueue {
   public typealias Operation =
     @Sendable (GitOperationContext) async throws -> GitOperationCompletion
 
+  public typealias OperationScope =
+    @Sendable (GitOperationContext, @escaping Operation) async throws -> GitOperationCompletion
+
   private struct RepoTail {
     let token: UUID
     let task: Task<Void, Never>
@@ -90,16 +93,19 @@ public actor GitOperationQueue {
   private var repoTails: [GitRepositoryID: RepoTail] = [:]
   private let repositoryStore: GitRepositoryStore?
   private let clock: Clock
+  private let operationScope: OperationScope?
   private let beforeStartGateOpen: @Sendable () async -> Void
 
   public init(
     repositoryStore: GitRepositoryStore? = nil,
     clock: @escaping Clock = { Date() },
-    beforeStartGateOpen: @escaping @Sendable () async -> Void = {}
+    beforeStartGateOpen: @escaping @Sendable () async -> Void = {},
+    operationScope: OperationScope? = nil
   ) {
     self.repositoryStore = repositoryStore
     self.clock = clock
     self.beforeStartGateOpen = beforeStartGateOpen
+    self.operationScope = operationScope
   }
 
   public func enqueue(
@@ -147,6 +153,7 @@ public actor GitOperationQueue {
       await startGate.wait()
       await previousTail?.value
       try Task.checkCancellation()
+      if let operationScope { return try await operationScope(context, operation) }
       return try await operation(context)
     }
     cancellation.register(execution)
@@ -164,13 +171,16 @@ public actor GitOperationQueue {
 
     do {
       let completion = try await execution.value
-      await finishPendingOperation(pending, repositoryID: request.repositoryID, tailToken: tailToken)
+      await finishPendingOperation(
+        pending, repositoryID: request.repositoryID, tailToken: tailToken)
       return completion
     } catch let error as GitContractError {
-      await finishPendingOperation(pending, repositoryID: request.repositoryID, tailToken: tailToken)
+      await finishPendingOperation(
+        pending, repositoryID: request.repositoryID, tailToken: tailToken)
       throw error
     } catch {
-      await finishPendingOperation(pending, repositoryID: request.repositoryID, tailToken: tailToken)
+      await finishPendingOperation(
+        pending, repositoryID: request.repositoryID, tailToken: tailToken)
       throw GitErrorClassifier.operationFailure(error, request: request)
     }
   }

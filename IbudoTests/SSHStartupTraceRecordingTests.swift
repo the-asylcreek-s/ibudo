@@ -55,10 +55,14 @@ final class SSHStartupTraceRecordingTests: XCTestCase {
     XCTAssertEqual(first.diagnosticCode, "activation_timeout")
     XCTAssertEqual(first.recovery, .retryable)
     XCTAssertEqual(first.durationMS, 31_000)
-    XCTAssertEqual(first.metadata, [
-      "ssh_startup_phase": .string("directory_tracking_inactive"),
-      "ssh_startup_reason": .string("activation_timeout"),
-    ])
+    XCTAssertEqual(
+      first.metadata.filter { $0.key != "producer_instance" },
+      [
+        "ssh_startup_phase": .string("directory_tracking_inactive"),
+        "ssh_startup_reason": .string("activation_timeout"),
+        "producer_kind": .string("client"),
+      ])
+    XCTAssertNotNil(first.metadata["producer_instance"])
     XCTAssertEqual(first.context.workspaceTabID?.rawValue, "workspace")
     XCTAssertEqual(first.context.paneID?.rawValue, "pane")
     XCTAssertEqual(first.context.paneKind, .sshTerminal)

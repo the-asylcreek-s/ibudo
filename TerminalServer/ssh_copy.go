@@ -1,0 +1,254 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"path"
+	"strings"
+	"time"
+
+	"ibudo-remote/sshclient"
+)
+
+type sshTransferSession struct {
+	ConnectionID string `json:"connectionID"`
+	Generation   string `json:"generation"`
+	SessionID    string `json:"sessionID"`
+}
+type sshCopyRead struct {
+	Kind     string `json:"kind"`
+	Size     int64  `json:"size"`
+	Offset   int64  `json:"offset"`
+	Encoding string `json:"encoding"`
+	Data     []byte `json:"data"`
+	Revision string `json:"revision"`
+	HasMore  bool   `json:"hasMore"`
+}
+
+func (h *hostServices) transferSession(ref sshTransferSession) (*sshConnection, *sshHelperSession, sshFileRequester, string) {
+	if h.owner == nil {
+		return nil, nil, nil, "unavailable"
+	}
+	s := h.owner
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.sshConnections[ref.ConnectionID]
+	if c == nil || c.snapshot.Resource.Generation != ref.Generation {
+		return nil, nil, nil, "stale_generation"
+	}
+	if c.snapshot.State != sshConnected || c.snapshot.Helper == nil || c.snapshot.Helper.State != "ready" || c.snapshot.Helper.SessionID != ref.SessionID || c.helper == nil {
+		return nil, nil, nil, "helper_unavailable"
+	}
+	helper := c.helper
+	helper.mu.Lock()
+	defer helper.mu.Unlock()
+	if helper.closed || helper.filesystem == nil {
+		return nil, nil, nil, "helper_unavailable"
+	}
+	return c, helper, helper.filesystem, ""
+}
+func readSSHCopyFile(ctx context.Context, client sshFileRequester, file, revision string, offset int64, count int) (sshCopyRead, error) {
+	var result sshCopyRead
+	request := map[string]any{"method": "fs.read", "root": "/", "path": file, "offset": offset, "max_bytes": count, "encoding": "base64"}
+	if revision != "" {
+		request["expected_revision"] = revision
+	}
+	payload, _ := json.Marshal(request)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	frame, err := client.Request(ctx, sshclient.FilesystemChannel, payload)
+	if err != nil {
+		return result, err
+	}
+	if frame.MessageKind == "error" {
+		var failure struct {
+			Code string `json:"code"`
+		}
+		json.Unmarshal(frame.Payload, &failure)
+		return result, errors.New(failure.Code)
+	}
+	if frame.MessageKind != "response" || decodeSSHRequest(frame.Payload, &result) != nil || result.Kind != "file" || result.Encoding != "base64" || result.Offset != offset || result.Size < 0 || len(result.Data) > count || result.Revision == "" || (revision != "" && result.Revision != revision) {
+		return result, errors.New("source_changed")
+	}
+	return result, nil
+}
+
+func (h *hostServices) beginSSHCopy(ctx context.Context, payload json.RawMessage) (any, string) {
+	var request struct {
+		Source          sshTransferSession `json:"source"`
+		Destination     sshTransferSession `json:"destination"`
+		Path            string             `json:"path"`
+		Revision        string             `json:"revision"`
+		Size            int64              `json:"size"`
+		Directory       string             `json:"directory"`
+		CollisionPolicy string             `json:"collisionPolicy"`
+	}
+	if decodeSSHRequest(payload, &request) != nil || request.Revision == "" || request.Size < 0 || !strings.HasPrefix(request.Path, "/") {
+		return nil, "invalid_request"
+	}
+	source, sourceHelper, reader, code := h.transferSession(request.Source)
+	if code != "" {
+		return nil, code
+	}
+	destination, destinationHelper, target, code := h.transferSession(request.Destination)
+	if code != "" {
+		return nil, code
+	}
+	basename := path.Base(request.Path)
+	validate := func(ctx context.Context) error {
+		read, err := readSSHCopyFile(ctx, reader, request.Path, request.Revision, 0, 1)
+		if err != nil || read.Size != request.Size {
+			return errors.New("source_changed")
+		}
+		if request.CollisionPolicy != "replace" {
+			return nil
+		}
+		targetPath := path.Join(request.Directory, basename)
+		if source == destination && path.Clean(request.Path) == targetPath {
+			return errors.New("same_file")
+		}
+		other, err := readSSHCopyFile(ctx, target, targetPath, "", 0, 1)
+		if err != nil {
+			switch err.Error() {
+			case "not_found", "is_directory", "invalid_path", "permission_denied":
+				return nil
+			}
+			return err
+		}
+		if other.Revision == request.Revision {
+			return errors.New("same_file")
+		}
+		return nil
+	}
+	if err := validate(ctx); err != nil {
+		return nil, err.Error()
+	}
+	begin, _ := json.Marshal(map[string]any{"connectionID": request.Destination.ConnectionID, "generation": request.Destination.Generation, "sessionID": request.Destination.SessionID, "destination": request.Directory, "basename": basename, "expectedSize": request.Size, "collisionPolicy": request.CollisionPolicy})
+	value, code := h.beginSSHUpload(begin)
+	if code != "" {
+		return nil, code
+	}
+	status := value.(sshUploadStatus)
+	s := h.owner
+	s.mu.Lock()
+	j := destination.uploads[status.ID]
+	s.mu.Unlock()
+	j.mu.Lock()
+	j.copy = true
+	j.mu.Unlock()
+	copyCtx, cancel := context.WithCancel(destinationHelper.context)
+	stop := context.AfterFunc(sourceHelper.context, func() {
+		cancel()
+		j.cancel()
+	})
+	go func() {
+		defer cancel()
+		defer stop()
+		j.runCopy(copyCtx, reader, request.Path, request.Revision, request.Size, validate)
+	}()
+	return status, ""
+}
+
+func (j *sshUploadJob) runCopy(copyCtx context.Context, reader sshFileRequester, sourcePath, revision string, size int64, validate func(context.Context) error) {
+	fail := func(err error) { j.mu.Lock(); j.failLocked(err); j.mu.Unlock() }
+	for {
+		j.mu.Lock()
+		state := j.status.State
+		j.mu.Unlock()
+		if state == "receiving" {
+			break
+		}
+		if state != "starting" {
+			return
+		}
+		select {
+		case <-copyCtx.Done():
+			fail(copyCtx.Err())
+			return
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	digest := sha256.New()
+	var offset int64
+	for offset < size {
+		read, err := readSSHCopyFile(copyCtx, reader, sourcePath, revision, offset, int(min(int64(64*1024), size-offset)))
+		if err != nil || read.Size != size || len(read.Data) == 0 {
+			fail(errors.New("source_changed"))
+			return
+		}
+		j.mu.Lock()
+		if j.terminal() {
+			j.mu.Unlock()
+			return
+		}
+		j.idle.Reset(30 * time.Second)
+		err = j.upload.Append(read.Data)
+		if err == nil {
+			offset += int64(len(read.Data))
+			j.status.Received = offset
+			j.idle.Reset(30 * time.Second)
+		}
+		j.mu.Unlock()
+		if err != nil {
+			fail(err)
+			return
+		}
+		digest.Write(read.Data)
+	}
+	if err := validate(copyCtx); err != nil {
+		fail(err)
+		return
+	}
+	j.mu.Lock()
+	if j.terminal() {
+		j.mu.Unlock()
+		return
+	}
+	j.status.State = "finalizing"
+	j.idle.Reset(30 * time.Second)
+	j.mu.Unlock()
+	result, err := j.upload.Commit(hex.EncodeToString(digest.Sum(nil)))
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if err != nil {
+		j.failLocked(err)
+		return
+	}
+	j.status.State, j.status.Result = "completed", &result
+	j.recordOwnerOutcomeLocked()
+	j.idle.Stop()
+	j.cancel()
+	j.upload.Close()
+}
+
+func (h *hostServices) sshUploadHome(ctx context.Context, payload json.RawMessage) (any, string) {
+	var ref sshTransferSession
+	if decodeSSHRequest(payload, &ref) != nil {
+		return nil, "invalid_request"
+	}
+	c, helper, _, code := h.transferSession(ref)
+	if code != "" {
+		return nil, code
+	}
+	helper.mu.Lock()
+	installation := helper.installation
+	helper.mu.Unlock()
+	if installation == nil {
+		return nil, "helper_unavailable"
+	}
+	s := h.owner
+	s.mu.Lock()
+	directory := c.directory
+	s.mu.Unlock()
+	data, err := runSSHHelper(ctx, c.profile, directory, installation.UploadHomeCommand(), nil)
+	var result struct {
+		Home string `json:"home"`
+	}
+	if err != nil || len(data) > 8192 || decodeSSHRequest(data, &result) != nil || !strings.HasPrefix(result.Home, "/") || len(result.Home) > 4096 || strings.ContainsRune(result.Home, 0) {
+		return nil, "helper_unavailable"
+	}
+	return result, ""
+}

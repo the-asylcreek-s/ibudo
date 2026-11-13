@@ -8,9 +8,13 @@ import IbudoTerminalRuntime
 @MainActor
 enum LocalTerminalServer {
   static var socketPath: String {
-    URL.applicationSupportDirectory
-      .appendingPathComponent(
-        AppStorageNamespace.resolve(from: Bundle.main.infoDictionary), isDirectory: true)
+    // Unhosted tests resolve the installed app's namespace. A test without a fake
+    // service must find no server there, never the one holding real data.
+    let namespace =
+      isRunningUnderXCTest
+      ? "IbudoXCTest" : AppStorageNamespace.resolve(from: Bundle.main.infoDictionary)
+    return URL.applicationSupportDirectory
+      .appendingPathComponent(namespace, isDirectory: true)
       .appendingPathComponent("server/server.sock")
       .path
   }
@@ -18,7 +22,7 @@ enum LocalTerminalServer {
   /// Run before runtime construction, which may start fresh local panes.
   static func cleanUpResetSessions(in store: SessionStore) throws {
     guard !isRunningUnderXCTest else { return }
-    let ids = try store.pendingResetTerminalIDs()
+    let ids = try store.pendingResetTerminalIntents().map(\.storedKey)
     if !ids.isEmpty {
       try LocalServerService.closeResetTerminals(ids, socketPath: socketPath)
     }

@@ -2,9 +2,11 @@ import Foundation
 import IbudoCore
 
 public struct GitRemoteCommandRunner: GitCommandRunning {
-  private let transport: any GitRemoteTransporting
-  private let receipt: GitRemoteExecutionReceipt
+  private let perform:
+    @Sendable (GitRemoteRequest, Data, @escaping @Sendable () -> Void) async throws ->
+      GitRemoteResponse
   private let binding: GitRemoteRepositoryBinding
+  public let usesServerRepositoryPaths: Bool
   public let repositoryID: GitRepositoryID
   public var boundRepositoryID: GitRepositoryID? { repositoryID }
 
@@ -12,10 +14,21 @@ public struct GitRemoteCommandRunner: GitCommandRunning {
     transport: any GitRemoteTransporting, receipt: GitRemoteExecutionReceipt,
     binding: GitRemoteRepositoryBinding
   ) {
-    self.transport = transport
-    self.receipt = receipt
+    usesServerRepositoryPaths = false
+    self.perform = { request, input, onStart in
+      try await transport.performGit(request, receipt: receipt, input: input, onStart: onStart)
+    }
     self.binding = binding
     repositoryID = GitRepositoryID(root: binding.root, endpoint: receipt.endpoint)
+  }
+
+  public init(server: ServerGitService, binding: ServerGitRepositoryBinding) {
+    usesServerRepositoryPaths = true
+    self.binding = binding.repository
+    repositoryID = binding.repositoryID
+    perform = { request, input, onStart in
+      try await server.performGit(request, binding: binding, input: input, onStart: onStart)
+    }
   }
 
   public func run(_ request: GitCommandRequest) async -> GitCommandResult {
@@ -33,7 +46,9 @@ public struct GitRemoteCommandRunner: GitCommandRunning {
           && value.utf8.count <= 256 && !value.contains("\0")
       })
     else { return failure() }
-    if let scope = GitHubEnvironmentScope.current, scope.repositoryID != repositoryID { return failure() }
+    if let scope = GitHubEnvironmentScope.current, scope.repositoryID != repositoryID {
+      return failure()
+    }
     var wire = GitRemoteRequest(method: .run)
     wire.repository = binding.token
     wire.root = binding.root
@@ -53,15 +68,17 @@ public struct GitRemoteCommandRunner: GitCommandRunning {
     if case .data(let data) = request.standardInput { input = data } else { input = Data() }
     wire.inputBytes = input.count
     do {
-      let response = try await transport.performGit(wire, receipt: receipt, input: input, onStart: onStart)
+      let response = try await perform(wire, input, onStart)
       let result = response.result
       return GitCommandResult(
         stdout: response.stdout, stderr: response.stderr, exitCode: result.exitCode,
         commandSummary: "remote git", stdoutTruncated: result.stdoutTruncated,
         stderrTruncated: result.stderrTruncated, timedOut: result.timedOut,
         cancelled: result.cancelled, didStart: result.didStart,
-        stdoutPreview: GitDiagnosticText.commandPreview(String(decoding: response.stdout, as: UTF8.self)),
-        stderrPreview: GitDiagnosticText.commandPreview(String(decoding: response.stderr, as: UTF8.self)))
+        stdoutPreview: GitDiagnosticText.commandPreview(
+          String(decoding: response.stdout, as: UTF8.self)),
+        stderrPreview: GitDiagnosticText.commandPreview(
+          String(decoding: response.stderr, as: UTF8.self)))
     } catch GitRemoteTransportError.interrupted(let didStart, let dispatched) {
       return failure(didStart: didStart, uncertain: dispatched)
     } catch {

@@ -223,6 +223,9 @@ public final class SSHProfilesPanelState {
     context: ActionContextSnapshot,
     using dispatch: SSHProfilesPanelAsyncActionDispatch
   ) async throws {
+    guard !mutationPending else { return }
+    mutationPending = true
+    defer { mutationPending = false }
     presentationGeneration &+= 1
     let initiatingGeneration = presentationGeneration
     clearCredentialResultPresentation()
@@ -305,6 +308,7 @@ public final class SSHProfilesPanelState {
     }
     try Task.checkCancellation()
     guard confirmation.presentationGeneration == presentationGeneration else { return }
+    let reloadRequest = editor == nil ? nil : Self.reloadRequest(after: confirmation.pending)
     finish(
       capturedResult.value,
       request: confirmation.pending.request,
@@ -318,6 +322,11 @@ public final class SSHProfilesPanelState {
       failedRequestNeedsConfirmation = true
     }
     presentCapturedCoordination(capturedResult.coordinationResult)
+    if case .succeeded = capturedResult.value, let reloadRequest {
+      let result = try await dispatch(reloadRequest, context, .none)
+      guard confirmation.presentationGeneration == presentationGeneration else { return }
+      finish(result, request: reloadRequest, closesEditorOnSuccess: false)
+    }
   }
 
   public var confirmationActionTitle: String {
@@ -341,6 +350,19 @@ public final class SSHProfilesPanelState {
     )
     if case .requiresConfirmation = result, needsConfirmation {
       self.failedRequest = failedRequest
+      failedRequestNeedsConfirmation = true
+    }
+  }
+
+  public func retryFailureAsync(
+    context: ActionContextSnapshot,
+    using dispatch: SSHProfilesPanelAsyncActionDispatch
+  ) async throws {
+    guard !mutationPending, let request = failedRequest else { return }
+    let needsConfirmation = failedRequestNeedsConfirmation
+    try await dispatchAsync(request, context: context, using: dispatch)
+    if pendingConfirmation != nil, needsConfirmation {
+      failedRequest = request
       failedRequestNeedsConfirmation = true
     }
   }

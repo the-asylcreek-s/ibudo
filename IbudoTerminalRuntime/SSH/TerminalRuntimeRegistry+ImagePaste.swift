@@ -14,10 +14,13 @@ enum SSHImagePasteClipboard: Equatable {
     let types = pasteboard.types ?? []
     let offeredTypes = types.map(\.rawValue)
     if types.contains(.fileURL) {
-      let metadata = SSHImagePasteClipboardMetadata(offeredTypes: offeredTypes,
+      let metadata = SSHImagePasteClipboardMetadata(
+        offeredTypes: offeredTypes,
         sourceType: NSPasteboard.PasteboardType.fileURL.rawValue, conversion: .originalFiles)
-      guard let urls = pasteboard.readObjects(forClasses: [NSURL.self],
-        options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty,
+      guard
+        let urls = pasteboard.readObjects(
+          forClasses: [NSURL.self],
+          options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty,
         urls.count == pasteboard.pasteboardItems?.filter({ $0.types.contains(.fileURL) }).count
       else { return .invalidFiles(metadata, "file_paste_sourceUnavailable") }
       do {
@@ -31,16 +34,23 @@ enum SSHImagePasteClipboard: Equatable {
       } catch { return .invalidFiles(metadata, SSHImagePasteTransfer.diagnosticCode(error)) }
     }
     if types.contains(.png), let bytes = pasteboard.data(forType: .png) {
-      return .png(bytes, .init(offeredTypes: offeredTypes, sourceType: NSPasteboard.PasteboardType.png.rawValue,
-        conversion: .originalPNG))
+      return .png(
+        bytes,
+        .init(
+          offeredTypes: offeredTypes, sourceType: NSPasteboard.PasteboardType.png.rawValue,
+          conversion: .originalPNG))
     }
     let imageTypes = types.filter { UTType($0.rawValue)?.conforms(to: .image) == true }
     guard !imageTypes.isEmpty else { return .none }
     for type in imageTypes {
       guard let data = pasteboard.data(forType: type), let bitmap = NSBitmapImageRep(data: data),
-        let png = bitmap.representation(using: .png, properties: [:]) else { continue }
-      return .png(png, .init(offeredTypes: offeredTypes, sourceType: type.rawValue,
-        conversion: .convertedToPNG))
+        let png = bitmap.representation(using: .png, properties: [:])
+      else { continue }
+      return .png(
+        png,
+        .init(
+          offeredTypes: offeredTypes, sourceType: type.rawValue,
+          conversion: .convertedToPNG))
     }
     return .unsupported(.init(offeredTypes: offeredTypes, conversion: .unsupported))
   }
@@ -61,6 +71,9 @@ extension TerminalRuntimeRegistry {
   internal func captureImagePaste(in pane: PaneContentID, pasteboard: NSPasteboard = .general)
     -> Bool
   {
+    if sshRemoteCWDBindings[pane]?.managedResource != nil {
+      return captureManagedImagePaste(in: pane, pasteboard: pasteboard)
+    }
     guard let binding = sshRemoteCWDBindings[pane], let connection = binding.ownedConnection,
       entries[pane]?.state == .running,
       let process = sshProcessLifecycleStore.snapshot(for: pane),
@@ -82,7 +95,8 @@ extension TerminalRuntimeRegistry {
       imagePasteCoordinator.reject(origin: origin, clipboardMetadata: capturedMetadata, code: code)
       return true
     case .files(let files, let capturedMetadata):
-      enqueueFilePaste(files, metadata: capturedMetadata, origin: origin,
+      enqueueFilePaste(
+        files, metadata: capturedMetadata, origin: origin,
         connection: connection, environment: binding.capabilityEnvironment)
       return true
     case .png(let captured, let capturedMetadata):

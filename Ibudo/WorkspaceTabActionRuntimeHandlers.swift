@@ -66,10 +66,19 @@ extension WorkspaceTabActionHandlers {
       close: closeHandler(
         storeProvider,
         storeProviderForContext: storeProviderForContext,
+        terminalRuntimeBootstrap: terminalRuntimeBootstrap,
         terminalRuntimeRegistry: terminalRuntimeRegistry,
         onTabClosed: onTabClosed
       ),
-      reorder: reorderHandler(storeProvider, storeProviderForContext: storeProviderForContext, reporter: reorderReporter),
+      closeAsync: closeAsyncHandler(
+        storeProvider,
+        storeProviderForContext: storeProviderForContext,
+        terminalRuntimeBootstrap: terminalRuntimeBootstrap,
+        terminalRuntimeRegistry: terminalRuntimeRegistry,
+        onTabClosed: onTabClosed
+      ),
+      reorder: reorderHandler(
+        storeProvider, storeProviderForContext: storeProviderForContext, reporter: reorderReporter),
       toggleSnippetsSidebarAvailability: { _, _ in .available },
       toggleSnippetsSidebar: toggleSnippetsSidebarHandler(
         storeProvider,
@@ -293,6 +302,7 @@ extension WorkspaceTabActionHandlers {
   private static func closeHandler(
     _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
     storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
+    terminalRuntimeBootstrap: TerminalRuntimeBootstrap?,
     terminalRuntimeRegistry: TerminalRuntimeRegistry?,
     onTabClosed: WorkspaceTabClosedHandler?
   ) -> ActionHandler {
@@ -319,9 +329,44 @@ extension WorkspaceTabActionHandlers {
           store: store,
           terminalRuntimeRegistry: terminalRuntimeRegistry,
           confirmation: confirmation,
-          onTabClosed: onTabClosed
+          onTabClosed: onTabClosed,
+          managedSSHPaneIDs: terminalRuntimeBootstrap?.managedSSHPaneIDs(
+            in: Set(terminalPaneIDs(in: WorkspaceTabID(id), store: store))) ?? []
         )
       }
+    }
+  }
+
+  private static func closeAsyncHandler(
+    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
+    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
+    terminalRuntimeBootstrap: TerminalRuntimeBootstrap?,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry?,
+    onTabClosed: WorkspaceTabClosedHandler?
+  ) -> AsyncActionHandler {
+    { request, context, confirmation, execute in
+      guard let id = payloadString("workspace_tab_id", in: request) else {
+        return missingPayloadFailure(
+          actionID: "workspace_tab.close", message: "Missing workspace tab ID.",
+          diagnosticCode: "missing_workspace_tab_id")
+      }
+      let store = resolvedStore(
+        storeProvider, storeProviderForContext: storeProviderForContext, context: context)
+      let paneIDs = Set(terminalPaneIDs(in: WorkspaceTabID(id), store: store))
+      let closeManagedSSH: (@MainActor (Set<PaneContentID>) async throws -> Void)?
+      if let terminalRuntimeBootstrap {
+        closeManagedSSH = { paneIDs in
+          try await terminalRuntimeBootstrap.closeManagedSSH(paneIDs: paneIDs)
+        }
+      } else {
+        closeManagedSSH = nil
+      }
+      return await closeWorkspaceTabAcknowledged(
+        WorkspaceTabID(id), store: store, terminalRuntimeRegistry: terminalRuntimeRegistry,
+        confirmation: confirmation, onTabClosed: onTabClosed,
+        managedSSHPaneIDs: terminalRuntimeBootstrap?.managedSSHPaneIDs(in: paneIDs) ?? [],
+        isContextCurrent: { storeProvider() === store }, execute: execute,
+        closeManagedSSH: closeManagedSSH)
     }
   }
 
@@ -509,7 +554,10 @@ extension WorkspaceTabActionHandlers {
     store: WorkspaceTabStore,
     terminalRuntimeRegistry: TerminalRuntimeRegistry?,
     confirmation: ActionDispatchConfirmation = .none,
-    onTabClosed: WorkspaceTabClosedHandler? = nil
+    onTabClosed: WorkspaceTabClosedHandler? = nil,
+    managedSSHPaneIDs: Set<PaneContentID> = [],
+    preflightOnly: Bool = false,
+    managedSSHCloseAcknowledged: Bool = false
   ) -> ActionDispatchResult {
     guard store.tabs.contains(where: { $0.id == tabID }) else {
       return workspaceTabNotFound()
@@ -572,6 +620,13 @@ extension WorkspaceTabActionHandlers {
         return .requiresConfirmation(firstPrompt)
       }
     }
+    if preflightOnly { return succeeded("workspace_tab.close") }
+    let managedPaneIDs = managedSSHPaneIDs.union(
+      ManagedSSHExplicitClose.persistedPaneIDs(
+        in: store.tabs.first { $0.id == tabID }?.paneContents ?? []))
+    if !managedSSHCloseAcknowledged && !managedPaneIDs.isEmpty {
+      return ManagedSSHExplicitClose.failure(actionID: "workspace_tab.close")
+    }
     switch store.closeTab(tabID) {
     case .closed:
       for paneID in terminalPaneIDs {
@@ -594,6 +649,54 @@ extension WorkspaceTabActionHandlers {
         terminalRuntimeRegistry?.resetUserClosePreflight(paneID)
       }
       return workspaceTabNotFound()
+    }
+  }
+
+  static func closeWorkspaceTabAcknowledged(
+    _ tabID: WorkspaceTabID,
+    store: WorkspaceTabStore,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry?,
+    confirmation: ActionDispatchConfirmation = .none,
+    onTabClosed: WorkspaceTabClosedHandler? = nil,
+    managedSSHPaneIDs: Set<PaneContentID>,
+    isContextCurrent: @MainActor () -> Bool = { true },
+    execute: ActionDispatchExecutor = { $0() },
+    closeManagedSSH: (@MainActor (Set<PaneContentID>) async throws -> Void)?
+  ) async -> ActionDispatchResult {
+    let managedPaneIDs = managedSSHPaneIDs.union(
+      ManagedSSHExplicitClose.persistedPaneIDs(
+        in: store.tabs.first { $0.id == tabID }?.paneContents ?? []))
+    let preflight = execute {
+      closeWorkspaceTab(
+        tabID, store: store, terminalRuntimeRegistry: terminalRuntimeRegistry,
+        confirmation: confirmation, onTabClosed: onTabClosed,
+        managedSSHPaneIDs: managedPaneIDs, preflightOnly: !managedPaneIDs.isEmpty)
+    }
+    guard !managedPaneIDs.isEmpty, case .succeeded = preflight else { return preflight }
+    guard let closeManagedSSH, let tab = store.tabs.first(where: { $0.id == tabID }) else {
+      return ManagedSSHExplicitClose.failure(actionID: "workspace_tab.close")
+    }
+    let selectedTabID = store.selectedTabID
+    do {
+      try Task.checkCancellation()
+      try await closeManagedSSH(managedPaneIDs)
+      try Task.checkCancellation()
+    } catch {
+      return ManagedSSHExplicitClose.failure(actionID: "workspace_tab.close", error: error)
+    }
+    guard isContextCurrent(), selectedTabID == store.selectedTabID,
+      ManagedSSHExplicitClose.layoutIsCurrent(tab, in: store)
+    else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Workspace tab changed while closing.",
+          diagnosticCode: "stale_workspace_tab_close"))
+    }
+    return execute {
+      closeWorkspaceTab(
+        tabID, store: store, terminalRuntimeRegistry: terminalRuntimeRegistry,
+        confirmation: confirmation, onTabClosed: onTabClosed,
+        managedSSHPaneIDs: managedPaneIDs, managedSSHCloseAcknowledged: true)
     }
   }
 
@@ -655,5 +758,37 @@ extension WorkspaceTabActionHandlers {
           diagnosticCode: diagnosticCode
         )
       ))
+  }
+}
+
+@MainActor
+enum ManagedSSHExplicitClose {
+  static func persistedPaneIDs(in panes: [PaneContentRecord]) -> Set<PaneContentID> {
+    Set(
+      panes.filter {
+        $0.sshTerminalContext?.serverResource != nil
+          || $0.sshTerminalContext?.pendingServerConnection != nil
+      }.map(\.id))
+  }
+
+  static func layoutIsCurrent(_ tab: WorkspaceTabRecord, in store: WorkspaceTabStore) -> Bool {
+    guard let current = store.tabs.first(where: { $0.id == tab.id }) else { return false }
+    return current.layoutState == tab.layoutState && current.focusState == tab.focusState
+      && current.paneContents.map(\.id) == tab.paneContents.map(\.id)
+      && current.paneContents.map { $0.sshTerminalContext?.launchIdentity }
+        == tab.paneContents.map { $0.sshTerminalContext?.launchIdentity }
+  }
+
+  static func failure(actionID: ActionID, error: Error? = nil) -> ActionDispatchResult {
+    let cause = error as? ManagedSSHConnectionRuntime.CloseFailure
+    let message =
+      cause?.message ?? "The SSH owner has not acknowledged closing. The layout was kept."
+    return .failed(
+      ActionDispatchFailure(
+        message: message,
+        diagnostic: ActionDispatchDiagnostic(
+          actionID: actionID, domain: .system, severity: .error, recovery: .retryable,
+          message: message,
+          diagnosticCode: cause?.code ?? "managed_ssh_close_unconfirmed")))
   }
 }

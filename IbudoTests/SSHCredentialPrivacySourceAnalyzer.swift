@@ -15,6 +15,18 @@ enum SSHCredentialPrivacySourceAnalyzer {
     ".save(", ".setString(", ".update(", ".write(",
   ]
 
+  /// A pasted secret must reach the pane's PTY, which the local server owns. This one
+  /// statement hands it over on a private socket whose peer is verified by code signature.
+  /// The match is exact so that any other use, or a change here, is reviewed again.
+  private static let approvedServerDelivery = (
+    file: "IbudoTerminalRuntime/SSH/SSHProtectedOwnerConnection.swift",
+    statement:
+      "guard Self.writeFrame(secret, descriptor: descriptor) else { return .failedMayBePartial }",
+    // Compared with whitespace removed, because the call spans two lines.
+    socketWrite:
+      "letwritten=Darwin.write(descriptor,bytes.baseAddress?.advanced(by:offset),bytes.count-offset)"
+  )
+
   private struct Callable {
     let name: String
     let parameters: [String]
@@ -41,7 +53,33 @@ enum SSHCredentialPrivacySourceAnalyzer {
         }
       }
       guard reachesDirectSink || reachesWrapper else { return nil }
+      if file == approvedServerDelivery.file,
+        statement.text.trimmingCharacters(in: .whitespacesAndNewlines)
+          == approvedServerDelivery.statement,
+        serverDeliveryHelperOnlyWritesToSocket(callables, summaries)
+      {
+        return nil
+      }
       return SSHCredentialPrivacySourceMatch(file: file, line: statement.line)
+    }
+  }
+
+  /// The approval covers the socket write alone, so the helper may not gain another sink.
+  private static func serverDeliveryHelperOnlyWritesToSocket(
+    _ callables: [Callable], _ summaries: [String: Set<Int>]
+  ) -> Bool {
+    callables.filter { $0.name == "writeFrame" }.allSatisfy { helper in
+      let lines = helper.body.split(separator: "\n", omittingEmptySubsequences: false)
+        .map(String.init)
+      let onlySocketWrites = statements(lines).allSatisfy {
+        !isForbiddenSink($0.text)
+          || $0.text.filter { !$0.isWhitespace } == approvedServerDelivery.socketWrite
+      }
+      let callsNoOtherSink = callables.allSatisfy { target in
+        target.name == helper.name || summaries[target.name, default: []].isEmpty
+          || calls(named: target.name, in: helper.body).isEmpty
+      }
+      return onlySocketWrites && callsNoOtherSink
     }
   }
 

@@ -9,7 +9,7 @@ struct PortsPanelView: View {
       HStack {
         VStack(alignment: .leading, spacing: 2) {
           Text("Ports").font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
-          Text("This Mac · TCP listeners").font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(
+          Text(controller.hostLabel).font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(
             AppChromeStyle.secondaryText)
         }
         Spacer()
@@ -19,8 +19,8 @@ struct PortsPanelView: View {
           Image(systemName: "arrow.clockwise")
         }
         .disabled(controller.isRefreshing)
-        .help("Refresh local ports")
-        .accessibilityLabel("Refresh local ports")
+        .help("Refresh ports")
+        .accessibilityLabel("Refresh ports")
         .accessibilityIdentifier("ports-refresh")
       }
       .padding(AppChromeStyle.innerPadding)
@@ -57,6 +57,10 @@ struct PortsPanelView: View {
       if let message = controller.actionMessage {
         Text(message).font(AppChromeStyle.bodyFont(size: 11)).accessibilityIdentifier(
           "ports-action-message")
+      }
+      if !controller.canUseListenerURLs {
+        Text("Opening this host's ports requires a configured access route.")
+          .font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(AppChromeStyle.secondaryText)
       }
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 0) {
@@ -112,7 +116,9 @@ struct PortsPanelView: View {
         .accessibilityLabel("Open port \(String(listener.port)) in System Browser")
       }
       .controlSize(.small)
-      .disabled(controller.isRefreshing || LocalPortURLPolicy.url(for: listener) == nil)
+      .disabled(
+        controller.isRefreshing || !controller.canUseListenerURLs
+          || LocalPortURLPolicy.url(for: listener) == nil)
     }
     .padding(.vertical, 10)
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -141,10 +147,10 @@ struct PortsPanelView: View {
     case .idle, .refreshing, .ready:
       return nil
     case .empty:
-      return "No local TCP listeners found."
+      return "No TCP listeners found."
     case .failed, .unavailable, .cancelled:
       return controller.snapshot.listeners.isEmpty
-        ? "Could not refresh local ports. Try Refresh."
+        ? "Could not refresh ports. Try Refresh."
         : "Refresh failed. Showing results from the last successful scan."
     case .partial:
       return "Partial results. Some listener or process details are unavailable."

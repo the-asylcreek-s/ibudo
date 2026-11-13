@@ -40,3 +40,20 @@ func encodedConflictXattrs(attrs map[string][]byte) []byte {
 	data, _ := json.Marshal(attrs)
 	return data
 }
+
+func preservesConflictAttributes(source, replacement map[string][]byte) bool {
+	// LaunchServices may add system-managed access metadata to newly created files.
+	// Preserve all captured attributes and reject every other addition.
+	for key, value := range source {
+		copied, exists := replacement[key]
+		if !exists || !bytes.Equal(value, copied) {
+			return false
+		}
+	}
+	for key := range replacement {
+		if _, exists := source[key]; !exists && key != "com.apple.macl" {
+			return false
+		}
+	}
+	return true
+}

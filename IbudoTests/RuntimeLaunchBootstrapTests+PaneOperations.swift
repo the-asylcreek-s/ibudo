@@ -538,7 +538,8 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(event.category, .ssh)
     XCTAssertEqual(event.context.paneKind, .sshTerminal)
     XCTAssertEqual(event.diagnosticCode, "terminalRuntimeUnavailable")
-    XCTAssertTrue(event.metadata.isEmpty)
+    XCTAssertEqual(Set(event.metadata.keys), ["producer_kind", "producer_instance"])
+    XCTAssertEqual(event.metadata["producer_kind"], .string("client"))
   }
 
   func testSSHProfileRuntimeAcceptanceUsesHostManagedSSHSeamAndRoutesExit() async throws {

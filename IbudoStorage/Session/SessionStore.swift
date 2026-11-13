@@ -83,23 +83,36 @@ public struct SessionStore: Sendable {
   public func resetSessionRestore() throws {
     try database.queue.inTransaction { db in
       // Commit the cleanup intent with the reset, so a crash cannot lose the IDs.
-      try db.execute(sql: """
-        INSERT OR IGNORE INTO session_reset_terminals (id)
-        SELECT id FROM session_pane_tabs WHERE kind = 'terminal'
-        """)
+      try db.execute(
+        sql: """
+          INSERT OR IGNORE INTO session_reset_terminals (id)
+          SELECT id FROM session_pane_tabs WHERE kind = 'terminal'
+          """)
+      for intent in try Self.managedResetIntents(in: db) {
+        try db.execute(
+          sql: "INSERT OR IGNORE INTO session_reset_terminals (id) VALUES (?)",
+          arguments: [intent.storedKey])
+      }
       try Self.deleteSessionRows(in: db)
       return .commit
     }
   }
 
+  public func pendingResetTerminalIntents() throws -> [SessionResetTerminalIntent] {
+    try database.queue.read { db in try Self.pendingResetIntents(in: db) }
+  }
+
   /// A later durable save can adopt a terminal again before the app quits.
   public func pendingResetTerminalIDs() throws -> [String] {
     try database.queue.read { db in
-      try String.fetchAll(db, sql: """
-        SELECT id FROM session_reset_terminals
-        WHERE id NOT IN (SELECT id FROM session_pane_tabs WHERE kind = 'terminal')
-        ORDER BY id
-        """)
+      try String.fetchAll(
+        db,
+        sql: """
+          SELECT id FROM session_reset_terminals
+          WHERE id NOT IN (SELECT id FROM session_pane_tabs WHERE kind = 'terminal')
+          ORDER BY id
+          """
+      ).filter { !$0.contains("\n") }
     }
   }
 
@@ -108,11 +121,12 @@ public struct SessionStore: Sendable {
       for id in ids {
         try db.execute(sql: "DELETE FROM session_reset_terminals WHERE id = ?", arguments: [id])
       }
-      // Saved panes own their sessions again and must not be cleaned up later.
-      try db.execute(sql: """
-        DELETE FROM session_reset_terminals
-        WHERE id IN (SELECT id FROM session_pane_tabs WHERE kind = 'terminal')
-        """)
+      // Re-adoption compares managed connection identity, not just pane IDs.
+      let pending = Set(try Self.pendingResetIntents(in: db).map(\.storedKey))
+      for key in try String.fetchAll(db, sql: "SELECT id FROM session_reset_terminals")
+      where !pending.contains(key) {
+        try db.execute(sql: "DELETE FROM session_reset_terminals WHERE id = ?", arguments: [key])
+      }
       return .commit
     }
   }

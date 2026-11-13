@@ -437,7 +437,8 @@ extension CommandRoutingLaunchBootstrap {
           guard let runtime = runtimeReference.runtime else {
             return .unavailable(GitActionHandlers.unavailableRuntime())
           }
-          return runtime.gitFocusedRepoRuntimeStore.commit(message: message, context: context, amend: true)
+          return runtime.gitFocusedRepoRuntimeStore.commit(
+            message: message, context: context, amend: true)
         },
         openCommitDiff: { _, targetID, context in
           guard let runtime = runtimeReference.runtime else {
@@ -688,6 +689,11 @@ extension CommandRoutingLaunchBootstrap {
           }
           return await runtime.gitHubWorkflowCoordinator.checkoutPullRequest(
             targetID: targetID, confirmation: confirmation, context: context)
+        },
+        cancelCheckout: { targetID, _ in
+          await runtimeReference.runtime?.gitHubWorkflowCoordinator.cancelCheckout(
+            targetID: targetID)
+            ?? .unavailable(GitHubActionHandlers.unavailableRuntime())
         },
         closePullRequest: { targetID, confirmation, context in
           guard let runtime = runtimeReference.runtime else {

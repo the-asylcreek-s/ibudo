@@ -30,6 +30,9 @@ extension BuiltInActions {
         id: "github.checkout_pull_request", title: "Checkout Pull Request",
         fields: ["target_id"], actions: actions,
         handler: actions.checkoutPullRequest),
+      asyncPresentationDescriptor(
+        id: "github.cancel_checkout", title: "Cancel Pull Request Checkout",
+        actions: actions, handler: actions.cancelCheckout),
       mutationDescriptor(
         id: "github.close_pull_request", title: "Close Pull Request",
         fields: ["target_id"], actions: actions,

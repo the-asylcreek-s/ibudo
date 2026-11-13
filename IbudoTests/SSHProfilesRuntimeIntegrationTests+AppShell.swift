@@ -212,7 +212,7 @@ extension SSHProfilesRuntimeIntegrationTests {
     XCTAssertNil(state.editor)
   }
 
-  func testCancelledCreateConfirmationCanRetryOnceWithoutReplayMutation() throws {
+  func testCancelledCreateConfirmationCanRetryOnceWithoutReplayMutation() async throws {
     let draft = try SSHProfileEditableDraft(
       displayName: "Command",
       address: "command.example.com",
@@ -226,22 +226,22 @@ extension SSHProfilesRuntimeIntegrationTests {
     let state = SSHProfilesPanelState(editor: editor)
     let request = try editor.actionRequest()
 
-    state.dispatch(request, context: .init()) {
-      dispatcher.dispatch($0, context: $1, confirmation: $2)
+    try await state.dispatchAsync(request, context: .init()) {
+      try await dispatcher.dispatchAsync($0, context: $1, confirmation: $2)
     }
     let cancelledPrompt = try XCTUnwrap(state.pendingConfirmation?.prompt)
     state.cancelConfirmation()
-    state.dispatch(request, context: .init()) {
-      dispatcher.dispatch($0, context: $1, confirmation: $2)
+    try await state.dispatchAsync(request, context: .init()) {
+      try await dispatcher.dispatchAsync($0, context: $1, confirmation: $2)
     }
     let retryPrompt = try XCTUnwrap(state.pendingConfirmation?.prompt)
     XCTAssertEqual(retryPrompt.id, cancelledPrompt.id)
 
-    state.confirmPending(context: .init()) {
-      dispatcher.dispatch($0, context: $1, confirmation: $2)
+    try await state.confirmPendingAsync(context: .init()) {
+      try await dispatcher.dispatchAsync($0, context: $1, confirmation: $2)
     }
     XCTAssertEqual(recorder.createCount, 1)
-    let replay = dispatcher.dispatch(
+    let replay = try await dispatcher.dispatchAsync(
       request,
       context: .init(),
       confirmation: .confirmed(retryPrompt.id)
@@ -250,7 +250,7 @@ extension SSHProfilesRuntimeIntegrationTests {
     XCTAssertEqual(recorder.createCount, 1)
   }
 
-  func testCancelledDuplicateConfirmationCanRetryOnceWithoutReplayMutation() throws {
+  func testCancelledDuplicateConfirmationCanRetryOnceWithoutReplayMutation() async throws {
     let profile = try SSHProfile(
       displayName: "Command",
       address: "command.example.com",
@@ -266,22 +266,22 @@ extension SSHProfilesRuntimeIntegrationTests {
     let state = SSHProfilesPanelState()
     let request = SSHProfilesPanelActionRequests.duplicate(profile)
 
-    state.dispatch(request, context: .init()) {
-      dispatcher.dispatch($0, context: $1, confirmation: $2)
+    try await state.dispatchAsync(request, context: .init()) {
+      try await dispatcher.dispatchAsync($0, context: $1, confirmation: $2)
     }
     let cancelledPrompt = try XCTUnwrap(state.pendingConfirmation?.prompt)
     state.cancelConfirmation()
-    state.dispatch(request, context: .init()) {
-      dispatcher.dispatch($0, context: $1, confirmation: $2)
+    try await state.dispatchAsync(request, context: .init()) {
+      try await dispatcher.dispatchAsync($0, context: $1, confirmation: $2)
     }
     let retryPrompt = try XCTUnwrap(state.pendingConfirmation?.prompt)
     XCTAssertEqual(retryPrompt.id, cancelledPrompt.id)
 
-    state.confirmPending(context: .init()) {
-      dispatcher.dispatch($0, context: $1, confirmation: $2)
+    try await state.confirmPendingAsync(context: .init()) {
+      try await dispatcher.dispatchAsync($0, context: $1, confirmation: $2)
     }
     XCTAssertEqual(recorder.duplicateCount, 1)
-    let replay = dispatcher.dispatch(
+    let replay = try await dispatcher.dispatchAsync(
       request,
       context: ActionContextSnapshot(),
       confirmation: ActionDispatchConfirmation.confirmed(retryPrompt.id)

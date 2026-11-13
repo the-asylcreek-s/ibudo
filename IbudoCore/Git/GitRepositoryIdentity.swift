@@ -53,6 +53,12 @@ public struct GitRepositoryID: Sendable, Codable, Equatable, Hashable {
   public let endpoint: GitRepositoryEndpoint
   public let root: String
 
+  /// The owning server has already resolved symlinks. Do not inspect the viewer filesystem.
+  public init(serverCanonicalRoot: String) {
+    self.endpoint = .local
+    self.root = GitRepositoryPath.lexicalRoot(serverCanonicalRoot)
+  }
+
   public init(root: String) {
     self.init(root: root, endpoint: .local)
   }
@@ -66,10 +72,10 @@ public struct GitRepositoryID: Sendable, Codable, Equatable, Hashable {
 
   public init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
-    self.init(
-      root: try values.decode(String.self, forKey: .root),
-      endpoint: try values.decodeIfPresent(GitRepositoryEndpoint.self, forKey: .endpoint) ?? .local
-    )
+    // Encoded identities already carry a resolved root. Restore it without host I/O.
+    self.endpoint =
+      try values.decodeIfPresent(GitRepositoryEndpoint.self, forKey: .endpoint) ?? .local
+    self.root = GitRepositoryPath.lexicalRoot(try values.decode(String.self, forKey: .root))
   }
 }
 
@@ -80,11 +86,15 @@ public struct GitRemoteExecutionReceipt: Sendable, Equatable {
 
   public func hasSameConnection(as other: Self) -> Bool {
     endpoint == other.endpoint && terminalTarget.paneContentID == other.terminalTarget.paneContentID
-      && terminalTarget.remoteConnectionGeneration == other.terminalTarget.remoteConnectionGeneration
+      && terminalTarget.remoteConnectionGeneration
+        == other.terminalTarget.remoteConnectionGeneration
       && terminalTarget.remoteCapabilitySessionID == other.terminalTarget.remoteCapabilitySessionID
   }
 
-  public init?(endpoint: GitRepositoryEndpoint, terminalTarget: TerminalContextTarget, repositoryRoot: String? = nil) {
+  public init?(
+    endpoint: GitRepositoryEndpoint, terminalTarget: TerminalContextTarget,
+    repositoryRoot: String? = nil
+  ) {
     guard case .ssh = endpoint, terminalTarget.locality == .remote,
       terminalTarget.remoteConnectionGeneration != nil,
       terminalTarget.remoteCapabilitySessionID != nil

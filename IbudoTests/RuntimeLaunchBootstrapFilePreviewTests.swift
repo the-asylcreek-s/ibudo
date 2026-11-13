@@ -17,6 +17,7 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     var observedActions: [ActionID] = []
     var chooserWasPresented = false
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -62,6 +63,7 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     let lines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
     var observedResults: [(ActionID, ActionDispatchResult)] = []
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
@@ -122,6 +124,7 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     let lines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
     var observedResults: [(ActionID, ActionDispatchResult)] = []
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
@@ -173,6 +176,7 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     var chooserInitialDirectory: URL?
     var observedActions: [ActionID] = []
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -213,6 +217,7 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     try "Preview".write(to: fileURL, atomically: true, encoding: .utf8)
     var observedActions: [ActionID] = []
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -295,6 +300,7 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     try "Preview".write(to: fileURL, atomically: true, encoding: .utf8)
     var chooserInitialDirectory: URL?
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -574,6 +580,7 @@ private func runtime(
   localFilePreviewChooser: @escaping LocalFilePreviewChooser
 ) throws -> IbudoRuntime {
   try RuntimeLaunchBootstrap.runtime(
+    filesServices: .localFixture,
     configuration: nil,
     database: StorageTestFixture.migratedDatabase(),
     runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),

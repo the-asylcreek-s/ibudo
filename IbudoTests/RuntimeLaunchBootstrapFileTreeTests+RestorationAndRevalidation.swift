@@ -483,6 +483,7 @@ extension RuntimeLaunchBootstrapFileTreeTests {
     }
     let loader = SuspendedFileTreeLoader()
     let runtime = try RuntimeLaunchBootstrap.runtime(
+      filesServices: .localFixture,
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),

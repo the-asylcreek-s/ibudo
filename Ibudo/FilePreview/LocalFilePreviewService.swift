@@ -8,17 +8,21 @@ struct LocalFilePreviewLimits: Equatable, Sendable {
   var textReadByteLimit: Int
   var textLineLimit: Int
   var imageByteLimit: Int
+  /// Bounds the copy a server preview makes for Quick Look. Local previews open the file in place.
+  var quickLookByteLimit: Int
 
   init(
     binarySniffByteLimit: Int = 8 * 1_024,
     textReadByteLimit: Int = 2 * 1_024 * 1_024,
     textLineLimit: Int = 20_000,
-    imageByteLimit: Int = 32 * 1_024 * 1_024
+    imageByteLimit: Int = 32 * 1_024 * 1_024,
+    quickLookByteLimit: Int = 256 * 1_024 * 1_024
   ) {
     self.binarySniffByteLimit = max(1, binarySniffByteLimit)
     self.textReadByteLimit = max(1, textReadByteLimit)
     self.textLineLimit = max(1, textLineLimit)
     self.imageByteLimit = max(1, imageByteLimit)
+    self.quickLookByteLimit = max(1, quickLookByteLimit)
   }
 }
 

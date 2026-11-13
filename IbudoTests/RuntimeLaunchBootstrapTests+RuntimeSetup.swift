@@ -528,15 +528,17 @@ extension RuntimeLaunchBootstrapTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let adapter = RecordingRuntimeMetadataTerminalAdapter()
     var projectionRefreshCount = 0
+    let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
-      database: Self.migratedDatabase(),
+      database: database,
       runtimeTraceRecorder: Self.testTraceRecorder(),
       copyToPasteboard: { _ in },
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
       workspaceProjectionInvalidationObserver: {
         projectionRefreshCount += 1
       },
+      localSnippetStore: SnippetStore(database: database),
       localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil }
     )
     let workspace = try XCTUnwrap(runtime.workspaceStore.selectedWorkspace)

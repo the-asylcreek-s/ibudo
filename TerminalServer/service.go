@@ -13,7 +13,9 @@ import (
 	"time"
 )
 
-const protocolVersion = 2
+// Version 3 added the services every panel reads. A version 2 server runs terminals only,
+// so it must read as incompatible, not as an outdated build the user may keep.
+const protocolVersion = 3
 
 // buildID identifies the sources this binary was built from. scripts/build-terminal-server.sh
 // sets it; it is empty in development builds, which never call a running server outdated.

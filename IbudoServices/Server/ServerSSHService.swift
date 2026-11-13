@@ -1,0 +1,105 @@
+import Foundation
+import IbudoCore
+
+/// Reads and edits the owning server's profiles without a local storage fallback.
+public actor ServerSSHService {
+  public let client: ServerServiceClient
+  private var serverID: String?
+
+  public init(client: ServerServiceClient) { self.client = client }
+
+  public func identity() async throws -> ServerIdentity {
+    let handshake = try await client.handshake(expectedServerID: serverID)
+    guard serverID == nil || serverID == handshake.cursor.identity.serverID else {
+      throw ServerServiceError.staleIdentity
+    }
+    serverID = handshake.cursor.identity.serverID
+    return handshake.cursor.identity
+  }
+
+  public func operationReceipt(id: String) async throws -> ServerSSHProfileOperationReceipt {
+    try await SSHProfileExchange(client: client, identity: identity()).receipt(id: id)
+  }
+
+  /// Retrieve a completed mutation after a lost response without repeating it.
+  public func mutationResult(operationID: String) async throws -> ServerSSHProfileMutationResult {
+    let exchange = try await SSHProfileExchange(client: client, identity: identity())
+    let receipt = try await exchange.receipt(id: operationID)
+    return try await exchange.result(receipt, returning: ServerSSHProfileMutationResult.self).value
+  }
+
+  public func profiles() async throws -> ServerServiceResult<[SSHProfileReadResult]> {
+    try await SSHProfileExchange(client: client, identity: identity()).profiles()
+  }
+
+  public func profile(id: UUID) async throws -> SSHProfileReadResult? {
+    struct Request: Encodable, Sendable { let id: UUID }
+    struct Reply: Decodable, Sendable { let profile: SSHProfileReadResult? }
+    return try await exchange(
+      method: "ssh.profiles.read", payload: Request(id: id),
+      returning: Reply.self
+    )
+    .value.profile
+  }
+
+  public func create(_ draft: SSHProfileEditableDraft) async throws
+    -> ServerSSHProfileMutationResult
+  {
+    try await mutate("create", request: Mutation(draft: ServerSSHProfileDraft(draft)))
+  }
+
+  public func update(id: UUID, revision: SSHProfileRevision, draft: SSHProfileEditableDraft)
+    async throws
+    -> ServerSSHProfileMutationResult
+  {
+    try await mutate(
+      "update",
+      request: Mutation(
+        id: id, expectedRevision: revision.rawValue, draft: ServerSSHProfileDraft(draft)))
+  }
+
+  public func favorite(id: UUID, revision: SSHProfileRevision, value: Bool) async throws
+    -> ServerSSHProfileMutationResult
+  {
+    try await mutate(
+      "favorite", request: Mutation(id: id, expectedRevision: revision.rawValue, isFavorite: value))
+  }
+
+  public func duplicate(id: UUID, revision: SSHProfileRevision) async throws
+    -> ServerSSHProfileMutationResult
+  {
+    try await mutate("duplicate", request: Mutation(id: id, expectedRevision: revision.rawValue))
+  }
+
+  public func delete(id: UUID, revision: SSHProfileRevision) async throws
+    -> ServerSSHProfileMutationResult
+  {
+    try await mutate("delete", request: Mutation(id: id, expectedRevision: revision.rawValue))
+  }
+
+  private func mutate(_ operation: String, request: Mutation) async throws
+    -> ServerSSHProfileMutationResult
+  {
+    let reply = try await exchange(
+      method: "ssh.profiles.\(operation)", payload: request,
+      returning: ServerSSHProfileMutationResult.self)
+    guard operation == "delete" || reply.value.outcome != .succeeded || reply.value.profile != nil
+    else {
+      throw ServerServiceError.invalidResponse
+    }
+    return reply.value
+  }
+
+  func exchange<Payload: Encodable & Sendable, Value: Decodable & Sendable>(
+    method: String, payload: Payload, returning: Value.Type
+  ) async throws -> ServerServiceResult<Value> {
+    try await SSHProfileExchange(client: client, identity: identity()).execute(
+      method: method, payload: payload, returning: returning)
+  }
+  private struct Mutation: Encodable, Sendable {
+    var id: UUID?
+    var expectedRevision: UInt64?
+    var draft: ServerSSHProfileDraft?
+    var isFavorite: Bool?
+  }
+}

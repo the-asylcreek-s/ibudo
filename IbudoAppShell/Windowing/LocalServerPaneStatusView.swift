@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Covers a local-server pane whose terminal content is stale or unavailable.
+/// Replaces a local-server pane whose terminal content is stale or unavailable.
 public struct LocalServerPaneStatusView: View {
   private let message: String
   private let actionTitle: String?
@@ -36,8 +36,6 @@ public struct LocalServerPaneStatusView: View {
     .tint(IbudoTheme.accent)
     .padding(24)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    // Opaque enough to hide the stale terminal screen beneath, while keeping the theme tint.
-    .background(IbudoTheme.background.opacity(0.92))
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("ibudo-local-server-status")
   }

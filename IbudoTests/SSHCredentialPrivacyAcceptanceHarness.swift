@@ -514,7 +514,7 @@ private final class SSHCredentialPrivacyFlows {
     try await exerciseProfileDeletionFailure()
     try await exerciseFailure()
     try exerciseCancel()
-    try exerciseDuplication(profile: try currentProfile(replaced.id))
+    try await exerciseDuplication(profile: try currentProfile(replaced.id))
     return SSHCredentialPrivacyFlowExecution(
       actionRequests: actionRequests,
       accessibilityArtifacts: accessibilityArtifacts,
@@ -578,7 +578,7 @@ private final class SSHCredentialPrivacyFlows {
     actionRequests.append(request)
     _ = try await confirmed(
       request: request,
-      handler: try XCTUnwrap(handlers.deleteCredentialAsync))
+      handler: handlers.deleteCredential)
     flows.insert("purpose deletion")
   }
 
@@ -618,7 +618,7 @@ private final class SSHCredentialPrivacyFlows {
     actionRequests.append(request)
     let result = try await confirmed(
       request: request,
-      handler: try XCTUnwrap(profileHandlers().deleteProfileAsync))
+      handler: profileHandlers().deleteProfile)
     guard case .failed(let failure) = result,
       failure.diagnostic.diagnosticCode == "keychain_cleanup_failed"
     else {
@@ -653,12 +653,13 @@ private final class SSHCredentialPrivacyFlows {
     flows.insert("cancel")
   }
 
-  private func exerciseDuplication(profile: SSHProfile) throws {
+  private func exerciseDuplication(profile: SSHProfile) async throws {
     let editor = try editor(operation: .create, configured: [:])
     editor.credentials?.loginPassword = SSHCredentialPrivacySentinels.duplication
     let request = SSHProfilesPanelActionRequests.duplicate(profile)
     actionRequests.append(request)
-    let result = profileHandlers().duplicateProfile(request, ActionContextSnapshot(), .none)
+    let result = try await profileHandlers().duplicateProfile(
+      request, ActionContextSnapshot(), .none, { $0() })
     guard case .succeeded = result else { throw SSHCredentialPrivacyFailure.duplication }
     editor.credentials?.clearDrafts()
     observed.insert(SSHCredentialPrivacySentinels.duplication)

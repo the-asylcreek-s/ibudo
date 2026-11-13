@@ -30,6 +30,11 @@ extension SessionRestorePlannerTests {
       createdAt: Date(timeIntervalSince1970: 1),
       updatedAt: Date(timeIntervalSince1970: 3)
     )
+    let connectionID = UUID().uuidString
+    let resource = ServerSSHConnectionResource(
+      owner: ServerIdentity(serverID: "saved-owner", epoch: "saved-epoch"),
+      connectionID: connectionID, generation: UUID().uuidString,
+      terminalID: "ssh-\(connectionID)", profileID: profileID.uuidString, profileRevision: 4)
     let savedIdentity = try SSHPaneLaunchIdentity(profile: savedProfile)
     let currentIdentity = try SSHPaneLaunchIdentity(profile: editedProfile)
     let tabID = WorkspaceTabID("tab-profile")
@@ -44,7 +49,9 @@ extension SessionRestorePlannerTests {
           terminalContext: nil,
           sshTerminalContext: SSHTerminalPaneContext(
             launchIdentity: savedIdentity,
-            resolvedDisplayLabel: "Saved"
+            resolvedDisplayLabel: "Saved",
+            serverResource: resource,
+            closePending: true
           )
         )
       ],
@@ -65,7 +72,13 @@ extension SessionRestorePlannerTests {
       restoredWorkspace(plan).tabs[0].paneContents[0].sshTerminalContext?.launchIdentity
     )
 
+    XCTAssertEqual(
+      try restoredWorkspace(plan).tabs[0].paneContents[0].sshTerminalContext?.serverResource,
+      resource)
     XCTAssertEqual(restoredIdentity, savedIdentity)
+    XCTAssertEqual(
+      try restoredWorkspace(plan).tabs[0].paneContents[0].sshTerminalContext?.closePending,
+      true)
     XCTAssertNotEqual(restoredIdentity, currentIdentity)
     XCTAssertEqual(
       try SSHArgvBuilder().buildInvocation(for: restoredIdentity).arguments,

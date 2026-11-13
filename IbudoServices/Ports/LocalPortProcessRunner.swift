@@ -27,7 +27,7 @@ public struct LocalPortProcessInvocation: Sendable, Equatable {
   }
 }
 
-public struct LocalPortProcessResult: Sendable, Equatable {
+public struct LocalPortProcessResult: Sendable, Equatable, Codable {
   public let stdout: Data
   public let stderr: Data
   public let exitCode: Int32
@@ -130,7 +130,10 @@ public final class LocalPortFoundationProcessRunner: LocalPortProcessRunning, @u
     processBox: LocalPortProcessBox
   ) -> LocalPortProcessResult {
     guard FileManager.default.isExecutableFile(atPath: invocation.executablePath) else {
-      return .unavailable(message: "\(URL(fileURLWithPath: invocation.executablePath).lastPathComponent) executable is unavailable")
+      return .unavailable(
+        message:
+          "\(URL(fileURLWithPath: invocation.executablePath).lastPathComponent) executable is unavailable"
+      )
     }
 
     let process = Process()

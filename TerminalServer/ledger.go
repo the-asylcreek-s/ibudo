@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"time"
 )
 
 // errLost marks a terminal created by a previous server instance. Its process
@@ -23,8 +24,10 @@ func (e exitedError) Error() string { return fmt.Sprintf("terminal exited with c
 // ledgerEntry is one open pane's terminal. ExitCode is set once its shell
 // exits and kept until the app closes the pane.
 type ledgerEntry struct {
-	ID       string `json:"id"`
-	ExitCode *int   `json:"exitCode,omitempty"`
+	Lost     bool                   `json:"lost,omitempty"`
+	ID       string                 `json:"id"`
+	ExitCode *int                   `json:"exitCode,omitempty"`
+	Managed  *sshConnectionSnapshot `json:"managed,omitempty"`
 }
 
 func (s *server) ledgerPath() string { return filepath.Join(s.dir, "terminals.json") }
@@ -33,6 +36,8 @@ func (s *server) ledgerPath() string { return filepath.Join(s.dir, "terminals.js
 // server instance, so none of them can still be attached.
 func (s *server) loadLedger() error {
 	s.ledger, s.lost = make(map[string]*int), make(map[string]bool)
+	s.managedLedger = make(map[string]*sshConnectionSnapshot)
+	s.sshConnections = make(map[string]*sshConnection)
 	data, err := os.ReadFile(s.ledgerPath())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -45,18 +50,45 @@ func (s *server) loadLedger() error {
 		// Ledgers written before exit codes were recorded hold bare IDs.
 		var ids []string
 		if json.Unmarshal(data, &ids) != nil {
-			return err
+			// An unreadable ledger must not keep the owner from ever starting.
+			// Keep it for inspection; its terminals ended with the previous server.
+			aside := fmt.Sprintf("%s.corrupt-%d", s.ledgerPath(), time.Now().Unix())
+			if renameErr := os.Rename(s.ledgerPath(), aside); renameErr != nil {
+				return fmt.Errorf("terminal ledger unreadable (%v) and could not be moved aside: %w", err, renameErr)
+			}
+			log.Printf("terminal ledger unreadable (%v); moved to %s", err, aside)
+			return nil
 		}
 		entries = nil
 		for _, id := range ids {
 			entries = append(entries, ledgerEntry{ID: id})
 		}
 	}
+	changed := false
 	for _, entry := range entries {
+		// A closed pane's connection ended with the previous server. Dropping
+		// its record here keeps the ledger from growing with every connection.
+		if entry.Managed != nil && entry.Managed.Closed {
+			changed = true
+			continue
+		}
 		s.ledger[entry.ID] = entry.ExitCode
+		if entry.Managed != nil {
+			if err := s.restoreSSHConnectionLocked(entry.ID, entry.Managed); err != nil {
+				return err
+			}
+		}
 		if entry.ExitCode == nil {
 			s.lost[entry.ID] = true
+			if !entry.Lost {
+				s.recordTerminalOwnerEvent(entry.ID, "lost", nil, false)
+				changed = true
+			}
 		}
+	}
+	if changed {
+		// Evidence persistence must not prevent the owner from starting.
+		_ = s.saveLedger()
 	}
 	return nil
 }
@@ -103,12 +135,23 @@ func (s *server) saveLedger() error {
 	}
 	entries := make([]ledgerEntry, 0, len(s.ledger))
 	for id, code := range s.ledger {
-		entries = append(entries, ledgerEntry{ID: id, ExitCode: code})
+		entries = append(entries, ledgerEntry{ID: id, Lost: s.lost[id], ExitCode: code, Managed: s.managedLedger[id]})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
 	data, _ := json.Marshal(entries)
 	temp := s.ledgerPath() + ".tmp"
-	if err := os.WriteFile(temp, data, 0600); err != nil {
+	file, err := os.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(data)
+	if err == nil {
+		err = file.Sync()
+	}
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
 		return err
 	}
 	return os.Rename(temp, s.ledgerPath())

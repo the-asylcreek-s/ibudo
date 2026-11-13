@@ -1,0 +1,39 @@
+// Package gitrepository exposes the validated Git implementation to the host server.
+package gitrepository
+
+import (
+	"context"
+	"ibudo-remote/internal/remotegit"
+	"ibudo-remote/internal/remotegithub"
+	"os"
+	"strings"
+)
+
+type Request = remotegit.Request
+type Result = remotegit.Result
+type Event = remotegit.Event
+type Repository = remotegit.Repository
+
+const MaximumInputBytes = remotegit.MaximumInputBytes
+const ChunkBytes = remotegit.ChunkBytes
+
+type Service struct {
+	git    *remotegit.Service
+	github *remotegithub.Service
+}
+
+func New() *Service {
+	git := remotegit.New()
+	return &Service{git: git, github: remotegithub.NewWithBaseline(git, remotegithub.LaunchdBaseline)}
+}
+func (s *Service) Close()                                  { s.github.Close() }
+func (s *Service) ValidateBinding(token, root string) bool { return s.git.ValidateBinding(token, root) }
+func (s *Service) Execute(ctx context.Context, request Request, input *os.File, emit func(Event) error) Result {
+	if strings.HasPrefix(request.Method, "github.") {
+		return s.github.Execute(ctx, request, input, emit)
+	}
+	if request.GitHubContext != "" {
+		return s.github.Git(ctx, request, input, emit)
+	}
+	return s.git.Execute(ctx, request, input, emit)
+}

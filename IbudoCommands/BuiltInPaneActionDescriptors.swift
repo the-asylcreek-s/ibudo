@@ -123,6 +123,7 @@ extension BuiltInActions {
         payloadSchema: optionalPaneTargetPayloadSchema,
         sideEffects: [.mutatesSession],
         availability: actions.closeAvailability,
+        asyncHandler: actions.closeAsync,
         handler: actions.close
       ),
     ]
