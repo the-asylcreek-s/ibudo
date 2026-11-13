@@ -137,6 +137,8 @@ func closeManagedReset(path string, intent managedResetIntent) error {
 		return errors.New("invalid reset receipt")
 	}
 	operationID := receipt.ID
+	// Every exit frees the slot; the server refuses to release a running close.
+	defer resetHostCall(path, &hello.Identity, "ssh.exchange.release", sshExchangeRequest{ID: operationID})
 	if _, err = resetHostCall(path, &hello.Identity, "ssh.exchange.append", sshExchangeRequest{ID: operationID, Data: input}); err != nil {
 		return err
 	}
@@ -155,7 +157,6 @@ func closeManagedReset(path string, intent managedResetIntent) error {
 			if !snapshot.Closed {
 				return errors.New("reset close not acknowledged")
 			}
-			_, _ = resetHostCall(path, &hello.Identity, "ssh.exchange.release", sshExchangeRequest{ID: operationID})
 			return nil
 		}
 		if time.Now().After(deadline) {

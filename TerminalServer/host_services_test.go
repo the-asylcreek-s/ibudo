@@ -30,6 +30,12 @@ func TestHostInstallationIdentity(t *testing.T) {
 	if _, err := newHostServices(dir, "three"); err == nil {
 		t.Fatal("corruption accepted")
 	}
+	if err := os.WriteFile(filepath.Join(dir, "installation-id"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := loadHostIdentity(dir); err != nil || len(id) != 32 {
+		t.Fatal("empty identity not regenerated", id, err)
+	}
 }
 
 func hostExchange(t *testing.T, s *server, req hostRequest) hostResponse {
@@ -180,5 +186,31 @@ func TestHostCannotSwitchExistingTerminalProtocolConnection(t *testing.T) {
 	}
 	if reply.Type != "error" || reply.Message != "service requires a fresh connection" {
 		t.Fatalf("%+v", reply)
+	}
+}
+
+func TestHandlerPanicClosesOnlyThatConnection(t *testing.T) {
+	recoverHandlerPanics = true
+	t.Cleanup(func() { recoverHandlerPanics = false })
+	h, err := newHostServices(t.TempDir(), "epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &server{host: h}
+	healthy := h.activity
+	h.activity = nil
+	client, peer := net.Pipe()
+	defer client.Close()
+	done := make(chan struct{})
+	go func() { s.handle(peer); close(done) }()
+	client.SetDeadline(time.Now().Add(time.Second))
+	json.NewEncoder(client).Encode(request{Op: "service", Service: &hostRequest{Version: 1, ID: "panic", Identity: &h.identity, Method: "activity.health", Payload: json.RawMessage(`{}`)}})
+	if _, err := bufio.NewReader(client).ReadByte(); err == nil {
+		t.Fatal("panicking request replied")
+	}
+	<-done
+	h.activity = healthy
+	if r := hostExchange(t, s, hostRequest{Version: 1, ID: "after", Method: "server.info"}); r.Error != nil {
+		t.Fatalf("%+v", r)
 	}
 }

@@ -205,15 +205,18 @@ func (g *hostGit) leaseLocked(method string, r hostGitRequest) (any, string) {
 		if r.OperationID == "" || len(r.OperationID) > 128 {
 			return nil, "invalid_request"
 		}
-		if lease != nil {
+		// A retry after a lost reply gets the same lease instead of waiting out its idle expiry.
+		if lease != nil && (lease.revoked || lease.owner != r.Owner || lease.operationID != r.OperationID) {
 			return nil, "busy"
 		}
-		token := gitOpaqueToken()
-		if token == "" {
-			return nil, "unavailable"
+		if lease == nil {
+			token := gitOpaqueToken()
+			if token == "" {
+				return nil, "unavailable"
+			}
+			lease = &hostGitLease{owner: r.Owner, token: token, operationID: r.OperationID, touched: time.Now()}
+			g.leases[r.Root] = lease
 		}
-		lease = &hostGitLease{owner: r.Owner, token: token, operationID: r.OperationID, touched: time.Now()}
-		g.leases[r.Root] = lease
 		g.touchLeaseLocked(r.Root, lease)
 	} else {
 		if lease == nil || lease.owner != r.Owner || lease.token != r.Lease || lease.revoked {

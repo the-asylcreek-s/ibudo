@@ -41,6 +41,7 @@ func ownerActivityRows(t *testing.T, h *hostServices) []hostActivityRecord {
 type ownerGitExecutor struct {
 	finish                 chan struct{}
 	interrupted, skipStart bool
+	result                 *gitrepository.Result
 }
 
 func (*ownerGitExecutor) ValidateBinding(string, string) bool { return true }
@@ -57,6 +58,9 @@ func (e *ownerGitExecutor) Execute(ctx context.Context, r gitrepository.Request,
 	}
 	if e.interrupted {
 		return gitrepository.Result{DidStart: !e.skipStart, ExitCode: 1, Code: "interrupted"}
+	}
+	if e.result != nil {
+		return *e.result
 	}
 	_ = emit(gitrepository.Event{Kind: "stderr", Data: []byte(ownerSecret)})
 	return gitrepository.Result{DidStart: true, ExitCode: 1, Code: ownerSecret}
@@ -275,6 +279,46 @@ func TestOwnerSSHGitDispatchedInterruptedOutcomeRemainsUnconfirmed(t *testing.T)
 			}
 			rows := ownerActivityRows(t, h)
 			if len(rows) != 1 || rows[0].Status != "blocked" || rows[0].DiagnosticCode == nil || *rows[0].DiagnosticCode != "unconfirmed" || rows[0].Metadata["uncertain"] != true || rows[0].Metadata["dispatched"] != true || rows[0].Metadata["did_start"] != didStart || rows[0].Metadata["outcome"] != "unconfirmed" {
+				t.Fatal(rows)
+			}
+		})
+	}
+}
+
+func TestOwnerGitHubHTTPStatusAndUncertainOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		result     gitrepository.Result
+		status     string
+		diagnostic string
+	}{
+		{gitrepository.Result{StatusCode: 201, Outcome: "responseReceived"}, "succeeded", ""},
+		{gitrepository.Result{StatusCode: 422, Outcome: "responseReceived"}, "failed", "http_status"},
+		{gitrepository.Result{StatusCode: 502, Outcome: "responseReceived"}, "failed", "http_status"},
+		{gitrepository.Result{Outcome: "uncertain", Failure: "transport"}, "blocked", "unconfirmed"},
+	} {
+		t.Run(fmt.Sprintf("%d-%s", tc.result.StatusCode, tc.result.Outcome), func(t *testing.T) {
+			h := ownerActivityHost(t)
+			executor := &ownerGitExecutor{finish: make(chan struct{}), skipStart: true, result: &tc.result}
+			close(executor.finish)
+			g := &hostGit{service: executor, leaseIdle: time.Hour, recordOwnerEvent: h.recordOwnerEvent, leases: map[string]*hostGitLease{}, jobs: map[string]*hostGitJob{}, inputs: map[string]*hostGitInput{}}
+			lease := &hostGitLease{owner: "viewer", token: "lease", touched: time.Now()}
+			g.leases["/repo"] = lease
+			t.Cleanup(func() {
+				if lease.timer != nil {
+					lease.timer.Stop()
+				}
+			})
+			request := hostGitRequest{ID: "http", Owner: "viewer", Lease: "lease", Request: gitrepository.Request{Method: "github.http", HTTPMethod: "POST", Repository: "repo", Root: "/repo", ResponseLimit: 1024}}
+			if _, code := gitCall(g, "git.command.start", request); code != "" {
+				t.Fatal(code)
+			}
+			_ = gitWait(t, g, request)
+			rows := ownerActivityRows(t, h)
+			diagnostic := ""
+			if len(rows) == 1 && rows[0].DiagnosticCode != nil {
+				diagnostic = *rows[0].DiagnosticCode
+			}
+			if len(rows) != 1 || rows[0].Status != tc.status || diagnostic != tc.diagnostic {
 				t.Fatal(rows)
 			}
 		})

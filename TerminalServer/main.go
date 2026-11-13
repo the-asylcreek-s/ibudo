@@ -16,9 +16,11 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"syscall"
+	"testing"
 	"time"
 	"unsafe"
 
@@ -402,7 +404,20 @@ func (t *terminal) resize(r request, cols, rows int) {
 		})
 	}
 }
+
+// A handler panic must not take every live shell down with the process.
+// Tests keep panics fatal so they are not hidden.
+var recoverHandlerPanics = !testing.Testing()
+
 func (s *server) handle(conn net.Conn) {
+	defer func() {
+		if p := recover(); p != nil {
+			if !recoverHandlerPanics {
+				panic(p)
+			}
+			log.Printf("connection handler panic: %v\n%s", p, debug.Stack())
+		}
+	}()
 	s.mu.Lock()
 	if s.connections == nil {
 		s.connections = make(map[net.Conn]bool)

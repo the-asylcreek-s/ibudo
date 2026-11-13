@@ -100,6 +100,22 @@ func TestTerminatingLostTerminalForgetsIt(t *testing.T) {
 	}
 }
 
+func TestUnreadableLedgerIsMovedAsideAndServerStarts(t *testing.T) {
+	s := testServer(t)
+	if err := os.WriteFile(filepath.Join(s.dir, "terminals.json"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.loadLedger(); err != nil {
+		t.Fatal(err)
+	}
+	if aside, _ := filepath.Glob(filepath.Join(s.dir, "terminals.json.corrupt-*")); len(aside) != 1 {
+		t.Fatal(aside)
+	}
+	if _, err := os.Stat(filepath.Join(s.dir, "terminals.json")); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+}
+
 func TestUnrecordableTerminalIsNotCreated(t *testing.T) {
 	s := testServer(t)
 	// A directory at the temp path makes every ledger write fail.

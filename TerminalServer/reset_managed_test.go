@@ -118,6 +118,12 @@ func TestManagedResetClosesRetiredRecordAndAcknowledgesAbsentResources(t *testin
 	if !closed {
 		t.Fatal("reset left a retired run's record open")
 	}
+	s.host.sshExchanges.mu.Lock()
+	slots := len(s.host.sshExchanges.entries)
+	s.host.sshExchanges.mu.Unlock()
+	if slots != 0 {
+		t.Fatal("reset left its exchange slot held")
+	}
 	unknown := retired
 	unknown.ConnectionID = "99999999-2222-3333-4444-555555555555"
 	unknown.TerminalID = "ssh-" + unknown.ConnectionID

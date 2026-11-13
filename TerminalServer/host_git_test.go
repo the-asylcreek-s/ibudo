@@ -67,8 +67,14 @@ func TestHostGitLeaseAndLostReply(t *testing.T) {
 		t.Fatal(code)
 	}
 	request.Lease = gitLease(t, g, repo, request.Owner)
-	if _, code := gitCall(g, "git.lease.acquire", hostGitRequest{Owner: "viewer-b", Repository: repo.Token, Root: repo.Root, OperationID: "other"}); code != "busy" {
-		t.Fatal(code)
+	if retried := gitLease(t, g, repo, request.Owner); retried != request.Lease {
+		t.Fatal("lost acquire reply was not retryable")
+	}
+	for _, other := range []hostGitRequest{{Owner: "viewer-b", OperationID: "workflow"}, {Owner: request.Owner, OperationID: "other"}} {
+		other.Repository, other.Root = repo.Token, repo.Root
+		if _, code := gitCall(g, "git.lease.acquire", other); code != "busy" {
+			t.Fatal(code)
+		}
 	}
 	if _, code := gitCall(g, "git.command.start", request); code != "" {
 		t.Fatal(code)

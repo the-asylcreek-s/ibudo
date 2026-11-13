@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"time"
 )
 
 // errLost marks a terminal created by a previous server instance. Its process
@@ -49,7 +50,14 @@ func (s *server) loadLedger() error {
 		// Ledgers written before exit codes were recorded hold bare IDs.
 		var ids []string
 		if json.Unmarshal(data, &ids) != nil {
-			return err
+			// An unreadable ledger must not keep the owner from ever starting.
+			// Keep it for inspection; its terminals ended with the previous server.
+			aside := fmt.Sprintf("%s.corrupt-%d", s.ledgerPath(), time.Now().Unix())
+			if renameErr := os.Rename(s.ledgerPath(), aside); renameErr != nil {
+				return fmt.Errorf("terminal ledger unreadable (%v) and could not be moved aside: %w", err, renameErr)
+			}
+			log.Printf("terminal ledger unreadable (%v); moved to %s", err, aside)
+			return nil
 		}
 		entries = nil
 		for _, id := range ids {
@@ -132,7 +140,18 @@ func (s *server) saveLedger() error {
 	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
 	data, _ := json.Marshal(entries)
 	temp := s.ledgerPath() + ".tmp"
-	if err := os.WriteFile(temp, data, 0600); err != nil {
+	file, err := os.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(data)
+	if err == nil {
+		err = file.Sync()
+	}
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
 		return err
 	}
 	return os.Rename(temp, s.ledgerPath())

@@ -195,9 +195,12 @@ func (g *hostGit) complete(job *hostGitJob, result gitrepository.Result, dataLim
 		if result.TimedOut {
 			event.DiagnosticCode = "timed_out"
 		}
+		if result.StatusCode >= 400 && result.Failure == "" {
+			event.Status, event.Severity, event.DiagnosticCode = "failed", "warning", "http_status"
+		}
 		// Dispatch can precede a lost final reply even after a started frame.
 		// Neither receipt loss nor helper loss proves the mutation failed.
-		uncertain := job.dispatched && (result.Code == "interrupted" || (!job.didStart && (result.Cancelled || result.TimedOut)))
+		uncertain := result.Outcome == "uncertain" || job.dispatched && (result.Code == "interrupted" || (!job.didStart && (result.Cancelled || result.TimedOut)))
 		if uncertain {
 			event.Status, event.Severity, event.DiagnosticCode = "blocked", "warning", "unconfirmed"
 		}
