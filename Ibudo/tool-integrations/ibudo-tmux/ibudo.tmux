@@ -7,12 +7,15 @@ plugin_root="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 remote_clients() {
   helper="$HOME/.ibudo/tool-helper"
   [ -x "$helper" ] || return 0
-  ruby -e '
-    root = File.lstat(File.join(Dir.home, ".ibudo"))
-    target = File.stat(ARGV[0])
-    exit 1 unless root.directory? && root.uid == Process.uid && root.mode & 077 == 0
-    exit 1 unless target.file? && target.uid == Process.uid && target.mode & 022 == 0
-  ' "$helper" >/dev/null 2>&1 || return 0
+  uid="$(id -u)" || return 0
+  # Validate before executing the helper; remote hosts need no Ruby runtime.
+  [ "$(find "$HOME/.ibudo" -prune -type d -user "$uid" \
+    ! -perm -0040 ! -perm -0020 ! -perm -0010 \
+    ! -perm -0004 ! -perm -0002 ! -perm -0001 \
+    -exec printf x \; 2>/dev/null)" = x ] || return 0
+  # The deployed helper is a symlink, so validate its regular-file target.
+  [ "$(find -L "$helper" -prune -type f -user "$uid" \
+    ! -perm -0020 ! -perm -0002 -exec printf x \; 2>/dev/null)" = x ] || return 0
   socket="${IBUDO_TMUX_SOCKET_PATH:-}"
   [ -n "$socket" ] || socket="$(tmux display-message -p '#{socket_path}' 2>/dev/null)"
   tmux -S "$socket" list-clients -f '#{==:#{client_control_mode},0}' -F '#{client_tty}' 2>/dev/null |
