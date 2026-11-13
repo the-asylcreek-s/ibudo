@@ -289,6 +289,7 @@ final class FilePreviewLocalServiceTests: XCTestCase {
 final class ServerFilePreviewServiceTests: XCTestCase {
   private struct Transport: ServerServiceTransport {
     let bytes: Data
+    var statFails = false
     func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
       let envelope = try JSONSerialization.jsonObject(with: request) as! [String: Any]
       let service = envelope["service"] as! [String: Any]
@@ -297,7 +298,9 @@ final class ServerFilePreviewServiceTests: XCTestCase {
       switch service["method"] as! String {
       case "server.info":
         value = ["hostname": "host", "home": "/owner", "os": "darwin", "methods": []]
-      case "files.stat": value = ["kind": "file", "size": bytes.count]
+      case "files.stat":
+        if statFails { throw ServerServiceError.disconnected }
+        value = ["kind": "file", "size": bytes.count]
       case "files.read":
         let offset = payload["offset"] as! Int
         let count = min(payload["max_bytes"] as! Int, bytes.count - offset)
@@ -382,6 +385,35 @@ final class ServerFilePreviewServiceTests: XCTestCase {
     XCTAssertEqual(content.loadedByteCount, 70_000)
     XCTAssertTrue(content.isByteTruncated)
     XCTAssertTrue(content.isLineTruncated)
+  }
+
+  @MainActor
+  func testRevealReloadsThePreviewWhenTheServerCannotReachTheFile() async throws {
+    let location = try LocalFileLocation(path: "/server-only/gone.txt", rootPath: "/server-only")
+    let reloaded = expectation(description: "preview reloaded")
+    let model = FilePreviewRuntimeModel(
+      workspaceID: "workspace", tabID: "tab", paneID: "pane",
+      context: FilePreviewPaneContext(location: location),
+      loader: { request in
+        reloaded.fulfill()
+        return FilePreviewRuntimeLoadResult(
+          request: request, resolution: .unreadable,
+          metadata: FilePreviewPersistedMetadata(
+            displayName: "gone.txt", detectedType: .unreadable),
+          content: .empty)
+      }, traceRecorder: nil)
+    var revealed = false
+    let actions = FilePreviewExternalActions(
+      modelLookup: { _ in model },
+      serverFiles: ServerFilesService(
+        client: ServerServiceClient(transport: Transport(bytes: Data(), statFails: true))),
+      revealInFinder: { _ in
+        revealed = true
+        return true
+      })
+    _ = actions.reveal(FilePreviewPaneActionTarget(actionID: "file.preview.reveal", paneID: "pane"))
+    await fulfillment(of: [reloaded], timeout: 5)
+    XCTAssertFalse(revealed)
   }
 
   private func request(path: String) throws -> FilePreviewRuntimeLoadRequest {

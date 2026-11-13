@@ -145,7 +145,13 @@ struct FilePreviewExternalActions {
         guard model(for: target)?.context.location.local == location else { return }
         let url = URL(fileURLWithPath: location.path)
         _ = open ? openExternally(url) : revealInFinder(url)
-      } catch { return }
+      } catch {
+        // The action already reported success, so the pane shows what became of the file.
+        guard let model = model(for: target), model.context.location.local == location else {
+          return
+        }
+        await model.refresh()
+      }
     }
     return .succeeded
   }
