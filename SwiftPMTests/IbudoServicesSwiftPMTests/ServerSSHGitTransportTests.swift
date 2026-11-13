@@ -1,7 +1,8 @@
 import Foundation
+import XCTest
+
 @testable import IbudoCore
 @testable import IbudoServices
-import XCTest
 
 final class ServerSSHGitTransportTests: XCTestCase {
   func testCheckoutReleasesManagedLeaseBeforePanelRefresh() async throws {
@@ -40,6 +41,57 @@ final class ServerSSHGitTransportTests: XCTestCase {
     let counts = await fixture.wire.counts()
     XCTAssertEqual(counts.acquires, 2)
     XCTAssertEqual(counts.releases, 2)
+  }
+
+  func testInterruptedReadDoesNotPoisonCapture() async throws {
+    let fixture = try Fixture()
+    let binding = try await fixture.discover()
+    var read = fixture.request(binding)
+    read.arguments = ["rev-list", "--count", "HEAD"]
+    await fixture.wire.setMode(.interruptedResult)
+    do {
+      _ = try await fixture.transport.performGit(
+        read, receipt: fixture.receipt, input: Data(), onStart: {})
+      XCTFail("Expected interrupted read")
+    } catch {
+      XCTAssertEqual(
+        error as? GitRemoteTransportError,
+        .interrupted(didStart: true, dispatched: true))
+    }
+    await fixture.wire.setMode(.normal)
+    let rediscovered = try await fixture.discover()
+    XCTAssertEqual(rediscovered, binding)
+    _ = try await fixture.transport.performGit(
+      read, receipt: fixture.receipt, input: Data(), onStart: {})
+    let counts = await fixture.wire.counts()
+    XCTAssertEqual(counts.starts, 2)
+    XCTAssertEqual(counts.acquires, 0)
+  }
+
+  func testTransientConnectionReadFailureDoesNotPoisonCapture() async throws {
+    for mode in [ManagedGitWire.Mode.connectionTimeout, .connectionDisconnected] {
+      let fixture = try Fixture()
+      let binding = try await fixture.discover()
+      var read = fixture.request(binding)
+      read.arguments = ["status", "--porcelain=v2", "-z"]
+      await fixture.wire.setMode(mode)
+      do {
+        _ = try await fixture.transport.performGit(
+          read, receipt: fixture.receipt, input: Data(), onStart: {})
+        XCTFail("Expected transient connection failure")
+      } catch {
+        XCTAssertEqual(
+          error as? ServerServiceError,
+          mode == .connectionTimeout ? .timeout : .disconnected)
+      }
+      await fixture.wire.setMode(.normal)
+      let rediscovered = try await fixture.discover()
+      XCTAssertEqual(rediscovered, binding)
+      _ = try await fixture.transport.performGit(
+        read, receipt: fixture.receipt, input: Data(), onStart: {})
+      let counts = await fixture.wire.counts()
+      XCTAssertEqual(counts.starts, 1)
+    }
   }
 
   func testCancelledReadPreflightAndDispatchedReadDoNotPoisonCapture() async throws {
@@ -104,7 +156,8 @@ final class ServerSSHGitTransportTests: XCTestCase {
     begin.repository = binding.token
     begin.root = binding.root
     let context = try await fixture.transport.performGitHub(
-      begin, receipt: fixture.receipt, input: Data()).result.context
+      begin, receipt: fixture.receipt, input: Data()
+    ).result.context
     var read = fixture.request(binding)
     read.arguments = ["rev-parse", "HEAD"]
     read.githubContext = try XCTUnwrap(context)
@@ -131,14 +184,17 @@ final class ServerSSHGitTransportTests: XCTestCase {
   }
 
   func testCancelledGitHubReadsPreserveCaptureButMutationDoesNot() async throws {
-    for (method, semantics) in [(GitHubRemoteMethod.inspect, "read"), (.http, "read"), (.http, "mutation")] {
+    for (method, semantics) in [
+      (GitHubRemoteMethod.inspect, "read"), (.http, "read"), (.http, "mutation"),
+    ] {
       let fixture = try Fixture()
       let binding = try await fixture.discover()
       var request = GitHubRemoteRequest(method: .begin)
       request.repository = binding.token
       request.root = binding.root
       let context = try await fixture.transport.performGitHub(
-        request, receipt: fixture.receipt, input: Data()).result.context
+        request, receipt: fixture.receipt, input: Data()
+      ).result.context
       var inspect = GitHubRemoteRequest(method: method)
       inspect.semantics = semantics
       inspect.repository = binding.token
@@ -146,7 +202,8 @@ final class ServerSSHGitTransportTests: XCTestCase {
       inspect.context = context
       await fixture.wire.setMode(.cancelledCommand)
       let cancelled = Task { [inspect] in
-        _ = try? await fixture.transport.performGitHub(inspect, receipt: fixture.receipt, input: Data())
+        _ = try? await fixture.transport.performGitHub(
+          inspect, receipt: fixture.receipt, input: Data())
       }
       await fixture.wire.waitForBlockedRequest()
       cancelled.cancel()
@@ -468,7 +525,7 @@ final class ServerSSHGitTransportTests: XCTestCase {
 
 private actor ManagedGitWire: ServerServiceTransport {
   enum Mode {
-    case normal, lostReply, unknown, newEpoch, newHelper
+    case normal, lostReply, unknown, newEpoch, newHelper, connectionTimeout, connectionDisconnected
     case interruptedResult, interruptedSlowRelease, githubUncertain, newHelperAfterReply
     case noGitHub, newHelperAfterCapabilities, cancelledConnectionRead, cancelledCommand
   }
@@ -528,6 +585,8 @@ private actor ManagedGitWire: ServerServiceTransport {
       ]
     } else if method == "ssh.connections.read" {
       if mode == .cancelledConnectionRead { try await blockUntilCancelled() }
+      if mode == .connectionTimeout { throw ServerServiceError.timeout }
+      if mode == .connectionDisconnected { throw ServerServiceError.disconnected }
       XCTAssertEqual(payload["connectionID"] as? String, "connection")
       XCTAssertEqual(payload["generation"] as? String, "generation")
       result = [
