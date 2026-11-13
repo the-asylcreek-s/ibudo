@@ -42,6 +42,9 @@ enum GitRuntimeComposition {
       ? ServerGitService(
         client: ServerServiceClient(
           transport: UnixServerServiceTransport(socketPath: LocalTerminalServer.socketPath))) : nil
+    if let server, !LocalTerminalServer.isRunningUnderXCTest {
+      LocalServerStartup.shared.didRestart.append { [weak server] in server?.forgetServer() }
+    }
     let gitCommandRunner: any GitCommandRunning =
       server.map { ServerGitCommandRunner(server: $0) }
       ?? GitProcessCommandRunner()

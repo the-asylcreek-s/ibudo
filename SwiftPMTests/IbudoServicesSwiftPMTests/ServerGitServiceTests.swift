@@ -86,6 +86,42 @@ final class ServerGitServiceTests: XCTestCase {
     XCTAssertFalse(service.isCurrent(binding))
   }
 
+  func testForgettingTheServerRetiresBindingsBeforeAnyCommandIsSent() async throws {
+    let transport = GitServerStub()
+    let service = ServerGitService(client: ServerServiceClient(transport: transport))
+    let bindings = try await service.discover(path: "/server-only/repository")
+    let old = try XCTUnwrap(bindings.first)
+    service.forgetServer()
+    XCTAssertFalse(service.isCurrent(old))
+    let stale = await GitRemoteCommandRunner(server: service, binding: old)
+      .run(Self.request(old, arguments: ["status"]))
+    XCTAssertFalse(stale.succeeded)
+    let sent = await transport.counts().starts
+    XCTAssertEqual(sent, 0)
+    let rebound = try await service.binding(for: old.repositoryID)
+    XCTAssertTrue(service.isCurrent(rebound))
+  }
+
+  func testLeaseIsAskedForAgainWhenTheFirstReplyIsLost() async throws {
+    let transport = GitServerStub()
+    let service = ServerGitService(client: ServerServiceClient(transport: transport))
+    let bindings = try await service.discover(path: "/server-only/repository")
+    let binding = try XCTUnwrap(bindings.first)
+    let runner = GitRemoteCommandRunner(server: service, binding: binding)
+    let queue = GitOperationQueue(operationScope: { context, operation in
+      try await service.operation(context, execute: operation)
+    })
+    await transport.setMode(.acquireUnanswered)
+    _ = try await queue.enqueue(Self.operation(binding)) { _ in
+      let result = await runner.run(Self.request(binding, arguments: ["status"]))
+      XCTAssertTrue(result.succeeded)
+      return GitOperationCompletion()
+    }
+    let counts = await transport.counts()
+    XCTAssertEqual(counts.acquires, 2)
+    XCTAssertEqual(counts.leases, ["lease"])
+  }
+
   func testLeaseSurvivesAnUnansweredRenewalButNotARejectedOne() async throws {
     let transport = GitServerStub()
     let service = ServerGitService(client: ServerServiceClient(transport: transport))
@@ -228,7 +264,7 @@ final class ServerGitServiceTests: XCTestCase {
 private actor GitServerStub: ServerServiceTransport {
   enum Mode {
     case normal, lostReply, unknown, epochChanged, renewUnanswered, renewRejected, watchUnanswered
-    case firstWatchUnanswered, discoveryUnanswered
+    case firstWatchUnanswered, discoveryUnanswered, acquireUnanswered
   }
   struct Counts: Sendable {
     var starts = 0
@@ -263,6 +299,10 @@ private actor GitServerStub: ServerServiceTransport {
       ]
     case "git.lease.acquire":
       count.acquires += 1
+      if mode == .acquireUnanswered {
+        mode = .normal
+        throw ServerServiceError.disconnected
+      }
       result = ["lease": "lease"]
     case "git.lease.renew":
       if mode == .renewUnanswered { throw ServerServiceError.disconnected }

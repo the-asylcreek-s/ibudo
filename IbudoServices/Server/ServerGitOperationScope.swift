@@ -62,6 +62,13 @@ public actor ServerGitOperationScope {
         where code == "busy" && ContinuousClock.now < deadline
       {
         try await Task.sleep(for: .milliseconds(100))
+      } catch let error as ServerServiceError where ContinuousClock.now < deadline {
+        // The server may hold a lease whose reply was lost. Asking again for the
+        // same operation returns that lease instead of leaving the repository busy.
+        switch error {
+        case .timeout, .disconnected, .transport: try await Task.sleep(for: .milliseconds(100))
+        default: throw error
+        }
       }
     }
   }

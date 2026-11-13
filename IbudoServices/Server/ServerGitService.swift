@@ -51,6 +51,15 @@ public final class ServerGitService: @unchecked Sendable {
     }
   }
 
+  /// The app replaced its server. Bindings to the old one must stop looking current
+  /// before a refresh sends them, because the new server only rejects them.
+  public func forgetServer() {
+    lock.withLock {
+      identity = nil
+      repositories.removeAll()
+    }
+  }
+
   func cachedBinding(for repositoryID: GitRepositoryID) -> ServerGitRepositoryBinding? {
     lock.withLock {
       guard let binding = repositories[repositoryID], binding.identity == identity else {

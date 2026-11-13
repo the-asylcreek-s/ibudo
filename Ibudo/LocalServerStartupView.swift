@@ -11,6 +11,8 @@ final class LocalServerStartup {
   private(set) var phase: LocalServerStartupPhase? = .starting
   private var begun = false
   private var task: Task<Void, Never>?
+  /// Run after this app replaces the server, for services still bound to the old one.
+  var didRestart: [@MainActor () -> Void] = []
 
   func begin() {
     guard !begun else { return }
@@ -23,6 +25,7 @@ final class LocalServerStartup {
   func restart() {
     run {
       try await LocalServerService.shared.restart(socketPath: $0)
+      await MainActor.run { LocalServerStartup.shared.didRestart.forEach { $0() } }
       return nil
     }
   }
