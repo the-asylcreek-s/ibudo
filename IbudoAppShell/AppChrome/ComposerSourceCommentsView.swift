@@ -385,11 +385,18 @@ struct ComposerSourceCommentsHoverRegion: NSViewRepresentable {
 final class ComposerSourceCommentsHoverNSView: NSView {
   var pointerEntered: () -> Void = {}
   var pointerExited: () -> Void = {}
-  private var pointerTrackingArea: NSTrackingArea?
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     setAccessibilityElement(false)
+    // `.inVisibleRect` keeps the area synced with `visibleRect`, so install it once
+    // instead of waiting for `updateTrackingAreas()`, which AppKit may defer.
+    addTrackingArea(
+      NSTrackingArea(
+        rect: .zero,
+        options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited],
+        owner: self
+      ))
   }
 
   @available(*, unavailable)
@@ -399,20 +406,6 @@ final class ComposerSourceCommentsHoverNSView: NSView {
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     nil
-  }
-
-  override func updateTrackingAreas() {
-    if let pointerTrackingArea {
-      removeTrackingArea(pointerTrackingArea)
-    }
-    let trackingArea = NSTrackingArea(
-      rect: bounds,
-      options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited],
-      owner: self
-    )
-    addTrackingArea(trackingArea)
-    pointerTrackingArea = trackingArea
-    super.updateTrackingAreas()
   }
 
   override func mouseEntered(with event: NSEvent) {
