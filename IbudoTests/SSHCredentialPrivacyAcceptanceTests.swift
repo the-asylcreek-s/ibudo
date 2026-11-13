@@ -200,6 +200,8 @@ final class SSHCredentialPrivacyAcceptanceTests: XCTestCase {
       keychain.add(id: credentialID, secret: secret)
       let presentation = editor.accessibilityPresentation
       """,
+      "IbudoTerminalRuntime/SSH/SSHProtectedOwnerConnection.swift": Self.serverDeliverySource,
+      "OtherSocket.swift": Self.serverDeliverySource,
     ]
 
     let matches = SSHCredentialPrivacyAcceptanceHarness.inspectSourcePolicy(fixtures: fixtures)
@@ -211,9 +213,40 @@ final class SSHCredentialPrivacyAcceptanceTests: XCTestCase {
         "HelperDefaults.swift",
         "HelperLog.swift", "HelperSQLite.swift", "Indirect.swift", "Log.swift",
         "MultiHop.swift", "Multiline.swift", "MultilineAccessibility.swift",
-        "MultilineSQLite.swift", "MultilineUI.swift", "Pasteboard.swift", "Restoration.swift",
+        "MultilineSQLite.swift", "MultilineUI.swift", "OtherSocket.swift", "Pasteboard.swift",
+        "Restoration.swift",
       ])
+
+    let approved = "IbudoTerminalRuntime/SSH/SSHProtectedOwnerConnection.swift"
+    let write = "let written = Darwin.write("
+    let widenedHelpers = [
+      Self.serverDeliverySource.replacingOccurrences(of: write, with: "print(data)\n" + write),
+      Self.serverDeliverySource.replacingOccurrences(
+        of: "offset)\n", with: "offset); print(data)\n"),
+      "func store(_ value: Data) { UserDefaults.standard.set(value, forKey: \"frame\") }\n"
+        + Self.serverDeliverySource.replacingOccurrences(of: write, with: "store(data)\n" + write),
+    ]
+    for source in widenedHelpers {
+      XCTAssertEqual(
+        SSHCredentialPrivacyAcceptanceHarness.inspectSourcePolicy(fixtures: [approved: source])
+          .map(\.file), [approved], source)
+    }
   }
+
+  private static let serverDeliverySource = """
+    func writeFrame(_ data: Data, descriptor: Int32) -> Bool {
+      var count = UInt32(data.count).bigEndian
+      return data.withUnsafeBytes { bytes in
+        let written = Darwin.write(
+          descriptor, bytes.baseAddress?.advanced(by: offset), bytes.count - offset)
+        return written > 0
+      }
+    }
+    func deliver(_ secret: Data) -> SSHSecretDeliveryResult {
+      guard Self.writeFrame(secret, descriptor: descriptor) else { return .failedMayBePartial }
+      return .delivered
+    }
+    """
 
   func testStructuralEvidenceRejectsSharedArtifactsAcrossNamedSurfaces() {
     let shared = Data("same underlying assertion".utf8)
