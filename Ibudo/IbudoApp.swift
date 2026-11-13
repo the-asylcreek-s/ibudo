@@ -81,7 +81,7 @@ struct IbudoApp: App {
       runtimeTraceRecorder: runtimeTraceRecorder
     )
     let storage = storageBootstrap.result
-    ManagedSSHServerBootstrap.start(storage: storage, recorder: lifecycleRecorder)
+    ManagedSSHServerBootstrap.configure(storage: storage, recorder: lifecycleRecorder)
     do {
       let activityStore = ActivityEventStore(database: storage.database)
       let sshService = ServerSSHService(
@@ -113,6 +113,7 @@ struct IbudoApp: App {
       #endif
       let sshProfileSearchRuntime = SSHProfileRuntimeStore(
         loadProfiles: { try await sshService.profiles().value })
+      LocalServerStartup.shared.didBecomeReady = sshProfileSearchRuntime.refresh
       let sshProfileRuntimeViewObservation = SSHProfileRuntimeViewObservation(
         store: sshProfileSearchRuntime,
         invalidationState: sshProfilesInvalidationState
