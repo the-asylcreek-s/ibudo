@@ -42,6 +42,7 @@ type hostGit struct {
 	activityScope      string
 	retainActiveLeases bool
 	leaseIdle          time.Duration
+	receiptTTL         time.Duration
 	mu                 sync.Mutex
 	service            hostGitExecutor
 	leases             map[string]*hostGitLease
@@ -71,6 +72,12 @@ func gitOpaqueToken() string {
 	}
 	return hex.EncodeToString(value[:])
 }
+func (g *hostGit) receiptLifetime() time.Duration {
+	if g.receiptTTL > 0 {
+		return g.receiptTTL
+	}
+	return gitReceiptTTL
+}
 func (g *hostGit) cleanLocked() {
 	now := time.Now()
 	for key, input := range g.inputs {
@@ -79,7 +86,7 @@ func (g *hostGit) cleanLocked() {
 		}
 	}
 	for key, job := range g.jobs {
-		if job.state == "completed" && now.Sub(job.completed) > gitReceiptTTL {
+		if job.state == "completed" && now.Sub(job.completed) > g.receiptLifetime() {
 			delete(g.jobs, key)
 		}
 	}
