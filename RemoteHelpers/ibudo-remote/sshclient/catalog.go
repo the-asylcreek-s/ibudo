@@ -22,7 +22,7 @@ type Artifact struct {
 	SHA256       string                `json:"sha256"`
 	Executable   bool                  `json:"executable"`
 	Capabilities []protocol.Capability `json:"capabilities"`
-	Bytes        []byte                `json:"-"`
+	source       string
 }
 type Catalog struct {
 	Format          uint16     `json:"format"`
@@ -117,17 +117,36 @@ func LoadCatalog(root string) (*Catalog, error) {
 		if err != nil {
 			return nil, err
 		}
-		a.Bytes, err = io.ReadAll(io.LimitReader(f, a.Size+1))
+		hash := sha256.New()
+		size, err := io.Copy(hash, io.LimitReader(f, a.Size+1))
 		f.Close()
-		if err != nil || int64(len(a.Bytes)) != a.Size {
+		if err != nil || size != a.Size {
 			return nil, errors.New("invalid helper size")
 		}
-		sum := sha256.Sum256(a.Bytes)
-		if hex.EncodeToString(sum[:]) != a.SHA256 {
+		if hex.EncodeToString(hash.Sum(nil)) != a.SHA256 {
 			return nil, errors.New("invalid helper digest")
 		}
+		a.source = resolved
 	}
 	return &catalog, nil
+}
+
+// Only an upload needs binary contents. Installations retain artifact metadata.
+func (a *Artifact) readBytes() ([]byte, error) {
+	f, err := os.Open(a.source)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, a.Size+1))
+	if err != nil || int64(len(data)) != a.Size {
+		return nil, errors.New("invalid helper size")
+	}
+	sum := sha256.Sum256(data)
+	if hex.EncodeToString(sum[:]) != a.SHA256 {
+		return nil, errors.New("invalid helper digest")
+	}
+	return data, nil
 }
 
 func (c *Catalog) Select(platform string) (*Artifact, error) {
