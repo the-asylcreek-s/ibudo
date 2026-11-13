@@ -67,7 +67,7 @@ public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransport
       }
       return response
     } catch {
-      if !Task.isCancelled || !isReadOnly(request) {
+      if !isReadOnly(request) {
         await recordUncertainty(error)
       }
       if !retained { await scope?.end() }
@@ -134,7 +134,7 @@ public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransport
       }
       return response
     } catch {
-      if !Task.isCancelled || !isReadOnly(request) {
+      if !isReadOnly(request) {
         await recordUncertainty(error)
       }
       if request.method == .begin { await scope.end() }
@@ -161,6 +161,14 @@ public actor ServerSSHGitTransport: GitRemoteTransporting, GitHubRemoteTransport
       return snapshot
     } catch {
       if error is CancellationError { throw error }
+      if let serviceError = error as? ServerServiceError {
+        switch serviceError {
+        case .timeout, .disconnected, .transport:
+          // A failed preflight read does not change the captured connection.
+          throw error
+        default: break
+        }
+      }
       uncertain = true
       await endScopes()
       throw error
