@@ -17,9 +17,13 @@ final class RemoteFilePreviewSourceNameTests: XCTestCase {
       displayName: "lasyl-book", address: "192.0.2.10", createdAt: .distantPast,
       updatedAt: .distantPast)
     try SSHProfileStore(database: database).insert(profile: profile)
+    let profiles = SSHProfileRuntimeStore(
+      loadProfiles: { try SSHProfileStore(database: database).listProfiles() })
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil, database: database,
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }), copyToPasteboard: { _ in })
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }), copyToPasteboard: { _ in },
+      sshProfileSearchRuntime: profiles)
+    await profiles.waitForAllPendingLoadsForTesting()
     let store = runtime.selectedWorkspaceTabStore
     let tab = try XCTUnwrap(store.selectedTab)
     let original = try XCTUnwrap(tab.paneContents.first)
@@ -35,10 +39,10 @@ final class RemoteFilePreviewSourceNameTests: XCTestCase {
     let requestID = model.currentRequestID
     runtime.refreshSSHProfilePaneProjection()
     let named = try XCTUnwrap(store.selectedTab?.paneContents.first)
-    XCTAssertEqual(named.filePreviewContext?.location.remote?.sourceLabel, "lasyl-book")
+    XCTAssertEqual(named.filePreviewContext?.location.remote?.sourceName, "lasyl-book")
     XCTAssertEqual(BonsplitWorkspaceTabSurface.tabTitle(for: named), "invoice.pdf")
     XCTAssertEqual(BonsplitWorkspaceTabSurface.tabBadge(for: named), "lasyl-book")
-    XCTAssertEqual(model.context.location.remote?.sourceLabel, "lasyl-book")
+    XCTAssertEqual(model.context.location.remote?.sourceName, "lasyl-book")
     XCTAssertEqual(model.currentRequestID, requestID)
     XCTAssertEqual(model.context.location, .remote(location))
     let adapter = FilePreviewRuntimePaneStateAdapter(runtimeStore: runtime.filePreviewRuntimeStore)

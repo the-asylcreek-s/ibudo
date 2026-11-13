@@ -51,7 +51,7 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
     XCTAssertEqual(Set(recorder.acquisitionRequests.map(\.sourceMode)), [.workingTree, .staged])
     XCTAssertEqual(recorder.legacyStatusRefreshCount, 0)
 
-    let staleStagedReceipt = try XCTUnwrap(
+    let acceptedStagedReceipt = try XCTUnwrap(
       initialReceipts.first { $0.paneContentID == PaneContentID("staged") })
     _ = render(
       Self.request(
@@ -68,18 +68,21 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
     _ = render(
       Self.request(
         paneID: "staged", repoRoot: "/repos/one", mode: .staged, isVisible: true))
+    // A revealed pane keeps its accepted snapshot and revalidates under the same receipt.
     try await Self.waitUntil("visible pane catch-up demand") {
       recorder.latestDemands.count == 2
-        && recorder.latestReceipts.contains {
-          $0.paneContentID == PaneContentID("staged")
-            && $0.paneAcquisitionGeneration > staleStagedReceipt.paneAcquisitionGeneration
-        }
+        && recorder.latestReceipts.contains(acceptedStagedReceipt)
     }
     recorder.publish(to: coordinator, receipts: recorder.latestReceipts)
     try await Self.waitUntil("visible pane catch-up diff") {
       recorder.acquisitionRequests.count == 5
     }
 
+    let staleStagedReceipt = GitChangesPaneRefreshReceipt(
+      paneContentID: acceptedStagedReceipt.paneContentID,
+      capturedRepositoryID: acceptedStagedReceipt.capturedRepositoryID,
+      paneAcquisitionGeneration: acceptedStagedReceipt.paneAcquisitionGeneration - 1,
+      activeSourceMode: .staged)
     recorder.publish(to: coordinator, receipts: [staleStagedReceipt])
     try await Task.sleep(for: .milliseconds(50))
     XCTAssertEqual(recorder.acquisitionRequests.count, 5)
@@ -425,9 +428,10 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
         .selectChangesPaneSourceMode(ChangesPaneSourceModeIntent(mode: .staged)),
         identity: identity),
       true)
+    // The fixture's only change is unstaged, so the staged projection is clean.
     try await Self.waitUntil("staged web projection") {
       let projection = sessions.sessions.first?.renderedDocuments.last?.changesPane
-      return projection?.phase == .ready && projection?.sourceMode == .staged
+      return projection?.phase == .clean && projection?.sourceMode == .staged
     }
     let updatedIdentity = try XCTUnwrap(sessions.sessions.first?.renderedIdentities.last)
     XCTAssertEqual(
