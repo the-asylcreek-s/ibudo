@@ -624,6 +624,7 @@ targets:
           - RuntimeLaunchBootstrapTests+CommandPaletteRelease.swift
           - RuntimeLaunchBootstrapSnippetsTests.swift
           - ServerSnippetsRuntimeTests.swift
+          - LocalServerStartupTests.swift
           - RuntimeLaunchBootstrapTests+NewTerminalPane.swift
           - RuntimeLaunchBootstrapTests+PaneNavigationAcceptance.swift
           - RuntimeLaunchBootstrapTests+PaneActions.swift
@@ -1163,6 +1164,7 @@ targets:
       - IbudoTests/PaneRuntime/WorkspaceTabActionContextTests.swift
       - IbudoTests/RuntimeLaunchBootstrapSnippetsTests.swift
       - IbudoTests/ServerSnippetsRuntimeTests.swift
+      - IbudoTests/LocalServerStartupTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceTests.swift
       - IbudoTests/SSHProfilesPrivacyAcceptanceSentinels.swift
       - IbudoTests/SSHProfilesRuntimeIntegrationTestSupport.swift
