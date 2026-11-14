@@ -178,5 +178,12 @@ func storeFilePages[T any](values []T, root string, owner hostIdentity) (string,
 	fileSearchPages.next++
 	token := fmt.Sprint(fileSearchPages.next)
 	fileSearchPages.values[token] = fileSearchPageSet{data: pages, expires: time.Now().Add(time.Minute), owner: owner, root: root, bytes: bytes}
+	// A cancelled listing may never make another request to trigger cleanup.
+	// Capture only the monotonically assigned token, never the page buffers.
+	time.AfterFunc(time.Minute, func() {
+		fileSearchPages.Lock()
+		delete(fileSearchPages.values, token)
+		fileSearchPages.Unlock()
+	})
 	return token, len(pages), ""
 }
