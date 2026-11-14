@@ -93,18 +93,16 @@ final class ManagedSSHConnectionRuntime {
         didPrepare(pane.id)
         registry.applyManagedSSHConnection(snapshot, for: pane.id)
         await registry.refreshManagedSSHTools(for: pane.id)
-        var unanswered = 0
         while !Task.isCancelled, currentPane(pane.id) != nil {
           try await Task.sleep(for: .milliseconds(500))
           let updated: ServerSSHConnectionSnapshot
           do {
             updated = try await service.connection(snapshot.resource)
-            unanswered = 0
           } catch let error as ServerServiceError
-            where Self.readWentUnanswered(error) && unanswered < 10
+            where Self.readWentUnanswered(error)
           {
             // A lost reply says nothing about the connection the server still holds.
-            unanswered += 1
+            // Observe this exact resource until it ends or the pane closes.
             continue
           }
           registry.applyManagedSSHConnection(updated, for: pane.id)
