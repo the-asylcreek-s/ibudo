@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,45 @@ import (
 	"ibudo-remote/gitrepository"
 	"ibudo-remote/sshclient"
 )
+
+func TestSSHGitCloseReleasesTransportState(t *testing.T) {
+	_, remote, repo := sshGitFixture(t)
+	remote.Close()
+	remote.Close()
+	remote.mu.Lock()
+	retained := remote.client != nil || remote.start != nil || len(remote.retired) != 0
+	remote.mu.Unlock()
+	if retained {
+		t.Fatal("closed Git service retains transport state")
+	}
+	// Receipts and lease release still use the owner's stable binding.
+	if !remote.ValidateBinding(repo.Token, repo.Root) {
+		t.Fatal("close lost repository binding")
+	}
+	if _, _, err := remote.connection(); !errors.Is(err, sshclient.ErrClosed) {
+		t.Fatalf("closed service reconnected: %v", err)
+	}
+}
+
+func TestSSHGitCloseDuringConnectionStart(t *testing.T) {
+	entered, finish := make(chan struct{}), make(chan struct{})
+	remote := &sshRemoteGit{start: func() (*sshclient.Client, error) {
+		close(entered)
+		<-finish
+		return nil, errors.New("start interrupted")
+	}}
+	done := make(chan error, 1)
+	go func() { _, _, err := remote.connection(); done <- err }()
+	<-entered
+	remote.Close()
+	close(finish)
+	if err := <-done; !errors.Is(err, sshclient.ErrClosed) {
+		t.Fatalf("start survived close: %v", err)
+	}
+	if remote.start != nil || remote.client != nil {
+		t.Fatal("interrupted start retained transport state")
+	}
+}
 
 func sshGitFixture(t *testing.T) (*hostGit, *sshRemoteGit, gitrepository.Repository) {
 	t.Helper()

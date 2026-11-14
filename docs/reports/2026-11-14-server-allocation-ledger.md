@@ -1,7 +1,7 @@
 # Server allocation ledger
 
 Status: investigation in progress. App memory is deferred. The user authorizes
-server restarts, checkpoint commits, mini SSH workloads and safe reductions;
+server restarts, checkpoint commits, coder-memory-test SSH workloads and safe reductions;
 application behavior must remain intact.
 
 ## Stable checkpoints
@@ -62,8 +62,8 @@ microbenchmark. It does not establish a sustained physical-footprint reduction.
 | Ghostty terminal pages | Native mappings tagged App-Specific Tag 1; retained for live or exited-but-open terminals, freed when closed and exited. Default scrollback cap stays 10 MB. |
 | Snapshot buffers | Native formatter allocation plus one necessary returned Go copy; JSON streaming uses a bounded unpooled buffer above 64 KiB. |
 | Viewer output queues | Bounded per viewer; lag drops stale events and resynchronizes. Deadline and backpressure regression suite retained. |
-| Go heap/runtime | Current objects, uncollected garbage, free spans, released spans, goroutine stacks, GC metadata and profiler metadata measured separately. Released span virtual size is not physical footprint. |
-| libc malloc | In the three-cycle probe, live bytes and allocation count return exactly to baseline: 150,720 bytes, 912 blocks. Empty malloc zones still retain dirty/compressed pages; diagnostic pressure-relief comparison pending. |
+| Go heap/runtime | Untagged mappings are located but not fully explained. Current objects, uncollected garbage, free spans, released spans, goroutine stacks, GC metadata and profiler metadata measured separately. Released span virtual size is not physical footprint. |
+| libc malloc | In the three-cycle probe, live bytes and allocation count return exactly to baseline: 150,720 bytes, 912 blocks. Empty malloc zones retain dirty/compressed pages. The pages are located, but the transient allocation owner is not yet explained. |
 | OS threads | cgo creates worker threads; native stack dirty/swapped pages measured separately from Go goroutine stacks. Virtual stack reservations are not live memory. |
 | SQLite | Connections close inside each storage operation. Disposable unbound probe reports zero SQLite allocation; production storage workloads still require verification. |
 | Git | Receipt output expires after five minutes, inputs now after one idle minute; leases expire. Repository tokens are bounded, stable service bindings. |
@@ -77,8 +77,9 @@ microbenchmark. It does not establish a sustained physical-footprint reduction.
 Full Go race suite passed in 44.802 seconds; vet and diff checks pass. Sol approved
 the expiry changes and native snapshot copy separately, with no blockers or
 should-fix findings. Reviews used source and supplied evidence; reviewers did not
-rerun workloads. Replacement-ID timer protection is source-reviewed; no dedicated
-replacement-ID regression exists.
+rerun workloads. Replacement-ID timer protection is covered by the clock-controlled regression
+committed as `ea8ba767`. It passed with the original timer deadline while the
+replacement input remained live.
 
 Raw evidence and disposable instrumentation: `.build/server-accounting/`.
 Profiling/native-accounting hooks exist only in ignored Go source overlays.
@@ -99,8 +100,9 @@ per cycle. Both test processes returned to five terminals and 23 goroutines.
 | Diagnostic Go page release | 39 | 40 |
 
 The copy reduction does not prove faster idle recovery. Fewer allocations can
-change GC timing; the second run held ordinary uncollected garbage at 60 seconds
-and later released its pages. No permanent forced-GC policy has been added.
+change GC timing; at 60 seconds the second run held uncollected garbage. At
+180 seconds live HeapAlloc was already 1.53 MiB, but about 31 MiB of free heap
+awaited the background scavenger. This is page-release latency after collection. No permanent forced-GC policy has been added.
 Post-release HeapAlloc was 1.33/1.37 MiB. Default sampled pprof is too coarse for
 exact attribution of these small heaps, and sampled totals must not override
 runtime counters.
@@ -130,3 +132,36 @@ connection was created; it had completed two terminal cycles and loaded/closed a
 third. Owned connections: zero. Owned terminals: 72, all cleanup attempted by
 the harness. The interruption is intentional and not a product failure. A new
 run will establish a fresh manifest after the user's workspace change.
+
+## Post-install production stress, copy-once build
+
+The `production-coder` run completed five 24-terminal batches, 200 local service
+operations and 50 managed coder-memory-test helper/Files/Git discovery cycles.
+The same three original terminal IDs/PIDs survived. No explicit snapshots,
+forced collections or memory pressure were used. Server loaded samples were
+291-310 MiB; ten-second cleanup was 51-86 MiB. Ten-minute idle footprint was
+72 MiB, versus the already-warm 61 MiB baseline. This is not a clean-process A/B
+or complete production attribution. Activity failures, pending, dropped and trace
+failures were all zero before and after. The scripted workload reported PASS.
+
+## Closed SSH Git transport retention
+
+A disposable process ran 200 connect/helper-ready/Git-discover/ack/close cycles
+against coder-memory-test. After two diagnostic collections at each checkpoint,
+HeapAlloc was 0.49/1.63/2.48/4.05 MiB at 0/50/100/200 closed connections.
+Goroutines returned to eight, native malloc to 80,832 bytes/867 blocks and live
+terminals to zero. Completed acknowledged receipts remain until their normal
+five-minute expiry; their zero reserved bytes are not leaked output.
+
+The diff profile locates retained sshclient frame queues, process state and
+helper-start captures reachable from `sshRemoteGit` through the connection's
+retained receipt service. Restarting clears the objects but reconnecting recreates
+them. `Close` now drops its client, retired transports and startup closure while
+preserving repository bindings for lease release and all host-owned receipts.
+Startup copies its closure under the mutex so concurrent closure cannot call nil.
+
+Two regressions failed before the fix. The full Go race suite passed afterward
+in 48.972 seconds, including existing post-disconnect receipt/expiry and transport
+renewal tests. Vet and diff checks passed. Sol independently APPROVED with no
+blocker or should-fix findings; it did not rerun workloads. The identical
+200-cycle retained-heap comparison is running before production activation.
