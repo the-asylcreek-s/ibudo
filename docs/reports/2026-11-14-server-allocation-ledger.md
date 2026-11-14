@@ -83,3 +83,50 @@ replacement-ID regression exists.
 Raw evidence and disposable instrumentation: `.build/server-accounting/`.
 Profiling/native-accounting hooks exist only in ignored Go source overlays.
 No product profiling listener or forced-collection policy is added.
+
+## Recovery and diagnostic release
+
+Three cycles of 24 terminals printing 20,000 styled lines each, five sentinel
+terminals printing one line per second, zero explicit snapshots, one reconnect
+per cycle. Both test processes returned to five terminals and 23 goroutines.
+
+| Sample | Streaming only MiB | Copy once MiB |
+| --- | ---: | ---: |
+| 60 seconds idle | 39 | 81 |
+| 180 seconds idle | 39 | 62 |
+| 300 seconds idle | 41 | 40 |
+| Diagnostic GC | 39 | 40 |
+| Diagnostic Go page release | 39 | 40 |
+
+The copy reduction does not prove faster idle recovery. Fewer allocations can
+change GC timing; the second run held ordinary uncollected garbage at 60 seconds
+and later released its pages. No permanent forced-GC policy has been added.
+Post-release HeapAlloc was 1.33/1.37 MiB. Default sampled pprof is too coarse for
+exact attribution of these small heaps, and sampled totals must not override
+runtime counters.
+
+The macOS native allocator reported 150,720 live bytes and 912 blocks at baseline
+and after every terminal batch, with 154,000 bytes/917 blocks during later
+mapping-inspection samples. This rules out accumulating live malloc allocations
+in this specific terminal workload. It does not cover every service or OS map.
+Approximately 15.5 MiB remained fragmented across malloc pages. Apple's documented
+`malloc_zone_pressure_relief(NULL, 0)` returned zero in both diagnostic runs and
+did not reduce footprint. Go `FreeOSMemory` also did not materially change the
+five-minute floor. Both diagnostic APIs remain outside product code.
+
+Production packaging and strict deep-signature checks passed. Installed server
+SHA256 equals the signed build:
+`7585d650909a9850730e6a742b400ed389953a892cb6db62123588acc9bcc5f8`.
+Activated server PID 46512, GUI PID 46968. Native mini reconnect reached Ready.
+An attempted native input check hit an automation tab-control mismatch and closed
+its newly reconnected tab; input was not validated by that attempt. Reconnect
+restored Ready. This is not evidence of an organic product failure.
+
+The user then changed the managed SSH test target to `coder-memory-test`, profile
+`F211997D-B0ED-4449-8A2F-C51070CACF0E`, and opened it in Ibudo. This supersedes mini
+for managed SSH workloads. Its server-reported helper is Ready, CWD `/home/coder`.
+The pending production workload was interrupted before any mini SSH test
+connection was created; it had completed two terminal cycles and loaded/closed a
+third. Owned connections: zero. Owned terminals: 72, all cleanup attempted by
+the harness. The interruption is intentional and not a product failure. A new
+run will establish a fresh manifest after the user's workspace change.
