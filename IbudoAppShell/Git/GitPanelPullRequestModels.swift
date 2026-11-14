@@ -282,7 +282,9 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
   let showsCreate: Bool
   let createButtonTitle: String
 
-  init(projection: GitPanelPullRequestsProjection, isAttached: Bool) {
+  init(
+    projection: GitPanelPullRequestsProjection, isAttached: Bool, hasNoRemotes: Bool = false
+  ) {
     access = projection.access
     repositoryTargetID = projection.repositoryTargetID
     selectedFilter = projection.selectedFilter
@@ -303,7 +305,10 @@ struct GitPanelPullRequestModel: Equatable, Sendable {
         checksAreStale: projection.staleCheckIDs.contains($0.id),
         checksFailed: projection.failedCheckIDs.contains($0.id))
     }
-    statusMessage = Self.status(access: projection.access)
+    statusMessage =
+      hasNoRemotes && projection.access == .notLoaded
+      ? "Add a Git remote to load pull requests."
+      : Self.status(access: projection.access)
     currentMessage = Self.currentMessage(
       slice: projection.current, current: current, isAttached: isAttached,
       requiresRemoteSelection: projection.requiresRemoteSelection)

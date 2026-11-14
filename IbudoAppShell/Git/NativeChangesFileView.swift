@@ -33,6 +33,10 @@ struct NativeChangesFileView: View {
             onSelection: { state.selected(file, selection: $0) })
             .frame(width: max(1, width)).id(hunk.hunkID)
         }
+      } else if file.isBinary {
+        Text(GitSidebarDiffFallback.binaryMessage)
+          .font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(AppChromeStyle.secondaryText)
+          .frame(maxWidth: .infinity, alignment: .leading).padding(12)
       } else if let fallback = file.fallback {
         fallbackView(fallback)
       } else {

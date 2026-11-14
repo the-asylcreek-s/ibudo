@@ -234,7 +234,8 @@ struct GitPanelModel: Equatable, Sendable {
       pullRequests = (pullRequestsProjection ?? transient.pullRequestsProjection).map {
         GitPanelPullRequestModel(
           projection: $0,
-          isAttached: context.snapshot?.branch.isDetached != true)
+          isAttached: context.snapshot?.branch.isDetached != true,
+          hasNoRemotes: transient.remoteSyncAvailability?.fetch == .unavailable(.noRemotes))
       }
       showsCommitControls = true
       let snapshot = context.snapshot
@@ -288,7 +289,8 @@ struct GitPanelModel: Equatable, Sendable {
       pullRequests = (pullRequestsProjection ?? transient.pullRequestsProjection).map {
         GitPanelPullRequestModel(
           projection: $0,
-          isAttached: context.snapshot?.branch.isDetached != true)
+          isAttached: context.snapshot?.branch.isDetached != true,
+          hasNoRemotes: transient.remoteSyncAvailability?.fetch == .unavailable(.noRemotes))
       }
       showsCommitControls = true
       let snapshot = context.snapshot

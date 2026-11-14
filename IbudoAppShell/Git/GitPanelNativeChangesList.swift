@@ -268,7 +268,9 @@ struct GitPanelNativeChangesList: View {
           failure: preview.conflictActionFailures[row.path],
           perform: { preview.performConflict($0, path: row.path, provider: provider) })
       } else if let file = preview.files[row.path] {
-        if let fallback = file.fallback {
+        if file.isBinary {
+          diffMessage(GitSidebarDiffFallback.binaryMessage)
+        } else if let fallback = file.fallback {
           diffMessage(GitSidebarDiffFallback.message(fallback))
           Button("Open full diff") {
             if let request = model.request(for: row, actionID: "git.open_changes") { _ = dispatch(request) }
