@@ -498,6 +498,13 @@ private struct CommandPaletteRows: View {
     ScrollViewReader { proxy in
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
+          if model.flatRows.isEmpty {
+            Text("No results")
+              .font(AppChromeStyle.labelFont(size: 13, weight: .regular))
+              .foregroundStyle(AppChromeStyle.secondaryText)
+              .frame(maxWidth: .infinity)
+              .padding(.vertical, 24)
+          }
           ForEach(model.indexedSections, id: \.title) { section in
             Text(section.title)
               .font(AppChromeStyle.labelFont(size: 12, weight: .regular))
@@ -591,9 +598,11 @@ private struct CommandPaletteBottomBar: View {
 
       Spacer()
 
-      Text(model.bottomPrimaryActionTitle)
-        .font(AppChromeStyle.labelFont(size: 13, weight: .regular))
-        .lineLimit(1)
+      if model.selectedRow != nil {
+        Text(model.bottomPrimaryActionTitle)
+          .font(AppChromeStyle.labelFont(size: 13, weight: .regular))
+          .lineLimit(1)
+      }
 
       if let shortcut = model.bottomShortcutLabel {
         Text(shortcut)
