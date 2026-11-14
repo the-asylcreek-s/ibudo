@@ -691,6 +691,7 @@ targets:
           - TerminalRuntime/TerminalRuntimeClosePolicyTests+ProcessExitAndWorkspacePersistence.swift
           - TerminalRuntime/TerminalRuntimeClosePolicyTests+SSHFailure.swift
           - TerminalRuntime/TerminalRuntimeClosePolicyTests+ManagedSSHClose.swift
+          - TerminalRuntime/TerminalRuntimeClosePolicyTests+ManagedSSHObservation.swift
           - TerminalRuntimeBootstrapTests.swift
           - TerminalRuntimeBootstrapTestSupport.swift
           - TerminalRuntimeBootstrapTests+SSHProfileDispatch.swift
@@ -984,6 +985,7 @@ targets:
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests+ProcessExitAndWorkspacePersistence.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests+SSHFailure.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests+ManagedSSHClose.swift
+      - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests+ManagedSSHObservation.swift
       - IbudoTests/TerminalRuntimeBootstrapTests.swift
       - IbudoTests/TerminalRuntimeBootstrapTestSupport.swift
       - IbudoTests/TerminalRuntimeBootstrapTests+SSHProfileDispatch.swift

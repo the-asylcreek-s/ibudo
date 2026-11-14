@@ -43,6 +43,8 @@ type hostActivity struct {
 	failureCount uint64
 	lastCode     string
 	dropped      uint64
+	retryTimer   *time.Timer
+	retryAttempt int
 }
 
 func newHostActivity(storage *hostStorage, identity hostIdentity) *hostActivity {
@@ -85,8 +87,14 @@ func (a *hostActivity) write(ctx context.Context, event hostActivityEvent) error
 	}
 	if err != nil {
 		a.recordFailure(err)
-		if errors.Is(err, errStorageBootstrapRequired) {
+		if activityWriteRecoverable(err) {
 			a.retainPending(event)
+			if !errors.Is(err, errStorageBootstrapRequired) {
+				if a.retryTimer == nil {
+					a.retryAttempt = 0
+				}
+				a.scheduleRetry()
+			}
 		}
 	}
 	return err
@@ -135,6 +143,10 @@ func (a *hostActivity) storageReady(ctx context.Context) error {
 	})
 	if err != nil {
 		a.recordFailure(err)
+		if activityWriteRecoverable(err) && !errors.Is(err, errStorageBootstrapRequired) {
+			a.retryAttempt = 0
+			a.scheduleRetry()
+		}
 	}
 	return err
 }
@@ -144,10 +156,16 @@ func (a *hostActivity) storageReady(ctx context.Context) error {
 func (a *hostActivity) flushPending(ctx context.Context, db *sql.DB) error {
 	for len(a.pending) > 0 {
 		if err := a.persist(ctx, db, a.pending[0]); err != nil {
-			return err
+			if activityWriteRecoverable(err) {
+				return err
+			}
+			// One conflicting receipt must not strand unrelated owner evidence.
+			a.recordFailure(err)
 		}
+		a.pending[0] = hostActivityEvent{}
 		a.pending = a.pending[1:]
 	}
+	a.retryAttempt = 0
 	return nil
 }
 

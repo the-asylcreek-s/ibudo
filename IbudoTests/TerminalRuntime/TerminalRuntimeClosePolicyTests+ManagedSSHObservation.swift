@@ -1,0 +1,160 @@
+import Foundation
+import IbudoCore
+import IbudoPaneRuntime
+import IbudoServices
+import IbudoTerminalRuntime
+import XCTest
+
+extension RecordingClosePolicyTerminalRuntimeAdapter: ManagedSSHTerminalRuntimeAdapter {
+  func prepareManagedSSH(
+    _ request: ManagedSSHTerminalPreparationRequest, generation: SSHProcessGeneration
+  ) -> TerminalAdapterPrepareResult {
+    .running(request.paneContentID)
+  }
+}
+
+@MainActor
+extension TerminalRuntimeClosePolicyTests {
+  func testManagedSSHObservationSurvivesProlongedUnansweredReadsAndCancelsOnClose() async throws {
+    let runtime = try Self.runtime(adapter: RecordingClosePolicyTerminalRuntimeAdapter())
+    try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)
+    let store = runtime.workspaceTabStore
+    let original = try XCTUnwrap(store.selectedTab?.paneContents.first)
+    guard
+      case .profile(let profileID, let revision, _) = original.sshTerminalContext?.launchIdentity
+    else { return XCTFail("Expected profile identity") }
+    let resource = ServerSSHConnectionResource(
+      owner: ServerIdentity(serverID: "owner", epoch: "epoch"), connectionID: "connection",
+      generation: "generation", terminalID: "terminal", profileID: profileID.uuidString,
+      profileRevision: revision.rawValue)
+    XCTAssertTrue(store.updateSSHServerConnection(resource: resource, pending: nil, for: "pane-1"))
+    let restored = try XCTUnwrap(store.selectedTab?.paneContents.first)
+    let recovered = expectation(description: "Read original connection after twelve lost replies")
+    let blocked = expectation(description: "Observation read is in flight during close")
+    let transport = ManagedSSHObservationTransport(
+      resource: resource, recovered: recovered, blocked: blocked)
+    let registry = TerminalRuntimeRegistry(adapter: RecordingClosePolicyTerminalRuntimeAdapter())
+    let managed = ManagedSSHConnectionRuntime(
+      service: ServerSSHService(client: ServerServiceClient(transport: transport)),
+      registry: registry, workspaceStore: { runtime.workspaceStore }, persist: { true },
+      didUpdate: { _, _ in })
+    managed.prepare(restored, in: "tab-1", isRestored: true, configuration: nil)
+    await fulfillment(of: [recovered], timeout: 10)
+    await Task.yield()
+    XCTAssertEqual(registry.managedSSHResource(for: "pane-1"), resource)
+    XCTAssertEqual(registry.sshRemoteCapabilitySnapshot(for: "pane-1")?.state, .ready)
+    XCTAssertNotEqual(
+      store.selectedTab?.paneContents.first?.sshTerminalContext?.processState, .launchFailed)
+    let beforeClose = await transport.methods
+    XCTAssertFalse(beforeClose.contains(where: { $0.hasPrefix("ssh.exchange.") }))
+    await transport.blockNextRead()
+    await fulfillment(of: [blocked], timeout: 2)
+    // The unavailable close still cancels observation before trying a mutation.
+    let closeStarted = ContinuousClock.now
+    do { try await managed.close(paneIDs: ["pane-1"]) } catch {}
+    XCTAssertLessThan(closeStarted.duration(to: .now), .seconds(2))
+    let readsAtClose = await transport.reads
+    try await Task.sleep(for: .milliseconds(600))
+    let readsAfterClose = await transport.reads
+    XCTAssertEqual(readsAfterClose, readsAtClose)
+  }
+
+  func testManagedSSHObservationStopsForStaleOrEndedResources() async throws {
+    for error in [
+      ServerServiceError.staleIdentity,
+      .remote(code: "missing_connection", message: "Ended"), .invalidResponse,
+    ] {
+      let runtime = try Self.runtime(adapter: RecordingClosePolicyTerminalRuntimeAdapter())
+      try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)
+      let store = runtime.workspaceTabStore
+      let original = try XCTUnwrap(store.selectedTab?.paneContents.first)
+      guard case .profile(let id, let revision, _) = original.sshTerminalContext?.launchIdentity
+      else { return XCTFail("Expected profile identity") }
+      let resource = ServerSSHConnectionResource(
+        owner: ServerIdentity(serverID: "owner", epoch: "epoch"), connectionID: "connection",
+        generation: "generation", terminalID: "terminal", profileID: id.uuidString,
+        profileRevision: revision.rawValue)
+      XCTAssertTrue(
+        store.updateSSHServerConnection(resource: resource, pending: nil, for: "pane-1"))
+      let pane = try XCTUnwrap(store.selectedTab?.paneContents.first)
+      let stopped = expectation(description: "Authoritative rejection stops observation")
+      let transport = ManagedSSHObservationTransport(resource: resource, failure: error)
+      let registry = TerminalRuntimeRegistry(adapter: RecordingClosePolicyTerminalRuntimeAdapter())
+      let managed = ManagedSSHConnectionRuntime(
+        service: ServerSSHService(client: ServerServiceClient(transport: transport)),
+        registry: registry, workspaceStore: { runtime.workspaceStore }, persist: { true },
+        didUpdate: { pane, _ in
+          if pane.sshTerminalContext?.processState == .launchFailed { stopped.fulfill() }
+        })
+      managed.prepare(pane, in: "tab-1", isRestored: true, configuration: nil)
+      await fulfillment(of: [stopped], timeout: 2)
+      try await Task.sleep(for: .milliseconds(600))
+      let reads = await transport.reads
+      XCTAssertEqual(reads, 2)
+      XCTAssertEqual(registry.sshRemoteCapabilitySnapshot(for: "pane-1")?.state, .notStarted)
+      let methods = await transport.methods
+      XCTAssertFalse(methods.contains(where: { $0.hasPrefix("ssh.exchange.") }))
+    }
+  }
+}
+
+private actor ManagedSSHObservationTransport: ServerServiceTransport {
+  let resource: ServerSSHConnectionResource
+  let recovered: XCTestExpectation?
+  let failure: ServerServiceError?
+  let blocked: XCTestExpectation?
+  var shouldBlock = false
+  var reads = 0
+  var methods: [String] = []
+
+  init(
+    resource: ServerSSHConnectionResource, recovered: XCTestExpectation? = nil,
+    failure: ServerServiceError? = nil, blocked: XCTestExpectation? = nil
+  ) {
+    self.resource = resource
+    self.recovered = recovered
+    self.failure = failure
+    self.blocked = blocked
+  }
+
+  func blockNextRead() { shouldBlock = true }
+
+  func exchange(_ request: Data, timeout: TimeInterval) async throws -> Data {
+    let envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: request) as? [String: Any])
+    let call = try XCTUnwrap(envelope["service"] as? [String: Any])
+    let method = try XCTUnwrap(call["method"] as? String)
+    methods.append(method)
+    var reply: [String: Any] = [
+      "version": 1, "id": try XCTUnwrap(call["id"] as? String),
+      "identity": ["serverID": "owner", "epoch": "epoch"], "revision": 0,
+    ]
+    if method == "server.info" {
+      reply["result"] = ["hostname": "owner", "home": "/owner", "os": "darwin", "methods": []]
+    } else if method == "ssh.connections.read" {
+      reads += 1
+      if shouldBlock {
+        blocked?.fulfill()
+        try await Task.sleep(for: .seconds(60))
+        throw ServerServiceError.timeout
+      }
+      if reads > 1, let failure { throw failure }
+      if (2...13).contains(reads) { throw ServerServiceError.timeout }
+      let payload = try XCTUnwrap(call["payload"] as? [String: Any])
+      XCTAssertEqual(payload["connectionID"] as? String, resource.connectionID)
+      XCTAssertEqual(payload["generation"] as? String, resource.generation)
+      reply["result"] = [
+        "resource": try JSONSerialization.jsonObject(with: JSONEncoder().encode(resource)),
+        "state": "connected", "closed": false,
+        "helper": [
+          "generation": "helper", "sessionID": "session", "state": "ready",
+          "capabilities": ["control", "remote_tool.ingress", "filesystem.transport"],
+        ],
+      ]
+      if reads == 14 { recovered?.fulfill() }
+    } else {
+      XCTAssertEqual(method, "ssh.exchange.begin")
+      throw ServerServiceError.disconnected
+    }
+    return try JSONSerialization.data(withJSONObject: ["type": "service", "service": reply])
+  }
+}
