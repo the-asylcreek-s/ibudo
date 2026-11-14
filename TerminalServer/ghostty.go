@@ -41,7 +41,7 @@ static GhosttyTerminal new_terminal(int cols, int rows, int fd, size_t max_scrol
     ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &background);
     return t;
 }
-static int snapshot(GhosttyTerminal t, uint8_t **out, size_t *len, int plain) {
+static int snapshot_formatter(GhosttyTerminal t, GhosttyFormatter *out, int plain) {
     GhosttyFormatter f;
     int result = ghostty_formatter_terminal_new(NULL, &f, t);
     if (result) return result;
@@ -63,6 +63,13 @@ static int snapshot(GhosttyTerminal t, uint8_t **out, size_t *len, int plain) {
         if (!result) result = ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_SELECTION, &selection);
         if (result) { ghostty_formatter_free(f); return result; }
     }
+    *out = f;
+    return GHOSTTY_SUCCESS;
+}
+static int snapshot(GhosttyTerminal t, uint8_t **out, size_t *len, int plain) {
+    GhosttyFormatter f;
+    int result = snapshot_formatter(t, &f, plain);
+    if (result) return result;
     result = ghostty_formatter_format_alloc(f, NULL, out, len);
     ghostty_formatter_free(f);
     return result;
@@ -102,18 +109,20 @@ func (e *emulator) resize(cols, rows, cellWidth, cellHeight int) {
 	C.ghostty_terminal_resize(e.terminal, C.uint16_t(cols), C.uint16_t(rows), C.uint32_t(cellWidth), C.uint32_t(cellHeight))
 }
 func (e *emulator) snapshot() ([]byte, error) {
-	var p *C.uint8_t
-	var n C.size_t
-	if r := C.snapshot(e.terminal, &p, &n, 0); r != 0 {
+	var formatter C.GhosttyFormatter
+	if r := C.snapshot_formatter(e.terminal, &formatter, 0); r != C.GHOSTTY_SUCCESS {
 		return nil, fmt.Errorf("Ghostty formatter: %d", r)
 	}
-	defer C.ghostty_free(nil, p, n)
+	defer C.ghostty_formatter_free(formatter)
+	var n C.size_t
+	if r := C.ghostty_formatter_format_buf(formatter, nil, 0, &n); r != C.GHOSTTY_SUCCESS && r != C.GHOSTTY_OUT_OF_SPACE {
+		return nil, fmt.Errorf("Ghostty formatter size: %d", r)
+	}
+	// The formatter omits dynamic cursor color; reset stale replay RGB when absent.
 	// RIS clears the viewer's previous parser state before canonical reconstruction.
-	result := append([]byte("\x1bc"), e.cursorSequence()...)
-	result = append(result, unsafe.Slice((*byte)(unsafe.Pointer(p)), int(n))...)
-	// The formatter omits dynamic cursor color. Reset stale replay RGB when
-	// absent; otherwise restore the current color, including application OSC12.
+	prefix := append([]byte("\x1bc"), e.cursorSequence()...)
 	// The formatter reconstructs screen state and PWD, but omits window title.
+	var titleSequence string
 	var title C.GhosttyString
 	if C.ghostty_terminal_get(e.terminal, C.GHOSTTY_TERMINAL_DATA_TITLE, unsafe.Pointer(&title)) == C.GHOSTTY_SUCCESS && title.len > 0 {
 		text := C.GoStringN((*C.char)(unsafe.Pointer(title.ptr)), C.int(title.len))
@@ -123,7 +132,7 @@ func (e *emulator) snapshot() ([]byte, error) {
 			}
 			return r
 		}, text)
-		result = append(result, []byte("\x1b]2;"+text+"\x07")...)
+		titleSequence = "\x1b]2;" + text + "\x07"
 	}
 	// Append last: subsequent output must finish the same UTF-8/VT sequence.
 	var continuation *C.uint8_t
@@ -132,7 +141,23 @@ func (e *emulator) snapshot() ([]byte, error) {
 		return nil, fmt.Errorf("Ghostty continuation unavailable: %d", r)
 	}
 	defer C.ghostty_free(nil, continuation, length)
-	return append(result, unsafe.Slice((*byte)(unsafe.Pointer(continuation)), int(length))...), nil
+	// Size first, then write directly into Go storage. Native growable buffers
+	// leave empty malloc regions resident after large snapshots on macOS.
+	result := make([]byte, len(prefix)+int(n)+len(titleSequence)+int(length))
+	offset := copy(result, prefix)
+	if n > 0 {
+		var written C.size_t
+		if r := C.ghostty_formatter_format_buf(formatter, (*C.uint8_t)(unsafe.Pointer(&result[offset])), n, &written); r != C.GHOSTTY_SUCCESS {
+			return nil, fmt.Errorf("Ghostty formatter output: %d", r)
+		}
+		if written != n {
+			return nil, fmt.Errorf("Ghostty formatter size changed: %d != %d", written, n)
+		}
+		offset += int(written)
+	}
+	offset += copy(result[offset:], titleSequence)
+	offset += copy(result[offset:], unsafe.Slice((*byte)(unsafe.Pointer(continuation)), int(length)))
+	return result[:offset], nil
 }
 func (e *emulator) cursorSequence() []byte {
 	var cursor C.GhosttyColorRgb

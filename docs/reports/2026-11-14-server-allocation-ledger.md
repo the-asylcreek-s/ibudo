@@ -165,3 +165,150 @@ in 48.972 seconds, including existing post-disconnect receipt/expiry and transpo
 renewal tests. Vet and diff checks passed. Sol independently APPROVED with no
 blocker or should-fix findings; it did not rerun workloads. The identical
 200-cycle retained-heap comparison is running before production activation.
+
+## Toolchain correction and native formatter candidate
+
+Fable caught a toolchain confound: `go.mod`'s toolchain is a minimum, and the
+build script's `go` mode inherited Homebrew Go 1.27.4, while production builds
+explicitly use Go 1.26.5. The first SSH after-probe used 1.27.4; its numerical
+before/after difference is not a controlled production-toolchain result. A fresh
+fixed probe explicitly built with `GOTOOLCHAIN=go1.26.5` is running. The initial
+source reproduction remains valid, but the measured savings require that rerun.
+
+Fable read native stack logs and identified snapshot formatter `realloc` growth
+as the large transient malloc owner. Its standalone growth-chain probe reproduced
+empty malloc region retention. These live-set logs do not establish exclusivity
+of that owner. Full floor vmmap separates the Go arena from off-heap mappings;
+released-but-dirty arena pages are observable, not live Go objects. Fork/COW is
+an expert hypothesis with standalone supporting evidence, not yet an exclusive
+server attribution. A new pinned-Go reproduction did not initially show the same
+fork/no-fork split, and is being investigated rather than treated as settled.
+
+An ignored direct-buffer prototype uses the existing formatter size-query API,
+then writes into one Go-owned snapshot buffer. The first prototype correctly
+failed cursor/alternate-screen/placement regressions: our native replay patch
+covered `format_alloc`, but not `format_buf`. A proposed `0004` patch applies the
+same canonical `replayTerminal` to both buffer output and size-counting fallback.
+Patched snapshot/image/continuation/backpressure checks pass. Sol and Fable find
+no source-correctness blockers; no production installation yet.
+
+Same-binary Go1.26.5 byte-equality benchmarks, three runs per path: text618kB
+4.31-4.37ms allocating vs8.46-8.50ms direct; text plus1024x1024 RGB image,
+4.80MB snapshot, quiet rerun7.34-7.53ms vs12.63-13.19ms. Go bytes and allocation
+counts are unchanged; the candidate removes native growable-buffer allocation
+and the native-to-Go payload copy. An earlier35ms image outlier coincided with
+starting the24-terminal stress batch and is not silently discarded: a separate
+quiet repeat is recorded. The time cost is real, so adoption requires a clear
+native-floor improvement and actual post-install responsiveness verification.
+
+### Corrected same-toolchain SSH result
+
+Both binaries built with Go1.26.5. Fixed HeapAlloc at0/50/100/200 closes was
+528,960/1,066,128/1,287,800/1,646,800 bytes. Old200-close HeapAlloc was
+4,249,240 bytes. The retained slope from100 to200 was3,590 bytes/connection,
+below Fable's5KiB stopping threshold. There were8goroutines, no live terminals,
+80,848 native malloc bytes/867blocks and zero Git reserved bytes. These samples
+still include the normal five-minute acknowledged receipt TTL; post-expiry
+observation is running. The first toolchain-confounded after run is superseded.
+
+### Kernel release mechanism: facts and limit
+
+Fable's saved release probes span31 observations per toolchain/mode. Stuck runs
+with Go1.26.5 were13/31 without fork and19/31 with fork; with1.27.4,11/31 and
+23/31. Runtime Darwin release code is byte-identical. `HeapReleased` rises in
+both outcomes. Raw `MADV_FREE_REUSABLE` and `MADV_DONTNEED` return success without
+reducing the stuck footprint. Outcome tracks vmmap PRV versus ZER/COW sharing.
+Fork is sufficient to reproduce retention in C, but is not necessary in Go.
+Why Go's initial heap mappings become ZER is not established. This replaces the
+previously too-narrow fork-only explanation. Sources and logs are preserved in
+`.build/server-accounting/release-probe/FINDINGS.md`; the earlier expert's
+/private/tmp reproduction files were removed.
+
+In the first direct-buffer floor sample, full vmmap locates11.906MiB of dirty+
+swapped pages in the Go heap/stack arena, including8.984MiB COW, versus5.922MiB
+unreleased by the matching runtime counters. Other untagged mappings account for
+4.125MiB. About6MiB is therefore located in the Go arena; the mapping state and
+standalone kernel probes support failed physical reclamation, but are not a
+proof of an exclusive server mechanism. Neither periodic GC nor changing
+GOGC/GOMEMLIMIT fixes kernel refusal of already-issued page-release advice.
+No runtime or allocator policy is shipped.
+
+The first direct-buffer3×24terminal run reached25MiB after300seconds natural
+idle, with HeapAlloc2.78MiB, native154,000bytes/917blocks. Diagnostic GC/release
+then reached23MiB and live Go1.31MiB; native relief again returned zero. A second
+long run and randomized10-per-side short diagnostic comparison remain pending.
+Pinned Go1.26.5 full product race passed48.232s, vet and signed build succeeded;
+Sol approved the final scoped source including the output-size guard.
+
+The second direct-buffer long run also passed: natural idle60/180/300seconds
+68/48/22MiB, then diagnostic release21MiB. The first was67/35/25MiB, then23MiB.
+Both returned to23goroutines/five sentinel terminals, live Go1.31MiB and native
+baseline allocations. The randomized diagnostic matrix is still running; these
+long-run totals remain individual outcomes under macOS sharing variability.
+
+The pinned SSH post-expiry checkpoint passed: all200 retained connections are
+closed, jobs/inputs/leases/reserved output/uploads/pastes are zero, goroutines8,
+HeapAlloc1,343,056bytes, native80,848bytes/867blocks. Kept connection records are
+status/replay history; output buffers and closed transport state are gone.
+
+A separate four-terminal image probe sent1024x1024 RGB Kitty images, reattached
+each terminal, verified unchanged PID and canonical snapshot over4,000,000bytes
+containing image replay. It passed. Native bytes grew80,800→13,250,656 while
+images were live, then returned exactly80,800bytes/867blocks after terminal close;
+Go live heap after cleanup629,184bytes, with four intentional ID tombstones.
+The final production harness includes these four real image detach/attach cases.
+
+## Image allocation ownership and intentionally declined candidate
+
+Fable matched full malloc allocation/free events to clean vmmap regions. For each
+1024x1024 RGB image, `LoadingImage.addData` grows a native ArrayList through15
+allocations4736→9344→…→1,447,040→2,175,104→3,267,200bytes. The final capacity has
+about121KiB slack above3,145,728pixels. Full image buffers are freed by
+`ImageStorage.deinit`/`Image.deinit` on terminal close. Four final buffers explain
+12MiB emptyLarge dirty pages; growth intermediates explain about8MiB emptySmall.
+APC chunk staging contributes only about200KiB. Image replay base64 uses a bounded
+stack buffer. There is no retained live image after terminal cleanup in the probe.
+
+Fable recommends stopping rather than adding a speculative fifth native patch.
+A bounded exact-size reservation might reduce growth intermediates, but an
+unbounded header-based reservation lets a40byte dimension header reserve400MB
+per loading slot before payload arrives. The existing320MB image-storage budget
+applies only after image completion. A new allocation cap would be a policy change
+in a hostile-input path; it would still not release freed final-buffer pages.
+That candidate is intentionally declined to preserve behavior and allocation
+limits. Three image load/reconnect/close cycles plus a later idle mapping sample
+are being measured to check whether the native floor accumulates.
+
+Raw image stack evidence: `.build/server-accounting/images-stacks/`.
+
+## Direct-buffer acceptance checkpoint
+
+Randomized same-toolchain matrix passed all20 disposable processes: ten allocating
+and ten direct-buffer runs, each with five sentinels and one24terminal batch,
+20,000styled lines per terminal, zero explicit snapshots. Diagnostic GC/page
+release is used here only to separate live objects from allocator/VM residue.
+All runs returned to five terminals/23goroutines and native baseline allocations.
+
+| Diagnostic floor | Allocating min/median/max MiB | Direct buffer min/median/max MiB |
+| --- | ---: | ---: |
+| Physical footprint |31/33.5/39|21/26.5/36|
+| Empty native Small pages |8.484/9.920/15.200|0.016/0.227/0.328|
+
+The median total floor is7MiB lower, about21%. Ranges overlap because Go VM
+retention varies by mapping, so this is not a guarantee of7MiB in every process.
+The targeted native reduction is repeatable across all ten runs and is not an
+inference from total RSS. Data: `.build/server-accounting/matrix.log`.
+Together with natural five-minute22/25MiB long-run floors, byte-equal replay,
+image/deadline tests and independent Sol/Fable review, this justifies the scoped
+buffer change despite the measured4-6ms extra work on these large snapshots.
+Native app responsiveness and final installed stress remain mandatory gates.
+
+Eight additional four-image cycles all restored images across reconnect and
+returned live native allocations exactly to80,800bytes/867blocks. Final-image
+emptyLarge regions stayed exactly12MiB across all cycles and65seconds idle,
+with identical reused addresses. EmptySmall grew8.45→14.0MiB across cycles, with
+virtual extent24→28MiB; it did not strictly plateau during these eight cycles.
+Do not claim a flat physical image floor. This is located allocator fragmentation
+of freed growth intermediates, not live image retention. New dimension-driven
+preallocation remains declined for the memory-amplification and policy reasons
+above. Source and raw mappings are under `images-many/`.
