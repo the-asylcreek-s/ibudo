@@ -137,6 +137,11 @@ public final class ServerGitService: @unchecked Sendable {
     _ request: GitRemoteRequest, identity: ServerIdentity, input: Data,
     onStart: @escaping @Sendable () -> Void
   ) async throws -> GitRemoteResponse {
+    // The server retains at most 64 MiB per stream, including unlimited caller requests.
+    let streamLimit: UInt64 = 64 * 1024 * 1024
+    var request = request
+    request.stdoutLimit = request.stdoutLimit.map { min($0, streamLimit) }
+    request.stderrLimit = request.stderrLimit.map { min($0, streamLimit) }
     let response: CommandOutput<GitRemoteResult> = try await command(
       request, identity: identity, repository: request.repository ?? "", root: request.root ?? "",
       input: input, onStart: onStart)

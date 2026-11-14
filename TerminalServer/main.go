@@ -433,7 +433,6 @@ func (s *server) handle(conn net.Conn) {
 	done := make(chan struct{})
 	go func() {
 		defer conn.Close()
-		enc := json.NewEncoder(conn)
 		for {
 			select {
 			case e := <-v.out:
@@ -445,7 +444,7 @@ func (s *server) handle(conn net.Conn) {
 				events := append([]event{e}, resynced...)
 				for _, e := range events {
 					conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-					if enc.Encode(e) != nil {
+					if writeEvent(conn, e) != nil {
 						return
 					}
 				}

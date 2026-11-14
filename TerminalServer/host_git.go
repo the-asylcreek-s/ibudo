@@ -42,6 +42,7 @@ type hostGit struct {
 	activityScope      string
 	retainActiveLeases bool
 	leaseIdle          time.Duration
+	receiptTTL         time.Duration
 	mu                 sync.Mutex
 	service            hostGitExecutor
 	leases             map[string]*hostGitLease
@@ -71,6 +72,12 @@ func gitOpaqueToken() string {
 	}
 	return hex.EncodeToString(value[:])
 }
+func (g *hostGit) receiptLifetime() time.Duration {
+	if g.receiptTTL > 0 {
+		return g.receiptTTL
+	}
+	return gitReceiptTTL
+}
 func (g *hostGit) cleanLocked() {
 	now := time.Now()
 	for key, input := range g.inputs {
@@ -79,7 +86,7 @@ func (g *hostGit) cleanLocked() {
 		}
 	}
 	for key, job := range g.jobs {
-		if job.state == "completed" && now.Sub(job.completed) > gitReceiptTTL {
+		if job.state == "completed" && now.Sub(job.completed) > g.receiptLifetime() {
 			delete(g.jobs, key)
 		}
 	}
@@ -246,6 +253,8 @@ func (g *hostGit) inputLocked(r hostGitRequest) (any, string) {
 		}
 		input = &hostGitInput{owner: r.Owner, repository: r.Repository, root: r.Root}
 		g.inputs[r.ID] = input
+		id := r.ID
+		time.AfterFunc(time.Minute, func() { g.expireInput(id) })
 	}
 	if input.owner != r.Owner || input.repository != r.Repository || input.root != r.Root || r.Offset != len(input.data) {
 		return nil, "invalid_request"
@@ -258,6 +267,22 @@ func (g *hostGit) inputLocked(r hostGitRequest) (any, string) {
 	return struct {
 		Bytes int `json:"bytes"`
 	}{len(input.data)}, ""
+}
+
+func (g *hostGit) expireInput(id string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	input := g.inputs[id]
+	if input == nil {
+		return
+	}
+	// Chunks renew the existing idle lifetime. Capture only the ID so a
+	// consumed input's bytes are not retained by an outstanding timer.
+	if remaining := time.Until(input.touched.Add(time.Minute)); remaining > 0 {
+		time.AfterFunc(remaining, func() { g.expireInput(id) })
+		return
+	}
+	delete(g.inputs, id)
 }
 
 // Fail closed for new command shapes. Only known read commands bypass a workflow lease.

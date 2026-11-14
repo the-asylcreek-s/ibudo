@@ -5,6 +5,25 @@ import XCTest
 @testable import IbudoServices
 
 final class ServerGitServiceTests: XCTestCase {
+  func testUnlimitedDiffOutputUsesTheServerStreamLimit() async throws {
+    let transport = GitServerStub()
+    let service = ServerGitService(client: ServerServiceClient(transport: transport))
+    let bindings = try await service.discover(path: "/server-only/repository")
+    let binding = try XCTUnwrap(bindings.first)
+    let runner = GitRemoteCommandRunner(server: service, binding: binding)
+    for limit in [1024, 64 * 1024 * 1024, Int.max] {
+      let result = await runner.run(
+        GitCommandRequest(
+          repoRoot: binding.repository.root, repositoryID: binding.repositoryID,
+          arguments: ["diff", "--numstat"], timeout: 10,
+          requestID: GitRequestID(UUID().uuidString), stdoutLimit: limit, stderrLimit: limit))
+      XCTAssertTrue(result.succeeded)
+    }
+    let counts = await transport.counts()
+    XCTAssertEqual(counts.stdoutLimits, [1024, 67_108_864, 67_108_864])
+    XCTAssertEqual(counts.stderrLimits, [1024, 67_108_864, 67_108_864])
+  }
+
   func testLostStartReplyQueriesReceiptWithoutReplayAndAcknowledgesPages() async throws {
     let transport = GitServerStub()
     let service = ServerGitService(client: ServerServiceClient(transport: transport))
@@ -275,6 +294,8 @@ private actor GitServerStub: ServerServiceTransport {
     var leases: [String] = []
     var chunks: [Int] = []
     var maxEnvelope = 0
+    var stdoutLimits: [UInt64] = []
+    var stderrLimits: [UInt64] = []
   }
   private let root: String
   init(root: String = "/server-only/repository") { self.root = root }
@@ -338,6 +359,8 @@ private actor GitServerStub: ServerServiceTransport {
       } else {
         count.starts += 1
         count.leases.append(payload["lease"] as? String ?? "")
+        count.stdoutLimits.append((command["stdoutLimit"] as? NSNumber)?.uint64Value ?? 0)
+        count.stderrLimits.append((command["stderrLimit"] as? NSNumber)?.uint64Value ?? 0)
       }
       result = [
         "state": "completed", "didStart": true, "result": value,

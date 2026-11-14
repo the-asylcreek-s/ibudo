@@ -11,6 +11,7 @@ import (
 )
 
 type hostGitJob struct {
+	id                   string
 	activity             *hostActivityEvent
 	started              time.Time
 	done                 chan struct{}
@@ -90,7 +91,7 @@ func (g *hostGit) startLocked(r hostGitRequest) (any, string) {
 		return nil, "busy"
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
-	job := &hostGitJob{done: make(chan struct{}), owner: r.Owner, request: request, fingerprint: fingerprint, lease: lease, state: "queued", reserved: reserve + int(request.InputBytes), cancel: cancel}
+	job := &hostGitJob{id: r.ID, done: make(chan struct{}), owner: r.Owner, request: request, fingerprint: fingerprint, lease: lease, state: "queued", reserved: reserve + int(request.InputBytes), cancel: cancel}
 	g.jobs[r.ID] = job
 	if g.recordOwnerEvent != nil && gitOwnerMutation(request) {
 		operationID := r.OperationID
@@ -182,6 +183,16 @@ func (g *hostGit) complete(job *hostGitJob, result gitrepository.Result, dataLim
 	job.state = "completed"
 	close(job.done)
 	job.completed = time.Now()
+	// A disconnected owner may never send another request to trigger lazy cleanup.
+	// Preserve recoverable receipts for the same TTL, then release their output.
+	id, done := job.id, job.done
+	time.AfterFunc(g.receiptLifetime(), func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if current := g.jobs[id]; current != nil && current.done == done {
+			delete(g.jobs, id)
+		}
+	})
 	if job.activity != nil && g.recordOwnerEvent != nil {
 		event := *job.activity
 		event.Status = "succeeded"

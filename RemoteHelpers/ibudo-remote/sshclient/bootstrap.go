@@ -85,13 +85,17 @@ func Install(ctx context.Context, catalog *Catalog, run RunCommand) (*Installati
 		ready = string(fields[4]) == "1"
 	}
 	if !compatible {
+		data, err := a.readBytes()
+		if err != nil {
+			return nil, err
+		}
 		candidate := "ibudo-upload-" + nonce
 		cleanup := func() {
 			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			run(cleanupCtx, ScriptCommand("candidateRemoval", catalog.AppVersion, platform, candidate), nil)
 		}
-		output, err = run(ctx, ScriptCommand("upload", catalog.AppVersion, platform, candidate), a.Bytes)
+		output, err = run(ctx, ScriptCommand("upload", catalog.AppVersion, platform, candidate), data)
 		if err != nil || len(output) != 0 {
 			cleanup()
 			return nil, errors.New("helper upload failed")

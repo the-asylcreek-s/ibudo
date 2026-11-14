@@ -45,6 +45,9 @@ func (g *sshRemoteGit) Close() {
 	for client := range g.retired {
 		client.Close()
 	}
+	// The owner retains receipts after disconnect, but no longer needs a
+	// transport or the closure holding its helper installation alive.
+	g.client, g.start, g.retired = nil, nil, nil
 	g.contexts = nil
 }
 func (g *sshRemoteGit) ValidateBinding(token, root string) bool {
@@ -83,8 +86,9 @@ func (g *sshRemoteGit) connection() (*sshclient.Client, uint64, error) {
 	}
 	ready := make(chan struct{})
 	g.starting = ready
+	start := g.start
 	g.mu.Unlock()
-	client, err := g.start()
+	client, err := start()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.closed {
