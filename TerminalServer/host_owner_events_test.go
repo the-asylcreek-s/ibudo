@@ -406,3 +406,38 @@ func TestManagedCloseHelperActivityPreservesUnexpectedLoss(t *testing.T) {
 		})
 	}
 }
+
+func TestOwnerTerminalExitClassifiesAppCloseAsSucceeded(t *testing.T) {
+	for _, closedByApp := range []bool{true, false} {
+		t.Run(fmt.Sprint(closedByApp), func(t *testing.T) {
+			s := testServer(t)
+			h := ownerActivityHost(t)
+			s.host = h
+			client := connectTest(t, s)
+			env := map[string]string{"HOME": filepath.Join(s.dir, "shell-home"), "PATH": "/usr/bin:/bin", "PS1": "ready> "}
+			client.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "pane", Cols: 80, Rows: 24, Environment: env})
+			client.kind(t, "snapshot")
+			if closedByApp {
+				client.send(t, request{Op: "terminate"})
+			} else {
+				client.send(t, request{Op: "input", Data: []byte("exit 3\r")})
+			}
+			client.kind(t, "exited")
+			expected := map[bool]string{true: "succeeded", false: "failed"}[closedByApp]
+			for deadline := time.Now().Add(3 * time.Second); ; {
+				for _, row := range ownerActivityRows(t, h) {
+					if row.EventType == "terminal.exited" {
+						if row.Status != expected {
+							t.Fatalf("terminal exit classification: %+v", row)
+						}
+						return
+					}
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("missing terminal exit activity")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		})
+	}
+}
