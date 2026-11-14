@@ -348,7 +348,7 @@ struct ComposerDraftTextEditor: NSViewRepresentable {
     textView.allowsUndo = true
     textView.delegate = context.coordinator
     textView.string = text
-    textView.placeholder = "Write anything here. Submit to paste to focused pane"
+    textView.placeholder = "Return to paste into the focused pane · Shift-Return for a new line"
     textView.dispatchAction = dispatchAction
     textView.workspaceTabID = workspaceTabID
     textView.recordFocusTrace = recordFocusTrace
@@ -379,7 +379,7 @@ struct ComposerDraftTextEditor: NSViewRepresentable {
     textView.font = IbudoTheme.uiFont(size: 13)
     textView.textColor = IbudoTheme.nsForeground.withAlphaComponent(0.90)
     textView.insertionPointColor = IbudoTheme.nsForeground
-    textView.placeholder = "Write anything here. Submit to paste to focused pane"
+    textView.placeholder = "Return to paste into the focused pane · Shift-Return for a new line"
     textView.dispatchAction = dispatchAction
     textView.workspaceTabID = workspaceTabID
     textView.recordFocusTrace = recordFocusTrace
