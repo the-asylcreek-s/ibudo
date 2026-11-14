@@ -139,16 +139,27 @@ struct BrowserRuntimePaneBridge: View {
   @ViewBuilder
   private var content: some View {
     if viewModel.context.currentURL == nil {
-      BrowserEmptyStateView()
+      BrowserEmptyStateView(title: "Enter a url to begin")
     } else if let runtimeHandle {
-      BrowserNativeViewHost(
-        hostView: runtimeHandle.webView.hostView,
-        allowsImplicitFocus: request.isKeyboardFocused,
-        setAllowsImplicitFocus: runtimeHandle.webView.setAllowsImplicitFocus,
-        onWindowChanged: rendererWindowDidChange,
-        claimPaneFocus: claimPaneFocus,
-        attemptPendingFocus: attemptPendingFocus
-      )
+      // A first load that fails leaves WebKit showing a blank white page. Hide it rather than
+      // removing it: browser actions, including retry, need the renderer attached to the window.
+      let firstLoadFailed = viewModel.context.lastError != nil && viewModel.context.lastCommittedURL == nil
+      ZStack {
+        BrowserNativeViewHost(
+          hostView: runtimeHandle.webView.hostView,
+          allowsImplicitFocus: request.isKeyboardFocused,
+          setAllowsImplicitFocus: runtimeHandle.webView.setAllowsImplicitFocus,
+          onWindowChanged: rendererWindowDidChange,
+          claimPaneFocus: claimPaneFocus,
+          attemptPendingFocus: attemptPendingFocus
+        )
+        .opacity(firstLoadFailed ? 0 : 1)
+        if firstLoadFailed {
+          BrowserEmptyStateView(
+            title: "Couldn't open this page",
+            detail: "Check the address, then press Return to try again.")
+        }
+      }
     } else {
       VStack(alignment: .leading, spacing: 6) {
         Text("Browser unavailable")
@@ -435,6 +446,9 @@ final class BrowserAddressTextField: NSTextField, BrowserOwnedTextInputResponder
 }
 
 private struct BrowserEmptyStateView: View {
+  let title: String
+  var detail: String?
+
   var body: some View {
     VStack(spacing: 10) {
       RoundedRectangle(cornerRadius: 7)
@@ -456,9 +470,15 @@ private struct BrowserEmptyStateView: View {
           .padding(.leading, 11)
         }
 
-      Text("Enter a url to begin")
+      Text(title)
         .font(BrowserPaneChrome.font(size: 13, weight: .medium))
         .foregroundStyle(BrowserPaneChrome.primaryText)
+
+      if let detail {
+        Text(detail)
+          .font(BrowserPaneChrome.font(size: 12))
+          .foregroundStyle(BrowserPaneChrome.secondaryText)
+      }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     .background(Color.clear)

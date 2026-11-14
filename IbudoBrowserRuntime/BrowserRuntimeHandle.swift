@@ -706,7 +706,8 @@ public final class BrowserRuntimeHandle {
       return
     }
 
-    let currentURL = metadata.updatesURL ? metadata.url : context.currentURL
+    // WebKit reports no URL after a first load fails; keep the attempted address visible.
+    let currentURL = metadata.updatesURL ? (metadata.url ?? context.currentURL) : context.currentURL
     let title = metadata.updatesTitle ? metadata.title : context.title
     let lastCommittedURL = metadata.committed ? currentURL : context.lastCommittedURL
     let lastError = metadata.updatesError ? metadata.error : context.lastError
