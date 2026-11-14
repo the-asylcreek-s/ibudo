@@ -1,6 +1,9 @@
 # Server allocation ledger
 
-Status: investigation in progress. App memory is deferred. The user authorizes
+Status: server improvements committed, installed and stress-tested. Stop further
+optimization at this checkpoint; residual VM attribution limits remain below.
+App memory is deferred.
+The user authorizes
 server restarts, checkpoint commits, coder-memory-test SSH workloads and safe reductions;
 application behavior must remain intact.
 
@@ -55,20 +58,24 @@ measured three runs per build:
 This halves Go allocation for this snapshot and is slightly faster in the
 microbenchmark. It does not establish a sustained physical-footprint reduction.
 
-## Allocation owners under investigation
+## Allocation owners and remaining limits
+
+This table reflects the final implementation. Later sections preserve earlier
+measurements and corrections in order; historical pending/deployment statements
+are superseded by the final acceptance checkpoint.
 
 | Owner | Lifetime and current evidence |
 | --- | --- |
 | Ghostty terminal pages | Native mappings tagged App-Specific Tag 1; retained for live or exited-but-open terminals, freed when closed and exited. Default scrollback cap stays 10 MB. |
-| Snapshot buffers | Native formatter allocation plus one necessary returned Go copy; JSON streaming uses a bounded unpooled buffer above 64 KiB. |
+| Snapshot buffers | Canonical replay sizes then writes directly into exact Go storage. No native growable payload allocation or payload copy. JSON streaming uses a bounded unpooled buffer above 64 KiB. Large replay costs about 4-6 ms more in the measured text/image cases. |
 | Viewer output queues | Bounded per viewer; lag drops stale events and resynchronizes. Deadline and backpressure regression suite retained. |
-| Go heap/runtime | Untagged mappings are located but not fully explained. Current objects, uncollected garbage, free spans, released spans, goroutine stacks, GC metadata and profiler metadata measured separately. Released span virtual size is not physical footprint. |
-| libc malloc | In the three-cycle probe, live bytes and allocation count return exactly to baseline: 150,720 bytes, 912 blocks. Empty malloc zones retain dirty/compressed pages. The pages are located, but the transient allocation owner is not yet explained. |
+| Go heap/runtime | Current objects, free spans, released spans, stacks and metadata are measured separately in disposable probes. Full floor mappings locate excess charge in the Go arena; ZER/COW mapping retention is supported by independent probes. Why initial Go heap mappings become ZER remains unknown. HeapReleased counts advice, not guaranteed physical reclamation. |
+| libc malloc | Live bytes/blocks return to baseline in terminal and image probes. Full allocation/free traces name snapshot formatter growth and image loading growth/final buffers. Direct snapshot formatting removes the former. Freed image pages remain charged; eight cycles did not establish a flat emptySmall floor. |
 | OS threads | cgo creates worker threads; native stack dirty/swapped pages measured separately from Go goroutine stacks. Virtual stack reservations are not live memory. |
-| SQLite | Connections close inside each storage operation. Disposable unbound probe reports zero SQLite allocation; production storage workloads still require verification. |
+| SQLite | Connections close inside each storage operation. Disposable unbound probe reports zero SQLite allocation. Production Activity operations and health are checked separately; no claim of byte-exact production SQLite attribution. |
 | Git | Receipt output expires after five minutes, inputs now after one idle minute; leases expire. Repository tokens are bounded, stable service bindings. |
 | Files | Cursors bounded to eight/32 MiB and now autonomously expire; FSEvents streams have explicit stop/invalidate/release lifecycle. |
-| SSH | Closed records and terminal tombstones preserve status and replay protection. Need quantify their per-cycle cost and retained helper/Git state. |
+| SSH | Closed transport/client/startup references are released; receipt recovery and bindings remain valid. Pinned-toolchain churn retains 3,590 bytes/close over the last 100 cycles, then 1.28 MiB total heap after receipt expiry. Status/replay records and terminal tombstones intentionally remain. |
 | Exchanges | Bounded request/receipt records; ten-minute timers; large snippets/results use unlinked spool files. |
 | Activity/trace | SQLite-backed history and bounded trace files; IBD-30 persistence timeouts remain a separate defect. |
 
@@ -312,3 +319,129 @@ Do not claim a flat physical image floor. This is located allocator fragmentatio
 of freed growth intermediates, not live image retention. New dimension-driven
 preallocation remains declined for the memory-amplification and policy reasons
 above. Source and raw mappings are under `images-many/`.
+
+### Small live-heap increase in the image probe
+
+The image probe's collected HeapAlloc increased from613,336bytes after cycle0
+to713,360bytes after the last65second idle. This is100,024bytes, separate from
+freed native pages. Sol found that this disposable server had no storage binding:
+32created and32exited terminal events each produced `storage_unavailable`.
+`hostActivity.write` retains sanitized bootstrap records, capped at256events.
+The source explains bounded live state beyond ID tombstones. Observed size-class
+deltas for56additional records and pending-slice growth total about34.7kB;
+roughly65kB remains unprofiled. The cap was not reached, so boundedness is a
+source property, not an observed plateau. Neither an unbounded image leak nor
+complete byte attribution is established. Fable accepted this correction and
+withdrew its per-close extrapolation. Production is storage-bound and its pending
+Activity counter is checked separately.
+
+Closed terminal IDs remain one intentional map entry each for replay protection.
+Closed SSH status records also remain small but nonzero per connection. These
+are not claims of a zero-growth server over an unlimited process lifetime.
+
+## Final production deployment
+
+Implementation checkpoint `b6f17cab` contains direct snapshot formatting and its
+canonical native replay patch; `5d202df5` releases closed SSH transports.
+`just build` completed and the normal atomic installer updated `/Applications/Ibudo.app`.
+Strict deep code-signature validation passed. Installed nested server SHA256
+matches the signed build:
+`1091615e67b635e6332a70786c01cab3424eee305a437779b13a5199a7e3e117`.
+`scripts/build-terminal-server.sh --check` confirms source/build agreement.
+
+The explicit production socket/state paths were used to activate the nested
+`IbudoTerminalServer.app` executable. Server PID15771, GUI PID17984, protocol3,
+server epoch `300b5aeb6518f7f076f276830492133a`. Earlier attempts to use the obsolete
+helper location or omit explicit paths failed before activation and were corrected.
+Native `coder-memory-test` reconnect reached Ready. A GUI-entered `printf` produced
+`IBUDO_NATIVE_POST_INSTALL_OK` and a fresh prompt. Remote shell startup also emitted
+`compinit:489: bad math expression: operand expected at end of string`; command
+execution still worked. That shell-configuration warning is recorded, not attributed
+to the server or silently fixed by this memory audit.
+
+The mandatory post-install workload is a new run with a fresh manifest. It includes
+five24-terminal batches and2.4million styled lines,200 local Files/Ports/Activity
+operations, four1024x1024 RGB image loads with same-PID canonical replay, and50
+managed coder-memory-test helper/remote Files/Git discovery/ack/close cycles.
+Zero explicit snapshots, forced collections, induced pressure or history changes.
+The original three terminal IDs/PIDs are checked throughout. Only manifest-owned
+resources are terminated. Natural idle samples run through600seconds.
+
+Raw deployment and acceptance evidence: `.build/server-accounting/production-final/`,
+`production-final-workload.log`, `final-install.log` and `final-activation.txt`.
+The earlier installed production run had no image phase and an already-warm
+baseline; totals across those two runs are not a controlled A/B comparison.
+
+### Installed acceptance results
+
+The driver exited0 with `WORKLOAD_PASS`. A separate read-only verifier checked
+what the driver only recorded: exact original terminal ID/PID equality, same
+server/app PIDs, all124owned terminals absent, all50owned SSH records closed and
+disconnected, numeric FDs24→24,200service operations and50SSH cycles completed.
+Activity failures/pending/dropped/traceFailures were all0 before, after and at
+verification. Its health endpoint does not expose Go heap, goroutines or internal
+service-buffer counts; those were measured only in disposable profiled processes.
+The post-workload native terminal also executed `IBUDO_AFTER_STRESS_OK` and
+returned a prompt. No failure in the tested behavior was observed.
+
+Server log delta contains124expected viewer-lag/resync lines under burst output,
+one per stress terminal, and no error/panic/fatal/overflow/formatter-failure lines.
+Resync is real product load despite zero explicit snapshot requests.
+
+| Natural idle | footprint tool, rounded MiB | vmmap footprint MiB |
+| --- | ---: | ---: |
+|60seconds|66|65.6|
+|180seconds|56|56.4|
+|300seconds|56|56.3|
+|600seconds|57|55.6|
+
+The samplers run sequentially; rounded56→57 is not a demonstrated rising floor.
+The independent vmmap sequence falls throughout idle. Baseline vmmap18.5MiB;
+loaded footprint samples265-298MiB, peak vmmap299.7MiB. Ten-second terminal cleanup
+was42/32/73/38/73MiB. The final55.6MiB is one observed outcome, not a bound or full
+recovery to baseline. App footprint was189MiB at the final sample; app attribution
+and optimization remain deferred.
+
+Final full mapping locates the remaining charge:
+
+| Region | Dirty plus swapped MiB | Interpretation |
+| --- | ---: | --- |
+|High-address Go arena, COW|36.672|Baseline5.859MiB; live versus released pages not distinguishable by vmmap.|
+|High-address Go arena, PRV|5.500|Baseline2.500MiB; no current production Go counters.|
+|Other untagged|3.609|Runtime/off-heap mappings; located, not object-by-object attributed.|
+|Malloc zones|6.328|479KiB allocated, about6001KiB fragmentation; empty Large image regions gone by180seconds.|
+|Native stacks|2.234|51threads versus21at baseline; virtual stack reservations are not physical usage.|
+|Ghostty tagged pages|0.422|Original terminal state; same dirty charge as baseline.|
+
+Region charges and total physical footprint use different shared-library/accounting
+rules; this is not a byte-exact additive decomposition. Full mappings and parsed
+share modes are saved in `final-full-vmmap.txt` and `mapping-sharing-summary.json`.
+Most untagged charge lies in arena COW pages. Independent probes demonstrate
+failed physical reclamation for such mappings, and profiled disposable runs show
+small live heaps and released service buffers. That supports retention as a major
+component here; it does not prove that all36.672MiB is freed data in production.
+
+### Stopping decision
+
+Sol and Fable5.2Medium report no blockers and recommend stopping after this
+acceptance. Fable rechecked the final mappings and idle trend. Its earlier45MiB
+judgement target was exceeded; the higher result is explicitly retained in the
+record. Reviews read source/evidence; they did not independently reproduce this
+production run. Fable separately reproduced kernel behavior in disposable probes.
+
+Safe measured reductions have landed: catalog payload retention, abandoned service
+buffers, large JSON pools, duplicate snapshot copies, closed SSH transports and
+native snapshot growth buffers. Further candidates now require kernel/runtime
+work, allocator/spawn redesign, weaker replay/history guarantees, or new image
+allocation policy. None has a demonstrated safe gain for this branch. No periodic
+GC, memory-pressure trick, allocator tuning, history reduction or header-driven
+image reservation is shipped.
+
+Remaining uncertainty is deliberate: initial Go ZER mapping behavior, current
+production live-versus-retained Go bytes, and about65kB unprofiled in the unbound
+image harness. Closed-ID/status metadata grows slowly with process lifetime.
+There is no claim that every allocation is explained, that the process cannot
+grow, or that its floor will always be55.6MiB. Optional future production heap and
+goroutine counters could narrow attribution; they are not needed to justify the
+verified reductions or this stopping point. IBD-24 remains open for deferred app
+memory work; IBD-30 Activity persistence is a separate existing defect.
