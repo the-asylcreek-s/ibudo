@@ -110,7 +110,7 @@ func (e *emulator) snapshot() ([]byte, error) {
 	defer C.ghostty_free(nil, p, n)
 	// RIS clears the viewer's previous parser state before canonical reconstruction.
 	result := append([]byte("\x1bc"), e.cursorSequence()...)
-	result = append(result, C.GoBytes(unsafe.Pointer(p), C.int(n))...)
+	result = append(result, unsafe.Slice((*byte)(unsafe.Pointer(p)), int(n))...)
 	// The formatter omits dynamic cursor color. Reset stale replay RGB when
 	// absent; otherwise restore the current color, including application OSC12.
 	// The formatter reconstructs screen state and PWD, but omits window title.
@@ -132,7 +132,7 @@ func (e *emulator) snapshot() ([]byte, error) {
 		return nil, fmt.Errorf("Ghostty continuation unavailable: %d", r)
 	}
 	defer C.ghostty_free(nil, continuation, length)
-	return append(result, C.GoBytes(unsafe.Pointer(continuation), C.int(length))...), nil
+	return append(result, unsafe.Slice((*byte)(unsafe.Pointer(continuation)), int(length))...), nil
 }
 func (e *emulator) cursorSequence() []byte {
 	var cursor C.GhosttyColorRgb
