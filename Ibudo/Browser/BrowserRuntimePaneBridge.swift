@@ -442,6 +442,9 @@ final class BrowserAddressTextField: NSTextField, BrowserOwnedTextInputResponder
       return
     }
     onWindowAttached()
+    if let registeredPaneID {
+      focusRegistry?.fieldDidAttachToWindow(paneID: registeredPaneID)
+    }
   }
 }
 
