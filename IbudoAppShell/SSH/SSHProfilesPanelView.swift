@@ -271,6 +271,7 @@ private struct SSHProfilePanelRow: View {
         Button(action: select) {
           Text(row.profile.displayName)
             .font(AppChromeStyle.labelFont(size: 12, weight: .semibold))
+            .foregroundStyle(AppChromeStyle.primaryText)
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
         }

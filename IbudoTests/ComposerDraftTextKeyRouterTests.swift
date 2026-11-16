@@ -21,4 +21,11 @@ final class ComposerDraftTextKeyRouterTests: XCTestCase {
         .insertNewline)
     }
   }
+
+  func testUnmarkedEscapeHidesAndMarkedEscapeStaysNative() {
+    XCTAssertEqual(
+      ComposerDraftTextKeyRouter.action(keyCode: 53, modifierFlags: [], hasMarkedText: false), .hide)
+    XCTAssertEqual(
+      ComposerDraftTextKeyRouter.action(keyCode: 53, modifierFlags: [], hasMarkedText: true), .native)
+  }
 }

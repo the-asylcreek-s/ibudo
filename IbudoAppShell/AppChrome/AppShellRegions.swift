@@ -163,6 +163,14 @@ struct WorkspaceSwitcherView: View {
     }
     .buttonStyle(.plain)
     .background(isHovered ? AppChromeStyle.selectedTabFill : Color.clear)
+    .background {
+      if state.isPopoverPresented {
+        // The popover has no focusable content, so it never turns key and misses AppKit's Escape.
+        Button("") { state.isPopoverPresented = false }
+          .keyboardShortcut(.cancelAction)
+          .opacity(0)
+      }
+    }
     .onHover { isHovered = $0 }
     .pointingHandCursor()
     .popover(isPresented: $state.isPopoverPresented, arrowEdge: .bottom) {
@@ -222,9 +230,11 @@ struct WorkspaceSwitcherView: View {
             state.cancelRename()
             renameItem = nil
           }
+          .keyboardShortcut(.cancelAction)
           Button("Rename") {
             submitRename(item)
           }
+          .keyboardShortcut(.defaultAction)
         }
       }
       .padding(16)
@@ -243,6 +253,7 @@ struct WorkspaceSwitcherView: View {
           Button("Cancel") {
             state.confirmation = nil
           }
+          .keyboardShortcut(.cancelAction)
           Spacer(minLength: 0)
           Button("Delete") {
             dispatchDelete(
