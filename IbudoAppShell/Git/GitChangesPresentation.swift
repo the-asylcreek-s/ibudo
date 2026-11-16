@@ -148,6 +148,7 @@ struct GitSidebarDiffToolbar: View {
   let unstagedCount: Int
   let stagedCount: Int
   let showsFileTree: Bool
+  var canShowFileTree = true
   let hasExpandedFiles: Bool
   let isEnabled: Bool
   let canRefresh: Bool
@@ -212,8 +213,8 @@ struct GitSidebarDiffToolbar: View {
         icon(hasViewedFiles ? "Mark all as unviewed" : "Mark all as viewed",
           symbol: hasViewedFiles ? "eye.slash" : "eye",
           enabled: canToggleViewed, action: toggleViewed)
-        icon(showsFileTree ? "Hide file tree" : "Show file tree", symbol: "sidebar.right",
-          active: showsFileTree, action: toggleFileTree)
+        icon(fileTreeTitle, symbol: "sidebar.right",
+          active: showsFileTree, enabled: canShowFileTree, action: toggleFileTree)
       }
       .padding(3)
       .background(AppChromeStyle.selectedTabFill,
@@ -221,6 +222,11 @@ struct GitSidebarDiffToolbar: View {
     }
     .padding(.horizontal, 10).padding(.vertical, 6)
     .overlay(alignment: .bottom) { SeparatorLine(axis: .horizontal) }
+  }
+
+  private var fileTreeTitle: String {
+    guard canShowFileTree else { return "Widen the sidebar to show the file tree" }
+    return showsFileTree ? "Hide file tree" : "Show file tree"
   }
 
   private func icon(_ title: String, symbol: String, active: Bool = false,
