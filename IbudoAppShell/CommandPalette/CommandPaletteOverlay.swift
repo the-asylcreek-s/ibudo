@@ -115,7 +115,8 @@ public struct CommandPaletteIndexedResults: Equatable {
     var indexedSections: [CommandPaletteIndexedSection] = []
     var indexedRows: [CommandPaletteIndexedRow] = []
     var flatRows: [RootSearchRow] = []
-    for section in sections {
+    // Async search phases can publish empty sections; a bare header would flash under "No results".
+    for section in sections where !section.rows.isEmpty {
       let sectionRows = section.rows.map { row in
         let indexedRow = CommandPaletteIndexedRow(index: nextIndex, row: row)
         nextIndex += 1
