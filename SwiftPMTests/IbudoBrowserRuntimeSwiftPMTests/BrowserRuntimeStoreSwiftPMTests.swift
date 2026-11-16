@@ -301,6 +301,46 @@ struct BrowserRuntimeStoreSwiftPMTests {
   }
 
   @Test
+  func failedFirstLoadKeepsAttemptedURL() throws {
+    let factory = FakeBrowserWebViewFactory()
+    var updates: [BrowserPaneContext] = []
+    let store = BrowserRuntimeStore(
+      webViewFactory: factory,
+      profileDataStoreProvider: BrowserProfileDataStoreProvider(),
+      contextDidUpdate: { _, context in updates.append(context) }
+    )
+    let url = try #require(URL(string: "https://example.com/start"))
+    let handle = try #require(
+      store.prepareHandle(
+        BrowserRuntimeRequest(
+          paneContentID: PaneContentID("browser-pane"),
+          context: BrowserPaneContext(currentURL: url)
+        )
+      ).handle
+    )
+    let webView = try #require(factory.createdWebViews.first)
+    let paneError = BrowserPaneError(code: "load_failed", message: "bad URL")
+
+    webView.emitMetadata(
+      url: nil,
+      title: nil,
+      isLoading: false,
+      estimatedProgress: 0,
+      canGoBack: false,
+      canGoForward: false,
+      committed: false,
+      generation: handle.navigationGeneration,
+      updatesURL: true,
+      updatesTitle: false,
+      updatesError: true,
+      error: paneError
+    )
+
+    #expect(updates.last?.currentURL == url)
+    #expect(updates.last?.lastError == paneError)
+  }
+
+  @Test
   func failureErrorSurvivesPartialMetadataUntilSuccessfulLoad() throws {
     let factory = FakeBrowserWebViewFactory()
     var updates: [BrowserPaneContext] = []

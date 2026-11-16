@@ -613,13 +613,30 @@ public final class BrowserRuntimeHandle {
   }
 
   public var canReload: Bool {
-    guard let currentURL = webView.liveNavigationState.currentURL else {
-      return false
+    reloadTarget != nil
+  }
+
+  private enum ReloadTarget {
+    case livePage
+    case attemptedURL(URL)
+  }
+
+  private var reloadTarget: ReloadTarget? {
+    if let liveURL = webView.liveNavigationState.currentURL, Self.isEmbeddedLoad(liveURL) {
+      return .livePage
     }
+    // A failed first load leaves WebKit without a page; retry the address the user entered.
+    if let attemptedURL = context.currentURL, Self.isEmbeddedLoad(attemptedURL) {
+      return .attemptedURL(attemptedURL)
+    }
+    return nil
+  }
+
+  private static func isEmbeddedLoad(_ url: URL) -> Bool {
     guard
       case .embeddedLoad = BrowserURLPolicy.resolve(
-        currentURL.absoluteString,
-        isEmptyNewPane: currentURL.absoluteString == "about:blank"
+        url.absoluteString,
+        isEmptyNewPane: url.absoluteString == "about:blank"
       )
     else {
       return false
@@ -657,12 +674,16 @@ public final class BrowserRuntimeHandle {
 
   @discardableResult
   public func reload() -> Bool {
-    guard canReload else {
+    switch reloadTarget {
+    case nil:
       return false
+    case .livePage:
+      navigationGeneration += 1
+      webView.navigationGeneration = navigationGeneration
+      webView.reload()
+    case .attemptedURL(let url):
+      navigate(to: url)
     }
-    navigationGeneration += 1
-    webView.navigationGeneration = navigationGeneration
-    webView.reload()
     return true
   }
 
@@ -706,7 +727,8 @@ public final class BrowserRuntimeHandle {
       return
     }
 
-    let currentURL = metadata.updatesURL ? metadata.url : context.currentURL
+    // WebKit reports no URL after a first load fails; keep the attempted address visible.
+    let currentURL = metadata.updatesURL ? (metadata.url ?? context.currentURL) : context.currentURL
     let title = metadata.updatesTitle ? metadata.title : context.title
     let lastCommittedURL = metadata.committed ? currentURL : context.lastCommittedURL
     let lastError = metadata.updatesError ? metadata.error : context.lastError

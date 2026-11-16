@@ -334,8 +334,9 @@ func (s *server) read(t *terminal) {
 	t.release()
 	t.mu.Unlock()
 	s.mu.Lock()
-	intentional := false
-	if t.managed != nil {
+	// A pane the app closed exits through SIGHUP; that is not a failure.
+	intentional := s.cancelledIDs[t.id]
+	if t.managed != nil && !intentional {
 		if c := s.sshConnections[t.managed.ConnectionID]; c != nil && c.snapshot.Resource.Generation == t.managed.Generation {
 			intentional = c.snapshot.State == sshDisconnecting || c.snapshot.Closed
 		}

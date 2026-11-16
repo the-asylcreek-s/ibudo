@@ -115,7 +115,8 @@ public struct CommandPaletteIndexedResults: Equatable {
     var indexedSections: [CommandPaletteIndexedSection] = []
     var indexedRows: [CommandPaletteIndexedRow] = []
     var flatRows: [RootSearchRow] = []
-    for section in sections {
+    // Async search phases can publish empty sections; a bare header would flash under "No results".
+    for section in sections where !section.rows.isEmpty {
       let sectionRows = section.rows.map { row in
         let indexedRow = CommandPaletteIndexedRow(index: nextIndex, row: row)
         nextIndex += 1
@@ -498,6 +499,13 @@ private struct CommandPaletteRows: View {
     ScrollViewReader { proxy in
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
+          if model.flatRows.isEmpty {
+            Text("No results")
+              .font(AppChromeStyle.labelFont(size: 13, weight: .regular))
+              .foregroundStyle(AppChromeStyle.secondaryText)
+              .frame(maxWidth: .infinity)
+              .padding(.vertical, 24)
+          }
           ForEach(model.indexedSections, id: \.title) { section in
             Text(section.title)
               .font(AppChromeStyle.labelFont(size: 12, weight: .regular))
@@ -591,9 +599,11 @@ private struct CommandPaletteBottomBar: View {
 
       Spacer()
 
-      Text(model.bottomPrimaryActionTitle)
-        .font(AppChromeStyle.labelFont(size: 13, weight: .regular))
-        .lineLimit(1)
+      if model.selectedRow != nil {
+        Text(model.bottomPrimaryActionTitle)
+          .font(AppChromeStyle.labelFont(size: 13, weight: .regular))
+          .lineLimit(1)
+      }
 
       if let shortcut = model.bottomShortcutLabel {
         Text(shortcut)

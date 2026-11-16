@@ -230,6 +230,7 @@ public struct FilePreviewPaneView: View {
         .font(AppChromeStyle.labelFont(size: 12, weight: .medium))
         .foregroundStyle(AppChromeStyle.primaryText)
         .lineLimit(1)
+        .help(path)
 
       Spacer(minLength: 0)
 
@@ -551,9 +552,11 @@ public struct FilePreviewPaneView: View {
       Text(title)
         .font(AppChromeStyle.labelFont(size: 13, weight: .semibold))
         .foregroundStyle(AppChromeStyle.primaryText)
-      Text(message)
-        .font(AppChromeStyle.bodyFont(size: 12))
-        .foregroundStyle(AppChromeStyle.secondaryText)
+      if message != path {
+        Text(message)
+          .font(AppChromeStyle.bodyFont(size: 12))
+          .foregroundStyle(AppChromeStyle.secondaryText)
+      }
       Text(path)
         .font(.system(size: 11, design: .monospaced))
         .foregroundStyle(AppChromeStyle.secondaryText)

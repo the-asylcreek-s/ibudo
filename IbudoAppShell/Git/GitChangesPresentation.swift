@@ -59,7 +59,13 @@ struct GitSidebarFileHeader: View {
           Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
             .font(.system(size: 9)).frame(width: 10)
           GitSidebarStatusBadge(row: row)
-          Text(row.title).lineLimit(1).truncationMode(.middle)
+          if row.title == row.path, let slash = row.path.lastIndex(of: "/") {
+            // Keep the filename readable; the folder truncates from its root end.
+            Text(row.path[row.path.index(after: slash)...]).lineLimit(1).truncationMode(.middle).layoutPriority(1)
+            Text(row.path[..<slash]).lineLimit(1).truncationMode(.head).foregroundStyle(AppChromeStyle.tertiaryText)
+          } else {
+            Text(row.title).lineLimit(1).truncationMode(.middle)
+          }
           Spacer(minLength: 2)
           if let stats {
             Text("+\(stats.additions)").foregroundStyle(Color(hex: IbudoTheme.paletteHex(at: 14)))
@@ -142,6 +148,7 @@ struct GitSidebarDiffToolbar: View {
   let unstagedCount: Int
   let stagedCount: Int
   let showsFileTree: Bool
+  var canShowFileTree = true
   let hasExpandedFiles: Bool
   let isEnabled: Bool
   let canRefresh: Bool
@@ -206,8 +213,8 @@ struct GitSidebarDiffToolbar: View {
         icon(hasViewedFiles ? "Mark all as unviewed" : "Mark all as viewed",
           symbol: hasViewedFiles ? "eye.slash" : "eye",
           enabled: canToggleViewed, action: toggleViewed)
-        icon(showsFileTree ? "Hide file tree" : "Show file tree", symbol: "sidebar.right",
-          active: showsFileTree, action: toggleFileTree)
+        icon(fileTreeTitle, symbol: "sidebar.right",
+          active: showsFileTree, enabled: canShowFileTree, action: toggleFileTree)
       }
       .padding(3)
       .background(AppChromeStyle.selectedTabFill,
@@ -215,6 +222,11 @@ struct GitSidebarDiffToolbar: View {
     }
     .padding(.horizontal, 10).padding(.vertical, 6)
     .overlay(alignment: .bottom) { SeparatorLine(axis: .horizontal) }
+  }
+
+  private var fileTreeTitle: String {
+    guard canShowFileTree else { return "Widen the sidebar to show the file tree" }
+    return showsFileTree ? "Hide file tree" : "Show file tree"
   }
 
   private func icon(_ title: String, symbol: String, active: Bool = false,
@@ -282,6 +294,8 @@ struct GitSidebarLargeDiffToolbar: View {
 }
 
 enum GitSidebarDiffFallback {
+  static let binaryMessage = "Binary file. A text diff is unavailable."
+
   static func message(_ fallback: DiffFallback) -> String {
     let reason: String
     switch fallback {
@@ -293,7 +307,7 @@ enum GitSidebarDiffFallback {
       return "No changes in this mode. Refresh to update the file list."
     case "sidebar_preview_limit":
       return "This file exceeds the concept preview limit."
-    case "binary": return "Binary file. A text diff is unavailable."
+    case "binary": return binaryMessage
     case "conflict": return "Resolve this file’s merge conflict before staging it."
     default: return "A text preview is unavailable for this file."
     }

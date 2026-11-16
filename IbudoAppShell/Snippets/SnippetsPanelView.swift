@@ -225,7 +225,17 @@ struct SnippetsPanelEditorView: View {
           .frame(minHeight: 88, maxHeight: 120)
           .scrollContentBackground(.hidden)
           .background(AppChromeStyle.disabledControlFill)
+          .overlay(alignment: .topLeading) {
+            if bodyText.isEmpty {
+              Text("Body")
+                .font(AppChromeStyle.bodyFont(size: 12))
+                .foregroundStyle(AppChromeStyle.secondaryText)
+                .padding(.leading, 5)
+                .allowsHitTesting(false)
+            }
+          }
           .clipShape(RoundedRectangle(cornerRadius: Self.sheetInputCornerRadius))
+          .accessibilityLabel("Body")
           .onChange(of: bodyText) { _, value in updateDraft(title, value) }
 
         if let failureMessage {

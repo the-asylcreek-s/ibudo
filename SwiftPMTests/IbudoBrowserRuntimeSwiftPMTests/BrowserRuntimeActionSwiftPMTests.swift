@@ -89,9 +89,12 @@ struct BrowserRuntimeActionSwiftPMTests {
     #expect(fixture.webView.navigationGeneration == fixture.handle.navigationGeneration)
     #expect(fixture.webView.reloadCount == (expected ? 1 : 0))
 
+    // After a failed first load WebKit has no page, so reload retries the attempted address.
     fixture.webView.liveNavigationState.currentURL = nil
-    #expect(fixture.handle.reload() == false)
+    #expect(fixture.handle.canReload == expected)
+    #expect(fixture.handle.reload() == expected)
     #expect(fixture.webView.reloadCount == (expected ? 1 : 0))
+    #expect(fixture.webView.liveNavigationState.currentURL == (expected ? URL(string: url) : nil))
   }
 
   private static func fixture(url: String) throws -> (

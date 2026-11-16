@@ -48,21 +48,35 @@ private struct FilePreviewMarkdownDocumentView: View {
   let dispatchRequest: ((ActionRequest) -> ActionDispatchResult)?
 
   var body: some View {
-    ScrollView {
-      FilePreviewMarkdownBlocksView(blocks: content.blocks)
+    ScrollViewReader { proxy in
+      ScrollView {
+        // Top-level ids are distinct from nested list/quote ids so anchor links scroll to them.
+        LazyVStack(alignment: .leading, spacing: 13) {
+          ForEach(content.blocks.indices.map(FilePreviewMarkdownBlockID.init), id: \.self) { id in
+            FilePreviewMarkdownBlockView(block: content.blocks[id.index])
+          }
+        }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .topLeading)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      .environment(
+        \.openURL,
+        OpenURLAction { url in
+          open(url, proxy: proxy)
+        })
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .environment(
-      \.openURL,
-      OpenURLAction { url in
-        open(url)
-      })
   }
 
-  private func open(_ url: URL) -> OpenURLAction.Result {
+  private func open(_ url: URL, proxy: ScrollViewProxy) -> OpenURLAction.Result {
+    if let anchor = FilePreviewMarkdownLinkResolver.documentAnchor(from: url) {
+      if let index = content.anchorBlockIndices[anchor] {
+        proxy.scrollTo(FilePreviewMarkdownBlockID(index: index), anchor: .top)
+      }
+      return .handled
+    }
+
     if let request = FilePreviewMarkdownLinkActivation.filePreviewRequest(
       for: url,
       sourceLocation: sourceLocation
@@ -80,6 +94,10 @@ private struct FilePreviewMarkdownDocumentView: View {
 
     return .systemAction(url)
   }
+}
+
+private struct FilePreviewMarkdownBlockID: Hashable {
+  let index: Int
 }
 
 private struct FilePreviewMarkdownBlocksView: View {
@@ -102,10 +120,8 @@ private struct FilePreviewMarkdownBlockView: View {
     switch block {
     case .paragraph(let text):
       markdownText(text)
-        .font(markdownBodyFont)
     case .heading(let level, let text):
-      markdownText(text)
-        .font(headingFont(level: level))
+      markdownText(text, font: headingFont(level: level))
         .padding(.top, level <= 2 ? 6 : 2)
         .padding(.bottom, level <= 2 ? 2 : 0)
     case .unorderedList(let items):
@@ -131,13 +147,23 @@ private struct FilePreviewMarkdownBlockView: View {
       FilePreviewMarkdownTableView(table: table)
     case .html(let text):
       markdownText(AttributedString(text))
-        .font(markdownBodyFont)
+    case .images(let images):
+      FilePreviewMarkdownImagesView(images: images)
+    case .footnote(let id, let text):
+      HStack(alignment: .firstTextBaseline, spacing: 6) {
+        Text("\(id).")
+          .font(IbudoTheme.swiftUIFont(size: 12, weight: .semibold))
+          .foregroundStyle(AppChromeStyle.secondaryText)
+        markdownText(text, font: IbudoTheme.swiftUIFont(size: 12))
+      }
+    case .details(let summary, let blocks):
+      FilePreviewMarkdownDetailsView(summary: summary, blocks: blocks)
     }
   }
 
-  private func markdownText(_ text: AttributedString) -> some View {
+  private func markdownText(_ text: AttributedString, font: Font = markdownBodyFont) -> some View {
     Text(text)
-      .font(markdownBodyFont)
+      .font(font)
       .foregroundStyle(AppChromeStyle.primaryText)
       .lineSpacing(4)
       .fixedSize(horizontal: false, vertical: true)
@@ -247,12 +273,13 @@ private struct FilePreviewMarkdownTableRowView: View {
 
   var body: some View {
     HStack(alignment: .top, spacing: 0) {
-      ForEach(Array(row.cells.enumerated()), id: \.offset) { _, cell in
+      ForEach(Array(row.cells.enumerated()), id: \.offset) { column, cell in
+        let alignment = tableLayout.columnAlignments[column]
         Text(cell)
           .font(IbudoTheme.swiftUIFont(size: 12, weight: row.isHeader ? .semibold : .regular))
           .lineLimit(nil)
-          .multilineTextAlignment(.leading)
-          .frame(width: tableLayout.cellTextWidth, alignment: .topLeading)
+          .multilineTextAlignment(alignment.textAlignment)
+          .frame(width: tableLayout.cellTextWidth, alignment: alignment.frameAlignment)
           .fixedSize(horizontal: false, vertical: true)
           .padding(.horizontal, tableLayout.cellHorizontalPadding)
           .padding(.vertical, tableLayout.cellVerticalPadding)
@@ -290,6 +317,54 @@ private struct FilePreviewMarkdownTableColumnSeparators: View {
       }
     }
     .allowsHitTesting(false)
+  }
+}
+
+extension FilePreviewMarkdownColumnAlignment {
+  fileprivate var textAlignment: TextAlignment {
+    switch self {
+    case .leading: .leading
+    case .center: .center
+    case .trailing: .trailing
+    }
+  }
+
+  fileprivate var frameAlignment: Alignment {
+    switch self {
+    case .leading: .topLeading
+    case .center: .top
+    case .trailing: .topTrailing
+    }
+  }
+}
+
+private struct FilePreviewMarkdownDetailsView: View {
+  let summary: String
+  let blocks: [FilePreviewRenderedMarkdownBlock]
+  @State private var isExpanded = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Button {
+        isExpanded.toggle()
+      } label: {
+        HStack(spacing: 6) {
+          Image(systemName: "chevron.right")
+            .font(.system(size: 10, weight: .semibold))
+            .rotationEffect(.degrees(isExpanded ? 90 : 0))
+            .foregroundStyle(AppChromeStyle.secondaryText)
+          Text(summary)
+            .font(markdownBodyFont)
+            .foregroundStyle(AppChromeStyle.primaryText)
+        }
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      if isExpanded {
+        FilePreviewMarkdownBlocksView(blocks: blocks)
+          .padding(.leading, 16)
+      }
+    }
   }
 }
 

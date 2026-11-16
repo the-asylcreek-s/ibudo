@@ -321,6 +321,33 @@ extension SessionRestorePlannerTests {
     XCTAssertFalse(plan.warnings.contains { $0.code == "unsupported_browser_url" })
   }
 
+  func testPlannerRestoresBrowserContextWithoutURLAsEmptyBrowserPane() throws {
+    let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
+    let tabID = WorkspaceTabID("tab-a")
+    let paneID = PaneContentID("pane-browser")
+    let rows = try SessionRestoreFixture.rows(
+      tabs: [SessionRestoreFixture.tabPayload(id: tabID, focusedPaneID: paneID)],
+      panes: [
+        browserPanePayload(id: paneID, tabID: tabID, browserContext: ["profileID": "default"])
+      ],
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: tabID,
+          paneIDs: [paneID],
+          slotIDs: ["slot-browser"]
+        )
+      ]
+    )
+
+    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+
+    let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
+    XCTAssertEqual(pane.kind, .browser)
+    XCTAssertNil(pane.browserContext?.currentURL)
+    XCTAssertNil(pane.browserContext?.lastError)
+    XCTAssertFalse(plan.warnings.contains { $0.code == "invalid_browser_context" })
+  }
+
   func testPlannerNormalizesHostLikeRestoredBrowserURLs() throws {
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
     let tabID = WorkspaceTabID("tab-a")

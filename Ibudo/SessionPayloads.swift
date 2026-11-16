@@ -723,6 +723,8 @@ struct SessionBrowserPaneContextPayloadV1: Codable, Equatable {
   var profileID: String?
   var title: String?
   var lastCommittedURL: URL?
+  // An empty new pane saves no URL; a saved URL dropped by bounds is still invalid.
+  private(set) var droppedCurrentURL = false
 
   private enum CodingKeys: String, CodingKey {
     case currentURL
@@ -738,6 +740,7 @@ struct SessionBrowserPaneContextPayloadV1: Codable, Equatable {
     lastCommittedURL: URL?
   ) {
     self.currentURL = Self.bounded(currentURL, limit: Self.maximumURLLength)
+    self.droppedCurrentURL = currentURL != nil && self.currentURL == nil
     self.profileID = profileID?.trimmingCharacters(in: .whitespacesAndNewlines)
     self.title = Self.bounded(title, limit: BrowserPaneContext.maximumTitleLength)
     self.lastCommittedURL = Self.sanitizedLastCommittedURL(lastCommittedURL)

@@ -16,6 +16,11 @@ struct GitPanelNativeChangesList: View {
   @State private var collapsingPinnedHeader = false
   @State private var revertSelection: GitSidebarRevertSelection?
   @State private var revertFailure: String?
+  @State private var fileFilter = ""
+  @State private var fitsFileTree = true
+
+  /// Below this width the tree column truncates every filename, so it stays hidden.
+  private static let fileTreeMinimumWidth: CGFloat = 480
 
   private struct LoadIdentity: Equatable {
     let revision: GitSidebarDiffRevision?
@@ -32,8 +37,16 @@ struct GitPanelNativeChangesList: View {
     return model.sections.flatMap(\.rows).filter { paths.contains($0.path) }.sorted { $0.path < $1.path }
   }
 
+  private var displaysFileTree: Bool { showsFileTree && fitsFileTree }
+
+  /// The tree's filter also narrows the diff list, but only while the tree (and its field) is visible.
+  private var filteredRows: [GitPanelChangeRow] {
+    guard displaysFileTree, !fileFilter.isEmpty else { return rows }
+    return rows.filter { $0.path.localizedCaseInsensitiveContains(fileFilter) }
+  }
+
   private var displayedRows: [GitPanelChangeRow] {
-    guard rows.count > GitSidebarDiffState.multiFileLimit else { return rows }
+    guard rows.count > GitSidebarDiffState.multiFileLimit else { return filteredRows }
     return rows.first(where: { $0.path == model.selectedPath }).map { [$0] }
       ?? Array(rows.prefix(1))
   }
@@ -47,14 +60,15 @@ struct GitPanelNativeChangesList: View {
         GeometryReader { geometry in
           diffList(width: geometry.size.width)
         }.frame(minWidth: 120, maxWidth: .infinity)
-        if showsFileTree {
+        if displaysFileTree {
           GitSidebarFileNavigator(rows: rows,
             selectedPath: rows.count > GitSidebarDiffState.multiFileLimit ? displayedRows.first?.path : model.selectedPath,
             statistics: preview.availableStatistics, reviewedPaths: preview.reviewedPaths, isEnabled: context != nil && !model.isRetargeting,
-            select: selectFile)
+            select: selectFile, filterBinding: $fileFilter)
             .frame(minWidth: 120, idealWidth: 220, maxWidth: 500)
         }
       }
+      .onGeometryChange(for: Bool.self) { $0.size.width >= Self.fileTreeMinimumWidth } action: { fitsFileTree = $0 }
     }
     .task(id: LoadIdentity(revision: isActive ? context.map(GitSidebarDiffRevision.init) : nil,
       mode: mode, isActive: isActive)) {
@@ -136,7 +150,7 @@ struct GitPanelNativeChangesList: View {
   private var toolbar: some View {
     GitSidebarDiffToolbar(mode: $mode,
       unstagedCount: count(for: .unstaged), stagedCount: count(for: .staged),
-      showsFileTree: showsFileTree, hasExpandedFiles: !preview.expanded.isEmpty,
+      showsFileTree: displaysFileTree, canShowFileTree: fitsFileTree, hasExpandedFiles: !preview.expanded.isEmpty,
       isEnabled: model.hasRepositorySnapshot && !model.isRetargeting,
       canRefresh: model.request(for: "git.refresh") != nil, hasFiles: !rows.isEmpty,
       refresh: {
@@ -189,6 +203,8 @@ struct GitPanelNativeChangesList: View {
           } else if rows.isEmpty, model.hasRepositorySnapshot {
             Text(mode == .staged ? "No staged changes" : "No unstaged changes")
               .font(AppChromeStyle.bodyFont(size: 11)).padding(24)
+          } else if displayedRows.isEmpty, !rows.isEmpty {
+            Text("No matching files").font(AppChromeStyle.bodyFont(size: 11)).padding(24)
           }
           if preview.showsStatisticsFailure {
             Text("Change counts unavailable. Expand a file to retry its diff.")
@@ -268,7 +284,9 @@ struct GitPanelNativeChangesList: View {
           failure: preview.conflictActionFailures[row.path],
           perform: { preview.performConflict($0, path: row.path, provider: provider) })
       } else if let file = preview.files[row.path] {
-        if let fallback = file.fallback {
+        if file.isBinary {
+          diffMessage(GitSidebarDiffFallback.binaryMessage)
+        } else if let fallback = file.fallback {
           diffMessage(GitSidebarDiffFallback.message(fallback))
           Button("Open full diff") {
             if let request = model.request(for: row, actionID: "git.open_changes") { _ = dispatch(request) }

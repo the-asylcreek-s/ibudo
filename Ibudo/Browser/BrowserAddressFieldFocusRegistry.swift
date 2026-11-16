@@ -30,6 +30,8 @@ final class BrowserAddressFieldFocusRegistry {
   private var entries: [PaneContentID: Entry] = [:]
   private var generations: [PaneContentID: Int] = [:]
   private weak var mainWindow: NSWindow?
+  // A new empty pane is focused before its address field is installed; replay once it attaches.
+  private var pendingFocus: (paneID: PaneContentID, intendedWindowID: String?)?
 
   func bindMainWindow(_ window: NSWindow) {
     mainWindow = window
@@ -45,6 +47,13 @@ final class BrowserAddressFieldFocusRegistry {
   func unregister(paneID: PaneContentID, generation: Int) {
     guard entries[paneID]?.generation == generation else { return }
     entries[paneID] = nil
+    if pendingFocus?.paneID == paneID { pendingFocus = nil }
+  }
+
+  func fieldDidAttachToWindow(paneID: PaneContentID) {
+    guard let pending = pendingFocus, pending.paneID == paneID else { return }
+    pendingFocus = nil
+    _ = focus(paneID: paneID, intendedWindowID: pending.intendedWindowID)
   }
 
   func status(for paneID: PaneContentID) -> EndpointStatus {
@@ -77,12 +86,14 @@ final class BrowserAddressFieldFocusRegistry {
   }
 
   func focus(paneID: PaneContentID, intendedWindowID: String?) -> FocusResult {
-    guard generations[paneID] != nil else { return .missing }
-    guard let entry = entries[paneID], let field = entry.field, let window = field.window,
-      matches(window, intendedWindowID: intendedWindowID)
+    pendingFocus = nil
+    guard generations[paneID] != nil, let entry = entries[paneID], let field = entry.field,
+      let window = field.window
     else {
-      return .stale
+      pendingFocus = (paneID, intendedWindowID)
+      return generations[paneID] == nil ? .missing : .stale
     }
+    guard matches(window, intendedWindowID: intendedWindowID) else { return .stale }
     let accepted = window.firstResponder === field || window.makeFirstResponder(field)
     guard accepted, represents(field, responder: window.firstResponder) else {
       return .rejected

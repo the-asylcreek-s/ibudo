@@ -375,7 +375,7 @@ extension SessionRestoreRowDecoder {
         message: "Browser pane payload is missing browser context"
       )
     }
-    guard let currentURL = payload.currentURL else {
+    guard !payload.droppedCurrentURL else {
       return .failure(
         code: "invalid_browser_context",
         message: "Browser pane payload is missing current URL"
@@ -387,6 +387,15 @@ extension SessionRestoreRowDecoder {
       return .failure(
         code: "invalid_browser_context",
         message: "Browser pane payload has an invalid profile ID"
+      )
+    }
+    guard let currentURL = payload.currentURL else {
+      return .restored(
+        BrowserPaneContext(
+          profileID: profileID,
+          title: payload.title,
+          lastCommittedURL: payload.lastCommittedURL
+        )
       )
     }
     let resolvedURL = BrowserURLPolicy.resolve(
