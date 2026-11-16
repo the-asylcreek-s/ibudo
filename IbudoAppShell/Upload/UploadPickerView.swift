@@ -322,10 +322,12 @@ public struct UploadPickerView: View {
   private func filterButtons(_ filters: Binding<FileTreeFilters>) -> some View {
     HStack(spacing: 6) {
       FileTreePanelFilterButton(
-        title: "Dot", isActive: filters.wrappedValue.showHiddenDotfiles
+        title: "Dot", tooltip: FileTreePanelFilterButton.dotfilesTooltip,
+        isActive: filters.wrappedValue.showHiddenDotfiles
       ) { filters.wrappedValue.showHiddenDotfiles.toggle() }
       FileTreePanelFilterButton(
-        title: "Noise", isActive: filters.wrappedValue.showStaticNoise
+        title: "Noise", tooltip: FileTreePanelFilterButton.noiseTooltip,
+        isActive: filters.wrappedValue.showStaticNoise
       ) { filters.wrappedValue.showStaticNoise.toggle() }
       Spacer(minLength: 0)
     }

@@ -68,6 +68,7 @@ struct WorkspaceTabStripView: View {
           .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
+      .help("New tab")
       .pointingHandCursor()
     }
     .frame(height: AppChromeStyle.tabStripHeight)
@@ -701,6 +702,7 @@ struct StatusBarView: View {
             .frame(width: 22, height: AppChromeStyle.smallControlHeight)
         }
         .buttonStyle(.plain)
+        .help(mode.label)
         .accessibilityLabel(mode.label)
         .accessibilityIdentifier("status-sidebar-\(mode.id.rawValue)")
         .layoutPriority(1)
