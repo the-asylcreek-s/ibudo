@@ -165,9 +165,13 @@ public struct UploadPickerView: View {
       Button("\(model.selected.count) selected · \(size(model.selectedBytes))") {
         showSelection.toggle()
       }
+      .disabled(model.selected.isEmpty)
       .popover(isPresented: $showSelection) {
         ScrollView {
           VStack(alignment: .leading) {
+            if model.selected.isEmpty {
+              Text("No files selected").foregroundStyle(.secondary)
+            }
             ForEach(model.selected.values.sorted { $0.path < $1.path }) { file in
               HStack {
                 Text(file.path).textSelection(.enabled)
