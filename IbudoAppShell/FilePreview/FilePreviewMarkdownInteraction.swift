@@ -8,13 +8,19 @@ struct FilePreviewMarkdownLinkResolver: Equatable {
   private static let supportedWebSchemes = Set(["http", "https"])
 
   private let sourceLocation: LocalFileLocation?
+  let footnoteIDs: Set<String>
 
-  init(sourceLocation: LocalFileLocation? = nil) {
+  init(sourceLocation: LocalFileLocation? = nil, footnoteIDs: Set<String> = []) {
     self.sourceLocation = sourceLocation
+    self.footnoteIDs = footnoteIDs
+  }
+
+  var withoutFootnotes: FilePreviewMarkdownLinkResolver {
+    FilePreviewMarkdownLinkResolver(sourceLocation: sourceLocation)
   }
 
   init(sourceURL: URL?) {
-    self.sourceLocation = Self.location(from: sourceURL)
+    self.init(sourceLocation: Self.location(from: sourceURL))
   }
 
   static func location(from sourceURL: URL?) -> LocalFileLocation? {
@@ -31,11 +37,25 @@ struct FilePreviewMarkdownLinkResolver: Equatable {
     return supportedWebSchemes.contains(scheme)
   }
 
+  /// The lowercased target of an in-document `#fragment` link.
+  static func documentAnchor(from url: URL) -> String? {
+    guard url.scheme == nil, url.host == nil, url.path.isEmpty,
+      let fragment = url.fragment(percentEncoded: false), !fragment.isEmpty
+    else {
+      return nil
+    }
+    return fragment.lowercased()
+  }
+
   func url(for destination: String?) -> URL? {
     guard let destination = destination?.trimmingCharacters(in: .whitespacesAndNewlines),
       !destination.isEmpty
     else {
       return nil
+    }
+
+    if destination.hasPrefix("#") {
+      return destination.count > 1 ? URL(string: destination) : nil
     }
 
     if let url = URL(string: destination), let scheme = url.scheme?.lowercased() {
@@ -147,10 +167,52 @@ enum FilePreviewMarkdownInlineRenderer {
     linkResolver: FilePreviewMarkdownLinkResolver = FilePreviewMarkdownLinkResolver()
   ) -> AttributedString {
     var result = AttributedString()
+    // cmark splits text at brackets, so footnote references can span adjacent text nodes.
+    var pendingText = ""
     for inline in inlines {
+      if let text = inline as? Markdown.Text {
+        pendingText += text.string
+        continue
+      }
+      result.append(plainText(pendingText, linkResolver: linkResolver))
+      pendingText = ""
       result.append(attributedString(from: inline, linkResolver: linkResolver))
     }
+    result.append(plainText(pendingText, linkResolver: linkResolver))
     return result
+  }
+
+  private static func plainText(
+    _ string: String,
+    linkResolver: FilePreviewMarkdownLinkResolver
+  ) -> AttributedString {
+    var result = AttributedString()
+    var remainder = string[...]
+    if !linkResolver.footnoteIDs.isEmpty {
+      for match in string.matches(of: /\[\^([^\]\s]+)\]/)
+      where linkResolver.footnoteIDs.contains(String(match.1)) {
+        result.append(styledText(String(remainder[..<match.range.lowerBound])))
+        result.append(footnoteReference(id: String(match.1)))
+        remainder = remainder[match.range.upperBound...]
+      }
+    }
+    result.append(styledText(String(remainder)))
+    return result
+  }
+
+  private static func styledText(_ string: String) -> AttributedString {
+    var value = AttributedString(string)
+    value.foregroundColor = AppChromeStyle.primaryText
+    return value
+  }
+
+  private static func footnoteReference(id: String) -> AttributedString {
+    var value = AttributedString(id)
+    value.link = URL(string: "#\(FilePreviewMarkdownFootnotes.anchor(forID: id))")
+    value.foregroundColor = IbudoTheme.accent
+    value.font = IbudoTheme.swiftUIFont(size: 10, weight: .semibold)
+    value.baselineOffset = 5
+    return value
   }
 
   private static func attributedString(
@@ -158,9 +220,7 @@ enum FilePreviewMarkdownInlineRenderer {
     linkResolver: FilePreviewMarkdownLinkResolver
   ) -> AttributedString {
     if let text = inline as? Markdown.Text {
-      var value = AttributedString(text.string)
-      value.foregroundColor = AppChromeStyle.primaryText
-      return value
+      return plainText(text.string, linkResolver: linkResolver)
     }
 
     if inline is SoftBreak || inline is LineBreak {

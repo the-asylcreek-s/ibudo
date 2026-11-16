@@ -18,13 +18,35 @@ public struct FilePreviewRenderedMarkdownListItem: Equatable {
   }
 }
 
+public enum FilePreviewMarkdownColumnAlignment: Equatable {
+  case leading
+  case center
+  case trailing
+}
+
+public struct FilePreviewRenderedMarkdownImage: Equatable {
+  public let altText: String
+  public let url: URL?
+
+  public init(altText: String, url: URL?) {
+    self.altText = altText
+    self.url = url
+  }
+}
+
 public struct FilePreviewRenderedMarkdownTable: Equatable {
   public let header: [AttributedString]
   public let body: [[AttributedString]]
+  public let columnAlignments: [FilePreviewMarkdownColumnAlignment]
 
-  public init(header: [AttributedString], body: [[AttributedString]]) {
+  public init(
+    header: [AttributedString],
+    body: [[AttributedString]],
+    columnAlignments: [FilePreviewMarkdownColumnAlignment] = []
+  ) {
     self.header = header
     self.body = body
+    self.columnAlignments = columnAlignments
   }
 
   public var headerPlainText: [String] {
@@ -52,6 +74,7 @@ struct FilePreviewMarkdownTableLayout: Equatable {
   }
 
   let columnCount: Int
+  let columnAlignments: [FilePreviewMarkdownColumnAlignment]
   let rows: [FilePreviewMarkdownTableLayoutRow]
   let cellTextWidth: CGFloat
   let cellHorizontalPadding: CGFloat
@@ -70,6 +93,9 @@ struct FilePreviewMarkdownTableLayout: Equatable {
   ) {
     let columnCount = ([table.header.count] + table.body.map(\.count)).max() ?? 0
     self.columnCount = columnCount
+    self.columnAlignments = (0..<columnCount).map { column in
+      column < table.columnAlignments.count ? table.columnAlignments[column] : .leading
+    }
     self.cellTextWidth = cellTextWidth
     self.cellHorizontalPadding = cellHorizontalPadding
     self.cellVerticalPadding = cellVerticalPadding
@@ -108,6 +134,9 @@ public enum FilePreviewRenderedMarkdownBlock: Equatable {
   case thematicBreak
   case table(FilePreviewRenderedMarkdownTable)
   case html(String)
+  case images([FilePreviewRenderedMarkdownImage])
+  case footnote(id: String, text: AttributedString)
+  case details(summary: String, blocks: [FilePreviewRenderedMarkdownBlock])
 
   public var plainText: String {
     switch self {
@@ -115,6 +144,12 @@ public enum FilePreviewRenderedMarkdownBlock: Equatable {
       String(text.characters)
     case .html(let text):
       text
+    case .images(let images):
+      images.map(\.altText).joined(separator: " ")
+    case .footnote(let id, let text):
+      "\(id). \(String(text.characters))"
+    case .details(let summary, let blocks):
+      ([summary] + blocks.map(\.plainText)).joined(separator: "\n\n")
     case .unorderedList(let items):
       items.map(\.plainText).joined(separator: "\n")
     case .orderedList(_, let items):
@@ -139,20 +174,26 @@ extension FilePreviewRenderedMarkdownListItem {
 
 public struct FilePreviewRenderedMarkdownContent {
   public let blocks: [FilePreviewRenderedMarkdownBlock]
+  /// Lowercased in-document link targets (heading slugs and `fn-<id>`) to top-level block indices.
+  let anchorBlockIndices: [String: Int]
 
   public init?(markdown: String, sourceLocation: LocalFileLocation? = nil) {
-    let document = Document(parsing: markdown)
-    let linkResolver = FilePreviewMarkdownLinkResolver(sourceLocation: sourceLocation)
-    let blocks = document.children.compactMap { child -> FilePreviewRenderedMarkdownBlock? in
-      guard let block = child as? BlockMarkup else {
-        return nil
-      }
-      return FilePreviewMarkdownBlockParser.block(from: block, linkResolver: linkResolver)
+    let linkResolver = FilePreviewMarkdownLinkResolver(
+      sourceLocation: sourceLocation,
+      footnoteIDs: FilePreviewMarkdownFootnotes.definedIDs(in: markdown))
+    let parsed = FilePreviewMarkdownBlockParser.blocks(
+      from: Array(Document(parsing: markdown).blockChildren), linkResolver: linkResolver)
+    // Like GitHub, footnote definitions are listed at the end regardless of where they are written.
+    let footnotes = parsed.filter(\.isFootnote)
+    var blocks = parsed.filter { !$0.isFootnote }
+    if !footnotes.isEmpty {
+      blocks += [.thematicBreak] + footnotes
     }
     guard !blocks.isEmpty else {
       return nil
     }
     self.blocks = blocks
+    self.anchorBlockIndices = FilePreviewMarkdownAnchors.blockIndices(for: blocks)
   }
 
   public init?(markdown: String, sourceURL: URL?) {
@@ -234,6 +275,12 @@ private enum FilePreviewMarkdownBlockParser {
     linkResolver: FilePreviewMarkdownLinkResolver
   ) -> FilePreviewRenderedMarkdownBlock? {
     if let paragraph = block as? Paragraph {
+      if let images = standaloneImages(in: paragraph, linkResolver: linkResolver) {
+        return .images(images)
+      }
+      if let footnote = footnoteDefinition(from: paragraph, linkResolver: linkResolver) {
+        return footnote
+      }
       return .paragraph(
         FilePreviewMarkdownInlineRenderer.attributedString(
           from: Array(paragraph.inlineChildren),
@@ -287,11 +334,49 @@ private enum FilePreviewMarkdownBlockParser {
     return nil
   }
 
-  private static func blocks(
+  static func blocks(
     from children: [BlockMarkup],
     linkResolver: FilePreviewMarkdownLinkResolver
   ) -> [FilePreviewRenderedMarkdownBlock] {
-    children.compactMap { block(from: $0, linkResolver: linkResolver) }
+    FilePreviewMarkdownDetails.grouping(
+      children.compactMap { block(from: $0, linkResolver: linkResolver) })
+  }
+
+  /// A paragraph holding only images renders them as pictures; images mixed with text stay links.
+  private static func standaloneImages(
+    in paragraph: Paragraph,
+    linkResolver: FilePreviewMarkdownLinkResolver
+  ) -> [FilePreviewRenderedMarkdownImage]? {
+    var images: [FilePreviewRenderedMarkdownImage] = []
+    for inline in paragraph.inlineChildren {
+      if let image = inline as? Markdown.Image {
+        images.append(
+          FilePreviewRenderedMarkdownImage(
+            altText: image.plainText, url: linkResolver.url(for: image.source)))
+      } else if inline is SoftBreak || inline is LineBreak
+        || (inline as? Markdown.Text)?.string.allSatisfy(\.isWhitespace) == true
+      {
+        continue
+      } else {
+        return nil
+      }
+    }
+    return images.isEmpty ? nil : images
+  }
+
+  private static func footnoteDefinition(
+    from paragraph: Paragraph,
+    linkResolver: FilePreviewMarkdownLinkResolver
+  ) -> FilePreviewRenderedMarkdownBlock? {
+    guard let definition = FilePreviewMarkdownFootnotes.definitionPrefix(in: paragraph.plainText)
+    else {
+      return nil
+    }
+    var text = FilePreviewMarkdownInlineRenderer.attributedString(
+      from: Array(paragraph.inlineChildren),
+      linkResolver: linkResolver.withoutFootnotes)
+    text.characters.removeFirst(min(definition.length, text.characters.count))
+    return .footnote(id: definition.id, text: text)
   }
 
   private static func listItem(
@@ -325,6 +410,13 @@ private enum FilePreviewMarkdownBlockParser {
       header: Array(table.head.cells).map { tableCell(from: $0, linkResolver: linkResolver) },
       body: Array(table.body.rows).map { row in
         Array(row.cells).map { tableCell(from: $0, linkResolver: linkResolver) }
+      },
+      columnAlignments: table.columnAlignments.map { alignment in
+        switch alignment {
+        case .center: .center
+        case .right: .trailing
+        case .left, nil: .leading
+        }
       }
     )
   }
