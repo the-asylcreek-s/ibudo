@@ -132,17 +132,45 @@ final class GitRefreshCoordinator {
     )
     reconcileEpoch += 1
     let epoch = reconcileEpoch
+    diagnostics.recordReconcile(
+      phase: .entered,
+      epoch: epoch,
+      currentEpoch: reconcileEpoch,
+      demands: demands,
+      allowsConsumerCatchUp: allowsConsumerCatchUp
+    )
+    func record(
+      _ phase: GitReconcileDiagnosticPhase,
+      _ operation: GitReconcileAwait? = nil,
+      repositoryID: GitRepositoryID
+    ) {
+      diagnostics.recordReconcile(
+        phase: phase,
+        epoch: epoch,
+        currentEpoch: reconcileEpoch,
+        operation: operation,
+        repositoryID: repositoryID
+      )
+    }
     let grouped = Dictionary(grouping: demands) { demand in
       demand.repositoryID
     }
     let removedRepositoryIDs = Set(repositories.keys).subtracting(grouped.keys)
     for repositoryID in removedRepositoryIDs {
+      record(.awaitEntered, .removeRepository, repositoryID: repositoryID)
       await removeRepository(repositoryID, reconcileEpoch: epoch)
-      guard isCurrentReconcile(epoch) else { return }
+      record(.awaitReturned, .removeRepository, repositoryID: repositoryID)
+      guard isCurrentReconcile(epoch) else {
+        record(.superseded, repositoryID: repositoryID)
+        return
+      }
     }
 
     for (repositoryID, repositoryDemands) in grouped {
-      guard isCurrentReconcile(epoch) else { return }
+      guard isCurrentReconcile(epoch) else {
+        record(.superseded, repositoryID: repositoryID)
+        return
+      }
       var runtime = repositories[repositoryID] ?? RepositoryRuntime()
       let updatedDemands = Dictionary(
         uniqueKeysWithValues: repositoryDemands.map { ($0.id, $0) }
@@ -175,21 +203,27 @@ final class GitRefreshCoordinator {
       let alreadyWatching = runtime.subscription != nil || runtime.consumer != nil
       repositories[repositoryID] = runtime
       if alreadyWatching, needsConsumerCatchUp {
+        record(.awaitEntered, .submitCatchUp, repositoryID: repositoryID)
         await submitCatchUp(
           repositoryID,
           slices: updatedPresentedSlices,
           reconcileEpoch: epoch
         )
+        record(.awaitReturned, .submitCatchUp, repositoryID: repositoryID)
       } else if alreadyWatching == false {
+        record(.awaitEntered, .installWatchIfNeeded, repositoryID: repositoryID)
         await installWatchIfNeeded(
           repositoryID,
           reconcileEpoch: epoch
         )
+        record(.awaitReturned, .installWatchIfNeeded, repositoryID: repositoryID)
+        record(.awaitEntered, .submitCatchUp, repositoryID: repositoryID)
         await submitCatchUp(
           repositoryID,
           slices: updatedPresentedSlices,
           reconcileEpoch: epoch
         )
+        record(.awaitReturned, .submitCatchUp, repositoryID: repositoryID)
       }
     }
   }
