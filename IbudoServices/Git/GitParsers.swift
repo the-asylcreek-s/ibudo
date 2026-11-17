@@ -213,12 +213,21 @@ public enum GitBranchParser {
 
     var entries: [GitBranchEntry] = []
     for record in records {
+      guard let objectID = try? GitObjectID(record[1]), record[3] == "*" || record[3] == " " else {
+        return .failure(parseFailure(repoRoot: repoRoot, message: "Branch record is malformed."))
+      }
+      // Remote configuration can disappear before its tracking refs do. These
+      // refs have no actionable remote identity and must not disable local branches.
+      if record[0].hasPrefix("refs/remotes/"),
+        !record[0].dropFirst("refs/remotes/".count).isEmpty,
+        configuredRemoteNames.allSatisfy({ !record[0].hasPrefix("refs/remotes/\($0)/") })
+      {
+        continue
+      }
       guard let identity = identity(
         for: record[0],
         configuredRemoteNames: configuredRemoteNames
-      ),
-        let objectID = try? GitObjectID(record[1]),
-        record[3] == "*" || record[3] == " "
+      )
       else {
         return .failure(parseFailure(repoRoot: repoRoot, message: "Branch record is malformed."))
       }

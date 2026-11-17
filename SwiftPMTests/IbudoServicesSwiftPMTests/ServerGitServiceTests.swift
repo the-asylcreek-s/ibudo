@@ -40,6 +40,33 @@ final class ServerGitServiceTests: XCTestCase {
     XCTAssertEqual(counts.acks, 2)
   }
 
+  func testRejectedStartDoesNotLoseTheWorkflowOrQueryAMissingReceipt() async throws {
+    let transport = GitServerStub()
+    let service = ServerGitService(client: ServerServiceClient(transport: transport))
+    let bindings = try await service.discover(path: "/server-only/repository")
+    let binding = try XCTUnwrap(bindings.first)
+    let runner = GitRemoteCommandRunner(server: service, binding: binding)
+    let queue = GitOperationQueue(operationScope: { context, operation in
+      try await service.operation(context, execute: operation)
+    })
+    await transport.setMode(.startRejected)
+    _ = try await queue.enqueue(Self.operation(binding)) { _ in
+      let rejected = await runner.run(Self.request(binding, arguments: ["add", "--", "file"]))
+      XCTAssertFalse(rejected.succeeded)
+      XCTAssertFalse(rejected.didStart)
+      XCTAssertFalse(rejected.outcomeUncertain)
+      let next = await runner.run(Self.request(binding, arguments: ["status"]))
+      XCTAssertTrue(next.succeeded)
+      return GitOperationCompletion()
+    }
+    let counts = await transport.counts()
+    XCTAssertEqual(counts.starts, 2)
+    XCTAssertEqual(counts.statuses, 0)
+    XCTAssertEqual(counts.cancels, 0)
+    XCTAssertEqual(counts.acquires, 1)
+    XCTAssertEqual(counts.releases, 1)
+  }
+
   func testUnknownOutcomeStopsFollowingWorkflowCommand() async throws {
     let transport = GitServerStub()
     let service = ServerGitService(client: ServerServiceClient(transport: transport))
@@ -283,11 +310,12 @@ final class ServerGitServiceTests: XCTestCase {
 private actor GitServerStub: ServerServiceTransport {
   enum Mode {
     case normal, lostReply, unknown, epochChanged, renewUnanswered, renewRejected, watchUnanswered
-    case firstWatchUnanswered, discoveryUnanswered, acquireUnanswered
+    case firstWatchUnanswered, discoveryUnanswered, acquireUnanswered, startRejected
   }
   struct Counts: Sendable {
     var starts = 0
     var statuses = 0
+    var cancels = 0
     var acks = 0
     var acquires = 0
     var releases = 0
@@ -362,6 +390,11 @@ private actor GitServerStub: ServerServiceTransport {
         count.stdoutLimits.append((command["stdoutLimit"] as? NSNumber)?.uint64Value ?? 0)
         count.stderrLimits.append((command["stderrLimit"] as? NSNumber)?.uint64Value ?? 0)
       }
+      if !discovery && mode == .startRejected {
+        mode = .normal
+        error = ["code": "busy", "message": "capacity exhausted"]
+        break
+      }
       result = [
         "state": "completed", "didStart": true, "result": value,
         "stdoutBytes": (discovery || github) ? 0 : 6, "stderrBytes": 0, "dataBytes": 0,
@@ -377,16 +410,17 @@ private actor GitServerStub: ServerServiceTransport {
         mode = .normal
         throw ServerServiceError.disconnected
       }
-      if mode == .unknown {
+      let receipt = receipts[payload["id"] as! String]
+      if mode == .unknown || receipt == nil {
         error = ["code": "unknown_operation", "message": "unknown"]
       } else {
         result =
-          try JSONSerialization.jsonObject(with: receipts[payload["id"] as! String]!)
+          try JSONSerialization.jsonObject(with: receipt!)
           as! [String: Any]
       }
     case "git.command.page": result = ["data": Data("output".utf8).base64EncodedString()]
     case "git.command.ack": count.acks += 1
-    case "git.command.cancel": break
+    case "git.command.cancel": count.cancels += 1
     default: throw ServerServiceError.unsupported
     }
     var reply: [String: Any] = [

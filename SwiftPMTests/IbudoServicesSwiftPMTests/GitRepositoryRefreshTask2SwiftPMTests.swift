@@ -5,6 +5,36 @@ import Testing
 
 extension GitRepositoryRefreshServiceSwiftPMTests {
   @Test
+  func orphanedRemoteRefDoesNotDisableBranchAndWorkingTreeRefresh() async throws {
+    let repo = try Task2TemporaryRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    try task2Git(["init", "-b", "main"], at: repo)
+    try task2Git(["config", "user.name", "Test"], at: repo)
+    try task2Git(["config", "user.email", "test@example.com"], at: repo)
+    try Data("initial".utf8).write(to: repo.appendingPathComponent("tracked.txt"))
+    try task2Git(["add", "tracked.txt"], at: repo)
+    try task2Git(["commit", "-m", "initial"], at: repo)
+    try task2Git(["remote", "add", "origin", "https://example.invalid/origin.git"], at: repo)
+    try task2Git(["remote", "add", "upstream", "https://example.invalid/upstream.git"], at: repo)
+    try task2Git(["update-ref", "refs/remotes/origin/main", "HEAD"], at: repo)
+    try task2Git(["update-ref", "refs/remotes/upstream/main", "HEAD"], at: repo)
+    // Editing remote configuration leaves valid refs owned by no configured remote.
+    try task2Git(["config", "--remove-section", "remote.upstream"], at: repo)
+    try Data("edited".utf8).write(to: repo.appendingPathComponent("tracked.txt"))
+    let service = GitRepositoryRefreshService(repositoryStore: GitRepositoryStore())
+
+    let outcome = await service.refresh(repoRoot: repo.path, slices: [.branch, .workingTree])
+
+    #expect(outcome.error == nil)
+    #expect(outcome.snapshot?.branch.currentName == "main")
+    #expect(outcome.snapshot?.branches.map(\.fullRefName) == ["refs/heads/main", "refs/remotes/origin/main"])
+    #expect(outcome.snapshot?.workingTree.changedFiles.count == 1)
+    // Refresh must not delete the user's orphaned ref to recover availability.
+    #expect(try task2GitOutput(["rev-parse", "refs/remotes/upstream/main"], at: repo)
+      == task2GitOutput(["rev-parse", "HEAD"], at: repo))
+  }
+
+  @Test
   func branchRefreshRejectsSwitchBetweenFinalRefAndObjectReads() async {
     let store = GitRepositoryStore()
     let service = GitRepositoryRefreshService(

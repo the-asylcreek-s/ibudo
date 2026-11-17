@@ -87,7 +87,8 @@ func (g *hostGit) startLocked(r hostGitRequest) (any, string) {
 			unacknowledged++
 		}
 	}
-	if len(g.jobs) >= 4096 || unacknowledged >= 128 || g.bytesLocked()+reserve > gitAggregateBytes {
+	// Consumed receipts remain for replay protection, not as outstanding work.
+	if unacknowledged >= 128 || g.bytesLocked()+reserve+2*len(fingerprint)+1024 > gitAggregateBytes {
 		return nil, "busy"
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
@@ -218,6 +219,11 @@ func (g *hostGit) complete(job *hostGitJob, result gitrepository.Result, dataLim
 		duration := time.Since(job.started).Milliseconds()
 		event.DurationMS = &duration
 		event.Metadata = map[string]any{"operation": "mutation", "transport": job.activity.Metadata["transport"], "exit_code": result.ExitCode, "did_start": job.didStart, "dispatched": job.dispatched, "cancelled": result.Cancelled, "timed_out": result.TimedOut, "uncertain": uncertain}
+		event.Metadata["git_method"] = job.request.Method
+		event.Metadata["git_code"] = result.Code
+		event.Metadata["github_failure"] = result.Failure
+		event.Metadata["github_outcome"] = result.Outcome
+		event.Metadata["http_status"] = result.StatusCode
 		if uncertain {
 			event.Metadata["outcome"] = "unconfirmed"
 		}
