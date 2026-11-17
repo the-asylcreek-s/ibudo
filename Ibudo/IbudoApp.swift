@@ -771,6 +771,11 @@ struct IbudoApp: App {
           },
           postDispatchObserver: runtime?.postDispatchObserver
         )
+        if let runtime {
+          appDelegate.onOpenFiles = { [weak window] urls in
+            runtime.openExternalFiles(urls, fallbackWindow: window)
+          }
+        }
       }
       LocalServerStartupView {
         MainWindowView(

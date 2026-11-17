@@ -94,6 +94,12 @@ targetTemplates:
       path: Ibudo/Info.plist
       properties:
         CFBundleDisplayName: "$(PRODUCT_DISPLAY_NAME)"
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Local File
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.data
         IbudoStorageNamespace: "$(IBUDO_STORAGE_NAMESPACE)"
         LSApplicationCategoryType: public.app-category.developer-tools
         NSHumanReadableCopyright: ""

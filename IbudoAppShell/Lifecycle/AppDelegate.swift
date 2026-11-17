@@ -10,6 +10,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
   private let replyToApplicationShouldTerminate: @MainActor (Bool) -> Void
   private var mainWindowObservationTokens: [NSObjectProtocol] = []
   private var terminationWaitTask: Task<Void, Never>?
+  private var pendingFileURLs: [URL] = []
+  public var onOpenFiles: (([URL]) -> Void)? {
+    didSet { deliverPendingFiles() }
+  }
   public var onApplicationShouldTerminate: (() -> Task<Bool, Never>)?
   public var onMainWindowMetadataChanged: ((NSWindow) -> Void)?
 
@@ -49,6 +53,29 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
   public func applicationWillTerminate(_ notification: Notification) {
     recorder.record(.appWillTerminate)
+  }
+
+  public func application(_ application: NSApplication, open urls: [URL]) {
+    pendingFileURLs.append(contentsOf: urls)
+    deliverPendingFiles()
+  }
+
+  private func deliverPendingFiles() {
+    guard let onOpenFiles, !pendingFileURLs.isEmpty else { return }
+    let urls = pendingFileURLs
+    pendingFileURLs.removeAll()
+    let files = urls.compactMap { url -> URL? in
+      guard url.isFileURL, [nil, "", "localhost"].contains(url.host) else { return nil }
+      let resolved = url.resolvingSymlinksInPath()
+      guard
+        (try? resolved.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+        FileManager.default.isReadableFile(atPath: resolved.path)
+      else { return nil }
+      return resolved
+    }
+    if !files.isEmpty {
+      onOpenFiles(files)
+    }
   }
 
   public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
