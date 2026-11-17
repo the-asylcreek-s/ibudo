@@ -131,8 +131,10 @@ private enum TerminalCallbacks {
         let text = String(cString: string)
         // Ghostty retains this request until completion; transfer it to the main-thread prompt.
         nonisolated(unsafe) let requestState = opaquePtr
+        let generation = bridge.surfaceGeneration
         // Prompt after Ghostty's callback unwinds, not inside it.
         DispatchQueue.main.async {
+            guard bridge.surfaceGeneration == generation else { return }
             var approved = false
             #if canImport(AppKit) && !canImport(UIKit)
                 if request == GHOSTTY_CLIPBOARD_REQUEST_PASTE {
@@ -146,7 +148,9 @@ private enum TerminalCallbacks {
                     approved = alert.runModal() == .alertFirstButtonReturn
                 }
             #endif
-            guard let currentSurface = bridge.rawSurface, currentSurface == surface else { return }
+            // The surface may have been rebuilt (possibly at the same address) during the prompt.
+            guard bridge.surfaceGeneration == generation, let currentSurface = bridge.rawSurface,
+                  currentSurface == surface else { return }
             // Empty data cancels and releases the request without triggering another prompt.
             (approved ? text : "").withCString { cString in
                 ghostty_surface_complete_clipboard_request(currentSurface, cString, requestState, true)

@@ -17,7 +17,11 @@ import GhosttyKit
 final class TerminalCallbackBridge {
     weak var delegate: (any TerminalSurfaceViewDelegate)?
     /// Raw surface pointer for use in C callbacks (e.g. clipboard).
-    nonisolated(unsafe) var rawSurface: ghostty_surface_t?
+    nonisolated(unsafe) var rawSurface: ghostty_surface_t? {
+        didSet { surfaceGeneration &+= 1 }
+    }
+    /// Changes whenever `rawSurface` is replaced, even if the address is reused.
+    nonisolated(unsafe) private(set) var surfaceGeneration = 0
     nonisolated let hostPresentedChildExitCodes = TerminalChildExitPresentationPolicy()
     var onCellSizeChange: ((UInt32, UInt32) -> Void)?
     var onRenderRequest: (() -> Void)?
