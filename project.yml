@@ -68,12 +68,15 @@ targetTemplates:
       - path: Ibudo
         excludes:
           - Assets.xcassets
+          - AppIcon.icon
           - Info.plist
           - shell-integration
           - tool-integrations
           - remote-helpers
           - schemas
       - path: Ibudo/Assets.xcassets
+        buildPhase: resources
+      - path: Ibudo/AppIcon.icon
         buildPhase: resources
       - path: Ibudo/shell-integration
         type: folder
@@ -761,6 +764,7 @@ targets:
       - path: Ibudo
         excludes:
           - Assets.xcassets
+          - AppIcon.icon
           - Info.plist
           - IbudoApp.swift
           - shell-integration
@@ -1066,6 +1070,7 @@ targets:
       - path: Ibudo
         excludes:
           - Assets.xcassets
+          - AppIcon.icon
           - Info.plist
           - IbudoApp.swift
           - shell-integration
