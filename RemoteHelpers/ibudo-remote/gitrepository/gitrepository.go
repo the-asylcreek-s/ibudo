@@ -16,6 +16,7 @@ type Repository = remotegit.Repository
 
 const MaximumInputBytes = remotegit.MaximumInputBytes
 const ChunkBytes = remotegit.ChunkBytes
+const MaximumBindings = remotegit.MaximumBindings
 
 type Service struct {
 	git    *remotegit.Service
