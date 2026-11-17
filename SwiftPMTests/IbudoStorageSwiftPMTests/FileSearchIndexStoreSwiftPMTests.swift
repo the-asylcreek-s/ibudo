@@ -252,7 +252,7 @@ struct FileSearchIndexStoreSwiftPMTests {
   }
 
   @Test
-  func sameRootPathDoesNotMixDistinctRootIdentities() throws {
+  func newRootGenerationSupersedesOnlyItsOwnStableRoot() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let store = FileSearchIndexStore(database: database)
     let base = try root(path: "/repo")
@@ -265,7 +265,7 @@ struct FileSearchIndexStoreSwiftPMTests {
     try seedIdentity(otherPane, relativePath: "OtherPane.swift", store: store)
     try seedIdentity(otherRootGeneration, relativePath: "OtherGeneration.swift", store: store)
 
-    #expect(try store.recordsForRoot(root: base, limit: 10).records.map(\.relativePath) == ["Base.swift"])
+    #expect(try store.recordsForRoot(root: base, limit: 10).records.isEmpty)
     #expect(try store.recordsForRoot(root: otherTab, limit: 10).records.map(\.relativePath) == ["OtherTab.swift"])
     #expect(try store.recordsForRoot(root: otherPane, limit: 10).records.map(\.relativePath) == ["OtherPane.swift"])
     #expect(try store.recordsForRoot(root: otherRootGeneration, limit: 10).records.map(\.relativePath) == ["OtherGeneration.swift"])
@@ -273,7 +273,7 @@ struct FileSearchIndexStoreSwiftPMTests {
     try store.markStale(root: otherPane, reason: "watch_event")
     try store.clearRoot(root: otherTab)
 
-    #expect(try store.recordsForRoot(root: base, limit: 10).status == .ready(.init(indexedCount: 1)))
+    #expect(try store.recordsForRoot(root: base, limit: 10).status == .idle)
     #expect(try store.recordsForRoot(root: otherPane, limit: 10).status == .stale(.init(indexedCount: 1)))
     #expect(try store.recordsForRoot(root: otherTab, limit: 10).records.isEmpty)
   }
@@ -689,6 +689,34 @@ struct FileSearchIndexStoreSwiftPMTests {
           "Other.swift"
         ])
     }
+  }
+
+  @Test
+  func repeatedRootGenerationsReuseDatabasePages() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let store = FileSearchIndexStore(database: database)
+    var pageCounts: [Int] = []
+    for generation in 1...12 {
+      let current = try root(path: "/repo", rootGeneration: FileTreeContextGeneration(generation))
+      let records = try (1...150).map { index in
+        try record(
+          rootPath: current.rootPath,
+          relativePath: "Sources/File\(index).swift",
+          generation: current.indexGeneration
+        )
+      }
+      try store.replaceRecords(root: current, generation: current.indexGeneration, records: records)
+      try store.upsertRootStatus(
+        root: current, status: .ready(.init(indexedCount: records.count)),
+        generation: current.indexGeneration, contentRevision: current.contentRevision
+      )
+      try database.queue.read { db throws -> Void in
+        #expect(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM search_records") == records.count)
+        #expect(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM file_tree_index") == 1)
+        pageCounts.append(try #require(try Int.fetchOne(db, sql: "PRAGMA page_count")))
+      }
+    }
+    #expect(Set(pageCounts.suffix(6)).count == 1)
   }
 
   @Test

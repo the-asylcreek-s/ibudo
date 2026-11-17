@@ -1,3 +1,4 @@
+import Foundation
 import GRDB
 import Testing
 
@@ -79,6 +80,86 @@ struct FileSearchIndexMigrationSwiftPMTests {
     #expect(
       try definitions(in: database, names: Array(indexDefinitions.keys))
         == indexDefinitions)
+  }
+
+  @Test
+  func snapshotCleanupRetainsLatestAttemptAndCompletedSnapshotAfterInterruption() async throws {
+    let directory = StorageTestFixture.temporaryDirectoryURL()
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let databaseURL = directory.appendingPathComponent("ibudo.sqlite")
+    let database = try AppDatabase.open(at: databaseURL)
+    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
+    try seedVersionFiveRows(database)
+    try await database.queue.write { db in
+      // One live root with obsolete generations, its latest completed snapshot,
+      // a queued attempt, and an index belonging to a closed tab.
+      for generation in 2...10 {
+        try db.execute(
+          sql: """
+            INSERT INTO file_tree_index
+            SELECT root_path, workspace_id, ?, source_pane_content_id, ?, index_generation,
+                   content_revision, ?, failure_reason, unavailable_reason, summary_present,
+                   indexed_count, skipped_count, limited_count, max_depth_visited,
+                   elapsed_milliseconds, limit_reasons, stale_reason, updated_at
+            FROM file_tree_index WHERE root_generation = 1
+            """,
+          arguments: [
+            generation == 10 ? "closed-tab" : "tab-1", generation,
+            generation == 9 ? "queued" : "ready",
+          ]
+        )
+      }
+      try db.execute(sql: """
+        WITH RECURSIVE files(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM files WHERE n < 150)
+        INSERT INTO search_records
+        SELECT 'record-' || n, root_path, workspace_id, workspace_tab_id, source_pane_content_id,
+               root_generation, index_generation, content_revision,
+               root_path || '/file-' || n, 'file-' || n, 'file-' || n, 'file',
+               NULL, NULL, 0, 0, 'file-' || n, 'file-' || n, updated_at
+        FROM file_tree_index CROSS JOIN files WHERE status = 'ready'
+        """)
+      try db.execute(sql: """
+        UPDATE search_records
+        SET root_generation = 11
+        WHERE root_generation = 8 AND id = 'record-1'
+        """)
+    }
+    let cutoff = Date()
+    let initialCleanup = FileSearchSnapshotCleanup(database: database, startedBefore: cutoff)
+    #expect(try initialCleanup.pruneBatch(in: .snapshots, after: 0, limit: 2) == 2)
+    #expect(try initialCleanup.pruneBatch(in: .records, after: 0, limit: 2) == 2)
+    try await database.queue.read { db throws -> Void in
+      #expect(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM file_tree_index") == 8)
+      #expect(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM search_records WHERE root_generation = 11") == 1)
+    }
+    try database.close()
+
+    let reopened = try AppDatabase.open(at: databaseURL)
+    let resumedCleanup = FileSearchSnapshotCleanup(database: reopened, startedBefore: cutoff)
+    await resumedCleanup.runOnce(databaseURL: databaseURL, databaseGeneration: "test-generation")
+    try await reopened.queue.read { db throws -> Void in
+      #expect(try Int.fetchAll(db, sql: "SELECT root_generation FROM file_tree_index ORDER BY 1") == [8, 9])
+      #expect(try Int.fetchAll(db, sql: "SELECT DISTINCT root_generation FROM search_records") == [8])
+      #expect(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM search_records") == 149)
+      #expect(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM session_workspace_tabs") == 1)
+    }
+    #expect(FileSearchSnapshotCleanup.isComplete(databaseURL: databaseURL, databaseGeneration: "test-generation"))
+  }
+
+  @Test
+  func savingSessionPrunesPreviouslySavedRemovedTabs() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    try seedVersionFiveRows(database)
+    let session = SessionStore(database: database)
+    var replacement = try session.currentSessionRows()
+    replacement.workspaceTabs.removeAll()
+    try session.replaceCurrentSession(replacement, updatedAt: Date())
+
+    let after = try rowCounts(in: database)
+    #expect(after["file_tree_index"] == 0)
+    #expect(after["search_records"] == 0)
+    #expect(after["session_workspaces"] == 1)
   }
 
   @Test

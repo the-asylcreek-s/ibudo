@@ -13,9 +13,27 @@ public struct SessionStore: Sendable {
     updatedAt: Date
   ) throws {
     let normalized = snapshot.withUpdatedAt(updatedAt)
+    let tabIDs = Set(normalized.workspaceTabs.map(\.id))
     try database.queue.inTransaction { db in
+      // Only compare previously saved tabs, since a new tab can index before its first save.
+      let removedTabs: [Row]
+      if try db.columns(in: "file_tree_index").contains(where: { $0.name == "workspace_tab_id" }) {
+        removedTabs = try Row.fetchAll(db, sql: "SELECT id, workspace_id FROM session_workspace_tabs")
+          .filter { !tabIDs.contains($0["id"]) }
+      } else {
+        removedTabs = []
+      }
       try Self.deleteSessionRows(in: db)
       try Self.insert(normalized, in: db)
+      for tab in removedTabs {
+        let arguments: StatementArguments = [tab["workspace_id"] as String, tab["id"] as String]
+        for table in ["search_records", "file_tree_index"] {
+          try db.execute(
+            sql: "DELETE FROM \(table) WHERE workspace_id = ? AND workspace_tab_id = ?",
+            arguments: arguments
+          )
+        }
+      }
       return .commit
     }
   }

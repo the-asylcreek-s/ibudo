@@ -14,13 +14,13 @@ public struct FileSearchIndexStore: Sendable {
       AND index_generation = ?
       AND content_revision = ?
     """
-  private static let rootScopeWhereSQL = """
+  private static let stableRootWhereSQL = """
     workspace_id = ?
       AND workspace_tab_id = ?
       AND root_path = ?
       AND source_pane_content_id = ?
-      AND root_generation = ?
     """
+  private static let rootScopeWhereSQL = "\(stableRootWhereSQL) AND root_generation = ?"
 
   private struct RecordSnapshot {
     var status: FileSearchIndexStatus
@@ -97,8 +97,9 @@ public struct FileSearchIndexStore: Sendable {
       switch status {
       case .ready, .limited:
         let supersededIdentitySQL = """
-          \(Self.rootScopeWhereSQL)
-            AND (index_generation < ? OR (index_generation = ? AND content_revision < ?))
+          \(Self.stableRootWhereSQL)
+            AND (root_generation <> ? OR index_generation < ?
+              OR (index_generation = ? AND content_revision < ?))
           """
         let arguments =
           Self.rootScopeArguments(root)

@@ -35,6 +35,7 @@ struct IbudoApp: App {
   @State var workspaceTabActionContextProjection: WorkspaceTabActionContextProjection?
 
   init() {
+    let launchStartedAt = Date()
     let diagnosticsRuntime = AppDiagnosticsBootstrap.runtime()
     let runtimeTraceRecorder = diagnosticsRuntime.traceRecorder
     ServerServiceTraceComposition.bind(to: runtimeTraceRecorder)
@@ -370,6 +371,19 @@ struct IbudoApp: App {
         saveAuthorizationBridge: sshCredentialSaveAuthorizationBridge,
         startupRepairTask: sshCredentialStartupRepairTask)
       Self.sshSecretInsertionProductionRuntime = initializedRuntime.commandRoutingRuntime
+      if !AppDiagnosticsBootstrap.isRunningUnderXCTest(
+        environment: ProcessInfo.processInfo.environment
+      ) {
+        let cleanup = FileSearchSnapshotCleanup(
+          database: storage.database, startedBefore: launchStartedAt)
+        let databaseURL = storage.databaseURL
+        let databaseGeneration = storage.databaseGeneration
+        appDelegate.onApplicationDidFinishLaunching = {
+          Task.detached(priority: .background) {
+            await cleanup.runOnce(databaseURL: databaseURL, databaseGeneration: databaseGeneration)
+          }
+        }
+      }
       appDelegate.onApplicationShouldTerminate = {
         let termination = initializedRuntime.applicationWillTerminate()
         return Task { @MainActor in

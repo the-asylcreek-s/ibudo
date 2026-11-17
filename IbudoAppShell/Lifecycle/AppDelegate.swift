@@ -15,6 +15,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
   public var onOpenFiles: (([URL]) -> Void)? {
     didSet { deliverPendingFiles() }
   }
+  public var onApplicationDidFinishLaunching: (() -> Void)?
   public var onApplicationShouldTerminate: (() -> Task<Bool, Never>)?
   public var onMainWindowMetadataChanged: ((NSWindow) -> Void)?
 
@@ -67,6 +68,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
       )
       activateApplication()
     }
+    onApplicationDidFinishLaunching?()
   }
 
   public func applicationWillTerminate(_ notification: Notification) {
