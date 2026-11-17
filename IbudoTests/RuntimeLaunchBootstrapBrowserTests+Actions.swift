@@ -793,7 +793,7 @@ extension RuntimeLaunchBootstrapBrowserTests {
     XCTAssertEqual(webView.forwardCount, 0)
   }
 
-  func testBrowserReloadRequiresLiveEmbeddedPage() throws {
+  func testBrowserReloadUsesLivePageOrRetriesAttemptedAddress() throws {
     let factory = TestBrowserWebViewFactory()
     let runtime = try Self.runtime(browserWebViewFactory: factory)
     let pane = try prepareBrowserPane(in: runtime)
@@ -810,12 +810,15 @@ extension RuntimeLaunchBootstrapBrowserTests {
     )
     XCTAssertEqual(webView.reloadCount, 1)
 
+    let loadCountBeforeRetry = webView.loadCount
     webView.liveNavigationState.currentURL = URL(string: "about:blank")
-    XCTAssertUnavailableDiagnostic(
+    XCTAssertEqual(
       runtime.actionDispatcher.dispatch(request, context: runtime.currentActionContext()),
-      "browser_reload_unavailable"
+      .succeeded(ActionDispatchReceipt(actionID: "browser.reload"))
     )
     XCTAssertEqual(webView.reloadCount, 1)
+    XCTAssertEqual(webView.loadCount, loadCountBeforeRetry + 1)
+    XCTAssertEqual(webView.liveNavigationState.currentURL, URL(string: "https://example.com"))
   }
 
   func testBrowserMetadataCapabilityChangesRefreshViewMenuAvailability() throws {
