@@ -319,6 +319,7 @@ final class TerminalSurfaceCoordinator {
         }
         controller?.onWakeup = nil
         controller?.shouldProcessWakeup = nil
+        bridge.cancelClipboardRequests()
         bridge.rawSurface = nil
         let hadSurface = surface != nil
         surface?.setFocus(false)

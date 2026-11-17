@@ -129,31 +129,35 @@ private enum TerminalCallbacks {
         }
 
         let text = String(cString: string)
-        // Ghostty retains this request until completion; transfer it to the main-thread prompt.
+        // Clipboard callbacks run synchronously from main-thread input or the app tick.
         nonisolated(unsafe) let requestState = opaquePtr
-        let generation = bridge.surfaceGeneration
-        // Prompt after Ghostty's callback unwinds, not inside it.
-        DispatchQueue.main.async {
-            guard bridge.surfaceGeneration == generation else { return }
-            var approved = false
-            #if canImport(AppKit) && !canImport(UIKit)
-                if request == GHOSTTY_CLIPBOARD_REQUEST_PASTE {
-                    let alert = NSAlert()
-                    alert.messageText = "Paste potentially unsafe text?"
-                    alert.informativeText = "This text may execute commands in the terminal.\n\n"
-                        + String(text.prefix(500)).debugDescription
-                    alert.addButton(withTitle: "Paste")
-                    alert.addButton(withTitle: "Cancel")
-                    alert.buttons.first?.keyEquivalent = ""
-                    approved = alert.runModal() == .alertFirstButtonReturn
+        nonisolated(unsafe) let requestSurface = surface
+        MainActor.assumeIsolated {
+            // Register before deferring the prompt so teardown can complete against the live surface.
+            let id = bridge.trackClipboardRequest { text, confirmed in
+                text.withCString { cString in
+                    ghostty_surface_complete_clipboard_request(requestSurface, cString, requestState, confirmed)
                 }
-            #endif
-            // The surface may have been rebuilt (possibly at the same address) during the prompt.
-            guard bridge.surfaceGeneration == generation, let currentSurface = bridge.rawSurface,
-                  currentSurface == surface else { return }
-            // Empty data cancels and releases the request without triggering another prompt.
-            (approved ? text : "").withCString { cString in
-                ghostty_surface_complete_clipboard_request(currentSurface, cString, requestState, true)
+            }
+
+            // Prompt after Ghostty's callback unwinds.
+            DispatchQueue.main.async {
+                guard bridge.hasClipboardRequest(id) else { return }
+                var approved = false
+                #if canImport(AppKit) && !canImport(UIKit)
+                    if request == GHOSTTY_CLIPBOARD_REQUEST_PASTE {
+                        let alert = NSAlert()
+                        alert.messageText = "Paste potentially unsafe text?"
+                        alert.informativeText = "This text may execute commands in the terminal.\n\n"
+                            + String(text.prefix(500)).debugDescription
+                        alert.addButton(withTitle: "Paste")
+                        alert.addButton(withTitle: "Cancel")
+                        alert.buttons.first?.keyEquivalent = ""
+                        approved = alert.runModal() == .alertFirstButtonReturn
+                    }
+                #endif
+                // Teardown may have consumed the request while the modal was open.
+                bridge.completeClipboardRequest(id, text: approved ? text : "", confirmed: approved)
             }
         }
     }
