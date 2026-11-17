@@ -121,6 +121,12 @@ private enum TerminalCallbacks {
             .takeUnretainedValue()
         guard let surface = bridge.rawSurface else { return }
 
+        if request == GHOSTTY_CLIPBOARD_REQUEST_OSC_52_READ {
+            // Empty data denies disclosure; confirmed=false would request confirmation again.
+            ghostty_surface_complete_clipboard_request(surface, "", opaquePtr, true)
+            return
+        }
+
         let text = String(cString: string)
         TerminalDebugLog.log(
             .input,
