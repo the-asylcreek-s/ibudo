@@ -134,11 +134,11 @@ run-debug-app: build-debug-app
     test -x "$app_executable"
     "$app_executable"
 
-copy-app: build remote-helper-verify-fresh
+copy-app: build-release-app remote-helper-verify-fresh
     #!/usr/bin/env sh
     set -eu
-    target_build_dir="$(xcodebuild -project "{{project}}" -scheme "{{scheme}}" -destination "{{destination}}" -derivedDataPath {{derived_data}} -showBuildSettings | sed -n 's/^[[:space:]]*TARGET_BUILD_DIR = //p' | head -n 1)"
-    full_product_name="$(xcodebuild -project "{{project}}" -scheme "{{scheme}}" -destination "{{destination}}" -derivedDataPath {{derived_data}} -showBuildSettings | sed -n 's/^[[:space:]]*FULL_PRODUCT_NAME = //p' | head -n 1)"
+    target_build_dir="$(xcodebuild -project "{{project}}" -scheme "{{scheme}}" -destination "{{destination}}" -derivedDataPath {{derived_data}} -configuration Release -showBuildSettings | sed -n 's/^[[:space:]]*TARGET_BUILD_DIR = //p' | head -n 1)"
+    full_product_name="$(xcodebuild -project "{{project}}" -scheme "{{scheme}}" -destination "{{destination}}" -derivedDataPath {{derived_data}} -configuration Release -showBuildSettings | sed -n 's/^[[:space:]]*FULL_PRODUCT_NAME = //p' | head -n 1)"
     if [ -z "$target_build_dir" ] || [ -z "$full_product_name" ]; then
       echo "Unable to resolve built app path" >&2
       exit 1
