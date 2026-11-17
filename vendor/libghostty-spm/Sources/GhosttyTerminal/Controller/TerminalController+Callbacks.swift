@@ -217,6 +217,18 @@ func terminalControllerConfirmReadClipboardCallback(
 
 @discardableResult
 func terminalDispatchAction(_ action: ghostty_action_s, to bridge: TerminalCallbackBridge) -> Bool {
+    if action.tag == GHOSTTY_ACTION_OPEN_URL {
+        // Copy the borrowed bytes before returning to Ghostty or dispatching to the main thread.
+        let payload = action.action.open_url
+        if let pointer = payload.url, payload.len > 0,
+           let text = String(bytes: UnsafeRawBufferPointer(start: pointer, count: Int(payload.len)), encoding: .utf8) {
+            terminalRunOnMain {
+                terminalOpenExternalURL(text)
+            }
+        }
+        // Invalid or declined URLs are handled too: never run Ghostty's fallback opener.
+        return true
+    }
     let handled = action.tag == GHOSTTY_ACTION_SHOW_CHILD_EXITED
         && bridge.hostPresentedChildExitCodes.contains(action.action.child_exited.exit_code)
     terminalRunOnMain {
