@@ -52,9 +52,31 @@ produce that diagnostic independently of server capacity. The traces do not
 retain the parse failure message, so it is not established as the explanation
 for every branch failure.
 
-No refs or remote configuration were changed. Resolve the intended ownership of
-that upstream ref before removing it or restoring its remote. No speculative
-branch-parser change is included.
+A disposable real-Git fixture now reproduces this condition by removing only
+`remote.upstream` configuration while retaining `refs/remotes/upstream/main`.
+Before the fix, refresh reports `git_branch_parse_failed` and loses the current
+branch and branch list. The parser now omits remote-tracking refs that match no
+configured remote. Local branches and configured remotes stay available, without
+inventing remote authority or deleting refs. Ambiguous configured remote
+identities and malformed records still fail validation. The real-Git regression
+confirms that branch/working-tree refresh succeeds and the orphaned ref remains.
+No production refs or remote configuration were changed.
+
+## Definite admission rejection versus uncertain dispatch
+
+`ServerGitService.command` previously queried a receipt after any failed start,
+including a definite `busy` response. Because the owner had rejected admission,
+there was no receipt. The subsequent missing-receipt error marked the operation
+uncertain and lost its workflow scope. This matches the start/status/cancel
+sequence in the production trace.
+
+A regression reproduces the error using a rejected mutation followed by another
+command in the same workflow. Before the fix it incorrectly marks the rejection
+uncertain and blocks the following command. The client now treats an explicit
+`busy` start rejection as undispatched. It does not query or cancel a nonexistent
+receipt, does not invalidate the workflow, and does not retry the rejected
+command. Lost transport replies still query their exact receipt and preserve
+mutation uncertainty when the outcome cannot be established.
 
 ## Deployment boundary
 
@@ -71,3 +93,23 @@ remains unverified, and IBD-34 must not be marked complete on this evidence alon
 - `./scripts/build-terminal-server.sh go vet ./...` passed.
 - `./scripts/build-terminal-server.sh` and its `--check` verification passed.
 - `git diff --check` passed. No Swift files changed.
+
+## Follow-up verification
+
+- First fix committed as `455e29ac` on `fix/ibd-34-git-stability`, based on
+  freshly fetched `origin/main` at `aaf00660`.
+- Capacity regressions passed again after switching branches, with the race
+  detector enabled.
+- The orphaned-ref regression failed with `git_branch_parse_failed` before the
+  parser fix, then passed against a real disposable repository.
+- The rejected-start regression failed with five assertions before the client
+  fix, then passed.
+- Focused verification passed 33 local/SSH server transport tests and 44 branch
+  parser/refresh tests. Lost-reply and uncertain-mutation tests still pass.
+- Repository-wide `swiftlint lint --no-cache --only-rule file_length` passed,
+  with 67 warnings and zero serious violations across 1,690 files.
+- Additional `swift test --filter 'GitBranchMutationServiceSwiftPMTests|GitRemoteSync'`
+  verification passed, covering branch mutations and remote-sync authority,
+  lifecycle, reconciliation, and actions.
+- `git merge-base --is-ancestor origin/main HEAD` confirms the first fix includes
+  the fetched main branch. Follow-up changes are separate from the first fix.

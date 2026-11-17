@@ -66,7 +66,7 @@ struct GitBranchParserSwiftPMTests {
   }
 
   @Test
-  func refusesAmbiguousOrUnresolvedConfiguredRemoteIdentity() {
+  func refusesAmbiguousConfiguredRemoteIdentity() {
     let output = Self.output([
       [
         "refs/remotes/team/origin/feature", Self.objectID("a"),
@@ -74,16 +74,28 @@ struct GitBranchParserSwiftPMTests {
       ]
     ])
 
-    for configuredRemoteNames in [["team", "team/origin"], ["origin"]] {
-      guard case .failure(let error) = GitBranchParser.parseBranches(
-        output,
-        repoRoot: "/repo",
-        configuredRemoteNames: configuredRemoteNames
-      ) else {
-        Issue.record("Expected configured remote identity to be rejected")
-        continue
-      }
-      #expect(error.diagnosticCode == "git_branch_parse_failed")
+    guard case .failure(let error) = GitBranchParser.parseBranches(
+      output,
+      repoRoot: "/repo",
+      configuredRemoteNames: ["team", "team/origin"]
+    ) else {
+      Issue.record("Expected configured remote identity to be rejected")
+      return
+    }
+    #expect(error.diagnosticCode == "git_branch_parse_failed")
+  }
+
+  @Test
+  func omitsRefsWithoutAConfiguredRemoteInsteadOfInventingAuthority() throws {
+    let output = Self.output([
+      ["refs/heads/main", Self.objectID("a"), "", "*", "", ""],
+      ["refs/remotes/upstream/main", Self.objectID("a"), "", " ", "", ""],
+      ["refs/remotes/team/origin/feature", Self.objectID("a"), "", " ", "", ""],
+    ])
+    for remotes in [["origin"], []] {
+      let entries = try GitBranchParser.parseBranches(
+        output, repoRoot: "/repo", configuredRemoteNames: remotes).get()
+      #expect(entries.map(\.fullRefName) == ["refs/heads/main"])
     }
   }
 

@@ -68,6 +68,11 @@ extension ServerGitService {
           payload: Start(owner: owner, id: reference.id, lease: lease, request: request),
           identity: identity, returning: Status<Result>.self
         ).value
+      } catch ServerServiceError.remote(let code, _) where code == "busy" {
+        // Admission failed before creating a receipt or dispatching Git. Do not
+        // turn capacity pressure into an uncertain mutation or lose its scope.
+        dispatched = false
+        throw GitRemoteTransportError.unavailable
       } catch {
         // The server may have accepted the command. Query its receipt; never submit again.
         status = try await execute(
