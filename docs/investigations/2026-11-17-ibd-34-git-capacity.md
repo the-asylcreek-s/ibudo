@@ -113,3 +113,35 @@ remains unverified, and IBD-34 must not be marked complete on this evidence alon
   lifecycle, reconciliation, and actions.
 - `git merge-base --is-ancestor origin/main HEAD` confirms the first fix includes
   the fetched main branch. Follow-up changes are separate from the first fix.
+
+## GraphQL read classification and retained failure details
+
+Further trace review found three SSH owner events at 2026-11-17 10:32:52,
+10:32:57, and 10:33:53 UTC labeled `git_failed`, with exit code zero and
+`did_start=false`. Their retained fields cannot distinguish a GitHub failure
+from a Git result code. The original causes remain unproven.
+
+A separate executable probe reproduced classification of `github.http` requests
+with `httpMethod=POST` and `semantics=read` as mutations. Ibudo uses this shape
+for read-only GraphQL queries. The owner now respects read semantics rather than
+using the HTTP verb alone to require a mutation lease or produce mutation
+Activity events. Requests marked as mutations retain their lease requirement.
+
+Owner result events now carry `git_method`, `git_code`, `github_failure`,
+`github_outcome`, and `http_status` into both Activity metadata and server traces.
+String values use explicit enum allowlists. Unknown nonempty strings become
+`other`; empty values are omitted. Raw errors, arguments, request bodies,
+credentials, paths, and helper output are not added to diagnostics. Existing
+`unconfirmed` handling remains intact for potentially dispatched mutations.
+
+The new regressions first failed because GraphQL reads required a lease and
+both sinks lacked result details. They now verify read admission without a
+lease, absence of mutation events for successful/failed reads, continued lease
+enforcement for mutations, retained Git/GitHub result details in both sinks,
+and redaction of unknown helper-supplied strings.
+
+Final verification for the combined branch passed the full terminal-server
+suite with the race detector, `go vet`, the server build/freshness check, 201
+focused Swift tests, repository-wide SwiftLint file-length validation, and
+`git diff --check`. A read-only independent review found no blocking findings.
+Production installation and live acceptance remain outside this change.

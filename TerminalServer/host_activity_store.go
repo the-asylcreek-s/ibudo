@@ -7,6 +7,7 @@ import (
 	"errors"
 	"reflect"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
@@ -208,11 +209,15 @@ func safeHostActivityMetadata(input map[string]any) map[string]any {
 	output := map[string]any{}
 	for key, value := range input {
 		switch key {
+		case "git_method", "git_code", "github_failure", "github_outcome":
+			if text, ok := value.(string); ok && text != "" {
+				output[key] = safeGitActivityValue(key, text)
+			}
 		case "operation_id", "resource_id", "generation", "result", "reason", "code", "operation", "transport", "outcome":
 			if text, ok := value.(string); ok && activityCode.MatchString(text) {
 				output[key] = text
 			}
-		case "exit_code", "signal", "bytes", "byte_count", "file_count", "count", "limit", "duration_ms":
+		case "exit_code", "signal", "bytes", "byte_count", "file_count", "count", "limit", "duration_ms", "http_status":
 			switch number := value.(type) {
 			case int:
 				output[key] = number
@@ -230,6 +235,36 @@ func safeHostActivityMetadata(input map[string]any) map[string]any {
 		}
 	}
 	return output
+}
+
+// Helper-supplied codes are diagnostic enums, never arbitrary error text.
+func safeGitActivityValue(key, value string) string {
+	switch key {
+	case "git_method":
+		switch value {
+		case "git.discover", "git.run", "git.read", "git.stat", "git.markerStat", "git.conflictRead", "git.replace", "git.conflictStage", "github.begin", "github.end", "github.inspect", "github.http", "github.avatar":
+			return value
+		}
+	case "git_code":
+		switch value {
+		case "invalid_repository", "invalid_request", "invalid_path", "missing_git", "not_repository", "too_large", "internal_error", "start_failed", "output_failed", "input_failed", "unavailable", "interrupted", "stale_context", "missing", "changed", "read_failed", "conflict_unavailable", "conflict_uncertain", "unsupported", "stale":
+			return value
+		}
+		if suffix, ok := strings.CutPrefix(value, "github_"); ok && suffix != "" && safeGitActivityValue("github_failure", suffix) == suffix {
+			return value
+		}
+	case "github_failure":
+		switch value {
+		case "invalidRequest", "environmentUnavailable", "credentialExecutableMissing", "authenticationRequired", "unsupportedNetworkConfiguration", "cancelled", "timeout", "responseTooLarge", "transport", "redirectRefused":
+			return value
+		}
+	case "github_outcome":
+		switch value {
+		case "notDispatched", "responseReceived", "uncertain":
+			return value
+		}
+	}
+	return "other"
 }
 
 func (a *hostActivity) metadata(event hostActivityEvent) map[string]any {

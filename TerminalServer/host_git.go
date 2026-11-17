@@ -297,7 +297,7 @@ func gitRequiresLease(r gitrepository.Request) bool {
 	case "git.discover", "git.read", "git.stat", "git.markerStat", "git.conflictRead", "github.begin", "github.end", "github.inspect", "github.avatar":
 		return false
 	case "github.http":
-		return r.HTTPMethod != "GET" && r.HTTPMethod != "HEAD"
+		return r.Semantics != "read" && r.HTTPMethod != "GET" && r.HTTPMethod != "HEAD"
 	case "git.run":
 		args := r.Arguments
 		if len(args) > 0 && args[0] == "--literal-pathspecs" {
