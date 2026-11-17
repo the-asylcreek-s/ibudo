@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -172,4 +173,136 @@ func forwardHostPeerFixture(listener *net.UnixListener, target, owner string) er
 	}
 	_, err = source.Write(reply[:])
 	return err
+}
+
+func TestExpectedGUICache(t *testing.T) {
+	bundle := filepath.Join(t.TempDir(), "Owner.app")
+	executable := makeHostPeerBundle(t, bundle)
+	var cache hostGUIValidationCache
+	validations := 0
+	validate := func(path string) (hostGUIIdentity, bool) {
+		validations++
+		return validateExpectedGUI(path)
+	}
+	expect := func(want bool, count int) {
+		t.Helper()
+		if _, ok := cache.expected(bundle, validate); ok != want {
+			t.Fatalf("validation success=%v want %v", ok, want)
+		}
+		if validations != count {
+			t.Fatalf("static validations=%d want %d", validations, count)
+		}
+	}
+	var callers sync.WaitGroup
+	for range 16 {
+		callers.Go(func() {
+			if _, ok := cache.expected(bundle, validate); !ok {
+				t.Error("concurrent cache lookup failed")
+			}
+		})
+	}
+	callers.Wait()
+	expect(true, 1)
+
+	// A timestamp-only change and an atomic replacement must both revalidate.
+	future := time.Now().Add(time.Hour)
+	if err := os.Chtimes(executable, future, future); err != nil {
+		t.Fatal(err)
+	}
+	expect(true, 2)
+	original, err := os.ReadFile(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := executable + ".new"
+	if err := os.WriteFile(replacement, original, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, executable); err != nil {
+		t.Fatal(err)
+	}
+	expect(true, 3)
+
+	plist := filepath.Join(bundle, "Contents", "Info.plist")
+	if err := os.Chtimes(plist, future, future); err != nil {
+		t.Fatal(err)
+	}
+	expect(true, 4)
+
+	// Strict validation rejects unexpected seal entries even without resource checks.
+	extra := filepath.Join(bundle, "Contents", "_CodeSignature", "Unexpected")
+	if err := os.WriteFile(extra, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	expect(false, 5)
+	if err := os.Remove(extra); err != nil {
+		t.Fatal(err)
+	}
+	expect(true, 6)
+
+	// Corrupt the Mach-O header, retry the failure, then restore valid signed code.
+	corrupt := append([]byte(nil), original...)
+	corrupt[0] ^= 0xff
+	if err := os.WriteFile(executable, corrupt, 0700); err != nil {
+		t.Fatal(err)
+	}
+	expect(false, 7)
+	expect(false, 8)
+	if err := os.WriteFile(executable, original, 0700); err != nil {
+		t.Fatal(err)
+	}
+	expect(true, 9)
+
+	if err := os.Remove(executable); err != nil {
+		t.Fatal(err)
+	}
+	expect(false, 9)
+}
+
+func TestExpectedGUICacheRejectsChangeDuringValidation(t *testing.T) {
+	bundle := filepath.Join(t.TempDir(), "Owner.app")
+	executable := makeHostPeerBundle(t, bundle)
+	var cache hostGUIValidationCache
+	validate := func(path string) (hostGUIIdentity, bool) {
+		identity, ok := validateExpectedGUI(path)
+		future := time.Now().Add(time.Hour)
+		if err := os.Chtimes(executable, future, future); err != nil {
+			t.Fatal(err)
+		}
+		return identity, ok
+	}
+	if _, ok := cache.expected(bundle, validate); ok {
+		t.Fatal("cached a bundle changed during validation")
+	}
+	if cache.valid {
+		t.Fatal("change during validation left a valid cache entry")
+	}
+	if _, ok := cache.expected(bundle, validateExpectedGUI); !ok {
+		t.Fatal("stable bundle did not recover")
+	}
+}
+
+func BenchmarkExpectedGUI(b *testing.B) {
+	bundle := os.Getenv("IBUDO_BENCH_GUI_BUNDLE")
+	if bundle == "" {
+		b.Skip("set IBUDO_BENCH_GUI_BUNDLE to a signed GUI bundle")
+	}
+	b.Run("strict-static", func(b *testing.B) {
+		for b.Loop() {
+			if _, ok := validateExpectedGUI(bundle); !ok {
+				b.Fatal("static validation failed")
+			}
+		}
+	})
+	b.Run("cached", func(b *testing.B) {
+		var cache hostGUIValidationCache
+		if _, ok := cache.expected(bundle, validateExpectedGUI); !ok {
+			b.Fatal("initial validation failed")
+		}
+		for b.Loop() {
+			if _, ok := cache.expected(bundle, validateExpectedGUI); !ok {
+				b.Fatal("cache lookup failed")
+			}
+		}
+	})
 }
