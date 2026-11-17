@@ -56,24 +56,27 @@ public struct BrowserExternalNavigationPolicy: @unchecked Sendable {
     url: URL?,
     opensNewWindow: Bool,
     isMainFrame: Bool,
+    isUserActivated: Bool = false,
     source: BrowserExternalOpenSource
   ) -> BrowserNavigationDecision {
-    if !isMainFrame && !opensNewWindow {
-      return .allow
-    }
-
     guard let url else {
       return .deny
-    }
-
-    if opensNewWindow {
-      return decideNewWindow(url: url, source: source)
     }
 
     let result = BrowserURLPolicy.resolve(
       url.absoluteString,
       isEmptyNewPane: url.absoluteString == "about:blank"
     )
+    if result.isExternalHandoff && !isUserActivated { return .deny }
+    if opensNewWindow {
+      guard isUserActivated else { return .deny }
+      return decideNewWindow(url: url, source: source)
+    }
+    if !isMainFrame {
+      return result.isExternalHandoff
+        ? decideExternalScheme(url: url, source: source) : .allow
+    }
+
     switch result {
     case .embeddedLoad:
       return .allow

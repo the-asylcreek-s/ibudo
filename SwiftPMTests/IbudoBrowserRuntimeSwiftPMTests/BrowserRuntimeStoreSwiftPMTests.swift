@@ -656,6 +656,14 @@ struct BrowserRuntimeStoreSwiftPMTests {
     let mailURL = try #require(URL(string: "mailto:person@example.com"))
     let source = BrowserExternalOpenSource.browserPane("browser-pane")
 
+    for isMainFrame in [true, false] {
+      for opensNewWindow in [true, false] {
+        #expect(policy.decideNavigation(
+          url: URL(string: "zoommtg://join?id=123"), opensNewWindow: opensNewWindow,
+          isMainFrame: isMainFrame, source: source) == .deny)
+      }
+    }
+    #expect(opened.requests.isEmpty)
     #expect(policy.decideScriptedPopup(url: newWindowURL) == .deny)
     #expect(
       policy.decideNavigation(
@@ -664,7 +672,8 @@ struct BrowserRuntimeStoreSwiftPMTests {
     )
     #expect(
       policy.decideNavigation(
-        url: mailURL, opensNewWindow: false, isMainFrame: true, source: source)
+        url: mailURL, opensNewWindow: false, isMainFrame: true,
+        isUserActivated: true, source: source)
         == .externalHandoffAccepted
     )
     #expect(
@@ -732,11 +741,12 @@ struct BrowserRuntimeStoreSwiftPMTests {
     #expect(
       policy.decideNavigation(
         url: mailURL, opensNewWindow: false, isMainFrame: false, source: source)
-        == .allow
+        == .deny
     )
     #expect(
       policy.decideNavigation(
-        url: mailURL, opensNewWindow: true, isMainFrame: false, source: source)
+        url: mailURL, opensNewWindow: true, isMainFrame: false,
+        isUserActivated: true, source: source)
         == .externalHandoffAccepted
     )
     #expect(opened.requests.map(\.disposition) == [.newWindow])
