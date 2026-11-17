@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 import XCTest
 
@@ -88,6 +89,7 @@ final class RemoteFilePreviewStreamingTests: XCTestCase {
     model.close()
     XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
     XCTAssertEqual(try Data(contentsOf: url), fixture.bytes)
+    XCTAssertGreaterThan(getxattr(url.path, "com.apple.quarantine", nil, 0, 0, 0), 0)
     XCTAssertGreaterThan(fixture.reads.count, 1)
     container.release()
     XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))

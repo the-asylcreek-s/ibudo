@@ -1,6 +1,8 @@
 import AppKit
+import CoreServices
 import Foundation
 import IbudoCore
+import OSLog
 
 @MainActor
 struct RemoteFilePreviewContentLoader {
@@ -85,6 +87,7 @@ struct RemoteFilePreviewContentLoader {
       try handle.close()
       try Task.checkCancellation()
       guard binding.isCurrent() else { throw SSHRemoteFilesError.staleContext }
+      try applyQuarantine(to: lease.url, source: location)
       if case .image(let kind) = resolution {
         let image = NSImage(contentsOf: lease.url)
         return (
@@ -126,6 +129,30 @@ struct RemoteFilePreviewContentLoader {
       size == nil || size == chunk.size
     else { throw SSHRemoteFilesError.readFailure(.fileChanged) }
     return chunk
+  }
+
+  // Never hand remote bytes to an opener without quarantine; the lease removes the file.
+  private func applyQuarantine(to file: URL, source: RemoteFileLocation) throws {
+    var origin = URLComponents()
+    origin.scheme = "ssh"
+    origin.host = source.launchIdentity.address
+    origin.path = source.path
+
+    var properties: [String: Any] = [
+      kLSQuarantineAgentNameKey as String: "Ibudo",
+      kLSQuarantineTypeKey as String: kLSQuarantineTypeOtherDownload,
+    ]
+    properties[kLSQuarantineOriginURLKey as String] = origin.url
+    var values = URLResourceValues()
+    values.quarantineProperties = properties
+    var url = file
+    do {
+      try url.setResourceValues(values)
+    } catch {
+      Logger(subsystem: "com.ibudo.app", category: "ssh-files")
+        .warning("Could not quarantine SSH preview (error \((error as NSError).code)).")
+      throw error
+    }
   }
 
   private func makeResource(pathExtension: String) throws -> FilePreviewResourceLease {
