@@ -104,33 +104,42 @@ public struct FileSearchSnapshotCleanup: Sendable {
         case .closedTab:
           return Self.closedTab
         case .backlog, .root:
+          let sameGeneration = """
+            newer.root_generation = old.root_generation
+              AND \(Self.identity("newer")) > \(Self.identity("old"))
+            """
+          let otherGeneration = """
+            newer.root_generation <> old.root_generation
+              AND (newer.updated_at, newer.root_generation) > (old.updated_at, old.root_generation)
+            """
           let order: String
           if case .root = scope {
             order = """
               (newer.root_generation, newer.index_generation, newer.content_revision) = (?, ?, ?)
-              AND (
-                (newer.root_generation = old.root_generation
-                  AND (newer.index_generation, newer.content_revision)
-                    > (old.index_generation, old.content_revision))
-                OR (newer.root_generation <> old.root_generation
-                  AND (newer.updated_at, newer.root_generation) > (old.updated_at, old.root_generation))
-              )
-              AND newer.status IN ('ready', 'limited', 'stale')
+              AND ((\(sameGeneration)) OR (\(otherGeneration)))
+              AND \(Self.completed("newer"))
               """
           } else {
+            // A lower identity with a late timestamp must not become the winner after its
+            // generation's head is pruned in an earlier batch.
             order = """
-              (newer.updated_at, newer.root_generation, newer.index_generation, newer.content_revision)
-                > (old.updated_at, old.root_generation, old.index_generation, old.content_revision)
-              AND (old.status NOT IN ('ready', 'limited', 'stale')
-                OR newer.status IN ('ready', 'limited', 'stale'))
+              ((\(sameGeneration) AND (NOT \(Self.completed("old")) OR \(Self.completed("newer"))))
+                OR (\(otherGeneration) AND \(Self.completed("newer"))
+                  AND NOT \(Self.hasHigherCompletedIdentity(than: "newer"))
+                  AND NOT EXISTS (
+                    SELECT 1 FROM file_tree_index peer
+                    WHERE \(Self.sameRoot("peer", "old"))
+                      AND peer.root_generation = old.root_generation
+                      AND \(Self.completed("peer"))
+                      AND (peer.updated_at, peer.root_generation) > (newer.updated_at, newer.root_generation)
+                  )))
               """
           }
           let superseded = """
             EXISTS (
               SELECT 1 FROM file_tree_index newer
-              WHERE (newer.workspace_id, newer.workspace_tab_id, newer.root_path, newer.source_pane_content_id)
-                  = (old.workspace_id, old.workspace_tab_id, old.root_path, old.source_pane_content_id)
-                AND \(order)
+              WHERE \(Self.sameRoot("newer", "old"))
+                AND (\(order))
             )
             """
           if case .backlog = scope { return "\(Self.closedTab) OR \(superseded)" }
@@ -144,9 +153,39 @@ public struct FileSearchSnapshotCleanup: Sendable {
                  f.root_generation, f.index_generation, f.content_revision)
               = (old.workspace_id, old.workspace_tab_id, old.root_path, old.source_pane_content_id,
                  old.root_generation, old.index_generation, old.content_revision)
+            AND f.stale_reason IS NOT '\(FileSearchIndexStore.pendingRecordReplacement)'
         )
         """
       }
+    }
+
+    static func hasHigherCompletedIdentity(than candidate: String) -> String {
+      """
+      EXISTS (
+        SELECT 1 FROM file_tree_index higher
+        WHERE \(sameRoot("higher", candidate))
+          AND higher.root_generation = \(candidate).root_generation
+          AND \(identity("higher")) > \(identity(candidate))
+          AND \(completed("higher"))
+      )
+      """
+    }
+
+    private static func sameRoot(_ lhs: String, _ rhs: String) -> String {
+      let columns = ["workspace_id", "workspace_tab_id", "root_path", "source_pane_content_id"]
+      return "\(tuple(lhs, columns)) = \(tuple(rhs, columns))"
+    }
+
+    private static func identity(_ alias: String) -> String {
+      tuple(alias, FileSearchIndexStore.snapshotIdentityOrder)
+    }
+
+    private static func tuple(_ alias: String, _ columns: [String]) -> String {
+      "(" + columns.map { "\(alias).\($0)" }.joined(separator: ", ") + ")"
+    }
+
+    private static func completed(_ alias: String) -> String {
+      "\(alias).status IN ('ready', 'limited', 'stale')"
     }
 
     private static let closedTab = """
