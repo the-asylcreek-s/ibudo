@@ -32,6 +32,6 @@ cp -L "$SOURCE/vt/lib/"*.dylib "$SERVER/Contents/Frameworks/"
 IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:--}"
 [[ -n "$IDENTITY" ]] || IDENTITY=-
 for library in "$SERVER/Contents/Frameworks/"*.dylib; do
-  /usr/bin/codesign --force --sign "$IDENTITY" "$library"
+  /usr/bin/codesign --force --options runtime --sign "$IDENTITY" "$library"
 done
-/usr/bin/codesign --force --sign "$IDENTITY" "$SERVER"
+/usr/bin/codesign --force --options runtime --sign "$IDENTITY" "$SERVER"
