@@ -15,7 +15,7 @@ import (
 const hostActivityPendingLimit = 256
 
 // Only owners call this API. Transport deliberately exposes no append method.
-// Summary is derived from category/status, never raw command or helper text.
+// Summaries use operation labels and bounded display context, never commands or output.
 type hostActivityEvent struct {
 	ID             string
 	OperationID    string
@@ -27,6 +27,7 @@ type hostActivityEvent struct {
 	OccurredAt     time.Time
 	DurationMS     *int64
 	Metadata       map[string]any
+	Context        hostActivityContext
 }
 
 type hostActivityHealth struct {
@@ -198,17 +199,24 @@ func sanitizeHostActivityEvent(event hostActivityEvent) (hostActivityEvent, erro
 	if event.OccurredAt.IsZero() {
 		event.OccurredAt = time.Now()
 	}
+	event.Context = safeHostActivityContext(event.Context)
 	event.Metadata = safeHostActivityMetadata(event.Metadata)
 	event.Metadata["operation_id"] = event.OperationID
 	return event, nil
 }
 
-// Strings are codes or opaque causal IDs. Arbitrary text, paths, errors, command
-// output, snippet bodies and environment never enter this producer API.
+// Diagnostic strings are codes or opaque causal IDs. Only the explicit display
+// keys accept bounded names; commands, output, bodies and environment are dropped.
 func safeHostActivityMetadata(input map[string]any) map[string]any {
 	output := map[string]any{}
 	for key, value := range input {
 		switch key {
+		case "display_name", "source_name", "destination_name":
+			if text, ok := value.(string); ok {
+				if text = activityDisplayText(text); text != "" {
+					output[key] = text
+				}
+			}
 		case "git_method", "git_code", "github_failure", "github_outcome":
 			if text, ok := value.(string); ok && text != "" {
 				output[key] = safeGitActivityValue(key, text)
@@ -277,24 +285,35 @@ func (a *hostActivity) metadata(event hostActivityEvent) map[string]any {
 	return metadata
 }
 
-func activitySummary(category, status string) string {
-	label := map[string]string{"terminal": "Terminal", "git": "Git", "ssh": "SSH", "remote_helper": "Remote helper", "file_tree": "Files", "system": "Server"}[category]
-	return label + " operation " + status + "."
-}
-
 func (a *hostActivity) persist(ctx context.Context, db *sql.DB, event hostActivityEvent) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if event.EventType == "terminal.lost" && event.Context.CWD == nil {
+		// Recover display context at persistence time: startup loss can be queued
+		// before the database is rebound. Never borrow another producer's row.
+		var previous hostActivityContext
+		lookupErr := tx.QueryRowContext(ctx, `SELECT cwd,host_alias,pane_title FROM activity_events WHERE category='terminal' AND event_type IN ('terminal.created','terminal.exited','terminal.lost') AND CASE WHEN json_valid(metadata) THEN json_extract(metadata,'$.resource_id') END=? AND CASE WHEN json_valid(metadata) THEN json_extract(metadata,'$.producer_kind') END='server' AND CASE WHEN json_valid(metadata) THEN json_extract(metadata,'$.owning_server') END=? ORDER BY occurred_at DESC,id DESC LIMIT 1`, event.Metadata["resource_id"], a.identity.ServerID).Scan(&previous.CWD, &previous.HostAlias, &previous.PaneTitle)
+		if lookupErr != nil && !errors.Is(lookupErr, sql.ErrNoRows) {
+			return lookupErr
+		}
+		if lookupErr == nil {
+			previous = safeHostActivityContext(previous)
+			event.Context.CWD, event.Context.HostAlias = previous.CWD, previous.HostAlias
+			if previous.PaneTitle != nil {
+				event.Context.PaneTitle = previous.PaneTitle
+			}
+		}
+	}
 	existing, err := scanHostActivity(tx.QueryRowContext(ctx, "SELECT "+hostActivityColumns+" FROM activity_events WHERE id=?", event.ID))
 	metadata := a.metadata(event)
 	raw, marshalErr := json.Marshal(metadata)
 	if marshalErr != nil {
 		return marshalErr
 	}
-	summary := activitySummary(event.Category, event.Status)
+	summary := hostActivitySummary(event)
 	if err == nil {
 		m := existing.Metadata
 		if m["producer_kind"] != "server" || m["owning_server"] != a.identity.ServerID || m["epoch"] != a.identity.Epoch || m["producer_instance"] != a.identity.Epoch || m["operation_id"] != event.OperationID || existing.Category != event.Category {
@@ -310,14 +329,14 @@ func (a *hostActivity) persist(ctx context.Context, db *sql.DB, event hostActivi
 			if existing.DiagnosticCode != nil {
 				code = *existing.DiagnosticCode
 			}
-			if existing.EventType == event.EventType && existing.Severity == event.Severity && existing.Status == event.Status && code == event.DiagnosticCode && string(encoded) == string(raw) && reflect.DeepEqual(existing.DurationMS, event.DurationMS) {
+			if existing.EventType == event.EventType && existing.Severity == event.Severity && existing.Status == event.Status && code == event.DiagnosticCode && string(encoded) == string(raw) && reflect.DeepEqual(existing.DurationMS, event.DurationMS) && reflect.DeepEqual(existing.Context, event.Context) {
 				return nil
 			}
 			return errActivityConflict
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE activity_events SET event_type=?,severity=?,status=?,summary=?,diagnostic_code=?,duration_ms=?,metadata=? WHERE id=?`, event.EventType, event.Severity, event.Status, summary, activityNullable(event.DiagnosticCode), event.DurationMS, string(raw), event.ID)
+		_, err = tx.ExecContext(ctx, `UPDATE activity_events SET event_type=?,severity=?,status=?,summary=?,diagnostic_code=?,duration_ms=?,metadata=?,pane_id=?,pane_index_at_creation=?,pane_kind=?,pane_title=?,cwd=?,repo_path=?,host_alias=?,remote_context=?,scope_type=?,scope_id=? WHERE id=?`, event.EventType, event.Severity, event.Status, summary, activityNullable(event.DiagnosticCode), event.DurationMS, string(raw), event.Context.PaneID, event.Context.PaneIndexAtCreation, event.Context.PaneKind, event.Context.PaneTitle, event.Context.CWD, event.Context.RepoPath, event.Context.HostAlias, event.Context.RemoteContext, event.Context.ScopeType, event.Context.ScopeID, event.ID)
 	} else if errors.Is(err, sql.ErrNoRows) {
-		_, err = tx.ExecContext(ctx, `INSERT INTO activity_events(id,occurred_at,category,event_type,severity,status,summary,diagnostic_code,duration_ms,attention_state,metadata) VALUES(?,?,?,?,?,?,?,?,?,'none',?)`, event.ID, activityTimestamp(event.OccurredAt), event.Category, event.EventType, event.Severity, event.Status, summary, activityNullable(event.DiagnosticCode), event.DurationMS, string(raw))
+		_, err = tx.ExecContext(ctx, `INSERT INTO activity_events(id,occurred_at,category,event_type,severity,status,summary,diagnostic_code,duration_ms,attention_state,metadata,pane_id,pane_index_at_creation,pane_kind,pane_title,cwd,repo_path,host_alias,remote_context,scope_type,scope_id) VALUES(?,?,?,?,?,?,?,?,?,'none',?,?,?,?,?,?,?,?,?,?,?)`, event.ID, activityTimestamp(event.OccurredAt), event.Category, event.EventType, event.Severity, event.Status, summary, activityNullable(event.DiagnosticCode), event.DurationMS, string(raw), event.Context.PaneID, event.Context.PaneIndexAtCreation, event.Context.PaneKind, event.Context.PaneTitle, event.Context.CWD, event.Context.RepoPath, event.Context.HostAlias, event.Context.RemoteContext, event.Context.ScopeType, event.Context.ScopeID)
 		if err == nil {
 			err = pruneHostActivity(ctx, tx, time.Now())
 		}
@@ -382,7 +401,7 @@ func (a *hostActivity) reconcile(ctx context.Context, db *sql.DB) error {
 		if err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE activity_events SET status='blocked',severity='warning',summary='Server operation interrupted; outcome unknown.',diagnostic_code='owner_interrupted',metadata=? WHERE id=? AND status='started'`, string(raw), record.ID); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE activity_events SET status='blocked',severity='warning',summary=?,diagnostic_code='owner_interrupted',metadata=? WHERE id=? AND status='started'`, hostActivitySummary(hostActivityEvent{Category: record.Category, EventType: record.EventType, Status: "blocked", DiagnosticCode: "owner_interrupted", Context: safeHostActivityContext(record.Context), Metadata: metadata}), string(raw), record.ID); err != nil {
 			return err
 		}
 	}

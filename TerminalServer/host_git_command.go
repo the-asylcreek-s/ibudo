@@ -99,10 +99,15 @@ func (g *hostGit) startLocked(r hostGitRequest) (any, string) {
 		if operationID == "" {
 			operationID = r.ID
 		}
-		event := ownerEvent(ownerEventID("git", g.activityScope, r.Owner, r.ID), operationID, "git", "git.operation", "started", map[string]any{"operation": "mutation", "transport": "local"})
+		event := ownerEvent(ownerEventID("git", g.activityScope, r.Owner, r.ID), operationID, "git", "git.operation", "started", map[string]any{"operation": gitActivityOperation(request), "transport": "local"})
 		if g.activityScope != "" {
 			event.Metadata["transport"] = "ssh"
 		}
+		event.Context = g.activityContext
+		event.Context.RepoPath = activityText(request.Root)
+		event.Context.ScopeType = activityText("repo")
+		event.Context.ScopeID = activityText(request.Root)
+		event.Context.CWD = activityText(request.CWD)
 		job.activity, job.started = &event, time.Now()
 		g.recordOwnerEvent(event)
 	}
@@ -218,7 +223,7 @@ func (g *hostGit) complete(job *hostGitJob, result gitrepository.Result, dataLim
 		}
 		duration := time.Since(job.started).Milliseconds()
 		event.DurationMS = &duration
-		event.Metadata = map[string]any{"operation": "mutation", "transport": job.activity.Metadata["transport"], "exit_code": result.ExitCode, "did_start": job.didStart, "dispatched": job.dispatched, "cancelled": result.Cancelled, "timed_out": result.TimedOut, "uncertain": uncertain}
+		event.Metadata = map[string]any{"operation": job.activity.Metadata["operation"], "transport": job.activity.Metadata["transport"], "exit_code": result.ExitCode, "did_start": job.didStart, "dispatched": job.dispatched, "cancelled": result.Cancelled, "timed_out": result.TimedOut, "uncertain": uncertain}
 		event.Metadata["git_method"] = job.request.Method
 		event.Metadata["git_code"] = result.Code
 		event.Metadata["github_failure"] = result.Failure

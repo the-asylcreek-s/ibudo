@@ -879,7 +879,7 @@ final class GitHubWorkflowCoordinator {
     }
     activeMutationCount += 1
     defer { finishActiveMutation() }
-    let operationID = beginActivity(actionID: actionID)
+    let operationID = beginActivity(actionID: actionID, targetID: targetID)
     guard let target = targets[targetID],
       let authority = suppliedAuthority ?? validatedAuthority(for: actionID, target: target)
     else {
@@ -965,8 +965,13 @@ final class GitHubWorkflowCoordinator {
     return pending
   }
 
-  func beginActivity(actionID: ActionID) -> String {
-    activityRecorder.begin(actionID: actionID)
+  func beginActivity(actionID: ActionID, targetID: String? = nil) -> String {
+    let target = targetID.flatMap { targets[$0] }
+    return activityRecorder.begin(actionID: actionID,
+      context: ActivityEventContext(workspaceTabID: target?.workspaceTabID,
+        repoPath: target.flatMap { $0.localRepositoryID.endpoint == .local ? $0.localRepositoryID.root : nil },
+        scopeType: .repo),
+      displayName: target?.pullRequest.map { "Pull request #\($0.id.number)" })
   }
 
   func finishActivity(

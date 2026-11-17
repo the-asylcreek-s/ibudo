@@ -279,6 +279,7 @@ enum FilesRuntimeComposition {
           workspaceID: WorkspaceID(result.diagnostics.workspaceID),
           workspaceTabID: workspaceTabID,
           paneID: PaneContentID(result.diagnostics.sourcePaneContentID),
+          cwd: LocalFileTreeDiagnostics.displayPath(result.diagnostics.directoryPath),
           scopeType: .panel,
           scopeID: PanelModeID.files.rawValue
         ),

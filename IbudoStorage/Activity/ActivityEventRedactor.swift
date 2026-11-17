@@ -62,11 +62,24 @@ public struct ActivityEventRedactor: Sendable {
       recovery: draft.recovery,
       durationMS: draft.durationMS,
       attentionState: draft.attentionState,
-      context: draft.context,
+      context: ActivityEventContext(
+        workspaceID: draft.context.workspaceID, workspaceTabID: draft.context.workspaceTabID,
+        paneID: draft.context.paneID, paneIndexAtCreation: draft.context.paneIndexAtCreation,
+        paneKind: draft.context.paneKind,
+        paneTitle: draft.context.paneTitle.map(sanitizeContext),
+        cwd: draft.context.cwd.map(sanitizeContext),
+        repoPath: draft.context.repoPath.map(sanitizeContext),
+        hostAlias: draft.context.hostAlias.map(sanitizeContext),
+        remoteContext: draft.context.remoteContext.map(sanitizeContext),
+        scopeType: draft.context.scopeType, scopeID: draft.context.scopeID),
       metadata: metadata,
       traceID: draft.traceID,
       spanID: draft.spanID
     )
+  }
+
+  private func sanitizeContext(_ value: String) -> String {
+    sensitiveDataRedaction.sanitizeActivityContext(value)
   }
 
   private func sanitizeMetadataValue(_ value: ActivityMetadataValue, for key: String)
@@ -77,6 +90,9 @@ public struct ActivityEventRedactor: Sendable {
     }
 
     guard case .string(let string) = value else { return value }
+    if ["display_name", "source_name", "destination_name"].contains(key) {
+      return .string(sanitizeContext(string))
+    }
 
     return .string(sanitizeMetadataValueForString(string, limit: limits.metadataStringCharacters))
   }

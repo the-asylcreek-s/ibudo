@@ -794,7 +794,8 @@ final class FileSearchRuntimeStore {
         context: ActivityEventContext(
           workspaceID: context?.workspace?.id ?? root.workspaceID,
           workspaceTabID: context?.workspaceTab?.id ?? root.workspaceTabID,
-          paneID: context?.lastTerminalLikePane?.id,
+          paneID: context?.lastTerminalLikePane?.id ?? root.sourcePaneContentID,
+          cwd: FileSearchDiagnostics.displayPath(root.rootPath),
           scopeType: .panel,
           scopeID: PanelModeID.files.rawValue
         ),

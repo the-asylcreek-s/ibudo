@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -81,6 +82,43 @@ func (h *hostServices) executeSSHImport(ctx context.Context, method string, payl
 		return nil, "storage_bootstrap_required"
 	}
 	var result sshImportCommitResult
+	defer func() {
+		status := "succeeded"
+		if err != nil {
+			status = "failed"
+		}
+		names := make([]string, 0, 3)
+		for _, profile := range selected[:min(3, len(selected))] {
+			names = append(names, boundedActivityDisplayText(profile.DisplayName, 20))
+		}
+		label := strings.Join(names, ", ")
+		if len(selected) > 3 {
+			label += fmt.Sprintf(", +%d more", len(selected)-3)
+		}
+		if len(selected) == 1 {
+			label += " (1 SSH profile)"
+		} else {
+			label += fmt.Sprintf(" (%d SSH profiles)", len(selected))
+		}
+		event := ownerEvent(ownerEventID("ssh_import", operationID), operationID, "ssh", "ssh.profile.import", status, map[string]any{"operation": "import", "count": len(result.Profiles), "display_name": label})
+		source := ""
+		if selected[0].Provenance != nil {
+			source = selected[0].Provenance.SourceID
+		}
+		for _, profile := range selected {
+			if profile.Provenance == nil || profile.Provenance.SourceID != source {
+				source = ""
+				break
+			}
+		}
+		if source != "" {
+			event.Metadata["source_name"] = source
+		}
+		if err != nil {
+			event.DiagnosticCode = "import_failed"
+		}
+		h.recordOwnerEvent(event)
+	}()
 	err = h.storage.withDatabase(ctx, func(db *sql.DB) error {
 		var err error
 		result.Profiles, err = commitSSHImport(ctx, db, selected)

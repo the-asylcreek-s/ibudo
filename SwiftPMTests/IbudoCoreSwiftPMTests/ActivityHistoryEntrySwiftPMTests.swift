@@ -16,7 +16,8 @@ struct ActivityHistoryEntrySwiftPMTests {
     #expect(event.diagnosticCode == "git_execution_unavailable")
     #expect(!event.summary.contains("privateToken"))
     #expect(!event.message!.contains("privateBearer"))
-    #expect(!String(reflecting: event).contains("RAW_"))
+    #expect(!String(reflecting: event).contains("RAW_PAYLOAD"))
+    #expect(event.context.summary == "RAW_HOST · RAW_PATH")
     #expect(event.id == "stable")
   }
 

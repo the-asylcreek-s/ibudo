@@ -209,6 +209,7 @@ func (s *server) startSSHHelpers(ctx context.Context, c *sshConnection, director
 	if s.host != nil {
 		c.git.recordOwnerEvent = s.host.recordOwnerEvent
 	}
+	c.git.activityContext = sshActivityContext(c)
 	c.git.activityScope = c.snapshot.Resource.ConnectionID + "/" + c.snapshot.Resource.Generation + "/" + sessionID
 	c.gitSessionID = sessionID
 	s.mu.Unlock()

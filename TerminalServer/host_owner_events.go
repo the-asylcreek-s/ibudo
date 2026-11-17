@@ -41,7 +41,7 @@ func ownerEvent(id, operationID, category, kind, status string, metadata map[str
 	return hostActivityEvent{ID: id, OperationID: operationID, Category: category, EventType: kind, Severity: severity, Status: status, Metadata: metadata}
 }
 
-func (s *server) recordTerminalOwnerEvent(id, kind string, code *int, intentional bool) {
+func (s *server) recordTerminalOwnerEvent(id, kind string, code *int, intentional bool, contexts ...hostActivityContext) {
 	if s.host == nil {
 		return
 	}
@@ -61,7 +61,18 @@ func (s *server) recordTerminalOwnerEvent(id, kind string, code *int, intentiona
 		metadata["reason"] = "intentional_close"
 	}
 	eventID := ownerEventID("terminal", s.id, id, kind)
+	if kind == "failed" {
+		eventID = ownerEventID("terminal", s.id, id, kind, time.Now().UTC().Format(time.RFC3339Nano))
+	}
 	event := ownerEvent(eventID, "", "terminal", "terminal."+kind, status, metadata)
+	event.Context = hostActivityContext{PaneKind: activityText("terminal"), PaneTitle: activityText("Terminal"), ScopeType: activityText("pane"), ScopeID: activityText(metadata["resource_id"].(string))}
+	if len(contexts) > 0 {
+		event.Context.CWD = contexts[0].CWD
+		event.Context.HostAlias = contexts[0].HostAlias
+	}
+	if kind == "failed" {
+		event.Status, event.Severity, event.DiagnosticCode = "failed", "warning", "launch_failed"
+	}
 	if kind == "lost" {
 		event.DiagnosticCode = "server_restarted"
 	}
@@ -100,6 +111,7 @@ func (s *server) recordSSHConnectionOwnerEvent(c *sshConnection) {
 		key = "connect"
 	}
 	event := ownerEvent(ownerEventID("ssh", r.ConnectionID, r.Generation, key), r.OperationID, "ssh", kind, status, map[string]any{"resource_id": r.ConnectionID, "generation": r.Generation, "outcome": string(state)})
+	event.Context = sshActivityContext(c)
 	if state == sshDisconnected && !c.activityConnected {
 		event.Status, event.Severity, event.DiagnosticCode = "blocked", "warning", "connection_not_established"
 		if previous == sshAccepted || previous == sshDisconnecting {
@@ -130,6 +142,7 @@ func (s *server) recordSSHHelperOwnerEvent(c *sshConnection, snapshot sshHelperS
 		status = "failed"
 	}
 	event := ownerEvent(ownerEventID("helper", c.snapshot.Resource.ConnectionID, snapshot.Generation, snapshot.State), c.snapshot.Resource.OperationID, "remote_helper", "ssh.helper."+snapshot.State, status, map[string]any{"resource_id": c.snapshot.Resource.ConnectionID, "generation": snapshot.Generation})
+	event.Context = sshActivityContext(c)
 	if status == "failed" {
 		event.DiagnosticCode = "helper_unavailable"
 	}
@@ -149,7 +162,12 @@ func (j *sshUploadJob) recordOwnerOutcomeLocked() {
 	}
 	j.activityFinal = true
 	event := *j.activity
-	event.Metadata = map[string]any{"operation": "transfer", "transport": "ssh", "bytes": j.status.Received, "outcome": j.status.State}
+	event.Metadata = map[string]any{"operation": j.activity.Metadata["operation"], "transport": "ssh", "bytes": j.status.Received, "outcome": j.status.State}
+	for _, key := range []string{"display_name", "source_name", "destination_name"} {
+		if value, ok := j.activity.Metadata[key]; ok {
+			event.Metadata[key] = value
+		}
+	}
 	event.Status = "succeeded"
 	if j.status.State != "completed" {
 		event.Status, event.Severity, event.DiagnosticCode = "failed", "warning", "transfer_failed"
@@ -166,4 +184,8 @@ func (j *sshUploadJob) recordOwnerOutcomeLocked() {
 	duration := time.Since(j.activityStarted).Milliseconds()
 	event.DurationMS = &duration
 	j.recordOwnerEvent(event)
+}
+
+func sshActivityContext(c *sshConnection) hostActivityContext {
+	return hostActivityContext{HostAlias: activityText(c.profile.DisplayName), ScopeType: activityText("host"), ScopeID: activityText(c.snapshot.Resource.ConnectionID)}
 }

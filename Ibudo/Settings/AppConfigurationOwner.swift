@@ -150,6 +150,7 @@ final class AppConfigurationOwner {
         category: .config,
         eventType: "settings.configuration", severity: .error, status: .failed,
         summary: "Settings operation needs attention", diagnosticCode: code,
-        recovery: .needsUserAction))
+        recovery: .needsUserAction,
+        metadata: ["display_name": .string(current.paths.configURL.deletingLastPathComponent().path)]))
   }
 }

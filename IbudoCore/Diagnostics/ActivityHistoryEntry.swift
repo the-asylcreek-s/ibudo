@@ -1,6 +1,6 @@
 import Foundation
 
-/// Human-facing persisted activity, excluding context identities and raw metadata.
+/// Human-facing activity with bounded target labels, excluding raw metadata and payloads.
 public struct ActivityHistoryEntry: Identifiable, Equatable, Sendable {
   public let id: String
   public let occurredAt: Date
@@ -17,6 +17,7 @@ public struct ActivityHistoryEntry: Identifiable, Equatable, Sendable {
   public let eventType: String
   public let action: String?
   public let producerLabel: String
+  public let context: ActivityHistoryContext
 
   public init(record: ActivityEventRecord) {
     let draft = record.draft
@@ -24,6 +25,7 @@ public struct ActivityHistoryEntry: Identifiable, Equatable, Sendable {
     func text(_ value: String, limit: Int) -> String {
       redaction.sanitizeNotificationText(value, maxLength: limit)
     }
+    context = ActivityHistoryContext(draft: draft)
     id = draft.id
     occurredAt = draft.occurredAt
     category = draft.category

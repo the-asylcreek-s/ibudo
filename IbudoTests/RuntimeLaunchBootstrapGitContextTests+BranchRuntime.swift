@@ -771,6 +771,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       }
     )
     XCTAssertEqual(activity.draft.status, .succeeded)
+    XCTAssertEqual(activity.draft.metadata["display_name"], .string("private-topic"))
     XCTAssertNil(activity.draft.diagnosticCode)
     let operationTrace = try XCTUnwrap(
       traceLines.lines.last { $0.contains("\"name\":\"git.branch.operation\"") }

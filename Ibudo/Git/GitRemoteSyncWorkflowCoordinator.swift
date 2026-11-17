@@ -164,7 +164,13 @@ final class GitRemoteSyncWorkflowCoordinator {
         diagnosticCode: "git_remote_unresolved")
     }
 
-    let startedAt = activityRecorder?.begin(operationID: operationID, action: request.action)
+    let startedAt = activityRecorder?.begin(
+      operationID: operationID, action: request.action,
+      context: ActivityEventContext(
+        workspaceID: request.workspaceID, workspaceTabID: request.workspaceTabID,
+        paneID: request.sourcePaneContentID,
+        repoPath: repositoryID.endpoint == .local ? repositoryID.root : nil,
+        scopeType: .repo))
     let pending = GitRemoteSyncPendingOperation(operationID: operationID, action: request.action)
     let previous = projections[repositoryID]
     let projection = GitRemoteSyncProjection(

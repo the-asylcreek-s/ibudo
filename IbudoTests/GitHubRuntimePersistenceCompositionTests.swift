@@ -37,7 +37,9 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
     let recorder = GitHubWorkflowActivityRecorder(
       store: store, traceRecorder: RuntimeTraceRecorder(lineSink: traces.enqueue))
     let actionID: ActionID = "github.create_pull_request"
-    let operationID = recorder.begin(actionID: actionID)
+    let operationID = recorder.begin(actionID: actionID,
+      context: ActivityEventContext(workspaceTabID: WorkspaceTabID("original-tab"), repoPath: "/repo"),
+      displayName: "Pull request #7")
 
     recorder.finish(
       operationID: operationID, actionID: actionID, outcome: mapped.outcome,
@@ -47,6 +49,10 @@ final class GitHubRuntimePersistenceCompositionTests: XCTestCase {
       store.recent(limit: 1, filter: ActivityEventFilter(category: .github)).first)
     XCTAssertEqual(mapped.outcome, .unresolved)
     XCTAssertEqual(activity.draft.status, .blocked)
+    XCTAssertEqual(activity.draft.summary, "Create pull request: requires reconciliation.")
+    XCTAssertEqual(activity.draft.context.repoPath, "/repo")
+    XCTAssertEqual(activity.draft.context.workspaceTabID, WorkspaceTabID("original-tab"))
+    XCTAssertEqual(activity.draft.metadata["display_name"], .string("Pull request #7"))
     XCTAssertEqual(activity.draft.metadata["result"], .string("unresolved"))
     XCTAssertTrue(
       traces.lines.contains {

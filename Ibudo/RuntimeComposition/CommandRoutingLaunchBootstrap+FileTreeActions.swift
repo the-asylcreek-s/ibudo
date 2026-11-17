@@ -288,6 +288,7 @@ extension CommandRoutingLaunchBootstrap {
             workspaceID: context.workspace?.id,
             workspaceTabID: context.workspaceTab?.id,
             paneID: context.lastTerminalLikePane?.id,
+            cwd: target.rootPath.map(LocalFileTreeDiagnostics.displayPath),
             scopeType: .panel,
             scopeID: PanelModeID.files.rawValue
           ),

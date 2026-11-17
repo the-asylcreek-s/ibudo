@@ -9,7 +9,8 @@ struct GitRemoteSyncActivityRecorder: Sendable {
   let traceRecorder: RuntimeTraceRecorder
 
   func begin(
-    operationID: GitOperationID, action: GitRemoteSyncAction
+    operationID: GitOperationID, action: GitRemoteSyncAction,
+    context: ActivityEventContext = ActivityEventContext()
   ) -> Date {
     let startedAt = Date()
     let actionID = Self.actionID(action)
@@ -17,7 +18,7 @@ struct GitRemoteSyncActivityRecorder: Sendable {
       ActivityEventDraft(
         id: operationID.rawValue, occurredAt: startedAt, category: .git,
         eventType: "git.remote.started", severity: .info, status: .started,
-        summary: "Git remote operation started.", actionID: actionID,
+        summary: "Git \(Self.actionName(action)) started.", actionID: actionID, context: context,
         metadata: Self.metadata(
           operationID: operationID, action: action, outcome: "started")))
     return startedAt
@@ -90,7 +91,7 @@ struct GitRemoteSyncActivityRecorder: Sendable {
           ? "git.remote.refresh_reconciliation_failed"
           : "git.remote.\(Self.outcomeName(outcome))",
         severity: presentation.severity, status: presentation.status,
-        summary: presentation.summary, diagnosticCode: diagnosticCode,
+        summary: "Git \(Self.actionName(action)): \(presentation.summary)", diagnosticCode: diagnosticCode,
         metadata: metadata))
   }
 
@@ -157,11 +158,11 @@ struct GitRemoteSyncActivityRecorder: Sendable {
     }
     switch outcome {
     case .succeeded:
-      return (.succeeded, .success, "Git remote operation completed.")
+      return (.succeeded, .success, "completed.")
     case .authenticationRequired, .needsUserAction, .unresolved:
-      return (.blocked, .warning, "Git remote operation requires user action.")
+      return (.blocked, .warning, "requires user action.")
     case .notApplied, .cancelled, .timedOut, .stale:
-      return (.failed, .error, "Git remote operation was not applied.")
+      return (.failed, .error, "was not applied.")
     }
   }
 }

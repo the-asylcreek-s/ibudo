@@ -84,7 +84,7 @@ func TestOwnerGitAcceptedAndFinalIgnoreViewersAndReceiptRetries(t *testing.T) {
 				t.Fatal(code)
 			}
 			started := ownerActivityRows(t, h)
-			if len(started) != 1 || started[0].Status != "started" {
+			if len(started) != 1 || started[0].Status != "started" || started[0].Summary != "Stage files: repo · in progress" || started[0].Context.RepoPath == nil || *started[0].Context.RepoPath != "/repo" {
 				t.Fatal(started)
 			}
 			if err := h.storage.withDatabase(context.Background(), func(db *sql.DB) error {
@@ -134,14 +134,15 @@ func TestOwnerTransferCancellationAndUnconfirmedCommit(t *testing.T) {
 	for _, state := range []string{"receiving", "finalizing"} {
 		t.Run(state, func(t *testing.T) {
 			h := ownerActivityHost(t)
-			event := ownerEvent("transfer", "transfer", "ssh", "ssh.transfer", "started", map[string]any{"operation": "transfer"})
+			event := ownerEvent("transfer", "transfer", "ssh", "ssh.transfer", "started", map[string]any{"operation": "copy", "display_name": "archive.zip", "source_name": "Staging:/home/source/archive.zip", "destination_name": "/srv/uploads"})
+			event.Context = hostActivityContext{HostAlias: activityText("Production"), CWD: activityText("/srv/uploads")}
 			h.recordOwnerEvent(event)
 			j := &sshUploadJob{status: sshUploadStatus{ID: "transfer", State: state, Received: 42}, cancel: func() {}, activity: &event, activityStarted: time.Now(), recordOwnerEvent: h.recordOwnerEvent}
 			j.failLocked(context.Canceled)
 			j.failLocked(errors.New(ownerSecret))
 			j.recordOwnerOutcomeLocked()
 			rows := ownerActivityRows(t, h)
-			if len(rows) != 1 || rows[0].Status != "blocked" || rows[0].Metadata["bytes"] != float64(42) {
+			if len(rows) != 1 || rows[0].Status != "blocked" || rows[0].Metadata["bytes"] != float64(42) || rows[0].Metadata["destination_name"] != "/srv/uploads" || !strings.Contains(rows[0].Summary, "Copy file: archive.zip") || rows[0].Metadata["source_name"] != "Staging:/home/source/archive.zip" || rows[0].Context.HostAlias == nil || *rows[0].Context.HostAlias != "Production" {
 				t.Fatal(rows)
 			}
 			expected := "cancelled"
@@ -158,7 +159,7 @@ func TestOwnerTransferCancellationAndUnconfirmedCommit(t *testing.T) {
 func TestOwnerSSHTransitionsExcludeRepeatedHelperCWD(t *testing.T) {
 	h := ownerActivityHost(t)
 	s := &server{host: h}
-	c := &sshConnection{snapshot: &sshConnectionSnapshot{State: sshAccepted, Resource: sshConnectionResource{ConnectionID: "connection", Generation: "generation", OperationID: "workflow"}}}
+	c := &sshConnection{profile: sshProfile{DisplayName: "Production"}, snapshot: &sshConnectionSnapshot{State: sshAccepted, Resource: sshConnectionResource{ConnectionID: "connection", Generation: "generation", OperationID: "workflow"}}}
 	s.recordSSHConnectionOwnerEvent(c)
 	s.recordSSHConnectionOwnerEvent(c)
 	c.snapshot.State = sshConnected
@@ -177,6 +178,9 @@ func TestOwnerSSHTransitionsExcludeRepeatedHelperCWD(t *testing.T) {
 	count := map[string]int{}
 	for _, row := range rows {
 		count[row.EventType]++
+		if row.Context.HostAlias == nil || *row.Context.HostAlias != "Production" || !strings.Contains(row.Summary, "Production") {
+			t.Fatal("SSH owner lost its host", row)
+		}
 	}
 	if count["ssh.connection.connected"] != 1 || count["ssh.helper.ready"] != 1 || count["ssh.helper.unavailable"] != 1 {
 		t.Fatal(count)
@@ -185,6 +189,8 @@ func TestOwnerSSHTransitionsExcludeRepeatedHelperCWD(t *testing.T) {
 
 func TestOwnerTerminalLossPendingBeforeBindingAndRepeatedStartup(t *testing.T) {
 	h := ownerActivityHost(t)
+	previous := &server{id: "prior-epoch", host: h}
+	previous.recordTerminalOwnerEvent(ownerSecret, "created", nil, false, hostActivityContext{CWD: activityText("/Users/test/work")})
 	storage := h.storage
 	storage.mu.Lock()
 	binding := storage.binding
@@ -212,8 +218,33 @@ func TestOwnerTerminalLossPendingBeforeBindingAndRepeatedStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := activityRead(t, h.activity, "activity.history", `{"limit":100}`).(hostActivityPage)
-	if len(page.Events) != 1 || page.Events[0].EventType != "terminal.lost" {
+	if len(page.Events) != 2 {
 		t.Fatal(page)
+	}
+	foundLost := false
+	for _, row := range page.Events {
+		if row.EventType == "terminal.lost" {
+			foundLost = true
+			if row.Context.CWD == nil || *row.Context.CWD != "/Users/test/work" || !strings.Contains(row.Summary, "work") {
+				t.Fatal("lost terminal context was not recovered after binding", row)
+			}
+		}
+	}
+	if !foundLost {
+		t.Fatal("missing lost terminal event")
+	}
+	// Retention can remove the original creation row after loss is recorded.
+	// A replay still recovers the already recorded context and remains a no-op.
+	if err := storage.withDatabase(context.Background(), func(db *sql.DB) error {
+		_, err := db.Exec("DELETE FROM activity_events WHERE event_type='terminal.created'")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := h.activity.health().Failures
+	s.recordTerminalOwnerEvent(ownerSecret, "lost", nil, false)
+	if h.activity.health().Failures != before {
+		t.Fatal("loss replay conflicted after source receipt retention")
 	}
 	data, _ = json.Marshal(page)
 	if bytes.Contains(data, []byte(ownerSecret)) {
@@ -221,7 +252,7 @@ func TestOwnerTerminalLossPendingBeforeBindingAndRepeatedStartup(t *testing.T) {
 	}
 }
 
-func TestOwnerSnippetRecordsOnlyCommittedMutationAndSafeOperationID(t *testing.T) {
+func TestOwnerSnippetRecordsCommittedMutationAndFailedAttempt(t *testing.T) {
 	h := ownerActivityHost(t)
 	if err := h.storage.withDatabase(context.Background(), func(db *sql.DB) error {
 		_, err := db.Exec(`CREATE TABLE snippets(id TEXT PRIMARY KEY,title TEXT NOT NULL,body TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL)`)
@@ -229,29 +260,30 @@ func TestOwnerSnippetRecordsOnlyCommittedMutationAndSafeOperationID(t *testing.T
 	}); err != nil {
 		t.Fatal(err)
 	}
-	input := `{"id":"id","title":"` + ownerSecret + `","body":"` + ownerSecret + `"}`
+	input := `{"id":"id","title":"Deploy preview","body":"` + ownerSecret + `"}`
 	if _, code := h.writeSnippetOperation(context.Background(), "create", strings.NewReader(input), io.Discard, "exchange"); code != "" {
 		t.Fatal(code)
 	}
-	for _, method := range []string{"read", "delete", "delete"} {
-		if _, code := h.writeSnippetOperation(context.Background(), method, strings.NewReader(`{"id":"id"}`), io.Discard, "exchange-"+method); code != "" {
+	for index, method := range []string{"read", "delete", "delete"} {
+		if _, code := h.writeSnippetOperation(context.Background(), method, strings.NewReader(`{"id":"id"}`), io.Discard, fmt.Sprintf("exchange-%s-%d", method, index)); code != "" {
 			t.Fatal(code)
 		}
 	}
 	rows := ownerActivityRows(t, h)
-	if len(rows) != 2 {
+	if len(rows) != 3 {
 		t.Fatal(rows)
 	}
 	for _, row := range rows {
-		if row.Status != "succeeded" || row.Category != "system" {
+		if row.Category != "system" {
 			t.Fatal(row)
 		}
 	}
 	if _, code := h.writeSnippetOperation(context.Background(), "create", strings.NewReader(input), snippetFailWriter{}, "rollback"); code != "storage_unavailable" {
 		t.Fatal(code)
 	}
-	if len(ownerActivityRows(t, h)) != 2 {
-		t.Fatal("rolled-back snippet wrote an event")
+	rows = ownerActivityRows(t, h)
+	if len(rows) != 4 || rows[0].Status != "failed" || !strings.Contains(rows[0].Summary, "Deploy preview") {
+		t.Fatalf("rollback must record failure, never success: %+v", rows)
 	}
 }
 
@@ -427,7 +459,7 @@ func TestOwnerTerminalExitClassifiesAppCloseAsSucceeded(t *testing.T) {
 			for deadline := time.Now().Add(3 * time.Second); ; {
 				for _, row := range ownerActivityRows(t, h) {
 					if row.EventType == "terminal.exited" {
-						if row.Status != expected {
+						if row.Status != expected || row.Context.CWD == nil || *row.Context.CWD == "" || !strings.Contains(row.Summary, "Terminal exited:") {
 							t.Fatalf("terminal exit classification: %+v", row)
 						}
 						return

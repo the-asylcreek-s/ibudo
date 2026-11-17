@@ -45,6 +45,7 @@ enum NativeChangesMutationActivity {
       "command_start_observed": .bool(completion?.commandStartObserved ?? (completion != nil)),
       "outcome_uncertain": .bool(uncertain)]
     if case .hunk(let file, let hunk, let anchorLine) = mutation {
+      if repositoryID.endpoint == .local { metadata["display_name"] = .string(file.displayPath) }
       metadata.merge(GitHunkMutationDiagnostics.metadata(file: file, hunk: hunk,
         anchorLine: anchorLine, repositoryID: repositoryID, surface: "changes_pane"),
         uniquingKeysWith: { _, new in new })
@@ -56,6 +57,7 @@ enum NativeChangesMutationActivity {
       summary: summary, actionID: actionID, diagnosticCode: diagnosticCode,
       recovery: failed ? .needsUserAction : nil, attentionState: failed ? .unread : .none,
       context: ActivityEventContext(paneID: paneID, paneKind: .changes,
+        repoPath: repositoryID.endpoint == .local ? repositoryID.root : nil,
         scopeType: .pane, scopeID: paneID.rawValue),
       metadata: metadata)
   }

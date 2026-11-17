@@ -20,7 +20,7 @@ extension GitHubWorkflowCoordinator {
     }
     mergeAuthorities[target.localRepositoryID] = [:]
     createPresentationOptions[target.localRepositoryID] = [:]
-    let activityOperationID = beginActivity(actionID: "github.refresh_pull_requests")
+    let activityOperationID = beginActivity(actionID: "github.refresh_pull_requests", targetID: targetID)
     do {
       let (preparedTarget, binding) = try await preparePullRequestListTarget(
         targetID: targetID, target: target)
