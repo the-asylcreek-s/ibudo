@@ -8,6 +8,37 @@ import XCTest
 
 @MainActor
 final class LocalControlEndpointTests: XCTestCase {
+  func testDiscoveryPublicationUsesPrivateFileAndRejectsSymlinkDirectory() throws {
+    let directory = try LocalControlEndpointTestDirectory()
+    let uid = Int(getuid())
+    let recordURL = directory.url.appendingPathComponent("endpoint.json")
+    let store = LocalControlDiscoveryStore(
+      candidates: [directory.url], discoveryRecordURL: recordURL, currentUserID: uid)
+    let publication = try store.preparePublication(
+      appBootID: "boot", instanceID: "instance", bundleID: "tests", pid: getpid(),
+      capabilities: [], actions: [])
+    try store.publish(publication)
+    var info = stat()
+    XCTAssertEqual(lstat(recordURL.path, &info), 0)
+    XCTAssertEqual(info.st_mode & 0o777, 0o600)
+    XCTAssertEqual(chmod(recordURL.path, 0o644), 0)
+    try store.publish(publication)
+    XCTAssertEqual(lstat(recordURL.path, &info), 0)
+    XCTAssertEqual(info.st_mode & 0o777, 0o600)
+
+    let link = directory.url.appendingPathComponent("link")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: directory.url)
+    let unsafeStore = LocalControlDiscoveryStore(
+      candidates: [link], discoveryRecordURL: link.appendingPathComponent("unsafe.json"),
+      currentUserID: uid)
+    XCTAssertThrowsError(try unsafeStore.preparePublication(
+      appBootID: "boot", instanceID: "instance", bundleID: "tests", pid: getpid(),
+      capabilities: [], actions: []))
+    try unsafeStore.publish(publication)
+    XCTAssertFalse(FileManager.default.fileExists(
+      atPath: directory.url.appendingPathComponent("unsafe.json").path))
+  }
+
   func testDiscoveryRecordIsPublishedOnlyAfterSocketIsAccepting() async throws {
     let directory = try LocalControlEndpointTestDirectory()
     let store = LocalControlDiscoveryStore(

@@ -209,7 +209,7 @@ public struct LocalControlDiscoveryProbe {
       ?? resolvedDirectory.appendingPathComponent("endpoint.json")
     return LocalControlDiscoveryProbe(
       environment: environment,
-      discoveryRecord: { readDiscoveryRecord(at: resolvedDiscoveryRecordURL) },
+      discoveryRecord: { readDiscoveryRecord(at: resolvedDiscoveryRecordURL, currentUserID: currentUserID) },
       fileMetadata: {
         defaultFileMetadata(forPath: $0, discoveryRecordURL: resolvedDiscoveryRecordURL)
       },
@@ -318,8 +318,11 @@ public struct LocalControlDiscoveryProbe {
     .failure(LocalControlResponse.failure(requestID: requestID, code: code))
   }
 
-  private static func readDiscoveryRecord(at url: URL) -> LocalControlDiscoveryRecord? {
-    guard let data = try? Data(contentsOf: url) else {
+  private static func readDiscoveryRecord(
+    at url: URL, currentUserID: Int = defaultCurrentUserID()
+  ) -> LocalControlDiscoveryRecord? {
+    guard LocalControlDiscoverySecurity.isTrustedRecord(url, currentUserID: currentUserID),
+      let data = try? Data(contentsOf: url) else {
       return nil
     }
     return try? JSONDecoder.localControl.decode(LocalControlDiscoveryRecord.self, from: data)
