@@ -129,14 +129,28 @@ private enum TerminalCallbacks {
         }
 
         let text = String(cString: string)
-        TerminalDebugLog.log(
-            .input,
-            "clipboard paste confirm request=\(request.rawValue) bytes=\(text.utf8.count) lines=\(TerminalInputText.lineCount(in: text))"
-        )
-        text.withCString { cString in
-            ghostty_surface_complete_clipboard_request(surface, cString, opaquePtr, true)
+        // Ghostty retains this request until completion; transfer it to the main-thread prompt.
+        nonisolated(unsafe) let requestState = opaquePtr
+        terminalRunOnMain {
+            var approved = false
+            #if canImport(AppKit) && !canImport(UIKit)
+                if request == GHOSTTY_CLIPBOARD_REQUEST_PASTE {
+                    let alert = NSAlert()
+                    alert.messageText = "Paste potentially unsafe text?"
+                    alert.informativeText = "This text may execute commands in the terminal.\n\n"
+                        + String(text.prefix(500)).debugDescription
+                    alert.addButton(withTitle: "Paste")
+                    alert.addButton(withTitle: "Cancel")
+                    alert.buttons.first?.keyEquivalent = ""
+                    approved = alert.runModal() == .alertFirstButtonReturn
+                }
+            #endif
+            guard let currentSurface = bridge.rawSurface, currentSurface == surface else { return }
+            // Empty data cancels and releases the request without triggering another prompt.
+            (approved ? text : "").withCString { cString in
+                ghostty_surface_complete_clipboard_request(currentSurface, cString, requestState, true)
+            }
         }
-        TerminalDebugLog.log(.input, "clipboard paste confirmed")
     }
 }
 
