@@ -87,7 +87,8 @@ func (g *hostGit) startLocked(r hostGitRequest) (any, string) {
 			unacknowledged++
 		}
 	}
-	if len(g.jobs) >= 4096 || unacknowledged >= 128 || g.bytesLocked()+reserve > gitAggregateBytes {
+	// Consumed receipts remain for replay protection, not as outstanding work.
+	if unacknowledged >= 128 || g.bytesLocked()+reserve+2*len(fingerprint)+1024 > gitAggregateBytes {
 		return nil, "busy"
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)

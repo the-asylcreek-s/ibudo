@@ -249,8 +249,13 @@ func TestHostGitAcknowledgedReadsDoNotExhaustCommandCapacity(t *testing.T) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.bytesLocked() != 0 {
-		t.Fatal("ack retained body buffers")
+	for _, job := range g.jobs {
+		if job.reserved != 0 || len(job.stdout)+len(job.stderr)+len(job.data) != 0 {
+			t.Fatal("ack retained body buffers")
+		}
+	}
+	if g.bytesLocked() == 0 {
+		t.Fatal("acknowledged receipt metadata is missing from capacity accounting")
 	}
 }
 

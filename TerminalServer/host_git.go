@@ -118,6 +118,9 @@ func (g *hostGit) bytesLocked() int {
 	}
 	for _, job := range g.jobs {
 		total += job.reserved
+		// Account for both the decoded request and its replay fingerprint, plus
+		// receipt/timer overhead even after acknowledgement releases the output.
+		total += 2*len(job.fingerprint) + 1024
 	}
 	return total
 }
