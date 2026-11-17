@@ -375,7 +375,7 @@ enum BrowserRuntimeComposition {
       webViewFactory: inputs.webViewFactory,
       profileDataStoreProvider: inputs.profileDataStoreProvider,
       externalNavigationPolicy: BrowserExternalNavigationPolicy(
-        externalOpener: externalURLOpener.open
+        externalOpener: externalURLOpener.openFromPageContent
       ),
       diagnostics: { event in
         recordRuntimeTraceEvent(event, runtimeTraceRecorder: foundation.traceRecorder)

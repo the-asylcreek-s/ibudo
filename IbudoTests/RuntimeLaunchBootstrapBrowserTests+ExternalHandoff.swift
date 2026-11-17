@@ -1,4 +1,5 @@
 import Foundation
+import IbudoBrowserRuntime
 import IbudoCommands
 import IbudoCore
 import XCTest
@@ -62,6 +63,29 @@ extension RuntimeLaunchBootstrapBrowserTests {
         context: runtime.currentActionContext()),
       .succeeded(ActionDispatchReceipt(actionID: "browser.open_url")))
     XCTAssertEqual(openedURLs.map(\.absoluteString), ["mailto:valid@example.com"])
+  }
+
+  func testPageContentAppLaunchRequiresConfirmation() throws {
+    var confirmed: [String] = []
+    var opened: [String] = []
+    var answer = false
+    let opener = BrowserExternalURLOpener(
+      openURL: { opened.append($0.absoluteString); return true },
+      confirmAppLaunch: { confirmed.append($0.absoluteString); return answer })
+    func request(_ raw: String) throws -> BrowserExternalOpenRequest {
+      BrowserExternalOpenRequest(
+        url: try XCTUnwrap(URL(string: raw)), source: .browserPane(PaneContentID("pane")),
+        disposition: .externalScheme)
+    }
+
+    XCTAssertEqual(opener.openFromPageContent(try request("zoommtg://join")), .declined)
+    answer = true
+    XCTAssertEqual(opener.openFromPageContent(try request("zoommtg://join")), .accepted)
+    XCTAssertEqual(opener.openFromPageContent(try request("https://example.com")), .accepted)
+    XCTAssertEqual(opener.open(try request("mailto:user@example.com")), .accepted)
+
+    XCTAssertEqual(confirmed, ["zoommtg://join", "zoommtg://join"])
+    XCTAssertEqual(opened, ["zoommtg://join", "https://example.com", "mailto:user@example.com"])
   }
 }
 
