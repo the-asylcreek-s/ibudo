@@ -18,7 +18,7 @@ func (service *Service) run(parent context.Context, root string, request Request
 	if ctx.Err() != nil {
 		return Result{ExitCode: 1, Cancelled: true}
 	}
-	arguments := append([]string{"-C", root, "-c", "color.ui=false", "-c", "core.pager=cat", "-c", "diff.external="}, request.Arguments...)
+	arguments := append([]string{"-C", root, "-c", "color.ui=false", "-c", "core.pager=cat", "-c", "diff.external=", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"}, request.Arguments...)
 	executable := service.Executable
 	if request.Snapshot != nil && executable == "git" {
 		executable = snapshotExecutable("git", request.Snapshot, root)

@@ -43,7 +43,7 @@ struct GitCommandRunnerSwiftPMTests {
     #expect(
       invocation?.arguments == [
         "-C", "/repo", "-c", "color.ui=false", "-c", "core.pager=cat", "-c",
-        "diff.external=", "status",
+        "diff.external=", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit", "status",
       ])
   }
 
