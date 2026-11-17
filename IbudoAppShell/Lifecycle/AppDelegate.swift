@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
@@ -40,6 +41,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     imagePasteNotifications?.install()
   }
 
+  @objc private func handleOpenDocuments(
+    _ event: NSAppleEventDescriptor, reply _: NSAppleEventDescriptor
+  ) {
+    guard
+      let files = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject)),
+      files.numberOfItems > 0
+    else { return }
+    let urls = (1...files.numberOfItems).compactMap { files.atIndex($0)?.fileURLValue }
+    application(NSApp, open: urls)
+  }
+
   public func applicationDidFinishLaunching(_ notification: Notification) {
     recorder.record(.appDidFinishLaunching)
     configureMainMenu()
@@ -47,6 +59,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
       configureMainMenu()
     }
     if shouldActivateApplication() {
+      // SwiftUI uses the initial document event to create the first window. Handle
+      // later document events directly to keep them in the existing workspace.
+      NSAppleEventManager.shared().setEventHandler(
+        self, andSelector: #selector(handleOpenDocuments(_:reply:)),
+        forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEOpenDocuments)
+      )
       activateApplication()
     }
   }
