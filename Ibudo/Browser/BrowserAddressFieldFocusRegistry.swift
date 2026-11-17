@@ -56,6 +56,10 @@ final class BrowserAddressFieldFocusRegistry {
     _ = focus(paneID: paneID, intendedWindowID: pending.intendedWindowID)
   }
 
+  func cancelPendingFocus() {
+    pendingFocus = nil
+  }
+
   func status(for paneID: PaneContentID) -> EndpointStatus {
     guard generations[paneID] != nil else { return .missing }
     guard let field = entries[paneID]?.field, field.window != nil else { return .stale }

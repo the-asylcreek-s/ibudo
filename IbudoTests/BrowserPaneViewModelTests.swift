@@ -130,6 +130,37 @@ final class BrowserPaneViewModelTests: XCTestCase {
     XCTAssertEqual(registry.focus(paneID: "never-rendered", intendedWindowID: nil), .missing)
   }
 
+  func testAddressFocusRegistryReplaysPendingFocusOnAttach() {
+    let registry = BrowserAddressFieldFocusRegistry()
+    let window = NSWindow()
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let windowID = String(window.windowNumber)
+    let field = BrowserAddressTextField(string: "address")
+    XCTAssertEqual(registry.focus(paneID: "pane-one", intendedWindowID: windowID), .missing)
+    field.updateFocusRegistration(paneID: "pane-one", registry: registry)
+
+    window.contentView?.addSubview(field)
+
+    XCTAssertTrue(registry.isFocusRealized(paneID: "pane-one", intendedWindowID: windowID))
+  }
+
+  func testAddressFocusRegistryDiscardsCancelledFocusOnAttach() {
+    let registry = BrowserAddressFieldFocusRegistry()
+    let window = NSWindow()
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let windowID = String(window.windowNumber)
+    let field = BrowserAddressTextField(string: "address")
+    field.updateFocusRegistration(paneID: "pane-one", registry: registry)
+    XCTAssertEqual(registry.focus(paneID: "pane-one", intendedWindowID: windowID), .stale)
+    registry.cancelPendingFocus()
+
+    window.contentView?.addSubview(field)
+
+    XCTAssertFalse(registry.isFocusRealized(paneID: "pane-one", intendedWindowID: windowID))
+  }
+
   func testAddressFocusRegistryPreservesReplacementAndReportsRejectedFocus() {
     let registry = BrowserAddressFieldFocusRegistry()
     let window = NSWindow(
