@@ -116,11 +116,7 @@ final class WorkspacePaneRuntimeCoordinator {
     didActivateSelectedWorkspace: @MainActor () -> Void,
     didDeleteWorkspace: @MainActor () -> Void
   ) -> WorkspaceDeletionRuntimeResult {
-    let closeState = workspaceStore.workspaces.first { $0.id == id }?.tabStore.managedSSHCloseState
-    if let closeState {
-      if closeState.covers(.workspace) { return .alreadyClosing }
-      if !closeState.coveredPaneIDs.isEmpty { return .closeInProgress }
-    }
+    if let busy = deletionInProgressResult(id) { return busy }
     switch prepareDeletion(id, confirmation: confirmation) {
     case .result(let result): return result
     case .ready(let plan):
@@ -142,10 +138,7 @@ final class WorkspacePaneRuntimeCoordinator {
     didDeleteWorkspace: @MainActor () -> Void
   ) async -> WorkspaceDeletionRuntimeResult {
     let closeState = workspaceStore.workspaces.first { $0.id == id }?.tabStore.managedSSHCloseState
-    if let closeState {
-      if closeState.covers(.workspace) { return .alreadyClosing }
-      if !closeState.coveredPaneIDs.isEmpty { return .closeInProgress }
-    }
+    if let busy = deletionInProgressResult(id) { return busy }
     let plan: WorkspaceDeletionPlan
     switch prepareDeletion(id, confirmation: confirmation) {
     case .result(let result): return result
@@ -184,6 +177,19 @@ final class WorkspacePaneRuntimeCoordinator {
       plan, removeTerminalContextProviders: removeTerminalContextProviders,
       didActivateSelectedWorkspace: didActivateSelectedWorkspace,
       didDeleteWorkspace: didDeleteWorkspace)
+  }
+
+  private func deletionInProgressResult(_ id: WorkspaceID) -> WorkspaceDeletionRuntimeResult? {
+    guard let store = workspaceStore.workspaces.first(where: { $0.id == id })?.tabStore else {
+      return nil
+    }
+    let closeState = store.managedSSHCloseState
+    // Tabs or splits made while the earlier deletion runs leave panes it will not delete.
+    let paneIDs = store.tabs.flatMap(\.paneContents).map(\.id)
+    if closeState.covers(.workspace), closeState.coveredPaneIDs.isSuperset(of: paneIDs) {
+      return .alreadyClosing
+    }
+    return closeState.coveredPaneIDs.isEmpty ? nil : .closeInProgress
   }
 
   private func managedSSHPaneIDs(in plan: WorkspaceDeletionPlan) -> Set<PaneContentID> {

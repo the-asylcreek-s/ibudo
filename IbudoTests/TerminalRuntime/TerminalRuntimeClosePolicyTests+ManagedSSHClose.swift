@@ -171,6 +171,32 @@ extension TerminalRuntimeClosePolicyTests {
     XCTAssertTrue(store.managedSSHCloseState.coveredPaneIDs.isEmpty)
   }
 
+  func testWorkspaceDeleteAfterSplitDuringRunningDeletionRequestsRetry() async throws {
+    let runtime = try Self.runtime(adapter: RecordingClosePolicyTerminalRuntimeAdapter())
+    _ = runtime.workspaceStore.createWorkspace(name: "Managed SSH")
+    let workspaceID = runtime.workspaceStore.selectedWorkspaceID
+    let store = runtime.workspaceTabStore
+    let paneID = try XCTUnwrap(store.selectedTab?.paneContents.first?.id)
+    let request = ActionRequest(
+      id: "workspace.delete", payload: ["workspace_id": .string(workspaceID.rawValue)])
+    func deleteAgain() async throws -> ActionDispatchResult {
+      try await runtime.actionDispatcher.dispatchAsync(
+        request, context: runtime.currentActionContext(focusedWindowID: "window-1"))
+    }
+    // Stands in for a deletion that is waiting on the SSH owner.
+    store.managedSSHCloseState.begin(.workspace, covering: [paneID], managedPaneIDs: [paneID])
+
+    let duplicate = try await deleteAgain()
+    XCTAssertEqual(duplicate, .succeeded(ActionDispatchReceipt(actionID: "workspace.delete")))
+    let surface = try Self.selectedSurface(runtime)
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: paneID), .succeeded)
+    guard case .unavailable(let unavailable) = try await deleteAgain() else {
+      return XCTFail("A workspace with panes outside the running deletion must request a retry")
+    }
+    XCTAssertEqual(unavailable.diagnosticCode, "close_in_progress")
+    XCTAssertTrue(runtime.workspaceStore.workspaces.contains { $0.id == workspaceID })
+  }
+
   func testManagedSSHTabCloseCoversLocalPaneWhileWaitingForOwner() async throws {
     let runtime = try Self.runtime(adapter: RecordingClosePolicyTerminalRuntimeAdapter())
     let surface = try Self.selectedSurface(runtime)
