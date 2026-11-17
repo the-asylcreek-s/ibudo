@@ -72,7 +72,7 @@ final class SSHSecretInsertionRuntimeComposition {
     let scheduler: SSHSecretRetrievalScheduler
     let deliver: @MainActor (Data, PaneContentID, SSHProcessGeneration) -> SSHSecretDeliveryResult
     let prepareDelivery:
-      @MainActor (PaneContentID, SSHProcessGeneration) async -> SSHSecretInsertionPreparedDelivery?
+      @MainActor (PaneContentID, SSHProcessGeneration, SSHCredentialPurpose) async -> SSHSecretInsertionPreparedDelivery?
     let diagnostics: SSHSecretInsertionDiagnostics.Sink
     let awaitPostRetrievalReadiness: @MainActor () async -> Bool
 
@@ -100,7 +100,7 @@ final class SSHSecretInsertionRuntimeComposition {
         SSHSecretDeliveryResult,
       prepareDelivery:
         (
-          @MainActor (PaneContentID, SSHProcessGeneration) async ->
+          @MainActor (PaneContentID, SSHProcessGeneration, SSHCredentialPurpose) async ->
             SSHSecretInsertionPreparedDelivery?
         )? = nil,
       diagnostics: @escaping SSHSecretInsertionDiagnostics.Sink = { _ in },
@@ -118,7 +118,7 @@ final class SSHSecretInsertionRuntimeComposition {
       self.scheduler = scheduler
       self.deliver = deliver
       self.prepareDelivery =
-        prepareDelivery ?? { paneID, generation in
+        prepareDelivery ?? { paneID, generation, _ in
           SSHSecretInsertionPreparedDelivery(
             deliver: { deliver($0, paneID, generation) }, cancel: {})
         }
@@ -213,7 +213,7 @@ final class SSHSecretInsertionRuntimeComposition {
       authorizeBeforeRetrieval: { [weak self] in
         guard let self else { return false }
         prepared = await self.dependencies.prepareDelivery(
-          captured.target.paneContentID, captured.target.processGeneration)
+          captured.target.paneContentID, captured.target.processGeneration, purpose)
         return prepared != nil
           && self.resolve(
             purpose, window: self.dependencies.resolveWindow(), requiresRealizedFocus: true,
@@ -419,10 +419,10 @@ extension SSHSecretInsertionRuntimeComposition {
             to: paneID,
             expectedGeneration: generation)
         },
-        prepareDelivery: { paneID, generation in
+        prepareDelivery: { paneID, generation, purpose in
           if registry.managedSSHResource(for: paneID) != nil {
             return await SSHSecretInsertionPreparedDelivery.managed(
-              registry: registry, paneID: paneID, generation: generation)
+              registry: registry, paneID: paneID, generation: generation, purpose: purpose)
           }
           return SSHSecretInsertionPreparedDelivery(
             deliver: { bytes in

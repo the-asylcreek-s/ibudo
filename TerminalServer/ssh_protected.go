@@ -44,11 +44,15 @@ func (s *server) serveSSHProtectedWithPeer(conn net.Conn, authenticate func(net.
 	if err != nil {
 		return
 	}
-	var resource sshConnectionResource
-	if json.Unmarshal(header, &resource) != nil || !authenticate(conn).directOwnerGUI {
+	var request struct {
+		sshConnectionResource
+		Purpose string `json:"purpose"`
+	}
+	if json.Unmarshal(header, &request) != nil || !authenticate(conn).directOwnerGUI {
 		return
 	}
-	if !s.sshProtectedAvailable(resource) {
+	resource := request.sshConnectionResource
+	if !s.sshProtectedAvailable(resource, request.Purpose) {
 		conn.Write([]byte{2})
 		return
 	}
@@ -66,7 +70,7 @@ func (s *server) serveSSHProtectedWithPeer(conn net.Conn, authenticate func(net.
 		conn.Write([]byte{2})
 		return
 	}
-	result := s.deliverSSHProtected(resource, secret)
+	result := s.deliverSSHProtected(resource, secret, request.Purpose)
 	conn.Write([]byte{result})
 }
 
@@ -99,10 +103,10 @@ func validSSHProtectedSecret(secret []byte) bool {
 	return true
 }
 
-func (s *server) sshProtectedTerminalLocked(resource sshConnectionResource) *terminal {
+func (s *server) sshProtectedTerminalLocked(resource sshConnectionResource, purpose string) *terminal {
 	c := s.sshConnections[resource.ConnectionID]
 	if c == nil || c.snapshot.Resource != resource || c.snapshot.Closed ||
-		(c.snapshot.State != sshAuthenticating && c.snapshot.State != sshConnected) {
+		!sshProtectedPurposeAllowed(c.snapshot.State, purpose) {
 		return nil
 	}
 	t := s.terminals[resource.TerminalID]
@@ -112,10 +116,10 @@ func (s *server) sshProtectedTerminalLocked(resource sshConnectionResource) *ter
 	return t
 }
 
-func (s *server) sshProtectedAvailable(resource sshConnectionResource) bool {
+func (s *server) sshProtectedAvailable(resource sshConnectionResource, purpose string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t := s.sshProtectedTerminalLocked(resource)
+	t := s.sshProtectedTerminalLocked(resource, purpose)
 	if t == nil || !t.protectedInput.mu.TryLock() {
 		return false
 	}
@@ -125,10 +129,10 @@ func (s *server) sshProtectedAvailable(resource sshConnectionResource) bool {
 	return !t.closed && !t.exited && t.master != nil && t.protectedInput.pending.Load() == 0
 }
 
-func (s *server) deliverSSHProtected(resource sshConnectionResource, secret []byte) byte {
+func (s *server) deliverSSHProtected(resource sshConnectionResource, secret []byte, purpose string) byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t := s.sshProtectedTerminalLocked(resource)
+	t := s.sshProtectedTerminalLocked(resource, purpose)
 	if t == nil || !t.protectedInput.mu.TryLock() {
 		return 2
 	}
@@ -187,4 +191,15 @@ func prepareSSHProtectedPTY(t *terminal) error {
 	t.master.Close()
 	t.master = master
 	return nil
+}
+
+func sshProtectedPurposeAllowed(state sshConnectionState, purpose string) bool {
+	switch purpose {
+	case "login_password", "private_key_passphrase":
+		return state == sshAuthenticating
+	case "administrator_password":
+		return state == sshConnected
+	default:
+		return false
+	}
 }
