@@ -6,8 +6,11 @@ import AppKit
 enum TerminalExternalURLPolicy {
     static func validatedURL(_ text: String) -> URL? {
         guard !text.isEmpty,
-              !text.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0)
-                  || CharacterSet.controlCharacters.contains($0) })
+              !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
+        else { return nil }
+        // Ghostty resolves clicked paths and its written screen files to absolute paths.
+        if text.hasPrefix("/") { return URL(fileURLWithPath: text) }
+        guard !text.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) })
         else { return nil }
         let url: URL?
         if #available(macOS 14, iOS 17, *) {
@@ -33,10 +36,11 @@ enum TerminalExternalURLPolicy {
 }
 
 @MainActor
-func terminalOpenExternalURL(_ text: String) {
+func terminalOpenExternalURL(_ text: String, ghosttyFile: Bool = false) {
     guard let url = TerminalExternalURLPolicy.validatedURL(text) else { return }
     #if canImport(AppKit) && !canImport(UIKit)
-        if TerminalExternalURLPolicy.requiresConfirmation(url) {
+        // Files Ghostty itself wrote for a user keybinding open without a prompt.
+        if !ghosttyFile, TerminalExternalURLPolicy.requiresConfirmation(url) {
             let alert = NSAlert()
             alert.messageText = "Open this URL in another application?"
             alert.informativeText = text

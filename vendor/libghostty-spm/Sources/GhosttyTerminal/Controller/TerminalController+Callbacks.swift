@@ -131,7 +131,8 @@ private enum TerminalCallbacks {
         let text = String(cString: string)
         // Ghostty retains this request until completion; transfer it to the main-thread prompt.
         nonisolated(unsafe) let requestState = opaquePtr
-        terminalRunOnMain {
+        // Prompt after Ghostty's callback unwinds, not inside it.
+        DispatchQueue.main.async {
             var approved = false
             #if canImport(AppKit) && !canImport(UIKit)
                 if request == GHOSTTY_CLIPBOARD_REQUEST_PASTE {
@@ -220,10 +221,12 @@ func terminalDispatchAction(_ action: ghostty_action_s, to bridge: TerminalCallb
     if action.tag == GHOSTTY_ACTION_OPEN_URL {
         // Copy the borrowed bytes before returning to Ghostty or dispatching to the main thread.
         let payload = action.action.open_url
+        let ghosttyFile = payload.kind != GHOSTTY_ACTION_OPEN_URL_KIND_UNKNOWN
         if let pointer = payload.url, payload.len > 0,
            let text = String(bytes: UnsafeRawBufferPointer(start: pointer, count: Int(payload.len)), encoding: .utf8) {
-            terminalRunOnMain {
-                terminalOpenExternalURL(text)
+            // Link clicks arrive with Ghostty's renderer lock held; never prompt inline.
+            DispatchQueue.main.async {
+                terminalOpenExternalURL(text, ghosttyFile: ghosttyFile)
             }
         }
         // Invalid or declined URLs are handled too: never run Ghostty's fallback opener.

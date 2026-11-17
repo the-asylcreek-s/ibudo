@@ -29,7 +29,14 @@ struct TerminalExternalURLPolicyTests {
     #expect(TerminalExternalURLPolicy.requiresConfirmation(url))
   }
 
-  @Test(arguments: ["", "example.com", "/etc/passwd", "https://", "https:example.com", "mailto:",
+  @Test(arguments: ["/etc/passwd", "/Users/me/My Notes/todo.md"])
+  func treatsAbsolutePathsAsConfirmedFiles(text: String) throws {
+    let url = try #require(TerminalExternalURLPolicy.validatedURL(text))
+    #expect(url.isFileURL && url.path == text)
+    #expect(TerminalExternalURLPolicy.requiresConfirmation(url))
+  }
+
+  @Test(arguments: ["", "example.com", "/etc/\npasswd", "https://", "https:example.com", "mailto:",
     "https://example.com/\ncommand", "https://example.com/\u{0}", "https://example.com/%zz", " https://example.com"])
   func rejectsMalformedURLs(text: String) {
     #expect(TerminalExternalURLPolicy.validatedURL(text) == nil)
