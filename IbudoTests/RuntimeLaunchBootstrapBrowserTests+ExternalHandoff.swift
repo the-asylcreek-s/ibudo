@@ -69,9 +69,11 @@ extension RuntimeLaunchBootstrapBrowserTests {
     var confirmed: [String] = []
     var opened: [String] = []
     var answer = false
+    var clock = Date(timeIntervalSince1970: 0)
     let opener = BrowserExternalURLOpener(
       openURL: { opened.append($0.absoluteString); return true },
-      confirmAppLaunch: { confirmed.append($0.absoluteString); return answer })
+      confirmAppLaunch: { confirmed.append($0.absoluteString); return answer },
+      now: { clock })
     func request(_ raw: String) throws -> BrowserExternalOpenRequest {
       BrowserExternalOpenRequest(
         url: try XCTUnwrap(URL(string: raw)), source: .browserPane(PaneContentID("pane")),
@@ -80,6 +82,7 @@ extension RuntimeLaunchBootstrapBrowserTests {
 
     XCTAssertEqual(opener.openFromPageContent(try request("zoommtg://join")), .declined)
     answer = true
+    clock += BrowserExternalURLOpener.silenceAfterCancel
     XCTAssertEqual(opener.openFromPageContent(try request("zoommtg://join")), .accepted)
     XCTAssertEqual(opener.openFromPageContent(try request("https://example.com")), .accepted)
     XCTAssertEqual(opener.open(try request("mailto:user@example.com")), .accepted)
@@ -118,6 +121,35 @@ extension RuntimeLaunchBootstrapBrowserTests {
     XCTAssertEqual(opener.openFromPageContent(request), .accepted)
     XCTAssertEqual(confirmationCount, 2)
     XCTAssertEqual(openCount, 2)
+  }
+
+  func testPageContentAppLaunchStaysSilentWhileACancelledPageRetries() throws {
+    func request(_ pane: String) throws -> BrowserExternalOpenRequest {
+      BrowserExternalOpenRequest(
+        url: try XCTUnwrap(URL(string: "zoommtg://join")), source: .browserPane(PaneContentID(pane)),
+        disposition: .externalScheme)
+    }
+    var clock = Date(timeIntervalSince1970: 0)
+    var confirmationCount = 0
+    let opener = BrowserExternalURLOpener(
+      openURL: { _ in true },
+      confirmAppLaunch: { _ in confirmationCount += 1; return false },
+      now: { clock })
+    let window = BrowserExternalURLOpener.silenceAfterCancel
+
+    XCTAssertEqual(opener.openFromPageContent(try request("pane")), .declined)
+    for _ in 0..<3 {
+      clock += window - 1
+      XCTAssertEqual(opener.openFromPageContent(try request("pane")), .declined)
+    }
+    XCTAssertEqual(confirmationCount, 1, "retries inside the window must not prompt")
+
+    XCTAssertEqual(opener.openFromPageContent(try request("other-pane")), .declined)
+    XCTAssertEqual(confirmationCount, 2, "other panes still prompt")
+
+    clock += window
+    XCTAssertEqual(opener.openFromPageContent(try request("pane")), .declined)
+    XCTAssertEqual(confirmationCount, 3, "the pane prompts again once it stops retrying")
   }
 }
 
