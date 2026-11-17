@@ -176,6 +176,10 @@ func (e *sshImporter) finish(block sshImportBlock) error {
 	if options.ProxyCommand != nil {
 		warnings = append(warnings, "proxy_command_execution")
 	}
+	if (options.StrictHostKeyChecking != nil && (*options.StrictHostKeyChecking == "no" || *options.StrictHostKeyChecking == "off")) ||
+		(options.UserKnownHostsFile != nil && (*options.UserKnownHostsFile == "/dev/null" || strings.EqualFold(*options.UserKnownHostsFile, "none"))) {
+		warnings = append(warnings, "weakened_host_key_verification")
+	}
 	candidate := sshImportCandidate{Profile: profile, Selected: len(warnings) == 0, Reasons: warnings}
 	outcome := sshImportOutcome{}
 	if len(warnings) == 0 {

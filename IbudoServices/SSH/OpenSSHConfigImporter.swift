@@ -405,12 +405,13 @@ private struct Evaluator {
       let input = try SSHImportCandidateInput(hostSelector: selector, hostName: hostName, user: user, port: port, identityFilePaths: identities, options: options, provenance: provenance)
       profileOrdinal += 1
       let profile = try input.makeProfile(id: stableID(provenance, ordinal: profileOrdinal), commitTimestamp: Date(timeIntervalSince1970: 0))
-      var executionReasons: [SSHImportReasonCode] = []
-      if command != nil { executionReasons.append(.localCommandExecution) }
-      if proxyCommand != nil { executionReasons.append(.proxyCommandExecution) }
-      outcomes.append(executionReasons.isEmpty
+      var warningReasons: [SSHImportReasonCode] = []
+      if command != nil { warningReasons.append(.localCommandExecution) }
+      if proxyCommand != nil { warningReasons.append(.proxyCommandExecution) }
+      if let warning = SSHImportReasonCode.hostKeyWarning(for: options) { warningReasons.append(warning) }
+      outcomes.append(warningReasons.isEmpty
         ? .accepted(try SSHImportAcceptedCandidate(profile: profile))
-        : .warned(try SSHImportWarnedCandidate(profile: profile, reasonCodes: executionReasons)))
+        : .warned(try SSHImportWarnedCandidate(profile: profile, reasonCodes: warningReasons)))
     } catch { try appendRejection(try blockSpan(block), [.unsupportedOption]) }
   }
 

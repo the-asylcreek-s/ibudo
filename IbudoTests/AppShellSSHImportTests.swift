@@ -509,6 +509,7 @@ final class AppShellSSHImportTests: XCTestCase {
     XCTAssertEqual(state.selectedProfiles, [accepted])
     XCTAssertFalse(state.setWarnedSelected(warned.id, selected: true))
     state.setExecutableRiskAcknowledged(warned.id, acknowledged: true)
+    XCTAssertEqual(state.selectedProfiles, [accepted])
     XCTAssertTrue(state.setWarnedSelected(warned.id, selected: true))
     XCTAssertEqual(state.selectedProfiles, [accepted, warned])
     state.setAcceptedSelected(accepted.id, selected: false)
