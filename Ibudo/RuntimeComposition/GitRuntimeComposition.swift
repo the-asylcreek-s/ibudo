@@ -412,10 +412,11 @@ enum GitRuntimeComposition {
           catchUp: catchUp
         )
       },
-      submitSharedRefresh: { repositoryID, effect in
+      submitSharedRefresh: { repositoryID, effect, receipts in
         await coordinatorReference.coordinator?.submitImmediate(
           repositoryID: repositoryID,
-          effect: effect
+          effect: effect,
+          consumerReceipts: receipts
         )
       },
       copyText: presentation.pasteboardCopyResult,

@@ -732,7 +732,7 @@ final class NativeChangesPaneSupportTests: XCTestCase {
               operationID: operationID, requestID: requestID)
           }
         },
-        sharedRefreshBridge: bridge, submitSharedRefresh: { _, effect in
+        sharedRefreshBridge: bridge, submitSharedRefresh: { _, effect, _ in
           if useSharedManualRefresh {
             await MainActor.run {
               refreshHarness?.model?.startRefresh(operationID: effect.operationIDs.first, trigger: .mutation)

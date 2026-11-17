@@ -294,6 +294,47 @@ extension GitRefreshCoordinatorTests {
     XCTAssertEqual(values, [removedRepositoryID.root])
   }
 
+  func testChangesOnlyOptOutKeepsSidebarCatchUpFromSupersededReconcile() async throws {
+    let traceGate = GitRefreshCoordinatorRemovalTraceGate()
+    let diagnostics = GitRefreshDiagnostics(
+      traceRecorder: RuntimeTraceRecorder(lineSink: traceGate.receive)
+    )
+    let refreshes = GitRefreshCoordinatorLifecycleRefreshRecorder()
+    let removedRepositoryID = GitRepositoryID(root: "/tmp/removed")
+    let watchedRepositoryID = GitRepositoryID(root: "/tmp/watched")
+    let coordinator = GitRefreshCoordinator(
+      resolveLayout: { repositoryID, _ in try Self.watchLayout(repositoryID) },
+      startWatching: { _ in GitRefreshCoordinatorLifecycleWatch() },
+      submit: { _, effect, _ in await refreshes.append(effect) },
+      removeAllDemand: { _ in },
+      diagnostics: diagnostics
+    )
+    await coordinator.reconcileSidebarDemands([try watchSidebarDemand(removedRepositoryID)])
+    await coordinator.reconcileChangesPaneDemands([try watchChangesDemand(watchedRepositoryID)])
+    let initialCount = await refreshes.effects.count
+
+    // The sidebar moves to the watched repository; its reconcile suspends while removing the old one.
+    traceGate.arm(for: GitWatchDiagnosticPhase.subscriptionStopped.rawValue)
+    let sidebarMove = Task { @MainActor in
+      await coordinator.reconcileSidebarDemands(
+        [try self.watchSidebarDemand(watchedRepositoryID)]
+      )
+    }
+    await traceGate.waitUntilBlocked()
+
+    // A changes-pane reconcile that opted out of catch-up supersedes it.
+    await coordinator.reconcileChangesPaneDemands(
+      [try watchChangesDemand(watchedRepositoryID, generation: 1)],
+      catchUp: false
+    )
+    let effects = await refreshes.effects.dropFirst(initialCount)
+    traceGate.open()
+    try await sidebarMove.value
+
+    XCTAssertEqual(effects.map(\.triggers), [[.context]])
+    XCTAssertEqual(effects.map(\.repositorySlices), [[.branch, .workingTree]])
+  }
+
   private func watchSidebarDemand(
     _ repositoryID: GitRepositoryID,
     contextGeneration: Int = 1,

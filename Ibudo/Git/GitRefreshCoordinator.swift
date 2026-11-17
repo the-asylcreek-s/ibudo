@@ -160,16 +160,21 @@ final class GitRefreshCoordinator {
         previousReceipts.subtracting(updatedReceipts)
       )
       invalidatedReceipts[repositoryID]?.subtract(updatedReceipts)
+      // Opting out covers only changes-pane demands, which the caller loads directly;
+      // sidebar demands and slice growth adopted from a superseded reconcile still catch up.
       let needsConsumerCatchUp =
         updatedDemands.contains { id, demand in
-          runtime.demands[id] != demand
+          guard runtime.demands[id] != demand else { return false }
+          if allowsConsumerCatchUp { return true }
+          if case .changesPane = demand.source { return false }
+          return true
         }
         || updatedPresentedSlices.subtracting(runtime.presentedSlices).isEmpty == false
       runtime.demands = updatedDemands
       runtime.presentedSlices = updatedPresentedSlices
       let alreadyWatching = runtime.subscription != nil || runtime.consumer != nil
       repositories[repositoryID] = runtime
-      if alreadyWatching, needsConsumerCatchUp, allowsConsumerCatchUp {
+      if alreadyWatching, needsConsumerCatchUp {
         await submitCatchUp(
           repositoryID,
           slices: updatedPresentedSlices,
@@ -212,11 +217,12 @@ final class GitRefreshCoordinator {
   func submitImmediate(
     repositoryID: GitRepositoryID,
     effect: GitRepositoryRefreshEffect,
-    originatingReceipt: GitSidebarRefreshReceipt? = nil
+    originatingReceipt: GitSidebarRefreshReceipt? = nil,
+    consumerReceipts explicitReceipts: Set<GitRefreshConsumerReceipt> = []
   ) async {
     guard isStopped == false, effect != .none else { return }
     immediateSubmissionCounts[repositoryID, default: 0] += 1
-    var consumerReceipts = receipts(for: repositoryID)
+    var consumerReceipts = receipts(for: repositoryID).union(explicitReceipts)
     if let originatingReceipt {
       consumerReceipts.insert(.sidebar(originatingReceipt))
     }
