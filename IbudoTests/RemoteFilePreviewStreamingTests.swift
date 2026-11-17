@@ -7,6 +7,25 @@ import XCTest
 
 @MainActor
 final class RemoteFilePreviewStreamingTests: XCTestCase {
+  func testQuickLookEnforcesByteLimitAndLeavesNoOversizedCache() async throws {
+    let bytes = Data(("%PDF-1.7\n" + String(repeating: "x", count: 140_000)).utf8)
+    for limit in [8, 65_536, bytes.count - 1, bytes.count] {
+      let fixture = try Fixture(
+        bytes: bytes, name: "report.pdf", limits: .init(quickLookByteLimit: limit))
+      defer { fixture.cleanup() }
+      let result = await fixture.runtime.load(fixture.request)
+      if limit < bytes.count {
+        XCTAssertEqual(result.resolution, .oversized(byteCount: bytes.count, limit: limit))
+        XCTAssertEqual(result.content, .empty)
+        XCTAssertEqual(fixture.reads.count, 1)
+        XCTAssertTrue(try fixture.cacheDirectories().isEmpty)
+      } else {
+        XCTAssertEqual(result.resolution, .quickLookCandidate)
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(nativeURL(result))), bytes)
+      }
+    }
+  }
+
   func testTextBeyondOneChunkUsesLocalByteLimitAndUTF8Prefix() async throws {
     let limit = LocalFilePreviewLimits().textReadByteLimit
     let bytes = Data((String(repeating: "x", count: limit - 1) + "€tail").utf8)

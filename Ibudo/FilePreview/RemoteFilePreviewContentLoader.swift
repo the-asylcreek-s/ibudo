@@ -58,7 +58,14 @@ struct RemoteFilePreviewContentLoader {
       return (.text(availability), byteCount, .text(content))
     case .image where byteCount > limits.imageByteLimit:
       return (.oversized(byteCount: byteCount, limit: limits.imageByteLimit), byteCount, .empty)
+    case .quickLookCandidate where byteCount > limits.quickLookByteLimit:
+      return (.oversized(byteCount: byteCount, limit: limits.quickLookByteLimit), byteCount, .empty)
     case .image, .quickLookCandidate:
+      let byteLimit = resolution == .quickLookCandidate
+        ? limits.quickLookByteLimit : limits.imageByteLimit
+      guard data.count <= byteLimit else {
+        return (.oversized(byteCount: data.count, limit: byteLimit), data.count, .empty)
+      }
       let lease = try makeResource(pathExtension: pathExtension)
       let handle = try FileHandle(forWritingTo: lease.url)
       defer { try? handle.close() }
@@ -68,6 +75,10 @@ struct RemoteFilePreviewContentLoader {
         let next = try await read(
           request, location: location, binding: binding, offset: offset,
           revision: revision, size: first.size)
+        guard next.data!.count <= byteLimit - Int(offset) else {
+          let received = Int(offset) + next.data!.count
+          return (.oversized(byteCount: received, limit: byteLimit), received, .empty)
+        }
         try handle.write(contentsOf: next.data!)
         offset += Int64(next.data!.count)
       }
