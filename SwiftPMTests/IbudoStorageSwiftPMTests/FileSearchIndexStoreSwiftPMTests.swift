@@ -130,7 +130,7 @@ struct FileSearchIndexStoreSwiftPMTests {
     let database = try StorageTestFixture.migratedDatabase()
     let store = FileSearchIndexStore(database: database)
     let oldCurrentRoot = try root(
-      path: "/repo",
+      path: "/repo", rootGeneration: FileTreeContextGeneration(8),
       indexGeneration: FileSearchIndexGeneration(1),
       contentRevision: FileSearchContentRevision(1)
     )
@@ -825,18 +825,22 @@ struct FileSearchIndexStoreSwiftPMTests {
     #expect(counts == [1, 1])
   }
 
-  @Test
-  func olderCompletionDoesNotPruneNewerGeneration() throws {
+  @Test(arguments: [false, true])
+  func latestSnapshotDoesNotSelectOlderCompletion(acrossRootGenerations: Bool) throws {
     let database = try StorageTestFixture.migratedDatabase()
     let store = FileSearchIndexStore(database: database)
-    let older = try root(path: "/repo", indexGeneration: FileSearchIndexGeneration(1))
-    let newer = try root(path: "/repo", indexGeneration: FileSearchIndexGeneration(2))
-    try seedIdentity(newer, relativePath: "Newer.swift", store: store)
+    let older = try root(path: "/repo", indexGeneration: FileSearchIndexGeneration(acrossRootGenerations ? 3 : 1))
+    let newer = try root(
+      path: "/repo", rootGeneration: FileTreeContextGeneration(acrossRootGenerations ? 8 : 7),
+      indexGeneration: FileSearchIndexGeneration(2))
     try seedIdentity(older, relativePath: "Older.swift", store: store)
-
+    try seedIdentity(newer, relativePath: "Newer.swift", store: store)
+    if !acrossRootGenerations { try seedIdentity(older, relativePath: "Older.swift", store: store) }
     let snapshot = try store.latestSnapshotForRootScope(
       rootContext: rootContext(path: "/repo"), limit: 10)
-    #expect(snapshot?.root == newer)
+    #expect(snapshot?.root == (acrossRootGenerations ? older : newer))
+    let summary = FileSearchIndexSummary(indexedCount: 1)
+    #expect(snapshot?.status == (acrossRootGenerations ? .stale(summary) : .ready(summary)))
     #expect(snapshot?.records.map(\.relativePath) == ["Newer.swift"])
   }
 
@@ -885,7 +889,7 @@ struct FileSearchIndexStoreSwiftPMTests {
   private func pruneCompletedRoot(_ root: FileSearchRootIdentity, database: AppDatabase) throws {
     let cleanup = FileSearchSnapshotCleanup(database: database, startedBefore: .distantFuture)
     for table in FileSearchSnapshotCleanup.Table.allCases {
-      var cursor: Int64 = 0
+      var cursor: [DatabaseValue]?
       while let next = try cleanup.pruneBatch(in: table, after: cursor, scope: .root(root)) {
         cursor = next
       }

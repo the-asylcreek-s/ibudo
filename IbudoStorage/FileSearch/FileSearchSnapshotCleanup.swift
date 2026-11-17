@@ -42,7 +42,7 @@ public struct FileSearchSnapshotCleanup: Sendable {
 
   private func sweep(scope: Scope) async throws {
     for table in Table.allCases {
-      var cursor: Int64 = 0
+      var cursor: [DatabaseValue]?
       while true {
         try Task.checkCancellation()
         do {
@@ -157,37 +157,65 @@ public struct FileSearchSnapshotCleanup: Sendable {
       """
   }
 
+  private func batchSelection(
+    in table: Table, after cursor: [DatabaseValue]?, limit: Int, scope: Scope
+  ) -> (sql: String, arguments: StatementArguments) {
+    let filter = scope.filter
+    var arguments = filter.arguments
+    let key: [String]
+    switch scope {
+    case .backlog:
+      key = ["rowid"]
+    case .closedTab:
+      key = ["root_path", "source_pane_content_id", "root_generation", "index_generation", "content_revision"]
+        + (table == .records ? ["id"] : [])
+    case .root:
+      key = ["root_generation", "index_generation", "content_revision"] + (table == .records ? ["id"] : [])
+    }
+
+    // Match the scope index's order so SQLite can stop at LIMIT without sorting the scope.
+    let columns = key.joined(separator: ", ")
+    var predicate = filter.sql
+    if let cursor {
+      let placeholders = key.map { _ in "?" }.joined(separator: ", ")
+      predicate += " AND (\(columns)) > (\(placeholders))"
+      arguments += StatementArguments(cursor)
+    }
+    arguments += [limit]
+    return (
+      "SELECT rowid, \(columns) FROM \(table.rawValue) AS old WHERE \(predicate) ORDER BY \(columns) LIMIT ?",
+      arguments
+    )
+  }
+
   func pruneBatch(
-    in table: Table, after cursor: Int64, limit: Int = 64, scope: Scope = .backlog
-  ) throws -> Int64? {
-    try database.queue.writeWithoutTransaction { db in
+    in table: Table, after cursor: [DatabaseValue]? = nil, limit: Int = 64, scope: Scope = .backlog
+  ) throws -> [DatabaseValue]? {
+    let selection = batchSelection(in: table, after: cursor, limit: limit, scope: scope)
+    return try database.queue.writeWithoutTransaction { db in
       // Keep a contention wait from monopolizing the shared queue.
       let busyTimeout = try Int.fetchOne(db, sql: "PRAGMA busy_timeout") ?? 0
       try db.execute(sql: "PRAGMA busy_timeout = 10")
       defer { try? db.execute(sql: "PRAGMA busy_timeout = \(busyTimeout)") }
 
-      var next: Int64?
+      var next: [DatabaseValue]?
       try db.inTransaction(.immediate) {
-        // Limit rows examined as well as deletions. LIMIT on matching rows
-        // could scan millions of retained records inside one transaction.
-        let rowIDs = try Int64.fetchAll(db, sql: """
-          SELECT rowid FROM \(table.rawValue) WHERE rowid > ? ORDER BY rowid LIMIT ?
-          """, arguments: [cursor, limit])
-        guard let last = rowIDs.last else { return .commit }
-        // Rows written after the sweep began may belong to an in-flight rebuild.
-        let filter = scope.filter
-        var arguments: StatementArguments = [cursor, last, cutoff]
-        arguments += filter.arguments
+        let rows = try Row.fetchAll(db, sql: selection.sql, arguments: selection.arguments)
+        guard let last = rows.last else { return .commit }
+
+        // Delete only the selected rowids. Newer rows may belong to an in-flight rebuild.
+        let placeholders = rows.map { _ in "?" }.joined(separator: ", ")
+        var arguments = StatementArguments(rows.map { $0[0] as Int64 })
+        arguments += [cutoff]
         if table == .snapshots, case .root(let root) = scope {
           arguments += [root.rootGeneration.rawValue, root.indexGeneration.rawValue,
                         root.contentRevision.rawValue]
         }
-        // Force the bounded rowid range even when a scope matches another index.
         try db.execute(sql: """
-          DELETE FROM \(table.rawValue) AS old NOT INDEXED
-          WHERE rowid > ? AND rowid <= ? AND updated_at < ? AND (\(filter.sql)) AND (\(table.obsolete(in: scope)))
+          DELETE FROM \(table.rawValue) AS old
+          WHERE rowid IN (\(placeholders)) AND updated_at < ? AND (\(table.obsolete(in: scope)))
           """, arguments: arguments)
-        next = last
+        next = (1..<last.count).map { last[$0] as DatabaseValue }
         return .commit
       }
       return next
