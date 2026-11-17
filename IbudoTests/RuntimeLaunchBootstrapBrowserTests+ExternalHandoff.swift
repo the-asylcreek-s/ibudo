@@ -87,6 +87,38 @@ extension RuntimeLaunchBootstrapBrowserTests {
     XCTAssertEqual(confirmed, ["zoommtg://join", "zoommtg://join"])
     XCTAssertEqual(opened, ["zoommtg://join", "https://example.com", "mailto:user@example.com"])
   }
+
+  func testPageContentAppLaunchDropsRequestsWhilePaneConfirmationIsPending() throws {
+    let request = BrowserExternalOpenRequest(
+      url: try XCTUnwrap(URL(string: "zoommtg://join")),
+      source: .browserPane(PaneContentID("pane")),
+      disposition: .externalScheme)
+    var duringConfirmation: (@MainActor () -> Void)?
+    var confirmationCount = 0
+    var openCount = 0
+    let opener = BrowserExternalURLOpener(
+      openURL: { _ in openCount += 1; return true },
+      confirmAppLaunch: { _ in
+        confirmationCount += 1
+        let callback = duringConfirmation
+        duringConfirmation = nil
+        callback?()
+        return true
+      })
+    let otherPane = BrowserExternalOpenRequest(
+      url: request.url, source: .browserPane(PaneContentID("other-pane")),
+      disposition: .externalScheme)
+    duringConfirmation = {
+      XCTAssertEqual(opener.openFromPageContent(request), .declined)
+      XCTAssertEqual(opener.openFromPageContent(otherPane), .declined)
+      XCTAssertEqual(openCount, 0)
+    }
+
+    XCTAssertEqual(opener.openFromPageContent(request), .accepted)
+    XCTAssertEqual(opener.openFromPageContent(request), .accepted)
+    XCTAssertEqual(confirmationCount, 2)
+    XCTAssertEqual(openCount, 2)
+  }
 }
 
 private func XCTAssertUnavailableDiagnostic(

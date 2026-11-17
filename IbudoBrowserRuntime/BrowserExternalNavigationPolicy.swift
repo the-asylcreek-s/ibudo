@@ -8,7 +8,7 @@ public enum BrowserExternalNavigationDisposition: Equatable, Sendable {
   case systemBrowser
 }
 
-public enum BrowserExternalOpenSource: Equatable, Sendable {
+public enum BrowserExternalOpenSource: Hashable, Sendable {
   case browserPane(PaneContentID)
   case action(ActionID)
 }
@@ -67,9 +67,8 @@ public struct BrowserExternalNavigationPolicy: @unchecked Sendable {
       url.absoluteString,
       isEmptyNewPane: url.absoluteString == "about:blank"
     )
-    if result.isExternalHandoff && !isUserActivated { return .deny }
     if opensNewWindow {
-      guard isUserActivated else { return .deny }
+      guard isUserActivated || result.isExternalHandoff else { return .deny }
       return decideNewWindow(url: url, source: source)
     }
     if !isMainFrame {

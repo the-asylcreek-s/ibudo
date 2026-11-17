@@ -2,13 +2,20 @@ import AppKit
 import IbudoBrowserRuntime
 
 @MainActor
-struct BrowserExternalURLOpener {
-  var openURL: @MainActor (URL) -> Bool = { url in
-    NSWorkspace.shared.open(url)
-  }
-  var confirmAppLaunch: @MainActor (URL) -> Bool = BrowserExternalURLOpener.confirmWithAlert
-  var record: @MainActor (BrowserExternalOpenRequest, BrowserExternalOpenResult) -> Void = {
-    _, _ in
+final class BrowserExternalURLOpener {
+  private let openURL: @MainActor (URL) -> Bool
+  private let confirmAppLaunch: @MainActor (URL) -> Bool
+  private let record: @MainActor (BrowserExternalOpenRequest, BrowserExternalOpenResult) -> Void
+  private var isConfirming = false
+
+  init(
+    openURL: @escaping @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) },
+    confirmAppLaunch: @escaping @MainActor (URL) -> Bool = BrowserExternalURLOpener.confirmWithAlert,
+    record: @escaping @MainActor (BrowserExternalOpenRequest, BrowserExternalOpenResult) -> Void = { _, _ in }
+  ) {
+    self.openURL = openURL
+    self.confirmAppLaunch = confirmAppLaunch
+    self.record = record
   }
 
   func open(_ request: BrowserExternalOpenRequest) -> BrowserExternalOpenResult {
@@ -21,7 +28,15 @@ struct BrowserExternalURLOpener {
   /// cannot prove a user gesture; the user confirms before another app opens.
   func openFromPageContent(_ request: BrowserExternalOpenRequest) -> BrowserExternalOpenResult {
     let scheme = request.url.scheme?.lowercased()
-    guard scheme == "http" || scheme == "https" || confirmAppLaunch(request.url) else {
+    if scheme == "http" || scheme == "https" { return open(request) }
+
+    // The alert is app-modal and can process navigations from any pane before
+    // returning; drop them so pages cannot stack prompts.
+    guard !isConfirming else { return .declined }
+    isConfirming = true
+    defer { isConfirming = false }
+
+    guard confirmAppLaunch(request.url) else {
       record(request, .declined)
       return .declined
     }
