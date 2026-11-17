@@ -127,7 +127,7 @@ func (h *hostServices) beginSSHCopy(ctx context.Context, payload json.RawMessage
 		return nil, err.Error()
 	}
 	begin, _ := json.Marshal(map[string]any{"connectionID": request.Destination.ConnectionID, "generation": request.Destination.Generation, "sessionID": request.Destination.SessionID, "destination": request.Directory, "basename": basename, "expectedSize": request.Size, "collisionPolicy": request.CollisionPolicy})
-	value, code := h.beginSSHUpload(begin)
+	value, code := h.beginSSHUpload(begin, source.profile.DisplayName+":"+request.Path)
 	if code != "" {
 		return nil, code
 	}

@@ -98,6 +98,9 @@ func (t *hostTrace) ownerEvent(event hostActivityEvent, recordingFailed bool) {
 	if event.DurationMS != nil {
 		duration = *event.DurationMS
 	}
+	for _, key := range []string{"display_name", "source_name", "destination_name"} {
+		delete(event.Metadata, key)
+	}
 	t.append(hostTraceRecord{Name: event.EventType, Operation: event.OperationID, EventID: event.ID,
 		Status: event.Status, Code: event.DiagnosticCode, DurationMS: duration, Metadata: event.Metadata})
 	if recordingFailed {

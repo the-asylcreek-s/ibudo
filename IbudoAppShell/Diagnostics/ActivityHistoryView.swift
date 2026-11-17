@@ -90,6 +90,9 @@ private struct ActivityHistoryRow: View {
           )
           .accessibilityIdentifier("activity.copy-remote-path.\(event.id)")
         }
+        ForEach(event.context.details, id: \.label) { item in
+          detail(item.label, item.value)
+        }
         if let recovery = event.recovery { detail("Recovery", recoveryText(recovery)) }
         if let code = event.diagnosticCode { detail("Diagnostic code", code) }
         if let duration = event.durationMS { detail("Duration", "\(duration) ms") }
@@ -109,6 +112,10 @@ private struct ActivityHistoryRow: View {
         VStack(alignment: .leading, spacing: 4) {
           Text(event.summary.isEmpty ? "Activity recorded" : event.summary)
             .font(.callout).fixedSize(horizontal: false, vertical: true)
+          if let target = event.context.summary, !event.summary.contains(target) {
+            Text(target).font(.caption).foregroundStyle(.secondary)
+              .lineLimit(2).help(target)
+          }
           HStack(spacing: 5) {
             Text(outcome.label)
             Text("·")

@@ -141,6 +141,7 @@ func (v *viewer) resync() ([]event, error) {
 }
 
 type terminal struct {
+	activityContext hostActivityContext
 	protectedInput  sshProtectedInputGate
 	managed         *managedTerminalReference
 	mu              sync.Mutex
@@ -230,16 +231,26 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 	}
 	cmd, err := s.launch(r)
 	if err != nil {
+		s.recordTerminalOwnerEvent(id, "failed", nil, false, hostActivityContext{CWD: activityText(r.CWD)})
 		return nil, err
 	}
-	return s.startTerminalLocked(r, cols, rows, cmd, nil)
+	t, err := s.startTerminalLocked(r, cols, rows, cmd, nil)
+	if err != nil {
+		s.recordTerminalOwnerEvent(id, "failed", nil, false, hostActivityContext{CWD: activityText(cmd.Dir)})
+	}
+	return t, err
 }
 
 // The caller holds s.mu across registration and PTY creation. A managed resource
 // is never briefly visible as an ordinary, recreatable local terminal.
 func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, managed *managedTerminalReference) (*terminal, error) {
 	id := r.TerminalID
-	t := &terminal{id: id, cols: cols, rows: rows, cmd: cmd, managed: managed, viewers: make(map[*viewer]bool)}
+	t := &terminal{activityContext: hostActivityContext{CWD: activityText(cmd.Dir)}, id: id, cols: cols, rows: rows, cmd: cmd, managed: managed, viewers: make(map[*viewer]bool)}
+	if managed != nil {
+		if connection := s.sshConnections[managed.ConnectionID]; connection != nil {
+			t.activityContext = sshActivityContext(connection)
+		}
+	}
 	if _, exists := s.ledger[id]; managed == nil || !exists {
 		if err := s.remember(id); err != nil {
 			return nil, err
@@ -296,7 +307,7 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 		return nil, err
 	}
 	created = true
-	s.recordTerminalOwnerEvent(id, "created", nil, false)
+	s.recordTerminalOwnerEvent(id, "created", nil, false, t.activityContext)
 	go s.read(t)
 	s.terminals[id] = t
 	return t, nil
@@ -341,7 +352,7 @@ func (s *server) read(t *terminal) {
 			intentional = c.snapshot.State == sshDisconnecting || c.snapshot.Closed
 		}
 	}
-	s.recordTerminalOwnerEvent(t.id, "exited", &code, intentional)
+	s.recordTerminalOwnerEvent(t.id, "exited", &code, intentional, t.activityContext)
 	s.recordExit(t.id, code)
 	s.sshTerminalExitedLocked(t, code)
 	s.mu.Unlock()

@@ -40,6 +40,7 @@ type hostGitExecutor interface {
 type hostGit struct {
 	recordOwnerEvent   func(hostActivityEvent)
 	activityScope      string
+	activityContext    hostActivityContext
 	retainActiveLeases bool
 	leaseIdle          time.Duration
 	receiptTTL         time.Duration

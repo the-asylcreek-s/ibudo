@@ -27,6 +27,7 @@ extension SSHCredentialRuntimeComposition {
   ) -> Self {
     let profileStore = SSHProfileStore(database: database)
     let credentialStore = SSHCredentialStore(database: database)
+    let activityStore = ActivityEventStore(database: database)
     let coordinator = SSHCredentialCoordinator(
       storage: storageAdapter(
         profileStore: profileStore,
@@ -34,21 +35,69 @@ extension SSHCredentialRuntimeComposition {
       keychain: keychainAdapter(keychainStore),
       diagnostics: diagnostics)
     return Self(
-      coordinator: coordinator,
+      saveWithAuthoritativeProfile: { request in
+        let result = await coordinator.saveWithAuthoritativeProfile(request)
+        let name: String
+        switch request.operation {
+        case .create(let draft): name = draft.displayName
+        case .update(_, _, let draft): name = draft.displayName
+        }
+        var profileID = result.authoritativeProfile?.id
+        if profileID == nil, case .update(let id, _, _) = request.operation { profileID = id }
+        recordCredentialActivity(activityStore, operation: request.operation.kind.rawValue,
+          summary: request.operation.kind == .create ? "Create SSH profile" : "Update SSH profile",
+          profileID: profileID, displayName: name, result: result.coordinationResult)
+        return result
+      },
+      deletePurpose: { id, revision, purpose in
+        let name = credentialProfileName(profileStore, id: id)
+        let result = await coordinator.deletePurpose(profileID: id, expectedRevision: revision, purpose: purpose)
+        recordCredentialActivity(activityStore, operation: "credential_delete", summary: "Delete SSH profile credential",
+          profileID: id, displayName: name, result: result)
+        return result
+      },
+      deleteProfile: { id, revision in
+        let name = credentialProfileName(profileStore, id: id)
+        let result = await coordinator.deleteProfile(profileID: id, expectedRevision: revision)
+        recordCredentialActivity(activityStore, operation: "delete", summary: "Delete SSH profile",
+          profileID: id, displayName: name, result: result)
+        return result
+      },
+      cleanupCommittedDeletion: { work in
+        let result = await coordinator.cleanupCommittedDeletion(work)
+        if !work.credentialIDs.isEmpty {
+          recordCredentialActivity(activityStore, operation: "credential_cleanup", summary: "Clean up SSH credentials",
+            result: result, cleanupOnly: true)
+        }
+        return result
+      },
+      repairPendingDeletions: {
+        let hadPendingWork = (try? credentialStore.pendingDeletionDrainUpperBound()) != nil
+        let result = await coordinator.repairPendingDeletions()
+        if hadPendingWork || result.outcome != .saved {
+          recordCredentialActivity(activityStore, operation: "credential_repair", summary: "Repair SSH credential cleanup",
+            result: result, cleanupOnly: true)
+        }
+        return result
+      },
       scheduleRepair: scheduleRepair,
       deleteInvalidProfile: { profileID, token in
+        let result: SSHCredentialCoordinationResult
         do {
           switch try credentialStore.deleteInvalidProfile(id: profileID, token: token) {
           case .succeeded(let deletion) where deletion.mutationCommitted:
-            return await coordinator.cleanupCommittedDeletion(deletion.cleanupWork)
+            result = await coordinator.cleanupCommittedDeletion(deletion.cleanupWork)
           case .stale:
-            return boundedResult(.staleProfile)
+            result = boundedResult(.staleProfile)
           case .succeeded, .missing, .unavailable, .failed:
-            return boundedResult(.failed)
+            result = boundedResult(.failed)
           }
         } catch {
-          return boundedResult(.failed)
+          result = boundedResult(.failed)
         }
+        recordCredentialActivity(activityStore, operation: "deleteInvalid", summary: "Delete invalid SSH profile",
+          profileID: profileID, result: result)
+        return result
       },
       loadConfigured: { profileID in
         Dictionary(
@@ -57,6 +106,43 @@ extension SSHCredentialRuntimeComposition {
           })
       },
       refreshProfiles: refreshProfiles)
+  }
+
+  private static func credentialProfileName(_ store: SSHProfileStore, id: UUID) -> String? {
+    guard let stored = try? store.profile(id: id), case .valid(let profile) = stored else { return nil }
+    return profile.displayName
+  }
+
+  private static func recordCredentialActivity(
+    _ store: ActivityEventStore, operation: String, summary: String,
+    profileID: UUID? = nil, displayName: String? = nil,
+    result: SSHCredentialCoordinationResult, cleanupOnly: Bool = false
+  ) {
+    let succeeded = cleanupOnly ? result.outcome == .saved : result.profileLinksCommitted
+    let cleanupFailed = result.cleanupOutcome == .keychainCleanupFailed
+    let partialFailure = succeeded && ![.saved, .preserved].contains(result.outcome)
+    let needsAttention = !succeeded || cleanupFailed || partialFailure
+    let blocked = [.cancelled, .authenticationDenied, .keychainLocked, .staleProfile].contains(result.outcome)
+    let detail = succeeded ? "completed" : blocked ? "not applied" : "failed"
+    _ = try? store.append(ActivityEventDraft(
+      category: .ssh, eventType: "ssh.profile.\(operation)",
+      severity: succeeded ? (needsAttention ? .warning : .info) : blocked ? .warning : .error,
+      status: succeeded ? .succeeded : blocked ? .blocked : .failed,
+      summary: "\(summary): \(detail)." + (succeeded && cleanupFailed ? " Credential cleanup needs attention."
+        : partialFailure ? " Some credential changes were not applied." : ""),
+      message: cleanupFailed && !cleanupOnly
+        ? "The profile change was saved, but credential cleanup failed. Cleanup will be retried."
+        : partialFailure ? "The profile change was saved, but some credential changes were not applied." : nil,
+      diagnosticCode: needsAttention ? "ssh_profile_\(operation)_\(result.outcome.rawValue)" : nil,
+      recovery: needsAttention ? .needsUserAction : nil,
+      attentionState: needsAttention ? .unread : .none,
+      context: ActivityEventContext(hostAlias: displayName, scopeType: .host,
+        scopeID: profileID?.uuidString),
+      metadata: ["display_name": displayName == nil
+          ? profileID.map { .string("\(operation == "deleteInvalid" ? "Invalid profile" : "Profile") \($0.uuidString.prefix(8))") } ?? .null : .null,
+        "outcome": .string(result.outcome.rawValue),
+        "profile_committed": .bool(result.profileLinksCommitted),
+        "cleanup_outcome": result.cleanupOutcome.map { .string($0.rawValue) } ?? .null]))
   }
 
   private static func storageAdapter(

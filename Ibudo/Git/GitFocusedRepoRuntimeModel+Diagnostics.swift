@@ -206,6 +206,7 @@ extension GitFocusedRepoRuntimeModel {
       "operation_id": .string(mutation.operationID.rawValue), "request_id": .string(requestID.rawValue),
       "command_start_observed": .bool(commandStarted), "outcome_uncertain": .bool(uncertain)]
     if case .hunk(let value) = mutation {
+      if context.repositoryID.endpoint == .local { metadata["display_name"] = .string(value.file.displayPath) }
       metadata.merge(GitHunkMutationDiagnostics.metadata(file: value.file, hunk: value.hunk,
         anchorLine: value.anchorLine, repositoryID: context.repositoryID, surface: "git_panel"),
         uniquingKeysWith: { _, new in new })
@@ -217,7 +218,9 @@ extension GitFocusedRepoRuntimeModel {
       actionID: mutation.actionID, diagnosticCode: error?.diagnosticCode,
       recovery: error == nil ? nil : .needsUserAction, attentionState: error == nil ? .none : .unread,
       context: ActivityEventContext(workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID,
-        paneID: context.sourcePaneContentID, scopeType: .panel, scopeID: PanelModeID.git.rawValue),
+        paneID: context.sourcePaneContentID,
+        paneTitle: context.repositoryID.endpoint == .local ? context.sourcePaneTitle : nil,
+        repoPath: context.repositoryID.endpoint == .local ? context.repoRoot : nil, scopeType: .panel, scopeID: PanelModeID.git.rawValue),
       metadata: metadata))
   }
 }

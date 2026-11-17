@@ -47,6 +47,19 @@ func TestSSHImportCommitUsesRetainedOwnerPreviewAndRiskSelection(t *testing.T) {
 	if len(result.Profiles) != 1 || result.Profiles[0].DisplayName != "accepted" || result.Profiles[0].ID == accepted.ID || !reflect.DeepEqual(result.Profiles[0].Provenance, accepted.Provenance) {
 		t.Fatal("owner preview or selection changed")
 	}
+	page := activityRead(t, h.activity, "activity.history", `{"limit":100}`).(hostActivityPage)
+	foundReceipt := false
+	for _, row := range page.Events {
+		if row.Metadata["operation_id"] == commitID {
+			foundReceipt = true
+			if row.Summary != "Import SSH profiles: accepted (1 SSH profile) · completed" || row.Metadata["source_name"] != path || row.Metadata["count"] != float64(1) {
+				t.Fatal("import context not persisted", row)
+			}
+		}
+	}
+	if !foundReceipt {
+		t.Fatal("missing import Activity receipt")
+	}
 	// A repeated operation submit returns the original import IDs.
 	if reply := sshExchangeCall(t, h, "submit", sshExchangeRequest{ID: commitID}); reply.Error != nil {
 		t.Fatal(reply.Error)

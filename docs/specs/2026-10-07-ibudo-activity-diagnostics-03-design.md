@@ -14,7 +14,7 @@ There is no separate diagnostics window, normal pane, captured pane, target sele
 The existing sidebar opens to app-wide persisted activity history. The prior report-first design was rejected because it hid what happened behind a state dump. The durable activity store already owns meaningful summaries, outcomes and recovery information.
 
 - Show newest events first across every status: started, succeeded, failed, blocked and recovered.
-- Each compact row shows its human summary, outcome, category and time. Expand it for available message, recovery explanation, diagnostic code, duration and precise time.
+- Each compact row shows its human summary, available target labels, outcome, category and time. Expand it for available host, terminal, repository/directory, target/source/destination names, message, recovery explanation, diagnostic code, duration and precise time.
 - Load a bounded page and offer older history. Update visible history when persisted events change. Stop observation when the sidebar closes.
 - Preserve prior rows on read failure and show retry feedback. Empty history differs from unavailable storage.
 - No workspace, tab or pane filters, target selectors, raw metadata viewer or new window.
@@ -38,7 +38,7 @@ Opening and refreshing inspect current state without launching tools, reconnecti
 
 ## Privacy
 
-Diagnostic report display and copying use the same explicit safe projections. Activity history uses a separate bounded presentation model that preserves sanitized human event text. Raw snapshots and stored log/event dictionaries are not presentation models.
+Diagnostic report display and copying use the same explicit safe projections. Activity history uses a separate bounded presentation model that preserves sanitized human event text and explicit target context. History may show human host/profile labels, terminal titles, repository/directory paths and allowlisted target/source/destination names. These fields do not enter diagnostic report copying or server trace output. Raw snapshots and stored log/event dictionaries are not presentation models.
 
 Remote reports exclude hosts, paths, raw IDs, tokens, payloads, registrations, terminal output, arbitrary request strings and unclassified error messages. Generation presence, enum states/reasons, bounded counts, and timestamps provide evidence without exposing identity. Local focus/cwd relationships remain diagnosable through presence/equality and provider information without arbitrary titles or free-form strings.
 

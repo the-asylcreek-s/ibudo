@@ -69,7 +69,9 @@ struct GitSidebarFileHeader: View {
           Spacer(minLength: 2)
           if let stats {
             Text("+\(stats.additions)").foregroundStyle(Color(hex: IbudoTheme.paletteHex(at: 14)))
+              .fixedSize(horizontal: true, vertical: false)
             Text("−\(stats.deletions)").foregroundStyle(Color(hex: IbudoTheme.paletteHex(at: 9)))
+              .fixedSize(horizontal: true, vertical: false)
           }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -23,12 +23,25 @@ func decodeSSHRequest(data json.RawMessage, value any) error {
 	return nil
 }
 
-func (h *hostServices) executeSSHProfiles(ctx context.Context, method string, payload json.RawMessage) (any, string) {
+func (h *hostServices) executeSSHProfiles(ctx context.Context, method string, payload json.RawMessage) (resultValue any, resultCode string) {
+	displayName := ""
+	if sshProfileMethodMutates(method) {
+		defer func() { h.recordSSHProfileMutation(method, payload, resultValue, resultCode, displayName) }()
+	}
 	if h.storage == nil {
 		return nil, "storage_bootstrap_required"
 	}
 	var result any
 	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
+		if sshProfileMethodMutates(method) {
+			var identity struct {
+				ID string `json:"id"`
+			}
+			_ = json.Unmarshal(payload, &identity)
+			if sshUUID(identity.ID) {
+				_ = db.QueryRowContext(ctx, "SELECT display_name FROM ssh_profiles WHERE id=?", strings.ToUpper(identity.ID)).Scan(&displayName)
+			}
+		}
 		switch method {
 		case "ssh.profiles.list":
 			var request struct{}

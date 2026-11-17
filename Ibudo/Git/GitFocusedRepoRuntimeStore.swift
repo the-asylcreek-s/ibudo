@@ -524,7 +524,8 @@ final class GitFocusedRepoRuntimeStore {
         sourceFingerprint: ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: target.id),
         presentationGeneration: target.presentationGeneration,
         originatingReceipt: originatingReceipt,
-        startedAt: .now
+        startedAt: .now,
+        displayName: "\(target.entry.ref) · \(target.entry.objectID.rawValue.prefix(8))"
       )
       let confirmationPhase: String
       switch confirmation {

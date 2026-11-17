@@ -45,7 +45,9 @@ extension GitFocusedRepoRuntimeStore {
       summary: summary, message: "Refresh the diff and retry.", diagnosticCode: event.reason ?? name,
       recovery: .needsUserAction, attentionState: .unread,
       context: ActivityEventContext(workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID,
-        paneID: context.sourcePaneContentID, scopeType: .panel, scopeID: PanelModeID.git.rawValue),
+        paneID: context.sourcePaneContentID,
+        paneTitle: context.repositoryID.endpoint == .local ? context.sourcePaneTitle : nil,
+        repoPath: context.repositoryID.endpoint == .local ? context.repoRoot : nil, scopeType: .panel, scopeID: PanelModeID.git.rawValue),
       metadata: ["request_id": .string(event.requestID), "diff_mode": .string(event.mode.rawValue)]))
   }
 }

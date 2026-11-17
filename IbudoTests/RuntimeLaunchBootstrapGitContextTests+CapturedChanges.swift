@@ -336,7 +336,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
     ] {
       XCTAssertNotNil(activity.metadata[field], "Missing Activity field \(field)")
     }
-    let privateEvidence = terminalTrace + String(describing: activity.metadata)
+    XCTAssertEqual(activity.context.repoPath, repo.path)
+    XCTAssertNotNil(activity.metadata["display_name"])
+    var diagnosticMetadata = activity.metadata
+    diagnosticMetadata.removeValue(forKey: "display_name")
+    let privateEvidence = terminalTrace + String(describing: diagnosticMetadata)
     for forbidden in [repo.path, secondRepo.path, "stash@{0}", objectID.rawValue, "captured"] {
       XCTAssertFalse(privateEvidence.contains(forbidden))
     }

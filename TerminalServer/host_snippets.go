@@ -60,7 +60,7 @@ func validateSnippetDates(s hostSnippet) error {
 // Holding the revision mutex across the SQLite snapshot and commit prevents a
 // reply from claiming a cursor newer than its content. Other domains invalidate
 // through the same mutex. Nothing invalidates on rollback or missing records.
-func (h *hostServices) writeSnippetOperation(ctx context.Context, method string, input io.Reader, output io.Writer, operationIDs ...string) (uint64, string) {
+func (h *hostServices) writeSnippetOperation(ctx context.Context, method string, input io.Reader, output io.Writer, operationIDs ...string) (revisionResult uint64, codeResult string) {
 	var request snippetRequest
 	decoder := json.NewDecoder(input)
 	decoder.DisallowUnknownFields()
@@ -74,6 +74,33 @@ func (h *hostServices) writeSnippetOperation(ctx context.Context, method string,
 	if method != "list" && method != "read" && method != "create" && method != "update" && method != "delete" {
 		return 0, "unsupported_method"
 	}
+	committed := false
+	missing := false
+	if method == "create" || method == "update" || method == "delete" {
+		defer func() {
+			if !committed && codeResult == "" && !missing {
+				return
+			}
+			operationID := ""
+			if len(operationIDs) == 1 {
+				operationID = operationIDs[0]
+			}
+			if operationID == "" {
+				operationID = ownerEventID("snippet", h.identity.Epoch, time.Now().UTC().Format(time.RFC3339Nano))
+			}
+			status := "succeeded"
+			if codeResult != "" || missing {
+				status = "failed"
+			}
+			event := ownerEvent(ownerEventID("snippet", operationID), operationID, "system", "snippet."+method, status, map[string]any{"operation": method, "display_name": request.Title})
+			event.DiagnosticCode = codeResult
+			if missing {
+				event.DiagnosticCode = "snippet_missing"
+			}
+			event.Context = hostActivityContext{ScopeType: activityText("action"), ScopeID: activityText(ownerEventID("snippet", request.ID))}
+			h.recordOwnerEvent(event)
+		}()
+	}
 	if method == "create" || method == "update" {
 		request.Title = strings.TrimFunc(request.Title, snippetWhitespace)
 		if request.Title == "" || strings.TrimFunc(request.Body, snippetWhitespace) == "" {
@@ -86,7 +113,6 @@ func (h *hostServices) writeSnippetOperation(ctx context.Context, method string,
 	if h.storage == nil {
 		return revision, "storage_bootstrap_required"
 	}
-	committed := false
 	err := h.storage.withDatabase(ctx, func(db *sql.DB) error {
 		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: method == "list" || method == "read"})
 		if err != nil {
@@ -126,6 +152,12 @@ func (h *hostServices) writeSnippetOperation(ctx context.Context, method string,
 		case "read":
 			reply.Snippet, err = readHostSnippet(ctx, tx, request.ID)
 		case "delete":
+			readErr := tx.QueryRowContext(ctx, "SELECT title FROM snippets WHERE id=?", request.ID).Scan(&request.Title)
+			if errors.Is(readErr, sql.ErrNoRows) {
+				missing = true
+			} else if readErr != nil {
+				return readErr
+			}
 			var result sql.Result
 			result, err = tx.ExecContext(ctx, "DELETE FROM snippets WHERE id=?", request.ID)
 			if err == nil {
@@ -144,6 +176,7 @@ func (h *hostServices) writeSnippetOperation(ctx context.Context, method string,
 					return err
 				}
 				if previous == nil {
+					missing = true
 					break
 				}
 				s.CreatedAt = previous.CreatedAt
@@ -174,16 +207,6 @@ func (h *hostServices) writeSnippetOperation(ctx context.Context, method string,
 		return nil
 	})
 	if err == nil {
-		if committed {
-			operationID := ""
-			if len(operationIDs) == 1 {
-				operationID = operationIDs[0]
-			}
-			if operationID == "" {
-				operationID = ownerEventID("snippet", h.identity.Epoch, time.Now().UTC().Format(time.RFC3339Nano))
-			}
-			h.recordOwnerEvent(ownerEvent(ownerEventID("snippet", operationID), operationID, "system", "snippet."+method, "succeeded", map[string]any{"operation": method}))
-		}
 		return revision, ""
 	}
 	if errors.Is(err, errStorageBootstrapRequired) {

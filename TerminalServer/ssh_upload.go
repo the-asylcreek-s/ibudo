@@ -65,7 +65,7 @@ func (j *sshUploadJob) failLocked(err error) {
 	}
 }
 
-func (h *hostServices) beginSSHUpload(payload json.RawMessage) (any, string) {
+func (h *hostServices) beginSSHUpload(payload json.RawMessage, copySources ...string) (any, string) {
 	var request struct {
 		ConnectionID    string `json:"connectionID"`
 		Generation      string `json:"generation"`
@@ -117,6 +117,14 @@ func (h *hostServices) beginSSHUpload(payload json.RawMessage) (any, string) {
 	}
 	c.uploads[id] = j
 	event := ownerEvent(ownerEventID("transfer", request.ConnectionID, request.Generation, id), id, "ssh", "ssh.transfer", "started", map[string]any{"operation": "transfer", "transport": "ssh"})
+	event.Context = sshActivityContext(c)
+	event.Context.CWD = activityText(request.Destination)
+	event.Metadata["display_name"] = request.Basename
+	event.Metadata["destination_name"] = request.Destination
+	if len(copySources) == 1 {
+		event.Metadata["operation"] = "copy"
+		event.Metadata["source_name"] = copySources[0]
+	}
 	j.recordOwnerEvent, j.activity, j.activityStarted = h.recordOwnerEvent, &event, time.Now()
 	h.recordOwnerEvent(event)
 	directory := c.directory

@@ -99,7 +99,7 @@ struct SSHCredentialRuntimeComposition: Sendable {
       refreshProfiles: refreshProfiles)
   }
 
-  private init(
+  init(
     saveWithAuthoritativeProfile: @escaping SaveWithAuthoritativeProfile,
     deletePurpose: @escaping DeletePurpose,
     deleteProfile: @escaping DeleteProfile,

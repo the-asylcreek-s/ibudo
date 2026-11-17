@@ -24,7 +24,8 @@ enum ActivityLaunchRecorder {
       diagnosticCode: diagnostic.domain.rawValue,
       recovery: diagnostic.recovery,
       context: ActivityEventContext(),
-      metadata: ["source_path": .string(diagnostic.sourcePath)],
+      metadata: ["source_path": .string(diagnostic.sourcePath),
+        "display_name": .string(diagnostic.sourcePath)],
       traceID: traceContext?.traceID,
       spanID: traceContext?.spanID
     )
@@ -83,7 +84,7 @@ enum ActivityLaunchRecorder {
         eventType: "git.remote.not_applied", severity: .warning, status: .blocked,
         summary: isRemoteGit(context, actionID: actionID) ? "Git operation is unavailable." : reason, actionID: actionID, diagnosticCode: diagnosticCode,
         recovery: .needsUserAction,
-        context: ActivityEventContext(scopeType: .action, scopeID: actionID.rawValue),
+        context: eventContext(for: context, actionID: actionID),
         traceID: traceContext?.traceID, spanID: traceContext?.spanID)
     }
     return ActivityEventDraft(
@@ -147,6 +148,8 @@ enum ActivityLaunchRecorder {
       recovery: .autoRecovered,
       metadata: [
         "original_path": .string(recoveryRecord.originalDatabaseURL.path),
+        "source_name": .string(recoveryRecord.originalDatabaseURL.path),
+        "destination_name": .string(recoveryRecord.movedDatabaseURL.path),
         "moved_path": .string(recoveryRecord.movedDatabaseURL.path),
         "metadata_path": .string(recoveryRecord.metadataURL.path),
         "reason": .string(recoveryRecord.reason),
