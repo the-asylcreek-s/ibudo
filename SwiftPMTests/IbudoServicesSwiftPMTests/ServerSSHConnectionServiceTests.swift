@@ -59,6 +59,16 @@ struct ServerSSHConnectionServiceTests {
   }
 
   @Test
+  func currentOwnerRemovalUsesOneHandshake() async throws {
+    let transport = SSHConnectionServiceStub(epoch: "epoch")
+    let service = ServerSSHService(client: ServerServiceClient(transport: transport))
+    try await service.closeConnectionForRemoval(Self.resource)
+    let methods = await transport.methods
+    #expect(methods.filter { $0 == "server.info" } == ["server.info"])
+    #expect(await transport.closed)
+  }
+
+  @Test
   func retiredConnectionRemovalClosesOnlyAnExactEndedRecord() async throws {
     for state in ["lost", "disconnected", "failed", "connected", "connecting"] {
       for replaceTerminal in [false, true] {

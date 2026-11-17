@@ -1,8 +1,46 @@
 import Foundation
 import IbudoCore
+import Observation
+
+@MainActor
+@Observable
+public final class ManagedSSHCloseState {
+  public enum Scope: Hashable {
+    case pane(PaneContentID)
+    case tab(WorkspaceTabID)
+    case workspace
+  }
+
+  public private(set) var paneIDs: Set<PaneContentID> = []
+  public private(set) var coveredPaneIDs: Set<PaneContentID> = []
+  private var scopes: Set<Scope> = []
+
+  public func covers(_ scope: Scope) -> Bool {
+    scopes.contains(.workspace) || scopes.contains(scope)
+  }
+
+  public func begin(
+    _ scope: Scope, covering targets: Set<PaneContentID>, managedPaneIDs: Set<PaneContentID>
+  ) {
+    guard !managedPaneIDs.isEmpty else { return }
+    scopes.insert(scope)
+    coveredPaneIDs.formUnion(targets)
+    paneIDs.formUnion(managedPaneIDs)
+  }
+
+  public func end(
+    _ scope: Scope, covering targets: Set<PaneContentID>, managedPaneIDs: Set<PaneContentID>
+  ) {
+    guard !managedPaneIDs.isEmpty else { return }
+    scopes.remove(scope)
+    coveredPaneIDs.subtract(targets)
+    paneIDs.subtract(managedPaneIDs)
+  }
+}
 
 @MainActor
 public final class WorkspaceTabStore {
+  public let managedSSHCloseState = ManagedSSHCloseState()
   public internal(set) var tabs: [WorkspaceTabRecord]
   public private(set) var selectedTabID: WorkspaceTabID
   internal var composerDraftObservers: [UUID: (WorkspaceTabID) -> Void] = [:]

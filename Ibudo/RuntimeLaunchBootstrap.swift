@@ -89,6 +89,8 @@ final class PaneKeyboardFocusState {
 }
 
 enum WorkspaceDeletionRuntimeResult: Equatable {
+  case alreadyClosing
+  case closeInProgress
   case deleted(WorkspaceID, selectedWorkspaceID: WorkspaceID)
   case protectedDefault(WorkspaceID)
   case notFound(WorkspaceID)

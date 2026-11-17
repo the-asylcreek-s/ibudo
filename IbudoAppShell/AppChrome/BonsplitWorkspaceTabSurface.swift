@@ -33,6 +33,7 @@ public typealias ActionConfirmationRequester =
 public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDelegate {
   public let workspaceTabID: WorkspaceTabID
   public let controller: BonsplitController
+  let managedSSHCloseState: ManagedSSHCloseState?
   @ObservationIgnored public var paneContentRenderer: PaneContentRenderer
   public private(set) var keyboardFocusRevision: UInt64 = 0
 
@@ -190,9 +191,11 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     confirmAction: @escaping ActionConfirmationRequester = { _, _ in false },
     layoutLifecycleRecorder: PaneLayoutLifecycleRecording? = nil,
     paneContentRenderer: PaneContentRenderer? = nil,
-    sshProfileDisplayName: @escaping (UUID) -> String? = { _ in nil }
+    sshProfileDisplayName: @escaping (UUID) -> String? = { _ in nil },
+    managedSSHCloseState: ManagedSSHCloseState? = nil
   ) {
     self.sshProfileDisplayName = sshProfileDisplayName
+    self.managedSSHCloseState = managedSSHCloseState
     self.workspaceTabID = workspaceTabID
     self.reservePane = reservePane
     self.applySnapshot = applySnapshot
@@ -398,7 +401,12 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     }
 
     if request.kind.isTerminalLike {
-      return paneContentRenderer.render(request)
+      let content = paneContentRenderer.render(request)
+      guard request.kind == .sshTerminal, let managedSSHCloseState else { return content }
+      return AnyView(
+        content.overlay(alignment: .top) {
+          SSHClosingIndicator(state: managedSSHCloseState, paneID: request.paneContentID)
+        })
     }
 
     if request.kind == .filePreview {
@@ -491,5 +499,24 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     }
 
     paneContentRenderer.repairVisibleContent(requests)
+  }
+}
+
+private struct SSHClosingIndicator: View {
+  let state: ManagedSSHCloseState
+  let paneID: PaneContentID
+
+  var body: some View {
+    if state.paneIDs.contains(paneID) {
+      HStack(spacing: 8) {
+        ProgressView().controlSize(.small)
+        Text("Closing…")
+      }
+      .font(.callout)
+      .padding(8)
+      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+      .padding(8)
+      .allowsHitTesting(false)
+    }
   }
 }

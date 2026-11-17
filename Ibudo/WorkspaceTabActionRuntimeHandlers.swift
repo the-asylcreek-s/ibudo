@@ -559,8 +559,13 @@ extension WorkspaceTabActionHandlers {
     preflightOnly: Bool = false,
     managedSSHCloseAcknowledged: Bool = false
   ) -> ActionDispatchResult {
-    guard store.tabs.contains(where: { $0.id == tabID }) else {
+    guard let tab = store.tabs.first(where: { $0.id == tabID }) else {
       return workspaceTabNotFound()
+    }
+    if !preflightOnly, !managedSSHCloseAcknowledged,
+      let overlap = overlappingTabClose(tab, store: store)
+    {
+      return overlap
     }
     guard store.tabs.count > 1 else {
       return .unavailable(
@@ -663,9 +668,16 @@ extension WorkspaceTabActionHandlers {
     execute: ActionDispatchExecutor = { $0() },
     closeManagedSSH: (@MainActor (Set<PaneContentID>) async throws -> Void)?
   ) async -> ActionDispatchResult {
+    guard let tab = store.tabs.first(where: { $0.id == tabID }) else {
+      return workspaceTabNotFound()
+    }
+    if let overlap = overlappingTabClose(tab, store: store) { return overlap }
     let managedPaneIDs = managedSSHPaneIDs.union(
-      ManagedSSHExplicitClose.persistedPaneIDs(
-        in: store.tabs.first { $0.id == tabID }?.paneContents ?? []))
+      ManagedSSHExplicitClose.persistedPaneIDs(in: tab.paneContents))
+    let targets = Set(tab.paneContents.map(\.id))
+    let closeState = store.managedSSHCloseState
+    closeState.begin(.tab(tabID), covering: targets, managedPaneIDs: managedPaneIDs)
+    defer { closeState.end(.tab(tabID), covering: targets, managedPaneIDs: managedPaneIDs) }
     let preflight = execute {
       closeWorkspaceTab(
         tabID, store: store, terminalRuntimeRegistry: terminalRuntimeRegistry,
@@ -673,7 +685,7 @@ extension WorkspaceTabActionHandlers {
         managedSSHPaneIDs: managedPaneIDs, preflightOnly: !managedPaneIDs.isEmpty)
     }
     guard !managedPaneIDs.isEmpty, case .succeeded = preflight else { return preflight }
-    guard let closeManagedSSH, let tab = store.tabs.first(where: { $0.id == tabID }) else {
+    guard let closeManagedSSH else {
       return ManagedSSHExplicitClose.failure(actionID: "workspace_tab.close")
     }
     let selectedTabID = store.selectedTabID
@@ -698,6 +710,17 @@ extension WorkspaceTabActionHandlers {
         confirmation: confirmation, onTabClosed: onTabClosed,
         managedSSHPaneIDs: managedPaneIDs, managedSSHCloseAcknowledged: true)
     }
+  }
+
+  private static func overlappingTabClose(
+    _ tab: WorkspaceTabRecord, store: WorkspaceTabStore
+  ) -> ActionDispatchResult? {
+    let closeState = store.managedSSHCloseState
+    if closeState.covers(.tab(tab.id)) { return succeeded("workspace_tab.close") }
+    if !closeState.coveredPaneIDs.isDisjoint(with: tab.paneContents.map(\.id)) {
+      return ManagedSSHExplicitClose.inProgress
+    }
+    return nil
   }
 
   private static func terminalPaneIDs(
@@ -763,6 +786,13 @@ extension WorkspaceTabActionHandlers {
 
 @MainActor
 enum ManagedSSHExplicitClose {
+  static var inProgress: ActionDispatchResult {
+    .unavailable(
+      ActionUnavailable(
+        reason: "A close is in progress. Try again when it finishes.",
+        diagnosticCode: "close_in_progress"))
+  }
+
   static func persistedPaneIDs(in panes: [PaneContentRecord]) -> Set<PaneContentID> {
     Set(
       panes.filter {

@@ -116,6 +116,11 @@ final class WorkspacePaneRuntimeCoordinator {
     didActivateSelectedWorkspace: @MainActor () -> Void,
     didDeleteWorkspace: @MainActor () -> Void
   ) -> WorkspaceDeletionRuntimeResult {
+    let closeState = workspaceStore.workspaces.first { $0.id == id }?.tabStore.managedSSHCloseState
+    if let closeState {
+      if closeState.covers(.workspace) { return .alreadyClosing }
+      if !closeState.coveredPaneIDs.isEmpty { return .closeInProgress }
+    }
     switch prepareDeletion(id, confirmation: confirmation) {
     case .result(let result): return result
     case .ready(let plan):
@@ -136,12 +141,20 @@ final class WorkspacePaneRuntimeCoordinator {
     didActivateSelectedWorkspace: @MainActor () -> Void,
     didDeleteWorkspace: @MainActor () -> Void
   ) async -> WorkspaceDeletionRuntimeResult {
+    let closeState = workspaceStore.workspaces.first { $0.id == id }?.tabStore.managedSSHCloseState
+    if let closeState {
+      if closeState.covers(.workspace) { return .alreadyClosing }
+      if !closeState.coveredPaneIDs.isEmpty { return .closeInProgress }
+    }
     let plan: WorkspaceDeletionPlan
     switch prepareDeletion(id, confirmation: confirmation) {
     case .result(let result): return result
     case .ready(let prepared): plan = prepared
     }
     let paneIDs = managedSSHPaneIDs(in: plan)
+    let targets = Set(plan.paneContentIDs)
+    closeState?.begin(.workspace, covering: targets, managedPaneIDs: paneIDs)
+    defer { closeState?.end(.workspace, covering: targets, managedPaneIDs: paneIDs) }
     if let firstPaneID = paneIDs.first {
       let selectedWorkspaceID = workspaceStore.selectedWorkspaceID
       guard let store = workspaceStore.workspaces.first(where: { $0.id == id })?.tabStore else {
