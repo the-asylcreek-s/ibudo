@@ -114,6 +114,9 @@ targetTemplates:
         Debug:
           ENABLE_TESTABILITY: YES
           SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+        Release:
+          ENABLE_HARDENED_RUNTIME: YES
+          CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
     dependencies:
       - sdk: AppKit.framework
       - sdk: QuickLookUI.framework

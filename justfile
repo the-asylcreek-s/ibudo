@@ -110,6 +110,10 @@ lint:
 build: generate
     xcodebuild build -project {{project}} -scheme {{scheme}} -destination '{{destination}}' -allowProvisioningUpdates ONLY_ACTIVE_ARCH=YES -derivedDataPath {{derived_data}}
 
+# Local Release build retains app_settings personal-team signing and provisioning.
+build-release-app: generate
+    xcodebuild build -project {{project}} -scheme {{scheme}} -configuration Release -destination '{{destination}}' -allowProvisioningUpdates ONLY_ACTIVE_ARCH=YES -derivedDataPath {{derived_data}}
+
 build-debug-app: generate
     xcodebuild build -project {{project}} -scheme {{debug_scheme}} -destination '{{destination}}' -allowProvisioningUpdates ONLY_ACTIVE_ARCH=YES -derivedDataPath {{derived_data}}
 
