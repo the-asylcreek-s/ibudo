@@ -716,7 +716,12 @@ extension WorkspaceTabActionHandlers {
     _ tab: WorkspaceTabRecord, store: WorkspaceTabStore
   ) -> ActionDispatchResult? {
     let closeState = store.managedSSHCloseState
-    if closeState.covers(.tab(tab.id)) { return succeeded("workspace_tab.close") }
+    // A split made while the earlier close runs adds panes it will not close.
+    if closeState.covers(.tab(tab.id)),
+      closeState.coveredPaneIDs.isSuperset(of: tab.paneContents.map(\.id))
+    {
+      return succeeded("workspace_tab.close")
+    }
     if !closeState.coveredPaneIDs.isDisjoint(with: tab.paneContents.map(\.id)) {
       return ManagedSSHExplicitClose.inProgress
     }

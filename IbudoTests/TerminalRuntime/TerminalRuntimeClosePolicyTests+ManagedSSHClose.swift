@@ -141,6 +141,36 @@ extension TerminalRuntimeClosePolicyTests {
     XCTAssertEqual(retry, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")))
   }
 
+  func testTabCloseAfterSplitDuringSolePaneCloseRequestsRetry() async throws {
+    let runtime = try Self.runtime(
+      adapter: RecordingClosePolicyTerminalRuntimeAdapter(), lastPaneExitPolicy: .closeWorkspaceTab)
+    let store = runtime.workspaceTabStore
+    let tab = try XCTUnwrap(store.selectedTab)
+    let paneID = try XCTUnwrap(tab.paneContents.first?.id)
+    let surface = try Self.selectedSurface(runtime)
+    try Self.replacePaneWithSSHTerminal(paneID, in: runtime)
+    _ = store.createTab()
+    _ = store.selectTab(tab.id)
+
+    _ = await PaneActionHandlers.dispatchCloseAcknowledged(
+      target: PaneActionTarget(tabID: tab.id, paneID: paneID, paneIDWasRequested: true),
+      context: runtime.currentActionContext(focusedWindowID: "window-1"),
+      store: store, terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+      lastPaneExitPolicy: .closeWorkspaceTab, managedSSHPaneIDs: [paneID],
+      closeManagedSSH: { _ in
+        XCTAssertEqual(surface.performSplitRight(targetPaneContentID: paneID), .succeeded)
+        let tabClose = await WorkspaceTabActionHandlers.closeWorkspaceTabAcknowledged(
+          tab.id, store: store, terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+          managedSSHPaneIDs: [paneID],
+          closeManagedSSH: { _ in XCTFail("Blocked tab close reached the owner") })
+        guard case .unavailable(let unavailable) = tabClose else {
+          return XCTFail("A tab with panes outside the running close must request a retry")
+        }
+        XCTAssertEqual(unavailable.diagnosticCode, "close_in_progress")
+      }, surfaceForTab: { _ in surface })
+    XCTAssertTrue(store.managedSSHCloseState.coveredPaneIDs.isEmpty)
+  }
+
   func testManagedSSHTabCloseCoversLocalPaneWhileWaitingForOwner() async throws {
     let runtime = try Self.runtime(adapter: RecordingClosePolicyTerminalRuntimeAdapter())
     let surface = try Self.selectedSurface(runtime)
