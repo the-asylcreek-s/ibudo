@@ -2,6 +2,15 @@
 
 Status: agreed.
 
+Local signing update, 2026-11-17:
+
+- Distribution is blocked until a Developer ID certificate is available.
+- Local Release builds use personal-team Apple Development signing with hardened runtime,
+  retaining the existing entitlements and provisioning profile for data-protection keychain access.
+- Notarization, an ad-hoc variant, a keychain fallback, and signing `ibudo-remote` before
+  computing its checksum are deferred.
+- This update supersedes the ad-hoc signing decisions below for current local builds.
+
 - Ibudo's first package target is a local macOS `.app` bundle.
 - The first package builds only for the host architecture.
 - The `.app` bundle is the first stable distribution checkpoint.
