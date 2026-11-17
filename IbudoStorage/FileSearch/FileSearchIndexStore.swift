@@ -94,27 +94,12 @@ public struct FileSearchIndexStore: Sendable {
           timestamp: timestamp
         )
       )
-      switch status {
-      case .ready, .limited:
-        let supersededIdentitySQL = """
-          \(Self.stableRootWhereSQL)
-            AND (root_generation <> ? OR index_generation < ?
-              OR (index_generation = ? AND content_revision < ?))
-          """
-        let arguments =
-          Self.rootScopeArguments(root)
-          + [generation.rawValue, generation.rawValue, contentRevision.rawValue]
-        try db.execute(
-          sql: "DELETE FROM search_records WHERE \(supersededIdentitySQL)",
-          arguments: arguments
-        )
-        try db.execute(
-          sql: "DELETE FROM file_tree_index WHERE \(supersededIdentitySQL)",
-          arguments: arguments
-        )
-      default:
-        break
-      }
+    }
+    switch status {
+    case .ready, .limited:
+      database.fileSearchCleanupRequests.continuation.yield(.root(root))
+    default:
+      break
     }
   }
 
@@ -195,7 +180,7 @@ public struct FileSearchIndexStore: Sendable {
   ) throws -> FileSearchStoredSnapshot? {
     let stored: (FileSearchRootIdentity, RecordSnapshot)? = try database.queue.read { db in
       guard try Self.hasRootIdentityColumns(db: db) else { return nil }
-      guard let row = try Row.fetchOne(
+      let exact = try Row.fetchOne(
         db,
         sql: """
           SELECT *
@@ -205,11 +190,43 @@ public struct FileSearchIndexStore: Sendable {
           LIMIT 1
           """,
         arguments: Self.rootScopeArguments(rootContext)
-      ) else { return nil }
+      )
+      // Root generations are local to the file tree runtime and restart at 1.
+      let row = try exact ?? Row.fetchOne(
+        db,
+        sql: """
+          SELECT *
+          FROM file_tree_index
+          WHERE \(Self.stableRootWhereSQL) AND status IN ('ready', 'limited', 'stale')
+          ORDER BY updated_at DESC, root_generation DESC, index_generation DESC, content_revision DESC
+          LIMIT 1
+          """,
+        arguments: [
+          rootContext.workspaceID.rawValue, rootContext.workspaceTabID.rawValue,
+          rootContext.rootPath, rootContext.sourcePaneContentID.rawValue,
+        ]
+      )
+      guard let row else { return nil }
       let root = try FileSearchIndexRowCodec.rootIdentity(from: row)
       return (root, try recordSnapshotForRoot(root, limit: limit, db: db))
     }
-    guard let (root, snapshot) = stored else { return nil }
+    guard let (storedRoot, snapshot) = stored else { return nil }
+    let root: FileSearchRootIdentity
+    if storedRoot.rootGeneration == rootContext.contextGeneration {
+      root = storedRoot
+    } else {
+      // The decoded records keep their index generation and are published under
+      // the active file tree context for this run.
+      root = try FileSearchRootIdentity(
+        workspaceID: storedRoot.workspaceID,
+        workspaceTabID: storedRoot.workspaceTabID,
+        rootPath: storedRoot.rootPath,
+        sourcePaneContentID: storedRoot.sourcePaneContentID,
+        rootGeneration: rootContext.contextGeneration,
+        indexGeneration: storedRoot.indexGeneration,
+        contentRevision: storedRoot.contentRevision
+      )
+    }
     return try FileSearchStoredSnapshot(
       root: root, status: snapshot.status, records: materialize(snapshot.batch))
   }

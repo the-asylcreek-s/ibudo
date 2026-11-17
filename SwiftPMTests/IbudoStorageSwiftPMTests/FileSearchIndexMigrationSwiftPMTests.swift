@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import IbudoCore
 import Testing
 
 @testable import IbudoStorage
@@ -113,7 +114,7 @@ struct FileSearchIndexMigrationSwiftPMTests {
       try db.execute(sql: """
         WITH RECURSIVE files(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM files WHERE n < 150)
         INSERT INTO search_records
-        SELECT 'record-' || n, root_path, workspace_id, workspace_tab_id, source_pane_content_id,
+        SELECT 'file-' || n, root_path, workspace_id, workspace_tab_id, source_pane_content_id,
                root_generation, index_generation, content_revision,
                root_path || '/file-' || n, 'file-' || n, 'file-' || n, 'file',
                NULL, NULL, 0, 0, 'file-' || n, 'file-' || n, updated_at
@@ -122,7 +123,7 @@ struct FileSearchIndexMigrationSwiftPMTests {
       try db.execute(sql: """
         UPDATE search_records
         SET root_generation = 11
-        WHERE root_generation = 8 AND id = 'record-1'
+        WHERE root_generation = 8 AND id = 'file-1'
         """)
     }
     let cutoff = Date()
@@ -144,22 +145,71 @@ struct FileSearchIndexMigrationSwiftPMTests {
       #expect(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM search_records") == 149)
       #expect(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM session_workspace_tabs") == 1)
     }
+    let restoredContext = try FileTreeRootContext(
+      workspaceID: "workspace-1", workspaceTabID: "tab-1", rootPath: "/repo",
+      sourcePaneContentID: "pane-1", sourcePaneTitle: "", sourcePaneIndex: 0,
+      sourcePaneHasNvimContext: false, isRemote: false,
+      contextGeneration: FileTreeContextGeneration(1)
+    )
+    let restored = try #require(try FileSearchIndexStore(database: reopened)
+      .latestSnapshotForRootScope(rootContext: restoredContext, limit: 150))
+    #expect(restored.root.rootGeneration == restoredContext.contextGeneration)
+    #expect(restored.records.count == 149)
     #expect(FileSearchSnapshotCleanup.isComplete(databaseURL: databaseURL, databaseGeneration: "test-generation"))
   }
 
   @Test
-  func savingSessionPrunesPreviouslySavedRemovedTabs() throws {
+  func savingSessionEnqueuesClosedTabBacklogForBoundedPruning() async throws {
     let database = try StorageTestFixture.migratedDatabase()
     try seedVersionFiveRows(database)
+    try await database.queue.write { db in
+      try db.execute(sql: """
+        WITH RECURSIVE files(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM files WHERE n < 150)
+        INSERT INTO search_records
+        SELECT 'extra-' || n, root_path, workspace_id, workspace_tab_id, source_pane_content_id,
+               root_generation, index_generation, content_revision,
+               root_path || '/file-' || n, 'file-' || n, 'file-' || n, 'file',
+               NULL, NULL, 0, 0, 'file-' || n, 'file-' || n, updated_at
+        FROM file_tree_index CROSS JOIN files
+        """)
+    }
     let session = SessionStore(database: database)
     var replacement = try session.currentSessionRows()
     replacement.workspaceTabs.removeAll()
     try session.replaceCurrentSession(replacement, updatedAt: Date())
 
+    let beforeCleanup = try rowCounts(in: database)
+    #expect(beforeCleanup["file_tree_index"] == 1)
+    #expect(beforeCleanup["search_records"] == 151)
+
+    var requests = database.fileSearchCleanupRequests.stream.makeAsyncIterator()
+    let scope = try #require(await requests.next())
+    let cleanup = FileSearchSnapshotCleanup(database: database, startedBefore: Date())
+    _ = try cleanup.pruneBatch(in: .snapshots, after: 0, scope: scope)
+    let next = try #require(try cleanup.pruneBatch(in: .records, after: 0, scope: scope))
+    #expect(try rowCounts(in: database)["search_records"] == 87)
+
+    var cursor = next
+    while let next = try cleanup.pruneBatch(in: .records, after: cursor, scope: scope) {
+      cursor = next
+    }
     let after = try rowCounts(in: database)
     #expect(after["file_tree_index"] == 0)
     #expect(after["search_records"] == 0)
     #expect(after["session_workspaces"] == 1)
+  }
+
+  @Test
+  func cancelledSweepDoesNotWriteCompletionMarker() async throws {
+    let databaseURL = StorageTestFixture.temporaryDatabaseURL()
+    let database = try AppDatabase.open(at: databaseURL)
+    let cleanup = FileSearchSnapshotCleanup(database: database, startedBefore: Date())
+    await Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      await cleanup.runOnce(databaseURL: databaseURL, databaseGeneration: "cancelled")
+    }.value
+    #expect(!FileSearchSnapshotCleanup.isComplete(
+      databaseURL: databaseURL, databaseGeneration: "cancelled"))
   }
 
   @Test

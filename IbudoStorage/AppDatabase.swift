@@ -4,6 +4,7 @@ import GRDB
 
 public final class AppDatabase: @unchecked Sendable {
   let queue: DatabaseQueue
+  let fileSearchCleanupRequests = AsyncStream<FileSearchSnapshotCleanup.Scope>.makeStream()
 
   private init(queue: DatabaseQueue) {
     self.queue = queue

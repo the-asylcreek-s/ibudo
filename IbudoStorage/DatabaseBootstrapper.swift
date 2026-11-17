@@ -102,8 +102,9 @@ public struct DatabaseBootstrapper {
       try database.queue.writeWithoutTransaction { db in
         let freePages = try Int.fetchOne(db, sql: "PRAGMA freelist_count") ?? 0
         let pageCount = try Int.fetchOne(db, sql: "PRAGMA page_count") ?? 0
+        let pageSize = try Int.fetchOne(db, sql: "PRAGMA page_size") ?? 0
         // A successful rebuild clears the freelist. If it fails, the next launch can retry.
-        if freePages > pageCount / 2 {
+        if Self.shouldVacuum(pageCount: pageCount, freePages: freePages, pageSize: pageSize) {
           try db.execute(sql: "VACUUM")
         }
       }
@@ -111,6 +112,12 @@ public struct DatabaseBootstrapper {
       Logger(subsystem: "Ibudo", category: "Storage")
         .warning("Database compaction deferred: \(String(describing: error), privacy: .private)")
     }
+  }
+
+  static func shouldVacuum(pageCount: Int, freePages: Int, pageSize: Int) -> Bool {
+    let maximumLiveBytes = 512 * 1024 * 1024
+    return freePages > pageCount / 2 && pageSize > 0
+      && pageCount - freePages <= maximumLiveBytes / pageSize
   }
 
   private func recordRecovery(_ record: DatabaseRecoveryRecord, in database: AppDatabase) throws {

@@ -371,6 +371,7 @@ struct IbudoApp: App {
         saveAuthorizationBridge: sshCredentialSaveAuthorizationBridge,
         startupRepairTask: sshCredentialStartupRepairTask)
       Self.sshSecretInsertionProductionRuntime = initializedRuntime.commandRoutingRuntime
+      var fileSearchCleanupTask: Task<Void, Never>?
       if !AppDiagnosticsBootstrap.isRunningUnderXCTest(
         environment: ProcessInfo.processInfo.environment
       ) {
@@ -379,13 +380,15 @@ struct IbudoApp: App {
         let databaseURL = storage.databaseURL
         let databaseGeneration = storage.databaseGeneration
         appDelegate.onApplicationDidFinishLaunching = {
-          Task.detached(priority: .background) {
-            await cleanup.runOnce(databaseURL: databaseURL, databaseGeneration: databaseGeneration)
+          fileSearchCleanupTask = Task.detached(priority: .background) {
+            await cleanup.run(databaseURL: databaseURL, databaseGeneration: databaseGeneration)
           }
         }
       }
       appDelegate.onApplicationShouldTerminate = {
-        let termination = initializedRuntime.applicationWillTerminate()
+        let termination = initializedRuntime.applicationWillTerminate(onShutdownCommitted: {
+          fileSearchCleanupTask?.cancel()
+        })
         return Task { @MainActor in
           let shouldTerminate = await termination.value
           if shouldTerminate {
