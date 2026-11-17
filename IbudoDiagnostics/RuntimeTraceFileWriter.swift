@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import OSLog
 
@@ -109,6 +110,7 @@ public final class RuntimeTraceFileWriter: @unchecked Sendable {
 
   private func pruneRotatedFiles(now: Date, policy: RuntimeTraceRetentionPolicy) {
     do {
+      try tightenPermissions(at: traceURL)
       let rotatedFiles = try rotatedFilesWithIndex()
       let cutoff = now.addingTimeInterval(-Double(policy.retentionDays) * 24 * 60 * 60)
       for rotatedFile in rotatedFiles {
@@ -116,6 +118,8 @@ public final class RuntimeTraceFileWriter: @unchecked Sendable {
           ?? now
         if modified < cutoff {
           try fileManager.removeItem(at: rotatedFile.url)
+        } else {
+          try tightenPermissions(at: rotatedFile.url)
         }
       }
 
@@ -180,10 +184,7 @@ public final class RuntimeTraceFileWriter: @unchecked Sendable {
   private func append(_ lines: [String]) {
     do {
       try fileManager.createDirectory(at: traceURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-      if !fileManager.fileExists(atPath: traceURL.path) {
-        _ = fileManager.createFile(atPath: traceURL.path, contents: nil)
-      }
-      var handle = try FileHandle(forWritingTo: traceURL)
+      var handle = try openActiveFile()
       defer { try? handle.close() }
       try handle.seekToEnd()
       var currentSize = fileSize(at: traceURL)
@@ -192,7 +193,7 @@ public final class RuntimeTraceFileWriter: @unchecked Sendable {
         if currentSize + UInt64(data.count) > UInt64(limits.activeFileMaxBytes) {
           try handle.close()
           try rotate()
-          handle = try FileHandle(forWritingTo: traceURL)
+          handle = try openActiveFile()
           currentSize = 0
         }
         try handle.write(contentsOf: data)
@@ -207,10 +208,29 @@ public final class RuntimeTraceFileWriter: @unchecked Sendable {
     }
   }
 
+  private func openActiveFile() throws -> FileHandle {
+    let descriptor = Darwin.open(traceURL.path, O_WRONLY | O_CREAT | O_CLOEXEC, 0o600)
+    guard descriptor >= 0 else {
+      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+    let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    guard fchmod(descriptor, 0o600) == 0 else {
+      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+    return handle
+  }
+
+  private func tightenPermissions(at url: URL) throws {
+    guard chmod(url.path, 0o600) == 0 || errno == ENOENT else {
+      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+  }
+
   private func rotate() throws {
     let existing = try rotatedFilesWithIndex()
     let sortedExisting = existing.sorted { $0.index > $1.index }
     for rotatedFile in sortedExisting {
+      try tightenPermissions(at: rotatedFile.url)
       let shiftedURL = traceURL.appendingPathExtension(String(rotatedFile.index + 1))
       if fileManager.fileExists(atPath: shiftedURL.path) {
         try fileManager.removeItem(at: shiftedURL)
@@ -224,8 +244,6 @@ public final class RuntimeTraceFileWriter: @unchecked Sendable {
       }
       try fileManager.moveItem(at: traceURL, to: firstRotatedURL)
     }
-    _ = fileManager.createFile(atPath: traceURL.path, contents: nil)
-
     pruneRotatedFilesToHardLimit(limits.rotatedFileHardLimit)
   }
 

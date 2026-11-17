@@ -206,6 +206,56 @@ struct RuntimeTraceFileWriterSwiftPMTests {
     }
   }
 
+  @Test(arguments: [false, true])
+  func writesAndRotatesOwnerOnlyFiles(existing: Bool) throws {
+    try withTempRoot { root in
+      let url = root.appendingPathComponent("runtime.trace.ndjson")
+      let files = FileManager.default
+      let rotated = url.appendingPathExtension("1")
+      if existing {
+        for file in [url, rotated] {
+          try "x\n".write(to: file, atomically: true, encoding: .utf8)
+          try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        }
+      }
+
+      let writer = RuntimeTraceFileWriter(
+        traceURL: url,
+        limits: RuntimeTraceWriterLimits(
+          activeFileMaxBytes: 4, pendingLineLimit: 10, rotatedFileHardLimit: 16))
+      writer.enqueue("y")
+      writer.flushForTesting()
+      #expect(try files.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int == 0o600)
+
+      writer.enqueue("z")
+      writer.enqueue("w")
+      writer.flushForTesting()
+      let expected = existing ? [url, rotated, url.appendingPathExtension("2")] : [url, rotated]
+      for file in expected {
+        #expect(try files.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int == 0o600)
+      }
+    }
+  }
+
+  @Test
+  func startupPruneTightensExistingTraceFiles() throws {
+    try withTempRoot { root in
+      let url = root.appendingPathComponent("runtime.trace.ndjson")
+      let files = FileManager.default
+      let existing = [url, url.appendingPathExtension("1")]
+      for file in existing {
+        try "x\n".write(to: file, atomically: true, encoding: .utf8)
+        try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+      }
+
+      let writer = RuntimeTraceFileWriter(traceURL: url)
+      writer.pruneForTesting(policy: RuntimeTraceRetentionPolicy(retentionDays: 1))
+      for file in existing {
+        #expect(try files.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int == 0o600)
+      }
+    }
+  }
+
   private func withTempRoot(_ body: (URL) throws -> Void) throws {
     let tempRoot = FileManager.default.temporaryDirectory
       .appendingPathComponent("ibudo-trace-writer-\(UUID().uuidString)", isDirectory: true)
