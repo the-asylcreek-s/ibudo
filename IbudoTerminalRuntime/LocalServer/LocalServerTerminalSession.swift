@@ -89,8 +89,10 @@ final class LocalServerTerminalSession {
       receive: { [weak self] line in
         probe.stop()
         guard let reply = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-          let terminals = reply["terminals"] as? [[String: Any]]
+          reply["type"] as? String == "list"
         else { return }
+        // The server omits an empty `terminals` list.
+        let terminals = reply["terminals"] as? [[String: Any]] ?? []
         let status = terminals.first(where: { $0["terminalID"] as? String == terminalID })
         let running = status.map { ($0["pid"] as? Int ?? 0) > 0 && $0["exited"] as? Bool != true } ?? false
         let busy = running && (status?["busy"] as? Bool ?? true)

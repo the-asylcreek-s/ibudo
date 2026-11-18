@@ -32,7 +32,7 @@ struct LocalServerTerminalSessionTests {
   /// A released pane is detached; closing it must confirm a running job until the server says otherwise.
   @Test(.timeLimit(.minutes(1))) func detachedSessionConfirmsCloseUntilProbeReportsIdle() async throws {
     let peer = try PrivateSocketPeer()
-    let idle = #"{"terminals":[{"terminalID":"t1","pid":42,"busy":false}]}"#
+    let idle = #"{"type":"list","terminals":[{"terminalID":"t1","pid":42,"busy":false}]}"#
     let launchProbe = Task.detached { serveOneProbe(peer, reply: idle) }
     let session = LocalServerTerminalSession(
       socketPath: peer.path, terminalID: "t1", cwd: nil, environment: [:])
@@ -48,6 +48,12 @@ struct LocalServerTerminalSessionTests {
 
     session.detachSurface()
     await Task.detached { serveOneProbe(peer, reply: idle) }.value
+    try await waitUntil { !session.busy }
+
+    // A server with no terminals omits the list; the pane's job is gone.
+    session.detachSurface()
+    #expect(session.busy)
+    await Task.detached { serveOneProbe(peer, reply: #"{"type":"list","serverPID":1}"#) }.value
     try await waitUntil { !session.busy }
   }
 
