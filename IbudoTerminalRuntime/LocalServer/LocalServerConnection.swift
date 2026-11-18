@@ -55,12 +55,19 @@ final class LocalServerConnection: @unchecked Sendable {
         let count = Darwin.read(descriptor, &buffer, buffer.count)
         if count < 0 && errno == EINTR { continue }
         guard count > 0 else { break }
+        // Bytes already in `pending` hold no newline, so only the new chunk is searched. Rescanning
+        // a multi-megabyte snapshot on every read outlasts the server's write deadline.
+        var searchStart = pending.count
         pending.append(contentsOf: buffer.prefix(count))
         // A snapshot can contain substantial history, but malformed framing cannot grow indefinitely.
         guard pending.count <= 64 * 1024 * 1024 else { break }
-        while let newline = pending.firstIndex(of: 10) {
-          let line = Data(pending[..<newline])
-          pending.removeSubrange(...newline)
+        while let newline = pending.withUnsafeBytes({ raw -> Int? in
+          guard let base = raw.baseAddress, searchStart < raw.count else { return nil }
+          return memchr(base + searchStart, 10, raw.count - searchStart).map { UnsafeRawPointer($0) - base }
+        }) {
+          let line = Data(pending.prefix(newline))
+          pending.removeFirst(newline + 1)
+          searchStart = 0
           receive(line)
         }
       }

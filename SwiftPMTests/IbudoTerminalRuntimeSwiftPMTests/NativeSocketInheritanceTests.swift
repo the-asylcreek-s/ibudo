@@ -101,7 +101,7 @@ private final class PrivateSocketOutput: @unchecked Sendable {
   func append(_ data: Data) { lock.withLock { bytes.append(data) } }
 }
 
-private final class PrivateSocketPeer: Sendable {
+final class PrivateSocketPeer: Sendable {
   let path = "/tmp/ibudo-private-" + UUID().uuidString
   let listener: Int32
   init() throws {
