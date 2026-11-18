@@ -26,12 +26,14 @@ func containingOwnerGUI() string {
 	if err != nil {
 		return ""
 	}
+	// The app embeds the helper as Contents/Helpers/<app executable>Server.app.
+	name := filepath.Base(executable)
 	helper := filepath.Dir(filepath.Dir(filepath.Dir(executable)))
-	if filepath.Base(helper) != "IbudoTerminalServer.app" {
+	if !strings.HasSuffix(name, "Server") || filepath.Base(helper) != name+".app" {
 		return ""
 	}
 	gui := filepath.Dir(filepath.Dir(filepath.Dir(helper)))
-	if !strings.HasSuffix(gui, ".app") || helper != filepath.Join(gui, "Contents", "Helpers", "IbudoTerminalServer.app") {
+	if !strings.HasSuffix(gui, ".app") || helper != filepath.Join(gui, "Contents", "Helpers", name+".app") {
 		return ""
 	}
 	return gui
