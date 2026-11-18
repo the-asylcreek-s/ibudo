@@ -304,6 +304,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
   }
 
   public func updateNSView(_ container: FilePreviewTextContainerView, context: Context) {
+    container.isHidden = !context.environment.paneContentIsVisible
     Self.update(
       container,
       content: content,
