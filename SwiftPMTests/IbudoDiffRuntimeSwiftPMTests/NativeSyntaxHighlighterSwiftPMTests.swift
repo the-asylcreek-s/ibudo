@@ -118,6 +118,7 @@ final class NativeSyntaxHighlighterSwiftPMTests: XCTestCase {
     let source = "let name = \"café\""
     _ = try await highlighter.highlight("let warmup = 1", language: "swift")
     let warm = try await highlighter.highlight(source, language: "swift")
+    XCTAssertFalse(warm.isEmpty)
     XCTAssertTrue(highlighter.isEngineLoaded)
 
     try await Task.sleep(for: .milliseconds(600))
