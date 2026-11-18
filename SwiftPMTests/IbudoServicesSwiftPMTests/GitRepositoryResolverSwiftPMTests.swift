@@ -155,7 +155,7 @@ struct GitRepositoryResolverSwiftPMTests {
     #expect(
       invocations.first?.arguments == [
         "-C", "/repo", "-c", "color.ui=false", "-c", "core.pager=cat", "-c",
-        "diff.external=", "status",
+        "diff.external=", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit", "status",
       ])
     #expect(invocations.first?.environment["GIT_TERMINAL_PROMPT"] == "0")
     #expect(invocations.first?.environment["GIT_OPTIONAL_LOCKS"] == "0")

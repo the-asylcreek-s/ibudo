@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -68,6 +69,12 @@ func TestCanonicalQueries(t *testing.T) {
 	query("\x1b[c", "\x1b[?62;22c")
 	query("\x1b[>c", "\x1b[>1;0;0c")
 	query("\x1b[>q", "\x1bP>|libghostty\x1b\\")
+	// Invalid keys must never become shell input in the PTY reply.
+	query("\x1bP+q\x15echo pwned\r\x1b\\", "")
+	for _, key := range []string{"", "F", "GG", strings.Repeat("41", 33)} {
+		query("\x1bP+q"+key+"\x1b\\", "")
+	}
+	query("\x1bP+q"+strings.Repeat("41", 32)+"\x1b\\", "\x1bP0+r"+strings.Repeat("41", 32)+"\x1b\\")
 	query("\x1bP+q436f\x1b\\", "\x1bP1+r436F=323536\x1b\\")
 	query("\x1bP+q544e;FFFF\x1b\\", "\x1bP0+r544E\x1b\\\x1bP0+rFFFF\x1b\\")
 	if err := terminal.configureTerminfo([]string{"TERM=xterm-256color"}); err != nil {

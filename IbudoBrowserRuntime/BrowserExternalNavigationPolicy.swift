@@ -8,7 +8,7 @@ public enum BrowserExternalNavigationDisposition: Equatable, Sendable {
   case systemBrowser
 }
 
-public enum BrowserExternalOpenSource: Equatable, Sendable {
+public enum BrowserExternalOpenSource: Hashable, Sendable {
   case browserPane(PaneContentID)
   case action(ActionID)
 }
@@ -56,24 +56,26 @@ public struct BrowserExternalNavigationPolicy: @unchecked Sendable {
     url: URL?,
     opensNewWindow: Bool,
     isMainFrame: Bool,
+    isUserActivated: Bool = false,
     source: BrowserExternalOpenSource
   ) -> BrowserNavigationDecision {
-    if !isMainFrame && !opensNewWindow {
-      return .allow
-    }
-
     guard let url else {
       return .deny
-    }
-
-    if opensNewWindow {
-      return decideNewWindow(url: url, source: source)
     }
 
     let result = BrowserURLPolicy.resolve(
       url.absoluteString,
       isEmptyNewPane: url.absoluteString == "about:blank"
     )
+    if opensNewWindow {
+      guard isUserActivated || result.isExternalHandoff else { return .deny }
+      return decideNewWindow(url: url, source: source)
+    }
+    if !isMainFrame {
+      return result.isExternalHandoff
+        ? decideExternalScheme(url: url, source: source) : .allow
+    }
+
     switch result {
     case .embeddedLoad:
       return .allow

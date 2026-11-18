@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,6 +32,40 @@ func TestSSHGitCloseReleasesTransportState(t *testing.T) {
 	}
 	if _, _, err := remote.connection(); !errors.Is(err, sshclient.ErrClosed) {
 		t.Fatalf("closed service reconnected: %v", err)
+	}
+}
+
+func TestSSHGitAliasesSurviveTransportRollAndCapNewRoots(t *testing.T) {
+	_, remote, repo := sshGitFixture(t)
+	remote.mu.Lock()
+	for i := len(remote.bindings); i < gitrepository.MaximumBindings; i++ {
+		remote.bindings[fmt.Sprintf("filler-%d", i)] = sshGitBinding{"helper", fmt.Sprintf("/unused/%d", i), remote.revision}
+	}
+	remote.client.Close()
+	remote.mu.Unlock()
+	if _, _, err := remote.connection(); err != nil {
+		t.Fatal(err)
+	}
+	discover := func(cwd string) gitrepository.Result {
+		return remote.Execute(context.Background(), gitrepository.Request{Method: "git.discover", CWD: cwd}, nil, func(gitrepository.Event) error { return nil })
+	}
+	newRoot := t.TempDir()
+	if output, err := exec.Command("git", "-C", newRoot, "init").CombinedOutput(); err != nil {
+		t.Fatal(string(output), err)
+	}
+	if result := discover(newRoot); result.Code != "too_large" {
+		t.Fatalf("new root at capacity: %+v", result)
+	}
+	// An alias from the retired transport still serves its open pane.
+	run := gitrepository.Request{Method: "git.run", Repository: repo.Token, Root: repo.Root, Arguments: []string{"status"}, TimeoutMS: 5000, StdoutLimit: 4096, StderrLimit: 4096}
+	if result := remote.Execute(context.Background(), run, nil, func(gitrepository.Event) error { return nil }); result.ExitCode != 0 {
+		t.Fatalf("retired-revision alias: %+v", result)
+	}
+	if result := discover(repo.Root); result.ExitCode != 0 || len(result.Repositories) != 1 || result.Repositories[0].Token != repo.Token {
+		t.Fatalf("rediscovery at capacity: %+v", result)
+	}
+	if len(remote.bindings) != gitrepository.MaximumBindings {
+		t.Fatalf("bindings=%d", len(remote.bindings))
 	}
 }
 

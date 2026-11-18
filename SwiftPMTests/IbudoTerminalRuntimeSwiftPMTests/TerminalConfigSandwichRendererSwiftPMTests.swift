@@ -65,6 +65,7 @@ struct TerminalConfigSandwichRendererTests {
       ))
 
     #expect(rendered.preRecursiveContents.contains("# ibudo_defaults"))
+    #expect(rendered.preRecursiveContents.contains("clipboard-read = deny\n"))
     XCTAssertTrue(
       rendered.preRecursiveContents.contains(
         #"config-file = "/Users/example/.config/ghostty/config""#))

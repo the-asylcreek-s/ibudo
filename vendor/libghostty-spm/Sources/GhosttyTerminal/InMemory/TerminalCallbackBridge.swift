@@ -18,12 +18,35 @@ final class TerminalCallbackBridge {
     weak var delegate: (any TerminalSurfaceViewDelegate)?
     /// Raw surface pointer for use in C callbacks (e.g. clipboard).
     nonisolated(unsafe) var rawSurface: ghostty_surface_t?
+    private var pendingClipboardRequests: [UUID: (String, Bool) -> Void] = [:]
     nonisolated let hostPresentedChildExitCodes = TerminalChildExitPresentationPolicy()
     var onCellSizeChange: ((UInt32, UInt32) -> Void)?
     var onRenderRequest: (() -> Void)?
 
     init(delegate: (any TerminalSurfaceViewDelegate)? = nil) {
         self.delegate = delegate
+    }
+
+    func trackClipboardRequest(_ complete: @escaping (String, Bool) -> Void) -> UUID {
+        let id = UUID()
+        pendingClipboardRequests[id] = complete
+        return id
+    }
+
+    func hasClipboardRequest(_ id: UUID) -> Bool {
+        pendingClipboardRequests[id] != nil
+    }
+
+    func completeClipboardRequest(_ id: UUID, text: String, confirmed: Bool) {
+        pendingClipboardRequests.removeValue(forKey: id)?(text, confirmed)
+    }
+
+    func cancelClipboardRequests() {
+        let requests = pendingClipboardRequests.values
+        pendingClipboardRequests.removeAll()
+        for complete in requests {
+            complete("", false)
+        }
     }
 
     func handleAction(_ action: ghostty_action_s) {

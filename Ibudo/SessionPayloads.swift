@@ -731,6 +731,7 @@ struct SessionBrowserPaneContextPayloadV1: Codable, Equatable {
     case profileID
     case title
     case lastCommittedURL
+    case droppedCurrentURL
   }
 
   init(
@@ -754,6 +755,9 @@ struct SessionBrowserPaneContextPayloadV1: Codable, Equatable {
       title: try container.decodeIfPresent(String.self, forKey: .title),
       lastCommittedURL: try container.decodeIfPresent(URL.self, forKey: .lastCommittedURL)
     )
+    let savedDroppedCurrentURL =
+      try container.decodeIfPresent(Bool.self, forKey: .droppedCurrentURL) ?? false
+    droppedCurrentURL = droppedCurrentURL || savedDroppedCurrentURL
   }
 
   init(_ context: BrowserPaneContext) {

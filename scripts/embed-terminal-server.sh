@@ -31,7 +31,10 @@ cp -L "$SOURCE/vt/lib/"*.dylib "$SERVER/Contents/Frameworks/"
   -add_rpath '@executable_path/../Frameworks' "$SERVER/Contents/MacOS/terminal-server"
 IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:--}"
 [[ -n "$IDENTITY" ]] || IDENTITY=-
+# Library validation rejects ad-hoc dylibs (no Team ID), so ad-hoc test builds skip the runtime.
+SIGN=(--force --sign "$IDENTITY")
+[[ "$IDENTITY" == "-" ]] || SIGN+=(--options runtime)
 for library in "$SERVER/Contents/Frameworks/"*.dylib; do
-  /usr/bin/codesign --force --sign "$IDENTITY" "$library"
+  /usr/bin/codesign "${SIGN[@]}" "$library"
 done
-/usr/bin/codesign --force --sign "$IDENTITY" "$SERVER"
+/usr/bin/codesign "${SIGN[@]}" "$SERVER"

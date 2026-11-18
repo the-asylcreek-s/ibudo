@@ -9,13 +9,17 @@ struct SSHSecretInsertionPreparedDelivery {
 
   static func managed(
     registry: TerminalRuntimeRegistry, paneID: PaneContentID,
-    generation: SSHProcessGeneration
+    generation: SSHProcessGeneration, purpose: SSHCredentialPurpose
   ) async -> Self? {
     guard
       let resource = registry.managedSSHSecretResource(
         to: paneID, expectedGeneration: generation),
       resource.owner == ManagedSSHServerBootstrap.localOwnerIdentity,
-      let payload = try? JSONEncoder().encode(resource)
+      let resourceData = try? JSONEncoder().encode(resource),
+      var header = try? JSONSerialization.jsonObject(with: resourceData) as? [String: Any]
+    else { return nil }
+    header["purpose"] = purpose.rawValue
+    guard let payload = try? JSONSerialization.data(withJSONObject: header)
     else { return nil }
     let socketPath = LocalTerminalServer.socketPath + ".protected"
     let helperBundle = Bundle.main.bundleURL.appendingPathComponent(

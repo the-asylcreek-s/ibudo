@@ -11,7 +11,7 @@ import XCTest
 final class SSHSecretInsertionRuntimeCompositionTests: XCTestCase {
   func testProtectedPreflightRejectionDoesNotRetrieveOrDeliver() async {
     let fixture = SSHSecretInsertionRuntimeCompositionFixture()
-    let composition = fixture.makeComposition(prepareDelivery: { _, _ in nil })
+    let composition = fixture.makeComposition(prepareDelivery: { _, _, _ in nil })
     let outcome = await composition.execute(.loginPassword)
     XCTAssertEqual(outcome, .unavailable)
     XCTAssertTrue(fixture.retrievedCredentialIDs.values.isEmpty)
@@ -21,7 +21,7 @@ final class SSHSecretInsertionRuntimeCompositionTests: XCTestCase {
   func testFocusChangeDuringProtectedPreflightCancelsBeforeRetrieval() async {
     let fixture = SSHSecretInsertionRuntimeCompositionFixture()
     var cancelled = false
-    let composition = fixture.makeComposition(prepareDelivery: { _, _ in
+    let composition = fixture.makeComposition(prepareDelivery: { _, _, _ in
       fixture.focusRealized = false
       return SSHSecretInsertionPreparedDelivery(
         deliver: { _ in
@@ -40,7 +40,7 @@ final class SSHSecretInsertionRuntimeCompositionTests: XCTestCase {
     let fixture = SSHSecretInsertionRuntimeCompositionFixture()
     var events: [String] = []
     fixture.postRetrievalMutation = { events.append("retrieved") }
-    let composition = fixture.makeComposition(prepareDelivery: { _, _ in
+    let composition = fixture.makeComposition(prepareDelivery: { _, _, _ in
       events.append("prepared")
       return SSHSecretInsertionPreparedDelivery(
         deliver: { bytes in
@@ -494,7 +494,7 @@ private final class SSHSecretInsertionRuntimeCompositionFixture: @unchecked Send
     scheduler: SSHSecretRetrievalScheduler? = nil,
     prepareDelivery:
       (
-        @MainActor (PaneContentID, SSHProcessGeneration) async ->
+        @MainActor (PaneContentID, SSHProcessGeneration, SSHCredentialPurpose) async ->
           SSHSecretInsertionPreparedDelivery?
       )? = nil,
     awaitPostRetrievalReadiness: @escaping @MainActor () async -> Bool = { true }

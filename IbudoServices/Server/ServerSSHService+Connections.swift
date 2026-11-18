@@ -71,6 +71,12 @@ extension ServerSSHService {
     -> ServerSSHConnectionSnapshot
   {
     try await requireOwner(resource)
+    return try await closeConnectionWithVerifiedOwner(resource)
+  }
+
+  private func closeConnectionWithVerifiedOwner(_ resource: ServerSSHConnectionResource)
+    async throws -> ServerSSHConnectionSnapshot
+  {
     let result = try await SSHProfileExchange(client: client, identity: resource.owner).execute(
       method: "ssh.close", payload: SSHConnectionReference(resource),
       returning: ServerSSHConnectionSnapshot.self)
@@ -85,7 +91,7 @@ extension ServerSSHService {
     let owner = try await identity()
     guard owner.serverID == resource.owner.serverID else { throw ServerServiceError.staleIdentity }
     if owner == resource.owner {
-      _ = try await closeConnection(resource)
+      _ = try await closeConnectionWithVerifiedOwner(resource)
       return
     }
     do {

@@ -259,12 +259,21 @@ func TestDiscoveryReusesBindingsAcrossRefreshes(t *testing.T) {
 	git(t, root, "init", ".")
 	service := New()
 	first := service.discover(context.Background(), root)
-	for index := 0; index < 4095; index++ {
+	for index := 0; index < MaximumBindings-1; index++ {
 		service.repositories[string(rune(index+1))] = "/unused"
 	}
 	second := service.discover(context.Background(), root)
-	if len(second.Repositories) != 1 || second.Repositories[0] != first.Repositories[0] || len(service.repositories) != 4096 {
+	if len(second.Repositories) != 1 || second.Repositories[0] != first.Repositories[0] || len(service.repositories) != MaximumBindings {
 		t.Fatal(second, len(service.repositories))
+	}
+	newRoot := t.TempDir()
+	git(t, newRoot, "init", ".")
+	rejected := service.discover(context.Background(), newRoot)
+	if rejected.Code != "too_large" || len(service.repositories) != MaximumBindings {
+		t.Fatalf("discovery at capacity: %+v", rejected)
+	}
+	if !service.ValidateBinding(first.Repositories[0].Token, first.Repositories[0].Root) {
+		t.Fatal("discovery at capacity invalidated an existing binding")
 	}
 }
 

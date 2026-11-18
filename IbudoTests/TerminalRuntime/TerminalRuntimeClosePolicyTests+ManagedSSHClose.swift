@@ -52,27 +52,187 @@ extension TerminalRuntimeClosePolicyTests {
     let surface = try Self.selectedSurface(runtime)
     XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
     try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)
-    let before = runtime.workspaceTabStore.selectedTab
+    let store = runtime.workspaceTabStore
+    _ = store.createTab()
+    _ = store.selectTab("tab-1")
+    let before = store.selectedTab
     let destroyedBefore = adapter.destroyedPaneContentIDs
+    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+    let target = PaneActionTarget(tabID: "tab-1", paneID: "pane-1", paneIDWasRequested: true)
+    var ownerCloses = 0
+    var layoutRemovals = 0
     var acknowledged = false
     let result = await PaneActionHandlers.dispatchCloseAcknowledged(
-      target: PaneActionTarget(tabID: "tab-1", paneID: "pane-1", paneIDWasRequested: true),
-      context: runtime.currentActionContext(focusedWindowID: "window-1"),
-      store: runtime.workspaceTabStore, terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+      target: target, context: context,
+      store: store, terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
       managedSSHPaneIDs: ["pane-1"],
       closeManagedSSH: { ids in
+        ownerCloses += 1
         XCTAssertEqual(ids, ["pane-1"])
-        XCTAssertEqual(runtime.workspaceTabStore.selectedTab, before)
+        XCTAssertEqual(store.managedSSHCloseState.paneIDs, ["pane-1"])
+        XCTAssertEqual(store.selectedTab, before)
         XCTAssertEqual(adapter.destroyedPaneContentIDs, destroyedBefore)
-        await Task.yield()
-        XCTAssertEqual(runtime.workspaceTabStore.selectedTab, before)
+
+        for _ in 0..<6 {
+          let duplicate = await PaneActionHandlers.dispatchCloseAcknowledged(
+            target: target, context: context,
+            store: store, terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+            managedSSHPaneIDs: ["pane-1"],
+            closeManagedSSH: { _ in XCTFail("Duplicate reached the owner") },
+            onPaneClosed: { _ in XCTFail("Duplicate removed the pane") },
+            surfaceForTab: { _ in surface })
+          XCTAssertEqual(duplicate, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
+        }
+        XCTAssertEqual(store.managedSSHCloseState.paneIDs, ["pane-1"])
+        XCTAssertEqual(store.selectedTab, before)
         acknowledged = true
       },
-      onPaneClosed: { _ in XCTAssertTrue(acknowledged) },
+      onPaneClosed: { _ in
+        XCTAssertTrue(acknowledged)
+        XCTAssertEqual(store.managedSSHCloseState.paneIDs, ["pane-1"])
+        layoutRemovals += 1
+      },
       surfaceForTab: { _ in surface })
+    XCTAssertEqual(ownerCloses, 1)
+    XCTAssertEqual(layoutRemovals, 1)
+    XCTAssertTrue(store.managedSSHCloseState.paneIDs.isEmpty)
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id), ["pane-2"])
     XCTAssertEqual(adapter.destroyedPaneContentIDs, destroyedBefore + ["pane-1"])
+  }
+
+  func testBroaderCloseCanBeRetriedAfterManagedSSHPaneClose() async throws {
+    let runtime = try Self.runtime(adapter: RecordingClosePolicyTerminalRuntimeAdapter())
+    _ = runtime.workspaceStore.createWorkspace(name: "Managed SSH")
+    let workspaceID = runtime.workspaceStore.selectedWorkspaceID
+    let store = runtime.workspaceTabStore
+    let tab = try XCTUnwrap(store.selectedTab)
+    let paneID = try XCTUnwrap(tab.paneContents.first?.id)
+    let surface = try Self.selectedSurface(runtime)
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: paneID), .succeeded)
+    try Self.replacePaneWithSSHTerminal(paneID, in: runtime)
+    _ = store.createTab()
+    _ = store.selectTab(tab.id)
+
+    let result = await PaneActionHandlers.dispatchCloseAcknowledged(
+      target: PaneActionTarget(tabID: tab.id, paneID: paneID, paneIDWasRequested: true),
+      context: runtime.currentActionContext(focusedWindowID: "window-1"),
+      store: store, terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+      managedSSHPaneIDs: [paneID],
+      closeManagedSSH: { _ in
+        let tabClose = await WorkspaceTabActionHandlers.closeWorkspaceTabAcknowledged(
+          tab.id, store: store, terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+          managedSSHPaneIDs: [paneID],
+          closeManagedSSH: { _ in XCTFail("Blocked tab close reached the owner") })
+        guard case .unavailable(let unavailable) = tabClose else {
+          return XCTFail("Expected the tab close to request a retry")
+        }
+        XCTAssertEqual(unavailable.diagnosticCode, "close_in_progress")
+        let deletion = try await runtime.actionDispatcher.dispatchAsync(
+          ActionRequest(id: "workspace.delete", payload: ["workspace_id": .string(workspaceID.rawValue)]),
+          context: runtime.currentActionContext(focusedWindowID: "window-1"))
+        XCTAssertEqual(deletion, tabClose)
+      }, surfaceForTab: { _ in surface })
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
+    XCTAssertEqual(store.selectedTab?.paneContents.count, 1)
+    let retry = await WorkspaceTabActionHandlers.closeWorkspaceTabAcknowledged(
+      tab.id, store: store, terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+      managedSSHPaneIDs: [], closeManagedSSH: nil)
+    XCTAssertEqual(retry, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")))
+  }
+
+  func testTabCloseAfterSplitDuringSolePaneCloseRequestsRetry() async throws {
+    let runtime = try Self.runtime(
+      adapter: RecordingClosePolicyTerminalRuntimeAdapter(), lastPaneExitPolicy: .closeWorkspaceTab)
+    let store = runtime.workspaceTabStore
+    let tab = try XCTUnwrap(store.selectedTab)
+    let paneID = try XCTUnwrap(tab.paneContents.first?.id)
+    let surface = try Self.selectedSurface(runtime)
+    try Self.replacePaneWithSSHTerminal(paneID, in: runtime)
+    _ = store.createTab()
+    _ = store.selectTab(tab.id)
+
+    _ = await PaneActionHandlers.dispatchCloseAcknowledged(
+      target: PaneActionTarget(tabID: tab.id, paneID: paneID, paneIDWasRequested: true),
+      context: runtime.currentActionContext(focusedWindowID: "window-1"),
+      store: store, terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+      lastPaneExitPolicy: .closeWorkspaceTab, managedSSHPaneIDs: [paneID],
+      closeManagedSSH: { _ in
+        XCTAssertEqual(surface.performSplitRight(targetPaneContentID: paneID), .succeeded)
+        let tabClose = await WorkspaceTabActionHandlers.closeWorkspaceTabAcknowledged(
+          tab.id, store: store, terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+          managedSSHPaneIDs: [paneID],
+          closeManagedSSH: { _ in XCTFail("Blocked tab close reached the owner") })
+        guard case .unavailable(let unavailable) = tabClose else {
+          return XCTFail("A tab with panes outside the running close must request a retry")
+        }
+        XCTAssertEqual(unavailable.diagnosticCode, "close_in_progress")
+      }, surfaceForTab: { _ in surface })
+    XCTAssertTrue(store.managedSSHCloseState.coveredPaneIDs.isEmpty)
+  }
+
+  func testWorkspaceDeleteAfterSplitDuringRunningDeletionRequestsRetry() async throws {
+    let runtime = try Self.runtime(adapter: RecordingClosePolicyTerminalRuntimeAdapter())
+    _ = runtime.workspaceStore.createWorkspace(name: "Managed SSH")
+    let workspaceID = runtime.workspaceStore.selectedWorkspaceID
+    let store = runtime.workspaceTabStore
+    let paneID = try XCTUnwrap(store.selectedTab?.paneContents.first?.id)
+    let request = ActionRequest(
+      id: "workspace.delete", payload: ["workspace_id": .string(workspaceID.rawValue)])
+    func deleteAgain() async throws -> ActionDispatchResult {
+      try await runtime.actionDispatcher.dispatchAsync(
+        request, context: runtime.currentActionContext(focusedWindowID: "window-1"))
+    }
+    // Stands in for a deletion that is waiting on the SSH owner.
+    store.managedSSHCloseState.begin(.workspace, covering: [paneID], managedPaneIDs: [paneID])
+
+    let duplicate = try await deleteAgain()
+    XCTAssertEqual(duplicate, .succeeded(ActionDispatchReceipt(actionID: "workspace.delete")))
+    let surface = try Self.selectedSurface(runtime)
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: paneID), .succeeded)
+    guard case .unavailable(let unavailable) = try await deleteAgain() else {
+      return XCTFail("A workspace with panes outside the running deletion must request a retry")
+    }
+    XCTAssertEqual(unavailable.diagnosticCode, "close_in_progress")
+    XCTAssertTrue(runtime.workspaceStore.workspaces.contains { $0.id == workspaceID })
+  }
+
+  func testManagedSSHTabCloseCoversLocalPaneWhileWaitingForOwner() async throws {
+    let runtime = try Self.runtime(adapter: RecordingClosePolicyTerminalRuntimeAdapter())
+    let surface = try Self.selectedSurface(runtime)
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)
+    let store = runtime.workspaceTabStore
+    _ = store.createTab()
+    _ = store.selectTab("tab-1")
+    let before = store.selectedTab
+
+    let result = await WorkspaceTabActionHandlers.closeWorkspaceTabAcknowledged(
+      "tab-1", store: store, terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+      managedSSHPaneIDs: ["pane-1"],
+      closeManagedSSH: { ids in
+        XCTAssertEqual(ids, ["pane-1"])
+        XCTAssertEqual(store.managedSSHCloseState.paneIDs, ["pane-1"])
+        let repeatedTabClose = await WorkspaceTabActionHandlers.closeWorkspaceTabAcknowledged(
+          "tab-1", store: store, terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+          managedSSHPaneIDs: ["pane-1"],
+          closeManagedSSH: { _ in XCTFail("Repeated tab close reached the owner") })
+        XCTAssertEqual(
+          repeatedTabClose, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")))
+
+        let localClose = await PaneActionHandlers.dispatchCloseAcknowledged(
+          target: PaneActionTarget(tabID: "tab-1", paneID: "pane-2", paneIDWasRequested: true),
+          context: runtime.currentActionContext(focusedWindowID: "window-1"),
+          store: store, terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+          managedSSHPaneIDs: [], closeManagedSSH: nil,
+          onPaneClosed: { _ in XCTFail("Local close changed the batch layout") },
+          surfaceForTab: { _ in surface })
+        XCTAssertEqual(localClose, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
+        XCTAssertEqual(store.selectedTab, before)
+      })
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")))
+    XCTAssertFalse(store.tabs.contains { $0.id == "tab-1" })
+    XCTAssertTrue(store.managedSSHCloseState.coveredPaneIDs.isEmpty)
   }
 
   func testManagedSSHUncertainPaneClosePreservesLayoutAndResources() async throws {
@@ -81,20 +241,41 @@ extension TerminalRuntimeClosePolicyTests {
     let surface = try Self.selectedSurface(runtime)
     XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
     try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)
-    let before = runtime.workspaceTabStore.selectedTab
+    let store = runtime.workspaceTabStore
+    let before = store.selectedTab
     let destroyedBefore = adapter.destroyedPaneContentIDs
+    let target = PaneActionTarget(tabID: "tab-1", paneID: "pane-1", paneIDWasRequested: true)
+    let context = runtime.currentActionContext(focusedWindowID: "window-1")
     let result = await PaneActionHandlers.dispatchCloseAcknowledged(
-      target: PaneActionTarget(tabID: "tab-1", paneID: "pane-1", paneIDWasRequested: true),
-      context: runtime.currentActionContext(focusedWindowID: "window-1"),
-      store: runtime.workspaceTabStore, terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+      target: target, context: context,
+      store: store, terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
       managedSSHPaneIDs: ["pane-1"],
-      closeManagedSSH: { _ in throw URLError(.networkConnectionLost) },
+      closeManagedSSH: { _ in
+        XCTAssertEqual(store.managedSSHCloseState.paneIDs, ["pane-1"])
+        throw URLError(.networkConnectionLost)
+      },
       onPaneClosed: { _ in XCTFail("An uncertain close must keep the pane") },
       surfaceForTab: { _ in surface })
     guard case .failed(let failure) = result else { return XCTFail("Expected unconfirmed close") }
     XCTAssertEqual(failure.diagnostic.diagnosticCode, "managed_ssh_close_unconfirmed")
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab, before)
+    XCTAssertEqual(store.selectedTab, before)
     XCTAssertEqual(adapter.destroyedPaneContentIDs, destroyedBefore)
+    XCTAssertTrue(store.managedSSHCloseState.paneIDs.isEmpty)
+
+    var retried = false
+    let retry = await PaneActionHandlers.dispatchCloseAcknowledged(
+      target: target, context: context,
+      store: store, terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+      managedSSHPaneIDs: ["pane-1"],
+      closeManagedSSH: { _ in
+        XCTAssertEqual(store.managedSSHCloseState.paneIDs, ["pane-1"])
+        retried = true
+      },
+      surfaceForTab: { _ in surface })
+    XCTAssertTrue(retried)
+    XCTAssertEqual(retry, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
+    XCTAssertEqual(store.selectedTab?.paneContents.map(\.id), ["pane-2"])
+    XCTAssertTrue(store.managedSSHCloseState.paneIDs.isEmpty)
   }
 
   func testManagedSSHExitDuringExplicitCloseWaitsForAcknowledgement() async throws {

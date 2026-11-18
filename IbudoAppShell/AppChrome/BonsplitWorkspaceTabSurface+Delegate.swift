@@ -52,6 +52,7 @@ extension BonsplitWorkspaceTabSurface {
       return false
     }
 
+    guard managedSSHCloseState?.coveredPaneIDs.contains(paneContentID) != true else { return false }
     if requiresAcknowledgedClose(paneContentID) {
       _ = requestCloseFromBonsplitTabChrome(paneContentID: paneContentID)
       return false
@@ -74,6 +75,7 @@ extension BonsplitWorkspaceTabSurface {
       return false
     }
 
+    guard managedSSHCloseState?.coveredPaneIDs.contains(paneContentID) != true else { return false }
     if requiresAcknowledgedClose(paneContentID) {
       _ = requestCloseFromBonsplitTabChrome(paneContentID: paneContentID)
       return false

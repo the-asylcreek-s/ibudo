@@ -136,6 +136,11 @@ func (s *hostStorage) withBinding(ctx context.Context, binding hostStorageBindin
 	if err != nil || string(generation) != binding.DatabaseGeneration {
 		return errStorageBootstrapRequired
 	}
+	// SQLite derives the permissions of new sidecars from the database.
+	// Tightening is best-effort so a chmod failure cannot block storage.
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+		_ = os.Chmod(binding.DatabasePath+suffix, 0600)
+	}
 	uri := url.URL{Scheme: "file", Path: binding.DatabasePath}
 	// Deferred transactions fail at once, without the busy wait, when the app
 	// writes between this owner's read and its write.

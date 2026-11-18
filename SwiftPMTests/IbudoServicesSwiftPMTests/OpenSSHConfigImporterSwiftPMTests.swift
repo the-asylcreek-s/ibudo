@@ -60,7 +60,30 @@ import Testing
       #expect(options.strictHostKeyChecking == .no)
       #expect(options.userKnownHostsFile == "/dev/null")
       #expect(options.logLevel == .error)
-      #expect(warned.reasonCodes == [.proxyCommandExecution])
+      #expect(warned.reasonCodes == [.proxyCommandExecution, .weakenedHostKeyVerification])
+      #expect(!warned.selectedByDefault)
+      #expect(preview.outcomes.accepted.map(\.displayName) == ["good"])
+    }
+  }
+
+  @Test(arguments: [
+    "StrictHostKeyChecking no",
+    "sTrIcThOsTkEyChEcKiNg=\"OFF\"",
+    "uSeRkNoWnHoStSfIlE = \"/dev/null\"",
+    "UserKnownHostsFile NoNe",
+  ])
+  func warnsForWeakenedHostKeyVerification(_ directive: String) async throws {
+    try await withFixture("""
+      Host weak
+        \(directive)
+      Host good
+        StrictHostKeyChecking accept-new
+        UserKnownHostsFile ~/.ssh/known_hosts
+      """) { url in
+      let preview = await OpenSSHConfigImporter().preview(rootURL: url)
+      let warned = try #require(preview.outcomes.warned.first)
+      #expect(warned.profile.displayName == "weak")
+      #expect(warned.reasonCodes == [.weakenedHostKeyVerification])
       #expect(!warned.selectedByDefault)
       #expect(preview.outcomes.accepted.map(\.displayName) == ["good"])
     }

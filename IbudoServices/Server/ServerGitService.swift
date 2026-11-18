@@ -7,6 +7,7 @@ public final class ServerGitService: @unchecked Sendable {
   let sshConnection: ServerSSHGitConnection?
   private let lock = NSLock()
   private var identity: ServerIdentity?
+  private let maximumBindings = 4096
   private var repositories: [GitRepositoryID: ServerGitRepositoryBinding] = [:]
 
   public init(client: ServerServiceClient) {
@@ -118,6 +119,10 @@ public final class ServerGitService: @unchecked Sendable {
     }
     try lock.withLock {
       guard self.identity == identity else { throw GitRemoteTransportError.staleContext }
+      let newIDs = Set(bindings.map(\.repositoryID)).subtracting(repositories.keys)
+      guard newIDs.count <= maximumBindings - repositories.count else {
+        throw GitRemoteTransportError.tooLarge
+      }
       for binding in bindings { repositories[binding.repositoryID] = binding }
     }
     return (response, bindings)

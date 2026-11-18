@@ -234,3 +234,62 @@ func TestStorageNativeSchemaInterop(t *testing.T) {
 		}
 	}
 }
+
+func TestStorageTightensLegacyDatabaseAndWAL(t *testing.T) {
+	s, b := storageFixture(t)
+	legacy, err := sql.Open("sqlite3", b.DatabasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer legacy.Close()
+	legacy.SetMaxOpenConns(1)
+	if _, err := legacy.Exec("PRAGMA journal_mode=WAL; CREATE TABLE legacy (id INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if err := os.Chmod(b.DatabasePath+suffix, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.withDatabase(context.Background(), func(*sql.DB) error {
+		for _, suffix := range []string{"", "-wal", "-shm"} {
+			assertStorageFileOwnerOnly(t, b.DatabasePath+suffix)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStorageCreatesRollbackJournalOwnerOnly(t *testing.T) {
+	s, b := storageFixture(t)
+	ctx := context.Background()
+	if err := os.Chmod(b.DatabasePath, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.withDatabase(ctx, func(db *sql.DB) error {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err := tx.ExecContext(ctx, "CREATE TABLE example (id INTEGER)"); err != nil {
+			return err
+		}
+		assertStorageFileOwnerOnly(t, b.DatabasePath+"-journal")
+		return tx.Commit()
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertStorageFileOwnerOnly(t *testing.T, path string) {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0600 {
+		t.Errorf("%s mode = %04o, want 0600", filepath.Base(path), mode)
+	}
+}

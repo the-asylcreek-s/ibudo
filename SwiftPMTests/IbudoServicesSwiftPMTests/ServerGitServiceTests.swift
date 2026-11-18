@@ -120,6 +120,30 @@ final class ServerGitServiceTests: XCTestCase {
     XCTAssertLessThan(counts.maxEnvelope, 64 * 1024)
   }
 
+  func testDiscoveryRejectsNewBindingsAtCapacityAndClearsOnIdentityChange() async throws {
+    let transport = GitServerStub()
+    let service = ServerGitService(client: ServerServiceClient(transport: transport))
+    let active = try await service.discover(path: "/active")[0]
+    await transport.setDiscoveryRoots((1..<4096).map { "/repo/\($0)" })
+    let batch = try await service.discover(path: "/batch")
+    XCTAssertEqual(batch.count, 4095)
+
+    await transport.setDiscoveryRoots(["/new"])
+    do {
+      _ = try await service.discover(path: "/new")
+      XCTFail("Discovery should reject new bindings at capacity")
+    } catch let error as GitRemoteTransportError {
+      XCTAssertEqual(error, .tooLarge)
+    }
+    XCTAssertTrue(service.isCurrent(active))
+    XCTAssertFalse(service.hasCurrentBinding(for: GitRepositoryID(serverCanonicalRoot: "/new")))
+
+    await transport.setMode(.epochChanged)
+    let replacement = try await service.discover(path: "/new")[0]
+    XCTAssertTrue(service.isCurrent(replacement))
+    XCTAssertFalse(service.isCurrent(active))
+  }
+
   func testEpochChangeInvalidatesServerBinding() async throws {
     let transport = GitServerStub()
     let service = ServerGitService(client: ServerServiceClient(transport: transport))
@@ -330,6 +354,8 @@ private actor GitServerStub: ServerServiceTransport {
   private var mode = Mode.normal
   private var count = Counts()
   private var receipts: [String: Data] = [:]
+  private var discoveryRoots: [String]?
+  func setDiscoveryRoots(_ roots: [String]) { discoveryRoots = roots }
   func setMode(_ mode: Mode) { self.mode = mode }
   func counts() -> Counts { count }
 
@@ -383,7 +409,7 @@ private actor GitServerStub: ServerServiceTransport {
       ]
       if github { value["context"] = "github-context" }
       if discovery {
-        value["repositories"] = [["root": root, "token": "repository"]]
+        value["repositories"] = (discoveryRoots ?? [root]).map { ["root": $0, "token": "repository"] }
       } else {
         count.starts += 1
         count.leases.append(payload["lease"] as? String ?? "")

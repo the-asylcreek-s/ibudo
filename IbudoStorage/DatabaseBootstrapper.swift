@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import OSLog
 
 public struct DatabaseBootstrapper {
   private let pathResolver: DatabasePathResolver
@@ -81,6 +82,10 @@ public struct DatabaseBootstrapper {
         [.posixPermissions: 0o600], ofItemAtPath: generationURL.path)
     }
 
+    if FileSearchSnapshotCleanup.isComplete(databaseURL: databaseURL, databaseGeneration: generation) {
+      compactFileSearchStorage(database)
+    }
+
     return DatabaseBootstrapResult(
       database: database,
       databaseURL: databaseURL,
@@ -90,6 +95,29 @@ public struct DatabaseBootstrapper {
       pendingMigrations: migrationResult.pendingMigrations,
       recoveryState: recoveryState
     )
+  }
+
+  private func compactFileSearchStorage(_ database: AppDatabase) {
+    do {
+      try database.queue.writeWithoutTransaction { db in
+        let freePages = try Int.fetchOne(db, sql: "PRAGMA freelist_count") ?? 0
+        let pageCount = try Int.fetchOne(db, sql: "PRAGMA page_count") ?? 0
+        let pageSize = try Int.fetchOne(db, sql: "PRAGMA page_size") ?? 0
+        // A successful rebuild clears the freelist. If it fails, the next launch can retry.
+        if Self.shouldVacuum(pageCount: pageCount, freePages: freePages, pageSize: pageSize) {
+          try db.execute(sql: "VACUUM")
+        }
+      }
+    } catch {
+      Logger(subsystem: "Ibudo", category: "Storage")
+        .warning("Database compaction deferred: \(String(describing: error), privacy: .private)")
+    }
+  }
+
+  static func shouldVacuum(pageCount: Int, freePages: Int, pageSize: Int) -> Bool {
+    let maximumLiveBytes = 512 * 1024 * 1024
+    return freePages > pageCount / 2 && pageSize > 0
+      && pageCount - freePages <= maximumLiveBytes / pageSize
   }
 
   private func recordRecovery(_ record: DatabaseRecoveryRecord, in database: AppDatabase) throws {

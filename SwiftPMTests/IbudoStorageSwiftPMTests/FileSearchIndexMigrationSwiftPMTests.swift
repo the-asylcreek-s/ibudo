@@ -1,4 +1,6 @@
+import Foundation
 import GRDB
+import IbudoCore
 import Testing
 
 @testable import IbudoStorage
@@ -79,6 +81,290 @@ struct FileSearchIndexMigrationSwiftPMTests {
     #expect(
       try definitions(in: database, names: Array(indexDefinitions.keys))
         == indexDefinitions)
+  }
+
+  @Test
+  func snapshotCleanupRetainsLatestAttemptAndCompletedSnapshotAfterInterruption() async throws {
+    let directory = StorageTestFixture.temporaryDirectoryURL()
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let databaseURL = directory.appendingPathComponent("ibudo.sqlite")
+    let database = try AppDatabase.open(at: databaseURL)
+    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
+    try seedVersionFiveRows(database)
+    try await database.queue.write { db in
+      // One live root with obsolete generations, its latest completed snapshot,
+      // a queued attempt, and an index belonging to a closed tab.
+      for generation in 2...10 {
+        try db.execute(
+          sql: """
+            INSERT INTO file_tree_index
+            SELECT root_path, workspace_id, ?, source_pane_content_id, ?, index_generation,
+                   content_revision, ?, failure_reason, unavailable_reason, summary_present,
+                   indexed_count, skipped_count, limited_count, max_depth_visited,
+                   elapsed_milliseconds, limit_reasons, stale_reason, updated_at
+            FROM file_tree_index WHERE root_generation = 1
+            """,
+          arguments: [
+            generation == 10 ? "closed-tab" : "tab-1", generation,
+            generation == 9 ? "queued" : "ready",
+          ]
+        )
+      }
+      try db.execute(sql: """
+        WITH RECURSIVE files(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM files WHERE n < 150)
+        INSERT INTO search_records
+        SELECT 'file-' || n, root_path, workspace_id, workspace_tab_id, source_pane_content_id,
+               root_generation, index_generation, content_revision,
+               root_path || '/file-' || n, 'file-' || n, 'file-' || n, 'file',
+               NULL, NULL, 0, 0, 'file-' || n, 'file-' || n, updated_at
+        FROM file_tree_index CROSS JOIN files WHERE status = 'ready'
+        """)
+      try db.execute(sql: """
+        UPDATE search_records
+        SET root_generation = 11
+        WHERE root_generation = 8 AND id = 'file-1'
+        """)
+    }
+    let cutoff = Date()
+    let initialCleanup = FileSearchSnapshotCleanup(database: database, startedBefore: cutoff)
+    #expect(try initialCleanup.pruneBatch(in: .snapshots, limit: 2) == [2.databaseValue])
+    #expect(try initialCleanup.pruneBatch(in: .records, limit: 2) == [2.databaseValue])
+    try await database.queue.read { db throws -> Void in
+      #expect(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM file_tree_index") == 8)
+      #expect(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM search_records WHERE root_generation = 11") == 1)
+    }
+    try database.close()
+
+    let reopened = try AppDatabase.open(at: databaseURL)
+    let resumedCleanup = FileSearchSnapshotCleanup(database: reopened, startedBefore: cutoff)
+    await resumedCleanup.runOnce(databaseURL: databaseURL, databaseGeneration: "test-generation")
+    try await reopened.queue.read { db throws -> Void in
+      #expect(try Int.fetchAll(db, sql: "SELECT root_generation FROM file_tree_index ORDER BY 1") == [8, 9])
+      #expect(try Int.fetchAll(db, sql: "SELECT DISTINCT root_generation FROM search_records") == [8])
+      #expect(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM search_records") == 149)
+      #expect(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM session_workspace_tabs") == 1)
+    }
+    let restoredContext = try FileTreeRootContext(
+      workspaceID: "workspace-1", workspaceTabID: "tab-1", rootPath: "/repo",
+      sourcePaneContentID: "pane-1", sourcePaneTitle: "", sourcePaneIndex: 0,
+      sourcePaneHasNvimContext: false, isRemote: false,
+      contextGeneration: FileTreeContextGeneration(1)
+    )
+    let restored = try #require(try FileSearchIndexStore(database: reopened)
+      .latestSnapshotForRootScope(rootContext: restoredContext, limit: 150))
+    #expect(restored.root.rootGeneration == restoredContext.contextGeneration)
+    #expect(restored.records.count == 149)
+    guard case .stale = restored.status else {
+      Issue.record("A cache from a previous root generation must be revalidated")
+      return
+    }
+    #expect(FileSearchSnapshotCleanup.isComplete(databaseURL: databaseURL, databaseGeneration: "test-generation"))
+  }
+
+  @Test
+  func resettingRootInvalidatesSnapshotsBeforeBatchedRecordCleanup() async throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    try seedVersionFiveRows(database)
+    try await database.queue.write { db in
+      try db.execute(sql: "UPDATE search_records SET id = relative_path")
+      try db.execute(sql: """
+        WITH RECURSIVE files(n) AS (VALUES (2) UNION ALL SELECT n + 1 FROM files WHERE n < 150)
+        INSERT INTO search_records
+        SELECT 'file-' || n, root_path, workspace_id, workspace_tab_id, source_pane_content_id,
+               8, index_generation, content_revision,
+               root_path || '/file-' || n, 'file-' || n, 'file-' || n, 'file',
+               NULL, NULL, 0, 0, 'file-' || n, 'file-' || n, updated_at
+        FROM file_tree_index CROSS JOIN files
+        """)
+      try db.execute(sql: """
+        INSERT INTO file_tree_index
+        SELECT root_path, workspace_id, workspace_tab_id, source_pane_content_id,
+               8, index_generation, content_revision, status, failure_reason, unavailable_reason,
+               summary_present, indexed_count, skipped_count, limited_count, max_depth_visited,
+               elapsed_milliseconds, limit_reasons, stale_reason, updated_at
+        FROM file_tree_index
+        """)
+    }
+    let store = FileSearchIndexStore(database: database)
+    let context = try restoredRootContext()
+    let root = try #require(try store.latestSnapshotForRootScope(rootContext: context, limit: 10)).root
+
+    try store.clearRootScope(root: root)
+
+    #expect(try rowCounts(in: database)["file_tree_index"] == 0)
+    #expect(try rowCounts(in: database)["search_records"] == 150)
+    #expect(try store.latestSnapshotForRootScope(rootContext: context, limit: 10) == nil)
+    #expect(try store.recordsForRoot(root: root, limit: 10).records.isEmpty)
+
+    // A rebuild can reuse the exact identity before the reset sweep reaches its records.
+    try store.upsertRootStatus(
+      root: root, status: .queued,
+      generation: root.indexGeneration, contentRevision: root.contentRevision
+    )
+    let queued = try #require(try store.latestSnapshotForRootScope(rootContext: context, limit: 10))
+    #expect(queued.status == .queued)
+    #expect(queued.records.isEmpty)
+
+    var requests = database.fileSearchCleanupRequests.stream.makeAsyncIterator()
+    let scope = try #require(await requests.next())
+    let cleanup = FileSearchSnapshotCleanup(database: database, startedBefore: .distantFuture)
+    var cursor = try cleanup.pruneBatch(in: .records, scope: scope)
+    #expect(try rowCounts(in: database)["search_records"] == 86)
+    let replacement = try FileSearchRecord(
+      rootPath: root.rootPath, absolutePath: "/repo/rebuilt.swift", kind: .file,
+      byteSize: nil, modificationDate: nil, generation: root.indexGeneration
+    )
+    try store.replaceRecords(root: root, generation: root.indexGeneration, records: [replacement])
+    while let previous = cursor {
+      cursor = try cleanup.pruneBatch(in: .records, after: previous, scope: scope)
+    }
+    #expect(try rowCounts(in: database)["search_records"] == 1)
+    #expect(try store.recordsForRoot(root: root, limit: 10).records == [replacement])
+  }
+
+  @Test(arguments: [1, 2])
+  func launchSweepKeepsHigherIndexGenerationWhenLowerGenerationFinishesLast(activeGeneration: Int) throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    try seedVersionFiveRows(database)
+    try database.queue.write { db in
+      try db.execute(sql: "UPDATE search_records SET id = relative_path")
+      try db.execute(sql: """
+        INSERT INTO file_tree_index
+        SELECT root_path, workspace_id, workspace_tab_id, source_pane_content_id,
+               root_generation, 2, content_revision, status, failure_reason, unavailable_reason,
+               summary_present, indexed_count, skipped_count, limited_count, max_depth_visited,
+               elapsed_milliseconds, limit_reasons, stale_reason, updated_at
+        FROM file_tree_index
+        """)
+      try db.execute(sql: """
+        UPDATE file_tree_index SET updated_at = '2026-01-02T00:00:00Z'
+        WHERE index_generation = 1
+        """)
+      try db.execute(sql: "UPDATE search_records SET index_generation = 2")
+    }
+    let store = FileSearchIndexStore(database: database)
+    let context = try restoredRootContext(generation: activeGeneration)
+    let beforeSweep = try #require(try store.latestSnapshotForRootScope(rootContext: context, limit: 10))
+    #expect(beforeSweep.root.indexGeneration.rawValue == 2)
+
+    let cleanup = FileSearchSnapshotCleanup(database: database, startedBefore: .distantFuture)
+    _ = try cleanup.pruneBatch(in: .snapshots)
+    _ = try cleanup.pruneBatch(in: .records)
+
+    let afterSweep = try #require(try store.latestSnapshotForRootScope(rootContext: context, limit: 10))
+    #expect(afterSweep.root == beforeSweep.root)
+    #expect(afterSweep.status == beforeSweep.status)
+    #expect(afterSweep.records == beforeSweep.records)
+    #expect(try rowCounts(in: database)["file_tree_index"] == 1)
+  }
+
+  @Test
+  func interruptedRevalidationRestoresCompletedRecordsWithQueuedIdentity() throws {
+    let directory = StorageTestFixture.temporaryDirectoryURL()
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let databaseURL = directory.appendingPathComponent("ibudo.sqlite")
+    let database = try AppDatabase.open(at: databaseURL)
+    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
+    try seedVersionFiveRows(database)
+    try database.queue.write { db in
+      try db.execute(sql: "UPDATE search_records SET id = relative_path")
+      try db.execute(sql: "UPDATE file_tree_index SET root_generation = 8, index_generation = 3")
+      try db.execute(sql: "UPDATE search_records SET root_generation = 8, index_generation = 3")
+    }
+    let store = FileSearchIndexStore(database: database)
+    let context = try restoredRootContext()
+    let firstRestore = try #require(try store.latestSnapshotForRootScope(rootContext: context, limit: 10))
+    #expect(firstRestore.status == .stale(.init(indexedCount: 1, maxDepthVisited: 1, elapsedMilliseconds: 10)))
+
+    let queuedRoot = try FileSearchRootIdentity(
+      workspaceID: context.workspaceID, workspaceTabID: context.workspaceTabID,
+      rootPath: context.rootPath, sourcePaneContentID: context.sourcePaneContentID,
+      rootGeneration: context.contextGeneration,
+      indexGeneration: FileSearchIndexGeneration(1), contentRevision: FileSearchContentRevision(1)
+    )
+    try store.upsertRootStatus(
+      root: queuedRoot, status: .queued,
+      generation: queuedRoot.indexGeneration, contentRevision: queuedRoot.contentRevision
+    )
+    try database.close()
+    let reopened = try AppDatabase.open(at: databaseURL)
+    let reopenedStore = FileSearchIndexStore(database: reopened)
+    let restored = try #require(try reopenedStore.latestSnapshotForRootScope(rootContext: context, limit: 10))
+    #expect(restored.root == queuedRoot)
+    #expect(restored.status == firstRestore.status)
+    #expect(restored.records.map(\.relativePath) == ["file.swift"])
+  }
+
+  private func restoredRootContext(generation: Int = 1) throws -> FileTreeRootContext {
+    try FileTreeRootContext(
+      workspaceID: "workspace-1", workspaceTabID: "tab-1", rootPath: "/repo",
+      sourcePaneContentID: "pane-1", contextGeneration: FileTreeContextGeneration(generation)
+    )
+  }
+
+  @Test
+  func savingSessionEnqueuesClosedTabBacklogForBoundedPruning() async throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    try seedVersionFiveRows(database)
+    try await database.queue.write { db in
+      try db.execute(sql: """
+        WITH RECURSIVE files(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM files WHERE n < 128)
+        INSERT INTO search_records
+        SELECT 'unrelated-' || n, root_path, workspace_id, 'other-tab', source_pane_content_id,
+               root_generation, index_generation, content_revision,
+               absolute_path, relative_path, basename, kind, byte_size, modification_date,
+               is_hidden, is_static_noise, normalized_name, normalized_relative_path, updated_at
+        FROM search_records CROSS JOIN files
+        """)
+      try db.execute(sql: """
+        WITH RECURSIVE files(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM files WHERE n < 150)
+        INSERT INTO search_records
+        SELECT 'extra-' || n, root_path, workspace_id, workspace_tab_id, source_pane_content_id,
+               root_generation, index_generation, content_revision,
+               root_path || '/file-' || n, 'file-' || n, 'file-' || n, 'file',
+               NULL, NULL, 0, 0, 'file-' || n, 'file-' || n, updated_at
+        FROM file_tree_index CROSS JOIN files
+        """)
+    }
+    let session = SessionStore(database: database)
+    var replacement = try session.currentSessionRows()
+    replacement.workspaceTabs.removeAll()
+    try session.replaceCurrentSession(replacement, updatedAt: Date())
+
+    let beforeCleanup = try rowCounts(in: database)
+    #expect(beforeCleanup["file_tree_index"] == 1)
+    #expect(beforeCleanup["search_records"] == 279)
+
+    var requests = database.fileSearchCleanupRequests.stream.makeAsyncIterator()
+    let scope = try #require(await requests.next())
+    let cleanup = FileSearchSnapshotCleanup(database: database, startedBefore: Date())
+    _ = try cleanup.pruneBatch(in: .snapshots, scope: scope)
+    let next = try #require(try cleanup.pruneBatch(in: .records, scope: scope))
+    #expect(try rowCounts(in: database)["search_records"] == 215)
+
+    var cursor = next
+    while let next = try cleanup.pruneBatch(in: .records, after: cursor, scope: scope) {
+      cursor = next
+    }
+    let after = try rowCounts(in: database)
+    #expect(after["file_tree_index"] == 0)
+    #expect(after["search_records"] == 128)
+    #expect(after["session_workspaces"] == 1)
+  }
+
+  @Test
+  func cancelledSweepDoesNotWriteCompletionMarker() async throws {
+    let databaseURL = StorageTestFixture.temporaryDatabaseURL()
+    let database = try AppDatabase.open(at: databaseURL)
+    let cleanup = FileSearchSnapshotCleanup(database: database, startedBefore: Date())
+    await Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      await cleanup.runOnce(databaseURL: databaseURL, databaseGeneration: "cancelled")
+    }.value
+    #expect(!FileSearchSnapshotCleanup.isComplete(
+      databaseURL: databaseURL, databaseGeneration: "cancelled"))
   }
 
   @Test

@@ -181,8 +181,10 @@ extension WorkspaceActionHandlers {
     -> ActionDispatchResult
   {
     switch result {
-    case .deleted:
+    case .deleted, .alreadyClosing:
       return succeeded("workspace.delete")
+    case .closeInProgress:
+      return ManagedSSHExplicitClose.inProgress
     case .protectedDefault:
       return .unavailable(protectedDefault())
     case .notFound:

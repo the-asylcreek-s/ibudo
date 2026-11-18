@@ -28,7 +28,11 @@ final class SSHProtectedOwnerSignedAcceptanceTests: XCTestCase {
       // Resource contents and connection identifiers must not enter test output.
       return XCTFail("The supplied managed connection resource file could not be decoded.")
     }
-    let payload = try JSONEncoder().encode(resource)
+    let resourceData = try JSONEncoder().encode(resource)
+    var header = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: resourceData) as? [String: Any])
+    header["purpose"] = SSHCredentialPurpose.administratorPassword.rawValue
+    let payload = try JSONSerialization.data(withJSONObject: header)
     let helperBundle = Bundle.main.bundleURL.appendingPathComponent(
       "Contents/Helpers/IbudoTerminalServer.app", isDirectory: true)
     guard FileManager.default.fileExists(atPath: helperBundle.path) else {

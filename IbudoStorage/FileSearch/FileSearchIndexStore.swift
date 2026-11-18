@@ -14,13 +14,18 @@ public struct FileSearchIndexStore: Sendable {
       AND index_generation = ?
       AND content_revision = ?
     """
-  private static let rootScopeWhereSQL = """
+  private static let stableRootWhereSQL = """
     workspace_id = ?
       AND workspace_tab_id = ?
       AND root_path = ?
       AND source_pane_content_id = ?
-      AND root_generation = ?
     """
+  static let pendingRecordReplacement = "pending_record_replacement"
+  static let snapshotIdentityOrder = ["index_generation", "content_revision"]
+  private static let snapshotOrderSQL = snapshotIdentityOrder.map { "\($0) DESC" }
+    .joined(separator: ", ")
+
+  private static let rootScopeWhereSQL = "\(stableRootWhereSQL) AND root_generation = ?"
 
   private struct RecordSnapshot {
     var status: FileSearchIndexStatus
@@ -54,6 +59,22 @@ public struct FileSearchIndexStore: Sendable {
       guard try Self.hasRootIdentityColumns(db: db) else {
         return
       }
+      // Reset can leave orphaned records for the same identity a rebuild is about to queue.
+      var staleReason: String?
+      if case .queued = status {
+        let arguments = Self.rootIdentityArguments(root)
+        if try Int.fetchOne(
+          db,
+          sql: """
+            SELECT 1 FROM search_records WHERE \(Self.rootIdentityWhereSQL)
+            AND NOT EXISTS (SELECT 1 FROM file_tree_index WHERE \(Self.rootIdentityWhereSQL))
+            LIMIT 1
+            """,
+          arguments: arguments + arguments
+        ) != nil {
+          staleReason = Self.pendingRecordReplacement
+        }
+      }
       try db.execute(
         sql: """
           INSERT INTO file_tree_index (
@@ -82,7 +103,11 @@ public struct FileSearchIndexStore: Sendable {
             max_depth_visited = excluded.max_depth_visited,
             elapsed_milliseconds = excluded.elapsed_milliseconds,
             limit_reasons = excluded.limit_reasons,
-            stale_reason = excluded.stale_reason,
+            stale_reason = CASE
+              WHEN file_tree_index.stale_reason = '\(Self.pendingRecordReplacement)'
+              THEN file_tree_index.stale_reason
+              ELSE excluded.stale_reason
+            END,
             updated_at = excluded.updated_at
           """,
         arguments: rootStatusArguments(
@@ -90,30 +115,16 @@ public struct FileSearchIndexStore: Sendable {
           status: storedStatus,
           generation: generation,
           contentRevision: contentRevision,
-          staleReason: nil,
+          staleReason: staleReason,
           timestamp: timestamp
         )
       )
-      switch status {
-      case .ready, .limited:
-        let supersededIdentitySQL = """
-          \(Self.rootScopeWhereSQL)
-            AND (index_generation < ? OR (index_generation = ? AND content_revision < ?))
-          """
-        let arguments =
-          Self.rootScopeArguments(root)
-          + [generation.rawValue, generation.rawValue, contentRevision.rawValue]
-        try db.execute(
-          sql: "DELETE FROM search_records WHERE \(supersededIdentitySQL)",
-          arguments: arguments
-        )
-        try db.execute(
-          sql: "DELETE FROM file_tree_index WHERE \(supersededIdentitySQL)",
-          arguments: arguments
-        )
-      default:
-        break
-      }
+    }
+    switch status {
+    case .ready, .limited:
+      database.fileSearchCleanupRequests.continuation.yield(.root(root))
+    default:
+      break
     }
   }
 
@@ -145,6 +156,13 @@ public struct FileSearchIndexStore: Sendable {
       for record in records {
         try insert(record: record, root: root, generation: generation, timestamp: timestamp, db: db)
       }
+      try db.execute(
+        sql: """
+          UPDATE file_tree_index SET stale_reason = NULL
+          WHERE \(Self.rootIdentityWhereSQL) AND stale_reason = ?
+          """,
+        arguments: Self.rootIdentityArguments(root) + [Self.pendingRecordReplacement]
+      )
     }
   }
 
@@ -194,19 +212,72 @@ public struct FileSearchIndexStore: Sendable {
   ) throws -> FileSearchStoredSnapshot? {
     let stored: (FileSearchRootIdentity, RecordSnapshot)? = try database.queue.read { db in
       guard try Self.hasRootIdentityColumns(db: db) else { return nil }
-      guard let row = try Row.fetchOne(
+      let exact = try Row.fetchOne(
         db,
         sql: """
           SELECT *
           FROM file_tree_index
           WHERE \(Self.rootScopeWhereSQL)
-          ORDER BY index_generation DESC, content_revision DESC, updated_at DESC
+          ORDER BY \(Self.snapshotOrderSQL)
           LIMIT 1
           """,
         arguments: Self.rootScopeArguments(rootContext)
-      ) else { return nil }
-      let root = try FileSearchIndexRowCodec.rootIdentity(from: row)
-      return (root, try recordSnapshotForRoot(root, limit: limit, db: db))
+      )
+      // Root generations restart at 1, so an exact match can predate another completed cache.
+      let other = try Row.fetchOne(
+        db,
+        sql: """
+          SELECT candidate.*
+          FROM file_tree_index candidate
+          WHERE \(Self.stableRootWhereSQL) AND root_generation <> ? AND status IN ('ready', 'limited', 'stale')
+            AND NOT \(FileSearchSnapshotCleanup.Table.hasHigherCompletedIdentity(than: "candidate"))
+          ORDER BY updated_at DESC, root_generation DESC
+          LIMIT 1
+          """,
+        arguments: [
+          rootContext.workspaceID.rawValue, rootContext.workspaceTabID.rawValue,
+          rootContext.rootPath, rootContext.sourcePaneContentID.rawValue,
+          rootContext.contextGeneration.rawValue,
+        ]
+      )
+      let row: Row?
+      if let exact, let other {
+        let exactUpdatedAt: String = exact["updated_at"]
+        let otherUpdatedAt: String = other["updated_at"]
+        let otherGeneration: Int = other["root_generation"]
+        row = (otherUpdatedAt, otherGeneration) > (exactUpdatedAt, rootContext.contextGeneration.rawValue)
+          ? other : exact
+      } else {
+        row = other ?? exact
+      }
+      guard var row else { return nil }
+      var root = try FileSearchIndexRowCodec.rootIdentity(from: row)
+      if root.rootGeneration == rootContext.contextGeneration {
+        let snapshot = try recordSnapshotForRoot(root, limit: limit, db: db)
+        switch snapshot.status {
+        case .queued, .indexing, .failed:
+          guard snapshot.batch == nil, let other else { return (root, snapshot) }
+          row = other
+          root = try FileSearchIndexRowCodec.rootIdentity(from: other)
+        default:
+          return (root, snapshot)
+        }
+      }
+
+      // Keep the active generation's newest identity when it exists so the rebuild replaces it.
+      let activeRoot = try exact.map { try FileSearchIndexRowCodec.rootIdentity(from: $0) }
+        ?? FileSearchRootIdentity(
+          workspaceID: root.workspaceID,
+          workspaceTabID: root.workspaceTabID,
+          rootPath: root.rootPath,
+          sourcePaneContentID: root.sourcePaneContentID,
+          rootGeneration: rootContext.contextGeneration,
+          indexGeneration: root.indexGeneration,
+          contentRevision: root.contentRevision
+        )
+      let summary = try FileSearchIndexRowCodec.summary(from: row)
+      let batch = limit > 0 ? try recordsForExactRoot(root, limit: limit, db: db) : nil
+      return (activeRoot, RecordSnapshot(status: .stale(summary), batch: batch))
     }
     guard let (root, snapshot) = stored else { return nil }
     return try FileSearchStoredSnapshot(
@@ -282,15 +353,16 @@ public struct FileSearchIndexStore: Sendable {
       guard try Self.hasRootIdentityColumns(db: db) else {
         return
       }
+      let arguments: StatementArguments = [
+        root.workspaceID.rawValue, root.workspaceTabID.rawValue,
+        root.rootPath, root.sourcePaneContentID.rawValue,
+      ]
       try db.execute(
-        sql: "DELETE FROM search_records WHERE \(Self.rootScopeWhereSQL)",
-        arguments: Self.rootScopeArguments(root)
-      )
-      try db.execute(
-        sql: "DELETE FROM file_tree_index WHERE \(Self.rootScopeWhereSQL)",
-        arguments: Self.rootScopeArguments(root)
+        sql: "DELETE FROM file_tree_index WHERE \(Self.stableRootWhereSQL)",
+        arguments: arguments
       )
     }
+    database.fileSearchCleanupRequests.continuation.yield(.root(root))
   }
 
   public func clearAllFileSearchRecords() throws {
@@ -367,7 +439,7 @@ public struct FileSearchIndexStore: Sendable {
     }
 
     let exactRecords = try recordsForExactRoot(root, limit: limit, db: db)
-    guard exactRecords.rows.isEmpty else {
+    if !exactRecords.rows.isEmpty {
       return RecordSnapshot(status: status, batch: exactRecords)
     }
     if Self.canUseRetainedRecords(status: status) {
@@ -397,11 +469,15 @@ public struct FileSearchIndexStore: Sendable {
         SELECT *
         FROM search_records
         WHERE \(Self.rootIdentityWhereSQL)
+          AND EXISTS (
+            SELECT 1 FROM file_tree_index
+            WHERE \(Self.rootIdentityWhereSQL) AND stale_reason IS NOT ?
+          )
         ORDER BY relative_path COLLATE NOCASE ASC, id ASC
         LIMIT ?
         """,
-      arguments: Self.rootIdentityArguments(root)
-        + [min(limit, FileSearchPolicy.defaultScannerRecordLimit)]
+      arguments: Self.rootIdentityArguments(root) + Self.rootIdentityArguments(root)
+        + [Self.pendingRecordReplacement, min(limit, FileSearchPolicy.defaultScannerRecordLimit)]
     )
     let queryDuration = queryStartedAt.duration(to: clock.now)
     return RecordRows(root: root, rows: rows, queryDuration: queryDuration)
@@ -449,7 +525,7 @@ public struct FileSearchIndexStore: Sendable {
         SELECT *
         FROM file_tree_index
         WHERE \(Self.rootScopeWhereSQL)
-        ORDER BY index_generation DESC, content_revision DESC, updated_at DESC
+        ORDER BY \(Self.snapshotOrderSQL)
         """,
       arguments: Self.rootScopeArguments(root)
     )

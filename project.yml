@@ -94,6 +94,12 @@ targetTemplates:
       path: Ibudo/Info.plist
       properties:
         CFBundleDisplayName: "$(PRODUCT_DISPLAY_NAME)"
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Local File
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.data
         IbudoStorageNamespace: "$(IBUDO_STORAGE_NAMESPACE)"
         LSApplicationCategoryType: public.app-category.developer-tools
         NSHumanReadableCopyright: ""
@@ -114,6 +120,9 @@ targetTemplates:
         Debug:
           ENABLE_TESTABILITY: YES
           SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+        Release:
+          ENABLE_HARDENED_RUNTIME: YES
+          CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
     dependencies:
       - sdk: AppKit.framework
       - sdk: QuickLookUI.framework

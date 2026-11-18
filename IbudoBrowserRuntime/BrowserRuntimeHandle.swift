@@ -304,6 +304,7 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
       url: navigationAction.request.url,
       opensNewWindow: navigationAction.targetFrame == nil,
       isMainFrame: navigationAction.targetFrame?.isMainFrame ?? true,
+      isUserActivated: navigationAction.navigationType == .linkActivated,
       source: .browserPane(runtimeConfiguration.paneContentID)
     )
 
@@ -411,17 +412,13 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     for navigationAction: WKNavigationAction,
     windowFeatures _: WKWindowFeatures
   ) -> WKWebView? {
-    if navigationAction.navigationType == .other {
-      _ = externalNavigationPolicy.decideScriptedPopup(url: navigationAction.request.url)
-      return nil
-    }
-
-    if let url = navigationAction.request.url {
-      _ = externalNavigationPolicy.decideNewWindow(
-        url: url,
-        source: .browserPane(runtimeConfiguration.paneContentID)
-      )
-    }
+    _ = externalNavigationPolicy.decideNavigation(
+      url: navigationAction.request.url,
+      opensNewWindow: true,
+      isMainFrame: true,
+      isUserActivated: navigationAction.navigationType == .linkActivated,
+      source: .browserPane(runtimeConfiguration.paneContentID)
+    )
     return nil
   }
 

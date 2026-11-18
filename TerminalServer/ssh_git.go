@@ -208,16 +208,26 @@ func (g *sshRemoteGit) execute(ctx context.Context, request gitrepository.Reques
 		return gitrepository.Result{ExitCode: 1, Code: "interrupted", DidStart: result.DidStart}
 	}
 	if request.Method == "git.discover" && result.ExitCode == 0 {
-		for i, binding := range result.Repositories {
-			alias := ""
-			for key, known := range g.bindings {
-				if known.root == binding.Root {
-					alias = key
-					break
-				}
+		// Aliases live as long as the service so open panes and receipt retries
+		// survive transport rolls; cap distinct roots like the helper does.
+		aliases := make(map[string]string, len(g.bindings))
+		for alias, known := range g.bindings {
+			aliases[known.root] = alias
+		}
+		added := 0
+		for _, binding := range result.Repositories {
+			if aliases[binding.Root] == "" {
+				added++
 			}
+		}
+		if len(g.bindings)+added > gitrepository.MaximumBindings {
+			return failure("too_large")
+		}
+		for i, binding := range result.Repositories {
+			alias := aliases[binding.Root]
 			if alias == "" {
 				alias = gitOpaqueToken()
+				aliases[binding.Root] = alias
 			}
 			if alias == "" {
 				return failure("unavailable")

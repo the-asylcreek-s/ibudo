@@ -590,6 +590,35 @@ extension RuntimeLaunchBootstrapBrowserTests {
     XCTAssertGreaterThan(observations.values.count, attachedCount)
   }
 
+  func testLateBrowserAddressFieldDoesNotTakeFocusAfterComposerClaim() throws {
+    let registry = BrowserAddressFieldFocusRegistry()
+    let runtime = try Self.runtime(browserAddressFocusRegistry: registry)
+    let pane = try prepareBrowserPane(in: runtime)
+    let window = NSWindow()
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let windowID = String(window.windowNumber)
+    let address = BrowserAddressTextField(string: "address")
+    address.updateFocusRegistration(paneID: pane.id, registry: registry)
+    XCTAssertEqual(registry.focus(paneID: pane.id, intendedWindowID: windowID), .stale)
+
+    let composer = NSTextField(string: "composer")
+    window.contentView?.addSubview(composer)
+    XCTAssertTrue(window.makeFirstResponder(composer))
+    let composerEditor = try XCTUnwrap(composer.currentEditor())
+    XCTAssertEqual(
+      runtime.focusTransitionCoordinator.claimFocusOwner(
+        .composer,
+        context: runtime.currentActionContext(focusedWindowID: windowID),
+        reason: .composerAction),
+      .succeeded(ActionDispatchReceipt(actionID: "focus.claim")))
+
+    window.contentView?.addSubview(address)
+
+    XCTAssertTrue(window.firstResponder === composerEditor)
+    XCTAssertFalse(registry.isFocusRealized(paneID: pane.id, intendedWindowID: windowID))
+  }
+
   func testRendererActionEndpointUsesExactInstalledWindowAndRejectsDetachedHost() throws {
     let registry = BrowserAddressFieldFocusRegistry()
     let factory = TestBrowserWebViewFactory()

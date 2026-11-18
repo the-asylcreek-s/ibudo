@@ -307,7 +307,7 @@ public final class GitProcessCommandRunner: GitCommandRunning, @unchecked Sendab
   private static func machineReadableArguments(for request: GitCommandRequest) -> [String] {
     [
       "-C", request.repoRoot, "-c", "color.ui=false", "-c", "core.pager=cat", "-c",
-      "diff.external=",
+      "diff.external=", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit",
     ] + request.arguments
   }
 

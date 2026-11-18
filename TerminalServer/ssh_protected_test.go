@@ -48,15 +48,15 @@ func TestSSHProtectedExactResourceAndPendingOrdinaryInput(t *testing.T) {
 	s := &server{terminals: map[string]*terminal{resource.TerminalID: term}, sshConnections: map[string]*sshConnection{resource.ConnectionID: {snapshot: &sshConnectionSnapshot{Resource: resource, State: sshAuthenticating}}}}
 	stale := resource
 	stale.Generation = "replacement"
-	if result := s.deliverSSHProtected(stale, []byte("secret")); result != 2 {
+	if result := s.deliverSSHProtected(stale, []byte("secret"), "login_password"); result != 2 {
 		t.Fatalf("stale=%d", result)
 	}
 	term.protectedInput.pending.Add(1)
-	if result := s.deliverSSHProtected(resource, []byte("secret")); result != 2 {
+	if result := s.deliverSSHProtected(resource, []byte("secret"), "login_password"); result != 2 {
 		t.Fatalf("pending=%d", result)
 	}
 	term.protectedInput.pending.Add(-1)
-	if result := s.deliverSSHProtected(resource, []byte("secret")); result != 1 {
+	if result := s.deliverSSHProtected(resource, []byte("secret"), "login_password"); result != 1 {
 		t.Fatalf("delivery=%d", result)
 	}
 	got := make([]byte, 6)
@@ -64,7 +64,7 @@ func TestSSHProtectedExactResourceAndPendingOrdinaryInput(t *testing.T) {
 		t.Fatalf("PTY=%q %v", got, err)
 	}
 	term.exited = true
-	if result := s.deliverSSHProtected(resource, []byte("secret")); result != 2 {
+	if result := s.deliverSSHProtected(resource, []byte("secret"), "login_password"); result != 2 {
 		t.Fatalf("exited=%d", result)
 	}
 }
@@ -113,7 +113,10 @@ func TestSSHProtectedPeerEvaluatedAfterCompleteRequest(t *testing.T) {
 		defer close(done)
 		s.serveSSHProtectedWithPeer(peer, func(net.Conn) hostPeerAuthorization { called <- struct{}{}; return hostPeerAuthorization{} })
 	}()
-	header, _ := json.Marshal(resource)
+	header, _ := json.Marshal(struct {
+		sshConnectionResource
+		Purpose string `json:"purpose"`
+	}{resource, "login_password"})
 	var prefix [4]byte
 	binary.BigEndian.PutUint32(prefix[:], uint32(len(header)))
 	client.Write(prefix[:])
@@ -160,7 +163,7 @@ func TestSSHProtectedBackpressureDoesNotBlock(t *testing.T) {
 	resource := sshConnectionResource{ConnectionID: "connection", Generation: "generation", TerminalID: "terminal"}
 	term.managed = &managedTerminalReference{resource.ConnectionID, resource.Generation}
 	s := &server{terminals: map[string]*terminal{resource.TerminalID: term}, sshConnections: map[string]*sshConnection{resource.ConnectionID: {snapshot: &sshConnectionSnapshot{Resource: resource, State: sshAuthenticating}}}}
-	if got := s.deliverSSHProtected(resource, []byte("secret")); got != 3 {
+	if got := s.deliverSSHProtected(resource, []byte("secret"), "login_password"); got != 3 {
 		t.Fatalf("backpressure=%d", got)
 	}
 }
@@ -242,7 +245,10 @@ func TestSSHProtectedReauthenticatesAfterSecretRead(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	header, _ := json.Marshal(resource)
+	header, _ := json.Marshal(struct {
+		sshConnectionResource
+		Purpose string `json:"purpose"`
+	}{resource, "login_password"})
 	send(header)
 	var ready [1]byte
 	if _, err = io.ReadFull(client, ready[:]); err != nil || ready[0] != 1 {
@@ -260,5 +266,23 @@ func TestSSHProtectedReauthenticatesAfterSecretRead(t *testing.T) {
 	data, err := io.ReadAll(reader)
 	if err != nil || len(data) != 0 {
 		t.Fatalf("rejected peer wrote %q %v", data, err)
+	}
+}
+
+func TestSSHProtectedPurposeAndState(t *testing.T) {
+	resource := sshConnectionResource{ConnectionID: "connection", Generation: "generation", TerminalID: "terminal"}
+	term := &terminal{managed: &managedTerminalReference{resource.ConnectionID, resource.Generation}}
+	snapshot := &sshConnectionSnapshot{Resource: resource}
+	s := &server{terminals: map[string]*terminal{resource.TerminalID: term},
+		sshConnections: map[string]*sshConnection{resource.ConnectionID: {snapshot: snapshot}}}
+	for _, state := range []sshConnectionState{sshAuthenticating, sshConnected, sshDisconnected, sshFailed} {
+		snapshot.State = state
+		for _, purpose := range []string{"login_password", "private_key_passphrase", "administrator_password", "", "unknown"} {
+			want := (state == sshAuthenticating && (purpose == "login_password" || purpose == "private_key_passphrase")) ||
+				(state == sshConnected && purpose == "administrator_password")
+			if got := s.sshProtectedTerminalLocked(resource, purpose) != nil; got != want {
+				t.Fatalf("state=%s purpose=%s allowed=%v want=%v", state, purpose, got, want)
+			}
+		}
 	}
 }

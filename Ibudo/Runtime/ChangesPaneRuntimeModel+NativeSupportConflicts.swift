@@ -82,7 +82,7 @@ extension ChangesPaneRuntimeModel {
     if let submit = dependencies.submitSharedRefresh, let bridge = dependencies.sharedRefreshBridge {
       let effect = GitRefreshRoutingPolicy.effect(for: [.status], operationID: operationID, operationFamily: .resolve)
       _ = await bridge.prepareForMutation(repositoryID: capturedRepositoryID, effect: effect)
-      await submit(capturedRepositoryID, effect)
+      await submit(capturedRepositoryID, effect, [])
     } else if !isClosed {
       startRefresh(operationID: operationID, trigger: .mutation)
     }

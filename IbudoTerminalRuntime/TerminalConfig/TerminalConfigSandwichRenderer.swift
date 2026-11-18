@@ -7,7 +7,8 @@ public struct TerminalConfigSandwichRenderer: Sendable {
     var preRecursiveSections: [(name: String, lines: [String])] = []
     var postRecursiveSections: [(name: String, lines: [String])] = []
     preRecursiveSections.append(
-      ("ibudo_defaults", ["# ibudo defaults", "cursor-style = block", "cursor-style-blink = true"]))
+      ("ibudo_defaults", ["# ibudo defaults", "cursor-style = block", "cursor-style-blink = true",
+        "clipboard-read = deny"]))
 
     if request.shouldReadImportedGhosttyConfig, let path = request.importedGhosttyConfigPath, !path.isEmpty {
       preRecursiveSections.append(("imported_ghostty", [#"config-file = "\#(escape(path))""#]))

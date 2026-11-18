@@ -61,6 +61,31 @@ struct TerminalLifecycleTests {
     }
 
     @Test
+    func `surface teardown cancels pending paste requests exactly once`() {
+        let coordinator = TerminalSurfaceCoordinator()
+        let bridge = coordinator.bridge
+        var cancellations = 0
+        let requestIDs = (0 ..< 2).map { _ in
+            bridge.trackClipboardRequest { text, confirmed in
+                #expect(text.isEmpty)
+                #expect(!confirmed)
+                cancellations += 1
+            }
+        }
+        #expect(requestIDs.allSatisfy { bridge.hasClipboardRequest($0) })
+
+        coordinator.freeSurface()
+
+        #expect(cancellations == 2)
+        for id in requestIDs {
+            #expect(!bridge.hasClipboardRequest(id))
+            bridge.completeClipboardRequest(id, text: "stale paste", confirmed: true)
+        }
+        coordinator.freeSurface()
+        #expect(cancellations == 2)
+    }
+
+    @Test
     func `main thread wakeup waits for the calling Ghostty operation to return`() async {
         let controller = TerminalController()
         var insideGhosttyCall = true

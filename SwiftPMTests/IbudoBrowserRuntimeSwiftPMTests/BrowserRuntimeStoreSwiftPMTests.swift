@@ -656,6 +656,23 @@ struct BrowserRuntimeStoreSwiftPMTests {
     let mailURL = try #require(URL(string: "mailto:person@example.com"))
     let source = BrowserExternalOpenSource.browserPane("browser-pane")
 
+    for rawURL in [
+      "file:///tmp/secret.txt", "javascript:alert(1)", "data:text/html,blocked",
+      "blob:https://example.com/id", "ibudo://internal", "about:config",
+    ] {
+      let deniedURL = try #require(URL(string: rawURL))
+      for opensNewWindow in [true, false] {
+        #expect(policy.decideNavigation(
+          url: deniedURL, opensNewWindow: opensNewWindow,
+          isMainFrame: true, isUserActivated: true, source: source) == .deny)
+      }
+    }
+    #expect(
+      policy.decideNavigation(
+        url: newWindowURL, opensNewWindow: true, isMainFrame: true, source: source)
+        == .deny
+    )
+    #expect(opened.requests.isEmpty)
     #expect(policy.decideScriptedPopup(url: newWindowURL) == .deny)
     #expect(
       policy.decideNavigation(
@@ -664,17 +681,17 @@ struct BrowserRuntimeStoreSwiftPMTests {
     )
     #expect(
       policy.decideNavigation(
-        url: mailURL, opensNewWindow: false, isMainFrame: true, source: source)
+        url: mailURL, opensNewWindow: false, isMainFrame: true,
+        isUserActivated: true, source: source)
         == .externalHandoffAccepted
     )
-    #expect(
-      policy.decideNavigation(
-        url: URL(string: "javascript:alert(1)"),
-        opensNewWindow: false,
-        isMainFrame: true,
-        source: source
-      ) == .deny
-    )
+    let appURL = try #require(URL(string: "zoommtg://join?id=123"))
+    for opensNewWindow in [false, true] {
+      #expect(policy.decideNavigation(
+        url: appURL, opensNewWindow: opensNewWindow, isMainFrame: true, source: source)
+        == .externalHandoffAccepted)
+    }
+    #expect(opened.requests.suffix(2).map(\.url) == [appURL, appURL])
     #expect(policy.decideNewWindow(url: newWindowURL, source: source) == .externalHandoffAccepted)
     #expect(policy.decideExternalScheme(url: mailURL, source: source) == .externalHandoffAccepted)
     #expect(
@@ -683,7 +700,9 @@ struct BrowserRuntimeStoreSwiftPMTests {
     #expect(
       policy.decideNewWindow(url: URL(string: "javascript:alert(1)")!, source: source)
         == .deny)
-    #expect(opened.requests.map(\.disposition) == [.externalScheme, .newWindow, .externalScheme])
+    #expect(opened.requests.map(\.disposition) == [
+      .externalScheme, .externalScheme, .newWindow, .newWindow, .externalScheme,
+    ])
     #expect(BrowserPermissionPolicy.decision(for: .camera) == .deny)
     #expect(BrowserPermissionPolicy.decision(for: .microphone) == .deny)
     #expect(BrowserPermissionPolicy.decision(for: .geolocation) == .deny)
@@ -732,14 +751,14 @@ struct BrowserRuntimeStoreSwiftPMTests {
     #expect(
       policy.decideNavigation(
         url: mailURL, opensNewWindow: false, isMainFrame: false, source: source)
-        == .allow
+        == .externalHandoffAccepted
     )
     #expect(
       policy.decideNavigation(
         url: mailURL, opensNewWindow: true, isMainFrame: false, source: source)
         == .externalHandoffAccepted
     )
-    #expect(opened.requests.map(\.disposition) == [.newWindow])
+    #expect(opened.requests.map(\.disposition) == [.externalScheme, .newWindow])
   }
 }
 

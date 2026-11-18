@@ -59,8 +59,9 @@ private enum TerminalCallbacks {
         clipboard _: ghostty_clipboard_e,
         contents: UnsafePointer<ghostty_clipboard_content_s>?,
         contentsLen: Int,
-        confirm _: Bool
+        confirm: Bool
     ) {
+        guard !confirm else { return }
         guard contentsLen > 0 else { return }
         guard let content = contents?.pointee else { return }
         guard let data = content.data else { return }
@@ -121,15 +122,44 @@ private enum TerminalCallbacks {
             .takeUnretainedValue()
         guard let surface = bridge.rawSurface else { return }
 
-        let text = String(cString: string)
-        TerminalDebugLog.log(
-            .input,
-            "clipboard paste confirm request=\(request.rawValue) bytes=\(text.utf8.count) lines=\(TerminalInputText.lineCount(in: text))"
-        )
-        text.withCString { cString in
-            ghostty_surface_complete_clipboard_request(surface, cString, opaquePtr, true)
+        if request == GHOSTTY_CLIPBOARD_REQUEST_OSC_52_READ {
+            // Empty data denies disclosure; confirmed=false would request confirmation again.
+            ghostty_surface_complete_clipboard_request(surface, "", opaquePtr, true)
+            return
         }
-        TerminalDebugLog.log(.input, "clipboard paste confirmed")
+
+        let text = String(cString: string)
+        // Clipboard callbacks run synchronously from main-thread input or the app tick.
+        nonisolated(unsafe) let requestState = opaquePtr
+        nonisolated(unsafe) let requestSurface = surface
+        MainActor.assumeIsolated {
+            // Register before deferring the prompt so teardown can complete against the live surface.
+            let id = bridge.trackClipboardRequest { text, confirmed in
+                text.withCString { cString in
+                    ghostty_surface_complete_clipboard_request(requestSurface, cString, requestState, confirmed)
+                }
+            }
+
+            // Prompt after Ghostty's callback unwinds.
+            DispatchQueue.main.async {
+                guard bridge.hasClipboardRequest(id) else { return }
+                var approved = false
+                #if canImport(AppKit) && !canImport(UIKit)
+                    if request == GHOSTTY_CLIPBOARD_REQUEST_PASTE {
+                        let alert = NSAlert()
+                        alert.messageText = "Paste potentially unsafe text?"
+                        alert.informativeText = "This text may execute commands in the terminal.\n\n"
+                            + String(text.prefix(500)).debugDescription
+                        alert.addButton(withTitle: "Paste")
+                        alert.addButton(withTitle: "Cancel")
+                        alert.buttons.first?.keyEquivalent = ""
+                        approved = alert.runModal() == .alertFirstButtonReturn
+                    }
+                #endif
+                // Teardown may have consumed the request while the modal was open.
+                bridge.completeClipboardRequest(id, text: approved ? text : "", confirmed: approved)
+            }
+        }
     }
 }
 
@@ -196,6 +226,20 @@ func terminalControllerConfirmReadClipboardCallback(
 
 @discardableResult
 func terminalDispatchAction(_ action: ghostty_action_s, to bridge: TerminalCallbackBridge) -> Bool {
+    if action.tag == GHOSTTY_ACTION_OPEN_URL {
+        // Copy the borrowed bytes before returning to Ghostty or dispatching to the main thread.
+        let payload = action.action.open_url
+        let ghosttyFile = payload.kind != GHOSTTY_ACTION_OPEN_URL_KIND_UNKNOWN
+        if let pointer = payload.url, payload.len > 0,
+           let text = String(bytes: UnsafeRawBufferPointer(start: pointer, count: Int(payload.len)), encoding: .utf8) {
+            // Link clicks arrive with Ghostty's renderer lock held; never prompt inline.
+            DispatchQueue.main.async {
+                terminalOpenExternalURL(text, ghosttyFile: ghosttyFile)
+            }
+        }
+        // Invalid or declined URLs are handled too: never run Ghostty's fallback opener.
+        return true
+    }
     let handled = action.tag == GHOSTTY_ACTION_SHOW_CHILD_EXITED
         && bridge.hostPresentedChildExitCodes.contains(action.action.child_exited.exit_code)
     terminalRunOnMain {

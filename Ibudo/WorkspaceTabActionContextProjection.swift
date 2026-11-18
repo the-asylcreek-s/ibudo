@@ -615,7 +615,8 @@ public final class WorkspaceTabActionContextProjection {
       confirmAction: confirmAction ?? { _, _ in false },
       layoutLifecycleRecorder: paneLayoutLifecycleRecorder,
       paneContentRenderer: paneContentRenderer,
-      sshProfileDisplayName: sshProfileDisplayName
+      sshProfileDisplayName: sshProfileDisplayName,
+      managedSSHCloseState: workspaceTabStore.managedSSHCloseState
     )
     surface.setActive(tabID == selectedTabStore().selectedTabID)
     bonsplitSurfaceRegistry.register(surface, for: tabID)

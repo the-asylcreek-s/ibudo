@@ -35,6 +35,7 @@ struct IbudoApp: App {
   @State var workspaceTabActionContextProjection: WorkspaceTabActionContextProjection?
 
   init() {
+    let launchStartedAt = Date()
     let diagnosticsRuntime = AppDiagnosticsBootstrap.runtime()
     let runtimeTraceRecorder = diagnosticsRuntime.traceRecorder
     ServerServiceTraceComposition.bind(to: runtimeTraceRecorder)
@@ -370,8 +371,24 @@ struct IbudoApp: App {
         saveAuthorizationBridge: sshCredentialSaveAuthorizationBridge,
         startupRepairTask: sshCredentialStartupRepairTask)
       Self.sshSecretInsertionProductionRuntime = initializedRuntime.commandRoutingRuntime
+      var fileSearchCleanupTask: Task<Void, Never>?
+      if !AppDiagnosticsBootstrap.isRunningUnderXCTest(
+        environment: ProcessInfo.processInfo.environment
+      ) {
+        let cleanup = FileSearchSnapshotCleanup(
+          database: storage.database, startedBefore: launchStartedAt)
+        let databaseURL = storage.databaseURL
+        let databaseGeneration = storage.databaseGeneration
+        appDelegate.onApplicationDidFinishLaunching = {
+          fileSearchCleanupTask = Task.detached(priority: .background) {
+            await cleanup.run(databaseURL: databaseURL, databaseGeneration: databaseGeneration)
+          }
+        }
+      }
       appDelegate.onApplicationShouldTerminate = {
-        let termination = initializedRuntime.applicationWillTerminate()
+        let termination = initializedRuntime.applicationWillTerminate(onShutdownCommitted: {
+          fileSearchCleanupTask?.cancel()
+        })
         return Task { @MainActor in
           let shouldTerminate = await termination.value
           if shouldTerminate {
@@ -771,6 +788,11 @@ struct IbudoApp: App {
           },
           postDispatchObserver: runtime?.postDispatchObserver
         )
+        if let runtime {
+          appDelegate.onOpenFiles = { [weak window] urls in
+            runtime.openExternalFiles(urls, fallbackWindow: window)
+          }
+        }
       }
       LocalServerStartupView {
         MainWindowView(

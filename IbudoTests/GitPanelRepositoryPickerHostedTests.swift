@@ -163,7 +163,8 @@ final class GitPanelRepositoryPickerHostedTests: XCTestCase {
           XCTAssertGreaterThanOrEqual(branchFrame.minY, message.frame.maxY)
           XCTAssertGreaterThanOrEqual(message.frame.minY, commit.frame.maxY)
           XCTAssertGreaterThanOrEqual(commit.frame.minY, panelFrame.minY)
-          XCTAssertLessThanOrEqual(commit.frame.minY - panelFrame.minY, 30)
+          // The latest-commit line (or its placeholder) sits beneath the commit box.
+          XCTAssertLessThanOrEqual(commit.frame.minY - panelFrame.minY, 40)
           XCTAssertLessThanOrEqual(branchFrame.height, AppChromeStyle.controlHeight)
           XCTAssertGreaterThan(repository.frame.width, 20)
           XCTAssertGreaterThanOrEqual(branchFrame.width, 30)

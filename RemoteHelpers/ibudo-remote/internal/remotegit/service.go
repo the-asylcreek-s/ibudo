@@ -11,6 +11,8 @@ import (
 	"sync"
 )
 
+const MaximumBindings = 4096
+
 type Service struct {
 	conflictAfterReplace func() // Test seam for external saves between publication and recapture.
 	Executable           string
@@ -72,7 +74,7 @@ func (service *Service) discover(ctx context.Context, cwd string) Result {
 		if err != nil {
 			return Result{ExitCode: 1, Code: "invalid_path"}
 		}
-		if len(children) > 4096 {
+		if len(children) > MaximumBindings {
 			return Result{ExitCode: 1, Code: "too_large"}
 		}
 		for _, child := range children {
@@ -121,7 +123,7 @@ func (service *Service) discover(ctx context.Context, cwd string) Result {
 			result.Repositories = append(result.Repositories, Repository{Root: root, Token: existingToken})
 			continue
 		}
-		if len(service.repositories) >= 4096 {
+		if len(service.repositories) >= MaximumBindings {
 			return Result{ExitCode: 1, Code: "too_large"}
 		}
 		var tokenBytes [16]byte

@@ -117,7 +117,8 @@ public final class SSHImportPreviewState {
       let selection = try? SSHImportSelection(
         acceptedProfileIDs: acceptedProfileIDs,
         warnedProfileIDs: warnedProfileIDs,
-        acknowledgedExecutableRiskProfileIDs: acknowledgedExecutableRiskProfileIDs)
+        acknowledgedExecutableRiskProfileIDs:
+          acknowledgedExecutableRiskProfileIDs.intersection(warnedProfileIDs))
     else {
       return []
     }
