@@ -182,6 +182,7 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
   private let navigationGenerations = NSMapTable<WKNavigation, NSNumber>(
     keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory)
   private var activeNavigation: WKNavigation?
+  private let provisionalNavigations = BrowserProvisionalNavigations()
 
   var hostView: NSView {
     webView
@@ -241,8 +242,12 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
   }
 
   func load(_ url: URL) {
+    load(URLRequest(url: url))
+  }
+
+  private func load(_ request: URLRequest) {
     webView.prepareForImplicitFocusAttempt()
-    trackNavigation(webView.load(URLRequest(url: url)))
+    trackNavigation(webView.load(request))
   }
 
   func focus() -> BrowserWebViewFocusOutcome {
@@ -282,6 +287,7 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
 
   func stopLoading() {
     webView.stopLoading()
+    provisionalNavigations.reset()
   }
 
   func detachRuntimeObservers() {
@@ -289,6 +295,7 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     observations = []
     activeNavigation = nil
     navigationGenerations.removeAllObjects()
+    provisionalNavigations.reset()
     webView.navigationDelegate = nil
     webView.uiDelegate = nil
     metadataHandler = nil
@@ -300,20 +307,49 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     decidePolicyFor navigationAction: WKNavigationAction,
     decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
   ) {
+    let request = navigationAction.request
+    let targetFrame = navigationAction.targetFrame
     let decision = externalNavigationPolicy.decideNavigation(
-      url: navigationAction.request.url,
-      opensNewWindow: navigationAction.targetFrame == nil,
-      isMainFrame: navigationAction.targetFrame?.isMainFrame ?? true,
+      url: request.url,
+      opensNewWindow: targetFrame == nil,
+      isMainFrame: targetFrame?.isMainFrame ?? true,
       isUserActivated: navigationAction.navigationType == .linkActivated,
       source: .browserPane(runtimeConfiguration.paneContentID)
     )
 
     switch decision {
     case .allow:
-      decisionHandler(.allow)
+      guard navigationAction.navigationType == .linkActivated,
+        !provisionalNavigations.contains(mainFrameNavigation(for: navigationAction))
+      else {
+        decisionHandler(.allow)
+        return
+      }
+      let sourceFrame = navigationAction.sourceFrame
+      if let replacement = BrowserLinkNavigation.replacementRequest(
+        for: request,
+        navigationType: navigationAction.navigationType,
+        sourceURL: sourceFrame.request.url,
+        sourceIsMainFrame: sourceFrame.isMainFrame && sourceFrame.webView === webView,
+        targetIsMainFrame: targetFrame?.isMainFrame == true && targetFrame?.webView === webView,
+        shouldPerformDownload: navigationAction.shouldPerformDownload
+      ) {
+        decisionHandler(.cancel)
+        // App-initiated loads are not link activations.
+        load(replacement)
+      } else {
+        decisionHandler(.allow)
+      }
     case .deny, .externalHandoffAccepted, .externalHandoffDeclined:
       decisionHandler(.cancel)
     }
+  }
+
+  private func mainFrameNavigation(for action: WKNavigationAction) -> WKNavigation? {
+    if #available(macOS 27.0, *) {
+      return action.mainFrameNavigation
+    }
+    return nil
   }
 
   func webView(
@@ -324,7 +360,9 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     if navigationGenerations.object(forKey: navigation) == nil {
       trackNavigation(navigation)
     }
-    guard let generation = currentGeneration(for: navigation) else { return }
+    let generation = currentGeneration(for: navigation)
+    provisionalNavigations.start(navigation, isCurrent: generation != nil)
+    guard let generation else { return }
     publishLifecycle(generation: generation, url: webView.url, phase: .loadStarted)
   }
 
@@ -332,6 +370,7 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     _ webView: WKWebView,
     didCommit navigation: WKNavigation!
   ) {
+    provisionalNavigations.end(navigation)
     guard let generation = currentGeneration(for: navigation) else { return }
     publishMetadata(generation: generation, url: webView.url, updatesURL: true, committed: true)
   }
@@ -340,6 +379,7 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     _ webView: WKWebView,
     didFinish navigation: WKNavigation!
   ) {
+    provisionalNavigations.end(navigation)
     guard let generation = currentGeneration(for: navigation) else { return }
     publishLifecycle(generation: generation, url: webView.url, phase: .loadFinished)
     publishMetadata(
@@ -387,6 +427,7 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
   }
 
   private func publishFailure(_ error: any Error, navigation: WKNavigation?, url: URL?) {
+    provisionalNavigations.end(navigation)
     guard let generation = currentGeneration(for: navigation) else { return }
     let underlyingError = error as NSError
     guard underlyingError.domain != NSURLErrorDomain || underlyingError.code != NSURLErrorCancelled
@@ -404,6 +445,10 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
       updatesError: true,
       error: paneError
     )
+  }
+
+  func webViewWebContentProcessDidTerminate(_: WKWebView) {
+    provisionalNavigations.reset()
   }
 
   func webView(

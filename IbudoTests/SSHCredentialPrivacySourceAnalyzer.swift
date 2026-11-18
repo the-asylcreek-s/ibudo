@@ -33,7 +33,28 @@ enum SSHCredentialPrivacySourceAnalyzer {
     let body: String
   }
 
-  static func matches(file: String, source: String) -> [SSHCredentialPrivacySourceMatch] {
+  static func inspectSourcePolicy() throws -> SSHCredentialPrivacySourceEvidence {
+    let fixtures = try SSHCredentialPrivacyProductionSources.load()
+    let matches = inspectSourcePolicy(fixtures: fixtures).map { "\($0.file):\($0.line)" }
+    return SSHCredentialPrivacySourceEvidence(
+      inspectedSourceCount: fixtures.count,
+      inspectedSourceRoots: SSHCredentialPrivacyProductionSources.roots,
+      inspectedSourceFiles: Set(fixtures.keys),
+      forbiddenSourceMatches: matches.sorted())
+  }
+
+  static func inspectSourcePolicy(
+    fixtures: [String: String]
+  ) -> [SSHCredentialPrivacySourceMatch] {
+    fixtures.flatMap { file, source in
+      matches(file: file, source: source)
+    }.sorted { ($0.file, $0.line) < ($1.file, $1.line) }
+  }
+
+  private static func matches(file: String, source: String) -> [SSHCredentialPrivacySourceMatch] {
+    guard sensitiveIdentifiers.contains(where: { source.range(of: $0, options: .literal) != nil })
+    else { return [] }
+
     let lines = source.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
     let tainted = propagatedSensitiveIdentifiers(lines)
     let callables = callableDefinitions(in: source)
@@ -44,7 +65,9 @@ enum SSHCredentialPrivacySourceAnalyzer {
         isForbiddenSink(statement.text)
         && !tainted.isDisjoint(with: statementIdentifiers)
       let reachesWrapper = callables.contains { callable in
-        guard let sinkParameters = summaries[callable.name] else { return false }
+        guard let sinkParameters = summaries[callable.name], !sinkParameters.isEmpty else {
+          return false
+        }
         return calls(named: callable.name, in: statement.text).contains { arguments in
           sinkParameters.contains { index in
             index < arguments.count
@@ -86,27 +109,33 @@ enum SSHCredentialPrivacySourceAnalyzer {
   private static func sinkParameterSummaries(
     _ callables: [Callable]
   ) -> [String: Set<Int>] {
+    let bodies = callables.map { callable in
+      let lines = callable.body.split(separator: "\n", omittingEmptySubsequences: false)
+        .map(String.init)
+      let directSinkIdentifiers = statements(lines).reduce(into: Set<String>()) {
+        result, statement in
+        if isForbiddenSink(statement.text) {
+          result.formUnion(identifiers(in: statement.text))
+        }
+      }
+      return (lines: lines, directSinkIdentifiers: directSinkIdentifiers)
+    }
     var summaries: [String: Set<Int>] = [:]
-    callables.forEach { summaries[$0.name] = summaries[$0.name, default: []] }
     var changed = true
     while changed {
       changed = false
-      for callable in callables {
-        let bodyLines = callable.body.split(
-          separator: "\n", omittingEmptySubsequences: false
-        ).map(String.init)
+      for (callable, body) in zip(callables, bodies) {
         for (index, parameter) in callable.parameters.enumerated() {
+          guard !summaries[callable.name, default: []].contains(index) else { continue }
           if parameter == "purpose", callable.body.contains("SecureField(") {
             continue
           }
-          var aliases = propagatedSensitiveIdentifiers(bodyLines, seeds: [parameter])
-          aliases.insert(parameter)
-          let direct = statements(bodyLines).contains { statement in
-            isForbiddenSink(statement.text)
-              && !aliases.isDisjoint(with: identifiers(in: statement.text))
-          }
+          let aliases = propagatedSensitiveIdentifiers(body.lines, seeds: [parameter])
+          let direct = !aliases.isDisjoint(with: body.directSinkIdentifiers)
           let indirect = callables.contains { target in
-            guard let targetSummary = summaries[target.name] else { return false }
+            guard let targetSummary = summaries[target.name], !targetSummary.isEmpty else {
+              return false
+            }
             return calls(named: target.name, in: callable.body).contains { arguments in
               targetSummary.contains { targetIndex in
                 targetIndex < arguments.count
@@ -257,6 +286,7 @@ enum SSHCredentialPrivacySourceAnalyzer {
   }
 
   private static func calls(named name: String, in source: String) -> [[String]] {
+    guard source.range(of: name, options: .literal) != nil else { return [] }
     let expression = try! NSRegularExpression(
       pattern: "\\b\(NSRegularExpression.escapedPattern(for: name))\\s*\\(")
     let matches = expression.matches(

@@ -40,6 +40,7 @@ func tokenizeSSHImport(raw, source string, number int64) (*sshImportLine, error)
 	var current strings.Builder
 	quoted := ""
 	escaped := false
+	consumedSeparatedEquals := false
 	graphemes := uniseg.NewGraphemes(raw)
 	for graphemes.Next() {
 		char := graphemes.Str()
@@ -66,6 +67,11 @@ func tokenizeSSHImport(raw, source string, number int64) (*sshImportLine, error)
 		}
 		if char == "#" {
 			break
+		}
+		if char == "=" && current.Len() == 0 && len(tokens) == 1 &&
+			!consumedSeparatedEquals && !strings.Contains(tokens[0], "=") {
+			consumedSeparatedEquals = true
+			continue
 		}
 		if sshImportCharacterWhitespace(char) {
 			if current.Len() != 0 {
@@ -106,8 +112,6 @@ func tokenizeSSHImport(raw, source string, number int64) (*sshImportLine, error)
 		if attached != "" || len(values) == 0 {
 			values = append([]string{attached}, values...)
 		}
-	} else if len(values) > 0 && values[0] == "=" {
-		values = values[1:]
 	}
 	if !sshImportSpanValid(span) {
 		return nil, errors.New("invalid_root")

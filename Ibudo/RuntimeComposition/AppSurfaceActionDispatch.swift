@@ -1,3 +1,4 @@
+import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 
@@ -33,7 +34,10 @@ func dispatchCloseActionIfAsync(
   _ request: ActionRequest, context: ActionContextSnapshot,
   confirmation: ActionDispatchConfirmation = .none, runtime: IbudoRuntime,
   source: String, tracing: ActionDispatchTraceContext,
-  refresh: @escaping @MainActor () -> Void
+  refresh: @escaping @MainActor () -> Void,
+  showFailure: @escaping @MainActor (String) async -> Void = {
+    await ImagePasteNotificationService.shared.notifyCloseFailure(message: $0)
+  }
 ) -> ActionDispatchResult? {
   guard ["pane.close", "workspace_tab.close", "workspace.delete"].contains(request.id.rawValue),
     runtime.actionDispatcher.requiresAsyncDispatch(request)
@@ -61,6 +65,14 @@ func dispatchCloseActionIfAsync(
     }
     observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
     refresh()
+    switch result {
+    case .unavailable(let unavailable):
+      await showFailure(unavailable.reason)
+    case .failed(let failure):
+      await showFailure(failure.message)
+    case .succeeded, .requiresConfirmation:
+      break
+    }
   }
   return .succeeded(ActionDispatchReceipt(actionID: request.id))
 }

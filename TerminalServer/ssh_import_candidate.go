@@ -121,7 +121,16 @@ func (e *sshImporter) finish(block sshImportBlock) error {
 			}
 			reasons = append(reasons, "unsupported_option")
 		case "stricthostkeychecking":
-			options.StrictHostKeyChecking = enum(line.values, "yes", "no", "ask", "accept-new", "off")
+			value := enum(line.values, "yes", "no", "ask", "accept-new", "off", "true", "false")
+			if value != nil {
+				switch *value {
+				case "true":
+					*value = "yes"
+				case "false":
+					*value = "no"
+				}
+			}
+			options.StrictHostKeyChecking = value
 		case "userknownhostsfile":
 			options.UserKnownHostsFile = literal(line.values, "unsupported_option")
 		case "loglevel":

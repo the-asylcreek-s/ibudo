@@ -89,6 +89,39 @@ import Testing
     }
   }
 
+  @Test func importsHostKeyBooleanAliasesAndSeparatedEquals() async throws {
+    try await withFixture("""
+      Host strict
+        StrictHostKeyChecking =TrUe
+        Port =2222
+        IdentityFile "=literal"
+      Host permissive
+        StrictHostKeyChecking FaLsE
+      Host discarded
+        UserKnownHostsFile =/dev/null
+      """) { url in
+      let preview = await OpenSSHConfigImporter().preview(rootURL: url)
+      let strict = try #require(preview.outcomes.accepted.first)
+      #expect(strict.displayName == "strict")
+      #expect(strict.supportedOptions.strictHostKeyChecking == .yes)
+      #expect(strict.port == 2222)
+      #expect(strict.identityFileReferences.map(\.path) == ["=literal"])
+
+      let permissive = try #require(preview.outcomes.warned.first)
+      #expect(permissive.profile.displayName == "permissive")
+      #expect(permissive.profile.supportedOptions.strictHostKeyChecking == .no)
+      let discarded = try #require(preview.outcomes.warned.last)
+      #expect(discarded.profile.displayName == "discarded")
+      #expect(discarded.profile.supportedOptions.userKnownHostsFile == "/dev/null")
+      #expect(preview.outcomes.warned.count == 2)
+      for warning in preview.outcomes.warned {
+        #expect(warning.reasonCodes == [.weakenedHostKeyVerification])
+        #expect(!warning.selectedByDefault)
+      }
+      #expect(preview.outcomes.rejected.isEmpty)
+    }
+  }
+
   @Test func evaluatesRelativeIncludeInsideHostOccurrence() async throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

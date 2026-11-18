@@ -59,6 +59,16 @@ struct OpenSSHServerInteropSwiftPMTests {
         "Host warn\n PermitLocalCommand yes\n LocalCommand echo hello\n ProxyCommand nc %h %p\n",
       "host_key_verification":
         "Host no\n StrictHostKeyChecking no\nHost off\n sTrIcThOsTkEyChEcKiNg=\"OFF\"\nHost null\n uSeRkNoWnHoStSfIlE = \"/dev/null\"\nHost none\n UserKnownHostsFile NoNe\nHost good\n StrictHostKeyChecking accept-new\n UserKnownHostsFile ~/.ssh/known_hosts\n",
+      "host_key_boolean_aliases_and_separated_equals": """
+        Host strict
+          StrictHostKeyChecking =TrUe
+          Port =2222
+          IdentityFile "=literal"
+        Host permissive
+          StrictHostKeyChecking FaLsE
+        Host discarded
+          UserKnownHostsFile =/dev/null
+        """,
       "invalid_options":
         "Host bad\n Port 65536\n AddKeysToAgent invalid\n SetEnv BAD-NAME=x\n IdentityFile none\nHost good\n",
       "unicode": "Host café\n HostName héllo\n User deploy\n IdentityFile clé\n SetEnv TEXT=👩🏽‍💻\n",

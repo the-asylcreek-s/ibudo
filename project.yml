@@ -95,6 +95,22 @@ targetTemplates:
       properties:
         CFBundleDisplayName: "$(PRODUCT_DISPLAY_NAME)"
         CFBundleDocumentTypes:
+          - CFBundleTypeName: Previewable File
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.text
+              - public.plain-text
+              - public.source-code
+              - public.json
+              - public.png
+              - public.jpeg
+              - com.compuserve.gif
+              - public.heic
+              - public.heif
+              - public.tiff
+              - com.microsoft.bmp
+              - com.adobe.pdf
           - CFBundleTypeName: Local File
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
@@ -445,7 +461,6 @@ targets:
           - SSHCredentialPrivacyAcceptanceSentinels.swift
           - SSHCredentialPrivacyAcceptanceHarness.swift
           - SSHCredentialPrivacyHostedViewEvidence.swift
-          - SSHCredentialPrivacySourceAnalyzer.swift
           - SSHCredentialPrivacyAcceptanceTests.swift
           - SSHCredentialProductionCompositionIntegrationTests.swift
           - SSHCredentialRuntimeCompositionTests.swift
@@ -1188,8 +1203,8 @@ targets:
       - IbudoTests/SSHCredentialKeychainProtectedAddTests.swift
       - IbudoTests/SSHCredentialPrivacyAcceptanceSentinels.swift
       - IbudoTests/SSHCredentialPrivacyAcceptanceHarness.swift
+      - IbudoTests/SSHCredentialPrivacyEvidence.swift
       - IbudoTests/SSHCredentialPrivacyHostedViewEvidence.swift
-      - IbudoTests/SSHCredentialPrivacySourceAnalyzer.swift
       - IbudoTests/SSHCredentialPrivacyAcceptanceTests.swift
       - IbudoTests/SSHCredentialProductionCompositionIntegrationTests.swift
       - IbudoTests/SSHSecretInsertionPrivacyAcceptanceTests.swift
