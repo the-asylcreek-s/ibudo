@@ -16,8 +16,8 @@ extension GhosttyTerminalRuntimeAdapter {
     handle.hiddenSurfaceReleaseWorkItem?.cancel()
     handle.hiddenSurfaceReleaseWorkItem = nil
     if visible {
-      guard handle.surfaceReleasedWhileHidden else { return }
-      handle.surfaceReleasedWhileHidden = false
+      guard handle.view.isSurfaceReleased else { return }
+      handle.view.restoreSurface()
       (handle.view as? IbudoGhosttyTerminalView)?.retrySurfaceCreationFromAdapter()
       return
     }
@@ -27,7 +27,6 @@ extension GhosttyTerminalRuntimeAdapter {
       MainActor.assumeIsolated {
         guard let self, let handle, handle.isLive, self.handles[paneContentID] === handle else { return }
         handle.hiddenSurfaceReleaseWorkItem = nil
-        handle.surfaceReleasedWhileHidden = true
         handle.view.releaseSurface()
       }
     }
@@ -309,7 +308,7 @@ extension GhosttyTerminalRuntimeAdapter {
   }
 
   func shouldAttemptSurfaceCreation(for paneContentID: PaneContentID) -> Bool {
-    guard let handle = handles[paneContentID], handle.isLive, !handle.surfaceReleasedWhileHidden else {
+    guard let handle = handles[paneContentID], handle.isLive, !handle.view.isSurfaceReleased else {
       return false
     }
     return surfaceReadiness(for: handle) == .ready

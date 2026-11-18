@@ -96,7 +96,6 @@ final class GhosttyTerminalHandle {
   var surfaceReadiness: GhosttySurfaceReadinessState
   var surfaceCreationRetryWorkItem: DispatchWorkItem?
   var hiddenSurfaceReleaseWorkItem: DispatchWorkItem?
-  var surfaceReleasedWhileHidden = false
   var deferredResizeWorkItem: DispatchWorkItem?
   var immediateDeferredResizeWorkItem: DispatchWorkItem?
   var isApplyingDeferredResize = false

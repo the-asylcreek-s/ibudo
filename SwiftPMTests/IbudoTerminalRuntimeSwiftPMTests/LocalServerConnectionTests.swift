@@ -6,7 +6,7 @@ import Testing
 
 struct LocalServerConnectionTests {
   /// The server drops a viewer whose single event write takes longer than five seconds.
-  @Test func largeSnapshotLineArrivesWithinServerWriteDeadline() async throws {
+  @Test(.timeLimit(.minutes(1))) func largeSnapshotLineArrivesWithinServerWriteDeadline() async throws {
     let peer = try PrivateSocketPeer()
     let connection = try LocalServerConnection(path: peer.path)
     defer { connection.stop() }
@@ -27,6 +27,8 @@ struct LocalServerConnectionTests {
           written += count
         }
       }
+      // EOF ends the stream, so a framing regression fails instead of waiting forever.
+      shutdown(accepted, SHUT_WR)
     }
     var iterator = received.stream.makeAsyncIterator()
     #expect(await iterator.next() == 6 * 1024 * 1024)

@@ -78,7 +78,7 @@ final class LocalServerTerminalSession {
     probeStatus()
   }
 
-  /// A pane restored without being shown never attaches, but closing it must still confirm a running job.
+  /// A pane that is not attached must still confirm a running job when closed.
   private func probeStatus() {
     // An unreachable server has no shell to protect, so never spawn one here.
     guard let probe = try? LocalServerConnection(path: socketPath) else { return }
@@ -139,6 +139,9 @@ final class LocalServerTerminalSession {
     surfaceAttached = false
     requestedGrid = nil
     disconnect()
+    // Like a pane restored without being shown, a detached pane asks the server whether a job is running.
+    hasStarted = false
+    probeStatus()
   }
 
   func retire() {
