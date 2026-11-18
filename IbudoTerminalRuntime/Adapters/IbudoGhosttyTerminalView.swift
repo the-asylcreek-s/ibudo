@@ -73,6 +73,11 @@ final class IbudoGhosttyTerminalView: TerminalView {
   }
 
   override func viewDidMoveToWindow() {
+    // A released surface is skipped on purpose, so this is not a failed creation attempt.
+    guard !isSurfaceReleased else {
+      super.viewDidMoveToWindow()
+      return
+    }
     performSurfaceCreationOperation {
       super.viewDidMoveToWindow()
     }
