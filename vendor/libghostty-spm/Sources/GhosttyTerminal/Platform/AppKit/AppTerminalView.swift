@@ -39,6 +39,11 @@
             core.setDisplayVisible(visible)
         }
 
+        /// Frees the Ghostty surface, including its scrollback; the host must rebuild it later.
+        open func releaseSurface() {
+            core.freeSurface()
+        }
+
         open var needsConfirmQuit: Bool {
             surface?.needsConfirmQuit ?? false
         }
