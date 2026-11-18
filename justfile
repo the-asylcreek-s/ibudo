@@ -333,6 +333,3 @@ native-syntax-install:
 
 native-syntax-build:
     cd NativeSyntax && mise exec -- pnpm build
-
-native-syntax-test:
-    cd NativeSyntax && mise exec -- pnpm test

@@ -2,6 +2,7 @@ import Foundation
 import IbudoCore
 import IbudoWebAssets
 import JavaScriptCore
+internal import NativeOniguruma
 import os
 
 /// JavaScriptCore and all its values are confined to one background queue.
@@ -32,19 +33,12 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
           let dequeued = ContinuousClock.now
           var coldLanguage = false
           var cached = false
-          defer {
-            timingRecorder?.record(NativeSyntaxTiming(
-              queueMilliseconds: Self.milliseconds(enqueued, dequeued),
-              engineMilliseconds: Self.milliseconds(dequeued, .now),
-              coldLanguage: coldLanguage, cached: cached))
-          }
-          do {
+          let result = Result { () throws -> [NativeSyntaxToken] in
             guard !cancelled.value else { throw CancellationError() }
             let key = RecentResults.Key(language: language.lowercased(), source: source)
             if let tokens = recent.tokens(for: key) {
               cached = true
-              continuation.resume(returning: tokens)
-              return
+              return tokens
             }
             let interval = signposter.beginInterval(
               "Tokenize", "language=\(language, privacy: .public) bytes=\(source.utf8.count)")
@@ -56,10 +50,14 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
             let tokens = try engine!.highlight(source, language: language)
             tokenCount = tokens.count
             recent.insert(tokens, for: key)
-            continuation.resume(returning: tokens)
-          } catch {
-            continuation.resume(throwing: error)
+            return tokens
           }
+          // Record before resuming so the caller always sees this call's timing.
+          timingRecorder?.record(NativeSyntaxTiming(
+            queueMilliseconds: Self.milliseconds(enqueued, dequeued),
+            engineMilliseconds: Self.milliseconds(dequeued, .now),
+            coldLanguage: coldLanguage, cached: cached))
+          continuation.resume(with: result)
         }
       }
     } onCancel: { cancelled.cancel() }
@@ -131,15 +129,11 @@ private extension NativeSyntaxHighlighter {
       self.context = context
       languages = try JSONDecoder().decode(
         [String: Language].self, from: Data(contentsOf: root.appendingPathComponent("languages.json")))
+      ibudo_oniguruma_install(context.jsGlobalContextRef)
       context.evaluateScript(try String(contentsOf: root.appendingPathComponent("engine.js"), encoding: .utf8))
-      let wasm = try Data(contentsOf: root.appendingPathComponent("onig.wasm"))
       let theme = try String(contentsOf: root.appendingPathComponent("theme.json"), encoding: .utf8)
-      context.setObject(Array(wasm), forKeyedSubscript: "wasmBytes" as NSString)
-      context.evaluateScript("IbudoSyntax.initialize(wasmBytes, \(theme)).then(() => { globalThis.ready = true; }, () => { globalThis.ready = false; });")
-      guard context.exception == nil, context.objectForKeyedSubscript("ready")?.toBool() == true else {
-        throw Failure.engineInitialization
-      }
-      context.evaluateScript("delete globalThis.wasmBytes")
+      context.evaluateScript("IbudoSyntax.initialize(\(theme))")
+      guard context.exception == nil else { throw Failure.engineInitialization }
     }
 
     func isCold(_ language: String) -> Bool {

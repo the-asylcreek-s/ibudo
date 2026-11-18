@@ -24,6 +24,8 @@ packages:
     path: vendor/bonsplit
   GhosttyKit:
     path: vendor/libghostty-spm
+  NativeOniguruma:
+    path: vendor/oniguruma
 settingGroups:
   app_settings:
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -162,6 +164,8 @@ targetTemplates:
         product: Bonsplit
       - package: GhosttyKit
         product: GhosttyTerminal
+      - package: NativeOniguruma
+        product: NativeOniguruma
     postBuildScripts:
       - name: Copy native syntax bundle
         script: |
@@ -310,6 +314,9 @@ targets:
         link: false
       - package: Markdown
         product: Markdown
+      # IbudoDiffRuntime's internal C import is visible to clients of its testable Debug module.
+      - package: NativeOniguruma
+        product: NativeOniguruma
   IbudoTerminalRuntime:
     type: library.static
     platform: macOS
@@ -407,6 +414,8 @@ targets:
       - target: IbudoCore
       - target: IbudoDiagnostics
       - target: IbudoWebAssets
+      - package: NativeOniguruma
+        product: NativeOniguruma
   IbudoUnitTests:
     type: bundle.unit-test
     platform: macOS
@@ -766,6 +775,8 @@ targets:
         product: Bonsplit
       - package: GhosttyKit
         product: GhosttyTerminal
+      - package: NativeOniguruma
+        product: NativeOniguruma
   IbudoComponentTests:
     type: bundle.unit-test
     platform: macOS
@@ -1087,6 +1098,8 @@ targets:
         product: Bonsplit
       - package: GhosttyKit
         product: GhosttyTerminal
+      - package: NativeOniguruma
+        product: NativeOniguruma
   IbudoEnvironmentTests:
     type: bundle.unit-test
     platform: macOS
@@ -1162,6 +1175,8 @@ targets:
         product: Bonsplit
       - package: GhosttyKit
         product: GhosttyTerminal
+      - package: NativeOniguruma
+        product: NativeOniguruma
   IbudoIntegrationTests:
     type: bundle.unit-test
     platform: macOS
@@ -1263,6 +1278,8 @@ targets:
         product: Bonsplit
       - package: GhosttyKit
         product: GhosttyTerminal
+      - package: NativeOniguruma
+        product: NativeOniguruma
 schemes:
   Ibudo:
     build:

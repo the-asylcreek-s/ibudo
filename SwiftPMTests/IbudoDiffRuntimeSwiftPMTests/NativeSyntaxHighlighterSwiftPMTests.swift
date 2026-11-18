@@ -24,6 +24,21 @@ final class NativeSyntaxHighlighterSwiftPMTests: XCTestCase {
     }
   }
 
+  func testEveryBundledLanguageCompilesOnNativeOniguruma() async throws {
+    struct Entry: Decodable { let canonical: String }
+    let root = try XCTUnwrap(IbudoWebAssets.bundle.url(forResource: "NativeSyntax", withExtension: nil))
+    let entries = try JSONDecoder().decode(
+      [String: Entry].self, from: Data(contentsOf: root.appendingPathComponent("languages.json")))
+    let highlighter = NativeSyntaxHighlighter()
+    for language in Set(entries.values.map(\.canonical)).sorted() {
+      do {
+        _ = try await highlighter.highlight("hello 123 \"text\" // note", language: language)
+      } catch {
+        XCTFail("\(language): \(error)")
+      }
+    }
+  }
+
   func testColdGrammarHighlightingMatchesWarmResultOrRemainsPlain() async throws {
     let highlighter = NativeSyntaxHighlighter()
     let source = "const view = <div title=\"hello\">{42}</div>;"
