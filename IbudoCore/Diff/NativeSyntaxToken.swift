@@ -21,11 +21,14 @@ public struct NativeSyntaxTiming: Sendable, Equatable {
   public let engineMilliseconds: Double
   /// The language's grammar was loaded by this call, so its scanners compiled from scratch.
   public let coldLanguage: Bool
+  /// Served from recent results without running the engine.
+  public let cached: Bool
 
-  public init(queueMilliseconds: Double, engineMilliseconds: Double, coldLanguage: Bool) {
+  public init(queueMilliseconds: Double, engineMilliseconds: Double, coldLanguage: Bool, cached: Bool = false) {
     self.queueMilliseconds = queueMilliseconds
     self.engineMilliseconds = engineMilliseconds
     self.coldLanguage = coldLanguage
+    self.cached = cached
   }
 }
 

@@ -29,6 +29,7 @@ extension GitFocusedRepoRuntimeStore {
         attributes[prefix + "queue_ms"] = .number(timing.queueMilliseconds)
         attributes[prefix + "engine_ms"] = .number(timing.engineMilliseconds)
         attributes[prefix + "cold_language"] = .bool(timing.coldLanguage)
+        attributes[prefix + "cached"] = .bool(timing.cached)
       }
     }
     if context.repositoryID.endpoint == .local, let path = event.path {

@@ -48,6 +48,24 @@ final class NativeSyntaxHighlighterSwiftPMTests: XCTestCase {
     XCTAssertGreaterThan(warm.timing?.engineMilliseconds ?? 0, 0)
   }
 
+  func testRepeatedSourceReusesFinishedResult() async throws {
+    let highlighter = NativeSyntaxHighlighter()
+    func highlight(_ source: String) async throws -> ([NativeSyntaxToken], NativeSyntaxTiming?) {
+      let recorder = NativeSyntaxTimingRecorder()
+      let tokens = try await NativeSyntaxTimingRecorder.$current.withValue(recorder) {
+        try await highlighter.highlight(source, language: "swift")
+      }
+      return (tokens, recorder.timing)
+    }
+    let (first, firstTiming) = try await highlight("let value = 1")
+    let (repeated, repeatedTiming) = try await highlight("let value = 1")
+    let (_, changedTiming) = try await highlight("let value = 2")
+    XCTAssertEqual(firstTiming?.cached, false)
+    XCTAssertEqual(repeatedTiming?.cached, true)
+    XCTAssertEqual(repeated, first)
+    XCTAssertEqual(changedTiming?.cached, false)
+  }
+
   func testMultilineStateAndUnicodeOffsets() async throws {
     let source = "/* first\ncomment 👩🏽‍💻\n*/\nlet name = \"café\""
     let tokens = try await NativeSyntaxHighlighter.shared.highlight(source, language: "swift")

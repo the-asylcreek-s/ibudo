@@ -10,6 +10,8 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
 
   private let queue = DispatchQueue(label: "com.ibudo.native-syntax", qos: .utility)
   private var engine: Engine?
+  /// A refresh can cancel a request mid-tokenization; keeping finished results lets the retry reuse that work.
+  private var recent = RecentResults(capacity: 4)
   private let signposter = OSSignposter(subsystem: "com.ibudo.app", category: "NativeSyntax")
 
   public init() {}
@@ -29,14 +31,21 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
         queue.async { [self] in
           let dequeued = ContinuousClock.now
           var coldLanguage = false
+          var cached = false
           defer {
             timingRecorder?.record(NativeSyntaxTiming(
               queueMilliseconds: Self.milliseconds(enqueued, dequeued),
               engineMilliseconds: Self.milliseconds(dequeued, .now),
-              coldLanguage: coldLanguage))
+              coldLanguage: coldLanguage, cached: cached))
           }
           do {
             guard !cancelled.value else { throw CancellationError() }
+            let key = RecentResults.Key(language: language.lowercased(), source: source)
+            if let tokens = recent.tokens(for: key) {
+              cached = true
+              continuation.resume(returning: tokens)
+              return
+            }
             let interval = signposter.beginInterval(
               "Tokenize", "language=\(language, privacy: .public) bytes=\(source.utf8.count)")
             var tokenCount = 0
@@ -46,6 +55,7 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
             coldLanguage = engine!.isCold(language)
             let tokens = try engine!.highlight(source, language: language)
             tokenCount = tokens.count
+            recent.insert(tokens, for: key)
             continuation.resume(returning: tokens)
           } catch {
             continuation.resume(throwing: error)
@@ -63,6 +73,31 @@ private extension NativeSyntaxHighlighter {
   static func milliseconds(_ start: ContinuousClock.Instant, _ end: ContinuousClock.Instant) -> Double {
     let duration = start.duration(to: end).components
     return Double(duration.seconds) * 1_000 + Double(duration.attoseconds) / 1e15
+  }
+
+  struct RecentResults {
+    struct Key: Hashable {
+      let language: String
+      let source: String
+    }
+
+    let capacity: Int
+    private var entries: [(key: Key, tokens: [NativeSyntaxToken])] = []
+
+    init(capacity: Int) { self.capacity = capacity }
+
+    mutating func tokens(for key: Key) -> [NativeSyntaxToken]? {
+      guard let index = entries.firstIndex(where: { $0.key == key }) else { return nil }
+      let entry = entries.remove(at: index)
+      entries.append(entry)
+      return entry.tokens
+    }
+
+    mutating func insert(_ tokens: [NativeSyntaxToken], for key: Key) {
+      entries.removeAll { $0.key == key }
+      entries.append((key, tokens))
+      if entries.count > capacity { entries.removeFirst() }
+    }
   }
 
   final class CancellationFlag: @unchecked Sendable {
