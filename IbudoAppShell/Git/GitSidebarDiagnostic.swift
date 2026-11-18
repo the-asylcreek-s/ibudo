@@ -9,6 +9,13 @@ public struct GitSidebarDiagnostic: Sendable {
     case commentContext = "comment_context", commentAdd = "comment_add", commentUpdate = "comment_update", commentRemove = "comment_remove"
   }
   public enum Outcome: String, Sendable { case succeeded, failed, cancelled, stale, reused, fallback }
+  /// One revision's highlight call within a syntax request.
+  public struct SyntaxSide: Sendable {
+    public let name: String
+    public let lines: Int
+    public let totalMilliseconds: Double
+    public let timing: NativeSyntaxTiming?
+  }
 
   public let operation: Operation
   public let mode: DiffLaneIdentity
@@ -22,8 +29,13 @@ public struct GitSidebarDiagnostic: Sendable {
   public var outcome: Outcome = .cancelled
   public var needsAttention = false
   public var reason: String?
-  public var durationMilliseconds: Double {
-    let duration = started.duration(to: .now).components
+  /// Syntax only: time spent fetching the full-context diff that supplies source text.
+  public var fetchMilliseconds: Double?
+  public var syntaxSides: [SyntaxSide] = []
+  public var durationMilliseconds: Double { Self.milliseconds(since: started) }
+
+  static func milliseconds(since start: ContinuousClock.Instant) -> Double {
+    let duration = start.duration(to: .now).components
     return Double(duration.seconds) * 1_000 + Double(duration.attoseconds) / 1e15
   }
 

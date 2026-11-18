@@ -22,9 +22,19 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
       })
     else { return [] }
     let cancelled = CancellationFlag()
+    let timingRecorder = NativeSyntaxTimingRecorder.current
+    let enqueued = ContinuousClock.now
     let result: [NativeSyntaxToken] = try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
         queue.async { [self] in
+          let dequeued = ContinuousClock.now
+          var coldLanguage = false
+          defer {
+            timingRecorder?.record(NativeSyntaxTiming(
+              queueMilliseconds: Self.milliseconds(enqueued, dequeued),
+              engineMilliseconds: Self.milliseconds(dequeued, .now),
+              coldLanguage: coldLanguage))
+          }
           do {
             guard !cancelled.value else { throw CancellationError() }
             let interval = signposter.beginInterval(
@@ -33,6 +43,7 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
             defer { signposter.endInterval("Tokenize", interval, "tokens=\(tokenCount)") }
             if engine == nil { engine = try Engine() }
             guard !cancelled.value else { throw CancellationError() }
+            coldLanguage = engine!.isCold(language)
             let tokens = try engine!.highlight(source, language: language)
             tokenCount = tokens.count
             continuation.resume(returning: tokens)
@@ -49,6 +60,11 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
 }
 
 private extension NativeSyntaxHighlighter {
+  static func milliseconds(_ start: ContinuousClock.Instant, _ end: ContinuousClock.Instant) -> Double {
+    let duration = start.duration(to: end).components
+    return Double(duration.seconds) * 1_000 + Double(duration.attoseconds) / 1e15
+  }
+
   final class CancellationFlag: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
@@ -89,6 +105,10 @@ private extension NativeSyntaxHighlighter {
         throw Failure.engineInitialization
       }
       context.evaluateScript("delete globalThis.wasmBytes")
+    }
+
+    func isCold(_ language: String) -> Bool {
+      languages[language.lowercased()].map { !loaded.contains($0.canonical) } ?? false
     }
 
     func highlight(_ source: String, language: String) throws -> [NativeSyntaxToken] {

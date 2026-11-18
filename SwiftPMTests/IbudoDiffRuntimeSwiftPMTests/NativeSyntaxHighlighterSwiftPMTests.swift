@@ -33,6 +33,21 @@ final class NativeSyntaxHighlighterSwiftPMTests: XCTestCase {
     XCTAssertGreaterThan(Set(warm.map(\.color)).count, 3)
   }
 
+  func testInstalledRecorderSeparatesColdGrammarFromWarmCalls() async throws {
+    let highlighter = NativeSyntaxHighlighter()
+    let cold = NativeSyntaxTimingRecorder()
+    let warm = NativeSyntaxTimingRecorder()
+    _ = try await NativeSyntaxTimingRecorder.$current.withValue(cold) {
+      try await highlighter.highlight("let value = 1", language: "swift")
+    }
+    _ = try await NativeSyntaxTimingRecorder.$current.withValue(warm) {
+      try await highlighter.highlight("let value = 2", language: "swift")
+    }
+    XCTAssertEqual(cold.timing?.coldLanguage, true)
+    XCTAssertEqual(warm.timing?.coldLanguage, false)
+    XCTAssertGreaterThan(warm.timing?.engineMilliseconds ?? 0, 0)
+  }
+
   func testMultilineStateAndUnicodeOffsets() async throws {
     let source = "/* first\ncomment 👩🏽‍💻\n*/\nlet name = \"café\""
     let tokens = try await NativeSyntaxHighlighter.shared.highlight(source, language: "swift")
