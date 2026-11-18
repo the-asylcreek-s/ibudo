@@ -15,12 +15,12 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
   private var recent = RecentResults(capacity: 4)
   private var idleRelease: DispatchWorkItem?
   /// The engine holds tens of MB (JavaScriptCore heap, compiled Oniguruma regexes, loaded grammars),
-  /// so it is dropped once highlighting goes quiet. Rebuilding costs about 2 s of
-  /// regex compilation per language on its next use, so the window outlasts active review.
+  /// so it is dropped once highlighting goes quiet. With native Oniguruma a rebuild costs
+  /// tens of milliseconds per language, so a short quiet window is enough.
   private let idleLifetime: DispatchTimeInterval
   private let signposter = OSSignposter(subsystem: "com.ibudo.app", category: "NativeSyntax")
 
-  public init(idleLifetime: DispatchTimeInterval = .seconds(600)) {
+  public init(idleLifetime: DispatchTimeInterval = .seconds(120)) {
     self.idleLifetime = idleLifetime
   }
 
