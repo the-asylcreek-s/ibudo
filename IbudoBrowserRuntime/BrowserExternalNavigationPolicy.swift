@@ -44,12 +44,26 @@ public enum BrowserNavigationDecision: Equatable, Sendable {
 public struct BrowserExternalNavigationPolicy: @unchecked Sendable {
   private let externalOpener: @MainActor (BrowserExternalOpenRequest) -> BrowserExternalOpenResult
 
+  private let redirectConfirmer: @MainActor (URL, BrowserExternalOpenSource) -> Bool
+
   public static let declining = BrowserExternalNavigationPolicy { _ in .declined }
 
   public init(
     externalOpener: @escaping @MainActor (BrowserExternalOpenRequest) -> BrowserExternalOpenResult
   ) {
+    self.init(externalOpener: externalOpener, confirmInPlaceRedirect: { _, _ in false })
+  }
+
+  public init(
+    externalOpener: @escaping @MainActor (BrowserExternalOpenRequest) -> BrowserExternalOpenResult,
+    confirmInPlaceRedirect: @escaping @MainActor (URL, BrowserExternalOpenSource) -> Bool
+  ) {
     self.externalOpener = externalOpener
+    redirectConfirmer = confirmInPlaceRedirect
+  }
+
+  func confirmInPlaceRedirect(_ url: URL, source: BrowserExternalOpenSource) -> Bool {
+    redirectConfirmer(url, source)
   }
 
   public func decideNavigation(

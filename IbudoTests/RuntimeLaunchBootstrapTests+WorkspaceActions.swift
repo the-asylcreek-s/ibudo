@@ -213,6 +213,41 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(attributes["diagnostic.code"] as? String, "terminal_close_failed")
   }
 
+  func testAsyncWorkspaceSwitcherDeletionReportsTerminalCloseFailure() async throws {
+    let adapter = WorkspaceDeletionTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
+    let workspaceID = runtime.workspaceStore.selectedWorkspaceID
+    let paneID = try prepareSelectedWorkspaceTerminal(in: runtime)
+    adapter.closeResults[paneID] = .failed(
+      TerminalRuntimeFailure(code: .terminalHandleMismatch, paneContentID: paneID))
+
+    let feedback = expectation(description: "async close presents its failure")
+    var messages: [String] = []
+    let result = dispatchCloseActionIfAsync(
+      ActionRequest(id: "workspace.delete", payload: ["workspace_id": .string(workspaceID.rawValue)]),
+      context: runtime.currentActionContext(), runtime: runtime,
+      source: "workspace_switcher", tracing: ActionDispatchTraceContext(),
+      refresh: {},
+      showFailure: {
+        messages.append($0)
+        feedback.fulfill()
+      }
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace.delete")))
+    await fulfillment(of: [feedback], timeout: 2)
+    XCTAssertEqual(messages, ["Terminal close failed."])
+    XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, workspaceID)
+    XCTAssertTrue(adapter.destroyedPaneContentIDs.isEmpty)
+  }
+
   func testWorkspaceDeletionClosesDestroysOwnedTerminalsBeforeCommit() throws {
     let adapter = WorkspaceDeletionTerminalAdapter()
     let runtime = try RuntimeLaunchBootstrap.runtime(

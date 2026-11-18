@@ -101,29 +101,49 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
 
   public func notifyComposerFailure(
     message: String,
-    fallback: @MainActor (String) -> Void = { message in
+    fallback: (@MainActor (String) -> Void)? = nil
+  ) async {
+    preparePermission(eventID: nil, record: { _, _ in })
+    _ = await permission?.value
+    await notifyActionFailure(
+      title: "Send Composer failed", category: "composer-send-failure",
+      message: message, fallback: fallback)
+  }
+
+  public func notifyCloseFailure(message: String) async {
+    let settings = await UNUserNotificationCenter.current().notificationSettings()
+    await notifyActionFailure(
+      title: "Could not close", category: "close-action-failure", message: message,
+      canPresentBanner: settings.alertSetting == .enabled && settings.alertStyle != .none)
+  }
+
+  private func notifyActionFailure(
+    title: String,
+    category: String,
+    message: String,
+    canPresentBanner: Bool = true,
+    fallback: (@MainActor (String) -> Void)? = nil
+  ) async {
+    let showAlert = fallback ?? { message in
       let alert = NSAlert()
-      alert.messageText = "Send Composer failed"
+      alert.messageText = title
       alert.informativeText = message
       alert.alertStyle = .warning
       alert.addButton(withTitle: "OK")
       alert.runModal()
     }
-  ) async {
-    preparePermission(eventID: nil, record: { _, _ in })
-    _ = await permission?.value
-    guard [.authorized, .provisional].contains(await client.authorization()) else {
-      fallback(message)
+    guard canPresentBanner, [.authorized, .provisional].contains(await client.authorization()) else {
+      showAlert(message)
       return
     }
     let content = UNMutableNotificationContent()
-    content.categoryIdentifier = "composer-send-failure"
-    content.title = "Send Composer failed"
+    content.categoryIdentifier = category
+    content.title = title
     content.body = message
     do {
       try await client.add(UNNotificationRequest(
-        identifier: "composer-send-\(UUID().uuidString)", content: content, trigger: nil))
-    } catch { fallback(message) }
+        identifier: "\(category)-\(UUID().uuidString)", content: content, trigger: nil))
+    } catch { showAlert(message) }
   }
 
   public func bindResponseHandler(_ handler: @escaping (ImagePasteNotificationResponse) -> Void) {
@@ -145,7 +165,8 @@ public final class ImagePasteNotificationService: NSObject, UNUserNotificationCe
     let isImagePaste = notification.request.content.userInfo["image_paste_event_id"] is String
     let isUpload = Self.uploadResponse(notification.request.content) != nil
     let isComposerFailure = notification.request.content.categoryIdentifier == "composer-send-failure"
-    completionHandler(isImagePaste || isUpload || isComposerFailure ? [.banner, .list] : [])
+    let isCloseFailure = notification.request.content.categoryIdentifier == "close-action-failure"
+    completionHandler(isImagePaste || isUpload || isComposerFailure || isCloseFailure ? [.banner, .list] : [])
   }
 
   public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,

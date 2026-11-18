@@ -37,23 +37,47 @@ final class BrowserExternalURLOpener {
     let scheme = request.url.scheme?.lowercased()
     if scheme == "http" || scheme == "https" { return open(request) }
 
+    guard confirmFromPageContent(source: request.source, confirmation: {
+      let confirmed = confirmAppLaunch(request.url)
+      if !confirmed { record(request, .declined) }
+      return confirmed
+    }) else { return .declined }
+    return open(request)
+  }
+
+  func confirmInPlaceRedirect(_ url: URL, source: BrowserExternalOpenSource) -> Bool {
+    confirmFromPageContent(source: source) {
+      let alert = NSAlert()
+      alert.messageText = "Continue to another website?"
+      let host = url.host ?? ""
+      let destination = url.port.map { "\(host):\($0)" } ?? host
+      alert.informativeText = "Destination: \(destination)\nContinuing may open an external app."
+      alert.addButton(withTitle: "Cancel")
+      alert.addButton(withTitle: "Continue")
+      return alert.runModal() == .alertSecondButtonReturn
+    }
+  }
+
+  private func confirmFromPageContent(
+    source: BrowserExternalOpenSource,
+    confirmation: () -> Bool
+  ) -> Bool {
     // The alert is app-modal and can process navigations from any pane before
     // returning; drop them so pages cannot stack prompts.
-    guard !isConfirming else { return .declined }
+    guard !isConfirming else { return false }
     // Pages may retry in a loop after Cancel; stay silent while they keep trying.
-    if let until = silencedUntil[request.source], now() < until {
-      silencedUntil[request.source] = now().addingTimeInterval(Self.silenceAfterCancel)
-      return .declined
+    if let until = silencedUntil[source], now() < until {
+      silencedUntil[source] = now().addingTimeInterval(Self.silenceAfterCancel)
+      return false
     }
     isConfirming = true
     defer { isConfirming = false }
 
-    guard confirmAppLaunch(request.url) else {
-      silencedUntil[request.source] = now().addingTimeInterval(Self.silenceAfterCancel)
-      record(request, .declined)
-      return .declined
+    guard confirmation() else {
+      silencedUntil[source] = now().addingTimeInterval(Self.silenceAfterCancel)
+      return false
     }
-    return open(request)
+    return true
   }
 
   private static func confirmWithAlert(_ url: URL) -> Bool {

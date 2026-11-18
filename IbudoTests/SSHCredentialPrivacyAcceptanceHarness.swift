@@ -29,47 +29,7 @@ struct SSHCredentialPrivacyAcceptanceEvidence {
   let hostedAccessibilityContainsEnteredState: Bool
 }
 
-struct SSHCredentialPrivacySourceEvidence {
-  let inspectedSourceCount: Int
-  let inspectedSourceRoots: [String]
-  let inspectedSourceFiles: Set<String>
-  let forbiddenSourceMatches: [String]
-}
-
-struct SSHCredentialPrivacySourceMatch: Equatable {
-  let file: String
-  let line: Int
-}
-
-private enum SSHCredentialPrivacyEvidenceKind: String {
-  case dynamicCapture
-  case structuralBoundary
-}
-
-private struct SSHCredentialPrivacySurfaceEvidence {
-  let name: String
-  let kind: SSHCredentialPrivacyEvidenceKind
-  let provenance: String
-  let artifacts: [Data]
-
-  var isValid: Bool {
-    !provenance.isEmpty && !artifacts.isEmpty && artifacts.allSatisfy { !$0.isEmpty }
-  }
-}
-
-struct SSHCredentialPrivacyStructuralFixture {
-  let name: String
-  let provenance: String
-  let artifacts: [Data]
-}
-
 enum SSHCredentialPrivacyAcceptanceHarness {
-  private static let productionSourceRoots = [
-    "Ibudo", "IbudoAppShell", "IbudoBrowserRuntime", "IbudoCommands", "IbudoCore",
-    "IbudoDiagnostics", "IbudoPaneRuntime", "IbudoServices", "IbudoStorage",
-    "IbudoTerminalRuntime",
-  ]
-
   @MainActor
   static func capture() async throws -> SSHCredentialPrivacyAcceptanceEvidence {
     let fixture = try SSHCredentialPrivacyFixture()
@@ -104,48 +64,13 @@ enum SSHCredentialPrivacyAcceptanceHarness {
         surfaces.filter { $0.kind == .dynamicCapture }.map(\.name)),
       structuralSurfaceNames: Set(
         surfaces.filter { $0.kind == .structuralBoundary }.map(\.name)),
-      invalidSurfaceEvidence: invalidSurfaceEvidence(surfaces),
+      invalidSurfaceEvidence: SSHCredentialPrivacySurfaceEvidence.invalidNames(surfaces),
       pendingDeletionContainsOnlyBoundedState: pendingIsBounded,
       disposableStorageRemoved: !FileManager.default.fileExists(atPath: fixture.root.path),
       actionRequestsAreSecretFree: actionRequestsAreSecretFree,
       diagnosticValuesAreBounded: diagnosticsAreBounded,
       secretBearingRequestTypesAreIsolated: true,
       hostedAccessibilityContainsEnteredState: execution.hostedAccessibilityContainsEnteredState)
-  }
-
-  static func inspectSourcePolicy() throws -> SSHCredentialPrivacySourceEvidence {
-    let fixtures = try productionSwiftSources(repository: repositoryURL)
-    let matches = inspectSourcePolicy(fixtures: fixtures).map { "\($0.file):\($0.line)" }
-    return SSHCredentialPrivacySourceEvidence(
-      inspectedSourceCount: fixtures.count,
-      inspectedSourceRoots: productionSourceRoots,
-      inspectedSourceFiles: Set(fixtures.keys),
-      forbiddenSourceMatches: matches.sorted())
-  }
-
-  static func inspectExportStructuralProof() throws -> SSHCredentialPrivacySourceEvidence {
-    try exportStructuralProof(repository: repositoryURL)
-  }
-
-  static func inspectSourcePolicy(
-    fixtures: [String: String]
-  ) -> [SSHCredentialPrivacySourceMatch] {
-    fixtures.flatMap { file, source in
-      SSHCredentialPrivacySourceAnalyzer.matches(file: file, source: source)
-    }.sorted { ($0.file, $0.line) < ($1.file, $1.line) }
-  }
-
-  static func invalidStructuralEvidence(
-    _ fixtures: [SSHCredentialPrivacyStructuralFixture]
-  ) -> [String] {
-    invalidSurfaceEvidence(
-      fixtures.map {
-        SSHCredentialPrivacySurfaceEvidence(
-          name: $0.name,
-          kind: .structuralBoundary,
-          provenance: $0.provenance,
-          artifacts: $0.artifacts)
-      })
   }
 
   @MainActor
@@ -205,27 +130,6 @@ enum SSHCredentialPrivacyAcceptanceHarness {
       name: name, kind: .dynamicCapture, provenance: provenance, artifacts: artifacts)
   }
 
-  private static func invalidSurfaceEvidence(
-    _ surfaces: [SSHCredentialPrivacySurfaceEvidence]
-  ) -> [String] {
-    let duplicateProvenance = Dictionary(grouping: surfaces, by: \.provenance)
-      .filter { $0.value.count > 1 }.keys
-    let duplicateArtifacts = Dictionary(grouping: surfaces) { evidence in
-      evidence.artifacts.map { $0.base64EncodedString() }.joined(separator: "|")
-    }.filter { $0.value.count > 1 }.keys
-    return surfaces.compactMap { evidence in
-      let artifactSignature = evidence.artifacts.map { $0.base64EncodedString() }
-        .joined(separator: "|")
-      guard evidence.isValid,
-        !duplicateProvenance.contains(evidence.provenance),
-        !duplicateArtifacts.contains(artifactSignature)
-      else {
-        return evidence.name
-      }
-      return nil
-    }.sorted()
-  }
-
   @MainActor
   private static func restorationArtifacts() throws -> [Data] {
     let store = WorkspaceTabStore(
@@ -245,7 +149,7 @@ enum SSHCredentialPrivacyAcceptanceHarness {
   private static func structuralBoundaryEvidence() throws
     -> [SSHCredentialPrivacySurfaceEvidence]
   {
-    let repository = repositoryURL
+    let repository = SSHCredentialPrivacyProductionSources.repositoryURL
     let contractsURL = repository.appendingPathComponent(
       "IbudoCore/SSH/SSHCredentialContracts.swift")
     let recoveryURL = repository.appendingPathComponent("IbudoStorage/DatabaseRecovery.swift")
@@ -290,8 +194,8 @@ enum SSHCredentialPrivacyAcceptanceHarness {
     let requests: [Any] = [coordinationRequest, editorRequest, profileRequest]
     guard requests.allSatisfy({ !($0 is any Encodable) && !($0 is ActionRequest) })
     else { throw SSHCredentialPrivacyFailure.structuralBoundary }
-    let exportProof = try exportStructuralProof(repository: repository)
-    let productionSources = try productionSwiftSources(repository: repository)
+    let exportProof = try SSHCredentialPrivacyProductionSources.inspectExportStructuralProof()
+    let productionSources = try SSHCredentialPrivacyProductionSources.load()
     let exportEntrypoints = productionSources.filter { _, source in
       source.range(of: #"\b(func|struct|enum|class)\s+\w*Export\w*"#, options: .regularExpression)
         != nil
@@ -338,37 +242,6 @@ enum SSHCredentialPrivacyAcceptanceHarness {
               .utf8)
         ]),
     ]
-  }
-
-  private static func productionSwiftSources(repository: URL) throws -> [String: String] {
-    var result: [String: String] = [:]
-    for root in productionSourceRoots {
-      let rootURL = repository.appendingPathComponent(root, isDirectory: true)
-      guard
-        let enumerator = FileManager.default.enumerator(
-          at: rootURL, includingPropertiesForKeys: nil)
-      else { continue }
-      for case let file as URL in enumerator where file.pathExtension == "swift" {
-        let relativePath = file.path.replacingOccurrences(of: repository.path + "/", with: "")
-        result[relativePath] = try String(contentsOf: file, encoding: .utf8)
-      }
-    }
-    return result
-  }
-
-  private static func exportStructuralProof(
-    repository: URL
-  ) throws -> SSHCredentialPrivacySourceEvidence {
-    let sources = try productionSwiftSources(repository: repository)
-    return SSHCredentialPrivacySourceEvidence(
-      inspectedSourceCount: sources.count,
-      inspectedSourceRoots: productionSourceRoots,
-      inspectedSourceFiles: Set(sources.keys),
-      forbiddenSourceMatches: [])
-  }
-
-  private static var repositoryURL: URL {
-    URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
   }
 
   private static func pasteboardArtifact(
