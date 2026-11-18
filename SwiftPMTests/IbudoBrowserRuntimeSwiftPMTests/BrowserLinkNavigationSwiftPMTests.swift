@@ -16,7 +16,20 @@ struct BrowserLinkNavigationSwiftPMTests {
     let next = try #require(webView.load(request))
     let provisional = BrowserProvisionalNavigations()
 
+    let firstURL = try #require(URL(string: "https://first.example/"))
+    let nextURL = try #require(URL(string: "https://next.example/"))
+    provisional.recordAllowedURL(firstURL, for: redirect)
+    provisional.recordAllowedURL(firstURL, for: nil)
+    #expect(provisional.previousURL(for: redirect) == firstURL)
+    #expect(provisional.previousURL(for: nil) == nil)
+
     provisional.start(redirect, isCurrent: true)
+    #expect(provisional.previousURL(for: nil) == firstURL)
+    provisional.recordAllowedURL(nextURL, for: redirect)
+    provisional.recordAllowedURL(nextURL, for: nil)
+    #expect(provisional.previousURL(for: redirect) == nextURL)
+    #expect(provisional.previousURL(for: nil) == nextURL)
+    #expect(provisional.previousURL(for: next) == nil)
     #expect(provisional.contains(redirect))
     #expect(!provisional.contains(next))
     #expect(provisional.contains(nil))
@@ -25,17 +38,30 @@ struct BrowserLinkNavigationSwiftPMTests {
     #expect(provisional.contains(redirect))
     provisional.end(redirect)
     #expect(!provisional.contains(redirect))
+    #expect(provisional.previousURL(for: redirect) == nil)
     #expect(provisional.contains(next))
     #expect(provisional.contains(nil))
 
     provisional.end(next)
     #expect(!provisional.contains(next))
     #expect(!provisional.contains(nil))
+    #expect(provisional.previousURL(for: nil) == nil)
+
+    provisional.start(redirect, isCurrent: true, initialURL: firstURL)
+    provisional.recordAllowedURL(nextURL, for: nil, isInitial: true)
+    #expect(provisional.previousURL(for: nil) == firstURL)
+    provisional.end(redirect)
+    provisional.start(next, isCurrent: true, initialURL: firstURL)
+    #expect(provisional.previousURL(for: nil) == nextURL)
+    provisional.end(next)
 
     provisional.start(redirect, isCurrent: false)
     #expect(provisional.contains(redirect))
     #expect(!provisional.contains(nil))
+    provisional.start(next, isCurrent: true, initialURL: nextURL)
+    #expect(provisional.previousURL(for: nil) == nextURL)
     provisional.reset()
+    #expect(provisional.previousURL(for: nil) == nil)
     #expect(!provisional.contains(redirect))
   }
 
@@ -92,6 +118,34 @@ struct BrowserLinkNavigationSwiftPMTests {
     #expect(replacement(for: request) == nil)
     request.httpBodyStream = InputStream(data: Data("body".utf8))
     #expect(replacement(for: request) == nil)
+  }
+
+  @Test
+  func redirectConfirmationUsesPreviousHopBeforeTheCommittedPage() throws {
+    let destination = try #require(URL(string: "https://page.example/return"))
+    let previousHop = try #require(URL(string: "http://redirect.example/"))
+    let sameHost = try #require(URL(string: "https://REDIRECT.example:8443/next"))
+
+    #expect(BrowserRedirectConfirmation.isRequired(
+      destination: destination, previousURL: previousHop, sourceHost: "page.example",
+      isInitialBrowserNavigation: false, isDirectLink: false))
+    #expect(!BrowserRedirectConfirmation.isRequired(
+      destination: sameHost, previousURL: previousHop, sourceHost: "page.example",
+      isInitialBrowserNavigation: false, isDirectLink: false))
+  }
+
+  @Test
+  func scriptedCrossHostHTTPSRequiresConfirmationUnlessTheActionIsAnInitialBrowserLoad() throws {
+    let destination = try #require(URL(string: "https://target.example/"))
+    #expect(BrowserRedirectConfirmation.isRequired(
+      destination: destination, previousURL: nil, sourceHost: "source.example",
+      isInitialBrowserNavigation: false, isDirectLink: false))
+    #expect(!BrowserRedirectConfirmation.isRequired(
+      destination: destination, previousURL: nil, sourceHost: "source.example",
+      isInitialBrowserNavigation: true, isDirectLink: false))
+    #expect(!BrowserRedirectConfirmation.isRequired(
+      destination: destination, previousURL: nil, sourceHost: "source.example",
+      isInitialBrowserNavigation: false, isDirectLink: true))
   }
 
   private func replacement(

@@ -183,6 +183,10 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory)
   private var activeNavigation: WKNavigation?
   private let provisionalNavigations = BrowserProvisionalNavigations()
+  private var initialBrowserAction: (url: URL, type: WKNavigationType)?
+  private var browserCommandRevision = 0
+  private var isConfirmingRedirect = false
+  private weak var declinedRedirect: WKNavigation?
 
   var hostView: NSView {
     webView
@@ -247,6 +251,7 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
 
   private func load(_ request: URLRequest) {
     webView.prepareForImplicitFocusAttempt()
+    beginBrowserCommand(url: request.url, type: .other)
     trackNavigation(webView.load(request))
   }
 
@@ -270,15 +275,23 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
   }
 
   func goBack() {
+    beginBrowserCommand(url: webView.backForwardList.backItem?.url, type: .backForward)
     trackNavigation(webView.goBack())
   }
 
   func goForward() {
+    beginBrowserCommand(url: webView.backForwardList.forwardItem?.url, type: .backForward)
     trackNavigation(webView.goForward())
   }
 
   func reload() {
+    beginBrowserCommand(url: webView.backForwardList.currentItem?.url ?? webView.url, type: .reload)
     trackNavigation(webView.reload())
+  }
+
+  private func beginBrowserCommand(url: URL?, type: WKNavigationType = .other) {
+    browserCommandRevision += 1
+    initialBrowserAction = url.map { ($0, type) }
   }
 
   func setAllowsImplicitFocus(_ allowed: Bool) {
@@ -286,11 +299,13 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
   }
 
   func stopLoading() {
+    beginBrowserCommand(url: nil)
     webView.stopLoading()
     provisionalNavigations.reset()
   }
 
   func detachRuntimeObservers() {
+    beginBrowserCommand(url: nil)
     observations.forEach { $0.invalidate() }
     observations = []
     activeNavigation = nil
@@ -307,42 +322,94 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     decidePolicyFor navigationAction: WKNavigationAction,
     decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
   ) {
+    guard !isConfirmingRedirect else {
+      decisionHandler(.cancel)
+      return
+    }
+
     let request = navigationAction.request
     let targetFrame = navigationAction.targetFrame
+    let source = BrowserExternalOpenSource.browserPane(runtimeConfiguration.paneContentID)
     let decision = externalNavigationPolicy.decideNavigation(
       url: request.url,
       opensNewWindow: targetFrame == nil,
       isMainFrame: targetFrame?.isMainFrame ?? true,
       isUserActivated: navigationAction.navigationType == .linkActivated,
-      source: .browserPane(runtimeConfiguration.paneContentID)
+      source: source
     )
 
-    switch decision {
-    case .allow:
-      guard navigationAction.navigationType == .linkActivated,
-        !provisionalNavigations.contains(mainFrameNavigation(for: navigationAction))
-      else {
-        decisionHandler(.allow)
+    guard decision == .allow else {
+      decisionHandler(.cancel)
+      return
+    }
+    guard let url = request.url, targetFrame?.isMainFrame == true,
+      targetFrame?.webView === webView
+    else {
+      decisionHandler(.allow)
+      return
+    }
+
+    let navigation = mainFrameNavigation(for: navigationAction)
+    let previousURL = provisionalNavigations.previousURL(for: navigation)
+    let isProvisional = previousURL != nil || provisionalNavigations.contains(navigation)
+    let isInitialBrowserNavigation = consumeInitialBrowserAction(
+      url: url, type: navigationAction.navigationType, navigation: navigation)
+    let sourceFrame = navigationAction.sourceFrame
+    let isContentRuleRedirect =
+      if #available(macOS 26.0, *) { navigationAction.isContentRuleListRedirect } else { false }
+    let isDirectLink =
+      navigationAction.navigationType == .linkActivated && !isProvisional && !isContentRuleRedirect
+
+    if isDirectLink, let replacement = BrowserLinkNavigation.replacementRequest(
+      for: request,
+      navigationType: navigationAction.navigationType,
+      sourceURL: sourceFrame.request.url,
+      sourceIsMainFrame: sourceFrame.isMainFrame && sourceFrame.webView === webView,
+      targetIsMainFrame: true,
+      shouldPerformDownload: navigationAction.shouldPerformDownload
+    ) {
+      decisionHandler(.cancel)
+      load(replacement)
+      return
+    }
+
+    let isInitialHistory = navigationAction.navigationType == .backForward && !isProvisional
+    if BrowserRedirectConfirmation.isRequired(
+      destination: url,
+      previousURL: previousURL,
+      sourceHost: targetFrame?.request.url?.host ?? sourceFrame.request.url?.host,
+      isInitialBrowserNavigation: (isInitialBrowserNavigation || isInitialHistory) && !isContentRuleRedirect,
+      isDirectLink: isDirectLink
+    ) {
+      let revision = browserCommandRevision
+      let generation = navigationGeneration
+      isConfirmingRedirect = true
+      let confirmed = externalNavigationPolicy.confirmInPlaceRedirect(url, source: source)
+      isConfirmingRedirect = false
+      guard confirmed, revision == browserCommandRevision, generation == navigationGeneration else {
+        if !confirmed, revision == browserCommandRevision, generation == navigationGeneration {
+          declinedRedirect = navigation ?? (isProvisional ? activeNavigation : nil)
+        }
+        decisionHandler(.cancel)
         return
       }
-      let sourceFrame = navigationAction.sourceFrame
-      if let replacement = BrowserLinkNavigation.replacementRequest(
-        for: request,
-        navigationType: navigationAction.navigationType,
-        sourceURL: sourceFrame.request.url,
-        sourceIsMainFrame: sourceFrame.isMainFrame && sourceFrame.webView === webView,
-        targetIsMainFrame: targetFrame?.isMainFrame == true && targetFrame?.webView === webView,
-        shouldPerformDownload: navigationAction.shouldPerformDownload
-      ) {
-        decisionHandler(.cancel)
-        // App-initiated loads are not link activations.
-        load(replacement)
-      } else {
-        decisionHandler(.allow)
-      }
-    case .deny, .externalHandoffAccepted, .externalHandoffDeclined:
-      decisionHandler(.cancel)
     }
+
+    provisionalNavigations.recordAllowedURL(url, for: navigation, isInitial: isInitialBrowserNavigation || isInitialHistory)
+    // Resolve WebKit's pending action in place so WebKit retains the original request.
+    decisionHandler(.allow)
+  }
+
+  private func consumeInitialBrowserAction(
+    url: URL, type: WKNavigationType, navigation: WKNavigation?
+  ) -> Bool {
+    // On macOS 26, match the requested URL and action type once before provisional start.
+    guard let initialBrowserAction, initialBrowserAction.url == url,
+      initialBrowserAction.type == type,
+      navigation == nil || navigation === activeNavigation
+    else { return false }
+    self.initialBrowserAction = nil
+    return true
   }
 
   private func mainFrameNavigation(for action: WKNavigationAction) -> WKNavigation? {
@@ -361,7 +428,9 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
       trackNavigation(navigation)
     }
     let generation = currentGeneration(for: navigation)
-    provisionalNavigations.start(navigation, isCurrent: generation != nil)
+    provisionalNavigations.start(
+      navigation, isCurrent: generation != nil, initialURL: webView.url)
+    if generation != nil { initialBrowserAction = nil }
     guard let generation else { return }
     publishLifecycle(generation: generation, url: webView.url, phase: .loadStarted)
   }
@@ -430,6 +499,15 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     provisionalNavigations.end(navigation)
     guard let generation = currentGeneration(for: navigation) else { return }
     let underlyingError = error as NSError
+    if let navigation, navigation === declinedRedirect {
+      declinedRedirect = nil
+      // WebKit reports a declined provisional redirect as a policy interruption.
+      if underlyingError.domain == "WebKitErrorDomain", underlyingError.code == 102 {
+        publishMetadata(generation: generation, url: url, isLoading: false,
+          updatesURL: true, committed: false, updatesError: true)
+        return
+      }
+    }
     guard underlyingError.domain != NSURLErrorDomain || underlyingError.code != NSURLErrorCancelled
     else {
       return
@@ -448,6 +526,7 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
   }
 
   func webViewWebContentProcessDidTerminate(_: WKWebView) {
+    beginBrowserCommand(url: nil)
     provisionalNavigations.reset()
   }
 
@@ -457,6 +536,7 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     for navigationAction: WKNavigationAction,
     windowFeatures _: WKWindowFeatures
   ) -> WKWebView? {
+    guard !isConfirmingRedirect else { return nil }
     _ = externalNavigationPolicy.decideNavigation(
       url: navigationAction.request.url,
       opensNewWindow: true,
