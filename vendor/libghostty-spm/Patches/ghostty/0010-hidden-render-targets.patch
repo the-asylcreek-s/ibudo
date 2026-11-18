@@ -8,76 +8,90 @@
  
          /// Flag to indicate that our focus state changed for custom
          /// shaders to update their state.
-@@ -1051,6 +1052,16 @@
+@@ -1051,6 +1052,18 @@
          ///
          /// Must be called on the render thread.
          pub fn setVisible(self: *Self, visible: bool) void {
-+            self.draw_mutex.lock();
-+            defer self.draw_mutex.unlock();
-+            self.visible = visible;
-+            // A restored target must be redrawn even when terminal cells did not change.
-+            self.cells_rebuilt = true;
++            {
++                self.draw_mutex.lock();
++                defer self.draw_mutex.unlock();
++                self.visible = visible;
++                // A restored surface must be redrawn even when terminal cells did not change.
++                self.cells_rebuilt = true;
++            }
 +
 +            if (comptime builtin.os.tag == .macos and GraphicsAPI == @import("Metal.zig")) {
-+                if (!visible) self.trimHiddenTargets();
++                if (!visible) self.releaseHiddenSwapChain();
 +            }
 +
              // If we're not visible, then we want to stop the display link
              // because it is a waste of resources and we can move to pure
              // change-driven updates.
-@@ -1061,6 +1072,26 @@
-                 } else {
-                     display_link.stop() catch {};
-                 }
-+            }
-+        }
-+
-+        // Keep terminal state and the layer's last presented image. Only the
-+        // extra full-size GPU targets are expendable while a pane is hidden.
-+        fn trimHiddenTargets(self: *Self) void {
-+            if (self.swap_chain.defunct) return;
-+            var acquired: usize = 0;
-+            defer for (0..acquired) |_| self.swap_chain.frame_sema.post();
-+            // Never wait on GPU completion under draw_mutex: completion may
-+            // need the main-thread mailbox while AppKit is waiting to draw.
-+            for (0..SwapChain.buf_count) |_| {
-+                self.swap_chain.frame_sema.timedWait(0) catch return;
-+                acquired += 1;
-+            }
-+            for (&self.swap_chain.frames) |*frame| {
-+                if (frame.target.width == 1 and frame.target.height == 1) continue;
-+                frame.resize(self.api, 1, 1) catch |err| {
-+                    log.warn("unable to trim hidden render target: {}", .{err});
-+                };
+@@ -1064,6 +1077,22 @@
              }
          }
  
-@@ -1445,6 +1476,9 @@
-             // data we access while we're in the middle of drawing.
++        // A hidden surface keeps its terminal state but not its swap chain:
++        // the full-size targets, cell buffers and atlas copies are rebuilt
++        // by the next visible drawFrame.
++        //
++        // Never wait on GPU completion under draw_mutex: completion may need
++        // the main-thread mailbox while AppKit is waiting to draw. Draws stop
++        // once `visible` is false, and only this thread changes it.
++        fn releaseHiddenSwapChain(self: *Self) void {
++            if (self.swap_chain.defunct) return;
++            for (0..SwapChain.buf_count) |_| self.swap_chain.frame_sema.wait();
++            self.draw_mutex.lock();
++            defer self.draw_mutex.unlock();
++            for (&self.swap_chain.frames) |*frame| frame.deinit();
++            self.swap_chain.defunct = true;
++        }
++
+         /// Set the new font grid.
+         ///
+         /// Must be called on the render thread.
+@@ -1446,6 +1475,9 @@
              self.draw_mutex.lock();
              defer self.draw_mutex.unlock();
-+
+ 
 +            // AppKit may also draw directly, outside renderer.Thread.
 +            if (!self.visible) return;
- 
++
              // After the graphics API is complete (so we defer) we want to
              // update our scrollbar state.
+             defer if (self.scrollbar_dirty) {
+@@ -1489,6 +1521,13 @@
+             }
+             self.cells_rebuilt = false;
+ 
++            if (comptime builtin.os.tag == .macos and GraphicsAPI == @import("Metal.zig")) {
++                if (self.swap_chain.defunct) self.swap_chain = try SwapChain.init(
++                    self.api,
++                    self.has_custom_shaders,
++                );
++            }
++
+             // Wait for a frame to be available.
+             const frame = try self.swap_chain.nextFrame();
+             errdefer self.swap_chain.releaseFrame();
 --- a/src/renderer/Thread.zig
 +++ b/src/renderer/Thread.zig
-@@ -360,13 +360,13 @@
+@@ -359,15 +359,15 @@
+ 
                  // Visibility affects our QoS class
                  self.setQosClass();
- 
++
 +                // Restore renderer visibility before the first resumed draw.
 +                self.renderer.setVisible(v);
-+
+ 
                  // If we became visible then we immediately trigger a draw.
                  // We don't need to update frame data because that should
                  // still be happening.
                  if (v) self.drawFrame(false);
--
+ 
 -                // Notify the renderer so it can update any state.
 -                self.renderer.setVisible(v);
- 
+-
                  // Note that we're explicitly today not stopping any
                  // cursor timers, draw timers, etc. These things have very
+                 // little resource cost and properly maintaining their active
