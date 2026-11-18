@@ -8,6 +8,18 @@ public actor LocalServerService {
   @MainActor public static var serverReady: ((String) -> Void)?
   private var pending: [String: Task<Reached, Error>] = [:]
 
+  /// The embedded helper is named after the app (IbudoServer, IbudoDebugServer) so process lists tell them apart.
+  nonisolated static var helperName: String {
+    (Bundle.main.executableURL?.lastPathComponent ?? "Ibudo") + "Server"
+  }
+  public nonisolated static var helperBundle: URL {
+    Bundle.main.bundleURL.appendingPathComponent(
+      "Contents/Helpers/\(helperName).app", isDirectory: true)
+  }
+  nonisolated static var helperExecutable: URL {
+    helperBundle.appendingPathComponent("Contents/MacOS/\(helperName)")
+  }
+
   /// The running server speaks another protocol than the bundled one; only `restart` replaces it.
   public struct IncompatibleServer: Error {}
   private typealias Reached = (id: String, outdated: Bool)
@@ -34,8 +46,7 @@ public actor LocalServerService {
   }
 
   private static func runHelper(_ mode: String, socketPath: String) throws -> Reached {
-    let executable = Bundle.main.bundleURL
-      .appendingPathComponent("Contents/Helpers/IbudoTerminalServer.app/Contents/MacOS/terminal-server")
+    let executable = helperExecutable
     guard FileManager.default.isExecutableFile(atPath: executable.path) else {
       throw ServiceError("The bundled terminal server is missing. Rebuild Ibudo.")
     }
@@ -65,8 +76,7 @@ public actor LocalServerService {
   /// The helper acknowledges each close; failures retain the database cleanup intent.
   public nonisolated static func closeResetTerminals(_ ids: [String], socketPath: String) throws {
     let process = Process()
-    process.executableURL = Bundle.main.bundleURL.appendingPathComponent(
-      "Contents/Helpers/IbudoTerminalServer.app/Contents/MacOS/terminal-server")
+    process.executableURL = helperExecutable
     process.arguments = ["--close-terminals", "--socket", socketPath]
     let input = Pipe()
     let errors = Pipe()

@@ -22,8 +22,7 @@ struct SSHSecretInsertionPreparedDelivery {
     guard let payload = try? JSONSerialization.data(withJSONObject: header)
     else { return nil }
     let socketPath = LocalTerminalServer.socketPath + ".protected"
-    let helperBundle = Bundle.main.bundleURL.appendingPathComponent(
-      "Contents/Helpers/IbudoTerminalServer.app", isDirectory: true)
+    let helperBundle = LocalServerService.helperBundle
     let connection = await Task.detached {
       try? SSHProtectedOwnerConnection(
         socketPath: socketPath, resource: payload, expectedServerBundle: helperBundle)

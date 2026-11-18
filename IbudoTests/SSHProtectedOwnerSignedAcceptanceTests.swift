@@ -33,8 +33,7 @@ final class SSHProtectedOwnerSignedAcceptanceTests: XCTestCase {
       JSONSerialization.jsonObject(with: resourceData) as? [String: Any])
     header["purpose"] = SSHCredentialPurpose.administratorPassword.rawValue
     let payload = try JSONSerialization.data(withJSONObject: header)
-    let helperBundle = Bundle.main.bundleURL.appendingPathComponent(
-      "Contents/Helpers/IbudoTerminalServer.app", isDirectory: true)
+    let helperBundle = LocalServerService.helperBundle
     guard FileManager.default.fileExists(atPath: helperBundle.path) else {
       return XCTFail("The signed app host must contain its packaged terminal server.")
     }
