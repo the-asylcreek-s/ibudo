@@ -43,6 +43,7 @@ let package = Package(
   dependencies: [
     .package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.11.0"),
     .package(path: "vendor/libghostty-spm"),
+    .package(path: "vendor/oniguruma"),
   ],
   targets: [
     .executableTarget(
@@ -106,7 +107,10 @@ let package = Package(
       ]),
     .target(
       name: "IbudoDiffRuntime",
-      dependencies: ["IbudoCore", "IbudoDiagnostics", "IbudoWebAssets"],
+      dependencies: [
+        "IbudoCore", "IbudoDiagnostics", "IbudoWebAssets",
+        .product(name: "NativeOniguruma", package: "oniguruma"),
+      ],
       path: "IbudoDiffRuntime",
       linkerSettings: [
         .linkedFramework("AppKit"),

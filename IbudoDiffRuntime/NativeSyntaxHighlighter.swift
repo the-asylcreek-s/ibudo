@@ -2,6 +2,7 @@ import Foundation
 import IbudoCore
 import IbudoWebAssets
 import JavaScriptCore
+internal import NativeOniguruma
 import os
 
 /// JavaScriptCore and all its values are confined to one background queue.
@@ -10,6 +11,8 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
 
   private let queue = DispatchQueue(label: "com.ibudo.native-syntax", qos: .utility)
   private var engine: Engine?
+  /// A refresh can cancel a request mid-tokenization; keeping finished results lets the retry reuse that work.
+  private var recent = RecentResults(capacity: 4)
   private let signposter = OSSignposter(subsystem: "com.ibudo.app", category: "NativeSyntax")
 
   public init() {}
@@ -22,23 +25,39 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
       })
     else { return [] }
     let cancelled = CancellationFlag()
+    let timingRecorder = NativeSyntaxTimingRecorder.current
+    let enqueued = ContinuousClock.now
     let result: [NativeSyntaxToken] = try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
         queue.async { [self] in
-          do {
+          let dequeued = ContinuousClock.now
+          var coldLanguage = false
+          var cached = false
+          let result = Result { () throws -> [NativeSyntaxToken] in
             guard !cancelled.value else { throw CancellationError() }
+            let key = RecentResults.Key(language: language.lowercased(), source: source)
+            if let tokens = recent.tokens(for: key) {
+              cached = true
+              return tokens
+            }
             let interval = signposter.beginInterval(
               "Tokenize", "language=\(language, privacy: .public) bytes=\(source.utf8.count)")
             var tokenCount = 0
             defer { signposter.endInterval("Tokenize", interval, "tokens=\(tokenCount)") }
             if engine == nil { engine = try Engine() }
             guard !cancelled.value else { throw CancellationError() }
+            coldLanguage = engine!.isCold(language)
             let tokens = try engine!.highlight(source, language: language)
             tokenCount = tokens.count
-            continuation.resume(returning: tokens)
-          } catch {
-            continuation.resume(throwing: error)
+            recent.insert(tokens, for: key)
+            return tokens
           }
+          // Record before resuming so the caller always sees this call's timing.
+          timingRecorder?.record(NativeSyntaxTiming(
+            queueMilliseconds: Self.milliseconds(enqueued, dequeued),
+            engineMilliseconds: Self.milliseconds(dequeued, .now),
+            coldLanguage: coldLanguage, cached: cached))
+          continuation.resume(with: result)
         }
       }
     } onCancel: { cancelled.cancel() }
@@ -49,6 +68,36 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
 }
 
 private extension NativeSyntaxHighlighter {
+  static func milliseconds(_ start: ContinuousClock.Instant, _ end: ContinuousClock.Instant) -> Double {
+    let duration = start.duration(to: end).components
+    return Double(duration.seconds) * 1_000 + Double(duration.attoseconds) / 1e15
+  }
+
+  struct RecentResults {
+    struct Key: Hashable {
+      let language: String
+      let source: String
+    }
+
+    let capacity: Int
+    private var entries: [(key: Key, tokens: [NativeSyntaxToken])] = []
+
+    init(capacity: Int) { self.capacity = capacity }
+
+    mutating func tokens(for key: Key) -> [NativeSyntaxToken]? {
+      guard let index = entries.firstIndex(where: { $0.key == key }) else { return nil }
+      let entry = entries.remove(at: index)
+      entries.append(entry)
+      return entry.tokens
+    }
+
+    mutating func insert(_ tokens: [NativeSyntaxToken], for key: Key) {
+      entries.removeAll { $0.key == key }
+      entries.append((key, tokens))
+      if entries.count > capacity { entries.removeFirst() }
+    }
+  }
+
   final class CancellationFlag: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
@@ -80,15 +129,15 @@ private extension NativeSyntaxHighlighter {
       self.context = context
       languages = try JSONDecoder().decode(
         [String: Language].self, from: Data(contentsOf: root.appendingPathComponent("languages.json")))
+      ibudo_oniguruma_install(context.jsGlobalContextRef)
       context.evaluateScript(try String(contentsOf: root.appendingPathComponent("engine.js"), encoding: .utf8))
-      let wasm = try Data(contentsOf: root.appendingPathComponent("onig.wasm"))
       let theme = try String(contentsOf: root.appendingPathComponent("theme.json"), encoding: .utf8)
-      context.setObject(Array(wasm), forKeyedSubscript: "wasmBytes" as NSString)
-      context.evaluateScript("IbudoSyntax.initialize(wasmBytes, \(theme)).then(() => { globalThis.ready = true; }, () => { globalThis.ready = false; });")
-      guard context.exception == nil, context.objectForKeyedSubscript("ready")?.toBool() == true else {
-        throw Failure.engineInitialization
-      }
-      context.evaluateScript("delete globalThis.wasmBytes")
+      context.evaluateScript("IbudoSyntax.initialize(\(theme))")
+      guard context.exception == nil else { throw Failure.engineInitialization }
+    }
+
+    func isCold(_ language: String) -> Bool {
+      languages[language.lowercased()].map { !loaded.contains($0.canonical) } ?? false
     }
 
     func highlight(_ source: String, language: String) throws -> [NativeSyntaxToken] {

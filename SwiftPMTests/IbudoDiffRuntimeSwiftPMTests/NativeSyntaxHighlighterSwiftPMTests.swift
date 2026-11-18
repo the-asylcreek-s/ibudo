@@ -24,6 +24,21 @@ final class NativeSyntaxHighlighterSwiftPMTests: XCTestCase {
     }
   }
 
+  func testEveryBundledLanguageCompilesOnNativeOniguruma() async throws {
+    struct Entry: Decodable { let canonical: String }
+    let root = try XCTUnwrap(IbudoWebAssets.bundle.url(forResource: "NativeSyntax", withExtension: nil))
+    let entries = try JSONDecoder().decode(
+      [String: Entry].self, from: Data(contentsOf: root.appendingPathComponent("languages.json")))
+    let highlighter = NativeSyntaxHighlighter()
+    for language in Set(entries.values.map(\.canonical)).sorted() {
+      do {
+        _ = try await highlighter.highlight("hello 123 \"text\" // note", language: language)
+      } catch {
+        XCTFail("\(language): \(error)")
+      }
+    }
+  }
+
   func testColdGrammarHighlightingMatchesWarmResultOrRemainsPlain() async throws {
     let highlighter = NativeSyntaxHighlighter()
     let source = "const view = <div title=\"hello\">{42}</div>;"
@@ -31,6 +46,39 @@ final class NativeSyntaxHighlighterSwiftPMTests: XCTestCase {
     let warm = try await highlighter.highlight(source, language: "tsx")
     XCTAssertTrue(cold.isEmpty || cold == warm)
     XCTAssertGreaterThan(Set(warm.map(\.color)).count, 3)
+  }
+
+  func testInstalledRecorderSeparatesColdGrammarFromWarmCalls() async throws {
+    let highlighter = NativeSyntaxHighlighter()
+    let cold = NativeSyntaxTimingRecorder()
+    let warm = NativeSyntaxTimingRecorder()
+    _ = try await NativeSyntaxTimingRecorder.$current.withValue(cold) {
+      try await highlighter.highlight("let value = 1", language: "swift")
+    }
+    _ = try await NativeSyntaxTimingRecorder.$current.withValue(warm) {
+      try await highlighter.highlight("let value = 2", language: "swift")
+    }
+    XCTAssertEqual(cold.timing?.coldLanguage, true)
+    XCTAssertEqual(warm.timing?.coldLanguage, false)
+    XCTAssertGreaterThan(warm.timing?.engineMilliseconds ?? 0, 0)
+  }
+
+  func testRepeatedSourceReusesFinishedResult() async throws {
+    let highlighter = NativeSyntaxHighlighter()
+    func highlight(_ source: String) async throws -> ([NativeSyntaxToken], NativeSyntaxTiming?) {
+      let recorder = NativeSyntaxTimingRecorder()
+      let tokens = try await NativeSyntaxTimingRecorder.$current.withValue(recorder) {
+        try await highlighter.highlight(source, language: "swift")
+      }
+      return (tokens, recorder.timing)
+    }
+    let (first, firstTiming) = try await highlight("let value = 1")
+    let (repeated, repeatedTiming) = try await highlight("let value = 1")
+    let (_, changedTiming) = try await highlight("let value = 2")
+    XCTAssertEqual(firstTiming?.cached, false)
+    XCTAssertEqual(repeatedTiming?.cached, true)
+    XCTAssertEqual(repeated, first)
+    XCTAssertEqual(changedTiming?.cached, false)
   }
 
   func testMultilineStateAndUnicodeOffsets() async throws {

@@ -20,6 +20,18 @@ extension GitFocusedRepoRuntimeStore {
     ]
     if let count = event.count { attributes["result.count"] = .number(Double(count)) }
     if let reason = event.reason { attributes["diagnostic.code"] = .string(reason) }
+    if let fetch = event.fetchMilliseconds { attributes["syntax.fetch_ms"] = .number(fetch) }
+    for side in event.syntaxSides {
+      let prefix = "syntax.\(side.name)."
+      attributes[prefix + "lines"] = .number(Double(side.lines))
+      attributes[prefix + "total_ms"] = .number(side.totalMilliseconds)
+      if let timing = side.timing {
+        attributes[prefix + "queue_ms"] = .number(timing.queueMilliseconds)
+        attributes[prefix + "engine_ms"] = .number(timing.engineMilliseconds)
+        attributes[prefix + "cold_language"] = .bool(timing.coldLanguage)
+        attributes[prefix + "cached"] = .bool(timing.cached)
+      }
+    }
     if context.repositoryID.endpoint == .local, let path = event.path {
       attributes["file.path"] = .string(String(path.prefix(160)))
     }

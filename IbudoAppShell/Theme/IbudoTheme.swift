@@ -75,8 +75,11 @@ enum IbudoTheme {
     paletteHexByIndex[index]
   }
 
-  private static func font(named name: String, size: CGFloat, weight: NSFont.Weight) -> NSFont {
-    if let font = NSFont(name: name, size: size) {
+  private static func font(named family: String, size: CGFloat, weight: NSFont.Weight) -> NSFont {
+    let descriptor = NSFontDescriptor(fontAttributes: [
+      .family: family, .traits: [NSFontDescriptor.TraitKey.weight: weight],
+    ])
+    if let font = NSFont(descriptor: descriptor, size: size) {
       return font
     }
 

@@ -1,13 +1,9 @@
 import { createHighlighterCoreSync } from 'shiki/core';
-import { createOnigurumaEngine } from 'shiki/engine/oniguruma';
+import { createNativeOnigurumaEngine } from './native-engine.mjs';
 
 let highlighter;
-export async function initialize(wasmBytes, theme) {
-  const module = new WebAssembly.Module(new Uint8Array(wasmBytes));
-  const engine = await createOnigurumaEngine({
-    instantiator: imports => new WebAssembly.Instance(module, imports).exports,
-  });
-  highlighter = createHighlighterCoreSync({ engine, themes: [theme], langs: [] });
+export function initialize(theme) {
+  highlighter = createHighlighterCoreSync({ engine: createNativeOnigurumaEngine(), themes: [theme], langs: [] });
 }
 
 export function highlight(source, language, grammars) {
