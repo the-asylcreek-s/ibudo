@@ -17,11 +17,11 @@ final class ApplicationQuitConfirmationTests: XCTestCase {
     let paneID = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first?.id)
     let originalTab = runtime.workspaceTabStore.selectedTab
     var promptCount = 0
-    let cancelled = await runtime.applicationWillTerminate {
+    let cancelled = await runtime.applicationWillTerminate(confirmQuit: {
       promptCount += 1
       XCTAssertFalse(runtime.gitHubWorkflowCoordinator.isTerminating)
       return false
-    }.value
+    }).value
 
     XCTAssertFalse(cancelled)
     XCTAssertEqual(promptCount, 1)
@@ -40,10 +40,10 @@ final class ApplicationQuitConfirmationTests: XCTestCase {
     XCTAssertEqual(cancelledActivity.traceID, cancelledTrace["traceId"] as? String)
     XCTAssertEqual(cancelledActivity.spanID, cancelledTrace["spanId"] as? String)
 
-    let accepted = await runtime.applicationWillTerminate {
+    let accepted = await runtime.applicationWillTerminate(confirmQuit: {
       promptCount += 1
       return true
-    }.value
+    }).value
     XCTAssertTrue(accepted)
     XCTAssertEqual(promptCount, 2)
     XCTAssertTrue(runtime.gitHubWorkflowCoordinator.isTerminating)
@@ -63,10 +63,10 @@ final class ApplicationQuitConfirmationTests: XCTestCase {
 
   func testIdleTerminalsQuitWithoutPrompt() async throws {
     let runtime = try makeRuntime(adapter: RecordingRuntimeMetadataTerminalAdapter())
-    let accepted = await runtime.applicationWillTerminate {
+    let accepted = await runtime.applicationWillTerminate(confirmQuit: {
       XCTFail("Idle terminals should not prompt")
       return false
-    }.value
+    }).value
     XCTAssertTrue(accepted)
     XCTAssertTrue(runtime.gitHubWorkflowCoordinator.isTerminating)
     XCTAssertTrue(try quitActivities(runtime).isEmpty)
@@ -88,10 +88,10 @@ final class ApplicationQuitConfirmationTests: XCTestCase {
       activateApplication: {}, configureMainMenu: {},
       replyToApplicationShouldTerminate: { replies.append($0) })
     delegate.onApplicationShouldTerminate = {
-      runtime.applicationWillTerminate {
+      runtime.applicationWillTerminate(confirmQuit: {
         promptCount += 1
         return accepted
-      }
+      })
     }
 
     XCTAssertEqual(delegate.applicationShouldTerminate(.shared), .terminateLater)
@@ -113,10 +113,10 @@ final class ApplicationQuitConfirmationTests: XCTestCase {
     let runtime = try makeRuntime(adapter: RecordingRuntimeMetadataTerminalAdapter())
     runtime.gitHubWorkflowCoordinator.terminationTask = Task { false }
 
-    let accepted = await runtime.applicationWillTerminate {
+    let accepted = await runtime.applicationWillTerminate(confirmQuit: {
       XCTFail("Idle terminals should not prompt")
       return true
-    }.value
+    }).value
 
     XCTAssertFalse(accepted)
     let trace = try XCTUnwrap(quitTraces().first)
