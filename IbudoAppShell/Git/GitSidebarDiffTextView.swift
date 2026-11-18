@@ -163,7 +163,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     paragraph.paragraphSpacing = 4
     paragraph.lineBreakMode = .byWordWrapping
     let codeAttributes: [NSAttributedString.Key: Any] = [
-      .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
+      .font: IbudoTheme.codeFont(size: 11),
       .foregroundColor: color, .paragraphStyle: paragraph
     ]
     func append(_ value: String, number: Int?, kind: DiffLineKind?, line: DiffLine? = nil, startsHunk: Bool) {
@@ -316,7 +316,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     if let existing = hunkButton { button = existing } else {
       button = GitPanelActionButton(title: action.title, target: self, action: #selector(applyHunk))
       button.isBordered = false
-      button.font = .monospacedSystemFont(ofSize: 10, weight: .medium)
+      button.font = IbudoTheme.uiFont(size: 10, weight: .medium)
       button.contentTintColor = NSColor(hex: IbudoTheme.accentHex)
       button.wantsLayer = true
       button.layer?.cornerRadius = 3
@@ -629,7 +629,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
       let firstLine = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
         .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
       let attributes: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+        .font: IbudoTheme.uiFont(size: 13, weight: .medium),
         .foregroundColor: IbudoTheme.nsForeground.withAlphaComponent(0.76)]
       let label = "+" as NSString
       let size = label.size(withAttributes: attributes)
@@ -657,7 +657,7 @@ final class GitSidebarDiffTextView: NSTextView, PaneOwnedTextInputResponder {
     drawCommentGutter(in: rect)
     // NSTextView can tile text without calling draw(_:); draw the gutter in the same pass.
     let attributes: [NSAttributedString.Key: Any] = [
-      .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
+      .font: IbudoTheme.codeFont(size: 11),
       .foregroundColor: NSColor(AppChromeStyle.tertiaryText)
     ]
     enumerateRows(in: rect) { row, fragment, firstFragment in

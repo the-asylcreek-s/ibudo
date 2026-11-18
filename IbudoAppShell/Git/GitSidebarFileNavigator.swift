@@ -138,7 +138,7 @@ struct GitSidebarStatusBadge: View {
 
   var body: some View {
     Text(row.statusCode)
-      .font(.system(size: 9, weight: .semibold, design: .monospaced))
+      .font(AppChromeStyle.labelFont(size: 9, weight: .semibold))
       .foregroundStyle(color)
       .frame(width: 16, height: 16)
       .background(color.opacity(0.28), in: RoundedRectangle(cornerRadius: 3))
