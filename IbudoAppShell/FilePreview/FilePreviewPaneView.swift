@@ -118,6 +118,7 @@ public struct FilePreviewPaneView: View {
   private let remoteCommentTarget: TerminalContextTarget?
   private let sourceCommentActions: FilePreviewSourceCommentActions
   private let syntaxHighlight: FilePreviewSyntaxHighlighter?
+  private let textContainerCache: FilePreviewTextContainerCache?
   @State private var wrapsTextLines = false
   @State private var textPresentationMode = FilePreviewTextPresentationMode.source
   @State private var sourceCommentsPresentation: FilePreviewSourceCommentsPresentation?
@@ -136,6 +137,7 @@ public struct FilePreviewPaneView: View {
     textPresentationMode: FilePreviewTextPresentationMode = .source,
     wrapsTextLines: Bool = false,
     syntaxHighlight: FilePreviewSyntaxHighlighter? = nil,
+    textContainerCache: FilePreviewTextContainerCache? = nil,
     nativeSessionProvider: @escaping (PaneContentID) -> FilePreviewNativeSession = { _ in
       FilePreviewNativeSession.quickLook()
     },
@@ -146,6 +148,7 @@ public struct FilePreviewPaneView: View {
     self.composerProjection = composerProjection
     self.sourceCommentActions = sourceCommentActions
     self.syntaxHighlight = syntaxHighlight
+    self.textContainerCache = textContainerCache
     self.remoteCommentTarget = remoteCommentTarget
     self.previewRequestID = previewRequestID
     self._textPresentationMode = State(initialValue: textPresentationMode)
@@ -364,6 +367,9 @@ public struct FilePreviewPaneView: View {
       onSourceCommentViewportInvalidation: { anchorY in
         guard sourceCommentsPresentation != nil, let anchorY else { return }
         sourceCommentsAnchorY = anchorY
+      },
+      reuse: textContainerCache.map {
+        FilePreviewTextContainerReuse(cache: $0, paneID: request.paneContentID)
       }
     )
   }

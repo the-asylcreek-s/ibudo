@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 
 @testable import IbudoAppShell
@@ -61,6 +62,38 @@ final class FilePreviewTextScrollTests: XCTestCase {
     container.layoutSubtreeIfNeeded()
 
     XCTAssertEqual(scroll.contentView.bounds.origin, .zero)
+  }
+
+  func testRemountedPaneReusesItsTextViewWithoutTakingFocus() throws {
+    let cache = FilePreviewTextContainerCache()
+    let reuse = FilePreviewTextContainerReuse(cache: cache, paneID: "pane-preview")
+    let text = content(lineCount: 500)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless],
+      backing: .buffered, defer: false)
+    func mount() -> FilePreviewTextContainerView? {
+      autoreleasepool {
+        window.contentView = NSHostingView(
+          rootView: FilePreviewTextView(content: text, filePath: "/workspace/a.txt", reuse: reuse))
+      }
+      window.contentView?.layoutSubtreeIfNeeded()
+      RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+      func find(_ view: NSView) -> FilePreviewTextContainerView? {
+        view as? FilePreviewTextContainerView ?? view.subviews.lazy.compactMap(find).first
+      }
+      return window.contentView.flatMap(find)
+    }
+
+    let container = try XCTUnwrap(mount())
+    container.scrollView.contentView.scroll(to: NSPoint(x: 0, y: 1200))
+
+    XCTAssertTrue(mount() === container)
+    XCTAssertTrue(container.window === window)
+    XCTAssertEqual(container.scrollView.contentView.bounds.origin.y, 1200, accuracy: 0.5)
+    XCTAssertFalse(window.firstResponder is NSTextView)
+
+    cache.discard("pane-preview")
+    XCTAssertFalse(mount() === container)
   }
 
   private func content(lineCount: Int) -> FilePreviewTextContent {

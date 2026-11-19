@@ -154,6 +154,7 @@ struct FilePreviewRuntimePaneBridge: View {
       syntaxHighlight: { source, language in
         try await NativeSyntaxHighlighter.shared.highlight(source, language: language)
       },
+      textContainerCache: runtimeStore.textContainers,
       dispatch: dispatch
     )
   }

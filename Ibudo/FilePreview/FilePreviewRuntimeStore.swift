@@ -1,5 +1,6 @@
 import Foundation
 import IbudoCore
+import IbudoAppShell
 import IbudoCommands
 import IbudoDiagnostics
 import IbudoPaneRuntime
@@ -21,6 +22,7 @@ struct FilePreviewRuntimeContextUpdate: Equatable, Sendable {
 @Observable
 final class FilePreviewRuntimeStore {
   private var models: [PaneContentID: FilePreviewRuntimeModel] = [:]
+  @ObservationIgnored let textContainers = FilePreviewTextContainerCache()
   @ObservationIgnored var openCapturedComment:
     (@MainActor @Sendable (FilePreviewLocation, ActionContextSnapshot) -> FilePreviewActionResult)?
   @ObservationIgnored var remoteRuntime: RemoteFilePreviewRuntime?
@@ -114,6 +116,7 @@ final class FilePreviewRuntimeStore {
     for paneID in models.keys where !livePaneIDs.contains(paneID) {
       models[paneID]?.close()
       models[paneID] = nil
+      textContainers.discard(paneID)
     }
 
     for model in modelsToLoad {
