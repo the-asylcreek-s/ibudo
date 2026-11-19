@@ -43,6 +43,10 @@
         /// until `restoreSurface()`.
         open func releaseSurface() {
             core.releaseSurface()
+            // Ghostty's layer keeps calling the freed renderer from `display`; the next surface installs its own.
+            let placeholder = CALayer()
+            placeholder.backgroundColor = NSColor.clear.cgColor
+            layer = placeholder
         }
 
         /// Allows a released surface to be rebuilt; the caller then triggers the rebuild.
