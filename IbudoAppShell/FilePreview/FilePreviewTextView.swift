@@ -315,11 +315,13 @@ public struct FilePreviewTextHost: NSViewRepresentable {
 
   public func makeNSView(context: Context) -> FilePreviewTextContainerView {
     if let reuse, let container = reuse.cache.detachedContainer(for: reuse.paneID) {
+      container.isMounted = true
       container.resetSourceFocusRequests(to: sourceFocusRequestNonce)
       updateNSView(container, context: context)
       return container
     }
     let container = makeFreshContainer()
+    container.isMounted = true
     if let reuse {
       reuse.cache.retain(container, for: reuse.paneID)
     }
@@ -363,6 +365,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
   }
 
   public static func dismantleNSView(_ container: FilePreviewTextContainerView, coordinator: ()) {
+    container.isMounted = false
     if !container.isRetainedForReuse {
       container.syntax.stop()
     }
@@ -593,6 +596,7 @@ public final class FilePreviewTextContainerView: NSView {
   private var sourceFocusRequestNonce: UInt64 = 0
   private var fulfilledSourceFocusRequestNonce: UInt64 = 0
   fileprivate(set) var isRetainedForReuse = false
+  fileprivate var isMounted = false
 
   public init(gutterView: FilePreviewLineNumberGutterView, scrollView: FilePreviewTextScrollView) {
     self.gutterView = gutterView
@@ -682,10 +686,10 @@ public final class FilePreviewTextContainerCache {
 
   public init() {}
 
-  /// Returns nil while the cached view is on screen elsewhere; the caller then builds an unretained one.
-  /// An off-window superview is a torn-down host SwiftUI hasn't released yet.
+  /// Returns nil while another host still owns the cached view; the caller then builds an unretained one.
+  /// A dismantled host SwiftUI hasn't released yet can still be its superview.
   fileprivate func detachedContainer(for paneID: PaneContentID) -> FilePreviewTextContainerView? {
-    guard let container = containers[paneID], container.window == nil else { return nil }
+    guard let container = containers[paneID], !container.isMounted else { return nil }
     container.removeFromSuperview()
     return container
   }

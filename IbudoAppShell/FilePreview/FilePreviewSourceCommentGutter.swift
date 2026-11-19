@@ -145,6 +145,16 @@ public final class FilePreviewLineNumberGutterView: NSView {
     invalidateProjection()
   }
 
+  /// A retained preview can leave the window mid-gesture and miss the mouse-up.
+  public override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    guard window == nil else { return }
+    selectionStartLine = nil
+    selectionEndLine = nil
+    markerActivationLine = nil
+    hoveredLine = nil
+  }
+
   func layoutDidChange(viewportSize: NSSize) {
     invalidateProjection()
     publishActiveAnchor()

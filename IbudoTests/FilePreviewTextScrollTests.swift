@@ -71,29 +71,50 @@ final class FilePreviewTextScrollTests: XCTestCase {
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless],
       backing: .buffered, defer: false)
-    func mount() -> FilePreviewTextContainerView? {
-      autoreleasepool {
-        window.contentView = NSHostingView(
-          rootView: FilePreviewTextView(content: text, filePath: "/workspace/a.txt", reuse: reuse))
-      }
-      window.contentView?.layoutSubtreeIfNeeded()
+    func preview() -> FilePreviewTextView {
+      FilePreviewTextView(content: text, filePath: "/workspace/a.txt", reuse: reuse)
+    }
+    func find(_ view: NSView) -> FilePreviewTextContainerView? {
+      view as? FilePreviewTextContainerView ?? view.subviews.lazy.compactMap(find).first
+    }
+    // Tab switches hide and re-show the pane inside one long-lived host.
+    let host = NSHostingView(rootView: AnyView(preview()))
+    host.frame = window.contentLayoutRect
+    window.contentView = host
+    func show(_ visible: Bool) -> FilePreviewTextContainerView? {
+      host.rootView = visible ? AnyView(preview()) : AnyView(Color.clear)
+      host.layoutSubtreeIfNeeded()
       RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-      func find(_ view: NSView) -> FilePreviewTextContainerView? {
-        view as? FilePreviewTextContainerView ?? view.subviews.lazy.compactMap(find).first
-      }
-      return window.contentView.flatMap(find)
+      return find(host)
     }
 
-    let container = try XCTUnwrap(mount())
+    let container = try XCTUnwrap(show(true))
     container.scrollView.contentView.scroll(to: NSPoint(x: 0, y: 1200))
+    XCTAssertNil(show(false))
 
-    XCTAssertTrue(mount() === container)
+    XCTAssertTrue(show(true) === container)
     XCTAssertTrue(container.window === window)
     XCTAssertEqual(container.scrollView.contentView.bounds.origin.y, 1200, accuracy: 0.5)
     XCTAssertFalse(window.firstResponder is NSTextView)
 
+    _ = show(false)
     cache.discard("pane-preview")
-    XCTAssertFalse(mount() === container)
+    XCTAssertFalse(show(true) === container)
+    _ = show(false)
+
+    // A second host for the same pane must not take the view while the first still owns it,
+    // even when neither host is in a window yet.
+    func offWindowHost() -> NSHostingView<FilePreviewTextView> {
+      let host = NSHostingView(rootView: preview())
+      host.frame = window.contentLayoutRect
+      host.layoutSubtreeIfNeeded()
+      return host
+    }
+    let firstHost = offWindowHost()
+    let owned = try XCTUnwrap(find(firstHost))
+    let secondHost = offWindowHost()
+    XCTAssertTrue(find(firstHost) === owned)
+    XCTAssertFalse(find(secondHost) === owned)
   }
 
   private func content(lineCount: Int) -> FilePreviewTextContent {
