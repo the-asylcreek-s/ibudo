@@ -581,13 +581,14 @@ public final class FilePreviewLineNumberGutterView: NSView {
       return []
     }
 
-    layoutManager.ensureLayout(for: textContainer)
     let textRect = NSRect(
       x: 0,
       y: visibleRect.minY - textInset.height,
       width: textContainer.containerSize.width,
       height: visibleRect.height
     )
+    // Whole-container layout of a large file blocks every reveal; the gutter only needs the viewport.
+    layoutManager.ensureLayout(forBoundingRect: textRect, in: textContainer)
     let glyphRange = layoutManager.glyphRange(forBoundingRect: textRect, in: textContainer)
 
     var fragments: [FilePreviewLineFragment] = []
@@ -711,6 +712,7 @@ public final class FilePreviewLineNumberGutterView: NSView {
   }
 
   private func updateMarkerButtons() {
+    guard !markerButtons.isEmpty else { return }
     let geometries = Dictionary(
       uniqueKeysWithValues: markerGeometriesForTesting().map { ($0.id, $0) })
     let markerRegion = regionsForTesting().marker
