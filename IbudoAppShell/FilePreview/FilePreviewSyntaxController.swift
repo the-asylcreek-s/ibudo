@@ -9,6 +9,11 @@ final class FilePreviewSyntaxController {
   private struct Request: Equatable {
     let source: String
     let path: String
+
+    // Token offsets are UTF-16, so canonically equivalent sources still need a new highlight.
+    static func == (lhs: Request, rhs: Request) -> Bool {
+      lhs.path == rhs.path && lhs.source.hasSameUTF8(as: rhs.source)
+    }
   }
 
   private let drawing = NativeSyntaxDrawing()

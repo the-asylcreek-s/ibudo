@@ -40,6 +40,16 @@ final class FilePreviewSyntaxTests: XCTestCase {
     }
   }
 
+  func testCanonicallyEquivalentReloadAppliesItsExactText() throws {
+    let composed = "caf\u{E9}\n"
+    let decomposed = "cafe\u{301}\n"
+    XCTAssertEqual(composed, decomposed, "Swift equates canonically equivalent strings")
+    let container = FilePreviewTextHost.makeContainer(content: FilePreviewTextContent(text: composed))
+    FilePreviewTextHost.update(container, content: FilePreviewTextContent(text: decomposed))
+    let textView = try XCTUnwrap(container.scrollView.documentView as? NSTextView)
+    XCTAssertEqual((textView.string as NSString).length, (decomposed as NSString).length)
+  }
+
   func testChangedSourceClearsColorsAndRejectsLateCompletion() async throws {
     let content = FilePreviewTextContent(text: "let first = 1")
     let first = TokenGate()

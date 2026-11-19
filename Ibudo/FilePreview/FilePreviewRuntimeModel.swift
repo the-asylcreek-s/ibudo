@@ -68,8 +68,7 @@ final class FilePreviewRuntimeModel {
   func presentedTextContent(
     _ text: String, availability: FilePreviewTextAvailability
   ) -> IbudoAppShell.FilePreviewTextContent {
-    // Same-storage String comparison is O(1); a reload produces new storage.
-    if let presentedText, presentedText.text == text, presentedText.availability == availability {
+    if let presentedText, presentedText.availability == availability, presentedText.hasText(text) {
       return presentedText
     }
     let content = IbudoAppShell.FilePreviewTextContent(text: text, availability: availability)

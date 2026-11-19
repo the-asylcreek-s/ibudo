@@ -2,6 +2,21 @@ import AppKit
 import IbudoCore
 import SwiftUI
 
+extension String {
+  /// O(1) for shared storage, otherwise a byte compare; `==` would Unicode-normalize both strings.
+  func hasSameUTF8(as other: String) -> Bool {
+    let count = utf8.count
+    guard count == other.utf8.count else { return false }
+    guard count > 0 else { return true }
+    let contiguous = utf8.withContiguousStorageIfAvailable { lhs in
+      other.utf8.withContiguousStorageIfAvailable { rhs in
+        lhs.baseAddress == rhs.baseAddress || memcmp(lhs.baseAddress!, rhs.baseAddress!, count) == 0
+      }
+    }
+    return (contiguous ?? nil) ?? utf8.elementsEqual(other.utf8)
+  }
+}
+
 public struct FilePreviewTextLine: Equatable {
   public let number: Int
   public let text: String
@@ -41,6 +56,11 @@ public struct FilePreviewTextContent {
     case .truncated(let availableBytes, let totalBytes):
       "Showing \(availableBytes) of \(totalBytes) bytes"
     }
+  }
+
+  /// Byte-exact: `==` equates canonically equivalent text whose UTF-16 layout differs.
+  public func hasText(_ other: String) -> Bool {
+    text.hasSameUTF8(as: other)
   }
 
   public func lineText(number: Int) -> String? {
@@ -396,9 +416,9 @@ public struct FilePreviewTextHost: NSViewRepresentable {
 
     let fileChanged = container.filePath != filePath
     let scrollOrigin = fileChanged ? NSPoint.zero : scrollView.contentView.bounds.origin
-    // Compared against the last applied text, not the text view's bridged string: that comparison
-    // normalizes Unicode across the whole file on every pane update. Shared storage makes this O(1).
-    let textChanged = container.content?.text != content.text
+    // Compared against the last applied text, not the text view's bridged string: `!=` normalizes
+    // Unicode across the whole file on every pane update.
+    let textChanged = container.content?.hasText(content.text) != true
     container.filePath = filePath
     scrollView.content = content
     container.content = content
