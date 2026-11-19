@@ -21,6 +21,9 @@ final class FilePreviewRuntimeModel {
   private(set) var selectedText: String?
   private(set) var currentRequestID: String?
   private(set) var isClosed = false
+  /// Survives tab switches, which rebuild the pane view and its @State.
+  @ObservationIgnored var textPresentationMode = FilePreviewTextPresentationMode.source
+  @ObservationIgnored var wrapsTextLines = false
 
   // Pane bodies re-run on every shell change; re-indexing a large file's lines each time stalled them.
   @ObservationIgnored private var presentedText: IbudoAppShell.FilePreviewTextContent?

@@ -138,7 +138,8 @@ struct FilePreviewRuntimePaneBridge: View {
   let dispatch: (ActionRequest) -> ActionDispatchResult
 
   var body: some View {
-    FilePreviewPaneView(
+    let model = runtimeStore.model(for: request.paneContentID)
+    return FilePreviewPaneView(
       request: request,
       state: FilePreviewRuntimePaneStateAdapter(runtimeStore: runtimeStore)
         .state(
@@ -150,11 +151,18 @@ struct FilePreviewRuntimePaneBridge: View {
       remoteCommentTarget: request.paneContent.filePreviewContext?.location.remote.flatMap {
         runtimeStore.remoteRuntime?.commentTarget(for: $0)
       },
-      previewRequestID: runtimeStore.model(for: request.paneContentID)?.currentRequestID,
+      previewRequestID: model?.currentRequestID,
+      textPresentationMode: model?.textPresentationMode ?? .source,
+      wrapsTextLines: model?.wrapsTextLines ?? false,
       syntaxHighlight: { source, language in
         try await NativeSyntaxHighlighter.shared.highlight(source, language: language)
       },
       textContainerCache: runtimeStore.textContainers,
+      onTextPresentationChange: { [runtimeStore, paneID = request.paneContentID] mode, wraps in
+        guard let model = runtimeStore.model(for: paneID) else { return }
+        model.textPresentationMode = mode
+        model.wrapsTextLines = wraps
+      },
       dispatch: dispatch
     )
   }

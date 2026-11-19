@@ -119,6 +119,7 @@ public struct FilePreviewPaneView: View {
   private let sourceCommentActions: FilePreviewSourceCommentActions
   private let syntaxHighlight: FilePreviewSyntaxHighlighter?
   private let textContainerCache: FilePreviewTextContainerCache?
+  private let onTextPresentationChange: (FilePreviewTextPresentationMode, Bool) -> Void
   @State private var wrapsTextLines = false
   @State private var textPresentationMode = FilePreviewTextPresentationMode.source
   @State private var sourceCommentsPresentation: FilePreviewSourceCommentsPresentation?
@@ -138,6 +139,7 @@ public struct FilePreviewPaneView: View {
     wrapsTextLines: Bool = false,
     syntaxHighlight: FilePreviewSyntaxHighlighter? = nil,
     textContainerCache: FilePreviewTextContainerCache? = nil,
+    onTextPresentationChange: @escaping (FilePreviewTextPresentationMode, Bool) -> Void = { _, _ in },
     nativeSessionProvider: @escaping (PaneContentID) -> FilePreviewNativeSession = { _ in
       FilePreviewNativeSession.quickLook()
     },
@@ -149,6 +151,7 @@ public struct FilePreviewPaneView: View {
     self.sourceCommentActions = sourceCommentActions
     self.syntaxHighlight = syntaxHighlight
     self.textContainerCache = textContainerCache
+    self.onTextPresentationChange = onTextPresentationChange
     self.remoteCommentTarget = remoteCommentTarget
     self.previewRequestID = previewRequestID
     self._textPresentationMode = State(initialValue: textPresentationMode)
@@ -167,6 +170,12 @@ public struct FilePreviewPaneView: View {
     .background(Color.clear)
     .onChange(of: previewRequestID) { _, _ in
       closeSourceComments(restoreSourceFocus: false)
+    }
+    .onChange(of: textPresentationMode) { _, mode in
+      onTextPresentationChange(mode, wrapsTextLines)
+    }
+    .onChange(of: wrapsTextLines) { _, wraps in
+      onTextPresentationChange(textPresentationMode, wraps)
     }
     .onChange(of: remoteCommentTarget) { _, _ in
       closeSourceComments(restoreSourceFocus: false)
