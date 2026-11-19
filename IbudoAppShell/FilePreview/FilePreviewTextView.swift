@@ -396,12 +396,14 @@ public struct FilePreviewTextHost: NSViewRepresentable {
 
     let fileChanged = container.filePath != filePath
     let scrollOrigin = fileChanged ? NSPoint.zero : scrollView.contentView.bounds.origin
+    // Compared against the last applied text, not the text view's bridged string: that comparison
+    // normalizes Unicode across the whole file on every pane update. Shared storage makes this O(1).
+    let textChanged = container.content?.text != content.text
     container.filePath = filePath
     scrollView.content = content
     container.content = content
     let wrappingChanged = container.wrapsLines != wrapsLines
     container.wrapsLines = wrapsLines
-    let textChanged = textView.string != content.text
 
     if textChanged {
       textView.string = content.text
