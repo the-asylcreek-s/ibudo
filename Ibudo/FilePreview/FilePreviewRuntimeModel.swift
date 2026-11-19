@@ -31,6 +31,11 @@ final class FilePreviewRuntimeModel {
     state.requestIdentity
   }
 
+  var hasLoadedContent: Bool {
+    if case .ready = state { return true }
+    return false
+  }
+
   init(
     workspaceID: WorkspaceID,
     tabID: WorkspaceTabID,

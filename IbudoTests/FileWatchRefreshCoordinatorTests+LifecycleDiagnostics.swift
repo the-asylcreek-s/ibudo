@@ -204,6 +204,7 @@ extension FileWatchRefreshCoordinatorTests {
     let harness = FileWatchCoordinatorHarness()
     let panel = try fileTreePanel(rootPath: "/workspace")
     await harness.watchFilesPanel(panel)
+    harness.treeRefreshResult.value = false
     let startedScopes = await harness.watcher.startedScopes()
     let firstScope = try XCTUnwrap(startedScopes.last)
 
@@ -229,6 +230,7 @@ extension FileWatchRefreshCoordinatorTests {
 
     await restartFilesWatch(panel, harness)
     restartedScope = try await lastStartedScope(harness)
+    harness.treeRefreshResult.value = true
     await harness.events.removeAll()
     try await harness.watcher.emit(.changed, changedPaths: ["/workspace/a"], scope: restartedScope)
     await harness.events.waitForCount(1)
@@ -243,6 +245,41 @@ extension FileWatchRefreshCoordinatorTests {
         "file_tree.watcher.failed",
         "file_tree.watcher.failed",
       ])
+  }
+
+  func testWatcherFailureLogsAgainAfterARestartThatLoadsTheTarget() async throws {
+    let harness = FileWatchCoordinatorHarness()
+    let panel = try fileTreePanel(rootPath: "/workspace")
+    await harness.watchFilesPanel(panel)
+    await harness.watcher.emitFailure(scope: try await lastStartedScope(harness))
+    await harness.yieldCoordinatorWork()
+
+    // The root came back: the revisit's refresh loads it, so the next failure is new.
+    await restartFilesWatch(panel, harness)
+    await harness.watcher.emitFailure(scope: try await lastStartedScope(harness))
+    await harness.yieldCoordinatorWork()
+
+    var activities = await harness.activityEvents.values()
+    XCTAssertEqual(activities.map(\.eventType), ["file_tree.watcher.failed", "file_tree.watcher.failed"])
+
+    let missing = try previewCandidate(path: "/workspace/a.md", paneID: "pane-preview")
+    let loaded = try previewCandidate(
+      path: "/workspace/a.md", paneID: "pane-preview", hasLoadedContent: true)
+    for candidate in [missing, missing, loaded] {
+      await harness.coordinator.reconcile(
+        context: actionContext(keyboardOwnerPane: pane("pane-preview", kind: .filePreview)),
+        fileTreePanelState: nil,
+        previewCandidate: { $0 == "pane-preview" ? candidate : nil }
+      )
+      await harness.watcher.emitFailure(
+        scope: try await lastStartedScope(harness), reason: .startFailed,
+        diagnosticCode: "file_watch.preview_start_failed", message: "Preview watcher failed.")
+      await harness.yieldCoordinatorWork()
+    }
+
+    activities = await harness.activityEvents.values()
+    XCTAssertEqual(
+      activities.map(\.eventType).filter { $0 == "file_preview.watcher.failed" }.count, 2)
   }
 
   private func restartFilesWatch(

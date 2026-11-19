@@ -13,6 +13,8 @@ final class FileWatchRefreshCoordinator {
     var context: FilePreviewPaneContext
     var recoveryRootPath: String
     var isClosed: Bool
+    /// The file loaded, so a later failure on this scope is a new one worth logging.
+    var hasLoadedContent = false
   }
 
   typealias StartWatching = @Sendable (LocalFileWatchScope) async -> any LocalFileWatchSubscription
@@ -260,7 +262,9 @@ final class FileWatchRefreshCoordinator {
     }
 
     stopTreeWatch()
-    _ = await treeRefresh(rootContext.workspaceTabID, rootContext.rootPath)
+    if await treeRefresh(rootContext.workspaceTabID, rootContext.rootPath) {
+      clearFailureActivityKeys(for: scope)
+    }
     treeWatch = await start(scope)
   }
 
@@ -292,6 +296,9 @@ final class FileWatchRefreshCoordinator {
       revalidatedTarget.scope == watchTarget.scope
     else {
       return
+    }
+    if revalidatedTarget.candidate.hasLoadedContent {
+      clearFailureActivityKeys(for: revalidatedTarget.scope)
     }
     previewWatch = await start(revalidatedTarget.scope)
   }
@@ -371,7 +378,7 @@ final class FileWatchRefreshCoordinator {
 
   private func start(_ scope: LocalFileWatchScope) async -> ActiveWatch {
     // Failure keys survive restarts: every tab visit restarts the watch, and a missing file would
-    // otherwise log the same failure on each visit. A successful refresh clears them.
+    // otherwise log the same failure on each visit. A refresh that loads the target clears them.
     let subscription = await startWatching(scope)
     await recordTrace("file.watch.subscription_started", scope: scope)
     await watchStarted(scope)
