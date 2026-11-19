@@ -300,9 +300,7 @@ public struct FilePreviewPaneView: View {
   private func readyContent(_ content: FilePreviewPaneContent) -> some View {
     switch content {
     case .text(let content):
-      if request.paneContent.filePreviewContext?.location.remote == nil,
-        textPresentationMode == .renderedMarkdown, textPresentation.allows(.renderedMarkdown)
-      {
+      if showsRenderedMarkdown {
         FilePreviewMarkdownRenderedView(
           markdown: content.text,
           sourceLocation: textPresentation.sourceLocation,
@@ -468,8 +466,14 @@ public struct FilePreviewPaneView: View {
     }
   }
 
+  /// The saved mode can outlive what the file allows, e.g. a Markdown file truncated after growing.
+  private var showsRenderedMarkdown: Bool {
+    request.paneContent.filePreviewContext?.location.remote == nil
+      && textPresentationMode == .renderedMarkdown && textPresentation.allows(.renderedMarkdown)
+  }
+
   private var eligibleSourceLocation: FilePreviewLocation? {
-    guard textPresentationMode == .source,
+    guard !showsRenderedMarkdown,
       case .ready(.text) = state,
       request.kind == .filePreview,
       let location = request.paneContent.filePreviewContext?.location,
