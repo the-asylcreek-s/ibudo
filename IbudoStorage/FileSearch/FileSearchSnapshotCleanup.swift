@@ -9,7 +9,7 @@ public struct FileSearchSnapshotCleanup: Sendable {
 
   public init(database: AppDatabase, startedBefore: Date) {
     self.database = database
-    self.cutoff = FileSearchIndexRowCodec.timestampFormatter().string(from: startedBefore)
+    self.cutoff = ISO8601Timestamp.string(from: startedBefore)
   }
 
   public func run(databaseURL: URL, databaseGeneration: String) async {

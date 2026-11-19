@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import IbudoCore
 
 public struct SessionStore: Sendable {
   private let database: AppDatabase
@@ -301,24 +302,10 @@ public struct SessionStore: Sendable {
   }
 
   private static func timestamp(_ date: Date) -> String {
-    timestampFormatter().string(from: date)
+    ISO8601Timestamp.string(from: date)
   }
 
   private static func date(from rawTimestamp: String) -> Date {
-    timestampFormatter().date(from: rawTimestamp)
-      ?? timestampFormatterWithoutFractionalSeconds().date(from: rawTimestamp)
-      ?? Date(timeIntervalSince1970: 0)
-  }
-
-  private static func timestampFormatter() -> ISO8601DateFormatter {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return formatter
-  }
-
-  private static func timestampFormatterWithoutFractionalSeconds() -> ISO8601DateFormatter {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime]
-    return formatter
+    ISO8601Timestamp.date(from: rawTimestamp) ?? Date(timeIntervalSince1970: 0)
   }
 }

@@ -54,7 +54,7 @@ public struct FileSearchIndexStore: Sendable {
   ) throws {
     try Self.validateRootIdentity(root, generation: generation, contentRevision: contentRevision)
     let storedStatus = FileSearchIndexRowCodec.StoredStatus(status)
-    let timestamp = FileSearchIndexRowCodec.timestampFormatter().string(from: Date())
+    let timestamp = ISO8601Timestamp.string(from: Date())
     try database.queue.write { db in
       guard try Self.hasRootIdentityColumns(db: db) else {
         return
@@ -139,7 +139,7 @@ public struct FileSearchIndexStore: Sendable {
       contentRevision: root.contentRevision
     )
     try records.forEach { try Self.validateRecord($0, root: root, generation: generation) }
-    let timestamp = FileSearchIndexRowCodec.timestampFormatter().string(from: Date())
+    let timestamp = ISO8601Timestamp.string(from: Date())
     try database.queue.write { db in
       guard try Self.hasRootIdentityColumns(db: db) else {
         return
@@ -285,7 +285,7 @@ public struct FileSearchIndexStore: Sendable {
   }
 
   public func markStale(root: FileSearchRootIdentity, reason: String) throws {
-    let timestamp = FileSearchIndexRowCodec.timestampFormatter().string(from: Date())
+    let timestamp = ISO8601Timestamp.string(from: Date())
     try database.queue.write { db in
       guard try Self.hasRootIdentityColumns(db: db) else {
         return
@@ -684,7 +684,8 @@ extension FileSearchIndexStore {
     timestamp: String,
     db: Database
   ) throws {
-    try db.execute(
+    // Cached: a rebuild inserts every file of the root inside one write transaction.
+    try db.cachedStatement(
       sql: """
         INSERT INTO search_records (
           id, root_path, workspace_id, workspace_tab_id, source_pane_content_id,
@@ -693,7 +694,8 @@ extension FileSearchIndexStore {
           is_static_noise, normalized_name, normalized_relative_path, updated_at
         )
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
+        """
+    ).execute(
       arguments: [
         record.id.rawValue,
         root.rootPath,
@@ -708,7 +710,7 @@ extension FileSearchIndexStore {
         record.basename,
         record.kind.rawValue,
         record.byteSize,
-        record.modificationDate.map(FileSearchIndexRowCodec.timestampFormatter().string(from:)),
+        record.modificationDate.map(ISO8601Timestamp.string(from:)),
         record.isHidden ? 1 : 0,
         record.isStaticNoise ? 1 : 0,
         record.normalizedName,
