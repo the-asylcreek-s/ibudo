@@ -39,26 +39,29 @@ struct GitPanelNativeChangesList: View {
 
   private var displaysFileTree: Bool { showsFileTree && fitsFileTree }
 
-  /// The tree's filter also narrows the diff list, but only while the tree (and its field) is visible.
-  private var filteredRows: [GitPanelChangeRow] {
-    guard displaysFileTree, !fileFilter.isEmpty else { return rows }
-    return rows.filter { $0.path.localizedCaseInsensitiveContains(fileFilter) }
-  }
+  private var displayedRows: [GitPanelChangeRow] { displayedRows(in: rows) }
 
-  private var displayedRows: [GitPanelChangeRow] {
-    guard rows.count > GitSidebarDiffState.multiFileLimit else { return filteredRows }
+  private func displayedRows(in rows: [GitPanelChangeRow]) -> [GitPanelChangeRow] {
+    guard rows.count > GitSidebarDiffState.multiFileLimit else {
+      // The tree's filter also narrows the diff list, but only while the tree (and its field) is visible.
+      guard displaysFileTree, !fileFilter.isEmpty else { return rows }
+      return rows.filter { $0.path.localizedCaseInsensitiveContains(fileFilter) }
+    }
     return rows.first(where: { $0.path == model.selectedPath }).map { [$0] }
       ?? Array(rows.prefix(1))
   }
 
   var body: some View {
+    // `rows` filters and sorts every change; derive it once per body pass, not per use.
+    let rows = self.rows
+    let displayedRows = self.displayedRows(in: rows)
     VStack(spacing: 0) {
-      if model.showsCommitControls { toolbar }
-      if rows.count > GitSidebarDiffState.multiFileLimit { largeDiffToolbar }
+      if model.showsCommitControls { toolbar(rows: rows, displayedRows: displayedRows) }
+      if rows.count > GitSidebarDiffState.multiFileLimit { largeDiffToolbar(rows: rows) }
       HSplitView {
         // Measure text at the allocated pane width, not HSplitView's speculative minimum width.
         GeometryReader { geometry in
-          diffList(width: geometry.size.width)
+          diffList(width: geometry.size.width, rows: rows, displayedRows: displayedRows)
         }.frame(minWidth: 120, maxWidth: .infinity)
         if displaysFileTree {
           GitSidebarFileNavigator(rows: rows,
@@ -147,7 +150,7 @@ struct GitPanelNativeChangesList: View {
     return context.snapshot?.workingTree.hasConflicts == false || preview.allConflictsResolved(in: context)
   }
 
-  private var toolbar: some View {
+  private func toolbar(rows: [GitPanelChangeRow], displayedRows: [GitPanelChangeRow]) -> some View {
     GitSidebarDiffToolbar(mode: $mode,
       unstagedCount: count(for: .unstaged), stagedCount: count(for: .staged),
       showsFileTree: displaysFileTree, canShowFileTree: fitsFileTree, hasExpandedFiles: !preview.expanded.isEmpty,
@@ -176,12 +179,14 @@ struct GitPanelNativeChangesList: View {
       })
   }
 
-  private var largeDiffToolbar: some View {
+  private func largeDiffToolbar(rows: [GitPanelChangeRow]) -> some View {
     GitSidebarLargeDiffToolbar(files: rows, selectedPath: model.selectedPath,
       isEnabled: model.hasRepositorySnapshot && !model.isRetargeting, select: selectFile)
   }
 
-  private func diffList(width: CGFloat) -> some View {
+  private func diffList(
+    width: CGFloat, rows: [GitPanelChangeRow], displayedRows: [GitPanelChangeRow]
+  ) -> some View {
     ScrollViewReader { proxy in
       ScrollView {
         VStack(spacing: 0) {
