@@ -200,7 +200,7 @@ extension FileWatchRefreshCoordinatorTests {
     XCTAssertTrue(traceNames.contains("file.watch.refresh_stale_discarded"))
   }
 
-  func testWatcherFailureActivityDedupesUntilSubscriptionRestart() async throws {
+  func testWatcherFailureActivityDedupesAcrossRestartsUntilTheWatchRecovers() async throws {
     let harness = FileWatchCoordinatorHarness()
     let panel = try fileTreePanel(rootPath: "/workspace")
     await harness.watchFilesPanel(panel)
@@ -218,13 +218,21 @@ extension FileWatchRefreshCoordinatorTests {
     XCTAssertEqual(activities.first?.context.scopeID, PanelModeID.files.rawValue)
     XCTAssertEqual(activities.first?.diagnosticCode, "file_watch.test_failure")
 
-    await harness.coordinator.reconcile(
-      context: actionContext(activePanelMode: .files),
-      fileTreePanelState: panel,
-      previewCandidate: { _ in nil }
-    )
-    let restartedScopes = await harness.watcher.startedScopes()
-    let restartedScope = try XCTUnwrap(restartedScopes.last)
+    await restartFilesWatch(panel, harness)
+    var restartedScope = try await lastStartedScope(harness)
+    await harness.watcher.emitFailure(scope: restartedScope)
+    await harness.yieldCoordinatorWork()
+
+    // A restart alone (every tab visit) must not log the same failure again.
+    activities = await harness.activityEvents.values()
+    XCTAssertEqual(activities.map(\.eventType), ["file_tree.watcher.failed"])
+
+    await restartFilesWatch(panel, harness)
+    restartedScope = try await lastStartedScope(harness)
+    await harness.events.removeAll()
+    try await harness.watcher.emit(.changed, changedPaths: ["/workspace/a"], scope: restartedScope)
+    await harness.events.waitForCount(1)
+    await harness.yieldCoordinatorWork()
     await harness.watcher.emitFailure(scope: restartedScope)
     await harness.yieldCoordinatorWork()
 
@@ -237,7 +245,22 @@ extension FileWatchRefreshCoordinatorTests {
       ])
   }
 
-  func testPreviewWatcherFailureActivityIsPaneScopedRedactedAndDedupedUntilRestart()
+  private func restartFilesWatch(
+    _ panel: FileTreePanelState, _ harness: FileWatchCoordinatorHarness
+  ) async {
+    await harness.coordinator.reconcile(
+      context: actionContext(activePanelMode: .files),
+      fileTreePanelState: panel,
+      previewCandidate: { _ in nil }
+    )
+  }
+
+  private func lastStartedScope(_ harness: FileWatchCoordinatorHarness) async throws -> LocalFileWatchScope {
+    let scopes = await harness.watcher.startedScopes()
+    return try XCTUnwrap(scopes.last)
+  }
+
+  func testPreviewWatcherFailureActivityIsPaneScopedRedactedAndDedupedPerDiagnosticCode()
     async throws
   {
     let harness = FileWatchCoordinatorHarness()

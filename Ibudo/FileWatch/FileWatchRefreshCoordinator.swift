@@ -370,7 +370,8 @@ final class FileWatchRefreshCoordinator {
   }
 
   private func start(_ scope: LocalFileWatchScope) async -> ActiveWatch {
-    clearFailureActivityKeys(for: scope)
+    // Failure keys survive restarts: every tab visit restarts the watch, and a missing file would
+    // otherwise log the same failure on each visit. A successful refresh clears them.
     let subscription = await startWatching(scope)
     await recordTrace("file.watch.subscription_started", scope: scope)
     await watchStarted(scope)
