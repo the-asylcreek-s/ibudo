@@ -1,4 +1,5 @@
 import Foundation
+import IbudoAppShell
 import IbudoCore
 import IbudoDiagnostics
 import Observation
@@ -21,6 +22,8 @@ final class FilePreviewRuntimeModel {
   private(set) var currentRequestID: String?
   private(set) var isClosed = false
 
+  // Pane bodies re-run on every shell change; re-indexing a large file's lines each time stalled them.
+  @ObservationIgnored private var presentedText: IbudoAppShell.FilePreviewTextContent?
   @ObservationIgnored let loader: FilePreviewRuntimeLoader
   @ObservationIgnored private let traceRecorder: RuntimeTraceRecorder?
 
@@ -60,6 +63,18 @@ final class FilePreviewRuntimeModel {
     }
     state = .loading(identity)
     return FilePreviewRuntimeLoadRequest(requestID: requestID, identity: identity)
+  }
+
+  func presentedTextContent(
+    _ text: String, availability: FilePreviewTextAvailability
+  ) -> IbudoAppShell.FilePreviewTextContent {
+    // Same-storage String comparison is O(1); a reload produces new storage.
+    if let presentedText, presentedText.text == text, presentedText.availability == availability {
+      return presentedText
+    }
+    let content = IbudoAppShell.FilePreviewTextContent(text: text, availability: availability)
+    presentedText = content
+    return content
   }
 
   @discardableResult
