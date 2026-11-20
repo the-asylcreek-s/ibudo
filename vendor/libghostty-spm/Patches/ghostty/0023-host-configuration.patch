@@ -1,34 +1,37 @@
 diff --git a/include/ghostty.h b/include/ghostty.h
-index 40ff55c9b..f9ee33b36 100644
+index cc27035..c578550 100644
 --- a/include/ghostty.h
 +++ b/include/ghostty.h
-@@ -1053,6 +1053,8 @@ ghostty_input_trigger_s ghostty_config_trigger(ghostty_config_t,
- uint32_t ghostty_config_diagnostics_count(ghostty_config_t);
- ghostty_diagnostic_s ghostty_config_get_diagnostic(ghostty_config_t, uint32_t);
- ghostty_string_s ghostty_config_open_path(void);
+@@ -1213,6 +1213,8 @@ GHOSTTY_API bool ghostty_config_key_is_binding(ghostty_config_t, ghostty_input_k
+ GHOSTTY_API uint32_t ghostty_config_diagnostics_count(ghostty_config_t);
+ GHOSTTY_API ghostty_diagnostic_s ghostty_config_get_diagnostic(ghostty_config_t, uint32_t);
+ GHOSTTY_API ghostty_string_s ghostty_config_open_path(void);
 +// Owned JSON from finalized config. Release with ghostty_string_free.
-+ghostty_string_s ghostty_config_host_configuration(ghostty_config_t);
++GHOSTTY_API ghostty_string_s ghostty_config_host_configuration(ghostty_config_t);
  
- ghostty_app_t ghostty_app_new(const ghostty_runtime_config_s*,
-                               ghostty_config_t);
+ GHOSTTY_API ghostty_app_t GHOSTTY_NULLABLE ghostty_app_new(const ghostty_runtime_config_s*,
+                                              ghostty_config_t);
 diff --git a/src/config/CApi.zig b/src/config/CApi.zig
-index ca15ce4e8..5eb839ca4 100644
+index f69f48e..db8659d 100644
 --- a/src/config/CApi.zig
 +++ b/src/config/CApi.zig
-@@ -242,3 +242,10 @@ test "ghostty_config_get: struct cval conversion" {
-     try testing.expectEqual(@as(u8, 34), out.g);
-     try testing.expectEqual(@as(u8, 56), out.b);
+@@ -141,6 +141,13 @@ export fn ghostty_config_open_path() String {
+     return .fromSlice(path);
  }
-+
+ 
 +/// Returns owned JSON from the finalized config; release with ghostty_string_free.
-+export fn ghostty_config_host_configuration(self: *const Config) c.String {
++export fn ghostty_config_host_configuration(self: *const Config) String {
 +    const HostConfiguration = @import("HostConfiguration.zig");
-+    const json = std.json.Stringify.valueAlloc(state.alloc, HostConfiguration{ .config = self }, .{}) catch return .empty;
-+    return c.String.fromSlice(json);
++    const json = std.json.Stringify.valueAlloc(global.alloc(), HostConfiguration{ .config = self }, .{}) catch return .empty;
++    return .fromSlice(json);
 +}
++
+ /// Sync with ghostty_diagnostic_s
+ const Diagnostic = extern struct {
+     message: [*:0]const u8 = "",
 diff --git a/src/config/HostConfiguration.zig b/src/config/HostConfiguration.zig
 new file mode 100644
-index 00000000..deb2bfad
+index 0000000..f3a7c67
 --- /dev/null
 +++ b/src/config/HostConfiguration.zig
 @@ -0,0 +1,51 @@
@@ -69,7 +72,7 @@ index 00000000..deb2bfad
 +    try stream.objectField("cursorText");
 +    try writeColor(stream, self.config.@"cursor-text");
 +    try stream.objectField("scrollbackLimit");
-+    try stream.write(self.config.@"scrollback-limit");
++    try stream.write(self.config.@"scrollback-limit-bytes".value);
 +    try stream.endObject();
 +}
 +

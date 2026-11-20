@@ -61,7 +61,7 @@ terminal-server-verify-fresh:
 terminal-server-verify-startup helper=".build/terminal-server/IbudoTerminalServer.app/Contents/MacOS/terminal-server": terminal-server-build
     python3 TerminalServer/verify-startup.py "{{helper}}"
 
-# Ghostty 1.3.1 with vendor patches 0009 and 0010, built into vendor/libghostty-spm/BinaryTarget.
+# Ghostty 5ebe501a with vendor patches 0023 and 0024, built into vendor/libghostty-spm/BinaryTarget.
 ghosttykit-build:
     ./scripts/build-ghosttykit.sh
 
