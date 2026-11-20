@@ -112,4 +112,21 @@ final class NativeSyntaxHighlighterSwiftPMTests: XCTestCase {
       XCTFail("Cancelled requests must not publish syntax tokens")
     } catch is CancellationError {} catch { XCTFail("Unexpected error: \(error)") }
   }
+
+  func testIdleEngineIsReleasedAndRebuiltOnDemand() async throws {
+    let highlighter = NativeSyntaxHighlighter(idleLifetime: .milliseconds(200))
+    let source = "let name = \"café\""
+    _ = try await highlighter.highlight("let warmup = 1", language: "swift")
+    let warm = try await highlighter.highlight(source, language: "swift")
+    XCTAssertFalse(warm.isEmpty)
+    XCTAssertTrue(highlighter.isEngineLoaded)
+
+    try await Task.sleep(for: .milliseconds(600))
+    XCTAssertFalse(highlighter.isEngineLoaded)
+
+    // The release also drops cached results, so the same source rebuilds the engine.
+    let rebuilt = try await highlighter.highlight(source, language: "swift")
+    XCTAssertTrue(highlighter.isEngineLoaded)
+    XCTAssertTrue(rebuilt.isEmpty || rebuilt == warm)
+  }
 }

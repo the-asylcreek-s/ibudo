@@ -410,7 +410,9 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     }
 
     if request.kind == .filePreview {
-      return paneContentRenderer.renderFilePreview(request)
+      return AnyView(
+        paneContentRenderer.renderFilePreview(request)
+          .environment(\.paneContentIsVisible, request.isVisible))
     }
 
     if request.kind == .browser {

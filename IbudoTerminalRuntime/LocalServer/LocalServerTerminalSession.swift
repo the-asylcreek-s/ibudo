@@ -78,24 +78,28 @@ final class LocalServerTerminalSession {
     probeStatus()
   }
 
-  /// A pane restored without being shown never attaches, but closing it must still confirm a running job.
+  /// A pane that is not attached must still confirm a running job when closed. A failed probe keeps
+  /// the current, conservative state.
   private func probeStatus() {
     // An unreachable server has no shell to protect, so never spawn one here.
     guard let probe = try? LocalServerConnection(path: socketPath) else { return }
     let terminalID = terminalID
+    let expectedGeneration = generation
     probe.start(
       receive: { [weak self] line in
         probe.stop()
         guard let reply = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-          let status = (reply["terminals"] as? [[String: Any]])?
-            .first(where: { $0["terminalID"] as? String == terminalID }),
-          (status["pid"] as? Int ?? 0) > 0, status["exited"] as? Bool != true
+          reply["type"] as? String == "list"
         else { return }
-        let busy = status["busy"] as? Bool ?? true
+        // The server omits an empty `terminals` list.
+        let terminals = reply["terminals"] as? [[String: Any]] ?? []
+        let status = terminals.first(where: { $0["terminalID"] as? String == terminalID })
+        let running = status.map { ($0["pid"] as? Int ?? 0) > 0 && $0["exited"] as? Bool != true } ?? false
+        let busy = running && (status?["busy"] as? Bool ?? true)
         Task { @MainActor [weak self] in
-          // Events from an attach that won the race are authoritative.
-          guard let self, !hasStarted, !terminating, !lost else { return }
-          hasStarted = true
+          // A connect or disconnect since the probe began makes its reply stale; attach events are authoritative.
+          guard let self, generation == expectedGeneration, !terminating, !lost else { return }
+          if running { hasStarted = true }
           self.busy = busy
         }
       }, ended: {})
@@ -139,6 +143,8 @@ final class LocalServerTerminalSession {
     surfaceAttached = false
     requestedGrid = nil
     disconnect()
+    // Like a pane restored without being shown, a detached pane asks the server whether a job is running.
+    probeStatus()
   }
 
   func retire() {

@@ -241,7 +241,7 @@ public struct ActivityEventStore: Sendable {
   private func appendArguments(for draft: ActivityEventDraft) -> StatementArguments {
     [
       draft.id,
-      Self.timestampFormatter().string(from: draft.occurredAt),
+      ISO8601Timestamp.string(from: draft.occurredAt),
       draft.category.rawValue,
       draft.eventType,
       draft.severity.rawValue,
@@ -373,7 +373,7 @@ public struct ActivityEventStore: Sendable {
 
     try db.execute(
       sql: "DELETE FROM activity_events WHERE occurred_at < ?",
-      arguments: [timestampFormatter().string(from: ageLimit)]
+      arguments: [ISO8601Timestamp.string(from: ageLimit)]
     )
     let prunedByAge = try Int.fetchOne(db, sql: "SELECT changes()") ?? 0
 
@@ -487,8 +487,7 @@ public struct ActivityEventStore: Sendable {
   }
 
   private static func parseTimestamp(_ value: String) throws -> Date {
-    if let occurredAt = timestampFormatterWithFractional().date(from: value)
-      ?? timestampFormatterWithoutFractional().date(from: value)
+    if let occurredAt = ISO8601Timestamp.date(from: value)
     {
       return occurredAt
     }
@@ -578,21 +577,6 @@ public struct ActivityEventStore: Sendable {
     return string
   }
 
-  fileprivate static func timestampFormatter() -> ISO8601DateFormatter {
-    timestampFormatterWithFractional()
-  }
-
-  fileprivate static func timestampFormatterWithFractional() -> ISO8601DateFormatter {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return formatter
-  }
-
-  fileprivate static func timestampFormatterWithoutFractional() -> ISO8601DateFormatter {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime]
-    return formatter
-  }
 }
 
 private struct FilterQuery {
@@ -630,10 +614,10 @@ private struct FilterQuery {
       add("host_alias = ?", hostAlias)
     }
     if let since = filter.since {
-      add("occurred_at >= ?", ActivityEventStore.timestampFormatter().string(from: since))
+      add("occurred_at >= ?", ISO8601Timestamp.string(from: since))
     }
     if let until = filter.until {
-      add("occurred_at <= ?", ActivityEventStore.timestampFormatter().string(from: until))
+      add("occurred_at <= ?", ISO8601Timestamp.string(from: until))
     }
 
     whereSQL = clauses.isEmpty ? "" : " WHERE \(clauses.joined(separator: " AND "))"

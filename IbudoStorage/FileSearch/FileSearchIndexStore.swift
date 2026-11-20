@@ -1,10 +1,12 @@
 import Foundation
 import GRDB
 import IbudoCore
+import os
 
 public struct FileSearchIndexStore: Sendable {
   private let database: AppDatabase
   private let recordReadMeasurement: (@Sendable (FileSearchStoredRecordReadMeasurement) -> Void)?
+  private let writtenRecords = WrittenRecordDigests()
   private static let rootIdentityWhereSQL = """
     workspace_id = ?
       AND workspace_tab_id = ?
@@ -54,7 +56,7 @@ public struct FileSearchIndexStore: Sendable {
   ) throws {
     try Self.validateRootIdentity(root, generation: generation, contentRevision: contentRevision)
     let storedStatus = FileSearchIndexRowCodec.StoredStatus(status)
-    let timestamp = FileSearchIndexRowCodec.timestampFormatter().string(from: Date())
+    let timestamp = ISO8601Timestamp.string(from: Date())
     try database.queue.write { db in
       guard try Self.hasRootIdentityColumns(db: db) else {
         return
@@ -139,7 +141,14 @@ public struct FileSearchIndexStore: Sendable {
       contentRevision: root.contentRevision
     )
     try records.forEach { try Self.validateRecord($0, root: root, generation: generation) }
-    let timestamp = FileSearchIndexRowCodec.timestampFormatter().string(from: Date())
+    let written = WrittenRecordDigests.Key(root: root, generation: generation)
+    let digest = WrittenRecordDigests.digest(records)
+    if writtenRecords.digest(for: written) == digest,
+      try keepUnchangedRecords(root: root, generation: generation, count: records.count)
+    {
+      return
+    }
+    let timestamp = ISO8601Timestamp.string(from: Date())
     try database.queue.write { db in
       guard try Self.hasRootIdentityColumns(db: db) else {
         return
@@ -163,6 +172,39 @@ public struct FileSearchIndexStore: Sendable {
           """,
         arguments: Self.rootIdentityArguments(root) + [Self.pendingRecordReplacement]
       )
+    }
+    writtenRecords.record(digest, for: written)
+  }
+
+  /// Returning to a tab re-scans its root. Rewriting an unchanged index (50k rows for a home
+  /// directory) held the shared database queue, and the main thread's session write, for ~0.5 s.
+  /// The row count guards against rows deleted since this process wrote them.
+  private func keepUnchangedRecords(
+    root: FileSearchRootIdentity,
+    generation: FileSearchIndexGeneration,
+    count: Int
+  ) throws -> Bool {
+    try database.queue.write { db in
+      guard try Self.hasRootIdentityColumns(db: db) else {
+        return false
+      }
+      let storedCount = try Int.fetchOne(
+        db,
+        sql: "SELECT COUNT(*) FROM search_records WHERE \(Self.rootIdentityWhereSQL)",
+        arguments: Self.rootIdentityArguments(
+          root, indexGeneration: generation, contentRevision: root.contentRevision)
+      )
+      guard storedCount == count else {
+        return false
+      }
+      try db.execute(
+        sql: """
+          UPDATE file_tree_index SET stale_reason = NULL
+          WHERE \(Self.rootIdentityWhereSQL) AND stale_reason = ?
+          """,
+        arguments: Self.rootIdentityArguments(root) + [Self.pendingRecordReplacement]
+      )
+      return true
     }
   }
 
@@ -285,7 +327,7 @@ public struct FileSearchIndexStore: Sendable {
   }
 
   public func markStale(root: FileSearchRootIdentity, reason: String) throws {
-    let timestamp = FileSearchIndexRowCodec.timestampFormatter().string(from: Date())
+    let timestamp = ISO8601Timestamp.string(from: Date())
     try database.queue.write { db in
       guard try Self.hasRootIdentityColumns(db: db) else {
         return
@@ -684,7 +726,8 @@ extension FileSearchIndexStore {
     timestamp: String,
     db: Database
   ) throws {
-    try db.execute(
+    // Cached: a rebuild inserts every file of the root inside one write transaction.
+    try db.cachedStatement(
       sql: """
         INSERT INTO search_records (
           id, root_path, workspace_id, workspace_tab_id, source_pane_content_id,
@@ -693,7 +736,8 @@ extension FileSearchIndexStore {
           is_static_noise, normalized_name, normalized_relative_path, updated_at
         )
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
+        """
+    ).execute(
       arguments: [
         record.id.rawValue,
         root.rootPath,
@@ -708,7 +752,7 @@ extension FileSearchIndexStore {
         record.basename,
         record.kind.rawValue,
         record.byteSize,
-        record.modificationDate.map(FileSearchIndexRowCodec.timestampFormatter().string(from:)),
+        record.modificationDate.map(ISO8601Timestamp.string(from:)),
         record.isHidden ? 1 : 0,
         record.isStaticNoise ? 1 : 0,
         record.normalizedName,
@@ -718,4 +762,28 @@ extension FileSearchIndexStore {
     )
   }
 
+}
+
+/// Digests of the record sets this process last wrote, per root identity.
+private final class WrittenRecordDigests: Sendable {
+  struct Key: Hashable {
+    var root: FileSearchRootIdentity
+    var generation: FileSearchIndexGeneration
+  }
+
+  private let digests = OSAllocatedUnfairLock<[Key: Int]>(initialState: [:])
+
+  static func digest(_ records: [FileSearchRecord]) -> Int {
+    var hasher = Hasher()
+    hasher.combine(records)
+    return hasher.finalize()
+  }
+
+  func digest(for key: Key) -> Int? {
+    digests.withLock { $0[key] }
+  }
+
+  func record(_ digest: Int, for key: Key) {
+    digests.withLock { $0[key] = digest }
+  }
 }

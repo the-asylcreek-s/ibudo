@@ -36,6 +36,8 @@ final class TerminalSurfaceCoordinator {
 
     var surface: TerminalSurface?
     let bridge = TerminalCallbackBridge()
+    /// A host-released surface stays down through layout, resize, and config changes until restored.
+    private(set) var isSurfaceReleased = false
 
     // MARK: - Platform Hooks
 
@@ -96,6 +98,10 @@ final class TerminalSurfaceCoordinator {
 
     func rebuildIfReady(removingBridgeFrom previousController: TerminalController? = nil) {
         tearDownSurface(removingBridgeFrom: previousController ?? controller)
+        guard !isSurfaceReleased else {
+            TerminalDebugLog.log(.lifecycle, "surface rebuild skipped: released by host")
+            return
+        }
         guard let controller else {
             TerminalDebugLog.log(.lifecycle, "surface rebuild skipped: missing controller")
             return
@@ -298,6 +304,16 @@ final class TerminalSurfaceCoordinator {
     func freeSurface() {
         TerminalDebugLog.log(.lifecycle, "free surface")
         tearDownSurface(removingBridgeFrom: controller)
+    }
+
+    func releaseSurface() {
+        isSurfaceReleased = true
+        freeSurface()
+    }
+
+    /// Allows the next rebuild; the host decides when it happens.
+    func restoreSurface() {
+        isSurfaceReleased = false
     }
 
     deinit {

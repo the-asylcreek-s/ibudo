@@ -61,8 +61,9 @@ final class RuntimeLaunchBootstrapGitRemoteSyncDispatchTests: XCTestCase {
     XCTAssertEqual(events.first?.draft.category, .git)
     XCTAssertEqual(events.first?.draft.status, .blocked)
     XCTAssertEqual(events.first?.draft.diagnosticCode, "git_remote_stale")
-    XCTAssertNil(events.first?.draft.context.cwd)
-    XCTAssertNil(events.first?.draft.context.repoPath)
+    XCTAssertEqual(events.first?.draft.context.repoPath, capturedContext.repo?.root)
+    XCTAssertNotEqual(events.first?.draft.context.repoPath, secondRoot)
+    XCTAssertNotEqual(events.first?.draft.context.cwd, secondRoot)
   }
 
   func testDispatchPreservesFreshAuthorityPolicyRefusals() async throws {
@@ -156,8 +157,7 @@ final class RuntimeLaunchBootstrapGitRemoteSyncDispatchTests: XCTestCase {
     XCTAssertEqual(events.first?.draft.category, .git)
     XCTAssertEqual(events.first?.draft.status, .blocked)
     XCTAssertEqual(events.first?.draft.diagnosticCode, "git_remote_operation_active")
-    XCTAssertNil(events.first?.draft.context.cwd)
-    XCTAssertNil(events.first?.draft.context.repoPath)
+    XCTAssertEqual(events.first?.draft.context.repoPath, setup.actionContext.repo?.root)
     let fetchTrace = traceLines.lines.filter { $0.contains("\"action\":\"fetch\"") }
     let requested = try XCTUnwrap(
       fetchTrace.firstIndex { $0.contains("git.remote.requested") })

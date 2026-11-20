@@ -118,6 +118,8 @@ public struct FilePreviewPaneView: View {
   private let remoteCommentTarget: TerminalContextTarget?
   private let sourceCommentActions: FilePreviewSourceCommentActions
   private let syntaxHighlight: FilePreviewSyntaxHighlighter?
+  private let textContainerCache: FilePreviewTextContainerCache?
+  private let onTextPresentationChange: (FilePreviewTextPresentationMode, Bool) -> Void
   @State private var wrapsTextLines = false
   @State private var textPresentationMode = FilePreviewTextPresentationMode.source
   @State private var sourceCommentsPresentation: FilePreviewSourceCommentsPresentation?
@@ -136,6 +138,8 @@ public struct FilePreviewPaneView: View {
     textPresentationMode: FilePreviewTextPresentationMode = .source,
     wrapsTextLines: Bool = false,
     syntaxHighlight: FilePreviewSyntaxHighlighter? = nil,
+    textContainerCache: FilePreviewTextContainerCache? = nil,
+    onTextPresentationChange: @escaping (FilePreviewTextPresentationMode, Bool) -> Void = { _, _ in },
     nativeSessionProvider: @escaping (PaneContentID) -> FilePreviewNativeSession = { _ in
       FilePreviewNativeSession.quickLook()
     },
@@ -146,6 +150,8 @@ public struct FilePreviewPaneView: View {
     self.composerProjection = composerProjection
     self.sourceCommentActions = sourceCommentActions
     self.syntaxHighlight = syntaxHighlight
+    self.textContainerCache = textContainerCache
+    self.onTextPresentationChange = onTextPresentationChange
     self.remoteCommentTarget = remoteCommentTarget
     self.previewRequestID = previewRequestID
     self._textPresentationMode = State(initialValue: textPresentationMode)
@@ -164,6 +170,12 @@ public struct FilePreviewPaneView: View {
     .background(Color.clear)
     .onChange(of: previewRequestID) { _, _ in
       closeSourceComments(restoreSourceFocus: false)
+    }
+    .onChange(of: textPresentationMode) { _, mode in
+      onTextPresentationChange(mode, wrapsTextLines)
+    }
+    .onChange(of: wrapsTextLines) { _, wraps in
+      onTextPresentationChange(textPresentationMode, wraps)
     }
     .onChange(of: remoteCommentTarget) { _, _ in
       closeSourceComments(restoreSourceFocus: false)
@@ -288,9 +300,7 @@ public struct FilePreviewPaneView: View {
   private func readyContent(_ content: FilePreviewPaneContent) -> some View {
     switch content {
     case .text(let content):
-      if request.paneContent.filePreviewContext?.location.remote == nil,
-        textPresentationMode == .renderedMarkdown, textPresentation.allows(.renderedMarkdown)
-      {
+      if showsRenderedMarkdown {
         FilePreviewMarkdownRenderedView(
           markdown: content.text,
           sourceLocation: textPresentation.sourceLocation,
@@ -364,6 +374,9 @@ public struct FilePreviewPaneView: View {
       onSourceCommentViewportInvalidation: { anchorY in
         guard sourceCommentsPresentation != nil, let anchorY else { return }
         sourceCommentsAnchorY = anchorY
+      },
+      reuse: textContainerCache.map {
+        FilePreviewTextContainerReuse(cache: $0, paneID: request.paneContentID)
       }
     )
   }
@@ -453,8 +466,14 @@ public struct FilePreviewPaneView: View {
     }
   }
 
+  /// The saved mode can outlive what the file allows, e.g. a Markdown file truncated after growing.
+  private var showsRenderedMarkdown: Bool {
+    request.paneContent.filePreviewContext?.location.remote == nil
+      && textPresentationMode == .renderedMarkdown && textPresentation.allows(.renderedMarkdown)
+  }
+
   private var eligibleSourceLocation: FilePreviewLocation? {
-    guard textPresentationMode == .source,
+    guard !showsRenderedMarkdown,
       case .ready(.text) = state,
       request.kind == .filePreview,
       let location = request.paneContent.filePreviewContext?.location,

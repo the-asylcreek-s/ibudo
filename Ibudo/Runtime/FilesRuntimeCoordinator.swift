@@ -397,7 +397,8 @@ final class FilesRuntimeCoordinator {
       paneID: paneID,
       context: model.context,
       recoveryRootPath: recoveryRootPath,
-      isClosed: model.isClosed
+      isClosed: model.isClosed,
+      hasLoadedContent: model.hasLoadedContent
     )
   }
 

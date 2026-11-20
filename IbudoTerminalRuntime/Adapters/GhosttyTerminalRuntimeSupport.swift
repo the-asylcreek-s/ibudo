@@ -95,6 +95,7 @@ final class GhosttyTerminalHandle {
   var didEmitProcessExit = false
   var surfaceReadiness: GhosttySurfaceReadinessState
   var surfaceCreationRetryWorkItem: DispatchWorkItem?
+  var hiddenSurfaceReleaseWorkItem: DispatchWorkItem?
   var deferredResizeWorkItem: DispatchWorkItem?
   var immediateDeferredResizeWorkItem: DispatchWorkItem?
   var isApplyingDeferredResize = false
@@ -155,6 +156,8 @@ final class GhosttyTerminalHandle {
   func retire() {
     surfaceCreationRetryWorkItem?.cancel()
     surfaceCreationRetryWorkItem = nil
+    hiddenSurfaceReleaseWorkItem?.cancel()
+    hiddenSurfaceReleaseWorkItem = nil
     deferredResizeWorkItem?.cancel()
     deferredResizeWorkItem = nil
     immediateDeferredResizeWorkItem?.cancel()

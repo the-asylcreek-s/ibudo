@@ -28,4 +28,51 @@ struct LocalServerTerminalSessionTests {
     adapter.terminalDidChangeWorkingDirectory(paneID, path: current + "/missing")
     #expect(session.cwd == current)
   }
+
+  /// A released pane is detached; closing it must confirm a running job until the server says otherwise.
+  @Test(.timeLimit(.minutes(1))) func detachedSessionConfirmsCloseUntilProbeReportsIdle() async throws {
+    let peer = try PrivateSocketPeer()
+    let idle = #"{"type":"list","terminals":[{"terminalID":"t1","pid":42,"busy":false}]}"#
+    let launchProbe = Task.detached { serveOneProbe(peer, reply: idle) }
+    let session = LocalServerTerminalSession(
+      socketPath: peer.path, terminalID: "t1", cwd: nil, environment: [:])
+    await launchProbe.value
+    try await waitUntil { session.hasStarted && !session.busy }
+
+    session.detachSurface()
+    #expect(session.hasStarted && session.busy)
+    // A probe that fails keeps the conservative state.
+    await Task.detached { serveOneProbe(peer, reply: nil) }.value
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(session.hasStarted && session.busy)
+
+    session.detachSurface()
+    await Task.detached { serveOneProbe(peer, reply: idle) }.value
+    try await waitUntil { !session.busy }
+
+    // A server with no terminals omits the list; the pane's job is gone.
+    session.detachSurface()
+    #expect(session.busy)
+    await Task.detached { serveOneProbe(peer, reply: #"{"type":"list","serverPID":1}"#) }.value
+    try await waitUntil { !session.busy }
+  }
+
+  private func waitUntil(_ condition: @MainActor () -> Bool) async throws {
+    for _ in 0..<200 where !condition() {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(condition())
+  }
+}
+
+/// Accepts one `list` probe and answers it with `reply`, or closes without answering when it is nil.
+private func serveOneProbe(_ peer: PrivateSocketPeer, reply: String?) {
+  let client = accept(peer.listener, nil, nil)
+  guard client >= 0 else { return }
+  defer { close(client) }
+  var request = [UInt8](repeating: 0, count: 4096)
+  _ = read(client, &request, request.count)
+  guard let reply else { return }
+  let line = Array((reply + "\n").utf8)
+  _ = write(client, line, line.count)
 }

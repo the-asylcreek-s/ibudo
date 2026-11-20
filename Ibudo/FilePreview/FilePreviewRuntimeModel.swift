@@ -1,4 +1,5 @@
 import Foundation
+import IbudoAppShell
 import IbudoCore
 import IbudoDiagnostics
 import Observation
@@ -20,12 +21,22 @@ final class FilePreviewRuntimeModel {
   private(set) var selectedText: String?
   private(set) var currentRequestID: String?
   private(set) var isClosed = false
+  /// Survives tab switches, which rebuild the pane view and its @State.
+  @ObservationIgnored var textPresentationMode = FilePreviewTextPresentationMode.source
+  @ObservationIgnored var wrapsTextLines = false
 
+  // Pane bodies re-run on every shell change; re-indexing a large file's lines each time stalled them.
+  @ObservationIgnored private var presentedText: IbudoAppShell.FilePreviewTextContent?
   @ObservationIgnored let loader: FilePreviewRuntimeLoader
   @ObservationIgnored private let traceRecorder: RuntimeTraceRecorder?
 
   var currentIdentity: FilePreviewRequestIdentity? {
     state.requestIdentity
+  }
+
+  var hasLoadedContent: Bool {
+    if case .ready = state { return true }
+    return false
   }
 
   init(
@@ -60,6 +71,17 @@ final class FilePreviewRuntimeModel {
     }
     state = .loading(identity)
     return FilePreviewRuntimeLoadRequest(requestID: requestID, identity: identity)
+  }
+
+  func presentedTextContent(
+    _ text: String, availability: FilePreviewTextAvailability
+  ) -> IbudoAppShell.FilePreviewTextContent {
+    if let presentedText, presentedText.availability == availability, presentedText.hasText(text) {
+      return presentedText
+    }
+    let content = IbudoAppShell.FilePreviewTextContent(text: text, availability: availability)
+    presentedText = content
+    return content
   }
 
   @discardableResult

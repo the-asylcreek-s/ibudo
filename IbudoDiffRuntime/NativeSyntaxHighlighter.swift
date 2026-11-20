@@ -13,9 +13,18 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
   private var engine: Engine?
   /// A refresh can cancel a request mid-tokenization; keeping finished results lets the retry reuse that work.
   private var recent = RecentResults(capacity: 4)
+  private var idleRelease: DispatchWorkItem?
+  /// The engine holds tens of MB (JavaScriptCore heap, compiled Oniguruma regexes, loaded grammars),
+  /// so it is dropped once highlighting goes quiet. With native Oniguruma a rebuild costs
+  /// tens of milliseconds per language, so a short quiet window is enough.
+  private let idleLifetime: DispatchTimeInterval
   private let signposter = OSSignposter(subsystem: "com.ibudo.app", category: "NativeSyntax")
 
-  public init() {}
+  public init(idleLifetime: DispatchTimeInterval = .seconds(120)) {
+    self.idleLifetime = idleLifetime
+  }
+
+  var isEngineLoaded: Bool { queue.sync { engine != nil } }
 
   public func highlight(_ source: String, language: String) async throws -> [NativeSyntaxToken] {
     try Task.checkCancellation()
@@ -30,6 +39,7 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
     let result: [NativeSyntaxToken] = try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
         queue.async { [self] in
+          defer { scheduleIdleRelease() }
           let dequeued = ContinuousClock.now
           var coldLanguage = false
           var cached = false
@@ -96,6 +106,19 @@ private extension NativeSyntaxHighlighter {
       entries.append((key, tokens))
       if entries.count > capacity { entries.removeFirst() }
     }
+
+    mutating func removeAll() { entries.removeAll() }
+  }
+
+  /// Runs on `queue`.
+  func scheduleIdleRelease() {
+    idleRelease?.cancel()
+    let release = DispatchWorkItem { [weak self] in
+      self?.engine = nil
+      self?.recent.removeAll()
+    }
+    idleRelease = release
+    queue.asyncAfter(deadline: .now() + idleLifetime, execute: release)
   }
 
   final class CancellationFlag: @unchecked Sendable {
