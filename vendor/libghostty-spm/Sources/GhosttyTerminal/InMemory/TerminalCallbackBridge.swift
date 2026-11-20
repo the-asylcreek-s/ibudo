@@ -328,9 +328,9 @@ final class TerminalCallbackBridge {
         return token
     }
 
-    /// Atomically removes and returns the pending request for `statePtr`, if
-    /// it is still outstanding. Whichever caller receives the non-nil result
-    /// is the *only* one allowed to answer it — this is what makes "exactly
+    /// Atomically removes `token`'s entry for `statePtr`, if it is still
+    /// outstanding. Whichever caller gets `true` is the *only* one allowed to
+    /// answer it — this is what makes "exactly
     /// one of complete/deny fires" hold even when
     /// ``PendingClipboardRequest/resolve(_:contents:available:)`` and
     /// ``denyAllPendingClipboardRequests()`` race for the same request: the
