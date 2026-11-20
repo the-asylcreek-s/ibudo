@@ -57,6 +57,7 @@ type event struct {
 	ServerPID       int              `json:"serverPID,omitempty"`
 	ServerID        string           `json:"serverID,omitempty"`
 	Build           string           `json:"build,omitempty"`
+	Replaced        bool             `json:"replaced,omitempty"`
 	Sequence        uint64           `json:"sequence"`
 	Cols            int              `json:"cols,omitempty"`
 	Rows            int              `json:"rows,omitempty"`
@@ -177,6 +178,7 @@ type server struct {
 	helperRoot string
 	// id is random per server process, so shells can tell this server from a replacement.
 	id           string
+	executable   launchedExecutable
 	dir          string
 	terminals    map[string]*terminal
 	connections  map[net.Conn]bool
@@ -507,7 +509,7 @@ func (s *server) handle(conn net.Conn) {
 			continue
 		}
 		if r.Op == "hello" {
-			v.send(event{Type: "hello", ProtocolVersion: protocolVersion, ServerPID: os.Getpid(), ServerID: s.id, Build: buildID})
+			v.send(event{Type: "hello", ProtocolVersion: protocolVersion, ServerPID: os.Getpid(), ServerID: s.id, Build: buildID, Replaced: s.executable.replaced()})
 			continue
 		}
 		if r.Op == "terminate" && t == nil {
@@ -738,7 +740,7 @@ func main() {
 	if _, err := rand.Read(id); err != nil {
 		log.Fatal(err)
 	}
-	s := &server{id: hex.EncodeToString(id), dir: *dir, helperRoot: *helperRoot, terminals: make(map[string]*terminal)}
+	s := &server{id: hex.EncodeToString(id), executable: currentExecutable(), dir: *dir, helperRoot: *helperRoot, terminals: make(map[string]*terminal)}
 	s.host, err = newHostServices(*dir, s.id)
 	if err != nil {
 		log.Fatal(err)

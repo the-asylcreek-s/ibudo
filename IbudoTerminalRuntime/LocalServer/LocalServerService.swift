@@ -24,7 +24,8 @@ public actor LocalServerService {
   public struct IncompatibleServer: Error {}
   private typealias Reached = (id: String, outdated: Bool)
 
-  /// Returns whether the server it reached was built from other sources than the bundled one.
+  /// Returns whether the server it reached was built from other sources than the bundled one,
+  /// or its executable has been replaced since it started.
   @discardableResult
   public func ensureRunning(socketPath: String) async throws -> Bool {
     if let task = pending[socketPath] { return try await report(task.value) }

@@ -52,12 +52,14 @@ detaches the viewer; it does not terminate the shell.
 - `list`: no attachment required; returns `terminals`, an array of status objects.
 - `hello`: no attachment required; returns `protocolVersion` (2), `serverPID`,
   `serverID`, random per server process, and `build`, the fingerprint of the sources
-  the server was built from (absent in development builds and servers older than it).
+  the server was built from (absent in development builds and servers older than it),
+  and `replaced: true` once the executable it started from has been replaced on disk.
 
 The helper starts and updates the server:
 
 - `--ensure` prints the ID of the server it found or started. A second line,
-  `outdated`, follows when that server reports another `build` than the helper's. A
+  `outdated`, follows when that server reports another `build` than the helper's or
+  reports `replaced`; macOS may refuse such a server protected folders such as Documents. A
   server that speaks another protocol is left alone and the helper exits with status 3.
 - `--restart` does the same, but first stops a server that is outdated or speaks
   another protocol. Stopping a server ends every shell it owns; their IDs stay in the
