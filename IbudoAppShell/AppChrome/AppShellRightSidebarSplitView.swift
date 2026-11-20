@@ -142,6 +142,7 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
     private let leadingHost: NSHostingView<Leading>
     private let sidebarHost: NSHostingView<Sidebar>
     private var didApplyInitialDivider = false
+    private var lastSidebarWidth: CGFloat?
     private(set) var isImmediatelyCollapsed = false
     var minimumSidebarWidth: CGFloat = 0
     var idealSidebarWidth: CGFloat = 0
@@ -229,6 +230,10 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
         splitView.setHoldingPriority(.defaultHigh, forSubviewAt: 1)
         didApplyInitialDivider = false
       } else {
+        // Tab switches hide and re-show the sidebar; keep the user's width for the re-show.
+        if sidebarHost.frame.width > 0 {
+          lastSidebarWidth = sidebarHost.frame.width
+        }
         // A hidden arranged subview still leaves NSSplitView's divider attached.
         sidebarHost.removeFromSuperview()
       }
@@ -261,7 +266,7 @@ struct AppShellRightSidebarSplitView<Leading: View, Sidebar: View>: NSViewRepres
     }
 
     private var clampedInitialSidebarWidth: CGFloat {
-      min(maximumSidebarWidth, max(minimumSidebarWidth, idealSidebarWidth))
+      min(maximumSidebarWidth, max(minimumSidebarWidth, lastSidebarWidth ?? idealSidebarWidth))
     }
   }
 }

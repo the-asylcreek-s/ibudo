@@ -55,7 +55,7 @@ final class AppShellRightSidebarSplitViewTests: XCTestCase {
     }
   }
 
-  func testImperativeCollapseAndRestoreRetainsHostsAndRestoresIdealWidth() throws {
+  func testImperativeCollapseAndRestoreRetainsHostsAndRestoresPreviousWidth() throws {
     let container = AppShellRightSidebarSplitView<Color, Text>.SplitContainerView(
       leading: .clear, sidebar: Text("Original"))
     let coordinator = AppShellRightSidebarSplitView<Color, Text>.Coordinator(
@@ -76,6 +76,9 @@ final class AppShellRightSidebarSplitViewTests: XCTestCase {
     let leadingHost = try XCTUnwrap(container.splitView.arrangedSubviews.first)
     weak var sidebarHost = container.splitView.arrangedSubviews.last as? NSHostingView<Text>
     container.splitView.setPosition(549, ofDividerAt: 0)
+    container.layoutSubtreeIfNeeded()
+    let userWidth = try XCTUnwrap(sidebarHost).frame.width
+    XCTAssertNotEqual(userWidth, 200, accuracy: 1)
 
     XCTAssertTrue(container.collapseSidebar())
     XCTAssertFalse(container.collapseSidebar())
@@ -97,7 +100,7 @@ final class AppShellRightSidebarSplitViewTests: XCTestCase {
     XCTAssertTrue(container.splitView.arrangedSubviews.first === leadingHost)
     XCTAssertTrue(container.splitView.arrangedSubviews.last === sidebarHost)
     XCTAssertEqual(container.splitView.arrangedSubviews.count, 2)
-    XCTAssertEqual(try XCTUnwrap(sidebarHost).frame.width, 220, accuracy: 1)
+    XCTAssertEqual(try XCTUnwrap(sidebarHost).frame.width, userWidth, accuracy: 1)
     XCTAssertEqual(container.splitView.holdingPriorityForSubview(at: 1), .defaultHigh)
   }
 
