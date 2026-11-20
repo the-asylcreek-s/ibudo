@@ -97,6 +97,22 @@ struct TerminalClipboardRequestBookkeepingTests {
     }
 
     @Test
+    func `stale token does not answer a request reusing its address`() {
+        let bridge = TerminalCallbackBridge()
+        let statePtr = makeStatePtr()
+        defer { statePtr.deallocate() }
+
+        let stale = bridge.registerPendingClipboardRequest(statePtr)
+        bridge.denyAllPendingClipboardRequests()
+        let current = bridge.registerPendingClipboardRequest(statePtr)
+        stale.resolve(true, contents: [], available: [])
+        #expect(bridge.testHooks_clipboardAnswerCount == 1)
+
+        current.resolve(false, contents: [], available: [])
+        #expect(bridge.testHooks_clipboardAnswerCount == 2)
+    }
+
+    @Test
     func `concurrent resolve and denyAll race never answers twice`() async {
         let bridge = TerminalCallbackBridge()
         let iterations = 500

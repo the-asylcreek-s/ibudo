@@ -336,11 +336,17 @@ final class TerminalCallbackBridge {
     /// ``denyAllPendingClipboardRequests()`` race for the same request: the
     /// loser finds nothing left to take and no-ops.
     fileprivate nonisolated func takePendingClipboardRequest(
-        _ statePtr: UnsafeMutableRawPointer,
-    ) -> PendingClipboardRequest? {
+        _ token: PendingClipboardRequest,
+        statePtr: UnsafeMutableRawPointer,
+    ) -> Bool {
+        let key = Int(bitPattern: statePtr)
         pendingClipboardRequestsLock.lock()
         defer { pendingClipboardRequestsLock.unlock() }
-        return pendingClipboardRequests.removeValue(forKey: Int(bitPattern: statePtr))
+        // Ghostty may reuse a freed request's address; a stale token must not
+        // answer the newer request registered there.
+        guard pendingClipboardRequests[key] === token else { return false }
+        pendingClipboardRequests.removeValue(forKey: key)
+        return true
     }
 
     /// Denies every clipboard-read confirmation still waiting on the host's
@@ -448,7 +454,7 @@ final class PendingClipboardRequest: @unchecked Sendable {
     /// Answers the request with the host's decision. Intended to be used as
     /// the completion passed to a ``TerminalClipboardConfirmationRequest``.
     func resolve(_ allowed: Bool, contents: [TerminalClipboardContent], available: [String]) {
-        guard let bridge, bridge.takePendingClipboardRequest(statePtr) != nil else { return }
+        guard let bridge, bridge.takePendingClipboardRequest(self, statePtr: statePtr) else { return }
         bridge.finishClipboardRequest(statePtr, allowed: allowed, contents: contents, available: available)
     }
 
