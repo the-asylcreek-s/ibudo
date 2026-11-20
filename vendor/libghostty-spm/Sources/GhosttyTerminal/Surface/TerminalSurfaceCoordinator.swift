@@ -244,14 +244,14 @@ final class TerminalSurfaceCoordinator {
         // Wakeups must keep draining while the surface is merely occluded:
         // the app mailbox (titles, pwd, bell, child-exit) only empties in
         // ghostty_app_tick, and a full mailbox blocks the session's write
-        // thread on its next push. Only a detached surface or a
-        // backgrounded app suspends ticks — visibility gates rendering
-        // alone (canRenderFrame).
+        // thread on its next push. Ibudo: a detached surface keeps
+        // ticking too, because a host session (a hidden workspace tab)
+        // still feeds it output; only a backgrounded app suspends ticks.
+        // Attachment and visibility gate rendering alone (canRenderFrame).
         controller.addWakeupObserver(
             ObjectIdentifier(self),
             shouldProcess: { [weak self] in
-                guard let self else { return false }
-                return isApplicationActive && isAttached()
+                self?.isApplicationActive ?? false
             },
             onWakeup: { [weak self] in
                 self?.requestImmediateTick()

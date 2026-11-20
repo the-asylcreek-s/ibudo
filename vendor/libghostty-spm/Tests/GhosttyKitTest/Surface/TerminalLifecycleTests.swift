@@ -270,6 +270,27 @@ struct TerminalLifecycleTests {
         #expect(secondWakeups == 0)
     }
 
+    /// A hidden host tab detaches its view but its session still writes
+    /// output; without ticks the app mailbox fills and blocks that write.
+    @Test
+    func `detached surface keeps wakeups ticking`() async throws {
+        let harness = await GhosttySurfaceHarness.make()
+        defer { harness.tearDown() }
+        let controller = try #require(harness.coordinator.controller)
+        let token = WakeupToken()
+        var wakeups = 0
+        controller.addWakeupObserver(
+            ObjectIdentifier(token),
+            shouldProcess: { false },
+            onWakeup: { wakeups += 1 },
+        )
+
+        harness.coordinator.isAttached = { false }
+        controller.handleWakeup()
+
+        #expect(wakeups == 1)
+    }
+
     @Test
     func `application active state controls immediate ticks`() async {
         let coordinator = TerminalSurfaceCoordinator()
