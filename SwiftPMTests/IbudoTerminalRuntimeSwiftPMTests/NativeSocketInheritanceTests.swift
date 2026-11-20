@@ -28,7 +28,7 @@ struct NativeSocketInheritanceTests {
       request?.cancel()
       viewer?.stop()
     }
-    let accepted = accept(peer.listener, nil, nil)
+    let accepted = await peer.acceptConnection()
     try #require(accepted >= 0)
     defer { Darwin.close(accepted) }
     var timeout = timeval(tv_sec: 5, tv_usec: 0)
@@ -116,6 +116,17 @@ final class PrivateSocketPeer: Sendable {
       }
     }
     try #require(result == 0 && listen(listener, 1) == 0)
+  }
+  /// Waits on a GCD thread with a timeout, so a @MainActor caller can't block the main actor
+  /// while the client it waits for still needs the cooperative pool to connect.
+  func acceptConnection(timeoutMilliseconds: Int32 = 5_000) async -> Int32 {
+    await withCheckedContinuation { continuation in
+      DispatchQueue.global().async { [listener] in
+        var ready = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+        let accepted = poll(&ready, 1, timeoutMilliseconds) == 1 ? accept(listener, nil, nil) : -1
+        continuation.resume(returning: accepted)
+      }
+    }
   }
   deinit {
     Darwin.close(listener)
