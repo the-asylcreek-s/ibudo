@@ -200,7 +200,7 @@ final class RuntimeLaunchBootstrapGitHubTests: XCTestCase {
     XCTAssertTrue(
       activity.allSatisfy {
         Set($0.draft.metadata.keys) == [
-          "operation_id", "result", "producer_kind", "producer_instance",
+          "operation_id", "result", "producer_kind", "producer_instance", "display_name",
         ]
           && $0.draft.metadata["producer_kind"] == .string("client")
       })

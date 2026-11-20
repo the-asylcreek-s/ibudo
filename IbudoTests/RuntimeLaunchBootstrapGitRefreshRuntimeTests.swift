@@ -272,6 +272,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     await runtime.reconcileGitFocusedRepoRuntime()
     let branchBeforeRefresh = try resolvedContext(in: runtime).snapshot?.branch.currentName
     let acquisitionCount = await harness.acquisitionCount()
+    let workingTreeBefore = await harness.storeModel(repoRoot: repoRoot)?.workingTreeRefresh
     await harness.holdNextAcquisition()
 
     XCTAssertEqual(
@@ -295,11 +296,11 @@ extension RuntimeLaunchBootstrapGitContextTests {
 
     XCTAssertEqual(
       try resolvedContext(in: runtime).snapshot?.branch.currentName, branchBeforeRefresh)
-    let storedBranch = await harness.storeModel(repoRoot: repoRoot)?
-      .currentSnapshot.branch.currentName
+    let workingTreeAfter = await harness.storeModel(repoRoot: repoRoot)?.workingTreeRefresh
     let watchStartCount = await harness.watchStartCount()
     let watchStopCount = await harness.watchStopCount()
-    XCTAssertNotEqual(storedBranch, branchBeforeRefresh)
+    XCTAssertNotEqual(workingTreeAfter?.refreshGeneration, workingTreeBefore?.refreshGeneration)
+    XCTAssertNil(workingTreeAfter?.lastError)
     XCTAssertEqual(watchStartCount, 1)
     XCTAssertEqual(watchStopCount, 0)
 

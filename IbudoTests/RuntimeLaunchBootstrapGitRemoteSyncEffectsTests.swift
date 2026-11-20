@@ -79,7 +79,7 @@ final class RuntimeLaunchBootstrapGitRemoteSyncEffectsTests: XCTestCase {
     XCTAssertEqual(activity.draft.eventType, "git.remote.refresh_reconciliation_failed")
     XCTAssertEqual(
       activity.draft.summary,
-      "Remote operation succeeded, but refreshed local truth requires attention.")
+      "Git push: Remote operation succeeded, but refreshed local truth requires attention.")
     XCTAssertEqual(activity.draft.diagnosticCode, "git_remote_refresh_reconciliation_failed")
     XCTAssertEqual(activity.draft.metadata["outcome"], .string("succeeded"))
   }
