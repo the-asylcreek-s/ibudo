@@ -217,12 +217,7 @@ extension RuntimeLaunchBootstrapTests {
         TerminalKeyDeliveryRecord(
           paneContentID: paneID,
           key: try XCTUnwrap(InputKeyStroke("ctrl-l")),
-          input: TerminalKeyInputEvent(
-            keyCode: 37,
-            modifiers: [.control],
-            text: "l",
-            unshiftedCodepoint: 108
-          )
+          input: TerminalKeyInputEvent(keyCode: 37, modifiers: [.control])
         )
       ]
     )
@@ -466,12 +461,7 @@ extension RuntimeLaunchBootstrapTests {
         TerminalKeyDeliveryRecord(
           paneContentID: paneID,
           key: key,
-          input: TerminalKeyInputEvent(
-            keyCode: 37,
-            modifiers: [.control],
-            text: "l",
-            unshiftedCodepoint: 108
-          )
+          input: TerminalKeyInputEvent(keyCode: 37, modifiers: [.control])
         )
       ]
     )

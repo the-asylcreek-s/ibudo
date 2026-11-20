@@ -274,19 +274,10 @@ public struct TerminalKeyInputModifiers: OptionSet, Equatable, Sendable {
 public struct TerminalKeyInputEvent: Equatable, Sendable {
   public var keyCode: UInt16
   public var modifiers: TerminalKeyInputModifiers
-  public var text: String?
-  public var unshiftedCodepoint: UInt32?
 
-  public init(
-    keyCode: UInt16,
-    modifiers: TerminalKeyInputModifiers = [],
-    text: String? = nil,
-    unshiftedCodepoint: UInt32? = nil
-  ) {
+  public init(keyCode: UInt16, modifiers: TerminalKeyInputModifiers = []) {
     self.keyCode = keyCode
     self.modifiers = modifiers
-    self.text = text
-    self.unshiftedCodepoint = unshiftedCodepoint
   }
 }
 
@@ -296,13 +287,7 @@ enum TerminalKeyInputResolver {
       return nil
     }
 
-    let modifiers = terminalModifiers(for: key.modifiers)
-    return TerminalKeyInputEvent(
-      keyCode: keyCode,
-      modifiers: modifiers,
-      text: text(for: key.key, modifiers: modifiers),
-      unshiftedCodepoint: unshiftedCodepoint(for: key.key)
-    )
+    return TerminalKeyInputEvent(keyCode: keyCode, modifiers: terminalModifiers(for: key.modifiers))
   }
 
   private static func terminalModifiers(for modifiers: [String]) -> TerminalKeyInputModifiers {
@@ -326,38 +311,6 @@ enum TerminalKeyInputResolver {
 
   private static func keyCode(for key: String) -> UInt16? {
     keyCodesByName[key]
-  }
-
-  private static func text(for key: String, modifiers: TerminalKeyInputModifiers) -> String? {
-    guard !modifiers.contains(.command), !modifiers.contains(.option) else {
-      return nil
-    }
-    guard let printableText = printableText(for: key) else {
-      return nil
-    }
-    guard modifiers.contains(.shift), printableText.count == 1 else {
-      return printableText
-    }
-    return printableText.allSatisfy(\.isLetter) ? printableText.uppercased() : nil
-  }
-
-  private static func unshiftedCodepoint(for key: String) -> UInt32? {
-    guard let printableText = printableText(for: key),
-      let scalar = printableText.unicodeScalars.first
-    else {
-      return nil
-    }
-    return scalar.value
-  }
-
-  private static func printableText(for key: String) -> String? {
-    if key == InputKeyName.space {
-      return " "
-    }
-    guard ShortcutKeyName.isPrintableShortcutKey(key), keyCodesByName[key] != nil else {
-      return nil
-    }
-    return key
   }
 
   private static let keyCodesByName: [String: UInt16] = {

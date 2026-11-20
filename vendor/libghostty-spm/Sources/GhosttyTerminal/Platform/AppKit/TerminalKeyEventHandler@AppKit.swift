@@ -11,7 +11,7 @@
 //  drift from upstream keyboard/IME semantics.
 //
 
-#if canImport(AppKit) && !canImport(UIKit)
+#if !canImport(UIKit) && canImport(AppKit)
     import AppKit
     import GhosttyKit
 
@@ -26,51 +26,99 @@
             inputMethodHandler = TerminalTextInputHandler(view: view)
         }
 
-        nonisolated static func shouldUseDirectInput(
-            modifierFlags: NSEvent.ModifierFlags
-        ) -> Bool {
-            modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty
+        /// Whether a key that `interpretKeyEvents` answered with a command
+        /// (`doCommand(by:)`) still carries the event's text to Ghostty.
+        ///
+        /// It does, as in Ghostty's own view, which sends the text whatever
+        /// the key bindings made of the key. A terminal has no text to edit,
+        /// so the command means nothing here, and the encoder needs the text
+        /// for any chord it cannot rebuild from the key alone: Cocoa binds
+        /// Ctrl+Shift+A to `moveToBeginningOfParagraphAndModifySelection:`
+        /// and Ctrl+' to `insertSingleQuoteIgnoringSubstitution:`, and
+        /// without the text both reached the program as nothing; under
+        /// modifyOtherKeys Ctrl+A went out as 0x01, not `CSI 27;5;97~`.
+        /// `keyEventText` still drops text that starts with a C0 or DEL
+        /// byte, so Tab, Return, Escape and Backspace arrive as the key
+        /// alone, and a function key's private-use scalar never gets this
+        /// far.
+        ///
+        /// With Command held the chord stays without text: the host's to
+        /// claim, not the program's.
+        nonisolated static func interpretedCommandKeepsText(modifierFlags: NSEvent.ModifierFlags) -> Bool {
+            !modifierFlags.contains(.command)
         }
 
-        nonisolated static func shouldReplayInterpretedCommand(
-            _ selector: Selector
-        ) -> Bool {
-            // AppKit sometimes resolves non-text keys into editing commands
-            // (for example Shift-Tab -> insertBacktab:). In a terminal, those
-            // commands still need to reach Ghostty as the original hardware key.
-            let _ = selector
-            return true
+        private static func isQuotedKeystroke(_ event: NSEvent) -> Bool {
+            let binding = UserDefaults.standard.string(forKey: "NSQuotedKeystrokeBinding") ?? "^q"
+            return keyBinding(
+                binding,
+                matches: event.charactersIgnoringModifiers,
+                modifierFlags: event.modifierFlags,
+            )
         }
 
-        nonisolated static func shouldIncludeTextWhenReplayingInterpretedCommand(
-            _ event: NSEvent
+        /// Whether a key in Cocoa's key binding syntax (`^` Control, `~`
+        /// Option, `$` Shift, `@` Command, then the character; an uppercase
+        /// letter implies Shift) names this key. `characters` is the event's
+        /// `charactersIgnoringModifiers`, which keeps Shift. An empty
+        /// binding, or one this does not read (a keypad `#`, an escaped
+        /// character), matches nothing.
+        nonisolated static func keyBinding(
+            _ binding: String,
+            matches characters: String?,
+            modifierFlags: NSEvent.ModifierFlags,
         ) -> Bool {
-            let shortcutFlags = event.modifierFlags.intersection([
-                .shift,
-                .control,
-                .option,
-                .command,
-            ])
-            return shortcutFlags == .control
-                && event.charactersIgnoringModifiers == ","
+            let prefixes: [Character: NSEvent.ModifierFlags] = [
+                "^": .control, "~": .option, "$": .shift, "@": .command,
+            ]
+            var required: NSEvent.ModifierFlags = []
+            var rest = Substring(binding)
+            while rest.count > 1, let first = rest.first, let flag = prefixes[first] {
+                required.insert(flag)
+                rest.removeFirst()
+            }
+            guard rest.count == 1, let key = rest.first,
+                  let characters, characters.count == 1, let typed = characters.first
+            else { return false }
+            if key.isUppercase {
+                required.insert(.shift)
+            }
+            let held = modifierFlags.intersection([.control, .option, .shift, .command])
+            return held == required && typed.lowercased() == key.lowercased()
         }
 
         func handleKeyDown(with event: NSEvent) {
             guard let view, let surface = view.surface else { return }
 
-            if handleDirectInputIfNeeded(event) {
-                return
-            }
-
             let action: ghostty_input_action_e = event.isARepeat
                 ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS
             let translationEvent = translatedEvent(for: event, on: surface)
+            let markedTextBefore = inputMethodHandler?.hasMarkedText == true
+            interpretedCommandSelector = nil
+
+            // Cocoa's quoted-keystroke binding (`NSQuotedKeystrokeBinding`,
+            // Ctrl+Q unless the user moved it) makes `interpretKeyEvents`
+            // swallow the next key and insert it literally: a Ctrl+[ after a
+            // tmux prefix of Ctrl+Q went nowhere (Ghostty discussion 5067),
+            // and in this package's tests Ctrl+Q then x reached the program
+            // as `\x11xx`. Programs read Ctrl+Q themselves (XON, a tmux
+            // prefix, vim's visual block), so the key binding system never
+            // sees it. A composition keeps the key: it is the input method's
+            // then.
+            if !markedTextBefore, Self.isQuotedKeystroke(translationEvent) {
+                sendKeyEvent(
+                    for: event,
+                    translationEvent: translationEvent,
+                    action: action,
+                    to: surface,
+                    includeText: true,
+                )
+                return
+            }
 
             inputMethodHandler?.startCollectingText()
-            interpretedCommandSelector = nil
-            let markedTextBefore = inputMethodHandler?.hasMarkedText == true
             let keyboardIdBefore = markedTextBefore ? nil : KeyboardLayout.id
-            view.lastPerformKeyEvent = nil
+            view.keyEcho.lastPerformKeyEvent = nil
             view.interpretKeyEvents([translationEvent])
             if !markedTextBefore, keyboardIdBefore != KeyboardLayout.id {
                 _ = inputMethodHandler?.finishCollectingText()
@@ -81,7 +129,7 @@
             if let collected = inputMethodHandler?.finishCollectingText() {
                 var input = event.buildKeyInput(
                     action: action,
-                    translationModifiers: translationEvent.modifierFlags
+                    translationModifiers: translationEvent.modifierFlags,
                 )
                 for text in collected {
                     text.withCString { ptr in
@@ -92,36 +140,21 @@
                 return
             }
 
-            if let selector = interpretedCommandSelector {
-                interpretedCommandSelector = nil
-                if Self.shouldReplayInterpretedCommand(selector) {
-                    sendKeyEvent(
-                        for: event,
-                        translationEvent: translationEvent,
-                        action: action,
-                        to: surface,
-                        includeText: Self.shouldIncludeTextWhenReplayingInterpretedCommand(event),
-                        composing: inputMethodHandler?.hasMarkedText == true || markedTextBefore
-                    )
-                    return
-                }
-            }
-
+            let includeText = interpretedCommandSelector == nil
+                || Self.interpretedCommandKeepsText(modifierFlags: event.modifierFlags)
+            interpretedCommandSelector = nil
             sendKeyEvent(
                 for: event,
                 translationEvent: translationEvent,
                 action: action,
                 to: surface,
-                includeText: true,
-                composing: inputMethodHandler?.hasMarkedText == true || markedTextBefore
+                includeText: includeText,
+                composing: inputMethodHandler?.hasMarkedText == true || markedTextBefore,
             )
         }
 
         func handleKeyUp(with event: NSEvent) {
             guard let view, let surface = view.surface else { return }
-            if shouldBypassGhosttyForDirectInput(event) {
-                return
-            }
             var input = event.buildKeyInput(action: GHOSTTY_ACTION_RELEASE)
             input.text = nil
             surface.sendKeyEvent(input)
@@ -178,16 +211,15 @@
             action: ghostty_input_action_e,
             to surface: TerminalSurface,
             includeText: Bool,
-            composing: Bool = false
+            composing: Bool = false,
         ) {
             var input = event.buildKeyInput(
                 action: action,
-                translationModifiers: translationEvent.modifierFlags
+                translationModifiers: translationEvent.modifierFlags,
             )
             input.composing = composing
             guard includeText,
-                  let chars = translationEvent.filteredCharacters,
-                  !chars.isEmpty
+                  let chars = TerminalInputText.keyEventText(translationEvent.filteredCharacters)
             else {
                 surface.sendKeyEvent(input)
                 return
@@ -199,39 +231,9 @@
             }
         }
 
-        private func handleDirectInputIfNeeded(_ event: NSEvent) -> Bool {
-            guard let view else { return false }
-            // During IME composition, AppKit needs to keep ownership of editing
-            // commands so marked text can shrink, cancel, and move correctly.
-            guard inputMethodHandler?.hasMarkedText != true else { return false }
-            guard Self.shouldUseDirectInput(modifierFlags: event.modifierFlags) else {
-                return false
-            }
-            let delivery = TerminalHardwareKeyRouter.routeAppKit(
-                keyCode: event.keyCode,
-                backend: view.configuration.backend
-            )
-            guard case let .data(sequence) = delivery else { return false }
-            guard case let .inMemory(session) = view.configuration.backend else { return false }
-
-            session.sendInput(sequence)
-            return true
-        }
-
-        private func shouldBypassGhosttyForDirectInput(_ event: NSEvent) -> Bool {
-            guard let view else { return false }
-            guard Self.shouldUseDirectInput(modifierFlags: event.modifierFlags) else {
-                return false
-            }
-            return TerminalHardwareKeyRouter.routeAppKit(
-                keyCode: event.keyCode,
-                backend: view.configuration.backend
-            ).isDirectInput
-        }
-
         private func translatedEvent(
             for event: NSEvent,
-            on surface: TerminalSurface
+            on surface: TerminalSurface,
         ) -> NSEvent {
             guard let rawSurface = surface.rawValue else {
                 return event
@@ -240,8 +242,8 @@
             let translatedMods = eventModifierFlags(
                 from: ghostty_surface_key_translation_mods(
                     rawSurface,
-                    TerminalInputModifiers(from: event.modifierFlags).ghosttyMods
-                )
+                    TerminalInputModifiers(from: event.modifierFlags).ghosttyMods,
+                ),
             )
 
             var finalModifiers = event.modifierFlags
@@ -272,16 +274,24 @@
                 characters: event.characters(byApplyingModifiers: finalModifiers) ?? "",
                 charactersIgnoringModifiers: event.charactersIgnoringModifiers ?? "",
                 isARepeat: event.isARepeat,
-                keyCode: event.keyCode
+                keyCode: event.keyCode,
             ) ?? event
         }
 
         private func eventModifierFlags(from mods: ghostty_input_mods_e) -> NSEvent.ModifierFlags {
             var flags = NSEvent.ModifierFlags()
-            if mods.rawValue & GHOSTTY_MODS_SHIFT.rawValue != 0 { flags.insert(.shift) }
-            if mods.rawValue & GHOSTTY_MODS_CTRL.rawValue != 0 { flags.insert(.control) }
-            if mods.rawValue & GHOSTTY_MODS_ALT.rawValue != 0 { flags.insert(.option) }
-            if mods.rawValue & GHOSTTY_MODS_SUPER.rawValue != 0 { flags.insert(.command) }
+            if mods.rawValue & GHOSTTY_MODS_SHIFT.rawValue != 0 {
+                flags.insert(.shift)
+            }
+            if mods.rawValue & GHOSTTY_MODS_CTRL.rawValue != 0 {
+                flags.insert(.control)
+            }
+            if mods.rawValue & GHOSTTY_MODS_ALT.rawValue != 0 {
+                flags.insert(.option)
+            }
+            if mods.rawValue & GHOSTTY_MODS_SUPER.rawValue != 0 {
+                flags.insert(.command)
+            }
             return flags
         }
 
@@ -295,7 +305,7 @@
     extension NSEvent {
         func buildKeyInput(
             action: ghostty_input_action_e,
-            translationModifiers: NSEvent.ModifierFlags? = nil
+            translationModifiers: NSEvent.ModifierFlags? = nil,
         ) -> ghostty_input_key_s {
             var input = ghostty_input_key_s()
             input.action = action
@@ -343,7 +353,7 @@
                 var flags = modifierFlags
                 flags.remove(.control)
                 return TerminalInputText.filteredFunctionKeyText(
-                    characters(byApplyingModifiers: flags)
+                    characters(byApplyingModifiers: flags),
                 )
             }
 

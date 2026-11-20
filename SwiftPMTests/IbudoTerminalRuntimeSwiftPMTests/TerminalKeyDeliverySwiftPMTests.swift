@@ -11,34 +11,19 @@ struct TerminalKeyDeliverySwiftPMTests {
     let cases: [(InputKeyStroke, TerminalKeyInputEvent)] = [
       (
         try #require(InputKeyStroke("ctrl-l")),
-        TerminalKeyInputEvent(
-          keyCode: 37,
-          modifiers: [.control],
-          text: "l",
-          unshiftedCodepoint: 108
-        )
+        TerminalKeyInputEvent(keyCode: 37, modifiers: [.control])
       ),
       (
         try #require(InputKeyStroke("a")),
-        TerminalKeyInputEvent(keyCode: 0, text: "a", unshiftedCodepoint: 97)
+        TerminalKeyInputEvent(keyCode: 0)
       ),
       (
         try #require(InputKeyStroke("shift-a")),
-        TerminalKeyInputEvent(
-          keyCode: 0,
-          modifiers: [.shift],
-          text: "A",
-          unshiftedCodepoint: 97
-        )
+        TerminalKeyInputEvent(keyCode: 0, modifiers: [.shift])
       ),
       (
         try #require(InputKeyStroke("ctrl-,")),
-        TerminalKeyInputEvent(
-          keyCode: 43,
-          modifiers: [.control],
-          text: ",",
-          unshiftedCodepoint: 44
-        )
+        TerminalKeyInputEvent(keyCode: 43, modifiers: [.control])
       ),
       (try #require(InputKeyStroke("up")), TerminalKeyInputEvent(keyCode: 126)),
       (try #require(InputKeyStroke("down")), TerminalKeyInputEvent(keyCode: 125)),
@@ -79,12 +64,7 @@ struct TerminalKeyDeliverySwiftPMTests {
         TerminalKeyDeliveryRecord(
           paneContentID: request.paneContentID,
           key: key,
-          input: TerminalKeyInputEvent(
-            keyCode: 37,
-            modifiers: [.control],
-            text: "l",
-            unshiftedCodepoint: 108
-          )
+          input: TerminalKeyInputEvent(keyCode: 37, modifiers: [.control])
         )
       ])
   }

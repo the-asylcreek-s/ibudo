@@ -71,11 +71,12 @@ struct TerminalResolvedHostConfigurationTests {
         """)))
         let reloaded = try #require(controller.resolvedHostConfiguration)
         #expect(reloaded.command?.kind == "direct")
-        #expect(reloaded.command?.arguments == ["/bin/echo", "two", "", "spaces"])
+        #expect(reloaded.command?.arguments == ["/bin/echo", "two", "spaces"])
         #expect(reloaded.environment == ["LAST": "literal 'quote' $dollar=equals"])
         #expect(reloaded.cursorColor == "cell-foreground")
         #expect(reloaded.cursorText == "#abcdef")
-        #expect(reloaded.scrollbackLimit == 10_000_000)
+        // Ghostty 1.4 default for scrollback-limit-bytes.
+        #expect(reloaded.scrollbackLimit == 50_000_000)
         #expect(controller.resolvedAppearance?.colors["cursor-color"] == "cell-foreground")
     }
 }

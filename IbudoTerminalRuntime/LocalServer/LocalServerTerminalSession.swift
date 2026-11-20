@@ -51,7 +51,6 @@ final class LocalServerTerminalSession {
   private var cellSize = CellSize()
 
   lazy var memory = InMemoryTerminalSession(
-    ghosttyEncodesNavigationKeys: true,
     write: { [weak self] data in
       Task { @MainActor [weak self] in
         guard let self, receivedSnapshot, !terminating else { return }
