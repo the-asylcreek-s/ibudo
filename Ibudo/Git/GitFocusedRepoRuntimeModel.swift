@@ -314,7 +314,7 @@ final class GitFocusedRepoRuntimeModel {
     currentRequestID = requestID
     isRetargeting = retainedExecution == nil && state.resolvedContext != nil
     projectRemoteSync(nil)
-    if !isRetargeting && retainedExecution == nil {
+    if !isRetargeting && retainedExecution == nil && !isRechecking(target) {
       state = .resolving(target: target, requestID: requestID)
     }
     traceState(.resolving, target: target, requestID: requestID, repoRoot: nil)

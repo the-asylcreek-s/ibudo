@@ -215,3 +215,39 @@ func TestOversizedGridIsClamped(t *testing.T) {
 		t.Fatalf("got %dx%d", cols, rows)
 	}
 }
+
+func TestServerWithReplacedExecutableIsOutdated(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "IbudoServer")
+	if err := os.WriteFile(path, []byte("build"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	running := launchedExecutable{path, fileIdentity(path)}
+	if running.replaced() {
+		t.Fatal("an untouched executable reads as replaced")
+	}
+	replacement := path + ".new"
+	if err := os.WriteFile(replacement, []byte("build"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, path); err != nil {
+		t.Fatal(err)
+	}
+	if !running.replaced() {
+		t.Fatal("an identical replacement must still read as replaced")
+	}
+	for _, c := range []struct {
+		name     string
+		hello    event
+		build    string
+		outdated bool
+	}{
+		{"current", event{Build: "a"}, "a", false},
+		{"other sources", event{Build: "b"}, "a", true},
+		{"replaced executable", event{Build: "a", Replaced: true}, "a", true},
+		{"development helper", event{Build: "a", Replaced: true}, "", false},
+	} {
+		if got := serverOutdated(c.hello, c.build); got != c.outdated {
+			t.Errorf("%s: outdated = %v", c.name, got)
+		}
+	}
+}

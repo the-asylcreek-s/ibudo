@@ -60,7 +60,7 @@ public struct LocalServerStartupScreen: View {
           Button("Retry", action: retry)
             .keyboardShortcut(.defaultAction)
         case .outdated:
-          Text("The local server is from an earlier build of Ibudo.")
+          Text("Ibudo was updated since the local server started.")
           detail(restartConsequence)
           HStack(spacing: 12) {
             // Return keeps the running shells; ending them takes a deliberate click.

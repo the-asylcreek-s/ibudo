@@ -23,13 +23,24 @@ HELPERS="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
 # Named after the app (IbudoServer, IbudoDebugServer) so Activity Monitor tells them apart.
 NAME="${EXECUTABLE_NAME}Server"
 SERVER="$HELPERS/$NAME.app"
+IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:--}"
+[[ -n "$IDENTITY" ]] || IDENTITY=-
+ICON="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/AppIcon.icns"
+# Recopying replaces the file a running server was launched from, so that server then reads
+# as outdated and must be restarted. Keep the helper while nothing it is made from changed.
+STAMP="$TARGET_TEMP_DIR/embedded-terminal-server.stamp"
+INPUTS="$IDENTITY $PRODUCT_BUNDLE_IDENTIFIER $NAME $(find -L "$SOURCE/IbudoTerminalServer.app" "$SOURCE/vt/lib" "$ICON" "$0" -type f -print0 | sort -z | xargs -0 shasum | shasum)"
+if [[ -f "$STAMP" && "$(cat "$STAMP")" == "$INPUTS" ]] && /usr/bin/codesign --verify --strict "$SERVER" 2>/dev/null; then
+  exit 0
+fi
+rm -f "$STAMP"
 rm -rf "$HELPERS"
 mkdir -p "$HELPERS"
 cp -R "$SOURCE/IbudoTerminalServer.app" "$SERVER"
 mv "$SERVER/Contents/MacOS/terminal-server" "$SERVER/Contents/MacOS/$NAME"
 mkdir "$SERVER/Contents/Frameworks" "$SERVER/Contents/Resources"
 cp -L "$SOURCE/vt/lib/"*.dylib "$SERVER/Contents/Frameworks/"
-cp "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/AppIcon.icns" "$SERVER/Contents/Resources/"
+cp "$ICON" "$SERVER/Contents/Resources/"
 PLIST="$SERVER/Contents/Info.plist"
 /usr/bin/plutil -replace CFBundleIdentifier -string "$PRODUCT_BUNDLE_IDENTIFIER.terminal-server" "$PLIST"
 /usr/bin/plutil -replace CFBundleExecutable -string "$NAME" "$PLIST"
@@ -37,8 +48,6 @@ PLIST="$SERVER/Contents/Info.plist"
 /usr/bin/plutil -replace CFBundleIconFile -string AppIcon "$PLIST"
 /usr/bin/install_name_tool -delete_rpath "$SOURCE/vt/lib" \
   -add_rpath '@executable_path/../Frameworks' "$SERVER/Contents/MacOS/$NAME"
-IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:--}"
-[[ -n "$IDENTITY" ]] || IDENTITY=-
 # Library validation rejects ad-hoc dylibs (no Team ID), so ad-hoc test builds skip the runtime.
 SIGN=(--force --sign "$IDENTITY")
 [[ "$IDENTITY" == "-" ]] || SIGN+=(--options runtime)
@@ -46,3 +55,4 @@ for library in "$SERVER/Contents/Frameworks/"*.dylib; do
   /usr/bin/codesign "${SIGN[@]}" "$library"
 done
 /usr/bin/codesign "${SIGN[@]}" "$SERVER"
+printf '%s\n' "$INPUTS" > "$STAMP"

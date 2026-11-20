@@ -70,7 +70,8 @@ with tempfile.TemporaryDirectory(prefix='start-', dir=root) as temp:
         assert response['type'] == 'exited' and response['exitCode'] == 4, response
         assert request({'op':'terminate', 'terminalID':'done'})['type'] == 'missing'
         assert request({'op':'list'}).get('terminals', []) == []
-        assert json.loads((state/'terminals.json').read_text()) == [{'id':'kept'}]
+        # `done` is forgotten; `kept` stays, marked so its loss is recorded only once.
+        assert json.loads((state/'terminals.json').read_text()) == [{'lost':True, 'id':'kept'}]
         checks['exit_before_restart_reported_then_forgotten'] = True
         os.kill(pid, signal.SIGTERM)
         pid = None

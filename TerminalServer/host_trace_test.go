@@ -25,6 +25,10 @@ func TestHostTraceBoundsPrivacyAndIndependentHealth(t *testing.T) {
 	if json.Unmarshal([]byte(lines[0]), &first) != nil || first.Method != "other" || first.Code != "operation_failed" || first.DurationMS != 1000 {
 		t.Fatal("missing typed failure evidence")
 	}
+	trace.serviceFailure("files.list", "request", "permission_denied", time.Second)
+	if data, _ := os.ReadFile(trace.path); !strings.Contains(string(data), `"code":"permission_denied"`) {
+		t.Fatal("file failure codes must stay distinguishable")
+	}
 	if info, err := os.Stat(trace.path); err != nil || info.Mode().Perm() != 0600 {
 		t.Fatal("trace must be private")
 	}

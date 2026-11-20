@@ -70,8 +70,42 @@ func stopServer(pid int, deadline time.Time) error {
 	return nil
 }
 
+// fileIdentity names the file at path, so a file replaced at the same path reads as another one.
+func fileIdentity(path string) string {
+	info, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("%d:%d", stat.Dev, stat.Ino)
+}
+
+// launchedExecutable is the file this process started from, read at startup.
+type launchedExecutable struct{ path, identity string }
+
+func currentExecutable() launchedExecutable {
+	path, err := os.Executable()
+	if err != nil {
+		return launchedExecutable{}
+	}
+	return launchedExecutable{path, fileIdentity(path)}
+}
+
+// Installing Ibudo replaces the running server's executable, and macOS may then refuse
+// that process protected folders such as Documents, so it must be restarted.
+func (e launchedExecutable) replaced() bool {
+	return e.identity != "" && fileIdentity(e.path) != e.identity
+}
+
+func serverOutdated(hello event, build string) bool {
+	return build != "" && (hello.Build != build || hello.Replaced)
+}
+
 // ensureServer returns the ID of the server it found or started, and whether that
-// server was built from other sources than this helper. With restart, a server
+// server was built from other sources than this helper or its executable was replaced. With restart, a server
 // that is outdated or incompatible is stopped and replaced instead.
 func ensureServer(socketPath, stateDir string, restart bool) (string, bool, error) {
 	if !filepath.IsAbs(socketPath) || !filepath.IsAbs(stateDir) {
@@ -97,7 +131,7 @@ func ensureServer(socketPath, stateDir string, restart bool) (string, bool, erro
 		time.Sleep(50 * time.Millisecond)
 	}
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
-	outdated := func(hello event) bool { return buildID != "" && hello.Build != buildID }
+	outdated := func(hello event) bool { return serverOutdated(hello, buildID) }
 	hello, err := probeServer(socketPath)
 	if restart && (errors.Is(err, errIncompatible) || err == nil && outdated(hello)) {
 		if running, err := greet(socketPath); err == nil {

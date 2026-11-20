@@ -14,6 +14,7 @@ final class GitRuntimeCoordinator {
     @Sendable (String, String, GitRequestID) async throws -> GitObjectID
 
   private var latestFocusedContext: ActionContextSnapshot?
+  private var repositoryRecheck: (tabID: WorkspaceTabID, task: Task<Void, Never>)?
   private let workspaceStore: WorkspaceStore
   let gitFocusedRepoRuntimeStore: GitFocusedRepoRuntimeStore
   private let refreshCoordinator: GitRefreshCoordinator
@@ -193,7 +194,39 @@ final class GitRuntimeCoordinator {
     }
   }
 
+  /// Nothing reports a folder becoming a repository (`git init` from any app, or in a parent),
+  /// so poll while the visible Git panel shows "No repository".
+  func scheduleRepositoryRecheck(
+    context: ActionContextSnapshot, reconcile: @escaping @MainActor () async -> Void
+  ) {
+    // A nil focused context means the refresh runtime stopped.
+    guard latestFocusedContext != nil, context.activePanelMode == .git,
+      let tabID = context.workspaceTab?.id,
+      gitFocusedRepoRuntimeStore.model(for: tabID)?.showsNotARepository == true
+    else {
+      cancelRepositoryRecheck()
+      return
+    }
+    guard repositoryRecheck?.tabID != tabID else { return }
+    repositoryRecheck?.task.cancel()
+    repositoryRecheck = (tabID, Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(5))
+      guard let self, !Task.isCancelled else { return }
+      repositoryRecheck = nil
+      guard gitFocusedRepoRuntimeStore.model(for: tabID)?.requestRepositoryRecheck() == true
+      else { return }
+      // The reconcile reschedules this check while the folder is still not a repository.
+      await reconcile()
+    })
+  }
+
+  private func cancelRepositoryRecheck() {
+    repositoryRecheck?.task.cancel()
+    repositoryRecheck = nil
+  }
+
   func stopRefreshRuntime() async {
+    cancelRepositoryRecheck()
     latestFocusedContext = nil
     gitFocusedRepoRuntimeStore.executionRuntime?.beginFollowing(tabID: nil)
     await refreshCoordinator.stop()
