@@ -32,6 +32,83 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
     await runtime.gitRuntimeCoordinator.stopRefreshRuntime()
   }
 
+  func testRecheckResolvesFolderThatBecameARepository() async throws {
+    let folder = FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent("Documents/ibudo-status-tests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = GitRepositoryStore()
+    let runtime = GitRepositoryExecutionRuntime(repositoryStore: store,
+      operationQueue: GitOperationQueue(repositoryStore: store), captureRemote: { _ in
+        throw GitRemoteTransportError.unavailable
+      })
+    defer { runtime.repositoryStatuses.stop() }
+    let model = selectionModel(runtime: runtime, store: store)
+    defer { model.close() }
+    let target = target(path: folder.path)
+    _ = await model.retargetAndResolve(target)
+    guard case .unavailable(let unavailable) = model.state else { return XCTFail("\(model.state)") }
+    XCTAssertEqual(unavailable.reason, .notARepository)
+
+    try await gitInit(folder)
+    XCTAssertTrue(model.requestRepositoryRecheck())
+    XCTAssertTrue(model.isRechecking(target), "a recheck must not flash the resolving state")
+    _ = await model.retargetAndResolve(target)
+    XCTAssertNotNil(model.state.resolvedContext)
+    XCTAssertFalse(model.requestRepositoryRecheck())
+  }
+
+  func testVisibleGitPanelPollsUntilFolderBecomesARepository() async throws {
+    let folder = FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent("Documents/ibudo-status-tests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let runtime = try makeRuntime(defaultTerminalCWD: folder.path)
+    await reconcileWithVisibleGitPanel(runtime)
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
+    let model = try XCTUnwrap(runtime.gitFocusedRepoRuntimeStore.model(for: tabID))
+    XCTAssertTrue(model.showsNotARepository)
+
+    // Nothing in Ibudo reports this `git init`; only the poll can notice it.
+    try await gitInit(folder)
+    try await waitUntil { model.state.resolvedContext != nil }
+    await runtime.gitRuntimeCoordinator.stopRefreshRuntime()
+  }
+
+  func testRepositoryPollFollowsTabSwitchBetweenFoldersWithoutRepositories() async throws {
+    let folder = FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent("Documents/ibudo-status-tests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let runtime = try makeRuntime(defaultTerminalCWD: folder.path)
+    await reconcileWithVisibleGitPanel(runtime)
+    guard case .created(let secondTabID) = runtime.workspaceTabStore.createTab() else {
+      return XCTFail("Expected a second tab")
+    }
+    await reconcileWithVisibleGitPanel(runtime)
+    let model = try XCTUnwrap(runtime.gitFocusedRepoRuntimeStore.model(for: secondTabID))
+    XCTAssertTrue(model.showsNotARepository)
+
+    try await gitInit(folder)
+    try await waitUntil { model.state.resolvedContext != nil }
+    await runtime.gitRuntimeCoordinator.stopRefreshRuntime()
+  }
+
+  private func reconcileWithVisibleGitPanel(_ runtime: IbudoRuntime) async {
+    var context = runtime.currentActionContext()
+    context.activePanelMode = .git
+    await runtime.gitRuntimeCoordinator.reconcileFocusedRepoRuntime(context: context)
+    runtime.gitRuntimeCoordinator.scheduleRepositoryRecheck(context: context) { [weak self] in
+      await self?.reconcileWithVisibleGitPanel(runtime)
+    }
+  }
+
+  private func gitInit(_ folder: URL) async throws {
+    let result = await GitProcessCommandRunner().run(GitCommandRequest(repoRoot: folder.path,
+      arguments: ["init", "-b", "main"], timeout: 5, requestID: GitRequestID("init")))
+    XCTAssertTrue(result.succeeded)
+  }
+
   func testLocalDiscoveryWarmsUnvisitedRepositoriesAndTheirFirstSelection() async throws {
     let roots = try await makeRepositories()
     defer { try? FileManager.default.removeItem(at: roots.parent) }
