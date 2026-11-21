@@ -117,7 +117,7 @@ A pending operation stays pending until its handler returns. After success,
 Send an `action.run` for `transfer.start` with `collision_policy` set to
 `skip` or `keepBoth`. For `replace`, use `transfer.start_replace`.
 Supply the workspace, workspace tab, and SSH pane handles in `address` with
-the current `app_boot_id` and `context_generation`.
+the current `app_boot_id` and `context_generation` from `app.identify`.
 The payload takes `source_paths` as an array of 1 to 64
 unique absolute paths and `destination` as an absolute remote directory path.
 
