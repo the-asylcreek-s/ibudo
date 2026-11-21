@@ -476,10 +476,15 @@ struct GitPanelModel: Equatable, Sendable {
     return request(for: row, actionID: actionID)
   }
 
-  func request(for row: GitPanelChangeRow, actionID: ActionID) -> ActionRequest? {
+  func request(for row: GitPanelChangeRow, actionID: ActionID, lane: DiffLaneIdentity? = nil) -> ActionRequest? {
     switch actionID {
     case "git.open_changes":
-      return ActionRequest(id: "git.open_changes", payload: ["path": .string(row.path)])
+      var payload: [String: ActionPayload] = ["path": .string(row.path)]
+      if let lane {
+        let mode: ChangesPaneDiffMode = lane == .staged ? .staged : .workingTree
+        payload["mode"] = .string(mode.rawValue)
+      }
+      return ActionRequest(id: "git.open_changes", payload: payload)
     case "git.stage_file", "git.unstage_file":
       guard row.actionIDs.contains(actionID) else {
         return nil

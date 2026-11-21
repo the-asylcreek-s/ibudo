@@ -574,11 +574,14 @@ extension IbudoRuntime {
 
   func openChangesPaneFromFocusedGitContext(
     actionContext: ActionContextSnapshot,
-    selectedFile: String? = nil
+    selectedFile: String? = nil,
+    diffMode: ChangesPaneDiffMode? = nil
   ) -> GitActionResult {
-    gitRuntimeCoordinator.openChangesPaneFromFocusedContext(
+    let diffMode = diffMode ?? .workingTree
+    return gitRuntimeCoordinator.openChangesPaneFromFocusedContext(
       actionContext: actionContext,
       selectedFile: selectedFile,
+      diffMode: diffMode,
       tabStore: { tabID in
         self.tabStore(containing: tabID)
       },
@@ -591,7 +594,7 @@ extension IbudoRuntime {
         )
       },
       activateFile: { paneID, path in
-        diffRuntimeCoordinator.activateChangesFile(path, for: paneID)
+        diffRuntimeCoordinator.activateChangesFile(path, for: paneID, mode: diffMode)
       }
     )
   }

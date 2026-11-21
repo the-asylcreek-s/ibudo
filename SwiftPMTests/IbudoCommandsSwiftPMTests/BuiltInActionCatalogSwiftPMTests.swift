@@ -310,7 +310,10 @@ struct BuiltInActionCatalogSwiftPMTests {
 
     expectEqual(
       openChanges.payloadSchema.fields,
-      ["path": ActionPayloadField(.string, required: false)]
+      [
+        "path": ActionPayloadField(.string, required: false),
+        "mode": ActionPayloadField(.string, required: false),
+      ]
     )
     expectEqual(refresh.payloadSchema, .empty)
     expectEqual(
