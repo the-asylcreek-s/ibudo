@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"strings"
@@ -88,5 +91,77 @@ func TestSlowViewerBoundsDeferredEvents(t *testing.T) {
 	v.send(event{Type: "context"})
 	if len(v.deferred) > 128 {
 		t.Fatalf("deferred events exceeded the limit: %d", len(v.deferred))
+	}
+}
+
+func writtenViewerEvents(t *testing.T, v *viewer) []event {
+	t.Helper()
+	conn, peer := net.Pipe()
+	defer peer.Close()
+	v.conn = conn
+	close(v.out)
+	go v.writeEvents(nil)
+	peer.SetReadDeadline(time.Now().Add(time.Second))
+	decoder := json.NewDecoder(peer)
+	var events []event
+	for {
+		var e event
+		if err := decoder.Decode(&e); err != nil {
+			if errors.Is(err, io.EOF) {
+				return events
+			}
+			t.Fatal(err)
+		}
+		events = append(events, e)
+	}
+}
+
+func TestViewerCoalescesOnlyConsecutiveOutputFromSameTerminal(t *testing.T) {
+	v := &viewer{out: make(chan event, 8)}
+	v.send(event{Type: "output", TerminalID: "a", Sequence: 1, Data: []byte("a")})
+	v.send(event{Type: "output", TerminalID: "a", Sequence: 2, Data: []byte("b")})
+	v.send(event{Type: "status", TerminalID: "a", Sequence: 2})
+	v.send(event{Type: "output", TerminalID: "a", Sequence: 3, Data: []byte("c")})
+	v.send(event{Type: "output", TerminalID: "b", Sequence: 1, Data: []byte("d")})
+	events := writtenViewerEvents(t, v)
+	if len(events) != 4 ||
+		events[0].Type != "output" || events[0].Sequence != 2 || string(events[0].Data) != "ab" ||
+		events[1].Type != "status" ||
+		events[2].TerminalID != "a" || string(events[2].Data) != "c" ||
+		events[3].TerminalID != "b" || string(events[3].Data) != "d" {
+		t.Fatalf("unexpected wire order: %+v", events)
+	}
+}
+
+func TestViewerCapsCoalescedOutputFrames(t *testing.T) {
+	for _, size := range []int{32 << 10, (32 << 10) - 1} {
+		v := &viewer{out: make(chan event, 3)}
+		for i, n := range []int{32 << 10, size, 2} {
+			v.send(event{Type: "output", Sequence: uint64(i + 1), Data: bytes.Repeat([]byte{byte(i)}, n)})
+		}
+		events := writtenViewerEvents(t, v)
+		if len(events) != 2 || events[0].Sequence != 2 || len(events[0].Data) != (32<<10)+size ||
+			events[1].Sequence != 3 || !bytes.Equal(events[1].Data, []byte{2, 2}) {
+			t.Fatalf("unexpected frames with second payload of %d bytes", size)
+		}
+	}
+}
+
+func TestViewerWritesHeldEventBeforeResyncAndDeferredEvents(t *testing.T) {
+	term := &terminal{id: "a", sequence: 3, cols: 100, rows: 30, emu: measurementEmulator(t, defaultScrollbackLimit)}
+	v := &viewer{out: make(chan event, 3), term: term}
+	v.send(event{Type: "output", TerminalID: "a", Sequence: 1, Data: []byte("a")})
+	v.send(event{Type: "output", TerminalID: "a", Sequence: 2, Data: []byte("b")})
+	v.send(event{Type: "context", Message: "queued"})
+	term.emu.write([]byte("abc"))
+	v.send(event{Type: "output", TerminalID: "a", Sequence: 3, Data: []byte("c")})
+	v.send(event{Type: "status", Sequence: 3})
+	v.send(event{Type: "context", Message: "deferred"})
+	events := writtenViewerEvents(t, v)
+	if len(events) != 5 || events[0].Type != "output" || string(events[0].Data) != "ab" ||
+		events[1].Type != "context" || events[1].Message != "queued" ||
+		events[2].Type != "snapshot" || events[2].Sequence != 3 || !bytes.Contains(events[2].Data, []byte("abc")) ||
+		events[3].Type != "status" || events[4].Type != "context" || events[4].Message != "deferred" {
+		t.Fatalf("expected queued output and context, then a snapshot and ordered deferred events, got %+v", events)
 	}
 }

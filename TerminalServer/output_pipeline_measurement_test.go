@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -21,6 +24,7 @@ import (
 
 const measurementMiB = 1 << 20
 const measurementTrickleWrites = 160
+const measurementTimestampBytes = 20
 
 var measurementTrickle = []byte("\r\x1b[K\x1b[32mibudo%\x1b[0m git status --short\n M TerminalServer/main.go\n")
 
@@ -29,7 +33,7 @@ func TestOutputMeasurementTrickleChild(t *testing.T) {
 		t.Skip("PTY measurement subprocess")
 	}
 	for range measurementTrickleWrites {
-		if _, err := os.Stdout.Write(measurementTrickle); err != nil {
+		if _, err := fmt.Fprintf(os.Stdout, "%019d %s", time.Now().UnixNano(), measurementTrickle); err != nil {
 			os.Exit(1)
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -95,13 +99,13 @@ func TestOutputPipelineMeasurement(t *testing.T) {
 	}{
 		{"yes", bytes.Repeat([]byte("y\n"), yesBytes/2), []string{"/bin/sh", "-c", fmt.Sprintf("/usr/bin/yes | /usr/bin/head -c %d", yesBytes)}},
 		{"cat", mixed, []string{"/bin/cat", path}},
-		{"trickle", bytes.Repeat(measurementTrickle, measurementTrickleWrites), []string{os.Args[0], "-test.run=^TestOutputMeasurementTrickleChild$"}},
+		{"trickle", bytes.Repeat(append([]byte("0000000000000000000 "), measurementTrickle...), measurementTrickleWrites), []string{os.Args[0], "-test.run=^TestOutputMeasurementTrickleChild$"}},
 	} {
 		// The PTY's default ONLCR expands each newline to CRLF.
 		expected := bytes.ReplaceAll(workload.data, []byte("\n"), []byte("\r\n"))
 		for _, attached := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/attached=%t", workload.name, attached), func(t *testing.T) {
-				measureOutput(t, workload.args, expected, attached)
+				measureOutput(t, workload.args, expected, attached, workload.name == "trickle")
 			})
 		}
 	}
@@ -110,10 +114,12 @@ func TestOutputPipelineMeasurement(t *testing.T) {
 type measurementWriterResult struct {
 	outputs, snapshots int
 	wireBytes          int64
+	outputBytes        int
+	latencies          []time.Duration
 	err                error
 }
 
-func measurementViewer(t *testing.T, term *terminal) (*viewer, <-chan measurementWriterResult) {
+func measurementViewer(t *testing.T, term *terminal, trickle bool) (*viewer, <-chan measurementWriterResult) {
 	t.Helper()
 	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
 	if err != nil {
@@ -128,50 +134,56 @@ func measurementViewer(t *testing.T, term *terminal) (*viewer, <-chan measuremen
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close(); reader.Close() })
-	v := &viewer{conn: conn, out: make(chan event, 128), term: term}
+	v := &viewer{conn: conn, out: make(chan event, viewerQueueCapacity), term: term}
 	term.viewers[v] = true
 	done := make(chan measurementWriterResult, 1)
+	go v.writeEvents(nil)
 	go func() {
-		drained := make(chan measurementWriterResult, 1)
-		go func() {
-			n, err := io.Copy(io.Discard, reader)
-			drained <- measurementWriterResult{wireBytes: n, err: err}
-		}()
+		defer reader.Close()
 		var result measurementWriterResult
-		for e := range v.out {
-			if result.err != nil {
-				continue
+		var pending []byte
+		recordBytes := measurementTimestampBytes + len(bytes.ReplaceAll(measurementTrickle, []byte("\n"), []byte("\r\n")))
+		scan := bufio.NewScanner(reader)
+		scan.Buffer(make([]byte, 128<<10), snapshotFrameBudget)
+		for scan.Scan() {
+			received := time.Now()
+			result.wireBytes += int64(len(scan.Bytes()) + 1)
+			var e event
+			if result.err = json.Unmarshal(scan.Bytes(), &e); result.err != nil {
+				break
 			}
-			resynced, err := v.resync()
-			if err != nil {
-				result.err = err
-				continue
-			}
-			for _, next := range append([]event{e}, resynced...) {
-				conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-				if result.err = writeEvent(conn, next); result.err != nil {
-					break
+			switch e.Type {
+			case "output":
+				result.outputs++
+				result.outputBytes += len(e.Data)
+				if !trickle {
+					continue
 				}
-				switch next.Type {
-				case "output":
-					result.outputs++
-				case "snapshot":
-					result.snapshots++
+				pending = append(pending, e.Data...)
+				for len(pending) >= recordBytes {
+					var sent int64
+					sent, result.err = strconv.ParseInt(string(pending[:measurementTimestampBytes-1]), 10, 64)
+					if result.err != nil {
+						done <- result
+						return
+					}
+					result.latencies = append(result.latencies, received.Sub(time.Unix(0, sent)))
+					pending = pending[recordBytes:]
 				}
+			case "snapshot":
+				result.snapshots++
 			}
 		}
-		conn.Close()
-		wire := <-drained
-		result.wireBytes = wire.wireBytes
 		if result.err == nil {
-			result.err = wire.err
+			result.err = scan.Err()
 		}
 		done <- result
 	}()
+
 	return v, done
 }
 
-func measureOutput(t *testing.T, args []string, expected []byte, attached bool) {
+func measureOutput(t *testing.T, args []string, expected []byte, attached, trickle bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
@@ -184,7 +196,7 @@ func measureOutput(t *testing.T, args []string, expected []byte, attached bool) 
 	var v *viewer
 	var done <-chan measurementWriterResult
 	if attached {
-		v, done = measurementViewer(t, term)
+		v, done = measurementViewer(t, term, trickle)
 		defer func() {
 			if v != nil {
 				close(v.out)
@@ -242,7 +254,7 @@ func measureOutput(t *testing.T, args []string, expected []byte, attached bool) 
 		close(v.out)
 		v = nil
 		wire = <-done
-		if wire.err != nil || wire.outputs == 0 || (wire.outputs != len(chunks) && wire.snapshots == 0) {
+		if wire.err != nil || wire.outputs == 0 || (wire.outputBytes != len(received) && wire.snapshots == 0) {
 			t.Fatalf("wire: %+v, generated %d events", wire, len(chunks))
 		}
 	}
@@ -261,6 +273,14 @@ func measureOutput(t *testing.T, args []string, expected []byte, attached bool) 
 	mib := float64(offset) / measurementMiB
 	sort.Ints(chunks)
 	quantile := func(p int) int { return chunks[(len(chunks)-1)*p/100] }
+	var p95 time.Duration
+	if attached && trickle {
+		if len(wire.latencies) != measurementTrickleWrites {
+			t.Fatalf("got %d trickle samples", len(wire.latencies))
+		}
+		sort.Slice(wire.latencies, func(i, j int) bool { return wire.latencies[i] < wire.latencies[j] })
+		p95 = wire.latencies[(len(wire.latencies)-1)*95/100]
+	}
 	histogram := [5]int{}
 	for _, n := range chunks {
 		switch {
@@ -276,8 +296,32 @@ func measureOutput(t *testing.T, args []string, expected []byte, attached bool) 
 			histogram[4]++
 		}
 	}
-	t.Logf("bytes=%d reads=%d events_per_MiB=%.2f read_bytes=%d/%d/%d/%d/%d histogram=%v parse_ms_per_MiB=%.3f parse_MiB_s=%.2f wall_ms=%.3f cpu_ms=%.3f cpu_core_pct=%.2f replay_cpu_ms=%.3f replay_share_pct=%.2f delivered_outputs=%d resync_snapshots=%d wire_bytes=%d",
+	t.Logf("bytes=%d reads=%d events_per_MiB=%.2f read_bytes=%d/%d/%d/%d/%d histogram=%v parse_ms_per_MiB=%.3f parse_MiB_s=%.2f wall_ms=%.3f cpu_ms=%.3f cpu_core_pct=%.2f replay_cpu_ms=%.3f replay_share_pct=%.2f delivered_outputs=%d resync_snapshots=%d wire_bytes=%d delivered_frames_per_MiB=%.2f trickle_p95_us=%d",
 		offset, len(chunks), float64(len(chunks))/mib, quantile(0), quantile(50), quantile(95), quantile(99), quantile(100), histogram,
 		float64(parse)/float64(time.Millisecond)/mib, mib/parse.Seconds(), float64(wall)/float64(time.Millisecond), float64(cpu)/float64(time.Millisecond),
-		100*float64(cpu)/float64(wall), float64(parseCPU)/float64(time.Millisecond), 100*float64(parseCPU)/float64(cpu), wire.outputs, wire.snapshots, wire.wireBytes)
+		100*float64(cpu)/float64(wall), float64(parseCPU)/float64(time.Millisecond), 100*float64(parseCPU)/float64(cpu), wire.outputs, wire.snapshots, wire.wireBytes, float64(wire.outputs)/mib, p95.Microseconds())
+}
+
+func TestOutputPipelineMeasurementEcho(t *testing.T) {
+	if os.Getenv("IBUDO_BENCH") != "1" {
+		t.Skip("set IBUDO_BENCH=1")
+	}
+	client := connectTest(t, testServer(t))
+	client.send(t, request{
+		Op: "attach", Backend: "ghostty", TerminalID: "echo",
+		Command: &launchCommand{Kind: "direct", Arguments: []string{"/bin/cat"}},
+	})
+	client.kind(t, "snapshot")
+	var samples []time.Duration
+	for range 160 {
+		time.Sleep(5 * time.Millisecond)
+		start := time.Now()
+		client.send(t, request{Op: "input", Data: []byte("x")})
+		if e := client.kind(t, "output"); string(e.Data) != "x" {
+			t.Fatalf("unexpected keystroke echo: %q", e.Data)
+		}
+		samples = append(samples, time.Since(start))
+	}
+	sort.Slice(samples, func(i, j int) bool { return samples[i] < samples[j] })
+	t.Logf("echo_p95_us=%d", samples[(len(samples)-1)*95/100].Microseconds())
 }

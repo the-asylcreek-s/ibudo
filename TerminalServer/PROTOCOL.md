@@ -89,6 +89,11 @@ event includes `exitCode` (negative signal number for signal exit, e.g. -9 for S
 tombstone, in memory and in the ledger, until it is terminated, so restoration
 cannot accidentally launch a replacement.
 
+The server may combine consecutive queued `output` events for the same
+terminal into one frame with up to 64 KiB of raw data. The frame carries the
+sequence of the last included chunk, so output sequence numbers can skip values.
+Apply output frames in arrival order.
+
 The most recent `attach` or `resize` sets the shared terminal grid. When its
 columns or rows change, the server also pushes a `status` event with the new
 dimensions to the other attached viewers. The requester gets its usual reply.
