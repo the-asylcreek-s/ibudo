@@ -118,6 +118,20 @@ func TestInvalidManagedLedgerRecordDoesNotBlockStartup(t *testing.T) {
 	if err != nil || json.Unmarshal(reply.Result, &got) != nil || got.Resource != valid.Resource || got.State != sshLost {
 		t.Fatalf("valid connection did not restore: %s, %v", reply.Result, err)
 	}
+	data, err = os.ReadFile(ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rewritten []ledgerEntry
+	if err := json.Unmarshal(data, &rewritten); err != nil {
+		t.Fatal(err)
+	}
+	if len(rewritten) != 2 {
+		t.Fatalf("rewritten ledger: %s", data)
+	}
+	if e := rewritten[0]; e.ID != "ssh-invalid" || !e.Lost || !e.InvalidManaged || e.Managed != nil || e.ExitCode != nil {
+		t.Fatalf("invalid record not reduced to a tombstone: %s", data)
+	}
 
 	assertLost := func() {
 		t.Helper()
