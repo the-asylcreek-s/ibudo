@@ -11,7 +11,7 @@ BUILD="$ROOT/.build/terminal-server"
 SOURCE="$BUILD/ghostty"
 APP="$BUILD/IbudoTerminalServer.app"
 BINARY="$APP/Contents/MacOS/terminal-server"
-REV=0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec # libghostty-vt 1.0.0
+REV=108cacb17ed8990840cd14abfce43d8ed8503ca1 # libghostty-vt 1.0.1
 MODE="${1:-build}"
 case "$MODE" in build|--check) [[ $# -le 1 ]] ;; go) ;; *) echo "Usage: $0 [--check | go <args>]" >&2; exit 2 ;; esac
 
