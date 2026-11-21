@@ -17,7 +17,21 @@ public struct SSHUploadSessionOption: Sendable, Identifiable {
 
 public struct SSHCapturedUploadSession: Sendable {
   public let option: SSHUploadSessionOption
-  public var host: String { launchIdentity.address }
+  public var approvalAddress: String {
+    switch launchIdentity {
+    case .profile(_, _, let snapshot):
+      let uri = snapshot.address.hasPrefix("ssh://") ? URLComponents(string: snapshot.address) : nil
+      let target = snapshot.address.split(separator: "@", maxSplits: 1)
+      let user = uri?.user ?? (target.count == 2 ? String(target[0]) : snapshot.username)
+      let port = uri?.port ?? snapshot.port.map(Int.init)
+      var address = uri?.host ?? String(target.last ?? Substring(snapshot.address))
+      if address.contains(":"), !address.hasPrefix("[") { address = "[\(address)]" }
+      if let user { address = "\(user)@\(address)" }
+      if let port { address += ":\(port)" }
+      if user == nil || port == nil { address += " (SSH configuration supplies unset fields)" }
+      return address
+    }
+  }
   let processGeneration: SSHProcessGeneration
   let launchIdentity: SSHPaneLaunchIdentity
   let connection: SSHOwnedConnection?
@@ -70,7 +84,13 @@ extension TerminalRuntimeRegistry {
     else {
       throw SSHFileUploadError.staleSession
     }
-    let current = try captureUploadSession(session.option.paneContentID)
+    let current: SSHCapturedUploadSession
+    do {
+      current = try captureUploadSession(session.option.paneContentID)
+    } catch SSHFileUploadError.helperUnavailable {
+      // An unavailable helper cannot validate a previously captured session.
+      throw SSHFileUploadError.staleSession
+    }
     guard current.connection === session.connection,
       current.managedResource == session.managedResource,
       current.processGeneration == session.processGeneration,
@@ -174,7 +194,7 @@ extension SSHRemoteCapabilityStore {
       processGeneration == session.processGeneration, launchIdentity == session.launchIdentity,
       snapshot.sessionID == session.sessionID
     else { throw SSHFileUploadError.staleSession }
-    guard snapshot.state == .ready else { throw SSHFileUploadError.helperUnavailable }
+    guard snapshot.state == .ready else { throw SSHFileUploadError.staleSession }
   }
 
   func startUploadCommand(_ command: SSHUploadHelperCommand, session: SSHCapturedUploadSession)

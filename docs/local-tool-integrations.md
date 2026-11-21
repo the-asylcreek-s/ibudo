@@ -135,8 +135,10 @@ unique absolute paths and `destination` as an absolute remote directory path.
 
 The response reports `data.status: "pending"` and `data.operation_id`.
 Ibudo attaches an approval sheet to the window hosting the addressed SSH pane.
-The sheet shows the caller-supplied tool name, source paths, host and pane, remote
-directory, and collision policy. Deny is the default and Escape denies.
+The sheet shows the caller-supplied tool name, source paths, SSH profile and
+address, pane title, remote directory, and collision policy. The address
+identifies any fields left to the SSH configuration. Deny is the default and
+Escape denies.
 
 Poll with `{"kind":"operation.status","operation_id":"<uuid>"}` as the intent.
 The operation stays pending while the sheet is open. Once approved and started,
@@ -144,12 +146,15 @@ The operation stays pending while the sheet is open. Once approved and started,
 copy. Use `transfer.status` to track the copy and `transfer.cancel` to stop it.
 
 A rejected operation reports `data.status: "failed"` and `data.error.code`.
-`approval_denied` means the sheet was denied or could not be shown.
+`approval_denied` means the user denied the request. If the window cannot show
+the sheet, the operation returns `control_unavailable` with diagnostic
+`approval_unavailable`.
 `approval_expired` means the two-minute approval window elapsed.
 `approval_mismatch` means the original SSH session or pane window changed.
-Approval starts exactly the displayed request once. An operation ID only
-supports polling. Supplying a well-formed socket `confirmation_token` to either transfer
-start action returns `approval_mismatch`.
+Approval starts exactly the displayed request once. Ibudo captures file
+identities before showing the sheet and rejects changed files during copying.
+An operation ID only supports polling. Supplying a well-formed socket
+`confirmation_token` to either transfer start action returns `approval_mismatch`.
 
 ## Local control reads
 

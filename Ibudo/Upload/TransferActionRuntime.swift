@@ -15,8 +15,8 @@ struct TransferActionRuntime {
         throw LocalControlRequestError(code: .approvalMismatch)
       }
       guard let runtime = runtime.runtime,
-        let paneID = (context.commandDeliveryTargetPane ?? context.selectedOrCurrentPane)?.id,
-        request.payload["pane_id"].map({ $0 == .string(paneID.rawValue) }) ?? true,
+        let pane = context.commandDeliveryTargetPane ?? context.selectedOrCurrentPane,
+        request.payload["pane_id"].map({ $0 == .string(pane.id.rawValue) }) ?? true,
         case .string(let encodedPaths)? = request.payload["source_paths"],
         let paths = try? JSONDecoder().decode([String].self, from: Data(encodedPaths.utf8)),
         (1...64).contains(paths.count), Set(paths).count == paths.count,
@@ -30,7 +30,7 @@ struct TransferActionRuntime {
       do {
         guard
           let transferID = try await startTransfer(
-            runtime: runtime, paths: paths, destination: destination, paneID: paneID,
+            runtime: runtime, paths: paths, destination: destination, pane: pane,
             policy: policy, originWindowID: context.focusedWindowID, tool: tool)
         else { return Self.unavailable }
         return .succeeded(
@@ -47,9 +47,10 @@ struct TransferActionRuntime {
   }
 
   private func startTransfer(
-    runtime: IbudoRuntime, paths: [String], destination: String, paneID: PaneContentID,
+    runtime: IbudoRuntime, paths: [String], destination: String, pane: PaneActionContext,
     policy: SSHFileUploadCollisionPolicy, originWindowID: String?, tool: String?
   ) async throws -> UUID? {
+    let paneID = pane.id
     let coordinator = runtime.resolveUploadPickerCoordinator()
     guard let tool else {
       return try await coordinator.startTransfer(
@@ -57,30 +58,37 @@ struct TransferActionRuntime {
         policy: policy, originWindowID: originWindowID)
     }
     let registry = runtime.terminalRuntimeRegistry
-    guard let session = try? registry.captureUploadSession(paneID),
-      let parent = registry.uploadApprovalWindow(for: paneID)
-    else { return nil }
-    let approval = LocalControlTransferApproval { request, deadline in
-      await LocalControlTransferApproval.present(request, deadline: deadline, parent: parent)
+    guard let session = try? registry.captureUploadSession(paneID) else { return nil }
+    guard let parent = registry.uploadApprovalWindow(for: paneID),
+      LocalControlTransferApproval.canPresent(in: parent)
+    else {
+      throw LocalControlTransferApproval.unavailable
     }
-    return try await approval.start(
-      .init(
-        tool: tool, paths: paths, paneID: paneID, host: session.host,
-        destination: destination, policy: policy),
-      matches: {
-        registry.uploadApprovalWindow(for: paneID) === parent
-          && (try? registry.validateUploadSession(session)) != nil
-      },
-      copy: { approved in
-        do {
-          return try await coordinator.startTransfer(
-            paths: approved.paths, destination: approved.destination, paneID: approved.paneID,
-            policy: approved.policy, originWindowID: String(parent.windowNumber),
-            capturedSession: session)
-        } catch SSHFileUploadError.staleSession {
-          throw LocalControlRequestError(code: .approvalMismatch)
-        }
-      })
+    let approval = LocalControlTransferApproval { request, deadline in
+      try await LocalControlTransferApproval.present(request, deadline: deadline, parent: parent)
+    }
+    do {
+      return try await coordinator.startTransfer(
+        paths: paths, destination: destination, paneID: paneID,
+        policy: policy, originWindowID: String(parent.windowNumber), capturedSession: session
+      ) { files in
+        try await approval.authorize(
+          .init(
+            tool: tool, paths: files.map(\.path), profileLabel: session.option.label,
+            sshAddress: session.approvalAddress, paneTitle: pane.title,
+            destination: destination, policy: policy),
+          matches: {
+            registry.uploadApprovalWindow(for: paneID) === parent
+              && (try? registry.validateUploadSession(session)) != nil
+          })
+      }
+    } catch SSHFileUploadError.staleSession {
+      throw LocalControlRequestError(code: .approvalMismatch)
+    } catch SSHFileUploadError.helperUnavailable
+      where (try? registry.validateUploadSession(session)) == nil
+    {
+      throw LocalControlRequestError(code: .approvalMismatch)
+    }
   }
 
   var cancel: AsyncActionHandler {

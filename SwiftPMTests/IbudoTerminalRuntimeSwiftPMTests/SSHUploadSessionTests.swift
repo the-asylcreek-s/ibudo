@@ -46,7 +46,8 @@ final class SSHUploadSessionTests: XCTestCase {
     defer { connection.close() }
     registry.sshRemoteCWDBindings[pane] = .init(
       processGeneration: process.generation,
-      channel: SSHRemoteCWDChannel(), launchIdentity: .testProfile(address: "example.invalid"),
+      channel: SSHRemoteCWDChannel(),
+      launchIdentity: .testProfile(address: "example.invalid", username: "builder", port: 2222),
       capabilityEnvironment: [:], ownedConnection: connection)
     XCTAssertEqual(registry.uploadSessionOptions().first?.helperAvailable, false)
     XCTAssertThrowsError(try registry.captureUploadSession(pane)) { error in
@@ -71,8 +72,17 @@ final class SSHUploadSessionTests: XCTestCase {
     }
     registry.sshRemoteCapabilitySnapshots[pane] = snapshot
     let captured = try registry.captureUploadSession(pane)
+    XCTAssertEqual(captured.approvalAddress, "builder@example.invalid:2222")
     registry.focusedPaneContentID = "another-local-pane"
     XCTAssertNoThrow(try registry.validateUploadSession(captured))
+    registry.sshRemoteCapabilitySnapshots[pane] = nil
+    XCTAssertThrowsError(try registry.captureUploadSession(pane)) { error in
+      XCTAssertEqual(error as? SSHFileUploadError, .helperUnavailable)
+    }
+    XCTAssertThrowsError(try registry.validateUploadSession(captured)) { error in
+      XCTAssertEqual(error as? SSHFileUploadError, .staleSession)
+    }
+    registry.sshRemoteCapabilitySnapshots[pane] = snapshot
     let replacement = try SSHOwnedConnection(
       base: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.invalid"]))
     defer { replacement.close() }

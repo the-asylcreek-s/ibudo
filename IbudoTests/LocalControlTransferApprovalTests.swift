@@ -1,33 +1,86 @@
+import Foundation
 import IbudoCommands
 import IbudoCore
+@testable import IbudoTerminalRuntime
 import XCTest
 
 @MainActor
 final class LocalControlTransferApprovalTests: XCTestCase {
   private let request = LocalControlTransferApproval.Request(
     tool: "fixture", paths: ["/tmp/source1", "/tmp/source2"],
-    paneID: PaneContentID("ssh-pane"), host: "example.test",
+    profileLabel: "Build machine", sshAddress: "builder@example.test:2222", paneTitle: "Deploy",
     destination: "/tmp/destination", policy: .skip)
 
-  func testApprovalStartsOneCopyWithTheShownRequest() async throws {
-    let id = UUID()
+  func testApprovalShowsRequestBeforeValidatingSession() async throws {
     var events: [String] = []
     let approval = LocalControlTransferApproval { shown, _ in
       XCTAssertEqual(shown.tool, self.request.tool)
-      XCTAssertEqual(shown.host, self.request.host)
+      XCTAssertEqual(shown.profileLabel, self.request.profileLabel)
+      XCTAssertEqual(shown.sshAddress, self.request.sshAddress)
+      XCTAssertEqual(shown.paneTitle, self.request.paneTitle)
+      XCTAssertEqual(shown.paths, self.request.paths)
+      XCTAssertEqual(shown.destination, self.request.destination)
+      XCTAssertEqual(shown.policy, self.request.policy)
       events.append("approve")
       return true
     }
-    let transferID = try await approval.start(request, matches: { true }) { approved in
-      XCTAssertEqual(approved.paths, self.request.paths)
-      XCTAssertEqual(approved.paneID, self.request.paneID)
-      XCTAssertEqual(approved.destination, self.request.destination)
-      XCTAssertEqual(approved.policy, self.request.policy)
-      events.append("copy")
-      return id
+    try await approval.authorize(request) {
+      events.append("validate")
+      return true
     }
-    XCTAssertEqual(transferID, id)
-    XCTAssertEqual(events, ["approve", "copy"])
+    XCTAssertEqual(events, ["approve", "validate"])
+  }
+
+  func testReplacingSourceDuringApprovalCannotSendReplacementBytes() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let source = folder.appendingPathComponent("source.txt")
+    try Data("first".utf8).write(to: source)
+    var sent = Data()
+    let transport = UploadPickerTransport(
+      registry: TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter()),
+      copyFile: { source, _, _, _, _, _ in
+        guard case .local(let file) = source else { throw SSHFileUploadError.sourceUnavailable }
+        sent = try await SSHFileCopyReader.local(file).read(offset: 0, maxBytes: 5)
+        return SSHFileUploadResult(
+          outcome: .uploaded, basename: file.basename, path: "/remote/source.txt",
+          bytes: Int64(sent.count))
+      })
+    let entries = try await transport.captureAndApproveLocalSources([source.path]) { shown in
+      XCTAssertEqual(shown.map(\.path), [source.path])
+      try Data("other".utf8).write(to: source, options: .atomic)
+    }
+    let errors = await transport.prepare(
+      source: .local, destination: .local, path: folder.path, entries: entries)
+    XCTAssertTrue(errors.isEmpty)
+    do {
+      _ = try await transport.copy(
+        try XCTUnwrap(entries.first), attempt: UUID(), policy: .skip, progress: { _ in },
+        finalizing: {})
+      XCTFail("The replaced file was accepted")
+    } catch {
+      XCTAssertEqual(error as? SSHFileUploadError, .sourceChanged)
+    }
+    XCTAssertTrue(sent.isEmpty)
+  }
+
+  func testUnavailablePresenterReturnsControlUnavailable() async {
+    let approval = LocalControlTransferApproval { _, _ in
+      throw LocalControlTransferApproval.unavailable
+    }
+    do {
+      try await approval.authorize(request) {
+        XCTFail("Validated after presentation failed")
+        return true
+      }
+      XCTFail("Expected approval_unavailable")
+    } catch let error as LocalControlRequestError {
+      XCTAssertEqual(error.code, .controlUnavailable)
+      XCTAssertEqual(error.diagnosticCode, "approval_unavailable")
+    } catch {
+      XCTFail("Unexpected error: \(error)")
+    }
   }
 
   func testDenialDoesNotStartCopy() async {
@@ -99,10 +152,7 @@ final class LocalControlTransferApprovalTests: XCTestCase {
     matches: () -> Bool = { true }, file: StaticString = #filePath, line: UInt = #line
   ) async {
     do {
-      _ = try await approval.start(request, matches: matches) { _ in
-        XCTFail("Copy started", file: file, line: line)
-        return nil
-      }
+      try await approval.authorize(request, matches: matches)
       XCTFail("Expected \(code.rawValue)", file: file, line: line)
     } catch {
       XCTAssertEqual((error as? LocalControlRequestError)?.code, code, file: file, line: line)

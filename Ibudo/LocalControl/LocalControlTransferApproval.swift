@@ -11,33 +11,40 @@ struct LocalControlTransferApproval {
   struct Request {
     let tool: String
     let paths: [String]
-    let paneID: PaneContentID
-    let host: String
+    let profileLabel: String
+    let sshAddress: String
+    let paneTitle: String
     let destination: String
     let policy: SSHFileUploadCollisionPolicy
   }
 
   var now: () -> ContinuousClock.Instant = { ContinuousClock().now }
-  let present: (Request, ContinuousClock.Instant) async -> Bool
+  let present: (Request, ContinuousClock.Instant) async throws -> Bool
 
-  func start(
+  func authorize(
     _ request: Request,
-    matches: () -> Bool,
-    copy: (Request) async throws -> UUID?
-  ) async throws -> UUID? {
+    matches: () -> Bool
+  ) async throws {
     let deadline = now() + .seconds(120)
-    let approved = await present(request, deadline)
+    let approved = try await present(request, deadline)
     guard now() < deadline else { throw LocalControlRequestError(code: .approvalExpired) }
     guard approved else { throw LocalControlRequestError(code: .approvalDenied) }
     try Task.checkCancellation()
     guard matches() else { throw LocalControlRequestError(code: .approvalMismatch) }
-    return try await copy(request)
+  }
+
+  static var unavailable: LocalControlRequestError {
+    LocalControlRequestError(code: .controlUnavailable, diagnosticCode: "approval_unavailable")
+  }
+
+  static func canPresent(in parent: NSWindow) -> Bool {
+    parent.isVisible && parent.attachedSheet == nil
   }
 
   static func present(
     _ request: Request, deadline: ContinuousClock.Instant, parent: NSWindow
-  ) async -> Bool {
-    guard parent.isVisible, parent.attachedSheet == nil else { return false }
+  ) async throws -> Bool {
+    guard canPresent(in: parent) else { throw unavailable }
     let alert = NSAlert()
     alert.messageText = "Allow this file transfer?"
     alert.informativeText = "Review the files and SSH destination before approving."
@@ -50,8 +57,9 @@ struct LocalControlTransferApproval {
       text.isEditable = false
       text.string = """
         Requesting tool: \(request.tool)
-        SSH host: \(request.host.debugDescription)
-        Pane: \(request.paneID.rawValue)
+        SSH profile: \(request.profileLabel.debugDescription)
+        SSH address: \(request.sshAddress.debugDescription)
+        Pane: \(request.paneTitle.debugDescription)
         Destination: \(request.destination.debugDescription)
         Collision policy: \(request.policy.rawValue)
 
@@ -61,26 +69,36 @@ struct LocalControlTransferApproval {
     }
     alert.accessoryView = details
     let sheet = alert.window
-    return await withCheckedContinuation { continuation in
-      var pending: CheckedContinuation<Bool, Never>? = continuation
-      func finish(_ approved: Bool) {
+    let response: NSApplication.ModalResponse = await withCheckedContinuation { continuation in
+      var pending: CheckedContinuation<NSApplication.ModalResponse, Never>? = continuation
+      func finish(_ response: NSApplication.ModalResponse) {
         let result = pending
         pending = nil
-        result?.resume(returning: approved)
+        result?.resume(returning: response)
       }
       let timeout = Task {
         do { try await ContinuousClock().sleep(until: deadline) } catch { return }
         if parent.attachedSheet === sheet {
-          parent.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+          parent.endSheet(sheet, returnCode: .abort)
         }
-        finish(false)
+        finish(.abort)
       }
       alert.beginSheetModal(for: parent) { response in
         timeout.cancel()
-        finish(response == .alertSecondButtonReturn)
+        finish(response)
       }
       deny.keyEquivalent = "\u{1b}"
       sheet.defaultButtonCell = deny.cell as? NSButtonCell
+    }
+    switch response {
+    case .alertFirstButtonReturn:
+      return false
+    case .abort where ContinuousClock().now >= deadline:
+      return false
+    case .alertSecondButtonReturn:
+      return true
+    default:
+      throw unavailable
     }
   }
 }

@@ -26,6 +26,14 @@ final class UploadPickerTransport {
     try await files.capture(paths)
   }
 
+  func captureAndApproveLocalSources(
+    _ paths: [String], approve: ([UploadPickerEntry]) async throws -> Void
+  ) async throws -> [UploadPickerEntry] {
+    let entries = try await captureLocalSources(paths)
+    try await approve(entries)
+    return entries
+  }
+
   func reset() async {
     sources = [:]
     destination = nil
