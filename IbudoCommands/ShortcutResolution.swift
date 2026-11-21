@@ -645,7 +645,8 @@ enum ShortcutKeymapEligibility {
 
   private static let ineligibleActionIDs: Set<ActionID> = [
     "diagnostics.reset_session_restore",
-    "ssh.import_openssh_config.preview"
+    "ssh.import_openssh_config.preview",
+    "transfer.status"
   ]
 }
 

@@ -209,7 +209,7 @@ extension BuiltInActions {
         id: "ssh.import_openssh_config.preview", title: "Preview OpenSSH Import",
         category: .ssh, context: .workspace,
         payloadSchema: ActionPayloadSchema(fields: ["path": .init(.string, required: false)]),
-        availability: { _, _ in sshImportAvailability(actions.previewOpenSSHImport) },
+        availability: { _, _ in sshRuntimeAvailability(actions.previewOpenSSHImport) },
         asyncHandler: actions.previewOpenSSHImport
       ),
       descriptor(
@@ -217,8 +217,26 @@ extension BuiltInActions {
         category: .ssh, context: .workspace,
         payloadSchema: ActionPayloadSchema(fields: ["preview_token": .init(.string)]),
         sideEffects: [.mutatesExternalState],
-        availability: { _, _ in sshImportAvailability(actions.applyOpenSSHImport) },
+        availability: { _, _ in sshRuntimeAvailability(actions.applyOpenSSHImport) },
         asyncHandler: actions.applyOpenSSHImport
+      ),
+      transferStartDescriptor(
+        id: "transfer.start", title: "Start File Transfer", replaces: false, handler: actions.startTransfer),
+      transferStartDescriptor(
+        id: "transfer.start_replace", title: "Start File Transfer and Replace Existing Files",
+        replaces: true, handler: actions.startTransfer),
+      descriptor(
+        id: "transfer.cancel", title: "Cancel File Transfer", category: .ssh, context: .workspace,
+        payloadSchema: ActionPayloadSchema(fields: ["transfer_id": .init(.string)]),
+        sideEffects: [.mutatesSession],
+        availability: { _, _ in sshRuntimeAvailability(actions.cancelTransfer) },
+        asyncHandler: actions.cancelTransfer
+      ),
+      descriptor(
+        id: "transfer.status", title: "File Transfer Status", category: .ssh, context: .workspace,
+        payloadSchema: ActionPayloadSchema(fields: ["transfer_id": .init(.string)]),
+        availability: { _, _ in sshRuntimeAvailability(actions.transferStatus) },
+        asyncHandler: actions.transferStatus
       ),
       descriptor(
         id: "ssh.connect_profile",
@@ -239,10 +257,24 @@ extension BuiltInActions {
       ),
     ]
   }
-  private static func sshImportAvailability(_ handler: AsyncActionHandler?) -> ActionAvailability {
+  private static func transferStartDescriptor(
+    id: ActionID, title: String, replaces: Bool, handler: AsyncActionHandler?
+  ) -> ActionDescriptor {
+    descriptor(
+      id: id, title: title, category: .ssh, context: .workspaceTab,
+      payloadSchema: ActionPayloadSchema(fields: [
+        "pane_id": .init(.string, required: false), "source_paths": .init(.string),
+        "destination": .init(.string), "collision_policy": .init(.string),
+      ]),
+      sideEffects: [.mutatesExternalState], requiresConfirmation: replaces,
+      availability: { _, _ in sshRuntimeAvailability(handler) }, asyncHandler: handler
+    )
+  }
+
+  private static func sshRuntimeAvailability(_ handler: AsyncActionHandler?) -> ActionAvailability {
     handler == nil
       ? .unavailable(ActionUnavailable(
-        reason: "SSH import is unavailable.", diagnosticCode: "missing_ssh_import_runtime"))
+        reason: "SSH runtime is unavailable.", diagnosticCode: "missing_ssh_runtime"))
       : .available
   }
 

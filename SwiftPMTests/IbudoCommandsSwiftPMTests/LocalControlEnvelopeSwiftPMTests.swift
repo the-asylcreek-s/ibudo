@@ -88,6 +88,27 @@ import Testing
   #expect(request.endpointPayload == ["path": .string("/tmp/example-ssh-config")])
 }
 
+@Test func localControlDecodesTransferSourcePaths() throws {
+  let request = try LocalControlRequest.decode(
+    from: requestData(
+      """
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_transfer",
+        "source": { "kind": "helper", "tool": "cli" },
+        "intent": { "action_id": "transfer.start", "payload": { "source_paths": ["/tmp/example"] } }
+      }
+      """))
+  guard case .action(.run, let action) = request.intent,
+    case .string(let paths)? = action.payload["source_paths"]
+  else {
+    Issue.record("Expected transfer source paths in the action payload")
+    return
+  }
+  #expect(try JSONDecoder().decode([String].self, from: Data(paths.utf8)) == ["/tmp/example"])
+}
+
 @Test func localControlDecodesNvimEndpointPayloadsWithoutWideningActionPayloads() throws {
   let request = try LocalControlRequest.decode(
     from: requestData(

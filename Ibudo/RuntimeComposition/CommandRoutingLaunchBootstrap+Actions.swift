@@ -82,6 +82,7 @@ extension CommandRoutingLaunchBootstrap {
       foundation: foundation,
       terminal: terminal
     ).actionHandlers()
+    let transfers = TransferActionRuntime(runtime: foundation.runtimeReference)
     return SSHActionHandlers(
       resolveProfileIdentity: inputs.ssh.resolveProfileIdentity,
       importOpenSSHConfigAvailability: { _, context in
@@ -94,6 +95,9 @@ extension CommandRoutingLaunchBootstrap {
             ))
       },
       importOpenSSHConfig: importOpenSSHConfig,
+      startTransfer: transfers.start,
+      cancelTransfer: transfers.cancel,
+      transferStatus: transfers.status,
       previewOpenSSHImport: inputs.presentation.sshImportCoordinator?.previewAction,
       applyOpenSSHImport: inputs.presentation.sshImportCoordinator?.applyAction,
       retryRemoteHelperAvailability: { _, context in

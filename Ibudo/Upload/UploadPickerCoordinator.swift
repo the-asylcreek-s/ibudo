@@ -9,6 +9,8 @@ import SwiftUI
 @MainActor
 final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
   private let registry: TerminalRuntimeRegistry
+  private var headlessTransfer: UploadPickerModel?
+  private var startingTransfer = false
   private(set) var model: UploadPickerModel?
   private(set) var panel: NSPanel?
   private weak var parent: NSWindow?
@@ -40,22 +42,7 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
     self.parent = parent
     previousResponder = parent.firstResponder
     self.finishFocus = finishFocus
-    let transport = UploadPickerTransport(registry: registry)
-    let model = UploadPickerModel(
-      originWindowID: context.focusedWindowID,
-      home: { try await transport.home($0, endpoint: $1) },
-      list: { try await transport.list($0, endpoint: $1, path: $2) },
-      resetSources: { await transport.reset() },
-      prepare: { await transport.prepare(source: $0, destination: $1, path: $2, entries: $3) },
-      transfer: { entry, _, attempt, policy, progress, finalizing in
-        try await transport.copy(
-          entry, attempt: attempt, policy: policy,
-          progress: progress, finalizing: finalizing)
-      })
-    model.sessions = registry.uploadSessionOptions().map {
-      UploadPickerSession(id: $0.id, label: $0.label, profileID: $0.profileID)
-    }
-    model.observation = { [weak self] in self?.observation?($0) }
+    let model = makeModel(originWindowID: context.focusedWindowID)
     model.close = { [weak self] in self?.close() }
     self.model = model
     let panel = NSPanel(
@@ -80,6 +67,66 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
     {
       model.chooseDestination(.remote(origin), initialFolder: target?.destination)
     }
+  }
+
+  private func makeModel(
+    originWindowID: String?, transport: UploadPickerTransport? = nil
+  ) -> UploadPickerModel {
+    let transport = transport ?? UploadPickerTransport(registry: registry)
+    let model = UploadPickerModel(
+      originWindowID: originWindowID,
+      home: { try await transport.home($0, endpoint: $1) },
+      list: { try await transport.list($0, endpoint: $1, path: $2) },
+      resetSources: { await transport.reset() },
+      prepare: { await transport.prepare(source: $0, destination: $1, path: $2, entries: $3) },
+      transfer: { entry, _, attempt, policy, progress, finalizing in
+        try await transport.copy(
+          entry, attempt: attempt, policy: policy,
+          progress: progress, finalizing: finalizing)
+      })
+    model.sessions = registry.uploadSessionOptions().map {
+      UploadPickerSession(id: $0.id, label: $0.label, profileID: $0.profileID)
+    }
+    model.observation = { [weak self] in self?.observation?($0) }
+    return model
+  }
+
+  func startTransfer(
+    paths: [String], destination: String, paneID: PaneContentID,
+    policy: SSHFileUploadCollisionPolicy, originWindowID: String?
+  ) async throws -> UUID? {
+    guard !startingTransfer, headlessTransfer?.running != true else { return nil }
+    startingTransfer = true
+    defer { startingTransfer = false }
+    let transport = UploadPickerTransport(registry: registry)
+    let model = makeModel(originWindowID: originWindowID, transport: transport)
+    let endpoint = UploadPickerEndpoint.remote(paneID)
+    _ = try await transport.home(.destination, endpoint: endpoint)
+    let files = try paths.map { path in
+      let url = URL(fileURLWithPath: path)
+      let values = try url.resourceValues(forKeys: [
+        .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey,
+      ])
+      guard values.isRegularFile == true, values.isSymbolicLink != true,
+        let size = values.fileSize
+      else { throw SSHFileUploadError.sourceNotRegular }
+      return UploadPickerEntry(
+        path: path, name: url.lastPathComponent, isDirectory: false, size: Int64(size))
+    }
+    try Task.checkCancellation()
+    model.target.endpoint = endpoint
+    guard let id = model.startTransfer(files: files, destination: destination, policy: policy)
+    else {
+      return nil
+    }
+    headlessTransfer = model
+    return id
+  }
+
+  func transfer(id: UUID) -> UploadPickerModel? {
+    if headlessTransfer?.batchID == id { return headlessTransfer }
+    if model?.batchID == id { return model }
+    return nil
   }
 
   func resultIsVisible(pickerID: UUID, batchID: UUID) -> Bool {
@@ -112,6 +159,7 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
     if let parent, parent.attachedSheet === panel { parent.endSheet(panel) } else { didClose() }
   }
   func shutdown() async {
+    await headlessTransfer?.shutdown()
     await model?.shutdown()
     close()
   }
