@@ -10,7 +10,7 @@ struct LocalControlActionCatalogSwiftPMTests {
     let builtIns = try ActionRegistry.builtIns()
     let rename = try #require(builtIns.descriptor(for: "workspace.rename"))
     let registry = try ActionRegistry(
-      descriptors: [rename, try #require(builtIns.descriptor(for: "workspace.delete"))],
+      descriptors: [rename, try #require(builtIns.descriptor(for: "git.refresh"))],
       deprecatedAliases: ["workspace.set_name": rename.id]
     )
 

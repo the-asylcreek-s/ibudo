@@ -9,7 +9,6 @@ public enum LocalControlActionAllowlistDecision: Equatable, Sendable {
 public enum LocalControlActionAllowlistRejection: Equatable, Sendable {
   case unknown(ActionID)
   case notAllowlisted(canonicalID: ActionID)
-  case confirmationRequired(canonicalID: ActionID)
 
   public var responseCode: LocalControlErrorCode {
     switch self {
@@ -17,8 +16,6 @@ public enum LocalControlActionAllowlistRejection: Equatable, Sendable {
       .unknownAction
     case .notAllowlisted:
       .actionUnavailable
-    case .confirmationRequired:
-      .confirmationRequired
     }
   }
 
@@ -28,8 +25,6 @@ public enum LocalControlActionAllowlistRejection: Equatable, Sendable {
       "unknown_action"
     case .notAllowlisted:
       "action_not_allowlisted"
-    case .confirmationRequired:
-      "confirmation_required"
     }
   }
 
@@ -39,8 +34,6 @@ public enum LocalControlActionAllowlistRejection: Equatable, Sendable {
       "Unknown action: \(actionID.rawValue)"
     case .notAllowlisted(let canonicalID):
       "Action is not allowlisted for local control: \(canonicalID.rawValue)"
-    case .confirmationRequired(let canonicalID):
-      "Action requires confirmation: \(canonicalID.rawValue)"
     }
   }
 }
@@ -141,14 +134,11 @@ public enum LocalControlActionAllowlist {
     registry: ActionRegistry
   ) -> LocalControlActionAllowlistDecision {
     let canonicalID = registry.canonicalID(for: actionID)
-    guard let descriptor = registry.descriptor(for: actionID) else {
+    guard registry.descriptor(for: actionID) != nil else {
       return .rejected(.unknown(actionID))
     }
     guard allowedActionIDSet.contains(canonicalID) else {
       return .rejected(.notAllowlisted(canonicalID: canonicalID))
-    }
-    guard !descriptor.requiresConfirmation else {
-      return .rejected(.confirmationRequired(canonicalID: canonicalID))
     }
     return .allowed(canonicalID: canonicalID)
   }

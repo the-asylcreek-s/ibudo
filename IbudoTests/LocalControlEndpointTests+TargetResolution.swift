@@ -186,7 +186,7 @@ extension LocalControlEndpointTests {
     let fixture = LocalControlEndpointFixture()
     let dispatcher = ActionDispatcher(
       registry: try ActionRegistry(descriptors: [
-        LocalControlEndpointFixture.descriptor(id: "workspace.delete", fields: [:])
+        LocalControlEndpointFixture.descriptor(id: "git.open", fields: [:])
       ]))
     let bridge = LocalControlDispatchBridge(
       resolver: LocalControlTargetResolver(
@@ -215,7 +215,7 @@ extension LocalControlEndpointTests {
       requestID: "excluded-before-target",
       address: missingFreshnessAndTarget,
       kind: .run,
-      request: ActionRequest(id: "workspace.delete")
+      request: ActionRequest(id: "git.open")
     )
     XCTAssertEqual(excluded.failure?.code, .actionUnavailable)
     XCTAssertEqual(excluded.failure?.diagnosticCode, "action_not_allowlisted")

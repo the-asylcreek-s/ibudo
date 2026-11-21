@@ -341,6 +341,13 @@ extension LocalControlEndpointTests {
 
   func testWorkspaceDeletePollsRuntimeConfirmationAndReceipt() async throws {
     let fixture = try WorkspaceDeleteFixture()
+    let catalog = try LocalControlEndpointFixture().response(
+      from: fixture.endpoint, request: Self.request(intent: ["kind": "actions.list"]))
+    let delete = try XCTUnwrap(
+      catalog.data?["actions"]?.arrayValue?.first {
+        $0.objectValue?["id"] == .string("workspace.delete")
+      }?.objectValue)
+    XCTAssertEqual(delete["requires_confirmation"], .bool(true))
     let runtimeToken = try await fixture.continuation(tabID: fixture.firstTabID)
 
     fixture.adapter.closeResults[fixture.paneID] = .closed(fixture.paneID)

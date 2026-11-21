@@ -59,7 +59,10 @@ public enum LocalControlActionCatalog {
       ]),
       "side_effects": .array(
         effects.filter { descriptor.sideEffects.contains($0.0) }.map { .string($0.1) }),
-      "requires_confirmation": .bool(descriptor.requiresConfirmation),
+      "requires_confirmation": .bool(
+        LocalControlActionAllowlist.requiresConfirmation(
+          actionID: descriptor.id, registry: registry)
+      ),
     ])
   }
 
