@@ -161,8 +161,10 @@ struct LocalControlDispatchBridge {
 
   private func executeAsync(_ action: LocalControlNormalizedAction) async -> LocalControlResponse {
     do {
-      let result = try await runActionAsync(
-        action.request, action.context, action.approvedConfirmation ?? .none)
+      let result = try await WorkspaceDeletionDispatch.$reportsInProgress.withValue(true) {
+        try await runActionAsync(
+          action.request, action.context, action.approvedConfirmation ?? .none)
+      }
       return executions.response(for: action, result: result)
     } catch {
       return LocalControlResponse.failure(
@@ -177,10 +179,10 @@ struct LocalControlDispatchBridge {
     if let challenge = confirmationRequired(for: action) {
       return challenge
     }
-    return executions.response(
-      for: action,
-      result: runAction(action.request, action.context, action.approvedConfirmation ?? .none)
-    )
+    let result = WorkspaceDeletionDispatch.$reportsInProgress.withValue(true) {
+      runAction(action.request, action.context, action.approvedConfirmation ?? .none)
+    }
+    return executions.response(for: action, result: result)
   }
 
   private func confirmationRequired(for action: LocalControlNormalizedAction)

@@ -11,6 +11,34 @@ import XCTest
 @testable import IbudoAppShell
 
 extension RuntimeLaunchBootstrapTests {
+  func testDuplicateWorkspaceDeletionPreservesUIReceiptAndReportsSocketFailure() async throws {
+    let runtime = try Self.runtime()
+    _ = runtime.createWorkspace(name: "Feature")
+    let workspaceID = runtime.workspaceStore.selectedWorkspaceID
+    let tabStore = runtime.selectedWorkspaceTabStore
+    let panes = Set(tabStore.tabs.flatMap(\.paneContents).map(\.id))
+    tabStore.managedSSHCloseState.begin(.workspace, covering: panes, managedPaneIDs: panes)
+    defer {
+      tabStore.managedSSHCloseState.end(.workspace, covering: panes, managedPaneIDs: panes)
+    }
+
+    let dispatcher = runtime.commandRoutingRuntime.dispatcher
+    let request = ActionRequest(
+      id: "workspace.delete", payload: ["workspace_id": .string(workspaceID.rawValue)])
+    let context = runtime.currentActionContext()
+    let ui = try await dispatcher.dispatchAsync(request, context: context)
+    guard case .succeeded = ui else {
+      return XCTFail("Expected the UI to acknowledge the existing close")
+    }
+    let socket = try await WorkspaceDeletionDispatch.$reportsInProgress.withValue(true) {
+      try await dispatcher.dispatchAsync(request, context: context)
+    }
+    let response = LocalControlResponse.localControlDispatchResponse(requestID: nil, result: socket)
+    XCTAssertEqual(response.error?.code, .actionUnavailable)
+    XCTAssertEqual(response.error?.diagnosticCode, "close_in_progress")
+    XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, workspaceID)
+  }
+
   func testWorkspaceDeletionRejectsBaseBeforeCleanupStarts() throws {
     let adapter = WorkspaceDeletionTerminalAdapter()
     let runtime = try RuntimeLaunchBootstrap.runtime(
