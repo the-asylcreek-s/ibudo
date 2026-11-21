@@ -124,7 +124,7 @@ Send these intents in a version 1 local-control envelope with an explicit
   fields as the `intent`. The address pins the target and freshness from search
   time. A focus change that advances the context generation makes a
   generation-checked request stale. Visible results without a socket request
-  carry `replayable: false`.
+  carry `replayable: false`, including actions that require confirmation.
 
 Example `request` from a Split Right search result:
 

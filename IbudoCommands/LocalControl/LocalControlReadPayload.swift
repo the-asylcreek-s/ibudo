@@ -83,6 +83,7 @@ public enum LocalControlReadProjection {
           ]
           if let id = row.primaryAction.actionID, row.primaryAction.enabled,
             LocalControlActionAllowlist.allows(actionID: id, registry: registry),
+            !LocalControlActionAllowlist.requiresConfirmation(actionID: id, registry: registry),
             let address = replayAddress(id)
           {
             result["request"] = .object([

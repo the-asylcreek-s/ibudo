@@ -123,6 +123,29 @@ struct LocalControlReadSwiftPMTests {
   }
 
   @Test
+  func confirmedActionRemainsVisibleWithoutAReplayRequest() throws {
+    let id: ActionID = "workspace.delete"
+    let registry = try registry(for: id)
+    #expect(LocalControlActionAllowlist.allows(actionID: id, registry: registry))
+    let row = RootSearchRow(
+      id: "action:workspace.delete", kind: .action, title: "Delete Workspace", subtitle: nil,
+      category: "Workspace", typeLabel: "Command", actionID: id, shortcutLabel: nil,
+      primaryAction: RootSearchAction(title: "Delete Workspace", actionID: id, enabled: true),
+      secondaryActions: [])
+    let data = LocalControlReadProjection.searchResults([row], registry: registry) { _ in
+      ["workspace_tab": .string("tab:example")]
+    }
+    #expect(
+      data["results"]
+        == .array([
+          .object([
+            "id": .string("action:workspace.delete"), "type": .string("Command"),
+            "title": .string("Delete Workspace"), "subtitle": .null, "replayable": .bool(false),
+          ])
+        ]))
+  }
+
+  @Test
   func detachedHeadClearsTrackingFields() {
     let result = LocalControlReadProjection.gitStatus(
       repositoryID: GitRepositoryID(root: "/repo"),
