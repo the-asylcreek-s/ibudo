@@ -76,7 +76,11 @@ type event struct {
 	snapshotCause   string
 }
 
-const maxDeferredViewerEvents = 128
+const (
+	// Give the writer room to drain bursts of small PTY reads before resyncing.
+	viewerQueueCapacity     = 1024
+	maxDeferredViewerEvents = 128
+)
 
 var (
 	resyncCount        atomic.Uint64
@@ -495,6 +499,92 @@ func (t *terminal) resize(r request, cols, rows int, requester *viewer) {
 // Tests keep panics fatal so they are not hidden.
 var recoverHandlerPanics = !testing.Testing()
 
+const maxOutputFrameBytes = 64 << 10
+
+// Drain only output already queued. Return the first event that cannot join
+// this frame so the writer can send it before reading further or resyncing.
+func coalesceOutput(e event, out <-chan event) (event, *event) {
+	if e.Type != "output" {
+		return e, nil
+	}
+	var data []byte
+	for len(e.Data) < maxOutputFrameBytes {
+		select {
+		case next, ok := <-out:
+			if !ok {
+				return e, nil
+			}
+			if next.Type != "output" || next.TerminalID != e.TerminalID ||
+				len(e.Data)+len(next.Data) > maxOutputFrameBytes {
+				return e, &next
+			}
+			if data == nil {
+				// Queued payloads can be shared with other viewers.
+				data = slices.Clone(e.Data)
+			}
+			data = append(data, next.Data...)
+			e = next
+			e.Data = data
+		default:
+			return e, nil
+		}
+	}
+	return e, nil
+}
+
+func (v *viewer) writeEvents(done <-chan struct{}) {
+	conn := v.conn
+	defer conn.Close()
+	var pending *event
+	for {
+		var e event
+		if pending != nil {
+			e = *pending
+		} else {
+			select {
+			case next, ok := <-v.out:
+				if !ok {
+					return
+				}
+				e = next
+			case <-done:
+				return
+			}
+		}
+		e, pending = coalesceOutput(e, v.out)
+		var resynced []event
+		var err error
+		// The held event is still ahead of the snapshot even if the channel is empty.
+		if pending == nil {
+			resynced, err = v.resync()
+		}
+		if err != nil {
+			log.Printf("viewer resync failed: %v", err)
+			if errors.Is(err, errSnapshotTooLarge) {
+				conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+				_ = writeEvent(conn, snapshotError(err, ""))
+			}
+			return
+		}
+		events := append([]event{e}, resynced...)
+		for _, e := range events {
+			conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			if writeEvent(conn, e) != nil {
+				return
+			}
+			if e.Type == "snapshot" {
+				if e.snapshotCause == "attach" {
+					log.Printf("viewer snapshot sent: terminal=%q sequence=%d cause=%s snapshot_bytes=%d",
+						e.TerminalID, e.Sequence, e.snapshotCause, len(e.Data))
+				} else if count := resyncCount.Add(1); shouldLogResync(time.Now()) {
+					log.Printf("viewer resync sent: terminal=%q sequence=%d cause=%s snapshot_bytes=%d resync_count=%d",
+						e.TerminalID, e.Sequence, e.snapshotCause, len(e.Data), count)
+				}
+			}
+		}
+	}
+}
+
 func (s *server) handle(conn net.Conn) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -515,43 +605,9 @@ func (s *server) handle(conn net.Conn) {
 		delete(s.connections, conn)
 		s.mu.Unlock()
 	}()
-	v := &viewer{conn: conn, out: make(chan event, 128)}
+	v := &viewer{conn: conn, out: make(chan event, viewerQueueCapacity)}
 	done := make(chan struct{})
-	go func() {
-		defer conn.Close()
-		for {
-			select {
-			case e := <-v.out:
-				resynced, err := v.resync()
-				if err != nil {
-					log.Printf("viewer resync failed: %v", err)
-					if errors.Is(err, errSnapshotTooLarge) {
-						conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-						_ = writeEvent(conn, snapshotError(err, ""))
-					}
-					return
-				}
-				events := append([]event{e}, resynced...)
-				for _, e := range events {
-					conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-					if writeEvent(conn, e) != nil {
-						return
-					}
-					if e.Type == "snapshot" {
-						if e.snapshotCause == "attach" {
-							log.Printf("viewer snapshot sent: terminal=%q sequence=%d cause=%s snapshot_bytes=%d",
-								e.TerminalID, e.Sequence, e.snapshotCause, len(e.Data))
-						} else if count := resyncCount.Add(1); shouldLogResync(time.Now()) {
-							log.Printf("viewer resync sent: terminal=%q sequence=%d cause=%s snapshot_bytes=%d resync_count=%d",
-								e.TerminalID, e.Sequence, e.snapshotCause, len(e.Data), count)
-						}
-					}
-				}
-			case <-done:
-				return
-			}
-		}
-	}()
+	go v.writeEvents(done)
 	var t *terminal
 	defer func() {
 		if t != nil {
