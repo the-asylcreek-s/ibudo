@@ -26,10 +26,15 @@ type Client struct {
 	capabilities []Capability
 	pending      map[string]*Request
 	seen         map[string]bool
-	ignored      map[string]Channel
+	ignored      map[string]ignoredRequest
 	events       *frameQueue
 	done         chan struct{}
 	err          error
+	lastInbound  time.Time
+}
+type ignoredRequest struct {
+	channel     Channel
+	keepHistory bool
 }
 type queuedFrame struct {
 	frame     Frame
@@ -47,6 +52,7 @@ type Request struct {
 	outputSequence uint64
 	queue          *frameQueue
 	complete       bool
+	health         bool
 }
 
 func newFrameQueue() *frameQueue { return &frameQueue{frames: make(chan queuedFrame, 64)} }
@@ -65,7 +71,7 @@ func Connect(ctx context.Context, stream io.ReadWriteCloser, transport Transport
 		}
 		return nil, err
 	}
-	c := &Client{stream: stream, transport: transport, capabilities: capabilities, pending: map[string]*Request{}, seen: map[string]bool{}, ignored: map[string]Channel{}, events: newFrameQueue(), done: make(chan struct{})}
+	c := &Client{stream: stream, transport: transport, capabilities: capabilities, pending: map[string]*Request{}, seen: map[string]bool{}, ignored: map[string]ignoredRequest{}, events: newFrameQueue(), done: make(chan struct{}), lastInbound: time.Now()}
 	go c.read(reader)
 	go func() {
 		select {
@@ -78,7 +84,22 @@ func Connect(ctx context.Context, stream io.ReadWriteCloser, transport Transport
 }
 func (c *Client) Done() <-chan struct{}      { return c.done }
 func (c *Client) Capabilities() []Capability { return append([]Capability(nil), c.capabilities...) }
-func (c *Client) Close()                     { c.fail(ErrClosed) }
+func (c *Client) LastInbound() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.lastInbound
+}
+
+func (c *Client) Health(ctx context.Context) error {
+	r, err := c.startRequest(ControlChannel, []byte(protocol.HealthPayload), true)
+	if err != nil {
+		return err
+	}
+	_, err = r.Next(ctx)
+	return err
+}
+
+func (c *Client) Close() { c.fail(ErrClosed) }
 func (c *Client) fail(err error) {
 	c.mu.Lock()
 	if c.err != nil {
@@ -96,6 +117,10 @@ func (c *Client) writeLine(line []byte) error {
 	return c.writeLineLocked(line)
 }
 func (c *Client) StartRequest(channel Channel, payload []byte) (*Request, error) {
+	return c.startRequest(channel, payload, false)
+}
+
+func (c *Client) startRequest(channel Channel, payload []byte, health bool) (*Request, error) {
 	expected := ControlChannel
 	if c.transport == Filesystem {
 		expected = FilesystemChannel
@@ -115,7 +140,7 @@ func (c *Client) StartRequest(channel Channel, payload []byte) (*Request, error)
 	if err != nil {
 		return nil, err
 	}
-	r := &Request{client: c, id: id, channel: channel, inputSequence: 1, outputSequence: 1, queue: newFrameQueue()}
+	r := &Request{client: c, id: id, channel: channel, inputSequence: 1, outputSequence: 1, queue: newFrameQueue(), health: health}
 	c.mu.Lock()
 	limit := 32
 	if c.transport == Git {
@@ -129,11 +154,13 @@ func (c *Client) StartRequest(channel Channel, payload []byte) (*Request, error)
 	if c.transport == Primary {
 		budget = 1024
 	}
-	if c.retiring || c.requestCount >= budget {
+	if c.retiring || (!health && c.requestCount >= budget) || (health && len(c.ignored) >= budget) {
 		c.mu.Unlock()
 		return nil, ErrRequestBudget
 	}
-	c.requestCount++
+	if !health {
+		c.requestCount++
+	}
 	c.pending[id], c.seen[id] = r, true
 	c.mu.Unlock()
 	if err := c.writeLine(line); err != nil {
@@ -248,7 +275,7 @@ drain:
 	r.inputSequence++
 	if c.transport != Git {
 		delete(c.pending, r.id)
-		c.ignored[r.id] = r.channel
+		c.ignored[r.id] = ignoredRequest{r.channel, !r.health}
 		r.complete = true
 	}
 	c.mu.Unlock()
@@ -280,6 +307,9 @@ func (c *Client) read(reader *bufio.Reader) {
 		}
 		c.mu.Lock()
 		err = c.acceptLocked(frame, len(line))
+		if err == nil {
+			c.lastInbound = time.Now()
+		}
 		drained := c.retiring && len(c.pending) == 0 && len(c.incoming) == 0
 		c.mu.Unlock()
 		if drained && err == nil {
@@ -321,11 +351,14 @@ func (c *Client) acceptLocked(frame Frame, rawSize ...int) error {
 		line, _ := protocol.EncodeFrameLine(frame)
 		wireBytes = len(line)
 	}
-	if channel, ok := c.ignored[frame.RequestID]; ok {
-		if frame.Channel != channel || frame.Sequence != 1 || (frame.MessageKind != protocol.ResponseKind && frame.MessageKind != protocol.ErrorKind) {
+	if request, ok := c.ignored[frame.RequestID]; ok {
+		if frame.Channel != request.channel || frame.Sequence != 1 || (frame.MessageKind != protocol.ResponseKind && frame.MessageKind != protocol.ErrorKind) {
 			return ErrProtocol
 		}
 		delete(c.ignored, frame.RequestID)
+		if !request.keepHistory {
+			delete(c.seen, frame.RequestID)
+		}
 		return nil
 	}
 	if r := c.pending[frame.RequestID]; r != nil {
@@ -341,6 +374,11 @@ func (c *Client) acceptLocked(frame Frame, rawSize ...int) error {
 		}
 		r.complete = true
 		delete(c.pending, r.id)
+		// Completed heartbeats must not consume the primary session's finite
+		// request history during otherwise idle hours.
+		if r.health {
+			delete(c.seen, r.id)
+		}
 		return c.enqueueLocked(r.queue, frame, wireBytes)
 	}
 	if c.transport != Primary {

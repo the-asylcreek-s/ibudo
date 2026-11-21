@@ -336,7 +336,7 @@ func TestRemoteHistorySaturationPreservesReservedControlHealthAndShutdown(t *tes
 		t.Fatal("cross-channel duplicate accepted")
 	}
 	for index := 0; index < MaximumControlTrackedRequestIDs; index++ {
-		method := "control.health"
+		method := "control.configure_remote_cwd"
 		if index == MaximumControlTrackedRequestIDs-1 {
 			method = "control.shutdown"
 		}
@@ -348,6 +348,14 @@ func TestRemoteHistorySaturationPreservesReservedControlHealthAndShutdown(t *tes
 	controlOverflow := Frame{ProtocolVersion: 1, Channel: ControlChannel, RequestID: "control-overflow", Sequence: 0, MessageKind: RequestKind, Payload: []byte(`{}`)}
 	if err := state.AcceptClientFrame(controlOverflow); err == nil {
 		t.Fatal("control history overflow accepted")
+	}
+	health := controlOverflow
+	health.Payload = []byte(HealthPayload)
+	if err := state.AcceptClientFrame(health); err != nil {
+		t.Fatalf("heartbeat rejected at control history ceiling: %v", err)
+	}
+	if err := state.AcceptClientFrame(health); err == nil {
+		t.Fatal("duplicate heartbeat accepted")
 	}
 	if len(state.seen) != MaximumTrackedRequestIDs {
 		t.Fatalf("seen=%d", len(state.seen))
@@ -363,5 +371,30 @@ func TestRemoteHistorySaturationPreservesReservedControlHealthAndShutdown(t *tes
 	}
 	if state.historyByChannel[RemoteToolChannel] != MaximumRemoteToolTrackedRequestIDs || state.historyByChannel[ControlChannel] != MaximumControlTrackedRequestIDs {
 		t.Fatalf("history=%v", state.historyByChannel)
+	}
+}
+
+func TestPrimaryHeartbeatsDoNotExhaustControlHistory(t *testing.T) {
+	state := NewTransportState(Primary)
+	for index := range MaximumControlTrackedRequestIDs + 10 {
+		health := Frame{
+			ProtocolVersion: ProtocolVersion, Channel: ControlChannel,
+			RequestID: fmt.Sprintf("health-%d", index), MessageKind: RequestKind, Payload: []byte(HealthPayload),
+		}
+		if err := state.AcceptClientFrame(health); err != nil {
+			t.Fatal(err)
+		}
+		if index%2 == 0 {
+			cancel := Frame{
+				ProtocolVersion: ProtocolVersion, Channel: ControlChannel,
+				RequestID: health.RequestID, MessageKind: CancellationKind, Sequence: 1, Payload: []byte{},
+			}
+			if err := state.AcceptClientFrame(cancel); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if len(state.seen) != 0 || state.historyByChannel[ControlChannel] != 0 {
+		t.Fatal("heartbeat consumed control history")
 	}
 }

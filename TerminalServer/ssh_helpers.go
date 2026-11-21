@@ -221,6 +221,7 @@ func (s *server) startSSHHelpers(ctx context.Context, c *sshConnection, director
 		defer cancel()
 		installation.Cleanup(cleanupCtx, run)
 	}()
+	healthFailed := monitorSSHHelperHealth(ctx, primary)
 	state := sshclient.CWDState{Generation: configured.ConfigurationGeneration}
 	events := make(chan sshclient.Frame)
 	go func() {
@@ -243,6 +244,9 @@ func (s *server) startSSHHelpers(ctx context.Context, c *sshConnection, director
 		select {
 		case <-ctx.Done():
 			h.close()
+			return
+		case <-healthFailed:
+			fail()
 			return
 		case <-primary.Done():
 			fail()
