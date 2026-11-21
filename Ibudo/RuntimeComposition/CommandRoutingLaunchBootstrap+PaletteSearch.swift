@@ -142,17 +142,8 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       }
       let rows = ready + (searchSources.branches?.candidates ?? []) + github + searchSources.files
       let rankStart = clock.now
-      let rankTask = Task.detached(priority: Task.currentPriority) {
-        try Task.checkCancellation()
-        return RootSearchEngine().search(
-          query, rows: rows, usage: usage, context: context, limit: 50
-        ).sections
-      }
-      let sections = await withTaskCancellationHandler {
-        try? await rankTask.value
-      } onCancel: {
-        rankTask.cancel()
-      }
+      let sections = try? await CommandPaletteRootSearchEvaluator.rank(
+        query, rows: rows, usage: usage, context: context, limit: 50)
       rankMilliseconds += milliseconds(from: rankStart, to: clock.now)
       let sourceIsCurrent: Bool
       if completion.phase == "git" {

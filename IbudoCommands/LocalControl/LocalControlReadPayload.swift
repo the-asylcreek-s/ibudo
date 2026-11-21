@@ -2,7 +2,7 @@ import Foundation
 import IbudoCore
 
 public enum LocalControlReadPayload: Equatable, Sendable {
-  case gitStatus(path: String?)
+  case gitStatus
   case searchQuery(query: String, limit: Int)
 
   static func decode(
@@ -14,15 +14,10 @@ public enum LocalControlReadPayload: Equatable, Sendable {
       let container = try decoder.container(keyedBy: Keys.self)
       let payload =
         try container.decodeIfPresent([String: LocalControlJSONValue].self, forKey: .payload) ?? [:]
-      if case .string(let path) = payload["path"], payload.count == 1, address == nil,
-        path.hasPrefix("/"), !path.utf8.contains(0), path.utf8.count <= 4096
-      {
-        return .gitStatus(path: path)
-      }
-      guard payload.isEmpty, address?.workspaceTab != nil else {
+      guard payload.isEmpty, address?.workspaceTab != nil, address?.pane == nil else {
         throw LocalControlRequestError(code: .invalidRequest)
       }
-      return .gitStatus(path: nil)
+      return .gitStatus
     case .endpoint(.searchQuery):
       let container = try decoder.container(keyedBy: Keys.self)
       let payload = try container.decode([String: LocalControlJSONValue].self, forKey: .payload)
@@ -60,9 +55,9 @@ public enum LocalControlReadProjection {
       "repository_id": .string(repositoryID.root),
       "branch": optionalString(branch.currentName),
       "branch_full_ref_name": optionalString(branch.currentName.map { "refs/heads/" + $0 }),
-      "upstream": optionalString(branch.upstreamName),
-      "ahead": .number(Double(branch.aheadCount)),
-      "behind": .number(Double(branch.behindCount)),
+      "upstream": optionalString(branch.isDetached ? nil : branch.upstreamName),
+      "ahead": .number(Double(branch.isDetached ? 0 : branch.aheadCount)),
+      "behind": .number(Double(branch.isDetached ? 0 : branch.behindCount)),
       "detached": .bool(branch.isDetached),
       "staged": .array(staged.map { file($0, status: $0.stagedState.rawValue) }),
       "unstaged": .array(unstaged.map { file($0, status: $0.unstagedState.rawValue) }),
@@ -73,7 +68,9 @@ public enum LocalControlReadProjection {
     ]
   }
 
-  public static func searchResults(_ rows: [RootSearchRow]) -> [String: LocalControlJSONValue] {
+  public static func searchResults(
+    _ rows: [RootSearchRow], registry: ActionRegistry
+  ) -> [String: LocalControlJSONValue] {
     [
       "results": .array(
         rows.map { row in
@@ -83,13 +80,17 @@ public enum LocalControlReadProjection {
             "title": .string(row.title),
             "subtitle": optionalString(row.subtitle),
           ]
-          if let id = row.primaryAction.actionID {
+          if let id = row.primaryAction.actionID, row.primaryAction.enabled,
+            LocalControlActionAllowlist.allows(actionID: id, registry: registry)
+          {
             result["request"] = .object([
               "kind": .string("action.run"),
               "action_id": .string(id.rawValue),
               "payload": .object((row.primaryAction.payload ?? [:]).mapValues(payloadValue)),
             ])
-            result["enabled"] = .bool(row.primaryAction.enabled)
+            result["enabled"] = .bool(true)
+          } else {
+            result["replayable"] = .bool(false)
           }
           return .object(result)
         })

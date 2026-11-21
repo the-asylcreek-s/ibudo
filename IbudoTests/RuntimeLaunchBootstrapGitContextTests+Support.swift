@@ -122,7 +122,7 @@ func makeGitRepository() throws -> URL {
   return directory
 }
 
-private func runGit(_ arguments: [String], in directory: URL) throws {
+func runGit(_ arguments: [String], in directory: URL) throws {
   let process = Process()
   process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
   process.arguments = ["git"] + arguments

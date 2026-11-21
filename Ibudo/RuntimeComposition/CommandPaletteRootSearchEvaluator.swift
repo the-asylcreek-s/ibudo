@@ -23,6 +23,23 @@ struct CommandPaletteRootSearchEvaluator: Sendable {
   private let fileSearch = FileSearchQueryService()
   private let searchEngine = RootSearchEngine()
 
+  static func rank(
+    _ query: RootSearchQuery, rows: [RootSearchRow], usage: [ActionID: Int],
+    context: RootSearchContext, limit: Int
+  ) async throws -> [RootSearchSection] {
+    let task = Task.detached(priority: Task.currentPriority) {
+      try Task.checkCancellation()
+      return RootSearchEngine().search(
+        query, rows: rows, usage: usage, context: context, limit: limit
+      ).sections
+    }
+    return try await withTaskCancellationHandler {
+      try await task.value
+    } onCancel: {
+      task.cancel()
+    }
+  }
+
   func evaluate(
     _ snapshot: CommandPaletteRootSearchSnapshot
   ) async throws -> CommandPaletteRootSearchEvaluation {

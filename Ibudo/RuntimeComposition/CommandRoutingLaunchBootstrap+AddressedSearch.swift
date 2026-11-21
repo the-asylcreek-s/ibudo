@@ -26,10 +26,10 @@ extension CommandRoutingLaunchBootstrap.ControllerBuilder {
       fileRoot: files?.root, fileRecords: files?.records ?? [])
     let fileRows = try await CommandPaletteRootSearchEvaluator().fileRows(snapshot)
     let branchSnapshot = try await branches
-    let sections = RootSearchEngine().search(
+    let sections = try await CommandPaletteRootSearchEvaluator.rank(
       query, rows: ready + (branchSnapshot?.candidates ?? []) + github + fileRows,
       usage: usage, context: context, limit: limit
-    ).sections
+    )
     return CommandPaletteGitBranchCache.materialize(
       sections, snapshot: branchSnapshot, context: captured,
       availability: { request, context in

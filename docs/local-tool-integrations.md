@@ -104,3 +104,19 @@ expired, or ambiguous ownership leaves remote actions unavailable.
 
 A pending operation stays pending until its handler returns. After success,
 `operation.status` returns the action's response data in `data.result`.
+
+## Local control reads
+
+Send these intents in a version 1 local-control envelope with an explicit
+`address.workspace_tab` handle or selector:
+
+- `{"kind":"git.status"}` reads the local repository for the addressed tab.
+  It returns the repository identity, branch and tracking information, and
+  staged, unstaged, untracked, and conflicted paths. Detached HEAD has a null
+  upstream and zero ahead and behind counts. SSH contexts return
+  `available: false` with reason `remote_git_unavailable`.
+- `{"kind":"search.query","payload":{"query":"new tab","limit":10}}` returns
+  ranked results. The query accepts up to 512 UTF-8 bytes. The limit accepts
+  integers from 1 to 50 and defaults to 20. A result's `request` field can be
+  used as an `action.run` intent with the required address and freshness fields.
+  Visible results without a socket request carry `replayable: false`.

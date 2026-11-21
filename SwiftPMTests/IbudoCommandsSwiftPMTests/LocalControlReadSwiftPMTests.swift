@@ -7,15 +7,17 @@ struct LocalControlReadSwiftPMTests {
   @Test
   func readsRequireAnExplicitTargetAndValidateBounds() throws {
     let address = #"{"workspace_tab":"tab:active"}"#
-    #expect(
-      try decode(#"{"kind":"git.status","payload":{"path":"/repo/subdir"}}"#).readPayload
-        == .gitStatus(path: "/repo/subdir"))
-    #expect(
-      try decode(#"{"kind":"git.status"}"#, address: address).readPayload
-        == .gitStatus(path: nil))
+    #expect(try decode(#"{"kind":"git.status"}"#, address: address).readPayload == .gitStatus)
     #expect(throws: LocalControlRequestError.self) { try decode(#"{"kind":"git.status"}"#) }
+    for target in ["null", address] {
+      #expect(throws: LocalControlRequestError.self) {
+        try decode(#"{"kind":"git.status","payload":{"path":"/repo/subdir"}}"#, address: target)
+      }
+    }
     #expect(throws: LocalControlRequestError.self) {
-      try decode(#"{"kind":"git.status","payload":{"path":"relative"}}"#)
+      try decode(
+        #"{"kind":"git.status"}"#, address: #"{"workspace_tab":"tab:active","pane":"pane:focused"}"#
+      )
     }
     #expect(
       try decode(#"{"kind":"search.query","payload":{"query":"readme"}}"#, address: address)
@@ -60,17 +62,18 @@ struct LocalControlReadSwiftPMTests {
   }
 
   @Test
-  func rankedSearchResultsExposeAnActionRunIntentAndEmptyMatches() {
+  func rankedSearchResultsExposeAnActionRunIntentAndEmptyMatches() throws {
+    let registry = try registry(for: "workspace_tab.create")
     let action = RootSearchAction(
-      title: "Open Preview", actionID: "file_preview.open",
-      payload: ["path": .string("/repo/README.md")], enabled: true)
+      title: "New Tab", actionID: "workspace_tab.create", enabled: true)
     let row = RootSearchRow(
       id: "readme", kind: .file, title: "README.md", subtitle: nil, category: "Files",
       typeLabel: "File", actionID: action.actionID, shortcutLabel: nil, primaryAction: action,
       secondaryActions: [])
     let engine = RootSearchEngine()
     let ranked = engine.search("readme", rows: [row], usage: [:], context: .empty, limit: 1)
-    let result = LocalControlReadProjection.searchResults(ranked.sections.flatMap(\.rows))
+    let result = LocalControlReadProjection.searchResults(
+      ranked.sections.flatMap(\.rows), registry: registry)
     guard case .array(let rows) = result["results"], case .object(let first) = rows.first else {
       Issue.record("Expected one file result")
       return
@@ -79,14 +82,61 @@ struct LocalControlReadSwiftPMTests {
       first["request"]
         == .object([
           "kind": .string("action.run"),
-          "action_id": .string("file_preview.open"),
-          "payload": .object(["path": .string("/repo/README.md")]),
+          "action_id": .string("workspace_tab.create"),
+          "payload": .object([:]),
         ]))
     let empty = engine.search("zzzz", rows: [row], usage: [:], context: .empty, limit: 1)
     #expect(
-      LocalControlReadProjection.searchResults(empty.sections.flatMap(\.rows)) == [
-        "results": .array([])
-      ])
+      LocalControlReadProjection.searchResults(empty.sections.flatMap(\.rows), registry: registry)
+        == [
+          "results": .array([])
+        ])
+  }
+
+  @Test
+  func snippetMatchIsVisibleWithoutAnUnallowlistedRequest() throws {
+    let snippet = try Snippet(
+      id: "demo", title: "Deploy checklist", body: "Example",
+      createdAt: Date(timeIntervalSince1970: 1), updatedAt: Date(timeIntervalSince1970: 1))
+    let rows = SnippetRootSearchSource(snippets: [snippet]).rows(context: .empty)
+    let ranked = RootSearchEngine().search(
+      "deploy", rows: rows, usage: [:], context: .empty, limit: 1)
+    let matches = ranked.sections.flatMap(\.rows)
+    #expect(matches.first?.primaryAction.actionID == "snippet.paste")
+    let data = LocalControlReadProjection.searchResults(
+      matches, registry: try registry(for: "snippet.paste"))
+    #expect(
+      data["results"]
+        == .array([
+          .object([
+            "id": .string("snippet:demo"), "type": .string("Snippet"),
+            "title": .string("Deploy checklist"), "subtitle": .string("Example"),
+            "replayable": .bool(false),
+          ])
+        ]))
+  }
+
+  @Test
+  func detachedHeadClearsTrackingFields() {
+    let result = LocalControlReadProjection.gitStatus(
+      repositoryID: GitRepositoryID(root: "/repo"),
+      branch: GitBranchSnapshot(
+        upstreamName: "old", aheadCount: 2, behindCount: 3, isDetached: true),
+      workingTree: GitWorkingTreeSnapshot())
+    #expect(result["detached"] == .bool(true))
+    #expect(result["upstream"] == .null)
+    #expect(result["ahead"] == .number(0))
+    #expect(result["behind"] == .number(0))
+  }
+
+  private func registry(for id: ActionID) throws -> ActionRegistry {
+    try ActionRegistry(descriptors: [
+      ActionDescriptor(
+        id: id, title: "Test action", category: .system, context: .workspace,
+        payloadSchema: .empty, sideEffects: [], requiresConfirmation: false, recordsActivity: false,
+        availability: { _, _ in .available },
+        handler: { request, _, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) })
+    ])
   }
 
   private func decode(_ intent: String, address: String = "null") throws -> LocalControlRequest {

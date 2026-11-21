@@ -4,6 +4,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 @_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
+import IbudoServices
 import XCTest
 
 extension LocalControlEndpointTests {
@@ -25,6 +26,76 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(response.target?["workspace_tab"], "tab:tab-one-a")
     XCTAssertEqual(response.data?["available"], .bool(false))
     XCTAssertEqual(response.data?["reason"], .string("not_a_repository"))
+  }
+
+  func testGitStatusReadsRealRepositoryThroughAddressedTab() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let tracked = repo.appendingPathComponent("tracked.txt")
+    try Data("original".utf8).write(to: tracked)
+    try runGit(["add", "tracked.txt"], in: repo)
+    try runGit(
+      ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+       "-c", "core.hooksPath=/dev/null", "commit", "--no-gpg-sign", "-m", "initial"], in: repo)
+    try Data("staged".utf8).write(to: tracked)
+    try runGit(["add", "tracked.txt"], in: repo)
+    try Data("unstaged".utf8).write(to: tracked)
+    try Data("new".utf8).write(to: repo.appendingPathComponent("new.txt"))
+
+    let fixture = LocalControlEndpointFixture()
+    let tabStore = try XCTUnwrap(fixture.workspaceStore.selectedWorkspace?.tabStore)
+    XCTAssertTrue(tabStore.recordTerminalReportedCWD(repo.path, for: "pane-one-b-1"))
+    let repositoryStore = GitRepositoryStore()
+    let operations = GitOperationQueue(repositoryStore: repositoryStore)
+    let gitStore = GitFocusedRepoRuntimeStore(
+      repositoryRefreshService: GitRepositoryRefreshService(repositoryStore: repositoryStore),
+      repositoryMutationService: GitRepositoryMutationService(operationQueue: operations),
+      traceRecorder: nil)
+    gitStore.executionRuntime = GitRepositoryExecutionRuntime(
+      repositoryStore: repositoryStore, operationQueue: operations,
+      captureRemote: { _ in
+        XCTFail("Local Git status attempted SSH")
+        throw GitRemoteTransportError.unavailable
+      })
+    let endpoint = fixture.endpoint()
+    endpoint.reads.gitStore = gitStore
+    let request = Self.request(
+      address: ["workspace": "workspace:base", "workspace_tab": "tab:tab-one-b"],
+      intent: ["kind": "git.status"])
+    let status = try await fixture.responseAsync(from: endpoint, request: request)
+    XCTAssertTrue(status.ok)
+    XCTAssertEqual(status.target?["workspace_tab"], "tab:tab-one-b")
+    XCTAssertEqual(status.data?["repository_id"], .string(canonicalPath(repo)))
+    XCTAssertEqual(status.data?["detached"], .bool(false))
+    let trackedChange: LocalControlJSONValue = .array([
+      .object(["path": .string("tracked.txt"), "status": .string("modified")])
+    ])
+    XCTAssertEqual(status.data?["staged"], trackedChange)
+    XCTAssertEqual(status.data?["unstaged"], trackedChange)
+    XCTAssertEqual(status.data?["untracked"], .array([
+      .object(["path": .string("new.txt"), "status": .string("untracked")])
+    ]))
+
+    try runGit(["-c", "core.hooksPath=/dev/null", "checkout", "--detach", "HEAD"], in: repo)
+    let detached = try await fixture.responseAsync(from: endpoint, request: request)
+    XCTAssertTrue(detached.ok)
+    XCTAssertEqual(detached.data?["detached"], .bool(true))
+    XCTAssertEqual(detached.data?["branch"], .null)
+    XCTAssertEqual(detached.data?["upstream"], .null)
+    XCTAssertEqual(detached.data?["ahead"], .number(0))
+    XCTAssertEqual(detached.data?["behind"], .number(0))
+
+    let remote = fixture.endpoint(contextPreflight: { context in
+      var remoteContext = context
+      remoteContext.lastTerminalLikePane = TerminalLikeActionContext(
+        id: "pane-one-b-1", localCWD: repo.path, remoteCWD: "/remote/repo")
+      return remoteContext
+    })
+    remote.reads.gitStore = gitStore
+    let unavailable = try await fixture.responseAsync(from: remote, request: request)
+    XCTAssertTrue(unavailable.ok)
+    XCTAssertEqual(unavailable.data?["available"], .bool(false))
+    XCTAssertEqual(unavailable.data?["reason"], .string("remote_git_unavailable"))
   }
 
   func testEndpointOwnedIntentsReturnContractFields() throws {

@@ -12,39 +12,25 @@ final class LocalControlReads {
   var search: LocalControlPaletteSearch?
   private let localGit = GitRepositoryRefreshService(repositoryStore: GitRepositoryStore())
 
-  func gitStatus(
-    path: String?, context: ActionContextSnapshot?
-  ) async throws -> [String: LocalControlJSONValue] {
-    let requestID = GitRequestID(UUID().uuidString)
-    if let path {
-      let local = await GitRepositoryResolver().resolve(path: path, requestID: requestID)
-      guard let localRepositoryID = local.repositoryID else {
-        return LocalControlReadProjection.gitUnavailable(
-          reason: local.error?.code.rawValue ?? "not_a_repository")
-      }
-      // The owning server supplies the same canonical identity used by the sidebar.
-      let resolved = await gitStore?.resolver(localRepositoryID.root, requestID) ?? local
-      guard let repositoryID = resolved.repositoryID else {
-        return LocalControlReadProjection.gitUnavailable(
-          reason: resolved.error?.code.rawValue ?? "not_a_repository")
-      }
-      let service = try await gitStore?.executionRuntime?.localReadService(for: repositoryID)
-      return try await status(repositoryID, service: service ?? localGit, requestID: requestID)
+  func gitStatus(context: ActionContextSnapshot) async throws -> [String: LocalControlJSONValue] {
+    guard !Self.isRemote(context) else {
+      return LocalControlReadProjection.gitUnavailable(reason: "remote_git_unavailable")
     }
-
-    guard let context, let pane = context.lastTerminalLikePane else {
+    guard let pane = context.lastTerminalLikePane else {
       return LocalControlReadProjection.gitUnavailable(reason: "no_terminal_context")
     }
+    let requestID = GitRequestID(UUID().uuidString)
     if let store = gitStore,
       let workspaceID = context.workspace?.id, let tabID = context.workspaceTab?.id
     {
       if let model = store.models[tabID], store.sourceActionContext(context, matches: model),
-        let bundle = model.executionBundle
+        let bundle = model.executionBundle, bundle.repositoryID.endpoint == .local
       {
         return try await status(bundle.repositoryID, service: bundle.refresh, requestID: requestID)
       }
       if let runtime = store.executionRuntime,
-        let target = store.target(from: context, workspaceID: workspaceID, workspaceTabID: tabID)
+        let target = store.target(from: context, workspaceID: workspaceID, workspaceTabID: tabID),
+        target.endpoint == nil || target.endpoint == .local
       {
         let execution = try await runtime.resolveForRead(target, requestID: requestID)
         if let bundle = execution.bundle {
@@ -53,9 +39,6 @@ final class LocalControlReads {
         }
         return unavailable(execution.discovery)
       }
-    }
-    guard pane.resolvedTerminalContext?.paneKind != .sshTerminal, pane.remoteCWD == nil else {
-      return LocalControlReadProjection.gitUnavailable(reason: "remote_git_unavailable")
     }
     guard let cwd = pane.localCWD else {
       return LocalControlReadProjection.gitUnavailable(reason: "no_terminal_context")
@@ -66,6 +49,13 @@ final class LocalControlReads {
       return unavailable(discovery)
     }
     return try await status(repositoryID, service: localGit, requestID: requestID)
+  }
+
+  static func isRemote(_ context: ActionContextSnapshot) -> Bool {
+    let pane = context.lastTerminalLikePane
+    return context.selectedPane?.kind == .sshTerminal
+      || pane?.resolvedTerminalContext?.paneKind == .sshTerminal
+      || pane?.resolvedTerminalContext?.remoteCWD != nil || pane?.remoteCWD != nil
   }
 
   private func unavailable(
@@ -96,32 +86,33 @@ extension LocalControlEndpoint {
     else {
       return (.failure(requestID: request.requestID, code: .controlUnavailable), [:])
     }
-    var context: ActionContextSnapshot?
-    var handles: [String: String] = [:]
-    if request.address != nil {
-      switch bridge.resolver.resolve(address: request.address, freshness: .none) {
-      case .failure(let error):
-        return (failure(requestID: request.requestID, error: error), [:])
-      case .success(let target):
-        handles = target.canonicalTargetHandles
-        if let contextPreflight {
-          context = await contextPreflight(target.actionContext)
-        } else {
-          context = target.actionContext
-        }
-      }
+    let target: LocalControlResolvedTarget
+    switch bridge.resolver.resolve(address: request.address, freshness: .none) {
+    case .failure(let error):
+      return (failure(requestID: request.requestID, error: error), [:])
+    case .success(let resolved):
+      target = resolved
+    }
+    let handles = target.canonicalTargetHandles
+    let context: ActionContextSnapshot
+    if payload == .gitStatus && LocalControlReads.isRemote(target.actionContext) {
+      context = target.actionContext
+    } else if let contextPreflight {
+      context = await contextPreflight(target.actionContext)
+    } else {
+      context = target.actionContext
     }
     do {
       let body: [String: LocalControlJSONValue]
       switch payload {
-      case .gitStatus(let path):
-        body = try await reads.gitStatus(path: path, context: context)
+      case .gitStatus:
+        body = try await reads.gitStatus(context: context)
       case .searchQuery(let query, let limit):
-        guard let context, let search = reads.search else {
+        guard let search = reads.search else {
           return (.failure(requestID: request.requestID, code: .controlUnavailable), handles)
         }
         body = try await LocalControlReadProjection.searchResults(
-          search(RootSearchQuery(query), context, limit))
+          search(RootSearchQuery(query), context, limit), registry: bridge.dispatcher.registry)
       }
       return (.success(requestID: request.requestID, data: body, target: handles), handles)
     } catch let error as GitContractError {
