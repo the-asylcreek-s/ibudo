@@ -220,12 +220,16 @@ extension LocalControlRequest: Decodable {
       keyedBy: LocalControlIntent.CodingKeys.self, forKey: .intent)
     switch intent {
     case .action(.run, _):
-      confirmationToken = try options.decodeIfPresent(String.self, forKey: .confirmationToken).map {
-        guard let token = UUID(uuidString: $0) else {
+      if options.contains(.confirmationToken) {
+        guard let rawToken = try? options.decode(String.self, forKey: .confirmationToken),
+          let token = UUID(uuidString: rawToken)
+        else {
           throw LocalControlRequestError(
             code: .invalidConfirmation, diagnosticCode: "confirmation_token_malformed")
         }
-        return token
+        confirmationToken = token
+      } else {
+        confirmationToken = nil
       }
       runInBackground = try options.decodeIfPresent(Bool.self, forKey: .background) ?? false
       operationID = nil

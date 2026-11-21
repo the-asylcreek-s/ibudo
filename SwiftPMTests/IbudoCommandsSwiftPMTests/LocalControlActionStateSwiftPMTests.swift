@@ -121,6 +121,20 @@ struct LocalControlActionStateSwiftPMTests {
     }
   }
 
+  @Test(arguments: ["42", "null", #""not-a-uuid""#, "true", "{}", "[]"])
+  func malformedConfirmationTokenUsesInvalidConfirmation(_ rawToken: String) {
+    #expect(
+      throws: LocalControlRequestError(
+        code: .invalidConfirmation, diagnosticCode: "confirmation_token_malformed"
+      )
+    ) {
+      try request(
+        """
+        {"kind":"action.run","action_id":"workspace.delete","confirmation_token":\(rawToken)}
+        """)
+    }
+  }
+
   private func request(_ intent: String) throws -> LocalControlRequest {
     try LocalControlRequest.decode(
       from: Data(
