@@ -8,7 +8,7 @@ import IbudoPaneRuntime
 import IbudoStorage
 import IbudoTerminalRuntime
 
-private typealias PaneActionSurfaceLookup =
+typealias PaneActionSurfaceLookup =
   @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
 typealias PaneKeyboardFocusClaimer =
   @MainActor (WorkspaceTabID, PaneContentID, ActionContextSnapshot, FocusTransitionReason) ->
@@ -144,11 +144,11 @@ extension PaneActionHandlers {
       moveUp: moveAdjacentHandler(runtime, direction: .up),
       moveDownAvailability: adjacentAvailability(runtime, direction: .down),
       moveDown: moveAdjacentHandler(runtime, direction: .down),
-      reorderInSlotAvailability: focusedAvailability(runtime),
+      reorderInSlotAvailability: arrangementAvailability(runtime),
       reorderInSlot: reorderInSlotHandler(runtime),
-      moveToSlotAvailability: destinationSlotAvailability(runtime),
+      moveToSlotAvailability: arrangementAvailability(runtime),
       moveToSlot: moveToSlotHandler(runtime),
-      splitWithPaneAvailability: destinationSlotAvailability(runtime),
+      splitWithPaneAvailability: arrangementAvailability(runtime),
       splitWithPane: splitWithPaneHandler(runtime),
       focusInSlotAvailability: focusInSlotAvailability(runtime),
       focusInSlot: focusInSlotHandler(runtime),
@@ -178,14 +178,15 @@ extension PaneActionHandlers {
     }
   }
 
-  private static func destinationSlotAvailability(
+  private static func arrangementAvailability(
     _ runtime: PaneActionRuntimeContext
   ) -> ActionAvailabilityEvaluator {
     { request, context in
       MainActor.assumeIsolated {
         let runtime = runtime.scoped(to: context)
-        return destinationSlotAvailability(
-          request: request, context: context, store: runtime.store())
+        return arrangementAvailability(
+          request: request, context: context, store: runtime.store(),
+          surfaceForTab: runtime.surfaceForTab)
       }
     }
   }

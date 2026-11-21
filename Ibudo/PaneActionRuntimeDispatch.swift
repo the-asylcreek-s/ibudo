@@ -267,8 +267,7 @@ extension PaneActionHandlers {
         reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
     }
     guard let surface = surfaceForTab(tabID) else {
-      return paneUnavailable(
-        reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+      return .unavailable(missingPaneSurface)
     }
     guard let targetIndex = payloadInt("target_index", in: request) else {
       return paneUnavailable(
@@ -315,8 +314,7 @@ extension PaneActionHandlers {
         reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
     }
     guard let surface = surfaceForTab(tabID) else {
-      return paneUnavailable(
-        reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+      return .unavailable(missingPaneSurface)
     }
     guard
       let targetSlotID = payloadString("target_slot_id", in: request).map(

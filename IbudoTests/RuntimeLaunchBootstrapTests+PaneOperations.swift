@@ -113,6 +113,34 @@ extension RuntimeLaunchBootstrapTests {
     }
   }
 
+  func testPaneArrangementAvailabilityRequiresRegisteredSurface() throws {
+    let runtime = try Self.runtime()
+    let tab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
+    let pane = try XCTUnwrap(tab.paneContents.first)
+    let slot = try XCTUnwrap(tab.layoutState.slotRecords.first)
+    let context = runtime.currentActionContext()
+    let actionPayloads: [(ActionID, [String: ActionPayload])] = [
+      ("pane.reorder_in_slot", ["target_index": .number(0)]),
+      ("pane.move_to_slot", ["target_slot_id": .string(slot.id.rawValue)]),
+      (
+        "pane.split_with_pane",
+        ["target_slot_id": .string(slot.id.rawValue), "edge": .string("right")]
+      ),
+    ]
+    for (id, actionPayload) in actionPayloads {
+      var payload = actionPayload
+      payload["workspace_tab_id"] = .string(tab.id.rawValue)
+      payload["pane_id"] = .string(pane.id.rawValue)
+      let result = runtime.actionDispatcher.availability(
+        ActionRequest(id: id, payload: payload), context: context)
+      guard case .unavailable(let unavailable) = result else {
+        XCTFail("Expected missing surface for \(id)")
+        continue
+      }
+      XCTAssertEqual(unavailable.diagnosticCode, "missing_pane_surface")
+    }
+  }
+
   func testPaneArrangementAvailabilityRequiresDestinationInAddressedTab() throws {
     let (runtime, surface) = try Self.runtimeWithSplitSurface()
     let store = runtime.workspaceTabStore

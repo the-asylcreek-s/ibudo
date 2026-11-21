@@ -37,16 +37,22 @@ struct PaneActionTarget {
 
 @MainActor
 extension PaneActionHandlers {
-  static func destinationSlotAvailability(
+  static let missingPaneSurface = ActionUnavailable(
+    reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+
+  static func arrangementAvailability(
     request: ActionRequest,
     context: ActionContextSnapshot,
-    store: WorkspaceTabStore
+    store: WorkspaceTabStore,
+    surfaceForTab: PaneActionSurfaceLookup
   ) -> ActionAvailability {
     let source = focusedPaneAvailability(request: request, context: context, store: store)
     guard case .available = source else { return source }
-    guard
-      let slot = payloadString("target_slot_id", in: request),
-      let tab = targetTab(request: request, context: context, store: store),
+    guard let tab = targetTab(request: request, context: context, store: store),
+      surfaceForTab(tab.id) != nil
+    else { return .unavailable(missingPaneSurface) }
+    guard request.id != "pane.reorder_in_slot" else { return .available }
+    guard let slot = payloadString("target_slot_id", in: request),
       tab.layoutState.slotRecords.contains(where: { $0.id.rawValue == slot })
     else {
       return .unavailable(
