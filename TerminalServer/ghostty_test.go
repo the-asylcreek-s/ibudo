@@ -93,3 +93,20 @@ func TestSnapshotKeepsDeepScrollback(t *testing.T) {
 		}
 	}
 }
+
+func TestResizePullsHistoryIntoViewport(t *testing.T) {
+	e, err := newEmulator(5, 2, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.close()
+	e.write([]byte("1A\r\n2B\r\n3C\r\n"))
+	e.resize(4, 4, 8, 16)
+	visible, err := e.visibleText()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := bytes.Join(bytes.Fields(visible), []byte(" ")); !bytes.Equal(got, []byte("1A 2B 3C")) {
+		t.Fatalf("resized viewport = %q, want all three lines", visible)
+	}
+}
