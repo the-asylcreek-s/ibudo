@@ -204,6 +204,8 @@ Endpoint-owned intents:
 | `app.identify` | Returns app identity, pid, bundle ID, selected workspace, selected tab, focused pane, and endpoint capabilities. |
 | `app.capabilities` | Returns supported endpoint intents, allowlisted action IDs, and schema version. |
 | `context.current` | Returns the current addressed or selected action context with canonical handles and context generation. |
+| `layout.get` | Lists the main window, workspaces, tabs, split trees, slots, and panes. |
+| `ssh.profiles.list` | Lists SSH profile metadata and the addresses of running panes for each profile. |
 | `action.availability` | Resolves the target and returns dispatcher availability for an allowlisted action. |
 | `action.run` | Resolves the target and dispatches an allowlisted action through the dispatcher without helper-side confirmation. |
 
@@ -227,6 +229,41 @@ Deferred from the `.05` initial allowlist:
 - user-facing CLI-only command families from `.06`
 
 Future tasks can extend the allowlist deliberately by naming the owning task, action IDs, target requirements, and confirmation behavior.
+
+## Standalone CLI discovery
+
+1. Read `/tmp/ibudo-<uid>/endpoint.json`, validate that it belongs to the intended app, and connect to its `socket_path`. Use one JSON request per connection with `protocol: "ibudo-control"`, `schema_version: 1`, a request ID, and a source such as `{"kind":"helper","tool":"ibudo-cli"}`. After writing, shut down the write side and read the reply.
+2. Use `app.identify` for the current `data.app_boot_id`. Use `layout.get` for concrete handles and `data.context_generation`, or `context.current` for a single addressed context. Both inventory intents are advertised by `app.capabilities`.
+3. In `action.run` and `action.availability`, send that boot ID and generation in `address`. Concrete `workspace`, `workspace_tab`, and (for pane actions) `pane` can also provide the origins. If targeting by selector, explicitly supply the concrete `origin_workspace`, `origin_workspace_tab`, and, when required, `origin_pane`. An origin pane must belong to the origin tab, and the tab must belong to the origin workspace.
+4. On `stale_request` with `context_generation_mismatch`, reread the layout and verify the target before retrying. On `app_boot_id_mismatch`, also reread `app.identify`. The app can adopt the terminal server’s boot ID during startup. Refresh the generation after a successful mutation before sending a follow-up action.
+
+The `layout.get` intent takes no payload. Omit the address to list all workspaces and tabs. Optional filters use concrete handles in `address.workspace` and `address.workspace_tab`. A tab handle alone finds that tab across workspaces. If both are supplied, the tab must belong to the workspace. The read does not require freshness fields.
+
+```json
+{"protocol":"ibudo-control","schema_version":1,"request_id":"read-layout","source":{"kind":"helper","tool":"ibudo-cli"},"address":{"workspace":"workspace:base"},"intent":{"kind":"layout.get"}}
+```
+
+A one-pane layout can return the following data. The window's `focused_pane` is the layout selection in the active tab. Each tab and each slot also report their local selection. Slot handles are scoped to the tab and identify leaves within its tree.
+
+```json
+{"context_generation":42,"windows":[{"handle":"window:main","focused_pane":"pane:p1","workspaces":[{"handle":"workspace:base","index":1,"name":"base","selected":true,"tabs":[{"handle":"tab:t1","index":1,"title":"Terminal","selected":true,"selected_slot":"slot:s1","selected_pane":"pane:p1","maximized_pane":null,"split_tree":{"kind":"leaf","slot":"slot:s1"},"slots":[{"handle":"slot:s1","selected_pane":"pane:p1","panes":[{"handle":"pane:p1","index":1,"kind":"terminal","title":"Terminal"}]}]}]}]}]}
+```
+
+A split node has `kind: "split"` and carries `id`, `axis`, `ratio`, `first`, and `second`. The last two fields are child nodes. The socket returns `response_too_large` with the original `request_id` when a response exceeds 64 KiB. Use a workspace or tab filter to narrow an oversized layout response.
+
+Send `{"kind":"ssh.profiles.list"}` as the intent with no payload or address. Its data includes `snapshot_state` and `profiles`. A failed refresh can return the last loaded snapshot with state `refresh_failed`. Initial loading or a failed load without a previous snapshot returns `control_unavailable`. Revisions are decimal strings. Invalid profiles with known IDs have `usable: false` and null display metadata. A usable profile is structurally valid, and connection availability is checked at dispatch.
+
+```json
+{"snapshot_state":"loaded","profiles":[{"profile_id":"00000000-0000-0000-0000-000000000001","display_name":"Build host","host_summary":{"host":"build.example","port":null},"favorite":true,"revision":"1","usable":true,"live_panes":[{"window":"window:main","workspace":"workspace:base","workspace_tab":"tab:t1","pane":"pane:p1"}]}]}
+```
+
+Pass the returned `profile_id` in the action payload for `ssh.connect_profile`. Inventory includes only host and port in the host summary.
+
+Successful `workspace_tab.create`, `pane.split_right`, and `pane.split_down` results add `data.created_handles`. The existing `target` envelope still identifies the original action target. Use the returned window, workspace, tab, and pane fields as applicable to address follow-up actions. The `slot` field identifies the new pane's layout slot.
+
+```json
+{"ok":true,"schema_version":1,"request_id":"create","target":{"window":"window:main","workspace":"workspace:base","workspace_tab":"tab:t1"},"data":{"receipt":{"action_id":"workspace_tab.create"},"created_handles":{"window":"window:main","workspace":"workspace:base","workspace_tab":"tab:t2","pane":"pane:p2","slot":"slot:s2"}}}
+```
 
 ## Authorization And Freshness
 

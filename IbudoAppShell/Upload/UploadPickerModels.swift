@@ -130,11 +130,24 @@ public final class UploadPickerModel {
 
   public func upload() {
     guard canUpload else { return }
-    frozenDestination = target.folder
+    _ = startTransfer(
+      files: selected.values.sorted { $0.path < $1.path },
+      destination: target.folder, policy: collisionPolicy)
+  }
+
+  @discardableResult
+  public func startTransfer(
+    files: [UploadPickerEntry], destination: String, policy: SSHFileUploadCollisionPolicy
+  ) -> UUID? {
+    guard !running, !resetting, results.isEmpty, !localOnly,
+      !files.isEmpty, Set(files.map(\.path)).count == files.count, !destination.isEmpty
+    else { return nil }
+    frozenDestination = destination
     frozenSource = provenance(source, path: source.root)
-    frozenTarget = provenance(target, path: target.folder)
-    frozenPolicy = collisionPolicy
-    start(selected.values.sorted { $0.path < $1.path }, capture: true)
+    frozenTarget = provenance(target, path: destination)
+    frozenPolicy = policy
+    start(files, capture: true)
+    return batchID
   }
   public func retryFailed() {
     guard !running, !resetting, !retryable.isEmpty else { return }
@@ -170,6 +183,7 @@ public final class UploadPickerModel {
     resetting = false
   }
   public func cancel() {
+    guard running else { return }
     cancelling = true
     batchTask?.cancel()
   }

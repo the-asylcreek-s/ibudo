@@ -31,7 +31,8 @@ final class LocalControlActionExecutions {
 
   func response(
     for action: LocalControlNormalizedAction,
-    result: ActionDispatchResult
+    result: ActionDispatchResult,
+    createdHandles: [String: String] = [:]
   ) -> LocalControlResponse {
     if case .requiresConfirmation(let prompt) = result {
       return challenge(for: action, prompt: prompt, confirmation: .confirmed(prompt.id))
@@ -39,7 +40,8 @@ final class LocalControlActionExecutions {
     return .localControlDispatchResponse(
       requestID: action.requestID,
       result: result,
-      canonicalTargetHandles: action.target.canonicalTargetHandles
+      canonicalTargetHandles: action.target.canonicalTargetHandles,
+      createdHandles: createdHandles
     )
   }
 

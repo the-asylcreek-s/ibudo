@@ -5,6 +5,50 @@ import Testing
 @testable import IbudoServices
 
 struct ServerSSHImportServiceTests {
+  @Test(arguments: ["submit", "page"])
+  func interruptedPreviewReleasesItsExchange(phase: String) async throws {
+    let transport = try SSHImportTransport()
+    await transport.interruptPreview(at: phase)
+    let service = ServerSSHService(client: ServerServiceClient(transport: transport))
+    do {
+      _ = try await Task { try await service.previewImport() }.value
+      Issue.record("Expected the preview to fail")
+    } catch {
+      if phase == "submit" {
+        #expect(error is CancellationError)
+      } else {
+        #expect(error as? ServerServiceError == .timeout)
+      }
+    }
+    #expect(await transport.waitForActiveCount(0))
+  }
+
+  @Test
+  func replacementReturnsWithOldPreviewCleanupStillBlocked() async throws {
+    let transport = try SSHImportTransport()
+    let session = ServerSSHImportSession(
+      service: ServerSSHService(client: ServerServiceClient(transport: transport)))
+    _ = try await session.load(ownerPath: "/first")
+    await transport.delayPreviewRelease()
+    _ = try await session.load(ownerPath: "/second")
+    #expect(await transport.activeCount == 2)
+    #expect(await transport.waitForActiveCount(1))
+  }
+
+  @Test
+  func defaultImportUsesOnlyAcceptedEntriesFromTheRequestedSource() async throws {
+    let transport = try SSHImportTransport(includeAccepted: true)
+    let session = ServerSSHImportSession(
+      service: ServerSSHService(client: ServerServiceClient(transport: transport)))
+    let preview = try await session.load(ownerPath: "/isolated/ssh-config")
+    #expect(preview.outcomes.count == 2)
+    let profiles = preview.confirmationProfiles(selection: .defaults)
+    #expect(profiles.map(\.displayName) == ["accepted"])
+    #expect(try await session.confirm(profiles: profiles, selection: .defaults) == 1)
+    #expect(await transport.previewPath == "/isolated/ssh-config")
+    #expect(await transport.commitCount == 1)
+  }
+
   @Test
   func nativeImportRetryReadsOriginalReceiptWithoutReconfirmation() async throws {
     let transport = try SSHImportTransport(failCommitPage: true)
@@ -29,6 +73,35 @@ struct ServerSSHImportServiceTests {
     #expect(try await session.confirm(profiles: selected, selection: selection) == 1)
     #expect(await transport.commitCount == 1)
     #expect(await transport.activeCount == 0)
+  }
+
+  @Test
+  func failedReplacementKeepsThePendingConfirmationReceipt() async throws {
+    let transport = try SSHImportTransport(failCommitPage: true, includeAccepted: true)
+    let session = ServerSSHImportSession(
+      service: ServerSSHService(client: ServerServiceClient(transport: transport)))
+    let initial = try await session.load(ownerPath: nil)
+    let profiles = initial.confirmationProfiles(selection: .defaults)
+    do {
+      _ = try await session.confirm(profiles: profiles, selection: .defaults)
+      Issue.record("Expected the first apply to be unconfirmed")
+    } catch ServerServiceError.remote(let code, _) {
+      #expect(code == "ssh_operation_unconfirmed")
+    }
+
+    await transport.allowCommitPage()
+    do {
+      _ = try await session.load(ownerPath: "/bad-config") { _ in
+        throw ServerServiceError.invalidResponse
+      }
+      Issue.record("Expected replacement preview validation to fail")
+    } catch {
+      #expect(error as? ServerServiceError == .invalidResponse)
+    }
+
+    #expect(try await session.confirm(profiles: profiles, selection: .defaults) == 1)
+    #expect(await transport.commitCount == 1)
+    #expect(await transport.waitForActiveCount(0))
   }
 
   @Test(arguments: [false, true])
@@ -130,20 +203,41 @@ private actor SSHImportTransport: ServerServiceTransport {
   private var entries: [String: Entry] = [:]
   private var owner = "owner"
   private var failCommitPage: Bool
+  private var previewInterruption: String?
+  private var previewReleaseDelay = false
   private(set) var commitCount = 0
   private(set) var commitPayload: Data?
+  private(set) var previewPath: String?
   var activeCount: Int { entries.count }
 
-  init(redirect: Bool = false, failCommitPage: Bool = false) throws {
+  init(redirect: Bool = false, failCommitPage: Bool = false, includeAccepted: Bool = false) throws {
     self.redirect = redirect
     self.failCommitPage = failCommitPage
     let profile = try SSHProfile(
       displayName: "warned", address: "host",
       supportedOptions: SSHProfileOptions(proxyCommand: "nc %h %p"),
       createdAt: Date(timeIntervalSince1970: 0), updatedAt: Date(timeIntervalSince1970: 0))
-    preview = try SSHImportPreview(outcomes: [
-      .warned(SSHImportWarnedCandidate(profile: profile, reasonCodes: [.proxyCommandExecution]))
-    ])
+    var outcomes: [SSHImportOutcome] = [
+      .warned(try SSHImportWarnedCandidate(profile: profile, reasonCodes: [.proxyCommandExecution]))
+    ]
+    if includeAccepted {
+      let accepted = try SSHProfile(
+        displayName: "accepted", address: "host",
+        createdAt: Date(timeIntervalSince1970: 0), updatedAt: Date(timeIntervalSince1970: 0))
+      outcomes.append(.accepted(try SSHImportAcceptedCandidate(profile: accepted)))
+    }
+    preview = try SSHImportPreview(outcomes: outcomes)
+  }
+
+  func interruptPreview(at phase: String) { previewInterruption = phase }
+  func delayPreviewRelease() { previewReleaseDelay = true }
+
+  func waitForActiveCount(_ expected: Int) async -> Bool {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+    while entries.count != expected, ContinuousClock.now < deadline {
+      try? await Task.sleep(for: .milliseconds(10))
+    }
+    return entries.count == expected
   }
 
   func replaceOwner() { owner = "replacement" }
@@ -180,6 +274,8 @@ private actor SSHImportTransport: ServerServiceTransport {
         entry.input.append(try #require(Data(base64Encoded: encoded)))
       case "ssh.exchange.submit":
         if entry.method == "ssh.import.preview" {
+          let fields = try #require(JSONSerialization.jsonObject(with: entry.input) as? [String: Any])
+          previewPath = fields["path"] as? String
           entry.output = try JSONEncoder().encode(preview)
         } else {
           commitCount += 1
@@ -210,6 +306,14 @@ private actor SSHImportTransport: ServerServiceTransport {
         "id": id, "state": entry.state, "received": entry.input.count, "size": entry.output.count,
         "revision": 0,
       ]
+      if entry.method == "ssh.import.preview", method == "ssh.exchange.\(previewInterruption ?? "")" {
+        previewInterruption = nil
+        if method == "ssh.exchange.submit" {
+          withUnsafeCurrentTask { $0?.cancel() }
+          throw CancellationError()
+        }
+        throw ServerServiceError.timeout
+      }
       if method == "ssh.exchange.page" {
         if failCommitPage && entry.method == "ssh.import.commit" {
           throw ServerServiceError.disconnected
@@ -221,7 +325,12 @@ private actor SSHImportTransport: ServerServiceTransport {
             .base64EncodedString(),
         ]
       }
-      if method == "ssh.exchange.release" { entries.removeValue(forKey: id) }
+      if method == "ssh.exchange.release" {
+        if entry.method == "ssh.import.preview", previewReleaseDelay {
+          try await Task.sleep(for: .seconds(1))
+        }
+        entries.removeValue(forKey: id)
+      }
     }
     return try JSONSerialization.data(withJSONObject: [
       "type": "service",

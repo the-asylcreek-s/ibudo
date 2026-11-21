@@ -19,6 +19,8 @@ public struct LocalControlSource: Equatable, Sendable {
 }
 
 public struct LocalControlAddress: Equatable, Sendable {
+  public static let payloadFieldNames = ["pane_id", "workspace_id", "workspace_tab_id"]
+
   public static let maxAddressValueLength = LocalControlHandle.maxRawLength
   public static let maxAppBootIDLength = 128
 
@@ -54,8 +56,17 @@ public enum LocalControlEndpointIntent: String, Equatable, Sendable {
   case appPing = "app.ping"
   case appIdentify = "app.identify"
   case appCapabilities = "app.capabilities"
+  case actionsList = "actions.list"
   case contextCurrent = "context.current"
   case operationStatus = "operation.status"
+  case layoutGet = "layout.get"
+  case sshProfilesList = "ssh.profiles.list"
+  case gitStatus = "git.status"
+  case searchQuery = "search.query"
+  case settingsGet = "settings.get"
+  case transferStatus = "transfer.status"
+  case sshImportPreview = "ssh.import_openssh_config.preview"
+  case composerDraftGet = "composer.draft.get"
   case nvimRegister = "tool_context.nvim.register"
   case nvimUpdate = "tool_context.nvim.update"
   case nvimHeartbeat = "tool_context.nvim.heartbeat"
@@ -153,8 +164,10 @@ public struct LocalControlRequest: Equatable, Sendable {
   public let confirmationToken: UUID?
   public let runInBackground: Bool
   public let operationID: UUID?
+  public let endpointPayload: [String: ActionPayload]
   public let nvimEndpointPayload: LocalControlNvimIntentPayload?
   public let tmuxEndpointPayload: LocalControlTmuxIntentPayload?
+  public let readPayload: LocalControlReadPayload?
 
   public func sourcePayloadValue(named _: String) -> ActionPayload? {
     nil

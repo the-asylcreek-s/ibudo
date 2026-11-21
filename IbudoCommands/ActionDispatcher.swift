@@ -264,6 +264,8 @@ extension ActionPayloadValueType {
       return "bool"
     case .null:
       return "null"
+    case .scalar:
+      return "string, number, or bool"
     }
   }
 }

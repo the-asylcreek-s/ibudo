@@ -14,7 +14,7 @@ extension ServerSSHService {
     let receipt = try await exchange.submit(
       method: "ssh.import.preview", payload: ImportPreviewRequest(path: ownerPath))
     let result = try await exchange.result(
-      receipt, returning: SSHImportPreview.self, releaseResult: false)
+      receipt, returning: SSHImportPreview.self, releaseResult: false, readOnly: true)
     return ServerSSHImportPreview(
       operationID: receipt.id, preview: result.value, cursor: result.cursor)
   }
@@ -50,15 +50,19 @@ extension ServerSSHService {
   }
 
   public func importResult(operationID: String) async throws -> [SSHProfile] {
+    try await importResult(operationID: operationID, releaseResult: true)
+  }
+
+  func importResult(operationID: String, releaseResult: Bool) async throws -> [SSHProfile] {
     let exchange = try await SSHProfileExchange(client: client, identity: identity())
     let reply = try await exchange.result(
-      exchange.receipt(id: operationID), returning: ImportCommitReply.self
+      exchange.receipt(id: operationID), returning: ImportCommitReply.self, releaseResult: releaseResult
     ).value
-    return try await resolveImportReply(reply, exchange: exchange)
+    return try await resolveImportReply(reply, exchange: exchange, releaseResult: releaseResult)
   }
-  private func resolveImportReply(_ reply: ImportCommitReply, exchange: SSHProfileExchange)
-    async throws -> [SSHProfile]
-  {
+  private func resolveImportReply(
+    _ reply: ImportCommitReply, exchange: SSHProfileExchange, releaseResult: Bool = true
+  ) async throws -> [SSHProfile] {
     guard let originalID = reply.confirmationOperationID else { return reply.profiles }
     let receipt: ServerSSHProfileOperationReceipt
     do { receipt = try await exchange.receipt(id: originalID) } catch {
@@ -67,7 +71,9 @@ extension ServerSSHService {
     guard receipt.state == "completed" else {
       throw ServerSSHExchangeError.unconfirmed(operationID: originalID)
     }
-    let original = try await exchange.result(receipt, returning: ImportCommitReply.self).value
+    let original = try await exchange.result(
+      receipt, returning: ImportCommitReply.self, releaseResult: releaseResult
+    ).value
     guard original.confirmationOperationID == nil else { throw ServerServiceError.invalidResponse }
     return original.profiles
   }

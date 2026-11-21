@@ -9,34 +9,53 @@ public actor ServerSSHImportSession {
   private var pendingSelection: SSHImportSelection?
   private var isConfirming = false
   private var generation = 0
+  private var loadingGeneration: Int?
 
   public init(service: ServerSSHService) { self.service = service }
 
-  public func load(ownerPath: String?) async throws -> SSHImportPreview {
+  public func load(
+    ownerPath: String?, validate: @Sendable (SSHImportPreview) throws -> Void = { _ in }
+  ) async throws -> SSHImportPreview {
     guard !isConfirming else { throw Self.unconfirmed }
-    if pendingReceiptID != nil {
-      // Whatever the earlier import did is settled or unknowable by now, and
-      // the new preview shows which profiles exist.
-      _ = try await pendingResult()
-      pendingReceiptID = nil
-      pendingSelection = nil
-    }
     generation += 1
     let current = generation
-    let previous = preview
-    preview = nil
-    if let previous { try? await service.discardImport(previous) }
-    let loaded = try await service.previewImport(ownerPath: ownerPath)
-    guard !Task.isCancelled, generation == current else {
-      try? await service.discardImport(loaded)
-      throw CancellationError()
+    loadingGeneration = current
+    defer {
+      if loadingGeneration == current { loadingGeneration = nil }
     }
+    let loaded = try await service.previewImport(ownerPath: ownerPath)
+    do {
+      try validate(loaded.preview)
+      try Task.checkCancellation()
+      guard generation == current else { throw CancellationError() }
+      if pendingReceiptID != nil {
+        // Check without consuming the receipt so a cancelled replacement can still be retried.
+        _ = try await pendingResult(releaseResult: false)
+        try Task.checkCancellation()
+        guard generation == current else { throw CancellationError() }
+      }
+    } catch {
+      Task.detached { [service] in try? await service.discardImport(loaded) }
+      throw error
+    }
+    let previous = preview
+    let previousReceipt = pendingReceiptID
     preview = loaded
+    pendingReceiptID = nil
+    pendingSelection = nil
+    if let previous {
+      Task.detached { [service] in
+        if let previousReceipt, (try? await service.identity()) == previous.cursor.identity {
+          _ = try? await service.importResult(operationID: previousReceipt)
+        }
+        try? await service.discardImport(previous)
+      }
+    }
     return loaded.preview
   }
 
   public func confirm(profiles: [SSHProfile], selection: SSHImportSelection) async throws -> Int {
-    guard !isConfirming, let preview,
+    guard !isConfirming, loadingGeneration == nil, let preview,
       preview.preview.confirmationProfiles(selection: selection) == profiles
     else { throw ServerServiceError.invalidResponse }
     isConfirming = true
@@ -73,11 +92,11 @@ public actor ServerSSHImportSession {
   /// The pending import's result, or nil once the server cannot answer for it.
   /// A receipt dies with the server run that issued it and expires after ten
   /// minutes, and holding a dead one would block every later import.
-  private func pendingResult() async throws -> [SSHProfile]? {
+  private func pendingResult(releaseResult: Bool = true) async throws -> [SSHProfile]? {
     guard let preview, let pendingReceiptID else { return nil }
     do {
       guard try await service.identity() == preview.cursor.identity else { return nil }
-      return try await service.importResult(operationID: pendingReceiptID)
+      return try await service.importResult(operationID: pendingReceiptID, releaseResult: releaseResult)
     } catch ServerServiceError.remote(let code, _) where code != "operation_pending" {
       return nil
     } catch {

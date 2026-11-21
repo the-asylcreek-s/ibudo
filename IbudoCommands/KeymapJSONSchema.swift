@@ -98,12 +98,13 @@ public enum KeymapJSONSchema {
     ]
   }
 
-  private static func jsonType(_ type: ActionPayloadValueType) -> String {
+  private static func jsonType(_ type: ActionPayloadValueType) -> Any {
     switch type {
     case .string: "string"
     case .number: "number"
     case .bool: "boolean"
     case .null: "null"
+    case .scalar: ["string", "number", "boolean"]
     }
   }
 }

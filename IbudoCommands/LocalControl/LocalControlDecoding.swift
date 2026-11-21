@@ -246,6 +246,15 @@ extension LocalControlRequest: Decodable {
       runInBackground = false
       operationID = nil
     }
+    if case .endpoint(let read) = intent, [.sshImportPreview, .transferStatus, .settingsGet].contains(read) {
+      let fields = options
+      try fields.rejectNullPayloadIfPresent()
+      let values = try fields.decodeIfPresent(
+        [String: LocalControlActionPayloadValue].self, forKey: .payload) ?? [:]
+      endpointPayload = try values.actionPayload(actionID: read.rawValue)
+    } else {
+      endpointPayload = [:]
+    }
     nvimEndpointPayload = try Self.decodeNvimEndpointPayload(
       from: container.superDecoder(forKey: .intent),
       intent: intent
@@ -254,6 +263,8 @@ extension LocalControlRequest: Decodable {
       from: container.superDecoder(forKey: .intent),
       intent: intent
     )
+    readPayload = try LocalControlReadPayload.decode(
+      from: container.superDecoder(forKey: .intent), intent: intent, address: address)
     try Self.validateSource(source, for: intent)
   }
 
@@ -313,7 +324,9 @@ extension LocalControlRequest: Decodable {
         try container.decodeIfPresent(LocalControlNvimSurfacePayloadDecoder.self, forKey: .payload)
         ?? .empty
       return .unregister(decoded.tmuxIdentity?.payload)
-    case .appPing, .appIdentify, .appCapabilities, .contextCurrent, .operationStatus,
+    case .appPing, .appIdentify, .appCapabilities, .actionsList,
+      .contextCurrent, .composerDraftGet, .layoutGet, .sshProfilesList,
+      .operationStatus, .gitStatus, .searchQuery, .sshImportPreview, .transferStatus, .settingsGet,
       .tmuxRegister, .tmuxUpdate, .tmuxHeartbeat, .tmuxUnregister:
       return nil
     }
@@ -340,7 +353,9 @@ extension LocalControlRequest: Decodable {
       try container.rejectNullPayloadIfPresent()
       _ = try container.decodeIfPresent(StrictEmptyLocalControlPayload.self, forKey: .payload)
       return .unregister
-    case .appPing, .appIdentify, .appCapabilities, .contextCurrent, .operationStatus,
+    case .appPing, .appIdentify, .appCapabilities, .actionsList,
+      .contextCurrent, .composerDraftGet, .layoutGet, .sshProfilesList,
+      .operationStatus, .gitStatus, .searchQuery, .sshImportPreview, .transferStatus, .settingsGet,
       .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
       return nil
     }
@@ -391,6 +406,10 @@ extension LocalControlIntent: Decodable {
 
     guard let kind, let endpoint = LocalControlEndpointIntent(rawValue: kind) else {
       throw LocalControlRequestError(code: .invalidRequest)
+    }
+    if endpoint == .layoutGet || endpoint == .sshProfilesList {
+      try container.rejectNullPayloadIfPresent()
+      _ = try container.decodeIfPresent(StrictEmptyLocalControlPayload.self, forKey: .payload)
     }
     self = .endpoint(endpoint)
   }
@@ -854,6 +873,7 @@ private struct LocalControlAnyCodingKey: CodingKey {
 
 private enum LocalControlActionPayloadValue: Decodable {
   case string(String)
+  case strings([String])
   case number(Double)
   case bool(Bool)
   case null
@@ -874,15 +894,27 @@ private enum LocalControlActionPayloadValue: Decodable {
           allowEmpty: true
         )
       )
+    } else if let paths = try? container.decode([String].self) {
+      self = .strings(paths)
     } else {
       throw LocalControlRequestError(code: .invalidRequest)
     }
   }
 
-  func actionPayloadValue() -> ActionPayload {
+  func actionPayloadValue(actionID: String, key: String) throws -> ActionPayload {
     switch self {
     case .string(let value):
       return .string(value)
+    case .strings(let paths):
+      guard ["transfer.start", "transfer.start_replace"].contains(actionID), key == "source_paths",
+        (1...64).contains(paths.count)
+      else { throw LocalControlRequestError(code: .invalidRequest) }
+      for path in paths {
+        _ = try LocalControlStringBounds.validate(
+          path, maxLength: LocalControlIntent.maxPayloadStringLength)
+      }
+      // Action requests and keymap bindings carry scalar payload values.
+      return .string(String(decoding: try JSONEncoder().encode(paths), as: UTF8.self))
     case .number(let value):
       return .number(value)
     case .bool(let value):
@@ -911,7 +943,7 @@ extension Dictionary where Key == String, Value == LocalControlActionPayloadValu
         }
         _ = try LocalControlStringBounds.validate(value, maxLength: limit, allowEmpty: true)
       }
-      payload[key] = element.value.actionPayloadValue()
+      payload[key] = try element.value.actionPayloadValue(actionID: actionID, key: key)
     }
   }
 }

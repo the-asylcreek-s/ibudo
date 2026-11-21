@@ -49,7 +49,10 @@ import Testing
 }
 
 @Test func localControlDecodesEndpointOwnedIntents() throws {
-  for kind in ["app.ping", "app.identify", "app.capabilities", "context.current"] {
+  for kind in [
+    "app.ping", "app.identify", "app.capabilities", "actions.list", "context.current", "layout.get",
+    "ssh.profiles.list",
+  ] {
     let request = try LocalControlRequest.decode(
       from: requestData(
         """
@@ -64,6 +67,46 @@ import Testing
 
     expectEqual(request.intent, .endpoint(LocalControlEndpointIntent(rawValue: kind)!))
   }
+}
+
+@Test func localControlDecodesOpenSSHPreviewPath() throws {
+  let request = try LocalControlRequest.decode(
+    from: requestData(
+      """
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_import_preview",
+        "source": { "kind": "helper", "tool": "cli" },
+        "intent": {
+          "kind": "ssh.import_openssh_config.preview",
+          "payload": { "path": "/tmp/example-ssh-config" }
+        }
+      }
+      """))
+  #expect(request.intent == .endpoint(.sshImportPreview))
+  #expect(request.endpointPayload == ["path": .string("/tmp/example-ssh-config")])
+}
+
+@Test func localControlDecodesTransferSourcePaths() throws {
+  let request = try LocalControlRequest.decode(
+    from: requestData(
+      """
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_transfer",
+        "source": { "kind": "helper", "tool": "cli" },
+        "intent": { "action_id": "transfer.start", "payload": { "source_paths": ["/tmp/example"] } }
+      }
+      """))
+  guard case .action(.run, let action) = request.intent,
+    case .string(let paths)? = action.payload["source_paths"]
+  else {
+    Issue.record("Expected transfer source paths in the action payload")
+    return
+  }
+  #expect(try JSONDecoder().decode([String].self, from: Data(paths.utf8)) == ["/tmp/example"])
 }
 
 @Test func localControlDecodesNvimEndpointPayloadsWithoutWideningActionPayloads() throws {
@@ -860,4 +903,21 @@ import Testing
       """)
     expectEqual(error.code, .invalidRequest)
   }
+}
+
+@Test func localControlEncodesCreatedHandlesAdditively() throws {
+  let target = ["workspace_tab": "tab:source"]
+  let result = ActionDispatchResult.succeeded(
+    ActionDispatchReceipt(actionID: "workspace_tab.create"))
+  let legacy = LocalControlResponse.localControlDispatchResponse(
+    requestID: "create", result: result, canonicalTargetHandles: target)
+  let created = LocalControlResponse.localControlDispatchResponse(
+    requestID: "create", result: result, canonicalTargetHandles: target,
+    createdHandles: ["workspace_tab": LocalControlHandle.tab("new").rawValue])
+  let decoded = try JSONDecoder.localControl.decode(
+    LocalControlResponse.self, from: created.encoded())
+  #expect(decoded.target == legacy.target)
+  #expect(decoded.data?["receipt"] == legacy.data?["receipt"])
+  #expect(legacy.data?["created_handles"] == nil)
+  #expect(decoded.data?["created_handles"] == .object(["workspace_tab": .string("tab:new")]))
 }

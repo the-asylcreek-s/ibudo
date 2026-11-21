@@ -101,7 +101,13 @@ public struct ConfigurationSourceEditor {
     _ setting: ConfigurationSetting, expected: ConfigurationSourceSnapshot
   ) throws -> ConfigurationSourceSnapshot {
     guard setting.allowsRemoval else { throw ConfigurationSourceEditError.removalNotSupported }
-    return try edit(setting, replacement: nil, expected: expected)
+    return try reset(setting, expected: expected)
+  }
+
+  public func reset(
+    _ setting: ConfigurationSetting, expected: ConfigurationSourceSnapshot
+  ) throws -> ConfigurationSourceSnapshot {
+    try edit(setting, replacement: nil, expected: expected)
   }
 
   public func createDefaultFile(_ file: ConfigurationTemplateFile, at url: URL) throws {

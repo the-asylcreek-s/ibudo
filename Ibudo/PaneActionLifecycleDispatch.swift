@@ -656,8 +656,7 @@ extension PaneActionHandlers {
         reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
     }
     guard let surface = surfaceForTab(tabID) else {
-      return paneUnavailable(
-        reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+      return .unavailable(missingPaneSurface)
     }
     guard
       let targetSlotID = payloadString("target_slot_id", in: request).map(
@@ -666,10 +665,8 @@ extension PaneActionHandlers {
       return paneUnavailable(
         reason: "Missing pane target slot.", diagnosticCode: "missing_pane_target_slot")
     }
-    guard let edge = payloadString("edge", in: request).flatMap(PaneSplitDropEdge.init(rawValue:))
-    else {
-      return paneUnavailable(
-        reason: "Missing pane split edge.", diagnosticCode: "invalid_pane_split_edge")
+    guard let edge = splitDropEdge(in: request) else {
+      return .unavailable(invalidPaneSplitEdge)
     }
 
     switch surface.performSplitWithPane(

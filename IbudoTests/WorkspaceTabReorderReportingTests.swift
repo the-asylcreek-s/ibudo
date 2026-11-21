@@ -70,6 +70,36 @@ final class WorkspaceTabReorderReportingTests: XCTestCase {
     )
   }
 
+  func testReorderAvailabilityRequiresDestinationInAddressedWorkspace() throws {
+    let runtime = try RuntimeLaunchBootstrapTests.runtime()
+    let store = runtime.workspaceTabStore
+    let source = store.selectedTabID
+    guard case .created(let sameWorkspaceTab) = store.createTab() else {
+      return XCTFail("Expected a destination tab")
+    }
+    let context = runtime.currentActionContext()
+    _ = runtime.createWorkspace(name: "Other")
+    let foreignTab = runtime.selectedWorkspaceTabStore.selectedTabID
+
+    func availability(before: WorkspaceTabID?) -> ActionAvailability {
+      var payload: [String: ActionPayload] = ["workspace_tab_id": .string(source.rawValue)]
+      if let before { payload["before_workspace_tab_id"] = .string(before.rawValue) }
+      return runtime.actionDispatcher.availability(
+        ActionRequest(id: "workspace_tab.reorder", payload: payload), context: context)
+    }
+
+    let notFound = ActionAvailability.unavailable(
+      ActionUnavailable(
+        reason: "Destination tab is not in the addressed workspace.",
+        diagnosticCode: "workspace_tab_not_found"
+      ))
+    XCTAssertEqual(availability(before: nil), .available)
+    XCTAssertEqual(availability(before: sameWorkspaceTab), .available)
+    XCTAssertEqual(availability(before: foreignTab), notFound)
+    _ = store.closeTab(sameWorkspaceTab)
+    XCTAssertEqual(availability(before: sameWorkspaceTab), notFound)
+  }
+
   func testCancellationRetainsAttemptedDestinationAndRecordsOnlyOnce() throws {
     let lines = InMemoryTraceLineSink()
     let activity = ActivityEventStore(database: try StorageTestFixture.migratedDatabase())

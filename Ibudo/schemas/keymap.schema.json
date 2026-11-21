@@ -849,6 +849,38 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "composer.set_draft"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "text" : {
+                                "type" : "string"
+                              },
+                              "workspace_tab_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "text"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "composer.toggle"
                           }
                         ],
@@ -4036,6 +4068,35 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "ssh.import_openssh_config.apply"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "preview_token" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "preview_token"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "ssh.open_create_profile_modal"
                           }
                         ],
@@ -4682,6 +4743,115 @@
                             },
                             "required" : [
                               "tmux_window_id"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "transfer.cancel"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "transfer_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "transfer_id"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "transfer.start"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "collision_policy" : {
+                                "type" : "string"
+                              },
+                              "destination" : {
+                                "type" : "string"
+                              },
+                              "pane_id" : {
+                                "type" : "string"
+                              },
+                              "source_paths" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "collision_policy",
+                              "destination",
+                              "source_paths"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "transfer.start_replace"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "collision_policy" : {
+                                "type" : "string"
+                              },
+                              "destination" : {
+                                "type" : "string"
+                              },
+                              "pane_id" : {
+                                "type" : "string"
+                              },
+                              "source_paths" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "collision_policy",
+                              "destination",
+                              "source_paths"
                             ],
                             "type" : "object"
                           }
@@ -5353,6 +5523,10 @@
                           "description" : "Send Composer"
                         },
                         {
+                          "const" : "composer.set_draft",
+                          "description" : "Set Composer Draft"
+                        },
+                        {
                           "const" : "composer.toggle",
                           "description" : "Toggle Composer"
                         },
@@ -5769,6 +5943,10 @@
                           "description" : "Import OpenSSH Config"
                         },
                         {
+                          "const" : "ssh.import_openssh_config.apply",
+                          "description" : "Apply OpenSSH Import"
+                        },
+                        {
                           "const" : "ssh.open_create_profile_modal",
                           "description" : "Create SSH Profile"
                         },
@@ -5847,6 +6025,18 @@
                         {
                           "const" : "tool.tmux.select_window",
                           "description" : "Switch Tmux Window"
+                        },
+                        {
+                          "const" : "transfer.cancel",
+                          "description" : "Cancel File Transfer"
+                        },
+                        {
+                          "const" : "transfer.start",
+                          "description" : "Start File Transfer"
+                        },
+                        {
+                          "const" : "transfer.start_replace",
+                          "description" : "Start File Transfer and Replace Existing Files"
                         },
                         {
                           "const" : "workspace.create",

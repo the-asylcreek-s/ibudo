@@ -72,6 +72,8 @@ Availability and dispatch:
 - Keymap contexts decide which surface owns a key.
 - Stateful constraints do not belong in keymap contexts.
 - Every entrypoint dispatches an `ActionRequest`.
+- Local control admits actions through an explicit allowlist. Transfer start and replace use in-app dispatch. Local control can read transfer status and cancel an existing batch.
+- Settings writes require a current source revision. Static keymaps exclude settings get, set, and reset.
 - The dispatcher revalidates constraints before execution.
 - Domain handlers return success/failure plus a user-facing reason.
 - The relevant surface displays failure feedback.

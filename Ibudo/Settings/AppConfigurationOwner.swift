@@ -1,5 +1,6 @@
 import Foundation
 import IbudoAppShell
+import IbudoCommands
 import IbudoCore
 import IbudoStorage
 import Observation
@@ -15,6 +16,7 @@ final class AppConfigurationOwner {
   private(set) var terminalSummary: TerminalConfigReloadSummary?
   private(set) var revision = 0
   var applyTerminals: ((ConfigurationBootstrapResult) -> TerminalConfigReloadSummary)?
+  private var controlRevision: (token: String, source: ConfigurationSourceSnapshot)?
   private let bootstrapper: ConfigurationBootstrapper
   private let editor: ConfigurationSourceEditor
   private let activityEventStore: ActivityEventStore?
@@ -43,6 +45,11 @@ final class AppConfigurationOwner {
       && setting.value(in: current.config) != setting.value(in: startup.config)
   }
 
+  var reloadFailureMessage: String? {
+    operationError ?? terminalApplicationError
+      ?? current.diagnostics.first(where: { $0.domain == .config })?.summary
+  }
+
   var keymapPendingRestart: Bool { current.keymap != startup.keymap }
 
   func previewOpacity(_ opacity: Double) {
@@ -62,7 +69,7 @@ final class AppConfigurationOwner {
       if let value {
         _ = try editor.set(setting, value: value, expected: expected)
       } else {
-        _ = try editor.remove(setting, expected: expected)
+        _ = try editor.reset(setting, expected: expected)
       }
       let accepted = reloadFiles(retryPendingTerminals: false)
       if !accepted {
@@ -74,6 +81,81 @@ final class AppConfigurationOwner {
       applyAppearance()
       return false
     }
+  }
+
+  var settingsAction: AsyncActionHandler {
+    { [self] request, _, _, _ in
+      guard case .string(let key)? = request.payload["setting"],
+        let setting = ConfigurationSetting(rawValue: key),
+        let snapshot = try? source(), snapshot.loadResult.state == .loaded
+      else {
+        return Self.controlError("settings_source_unavailable", "Setting or source is unavailable.")
+      }
+      if request.id != "settings.get" {
+        guard case .string(let expected)? = request.payload["expected_revision"],
+          let controlRevision, controlRevision.token == expected, controlRevision.source == snapshot
+        else {
+          return Self.controlError(
+            "settings_stale_revision", "Settings source changed. Read it again.")
+        }
+        let value: String?
+        if request.id == "settings.set" {
+          guard let typedValue = Self.fieldText(setting, value: request.payload["value"]) else {
+            return Self.controlError(
+              "invalid_payload", "Value has the wrong type for this setting.")
+          }
+          value = typedValue
+        } else {
+          value = nil
+        }
+        guard save(setting, value: value, expected: snapshot) else {
+          return Self.controlError(
+            "settings_save_failed", operationError ?? "Setting could not be applied.")
+        }
+      }
+      guard let updated = try? source() else {
+        return Self.controlError("settings_source_unavailable", "Settings source is unavailable.")
+      }
+      return .succeeded(
+        ActionDispatchReceipt(actionID: request.id, details: controlBody(setting, updated)))
+    }
+  }
+
+  private func controlBody(
+    _ setting: ConfigurationSetting, _ source: ConfigurationSourceSnapshot
+  ) -> [String: LocalControlJSONValue] {
+    if controlRevision?.source != source {
+      controlRevision = (UUID().uuidString, source)
+    }
+    let raw = setting.value(in: source.loadResult.config)
+    let value: LocalControlJSONValue
+    switch setting.controlKind {
+    case .toggle: value = .bool(raw == "true")
+    case .number, .opacity: value = Double(raw).map(LocalControlJSONValue.number) ?? .null
+    case .text, .choice: value = .string(raw)
+    }
+    return [
+      "setting": .string(setting.rawValue), "value": value,
+      "revision": controlRevision.map { .string($0.token) } ?? .null,
+      "explicit": .bool(source.loadResult.sourcePresence.contains(setting.rawValue)),
+      "pending_restart": .bool(isPendingRestart(setting)),
+    ]
+  }
+
+  private static func fieldText(_ setting: ConfigurationSetting, value: ActionPayload?) -> String? {
+    switch (setting.controlKind, value) {
+    case (.text, .string(let text)?), (.choice, .string(let text)?): return text
+    case (.toggle, .bool(let enabled)?): return String(enabled)
+    case (.number, .number(let number)?), (.opacity, .number(let number)?):
+      guard number.isFinite else { return nil }
+      if let integer = Int(exactly: number) { return String(integer) }
+      return String(number)
+    default: return nil
+    }
+  }
+
+  private static func controlError(_ code: String, _ message: String) -> ActionDispatchResult {
+    .unavailable(ActionUnavailable(reason: message, diagnosticCode: code))
   }
 
   /// Explicit terminal reload also refreshes Ghostty-only changes, even when TOML is unchanged.
@@ -151,6 +233,8 @@ final class AppConfigurationOwner {
         eventType: "settings.configuration", severity: .error, status: .failed,
         summary: "Settings operation needs attention", diagnosticCode: code,
         recovery: .needsUserAction,
-        metadata: ["display_name": .string(current.paths.configURL.deletingLastPathComponent().path)]))
+        metadata: [
+          "display_name": .string(current.paths.configURL.deletingLastPathComponent().path)
+        ]))
   }
 }

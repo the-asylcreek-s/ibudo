@@ -75,8 +75,13 @@ struct LocalControlDispatchBridge {
       challenge = nil
     }
     switch LocalControlActionAllowlist.decision(for: request.id, registry: dispatcher.registry) {
-    case .allowed:
-      break
+    case .allowed(let canonicalID):
+      if canonicalID == "terminal.new_pane", address?.pane != nil {
+        return .failure(
+          LocalControlRequestError(
+            code: .invalidSelector, diagnosticCode: "pane_not_terminal_creation_target"
+          ))
+      }
     case .rejected(let rejection):
       return .failure(LocalControlRequestError(rejection: rejection))
     }
@@ -185,10 +190,14 @@ struct LocalControlDispatchBridge {
     if let challenge = confirmationRequired(for: action) {
       return challenge
     }
+    let creation = LocalControlCreationSnapshot(action: action)
     let result = WorkspaceDeletionDispatch.$reportsInProgress.withValue(true) {
       runAction(action.request, action.context, action.approvedConfirmation ?? .none)
     }
-    return executions.response(for: action, result: result)
+    return executions.response(
+      for: action, result: result,
+      createdHandles: creation?.createdHandles(in: action.target) ?? [:]
+    )
   }
 
   private func confirmationRequired(for action: LocalControlNormalizedAction)
@@ -251,6 +260,13 @@ struct LocalControlDispatchBridge {
         return .failure(
           LocalControlRequestError(code: .invalidPayload, diagnosticCode: "invalid_payload"))
       }
+      if PaneActionPayloadConstraints.slotTargetIndexActions.contains(normalizedRequest.id),
+        normalizedRequest.payload["target_index"] != nil,
+        PaneActionHandlers.payloadInt("target_index", in: normalizedRequest) == nil
+      {
+        return .failure(
+          LocalControlRequestError(code: .invalidPayload, diagnosticCode: "invalid_payload"))
+      }
       return .success(
         LocalControlNormalizedAction(
           requestID: requestID,
@@ -270,19 +286,11 @@ struct LocalControlDispatchBridge {
   ) -> Result<[String: ActionPayload], LocalControlRequestError> {
     var normalized = payload
     let targetValues: [String: String?] = [
+      "workspace_id": target.workspaceID.rawValue,
       "workspace_tab_id": target.workspaceTabID.rawValue,
       "pane_id": target.paneID?.rawValue,
     ]
-    if descriptor.id == "workspace.delete" {
-      let workspaceID = ActionPayload.string(target.workspaceID.rawValue)
-      guard payload["workspace_id"] == nil || payload["workspace_id"] == workspaceID else {
-        return .failure(
-          LocalControlRequestError(code: .invalidPayload, diagnosticCode: "target_payload_mismatch")
-        )
-      }
-      normalized["workspace_id"] = workspaceID
-    }
-    for key in ["workspace_tab_id", "pane_id"] {
+    for key in LocalControlAddress.payloadFieldNames {
       guard descriptor.payloadSchema.fields[key] != nil else {
         continue
       }
@@ -304,13 +312,39 @@ struct LocalControlDispatchBridge {
     return .success(normalized)
   }
 
+  func replayAddress(
+    for actionID: ActionID, target: LocalControlResolvedTarget, appBootID: String,
+    contextGeneration: Int
+  ) -> [String: LocalControlJSONValue]? {
+    let freshness = freshnessRequirement(for: actionID)
+    var address = target.canonicalTargetHandles.mapValues(LocalControlJSONValue.string)
+    if freshness.defaultsToFocusedPane {
+      guard let paneID = target.paneID ?? target.focusedPaneIDAtResolution else { return nil }
+      address["pane"] = .string("pane:\(paneID.rawValue)")
+    }
+    if freshness != .none {
+      address["app_boot_id"] = .string(appBootID)
+    }
+    if freshness != .none && freshness != .paneTargetCurrentAppBoot {
+      address["context_generation"] = .number(Double(contextGeneration))
+    }
+    return address
+  }
+
   private func freshnessRequirement(for actionID: ActionID) -> LocalControlFreshnessRequirement {
     switch dispatcher.registry.canonicalID(for: actionID).rawValue {
     case "tool.nvim.add_comment":
       .paneTargetCurrentAppBoot
     case "workspace.delete", "workspace_tab.create", "workspace_tab.select", "workspace_tab.rename",
       "workspace_tab.close", "workspace_tab.goto", "ssh.connect_profile",
-      "diagnostics.copy_action_context":
+      "diagnostics.copy_action_context", "composer.set_draft",
+      "workspace.create", "workspace.next", "workspace.previous", "workspace.rename",
+      "workspace.select", "workspace_tab.next", "workspace_tab.previous", "workspace_tab.reorder",
+      "workspace_tab.toggle_snippets_sidebar", "workspace_tab.toggle_files_sidebar",
+      "workspace_tab.toggle_git_sidebar", "workspace_tab.toggle_activity_sidebar",
+      "workspace_tab.show_activity_sidebar", "workspace_tab.toggle_ssh_sidebar",
+      "workspace_tab.toggle_ports_sidebar", "terminal.new_pane", "terminal.reload_config",
+      "ssh.import_openssh_config.apply", "transfer.cancel", "settings.set", "settings.reset":
       .workspaceTab
     default:
       .paneTarget

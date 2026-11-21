@@ -556,6 +556,7 @@ targets:
           - LocalControlEndpointTests.swift
           - LocalControlEndpointTests+ActionRouting.swift
           - LocalControlEndpointTests+EndpointContracts.swift
+          - LocalControlEndpointTests+Inventory.swift
           - LocalControlEndpointTests+HelperActionsAndRuntime.swift
           - LocalControlEndpointTests+NvimIdentityValidation.swift
           - LocalControlEndpointTests+NvimLifecycle.swift
@@ -868,6 +869,7 @@ targets:
       - IbudoTests/LocalControlEndpointTests.swift
       - IbudoTests/LocalControlEndpointTests+ActionRouting.swift
       - IbudoTests/LocalControlEndpointTests+EndpointContracts.swift
+      - IbudoTests/LocalControlEndpointTests+Inventory.swift
       - IbudoTests/LocalControlEndpointTests+HelperActionsAndRuntime.swift
       - IbudoTests/LocalControlEndpointTests+NvimIdentityValidation.swift
       - IbudoTests/LocalControlEndpointTests+NvimLifecycle.swift

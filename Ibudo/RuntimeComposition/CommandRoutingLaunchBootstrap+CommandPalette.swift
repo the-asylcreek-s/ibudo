@@ -34,7 +34,8 @@ struct RuntimeLaunchShellActionInputs {
 @MainActor
 extension CommandRoutingLaunchBootstrap {
   static func makeController(
-    _ dependencies: RuntimeLaunchCommandPaletteDependencies
+    _ dependencies: RuntimeLaunchCommandPaletteDependencies,
+    localControlReads: LocalControlReads? = nil
   ) -> CommandPaletteController {
     let runtimeReference = dependencies.foundation.runtimeReference
     let builder = ControllerBuilder(
@@ -47,6 +48,7 @@ extension CommandRoutingLaunchBootstrap {
         },
         sshProfilesProvider: dependencies.inputs.ssh.profileSnapshot,
         fileSearchRuntimeStore: dependencies.filesRuntime.searchStore,
+        fileSearchIndexer: dependencies.inputs.files.services.index,
         usageScoreCache: dependencies.foundation.usageScoreCache,
         recorder: dependencies.inputs.core.recorder,
         sshSecretInsertionDiagnostics:
@@ -61,6 +63,7 @@ extension CommandRoutingLaunchBootstrap {
         postDispatchObserver: dependencies.postDispatchObserver
       )
     )
+    localControlReads?.search = builder.addressedSearch
     let controller = builder.makeController()
     dependencies.foundation.controllerReference.controller = controller
     dependencies.foundation.usageScoreCache.onScoresChanged = { [weak controller] in
@@ -218,6 +221,7 @@ extension CommandRoutingLaunchBootstrap {
     let snippetsProvider: @MainActor () -> [Snippet]
     let sshProfilesProvider: @MainActor () -> [SSHProfile]
     let fileSearchRuntimeStore: FileSearchRuntimeStore
+    let fileSearchIndexer: FileSearchRuntimeIndexer
     let usageScoreCache: CommandUsageScoreCache
     let recorder: AppLifecycleRecording
     let sshSecretInsertionDiagnostics: SSHSecretInsertionDiagnostics.Sink

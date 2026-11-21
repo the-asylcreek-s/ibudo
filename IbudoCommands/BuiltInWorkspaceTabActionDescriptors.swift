@@ -51,7 +51,7 @@ extension BuiltInActions {
           "before_workspace_tab_id": ActionPayloadField(.string, required: false),
         ]),
         sideEffects: [.mutatesSession],
-        availability: { _, _ in .available },
+        availability: actions.reorderAvailability,
         handler: actions.reorder
       ),
       descriptor(

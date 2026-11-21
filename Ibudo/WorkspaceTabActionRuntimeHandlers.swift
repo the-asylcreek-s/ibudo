@@ -77,6 +77,8 @@ extension WorkspaceTabActionHandlers {
         terminalRuntimeRegistry: terminalRuntimeRegistry,
         onTabClosed: onTabClosed
       ),
+      reorderAvailability: reorderAvailability(
+        storeProvider, storeProviderForContext: storeProviderForContext),
       reorder: reorderHandler(
         storeProvider, storeProviderForContext: storeProviderForContext, reporter: reorderReporter),
       toggleSnippetsSidebarAvailability: { _, _ in .available },
@@ -256,6 +258,28 @@ extension WorkspaceTabActionHandlers {
         case .notFound:
           return workspaceTabNotFound()
         }
+      }
+    }
+  }
+
+  private static func reorderAvailability(
+    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
+    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?
+  ) -> ActionAvailabilityEvaluator {
+    { request, context in
+      MainActor.assumeIsolated {
+        let store = resolvedStore(
+          storeProvider, storeProviderForContext: storeProviderForContext, context: context)
+        if let id = payloadString("before_workspace_tab_id", in: request),
+          !store.tabs.contains(where: { $0.id.rawValue == id })
+        {
+          return .unavailable(
+            ActionUnavailable(
+              reason: "Destination tab is not in the addressed workspace.",
+              diagnosticCode: "workspace_tab_not_found"
+            ))
+        }
+        return .available
       }
     }
   }

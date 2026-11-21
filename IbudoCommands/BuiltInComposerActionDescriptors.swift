@@ -9,6 +9,16 @@ extension BuiltInActions {
   static func composerDescriptors(actions: ComposerActionHandlers) -> [ActionDescriptor] {
     [
       descriptor(
+        id: "composer.set_draft", title: "Set Composer Draft", category: .composer,
+        context: .workspaceTab,
+        payloadSchema: ActionPayloadSchema(fields: [
+          "workspace_tab_id": .init(.string, required: false),
+          "text": .init(.string),
+        ]),
+        sideEffects: [.mutatesSession], availability: actions.toggleAvailability,
+        handler: actions.setDraft
+      ),
+      descriptor(
         id: "composer.toggle",
         title: "Toggle Composer",
         category: .composer,

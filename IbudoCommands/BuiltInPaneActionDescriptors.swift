@@ -1,6 +1,13 @@
 import Foundation
 import IbudoCore
 
+public enum PaneActionPayloadConstraints {
+  public static let focusInSlotIndices = 1...9
+  public static let slotTargetIndexActions: Set<ActionID> = [
+    "pane.move_to_slot", "pane.reorder_in_slot",
+  ]
+}
+
 extension BuiltInActions {
   private static let optionalPaneTargetPayloadSchema = ActionPayloadSchema(fields: [
     "workspace_tab_id": ActionPayloadField(.string, required: false),

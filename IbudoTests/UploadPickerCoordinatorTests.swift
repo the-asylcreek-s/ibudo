@@ -7,6 +7,34 @@ import XCTest
 
 @MainActor
 final class UploadPickerCoordinatorTests: XCTestCase {
+  func testHeadlessCaptureFeedsPrepareAndCopiesBytes() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let input = folder.appendingPathComponent("source.txt")
+    let expected = Data("headless transfer".utf8)
+    try expected.write(to: input)
+    var copied = Data()
+    let transport = UploadPickerTransport(
+      registry: TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter()),
+      copyFile: { source, _, _, _, _, _ in
+        guard case .local(let file) = source else { throw SSHFileUploadError.sourceUnavailable }
+        copied = try Data(contentsOf: file.url)
+        return SSHFileUploadResult(
+          outcome: .uploaded, basename: file.basename, path: "/remote/source.txt",
+          bytes: Int64(copied.count))
+      })
+    let entries = try await transport.captureLocalSources([input.path])
+    let failures = await transport.prepare(
+      source: .local, destination: .local, path: folder.path, entries: entries)
+    XCTAssertTrue(failures.isEmpty)
+    let result = try await transport.copy(
+      try XCTUnwrap(entries.first), attempt: UUID(), policy: .keepBoth, progress: { _ in },
+      finalizing: {})
+    XCTAssertEqual(copied, expected)
+    XCTAssertEqual(result.bytes, Int64(expected.count))
+  }
+
   func testNewBatchRecapturesChangedLocalFileThroughModelReset() async throws {
     let folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
       .appendingPathComponent(UUID().uuidString)

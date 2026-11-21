@@ -20,6 +20,7 @@ public enum LocalControlErrorCode: String, Codable, Equatable, Sendable {
   case confirmationRequired = "confirmation_required"
   case invalidConfirmation = "invalid_confirmation"
   case operationNotFound = "operation_not_found"
+  case responseTooLarge = "response_too_large"
   case timeout
   case internalError = "internal_error"
 
@@ -61,6 +62,8 @@ public enum LocalControlErrorCode: String, Codable, Equatable, Sendable {
       return "The confirmation token is invalid."
     case .operationNotFound:
       return "The operation is unknown or has been evicted."
+    case .responseTooLarge:
+      return "The control response exceeds the socket size limit."
     case .timeout:
       return "The control request timed out."
     case .internalError:
@@ -121,13 +124,18 @@ extension LocalControlResponse {
   public static func localControlDispatchResponse(
     requestID: String?,
     result: ActionDispatchResult,
-    canonicalTargetHandles: [String: String] = [:]
+    canonicalTargetHandles: [String: String] = [:],
+    createdHandles: [String: String] = [:]
   ) -> LocalControlResponse {
     switch result {
     case .succeeded(let receipt):
+      var data = actionSuccessBody(receipt: receipt)
+      if !createdHandles.isEmpty {
+        data["created_handles"] = .object(createdHandles.mapValues(LocalControlJSONValue.string))
+      }
       return .success(
         requestID: requestID,
-        data: actionSuccessBody(receipt: receipt),
+        data: data,
         target: canonicalTargetHandles
       )
     case .unavailable(let unavailable):
@@ -180,9 +188,9 @@ extension LocalControlResponse {
   private static func actionSuccessBody(
     receipt: ActionDispatchReceipt
   ) -> [String: LocalControlJSONValue] {
-    [
-      "receipt": .object(["action_id": .string(receipt.actionID.rawValue)])
-    ]
+    receipt.details.merging(
+      ["receipt": .object(["action_id": .string(receipt.actionID.rawValue)])]
+    ) { _, canonical in canonical }
   }
 
   private static func controlCode(for failure: ActionDispatchFailure) -> LocalControlErrorCode {

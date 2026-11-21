@@ -4,9 +4,157 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 @_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
+import IbudoServices
 import XCTest
 
 extension LocalControlEndpointTests {
+  func testGitStatusReadsTheAddressedNonRepositoryTab() async throws {
+    let fixture = LocalControlEndpointFixture()
+    let tabStore = try XCTUnwrap(fixture.workspaceStore.selectedWorkspace?.tabStore)
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-git-status-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    XCTAssertTrue(tabStore.recordTerminalReportedCWD(directory.path, for: "pane-one-a-1"))
+
+    let response = try await fixture.responseAsync(
+      from: fixture.endpoint(),
+      request: Self.request(
+        address: ["workspace": "workspace:base", "workspace_tab": "tab:tab-one-a"],
+        intent: ["kind": "git.status"]))
+    XCTAssertTrue(response.ok)
+    XCTAssertEqual(response.target?["workspace_tab"], "tab:tab-one-a")
+    XCTAssertEqual(response.data?["available"], .bool(false))
+    XCTAssertEqual(response.data?["reason"], .string("not_a_repository"))
+  }
+
+  func testGitStatusReadsRealRepositoryThroughAddressedTab() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let tracked = repo.appendingPathComponent("tracked.txt")
+    try Data("original".utf8).write(to: tracked)
+    try runGit(["add", "tracked.txt"], in: repo)
+    try runGit(
+      ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+       "-c", "core.hooksPath=/dev/null", "commit", "--no-gpg-sign", "-m", "initial"], in: repo)
+    try Data("staged".utf8).write(to: tracked)
+    try runGit(["add", "tracked.txt"], in: repo)
+    try Data("unstaged".utf8).write(to: tracked)
+    try Data("new".utf8).write(to: repo.appendingPathComponent("new.txt"))
+
+    let fixture = LocalControlEndpointFixture()
+    let tabStore = try XCTUnwrap(fixture.workspaceStore.selectedWorkspace?.tabStore)
+    XCTAssertTrue(tabStore.recordTerminalReportedCWD(repo.path, for: "pane-one-b-1"))
+    let repositoryStore = GitRepositoryStore()
+    let operations = GitOperationQueue(repositoryStore: repositoryStore)
+    let gitStore = GitFocusedRepoRuntimeStore(
+      repositoryRefreshService: GitRepositoryRefreshService(repositoryStore: repositoryStore),
+      repositoryMutationService: GitRepositoryMutationService(operationQueue: operations),
+      traceRecorder: nil)
+    gitStore.executionRuntime = GitRepositoryExecutionRuntime(
+      repositoryStore: repositoryStore, operationQueue: operations,
+      captureRemote: { _ in
+        XCTFail("Local Git status attempted SSH")
+        throw GitRemoteTransportError.unavailable
+      })
+    let endpoint = fixture.endpoint()
+    endpoint.reads.gitStore = gitStore
+    let request = Self.request(
+      address: ["workspace": "workspace:base", "workspace_tab": "tab:tab-one-b"],
+      intent: ["kind": "git.status"])
+    let status = try await fixture.responseAsync(from: endpoint, request: request)
+    XCTAssertTrue(status.ok)
+    XCTAssertEqual(status.target?["workspace_tab"], "tab:tab-one-b")
+    XCTAssertEqual(status.data?["repository_id"], .string(canonicalPath(repo)))
+    XCTAssertEqual(status.data?["detached"], .bool(false))
+    let trackedChange: LocalControlJSONValue = .array([
+      .object(["path": .string("tracked.txt"), "status": .string("modified")])
+    ])
+    XCTAssertEqual(status.data?["staged"], trackedChange)
+    XCTAssertEqual(status.data?["unstaged"], trackedChange)
+    XCTAssertEqual(status.data?["untracked"], .array([
+      .object(["path": .string("new.txt"), "status": .string("untracked")])
+    ]))
+
+    try runGit(["-c", "core.hooksPath=/dev/null", "checkout", "--detach", "HEAD"], in: repo)
+    let detached = try await fixture.responseAsync(from: endpoint, request: request)
+    XCTAssertTrue(detached.ok)
+    XCTAssertEqual(detached.data?["detached"], .bool(true))
+    XCTAssertEqual(detached.data?["branch"], .null)
+    XCTAssertEqual(detached.data?["upstream"], .null)
+    XCTAssertEqual(detached.data?["ahead"], .number(0))
+    XCTAssertEqual(detached.data?["behind"], .number(0))
+
+    let remote = fixture.endpoint(contextPreflight: { context in
+      var remoteContext = context
+      remoteContext.lastTerminalLikePane = TerminalLikeActionContext(
+        id: "pane-one-b-1", localCWD: repo.path, remoteCWD: "/remote/repo")
+      return remoteContext
+    })
+    remote.reads.gitStore = gitStore
+    let unavailable = try await fixture.responseAsync(from: remote, request: request)
+    XCTAssertTrue(unavailable.ok)
+    XCTAssertEqual(unavailable.data?["available"], .bool(false))
+    XCTAssertEqual(unavailable.data?["reason"], .string("remote_git_unavailable"))
+  }
+
+  func testSearchReplayPreservesPaneAndRejectsStaleFocus() async throws {
+    let fixture = LocalControlEndpointFixture()
+    let tabStore = try XCTUnwrap(fixture.workspaceStore.selectedWorkspace?.tabStore)
+    guard case .created(let otherPane) = tabStore.createLocalTerminalPane(in: "tab-one-a") else {
+      return XCTFail("Expected a second pane")
+    }
+    tabStore.focusPaneContent("pane-one-a-1", in: "tab-one-a")
+    let registry = try ActionRegistry(descriptors: [
+      LocalControlEndpointFixture.descriptor(id: "pane.split_right", fields: [:])
+    ])
+    let endpoint = fixture.endpoint(
+      dispatcher: ActionDispatcher(registry: registry),
+      runAction: { request, _, _ in
+        XCTFail("A stale replay must not run")
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      })
+    endpoint.reads.search = { _, _, _ in
+      [
+        RootSearchRow(
+          id: "action:pane.split_right", kind: .action, title: "Split Right", subtitle: nil,
+          category: "Pane", typeLabel: "Command", actionID: "pane.split_right",
+          shortcutLabel: nil,
+          primaryAction: RootSearchAction(title: "Split Right", actionID: "pane.split_right", enabled: true),
+          secondaryActions: [])
+      ]
+    }
+    let search = try await fixture.responseAsync(
+      from: endpoint,
+      request: Self.request(
+        address: ["workspace_tab": "tab:active"],
+        intent: ["kind": "search.query", "payload": ["query": "split right"]]))
+    XCTAssertTrue(search.ok)
+    var replay = try XCTUnwrap(
+      search.data?["results"]?.arrayValue?.first?.objectValue?["request"]?.objectValue)
+    let address = try XCTUnwrap(replay.removeValue(forKey: "address")?.objectValue)
+    XCTAssertEqual(address["workspace"], .string("workspace:base"))
+    XCTAssertEqual(address["workspace_tab"], .string("tab:tab-one-a"))
+    XCTAssertEqual(address["pane"], .string("pane:pane-one-a-1"))
+    XCTAssertEqual(address["app_boot_id"], .string(fixture.identity.appBootID))
+    XCTAssertEqual(address["context_generation"], .number(Double(fixture.identity.contextGeneration)))
+
+    tabStore.focusPaneContent(otherPane, in: "tab-one-a")
+    XCTAssertEqual(tabStore.selectedTab?.focusState.selectedPaneContentID, otherPane)
+    fixture.identity.recordContextMutation(from: fixture.workspaceStore)
+
+    let encoder = JSONEncoder()
+    let replayAddress = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: encoder.encode(address)) as? [String: Any])
+    let replayIntent = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: encoder.encode(replay)) as? [String: Any])
+    let response = try await fixture.responseAsync(
+      from: endpoint, request: Self.request(address: replayAddress, intent: replayIntent))
+    XCTAssertFalse(response.ok)
+    XCTAssertEqual(response.error?.code, .staleRequest)
+    XCTAssertEqual(response.error?.diagnosticCode, "context_generation_mismatch")
+  }
+
   func testEndpointOwnedIntentsReturnContractFields() throws {
     let fixture = LocalControlEndpointFixture()
     let endpoint = fixture.endpoint()
@@ -68,11 +216,37 @@ extension LocalControlEndpointTests {
       "pane.focus_up",
       "pane.focus_down",
     ] {
-      XCTAssertFalse(
+      XCTAssertTrue(
         capabilities.body?["action_ids"]?.arrayValue?.contains(.string(actionID)) == true)
     }
     XCTAssertFalse(
       capabilities.body?["action_ids"]?.arrayValue?.contains(.string("action.run")) == true)
+  }
+
+  func testActionCatalogNeedsNoTargetAndUsesSourcePolicy() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint(
+      dispatcher: ActionDispatcher(registry: try ActionRegistry.builtIns())
+    )
+    let response = try fixture.response(
+      from: endpoint,
+      request: Self.request(intent: ["kind": "actions.list"], requestID: "catalog")
+    )
+
+    XCTAssertTrue(response.ok)
+    XCTAssertNil(response.target)
+    XCTAssertEqual(response.requestID, "catalog")
+    let entries = try XCTUnwrap(response.body?["actions"]?.arrayValue)
+    XCTAssertTrue(entries.contains { $0.objectValue?["id"] == .string("workspace.select") })
+
+    let rejected = try fixture.response(
+      from: endpoint,
+      request: Self.request(
+        source: ["kind": "helper", "tool": "untrusted/tool"],
+        intent: ["kind": "actions.list"]
+      )
+    )
+    XCTAssertEqual(rejected.error?.code, .unauthorizedSource)
   }
 
   func testEndpointOwnedPaneAddressRequiresFreshness() throws {
@@ -315,6 +489,13 @@ extension LocalControlEndpointTests {
 
   func testWorkspaceDeletePollsRuntimeConfirmationAndReceipt() async throws {
     let fixture = try WorkspaceDeleteFixture()
+    let catalog = try LocalControlEndpointFixture().response(
+      from: fixture.endpoint, request: Self.request(intent: ["kind": "actions.list"]))
+    let delete = try XCTUnwrap(
+      catalog.data?["actions"]?.arrayValue?.first {
+        $0.objectValue?["id"] == .string("workspace.delete")
+      }?.objectValue)
+    XCTAssertEqual(delete["requires_confirmation"], .bool(true))
     let runtimeToken = try await fixture.continuation(tabID: fixture.firstTabID)
 
     fixture.adapter.closeResults[fixture.paneID] = .closed(fixture.paneID)

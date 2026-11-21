@@ -85,6 +85,15 @@ extension ComposerActionHandlers {
           return result
         }
       },
+      updateDraft: { tabID, text in
+        mainActorResult(fallback: offMainMutationResult()) {
+          mutationResult(
+            updateNativeWorkspaceTabComposerDraft(
+              text, tabID: tabID, store: storeProviderForTabID(tabID),
+              refresh: refreshActionProjection
+            ))
+        }
+      },
       clearDraft: { tabID in
         mainActorResult(fallback: offMainMutationResult()) {
           let result = mutationResult(

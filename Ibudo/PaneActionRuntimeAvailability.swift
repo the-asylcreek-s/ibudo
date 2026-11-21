@@ -37,6 +37,39 @@ struct PaneActionTarget {
 
 @MainActor
 extension PaneActionHandlers {
+  static let missingPaneSurface = ActionUnavailable(
+    reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+
+  static let invalidPaneSplitEdge = ActionUnavailable(
+    reason: "Pane split edge is invalid.", diagnosticCode: "invalid_pane_split_edge")
+
+  static func arrangementAvailability(
+    request: ActionRequest,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore,
+    surfaceForTab: PaneActionSurfaceLookup
+  ) -> ActionAvailability {
+    let source = focusedPaneAvailability(request: request, context: context, store: store)
+    guard case .available = source else { return source }
+    guard let tab = targetTab(request: request, context: context, store: store),
+      surfaceForTab(tab.id) != nil
+    else { return .unavailable(missingPaneSurface) }
+    guard request.id != "pane.reorder_in_slot" else { return .available }
+    if request.id == "pane.split_with_pane", splitDropEdge(in: request) == nil {
+      return .unavailable(invalidPaneSplitEdge)
+    }
+    guard let slot = payloadString("target_slot_id", in: request),
+      tab.layoutState.slotRecords.contains(where: { $0.id.rawValue == slot })
+    else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Destination slot is not in the addressed workspace tab.",
+          diagnosticCode: "pane_target_slot_not_found"
+        ))
+    }
+    return .available
+  }
+
   static func closeAvailability(
     request: ActionRequest,
     context: ActionContextSnapshot,
@@ -343,18 +376,18 @@ extension PaneActionHandlers {
     guard case .number(let value)? = request.payload[key] else {
       return nil
     }
-    return Int(value)
+    return Int(exactly: value)
   }
 
   nonisolated static func focusInSlotIndex(in request: ActionRequest) -> Int? {
-    guard case .number(let value)? = request.payload["index"],
-      value.isFinite,
-      value.rounded(.towardZero) == value,
-      (1.0...9.0).contains(value)
-    else {
-      return nil
-    }
-    return Int(value)
+    guard let index = payloadInt("index", in: request),
+      PaneActionPayloadConstraints.focusInSlotIndices.contains(index)
+    else { return nil }
+    return index
+  }
+
+  nonisolated static func splitDropEdge(in request: ActionRequest) -> PaneSplitDropEdge? {
+    payloadString("edge", in: request).flatMap(PaneSplitDropEdge.init(rawValue:))
   }
 
   private static func targetTab(

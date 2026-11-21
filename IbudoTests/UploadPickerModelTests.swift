@@ -6,6 +6,19 @@ import XCTest
 
 @MainActor
 final class UploadPickerModelTests: XCTestCase {
+  func testHeadlessStartAndCancelUseThePickerBatch() async throws {
+    let model = model()
+    model.target.endpoint = .remote(pane)
+    let transferID = try XCTUnwrap(
+      model.startTransfer(files: [entry("/a")], destination: "/remote", policy: .skip))
+    XCTAssertEqual(transferID, model.batchID)
+    XCTAssertTrue(model.running)
+    model.cancel()
+    await model.shutdown()
+    XCTAssertFalse(model.running)
+    XCTAssertEqual(model.results.first?.error, .cancelled)
+  }
+
   func testRemoteFolderErrorsExplainRecoveryAndPreventCopyUntilValid() async {
     for (failure, expected) in [
       (
@@ -318,6 +331,7 @@ final class UploadPickerModelTests: XCTestCase {
     await finish(model)
     XCTAssertEqual(calls, 1)
     XCTAssertEqual(model.results.map(\.error), [.unconfirmed, .cancelled])
+    XCTAssertEqual(TransferActionRuntime.batchState(model), "unconfirmed")
     XCTAssertTrue(model.retryable.isEmpty)
     for error in [SSHFileUploadError.sourceUnavailable, .sourceChanged, .sourceNotRegular] {
       let failure = UploadPickerResult(
