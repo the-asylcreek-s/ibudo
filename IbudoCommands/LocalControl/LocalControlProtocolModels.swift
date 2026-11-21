@@ -55,6 +55,7 @@ public enum LocalControlEndpointIntent: String, Equatable, Sendable {
   case appIdentify = "app.identify"
   case appCapabilities = "app.capabilities"
   case contextCurrent = "context.current"
+  case operationStatus = "operation.status"
   case nvimRegister = "tool_context.nvim.register"
   case nvimUpdate = "tool_context.nvim.update"
   case nvimHeartbeat = "tool_context.nvim.heartbeat"
@@ -149,6 +150,9 @@ public struct LocalControlRequest: Equatable, Sendable {
   public let source: LocalControlSource
   public let address: LocalControlAddress?
   public let intent: LocalControlIntent
+  public let confirmationToken: UUID?
+  public let runInBackground: Bool
+  public let operationID: UUID?
   public let nvimEndpointPayload: LocalControlNvimIntentPayload?
   public let tmuxEndpointPayload: LocalControlTmuxIntentPayload?
 

@@ -46,6 +46,7 @@ public enum LocalControlActionAllowlist {
     "pane.rename",
     "pane.toggle_maximize",
     "pane.close",
+    "workspace.delete",
     "workspace_tab.create",
     "workspace_tab.select",
     "workspace_tab.rename",
@@ -63,6 +64,7 @@ public enum LocalControlActionAllowlist {
     .appIdentify,
     .appCapabilities,
     .contextCurrent,
+    .operationStatus,
     .nvimRegister,
     .nvimUpdate,
     .nvimHeartbeat,
@@ -108,6 +110,11 @@ public enum LocalControlActionAllowlist {
     return .allowed(canonicalID: canonicalID)
   }
 
+  public static func requiresConfirmation(actionID: ActionID, registry: ActionRegistry) -> Bool {
+    registry.canonicalID(for: actionID) == "workspace.delete"
+      || registry.descriptor(for: actionID)?.requiresConfirmation == true
+  }
+
   public static func dispatch(
     _ request: ActionRequest,
     requestID: String?,
@@ -117,6 +124,9 @@ public enum LocalControlActionAllowlist {
   ) -> LocalControlResponse {
     switch decision(for: request.id, registry: dispatcher.registry) {
     case .allowed:
+      if dispatcher.registry.canonicalID(for: request.id) == "workspace.delete" {
+        return .failure(requestID: requestID, code: .confirmationRequired)
+      }
       return LocalControlResponse.localControlDispatchResponse(
         requestID: requestID,
         result: dispatcher.dispatch(request, context: context, confirmation: .none),

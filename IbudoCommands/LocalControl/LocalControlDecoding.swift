@@ -216,6 +216,32 @@ extension LocalControlRequest: Decodable {
     }
     address = try container.decodeIfPresent(LocalControlAddress.self, forKey: .address)
     intent = try container.decode(LocalControlIntent.self, forKey: .intent)
+    let options = try container.nestedContainer(
+      keyedBy: LocalControlIntent.CodingKeys.self, forKey: .intent)
+    switch intent {
+    case .action(.run, _):
+      confirmationToken = try options.decodeIfPresent(String.self, forKey: .confirmationToken).map {
+        guard let token = UUID(uuidString: $0) else {
+          throw LocalControlRequestError(
+            code: .invalidConfirmation, diagnosticCode: "confirmation_token_malformed")
+        }
+        return token
+      }
+      runInBackground = try options.decodeIfPresent(Bool.self, forKey: .background) ?? false
+      operationID = nil
+    case .endpoint(.operationStatus):
+      confirmationToken = nil
+      runInBackground = false
+      guard let id = UUID(uuidString: try options.decode(String.self, forKey: .operationID)) else {
+        throw LocalControlRequestError(
+          code: .invalidRequest, diagnosticCode: "operation_id_malformed")
+      }
+      operationID = id
+    default:
+      confirmationToken = nil
+      runInBackground = false
+      operationID = nil
+    }
     nvimEndpointPayload = try Self.decodeNvimEndpointPayload(
       from: container.superDecoder(forKey: .intent),
       intent: intent
@@ -283,7 +309,7 @@ extension LocalControlRequest: Decodable {
         try container.decodeIfPresent(LocalControlNvimSurfacePayloadDecoder.self, forKey: .payload)
         ?? .empty
       return .unregister(decoded.tmuxIdentity?.payload)
-    case .appPing, .appIdentify, .appCapabilities, .contextCurrent,
+    case .appPing, .appIdentify, .appCapabilities, .contextCurrent, .operationStatus,
       .tmuxRegister, .tmuxUpdate, .tmuxHeartbeat, .tmuxUnregister:
       return nil
     }
@@ -310,7 +336,7 @@ extension LocalControlRequest: Decodable {
       try container.rejectNullPayloadIfPresent()
       _ = try container.decodeIfPresent(StrictEmptyLocalControlPayload.self, forKey: .payload)
       return .unregister
-    case .appPing, .appIdentify, .appCapabilities, .contextCurrent,
+    case .appPing, .appIdentify, .appCapabilities, .contextCurrent, .operationStatus,
       .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
       return nil
     }
@@ -321,6 +347,9 @@ extension LocalControlIntent: Decodable {
   enum CodingKeys: String, CodingKey {
     case kind
     case actionID = "action_id"
+    case confirmationToken = "confirmation_token"
+    case background
+    case operationID = "operation_id"
     case payload
   }
 

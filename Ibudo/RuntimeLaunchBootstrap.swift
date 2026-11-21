@@ -529,16 +529,21 @@ extension RuntimeLaunchBootstrap {
       nvimLifecycle: nvimLifecycle,
       tmuxLifecycle: tmuxLifecycle,
       contextPreflight: tmuxLifecycle.contextPreflight,
-      runAction: { request, context, _ in
-        CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
-          request,
-          context: context,
-          runtime: commandRoutingRuntime,
-          source: "local_control",
-          tracing: ActionDispatchTraceContext(runtimeTraceRecorder: runtimeTraceRecorder),
-          confirmAction: { _, _, _ in false },
-          postDispatchObserver: postDispatchObserver
-        )
+      runAction: { request, context, confirmation in
+        let result = commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(request) {
+          dispatchWithTrace(
+            request,
+            context: context,
+            runtime: commandRoutingRuntime,
+            source: "local_control",
+            confirmation: confirmation,
+            tracing: ActionDispatchTraceContext(runtimeTraceRecorder: runtimeTraceRecorder)
+          )
+        }
+        if !SSHSecretInsertionActionID.contains(request.id) {
+          postDispatchObserver?(request, result)
+        }
+        return result
       },
       runActionAsync: { request, context, confirmation in
         let result = try await dispatchWithTraceAsync(

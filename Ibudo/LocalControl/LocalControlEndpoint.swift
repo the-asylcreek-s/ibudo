@@ -158,6 +158,11 @@ struct LocalControlEndpoint {
     }
 
     switch intent {
+    case .operationStatus:
+      guard let operationID = request.operationID else {
+        return (.failure(requestID: request.requestID, code: .invalidRequest), [:])
+      }
+      return (bridge.operationStatus(requestID: request.requestID, operationID: operationID), [:])
     case .appPing:
       let targetHandles: [String: String]
       switch endpointTargetHandles(for: request) {
@@ -325,7 +330,8 @@ struct LocalControlEndpoint {
       requestID: request.requestID,
       address: request.address,
       kind: kind,
-      request: actionRequest
+      request: actionRequest,
+      confirmationToken: request.confirmationToken
     ) {
     case .failure(let error):
       return (failure(requestID: request.requestID, error: error), [:])
@@ -352,7 +358,8 @@ struct LocalControlEndpoint {
       requestID: request.requestID,
       address: request.address,
       kind: kind,
-      request: actionRequest
+      request: actionRequest,
+      confirmationToken: request.confirmationToken
     ) {
     case .failure(let error):
       return (failure(requestID: request.requestID, error: error), [:])
@@ -364,7 +371,8 @@ struct LocalControlEndpoint {
         )
       }
       return (
-        await bridge.dispatchAsync(normalizedAction: action, kind: kind),
+        await bridge.dispatchAsync(
+          normalizedAction: action, kind: kind, runInBackground: request.runInBackground),
         action.target.canonicalTargetHandles
       )
     }
