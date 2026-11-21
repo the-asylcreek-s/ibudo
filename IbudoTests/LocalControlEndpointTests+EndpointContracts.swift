@@ -597,12 +597,12 @@ private struct WorkspaceDeleteFixture {
   private let fixture = LocalControlEndpointFixture()
 
   init() throws {
-    let traces = RuntimeLaunchBootstrapTests.testTraceRecorder()
+    let traceRecorder = RuntimeLaunchBootstrapTests.testTraceRecorder()
     let adapter = self.adapter
     runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: RuntimeLaunchBootstrapTests.migratedDatabase(),
-      runtimeTraceRecorder: traces,
+      runtimeTraceRecorder: traceRecorder,
       copyToPasteboard: { _ in },
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
       localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil })
@@ -621,8 +621,12 @@ private struct WorkspaceDeleteFixture {
       bridge: LocalControlDispatchBridge(
         resolver: LocalControlTargetResolver(
           workspaceStore: runtime.workspaceStore, identity: identity),
-        dispatcher: runtime.commandRoutingRuntime.dispatcher),
-      traceRecorder: LocalControlTraceRecorder(runtimeTraceRecorder: traces, identity: identity))
+        dispatcher: runtime.commandRoutingRuntime.dispatcher,
+        runActionAsync: RuntimeLaunchBootstrap.localControlAsyncRunner(
+          commandRoutingRuntime: runtime.commandRoutingRuntime,
+          runtimeTraceRecorder: traceRecorder,
+          postDispatchObserver: nil)),
+      traceRecorder: LocalControlTraceRecorder(runtimeTraceRecorder: traceRecorder, identity: identity))
   }
 
   func continuation(tabID: WorkspaceTabID) async throws -> String {
@@ -640,10 +644,10 @@ private struct WorkspaceDeleteFixture {
     let id = try XCTUnwrap(string(accepted.data?["operation_id"]))
     let request = LocalControlEndpointTests.request(
       intent: ["kind": "operation.status", "operation_id": id])
-    var response = try fixture.response(from: endpoint, request: request)
+    var response = try await fixture.responseAsync(from: endpoint, request: request)
     for _ in 0..<100 where response.data?["status"] == .string("pending") {
       try await Task.sleep(for: .milliseconds(10))
-      response = try fixture.response(from: endpoint, request: request)
+      response = try await fixture.responseAsync(from: endpoint, request: request)
     }
     return response
   }

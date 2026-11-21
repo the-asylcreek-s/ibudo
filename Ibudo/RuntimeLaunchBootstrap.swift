@@ -545,19 +545,30 @@ extension RuntimeLaunchBootstrap {
         }
         return result
       },
-      runActionAsync: { request, context, confirmation in
-        let result = try await dispatchWithTraceAsync(
-          request,
-          context: context,
-          runtime: commandRoutingRuntime,
-          source: "local_control",
-          confirmation: confirmation,
-          tracing: ActionDispatchTraceContext(runtimeTraceRecorder: runtimeTraceRecorder)
-        )
-        postDispatchObserver?(request, result)
-        return result
-      }
+      runActionAsync: localControlAsyncRunner(
+        commandRoutingRuntime: commandRoutingRuntime,
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        postDispatchObserver: postDispatchObserver)
     )
+  }
+
+  static func localControlAsyncRunner(
+    commandRoutingRuntime: CommandRoutingRuntime,
+    runtimeTraceRecorder: RuntimeTraceRecorder,
+    postDispatchObserver: ActionPostDispatchObserver?
+  ) -> LocalControlAsyncActionRunner {
+    return { request, context, confirmation in
+      let result = try await dispatchWithTraceAsync(
+        request,
+        context: context,
+        runtime: commandRoutingRuntime,
+        source: "local_control",
+        confirmation: confirmation,
+        tracing: ActionDispatchTraceContext(runtimeTraceRecorder: runtimeTraceRecorder)
+      )
+      postDispatchObserver?(request, result)
+      return result
+    }
   }
 
   private static func defaultLocalFilePreviewChooser(
