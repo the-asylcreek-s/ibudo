@@ -216,6 +216,17 @@ final class GitRepositoryExecutionRuntime {
     return execution
   }
 
+  func localReadService(
+    for repositoryID: GitRepositoryID
+  ) async throws -> GitRepositoryRefreshService? {
+    guard let server else { return nil }
+    let binding = try await server.binding(for: repositoryID)
+    return GitRepositoryRefreshService(
+      repositoryStore: repositoryStore,
+      commandRunner: GitRemoteCommandRunner(server: server, binding: binding),
+      diagnostics: diagnostics)
+  }
+
   private func discoverExecution(
     _ target: GitFocusedRepoTarget, context: GitRepositoryDiscoveryContext,
     selection: GitRepositoryDiscoverySelection?, requestID: GitRequestID

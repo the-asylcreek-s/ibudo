@@ -17,12 +17,19 @@ final class LocalControlReads {
   ) async throws -> [String: LocalControlJSONValue] {
     let requestID = GitRequestID(UUID().uuidString)
     if let path {
-      let resolved = await GitRepositoryResolver().resolve(path: path, requestID: requestID)
+      let local = await GitRepositoryResolver().resolve(path: path, requestID: requestID)
+      guard let localRepositoryID = local.repositoryID else {
+        return LocalControlReadProjection.gitUnavailable(
+          reason: local.error?.code.rawValue ?? "not_a_repository")
+      }
+      // The owning server supplies the same canonical identity used by the sidebar.
+      let resolved = await gitStore?.resolver(localRepositoryID.root, requestID) ?? local
       guard let repositoryID = resolved.repositoryID else {
         return LocalControlReadProjection.gitUnavailable(
           reason: resolved.error?.code.rawValue ?? "not_a_repository")
       }
-      return try await status(repositoryID, service: localGit, requestID: requestID)
+      let service = try await gitStore?.executionRuntime?.localReadService(for: repositoryID)
+      return try await status(repositoryID, service: service ?? localGit, requestID: requestID)
     }
 
     guard let context, let pane = context.lastTerminalLikePane else {
