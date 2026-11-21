@@ -313,11 +313,9 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 	if r.ScrollbackLimit != nil {
 		scrollbackLimit = *r.ScrollbackLimit
 	}
-	if managed != nil {
-		err = prepareSSHProtectedPTY(t)
-	}
+	err = preparePTY(t)
+	var raw syscall.RawConn
 	if err == nil {
-		var raw syscall.RawConn
 		raw, err = t.master.SyscallConn()
 		if err == nil {
 			controlErr := raw.Control(func(fd uintptr) {
@@ -345,22 +343,79 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 	}
 	created = true
 	s.recordTerminalOwnerEvent(id, "created", nil, false, t.activityContext)
-	go s.read(t)
+	go s.read(t, raw)
 	s.terminals[id] = t
 	return t, nil
 }
-func (s *server) read(t *terminal) {
-	b := make([]byte, 32768)
+
+const (
+	ptyReadSize    = 64 * 1024
+	ptyDrainWindow = 3 * time.Millisecond
+)
+
+func readPTYBurst(raw syscall.RawConn, b []byte) (int, error) {
+	var n int
+	var readErr error
+	var deadline time.Time
+	err := raw.Read(func(fd uintptr) bool {
+		for n < len(b) {
+			count, err := syscall.Read(int(fd), b[n:])
+			switch err {
+			case syscall.EINTR:
+				if n > 0 && !time.Now().Before(deadline) {
+					return true
+				}
+				continue
+			case syscall.EAGAIN:
+				// Let Go wait for the first bytes. Flush immediately once
+				// a burst has started and the PTY queue empties.
+				return n > 0
+			case nil:
+				if count == 0 {
+					readErr = io.EOF
+					return true
+				}
+			default:
+				readErr = err
+				return true
+			}
+
+			if n == 0 {
+				deadline = time.Now().Add(ptyDrainWindow)
+			}
+			n += count
+			if !time.Now().Before(deadline) {
+				break
+			}
+		}
+		return true
+	})
+	if err != nil {
+		return n, err
+	}
+	return n, readErr
+}
+
+// Requires t.mu and follows the emulator write for these bytes.
+func (t *terminal) sendOutput(b []byte) {
+	t.sequence++
+	if len(t.viewers) == 0 {
+		return
+	}
+	e := t.event("output", slices.Clone(b))
+	for v := range t.viewers {
+		v.send(e)
+	}
+}
+
+func (s *server) read(t *terminal, raw syscall.RawConn) {
+	b := make([]byte, ptyReadSize)
 	for {
-		n, err := t.master.Read(b)
+		n, err := readPTYBurst(raw, b)
 		if n > 0 {
 			t.mu.Lock()
 			t.emu.write(b[:n])
-			t.sequence++
-			e := t.event("output", append([]byte(nil), b[:n]...))
-			for v := range t.viewers {
-				v.send(e)
-			}
+			t.sendOutput(b[:n])
 			t.mu.Unlock()
 		}
 		if err != nil {

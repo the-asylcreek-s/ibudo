@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -22,13 +23,14 @@ import (
 const measurementMiB = 1 << 20
 const measurementTrickleWrites = 160
 
-var measurementTrickle = []byte("\r\x1b[K\x1b[32mibudo%\x1b[0m git status --short\n M TerminalServer/main.go\n")
+var measurementTrickle = []byte("00000000000000000000\r\x1b[K\x1b[32mibudo%\x1b[0m git status --short\n M TerminalServer/main.go\n")
 
 func TestOutputMeasurementTrickleChild(t *testing.T) {
 	if os.Getenv("IBUDO_TRICKLE_CHILD") != "1" {
 		t.Skip("PTY measurement subprocess")
 	}
 	for range measurementTrickleWrites {
+		copy(measurementTrickle, fmt.Sprintf("%020d", time.Now().UnixNano()))
 		if _, err := os.Stdout.Write(measurementTrickle); err != nil {
 			os.Exit(1)
 		}
@@ -101,7 +103,7 @@ func TestOutputPipelineMeasurement(t *testing.T) {
 		expected := bytes.ReplaceAll(workload.data, []byte("\n"), []byte("\r\n"))
 		for _, attached := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/attached=%t", workload.name, attached), func(t *testing.T) {
-				measureOutput(t, workload.args, expected, attached)
+				measureOutput(t, workload.args, expected, attached, workload.name == "trickle")
 			})
 		}
 	}
@@ -171,7 +173,7 @@ func measurementViewer(t *testing.T, term *terminal) (*viewer, <-chan measuremen
 	return v, done
 }
 
-func measureOutput(t *testing.T, args []string, expected []byte, attached bool) {
+func measureOutput(t *testing.T, args []string, expected []byte, attached, trickle bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
@@ -191,10 +193,12 @@ func measureOutput(t *testing.T, args []string, expected []byte, attached bool) 
 			}
 		}()
 	}
-	const readBytes = 32768
-	buffer := make([]byte, readBytes)
+	buffer := make([]byte, ptyReadSize)
 	chunks := make([]int, 0, len(expected)/512+160)
 	var parse time.Duration
+	var trickleLatency []time.Duration
+	trickleOffset := 0
+	trickleSize := len(expected) / measurementTrickleWrites
 	received := make([]byte, 0, len(expected)+65536)
 	runtime.GC()
 	cpuStart := measurementCPU(t)
@@ -203,7 +207,6 @@ func measureOutput(t *testing.T, args []string, expected []byte, attached bool) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer master.Close()
 	defer func() {
 		if cmd.ProcessState == nil {
 			cmd.Process.Kill()
@@ -211,23 +214,37 @@ func measureOutput(t *testing.T, args []string, expected []byte, attached bool) 
 		}
 	}()
 	term.master, term.pid = master, cmd.Process.Pid
+	defer func() { term.master.Close() }()
+	if err := preparePTY(term); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := term.master.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for {
-		n, err := master.Read(buffer)
+		n, err := readPTYBurst(raw, buffer)
 		if n > 0 {
-			// Mirror server.read's hot path. The measurements are inside the
-			// loop so native parser time and each successful read are observable.
+			// Time the parser separately from the production drain and fan-out.
 			term.mu.Lock()
 			parseStart := time.Now()
 			term.emu.write(buffer[:n])
 			parse += time.Since(parseStart)
-			term.sequence++
-			e := term.event("output", append([]byte(nil), buffer[:n]...))
-			for viewer := range term.viewers {
-				viewer.send(e)
-			}
+			term.sendOutput(buffer[:n])
 			term.mu.Unlock()
 			chunks = append(chunks, n)
 			received = append(received, buffer[:n]...)
+			if trickle {
+				processed := time.Now()
+				for trickleOffset+trickleSize <= len(received) {
+					written, err := strconv.ParseInt(string(received[trickleOffset:trickleOffset+20]), 10, 64)
+					if err != nil {
+						t.Fatal(err)
+					}
+					trickleLatency = append(trickleLatency, processed.Sub(time.Unix(0, written)))
+					trickleOffset += trickleSize
+				}
+			}
 		}
 		if err != nil {
 			if err != io.EOF && !errors.Is(err, syscall.EIO) {
@@ -253,6 +270,13 @@ func measureOutput(t *testing.T, args []string, expected []byte, attached bool) 
 	wall, cpu := time.Since(start), measurementCPU(t)-cpuStart
 	if difference := max(len(received)-len(expected), len(expected)-len(received)); difference > len(expected)/1000 {
 		t.Fatalf("PTY read %d bytes, expected about %d", len(received), len(expected))
+	}
+	if trickle {
+		if len(trickleLatency) != measurementTrickleWrites {
+			t.Fatalf("recorded %d trickle samples", len(trickleLatency))
+		}
+		sort.Slice(trickleLatency, func(i, j int) bool { return trickleLatency[i] < trickleLatency[j] })
+		t.Logf("trickle_p95_ms=%.3f", float64(trickleLatency[(len(trickleLatency)-1)*95/100])/float64(time.Millisecond))
 	}
 	replay := measurementEmulator(t, defaultScrollbackLimit)
 	offset := 0
@@ -280,7 +304,7 @@ func measureOutput(t *testing.T, args []string, expected []byte, attached bool) 
 			histogram[4]++
 		}
 	}
-	t.Logf("bytes=%d reads=%d events_per_MiB=%.2f read_bytes=%d/%d/%d/%d/%d histogram=%v parse_ms_per_MiB=%.3f parse_MiB_s=%.2f wall_ms=%.3f cpu_ms=%.3f cpu_core_pct=%.2f replay_cpu_ms=%.3f replay_share_pct=%.2f delivered_outputs=%d resync_snapshots=%d wire_bytes=%d",
+	t.Logf("bytes=%d batches=%d events_per_MiB=%.2f batch_bytes=%d/%d/%d/%d/%d histogram=%v parse_ms_per_MiB=%.3f parse_MiB_s=%.2f wall_ms=%.3f cpu_ms=%.3f cpu_core_pct=%.2f replay_cpu_ms=%.3f replay_share_pct=%.2f delivered_outputs=%d resync_snapshots=%d wire_bytes=%d",
 		offset, len(chunks), float64(len(chunks))/mib, quantile(0), quantile(50), quantile(95), quantile(99), quantile(100), histogram,
 		float64(parse)/float64(time.Millisecond)/mib, mib/parse.Seconds(), float64(wall)/float64(time.Millisecond), float64(cpu)/float64(time.Millisecond),
 		100*float64(cpu)/float64(wall), float64(parseCPU)/float64(time.Millisecond), 100*float64(parseCPU)/float64(cpu), wire.outputs, wire.snapshots, wire.wireBytes)
