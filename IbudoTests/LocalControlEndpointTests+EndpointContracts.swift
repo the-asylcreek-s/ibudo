@@ -293,6 +293,108 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(handlerCalls.value, 1)
   }
 
+  func testBackgroundRequestRejectsSynchronousAction() async throws {
+    let fixture = LocalControlEndpointFixture()
+    let handlerCalls = LocalControlEndpointCounter()
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry(descriptors: [
+        LocalControlEndpointFixture.descriptor(id: "pane.focus", fields: [:]) { request, _, _ in
+          handlerCalls.increment()
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        }
+      ]))
+    let response = try await fixture.responseAsync(
+      from: fixture.endpoint(dispatcher: dispatcher),
+      request: Self.request(
+        address: fixture.validPaneAddress(),
+        intent: ["kind": "action.run", "action_id": "pane.focus", "background": true]))
+    XCTAssertEqual(response.error?.code, .invalidRequest)
+    XCTAssertEqual(response.error?.diagnosticCode, "background_requires_async_dispatch")
+    XCTAssertEqual(handlerCalls.value, 0)
+  }
+
+  func testWorkspaceDeletePollsRuntimeConfirmationAndReceipt() async throws {
+    let adapter = WorkspaceDeletionTerminalAdapter()
+    let traces = RuntimeLaunchBootstrapTests.testTraceRecorder()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: RuntimeLaunchBootstrapTests.migratedDatabase(),
+      runtimeTraceRecorder: traces,
+      copyToPasteboard: { _ in },
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter },
+      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil })
+    _ = runtime.createWorkspace(name: "Busy")
+    let workspace = try XCTUnwrap(runtime.workspaceStore.selectedWorkspace)
+    let tab = try XCTUnwrap(workspace.tabStore.selectedTab)
+    let pane = try XCTUnwrap(tab.paneContents.first)
+    runtime.terminalRuntimeBootstrap.prepare(pane, in: tab.id)
+    let prompt = ActionConfirmationPrompt(
+      id: "busy", title: "Busy terminal", message: "Close it?", destructive: true)
+    adapter.closeResults[pane.id] = .requiresConfirmation(prompt)
+    let identity = runtime.localControlRuntimeIdentity
+    let endpoint = LocalControlEndpoint(
+      identity: identity, workspaceStore: runtime.workspaceStore, bundleID: "test", pid: getpid(),
+      bridge: LocalControlDispatchBridge(
+        resolver: LocalControlTargetResolver(
+          workspaceStore: runtime.workspaceStore, identity: identity),
+        dispatcher: runtime.commandRoutingRuntime.dispatcher),
+      traceRecorder: LocalControlTraceRecorder(runtimeTraceRecorder: traces, identity: identity))
+    let fixture = LocalControlEndpointFixture()
+    let address: [String: Any] = [
+      "app_boot_id": identity.appBootID, "context_generation": identity.contextGeneration,
+      "workspace": "workspace:\(workspace.id.rawValue)", "workspace_tab": "tab:\(tab.id.rawValue)",
+    ]
+    var intent = ["kind": "action.run", "action_id": "workspace.delete"]
+
+    func run() async throws -> LocalControlResponse {
+      try await fixture.responseAsync(
+        from: endpoint, request: Self.request(address: address, intent: intent))
+    }
+
+    func poll(_ receipt: LocalControlResponse) async throws -> LocalControlResponse {
+      guard case .string(let id) = receipt.data?["operation_id"] else {
+        throw XCTUnwrapError.missingOperationID
+      }
+      let request = Self.request(intent: ["kind": "operation.status", "operation_id": id])
+      var response = try fixture.response(from: endpoint, request: request)
+      for _ in 0..<100 where response.data?["status"] == .string("pending") {
+        try await Task.sleep(for: .milliseconds(10))
+        response = try fixture.response(from: endpoint, request: request)
+      }
+      return response
+    }
+
+    let challenge = try await run()
+    XCTAssertEqual(challenge.data?["status"], .string("confirmation_required"))
+    guard case .string(let token) = challenge.data?["confirmation_token"] else {
+      return XCTFail("Missing initial token")
+    }
+    intent["confirmation_token"] = token
+    let runtimeChallenge = try await poll(run())
+    XCTAssertEqual(runtimeChallenge.data?["status"], .string("failed"))
+    XCTAssertEqual(
+      runtimeChallenge.data?["error"]?.objectValue?["code"], .string("confirmation_required"))
+    guard
+      case .string(let runtimeToken) =
+        runtimeChallenge.data?["confirmation"]?.objectValue?["confirmation_token"]
+    else { return XCTFail("Missing runtime continuation token") }
+
+    adapter.closeResults[pane.id] = .closed(pane.id)
+    intent["confirmation_token"] = runtimeToken
+    let result = try await poll(run())
+    XCTAssertEqual(result.data?["status"], .string("succeeded"))
+    XCTAssertEqual(
+      result.data?["result"]?.objectValue?["receipt"]?.objectValue?["action_id"],
+      .string("workspace.delete"))
+    XCTAssertEqual(
+      adapter.closeRequests.map(\.reason), [.userRequested, .userConfirmed(prompt.id)])
+    XCTAssertFalse(runtime.workspaceStore.workspaces.contains { $0.id == workspace.id })
+  }
+
+  private enum XCTUnwrapError: Error {
+    case missingOperationID
+  }
+
   func testContextCurrentAndAddressedDispatchUseCanonicalTargets() throws {
     let fixture = LocalControlEndpointFixture()
     let endpoint = fixture.endpoint()

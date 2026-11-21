@@ -103,7 +103,7 @@ public struct LocalControlConfirmations: Sendable {
 public struct LocalControlOperations: Sendable {
   public enum Status: Equatable, Sendable {
     case pending
-    case succeeded
+    case succeeded([String: LocalControlJSONValue])
     case failed(LocalControlErrorDetail, continuation: [String: LocalControlJSONValue] = [:])
   }
 

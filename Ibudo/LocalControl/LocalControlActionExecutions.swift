@@ -60,7 +60,7 @@ final class LocalControlActionExecutions {
       } else if let data = result.data, data["status"] == .string("confirmation_required") {
         status = .failed(LocalControlErrorDetail(code: .confirmationRequired), continuation: data)
       } else {
-        status = .succeeded
+        status = .succeeded(result.data ?? [:])
       }
       operations.finish(id, status: status)
     }
@@ -81,7 +81,9 @@ final class LocalControlActionExecutions {
     var data: [String: LocalControlJSONValue] = ["operation_id": .string(operationID.uuidString)]
     switch status {
     case .pending: data["status"] = .string("pending")
-    case .succeeded: data["status"] = .string("succeeded")
+    case .succeeded(let result):
+      data["status"] = .string("succeeded")
+      data["result"] = .object(result)
     case .failed(let error, let continuation):
       data["status"] = .string("failed")
       var detail: [String: LocalControlJSONValue] = [

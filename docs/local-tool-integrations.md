@@ -98,3 +98,9 @@ executable discovery path does not identify a connection. Context is bound to th
 current SSH client, rather than inherited from a shared tmux session's environment.
 Inside tmux, Neovim requires one unambiguous remote owner for its pane. Missing,
 expired, or ambiguous ownership leaves remote actions unavailable.
+
+
+## Background actions
+
+A pending operation stays pending until its handler returns. After success,
+`operation.status` returns the action's response data in `data.result`.

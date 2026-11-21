@@ -764,7 +764,7 @@ private func workspaceDeletionClosePrompt(id: ActionConfirmationID) -> ActionCon
 }
 
 @MainActor
-private final class WorkspaceDeletionTerminalAdapter: TerminalRuntimeAdapter,
+final class WorkspaceDeletionTerminalAdapter: TerminalRuntimeAdapter,
   SSHTerminalRuntimeAdapter, TerminalClosePreflightingAdapter,
   TerminalChildTerminatingAdapter, TerminalCloseCancellationAdapter
 {

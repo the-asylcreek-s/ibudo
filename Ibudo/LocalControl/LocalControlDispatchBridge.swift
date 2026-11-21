@@ -115,10 +115,16 @@ struct LocalControlDispatchBridge {
 
   func dispatch(
     normalizedAction action: LocalControlNormalizedAction,
-    kind: LocalControlActionIntentKind
+    kind: LocalControlActionIntentKind,
+    runInBackground: Bool = false
   ) -> LocalControlResponse {
     switch kind {
     case .run:
+      guard !runInBackground else {
+        return .failure(
+          requestID: action.requestID, code: .invalidRequest,
+          diagnosticCode: "background_requires_async_dispatch")
+      }
       return run(action)
     case .availability:
       return LocalControlActionAllowlist.availability(
@@ -136,7 +142,7 @@ struct LocalControlDispatchBridge {
     runInBackground: Bool = false
   ) async -> LocalControlResponse {
     guard kind == .run, dispatcher.requiresAsyncDispatch(action.request) else {
-      return dispatch(normalizedAction: action, kind: kind)
+      return dispatch(normalizedAction: action, kind: kind, runInBackground: runInBackground)
     }
     if let challenge = confirmationRequired(for: action) {
       return challenge

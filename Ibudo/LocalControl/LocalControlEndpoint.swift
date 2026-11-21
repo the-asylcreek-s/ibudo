@@ -343,7 +343,8 @@ struct LocalControlEndpoint {
         )
       }
       return (
-        bridge.dispatch(normalizedAction: action, kind: kind),
+        bridge.dispatch(
+          normalizedAction: action, kind: kind, runInBackground: request.runInBackground),
         action.target.canonicalTargetHandles
       )
     }

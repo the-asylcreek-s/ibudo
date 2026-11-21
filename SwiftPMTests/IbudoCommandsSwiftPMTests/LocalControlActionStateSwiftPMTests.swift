@@ -85,14 +85,19 @@ struct LocalControlActionStateSwiftPMTests {
 
     let failure = LocalControlErrorDetail(code: .actionUnavailable, detail: "Workspace is busy.")
     operations.finish(second, status: .failed(failure))
-    operations.finish(first, status: .succeeded)
+    let receipt: [String: LocalControlJSONValue] = [
+      "receipt": .object(["action_id": .string("workspace_tab.create")]),
+      "created_handles": .object(["workspace_tab": .string("tab:new")]),
+      "transfer_id": .string("transfer-1"),
+    ]
+    operations.finish(first, status: .succeeded(receipt))
     #expect(operations.status(second) == .failed(failure))
-    #expect(operations.status(first) == .succeeded)
+    #expect(operations.status(first) == .succeeded(receipt))
 
     let thirdID = operations.start()
     let third = try #require(thirdID)
     #expect(operations.status(second) == nil)
-    #expect(operations.status(first) == .succeeded)
+    #expect(operations.status(first) == .succeeded(receipt))
     #expect(operations.status(third) == .pending)
   }
 
