@@ -34,6 +34,7 @@ final class LocalServerTerminalSession {
   private var connectionTask: Task<Void, Never>?
   private var startupToken: UUID?
   private var lost = false
+  private var snapshotRestoreFailure: String?
   private var recreate = false
   private var statusTask: Task<Void, Never>?
   private var retryTask: Task<Void, Never>?
@@ -109,6 +110,9 @@ final class LocalServerTerminalSession {
 
   func attachSurface() {
     surfaceAttached = true
+    if let snapshotRestoreFailure {
+      onConnectionStatus?(snapshotRestoreFailure)
+    }
     connectWhenReady()
   }
 
@@ -195,7 +199,7 @@ final class LocalServerTerminalSession {
   }
 
   private func connectWhenReady() {
-    guard !retired, !terminating, !lost, surfaceAttached, connection == nil,
+    guard !retired, !terminating, !lost, snapshotRestoreFailure == nil, surfaceAttached, connection == nil,
       connectionTask == nil, retryTask == nil,
       let requestedGrid, requestedGrid == acknowledgedGrid,
       requestedGrid.columns > 0, requestedGrid.rows > 0
@@ -335,7 +339,7 @@ final class LocalServerTerminalSession {
     receivedSnapshot = false
   }
 
-  private func receive(_ line: Data) {
+  func receive(_ line: Data) {
     guard let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
       let type = event["type"] as? String
     else { return }
@@ -367,6 +371,12 @@ final class LocalServerTerminalSession {
       return
     }
     if type == "error" {
+      if event["code"] as? String == "snapshot_too_large" {
+        snapshotRestoreFailure = "Scrollback is too large to restore. Lower scrollback-limit and start a new terminal."
+        disconnect()
+        onConnectionStatus?(snapshotRestoreFailure)
+        return
+      }
       if event["code"] as? String == "attach_retry" {
         disconnect()
         onConnectionStatus?("Reconnecting to local server…")

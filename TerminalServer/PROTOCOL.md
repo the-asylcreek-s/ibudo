@@ -82,8 +82,15 @@ event includes `exitCode` (negative signal number for signal exit, e.g. -9 for S
 tombstone, in memory and in the ledger, until it is terminated, so restoration
 cannot accidentally launch a replacement.
 Errors use `type: "error"` and `message`. A failed attach leaves the connection
-unattached. An invalid appearance is a plain error; a failed snapshot returns
-`code: "attach_retry"`, and the client can retry with the same terminal ID.
+unattached. An invalid appearance is a plain error. Attach can return
+`code: "attach_retry"` for a snapshot failure that may clear with later output.
+
+Attach, explicit `snapshot` requests and viewer resync reject snapshots whose
+encoded NDJSON frame would exceed 60 MiB, including base64, metadata and the
+newline. They return `code: "snapshot_too_large"`. The client should stop
+automatic reattachment and tell the user to lower `scrollback-limit` for new
+terminals. The server closes a stale viewer after sending this error during
+resync. Attach and explicit snapshot errors leave the connection open.
 
 A viewer that falls behind skips output and receives a fresh snapshot once its
 queue drains. While waiting, the server keeps only the latest deferred status

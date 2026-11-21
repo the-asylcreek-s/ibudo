@@ -157,11 +157,11 @@ func (v *viewer) resync() ([]event, error) {
 	var events []event
 	// A released terminal has exited, so its deferred events are all that remain.
 	if t.emu != nil {
-		data, err := t.emu.snapshot()
+		snapshot, err := t.snapshotEvent()
 		if err != nil {
 			return nil, err
 		}
-		events = append(events, t.event("snapshot", data))
+		events = append(events, snapshot)
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -488,6 +488,10 @@ func (s *server) handle(conn net.Conn) {
 				resynced, err := v.resync()
 				if err != nil {
 					log.Printf("viewer resync failed: %v", err)
+					if errors.Is(err, errSnapshotTooLarge) {
+						conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+						_ = writeEvent(conn, snapshotError(err, ""))
+					}
 					return
 				}
 				events := append([]event{e}, resynced...)
@@ -610,15 +614,15 @@ func (s *server) handle(conn net.Conn) {
 			}
 			target.cols, target.rows = cols, rows
 			target.resize(r, cols, rows)
-			data, err := target.emu.snapshot()
+			snapshot, err := target.snapshotEvent()
 			if err != nil {
-				v.send(event{Type: "error", Code: "attach_retry", Message: err.Error()})
+				v.send(snapshotError(err, "attach_retry"))
 				target.mu.Unlock()
 				continue
 			}
 
 			t = target
-			v.send(t.event("snapshot", data))
+			v.send(snapshot)
 			v.mu.Lock()
 			v.term = t
 			v.mu.Unlock()
@@ -707,11 +711,11 @@ func (s *server) handle(conn net.Conn) {
 			}
 		case "snapshot":
 			if t.emu != nil {
-				data, err := t.emu.snapshot()
+				snapshot, err := t.snapshotEvent()
 				if err != nil {
-					v.send(event{Type: "error", Message: err.Error()})
+					v.send(snapshotError(err, ""))
 				} else {
-					v.send(t.event("snapshot", data))
+					v.send(snapshot)
 				}
 			}
 		case "detach":

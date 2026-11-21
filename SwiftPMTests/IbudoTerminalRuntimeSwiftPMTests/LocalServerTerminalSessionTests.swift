@@ -53,6 +53,25 @@ struct LocalServerTerminalSessionTests {
     #expect(reconnected == [paneID])
   }
 
+  @Test func oversizedSnapshotKeepsThePaneFailureAcrossSurfaceAttachments() {
+    let session = LocalServerTerminalSession(
+      socketPath: unreachableLocalServerSocketPath, terminalID: "t1", cwd: nil, environment: [:],
+      managedResource: .init(connectionID: "ssh", generation: "1"))
+    var status: String?
+    var managedConnectionLost = false
+    session.onConnectionStatus = { status = $0 }
+    session.onManagedConnectionLost = { managedConnectionLost = true }
+
+    session.receive(Data(#"{"type":"error","code":"snapshot_too_large"}"#.utf8))
+    #expect(status == "Scrollback is too large to restore. Lower scrollback-limit and start a new terminal.")
+    #expect(!managedConnectionLost)
+
+    session.detachSurface()
+    status = nil
+    session.attachSurface()
+    #expect(status?.contains("scrollback-limit") == true)
+  }
+
   /// A released pane is detached; closing it must confirm a running job until the server says otherwise.
   @Test(.timeLimit(.minutes(1))) func detachedSessionConfirmsCloseUntilProbeReportsIdle() async throws {
     let peer = try PrivateSocketPeer()

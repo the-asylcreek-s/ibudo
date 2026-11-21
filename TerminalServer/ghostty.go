@@ -79,6 +79,7 @@ static int snapshot(GhosttyTerminal t, uint8_t **out, size_t *len, int plain) {
 import "C"
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"unsafe"
@@ -117,6 +118,10 @@ func (e *emulator) resize(cols, rows, cellWidth, cellHeight int) {
 	C.ghostty_terminal_resize(e.terminal, C.uint16_t(cols), C.uint16_t(rows), C.uint32_t(cellWidth), C.uint32_t(cellHeight))
 }
 func (e *emulator) snapshot() ([]byte, error) {
+	return e.snapshotWithLimit(math.MaxInt)
+}
+
+func (e *emulator) snapshotWithLimit(maxBytes int) ([]byte, error) {
 	var formatter C.GhosttyFormatter
 	if r := C.snapshot_formatter(e.terminal, &formatter, 0); r != C.GHOSTTY_SUCCESS {
 		return nil, fmt.Errorf("Ghostty formatter: %d", r)
@@ -151,7 +156,11 @@ func (e *emulator) snapshot() ([]byte, error) {
 	defer C.ghostty_free(nil, continuation, length)
 	// Size first, then write directly into Go storage. Native growable buffers
 	// leave empty malloc regions resident after large snapshots on macOS.
-	result := make([]byte, len(prefix)+int(n)+len(titleSequence)+int(length))
+	size := len(prefix) + int(n) + len(titleSequence) + int(length)
+	if size > maxBytes {
+		return nil, errSnapshotTooLarge
+	}
+	result := make([]byte, size)
 	offset := copy(result, prefix)
 	if n > 0 {
 		var written C.size_t

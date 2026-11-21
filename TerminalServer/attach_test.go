@@ -1,6 +1,9 @@
 package main
 
 import (
+	"errors"
+	"io"
+	"strings"
 	"testing"
 	"time"
 )
@@ -43,4 +46,66 @@ func TestFailedAttachLeavesConnectionUnattached(t *testing.T) {
 	}
 	retry.send(t, request{Op: "input", Data: []byte("printf '%s\\n' ATTACHED_AGAIN\r")})
 	retry.output(t, "ATTACHED_AGAIN\r\n")
+}
+
+func TestOversizedSnapshotsKeepServerUsable(t *testing.T) {
+	originalBudget := snapshotFrameBudget
+	snapshotFrameBudget = 16 << 10
+	t.Cleanup(func() { snapshotFrameBudget = originalBudget })
+	s := testServer(t)
+	first, retry := connectTest(t, s), connectTest(t, s)
+	attach := request{Op: "attach", Backend: "ghostty", TerminalID: "oversized", Cols: 80, Rows: 24}
+	first.send(t, attach)
+	first.kind(t, "snapshot")
+
+	s.mu.Lock()
+	term := s.terminals[attach.TerminalID]
+	s.mu.Unlock()
+	term.mu.Lock()
+	term.emu.write([]byte(strings.Repeat(strings.Repeat("a", 70)+"\r\n", 600)))
+	term.mu.Unlock()
+
+	expectError := func(c *wireClient, code, message string) {
+		t.Helper()
+		c.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		for {
+			var e event
+			if err := c.decoder.Decode(&e); err != nil {
+				t.Fatal(err)
+			}
+			if e.Type == "output" || e.Type == "status" {
+				continue
+			}
+			if e.Type != "error" || e.Code != code || e.Message == "" || (message != "" && e.Message != message) {
+				t.Fatalf("expected error %q (%q), got type=%q code=%q message=%q", code, message, e.Type, e.Code, e.Message)
+			}
+			return
+		}
+	}
+
+	first.send(t, request{Op: "snapshot"})
+	expectError(first, "snapshot_too_large", "")
+	first.send(t, request{Op: "status"})
+	first.kind(t, "status")
+
+	retry.send(t, attach)
+	expectError(retry, "snapshot_too_large", "")
+	retry.send(t, request{Op: "status"})
+	expectError(retry, "", "attach first")
+	// Mark the first viewer stale without relying on PTY or socket timings.
+	term.mu.Lock()
+	for v := range term.viewers {
+		v.mu.Lock()
+		v.stale = true
+		v.out <- term.event("status", nil)
+		v.mu.Unlock()
+	}
+	term.mu.Unlock()
+	expectError(first, "snapshot_too_large", "")
+	if err := first.decoder.Decode(&event{}); !errors.Is(err, io.EOF) {
+		t.Fatalf("expected resync to close the viewer, got %v", err)
+	}
+
+	retry.send(t, request{Op: "list"})
+	retry.kind(t, "list")
 }
