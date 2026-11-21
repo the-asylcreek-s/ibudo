@@ -205,7 +205,7 @@ struct GitPanelNativeChangesList: View {
           }
           if let clean = model.cleanStateTitle {
             Text(clean).font(AppChromeStyle.bodyFont(size: 11)).padding(24)
-          } else if rows.isEmpty, model.hasRepositorySnapshot {
+          } else if rows.isEmpty, model.hasRepositorySnapshot, !model.isWorkingTreeTruncated {
             Text(mode == .staged ? "No staged changes" : "No unstaged changes")
               .font(AppChromeStyle.bodyFont(size: 11)).padding(24)
           } else if displayedRows.isEmpty, !rows.isEmpty {

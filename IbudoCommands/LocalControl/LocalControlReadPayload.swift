@@ -51,6 +51,7 @@ public enum LocalControlReadProjection {
     }
     return [
       "available": .bool(true),
+      "truncated": .bool(workingTree.isTruncated),
       "repo_root": .string(repositoryID.root),
       "repository_id": .string(repositoryID.root),
       "branch": optionalString(branch.currentName),

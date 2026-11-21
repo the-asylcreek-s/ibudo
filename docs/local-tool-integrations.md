@@ -119,8 +119,10 @@ Send these intents in a version 1 local-control envelope with an explicit
 
 - `{"kind":"git.status"}` reads the local repository for the addressed tab.
   It returns the repository identity, branch and tracking information, and
-  staged, unstaged, untracked, and conflicted paths. Detached HEAD has a null
-  upstream and zero ahead and behind counts. SSH contexts return
+  staged, unstaged, untracked, and conflicted paths. A successful status read
+  includes `truncated: true` if Git output or the socket response exceeds its
+  size limit. In that case the path lists may omit changes. Detached HEAD has a
+  null upstream and zero ahead and behind counts. SSH contexts return
   `available: false` with reason `remote_git_unavailable`. When you run plain
   `ssh` inside a local terminal pane, the app may still report the local checkout
   because it cannot reliably detect that SSH session.

@@ -93,6 +93,11 @@ struct GitPanelView: View {
         .contextMenu { Toggle("Show Author Photos", isOn: $showsAuthorPhotos) }
       }
 
+      if model.selectedTab == .changes, model.isWorkingTreeTruncated {
+        GitPanelSectionRefreshMessage(message: "Git status is incomplete. Some changes may be missing.")
+          .padding(10)
+      }
+
       ZStack {
         if hasShownHistory || model.selectedTab == .history {
           GeometryReader { geometry in

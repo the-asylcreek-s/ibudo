@@ -78,6 +78,26 @@ final class LocalControlReads {
 }
 
 extension LocalControlEndpoint {
+  private func gitStatusResponse(
+    _ status: [String: LocalControlJSONValue], requestID: String, target: [String: String]
+  ) -> LocalControlResponse {
+    var body = status
+    var response = LocalControlResponse.success(requestID: requestID, data: body, target: target)
+    let pathKeys = ["staged", "unstaged", "untracked", "conflicted"]
+    while response.encoded().count > LocalControlSocketServer.maxResponseBytes {
+      var removedPaths = false
+      for key in pathKeys {
+        guard case .array(let paths) = body[key], !paths.isEmpty else { continue }
+        body[key] = .array(Array(paths.prefix(paths.count / 2)))
+        removedPaths = true
+      }
+      guard removedPaths else { break }
+      body["truncated"] = .bool(true)
+      response = .success(requestID: requestID, data: body, target: target)
+    }
+    return response
+  }
+
   func readResponse(
     request: LocalControlRequest, intent: LocalControlEndpointIntent
   ) async -> (response: LocalControlResponse, targetHandles: [String: String]) {
@@ -108,7 +128,8 @@ extension LocalControlEndpoint {
       let body: [String: LocalControlJSONValue]
       switch payload {
       case .gitStatus:
-        body = try await reads.gitStatus(context: context)
+        let status = try await reads.gitStatus(context: context)
+        return (gitStatusResponse(status, requestID: request.requestID, target: handles), handles)
       case .searchQuery(let query, let limit):
         guard let search = reads.search else {
           return (.failure(requestID: request.requestID, code: .controlUnavailable), handles)

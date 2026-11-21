@@ -579,7 +579,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
   ) async -> Result<
     (branch: GitBranchSnapshot, workingTree: GitWorkingTreeSnapshot), GitContractError
   > {
-    let result = await runRead(
+    let result = await runBoundedRead(
       repoRoot: repoRoot,
       requestID: requestID,
       family: .status,
@@ -589,7 +589,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     )
     switch result {
     case .success(let output):
-      return GitStatusParser.parseStatus(output, repoRoot: repoRoot)
+      return GitStatusParser.parseStatus(output.data, repoRoot: repoRoot, truncated: output.truncated)
     case .failure(let error):
       return .failure(error)
     }
@@ -669,6 +669,16 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     family: GitOperationFamily,
     arguments: [String]
   ) async -> Result<Data, GitContractError> {
+    await runBoundedRead(repoRoot: repoRoot, requestID: requestID, family: family, arguments: arguments)
+      .map { $0.data }
+  }
+
+  private func runBoundedRead(
+    repoRoot: String,
+    requestID: GitRequestID,
+    family: GitOperationFamily,
+    arguments: [String]
+  ) async -> Result<(data: Data, truncated: Bool), GitContractError> {
     let result = await commandRunner.run(
       GitCommandRequest(
         repoRoot: repoRoot, repositoryID: commandRunner.repositoryID(forRoot: repoRoot),
@@ -679,7 +689,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     )
     guard result.succeeded else {
       if Self.isEmptyHistoryFailure(result, family: family) {
-        return .success(Data())
+        return .success((Data(), false))
       }
       let error = commandError(result, repoRoot: repoRoot, family: family)
       diagnostics?.recordCommandFailure(error)
@@ -696,7 +706,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
         )
       )
     }
-    return .success(result.stdout)
+    return .success((result.stdout, result.stdoutTruncated))
   }
 
   private func runReadAllowingExitOne(

@@ -67,6 +67,7 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(status.target?["workspace_tab"], "tab:tab-one-b")
     XCTAssertEqual(status.data?["repository_id"], .string(canonicalPath(repo)))
     XCTAssertEqual(status.data?["detached"], .bool(false))
+    XCTAssertEqual(status.data?["truncated"], .bool(false))
     let trackedChange: LocalControlJSONValue = .array([
       .object(["path": .string("tracked.txt"), "status": .string("modified")])
     ])
