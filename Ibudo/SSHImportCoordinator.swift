@@ -9,6 +9,15 @@ typealias SSHImportPreviewLoader = @Sendable (URL) async -> SSHImportPreview
 typealias SSHImportProfileConfirmation =
   @Sendable ([SSHProfile]) async -> SSHImportConfirmationResult
 
+protocol HeadlessSSHImportSession: Sendable {
+  func load(
+    ownerPath: String?, validate: @Sendable (SSHImportPreview) throws -> Void
+  ) async throws -> SSHImportPreview
+  func confirm(profiles: [SSHProfile], selection: SSHImportSelection) async throws -> Int
+}
+
+extension ServerSSHImportSession: HeadlessSSHImportSession {}
+
 struct SSHImportDiagnostic: Equatable, Sendable {
   let operation: String
   let result: String
@@ -39,7 +48,7 @@ final class SSHImportCoordinator {
   private let refreshProfiles: @MainActor @Sendable () -> Void
   private var importTask: Task<Void, Never>?
   private var importStartedAt: ContinuousClock.Instant?
-  private var headlessSession: ServerSSHImportSession?
+  private var headlessSession: (any HeadlessSSHImportSession)?
   private var headlessPreview: (token: String, profiles: [SSHProfile])?
   private var headlessBusy = false
   private var serverSession: ServerSSHImportSession?
@@ -51,6 +60,7 @@ final class SSHImportCoordinator {
     chooseConfig: @escaping SSHImportConfigChooser,
     loadPreview: @escaping SSHImportPreviewLoader,
     confirmProfiles: @escaping SSHImportProfileConfirmation,
+    headlessSession: (any HeadlessSSHImportSession)? = nil,
     recordDiagnostic: @escaping @MainActor @Sendable (SSHImportDiagnostic) -> Void = { _ in },
     refreshProfiles: @escaping @MainActor @Sendable () -> Void = {}
   ) {
@@ -58,6 +68,7 @@ final class SSHImportCoordinator {
     self.chooseConfig = chooseConfig
     self.loadPreview = loadPreview
     self.confirmProfiles = confirmProfiles
+    self.headlessSession = headlessSession
     self.recordDiagnostic = recordDiagnostic
     self.refreshProfiles = refreshProfiles
   }
@@ -104,32 +115,59 @@ final class SSHImportCoordinator {
         path = nil
       }
       headlessBusy = true
-      headlessPreview = nil
       defer { headlessBusy = false }
+      let token = UUID().uuidString
       let preview: SSHImportPreview
       do {
-        preview = try await headlessSession.load(ownerPath: path)
+        preview = try await headlessSession.load(ownerPath: path) { preview in
+          guard preview.rootFailure == nil else { throw HeadlessPreviewError.invalidSource }
+          guard Self.previewResponseFits(preview, actionID: request.id, token: token) else {
+            throw HeadlessPreviewError.tooLarge
+          }
+        }
+      } catch HeadlessPreviewError.tooLarge {
+        return .unavailable(ActionUnavailable(
+          reason: "OpenSSH import preview exceeds the local control response limit.",
+          diagnosticCode: "ssh_import_preview_too_large"))
       } catch is CancellationError {
         throw CancellationError()
       } catch {
         return Self.importUnavailable()
       }
-      guard preview.rootFailure == nil else { return Self.importUnavailable() }
-      let token = UUID().uuidString
       headlessPreview = (token, preview.confirmationProfiles(selection: .defaults))
-      let candidates: [LocalControlJSONValue] = preview.outcomes.compactMap { outcome in
-        switch outcome {
-        case .accepted(let candidate):
-          Self.candidateBody(candidate.profile, selected: candidate.selectedByDefault)
-        case .warned(let candidate):
-          Self.candidateBody(candidate.profile, selected: false)
-        case .rejected:
-          nil
-        }
-      }
-      return .succeeded(ActionDispatchReceipt(
-        actionID: request.id, details: ["preview_token": .string(token), "candidates": .array(candidates)]))
+      return Self.previewResult(preview, actionID: request.id, token: token)
     }
+  }
+
+  private enum HeadlessPreviewError: Error {
+    case invalidSource, tooLarge
+  }
+
+  private nonisolated static func previewResponseFits(
+    _ preview: SSHImportPreview, actionID: ActionID, token: String
+  ) -> Bool {
+    // The endpoint bounds this request ID in bytes. NUL is the longest JSON escape per byte.
+    let requestID = String(repeating: "\0", count: 128)
+    return LocalControlResponse.localControlDispatchResponse(
+      requestID: requestID, result: previewResult(preview, actionID: actionID, token: token)
+    ).encoded().count <= LocalControlSocketServer.maxResponseBytes
+  }
+
+  private nonisolated static func previewResult(
+    _ preview: SSHImportPreview, actionID: ActionID, token: String
+  ) -> ActionDispatchResult {
+    let candidates: [LocalControlJSONValue] = preview.outcomes.compactMap { outcome in
+      switch outcome {
+      case .accepted(let candidate):
+        candidateBody(candidate.profile, selected: candidate.selectedByDefault)
+      case .warned(let candidate):
+        candidateBody(candidate.profile, selected: false)
+      case .rejected:
+        nil
+      }
+    }
+    return .succeeded(ActionDispatchReceipt(
+      actionID: actionID, details: ["preview_token": .string(token), "candidates": .array(candidates)]))
   }
 
   var applyAction: AsyncActionHandler {
@@ -157,7 +195,7 @@ final class SSHImportCoordinator {
     }
   }
 
-  private static func candidateBody(_ profile: SSHProfile, selected: Bool) -> LocalControlJSONValue {
+  private nonisolated static func candidateBody(_ profile: SSHProfile, selected: Bool) -> LocalControlJSONValue {
     .object([
       "display_name": .string(profile.displayName), "address": .string(profile.address),
       "selected": .bool(selected),
@@ -170,7 +208,7 @@ final class SSHImportCoordinator {
   }
 
   private static func apply(
-    session: ServerSSHImportSession, profiles: [SSHProfile], selection: SSHImportSelection
+    session: any HeadlessSSHImportSession, profiles: [SSHProfile], selection: SSHImportSelection
   ) async -> SSHImportConfirmationResult {
     do {
       return .succeeded(importedCount: try await session.confirm(profiles: profiles, selection: selection))

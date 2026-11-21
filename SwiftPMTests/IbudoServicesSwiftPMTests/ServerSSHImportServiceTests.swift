@@ -45,6 +45,35 @@ struct ServerSSHImportServiceTests {
     #expect(await transport.activeCount == 0)
   }
 
+  @Test
+  func failedReplacementKeepsThePendingConfirmationReceipt() async throws {
+    let transport = try SSHImportTransport(failCommitPage: true, includeAccepted: true)
+    let session = ServerSSHImportSession(
+      service: ServerSSHService(client: ServerServiceClient(transport: transport)))
+    let initial = try await session.load(ownerPath: nil)
+    let profiles = initial.confirmationProfiles(selection: .defaults)
+    do {
+      _ = try await session.confirm(profiles: profiles, selection: .defaults)
+      Issue.record("Expected the first apply to be unconfirmed")
+    } catch ServerServiceError.remote(let code, _) {
+      #expect(code == "ssh_operation_unconfirmed")
+    }
+
+    await transport.allowCommitPage()
+    do {
+      _ = try await session.load(ownerPath: "/bad-config") { _ in
+        throw ServerServiceError.invalidResponse
+      }
+      Issue.record("Expected replacement preview validation to fail")
+    } catch {
+      #expect(error as? ServerServiceError == .invalidResponse)
+    }
+
+    #expect(try await session.confirm(profiles: profiles, selection: .defaults) == 1)
+    #expect(await transport.commitCount == 1)
+    #expect(await transport.activeCount == 0)
+  }
+
   @Test(arguments: [false, true])
   func importWhoseReceiptTheServerLostStopsBlockingLaterImports(retries: Bool) async throws {
     let transport = try SSHImportTransport(failCommitPage: true)

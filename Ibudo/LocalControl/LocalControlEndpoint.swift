@@ -320,6 +320,9 @@ struct LocalControlEndpoint {
     guard LocalControlActionAllowlist.allowsEndpointIntent(intent) else {
       return (.failure(requestID: request.requestID, code: .controlUnavailable), [:])
     }
+    if intent == .sshImportPreview, request.requestID.utf8.count > 128 {
+      return (.failure(requestID: nil, code: .invalidRequest), [:])
+    }
     switch bridge.resolver.resolve(address: request.address, freshness: .none) {
     case .failure(let error):
       return (failure(requestID: request.requestID, error: error), [:])
