@@ -331,6 +331,7 @@ final class UploadPickerModelTests: XCTestCase {
     await finish(model)
     XCTAssertEqual(calls, 1)
     XCTAssertEqual(model.results.map(\.error), [.unconfirmed, .cancelled])
+    XCTAssertEqual(TransferActionRuntime.batchState(model), "unconfirmed")
     XCTAssertTrue(model.retryable.isEmpty)
     for error in [SSHFileUploadError.sourceUnavailable, .sourceChanged, .sourceNotRegular] {
       let failure = UploadPickerResult(

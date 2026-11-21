@@ -51,29 +51,26 @@ struct TransferActionRuntime {
   var status: AsyncActionHandler {
     { request, _, _, _ in
       guard let transfer = transfer(request) else { return Self.unavailable }
-      let state: String
-      if transfer.cancelling {
-        state = "cancelling"
-      } else if transfer.running {
-        state = "running"
-      } else if transfer.results.contains(where: { $0.error == .cancelled }) {
-        state = "cancelled"
-      } else if transfer.results.contains(where: { $0.error != nil }) {
-        state = "failed"
-      } else {
-        state = "completed"
-      }
       return .succeeded(
         ActionDispatchReceipt(
           actionID: request.id,
           details: [
             "transfer_id": .string(transfer.batchID.uuidString),
-            "state": .string(state),
+            "state": .string(Self.batchState(transfer)),
             "completed_count": .number(Double(transfer.completedCount)),
             "file_count": .number(Double(transfer.batchCount)),
             "transferred_bytes": .number(Double(transfer.transferred)),
           ]))
     }
+  }
+
+  static func batchState(_ transfer: UploadPickerModel) -> String {
+    if transfer.results.contains(where: { $0.error == .unconfirmed }) { return "unconfirmed" }
+    if transfer.cancelling { return "cancelling" }
+    if transfer.running { return "running" }
+    if transfer.results.contains(where: { $0.error == .cancelled }) { return "cancelled" }
+    if transfer.results.contains(where: { $0.error != nil }) { return "failed" }
+    return "completed"
   }
 
   private func transfer(_ request: ActionRequest) -> UploadPickerModel? {
