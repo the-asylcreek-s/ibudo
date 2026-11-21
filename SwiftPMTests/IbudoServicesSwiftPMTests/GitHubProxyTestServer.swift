@@ -38,6 +38,14 @@ final class GitHubProxyTestServer {
     return (try? JSONDecoder().decode([String: Int].self, from: data)) ?? [:]
   }
 
+  /// The proxy records on its own threads, so the client can fail before the proxy notes why.
+  func eventualObservation(_ key: String) async -> Int {
+    for _ in 0..<250 where observations[key, default: 0] == 0 {
+      try? await Task.sleep(for: .milliseconds(20))
+    }
+    return observations[key, default: 0]
+  }
+
   static let script = #"""
     import base64, json, pathlib, select, socket, ssl, struct, subprocess, sys, threading
     root, mode, forwarding, auth = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]=='1', sys.argv[4]=='1'
@@ -140,7 +148,9 @@ final class GitHubProxyTestServer {
     listener = socket.socket()
     listener.bind(('127.0.0.1',0))
     listener.listen(16)
-    (root/'port').write_text(str(listener.getsockname()[1]))
+    # Swift polls for the file, so it must never be seen empty or partly written.
+    (root/'port.new').write_text(str(listener.getsockname()[1]))
+    (root/'port.new').replace(root/'port')
     while True:
         connection, _ = listener.accept()
         threading.Thread(target=serve,args=(connection,),daemon=True).start()
