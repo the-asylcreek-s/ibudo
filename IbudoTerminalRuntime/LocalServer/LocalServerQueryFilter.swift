@@ -14,8 +14,9 @@ final class LocalServerQueryFilter {
         var cursor = 0
         while cursor < pending.count {
             guard pending[cursor] == 0x1b else {
-                result.append(pending[cursor])
-                cursor += 1
+                let next = pending[cursor...].firstIndex(of: 0x1b) ?? pending.count
+                result.append(contentsOf: pending[cursor..<next])
+                cursor = next
                 continue
             }
             guard cursor + 1 < pending.count else { break }
@@ -49,6 +50,12 @@ final class LocalServerQueryFilter {
                     cursor = pending.count
                 }
                 break
+            }
+            // Only CSI reports can be queries; SGR and cursor movement dominate output.
+            if kind == 0x5b, ![UInt8(0x6e), 0x63, 0x74, 0x70, 0x71, 0x75].contains(pending[end - 1]) {
+                result.append(contentsOf: pending[cursor..<end])
+                cursor = end
+                continue
             }
             let sequence = Array(pending[cursor..<end])
             if isHandledQuery(sequence) {
