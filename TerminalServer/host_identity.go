@@ -21,17 +21,17 @@ type hostIdentity struct {
 // An empty file (creation interrupted before its write was durable) holds no
 // identity to protect, and refusing it would stop the server starting forever.
 func loadHostIdentity(dir string) (string, error) {
-	id, empty, err := readHostIdentity(dir)
+	id, empty, err := ensureHostIdentity(dir)
 	if empty {
 		if err := os.Remove(filepath.Join(dir, "installation-id")); err != nil {
 			return "", err
 		}
-		id, _, err = readHostIdentity(dir)
+		id, _, err = ensureHostIdentity(dir)
 	}
 	return id, err
 }
 
-func readHostIdentity(dir string) (string, bool, error) {
+func ensureHostIdentity(dir string) (string, bool, error) {
 	path := filepath.Join(dir, "installation-id")
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err == nil {
@@ -49,11 +49,18 @@ func readHostIdentity(dir string) (string, bool, error) {
 	if !errors.Is(err, os.ErrExist) {
 		return "", false, err
 	}
+	return readHostIdentity(path)
+}
+
+func readHostIdentity(path string) (string, bool, error) {
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil {
+		return "", false, err
+	}
+	if !info.Mode().IsRegular() {
 		return "", false, fmt.Errorf("server installation identity is not a regular file")
 	}
-	file, err = os.Open(path)
+	file, err := os.Open(path)
 	if err != nil {
 		return "", false, err
 	}

@@ -70,11 +70,18 @@ The helper starts and updates the server:
   `outdated`, follows when that server reports another `build` than the helper's or
   reports `replaced`; macOS may refuse such a server protected folders such as Documents. A
   server that speaks another protocol is left alone and the helper exits with status 3.
-- `--restart` does the same, but first stops a server that is outdated or speaks
-  another protocol. Stopping a server ends every shell it owns; their IDs stay in the
-  ledger, so the replacement reports them `lost`. Graceful shutdown disconnects
-  clients before ending shells, rather than delivering ordinary `exited` events
-  that would close their panes.
+- `--restart` uses the same output. Before stopping an outdated or incompatible
+  server, the helper runs the bundled executable directly with
+  `--self-check --state-dir <dir>`, after confirming it runs from its application
+  bundle. The check loads Ghostty and reads the state directory, ledger and
+  installation identity. Host storage is not checked, because startup tolerates
+  unavailable storage. It runs without
+  taking the owner lock or opening a socket. A failure or timeout is reported on
+  stderr and leaves the current owner running.
+- Once the check passes, stopping the old owner ends every shell it owns. The
+  replacement reports their IDs as `lost` from the ledger. Graceful shutdown
+  disconnects clients before ending shells, so panes do not receive ordinary
+  `exited` events that would close them.
 
 Events `snapshot`, `output`, `status`, and `exited` include `terminalID`, `backend`,
 `pid`, `serverPID`, `sequence`, `cols`, `rows`, `busy`, and `exited`. An `exited`

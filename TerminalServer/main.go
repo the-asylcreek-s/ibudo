@@ -728,9 +728,17 @@ func main() {
 	dir := flag.String("state-dir", "", "isolated state directory")
 	ensure := flag.Bool("ensure", false, "start or reuse the detached local server")
 	restart := flag.Bool("restart", false, "like --ensure, but first stop a server other than this build")
+	selfCheck := flag.Bool("self-check", false, "check server startup prerequisites without starting it")
 	helperRoot := flag.String("helper-root", "", "owner helper artifact bundle (standalone server)")
 	closeTerminals := flag.Bool("close-terminals", false, "close reset session IDs supplied as a JSON array on stdin")
 	flag.Parse()
+	if *selfCheck {
+		if err := checkServerState(*dir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if *closeTerminals {
 		var ids []string
 		data, err := io.ReadAll(io.LimitReader(os.Stdin, 4*1024*1024+1))

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -104,10 +106,75 @@ func serverOutdated(hello event, build string) bool {
 	return build != "" && (hello.Build != build || hello.Replaced)
 }
 
+func checkServerState(stateDir string) error {
+	if stateDir == "" {
+		return errors.New("--state-dir required")
+	}
+	emulator, err := newEmulator(80, 24, -1)
+	if err != nil {
+		return err
+	}
+	emulator.close()
+	if _, err := os.ReadDir(stateDir); err != nil {
+		return fmt.Errorf("read state directory: %w", err)
+	}
+	// The owner can quarantine malformed JSON at startup. Preflight only reads it.
+	if _, _, err := readLedger(filepath.Join(stateDir, "terminals.json")); err != nil {
+		return fmt.Errorf("read terminal ledger: %w", err)
+	}
+	// Host storage is not checked: startup tolerates unavailable storage.
+	if _, _, err := readHostIdentity(filepath.Join(stateDir, "installation-id")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// serverBundle is the application bundle the server must launch from.
+func serverBundle(executable string) (string, error) {
+	// The server starts as an application of its own. The Dock's Force Quit signals every process
+	// in the app's coalition, however a child detaches, and removes the launchd jobs the app
+	// bootstrapped; an application opened through LaunchServices is neither.
+	bundle := filepath.Dir(filepath.Dir(filepath.Dir(executable)))
+	if filepath.Ext(bundle) != ".app" {
+		return "", fmt.Errorf("the local server must run from its application bundle: %s", executable)
+	}
+	return bundle, nil
+}
+
+func runServerSelfCheck(executable, stateDir string, deadline time.Time) error {
+	ctx, cancel := context.WithTimeout(context.Background(), min(3*time.Second, time.Until(deadline)))
+	defer cancel()
+	output, err := exec.CommandContext(ctx, executable, "--self-check", "--state-dir", stateDir).CombinedOutput()
+	if ctx.Err() != nil {
+		return errors.New("replacement server self-check timed out")
+	}
+	if err != nil {
+		if reason := strings.TrimSpace(string(output)); reason != "" {
+			return fmt.Errorf("replacement server self-check failed: %s", reason)
+		}
+		return fmt.Errorf("replacement server self-check failed: %w", err)
+	}
+	return nil
+}
+
 // ensureServer returns the ID of the server it found or started, and whether that
 // server was built from other sources than this helper or its executable was replaced. With restart, a server
 // that is outdated or incompatible is stopped and replaced instead.
 func ensureServer(socketPath, stateDir string, restart bool) (string, bool, error) {
+	return ensureServerWith(socketPath, stateDir, restart, func(dir string, deadline time.Time) error {
+		executable, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		// A replacement that cannot launch must not stop the running owner.
+		if _, err := serverBundle(executable); err != nil {
+			return err
+		}
+		return runServerSelfCheck(executable, dir, deadline)
+	}, launchServer)
+}
+
+func ensureServerWith(socketPath, stateDir string, restart bool, check func(string, time.Time) error, launch func(string, string, time.Time) (string, bool, error)) (string, bool, error) {
 	if !filepath.IsAbs(socketPath) || !filepath.IsAbs(stateDir) {
 		return "", false, fmt.Errorf("absolute --socket and --state-dir required")
 	}
@@ -135,6 +202,9 @@ func ensureServer(socketPath, stateDir string, restart bool) (string, bool, erro
 	hello, err := probeServer(socketPath)
 	if restart && (errors.Is(err, errIncompatible) || err == nil && outdated(hello)) {
 		if running, err := greet(socketPath); err == nil {
+			if err := check(stateDir, deadline); err != nil {
+				return "", false, err
+			}
 			if err = stopServer(running.ServerPID, deadline); err != nil {
 				return "", false, err
 			}
@@ -160,16 +230,17 @@ func ensureServer(socketPath, stateDir string, restart bool) (string, bool, erro
 			return "", false, err
 		}
 	}
+	return launch(socketPath, stateDir, deadline)
+}
+
+func launchServer(socketPath, stateDir string, deadline time.Time) (string, bool, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return "", false, err
 	}
-	// The server starts as an application of its own. The Dock's Force Quit signals every process
-	// in the app's coalition, however a child detaches, and removes the launchd jobs the app
-	// bootstrapped; an application opened through LaunchServices is neither.
-	bundle := filepath.Dir(filepath.Dir(filepath.Dir(executable)))
-	if filepath.Ext(bundle) != ".app" {
-		return "", false, fmt.Errorf("the local server must run from its application bundle: %s", executable)
+	bundle, err := serverBundle(executable)
+	if err != nil {
+		return "", false, err
 	}
 	// open appends to the log; creating it here keeps it private.
 	logPath := filepath.Join(stateDir, "server.log")
