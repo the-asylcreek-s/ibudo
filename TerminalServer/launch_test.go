@@ -138,3 +138,30 @@ func TestScrollbackLimitAppliesOnCreation(t *testing.T) {
 		t.Fatalf("default limit lost history: %q", kept)
 	}
 }
+
+func TestScrollbackLineLimitTrimsHistory(t *testing.T) {
+	s := testServer(t)
+	// Ghostty trims whole pages, so the history must span several of them.
+	command := &launchCommand{Kind: "direct", Arguments: []string{"/bin/sh", "-c", "seq -f L%05g 1 20000; printf DONE; read answer"}}
+	// No byte limit, so only the line limit can trim.
+	noBytes := ^uint64(0)
+	snapshot := func(id string, lines *uint64) string {
+		c := connectTest(t, s)
+		c.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: id, Cols: 80, Rows: 24, Command: command, Environment: map[string]string{"PATH": "/usr/bin:/bin"}, ScrollbackLimit: &noBytes, ScrollbackLimitLines: lines})
+		data := string(c.kind(t, "snapshot").Data)
+		if !strings.Contains(data, "DONE") {
+			c.output(t, "DONE")
+			c.send(t, request{Op: "snapshot"})
+			data = string(c.kind(t, "snapshot").Data)
+		}
+		c.conn.Close()
+		return data
+	}
+	limit := uint64(100)
+	if limited := snapshot("lines", &limit); strings.Contains(limited, "L00001") || !strings.Contains(limited, "L20000") {
+		t.Fatalf("scrollbackLimitLines 100 kept the oldest line")
+	}
+	if unlimited := snapshot("unlimited", nil); !strings.Contains(unlimited, "L00001") {
+		t.Fatalf("no line limit lost history")
+	}
+}

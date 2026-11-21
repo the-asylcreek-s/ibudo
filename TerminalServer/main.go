@@ -42,7 +42,10 @@ type request struct {
 	Appearance  *appearance               `json:"appearance"`
 	// ScrollbackLimit is Ghostty's scrollback-limit in bytes, applied on creation.
 	ScrollbackLimit *uint64 `json:"scrollbackLimit"`
-	Recreate        bool    `json:"recreate,omitempty"`
+	// ScrollbackLimitLines is Ghostty's scrollback-limit-lines, applied on
+	// creation; omitted means no line limit.
+	ScrollbackLimitLines *uint64 `json:"scrollbackLimitLines"`
+	Recreate             bool    `json:"recreate,omitempty"`
 	// CellWidth and CellHeight are the viewer's cell size in pixels, for pixel size reports.
 	CellWidth  int `json:"cellWidth"`
 	CellHeight int `json:"cellHeight"`
@@ -287,7 +290,9 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 		var raw syscall.RawConn
 		raw, err = t.master.SyscallConn()
 		if err == nil {
-			controlErr := raw.Control(func(fd uintptr) { t.emu, err = newEmulatorWithScrollback(cols, rows, int(fd), scrollbackLimit) })
+			controlErr := raw.Control(func(fd uintptr) {
+				t.emu, err = newEmulatorWithScrollback(cols, rows, int(fd), scrollbackLimit, r.ScrollbackLimitLines)
+			})
 			if controlErr != nil {
 				err = controlErr
 			}

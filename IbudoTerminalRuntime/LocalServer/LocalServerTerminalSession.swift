@@ -263,6 +263,9 @@ final class LocalServerTerminalSession {
         "cellWidth": cellSize.width, "cellHeight": cellSize.height,
         "scrollbackLimit": hostConfiguration.scrollbackLimit,
       ]
+      if let lines = hostConfiguration.scrollbackLimitLines {
+        request["scrollbackLimitLines"] = lines
+      }
       if let managedResource {
         request["managed"] = [
           "connectionID": managedResource.connectionID, "generation": managedResource.generation,
