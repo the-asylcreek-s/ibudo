@@ -41,10 +41,33 @@ type Installation struct {
 	IntegrationReady bool
 }
 
+type BootstrapError struct {
+	Stage    string
+	Code     string
+	Duration time.Duration
+}
+
+func (e *BootstrapError) Error() string { return e.Stage + ": " + e.Code }
+
+func bootstrapFailure(stage, code string, started time.Time) error {
+	return &BootstrapError{Stage: stage, Code: code, Duration: time.Since(started)}
+}
+
+func commandFailureCode(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	if err != nil {
+		return "command_failed"
+	}
+	return "invalid_output"
+}
+
 func Install(ctx context.Context, catalog *Catalog, run RunCommand) (*Installation, error) {
+	started := time.Now()
 	var nonceBytes [16]byte
 	if _, err := rand.Read(nonceBytes[:]); err != nil {
-		return nil, err
+		return nil, bootstrapFailure("probe", "nonce_failed", started)
 	}
 	nonce := hex.EncodeToString(nonceBytes[:])
 	args := []string{catalog.AppVersion}
@@ -55,11 +78,11 @@ func Install(ctx context.Context, catalog *Catalog, run RunCommand) (*Installati
 	}
 	output, err := run(ctx, ScriptCommand("probe", args...), nil)
 	if err != nil || len(output) > 64*1024 {
-		return nil, errors.New("helper probe failed")
+		return nil, bootstrapFailure("probe", commandFailureCode(err), started)
 	}
 	fields := bytes.Split(output, []byte{0})
 	if (len(fields) != 5 && len(fields) != 6) || len(fields[len(fields)-1]) != 0 || !utf8.Valid(fields[2]) || len(fields[2]) > 4096 || !bytes.HasPrefix(fields[2], []byte("/")) {
-		return nil, errors.New("invalid helper probe")
+		return nil, bootstrapFailure("probe", "invalid_output", started)
 	}
 	platform := ""
 	switch string(fields[0]) + ":" + string(fields[1]) {
@@ -70,24 +93,25 @@ func Install(ctx context.Context, catalog *Catalog, run RunCommand) (*Installati
 	case "Darwin:arm64":
 		platform = "darwin-arm64"
 	default:
-		return nil, errors.New("unsupported helper platform")
+		return nil, bootstrapFailure("probe", "incompatible_artifact", started)
 	}
 	a, err := catalog.Select(platform)
 	if err != nil {
-		return nil, err
+		return nil, bootstrapFailure("probe", "incompatible_artifact", started)
 	}
 	compatible := bytes.Equal(fields[3], append(a.SelfCheck(), '\n'))
 	ready := false
 	if len(fields) == 6 {
 		if string(fields[4]) != "0" && string(fields[4]) != "1" {
-			return nil, errors.New("invalid integration readiness")
+			return nil, bootstrapFailure("probe", "invalid_output", started)
 		}
 		ready = string(fields[4]) == "1"
 	}
 	if !compatible {
+		started = time.Now()
 		data, err := a.readBytes()
 		if err != nil {
-			return nil, err
+			return nil, bootstrapFailure("upload", "incompatible_artifact", started)
 		}
 		candidate := "ibudo-upload-" + nonce
 		cleanup := func() {
@@ -97,13 +121,16 @@ func Install(ctx context.Context, catalog *Catalog, run RunCommand) (*Installati
 		}
 		output, err = run(ctx, ScriptCommand("upload", catalog.AppVersion, platform, candidate), data)
 		if err != nil || len(output) != 0 {
+			failure := bootstrapFailure("upload", commandFailureCode(err), started)
 			cleanup()
-			return nil, errors.New("helper upload failed")
+			return nil, failure
 		}
+		started = time.Now()
 		output, err = run(ctx, ScriptCommand("bootstrap", catalog.AppVersion, platform, candidate, string(a.SelfCheck())), nil)
 		if err != nil || len(output) != 0 {
+			failure := bootstrapFailure("self_check", commandFailureCode(err), started)
 			cleanup()
-			return nil, errors.New("helper verification failed")
+			return nil, failure
 		}
 	}
 	if !compatible || !ready {

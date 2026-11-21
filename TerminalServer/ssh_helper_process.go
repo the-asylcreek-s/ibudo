@@ -129,6 +129,9 @@ func runSSHHelper(ctx context.Context, profile sshProfile, directory, command st
 	written := make(chan error, 1)
 	go func() { _, err := io.Copy(p.input, bytes.NewReader(input)); p.input.Close(); written <- err }()
 	output, err := io.ReadAll(io.LimitReader(p, 64*1024+1))
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil || len(output) > 64*1024 {
 		return nil, errors.New("helper output failed")
 	}

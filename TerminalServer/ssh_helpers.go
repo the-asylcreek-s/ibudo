@@ -104,52 +104,75 @@ func (s *server) startSSHHelpers(ctx context.Context, c *sshConnection, director
 	}
 	snapshot := sshHelperSnapshot{Generation: generation, SessionID: sessionID, State: "bootstrapping"}
 	s.publishSSHHelper(c, h, snapshot)
-	fail := func() {
+	resource := c.snapshot.Resource
+	fail := func(failure sshHelperFailure) {
+		if ctx.Err() != nil {
+			h.close()
+			return
+		}
+		s.traceSSHHelperFailure(resource.Generation, failure)
 		s.failSSHHelper(c, h, snapshot)
 	}
+	started := time.Now()
 	if root == "" {
-		fail()
+		fail(newSSHHelperFailure("probe", "missing_catalog", started))
 		return
 	}
 	catalog, err := sshclient.LoadCatalog(root)
 	if err != nil {
-		fail()
+		fail(newSSHHelperFailure("probe", "incompatible_artifact", started))
 		return
 	}
 	run := func(ctx context.Context, command string, input []byte) ([]byte, error) {
 		return runSSHHelper(ctx, c.profile, directory, command, input)
 	}
+	started = time.Now()
 	installation, err := sshclient.Install(ctx, catalog, run)
 	if err != nil {
-		fail()
+		var bootstrap *sshclient.BootstrapError
+		if errors.As(err, &bootstrap) {
+			fail(sshHelperFailure{bootstrap.Stage, bootstrap.Code, bootstrap.Duration})
+		} else {
+			fail(newSSHHelperFailure("probe", "command_failed", started))
+		}
 		return
 	}
 	// Optional editor integrations never prevent the terminal or files helper from starting.
 	_ = installation.InstallTools(ctx, filepath.Join(filepath.Dir(root), "tool-integrations"), run)
 	start := func(transport sshclient.Transport) (*sshclient.Client, error) {
+		started := time.Now()
 		process, err := startSSHHelper(ctx, c.profile, directory, installation.TransportCommand(transport))
 		if err != nil {
-			return nil, err
+			return nil, newSSHHelperFailure("handshake", "start_failed", started)
 		}
 		client, err := sshclient.Connect(ctx, process, transport, installation.Artifact)
 		if err != nil {
-			return nil, err
+			code := "transport_closed"
+			switch {
+			case errors.Is(err, context.DeadlineExceeded):
+				code = "timeout"
+			case errors.Is(err, sshclient.ErrProtocol):
+				code = "protocol_mismatch"
+			case !process.stderr.empty():
+				code = "stderr_received"
+			}
+			return nil, newSSHHelperFailure("handshake", code, started)
 		}
 		if !process.stderr.empty() {
 			client.Close()
-			return nil, errors.New("helper stderr before handshake")
+			return nil, newSSHHelperFailure("handshake", "stderr_received", started)
 		}
 		return client, nil
 	}
 	primary, err := start(sshclient.Primary)
 	if err != nil {
-		fail()
+		fail(err.(sshHelperFailure))
 		return
 	}
 	filesystem, err := start(sshclient.Filesystem)
 	if err != nil {
 		primary.Close()
-		fail()
+		fail(err.(sshHelperFailure))
 		return
 	}
 	h.mu.Lock()
@@ -221,6 +244,7 @@ func (s *server) startSSHHelpers(ctx context.Context, c *sshConnection, director
 		defer cancel()
 		installation.Cleanup(cleanupCtx, run)
 	}()
+	started = time.Now()
 	healthFailed := monitorSSHHelperHealth(ctx, primary)
 	state := sshclient.CWDState{Generation: configured.ConfigurationGeneration}
 	events := make(chan sshclient.Frame)
@@ -246,17 +270,17 @@ func (s *server) startSSHHelpers(ctx context.Context, c *sshConnection, director
 			h.close()
 			return
 		case <-healthFailed:
-			fail()
+			fail(newSSHHelperFailure("health", "miss_limit", started))
 			return
 		case <-primary.Done():
-			fail()
+			fail(newSSHHelperFailure("transport_exit", "transport_closed", started))
 			return
 		case <-files.Done():
-			fail()
+			fail(newSSHHelperFailure("transport_exit", "transport_closed", started))
 			return
 		case frame, ok := <-events:
 			if !ok {
-				fail()
+				fail(newSSHHelperFailure("transport_exit", "transport_closed", started))
 				return
 			}
 			if frame.MessageKind != "event" || !strings.HasPrefix(frame.RequestID, "cwd-") {

@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -95,5 +98,39 @@ func TestSSHHelperHealth(t *testing.T) {
 				t.Fatal("stalled helper did not fail its health check")
 			}
 		})
+	}
+}
+
+func TestSSHHelperFailureTraceAllowlist(t *testing.T) {
+	trace := newHostTrace(t.TempDir(), hostIdentity{})
+	s := &server{host: &hostServices{trace: trace}}
+	generation, err := sshNewUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stage := range []string{"probe", "upload", "self_check", "handshake", "health", "transport_exit", "reconnect"} {
+		s.traceSSHHelperFailure(generation, sshHelperFailure{stage, "command_failed", time.Millisecond})
+	}
+	private := "remote stderr from private.example:/private/path"
+	s.traceSSHHelperFailure(generation, sshHelperFailure{"handshake", private, 0})
+	s.traceSSHHelperFailure(generation, sshHelperFailure{private, "command_failed", 0})
+	data, err := os.ReadFile(trace.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	stages := []string{"probe", "upload", "self_check", "handshake", "health", "transport_exit", "reconnect"}
+	if len(lines) != len(stages) || strings.Contains(string(data), private) {
+		t.Fatalf("unexpected trace: %s", data)
+	}
+	for i, line := range lines {
+		var record hostTraceRecord
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatal(err)
+		}
+		if record.Name != "ssh.helper.failed" || record.Code != "command_failed" || record.DurationMS != 1 ||
+			record.Metadata["stage"] != stages[i] || record.Metadata["connection_generation"] != generation {
+			t.Fatalf("unexpected trace record: %s", line)
+		}
 	}
 }

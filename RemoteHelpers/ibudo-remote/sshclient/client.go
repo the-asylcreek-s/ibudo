@@ -66,7 +66,7 @@ func Connect(ctx context.Context, stream io.ReadWriteCloser, transport Transport
 	stop()
 	if err != nil || handshakeCtx.Err() != nil {
 		stream.Close()
-		if err == nil {
+		if handshakeCtx.Err() != nil {
 			err = handshakeCtx.Err()
 		}
 		return nil, err
