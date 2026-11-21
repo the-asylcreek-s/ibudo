@@ -20,7 +20,7 @@ struct GitHubProxyTransportSwiftPMTests {
     let server = try await GitHubProxyTestServer(mode: "tls", authentication: true)
     let result = await request(proxy: "https://proxy-user:proxy%3Apassword@127.0.0.1:\(server.port)")
     #expect(result.failure == .transport)
-    #expect(server.observations["tls_rejected", default: 0] >= 1)
+    #expect(await server.eventualObservation("tls_rejected") >= 1)
     #expect(server.observations["requests", default: 0] == 0)
     #expect(server.observations["authenticated", default: 0] == 0)
   }
