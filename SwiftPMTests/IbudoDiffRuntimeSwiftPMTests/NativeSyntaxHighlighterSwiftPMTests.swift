@@ -16,9 +16,7 @@ final class NativeSyntaxHighlighterSwiftPMTests: XCTestCase {
       ("nix", "{ pkgs }: { enabled = true; name = \"hello\"; }"),
     ]
     for (language, source) in examples {
-      // Cold scanner compilation may exhaust the time budget and return plain text.
-      _ = try await NativeSyntaxHighlighter.shared.highlight(source, language: language)
-      let tokens = try await NativeSyntaxHighlighter.shared.highlight(source, language: language)
+      let tokens = try await highlightAfterWarmup(source, language: language, using: .shared)
       XCTAssertGreaterThan(Set(tokens.map(\.color)).count, 1, language)
       XCTAssertTrue(tokens.allSatisfy { $0.offset >= 0 && $0.offset + $0.length <= source.utf16.count })
     }
@@ -33,18 +31,20 @@ final class NativeSyntaxHighlighterSwiftPMTests: XCTestCase {
     for language in Set(entries.values.map(\.canonical)).sorted() {
       do {
         _ = try await highlighter.highlight("hello 123 \"text\" // note", language: language)
+      } catch NativeSyntaxHighlighter.Failure.tokenizationTimedOut {
+        // The grammar loaded successfully. This test exercises grammar compilation.
       } catch {
         XCTFail("\(language): \(error)")
       }
     }
   }
 
-  func testColdGrammarHighlightingMatchesWarmResultOrRemainsPlain() async throws {
+  func testColdGrammarHighlightingMatchesWarmResultOrRetriesAfterTimeout() async throws {
     let highlighter = NativeSyntaxHighlighter()
     let source = "const view = <div title=\"hello\">{42}</div>;"
-    let cold = try await highlighter.highlight(source, language: "tsx")
-    let warm = try await highlighter.highlight(source, language: "tsx")
-    XCTAssertTrue(cold.isEmpty || cold == warm)
+    let cold = try await highlightAllowingTimeout(source, language: "tsx", using: highlighter)
+    let warm = try await highlightAfterWarmup(source, language: "tsx", using: highlighter)
+    if let cold { XCTAssertEqual(cold, warm) }
     XCTAssertGreaterThan(Set(warm.map(\.color)).count, 3)
   }
 
@@ -53,10 +53,10 @@ final class NativeSyntaxHighlighterSwiftPMTests: XCTestCase {
     let cold = NativeSyntaxTimingRecorder()
     let warm = NativeSyntaxTimingRecorder()
     _ = try await NativeSyntaxTimingRecorder.$current.withValue(cold) {
-      try await highlighter.highlight("let value = 1", language: "swift")
+      try await highlightAllowingTimeout("let value = 1", language: "swift", using: highlighter)
     }
     _ = try await NativeSyntaxTimingRecorder.$current.withValue(warm) {
-      try await highlighter.highlight("let value = 2", language: "swift")
+      try await highlightAfterWarmup("let value = 2", language: "swift", using: highlighter)
     }
     XCTAssertEqual(cold.timing?.coldLanguage, true)
     XCTAssertEqual(warm.timing?.coldLanguage, false)
@@ -68,10 +68,11 @@ final class NativeSyntaxHighlighterSwiftPMTests: XCTestCase {
     func highlight(_ source: String) async throws -> ([NativeSyntaxToken], NativeSyntaxTiming?) {
       let recorder = NativeSyntaxTimingRecorder()
       let tokens = try await NativeSyntaxTimingRecorder.$current.withValue(recorder) {
-        try await highlighter.highlight(source, language: "swift")
+        try await highlightAfterWarmup(source, language: "swift", using: highlighter)
       }
       return (tokens, recorder.timing)
     }
+    _ = try await highlightAllowingTimeout("let warmup = 1", language: "swift", using: highlighter)
     let (first, firstTiming) = try await highlight("let value = 1")
     let (repeated, repeatedTiming) = try await highlight("let value = 1")
     let (_, changedTiming) = try await highlight("let value = 2")
@@ -83,7 +84,7 @@ final class NativeSyntaxHighlighterSwiftPMTests: XCTestCase {
 
   func testMultilineStateAndUnicodeOffsets() async throws {
     let source = "/* first\ncomment 👩🏽‍💻\n*/\nlet name = \"café\""
-    let tokens = try await NativeSyntaxHighlighter.shared.highlight(source, language: "swift")
+    let tokens = try await highlightAfterWarmup(source, language: "swift", using: .shared)
     let text = source as NSString
     let comment = tokens.first { text.substring(with: NSRange(location: $0.offset, length: $0.length)).contains("comment") }
     XCTAssertEqual(comment?.color, tokens.first?.color)
@@ -116,8 +117,8 @@ final class NativeSyntaxHighlighterSwiftPMTests: XCTestCase {
   func testIdleEngineIsReleasedAndRebuiltOnDemand() async throws {
     let highlighter = NativeSyntaxHighlighter(idleLifetime: .milliseconds(200))
     let source = "let name = \"café\""
-    _ = try await highlighter.highlight("let warmup = 1", language: "swift")
-    let warm = try await highlighter.highlight(source, language: "swift")
+    _ = try await highlightAllowingTimeout("let warmup = 1", language: "swift", using: highlighter)
+    let warm = try await highlightAfterWarmup(source, language: "swift", using: highlighter)
     XCTAssertFalse(warm.isEmpty)
     XCTAssertTrue(highlighter.isEngineLoaded)
 
@@ -125,8 +126,30 @@ final class NativeSyntaxHighlighterSwiftPMTests: XCTestCase {
     XCTAssertFalse(highlighter.isEngineLoaded)
 
     // The release also drops cached results, so the same source rebuilds the engine.
-    let rebuilt = try await highlighter.highlight(source, language: "swift")
+    let rebuilt = try await highlightAllowingTimeout(source, language: "swift", using: highlighter)
     XCTAssertTrue(highlighter.isEngineLoaded)
-    XCTAssertTrue(rebuilt.isEmpty || rebuilt == warm)
+    if let rebuilt { XCTAssertEqual(rebuilt, warm) }
+  }
+
+  private func highlightAllowingTimeout(
+    _ source: String, language: String, using highlighter: NativeSyntaxHighlighter
+  ) async throws -> [NativeSyntaxToken]? {
+    do {
+      return try await highlighter.highlight(source, language: language)
+    } catch NativeSyntaxHighlighter.Failure.tokenizationTimedOut {
+      return nil
+    }
+  }
+
+  private func highlightAfterWarmup(
+    _ source: String, language: String, using highlighter: NativeSyntaxHighlighter
+  ) async throws -> [NativeSyntaxToken] {
+    let deadline = ContinuousClock.now + .seconds(30)
+    repeat {
+      if let tokens = try await highlightAllowingTimeout(source, language: language, using: highlighter) {
+        return tokens
+      }
+    } while ContinuousClock.now < deadline
+    throw NativeSyntaxHighlighter.Failure.tokenizationTimedOut
   }
 }
