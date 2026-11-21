@@ -41,13 +41,13 @@ struct IbudoApp: App {
     ServerServiceTraceComposition.bind(to: runtimeTraceRecorder)
     let lifecycleRecorder = DiagnosticLifecycleRecorder(traceRecorder: runtimeTraceRecorder)
     self.lifecycleRecorder = lifecycleRecorder
+    let isRunningUnderXCTest = AppDiagnosticsBootstrap.isRunningUnderXCTest(
+      environment: ProcessInfo.processInfo.environment)
     let integrationFailures = LocalToolIntegrationApplicationInstaller.install(
       bundleIdentifier: Bundle.main.bundleIdentifier,
       resourceURL: Bundle.main.resourceURL,
       homeDirectoryURL: FileManager.default.homeDirectoryForCurrentUser,
-      isRunningUnderTests: AppDiagnosticsBootstrap.isRunningUnderXCTest(
-        environment: ProcessInfo.processInfo.environment
-      )
+      isRunningUnderTests: isRunningUnderXCTest
     )
     for failure in integrationFailures {
       let channel = failure.channel == .debug ? "debug" : "release"
@@ -260,7 +260,8 @@ struct IbudoApp: App {
         },
         // Closed server terminals outlive the saved layout, so their IDs cannot be reused.
         paneContentIDGenerator: .uuid(),
-        snippetsService: snippetsService
+        snippetsService: snippetsService,
+        localControlDiscoveryStore: isRunningUnderXCTest ? nil : LocalControlDiscoveryStore()
       )
       initializedRuntime.installActivityDiagnostics(
         storage: storage, writer: diagnosticsRuntime.writer, restorePlan: restorePlan)
@@ -373,9 +374,7 @@ struct IbudoApp: App {
         startupRepairTask: sshCredentialStartupRepairTask)
       Self.sshSecretInsertionProductionRuntime = initializedRuntime.commandRoutingRuntime
       var fileSearchCleanupTask: Task<Void, Never>?
-      if !AppDiagnosticsBootstrap.isRunningUnderXCTest(
-        environment: ProcessInfo.processInfo.environment
-      ) {
+      if !isRunningUnderXCTest {
         let cleanup = FileSearchSnapshotCleanup(
           database: storage.database, startedBefore: launchStartedAt)
         let databaseURL = storage.databaseURL

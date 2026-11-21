@@ -48,6 +48,13 @@ dir = vim.fn.expand("~/.ibudo/integrations/dev/ibudo.nvim")
 run-shell -b "$HOME/.ibudo/integrations/dev/ibudo-tmux/ibudo.tmux"
 ```
 
+## Local control discovery
+
+Helpers use `IBUDO_SOCKET_PATH` when it is set. Otherwise they read
+`/tmp/ibudo-<uid>/<namespace>/endpoint.json` and connect to the record’s
+`socket_path`. The default namespace is `Ibudo`. Set `IBUDO_NAMESPACE` to
+select `IbudoDebug` or the storage namespace configured for a custom build.
+
 ## Updates
 
 Each application compares its bundled integration trees with its installed

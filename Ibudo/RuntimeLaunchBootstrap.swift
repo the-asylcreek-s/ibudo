@@ -445,10 +445,11 @@ enum RuntimeLaunchBootstrap {
         tmuxNow: tmuxNow,
         tmuxProviderRefreshWait: tmuxProviderRefreshWait,
         localControlEndpointFactory: localControlEndpointFactory
-          ?? defaultLocalControlEndpointFactory(
-            discoveryStore: localControlDiscoveryStore ?? LocalControlDiscoveryStore(),
-            profileSearchRuntime: profileSearchRuntime
-          )
+          ?? localControlDiscoveryStore.map {
+            defaultLocalControlEndpointFactory(
+              discoveryStore: $0, profileSearchRuntime: profileSearchRuntime)
+          }
+          ?? { @MainActor @Sendable _, _, _, _, _, _, _, _ in nil }
       ),
       ssh: RuntimeLaunchInputs.SSH(
         profileActions: sshProfileActions,

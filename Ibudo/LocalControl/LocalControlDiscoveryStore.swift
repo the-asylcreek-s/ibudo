@@ -35,10 +35,11 @@ final class LocalControlDiscoveryStore {
     processIsAlive: @escaping (Int32) -> Bool = { kill($0, 0) == 0 },
     createDirectory: ((URL) throws -> Void)? = nil
   ) {
-    self.candidates = candidates ?? LocalControlDiscoveryStore.defaultCandidates()
+    let defaultCandidates = Self.defaultCandidates(currentUserID: currentUserID)
+    self.candidates = candidates ?? defaultCandidates
     let resolvedDiscoveryRecordURL =
       discoveryRecordURL
-      ?? Self.defaultDiscoveryRecordURL(currentUserID: currentUserID)
+      ?? defaultCandidates[0].appendingPathComponent("endpoint.json")
     self.discoveryRecordURL = resolvedDiscoveryRecordURL
     self.currentUserID = currentUserID
     self.fileManager = fileManager
@@ -101,9 +102,7 @@ final class LocalControlDiscoveryStore {
 
       do {
         let parent = candidate.deletingLastPathComponent()
-        if parent.lastPathComponent == "ibudo-\(currentUserID)" {
-          try LocalControlDiscoverySecurity.prepareDirectory(parent, currentUserID: currentUserID)
-        }
+        try prepareRuntimeRoot(parent)
         try createDirectoryHandler(candidate)
         guard LocalControlDiscoverySecurity.isTrustedDirectory(
           candidate, currentUserID: currentUserID)
@@ -138,6 +137,7 @@ final class LocalControlDiscoveryStore {
   func publish(_ publication: Publication) throws {
     let parent = discoveryRecordURL.deletingLastPathComponent()
     do {
+      try prepareRuntimeRoot(parent.deletingLastPathComponent())
       try LocalControlDiscoverySecurity.prepareDirectory(parent, currentUserID: currentUserID)
     } catch {
       NSLog("Skipping local control discovery publication: untrusted directory %@", parent.path)
@@ -198,6 +198,7 @@ final class LocalControlDiscoveryStore {
 
   func cleanUp(_ publication: Publication) {
     if let record = try? readDiscoveryRecord(),
+      record.pid == getpid(),
       record.instanceID == publication.record.instanceID,
       record.socketPath == publication.record.socketPath
     {
@@ -242,9 +243,10 @@ final class LocalControlDiscoveryStore {
     ].map { $0.appendingPathComponent(namespace, isDirectory: true) }
   }
 
-  private static func defaultDiscoveryRecordURL(currentUserID: Int) -> URL {
-    URL(fileURLWithPath: "/tmp/ibudo-\(currentUserID)", isDirectory: true)
-      .appendingPathComponent("endpoint.json")
+  private func prepareRuntimeRoot(_ root: URL) throws {
+    if root.lastPathComponent == "ibudo-\(currentUserID)" {
+      try LocalControlDiscoverySecurity.prepareDirectory(root, currentUserID: currentUserID)
+    }
   }
 
   private static func defaultMetadata(

@@ -196,6 +196,7 @@ public struct LocalControlDiscoveryProbe {
   public static func helperProbe(
     environment: [String: String] = ProcessInfo.processInfo.environment,
     currentUserID: Int = LocalControlDiscoveryProbe.defaultCurrentUserID(),
+    namespace: String = "Ibudo",
     runtimeDirectory: URL? = nil,
     discoveryRecordURL: URL? = nil,
     connect: @escaping (String) -> LocalControlEndpointConnectResult,
@@ -204,12 +205,20 @@ public struct LocalControlDiscoveryProbe {
     let resolvedDirectory =
       runtimeDirectory
       ?? URL(fileURLWithPath: "/tmp/ibudo-\(currentUserID)", isDirectory: true)
-    let resolvedDiscoveryRecordURL =
-      discoveryRecordURL
-      ?? resolvedDirectory.appendingPathComponent("endpoint.json")
+    let selectedNamespace = environment["IBUDO_NAMESPACE"].flatMap { $0.isEmpty ? nil : $0 }
+      ?? namespace
+    let resolvedDiscoveryRecordURL = discoveryRecordURL ?? (
+      selectedNamespace.isEmpty || selectedNamespace == "." || selectedNamespace == ".."
+        || selectedNamespace.contains("/") || selectedNamespace.contains("\0")
+      ? nil
+      : resolvedDirectory.appendingPathComponent(selectedNamespace, isDirectory: true)
+        .appendingPathComponent("endpoint.json")
+    )
     return LocalControlDiscoveryProbe(
       environment: environment,
-      discoveryRecord: { readDiscoveryRecord(at: resolvedDiscoveryRecordURL, currentUserID: currentUserID) },
+      discoveryRecord: {
+        resolvedDiscoveryRecordURL.flatMap { readDiscoveryRecord(at: $0, currentUserID: currentUserID) }
+      },
       fileMetadata: {
         defaultFileMetadata(forPath: $0, discoveryRecordURL: resolvedDiscoveryRecordURL)
       },
@@ -330,7 +339,7 @@ public struct LocalControlDiscoveryProbe {
 
   private static func defaultFileMetadata(
     forPath path: String,
-    discoveryRecordURL: URL
+    discoveryRecordURL: URL?
   ) -> LocalControlEndpointFileMetadata? {
     guard let attributes = try? FileManager.default.attributesOfItem(atPath: path) else {
       return nil
@@ -364,9 +373,9 @@ public struct LocalControlDiscoveryProbe {
 
   private static func defaultDiscoveryRecordProcessID(
     socketPath: String,
-    discoveryRecordURL: URL
+    discoveryRecordURL: URL?
   ) -> Int32? {
-    guard let record = readDiscoveryRecord(at: discoveryRecordURL),
+    guard let discoveryRecordURL, let record = readDiscoveryRecord(at: discoveryRecordURL),
       record.protocolName == LocalControlProtocol.name,
       record.schemaVersion == LocalControlProtocol.schemaVersion,
       record.socketPath == socketPath

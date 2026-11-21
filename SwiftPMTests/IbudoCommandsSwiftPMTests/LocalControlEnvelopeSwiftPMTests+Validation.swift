@@ -294,45 +294,6 @@ import Testing
   expectEqual(error["code"] as? String, "internal_error")
 }
 
-@Test func localControlHelperDiscoveryProbeUsesPrivateRecordFallback() throws {
-  let directory = try temporaryDirectory()
-  defer { try? FileManager.default.removeItem(at: directory) }
-  let socketPath = directory.appendingPathComponent("c.sock").path
-  let descriptor = try boundSocket(at: socketPath)
-  defer { close(descriptor) }
-  let record = LocalControlDiscoveryRecord(
-    protocolName: LocalControlProtocol.name,
-    schemaVersion: LocalControlProtocol.schemaVersion,
-    appBootID: "boot-1",
-    instanceID: "instance-1",
-    pid: getpid(),
-    bundleID: "dev.asyl.ibudo",
-    socketPath: socketPath,
-    startedAt: Date(timeIntervalSince1970: 100),
-    capabilities: ["app.ping", "action.run"],
-    actions: ["pane.focus_left"]
-  )
-  try JSONEncoder.localControl.encode(record)
-    .write(to: directory.appendingPathComponent("endpoint.json"))
-
-  let probe = LocalControlDiscoveryProbe.helperProbe(
-    environment: [:],
-    currentUserID: Int(getuid()),
-    runtimeDirectory: directory,
-    connect: { _ in .compatible(record) },
-    now: { Date() }
-  )
-
-  switch probe.probe(requestID: "helper-record", expectedAppBootID: "boot-1") {
-  case .compatible(let endpoint):
-    expectEqual(endpoint.socketPath, socketPath)
-  case .failure(let response):
-    Issue.record(
-      "Expected helper probe to use private record, got \(String(data: response.encoded(), encoding: .utf8) ?? "")"
-    )
-  }
-}
-
 @Test func localControlEncodesStableDecodeFailureEnvelopes() throws {
   let expectations: [(LocalControlErrorCode, String)] = [
     (

@@ -185,18 +185,23 @@ final class LocalControlEndpointTests: XCTestCase {
     XCTAssertTrue(FileManager.default.fileExists(atPath: socketPath))
   }
 
-  func testDefaultStaleCleanupUsesDiscoveryRecordPIDForOwnedSocket() throws {
+  func testStaleCleanupUsesItsNamespaceRecordWhileAnotherNamespaceIsLive() throws {
     let directory = try LocalControlEndpointTestDirectory()
-    let socketPath = directory.url.appendingPathComponent("c.sock").path
+    let dead = directory.url.appendingPathComponent("Ibudo", isDirectory: true)
+    let live = directory.url.appendingPathComponent("IbudoDebug", isDirectory: true)
+    for namespace in [dead, live] {
+      try LocalControlDiscoverySecurity.prepareDirectory(namespace, currentUserID: Int(getuid()))
+    }
+    let socketPath = dead.appendingPathComponent("c.sock").path
     let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
     XCTAssertGreaterThanOrEqual(descriptor, 0)
     try LocalControlSocketServer.withSockaddr(path: socketPath) { pointer, length in
       XCTAssertEqual(Darwin.bind(descriptor, pointer, length), 0)
     }
     close(descriptor)
-    let discoveryRecordURL = directory.url.appendingPathComponent("endpoint.json")
+    let discoveryRecordURL = dead.appendingPathComponent("endpoint.json")
     let store = LocalControlDiscoveryStore(
-      candidates: [directory.url],
+      candidates: [dead],
       discoveryRecordURL: discoveryRecordURL,
       currentUserID: Int(getuid()),
       processIsAlive: { $0 != 9_432 }
@@ -211,8 +216,16 @@ final class LocalControlEndpointTests: XCTestCase {
     )
     try store.publish(publication)
 
+    let liveStore = LocalControlDiscoveryStore(
+      candidates: [live], discoveryRecordURL: live.appendingPathComponent("endpoint.json"))
+    let livePublication = try liveStore.preparePublication(
+      appBootID: "boot-2", instanceID: "instance-2", bundleID: "com.ibudo.tests",
+      pid: getpid(), capabilities: [], actions: [])
+    try liveStore.publish(livePublication)
+
     XCTAssertTrue(try store.removeStaleSocketIfSafe(atPath: socketPath))
     XCTAssertFalse(FileManager.default.fileExists(atPath: socketPath))
+    XCTAssertEqual(try liveStore.readDiscoveryRecord()?.pid, getpid())
   }
 
   func testSocketStartupFailureLeavesRegularFileAtSocketPath() async throws {
@@ -273,53 +286,22 @@ final class LocalControlEndpointTests: XCTestCase {
     XCTAssertTrue(FileManager.default.fileExists(atPath: firstSocketPath))
   }
 
-  func testCleanupLeavesDiscoveryRecordOwnedByDifferentPublication() throws {
+  func testCleanupLeavesDiscoveryRecordOwnedByDifferentLiveProcess() throws {
     let directory = try LocalControlEndpointTestDirectory()
-    let oldSocketPath = directory.url.appendingPathComponent("c.sock").path
     let store = LocalControlDiscoveryStore(
       candidates: [directory.url],
-      discoveryRecordURL: directory.url.appendingPathComponent("endpoint.json"),
-      currentUserID: Int(getuid()),
-      metadata: { path in
-        guard path == oldSocketPath else { return nil }
-        return LocalControlEndpointFileMetadata(
-          ownerUserID: Int(getuid()),
-          kind: .socket,
-          modificationDate: Date(),
-          processID: getpid()
-        )
-      }
-    )
+      discoveryRecordURL: directory.url.appendingPathComponent("endpoint.json"))
     let oldPublication = try store.preparePublication(
-      appBootID: "boot-1",
-      instanceID: "old-instance",
-      bundleID: "com.ibudo.tests",
-      pid: getpid(),
-      capabilities: [],
-      actions: []
-    )
-    try Data("newer live socket placeholder".utf8).write(
-      to: URL(fileURLWithPath: oldPublication.socketPath))
-    let newerRecord = LocalControlDiscoveryRecord(
-      protocolName: LocalControlProtocol.name,
-      schemaVersion: LocalControlProtocol.schemaVersion,
-      appBootID: "boot-2",
-      instanceID: "new-instance",
-      pid: getpid(),
-      bundleID: "com.ibudo.tests",
-      socketPath: directory.url.appendingPathComponent("new.sock").path,
-      startedAt: Date(),
-      capabilities: [],
-      actions: []
-    )
-    try JSONEncoder.localControl.encode(newerRecord).write(to: store.discoveryRecordURL)
+      appBootID: "boot", instanceID: "instance", bundleID: "tests", pid: getpid(),
+      capabilities: [], actions: [])
+    let newerPublication = try store.preparePublication(
+      appBootID: "boot", instanceID: "instance", bundleID: "tests", pid: getppid(),
+      capabilities: [], actions: [])
+    try store.publish(newerPublication)
 
     store.cleanUp(oldPublication)
 
-    let remainingRecord = try XCTUnwrap(store.readDiscoveryRecord())
-    XCTAssertEqual(remainingRecord.instanceID, newerRecord.instanceID)
-    XCTAssertEqual(remainingRecord.socketPath, newerRecord.socketPath)
-    XCTAssertTrue(FileManager.default.fileExists(atPath: oldPublication.socketPath))
+    XCTAssertEqual(try store.readDiscoveryRecord()?.pid, newerPublication.record.pid)
   }
 
   func testRepublishUpdatesOnlyItsOwnDiscoveryRecord() throws {
