@@ -95,6 +95,38 @@ struct LocalControlActionCatalogSwiftPMTests {
   }
 
   @Test
+  func sharedUIActionsKeepDescriptorConfirmationAndPayloadMetadata() throws {
+    let registry = try ActionRegistry.builtIns()
+    let response = LocalControlActionCatalog.response(requestID: nil, registry: registry)
+    guard case .array(let entries)? = response.data?["actions"] else {
+      Issue.record("Expected the catalog to be an array")
+      return
+    }
+    let rows = entries.compactMap { entry -> [String: LocalControlJSONValue]? in
+      guard case .object(let row) = entry else { return nil }
+      return row
+    }
+    for id in ["composer.set_draft", "ssh.import_openssh_config.apply", "transfer.cancel",
+               "settings.set", "settings.reset"] {
+      let row = try #require(rows.first { $0["id"] == .string(id) })
+      #expect(!LocalControlActionAllowlist.requiresConfirmation(actionID: ActionID(id), registry: registry))
+      #expect(row["requires_confirmation"] == .bool(false))
+    }
+    #expect(!rows.contains { $0["id"] == .string("transfer.start") })
+    #expect(!rows.contains { $0["id"] == .string("transfer.start_replace") })
+    let settings = try #require(rows.first { $0["id"] == .string("settings.set") })
+    guard case .object(let schema)? = settings["payload_schema"],
+      case .array(let fields)? = schema["fields"]
+    else {
+      Issue.record("Expected settings payload fields")
+      return
+    }
+    #expect(fields.contains(.object([
+      "field": .string("value"), "type": .string("scalar"), "required": .bool(true),
+    ])))
+  }
+
+  @Test
   func catalogIncludesEveryAllowlistedBuiltIn() throws {
     let registry = try ActionRegistry.builtIns()
     let response = LocalControlActionCatalog.response(requestID: nil, registry: registry)

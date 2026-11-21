@@ -72,6 +72,7 @@ public enum LocalControlActionCatalog {
     case .number: "number"
     case .bool: "boolean"
     case .null: "null"
+    case .scalar: "scalar"
     }
   }
 }
