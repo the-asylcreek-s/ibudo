@@ -37,6 +37,27 @@ struct PaneActionTarget {
 
 @MainActor
 extension PaneActionHandlers {
+  static func destinationSlotAvailability(
+    request: ActionRequest,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore
+  ) -> ActionAvailability {
+    let source = focusedPaneAvailability(request: request, context: context, store: store)
+    guard case .available = source else { return source }
+    guard
+      let slot = payloadString("target_slot_id", in: request),
+      let tab = targetTab(request: request, context: context, store: store),
+      tab.layoutState.slotRecords.contains(where: { $0.id.rawValue == slot })
+    else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Destination slot is not in the addressed workspace tab.",
+          diagnosticCode: "pane_target_slot_not_found"
+        ))
+    }
+    return .available
+  }
+
   static func closeAvailability(
     request: ActionRequest,
     context: ActionContextSnapshot,
@@ -343,7 +364,7 @@ extension PaneActionHandlers {
     guard case .number(let value)? = request.payload[key] else {
       return nil
     }
-    return Int(value)
+    return Int(exactly: value)
   }
 
   nonisolated static func focusInSlotIndex(in request: ActionRequest) -> Int? {

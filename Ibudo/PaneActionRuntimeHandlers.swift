@@ -146,9 +146,9 @@ extension PaneActionHandlers {
       moveDown: moveAdjacentHandler(runtime, direction: .down),
       reorderInSlotAvailability: focusedAvailability(runtime),
       reorderInSlot: reorderInSlotHandler(runtime),
-      moveToSlotAvailability: focusedAvailability(runtime),
+      moveToSlotAvailability: destinationSlotAvailability(runtime),
       moveToSlot: moveToSlotHandler(runtime),
-      splitWithPaneAvailability: focusedAvailability(runtime),
+      splitWithPaneAvailability: destinationSlotAvailability(runtime),
       splitWithPane: splitWithPaneHandler(runtime),
       focusInSlotAvailability: focusInSlotAvailability(runtime),
       focusInSlot: focusInSlotHandler(runtime),
@@ -174,6 +174,18 @@ extension PaneActionHandlers {
       MainActor.assumeIsolated {
         let runtime = runtime.scoped(to: context)
         return focusedPaneAvailability(request: request, context: context, store: runtime.store())
+      }
+    }
+  }
+
+  private static func destinationSlotAvailability(
+    _ runtime: PaneActionRuntimeContext
+  ) -> ActionAvailabilityEvaluator {
+    { request, context in
+      MainActor.assumeIsolated {
+        let runtime = runtime.scoped(to: context)
+        return destinationSlotAvailability(
+          request: request, context: context, store: runtime.store())
       }
     }
   }

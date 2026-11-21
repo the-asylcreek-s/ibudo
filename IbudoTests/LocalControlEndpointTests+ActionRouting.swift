@@ -96,6 +96,55 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(result.request.payload["edge"], .string("right"))
   }
 
+  func testTerminalCreationRejectsExplicitPaneAddress() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint(
+      dispatcher: ActionDispatcher(registry: try ActionRegistry.builtIns())
+    )
+
+    for kind in ["action.run", "action.availability"] {
+      let response = try fixture.response(
+        from: endpoint,
+        request: Self.request(
+          address: fixture.validPaneAddress(),
+          intent: ["kind": kind, "action_id": "terminal.new_pane"]
+        )
+      )
+      XCTAssertEqual(response.error?.code, .invalidSelector)
+      XCTAssertEqual(response.error?.diagnosticCode, "pane_not_terminal_creation_target")
+      XCTAssertNil(response.target)
+    }
+  }
+
+  func testSlotArrangementRejectsMalformedWireIndexes() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint(
+      dispatcher: ActionDispatcher(registry: try ActionRegistry.builtIns())
+    )
+
+    for actionID in ["pane.move_to_slot", "pane.reorder_in_slot"] {
+      for index in [1e300, 1.5] {
+        var payload: [String: Any] = ["target_index": index]
+        if actionID == "pane.move_to_slot" {
+          payload["target_slot_id"] = "slot-2"
+        }
+        for kind in ["action.run", "action.availability"] {
+          let response = try fixture.response(
+            from: endpoint,
+            request: Self.request(
+              address: fixture.validPaneAddress(),
+              intent: [
+                "kind": kind, "action_id": actionID,
+                "payload": payload,
+              ]
+            )
+          )
+          XCTAssertEqual(response.error?.code, .invalidPayload)
+        }
+      }
+    }
+  }
+
   func testPaneRenameStillRequiresTitlePayload() {
     let fixture = LocalControlEndpointFixture()
     let bridge = fixture.bridge()

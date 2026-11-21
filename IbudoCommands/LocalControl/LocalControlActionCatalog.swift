@@ -15,11 +15,16 @@ public enum LocalControlActionCatalog {
     let schema = descriptor.payloadSchema
     let fields: [LocalControlJSONValue] = schema.fields.sorted { $0.key < $1.key }.map {
       name, field in
-      .object([
+      let fromAddress = LocalControlAddress.payloadFieldNames.contains(name)
+      var metadata: [String: LocalControlJSONValue] = [
         "field": .string(name),
         "type": .string(wireType(field.valueType)),
-        "required": .bool(field.isRequired),
-      ])
+        "required": .bool(field.isRequired && !fromAddress),
+      ]
+      if fromAddress {
+        metadata["from_address"] = .bool(true)
+      }
+      return .object(metadata)
     }
     let effects: [(ActionSideEffects, String)] = [
       (.mutatesSession, "mutates_session"),

@@ -35,7 +35,7 @@ struct LocalControlActionCatalogSwiftPMTests {
                 ]),
                 .object([
                   "field": .string("workspace_id"), "type": .string("string"),
-                  "required": .bool(true),
+                  "required": .bool(false), "from_address": .bool(true),
                 ]),
               ]),
               "allows_unknown_fields": .bool(false),

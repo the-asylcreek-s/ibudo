@@ -19,6 +19,8 @@ public struct LocalControlSource: Equatable, Sendable {
 }
 
 public struct LocalControlAddress: Equatable, Sendable {
+  public static let payloadFieldNames = ["pane_id", "workspace_id", "workspace_tab_id"]
+
   public static let maxAddressValueLength = LocalControlHandle.maxRawLength
   public static let maxAppBootIDLength = 128
 

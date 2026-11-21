@@ -272,7 +272,7 @@ extension PaneActionHandlers {
     }
     guard let targetIndex = payloadInt("target_index", in: request) else {
       return paneUnavailable(
-        reason: "Missing pane reorder target index.", diagnosticCode: "missing_pane_target_index")
+        reason: "Pane target index must be an integer in range.", diagnosticCode: "invalid_payload")
     }
 
     switch surface.performReorderInSlot(paneContentID: paneID, targetIndex: targetIndex) {
@@ -326,6 +326,10 @@ extension PaneActionHandlers {
         reason: "Missing pane target slot.", diagnosticCode: "missing_pane_target_slot")
     }
     let targetIndex = payloadInt("target_index", in: request)
+    guard request.payload["target_index"] == nil || targetIndex != nil else {
+      return paneUnavailable(
+        reason: "Pane target index must be an integer in range.", diagnosticCode: "invalid_payload")
+    }
 
     switch surface.performMoveToSlot(
       paneContentID: paneID,

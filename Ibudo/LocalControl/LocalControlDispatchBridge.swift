@@ -75,8 +75,13 @@ struct LocalControlDispatchBridge {
       challenge = nil
     }
     switch LocalControlActionAllowlist.decision(for: request.id, registry: dispatcher.registry) {
-    case .allowed:
-      break
+    case .allowed(let canonicalID):
+      if canonicalID == "terminal.new_pane", address?.pane != nil {
+        return .failure(
+          LocalControlRequestError(
+            code: .invalidSelector, diagnosticCode: "pane_not_terminal_creation_target"
+          ))
+      }
     case .rejected(let rejection):
       return .failure(LocalControlRequestError(rejection: rejection))
     }
@@ -255,6 +260,14 @@ struct LocalControlDispatchBridge {
         return .failure(
           LocalControlRequestError(code: .invalidPayload, diagnosticCode: "invalid_payload"))
       }
+      if normalizedRequest.id == "pane.move_to_slot"
+        || normalizedRequest.id == "pane.reorder_in_slot",
+        normalizedRequest.payload["target_index"] != nil,
+        PaneActionHandlers.payloadInt("target_index", in: normalizedRequest) == nil
+      {
+        return .failure(
+          LocalControlRequestError(code: .invalidPayload, diagnosticCode: "invalid_payload"))
+      }
       return .success(
         LocalControlNormalizedAction(
           requestID: requestID,
@@ -273,23 +286,12 @@ struct LocalControlDispatchBridge {
     target: LocalControlResolvedTarget
   ) -> Result<[String: ActionPayload], LocalControlRequestError> {
     var normalized = payload
-    var targetValues: [String: String?] = [
+    let targetValues: [String: String?] = [
+      "workspace_id": target.workspaceID.rawValue,
       "workspace_tab_id": target.workspaceTabID.rawValue,
       "pane_id": target.paneID?.rawValue,
     ]
-    if descriptor.id == "workspace.delete" {
-      let workspaceID = ActionPayload.string(target.workspaceID.rawValue)
-      guard payload["workspace_id"] == nil || payload["workspace_id"] == workspaceID else {
-        return .failure(
-          LocalControlRequestError(code: .invalidPayload, diagnosticCode: "target_payload_mismatch")
-        )
-      }
-      normalized["workspace_id"] = workspaceID
-    }
-    if descriptor.id == "workspace.select" || descriptor.id == "workspace.rename" {
-      targetValues["workspace_id"] = target.workspaceID.rawValue
-    }
-    for key in targetValues.keys.sorted() {
+    for key in LocalControlAddress.payloadFieldNames {
       guard descriptor.payloadSchema.fields[key] != nil else {
         continue
       }
