@@ -216,17 +216,6 @@ func (t *terminal) event(kind string, data []byte) event {
 	return event{Type: kind, Data: data, TerminalID: t.id, Busy: t.busy(), Exited: t.exited, ExitCode: t.exitCode, Backend: "ghostty", PID: t.pid, ServerPID: os.Getpid(), Sequence: t.sequence, Cols: t.cols, Rows: t.rows}
 }
 
-// Requires t.mu.
-func (t *terminal) snapshotEvent(cause string) (event, error) {
-	data, err := t.emu.snapshot()
-	if err != nil {
-		return event{}, err
-	}
-	snapshot := t.event("snapshot", data)
-	snapshot.snapshotCause = cause
-	return snapshot, nil
-}
-
 type server struct {
 	mu         sync.Mutex
 	host       *hostServices
@@ -527,6 +516,10 @@ func (s *server) handle(conn net.Conn) {
 				resynced, err := v.resync()
 				if err != nil {
 					log.Printf("viewer resync failed: %v", err)
+					if errors.Is(err, errSnapshotTooLarge) {
+						conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+						_ = writeEvent(conn, snapshotError(err, ""))
+					}
 					return
 				}
 				events := append([]event{e}, resynced...)
@@ -659,7 +652,7 @@ func (s *server) handle(conn net.Conn) {
 			target.resize(r, cols, rows, v)
 			snapshot, err := target.snapshotEvent("attach")
 			if err != nil {
-				v.send(event{Type: "error", Code: "attach_retry", Message: err.Error()})
+				v.send(snapshotError(err, "attach_retry"))
 				target.mu.Unlock()
 				continue
 			}
@@ -753,7 +746,7 @@ func (s *server) handle(conn net.Conn) {
 			if t.emu != nil {
 				snapshot, err := t.snapshotEvent("snapshot_request")
 				if err != nil {
-					v.send(event{Type: "error", Message: err.Error()})
+					v.send(snapshotError(err, ""))
 				} else {
 					v.send(snapshot)
 				}

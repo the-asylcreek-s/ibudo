@@ -20,6 +20,8 @@ final class LocalServerTerminalSession {
   var onRecreateFailed: ((String) -> Void)?
   /// The managed SSH connection behind this viewer is gone. Nothing reattaches; the pane needs a new connection.
   var onManagedConnectionLost: (() -> Void)?
+  /// The server refused to send a snapshot over the size limit. Nothing reattaches until `retryAttach()`.
+  var onSnapshotTooLarge: (() -> Void)?
   var onExit: ((Int32) -> Void)?
   private(set) var busy = true
   private(set) var hasStarted = false
@@ -34,6 +36,7 @@ final class LocalServerTerminalSession {
   private var connectionTask: Task<Void, Never>?
   private var startupToken: UUID?
   private var lost = false
+  private var snapshotTooLarge = false
   private var recreate = false
   private var statusTask: Task<Void, Never>?
   private var retryTask: Task<Void, Never>?
@@ -112,6 +115,12 @@ final class LocalServerTerminalSession {
     connectWhenReady()
   }
 
+  /// One attach attempt after `snapshot_too_large`; the shell may have exited or the server restarted since.
+  func retryAttach() {
+    snapshotTooLarge = false
+    connectWhenReady()
+  }
+
   func resizeRequested(_ size: TerminalGridMetrics) {
     requestedGrid = Grid(columns: Int(size.columns), rows: Int(size.rows))
     let cells = CellSize(width: Int(size.cellWidthPixels), height: Int(size.cellHeightPixels))
@@ -123,7 +132,7 @@ final class LocalServerTerminalSession {
     connectWhenReady()
   }
 
-  private func acknowledge(columns: Int, rows: Int) {
+  func acknowledge(columns: Int, rows: Int) {
     let grid = Grid(columns: columns, rows: rows)
     acknowledgedGrid = grid
     if connection != nil {
@@ -195,7 +204,7 @@ final class LocalServerTerminalSession {
   }
 
   private func connectWhenReady() {
-    guard !retired, !terminating, !lost, surfaceAttached, connection == nil,
+    guard !retired, !terminating, !lost, !snapshotTooLarge, surfaceAttached, connection == nil,
       connectionTask == nil, retryTask == nil,
       let requestedGrid, requestedGrid == acknowledgedGrid,
       requestedGrid.columns > 0, requestedGrid.rows > 0
@@ -335,7 +344,7 @@ final class LocalServerTerminalSession {
     receivedSnapshot = false
   }
 
-  private func receive(_ line: Data) {
+  func receive(_ line: Data) {
     guard let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
       let type = event["type"] as? String
     else { return }
@@ -367,6 +376,12 @@ final class LocalServerTerminalSession {
       return
     }
     if type == "error" {
+      if event["code"] as? String == "snapshot_too_large" {
+        snapshotTooLarge = true
+        disconnect()
+        onSnapshotTooLarge?()
+        return
+      }
       if event["code"] as? String == "attach_retry" {
         disconnect()
         onConnectionStatus?("Reconnecting to local server…")

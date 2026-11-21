@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import GhosttyTerminal
 import IbudoCore
 import Testing
 
@@ -53,8 +54,55 @@ struct LocalServerTerminalSessionTests {
     #expect(reconnected == [paneID])
   }
 
+  @Test(.timeLimit(.minutes(1))) func oversizedSnapshotStopsReconnectingUntilRetry() async throws {
+    var offered: (title: String?, action: (() -> Void)?)?
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      localServer: (
+        unreachableLocalServerSocketPath,
+        { message, title, action in
+          if message.hasPrefix("Scrollback is too large") { offered = (title, action) }
+          return NSView()
+        }
+      ))
+    let paneID = PaneContentID("pane-snapshot-too-large")
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1", paneContentID: paneID, paneIndex: 0, requestedCWD: "/"))
+    let session = try #require(adapter.handles[paneID]?.localServerSession)
+    var status: String?
+    let showStatus = session.onConnectionStatus
+    session.onConnectionStatus = {
+      status = $0
+      showStatus?($0)
+    }
+    let grid = TerminalGridMetrics(
+      columns: 80, rows: 24, widthPixels: 0, heightPixels: 0,
+      cellWidthPixels: 0, cellHeightPixels: 0)
+    let unavailable = "Local server unavailable"
+    session.attachSurface()
+    session.resizeRequested(grid)
+    session.acknowledge(columns: 80, rows: 24)
+    try await waitUntil { status?.hasPrefix(unavailable) == true }
+
+    status = nil
+    session.receive(Data(#"{"type":"error","code":"snapshot_too_large"}"#.utf8))
+    #expect(offered?.title == "Retry")
+    // Neither a resize nor showing the pane again starts another attach.
+    session.resizeRequested(grid)
+    session.detachSurface()
+    session.attachSurface()
+    session.resizeRequested(grid)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(status == nil)
+
+    offered?.action?()
+    try await waitUntil { status?.hasPrefix(unavailable) == true }
+  }
+
   /// A released pane is detached; closing it must confirm a running job until the server says otherwise.
-  @Test(.timeLimit(.minutes(1))) func detachedSessionConfirmsCloseUntilProbeReportsIdle() async throws {
+  @Test(.timeLimit(.minutes(1))) func detachedSessionConfirmsCloseUntilProbeReportsIdle()
+    async throws
+  {
     let peer = try PrivateSocketPeer()
     let idle = #"{"type":"list","terminals":[{"terminalID":"t1","pid":42,"busy":false}]}"#
     let launchProbe = Task.detached { serveOneProbe(peer, reply: idle) }
