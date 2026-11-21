@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -26,10 +27,133 @@ func TestShutdownServerProcess(t *testing.T) {
 	main()
 }
 
+func shutdownServerCommand(ctx context.Context, socket string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestShutdownServerProcess$")
+	cmd.Env = append(os.Environ(), "IBUDO_SHUTDOWN_TEST_SOCKET="+socket)
+	return cmd
+}
+
+func serverProcessTestDir(t *testing.T) string {
+	t.Helper()
+	// Keep the Unix socket below Darwin's path limit.
+	dir, err := os.MkdirTemp("", "ib-stop-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+func TestSecondServerOwnerLeavesLedgerAndSocketUntouched(t *testing.T) {
+	dir := serverProcessTestDir(t)
+	socket := filepath.Join(dir, "s")
+	owner := startShutdownServer(t, socket)
+	ledger := filepath.Join(dir, "terminals.json")
+	data := []byte(`[{"id":"previous-pane"}]`)
+	if err := os.WriteFile(ledger, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	otherSocket := filepath.Join(dir, "other")
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	output, err := shutdownServerCommand(ctx, otherSocket).CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 4 || !bytes.Contains(output, []byte("state directory already has a running server owner")) {
+		t.Fatalf("second owner exit = %v, output = %s", err, output)
+	}
+	if got, err := os.ReadFile(ledger); err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("ledger changed: %q, %v", got, err)
+	}
+	if _, err := os.Lstat(otherSocket); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("second owner's socket path: %v", err)
+	}
+	if err := stopServer(owner.Process.Pid, time.Now().Add(5*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	startShutdownServer(t, socket)
+}
+
+func TestInvalidManagedLedgerRecordDoesNotBlockStartup(t *testing.T) {
+	dir := serverProcessTestDir(t)
+	socket := filepath.Join(dir, "s")
+	installation, err := loadHostIdentity(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := sshConnectionSnapshot{
+		Resource: sshConnectionResource{
+			Owner:           hostIdentity{ServerID: installation, Epoch: "previous"},
+			ConnectionID:    "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
+			Generation:      "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb",
+			TerminalID:      "ssh-valid",
+			ProfileID:       "cccccccc-cccc-4ccc-cccc-cccccccccccc",
+			ProfileRevision: 1,
+		},
+		State: sshConnected,
+	}
+	invalid := valid
+	invalid.Resource.TerminalID = "ssh-invalid"
+	invalid.State = "invalid"
+	exitCode := 7
+	data, err := json.Marshal([]ledgerEntry{
+		{ID: "ssh-invalid", ExitCode: &exitCode, Managed: &invalid},
+		{ID: "ssh-valid", Managed: &valid},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger := filepath.Join(dir, "terminals.json")
+	if err := os.WriteFile(ledger, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	owner := startShutdownServer(t, socket)
+	hello, err := resetHostCall(socket, nil, "server.info", struct{}{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := managedTerminalReference{ConnectionID: valid.Resource.ConnectionID, Generation: valid.Resource.Generation}
+	reply, err := resetHostCall(socket, &hello.Identity, "ssh.connections.read", ref)
+	var got sshConnectionSnapshot
+	if err != nil || json.Unmarshal(reply.Result, &got) != nil || got.Resource != valid.Resource || got.State != sshLost {
+		t.Fatalf("valid connection did not restore: %s, %v", reply.Result, err)
+	}
+	data, err = os.ReadFile(ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rewritten []ledgerEntry
+	if err := json.Unmarshal(data, &rewritten); err != nil {
+		t.Fatal(err)
+	}
+	if len(rewritten) != 2 {
+		t.Fatalf("rewritten ledger: %s", data)
+	}
+	if e := rewritten[0]; e.ID != "ssh-invalid" || !e.Lost || !e.InvalidManaged || e.Managed != nil || e.ExitCode != nil {
+		t.Fatalf("invalid record not reduced to a tombstone: %s", data)
+	}
+
+	assertLost := func() {
+		t.Helper()
+		client := shutdownClient(t, socket)
+		for _, recreate := range []bool{false, true} {
+			client.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "ssh-invalid", Managed: &ref, Recreate: recreate})
+			if e := client.until(t, func(event) bool { return true }); e.Type != "lost" || e.TerminalID != "ssh-invalid" || e.PID != 0 {
+				t.Fatalf("invalid managed attach: %+v", e)
+			}
+		}
+	}
+	assertLost()
+	if err := stopServer(owner.Process.Pid, time.Now().Add(5*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	startShutdownServer(t, socket)
+	assertLost()
+}
+
 func startShutdownServer(t *testing.T, socket string) *exec.Cmd {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestShutdownServerProcess$")
-	cmd.Env = append(os.Environ(), "IBUDO_SHUTDOWN_TEST_SOCKET="+socket)
+	cmd := shutdownServerCommand(context.Background(), socket)
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if err := cmd.Start(); err != nil {
@@ -76,12 +200,7 @@ func shutdownClient(t *testing.T, socket string) *wireClient {
 func TestServerShutdownPreservesAttachedPanes(t *testing.T) {
 	for _, signal := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
 		t.Run(signal.String(), func(t *testing.T) {
-			// Keep the Unix socket below Darwin's path limit.
-			dir, err := os.MkdirTemp("", "ib-stop-")
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { os.RemoveAll(dir) })
+			dir := serverProcessTestDir(t)
 			socket := filepath.Join(dir, "s")
 			process := startShutdownServer(t, socket)
 			idle, busy, control := shutdownClient(t, socket), shutdownClient(t, socket), shutdownClient(t, socket)
@@ -122,13 +241,16 @@ func TestServerShutdownPreservesAttachedPanes(t *testing.T) {
 				}
 			}
 			for deadline := time.Now().Add(5 * time.Second); ; {
-				if _, err := os.Stat(socket); errors.Is(err, os.ErrNotExist) {
+				if errors.Is(syscall.Kill(process.Process.Pid, 0), syscall.ESRCH) {
 					break
 				}
 				if time.Now().After(deadline) {
-					t.Fatal("shutdown left its socket")
+					t.Fatal("server did not exit")
 				}
 				time.Sleep(10 * time.Millisecond)
+			}
+			if _, err := os.Stat(socket); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("shutdown socket path: %v", err)
 			}
 			startShutdownServer(t, socket)
 			for _, id := range []string{"idle", "busy"} {

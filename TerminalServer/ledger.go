@@ -24,10 +24,11 @@ func (e exitedError) Error() string { return fmt.Sprintf("terminal exited with c
 // ledgerEntry is one open pane's terminal. ExitCode is set once its shell
 // exits and kept until the app closes the pane.
 type ledgerEntry struct {
-	Lost     bool                   `json:"lost,omitempty"`
-	ID       string                 `json:"id"`
-	ExitCode *int                   `json:"exitCode,omitempty"`
-	Managed  *sshConnectionSnapshot `json:"managed,omitempty"`
+	InvalidManaged bool                   `json:"invalidManaged,omitempty"`
+	Lost           bool                   `json:"lost,omitempty"`
+	ID             string                 `json:"id"`
+	ExitCode       *int                   `json:"exitCode,omitempty"`
+	Managed        *sshConnectionSnapshot `json:"managed,omitempty"`
 }
 
 func (s *server) ledgerPath() string { return filepath.Join(s.dir, "terminals.json") }
@@ -36,6 +37,7 @@ func (s *server) ledgerPath() string { return filepath.Join(s.dir, "terminals.js
 // server instance, so none of them can still be attached.
 func (s *server) loadLedger() error {
 	s.ledger, s.lost = make(map[string]*int), make(map[string]bool)
+	s.invalidManaged = make(map[string]bool)
 	s.managedLedger = make(map[string]*sshConnectionSnapshot)
 	s.sshConnections = make(map[string]*sshConnection)
 	data, err := os.ReadFile(s.ledgerPath())
@@ -75,10 +77,17 @@ func (s *server) loadLedger() error {
 		s.ledger[entry.ID] = entry.ExitCode
 		if entry.Managed != nil {
 			if err := s.restoreSSHConnectionLocked(entry.ID, entry.Managed); err != nil {
-				return err
+				log.Printf("discarding invalid managed ledger record for terminal %q: %v", entry.ID, err)
+				entry.InvalidManaged = true
+				changed = true
 			}
 		}
-		if entry.ExitCode == nil {
+		if entry.InvalidManaged {
+			// Preserve a tombstone without the invalid connection metadata.
+			s.invalidManaged[entry.ID] = true
+			s.ledger[entry.ID] = nil
+		}
+		if s.ledger[entry.ID] == nil {
 			s.lost[entry.ID] = true
 			if !entry.Lost {
 				s.recordTerminalOwnerEvent(entry.ID, "lost", nil, false)
@@ -120,6 +129,7 @@ func (s *server) recordExit(id string, code int) {
 
 func (s *server) forget(id string) {
 	delete(s.lost, id)
+	delete(s.invalidManaged, id)
 	if _, ok := s.ledger[id]; ok {
 		delete(s.ledger, id)
 		// A stale entry only makes a closed ID report lost later, never respawn.
@@ -135,7 +145,7 @@ func (s *server) saveLedger() error {
 	}
 	entries := make([]ledgerEntry, 0, len(s.ledger))
 	for id, code := range s.ledger {
-		entries = append(entries, ledgerEntry{ID: id, Lost: s.lost[id], ExitCode: code, Managed: s.managedLedger[id]})
+		entries = append(entries, ledgerEntry{ID: id, Lost: s.lost[id], ExitCode: code, Managed: s.managedLedger[id], InvalidManaged: s.invalidManaged[id]})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
 	data, _ := json.Marshal(entries)

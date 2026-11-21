@@ -24,7 +24,8 @@ detaches the viewer; it does not terminate the shell.
   attaching one returns `lost` (with `terminalID`) and spawns nothing, unless
   the request sets `recreate: true`, which starts a fresh shell under that ID.
   Attaching a recorded exited ID returns `exited` with its `exitCode` and spawns
-  nothing. Terminating a lost or exited ID forgets it.
+  nothing. An invalid managed SSH record is reduced to a lost ID that cannot be
+  recreated. Terminating a lost or exited ID forgets it.
 - `input`: base64 `data`, delivered to the attached PTY.
 - `resize`: `cols`, `rows`, optional `cellWidth` and `cellHeight`, scoped to the attached terminal.
 - `snapshot`: canonical screen, scrollback, modes, cwd, title and current cursor shape/blink reconstruction.
@@ -52,10 +53,16 @@ detaches the viewer; it does not terminate the shell.
   get SIGHUP, as when a terminal window closes, then SIGKILL two seconds later.
 - `detach`: close the viewer connection.
 - `list`: no attachment required; returns `terminals`, an array of status objects.
-- `hello`: no attachment required; returns `protocolVersion` (2), `serverPID`,
+- `hello`: no attachment required; returns `protocolVersion` (3), `serverPID`,
   `serverID`, random per server process, and `build`, the fingerprint of the sources
   the server was built from (absent in development builds and servers older than it),
   and `replaced: true` once the executable it started from has been replaced on disk.
+
+Protocol 3 requires the host services used by panels. Protocol 2 supported terminals only.
+
+A serving process holds an exclusive lock on `owner.lock` in its state directory
+until it exits. A second serving process targeting that directory logs the
+conflict and exits with status 4 before loading the ledger or binding a socket.
 
 The helper starts and updates the server:
 
