@@ -15,6 +15,10 @@ import (
 	"time"
 )
 
+// A reattach waits for the previous client's monitor to notice the change on its
+// one-second poll and release the per-client lock; under load this exceeds 2 s.
+const registrationPolls = 500 // 10 s at 20 ms
+
 func TestNativeTmuxHooksRegisterDeduplicateDetachAndReattach(t *testing.T) {
 	for _, name := range []string{"tmux", "python3", "bash"} {
 		if _, err := exec.LookPath(name); err != nil {
@@ -81,7 +85,7 @@ func TestNativeTmuxHooksRegisterDeduplicateDetachAndReattach(t *testing.T) {
 	defer func() { input.Write([]byte("\x03exit\r")); input.Close(); shell.Process.Kill(); shell.Wait() }()
 	attach := func() string {
 		input.Write([]byte(helper + " internal-publish-tool-route \"$(tty)\" $$; tmux -S " + socket + " attach-session -t main\r"))
-		for i := 0; i < 100; i++ {
+		for i := 0; i < registrationPolls; i++ {
 			clients := native("list-clients", "-F", "#{client_tty}")
 			if clients != "" {
 				return clients
@@ -94,7 +98,7 @@ func TestNativeTmuxHooksRegisterDeduplicateDetachAndReattach(t *testing.T) {
 	plugin, _ := filepath.Abs("../../../../Ibudo/tool-integrations/ibudo-tmux/ibudo.tmux")
 	native("run-shell", plugin)
 	tty := attach()
-	for i := 0; i < 100 && len(s.Current().Registrations) == 0; i++ {
+	for i := 0; i < registrationPolls && len(s.Current().Registrations) == 0; i++ {
 		time.Sleep(20 * time.Millisecond)
 	}
 	if count := len(s.Current().Registrations); count != 1 {
@@ -121,7 +125,7 @@ func TestNativeTmuxHooksRegisterDeduplicateDetachAndReattach(t *testing.T) {
 		t.Fatal("duplicate hooks replaced registration")
 	}
 	native("detach-client", "-t", tty)
-	for i := 0; i < 100 && len(s.Current().Registrations) != 0; i++ {
+	for i := 0; i < registrationPolls && len(s.Current().Registrations) != 0; i++ {
 		time.Sleep(20 * time.Millisecond)
 	}
 	if len(s.Current().Registrations) != 0 {
@@ -130,7 +134,7 @@ func TestNativeTmuxHooksRegisterDeduplicateDetachAndReattach(t *testing.T) {
 	if next := attach(); next != tty {
 		t.Fatalf("tty changed %s %s", tty, next)
 	}
-	for i := 0; i < 100 && len(s.Current().Registrations) == 0; i++ {
+	for i := 0; i < registrationPolls && len(s.Current().Registrations) == 0; i++ {
 		time.Sleep(20 * time.Millisecond)
 	}
 	current := s.Current().Registrations
