@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-func TestAttachAppearanceFailureCanRetry(t *testing.T) {
+func TestFailedAttachLeavesConnectionUnattached(t *testing.T) {
 	s := testServer(t)
 	first, retry := connectTest(t, s), connectTest(t, s)
 	attach := request{Op: "attach", Backend: "ghostty", TerminalID: "retry", Cols: 80, Rows: 24}
@@ -30,8 +30,8 @@ func TestAttachAppearanceFailureCanRetry(t *testing.T) {
 	if inputReply.Type != "error" || inputReply.Message != "attach first" {
 		t.Fatalf("input was accepted after failed attach: %+v", inputReply)
 	}
-	if failure.Type != "error" || failure.Code != "attach_retry" || failure.Message == "" {
-		t.Fatalf("expected retryable attach error, got %v", failure)
+	if failure.Type != "error" || failure.Code != "" || failure.Message == "" {
+		t.Fatalf("expected a non-retryable attach error, got %v", failure)
 	}
 
 	if err := retry.decoder.Decode(&inputReply); err != nil || inputReply.Message != "attach first" {

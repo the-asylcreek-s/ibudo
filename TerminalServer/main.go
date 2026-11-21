@@ -597,13 +597,16 @@ func (s *server) handle(conn net.Conn) {
 				if err == nil {
 					err = target.emu.applyAppearance(r.Appearance)
 				}
+				// The same request fails the same way, so retrying cannot help.
+				if err != nil {
+					v.send(event{Type: "error", Message: err.Error()})
+					target.mu.Unlock()
+					continue
+				}
 			}
-			var data []byte
-			if err == nil {
-				target.cols, target.rows = cols, rows
-				target.resize(r, cols, rows)
-				data, err = target.emu.snapshot()
-			}
+			target.cols, target.rows = cols, rows
+			target.resize(r, cols, rows)
+			data, err := target.emu.snapshot()
 			if err != nil {
 				v.send(event{Type: "error", Code: "attach_retry", Message: err.Error()})
 				target.mu.Unlock()

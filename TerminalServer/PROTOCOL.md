@@ -74,9 +74,9 @@ Events `snapshot`, `output`, `status`, and `exited` include `terminalID`, `backe
 event includes `exitCode` (negative signal number for signal exit, e.g. -9 for SIGKILL). An exited ID remains a
 tombstone, in memory and in the ledger, until it is terminated, so restoration
 cannot accidentally launch a replacement.
-Errors use `type: "error"` and `message`. If appearance or snapshot fails after
-lookup, attach returns `code: "attach_retry"`. The connection remains unattached,
-and the client can retry with the same terminal ID.
+Errors use `type: "error"` and `message`. A failed attach leaves the connection
+unattached. An invalid appearance is a plain error; a failed snapshot returns
+`code: "attach_retry"`, and the client can retry with the same terminal ID.
 
 A viewer that falls behind skips output and receives a fresh snapshot once its
 queue drains. While waiting, the server keeps only the latest deferred status
