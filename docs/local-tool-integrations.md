@@ -114,9 +114,32 @@ Send these intents in a version 1 local-control envelope with an explicit
   It returns the repository identity, branch and tracking information, and
   staged, unstaged, untracked, and conflicted paths. Detached HEAD has a null
   upstream and zero ahead and behind counts. SSH contexts return
-  `available: false` with reason `remote_git_unavailable`.
+  `available: false` with reason `remote_git_unavailable`. When you run plain
+  `ssh` inside a local terminal pane, the app may still report the local checkout
+  because it cannot reliably detect that SSH session.
 - `{"kind":"search.query","payload":{"query":"new tab","limit":10}}` returns
   ranked results. The query accepts up to 512 UTF-8 bytes. The limit accepts
   integers from 1 to 50 and defaults to 20. A result's `request` field can be
-  used as an `action.run` intent with the required address and freshness fields.
-  Visible results without a socket request carry `replayable: false`.
+  replayed by moving its `address` to the envelope and using the remaining
+  fields as the `intent`. The address pins the target and freshness from search
+  time. A focus change that advances the context generation makes a
+  generation-checked request stale. Visible results without a socket request
+  carry `replayable: false`.
+
+Example `request` from a Split Right search result:
+
+```json
+{
+  "kind": "action.run",
+  "action_id": "pane.split_right",
+  "payload": {},
+  "address": {
+    "window": "window:main",
+    "workspace": "workspace:example",
+    "workspace_tab": "tab:example",
+    "pane": "pane:example",
+    "app_boot_id": "example-boot",
+    "context_generation": 42
+  }
+}
+```

@@ -98,6 +98,63 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(unavailable.data?["reason"], .string("remote_git_unavailable"))
   }
 
+  func testSearchReplayPreservesPaneAndRejectsStaleFocus() async throws {
+    let fixture = LocalControlEndpointFixture()
+    let tabStore = try XCTUnwrap(fixture.workspaceStore.selectedWorkspace?.tabStore)
+    guard case .created(let otherPane) = tabStore.createLocalTerminalPane(in: "tab-one-a") else {
+      return XCTFail("Expected a second pane")
+    }
+    tabStore.focusPaneContent("pane-one-a-1", in: "tab-one-a")
+    let registry = try ActionRegistry(descriptors: [
+      LocalControlEndpointFixture.descriptor(id: "pane.split_right", fields: [:])
+    ])
+    let endpoint = fixture.endpoint(
+      dispatcher: ActionDispatcher(registry: registry),
+      runAction: { request, _, _ in
+        XCTFail("A stale replay must not run")
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      })
+    endpoint.reads.search = { _, _, _ in
+      [
+        RootSearchRow(
+          id: "action:pane.split_right", kind: .action, title: "Split Right", subtitle: nil,
+          category: "Pane", typeLabel: "Command", actionID: "pane.split_right",
+          shortcutLabel: nil,
+          primaryAction: RootSearchAction(title: "Split Right", actionID: "pane.split_right", enabled: true),
+          secondaryActions: [])
+      ]
+    }
+    let search = try await fixture.responseAsync(
+      from: endpoint,
+      request: Self.request(
+        address: ["workspace_tab": "tab:active"],
+        intent: ["kind": "search.query", "payload": ["query": "split right"]]))
+    XCTAssertTrue(search.ok)
+    var replay = try XCTUnwrap(
+      search.data?["results"]?.arrayValue?.first?.objectValue?["request"]?.objectValue)
+    let address = try XCTUnwrap(replay.removeValue(forKey: "address")?.objectValue)
+    XCTAssertEqual(address["workspace"], .string("workspace:base"))
+    XCTAssertEqual(address["workspace_tab"], .string("tab:tab-one-a"))
+    XCTAssertEqual(address["pane"], .string("pane:pane-one-a-1"))
+    XCTAssertEqual(address["app_boot_id"], .string(fixture.identity.appBootID))
+    XCTAssertEqual(address["context_generation"], .number(Double(fixture.identity.contextGeneration)))
+
+    tabStore.focusPaneContent(otherPane, in: "tab-one-a")
+    XCTAssertEqual(tabStore.selectedTab?.focusState.selectedPaneContentID, otherPane)
+    fixture.identity.recordContextMutation(from: fixture.workspaceStore)
+
+    let encoder = JSONEncoder()
+    let replayAddress = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: encoder.encode(address)) as? [String: Any])
+    let replayIntent = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: encoder.encode(replay)) as? [String: Any])
+    let response = try await fixture.responseAsync(
+      from: endpoint, request: Self.request(address: replayAddress, intent: replayIntent))
+    XCTAssertFalse(response.ok)
+    XCTAssertEqual(response.error?.code, .staleRequest)
+    XCTAssertEqual(response.error?.diagnosticCode, "context_generation_mismatch")
+  }
+
   func testEndpointOwnedIntentsReturnContractFields() throws {
     let fixture = LocalControlEndpointFixture()
     let endpoint = fixture.endpoint()

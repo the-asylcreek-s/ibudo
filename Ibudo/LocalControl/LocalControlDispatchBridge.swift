@@ -312,6 +312,25 @@ struct LocalControlDispatchBridge {
     return .success(normalized)
   }
 
+  func replayAddress(
+    for actionID: ActionID, target: LocalControlResolvedTarget, appBootID: String,
+    contextGeneration: Int
+  ) -> [String: LocalControlJSONValue]? {
+    let freshness = freshnessRequirement(for: actionID)
+    var address = target.canonicalTargetHandles.mapValues(LocalControlJSONValue.string)
+    if freshness.defaultsToFocusedPane {
+      guard let paneID = target.paneID ?? target.focusedPaneIDAtResolution else { return nil }
+      address["pane"] = .string("pane:\(paneID.rawValue)")
+    }
+    if freshness != .none {
+      address["app_boot_id"] = .string(appBootID)
+    }
+    if freshness != .none && freshness != .paneTargetCurrentAppBoot {
+      address["context_generation"] = .number(Double(contextGeneration))
+    }
+    return address
+  }
+
   private func freshnessRequirement(for actionID: ActionID) -> LocalControlFreshnessRequirement {
     switch dispatcher.registry.canonicalID(for: actionID).rawValue {
     case "tool.nvim.add_comment":

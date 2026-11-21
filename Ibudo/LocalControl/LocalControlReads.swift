@@ -94,6 +94,8 @@ extension LocalControlEndpoint {
       target = resolved
     }
     let handles = target.canonicalTargetHandles
+    let appBootID = identity.appBootID
+    let contextGeneration = identity.contextGeneration
     let context: ActionContextSnapshot
     if payload == .gitStatus && LocalControlReads.isRemote(target.actionContext) {
       context = target.actionContext
@@ -112,7 +114,12 @@ extension LocalControlEndpoint {
           return (.failure(requestID: request.requestID, code: .controlUnavailable), handles)
         }
         body = try await LocalControlReadProjection.searchResults(
-          search(RootSearchQuery(query), context, limit), registry: bridge.dispatcher.registry)
+          search(RootSearchQuery(query), context, limit), registry: bridge.dispatcher.registry
+        ) { actionID in
+          bridge.replayAddress(
+            for: actionID, target: target, appBootID: appBootID,
+            contextGeneration: contextGeneration)
+        }
       }
       return (.success(requestID: request.requestID, data: body, target: handles), handles)
     } catch let error as GitContractError {

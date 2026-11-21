@@ -72,8 +72,10 @@ struct LocalControlReadSwiftPMTests {
       secondaryActions: [])
     let engine = RootSearchEngine()
     let ranked = engine.search("readme", rows: [row], usage: [:], context: .empty, limit: 1)
+    let address: [String: LocalControlJSONValue] = ["workspace_tab": .string("tab:example")]
     let result = LocalControlReadProjection.searchResults(
-      ranked.sections.flatMap(\.rows), registry: registry)
+      ranked.sections.flatMap(\.rows), registry: registry
+    ) { _ in address }
     guard case .array(let rows) = result["results"], case .object(let first) = rows.first else {
       Issue.record("Expected one file result")
       return
@@ -81,13 +83,16 @@ struct LocalControlReadSwiftPMTests {
     #expect(
       first["request"]
         == .object([
+          "address": .object(address),
           "kind": .string("action.run"),
           "action_id": .string("workspace_tab.create"),
           "payload": .object([:]),
         ]))
     let empty = engine.search("zzzz", rows: [row], usage: [:], context: .empty, limit: 1)
     #expect(
-      LocalControlReadProjection.searchResults(empty.sections.flatMap(\.rows), registry: registry)
+      LocalControlReadProjection.searchResults(empty.sections.flatMap(\.rows), registry: registry) {
+        _ in nil
+      }
         == [
           "results": .array([])
         ])
@@ -104,7 +109,8 @@ struct LocalControlReadSwiftPMTests {
     let matches = ranked.sections.flatMap(\.rows)
     #expect(matches.first?.primaryAction.actionID == "snippet.paste")
     let data = LocalControlReadProjection.searchResults(
-      matches, registry: try registry(for: "snippet.paste"))
+      matches, registry: try registry(for: "snippet.paste")
+    ) { _ in ["workspace_tab": .string("tab:example")] }
     #expect(
       data["results"]
         == .array([

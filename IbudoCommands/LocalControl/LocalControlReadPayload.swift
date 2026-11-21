@@ -69,7 +69,8 @@ public enum LocalControlReadProjection {
   }
 
   public static func searchResults(
-    _ rows: [RootSearchRow], registry: ActionRegistry
+    _ rows: [RootSearchRow], registry: ActionRegistry,
+    replayAddress: (ActionID) -> [String: LocalControlJSONValue]?
   ) -> [String: LocalControlJSONValue] {
     [
       "results": .array(
@@ -81,9 +82,11 @@ public enum LocalControlReadProjection {
             "subtitle": optionalString(row.subtitle),
           ]
           if let id = row.primaryAction.actionID, row.primaryAction.enabled,
-            LocalControlActionAllowlist.allows(actionID: id, registry: registry)
+            LocalControlActionAllowlist.allows(actionID: id, registry: registry),
+            let address = replayAddress(id)
           {
             result["request"] = .object([
+              "address": .object(address),
               "kind": .string("action.run"),
               "action_id": .string(id.rawValue),
               "payload": .object((row.primaryAction.payload ?? [:]).mapValues(payloadValue)),
