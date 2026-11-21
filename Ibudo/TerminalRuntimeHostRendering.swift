@@ -12,20 +12,20 @@ func terminalHostView(
   isFocused: Bool,
   isVisible: Bool = true,
   sshContext: SSHTerminalPaneContext? = nil,
-  reconnectSSHProfile: @escaping @MainActor (UUID) async -> Bool = { _ in false }
+  reconnectSSHPane: @escaping @MainActor (PaneContentID) async -> Bool = { _ in false }
 ) -> some View {
   VStack(spacing: 0) {
-    if let sshContext, case .profile(let profileID, _, _) = sshContext.launchIdentity,
+    if let sshContext, case .profile = sshContext.launchIdentity,
       sshContext.processState == .launchFailed,
       registry.sshProcessSnapshot(for: paneContentID) == nil
     {
       // Owner lookup can fail before a viewer exists, leaving no adapter host to show recovery.
       LocalServerPaneStatusView(
         message:
-          "This SSH connection is unavailable. Reconnect to open a fresh connection to \(sshContext.resolvedDisplayLabel).",
+          "This SSH connection is unavailable. Reconnect to replace it with a fresh connection to \(sshContext.resolvedDisplayLabel).",
         actionTitle: "Reconnect",
         action: {
-          Task { @MainActor in _ = await reconnectSSHProfile(profileID) }
+          Task { @MainActor in _ = await reconnectSSHPane(paneContentID) }
         })
     } else {
       TerminalHostView(
@@ -36,10 +36,10 @@ func terminalHostView(
         isVisible: isVisible
       )
     }
-    if let sshContext, case .profile(let profileID, _, _) = sshContext.launchIdentity {
+    if let sshContext, case .profile = sshContext.launchIdentity {
       SSHStartupProgressView(
-        progress: sshContext.startupProgress, profileID: profileID,
-        profileLabel: sshContext.resolvedDisplayLabel, reconnect: reconnectSSHProfile)
+        progress: sshContext.startupProgress, profileLabel: sshContext.resolvedDisplayLabel,
+        reconnect: { await reconnectSSHPane(paneContentID) })
     }
   }
 }

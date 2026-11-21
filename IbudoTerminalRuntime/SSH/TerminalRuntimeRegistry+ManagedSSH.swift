@@ -17,6 +17,11 @@ extension TerminalRuntimeRegistry {
     managedSSHFilesRequest = request
   }
 
+  /// Called when the user asks a pane whose managed SSH connection was lost to reconnect.
+  public func bindManagedSSHReconnectHandler(_ handler: (@MainActor (PaneContentID) -> Void)?) {
+    (adapter as? GhosttyTerminalRuntimeAdapter)?.managedSSHReconnectHandler = handler
+  }
+
   public func managedSSHResource(for paneContentID: PaneContentID) -> ServerSSHConnectionResource? {
     sshRemoteCWDBindings[paneContentID]?.managedResource
   }

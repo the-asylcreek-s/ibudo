@@ -29,6 +29,30 @@ struct LocalServerTerminalSessionTests {
     #expect(session.cwd == current)
   }
 
+  @Test func lostManagedConnectionOffersReconnectForItsPane() throws {
+    var offered: (title: String?, action: (() -> Void)?)?
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      localServer: (
+        unreachableLocalServerSocketPath,
+        { _, title, action in
+          offered = (title, action)
+          return NSView()
+        }
+      ))
+    var reconnected: [PaneContentID] = []
+    adapter.managedSSHReconnectHandler = { reconnected.append($0) }
+    let paneID = PaneContentID("pane-managed-lost")
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1", paneContentID: paneID, paneIndex: 0, requestedCWD: "/"))
+    let session = try #require(adapter.handles[paneID]?.localServerSession)
+
+    session.onManagedConnectionLost?()
+    #expect(offered?.title == "Reconnect")
+    offered?.action?()
+    #expect(reconnected == [paneID])
+  }
+
   /// A released pane is detached; closing it must confirm a running job until the server says otherwise.
   @Test(.timeLimit(.minutes(1))) func detachedSessionConfirmsCloseUntilProbeReportsIdle() async throws {
     let peer = try PrivateSocketPeer()

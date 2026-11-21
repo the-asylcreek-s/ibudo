@@ -25,6 +25,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalRenderingVisibilityAdapter
 {
   internal var imagePasteHandler: (@MainActor (PaneContentID) -> Bool)?
+  internal var managedSSHReconnectHandler: (@MainActor (PaneContentID) -> Void)?
   public var sshProcessEvidenceHandler: SSHProcessEvidenceHandler?
   public var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)?
   public var lifecycleHandler:
@@ -194,6 +195,13 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
             // The overlay swallows the click that would normally focus this pane.
             terminalView?.window?.makeFirstResponder(terminalView)
             localServerSession?.startNewShell()
+          })
+      }
+      localServerSession.onManagedConnectionLost = {
+        [weak self, weak terminalView, paneContentID = request.paneContentID] in
+        terminalView?.showConnectionStatus(
+          makeStatusView("The managed SSH connection is no longer available.", "Reconnect") {
+            self?.managedSSHReconnectHandler?(paneContentID)
           })
       }
     }

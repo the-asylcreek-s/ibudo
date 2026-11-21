@@ -18,6 +18,8 @@ final class LocalServerTerminalSession {
   var onConnectionStatus: ((String?) -> Void)?
   /// Starting a replacement for a lost shell failed. Nothing respawns until `startNewShell`.
   var onRecreateFailed: ((String) -> Void)?
+  /// The managed SSH connection behind this viewer is gone. Nothing reattaches; the pane needs a new connection.
+  var onManagedConnectionLost: (() -> Void)?
   var onExit: ((Int32) -> Void)?
   private(set) var busy = true
   private(set) var hasStarted = false
@@ -340,7 +342,7 @@ final class LocalServerTerminalSession {
       disconnect()
       lost = true
       busy = false
-      onConnectionStatus?("The managed SSH connection is no longer available.")
+      onManagedConnectionLost?()
       return
     }
     if type == "lost" {
@@ -368,7 +370,7 @@ final class LocalServerTerminalSession {
         disconnect()
         lost = true
         busy = false
-        onConnectionStatus?("The managed SSH connection is no longer available.")
+        onManagedConnectionLost?()
         return
       }
       if recreate, !receivedSnapshot {
