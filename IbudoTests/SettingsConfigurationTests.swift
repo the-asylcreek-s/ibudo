@@ -37,7 +37,7 @@ final class SettingsConfigurationTests: XCTestCase {
     XCTAssertEqual(reloads, 1)
     let provider = TerminalConfigReloadConfigurationProvider(
       configuration: owner.startup, owner: owner)
-    XCTAssertEqual(provider.configurationForReload()?.config.terminal.global.fontSize, 18)
+    XCTAssertEqual(try provider.configurationForReload()?.config.terminal.global.fontSize, 18)
     XCTAssertEqual(
       owner.current.configSourcePresence.contains(ConfigurationSetting.fontSize.rawValue), true)
     XCTAssertTrue(owner.save(.fontSize, value: nil, expected: try owner.source()))

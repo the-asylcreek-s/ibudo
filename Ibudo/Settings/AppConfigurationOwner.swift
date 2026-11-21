@@ -43,6 +43,11 @@ final class AppConfigurationOwner {
       && setting.value(in: current.config) != setting.value(in: startup.config)
   }
 
+  var reloadFailureMessage: String? {
+    operationError ?? terminalApplicationError
+      ?? current.diagnostics.first(where: { $0.domain == .config })?.summary
+  }
+
   var keymapPendingRestart: Bool { current.keymap != startup.keymap }
 
   func previewOpacity(_ opacity: Double) {
