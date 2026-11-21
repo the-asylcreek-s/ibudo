@@ -255,6 +255,7 @@ final class GitRuntimeCoordinator {
   func openChangesPaneFromFocusedContext(
     actionContext: ActionContextSnapshot,
     selectedFile: String?,
+    diffMode: ChangesPaneDiffMode = .workingTree,
     tabStore: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?,
     focusPane: @MainActor (PaneContentID, WorkspaceTabID, ActionContextSnapshot) -> Void,
     activateFile: @MainActor (PaneContentID, String) -> Void = { _, _ in }
@@ -267,9 +268,9 @@ final class GitRuntimeCoordinator {
       recordChangesPaneCaptureUnavailable(actionContext: actionContext)
       return .unavailable(GitActionHandlers.missingResolvedRepo())
     }
-    let unstagedFileCount =
+    let laneFileCount =
       resolvedContext.snapshot?.workingTree.changedFiles.filter {
-        $0.unstagedState != .none || $0.partiallyStaged
+        diffMode == .staged ? $0.stagedState != .none : $0.unstagedState != .none || $0.partiallyStaged
       }.count ?? 0
     let changesContext = ChangesPaneContext(
       repoRoot: resolvedContext.repoRoot,
@@ -278,7 +279,8 @@ final class GitRuntimeCoordinator {
       sourceWorkspaceTabID: resolvedContext.workspaceTabID,
       sourcePaneContentID: resolvedContext.sourcePaneContentID,
       selectedFile: selectedFile,
-      fileRailState: .initial(fileCount: unstagedFileCount)
+      diffMode: diffMode,
+      fileRailState: .initial(fileCount: laneFileCount)
     )
     switch createOrFocusChangesPane(
       context: changesContext,

@@ -368,13 +368,14 @@ extension CommandRoutingLaunchBootstrap {
     private func makeGitActions() -> GitActionHandlers {
       let runtimeReference = foundation.runtimeReference
       return GitActionHandlers(
-        openChanges: { _, selectedFile, context in
+        openChanges: { _, target, context in
           guard let runtime = runtimeReference.runtime else {
             return .unavailable(GitActionHandlers.unavailableRuntime())
           }
           return runtime.openChangesPaneFromFocusedGitContext(
             actionContext: context,
-            selectedFile: selectedFile
+            selectedFile: target.path,
+            diffMode: target.diffMode
           )
         },
         refresh: { _, context in

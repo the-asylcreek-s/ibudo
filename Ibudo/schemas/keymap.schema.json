@@ -2039,6 +2039,9 @@
                           {
                             "additionalProperties" : false,
                             "properties" : {
+                              "mode" : {
+                                "type" : "string"
+                              },
                               "path" : {
                                 "type" : "string"
                               }

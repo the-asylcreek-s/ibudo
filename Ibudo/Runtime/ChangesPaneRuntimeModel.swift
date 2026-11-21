@@ -764,8 +764,11 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     let taskID = UUID()
     let revealingCommentID = pendingCommentReveal
     fileActivationTaskID = taskID
+    let render = refreshTask
     fileActivationTask = Task { @MainActor [weak self] in
-      guard let self else { return }
+      // A mode switch renders its document asynchronously; activating first is undone by that render.
+      await render?.value
+      guard let self, !Task.isCancelled, fileActivationTaskID == taskID else { return }
       try? await handle.activateFile(fileID)
       guard !Task.isCancelled, fileActivationTaskID == taskID else { return }
       commentRevealActivationCompleted = pendingCommentReveal == revealingCommentID

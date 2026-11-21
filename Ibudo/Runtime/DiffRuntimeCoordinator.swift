@@ -352,11 +352,13 @@ final class DiffRuntimeCoordinator: ChangesPaneSharedRefreshRuntime {
     model.revealComposerComment(comment)
   }
 
-  func activateChangesFile(_ path: String, for paneID: PaneContentID) {
+  func activateChangesFile(_ path: String, for paneID: PaneContentID, mode: ChangesPaneDiffMode? = nil) {
     guard let model = changesModels[paneID] else {
       pendingChangesFileActivations[paneID, default: []].append(path)
       return
     }
+    // A live model persists its own context on activation, so it must take the lane first.
+    if let mode { model.selectMode(mode) }
     model.activateFile(path)
   }
 

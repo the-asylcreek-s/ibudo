@@ -308,7 +308,7 @@ enum GitSidebarDiffFallback {
     case "no_changes":
       return "No changes in this mode. Refresh to update the file list."
     case "sidebar_preview_limit":
-      return "This file exceeds the concept preview limit."
+      return "This diff is too large to preview here."
     case "binary": return binaryMessage
     case "conflict": return "Resolve this file’s merge conflict before staging it."
     default: return "A text preview is unavailable for this file."

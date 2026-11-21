@@ -291,11 +291,17 @@ struct GitPanelNativeChangesList: View {
       } else if let file = preview.files[row.path] {
         if file.isBinary {
           diffMessage(GitSidebarDiffFallback.binaryMessage)
+        } else if case .boundedRawPatch(let content, _, _, _) = file.fallback {
+          Text(content).font(Font(IbudoTheme.codeFont(size: 11))).textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(12)
         } else if let fallback = file.fallback {
           diffMessage(GitSidebarDiffFallback.message(fallback))
-          Button("Open full diff") {
-            if let request = model.request(for: row, actionID: "git.open_changes") { _ = dispatch(request) }
-          }.buttonStyle(GitPanelButtonStyle()).padding(.bottom, 12)
+          // Only the sidebar's size limit hides content the Changes pane can still show.
+          if fallback == .metadataOnly(reason: "sidebar_preview_limit") {
+            Button("Open full diff") {
+              if let request = model.request(for: row, actionID: "git.open_changes", lane: mode) { _ = dispatch(request) }
+            }.buttonStyle(GitPanelButtonStyle()).padding(.bottom, 12)
+          }
         } else if let hunks = file.hunks, !hunks.isEmpty {
           if let context {
             GitSidebarExpandableDiff(file: file, width: width, comments: sourceComments,
