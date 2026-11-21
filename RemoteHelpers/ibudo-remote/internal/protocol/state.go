@@ -4,10 +4,15 @@ import "errors"
 
 const MaximumAbandonedRequests = 1024
 
+// HealthPayload identifies the owner's read-only heartbeat. The server
+// handles control requests serially and only needs its latest heartbeat ID.
+const HealthPayload = `{"method":"control.health"}`
+
 var ErrAbandonedResponse = errors.New("abandoned remote response")
 
 type TransportState struct {
 	transport        Transport
+	lastHealthID     string
 	seen             map[string]bool
 	clientRequests   map[string]Channel
 	pendingRemote    map[string]uint64
@@ -31,7 +36,14 @@ func (state *TransportState) AcceptClientFrame(frame Frame) error {
 		if state.transport == Filesystem {
 			expected = FilesystemChannel
 		}
-		if frame.Channel != expected || frame.Sequence != 0 || state.seen[frame.RequestID] || !state.canAdmit(frame.Channel) {
+		if frame.Channel != expected || frame.Sequence != 0 || state.seen[frame.RequestID] || frame.RequestID == state.lastHealthID {
+			return errors.New("invalid request state")
+		}
+		if state.transport == Primary && string(frame.Payload) == HealthPayload {
+			state.lastHealthID = frame.RequestID
+			return nil
+		}
+		if !state.canAdmit(frame.Channel) {
 			return errors.New("invalid request state")
 		}
 		state.seen[frame.RequestID] = true
@@ -39,6 +51,10 @@ func (state *TransportState) AcceptClientFrame(frame Frame) error {
 		state.historyByChannel[frame.Channel]++
 		return nil
 	case CancellationKind:
+		if state.lastHealthID != "" && frame.RequestID == state.lastHealthID && frame.Channel == ControlChannel && frame.Sequence == 1 && len(frame.Payload) == 0 {
+			state.lastHealthID = ""
+			return nil
+		}
 		channel, ok := state.clientRequests[frame.RequestID]
 		if !ok || channel != frame.Channel || frame.Sequence != 1 || len(frame.Payload) != 0 {
 			return errors.New("unexpected cancellation")
@@ -94,7 +110,7 @@ func (state *TransportState) AbandonRemote(requestID string) bool {
 }
 
 func (state *TransportState) RegisterRemoteToolRequest(frame Frame) error {
-	if state.transport != Primary || frame.Channel != RemoteToolChannel || frame.MessageKind != RequestKind || frame.Sequence != 0 || state.seen[frame.RequestID] || !state.canAdmit(frame.Channel) || len(state.pendingRemote) >= MaximumOutstandingRequestsPerChannel {
+	if state.transport != Primary || frame.Channel != RemoteToolChannel || frame.MessageKind != RequestKind || frame.Sequence != 0 || state.seen[frame.RequestID] || frame.RequestID == state.lastHealthID || !state.canAdmit(frame.Channel) || len(state.pendingRemote) >= MaximumOutstandingRequestsPerChannel {
 		return errors.New("invalid remote tool request")
 	}
 	state.seen[frame.RequestID] = true

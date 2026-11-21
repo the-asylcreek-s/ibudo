@@ -80,6 +80,9 @@ func strictObject(data []byte, value any, fields ...string) error {
 
 func readLine(reader *bufio.Reader) ([]byte, error) {
 	line, err := reader.ReadSlice('\n')
+	if errors.Is(err, io.EOF) && len(line) == 0 {
+		return nil, io.EOF
+	}
 	if err != nil || len(line) > protocol.MaximumFrameBytes {
 		return nil, ErrProtocol
 	}

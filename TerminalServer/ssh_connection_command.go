@@ -86,10 +86,14 @@ func sshOwnerCommand(profile sshProfile, locator string) (*exec.Cmd, string, err
 // The owner and PTY slave share the controlling terminal so ordinary OpenSSH
 // host-key/password interaction stays available. Only the server owns this
 // script; loss of a viewer cannot run its cleanup trap.
+func sshMasterCheckArguments(socket string) []string {
+	return []string{"-F", "/dev/null", "-S", socket, "-O", "check", "ibudo-owned-connection"}
+}
+
 func sshOwnerScript(executable string, base []string, directory string, remoteSession ...string) *exec.Cmd {
 	socket := filepath.Join(directory, "s")
 	owner := sshShellCommand(executable, append([]string{"-M", "-N", "-S", socket, "-o", "ControlPersist=no"}, base...))
-	check := sshShellCommand(executable, []string{"-F", "/dev/null", "-S", socket, "-O", "check", "ibudo-owned-connection"})
+	check := sshShellCommand(executable, sshMasterCheckArguments(socket))
 	sessionArgs := sshSlaveArguments(base, socket, true)
 	if len(remoteSession) > 0 && remoteSession[0] != "" {
 		sessionArgs = append(sessionArgs, remoteSession[0])

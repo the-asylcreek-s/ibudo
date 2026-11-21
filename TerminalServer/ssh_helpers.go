@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math/rand/v2"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -60,6 +62,10 @@ func (s *server) publishSSHHelper(c *sshConnection, h *sshHelperSession, snapsho
 	if c.helper != h || c.snapshot.State != sshConnected {
 		return
 	}
+	s.publishSSHHelperLocked(c, snapshot)
+}
+
+func (s *server) publishSSHHelperLocked(c *sshConnection, snapshot sshHelperSnapshot) {
 	s.recordSSHHelperOwnerEvent(c, snapshot)
 	c.snapshot.Helper = &snapshot
 	// CWD and helper sessions are process-local observations, never restored as
@@ -76,90 +82,178 @@ func (s *server) failSSHHelper(c *sshConnection, h *sshHelperSession, snapshot s
 	s.publishSSHHelper(c, h, snapshot)
 }
 
+var sshHelperRetryDelays = [...]time.Duration{time.Second, 2 * time.Second, 4 * time.Second}
+
 func (s *server) startSSHHelpers(ctx context.Context, c *sshConnection, directory string) {
-	generation, err := sshNewUUID()
-	if err != nil {
-		return
-	}
-	sessionID, err := sshNewUUID()
-	if err != nil {
-		return
-	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	h := &sshHelperSession{context: ctx, cancel: cancel}
-	s.mu.Lock()
-	if c.snapshot.State != sshConnected || c.cwdChannel == nil {
-		s.mu.Unlock()
-		return
-	}
-	c.helper = h
-	channelConfiguration := c.cwdChannel.Configuration()
 	root := s.helperRoot
-	s.mu.Unlock()
 	if root == "" {
 		if gui := containingOwnerGUI(); gui != "" {
 			root = filepath.Join(gui, "Contents", "Resources", "remote-helpers")
 		}
 	}
-	snapshot := sshHelperSnapshot{Generation: generation, SessionID: sessionID, State: "bootstrapping"}
-	s.publishSSHHelper(c, h, snapshot)
-	fail := func() {
-		s.failSSHHelper(c, h, snapshot)
-	}
-	if root == "" {
-		fail()
-		return
-	}
-	catalog, err := sshclient.LoadCatalog(root)
-	if err != nil {
-		fail()
-		return
-	}
 	run := func(ctx context.Context, command string, input []byte) ([]byte, error) {
 		return runSSHHelper(ctx, c.profile, directory, command, input)
 	}
+	launch := func(ctx context.Context, command string) (*sshHelperProcess, error) {
+		return startSSHHelper(ctx, c.profile, directory, command)
+	}
+	masterAlive := func(ctx context.Context) bool {
+		ctx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		return exec.CommandContext(ctx, "/usr/bin/ssh", sshMasterCheckArguments(filepath.Join(directory, "s"))...).Run() == nil
+	}
+	s.superviseSSHHelpers(ctx, c, root, run, launch, masterAlive)
+}
+
+func (s *server) superviseSSHHelpers(ctx context.Context, c *sshConnection, root string, run sshclient.RunCommand, launch func(context.Context, string) (*sshHelperProcess, error), masterAlive func(context.Context) bool) {
+	resource := c.snapshot.Resource
+	var installation *sshclient.Installation
+	onReady := sync.OnceFunc(func() {
+		i := installation
+		go func() {
+			cleanupCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			i.Cleanup(cleanupCtx, run)
+		}()
+	})
+	var retryStarted time.Time
+	for attempt := 0; ; attempt++ {
+		generation, err := sshNewUUID()
+		if err != nil {
+			return
+		}
+		sessionID, err := sshNewUUID()
+		if err != nil {
+			return
+		}
+		snapshot := sshHelperSnapshot{Generation: generation, SessionID: sessionID, State: "bootstrapping"}
+		s.mu.Lock()
+		if ctx.Err() != nil || c.snapshot.State != sshConnected || c.cwdChannel == nil ||
+			s.sshConnections[resource.ConnectionID] != c || c.snapshot.Resource.Generation != resource.Generation {
+			s.mu.Unlock()
+			return
+		}
+		sessionCtx, cancel := context.WithCancel(ctx)
+		h := &sshHelperSession{context: sessionCtx, cancel: cancel}
+		c.helper = h
+		channelConfiguration := c.cwdChannel.Configuration()
+		s.publishSSHHelperLocked(c, snapshot)
+		s.mu.Unlock()
+
+		if attempt > 0 {
+			s.traceSSHHelperFailure(resource.Generation, newSSHHelperFailure("reconnect", "retry_started", retryStarted))
+		}
+		var failure sshHelperFailure
+		if installation == nil {
+			installation, failure = bootstrapSSHHelper(sessionCtx, root, run)
+		}
+		if installation != nil {
+			failure = s.runSSHHelperSession(c, h, snapshot, channelConfiguration, installation, launch, onReady)
+		}
+		h.close()
+		if ctx.Err() != nil || failure.code == "" {
+			return
+		}
+		s.traceSSHHelperFailure(resource.Generation, failure)
+		if attempt == len(sshHelperRetryDelays) || failure.permanent() {
+			s.failSSHHelper(c, h, snapshot)
+			return
+		}
+
+		// Withdraw capabilities during backoff while retaining the last Git
+		// session's receipts. The next attempt gets distinct helper identities.
+		s.publishSSHHelper(c, h, snapshot)
+		retryStarted = time.Now()
+		delay := sshHelperRetryDelays[attempt]
+		timer := time.NewTimer(delay + rand.N(delay/5+1))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		if !masterAlive(ctx) {
+			s.failSSHHelper(c, h, snapshot)
+			return
+		}
+	}
+}
+
+func bootstrapSSHHelper(ctx context.Context, root string, run sshclient.RunCommand) (*sshclient.Installation, sshHelperFailure) {
+	started := time.Now()
+	if root == "" {
+		return nil, newSSHHelperFailure("probe", "missing_catalog", started)
+	}
+	catalog, err := sshclient.LoadCatalog(root)
+	if err != nil {
+		return nil, newSSHHelperFailure("probe", "incompatible_artifact", started)
+	}
+	started = time.Now()
 	installation, err := sshclient.Install(ctx, catalog, run)
 	if err != nil {
-		fail()
-		return
+		var bootstrap *sshclient.BootstrapError
+		if errors.As(err, &bootstrap) {
+			return nil, sshHelperFailure{bootstrap.Stage, bootstrap.Code, bootstrap.Duration}
+		}
+		return nil, newSSHHelperFailure("probe", "command_failed", started)
 	}
 	// Optional editor integrations never prevent the terminal or files helper from starting.
 	_ = installation.InstallTools(ctx, filepath.Join(filepath.Dir(root), "tool-integrations"), run)
-	start := func(transport sshclient.Transport) (*sshclient.Client, error) {
-		process, err := startSSHHelper(ctx, c.profile, directory, installation.TransportCommand(transport))
+	return installation, sshHelperFailure{}
+}
+
+func (s *server) runSSHHelperSession(c *sshConnection, h *sshHelperSession, snapshot sshHelperSnapshot, channelConfiguration string, installation *sshclient.Installation, launch func(context.Context, string) (*sshHelperProcess, error), onReady func()) sshHelperFailure {
+	ctx := h.context
+	sessionID := snapshot.SessionID
+	resource := c.snapshot.Resource
+	start := func(transport sshclient.Transport) (*sshclient.Client, sshHelperFailure) {
+		started := time.Now()
+		process, err := launch(ctx, installation.TransportCommand(transport))
 		if err != nil {
-			return nil, err
+			return nil, newSSHHelperFailure("handshake", "start_failed", started)
 		}
 		client, err := sshclient.Connect(ctx, process, transport, installation.Artifact)
 		if err != nil {
-			return nil, err
+			code := "transport_closed"
+			switch {
+			case errors.Is(err, context.DeadlineExceeded):
+				code = "timeout"
+			case errors.Is(err, sshclient.ErrProtocol):
+				code = "protocol_mismatch"
+			case !process.stderr.empty():
+				code = "stderr_received"
+			}
+			return nil, newSSHHelperFailure("handshake", code, started)
 		}
 		if !process.stderr.empty() {
 			client.Close()
-			return nil, errors.New("helper stderr before handshake")
+			return nil, newSSHHelperFailure("handshake", "stderr_received", started)
 		}
-		return client, nil
+		return client, sshHelperFailure{}
 	}
-	primary, err := start(sshclient.Primary)
-	if err != nil {
-		fail()
-		return
+	primary, failure := start(sshclient.Primary)
+	if failure.code != "" {
+		return failure
 	}
-	filesystem, err := start(sshclient.Filesystem)
-	if err != nil {
+	filesystem, failure := start(sshclient.Filesystem)
+	if failure.code != "" {
 		primary.Close()
-		fail()
-		return
+		return failure
 	}
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
 		primary.Close()
 		filesystem.Close()
-		return
+		return sshHelperFailure{}
 	}
-	files := newSSHFilesystem(filesystem, func() (*sshclient.Client, error) { return start(sshclient.Filesystem) })
+	files := newSSHFilesystem(filesystem, func() (*sshclient.Client, error) {
+		client, failure := start(sshclient.Filesystem)
+		if failure.code != "" {
+			return nil, failure
+		}
+		return client, nil
+	})
 	h.primary, h.filesystem, h.installation = primary, files, installation
 	h.mu.Unlock()
 	configuration, _ := json.Marshal(map[string]string{"method": "control.configure_remote_cwd", "channel": channelConfiguration})
@@ -167,7 +261,7 @@ func (s *server) startSSHHelpers(ctx context.Context, c *sshConnection, director
 	response, configurationError := primary.Request(configureCtx, sshclient.ControlChannel, configuration)
 	cancel()
 	clear(configuration)
-	address := sshclient.ToolSessionAddress{RemoteCapabilitySessionID: sessionID, PaneContentID: c.snapshot.Resource.TerminalID, ConnectionGeneration: c.snapshot.Resource.Generation}
+	address := sshclient.ToolSessionAddress{RemoteCapabilitySessionID: sessionID, PaneContentID: resource.TerminalID, ConnectionGeneration: resource.Generation}
 	tools := newSSHToolBridge(primary, address)
 	toolConfiguration, _ := json.Marshal(map[string]any{"method": "control.configure_remote_tools", "address": address, "channel": channelConfiguration})
 	toolCtx, toolCancel := context.WithTimeout(ctx, 5*time.Second)
@@ -195,32 +289,49 @@ func (s *server) startSSHHelpers(ctx context.Context, c *sshConnection, director
 	if configurationError != nil || response.MessageKind != "response" || json.Unmarshal(response.Payload, &configured) != nil || configured.Status != "configured" || configured.ConfigurationGeneration == 0 {
 		snapshot.Diagnostic = "cwd_unavailable"
 	}
-	remoteGit := &sshRemoteGit{start: func() (*sshclient.Client, error) { return start(sshclient.Git) }, bindings: map[string]sshGitBinding{}, contexts: map[string]sshGitContext{}}
+	remoteGit := &sshRemoteGit{start: func() (*sshclient.Client, error) {
+		client, failure := start(sshclient.Git)
+		if failure.code != "" {
+			if ctx.Err() == nil {
+				s.traceSSHHelperFailure(resource.Generation, failure)
+			}
+			return nil, failure
+		}
+		return client, nil
+	}, bindings: map[string]sshGitBinding{}, contexts: map[string]sshGitContext{}}
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
 		remoteGit.Close()
-		return
+		return sshHelperFailure{}
 	}
 	h.git = remoteGit
 	h.mu.Unlock()
 	s.mu.Lock()
+	if c.helper != h || c.snapshot.State != sshConnected || ctx.Err() != nil {
+		s.mu.Unlock()
+		return sshHelperFailure{}
+	}
+	if c.git != nil {
+		if c.retiredGit == nil {
+			c.retiredGit = make(map[string]*hostGit)
+		}
+		c.retiredGit[c.gitSessionID] = c.git
+	}
 	c.git = &hostGit{leaseIdle: gitLeaseIdle, retainActiveLeases: true, service: remoteGit, leases: map[string]*hostGitLease{}, jobs: map[string]*hostGitJob{}, inputs: map[string]*hostGitInput{}}
 	if s.host != nil {
 		c.git.recordOwnerEvent = s.host.recordOwnerEvent
 	}
 	c.git.activityContext = sshActivityContext(c)
-	c.git.activityScope = c.snapshot.Resource.ConnectionID + "/" + c.snapshot.Resource.Generation + "/" + sessionID
+	c.git.activityScope = resource.ConnectionID + "/" + resource.Generation + "/" + sessionID
 	c.gitSessionID = sessionID
-	s.mu.Unlock()
 	snapshot.State = "ready"
 	snapshot.Capabilities = append(primary.Capabilities(), filesystem.Capabilities()...)
-	s.publishSSHHelper(c, h, snapshot)
-	go func() {
-		cleanupCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		installation.Cleanup(cleanupCtx, run)
-	}()
+	s.publishSSHHelperLocked(c, snapshot)
+	s.mu.Unlock()
+	onReady()
+	started := time.Now()
+	healthFailed := monitorSSHHelperHealth(ctx, primary)
 	state := sshclient.CWDState{Generation: configured.ConfigurationGeneration}
 	events := make(chan sshclient.Frame)
 	go func() {
@@ -242,18 +353,20 @@ func (s *server) startSSHHelpers(ctx context.Context, c *sshConnection, director
 	for {
 		select {
 		case <-ctx.Done():
-			h.close()
-			return
+			return sshHelperFailure{}
+		case <-healthFailed:
+			return newSSHHelperFailure("health", "miss_limit", started)
 		case <-primary.Done():
-			fail()
-			return
+			return newSSHHelperFailure("transport_exit", "transport_closed", started)
 		case <-files.Done():
-			fail()
-			return
+			var failure sshHelperFailure
+			if errors.As(files.Err(), &failure) {
+				return failure
+			}
+			return newSSHHelperFailure("transport_exit", "transport_closed", started)
 		case frame, ok := <-events:
 			if !ok {
-				fail()
-				return
+				return newSSHHelperFailure("transport_exit", "transport_closed", started)
 			}
 			if frame.MessageKind != "event" || !strings.HasPrefix(frame.RequestID, "cwd-") {
 				if err := tools.accept(frame); err != nil && frame.MessageKind == "request" {

@@ -1,7 +1,14 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"ibudo-remote/sshclient"
 )
@@ -25,5 +32,122 @@ func TestRequiredSSHHelperLossClearsCapabilitiesWithoutDisconnecting(t *testing.
 	}
 	if !h.closed || got.Generation != ready.Generation || got.SessionID != ready.SessionID {
 		t.Fatal("failed helper lifetime or identity changed unexpectedly")
+	}
+}
+
+type testSSHHealthClient struct {
+	mu      sync.Mutex
+	inbound time.Time
+	done    chan struct{}
+	respond bool
+	probes  chan struct{}
+}
+
+func (c *testSSHHealthClient) LastInbound() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.inbound
+}
+
+func (c *testSSHHealthClient) Done() <-chan struct{} { return c.done }
+
+func (c *testSSHHealthClient) Health(ctx context.Context) error {
+	if c.respond {
+		c.mu.Lock()
+		c.inbound = time.Now()
+		c.mu.Unlock()
+	}
+	c.probes <- struct{}{}
+	if c.respond {
+		return nil
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestSSHHelperHealth(t *testing.T) {
+	for _, respond := range []bool{false, true} {
+		t.Run(fmt.Sprintf("respond=%t", respond), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			client := &testSSHHealthClient{inbound: time.Now(), done: make(chan struct{}), respond: respond, probes: make(chan struct{}, 16)}
+			failed := monitorSSHHelperHealthWithTiming(ctx, client, time.Millisecond, 5*time.Millisecond, 3)
+			bound := time.After(time.Second)
+			wantProbes := 1
+			if respond {
+				wantProbes = 8
+			}
+			for range wantProbes {
+				select {
+				case <-client.probes:
+				case <-bound:
+					t.Fatal("probe did not arrive")
+				}
+			}
+			if respond {
+				select {
+				case <-failed:
+					t.Fatal("responsive helper failed its health check")
+				default:
+				}
+				return
+			}
+			select {
+			case <-failed:
+			case <-bound:
+				t.Fatal("stalled helper did not fail its health check")
+			}
+		})
+	}
+}
+
+func TestSSHHelperHealthDetectionBound(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	client := &testSSHHealthClient{inbound: time.Now(), done: make(chan struct{}), probes: make(chan struct{}, 16)}
+	started := time.Now()
+	// Expected near idle + 3*deadline = 260ms; re-waiting idle after each miss takes 660ms.
+	failed := monitorSSHHelperHealthWithTiming(ctx, client, 200*time.Millisecond, 20*time.Millisecond, 3)
+	select {
+	case <-failed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stalled helper did not fail its health check")
+	}
+	if elapsed := time.Since(started); elapsed > 500*time.Millisecond {
+		t.Fatalf("stalled helper detected after %v", elapsed)
+	}
+}
+
+func TestSSHHelperFailureTraceAllowlist(t *testing.T) {
+	trace := newHostTrace(t.TempDir(), hostIdentity{})
+	s := &server{host: &hostServices{trace: trace}}
+	generation, err := sshNewUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stage := range []string{"probe", "upload", "self_check", "handshake", "health", "transport_exit", "reconnect"} {
+		s.traceSSHHelperFailure(generation, sshHelperFailure{stage, "command_failed", time.Millisecond})
+	}
+	private := "remote stderr from private.example:/private/path"
+	s.traceSSHHelperFailure(generation, sshHelperFailure{"handshake", private, 0})
+	s.traceSSHHelperFailure(generation, sshHelperFailure{private, "command_failed", 0})
+	data, err := os.ReadFile(trace.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	stages := []string{"probe", "upload", "self_check", "handshake", "health", "transport_exit", "reconnect"}
+	if len(lines) != len(stages) || strings.Contains(string(data), private) {
+		t.Fatalf("unexpected trace: %s", data)
+	}
+	for i, line := range lines {
+		var record hostTraceRecord
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatal(err)
+		}
+		if record.Name != "ssh.helper.failed" || record.Code != "command_failed" || record.DurationMS != 1 ||
+			record.Metadata["stage"] != stages[i] || record.Metadata["connection_generation"] != generation {
+			t.Fatalf("unexpected trace record: %s", line)
+		}
 	}
 }

@@ -90,7 +90,7 @@ func TestClientStrictFramesRejectMissingDuplicateNullAndWrongTransport(t *testin
 }
 
 func TestClientCancellationAllowsOnlyOneQueuedTerminalResponse(t *testing.T) {
-	c := &Client{transport: Primary, pending: map[string]*Request{}, ignored: map[string]Channel{"r": ControlChannel}, seen: map[string]bool{"r": true}, events: newFrameQueue()}
+	c := &Client{transport: Primary, pending: map[string]*Request{}, ignored: map[string]ignoredRequest{"r": {channel: ControlChannel, keepHistory: true}}, seen: map[string]bool{"r": true}, events: newFrameQueue()}
 	frame := Frame{ProtocolVersion: 1, Channel: ControlChannel, RequestID: "r", Sequence: 1, MessageKind: protocol.ResponseKind, Payload: []byte{}}
 	if err := c.acceptLocked(frame); err != nil {
 		t.Fatal(err)
@@ -126,7 +126,7 @@ func TestCWDGenerationAndReporterHistory(t *testing.T) {
 }
 
 func TestClientChannelQueueCountsWireBytesAcrossRequests(t *testing.T) {
-	c := &Client{pending: map[string]*Request{}, ignored: map[string]Channel{}}
+	c := &Client{pending: map[string]*Request{}, ignored: map[string]ignoredRequest{}}
 	for i := 0; i < 4; i++ {
 		q := newFrameQueue()
 		if err := c.enqueueLocked(q, Frame{Channel: FilesystemChannel}, 1024*1024); err != nil {

@@ -11,7 +11,7 @@ chmod 700 "$candidate" || exit 1
 actual=$("$candidate" self-check --format json; status=$?; printf '__ibudo_status_%s' "$status")
 expected="$4
 __ibudo_status_0"
-[ "$actual" = "$expected" ] || exit 1
+[ "$actual" = "$expected" ] || exit 78
 chmod 755 "$candidate" || exit 1
 if [ -L "$installed" ] || { [ -e "$installed" ] && [ ! -f "$installed" ]; }; then
   rm -f "$installed" || exit 1
