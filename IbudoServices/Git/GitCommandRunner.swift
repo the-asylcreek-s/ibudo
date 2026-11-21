@@ -172,6 +172,7 @@ public struct GitProcessInvocation: Sendable, Equatable {
   public let standardInput: GitProcessStandardInput
   public let timeout: TimeInterval
   public let terminationGraceInterval: TimeInterval
+  public let allowsChildProcesses: Bool
   public let stdoutLimit: Int
   public let stderrLimit: Int
 
@@ -184,6 +185,7 @@ public struct GitProcessInvocation: Sendable, Equatable {
     standardInput: GitProcessStandardInput = .inherit,
     timeout: TimeInterval,
     terminationGraceInterval: TimeInterval = 0.5,
+    allowsChildProcesses: Bool = true,
     stdoutLimit: Int,
     stderrLimit: Int
   ) {
@@ -195,6 +197,7 @@ public struct GitProcessInvocation: Sendable, Equatable {
     self.standardInput = standardInput
     self.timeout = timeout
     self.terminationGraceInterval = terminationGraceInterval
+    self.allowsChildProcesses = allowsChildProcesses
     self.stdoutLimit = stdoutLimit
     self.stderrLimit = stderrLimit
   }
@@ -269,15 +272,43 @@ public final class GitProcessCommandRunner: GitCommandRunning, @unchecked Sendab
       return GitCommandResult(
         stdout: Data(), stderr: Data(), exitCode: 126, commandSummary: "git", didStart: false)
     }
-    let arguments = Self.machineReadableArguments(for: request)
-    let environment = Self.machineReadableEnvironment(
+    let command = request.arguments.first
+    let readsStash = request.arguments.starts(with: ["stash", "list"])
+    let readsHash = command == "hash-object" && !request.arguments.contains("-w")
+    let readOnly = readsStash || readsHash || command.map { Self.readCommands.contains($0) } == true
+    var arguments = Self.machineReadableArguments(repoRoot: request.repoRoot)
+    var environment = Self.machineReadableEnvironment(
       overrides: request.environmentOverrides, snapshot: request.environmentSnapshot)
+    var commandArguments = request.arguments
+    if readOnly {
+      environment["GIT_NO_LAZY_FETCH"] = "1"
+      arguments += [
+        "--no-pager", "-c", "log.showSignature=false", "-c", "core.hooksPath=/dev/null",
+        "-c", "status.submoduleSummary=false", "-c", "diff.submodule=short",
+      ]
+      if readsStash {
+        // Match only refs/stash, including an empty result when the ref is absent.
+        // Git's stash list forks a separate git log process.
+        commandArguments = ["log", "-g", "--first-parent"] + request.arguments.dropFirst(2)
+          + ["--glob=refs/stas[h]", "--"]
+      }
+      if command == "status" || command == "diff" {
+        environment = await environmentWithoutFilters(
+          arguments: arguments, environment: environment, timeout: request.timeout)
+        // Git uses a child status process to inspect a submodule's working tree.
+        commandArguments.insert("--ignore-submodules=dirty", at: 1)
+      }
+      if command == "diff" || command == "show" || command == "log" || readsStash {
+        commandArguments.insert(contentsOf: ["--no-ext-diff", "--no-textconv"], at: 1)
+      }
+    }
     let invocation = GitProcessInvocation(
       executableURL: gitExecutableURL,
-      arguments: arguments,
+      arguments: arguments + commandArguments,
       environment: environment,
       standardInput: request.standardInput,
       timeout: request.timeout,
+      allowsChildProcesses: !readOnly,
       stdoutLimit: request.stdoutLimit,
       stderrLimit: request.stderrLimit
     )
@@ -304,11 +335,56 @@ public final class GitProcessCommandRunner: GitCommandRunning, @unchecked Sendab
     )
   }
 
-  private static func machineReadableArguments(for request: GitCommandRequest) -> [String] {
+  private static let readCommands: Set<String> = [
+    "cat-file", "check-ref-format", "diff", "for-each-ref", "log", "ls-files",
+    "ls-tree", "merge-base", "remote", "rev-list", "rev-parse", "show", "show-ref",
+    "status", "symbolic-ref",
+  ]
+
+  private func environmentWithoutFilters(
+    arguments: [String], environment: [String: String], timeout: TimeInterval
+  ) async -> [String: String] {
+    let result = await processExecutor.run(GitProcessInvocation(
+      executableURL: gitExecutableURL,
+      arguments: arguments + [
+        "config", "--null", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|smudge|process|required)$",
+      ],
+      environment: environment, standardInput: .closed, timeout: timeout,
+      allowsChildProcesses: false, stdoutLimit: 65_536, stderrLimit: 4_096))
+    guard result.exitCode == 0, !result.stdoutTruncated, !result.timedOut, !result.cancelled
+    else { return environment }
+    let drivers = Set(result.stdout.split(separator: 0).compactMap { key -> String? in
+      guard let name = String(data: key, encoding: .utf8), name.hasPrefix("filter."),
+            let separator = name.lastIndex(of: ".")
+      else { return nil }
+      return String(name[..<separator])
+    })
+    let overrides = [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")]
+    let configuredCount = environment["GIT_CONFIG_COUNT"] ?? ""
+    guard !drivers.isEmpty,
+          let count = Int(configuredCount.isEmpty ? "0" : configuredCount),
+          count >= 0, count <= Int.max - drivers.count * overrides.count
+    else { return environment }
+
+    // Key/value pairs also accept driver names containing "=".
+    var environment = environment
+    var index = count
+    for driver in drivers.sorted() {
+      for (setting, value) in overrides {
+        environment["GIT_CONFIG_KEY_\(index)"] = "\(driver).\(setting)"
+        environment["GIT_CONFIG_VALUE_\(index)"] = value
+        index += 1
+      }
+    }
+    environment["GIT_CONFIG_COUNT"] = String(index)
+    return environment
+  }
+
+  private static func machineReadableArguments(repoRoot: String) -> [String] {
     [
-      "-C", request.repoRoot, "-c", "color.ui=false", "-c", "core.pager=cat", "-c",
+      "-C", repoRoot, "-c", "color.ui=false", "-c", "core.pager=cat", "-c",
       "diff.external=", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit",
-    ] + request.arguments
+    ]
   }
 
   private static func machineReadableEnvironment(
@@ -380,6 +456,23 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
     }
   }
 
+  private static let toolchainGitURL: URL? = {
+    // /usr/bin/git may fork xcodebuild to locate Git. Resolve the active toolchain first.
+    let selection = runProcess(
+      GitProcessInvocation(
+        executableURL: URL(fileURLWithPath: "/usr/bin/xcode-select"),
+        executableDisplayName: "xcode-select", arguments: ["-p"],
+        environment: ProcessInfo.processInfo.environment, currentDirectoryURL: URL(fileURLWithPath: "/"),
+        standardInput: .closed, timeout: 3, stdoutLimit: 4_096, stderrLimit: 1_024),
+      processBox: GitProcessBox(), onStart: {})
+    guard selection.exitCode == 0, !selection.stdoutTruncated,
+      let directory = String(data: selection.stdout, encoding: .utf8)?
+        .trimmingCharacters(in: .newlines), directory.hasPrefix("/")
+    else { return nil }
+    let git = URL(fileURLWithPath: directory).appendingPathComponent("usr/bin/git")
+    return FileManager.default.isExecutableFile(atPath: git.path) ? git : nil
+  }()
+
   private static func runProcess(
     _ invocation: GitProcessInvocation,
     processBox: GitProcessBox,
@@ -396,8 +489,19 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
     }
 
     let process = Process()
-    process.executableURL = invocation.executableURL
-    process.arguments = invocation.arguments
+    if invocation.allowsChildProcesses {
+      process.executableURL = invocation.executableURL
+      process.arguments = invocation.arguments
+    } else {
+      // Enforce this at execution time even if repository config changed after inspection.
+      // Git's run-command implementation uses fork for external commands.
+      let executable = invocation.executableURL.path == "/usr/bin/git"
+        ? (Self.toolchainGitURL ?? invocation.executableURL) : invocation.executableURL
+      process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+      process.arguments = [
+        "-p", "(version 1) (allow default) (deny process-fork)", executable.path,
+      ] + invocation.arguments
+    }
     process.environment = invocation.environment
     process.currentDirectoryURL = invocation.currentDirectoryURL
     let inputPipe: Pipe?

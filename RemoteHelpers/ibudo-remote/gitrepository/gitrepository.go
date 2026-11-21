@@ -6,6 +6,7 @@ import (
 	"ibudo-remote/internal/remotegit"
 	"ibudo-remote/internal/remotegithub"
 	"os"
+	"runtime"
 	"strings"
 )
 
@@ -25,6 +26,7 @@ type Service struct {
 
 func New() *Service {
 	git := remotegit.New()
+	git.RestrictReadCommands = runtime.GOOS == "darwin"
 	return &Service{git: git, github: remotegithub.NewWithBaseline(git, remotegithub.LaunchdBaseline)}
 }
 func (s *Service) Close()                                  { s.github.Close() }

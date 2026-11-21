@@ -18,16 +18,28 @@ func (service *Service) run(parent context.Context, root string, request Request
 	if ctx.Err() != nil {
 		return Result{ExitCode: 1, Cancelled: true}
 	}
-	arguments := append([]string{"-C", root, "-c", "color.ui=false", "-c", "core.pager=cat", "-c", "diff.external=", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"}, request.Arguments...)
+	base := []string{"-C", root, "-c", "color.ui=false", "-c", "core.pager=cat", "-c", "diff.external=", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"}
 	executable := service.Executable
-	if request.Snapshot != nil && executable == "git" {
-		executable = snapshotExecutable("git", request.Snapshot, root)
+	env := environment(request.Environment)
+	if request.Snapshot != nil {
+		env = snapshotEnvironment(request.Snapshot, request.Environment)
+		if executable == "git" {
+			executable = snapshotExecutable("git", request.Snapshot, root)
+		}
+	}
+	arguments := append(base, request.Arguments...)
+	if service.RestrictReadCommands && readsWithoutTransport(request.Arguments) {
+		if service.Executable == "git" {
+			executable = toolchainGit()
+		}
+		arguments, env = restrictedRead(ctx, executable, base, request.Arguments, env)
+		if ctx.Err() != nil {
+			return Result{ExitCode: 1, TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded), Cancelled: parent.Err() != nil}
+		}
+		executable = "/usr/bin/sandbox-exec"
 	}
 	command := exec.Command(executable, arguments...)
-	command.Env = environment(request.Environment)
-	if request.Snapshot != nil {
-		command.Env = snapshotEnvironment(request.Snapshot, request.Environment)
-	}
+	command.Env = env
 	command.Stdin = input
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	command.WaitDelay = time.Second

@@ -151,12 +151,9 @@ struct GitRepositoryResolverSwiftPMTests {
     )
 
     let invocations = await executor.invocations
-    #expect(invocations.count == 1)
-    #expect(
-      invocations.first?.arguments == [
-        "-C", "/repo", "-c", "color.ui=false", "-c", "core.pager=cat", "-c",
-        "diff.external=", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit", "status",
-      ])
+    #expect(invocations.count == 2)
+    #expect(invocations.allSatisfy { !$0.allowsChildProcesses })
+    #expect(invocations.last?.arguments.suffix(2) == ["status", "--ignore-submodules=dirty"])
     #expect(invocations.first?.environment["GIT_TERMINAL_PROMPT"] == "0")
     #expect(invocations.first?.environment["GIT_OPTIONAL_LOCKS"] == "0")
     #expect(invocations.first?.environment["GIT_PAGER"] == "cat")

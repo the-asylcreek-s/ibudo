@@ -36,15 +36,12 @@ struct GitCommandRunnerSwiftPMTests {
         repoRoot: "/repo", arguments: ["status"], timeout: 2,
         requestID: GitRequestID("unchanged")))
 
-    let invocation = await executor.invocations.first
+    let invocation = await executor.invocations.last
     #expect(invocation?.executableDisplayName == "git")
     #expect(invocation?.currentDirectoryURL == nil)
     #expect(invocation?.standardInput == .inherit)
-    #expect(
-      invocation?.arguments == [
-        "-C", "/repo", "-c", "color.ui=false", "-c", "core.pager=cat", "-c",
-        "diff.external=", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit", "status",
-      ])
+    #expect(invocation?.allowsChildProcesses == false)
+    #expect(invocation?.arguments.suffix(2) == ["status", "--ignore-submodules=dirty"])
   }
 
   @Test
@@ -66,10 +63,38 @@ struct GitCommandRunnerSwiftPMTests {
 
     let invocation = await executor.invocations.first
     #expect(invocation?.standardInput == .closed)
+    #expect(invocation?.allowsChildProcesses == true)
     #expect(invocation?.environment["GIT_TERMINAL_PROMPT"] == "0")
     #expect(invocation?.environment["GIT_ASKPASS"] == "/usr/local/bin/askpass")
     #expect(invocation?.environment["GIT_CONFIG_KEY_0"] == "credential.helper")
     #expect(invocation?.environment["GIT_CONFIG_VALUE_0"] == "keychain")
+  }
+
+  @Test
+  func sidebarRefreshAndPatchRunWithoutRepositoryCommands() async throws {
+    let repo = try RefreshTemporaryGitRepository()
+    defer { try? repo.remove() }
+    try repo.write(".gitattributes", "tracked.txt filter=fixture=read diff=fixture\n")
+    try repo.git(["config", "filter.fixture=read.clean", "/usr/bin/tee .clean-marker"])
+    try repo.git(["config", "filter.fixture=read.required", "true"])
+    try repo.git(["config", "diff.fixture.textconv", "/usr/bin/touch .textconv-marker"])
+    try repo.write("tracked.txt", "updated content\n")
+
+    let outcome = await GitRepositoryRefreshService(repositoryStore: GitRepositoryStore())
+      .refresh(repoRoot: repo.root.path)
+    let snapshot = try #require(outcome.snapshot)
+    let request = GitChangesDiffRequest(
+      repoRoot: repo.root.path, paneContentID: "sidebar",
+      requestID: GitRequestID("filtered-sidebar"), documentID: "sidebar", generation: 1,
+      sourceMode: .workingTree, workingTree: snapshot.workingTree,
+      statusIdentity: GitChangesStatusIdentity("status"))
+    let path = try #require(RepositoryRelativePath(rawValue: "tracked.txt"))
+    let patch = try await GitChangesDiffService().acquireSidebarFile(request, path: path)
+
+    #expect(patch.stats.additions == 1)
+    #expect(patch.stats.deletions == 1)
+    #expect(!FileManager.default.fileExists(atPath: repo.root.appendingPathComponent(".clean-marker").path))
+    #expect(!FileManager.default.fileExists(atPath: repo.root.appendingPathComponent(".textconv-marker").path))
   }
 
   @Test

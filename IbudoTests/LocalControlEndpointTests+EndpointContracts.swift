@@ -39,6 +39,11 @@ extension LocalControlEndpointTests {
        "-c", "core.hooksPath=/dev/null", "commit", "--no-gpg-sign", "-m", "initial"], in: repo)
     try Data("staged".utf8).write(to: tracked)
     try runGit(["add", "tracked.txt"], in: repo)
+    try Data("tracked.txt filter=fixture\n".utf8)
+      .write(to: repo.appendingPathComponent(".git/info/attributes"))
+    try runGit(["config", "filter.fixture.clean", "/usr/bin/tee .clean-marker"], in: repo)
+    try runGit(["config", "filter.fixture.required", "true"], in: repo)
+    let marker = repo.appendingPathComponent(".clean-marker")
     try Data("unstaged".utf8).write(to: tracked)
     try Data("new".utf8).write(to: repo.appendingPathComponent("new.txt"))
 
@@ -63,6 +68,7 @@ extension LocalControlEndpointTests {
       address: ["workspace": "workspace:base", "workspace_tab": "tab:tab-one-b"],
       intent: ["kind": "git.status"])
     let status = try await fixture.responseAsync(from: endpoint, request: request)
+    XCTAssertEqual(status.data?["available"], .bool(true), "Git status response: \(String(describing: status.data))")
     XCTAssertTrue(status.ok)
     XCTAssertEqual(status.target?["workspace_tab"], "tab:tab-one-b")
     XCTAssertEqual(status.data?["repository_id"], .string(canonicalPath(repo)))
@@ -77,6 +83,8 @@ extension LocalControlEndpointTests {
       .object(["path": .string("new.txt"), "status": .string("untracked")])
     ]))
 
+    XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+    try runGit(["config", "--remove-section", "filter.fixture"], in: repo)
     try runGit(["-c", "core.hooksPath=/dev/null", "checkout", "--detach", "HEAD"], in: repo)
     let detached = try await fixture.responseAsync(from: endpoint, request: request)
     XCTAssertTrue(detached.ok)
