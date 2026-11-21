@@ -74,7 +74,15 @@ Events `snapshot`, `output`, `status`, and `exited` include `terminalID`, `backe
 event includes `exitCode` (negative signal number for signal exit, e.g. -9 for SIGKILL). An exited ID remains a
 tombstone, in memory and in the ledger, until it is terminated, so restoration
 cannot accidentally launch a replacement.
-Errors use `type: "error"` and `message`.
+Errors use `type: "error"` and `message`. If appearance or snapshot fails after
+lookup, attach returns `code: "attach_retry"`. The connection remains unattached,
+and the client can retry with the same terminal ID.
+
+A viewer that falls behind skips output and receives a fresh snapshot once its
+queue drains. While waiting, the server keeps only the latest deferred status
+and preserves the order of other deferred events. If the deferred queue would
+exceed 128 events, the server closes that viewer's connection so the client can
+reattach and receive a snapshot.
 
 ANSI snapshots retain up to 1 MiB of unfinished VT/UTF-8 input and append it
 after reconstructed state. If that limit is exceeded while a sequence is still

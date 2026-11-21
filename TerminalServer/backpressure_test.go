@@ -1,6 +1,8 @@
 package main
 
 import (
+	"io"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -51,5 +53,40 @@ func TestResyncWaitsForQueuedOutput(t *testing.T) {
 	events, err := v.resync()
 	if err != nil || events != nil || !v.stale {
 		t.Fatalf("resync ran with queued output: events=%v err=%v stale=%v", events, err, v.stale)
+	}
+}
+
+func TestSlowViewerBoundsDeferredEvents(t *testing.T) {
+	conn, peer := net.Pipe()
+	defer conn.Close()
+	defer peer.Close()
+	v := &viewer{conn: conn, out: make(chan event, 1), term: &terminal{}}
+	v.send(event{Type: "output"})
+	v.send(event{Type: "context", Message: "first"})
+	v.send(event{Type: "status"})
+	v.send(event{Type: "error", Message: "second"})
+	for i := uint64(1); i <= 1000; i++ {
+		v.send(event{Type: "status", Sequence: i})
+	}
+	if len(v.deferred) != 3 || v.deferred[0].Message != "first" ||
+		v.deferred[1].Message != "second" || v.deferred[2].Type != "status" ||
+		v.deferred[2].Sequence != 1000 {
+		t.Fatalf("expected ordered replies followed by the latest status, got %d events", len(v.deferred))
+	}
+	for len(v.deferred) < 128 {
+		v.send(event{Type: "context"})
+	}
+	v.send(event{Type: "status", Sequence: 1001})
+	if len(v.deferred) != 128 || v.deferred[127].Sequence != 1001 {
+		t.Fatal("replacing status at capacity should succeed")
+	}
+	v.send(event{Type: "terminated"})
+	peer.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := peer.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatalf("expected viewer connection to close, got %v", err)
+	}
+	v.send(event{Type: "context"})
+	if len(v.deferred) > 128 {
+		t.Fatalf("deferred events exceeded the limit: %d", len(v.deferred))
 	}
 }

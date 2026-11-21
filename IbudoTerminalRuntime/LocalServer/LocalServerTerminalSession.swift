@@ -366,6 +366,12 @@ final class LocalServerTerminalSession {
       return
     }
     if type == "error" {
+      if event["code"] as? String == "attach_retry" {
+        disconnect()
+        onConnectionStatus?("Reconnecting to local server…")
+        retryConnection()
+        return
+      }
       if managedResource != nil, !receivedSnapshot {
         disconnect()
         lost = true
