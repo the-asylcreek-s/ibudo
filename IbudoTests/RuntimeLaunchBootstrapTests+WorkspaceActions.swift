@@ -88,7 +88,10 @@ extension RuntimeLaunchBootstrapTests {
 
     let result: WorkspaceDeletionRuntimeResult = runtime.deleteWorkspace(workspaceID)
 
-    XCTAssertEqual(result, .requiresConfirmation(prompt))
+    guard case .requiresConfirmation(let confirmation) = result else {
+      return XCTFail("Expected terminal close confirmation")
+    }
+    XCTAssertEqual(confirmation.message, prompt.message)
     XCTAssertEqual(adapter.closeRequests.map { $0.paneContentID }, [paneID])
     XCTAssertTrue(adapter.destroyedPaneContentIDs.isEmpty)
     XCTAssertEqual(runtime.workspaceStore.workspaces.map { $0.id }, beforeIDs)
@@ -144,7 +147,10 @@ extension RuntimeLaunchBootstrapTests {
 
     let result: WorkspaceDeletionRuntimeResult = runtime.deleteWorkspace(workspaceID)
 
-    XCTAssertEqual(result, .requiresConfirmation(prompt))
+    guard case .requiresConfirmation(let confirmation) = result else {
+      return XCTFail("Expected terminal close confirmation")
+    }
+    XCTAssertEqual(confirmation.message, prompt.message)
     XCTAssertEqual(adapter.closeRequests.map(\.paneContentID), [paneID])
     XCTAssertTrue(adapter.destroyedPaneContentIDs.isEmpty)
     XCTAssertEqual(runtime.workspaceStore.workspaces.map(\.id), beforeIDs)
@@ -168,7 +174,9 @@ extension RuntimeLaunchBootstrapTests {
     let prompt = workspaceDeletionClosePrompt(id: "workspace-delete-\(paneID.rawValue)")
     adapter.closeResults[paneID] = .requiresConfirmation(prompt)
 
-    XCTAssertEqual(runtime.deleteWorkspace(workspaceID), .requiresConfirmation(prompt))
+    guard case .requiresConfirmation(let confirmation) = runtime.deleteWorkspace(workspaceID) else {
+      return XCTFail("Expected terminal close confirmation")
+    }
     XCTAssertEqual(adapter.closeRequests.map(\.paneContentID), [paneID])
 
     _ = runtime.selectedWorkspaceTabStore.createTab()
@@ -180,7 +188,7 @@ extension RuntimeLaunchBootstrapTests {
 
     let result = runtime.deleteWorkspace(
       workspaceID,
-      confirmation: .confirmed(prompt.id)
+      confirmation: .confirmed(confirmation.id)
     )
 
     XCTAssertEqual(result, .stalePlan(workspaceID))
@@ -530,14 +538,16 @@ extension RuntimeLaunchBootstrapTests {
       request,
       context: runtime.currentActionContext()
     )
+    guard case .requiresConfirmation(let confirmation) = firstResult else {
+      return XCTFail("Expected terminal close confirmation")
+    }
     adapter.closeResults[paneID] = .closed(paneID)
     let retryResult = runtime.actionDispatcher.dispatch(
       request,
       context: runtime.currentActionContext(),
-      confirmation: .confirmed(prompt.id)
+      confirmation: .confirmed(confirmation.id)
     )
 
-    XCTAssertEqual(firstResult, .requiresConfirmation(prompt))
     XCTAssertEqual(retryResult, .succeeded(ActionDispatchReceipt(actionID: "workspace.delete")))
     XCTAssertEqual(
       adapter.closeRequests.map(\.reason),
@@ -580,22 +590,26 @@ extension RuntimeLaunchBootstrapTests {
       request,
       context: runtime.currentActionContext()
     )
+    guard case .requiresConfirmation(let firstConfirmation) = firstResult else {
+      return XCTFail("Expected first terminal close confirmation")
+    }
     let secondResult = runtime.actionDispatcher.dispatch(
       request,
       context: runtime.currentActionContext(),
-      confirmation: .confirmed(firstPrompt.id)
+      confirmation: .confirmed(firstConfirmation.id)
     )
+    guard case .requiresConfirmation(let secondConfirmation) = secondResult else {
+      return XCTFail("Expected second terminal close confirmation")
+    }
     let destroyedBeforeFinalConfirmation = adapter.destroyedPaneContentIDs
     let workspaceIDsBeforeFinalConfirmation = runtime.workspaceStore.workspaces.map(\.id)
     let selectedWorkspaceBeforeFinalConfirmation = runtime.workspaceStore.selectedWorkspaceID
     let finalResult = runtime.actionDispatcher.dispatch(
       request,
       context: runtime.currentActionContext(),
-      confirmation: .confirmed(secondPrompt.id)
+      confirmation: .confirmed(secondConfirmation.id)
     )
 
-    XCTAssertEqual(firstResult, .requiresConfirmation(firstPrompt))
-    XCTAssertEqual(secondResult, .requiresConfirmation(secondPrompt))
     XCTAssertTrue(destroyedBeforeFinalConfirmation.isEmpty)
     XCTAssertEqual(workspaceIDsBeforeFinalConfirmation, ["base", "workspace-1"])
     XCTAssertEqual(selectedWorkspaceBeforeFinalConfirmation, "workspace-1")
@@ -651,13 +665,18 @@ extension RuntimeLaunchBootstrapTests {
       runtime.terminalRuntimeRegistry.sshProcessSnapshot(for: $0)?.state
     }
 
-    let firstResult = runtime.deleteWorkspace(workspaceID)
+    guard case .requiresConfirmation(let firstConfirmation) = runtime.deleteWorkspace(workspaceID)
+    else {
+      return XCTFail("Expected first terminal close confirmation")
+    }
     adapter.closeResults[firstPaneID] = .closed(firstPaneID)
     let secondResult = runtime.deleteWorkspace(
-      workspaceID, confirmation: .confirmed(firstPrompt.id))
+      workspaceID, confirmation: .confirmed(firstConfirmation.id))
 
-    XCTAssertEqual(firstResult, .requiresConfirmation(firstPrompt))
-    XCTAssertEqual(secondResult, .requiresConfirmation(secondPrompt))
+    guard case .requiresConfirmation(let secondConfirmation) = secondResult else {
+      return XCTFail("Expected second terminal close confirmation")
+    }
+    XCTAssertEqual(secondConfirmation.message, secondPrompt.message)
     XCTAssertEqual(
       adapter.closeRequests.map(\.paneContentID),
       [firstPaneID, secondPaneID, firstPaneID, secondPaneID]

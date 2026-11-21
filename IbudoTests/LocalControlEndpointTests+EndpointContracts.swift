@@ -314,85 +314,56 @@ extension LocalControlEndpointTests {
   }
 
   func testWorkspaceDeletePollsRuntimeConfirmationAndReceipt() async throws {
-    let adapter = WorkspaceDeletionTerminalAdapter()
-    let traces = RuntimeLaunchBootstrapTests.testTraceRecorder()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: RuntimeLaunchBootstrapTests.migratedDatabase(),
-      runtimeTraceRecorder: traces,
-      copyToPasteboard: { _ in },
-      terminalRuntimeAdapterFactory: { _, _, _ in adapter },
-      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil })
-    _ = runtime.createWorkspace(name: "Busy")
-    let workspace = try XCTUnwrap(runtime.workspaceStore.selectedWorkspace)
-    let tab = try XCTUnwrap(workspace.tabStore.selectedTab)
-    let pane = try XCTUnwrap(tab.paneContents.first)
-    runtime.terminalRuntimeBootstrap.prepare(pane, in: tab.id)
-    let prompt = ActionConfirmationPrompt(
-      id: "busy", title: "Busy terminal", message: "Close it?", destructive: true)
-    adapter.closeResults[pane.id] = .requiresConfirmation(prompt)
-    let identity = runtime.localControlRuntimeIdentity
-    let endpoint = LocalControlEndpoint(
-      identity: identity, workspaceStore: runtime.workspaceStore, bundleID: "test", pid: getpid(),
-      bridge: LocalControlDispatchBridge(
-        resolver: LocalControlTargetResolver(
-          workspaceStore: runtime.workspaceStore, identity: identity),
-        dispatcher: runtime.commandRoutingRuntime.dispatcher),
-      traceRecorder: LocalControlTraceRecorder(runtimeTraceRecorder: traces, identity: identity))
-    let fixture = LocalControlEndpointFixture()
-    let address: [String: Any] = [
-      "app_boot_id": identity.appBootID, "context_generation": identity.contextGeneration,
-      "workspace": "workspace:\(workspace.id.rawValue)", "workspace_tab": "tab:\(tab.id.rawValue)",
-    ]
-    var intent = ["kind": "action.run", "action_id": "workspace.delete"]
+    let fixture = try WorkspaceDeleteFixture()
+    let runtimeToken = try await fixture.continuation(tabID: fixture.firstTabID)
 
-    func run() async throws -> LocalControlResponse {
-      try await fixture.responseAsync(
-        from: endpoint, request: Self.request(address: address, intent: intent))
-    }
-
-    func poll(_ receipt: LocalControlResponse) async throws -> LocalControlResponse {
-      guard case .string(let id) = receipt.data?["operation_id"] else {
-        throw XCTUnwrapError.missingOperationID
-      }
-      let request = Self.request(intent: ["kind": "operation.status", "operation_id": id])
-      var response = try fixture.response(from: endpoint, request: request)
-      for _ in 0..<100 where response.data?["status"] == .string("pending") {
-        try await Task.sleep(for: .milliseconds(10))
-        response = try fixture.response(from: endpoint, request: request)
-      }
-      return response
-    }
-
-    let challenge = try await run()
-    XCTAssertEqual(challenge.data?["status"], .string("confirmation_required"))
-    guard case .string(let token) = challenge.data?["confirmation_token"] else {
-      return XCTFail("Missing initial token")
-    }
-    intent["confirmation_token"] = token
-    let runtimeChallenge = try await poll(run())
-    XCTAssertEqual(runtimeChallenge.data?["status"], .string("failed"))
-    XCTAssertEqual(
-      runtimeChallenge.data?["error"]?.objectValue?["code"], .string("confirmation_required"))
-    guard
-      case .string(let runtimeToken) =
-        runtimeChallenge.data?["confirmation"]?.objectValue?["confirmation_token"]
-    else { return XCTFail("Missing runtime continuation token") }
-
-    adapter.closeResults[pane.id] = .closed(pane.id)
-    intent["confirmation_token"] = runtimeToken
-    let result = try await poll(run())
+    fixture.adapter.closeResults[fixture.paneID] = .closed(fixture.paneID)
+    let result = try await fixture.confirm(runtimeToken, tabID: fixture.firstTabID)
     XCTAssertEqual(result.data?["status"], .string("succeeded"))
     XCTAssertEqual(
       result.data?["result"]?.objectValue?["receipt"]?.objectValue?["action_id"],
       .string("workspace.delete"))
     XCTAssertEqual(
-      adapter.closeRequests.map(\.reason), [.userRequested, .userConfirmed(prompt.id)])
-    XCTAssertFalse(runtime.workspaceStore.workspaces.contains { $0.id == workspace.id })
+      fixture.adapter.closeRequests.map(\.reason),
+      [.userRequested, .userConfirmed(fixture.prompt.id)])
+    XCTAssertFalse(
+      fixture.runtime.workspaceStore.workspaces.contains { $0.id == fixture.workspaceID })
   }
 
-  private enum XCTUnwrapError: Error {
-    case missingOperationID
+  func testWorkspaceDeleteContinuationRejectsReplacementThroughAnotherTab() async throws {
+    let fixture = try WorkspaceDeleteFixture()
+    _ = fixture.runtime.selectedWorkspaceTabStore.createTab()
+    let otherTabID = fixture.runtime.selectedWorkspaceTabStore.selectedTabID
+    let firstToken = try await fixture.continuation(tabID: fixture.firstTabID)
+    let replacementToken = try await fixture.continuation(tabID: otherTabID)
+
+    fixture.adapter.closeResults[fixture.paneID] = .closed(fixture.paneID)
+    let stale = try await fixture.confirm(firstToken, tabID: fixture.firstTabID)
+    XCTAssertEqual(stale.data?["status"], .string("failed"))
+    XCTAssertEqual(
+      stale.data?["error"]?.objectValue?["diagnostic_code"],
+      .string("stale_workspace_deletion_plan"))
+    XCTAssertFalse(
+      fixture.adapter.closeRequests.map(\.reason).contains(.userConfirmed(fixture.prompt.id)))
+
+    let replacement = try await fixture.confirm(replacementToken, tabID: otherTabID)
+    XCTAssertEqual(replacement.data?["status"], .string("succeeded"))
+  }
+
+  func testWorkspaceDeleteContinuationRejectsReplacementStartedByUI() async throws {
+    let fixture = try WorkspaceDeleteFixture()
+    let token = try await fixture.continuation(tabID: fixture.firstTabID)
+    guard case .requiresConfirmation = fixture.runtime.deleteWorkspace(fixture.workspaceID) else {
+      return XCTFail("Expected UI deletion to replace the plan and prompt")
+    }
+
+    fixture.adapter.closeResults[fixture.paneID] = .closed(fixture.paneID)
+    let stale = try await fixture.confirm(token, tabID: fixture.firstTabID)
+    XCTAssertEqual(stale.data?["status"], .string("failed"))
+    XCTAssertEqual(
+      stale.data?["error"]?.objectValue?["diagnostic_code"],
+      .string("stale_workspace_deletion_plan"))
+    XCTAssertEqual(fixture.adapter.closeRequests.map(\.reason), [.userRequested, .userRequested])
   }
 
   func testContextCurrentAndAddressedDispatchUseCanonicalTargets() throws {
@@ -610,5 +581,88 @@ private final class LocalControlEndpointCounter: @unchecked Sendable {
     lock.lock()
     defer { lock.unlock() }
     return count
+  }
+}
+
+@MainActor
+private struct WorkspaceDeleteFixture {
+  let runtime: IbudoRuntime
+  let adapter = WorkspaceDeletionTerminalAdapter()
+  let prompt = ActionConfirmationPrompt(
+    id: "busy", title: "Busy terminal", message: "Close it?", destructive: true)
+  let workspaceID: WorkspaceID
+  let firstTabID: WorkspaceTabID
+  let paneID: PaneContentID
+  let endpoint: LocalControlEndpoint
+  private let fixture = LocalControlEndpointFixture()
+
+  init() throws {
+    let traces = RuntimeLaunchBootstrapTests.testTraceRecorder()
+    let adapter = self.adapter
+    runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: RuntimeLaunchBootstrapTests.migratedDatabase(),
+      runtimeTraceRecorder: traces,
+      copyToPasteboard: { _ in },
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter },
+      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil })
+    _ = runtime.createWorkspace(name: "Busy")
+    let workspace = try XCTUnwrap(runtime.workspaceStore.selectedWorkspace)
+    let tab = try XCTUnwrap(workspace.tabStore.selectedTab)
+    let pane = try XCTUnwrap(tab.paneContents.first)
+    workspaceID = workspace.id
+    firstTabID = tab.id
+    paneID = pane.id
+    runtime.terminalRuntimeBootstrap.prepare(pane, in: tab.id)
+    adapter.closeResults[pane.id] = .requiresConfirmation(prompt)
+    let identity = runtime.localControlRuntimeIdentity
+    endpoint = LocalControlEndpoint(
+      identity: identity, workspaceStore: runtime.workspaceStore, bundleID: "test", pid: getpid(),
+      bridge: LocalControlDispatchBridge(
+        resolver: LocalControlTargetResolver(
+          workspaceStore: runtime.workspaceStore, identity: identity),
+        dispatcher: runtime.commandRoutingRuntime.dispatcher),
+      traceRecorder: LocalControlTraceRecorder(runtimeTraceRecorder: traces, identity: identity))
+  }
+
+  func continuation(tabID: WorkspaceTabID) async throws -> String {
+    let challenge = try await run(tabID: tabID)
+    XCTAssertEqual(challenge.data?["status"], .string("confirmation_required"))
+    let token = try XCTUnwrap(string(challenge.data?["confirmation_token"]))
+    let result = try await confirm(token, tabID: tabID)
+    XCTAssertEqual(result.data?["status"], .string("failed"))
+    XCTAssertEqual(result.data?["error"]?.objectValue?["code"], .string("confirmation_required"))
+    return try XCTUnwrap(string(result.data?["confirmation"]?.objectValue?["confirmation_token"]))
+  }
+
+  func confirm(_ token: String, tabID: WorkspaceTabID) async throws -> LocalControlResponse {
+    let accepted = try await run(tabID: tabID, token: token)
+    let id = try XCTUnwrap(string(accepted.data?["operation_id"]))
+    let request = LocalControlEndpointTests.request(
+      intent: ["kind": "operation.status", "operation_id": id])
+    var response = try fixture.response(from: endpoint, request: request)
+    for _ in 0..<100 where response.data?["status"] == .string("pending") {
+      try await Task.sleep(for: .milliseconds(10))
+      response = try fixture.response(from: endpoint, request: request)
+    }
+    return response
+  }
+
+  private func string(_ value: LocalControlJSONValue?) -> String? {
+    guard case .string(let text) = value else { return nil }
+    return text
+  }
+
+  private func run(tabID: WorkspaceTabID, token: String? = nil) async throws -> LocalControlResponse
+  {
+    let identity = runtime.localControlRuntimeIdentity
+    let address: [String: Any] = [
+      "app_boot_id": identity.appBootID, "context_generation": identity.contextGeneration,
+      "workspace": "workspace:\(workspaceID.rawValue)", "workspace_tab": "tab:\(tabID.rawValue)",
+    ]
+    var intent = ["kind": "action.run", "action_id": "workspace.delete"]
+    intent["confirmation_token"] = token
+    return try await fixture.responseAsync(
+      from: endpoint, request: LocalControlEndpointTests.request(address: address, intent: intent))
   }
 }
