@@ -272,10 +272,7 @@ public final class GitProcessCommandRunner: GitCommandRunning, @unchecked Sendab
       return GitCommandResult(
         stdout: Data(), stderr: Data(), exitCode: 126, commandSummary: "git", didStart: false)
     }
-    let command = request.arguments.first
-    let readsStash = request.arguments.starts(with: ["stash", "list"])
-    let readsHash = command == "hash-object" && !request.arguments.contains("-w")
-    let readOnly = readsStash || readsHash || command.map { Self.readCommands.contains($0) } == true
+    let readOnly = Self.readsWithoutTransport(request.arguments)
     var arguments = Self.machineReadableArguments(repoRoot: request.repoRoot)
     var environment = Self.machineReadableEnvironment(
       overrides: request.environmentOverrides, snapshot: request.environmentSnapshot)
@@ -286,19 +283,29 @@ public final class GitProcessCommandRunner: GitCommandRunning, @unchecked Sendab
         "--no-pager", "-c", "log.showSignature=false", "-c", "core.hooksPath=/dev/null",
         "-c", "status.submoduleSummary=false", "-c", "diff.submodule=short",
       ]
-      if readsStash {
-        // Match only refs/stash, including an empty result when the ref is absent.
-        // Git's stash list forks a separate git log process.
-        commandArguments = ["log", "-g", "--first-parent"] + request.arguments.dropFirst(2)
-          + ["--glob=refs/stas[h]", "--"]
+      if commandArguments.first == "--literal-pathspecs" {
+        arguments.append("--literal-pathspecs")
+        commandArguments.removeFirst()
       }
-      if command == "status" || command == "diff" {
+      switch commandArguments.first {
+      case "status", "diff":
         environment = await environmentWithoutFilters(
           arguments: arguments, environment: environment, timeout: request.timeout)
         // Git uses a child status process to inspect a submodule's working tree.
         commandArguments.insert("--ignore-submodules=dirty", at: 1)
+      case "stash":
+        if commandArguments[1] == "list" {
+          // Match only refs/stash, including an empty result when the ref is absent.
+          // Git's stash list forks a separate git log process.
+          commandArguments = ["log", "-g", "--first-parent"] + commandArguments.dropFirst(2)
+            + ["--glob=refs/stas[h]", "--"]
+        } else {
+          commandArguments.insert(contentsOf: ["--no-ext-diff", "--no-textconv"], at: 2)
+        }
+      default:
+        break
       }
-      if command == "diff" || command == "show" || command == "log" || readsStash {
+      if ["diff", "show", "log"].contains(commandArguments.first ?? "") {
         commandArguments.insert(contentsOf: ["--no-ext-diff", "--no-textconv"], at: 1)
       }
     }
@@ -335,11 +342,36 @@ public final class GitProcessCommandRunner: GitCommandRunning, @unchecked Sendab
     )
   }
 
-  private static let readCommands: Set<String> = [
-    "cat-file", "check-ref-format", "diff", "for-each-ref", "log", "ls-files",
-    "ls-tree", "merge-base", "remote", "rev-list", "rev-parse", "show", "show-ref",
-    "status", "symbolic-ref",
-  ]
+  private static func readsWithoutTransport(_ arguments: [String]) -> Bool {
+    let args = arguments.first == "--literal-pathspecs" ? Array(arguments.dropFirst()) : arguments
+    switch args.first {
+    case "cat-file", "check-attr", "check-ref-format", "diff", "for-each-ref", "log",
+      "ls-files", "ls-tree", "merge-base", "rev-list", "rev-parse", "show", "show-ref", "status":
+      return true
+    case "config":
+      return args.count == 3 && args[1] == "--get" && !args[2].hasPrefix("-")
+    case "hash-object":
+      return args == ["hash-object", "-t", "tree", "/dev/null"]
+        || (args.count >= 4 && args.starts(with: ["hash-object", "--no-filters", "--"]))
+    case "ls-remote":
+      return args.count >= 3 && args[1] == "--get-url" && hasSingleOperand(args)
+    case "remote":
+      return args == ["remote"] || args == ["remote", "-v"]
+        || (args.count >= 3 && args[1] == "get-url" && hasSingleOperand(args))
+    case "stash":
+      return args.count >= 2 && (args[1] == "list" || args[1] == "show")
+    case "symbolic-ref":
+      return args.count >= 2 && !(args.last?.hasPrefix("-") ?? true)
+        && args.dropFirst().dropLast().allSatisfy { ["--quiet", "-q", "--short"].contains($0) }
+    default:
+      return false
+    }
+  }
+
+  private static func hasSingleOperand(_ args: [String]) -> Bool {
+    (args.count == 3 && !args[2].isEmpty && !args[2].hasPrefix("-"))
+      || (args.count == 4 && args[2] == "--" && !args[3].isEmpty)
+  }
 
   private func environmentWithoutFilters(
     arguments: [String], environment: [String: String], timeout: TimeInterval

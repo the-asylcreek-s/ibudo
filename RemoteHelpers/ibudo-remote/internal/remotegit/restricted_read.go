@@ -39,15 +39,19 @@ func readsWithoutTransport(args []string) bool {
 		return false
 	}
 	switch args[0] {
-	case "cat-file", "check-attr", "check-ref-format", "config", "diff", "for-each-ref",
-		"log", "ls-files", "rev-list", "rev-parse", "show", "show-ref", "status":
+	case "cat-file", "check-attr", "check-ref-format", "diff", "for-each-ref",
+		"log", "ls-files", "ls-tree", "merge-base", "rev-list", "rev-parse", "show", "show-ref", "status":
 		return true
+	case "config":
+		return len(args) == 3 && args[1] == "--get" && !strings.HasPrefix(args[2], "-")
 	case "hash-object":
-		return !slices.Contains(args, "-w")
+		return slices.Equal(args, []string{"hash-object", "-t", "tree", "/dev/null"}) ||
+			len(args) >= 4 && args[1] == "--no-filters" && args[2] == "--"
 	case "ls-remote":
-		return len(args) > 1 && args[1] == "--get-url"
+		return len(args) >= 3 && args[1] == "--get-url" && hasSingleOperand(args)
 	case "remote":
-		return len(args) == 1 || args[1] == "-v" || args[1] == "get-url"
+		return len(args) == 1 || len(args) == 2 && args[1] == "-v" ||
+			len(args) >= 3 && args[1] == "get-url" && hasSingleOperand(args)
 	case "stash":
 		return len(args) > 1 && (args[1] == "list" || args[1] == "show")
 	case "symbolic-ref":
@@ -62,6 +66,11 @@ func readsWithoutTransport(args []string) bool {
 		return true
 	}
 	return false
+}
+
+func hasSingleOperand(args []string) bool {
+	return len(args) == 3 && args[2] != "" && !strings.HasPrefix(args[2], "-") ||
+		len(args) == 4 && args[2] == "--" && args[3] != ""
 }
 
 func restrictedRead(ctx context.Context, git string, base, args, env []string) ([]string, []string) {

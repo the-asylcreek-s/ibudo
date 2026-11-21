@@ -6,6 +6,36 @@ import Testing
 @Suite("GitCommandRunnerSwiftPMTests")
 struct GitCommandRunnerSwiftPMTests {
   @Test
+  func restrictsSupportedReadFormsAndPreservesMutationInvocations() async {
+    let reads = [
+      ["remote"], ["remote", "-v"], ["remote", "get-url", "origin"],
+      ["remote", "get-url", "--", "origin"], ["ls-remote", "--get-url", "--", "origin"],
+      ["check-attr", "-z", "conflict-marker-size", "--", "file"],
+      ["stash", "list"], ["stash", "show", "-p"], ["--literal-pathspecs", "status"],
+      ["symbolic-ref", "-q", "HEAD"], ["config", "--get", "branch.main.remote"],
+      ["hash-object", "--no-filters", "--", "-w"],
+    ]
+    let unrestricted = [
+      ["commit"], ["--literal-pathspecs", "add", "--", "file"], ["checkout", "main"],
+      ["fetch"], ["push"], ["remote", "add", "origin", "url"], ["remote", "-v", "add", "origin", "url"],
+      ["remote", "get-url"], ["remote", "get-url", "origin", "extra"],
+      ["stash", "push"], ["stash", "pop"], ["stash", "apply"], ["stash", "drop"],
+      ["ls-remote", "--", "origin", "HEAD"], ["symbolic-ref", "HEAD", "refs/heads/main"],
+      ["config", "core.bare", "true"], ["hash-object", "-w", "--stdin"],
+    ]
+    let executor = GitRunnerRecordingExecutor()
+    let runner = GitProcessCommandRunner(processExecutor: executor)
+    for (commands, allowsChildProcesses) in [(reads, false), (unrestricted, true)] {
+      for arguments in commands {
+        _ = await runner.run(GitCommandRequest(
+          repoRoot: "/repo", arguments: arguments, timeout: 2,
+          requestID: GitRequestID("classification")))
+        #expect(await executor.invocations.last?.allowsChildProcesses == allowsChildProcesses, "\(arguments)")
+      }
+    }
+  }
+
+  @Test
   func concurrentProcessesDrainTheirOutputBeforeReturning() async {
     let executor = GitFoundationProcessExecutor()
     await withTaskGroup(of: GitProcessExecutionResult.self) { group in

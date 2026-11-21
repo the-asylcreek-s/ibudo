@@ -29,10 +29,19 @@ func (service *Service) run(parent context.Context, root string, request Request
 	}
 	arguments := append(base, request.Arguments...)
 	if service.RestrictReadCommands && readsWithoutTransport(request.Arguments) {
-		if service.Executable == "git" {
-			executable = toolchainGit()
+		// Match exec.Command's lookup for relative executables before handing off to sandbox-exec.
+		resolved, err := exec.LookPath(executable)
+		if err != nil {
+			code := "start_failed"
+			if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+				code = "missing_git"
+			}
+			return Result{ExitCode: 127, Code: code}
 		}
-		arguments, env = restrictedRead(ctx, executable, base, request.Arguments, env)
+		if resolved == "/usr/bin/git" {
+			resolved = toolchainGit()
+		}
+		arguments, env = restrictedRead(ctx, resolved, base, request.Arguments, env)
 		if ctx.Err() != nil {
 			return Result{ExitCode: 1, TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded), Cancelled: parent.Err() != nil}
 		}
