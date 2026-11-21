@@ -31,29 +31,20 @@ var toolchainGit = sync.OnceValue(func() string {
 	return "/usr/bin/git"
 })
 
-// launcherGit resolves /usr/bin/git the way the launcher would for this environment.
-func launcherGit(env []string) string {
-	for i := len(env) - 1; i >= 0; i-- {
-		if value, ok := strings.CutPrefix(env[i], "DEVELOPER_DIR="); ok {
-			if git := developerDirGit(value); git != "" {
-				return git
-			}
-			break
+// launcherGit asks xcrun which Git /usr/bin/git would run for this environment.
+func launcherGit(ctx context.Context, env []string) string {
+	if !slices.ContainsFunc(env, func(entry string) bool { return strings.HasPrefix(entry, "DEVELOPER_DIR=") }) {
+		return toolchainGit()
+	}
+	find := exec.CommandContext(ctx, "/usr/bin/xcrun", "--find", "git")
+	find.Env = env
+	if output, err := find.Output(); err == nil {
+		if git := strings.TrimRight(string(output), "\r\n"); filepath.IsAbs(git) {
+			return git
 		}
 	}
-	return toolchainGit()
-}
-
-func developerDirGit(directory string) string {
-	if !filepath.IsAbs(directory) {
-		return ""
-	}
-	for _, candidate := range []string{"usr/bin/git", "Contents/Developer/usr/bin/git"} {
-		if path, err := exec.LookPath(filepath.Join(directory, candidate)); err == nil {
-			return path
-		}
-	}
-	return ""
+	// Keep the launcher so the read fails the way a mutation with this environment would.
+	return "/usr/bin/git"
 }
 
 func readsWithoutTransport(args []string) bool {

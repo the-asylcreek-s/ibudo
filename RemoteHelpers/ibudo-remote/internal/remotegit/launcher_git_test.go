@@ -1,27 +1,24 @@
 package remotegit
 
 import (
-	"os"
+	"context"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
 func TestLauncherGitFollowsDeveloperDir(t *testing.T) {
-	root := t.TempDir()
-	bin := filepath.Join(root, "Xcode.app", "Contents", "Developer", "usr", "bin")
-	if err := os.MkdirAll(bin, 0o755); err != nil {
-		t.Fatal(err)
+	output, err := exec.Command("/usr/bin/xcode-select", "-p").Output()
+	if err != nil {
+		t.Skip("no developer directory selected")
 	}
-	git := filepath.Join(bin, "git")
-	if err := os.WriteFile(git, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
+	developer := strings.TrimSpace(string(output))
+	want := filepath.Join(developer, "usr", "bin", "git")
+	if got := launcherGit(context.Background(), []string{"DEVELOPER_DIR=" + developer}); got != want {
+		t.Fatalf("DEVELOPER_DIR=%s resolved %q, want %q", developer, got, want)
 	}
-	for _, dir := range []string{filepath.Join(root, "Xcode.app"), filepath.Join(root, "Xcode.app", "Contents", "Developer")} {
-		if got := launcherGit([]string{"DEVELOPER_DIR=/elsewhere", "DEVELOPER_DIR=" + dir}); got != git {
-			t.Fatalf("DEVELOPER_DIR=%s resolved %q, want %q", dir, got, git)
-		}
-	}
-	if got := developerDirGit(root); got != "" {
-		t.Fatalf("directory without git resolved %q", got)
+	if got := launcherGit(context.Background(), []string{"DEVELOPER_DIR=/var/empty"}); got != "/usr/bin/git" {
+		t.Fatalf("invalid DEVELOPER_DIR resolved %q, want the launcher", got)
 	}
 }

@@ -505,14 +505,22 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
     return FileManager.default.isExecutableFile(atPath: git.path) ? git : nil
   }()
 
-  /// Resolves /usr/bin/git the way the launcher would for this environment.
-  static func launcherGitURL(environment: [String: String]?) -> URL? {
-    if let directory = environment?["DEVELOPER_DIR"], directory.hasPrefix("/") {
-      return ["usr/bin/git", "Contents/Developer/usr/bin/git"]
-        .map { URL(fileURLWithPath: directory).appendingPathComponent($0) }
-        .first { FileManager.default.isExecutableFile(atPath: $0.path) }
-    }
-    return toolchainGitURL
+  /// Asks xcrun which Git /usr/bin/git would run for this request's DEVELOPER_DIR.
+  /// Returns nil when xcrun rejects it, so the read fails the way a mutation would.
+  static func launcherGitURL(for invocation: GitProcessInvocation) -> URL? {
+    guard invocation.environment["DEVELOPER_DIR"] != nil else { return toolchainGitURL }
+    let lookup = runProcess(
+      GitProcessInvocation(
+        executableURL: URL(fileURLWithPath: "/usr/bin/xcrun"),
+        executableDisplayName: "xcrun", arguments: ["--find", "git"],
+        environment: invocation.environment, currentDirectoryURL: invocation.currentDirectoryURL,
+        standardInput: .closed, timeout: 3, stdoutLimit: 4_096, stderrLimit: 1_024),
+      processBox: GitProcessBox(), onStart: {})
+    guard lookup.exitCode == 0, !lookup.stdoutTruncated,
+      let path = String(data: lookup.stdout, encoding: .utf8)?.trimmingCharacters(in: .newlines),
+      path.hasPrefix("/")
+    else { return nil }
+    return URL(fileURLWithPath: path)
   }
 
   private static func runProcess(
@@ -538,7 +546,7 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
       // Enforce this at execution time even if repository config changed after inspection.
       // Git's run-command implementation uses fork for external commands.
       let executable = invocation.executableURL.path == "/usr/bin/git"
-        ? (Self.launcherGitURL(environment: invocation.environment) ?? invocation.executableURL)
+        ? (Self.launcherGitURL(for: invocation) ?? invocation.executableURL)
         : invocation.executableURL
       process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
       process.arguments = [

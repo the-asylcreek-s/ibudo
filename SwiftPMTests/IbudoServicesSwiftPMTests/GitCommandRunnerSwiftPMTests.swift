@@ -156,19 +156,26 @@ private actor GitRunnerRecordingExecutor: GitProcessExecuting {
 
   @Test
   func launcherGitFollowsRequestDeveloperDirectory() throws {
-    let root = FileManager.default.temporaryDirectory
-      .appendingPathComponent("ibd120-devdir-\(UUID().uuidString)")
-    defer { try? FileManager.default.removeItem(at: root) }
-    let app = root.appendingPathComponent("Xcode.app/Contents/Developer/usr/bin")
-    try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
-    let git = app.appendingPathComponent("git")
-    FileManager.default.createFile(
-      atPath: git.path, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
+    let selected = Process()
+    let output = Pipe()
+    selected.executableURL = URL(fileURLWithPath: "/usr/bin/xcode-select")
+    selected.arguments = ["-p"]
+    selected.standardOutput = output
+    try selected.run()
+    selected.waitUntilExit()
+    let developer = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    func invocation(_ developerDirectory: String) -> GitProcessInvocation {
+      GitProcessInvocation(
+        executableURL: URL(fileURLWithPath: "/usr/bin/git"), executableDisplayName: "git",
+        arguments: [], environment: ["DEVELOPER_DIR": developerDirectory], timeout: 3,
+        stdoutLimit: 1_024, stderrLimit: 1_024)
+    }
 
-    let bundle = root.appendingPathComponent("Xcode.app").path
-    let developer = root.appendingPathComponent("Xcode.app/Contents/Developer").path
-    #expect(GitFoundationProcessExecutor.launcherGitURL(environment: ["DEVELOPER_DIR": bundle])?.path == git.path)
-    #expect(GitFoundationProcessExecutor.launcherGitURL(environment: ["DEVELOPER_DIR": developer])?.path == git.path)
-    #expect(GitFoundationProcessExecutor.launcherGitURL(environment: ["DEVELOPER_DIR": root.path]) == nil)
+    #expect(
+      GitFoundationProcessExecutor.launcherGitURL(for: invocation(developer))?.path
+        == URL(fileURLWithPath: developer).appendingPathComponent("usr/bin/git").path)
+    #expect(GitFoundationProcessExecutor.launcherGitURL(for: invocation("/var/empty")) == nil)
   }
+
 }

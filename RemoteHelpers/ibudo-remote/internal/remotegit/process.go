@@ -39,7 +39,7 @@ func (service *Service) run(parent context.Context, root string, request Request
 			return Result{ExitCode: 127, Code: code}
 		}
 		if resolved == "/usr/bin/git" {
-			resolved = launcherGit(env)
+			resolved = launcherGit(ctx, env)
 		}
 		arguments, env = restrictedRead(ctx, resolved, base, request.Arguments, env)
 		if ctx.Err() != nil {
