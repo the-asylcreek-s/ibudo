@@ -298,7 +298,8 @@ final class LocalServerTerminalSession {
         while !Task.isCancelled {
           try? await Task.sleep(for: .milliseconds(250))
           guard !Task.isCancelled, let self, generation == expectedGeneration else { return }
-          connection?.send(["op": "status"])
+          // Status requires an attached terminal; a failed attach would answer every poll with an error.
+          if receivedSnapshot { connection?.send(["op": "status"]) }
         }
       }
     } catch {
