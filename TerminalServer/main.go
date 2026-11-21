@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -72,9 +73,15 @@ type event struct {
 	ExitCode        *int             `json:"exitCode,omitempty"`
 	Terminals       []event          `json:"terminals,omitempty"`
 	Context         *terminalContext `json:"context,omitempty"`
+	snapshotCause   string
 }
 
 const maxDeferredViewerEvents = 128
+
+var (
+	resyncCount        atomic.Uint64
+	overflowCloseCount atomic.Uint64
+)
 
 type viewer struct {
 	conn   net.Conn
@@ -135,7 +142,8 @@ func (v *viewer) send(e event) {
 // Requires v.mu.
 func (v *viewer) closeForOverflow(e event) {
 	v.overflow = true
-	log.Printf("viewer queue overflow: backend=%s sequence=%d pending=%d deferred=%d", e.Backend, e.Sequence, len(v.out), len(v.deferred))
+	log.Printf("viewer queue overflow: terminal=%q backend=%s sequence=%d pending=%d deferred=%d overflow_close_count=%d",
+		e.TerminalID, e.Backend, e.Sequence, len(v.out), len(v.deferred), overflowCloseCount.Add(1))
 	v.deferred = nil
 	v.conn.Close()
 }
@@ -157,11 +165,11 @@ func (v *viewer) resync() ([]event, error) {
 	var events []event
 	// A released terminal has exited, so its deferred events are all that remain.
 	if t.emu != nil {
-		data, err := t.emu.snapshot()
+		snapshot, err := t.snapshotEvent("lagging_viewer")
 		if err != nil {
 			return nil, err
 		}
-		events = append(events, t.event("snapshot", data))
+		events = append(events, snapshot)
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -199,6 +207,17 @@ func (t *terminal) release() {
 
 func (t *terminal) event(kind string, data []byte) event {
 	return event{Type: kind, Data: data, TerminalID: t.id, Busy: t.busy(), Exited: t.exited, ExitCode: t.exitCode, Backend: "ghostty", PID: t.pid, ServerPID: os.Getpid(), Sequence: t.sequence, Cols: t.cols, Rows: t.rows}
+}
+
+// Requires t.mu.
+func (t *terminal) snapshotEvent(cause string) (event, error) {
+	data, err := t.emu.snapshot()
+	if err != nil {
+		return event{}, err
+	}
+	snapshot := t.event("snapshot", data)
+	snapshot.snapshotCause = cause
+	return snapshot, nil
 }
 
 type server struct {
@@ -442,8 +461,13 @@ func winsize(r request, cols, rows int) *pty.Winsize {
 	}
 }
 
-// resize applies the request's grid to the emulator and the PTY. Requires t.mu.
-func (t *terminal) resize(r request, cols, rows int) {
+// resize applies the request's grid and notifies the other viewers. Requires t.mu.
+func (t *terminal) resize(r request, cols, rows int, requester *viewer) {
+	changed := t.cols != cols || t.rows != rows
+	t.cols, t.rows = cols, rows
+	if t.emu == nil {
+		return
+	}
 	cellWidth, cellHeight := cellSize(r)
 	t.emu.resize(cols, rows, cellWidth, cellHeight)
 	if raw, err := t.master.SyscallConn(); err == nil {
@@ -451,6 +475,14 @@ func (t *terminal) resize(r request, cols, rows int) {
 		raw.Control(func(fd uintptr) {
 			syscall.Syscall(syscall.SYS_IOCTL, fd, syscall.TIOCSWINSZ, uintptr(unsafe.Pointer(size)))
 		})
+	}
+	if changed {
+		status := t.event("status", nil)
+		for viewer := range t.viewers {
+			if viewer != requester {
+				viewer.send(status)
+			}
+		}
 	}
 }
 
@@ -495,6 +527,15 @@ func (s *server) handle(conn net.Conn) {
 					conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 					if writeEvent(conn, e) != nil {
 						return
+					}
+					if e.Type == "snapshot" {
+						if e.snapshotCause == "attach" {
+							log.Printf("viewer snapshot sent: terminal=%q sequence=%d cause=%s snapshot_bytes=%d",
+								e.TerminalID, e.Sequence, e.snapshotCause, len(e.Data))
+						} else {
+							log.Printf("viewer resync sent: terminal=%q sequence=%d cause=%s snapshot_bytes=%d resync_count=%d",
+								e.TerminalID, e.Sequence, e.snapshotCause, len(e.Data), resyncCount.Add(1))
+						}
 					}
 				}
 			case <-done:
@@ -608,9 +649,8 @@ func (s *server) handle(conn net.Conn) {
 					continue
 				}
 			}
-			target.cols, target.rows = cols, rows
-			target.resize(r, cols, rows)
-			data, err := target.emu.snapshot()
+			target.resize(r, cols, rows, v)
+			snapshot, err := target.snapshotEvent("attach")
 			if err != nil {
 				v.send(event{Type: "error", Code: "attach_retry", Message: err.Error()})
 				target.mu.Unlock()
@@ -618,7 +658,7 @@ func (s *server) handle(conn net.Conn) {
 			}
 
 			t = target
-			v.send(t.event("snapshot", data))
+			v.send(snapshot)
 			v.mu.Lock()
 			v.term = t
 			v.mu.Unlock()
@@ -685,10 +725,7 @@ func (s *server) handle(conn net.Conn) {
 			}
 		case "resize":
 			cols, rows := dimensions(r.Cols, r.Rows)
-			t.cols, t.rows = cols, rows
-			if t.emu != nil {
-				t.resize(r, cols, rows)
-			}
+			t.resize(r, cols, rows, v)
 			v.send(t.event("status", nil))
 		case "status":
 			v.send(t.event("status", nil))
@@ -707,11 +744,11 @@ func (s *server) handle(conn net.Conn) {
 			}
 		case "snapshot":
 			if t.emu != nil {
-				data, err := t.emu.snapshot()
+				snapshot, err := t.snapshotEvent("snapshot_request")
 				if err != nil {
 					v.send(event{Type: "error", Message: err.Error()})
 				} else {
-					v.send(t.event("snapshot", data))
+					v.send(snapshot)
 				}
 			}
 		case "detach":
