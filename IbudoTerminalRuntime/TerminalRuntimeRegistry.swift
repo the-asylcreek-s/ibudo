@@ -4,6 +4,8 @@ import IbudoCore
 struct PendingFocusIntent {
   let paneContentID: PaneContentID
   let intendedWindowID: String?
+  /// Set for panes focused before preparation, whose host can attach seconds later.
+  var yieldsToTextInput = false
 }
 
 struct PendingSSHRemoteCWDTransition {
@@ -529,6 +531,15 @@ public final class TerminalRuntimeRegistry {
     recordsLifecycleDiagnostics: Bool = true
   ) -> Bool {
     guard isLive(paneContentID) else {
+      // Managed SSH panes are focused before their asynchronous preparation records an entry.
+      // Keep the intent so hostDidAttach can realize it once the terminal host is installed.
+      if entries[paneContentID] == nil, adapter is TerminalFocusRealizingAdapter {
+        pendingFocusIntent = PendingFocusIntent(
+          paneContentID: paneContentID,
+          intendedWindowID: intendedWindowID,
+          yieldsToTextInput: true
+        )
+      }
       return false
     }
 
@@ -598,6 +609,11 @@ public final class TerminalRuntimeRegistry {
       let window = hostView.window,
       matches(window, intendedWindowID: intent.intendedWindowID)
     else {
+      return
+    }
+    // A text field the user moved to while the connection prepared keeps the keyboard.
+    if intent.yieldsToTextInput, window.firstResponder is NSText {
+      pendingFocusIntent = nil
       return
     }
     guard focus(paneContentID, intendedWindowID: intent.intendedWindowID) else {

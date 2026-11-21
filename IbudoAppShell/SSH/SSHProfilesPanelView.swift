@@ -10,6 +10,7 @@ public struct SSHProfilesPanelView: View {
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
   private let dispatchAsync: SSHProfilesPanelAsyncActionDispatch
   private let refresh: () -> Void
+  @FocusState private var searchFocused: Bool
 
   public init(
     model: SSHProfilesPanelModel,
@@ -87,6 +88,7 @@ public struct SSHProfilesPanelView: View {
         }
 
         TextField("", text: $state.query)
+          .focused($searchFocused)
           .textFieldStyle(.plain)
           .font(AppChromeStyle.bodyFont(size: 12))
           .foregroundStyle(AppChromeStyle.primaryText)
@@ -206,7 +208,12 @@ public struct SSHProfilesPanelView: View {
             row: row,
             selected: state.selectedProfileID == row.profile.id,
             select: { state.selectedProfileID = row.profile.id },
-            connect: performAsync,
+            connect: { request in
+              // A button click keeps the search field editing; the new terminal must get the keyboard.
+              guard !state.mutationPending else { return }
+              searchFocused = false
+              performAsync(request)
+            },
             perform: perform
           )
         }

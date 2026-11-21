@@ -290,6 +290,51 @@ extension TerminalRuntimeRegistryTests {
     #expect(realized == [second.paneContentID])
   }
 
+  // Managed SSH panes are created and focused before the server connection prepares the terminal.
+  @Test func testFocusRequestedBeforePrepareRealizesAfterHostAttachment() {
+    let adapter = WindowFocusTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let request = launchRequest()
+    let window = NSWindow()
+    var realized: [PaneContentID] = []
+    registry.bindFocusRealizedHandler { paneID, _ in realized.append(paneID) }
+
+    #expect(
+      !registry.focus(request.paneContentID, intendedWindowID: String(window.windowNumber)))
+
+    _ = registry.prepareLocalTerminal(request)
+    let host = registry.hostView(for: request.paneContentID)
+    window.contentView = host
+    registry.hostDidAttach(request.paneContentID)
+
+    #expect(registry.focusedPaneID == request.paneContentID)
+    #expect(window.firstResponder === host)
+    #expect(realized == [request.paneContentID])
+  }
+
+  @Test func testFocusRequestedBeforePrepareYieldsToTextInputTakenMeanwhile() {
+    let adapter = WindowFocusTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let request = launchRequest()
+    let window = NSWindow()
+    let container = NSView()
+    let textView = NSTextView()
+    window.contentView = container
+    container.addSubview(textView)
+
+    #expect(
+      !registry.focus(request.paneContentID, intendedWindowID: String(window.windowNumber)))
+    #expect(window.makeFirstResponder(textView))
+
+    _ = registry.prepareLocalTerminal(request)
+    let host = registry.hostView(for: request.paneContentID)
+    container.addSubview(host)
+    registry.hostDidAttach(request.paneContentID)
+
+    #expect(registry.focusedPaneID == nil)
+    #expect(window.firstResponder === textView)
+  }
+
   @Test func testMainWindowFocusRealizesOnlyInBoundMainWindow() {
     let adapter = WindowFocusTerminalRuntimeAdapter()
     let registry = TerminalRuntimeRegistry(adapter: adapter)
