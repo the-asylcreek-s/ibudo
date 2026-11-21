@@ -55,6 +55,7 @@ struct LocalControlEndpoint {
   var contextPreflight: LocalControlContextReadPreflight?
   var sourcePolicy = LocalControlSourcePolicy()
   var sshProfilesSnapshot: @MainActor () -> SSHProfilesRuntimeSnapshot = { .initialLoading }
+  var reads = LocalControlReads()
 
   func handle(_ data: Data) -> Data {
     let request: LocalControlRequest
@@ -256,7 +257,7 @@ struct LocalControlEndpoint {
           target.canonicalTargetHandles
         )
       }
-    case .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
+    case .gitStatus, .searchQuery, .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
       return (
         failure(
           requestID: request.requestID,
@@ -277,6 +278,8 @@ struct LocalControlEndpoint {
     intent: LocalControlEndpointIntent
   ) async -> (response: LocalControlResponse, targetHandles: [String: String]) {
     switch intent {
+    case .gitStatus, .searchQuery:
+      return await readResponse(request: request, intent: intent)
     case .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
       return await nvimLifecycleResponse(request: request, intent: intent)
     default:

@@ -1,0 +1,119 @@
+import Foundation
+import IbudoCore
+
+public enum LocalControlReadPayload: Equatable, Sendable {
+  case gitStatus(path: String?)
+  case searchQuery(query: String, limit: Int)
+
+  static func decode(
+    from decoder: Decoder, intent: LocalControlIntent, address: LocalControlAddress?
+  ) throws -> Self? {
+    typealias Keys = LocalControlIntent.CodingKeys
+    switch intent {
+    case .endpoint(.gitStatus):
+      let container = try decoder.container(keyedBy: Keys.self)
+      let payload =
+        try container.decodeIfPresent([String: LocalControlJSONValue].self, forKey: .payload) ?? [:]
+      if case .string(let path) = payload["path"], payload.count == 1, address == nil,
+        path.hasPrefix("/"), !path.utf8.contains(0), path.utf8.count <= 4096
+      {
+        return .gitStatus(path: path)
+      }
+      guard payload.isEmpty, address?.workspaceTab != nil else {
+        throw LocalControlRequestError(code: .invalidRequest)
+      }
+      return .gitStatus(path: nil)
+    case .endpoint(.searchQuery):
+      let container = try decoder.container(keyedBy: Keys.self)
+      let payload = try container.decode([String: LocalControlJSONValue].self, forKey: .payload)
+      guard address?.workspaceTab != nil, case .string(let query) = payload["query"],
+        query.utf8.count <= 512, payload.keys.allSatisfy({ $0 == "query" || $0 == "limit" }),
+        case .number(let limit) = payload["limit"] ?? .number(20),
+        (1...50).contains(limit), let count = Int(exactly: limit)
+      else {
+        throw LocalControlRequestError(code: .invalidRequest)
+      }
+      return .searchQuery(query: query, limit: count)
+    default:
+      return nil
+    }
+  }
+}
+
+public enum LocalControlReadProjection {
+  public static func gitUnavailable(reason: String) -> [String: LocalControlJSONValue] {
+    ["available": .bool(false), "reason": .string(reason)]
+  }
+
+  public static func gitStatus(
+    repositoryID: GitRepositoryID, branch: GitBranchSnapshot, workingTree: GitWorkingTreeSnapshot
+  ) -> [String: LocalControlJSONValue] {
+    let files = workingTree.changedFiles
+    let staged = files.filter { $0.stagedState != .none && $0.stagedState != .conflicted }
+    let unstaged = files.filter {
+      $0.unstagedState != .none && $0.status != .untracked && $0.status != .ignored
+        && $0.status != .conflicted
+    }
+    return [
+      "available": .bool(true),
+      "repo_root": .string(repositoryID.root),
+      "repository_id": .string(repositoryID.root),
+      "branch": optionalString(branch.currentName),
+      "branch_full_ref_name": optionalString(branch.currentName.map { "refs/heads/" + $0 }),
+      "upstream": optionalString(branch.upstreamName),
+      "ahead": .number(Double(branch.aheadCount)),
+      "behind": .number(Double(branch.behindCount)),
+      "detached": .bool(branch.isDetached),
+      "staged": .array(staged.map { file($0, status: $0.stagedState.rawValue) }),
+      "unstaged": .array(unstaged.map { file($0, status: $0.unstagedState.rawValue) }),
+      "untracked": .array(
+        files.filter { $0.status == .untracked }.map { file($0, status: $0.status.rawValue) }),
+      "conflicted": .array(
+        files.filter { $0.status == .conflicted }.map { file($0, status: $0.status.rawValue) }),
+    ]
+  }
+
+  public static func searchResults(_ rows: [RootSearchRow]) -> [String: LocalControlJSONValue] {
+    [
+      "results": .array(
+        rows.map { row in
+          var result: [String: LocalControlJSONValue] = [
+            "id": .string(row.id),
+            "type": .string(row.kind.typeLabel),
+            "title": .string(row.title),
+            "subtitle": optionalString(row.subtitle),
+          ]
+          if let id = row.primaryAction.actionID {
+            result["request"] = .object([
+              "kind": .string("action.run"),
+              "action_id": .string(id.rawValue),
+              "payload": .object((row.primaryAction.payload ?? [:]).mapValues(payloadValue)),
+            ])
+            result["enabled"] = .bool(row.primaryAction.enabled)
+          }
+          return .object(result)
+        })
+    ]
+  }
+
+  private static func file(_ file: GitChangedFile, status: String) -> LocalControlJSONValue {
+    var entry: [String: LocalControlJSONValue] = [
+      "path": .string(file.path), "status": .string(status),
+    ]
+    if let oldPath = file.oldPath { entry["old_path"] = .string(oldPath) }
+    return .object(entry)
+  }
+
+  private static func optionalString(_ value: String?) -> LocalControlJSONValue {
+    value.map(LocalControlJSONValue.string) ?? .null
+  }
+
+  private static func payloadValue(_ value: ActionPayload) -> LocalControlJSONValue {
+    switch value {
+    case .string(let value): .string(value)
+    case .number(let value): .number(value)
+    case .bool(let value): .bool(value)
+    case .null: .null
+    }
+  }
+}

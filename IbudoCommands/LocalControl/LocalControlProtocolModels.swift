@@ -61,6 +61,8 @@ public enum LocalControlEndpointIntent: String, Equatable, Sendable {
   case operationStatus = "operation.status"
   case layoutGet = "layout.get"
   case sshProfilesList = "ssh.profiles.list"
+  case gitStatus = "git.status"
+  case searchQuery = "search.query"
   case nvimRegister = "tool_context.nvim.register"
   case nvimUpdate = "tool_context.nvim.update"
   case nvimHeartbeat = "tool_context.nvim.heartbeat"
@@ -160,6 +162,7 @@ public struct LocalControlRequest: Equatable, Sendable {
   public let operationID: UUID?
   public let nvimEndpointPayload: LocalControlNvimIntentPayload?
   public let tmuxEndpointPayload: LocalControlTmuxIntentPayload?
+  public let readPayload: LocalControlReadPayload?
 
   public func sourcePayloadValue(named _: String) -> ActionPayload? {
     nil

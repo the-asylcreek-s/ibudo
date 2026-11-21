@@ -7,6 +7,26 @@ import IbudoDiagnostics
 import XCTest
 
 extension LocalControlEndpointTests {
+  func testGitStatusReadsTheAddressedNonRepositoryTab() async throws {
+    let fixture = LocalControlEndpointFixture()
+    let tabStore = try XCTUnwrap(fixture.workspaceStore.selectedWorkspace?.tabStore)
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-git-status-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    XCTAssertTrue(tabStore.recordTerminalReportedCWD(directory.path, for: "pane-one-a-1"))
+
+    let response = try await fixture.responseAsync(
+      from: fixture.endpoint(),
+      request: Self.request(
+        address: ["workspace": "workspace:base", "workspace_tab": "tab:tab-one-a"],
+        intent: ["kind": "git.status"]))
+    XCTAssertTrue(response.ok)
+    XCTAssertEqual(response.target?["workspace_tab"], "tab:tab-one-a")
+    XCTAssertEqual(response.data?["available"], .bool(false))
+    XCTAssertEqual(response.data?["reason"], .string("not_a_repository"))
+  }
+
   func testEndpointOwnedIntentsReturnContractFields() throws {
     let fixture = LocalControlEndpointFixture()
     let endpoint = fixture.endpoint()

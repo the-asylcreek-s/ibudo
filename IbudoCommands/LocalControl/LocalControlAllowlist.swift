@@ -98,6 +98,8 @@ public enum LocalControlActionAllowlist {
     .operationStatus,
     .layoutGet,
     .sshProfilesList,
+    .gitStatus,
+    .searchQuery,
     .nvimRegister,
     .nvimUpdate,
     .nvimHeartbeat,

@@ -573,7 +573,7 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     }
   }
 
-  private func readWorkingTree(
+  public func readWorkingTree(
     repoRoot: String,
     requestID: GitRequestID
   ) async -> Result<

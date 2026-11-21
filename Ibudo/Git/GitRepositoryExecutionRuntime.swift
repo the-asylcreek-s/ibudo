@@ -191,6 +191,35 @@ final class GitRepositoryExecutionRuntime {
       discoveries[target.workspaceTabID] = nil
       repositoryStatuses.stop()
     }
+    let (execution, remoteBackend) = try await discoverExecution(
+      target, context: context, selection: selected[target.workspaceTabID], requestID: requestID)
+    let discovery = execution.discovery
+    if discoveryRequests[target.workspaceTabID]?.id == requestID,
+      discovery.error == nil, !discovery.repositories.isEmpty
+    {
+      discoveries[target.workspaceTabID] = RetainedDiscovery(
+        target: target, result: discovery, remoteBackend: remoteBackend)
+      if followedTabID == target.workspaceTabID {
+        repositoryStatuses.discover(discovery, target: target)
+      }
+    }
+    return execution
+  }
+
+  func resolveForRead(
+    _ target: GitFocusedRepoTarget, requestID: GitRequestID
+  ) async throws -> GitFocusedRepositoryExecution {
+    let context = discoveryContext(target)
+    let selection = selected[target.workspaceTabID].flatMap { $0.context == context ? $0 : nil }
+    let (execution, _) = try await discoverExecution(
+      target, context: context, selection: selection, requestID: requestID)
+    return execution
+  }
+
+  private func discoverExecution(
+    _ target: GitFocusedRepoTarget, context: GitRepositoryDiscoveryContext,
+    selection: GitRepositoryDiscoverySelection?, requestID: GitRequestID
+  ) async throws -> (GitFocusedRepositoryExecution, GitRemoteRepositoryDiscoveryBackend?) {
     let discovery: GitRepositoryDiscoveryResult
     var remoteBackend: GitRemoteRepositoryDiscoveryBackend?
     let bundle: GitRepositoryServiceBundle?
@@ -202,7 +231,7 @@ final class GitRepositoryExecutionRuntime {
         receipt: source.receipt, transport: source.transport)
       remoteBackend = backend
       discovery = try await GitRepositoryDiscoveryService(backend: backend).discover(
-        in: context, selection: selected[target.workspaceTabID], requestID: requestID)
+        in: context, selection: selection, requestID: requestID)
       guard source.isCurrent(), sources[target.sourcePaneContentID]?.0 == id else {
         throw GitRemoteTransportError.staleContext
       }
@@ -221,7 +250,7 @@ final class GitRepositoryExecutionRuntime {
       let bindings = try await server.discover(path: context.path)
       discovery = GitRepositoryDiscoveryResult(
         context: context, repositories: bindings.map(\.repositoryID),
-        selection: selected[target.workspaceTabID])
+        selection: selection)
       bundle = bindings.first(where: { $0.repositoryID == discovery.selectedRepositoryID }).map {
         GitRepositoryServiceBundle(
           server: server, binding: $0, repositoryStore: repositoryStore,
@@ -230,7 +259,7 @@ final class GitRepositoryExecutionRuntime {
       }
     } else {
       discovery = try await GitRepositoryDiscoveryService().discover(
-        in: context, selection: selected[target.workspaceTabID], requestID: requestID)
+        in: context, selection: selection, requestID: requestID)
       bundle = try discovery.selectedRepositoryID.map {
         try GitRepositoryServiceBundle(
           localRepositoryID: $0, repositoryStore: repositoryStore, operationQueue: operationQueue,
@@ -239,16 +268,7 @@ final class GitRepositoryExecutionRuntime {
       }
     }
     if let bundle, !isCurrent(bundle) { throw GitRemoteTransportError.staleContext }
-    if discoveryRequests[target.workspaceTabID]?.id == requestID,
-      discovery.error == nil, !discovery.repositories.isEmpty
-    {
-      discoveries[target.workspaceTabID] = RetainedDiscovery(
-        target: target, result: discovery, remoteBackend: remoteBackend)
-      if followedTabID == target.workspaceTabID {
-        repositoryStatuses.discover(discovery, target: target)
-      }
-    }
-    return GitFocusedRepositoryExecution(discovery: discovery, bundle: bundle)
+    return (GitFocusedRepositoryExecution(discovery: discovery, bundle: bundle), remoteBackend)
   }
 
   // Focus can change without changing the directory or the authenticated Git connection.

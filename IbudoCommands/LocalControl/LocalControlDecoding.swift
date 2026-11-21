@@ -254,6 +254,8 @@ extension LocalControlRequest: Decodable {
       from: container.superDecoder(forKey: .intent),
       intent: intent
     )
+    readPayload = try LocalControlReadPayload.decode(
+      from: container.superDecoder(forKey: .intent), intent: intent, address: address)
     try Self.validateSource(source, for: intent)
   }
 
@@ -315,7 +317,7 @@ extension LocalControlRequest: Decodable {
       return .unregister(decoded.tmuxIdentity?.payload)
     case .appPing, .appIdentify, .appCapabilities, .actionsList,
       .contextCurrent, .layoutGet, .sshProfilesList,
-      .operationStatus,
+      .operationStatus, .gitStatus, .searchQuery,
       .tmuxRegister, .tmuxUpdate, .tmuxHeartbeat, .tmuxUnregister:
       return nil
     }
@@ -344,7 +346,7 @@ extension LocalControlRequest: Decodable {
       return .unregister
     case .appPing, .appIdentify, .appCapabilities, .actionsList,
       .contextCurrent, .layoutGet, .sshProfilesList,
-      .operationStatus,
+      .operationStatus, .gitStatus, .searchQuery,
       .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
       return nil
     }

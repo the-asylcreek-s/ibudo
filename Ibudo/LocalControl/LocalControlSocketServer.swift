@@ -487,6 +487,7 @@ final class LocalControlEndpointRuntime: LocalControlEndpointLifecycle {
   private let store: LocalControlDiscoveryStore
   private var publication: LocalControlDiscoveryStore.Publication
   private let server: LocalControlSocketServer
+  let reads: LocalControlReads
 
   @MainActor
   static func start(
@@ -525,6 +526,7 @@ final class LocalControlEndpointRuntime: LocalControlEndpointLifecycle {
       capabilities: capabilities,
       actions: actions
     )
+    let reads = LocalControlReads()
     let endpoint = LocalControlEndpoint(
       identity: identity,
       workspaceStore: workspaceStore,
@@ -549,7 +551,8 @@ final class LocalControlEndpointRuntime: LocalControlEndpointLifecycle {
       nvimLifecycle: nvimLifecycle,
       tmuxLifecycle: tmuxLifecycle,
       contextPreflight: contextPreflight,
-      sshProfilesSnapshot: sshProfilesSnapshot
+      sshProfilesSnapshot: sshProfilesSnapshot,
+      reads: reads
     )
     let handler: LocalControlSocketServer.Handler = { data in
       try Task.checkCancellation()
@@ -581,7 +584,8 @@ final class LocalControlEndpointRuntime: LocalControlEndpointLifecycle {
       do {
         try server.startSync()
         try store.publish(publication)
-        return LocalControlEndpointRuntime(store: store, publication: publication, server: server)
+        return LocalControlEndpointRuntime(
+          store: store, publication: publication, server: server, reads: reads)
       } catch {
         server.stop()
         LocalControlTraceRecorder(
@@ -594,11 +598,14 @@ final class LocalControlEndpointRuntime: LocalControlEndpointLifecycle {
     throw lastError ?? LocalControlDiscoveryStore.StartupError.noUsableRuntimeDirectory
   }
 
+  @MainActor
   init(
     store: LocalControlDiscoveryStore,
     publication: LocalControlDiscoveryStore.Publication,
-    server: LocalControlSocketServer
+    server: LocalControlSocketServer,
+    reads: LocalControlReads = LocalControlReads()
   ) {
+    self.reads = reads
     self.store = store
     self.publication = publication
     self.server = server

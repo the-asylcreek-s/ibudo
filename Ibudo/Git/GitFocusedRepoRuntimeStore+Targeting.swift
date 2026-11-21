@@ -93,7 +93,7 @@ extension GitFocusedRepoRuntimeStore {
     }
   }
 
-  private func target(
+  func target(
     from context: ActionContextSnapshot,
     workspaceID: WorkspaceID,
     workspaceTabID: WorkspaceTabID

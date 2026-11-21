@@ -71,7 +71,8 @@ enum RuntimeLaunchComposition {
           inputs: inputs, foundation: foundation, filesRuntime: filesRuntime,
           registry: actions.registryAssembly,
           commandRoutingRuntime: commandRouting.runtime,
-          postDispatchObserver: persistence.postDispatchObserver, focus: focus))
+          postDispatchObserver: persistence.postDispatchObserver, focus: focus),
+        localControlReads: (localControlEndpoint as? LocalControlEndpointRuntime)?.reads)
 
       let runtime = try makeRuntime(
         RuntimeLaunchFinalDependencies(
@@ -80,6 +81,9 @@ enum RuntimeLaunchComposition {
           persistence: persistence,
           commandRouting: commandRouting, localControlEndpoint: localControlEndpoint,
           focus: focus, controller: controller, coordinator: coordinator))
+      if let endpoint = localControlEndpoint as? LocalControlEndpointRuntime {
+        endpoint.reads.gitStore = runtime.gitFocusedRepoRuntimeStore
+      }
       let openRemotePreview = CommandRoutingLaunchBootstrap.makeRemoteFilePreviewCreationHandler(
         RuntimeLaunchFileActionInputs(
           inputs: inputs, foundation: foundation,
