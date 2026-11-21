@@ -9,6 +9,7 @@ public enum LocalControlActionAllowlistDecision: Equatable, Sendable {
 public enum LocalControlActionAllowlistRejection: Equatable, Sendable {
   case unknown(ActionID)
   case notAllowlisted(canonicalID: ActionID)
+  case confirmationRequired(canonicalID: ActionID)
 
   public var responseCode: LocalControlErrorCode {
     switch self {
@@ -16,6 +17,8 @@ public enum LocalControlActionAllowlistRejection: Equatable, Sendable {
       .unknownAction
     case .notAllowlisted:
       .actionUnavailable
+    case .confirmationRequired:
+      .confirmationRequired
     }
   }
 
@@ -25,6 +28,8 @@ public enum LocalControlActionAllowlistRejection: Equatable, Sendable {
       "unknown_action"
     case .notAllowlisted:
       "action_not_allowlisted"
+    case .confirmationRequired:
+      "confirmation_required"
     }
   }
 
@@ -34,6 +39,8 @@ public enum LocalControlActionAllowlistRejection: Equatable, Sendable {
       "Unknown action: \(actionID.rawValue)"
     case .notAllowlisted(let canonicalID):
       "Action is not allowlisted for local control: \(canonicalID.rawValue)"
+    case .confirmationRequired(let canonicalID):
+      "Action requires confirmation: \(canonicalID.rawValue)"
     }
   }
 }
@@ -57,12 +64,43 @@ public enum LocalControlActionAllowlist {
     "tool.nvim.open_file",
     "tool.nvim.open_file_in_ibudo",
     "tool.nvim.add_comment",
+    "workspace.create",
+    "workspace.next",
+    "workspace.previous",
+    "workspace.rename",
+    "workspace.select",
+    "workspace_tab.next",
+    "workspace_tab.previous",
+    "workspace_tab.reorder",
+    "workspace_tab.toggle_snippets_sidebar",
+    "workspace_tab.toggle_files_sidebar",
+    "workspace_tab.toggle_git_sidebar",
+    "workspace_tab.toggle_activity_sidebar",
+    "workspace_tab.show_activity_sidebar",
+    "workspace_tab.toggle_ssh_sidebar",
+    "workspace_tab.toggle_ports_sidebar",
+    "pane.clear_title",
+    "pane.focus_left",
+    "pane.focus_right",
+    "pane.focus_up",
+    "pane.focus_down",
+    "pane.focus_in_slot",
+    "pane.move_left",
+    "pane.move_right",
+    "pane.move_up",
+    "pane.move_down",
+    "pane.move_to_slot",
+    "pane.reorder_in_slot",
+    "pane.split_with_pane",
+    "terminal.new_pane",
+    "terminal.reload_config",
   ]
 
   public static let allowedEndpointIntents: [LocalControlEndpointIntent] = [
     .appPing,
     .appIdentify,
     .appCapabilities,
+    .actionsList,
     .contextCurrent,
     .operationStatus,
     .layoutGet,
@@ -103,11 +141,14 @@ public enum LocalControlActionAllowlist {
     registry: ActionRegistry
   ) -> LocalControlActionAllowlistDecision {
     let canonicalID = registry.canonicalID(for: actionID)
-    guard registry.descriptor(for: actionID) != nil else {
+    guard let descriptor = registry.descriptor(for: actionID) else {
       return .rejected(.unknown(actionID))
     }
     guard allowedActionIDSet.contains(canonicalID) else {
       return .rejected(.notAllowlisted(canonicalID: canonicalID))
+    }
+    guard !descriptor.requiresConfirmation else {
+      return .rejected(.confirmationRequired(canonicalID: canonicalID))
     }
     return .allowed(canonicalID: canonicalID)
   }

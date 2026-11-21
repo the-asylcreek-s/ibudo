@@ -68,11 +68,37 @@ extension LocalControlEndpointTests {
       "pane.focus_up",
       "pane.focus_down",
     ] {
-      XCTAssertFalse(
+      XCTAssertTrue(
         capabilities.body?["action_ids"]?.arrayValue?.contains(.string(actionID)) == true)
     }
     XCTAssertFalse(
       capabilities.body?["action_ids"]?.arrayValue?.contains(.string("action.run")) == true)
+  }
+
+  func testActionCatalogNeedsNoTargetAndUsesSourcePolicy() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint(
+      dispatcher: ActionDispatcher(registry: try ActionRegistry.builtIns())
+    )
+    let response = try fixture.response(
+      from: endpoint,
+      request: Self.request(intent: ["kind": "actions.list"], requestID: "catalog")
+    )
+
+    XCTAssertTrue(response.ok)
+    XCTAssertNil(response.target)
+    XCTAssertEqual(response.requestID, "catalog")
+    let entries = try XCTUnwrap(response.body?["actions"]?.arrayValue)
+    XCTAssertTrue(entries.contains { $0.objectValue?["id"] == .string("workspace.select") })
+
+    let rejected = try fixture.response(
+      from: endpoint,
+      request: Self.request(
+        source: ["kind": "helper", "tool": "untrusted/tool"],
+        intent: ["kind": "actions.list"]
+      )
+    )
+    XCTAssertEqual(rejected.error?.code, .unauthorizedSource)
   }
 
   func testEndpointOwnedPaneAddressRequiresFreshness() throws {

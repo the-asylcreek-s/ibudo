@@ -313,7 +313,8 @@ extension LocalControlRequest: Decodable {
         try container.decodeIfPresent(LocalControlNvimSurfacePayloadDecoder.self, forKey: .payload)
         ?? .empty
       return .unregister(decoded.tmuxIdentity?.payload)
-    case .appPing, .appIdentify, .appCapabilities, .contextCurrent, .layoutGet, .sshProfilesList,
+    case .appPing, .appIdentify, .appCapabilities, .actionsList,
+      .contextCurrent, .layoutGet, .sshProfilesList,
       .operationStatus,
       .tmuxRegister, .tmuxUpdate, .tmuxHeartbeat, .tmuxUnregister:
       return nil
@@ -341,7 +342,8 @@ extension LocalControlRequest: Decodable {
       try container.rejectNullPayloadIfPresent()
       _ = try container.decodeIfPresent(StrictEmptyLocalControlPayload.self, forKey: .payload)
       return .unregister
-    case .appPing, .appIdentify, .appCapabilities, .contextCurrent, .layoutGet, .sshProfilesList,
+    case .appPing, .appIdentify, .appCapabilities, .actionsList,
+      .contextCurrent, .layoutGet, .sshProfilesList,
       .operationStatus,
       .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
       return nil

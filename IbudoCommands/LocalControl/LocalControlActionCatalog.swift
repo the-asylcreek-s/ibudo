@@ -1,0 +1,53 @@
+public enum LocalControlActionCatalog {
+  public static func response(requestID: String?, registry: ActionRegistry) -> LocalControlResponse
+  {
+    let actions = registry.allDescriptors()
+      .filter { LocalControlActionAllowlist.allows(actionID: $0.id, registry: registry) }
+      .sorted { $0.id.rawValue < $1.id.rawValue }
+      .map { entry(for: $0, registry: registry) }
+    return .success(requestID: requestID, data: ["actions": .array(actions)])
+  }
+
+  private static func entry(
+    for descriptor: ActionDescriptor,
+    registry: ActionRegistry
+  ) -> LocalControlJSONValue {
+    let schema = descriptor.payloadSchema
+    let fields: [LocalControlJSONValue] = schema.fields.sorted { $0.key < $1.key }.map {
+      name, field in
+      .object([
+        "field": .string(name),
+        "type": .string(wireType(field.valueType)),
+        "required": .bool(field.isRequired),
+      ])
+    }
+    let effects: [(ActionSideEffects, String)] = [
+      (.mutatesSession, "mutates_session"),
+      (.mutatesConfig, "mutates_config"),
+      (.mutatesExternalState, "mutates_external_state"),
+    ]
+    return .object([
+      "id": .string(descriptor.id.rawValue),
+      "aliases": .array(registry.aliases(for: descriptor.id).map { .string($0.rawValue) }),
+      "title": .string(descriptor.title),
+      "category": .string(descriptor.category.rawValue),
+      "context": .string(descriptor.context.rawValue),
+      "payload_schema": .object([
+        "fields": .array(fields),
+        "allows_unknown_fields": .bool(schema.allowsUnknownFields),
+      ]),
+      "side_effects": .array(
+        effects.filter { descriptor.sideEffects.contains($0.0) }.map { .string($0.1) }),
+      "requires_confirmation": .bool(descriptor.requiresConfirmation),
+    ])
+  }
+
+  private static func wireType(_ type: ActionPayloadValueType) -> String {
+    switch type {
+    case .string: "string"
+    case .number: "number"
+    case .bool: "boolean"
+    case .null: "null"
+    }
+  }
+}

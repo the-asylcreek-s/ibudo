@@ -186,7 +186,7 @@ extension LocalControlEndpointTests {
     let fixture = LocalControlEndpointFixture()
     let dispatcher = ActionDispatcher(
       registry: try ActionRegistry(descriptors: [
-        LocalControlEndpointFixture.descriptor(id: "pane.clear_title", fields: [:])
+        LocalControlEndpointFixture.descriptor(id: "workspace.delete", fields: [:])
       ]))
     let bridge = LocalControlDispatchBridge(
       resolver: LocalControlTargetResolver(
@@ -215,10 +215,58 @@ extension LocalControlEndpointTests {
       requestID: "excluded-before-target",
       address: missingFreshnessAndTarget,
       kind: .run,
-      request: ActionRequest(id: "pane.clear_title")
+      request: ActionRequest(id: "workspace.delete")
     )
     XCTAssertEqual(excluded.failure?.code, .actionUnavailable)
     XCTAssertEqual(excluded.failure?.diagnosticCode, "action_not_allowlisted")
+  }
+
+  func testWorkspaceSelectionBindsPayloadToFreshAddress() throws {
+    let fixture = LocalControlEndpointFixture()
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry.builtIns()
+    )
+    let bridge = LocalControlDispatchBridge(
+      resolver: LocalControlTargetResolver(
+        workspaceStore: fixture.workspaceStore, identity: fixture.identity
+      ),
+      dispatcher: dispatcher
+    )
+    let address = fixture.address(
+      workspace: "workspace:#2",
+      workspaceTab: "tab:#2",
+      originWorkspace: "workspace:base",
+      originWorkspaceTab: "tab:tab-one-a",
+      appBootID: fixture.identity.appBootID,
+      contextGeneration: fixture.identity.contextGeneration
+    )
+    let request = ActionRequest(id: "workspace.select")
+    let result = try bridge.normalizedAction(
+      requestID: nil, address: address, kind: .run, request: request
+    ).get()
+
+    XCTAssertEqual(result.request.payload["workspace_id"], .string("workspace-two"))
+    XCTAssertEqual(result.target.workspaceTabID, "tab-two-b")
+    XCTAssertNil(result.target.paneID)
+
+    let conflicting = bridge.normalizedAction(
+      requestID: nil, address: address, kind: .run,
+      request: ActionRequest(id: "workspace.select", payload: ["workspace_id": .string("base")])
+    )
+    XCTAssertEqual(conflicting.failure?.diagnosticCode, "target_payload_mismatch")
+
+    let staleAddress = fixture.address(
+      workspace: "workspace:workspace-two",
+      workspaceTab: "tab:tab-two-b",
+      appBootID: fixture.identity.appBootID,
+      contextGeneration: fixture.identity.contextGeneration - 1
+    )
+    for kind in [LocalControlActionIntentKind.run, .availability] {
+      let stale = bridge.normalizedAction(
+        requestID: nil, address: staleAddress, kind: kind, request: request
+      )
+      XCTAssertEqual(stale.failure?.diagnosticCode, "context_generation_mismatch")
+    }
   }
 
   func testStaleRequestFailsBeforeDispatch() {

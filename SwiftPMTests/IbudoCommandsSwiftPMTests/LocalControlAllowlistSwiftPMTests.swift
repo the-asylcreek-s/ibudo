@@ -59,6 +59,7 @@ struct LocalControlAllowlistSwiftPMTests {
       LocalControlEndpointIntent.appPing,
       .appIdentify,
       .appCapabilities,
+      .actionsList,
       .contextCurrent,
       .operationStatus,
       .nvimRegister,
@@ -142,9 +143,6 @@ struct LocalControlAllowlistSwiftPMTests {
   func excludedRegisteredActionsAreRejectedBeforeDispatch() throws {
     let executed = ExecutionProbe()
     let excluded: [ActionID] = [
-      "pane.clear_title",
-      "workspace_tab.next",
-      "workspace_tab.previous",
       "file_preview.open",
       "browser.open_url",
       "browser.back",
@@ -205,7 +203,7 @@ struct LocalControlAllowlistSwiftPMTests {
   }
 
   @Test
-  func directionalPaneFocusActionsAreNotExposedToLocalControl() throws {
+  func directionalPaneFocusActionsAreExposedToLocalControl() throws {
     let actionIDs: [ActionID] = [
       "pane.focus_left",
       "pane.focus_right",
@@ -217,10 +215,10 @@ struct LocalControlAllowlistSwiftPMTests {
     )
 
     for actionID in actionIDs {
-      expectFalse(LocalControlActionAllowlist.allowedActionIDs.contains(actionID))
+      expectTrue(LocalControlActionAllowlist.allowedActionIDs.contains(actionID))
       expectEqual(
         LocalControlActionAllowlist.decision(for: actionID, registry: registry),
-        .rejected(.notAllowlisted(canonicalID: actionID))
+        .allowed(canonicalID: actionID)
       )
     }
   }

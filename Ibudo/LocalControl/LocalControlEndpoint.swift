@@ -236,6 +236,12 @@ struct LocalControlEndpoint {
       return (layoutResponse(request), [:])
     case .sshProfilesList:
       return (sshProfilesResponse(requestID: request.requestID), [:])
+    case .actionsList:
+      return (
+        LocalControlActionCatalog.response(
+          requestID: request.requestID, registry: bridge.dispatcher.registry),
+        [:]
+      )
     case .contextCurrent:
       switch bridge.resolver.resolve(address: request.address, freshness: .none) {
       case .failure(let error):

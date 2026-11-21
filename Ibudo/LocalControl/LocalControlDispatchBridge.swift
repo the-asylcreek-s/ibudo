@@ -273,7 +273,7 @@ struct LocalControlDispatchBridge {
     target: LocalControlResolvedTarget
   ) -> Result<[String: ActionPayload], LocalControlRequestError> {
     var normalized = payload
-    let targetValues: [String: String?] = [
+    var targetValues: [String: String?] = [
       "workspace_tab_id": target.workspaceTabID.rawValue,
       "pane_id": target.paneID?.rawValue,
     ]
@@ -286,7 +286,10 @@ struct LocalControlDispatchBridge {
       }
       normalized["workspace_id"] = workspaceID
     }
-    for key in ["workspace_tab_id", "pane_id"] {
+    if descriptor.id == "workspace.select" || descriptor.id == "workspace.rename" {
+      targetValues["workspace_id"] = target.workspaceID.rawValue
+    }
+    for key in targetValues.keys.sorted() {
       guard descriptor.payloadSchema.fields[key] != nil else {
         continue
       }
@@ -314,7 +317,13 @@ struct LocalControlDispatchBridge {
       .paneTargetCurrentAppBoot
     case "workspace.delete", "workspace_tab.create", "workspace_tab.select", "workspace_tab.rename",
       "workspace_tab.close", "workspace_tab.goto", "ssh.connect_profile",
-      "diagnostics.copy_action_context":
+      "diagnostics.copy_action_context",
+      "workspace.create", "workspace.next", "workspace.previous", "workspace.rename",
+      "workspace.select", "workspace_tab.next", "workspace_tab.previous", "workspace_tab.reorder",
+      "workspace_tab.toggle_snippets_sidebar", "workspace_tab.toggle_files_sidebar",
+      "workspace_tab.toggle_git_sidebar", "workspace_tab.toggle_activity_sidebar",
+      "workspace_tab.show_activity_sidebar", "workspace_tab.toggle_ssh_sidebar",
+      "workspace_tab.toggle_ports_sidebar", "terminal.new_pane", "terminal.reload_config":
       .workspaceTab
     default:
       .paneTarget

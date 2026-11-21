@@ -50,8 +50,8 @@ import Testing
 
 @Test func localControlDecodesEndpointOwnedIntents() throws {
   for kind in [
-    "app.ping", "app.identify", "app.capabilities", "context.current", "layout.get",
-    "ssh.profiles.list",
+    "app.ping", "app.identify", "app.capabilities", "actions.list", "context.current", "layout.get",
+    "ssh.profiles.list", "operation.status",
   ] {
     let request = try LocalControlRequest.decode(
       from: requestData(

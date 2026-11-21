@@ -54,6 +54,7 @@ public enum LocalControlEndpointIntent: String, Equatable, Sendable {
   case appPing = "app.ping"
   case appIdentify = "app.identify"
   case appCapabilities = "app.capabilities"
+  case actionsList = "actions.list"
   case contextCurrent = "context.current"
   case operationStatus = "operation.status"
   case layoutGet = "layout.get"
