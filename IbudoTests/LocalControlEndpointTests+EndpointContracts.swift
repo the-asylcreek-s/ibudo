@@ -255,7 +255,7 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(observedPostDispatches.map(\.id), ["pane.focus"])
   }
 
-  func testConfirmationRequiredReturnsFailureWithoutRetry() throws {
+  func testConfirmationRequiredReturnsSingleUseChallenge() throws {
     let fixture = LocalControlEndpointFixture()
     let handlerCalls = LocalControlEndpointCounter()
     let dispatcher = ActionDispatcher(
@@ -270,17 +270,27 @@ extension LocalControlEndpointTests {
           }
         )
       ]))
+    let endpoint = fixture.endpoint(dispatcher: dispatcher)
+    let address = fixture.validTabAddress()
+    var intent = ["kind": "action.run", "action_id": "workspace_tab.close"]
     let response = try fixture.response(
-      from: fixture.endpoint(dispatcher: dispatcher),
-      request: Self.request(
-        address: fixture.validTabAddress(),
-        intent: ["kind": "action.run", "action_id": "workspace_tab.close"]
-      )
-    )
+      from: endpoint, request: Self.request(address: address, intent: intent))
 
-    XCTAssertFalse(response.ok)
-    XCTAssertEqual(response.error?.code, .confirmationRequired)
+    XCTAssertTrue(response.ok)
+    XCTAssertEqual(response.data?["status"], .string("confirmation_required"))
     XCTAssertEqual(handlerCalls.value, 0)
+    guard case .string(let token) = response.data?["confirmation_token"] else {
+      return XCTFail("Missing confirmation token")
+    }
+
+    intent["confirmation_token"] = token
+    let retry = Self.request(address: address, intent: intent)
+    XCTAssertTrue(try fixture.response(from: endpoint, request: retry).ok)
+    XCTAssertEqual(handlerCalls.value, 1)
+    let replay = try fixture.response(from: endpoint, request: retry)
+    XCTAssertEqual(replay.error?.code, .invalidConfirmation)
+    XCTAssertEqual(replay.error?.diagnosticCode, "confirmation_token_unknown_or_used")
+    XCTAssertEqual(handlerCalls.value, 1)
   }
 
   func testContextCurrentAndAddressedDispatchUseCanonicalTargets() throws {
