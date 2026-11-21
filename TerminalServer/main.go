@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -64,6 +65,7 @@ type event struct {
 	Sequence        uint64           `json:"sequence"`
 	Cols            int              `json:"cols,omitempty"`
 	Rows            int              `json:"rows,omitempty"`
+	Code            string           `json:"code,omitempty"`
 	Message         string           `json:"message,omitempty"`
 	Busy            bool             `json:"busy"`
 	Exited          bool             `json:"exited"`
@@ -71,24 +73,30 @@ type event struct {
 	Terminals       []event          `json:"terminals,omitempty"`
 	Context         *terminalContext `json:"context,omitempty"`
 }
+
+const maxDeferredViewerEvents = 128
+
 type viewer struct {
-	conn     net.Conn
-	out      chan event
-	overflow sync.Once
-	lagged   sync.Once
+	conn   net.Conn
+	out    chan event
+	lagged sync.Once
 
 	// A lagging viewer skips queued output and later receives one canonical
-	// snapshot, so a burst never disconnects it or blocks the PTY reader.
+	// snapshot without blocking the PTY reader.
 	// Lock order: terminal.mu before viewer.mu.
 	mu       sync.Mutex
 	term     *terminal
 	stale    bool
+	overflow bool
 	deferred []event
 }
 
 func (v *viewer) send(e event) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if v.overflow {
+		return
+	}
 	if !v.stale {
 		select {
 		case v.out <- e:
@@ -97,10 +105,7 @@ func (v *viewer) send(e event) {
 		}
 		// An unattached connection has no terminal state to resync.
 		if v.term == nil {
-			v.overflow.Do(func() {
-				log.Printf("viewer queue overflow: backend=%s sequence=%d pending=%d", e.Backend, e.Sequence, len(v.out))
-				v.conn.Close()
-			})
+			v.closeForOverflow(e)
 			return
 		}
 		v.stale = true
@@ -109,9 +114,30 @@ func (v *viewer) send(e event) {
 		})
 	}
 	// The resync snapshot supersedes skipped output; other events still matter.
-	if e.Type != "output" && e.Type != "snapshot" {
-		v.deferred = append(v.deferred, e)
+	if e.Type == "output" || e.Type == "snapshot" {
+		return
 	}
+	if e.Type == "status" {
+		for i, pending := range v.deferred {
+			if pending.Type == "status" {
+				v.deferred = slices.Delete(v.deferred, i, i+1)
+				break
+			}
+		}
+	}
+	if len(v.deferred) == maxDeferredViewerEvents {
+		v.closeForOverflow(e)
+		return
+	}
+	v.deferred = append(v.deferred, e)
+}
+
+// Requires v.mu.
+func (v *viewer) closeForOverflow(e event) {
+	v.overflow = true
+	log.Printf("viewer queue overflow: backend=%s sequence=%d pending=%d deferred=%d", e.Backend, e.Sequence, len(v.out), len(v.deferred))
+	v.deferred = nil
+	v.conn.Close()
 }
 
 // resync runs on the writer once the queue drains. While stale, send enqueues
@@ -121,7 +147,7 @@ func (v *viewer) resync() ([]event, error) {
 	t := v.term
 	// Producers stop queueing once stale, so an empty queue here stays empty
 	// and every skipped output precedes the snapshot.
-	ready := v.stale && len(v.out) == 0
+	ready := !v.overflow && v.stale && len(v.out) == 0
 	v.mu.Unlock()
 	if !ready {
 		return nil, nil
@@ -550,8 +576,7 @@ func (s *server) handle(conn net.Conn) {
 				continue
 			}
 			cols, rows := dimensions(r.Cols, r.Rows)
-			var err error
-			t, err = s.get(r, cols, rows)
+			target, err := s.get(r, cols, rows)
 			if errors.Is(err, errLost) {
 				v.send(event{Type: "lost", TerminalID: r.TerminalID})
 				continue
@@ -565,36 +590,39 @@ func (s *server) handle(conn net.Conn) {
 				v.send(event{Type: "error", Message: err.Error()})
 				continue
 			}
-			t.mu.Lock()
-			if t.exited {
-				v.send(t.event("exited", nil))
-				t.mu.Unlock()
+			target.mu.Lock()
+			if target.exited {
+				v.send(target.event("exited", nil))
+				target.mu.Unlock()
 				continue
 			}
 			if r.Appearance != nil {
-				if err := r.Appearance.validate(); err != nil {
-					v.send(event{Type: "error", Message: err.Error()})
-					t.mu.Unlock()
-					continue
+				err = r.Appearance.validate()
+				if err == nil {
+					err = target.emu.applyAppearance(r.Appearance)
 				}
-				if err := t.emu.applyAppearance(r.Appearance); err != nil {
+				// The same request fails the same way, so retrying cannot help.
+				if err != nil {
 					v.send(event{Type: "error", Message: err.Error()})
-					t.mu.Unlock()
+					target.mu.Unlock()
 					continue
 				}
 			}
-			t.cols, t.rows = cols, rows
-			t.resize(r, cols, rows)
-			data, err := t.emu.snapshot()
+			target.cols, target.rows = cols, rows
+			target.resize(r, cols, rows)
+			data, err := target.emu.snapshot()
 			if err != nil {
-				v.send(event{Type: "error", Message: err.Error()})
-			} else {
-				v.send(t.event("snapshot", data))
-				v.mu.Lock()
-				v.term = t
-				v.mu.Unlock()
-				t.viewers[v] = true
+				v.send(event{Type: "error", Code: "attach_retry", Message: err.Error()})
+				target.mu.Unlock()
+				continue
 			}
+
+			t = target
+			v.send(t.event("snapshot", data))
+			v.mu.Lock()
+			v.term = t
+			v.mu.Unlock()
+			t.viewers[v] = true
 			v.send(t.event("status", nil))
 			t.mu.Unlock()
 			continue

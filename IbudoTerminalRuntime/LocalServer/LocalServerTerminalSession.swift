@@ -298,7 +298,8 @@ final class LocalServerTerminalSession {
         while !Task.isCancelled {
           try? await Task.sleep(for: .milliseconds(250))
           guard !Task.isCancelled, let self, generation == expectedGeneration else { return }
-          connection?.send(["op": "status"])
+          // Status requires an attached terminal; a failed attach would answer every poll with an error.
+          if receivedSnapshot { connection?.send(["op": "status"]) }
         }
       }
     } catch {
@@ -366,6 +367,12 @@ final class LocalServerTerminalSession {
       return
     }
     if type == "error" {
+      if event["code"] as? String == "attach_retry" {
+        disconnect()
+        onConnectionStatus?("Reconnecting to local server…")
+        retryConnection()
+        return
+      }
       if managedResource != nil, !receivedSnapshot {
         disconnect()
         lost = true
