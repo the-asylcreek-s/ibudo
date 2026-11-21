@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"strings"
@@ -19,8 +20,21 @@ func TestSlowViewerResynchronizesInsteadOfDisconnecting(t *testing.T) {
 	env := map[string]string{"HOME": s.dir + "/shell-home", "PATH": "/usr/bin:/bin", "TERM": "xterm-256color", "PS1": "ready> "}
 	c.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "burst", Cols: 80, Rows: 24, Environment: env})
 	c.kind(t, "snapshot")
-	c.send(t, request{Op: "input", Data: []byte("for i in $(seq 1 20000); do printf 'L%05d\\n' $i; done; printf 'BURST_%s\\n' DONE\r")})
-	time.Sleep(2 * time.Second) // Stop reading while the burst overflows the viewer queue.
+	// The net.Pipe peer has stopped reading. Feed the actual viewer queue
+	// directly so PTY batching and shell throughput cannot mask overflow.
+	s.mu.Lock()
+	term := s.terminals["burst"]
+	s.mu.Unlock()
+	term.mu.Lock()
+	for i := 1; i <= 20000; i++ {
+		line := fmt.Appendf(nil, "L%05d\r\n", i)
+		term.emu.write(line)
+		term.sendOutput(line)
+	}
+	tail := []byte("BURST_DONE\r\n")
+	term.emu.write(tail)
+	term.sendOutput(tail)
+	term.mu.Unlock()
 
 	var last uint64
 	resynced := false

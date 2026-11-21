@@ -382,19 +382,12 @@ func (t *terminal) sendOutput(b []byte) {
 }
 
 func (s *server) read(t *terminal) {
-	b := make([]byte, 32768)
-	for {
-		n, err := t.master.Read(b)
-		if n > 0 {
-			t.mu.Lock()
-			t.emu.write(b[:n])
-			t.sendOutput(b[:n])
-			t.mu.Unlock()
-		}
-		if err != nil {
-			break
-		}
-	}
+	readPTYOutput(t.master, func(b []byte) {
+		t.mu.Lock()
+		t.emu.write(b)
+		t.sendOutput(b)
+		t.mu.Unlock()
+	})
 	t.cmd.Wait()
 	t.mu.Lock()
 	t.master.Close()
