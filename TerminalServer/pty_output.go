@@ -60,7 +60,12 @@ func readPTYOutput(r io.Reader, emit func([]byte)) error {
 			now := time.Now()
 			idle := now.Sub(lastRead) >= ptyIdleGap
 			lastRead = now
-			if idle && len(batch) == 0 {
+			// A read after a quiet gap is likely interactive echo; don't hold
+			// it behind the tail of an earlier burst.
+			if idle {
+				if len(batch) > 0 {
+					flush()
+				}
 				emit(chunk)
 				continue
 			}
