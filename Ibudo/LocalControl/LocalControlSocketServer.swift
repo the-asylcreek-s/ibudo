@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import IbudoCommands
+import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 
