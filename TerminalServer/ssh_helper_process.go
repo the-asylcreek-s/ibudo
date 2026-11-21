@@ -148,6 +148,10 @@ func runSSHHelper(ctx context.Context, profile sshProfile, directory, command st
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+	var status *exec.ExitError
+	if errors.As(p.err, &status) && status.ExitCode() == 78 {
+		return nil, status
+	}
 	if p.err != nil || !p.stderr.empty() {
 		return nil, errors.New("helper command failed")
 	}

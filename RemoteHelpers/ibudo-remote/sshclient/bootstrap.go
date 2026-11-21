@@ -54,6 +54,10 @@ func bootstrapFailure(stage, code string, started time.Time) error {
 }
 
 func commandFailureCode(err error) string {
+	var status interface{ ExitCode() int }
+	if errors.As(err, &status) && status.ExitCode() == 78 {
+		return "incompatible_artifact"
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "timeout"
 	}

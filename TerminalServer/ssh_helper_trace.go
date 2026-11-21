@@ -9,6 +9,10 @@ type sshHelperFailure struct {
 
 func (f sshHelperFailure) Error() string { return f.stage + ": " + f.code }
 
+func (f sshHelperFailure) permanent() bool {
+	return f.code == "incompatible_artifact" || f.code == "missing_catalog" || f.code == "protocol_mismatch"
+}
+
 func newSSHHelperFailure(stage, code string, started time.Time) sshHelperFailure {
 	return sshHelperFailure{stage, code, time.Since(started)}
 }
