@@ -110,9 +110,8 @@ final class LocalServerTerminalSession {
 
   func attachSurface() {
     surfaceAttached = true
-    if let snapshotRestoreFailure {
-      onConnectionStatus?(snapshotRestoreFailure)
-    }
+    // Showing the pane again retries once, so a later exit or server restart can still reach it.
+    snapshotRestoreFailure = nil
     connectWhenReady()
   }
 
@@ -127,7 +126,7 @@ final class LocalServerTerminalSession {
     connectWhenReady()
   }
 
-  private func acknowledge(columns: Int, rows: Int) {
+  func acknowledge(columns: Int, rows: Int) {
     let grid = Grid(columns: columns, rows: rows)
     acknowledgedGrid = grid
     if connection != nil {

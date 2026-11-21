@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import GhosttyTerminal
 import IbudoCore
 import Testing
 
@@ -53,7 +54,9 @@ struct LocalServerTerminalSessionTests {
     #expect(reconnected == [paneID])
   }
 
-  @Test func oversizedSnapshotKeepsThePaneFailureAcrossSurfaceAttachments() {
+  @Test(.timeLimit(.minutes(1))) func oversizedSnapshotStopsReconnectingUntilThePaneIsShownAgain()
+    async throws
+  {
     let session = LocalServerTerminalSession(
       socketPath: unreachableLocalServerSocketPath, terminalID: "t1", cwd: nil, environment: [:],
       managedResource: .init(connectionID: "ssh", generation: "1"))
@@ -61,19 +64,36 @@ struct LocalServerTerminalSessionTests {
     var managedConnectionLost = false
     session.onConnectionStatus = { status = $0 }
     session.onManagedConnectionLost = { managedConnectionLost = true }
+    let grid = TerminalGridMetrics(
+      columns: 80, rows: 24, widthPixels: 0, heightPixels: 0, cellWidthPixels: 0,
+      cellHeightPixels: 0)
+    let unavailable = "Local server unavailable"
+    session.attachSurface()
+    session.resizeRequested(grid)
+    session.acknowledge(columns: 80, rows: 24)
+    try await waitUntil { status?.hasPrefix(unavailable) == true }
 
     session.receive(Data(#"{"type":"error","code":"snapshot_too_large"}"#.utf8))
-    #expect(status == "Scrollback is too large to restore. Lower scrollback-limit and start a new terminal.")
+    let failure =
+      "Scrollback is too large to restore. Lower scrollback-limit and start a new terminal."
+    #expect(status == failure)
     #expect(!managedConnectionLost)
+    // A resize while the pane stays visible must not start another attach.
+    session.resizeRequested(grid)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(status == failure)
 
     session.detachSurface()
     status = nil
     session.attachSurface()
-    #expect(status?.contains("scrollback-limit") == true)
+    session.resizeRequested(grid)
+    try await waitUntil { status?.hasPrefix(unavailable) == true }
   }
 
   /// A released pane is detached; closing it must confirm a running job until the server says otherwise.
-  @Test(.timeLimit(.minutes(1))) func detachedSessionConfirmsCloseUntilProbeReportsIdle() async throws {
+  @Test(.timeLimit(.minutes(1))) func detachedSessionConfirmsCloseUntilProbeReportsIdle()
+    async throws
+  {
     let peer = try PrivateSocketPeer()
     let idle = #"{"type":"list","terminals":[{"terminalID":"t1","pid":42,"busy":false}]}"#
     let launchProbe = Task.detached { serveOneProbe(peer, reply: idle) }
