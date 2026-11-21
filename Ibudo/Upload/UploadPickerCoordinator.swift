@@ -110,6 +110,8 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
         try await approve(entries)
         _ = try await transport.home(.destination, endpoint: endpoint, capturedSession: capturedSession)
       }
+      // Source validation awaited; recheck the session with no suspension before the batch starts.
+      try registry.validateUploadSession(capturedSession)
     } else {
       _ = try await transport.home(.destination, endpoint: endpoint)
       files = try await transport.captureLocalSources(paths)

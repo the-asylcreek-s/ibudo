@@ -49,7 +49,9 @@ final class LocalControlTransferApprovalTests: XCTestCase {
       })
     let registry = try ActionRegistry.builtIns(sshActions: SSHActionHandlers(
       startTransfer: { request, _, _, _ in
-        let transferID = try await LocalControlTransferApproval.startApprovedTransfer {
+        let transferID = try await LocalControlTransferApproval.startApprovedTransfer(
+          sessionIsValid: { true }
+        ) {
           let entries = try await transport.captureAndApproveLocalSources([source.path]) { shown in
             XCTAssertEqual(shown.map(\.path), [source.path])
             try Data("other".utf8).write(to: source, options: .atomic)
@@ -84,7 +86,7 @@ final class LocalControlTransferApprovalTests: XCTestCase {
 
   func testApprovedStartupTranslatesHelperUnavailableAndPreservesTransportErrors() async {
     do {
-      _ = try await LocalControlTransferApproval.startApprovedTransfer {
+      _ = try await LocalControlTransferApproval.startApprovedTransfer(sessionIsValid: { false }) {
         throw SSHFileUploadError.helperUnavailable
       }
       XCTFail("Expected an approval mismatch")
@@ -92,7 +94,15 @@ final class LocalControlTransferApprovalTests: XCTestCase {
       XCTAssertEqual((error as? LocalControlRequestError)?.code, .approvalMismatch)
     }
     do {
-      _ = try await LocalControlTransferApproval.startApprovedTransfer {
+      _ = try await LocalControlTransferApproval.startApprovedTransfer(sessionIsValid: { true }) {
+        throw SSHFileUploadError.helperUnavailable
+      }
+      XCTFail("Expected helper unavailable")
+    } catch {
+      XCTAssertEqual(error as? SSHFileUploadError, .helperUnavailable)
+    }
+    do {
+      _ = try await LocalControlTransferApproval.startApprovedTransfer(sessionIsValid: { true }) {
         throw SSHFileUploadError.protocolFailure
       }
       XCTFail("Expected a protocol failure")

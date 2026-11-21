@@ -33,12 +33,14 @@ struct LocalControlTransferApproval {
     guard matches() else { throw LocalControlRequestError(code: .approvalMismatch) }
   }
 
-  static func startApprovedTransfer(_ start: () async throws -> UUID?) async throws -> UUID? {
+  static func startApprovedTransfer(
+    sessionIsValid: () -> Bool, _ start: () async throws -> UUID?
+  ) async throws -> UUID? {
     do {
       return try await start()
-    } catch SSHFileUploadError.staleSession, SSHFileUploadError.helperUnavailable,
-      SSHFileUploadError.sourceChanged
-    {
+    } catch SSHFileUploadError.staleSession, SSHFileUploadError.sourceChanged {
+      throw LocalControlRequestError(code: .approvalMismatch)
+    } catch SSHFileUploadError.helperUnavailable where !sessionIsValid() {
       throw LocalControlRequestError(code: .approvalMismatch)
     }
   }

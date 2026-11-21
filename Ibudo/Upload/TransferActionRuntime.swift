@@ -67,7 +67,9 @@ struct TransferActionRuntime {
     let approval = LocalControlTransferApproval { request, deadline in
       try await LocalControlTransferApproval.present(request, deadline: deadline, parent: parent)
     }
-    return try await LocalControlTransferApproval.startApprovedTransfer {
+    return try await LocalControlTransferApproval.startApprovedTransfer(
+      sessionIsValid: { (try? registry.validateUploadSession(session)) != nil }
+    ) {
       try await coordinator.startTransfer(
         paths: paths, destination: destination, paneID: paneID,
         policy: policy, originWindowID: String(parent.windowNumber), capturedSession: session
