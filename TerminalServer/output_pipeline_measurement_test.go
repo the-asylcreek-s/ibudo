@@ -203,8 +203,6 @@ func measureOutput(t *testing.T, args []string, expected []byte, attached, trick
 			}
 		}()
 	}
-	const readBytes = 32768
-	buffer := make([]byte, readBytes)
 	chunks := make([]int, 0, len(expected)/512+160)
 	var parse time.Duration
 	received := make([]byte, 0, len(expected)+65536)
@@ -223,26 +221,18 @@ func measureOutput(t *testing.T, args []string, expected []byte, attached, trick
 		}
 	}()
 	term.master, term.pid = master, cmd.Process.Pid
-	for {
-		n, err := master.Read(buffer)
-		if n > 0 {
-			// Mirror server.read's hot path. The measurements are inside the
-			// loop so native parser time and each successful read are observable.
-			term.mu.Lock()
-			parseStart := time.Now()
-			term.emu.write(buffer[:n])
-			parse += time.Since(parseStart)
-			term.sendOutput(buffer[:n])
-			term.mu.Unlock()
-			chunks = append(chunks, n)
-			received = append(received, buffer[:n]...)
-		}
-		if err != nil {
-			if err != io.EOF && !errors.Is(err, syscall.EIO) {
-				t.Fatal(err)
-			}
-			break
-		}
+	err = readPTYOutput(master, func(batch []byte) {
+		term.mu.Lock()
+		parseStart := time.Now()
+		term.emu.write(batch)
+		parse += time.Since(parseStart)
+		term.sendOutput(batch)
+		term.mu.Unlock()
+		chunks = append(chunks, len(batch))
+		received = append(received, batch...)
+	})
+	if err != io.EOF && !errors.Is(err, syscall.EIO) {
+		t.Fatal(err)
 	}
 	var wire measurementWriterResult
 	if err := cmd.Wait(); err != nil {
@@ -296,7 +286,7 @@ func measureOutput(t *testing.T, args []string, expected []byte, attached, trick
 			histogram[4]++
 		}
 	}
-	t.Logf("bytes=%d reads=%d events_per_MiB=%.2f read_bytes=%d/%d/%d/%d/%d histogram=%v parse_ms_per_MiB=%.3f parse_MiB_s=%.2f wall_ms=%.3f cpu_ms=%.3f cpu_core_pct=%.2f replay_cpu_ms=%.3f replay_share_pct=%.2f delivered_outputs=%d resync_snapshots=%d wire_bytes=%d delivered_frames_per_MiB=%.2f trickle_p95_us=%d",
+	t.Logf("bytes=%d batches=%d events_per_MiB=%.2f batch_bytes=%d/%d/%d/%d/%d histogram=%v parse_ms_per_MiB=%.3f parse_MiB_s=%.2f wall_ms=%.3f cpu_ms=%.3f cpu_core_pct=%.2f replay_cpu_ms=%.3f replay_share_pct=%.2f delivered_outputs=%d resync_snapshots=%d wire_bytes=%d delivered_frames_per_MiB=%.2f trickle_p95_us=%d",
 		offset, len(chunks), float64(len(chunks))/mib, quantile(0), quantile(50), quantile(95), quantile(99), quantile(100), histogram,
 		float64(parse)/float64(time.Millisecond)/mib, mib/parse.Seconds(), float64(wall)/float64(time.Millisecond), float64(cpu)/float64(time.Millisecond),
 		100*float64(cpu)/float64(wall), float64(parseCPU)/float64(time.Millisecond), 100*float64(parseCPU)/float64(cpu), wire.outputs, wire.snapshots, wire.wireBytes, float64(wire.outputs)/mib, p95.Microseconds())
