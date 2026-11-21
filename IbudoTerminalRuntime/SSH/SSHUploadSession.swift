@@ -22,8 +22,8 @@ public struct SSHCapturedUploadSession: Sendable {
     case .profile(_, _, let snapshot):
       let uri = snapshot.address.hasPrefix("ssh://") ? URLComponents(string: snapshot.address) : nil
       let target = snapshot.address.split(separator: "@", maxSplits: 1)
-      let user = uri?.user ?? (target.count == 2 ? String(target[0]) : snapshot.username)
-      let port = uri?.port ?? snapshot.port.map(Int.init)
+      let user = snapshot.username ?? uri?.user ?? (target.count == 2 ? String(target[0]) : nil)
+      let port = snapshot.port.map(Int.init) ?? uri?.port
       var address = uri?.host ?? String(target.last ?? Substring(snapshot.address))
       if address.contains(":"), !address.hasPrefix("[") { address = "[\(address)]" }
       if let user { address = "\(user)@\(address)" }
@@ -84,13 +84,7 @@ extension TerminalRuntimeRegistry {
     else {
       throw SSHFileUploadError.staleSession
     }
-    let current: SSHCapturedUploadSession
-    do {
-      current = try captureUploadSession(session.option.paneContentID)
-    } catch SSHFileUploadError.helperUnavailable {
-      // An unavailable helper cannot validate a previously captured session.
-      throw SSHFileUploadError.staleSession
-    }
+    let current = try captureUploadSession(session.option.paneContentID)
     guard current.connection === session.connection,
       current.managedResource == session.managedResource,
       current.processGeneration == session.processGeneration,
@@ -194,7 +188,7 @@ extension SSHRemoteCapabilityStore {
       processGeneration == session.processGeneration, launchIdentity == session.launchIdentity,
       snapshot.sessionID == session.sessionID
     else { throw SSHFileUploadError.staleSession }
-    guard snapshot.state == .ready else { throw SSHFileUploadError.staleSession }
+    guard snapshot.state == .ready else { throw SSHFileUploadError.helperUnavailable }
   }
 
   func startUploadCommand(_ command: SSHUploadHelperCommand, session: SSHCapturedUploadSession)

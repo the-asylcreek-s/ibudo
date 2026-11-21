@@ -1,7 +1,7 @@
 import Foundation
 import IbudoCommands
 import IbudoCore
-@testable import IbudoTerminalRuntime
+import IbudoTerminalRuntime
 import XCTest
 
 @MainActor
@@ -42,27 +42,63 @@ final class LocalControlTransferApprovalTests: XCTestCase {
       registry: TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter()),
       copyFile: { source, _, _, _, _, _ in
         guard case .local(let file) = source else { throw SSHFileUploadError.sourceUnavailable }
-        sent = try await SSHFileCopyReader.local(file).read(offset: 0, maxBytes: 5)
+        sent = try Data(contentsOf: file.url)
         return SSHFileUploadResult(
           outcome: .uploaded, basename: file.basename, path: "/remote/source.txt",
           bytes: Int64(sent.count))
       })
-    let entries = try await transport.captureAndApproveLocalSources([source.path]) { shown in
-      XCTAssertEqual(shown.map(\.path), [source.path])
-      try Data("other".utf8).write(to: source, options: .atomic)
-    }
-    let errors = await transport.prepare(
-      source: .local, destination: .local, path: folder.path, entries: entries)
-    XCTAssertTrue(errors.isEmpty)
-    do {
-      _ = try await transport.copy(
-        try XCTUnwrap(entries.first), attempt: UUID(), policy: .skip, progress: { _ in },
-        finalizing: {})
-      XCTFail("The replaced file was accepted")
-    } catch {
-      XCTAssertEqual(error as? SSHFileUploadError, .sourceChanged)
-    }
+    let registry = try ActionRegistry.builtIns(sshActions: SSHActionHandlers(
+      startTransfer: { request, _, _, _ in
+        let transferID = try await LocalControlTransferApproval.startApprovedTransfer {
+          let entries = try await transport.captureAndApproveLocalSources([source.path]) { shown in
+            XCTAssertEqual(shown.map(\.path), [source.path])
+            try Data("other".utf8).write(to: source, options: .atomic)
+          }
+          let errors = await transport.prepare(
+            source: .local, destination: .local, path: folder.path, entries: entries)
+          XCTAssertTrue(errors.isEmpty)
+          _ = try await transport.copy(
+            try XCTUnwrap(entries.first), attempt: UUID(), policy: .skip, progress: { _ in },
+            finalizing: {})
+          return UUID()
+        }
+        return .succeeded(ActionDispatchReceipt(
+          actionID: request.id, details: ["transfer_id": .string(try XCTUnwrap(transferID).uuidString)]))
+      }))
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint(dispatcher: ActionDispatcher(registry: registry))
+    let intent: [String: Any] = [
+      "kind": "action.run", "action_id": "transfer.start",
+      "payload": ["source_paths": [source.path], "destination": "/tmp/dest",
+                  "collision_policy": "skip"] as [String: Any],
+    ]
+    let accepted = try await fixture.responseAsync(
+      from: endpoint,
+      request: LocalControlEndpointTests.request(address: address(for: fixture), intent: intent))
+    let result = try await operationResult(accepted, fixture: fixture, endpoint: endpoint)
+    XCTAssertEqual(result.data?["status"], .string("failed"))
+    XCTAssertEqual(result.data?["error"]?.objectValue?["code"], .string("approval_mismatch"))
+    XCTAssertNil(result.data?["result"])
     XCTAssertTrue(sent.isEmpty)
+  }
+
+  func testApprovedStartupTranslatesHelperUnavailableAndPreservesTransportErrors() async {
+    do {
+      _ = try await LocalControlTransferApproval.startApprovedTransfer {
+        throw SSHFileUploadError.helperUnavailable
+      }
+      XCTFail("Expected an approval mismatch")
+    } catch {
+      XCTAssertEqual((error as? LocalControlRequestError)?.code, .approvalMismatch)
+    }
+    do {
+      _ = try await LocalControlTransferApproval.startApprovedTransfer {
+        throw SSHFileUploadError.protocolFailure
+      }
+      XCTFail("Expected a protocol failure")
+    } catch {
+      XCTAssertEqual(error as? SSHFileUploadError, .protocolFailure)
+    }
   }
 
   func testUnavailablePresenterReturnsControlUnavailable() async {
@@ -114,11 +150,7 @@ final class LocalControlTransferApprovalTests: XCTestCase {
         throw LocalControlRequestError(code: .approvalDenied)
       }))
     let endpoint = fixture.endpoint(dispatcher: ActionDispatcher(registry: registry))
-    let address: [String: Any] = [
-      "workspace": "workspace:base", "workspace_tab": "tab:tab-one-a",
-      "pane": "pane:pane-one-a-1", "app_boot_id": fixture.identity.appBootID,
-      "context_generation": fixture.identity.contextGeneration,
-    ]
+    let address = address(for: fixture)
     var intent: [String: Any] = [
       "kind": "action.run", "action_id": "transfer.start_replace",
       "payload": ["source_paths": ["/tmp/source"], "destination": "/tmp/dest",
@@ -132,9 +164,26 @@ final class LocalControlTransferApprovalTests: XCTestCase {
     intent.removeValue(forKey: "confirmation_token")
     let accepted = try await fixture.responseAsync(
       from: endpoint, request: LocalControlEndpointTests.request(address: address, intent: intent))
+    let result = try await operationResult(accepted, fixture: fixture, endpoint: endpoint)
+    XCTAssertEqual(result.data?["status"], .string("failed"))
+    XCTAssertEqual(result.data?["error"]?.objectValue?["code"], .string("approval_denied"))
+  }
+
+  private func address(for fixture: LocalControlEndpointFixture) -> [String: Any] {
+    [
+      "workspace": "workspace:base", "workspace_tab": "tab:tab-one-a",
+      "pane": "pane:pane-one-a-1", "app_boot_id": fixture.identity.appBootID,
+      "context_generation": fixture.identity.contextGeneration,
+    ]
+  }
+
+  private func operationResult(
+    _ accepted: LocalControlResponse, fixture: LocalControlEndpointFixture,
+    endpoint: LocalControlEndpoint
+  ) async throws -> LocalControlResponse {
     XCTAssertEqual(accepted.data?["status"], .string("pending"))
     guard case .string(let id)? = accepted.data?["operation_id"] else {
-      return XCTFail("Expected an operation ID")
+      throw LocalControlRequestError(code: .operationNotFound)
     }
     let poll = LocalControlEndpointTests.request(
       intent: ["kind": "operation.status", "operation_id": id])
@@ -143,8 +192,7 @@ final class LocalControlTransferApprovalTests: XCTestCase {
       try await Task.sleep(for: .milliseconds(10))
       result = try await fixture.responseAsync(from: endpoint, request: poll)
     }
-    XCTAssertEqual(result.data?["status"], .string("failed"))
-    XCTAssertEqual(result.data?["error"]?.objectValue?["code"], .string("approval_denied"))
+    return result
   }
 
   private func assertRejected(

@@ -106,8 +106,10 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
     let files: [UploadPickerEntry]
     if let approve {
       guard let capturedSession else { throw SSHFileUploadError.staleSession }
-      files = try await transport.captureAndApproveLocalSources(paths, approve: approve)
-      _ = try await transport.home(.destination, endpoint: endpoint, capturedSession: capturedSession)
+      files = try await transport.captureAndApproveLocalSources(paths) { entries in
+        try await approve(entries)
+        _ = try await transport.home(.destination, endpoint: endpoint, capturedSession: capturedSession)
+      }
     } else {
       _ = try await transport.home(.destination, endpoint: endpoint)
       files = try await transport.captureLocalSources(paths)

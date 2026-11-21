@@ -31,6 +31,7 @@ final class UploadPickerTransport {
   ) async throws -> [UploadPickerEntry] {
     let entries = try await captureLocalSources(paths)
     try await approve(entries)
+    try await files.validateCapturedSources(paths)
     return entries
   }
 
@@ -170,6 +171,17 @@ actor UploadPickerLocalFiles {
       return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
     }
   }
+  func validateCapturedSources(_ paths: [String]) throws {
+    for path in paths {
+      try Task.checkCancellation()
+      do {
+        try source(path).validateIdentity()
+      } catch is SSHFileUploadError {
+        throw SSHFileUploadError.sourceChanged
+      }
+    }
+  }
+
   func source(_ path: String) throws -> SSHLocalUploadFile {
     guard let source = captured[path] else { throw SSHFileUploadError.sourceUnavailable }
     return source

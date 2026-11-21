@@ -25,6 +25,10 @@ public struct SSHLocalUploadFile: Sendable, Equatable {
       changedSeconds: value.st_ctimespec.tv_sec, changedNanoseconds: value.st_ctimespec.tv_nsec)
   }
 
+  public func validateIdentity() throws {
+    close(try openValidated())
+  }
+
   func openValidated() throws -> Int32 {
     let descriptor = try Self.openRegular(url)
     do {

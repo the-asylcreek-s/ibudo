@@ -33,6 +33,16 @@ struct LocalControlTransferApproval {
     guard matches() else { throw LocalControlRequestError(code: .approvalMismatch) }
   }
 
+  static func startApprovedTransfer(_ start: () async throws -> UUID?) async throws -> UUID? {
+    do {
+      return try await start()
+    } catch SSHFileUploadError.staleSession, SSHFileUploadError.helperUnavailable,
+      SSHFileUploadError.sourceChanged
+    {
+      throw LocalControlRequestError(code: .approvalMismatch)
+    }
+  }
+
   static var unavailable: LocalControlRequestError {
     LocalControlRequestError(code: .controlUnavailable, diagnosticCode: "approval_unavailable")
   }

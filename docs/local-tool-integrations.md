@@ -150,9 +150,10 @@ A rejected operation reports `data.status: "failed"` and `data.error.code`.
 the sheet, the operation returns `control_unavailable` with diagnostic
 `approval_unavailable`.
 `approval_expired` means the two-minute approval window elapsed.
-`approval_mismatch` means the original SSH session or pane window changed.
-Approval starts exactly the displayed request once. Ibudo captures file
-identities before showing the sheet and rejects changed files during copying.
+`approval_mismatch` means a source identity, SSH session, or pane window
+could no longer be validated at startup. Ibudo captures file identities before
+showing the sheet, validates them again before returning a transfer ID, and
+keeps validating each file during copying.
 An operation ID only supports polling. Supplying a well-formed socket
 `confirmation_token` to either transfer start action returns `approval_mismatch`.
 

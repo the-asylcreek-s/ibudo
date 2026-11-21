@@ -34,6 +34,18 @@ final class SSHUploadSessionTests: XCTestCase {
     XCTAssertTrue(registry.uploadSessionOptions().isEmpty)
   }
 
+  func testApprovalAddressPrefersExplicitProfileOverrides() {
+    let identity = SSHPaneLaunchIdentity.testProfile(
+      address: "ssh://embedded@example.invalid:2200", username: "configured", port: 2222)
+    let session = SSHCapturedUploadSession(
+      option: .init(paneContentID: "ssh", profileID: UUID(), label: "SSH", helperAvailable: true),
+      processGeneration: TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter())
+        .sshProcessLifecycleStore.beginGeneration(for: "ssh").generation,
+      launchIdentity: identity, connection: nil,
+      generation: SSHCapabilityConnectionGeneration(), sessionID: "fixture")
+    XCTAssertEqual(session.approvalAddress, "configured@example.invalid:2222")
+  }
+
   func testCapturedSessionSurvivesFocusAndRejectsConnectionReplacementAndClose() throws {
     let registry = TerminalRuntimeRegistry(adapter: HeadlessTerminalRuntimeAdapter())
     let pane: PaneContentID = "upload-session"
@@ -80,7 +92,7 @@ final class SSHUploadSessionTests: XCTestCase {
       XCTAssertEqual(error as? SSHFileUploadError, .helperUnavailable)
     }
     XCTAssertThrowsError(try registry.validateUploadSession(captured)) { error in
-      XCTAssertEqual(error as? SSHFileUploadError, .staleSession)
+      XCTAssertEqual(error as? SSHFileUploadError, .helperUnavailable)
     }
     registry.sshRemoteCapabilitySnapshots[pane] = snapshot
     let replacement = try SSHOwnedConnection(

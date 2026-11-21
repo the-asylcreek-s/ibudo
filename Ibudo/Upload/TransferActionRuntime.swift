@@ -67,8 +67,8 @@ struct TransferActionRuntime {
     let approval = LocalControlTransferApproval { request, deadline in
       try await LocalControlTransferApproval.present(request, deadline: deadline, parent: parent)
     }
-    do {
-      return try await coordinator.startTransfer(
+    return try await LocalControlTransferApproval.startApprovedTransfer {
+      try await coordinator.startTransfer(
         paths: paths, destination: destination, paneID: paneID,
         policy: policy, originWindowID: String(parent.windowNumber), capturedSession: session
       ) { files in
@@ -82,12 +82,6 @@ struct TransferActionRuntime {
               && (try? registry.validateUploadSession(session)) != nil
           })
       }
-    } catch SSHFileUploadError.staleSession {
-      throw LocalControlRequestError(code: .approvalMismatch)
-    } catch SSHFileUploadError.helperUnavailable
-      where (try? registry.validateUploadSession(session)) == nil
-    {
-      throw LocalControlRequestError(code: .approvalMismatch)
     }
   }
 
