@@ -88,6 +88,11 @@ Events `snapshot`, `output`, `status`, and `exited` include `terminalID`, `backe
 event includes `exitCode` (negative signal number for signal exit, e.g. -9 for SIGKILL). An exited ID remains a
 tombstone, in memory and in the ledger, until it is terminated, so restoration
 cannot accidentally launch a replacement.
+
+The most recent `attach` or `resize` sets the shared terminal grid. When its
+columns or rows change, the server also pushes a `status` event with the new
+dimensions to the other attached viewers. The requester gets its usual reply.
+
 Errors use `type: "error"` and `message`. A failed attach leaves the connection
 unattached. An invalid appearance is a plain error; a failed snapshot returns
 `code: "attach_retry"`, and the client can retry with the same terminal ID.
@@ -97,6 +102,12 @@ queue drains. While waiting, the server keeps only the latest deferred status
 and preserves the order of other deferred events. If the deferred queue would
 exceed 128 events, the server closes that viewer's connection so the client can
 reattach and receive a snapshot.
+
+In `server.log`, successful snapshot writes log their cause and payload size in
+bytes before JSON encoding. The process-wide `resync_count` counts snapshots
+sent to lagging viewers and in response to explicit snapshot requests; resync
+lines are logged at most once per second, with the running count.
+`overflow_close_count` counts connections closed for queue overflow.
 
 ANSI snapshots retain up to 1 MiB of unfinished VT/UTF-8 input and append it
 after reconstructed state. If that limit is exceeded while a sequence is still
