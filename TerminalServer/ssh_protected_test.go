@@ -76,7 +76,7 @@ func TestSSHProtectedPTYRemainsPollable(t *testing.T) {
 	}
 	defer reader.Close()
 	term := &terminal{master: writer}
-	if err = preparePTY(term); err != nil {
+	if err = prepareSSHProtectedPTY(term); err != nil {
 		t.Fatal(err)
 	}
 	defer term.master.Close()
@@ -146,7 +146,7 @@ func TestSSHProtectedBackpressureDoesNotBlock(t *testing.T) {
 	}
 	defer reader.Close()
 	term := &terminal{master: writer}
-	if err = preparePTY(term); err != nil {
+	if err = prepareSSHProtectedPTY(term); err != nil {
 		t.Fatal(err)
 	}
 	defer term.master.Close()
@@ -187,7 +187,7 @@ func TestSSHProtectedRealPTYOrdinaryInputAndOutput(t *testing.T) {
 	}
 	defer slave.Close()
 	term := &terminal{master: master}
-	if err = preparePTY(term); err != nil {
+	if err = prepareSSHProtectedPTY(term); err != nil {
 		master.Close()
 		t.Fatal(err)
 	}

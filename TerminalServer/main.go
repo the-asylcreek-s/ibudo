@@ -313,9 +313,11 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 	if r.ScrollbackLimit != nil {
 		scrollbackLimit = *r.ScrollbackLimit
 	}
-	err = preparePTY(t)
-	var raw syscall.RawConn
+	if managed != nil {
+		err = prepareSSHProtectedPTY(t)
+	}
 	if err == nil {
+		var raw syscall.RawConn
 		raw, err = t.master.SyscallConn()
 		if err == nil {
 			controlErr := raw.Control(func(fd uintptr) {
@@ -343,57 +345,9 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 	}
 	created = true
 	s.recordTerminalOwnerEvent(id, "created", nil, false, t.activityContext)
-	go s.read(t, raw)
+	go s.read(t)
 	s.terminals[id] = t
 	return t, nil
-}
-
-const (
-	ptyReadSize    = 64 * 1024
-	ptyDrainWindow = 3 * time.Millisecond
-)
-
-func readPTYBurst(raw syscall.RawConn, b []byte) (int, error) {
-	var n int
-	var readErr error
-	var deadline time.Time
-	err := raw.Read(func(fd uintptr) bool {
-		for n < len(b) {
-			count, err := syscall.Read(int(fd), b[n:])
-			switch err {
-			case syscall.EINTR:
-				if n > 0 && !time.Now().Before(deadline) {
-					return true
-				}
-				continue
-			case syscall.EAGAIN:
-				// Let Go wait for the first bytes. Flush immediately once
-				// a burst has started and the PTY queue empties.
-				return n > 0
-			case nil:
-				if count == 0 {
-					readErr = io.EOF
-					return true
-				}
-			default:
-				readErr = err
-				return true
-			}
-
-			if n == 0 {
-				deadline = time.Now().Add(ptyDrainWindow)
-			}
-			n += count
-			if !time.Now().Before(deadline) {
-				break
-			}
-		}
-		return true
-	})
-	if err != nil {
-		return n, err
-	}
-	return n, readErr
 }
 
 // Requires t.mu and follows the emulator write for these bytes.
@@ -408,10 +362,10 @@ func (t *terminal) sendOutput(b []byte) {
 	}
 }
 
-func (s *server) read(t *terminal, raw syscall.RawConn) {
-	b := make([]byte, ptyReadSize)
+func (s *server) read(t *terminal) {
+	b := make([]byte, 32768)
 	for {
-		n, err := readPTYBurst(raw, b)
+		n, err := t.master.Read(b)
 		if n > 0 {
 			t.mu.Lock()
 			t.emu.write(b[:n])

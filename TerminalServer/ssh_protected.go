@@ -167,9 +167,9 @@ func sshProtectedWriteResult(count, length int, err error) byte {
 }
 
 // os.NewFile registers an already-nonblocking descriptor with Go's poller.
-// Keep ordinary reads and writes pollable while burst drains and protected
-// writes can use nonblocking syscalls on the same descriptor.
-func preparePTY(t *terminal) error {
+// Keep managed PTY reads and ordinary writes pollable; protected writes bypass
+// retries using one syscall on the same descriptor.
+func prepareSSHProtectedPTY(t *terminal) error {
 	syscall.ForkLock.RLock()
 	fd, err := syscall.Dup(int(t.master.Fd()))
 	if err == nil {
@@ -183,7 +183,7 @@ func preparePTY(t *terminal) error {
 		syscall.Close(fd)
 		return err
 	}
-	master := os.NewFile(uintptr(fd), "terminal-pty")
+	master := os.NewFile(uintptr(fd), "managed-ssh-pty")
 	if master == nil {
 		syscall.Close(fd)
 		return os.ErrInvalid
