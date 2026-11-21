@@ -27,6 +27,20 @@ final class CommandPaletteKeyboardInputTests: XCTestCase {
     XCTAssertFalse(CommandPaletteKeyboardInput.owns(hostWindow))
   }
 
+  func testOnlyClicksMissingThePaletteSurfaceInItsWindowAreOutside() {
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    let content = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+    let surface = CommandPaletteSurfaceView(frame: NSRect(x: 100, y: 100, width: 200, height: 100))
+    content.addSubview(surface)
+    window.contentView = content
+    XCTAssertFalse(CommandPaletteOutsideInteraction.isOutside(NSPoint(x: 150, y: 150), in: window))
+    XCTAssertTrue(CommandPaletteOutsideInteraction.isOutside(NSPoint(x: 20, y: 380), in: window))
+    XCTAssertTrue(CommandPaletteOutsideInteraction.isOutside(NSPoint(x: 150, y: 150), in: NSWindow()))
+    surface.isHidden = true
+    XCTAssertTrue(CommandPaletteOutsideInteraction.isOutside(NSPoint(x: 150, y: 150), in: window))
+  }
+
   func testHostOwnsFocusGapButNotOtherWindowOrClosedPalette() throws {
     let window = NSWindow()
     let otherWindow = NSWindow()

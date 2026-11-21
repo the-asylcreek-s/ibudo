@@ -275,18 +275,14 @@ public struct CommandPaletteOverlay: View {
           Color.clear
             .ignoresSafeArea()
             .contentShape(Rectangle())
-            .onTapGesture {
-              if controller.isActionListOpen {
-                controller.dismissActionListFromOverlay()
-              } else {
-                controller.close()
-              }
-            }
+            .onTapGesture { controller.dismissFromOutsideClick() }
 
           GlassEffectContainer {
             ZStack(alignment: .topTrailing) {
               CommandPalettePanel(controller: controller)
                 .frame(width: CommandPaletteActionListLayout.paletteWidth)
+                // While the action list owns input, the root panel counts as outside it.
+                .background { if !controller.isActionListOpen { CommandPaletteSurface() } }
                 .allowsHitTesting(!controller.isActionListOpen)
 
               if let actionListModel = controller.actionListRenderModel {
@@ -309,6 +305,7 @@ public struct CommandPaletteOverlay: View {
                 )
                 .frame(width: CommandPaletteActionListLayout.panelWidth)
                 .frame(maxHeight: CommandPaletteActionListLayout.panelMaxHeight)
+                .background(CommandPaletteSurface())
                 .padding(.top, CommandPaletteActionListLayout.topInset)
                 .padding(.trailing, CommandPaletteActionListLayout.trailingInset)
                 .zIndex(1)
