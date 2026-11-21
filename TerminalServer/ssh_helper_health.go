@@ -46,23 +46,29 @@ func monitorSSHHelperHealthWithTiming(ctx context.Context, primary sshHelperHeal
 			}
 
 			probeCtx, cancel := context.WithTimeout(ctx, deadline)
-			select {
-			case <-pending:
-				pending = nil
-			default:
+			// A call from an earlier window may still be stuck writing to a stalled
+			// transport. Its late result is not this window's answer, so start a
+			// fresh probe once it exits and keep at most one call in flight.
+			fresh := pending == nil
+			if fresh {
+				pending = startHealthProbe(probeCtx, primary)
 			}
-			if pending == nil {
-				result := make(chan error, 1)
-				pending = result
-				go func() { result <- primary.Health(probeCtx) }()
-			}
-			select {
-			case <-pending:
-				pending = nil
-			case <-probeCtx.Done():
-			case <-primary.Done():
-				cancel()
-				return
+		wait:
+			for {
+				select {
+				case <-pending:
+					pending = nil
+					if fresh {
+						break wait
+					}
+					fresh = true
+					pending = startHealthProbe(probeCtx, primary)
+				case <-probeCtx.Done():
+					break wait
+				case <-primary.Done():
+					cancel()
+					return
+				}
 			}
 			cancel()
 			if ctx.Err() != nil {
@@ -83,4 +89,10 @@ func monitorSSHHelperHealthWithTiming(ctx context.Context, primary sshHelperHeal
 		}
 	}()
 	return failed
+}
+
+func startHealthProbe(ctx context.Context, primary sshHelperHealthClient) <-chan error {
+	result := make(chan error, 1)
+	go func() { result <- primary.Health(ctx) }()
+	return result
 }

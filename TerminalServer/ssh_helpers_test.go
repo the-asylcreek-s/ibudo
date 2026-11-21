@@ -7,7 +7,9 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"ibudo-remote/sshclient"
@@ -101,21 +103,37 @@ func TestSSHHelperHealth(t *testing.T) {
 	}
 }
 
+// A timed-out probe returns just after its window closes. Each window must still
+// send its own probe, so a stalled helper fails at idle + misses*deadline.
 func TestSSHHelperHealthDetectionBound(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	client := &testSSHHealthClient{inbound: time.Now(), done: make(chan struct{}), probes: make(chan struct{}, 16)}
-	started := time.Now()
-	// Expected near idle + 3*deadline = 260ms; re-waiting idle after each miss takes 660ms.
-	failed := monitorSSHHelperHealthWithTiming(ctx, client, 200*time.Millisecond, 20*time.Millisecond, 3)
-	select {
-	case <-failed:
-	case <-time.After(2 * time.Second):
-		t.Fatal("stalled helper did not fail its health check")
-	}
-	if elapsed := time.Since(started); elapsed > 500*time.Millisecond {
-		t.Fatalf("stalled helper detected after %v", elapsed)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		client := &lateSSHHealthClient{inbound: time.Now(), done: make(chan struct{})}
+		started := time.Now()
+		failed := monitorSSHHelperHealthWithTiming(t.Context(), client, 15*time.Second, 10*time.Second, 3)
+		<-failed
+		if elapsed := time.Since(started); elapsed < 45*time.Second || elapsed > 45*time.Second+10*time.Millisecond {
+			t.Fatalf("stalled helper failed after %v, want about 45s", elapsed)
+		}
+		if got := client.probes.Load(); got != 3 {
+			t.Fatalf("sent %d probes, want 3", got)
+		}
+		time.Sleep(time.Second) // let the last late probe return before the bubble exits
+	})
+}
+
+type lateSSHHealthClient struct {
+	inbound time.Time
+	done    chan struct{}
+	probes  atomic.Int32
+}
+
+func (c *lateSSHHealthClient) LastInbound() time.Time { return c.inbound }
+func (c *lateSSHHealthClient) Done() <-chan struct{}  { return c.done }
+func (c *lateSSHHealthClient) Health(ctx context.Context) error {
+	c.probes.Add(1)
+	<-ctx.Done()
+	time.Sleep(time.Millisecond)
+	return ctx.Err()
 }
 
 func TestSSHHelperFailureTraceAllowlist(t *testing.T) {
