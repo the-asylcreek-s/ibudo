@@ -112,6 +112,51 @@ expired, or ambiguous ownership leaves remote actions unavailable.
 A pending operation stays pending until its handler returns. After success,
 `operation.status` returns the action's response data in `data.result`.
 
+### Starting an SSH file transfer
+
+Send an `action.run` for `transfer.start` with `collision_policy` set to
+`skip` or `keepBoth`. For `replace`, use `transfer.start_replace`.
+Supply the workspace, workspace tab, and SSH pane handles in `address` with
+the current `app_boot_id` and `context_generation` from `app.identify`.
+The payload takes `source_paths` as an array of 1 to 64
+unique absolute paths and `destination` as an absolute remote directory path.
+
+```json
+{
+  "kind": "action.run",
+  "action_id": "transfer.start",
+  "payload": {
+    "source_paths": ["/tmp/notes.txt"],
+    "destination": "/tmp/inbox",
+    "collision_policy": "skip"
+  }
+}
+```
+
+The response reports `data.status: "pending"` and `data.operation_id`.
+Ibudo attaches an approval sheet to the window hosting the addressed SSH pane.
+The sheet shows the caller-supplied tool name, source paths, SSH profile and
+address, pane title, remote directory, and collision policy. The address
+identifies any fields left to the SSH configuration. Deny is the default and
+Escape denies.
+
+Poll with `{"kind":"operation.status","operation_id":"<uuid>"}` as the intent.
+The operation stays pending while the sheet is open. Once approved and started,
+`data.status` becomes `succeeded` and `data.result.transfer_id` identifies the
+copy. Use `transfer.status` to track the copy and `transfer.cancel` to stop it.
+
+A rejected operation reports `data.status: "failed"` and `data.error.code`.
+`approval_denied` means the user denied the request. If the window cannot show
+the sheet, the operation returns `control_unavailable` with diagnostic
+`approval_unavailable`.
+`approval_expired` means the two-minute approval window elapsed.
+`approval_mismatch` means a source identity, SSH session, or pane window
+could no longer be validated at startup. Ibudo captures file identities before
+showing the sheet, validates them again before returning a transfer ID, and
+keeps validating each file during copying.
+An operation ID only supports polling. Supplying a well-formed socket
+`confirmation_token` to either transfer start action returns `approval_mismatch`.
+
 ## Local control reads
 
 Send these intents in a version 1 local-control envelope with an explicit
@@ -119,8 +164,10 @@ Send these intents in a version 1 local-control envelope with an explicit
 
 - `{"kind":"git.status"}` reads the local repository for the addressed tab.
   It returns the repository identity, branch and tracking information, and
-  staged, unstaged, untracked, and conflicted paths. Detached HEAD has a null
-  upstream and zero ahead and behind counts. SSH contexts return
+  staged, unstaged, untracked, and conflicted paths. A successful status read
+  includes `truncated: true` if Git output or the socket response exceeds its
+  size limit. In that case the path lists may omit changes. Detached HEAD has a
+  null upstream and zero ahead and behind counts. SSH contexts return
   `available: false` with reason `remote_git_unavailable`. When you run plain
   `ssh` inside a local terminal pane, the app may still report the local checkout
   because it cannot reliably detect that SSH session.

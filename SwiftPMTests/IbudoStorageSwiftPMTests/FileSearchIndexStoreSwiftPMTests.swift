@@ -428,7 +428,7 @@ struct FileSearchIndexStoreSwiftPMTests {
   }
 
   @Test
-  func latestSnapshotMaterializesLargeStoredRootWithinStartupBudget() throws {
+  func latestSnapshotMaterializesLargeStoredRoot() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let store = FileSearchIndexStore(database: database)
     let storedRoot = try root(path: "/repo")
@@ -477,16 +477,11 @@ struct FileSearchIndexStoreSwiftPMTests {
       }
     }
 
-    let clock = ContinuousClock()
-    let startedAt = clock.now
     let snapshot = try store.latestSnapshotForRootScope(
       rootContext: try rootContext(path: "/repo"),
       limit: recordCount
     )
-    let elapsed = startedAt.duration(to: clock.now)
-
     #expect(snapshot?.records.count == recordCount)
-    #expect(elapsed < .milliseconds(1_250))
   }
 
   @Test

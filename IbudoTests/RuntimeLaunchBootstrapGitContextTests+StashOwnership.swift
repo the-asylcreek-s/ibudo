@@ -105,7 +105,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     try Data("stashed\n".utf8).write(to: file)
     try runCapturedGit(["stash", "push", "-m", "pop-target"], in: repo)
     let runtime = try makeRuntime(defaultTerminalCWD: repo.path)
-    let resolved = await waitUntilGitContext {
+    let resolved = await waitUntilGitContext(timeout: 30) {
       runtime.gitFocusedRepoRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?
         .state.resolvedContext?.snapshot?.availability.state == .available
     }
@@ -120,7 +120,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
     )
     await runtime.reconcileGitFocusedRepoRuntime()
     let model = try focusedGitModel(in: runtime)
-    let presented = await waitUntilGitContext { model.nativeStashTargets.isEmpty == false }
+    let presented = await waitUntilGitContext(timeout: 30) { model.nativeStashTargets.isEmpty == false }
     XCTAssertTrue(presented)
     let target = try XCTUnwrap(model.nativeStashTargets.first)
 

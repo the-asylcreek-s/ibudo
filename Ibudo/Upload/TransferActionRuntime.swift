@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import IbudoAppShell
 import IbudoCommands
@@ -8,10 +9,14 @@ struct TransferActionRuntime {
   let runtime: RuntimeReference
 
   var start: AsyncActionHandler {
-    { request, context, _, _ in
+    { request, context, confirmation, _ in
+      let tool = LocalControlTransferApproval.sourceTool
+      if confirmation == LocalControlTransferApproval.dispatchConfirmation, tool == nil {
+        throw LocalControlRequestError(code: .approvalMismatch)
+      }
       guard let runtime = runtime.runtime,
-        let paneID = (context.commandDeliveryTargetPane ?? context.selectedOrCurrentPane)?.id,
-        request.payload["pane_id"].map({ $0 == .string(paneID.rawValue) }) ?? true,
+        let pane = context.commandDeliveryTargetPane ?? context.selectedOrCurrentPane,
+        request.payload["pane_id"].map({ $0 == .string(pane.id.rawValue) }) ?? true,
         case .string(let encodedPaths)? = request.payload["source_paths"],
         let paths = try? JSONDecoder().decode([String].self, from: Data(encodedPaths.utf8)),
         (1...64).contains(paths.count), Set(paths).count == paths.count,
@@ -24,18 +29,60 @@ struct TransferActionRuntime {
       else { return Self.unavailable }
       do {
         guard
-          let transferID = try await runtime.resolveUploadPickerCoordinator().startTransfer(
-            paths: paths, destination: destination, paneID: paneID,
-            policy: policy, originWindowID: context.focusedWindowID
-          )
+          let transferID = try await startTransfer(
+            runtime: runtime, paths: paths, destination: destination, pane: pane,
+            policy: policy, originWindowID: context.focusedWindowID, tool: tool)
         else { return Self.unavailable }
         return .succeeded(
           ActionDispatchReceipt(
             actionID: request.id, details: ["transfer_id": .string(transferID.uuidString)]))
+      } catch let error as LocalControlRequestError {
+        throw error
       } catch is CancellationError {
         throw CancellationError()
       } catch {
         return Self.unavailable
+      }
+    }
+  }
+
+  private func startTransfer(
+    runtime: IbudoRuntime, paths: [String], destination: String, pane: PaneActionContext,
+    policy: SSHFileUploadCollisionPolicy, originWindowID: String?, tool: String?
+  ) async throws -> UUID? {
+    let paneID = pane.id
+    let coordinator = runtime.resolveUploadPickerCoordinator()
+    guard let tool else {
+      return try await coordinator.startTransfer(
+        paths: paths, destination: destination, paneID: paneID,
+        policy: policy, originWindowID: originWindowID)
+    }
+    let registry = runtime.terminalRuntimeRegistry
+    guard let session = try? registry.captureUploadSession(paneID) else { return nil }
+    guard let parent = registry.uploadApprovalWindow(for: paneID),
+      LocalControlTransferApproval.canPresent(in: parent)
+    else {
+      throw LocalControlTransferApproval.unavailable
+    }
+    let approval = LocalControlTransferApproval { request, deadline in
+      try await LocalControlTransferApproval.present(request, deadline: deadline, parent: parent)
+    }
+    return try await LocalControlTransferApproval.startApprovedTransfer(
+      sessionIsValid: { (try? registry.validateUploadSession(session)) != nil }
+    ) {
+      try await coordinator.startTransfer(
+        paths: paths, destination: destination, paneID: paneID,
+        policy: policy, originWindowID: String(parent.windowNumber), capturedSession: session
+      ) { files in
+        try await approval.authorize(
+          .init(
+            tool: tool, paths: files.map(\.path), profileLabel: session.option.label,
+            sshAddress: session.approvalAddress, paneTitle: pane.title,
+            destination: destination, policy: policy),
+          matches: {
+            registry.uploadApprovalWindow(for: paneID) === parent
+              && (try? registry.validateUploadSession(session)) != nil
+          })
       }
     }
   }

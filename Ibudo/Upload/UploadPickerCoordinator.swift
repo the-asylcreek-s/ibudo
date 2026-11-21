@@ -93,7 +93,9 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
 
   func startTransfer(
     paths: [String], destination: String, paneID: PaneContentID,
-    policy: SSHFileUploadCollisionPolicy, originWindowID: String?
+    policy: SSHFileUploadCollisionPolicy, originWindowID: String?,
+    capturedSession: SSHCapturedUploadSession? = nil,
+    approve: (([UploadPickerEntry]) async throws -> Void)? = nil
   ) async throws -> UUID? {
     guard !startingTransfer, headlessTransfer?.running != true else { return nil }
     startingTransfer = true
@@ -101,8 +103,19 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
     let transport = UploadPickerTransport(registry: registry)
     let model = makeModel(originWindowID: originWindowID, transport: transport)
     let endpoint = UploadPickerEndpoint.remote(paneID)
-    _ = try await transport.home(.destination, endpoint: endpoint)
-    let files = try await transport.captureLocalSources(paths)
+    let files: [UploadPickerEntry]
+    if let approve {
+      guard let capturedSession else { throw SSHFileUploadError.staleSession }
+      files = try await transport.captureAndApproveLocalSources(paths) { entries in
+        try await approve(entries)
+        _ = try await transport.home(.destination, endpoint: endpoint, capturedSession: capturedSession)
+      }
+      // Source validation awaited; recheck the session with no suspension before the batch starts.
+      try registry.validateUploadSession(capturedSession)
+    } else {
+      _ = try await transport.home(.destination, endpoint: endpoint)
+      files = try await transport.captureLocalSources(paths)
+    }
     try Task.checkCancellation()
     model.target.endpoint = endpoint
     guard let id = model.startTransfer(files: files, destination: destination, policy: policy)

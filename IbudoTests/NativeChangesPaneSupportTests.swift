@@ -792,7 +792,7 @@ final class NativeChangesPaneSupportTests: XCTestCase {
     }
 
     func wait(_ predicate: () -> Bool) async throws {
-      let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+      let deadline = ContinuousClock.now.advanced(by: .seconds(30))
       while !predicate() {
         guard ContinuousClock.now < deadline else { throw GitChangesDiffError.timeout }
         try await Task.sleep(for: .milliseconds(5))

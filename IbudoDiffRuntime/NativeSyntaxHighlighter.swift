@@ -24,6 +24,13 @@ public final class NativeSyntaxHighlighter: @unchecked Sendable {
     self.idleLifetime = idleLifetime
   }
 
+  enum Failure: Error {
+    case missingResources
+    case engineInitialization
+    case tokenizationTimedOut
+    case tokenization
+  }
+
   var isEngineLoaded: Bool { queue.sync { engine != nil } }
 
   public func highlight(_ source: String, language: String) async throws -> [NativeSyntaxToken] {
@@ -128,12 +135,6 @@ private extension NativeSyntaxHighlighter {
     func cancel() { lock.withLock { cancelled = true } }
   }
 
-  enum Failure: Error {
-    case missingResources
-    case engineInitialization
-    case tokenization
-  }
-
   final class Engine {
     let context: JSContext
     let root: URL
@@ -176,10 +177,12 @@ private extension NativeSyntaxHighlighter {
       context.exception = nil
       guard let result = context.objectForKeyedSubscript("IbudoSyntax")?
         .objectForKeyedSubscript("highlight")?.call(withArguments: [source, canonical, grammars]),
-        context.exception == nil,
-        let values = result.toArray(), values.count <= 50_000
+        context.exception == nil
       else { throw Failure.tokenization }
       loaded.insert(canonical)
+      // An interrupted tokenization must be retried on a later request.
+      if result.isNull { throw Failure.tokenizationTimedOut }
+      guard let values = result.toArray(), values.count <= 50_000 else { throw Failure.tokenization }
       let data = try JSONSerialization.data(withJSONObject: values)
       let tokens = try JSONDecoder().decode([NativeSyntaxToken].self, from: data)
       let count = source.utf16.count

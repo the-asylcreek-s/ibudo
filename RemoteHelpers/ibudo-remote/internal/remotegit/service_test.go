@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +35,62 @@ func git(t *testing.T, root string, args ...string) {
 	command := exec.Command("git", append([]string{"-C", root}, args...)...)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("git fixture: %v: %s", err, output)
+	}
+}
+
+func TestReadCommandForms(t *testing.T) {
+	reads := [][]string{
+		{"remote"}, {"remote", "-v"}, {"remote", "get-url", "origin"},
+		{"remote", "get-url", "--", "origin"}, {"ls-remote", "--get-url", "--", "origin"},
+		{"check-attr", "-z", "conflict-marker-size", "--", "file"},
+		{"stash", "list"}, {"stash", "show", "-p"}, {"--literal-pathspecs", "status"},
+		{"symbolic-ref", "-q", "HEAD"}, {"config", "--get", "remote.origin.gh-resolved"},
+		{"hash-object", "--no-filters", "--", "-w"},
+	}
+	unrestricted := [][]string{
+		{"commit"}, {"--literal-pathspecs", "add", "--", "file"}, {"checkout", "main"},
+		{"fetch"}, {"push"}, {"remote", "add", "origin", "url"}, {"remote", "-v", "add", "origin", "url"},
+		{"remote", "get-url"}, {"remote", "get-url", "origin", "extra"},
+		{"stash", "push"}, {"stash", "pop"}, {"stash", "apply"}, {"stash", "drop"},
+		{"ls-remote", "--", "origin", "HEAD"}, {"symbolic-ref", "HEAD", "refs/heads/main"},
+		{"config", "core.bare", "true"}, {"hash-object", "-w", "--stdin"},
+	}
+	for _, args := range reads {
+		if !readsWithoutTransport(args) {
+			t.Errorf("read was unrestricted: %q", args)
+		}
+	}
+	for _, args := range unrestricted {
+		if readsWithoutTransport(args) {
+			t.Errorf("command was restricted: %q", args)
+		}
+	}
+}
+
+func TestRestrictedReadKeepsSnapshotExecutable(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS Git read sandbox")
+	}
+	root := fixture(t)
+	git(t, root, "init")
+	bin := t.TempDir()
+	if err := os.Symlink("/bin/echo", filepath.Join(bin, "git")); err != nil {
+		t.Fatal(err)
+	}
+	service := New()
+	service.RestrictReadCommands = true
+	var stdout bytes.Buffer
+	result := service.run(context.Background(), root, Request{
+		Arguments: []string{"rev-parse", "snapshot-executable-marker"},
+		Snapshot:  map[string]string{"PATH": bin}, TimeoutMS: 5000, StdoutLimit: 4096,
+	}, nil, func(event Event) error {
+		if event.Kind == "stdout" {
+			stdout.Write(event.Data)
+		}
+		return nil
+	})
+	if result.ExitCode != 0 || !strings.HasSuffix(stdout.String(), "rev-parse snapshot-executable-marker\n") {
+		t.Fatalf("snapshot executable was not used: %+v stdout=%q", result, stdout.String())
 	}
 }
 

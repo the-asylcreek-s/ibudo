@@ -53,10 +53,7 @@ struct SSHFileCopyReader: Sendable {
   static func local(_ file: SSHLocalUploadFile) -> Self {
     Self(
       basename: file.basename, size: file.size,
-      validate: {
-        let descriptor = try file.openValidated()
-        close(descriptor)
-      },
+      validate: { try file.validateIdentity() },
       readChunk: { offset, count in
         let descriptor = try file.openValidated()
         defer { close(descriptor) }

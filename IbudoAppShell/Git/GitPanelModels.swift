@@ -28,6 +28,7 @@ struct GitPanelModel: Equatable, Sendable {
   let cleanStateTitle: String?
   let cleanStateDetail: String?
   let hasRepositorySnapshot: Bool
+  let isWorkingTreeTruncated: Bool
   let latestCommit: GitHistoryEntry?
   let latestCommitTargetID: String?
   let commitDraft: String
@@ -81,6 +82,7 @@ struct GitPanelModel: Equatable, Sendable {
       && lhs.branchPicker == rhs.branchPicker
       && lhs.remoteSync == rhs.remoteSync
       && lhs.hasRepositorySnapshot == rhs.hasRepositorySnapshot
+      && lhs.isWorkingTreeTruncated == rhs.isWorkingTreeTruncated
       && lhs.latestCommit == rhs.latestCommit
       && lhs.latestCommitTargetID == rhs.latestCommitTargetID
       && lhs.commitDraft == rhs.commitDraft
@@ -130,9 +132,11 @@ struct GitPanelModel: Equatable, Sendable {
     switch state {
     case .resolved(let context), .refreshFailed(let context, _):
       hasRepositorySnapshot = context.snapshot != nil
+      isWorkingTreeTruncated = context.snapshot?.workingTree.isTruncated == true
       latestCommit = context.snapshot?.branch.latestCommit
     case .resolving, .unavailable:
       hasRepositorySnapshot = false
+      isWorkingTreeTruncated = false
       latestCommit = nil
     }
     latestCommitTargetID = transient.latestCommitTargetID
@@ -546,7 +550,7 @@ struct GitPanelModel: Equatable, Sendable {
     let sections =
       sectionCache?.sections(files: files, pending: transient.pendingRowOperations)
       ?? sections(for: files, pending: transient.pendingRowOperations)
-    let cleanStateTitle = workingTree != nil && sections.isEmpty ? "Working tree is clean" : nil
+    let cleanStateTitle = workingTree?.isTruncated == false && sections.isEmpty ? "Working tree is clean" : nil
     let cleanStateDetail: String? = nil
     let hasPendingRowOperations = !transient.pendingRowOperations.isEmpty
     let isCommitEnabled =

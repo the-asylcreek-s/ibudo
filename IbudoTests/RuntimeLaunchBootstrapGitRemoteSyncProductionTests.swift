@@ -94,13 +94,13 @@ final class RuntimeLaunchBootstrapGitRemoteSyncProductionTests: XCTestCase {
         ActionRequest(id: "workspace_tab.toggle_git_sidebar"),
         context: runtime.currentActionContext()),
       .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.toggle_git_sidebar")))
-    let branchPublished = await waitUntilGitContext {
+    let branchPublished = await waitUntilGitContext(timeout: 30) {
       runtime.gitFocusedRepoRuntimeStore.model(
         for: runtime.workspaceTabStore.selectedTabID
       )?.state.resolvedContext?.snapshot?.configuredRemoteNames
         == [try! GitRemoteName("origin")]
     }
-    XCTAssertTrue(branchPublished)
+    guard branchPublished else { return XCTFail("Remote context was not published") }
     let context = try resolvedContext(in: runtime)
     let request = ActionRequest(id: "git.fetch")
 

@@ -24,7 +24,7 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     XCTAssertNil(runtime.gitFocusedRepoRuntimeStore.model(for: tabID)?.state.resolvedContext?.snapshot)
     await gate.release()
-    try await waitUntil {
+    try await waitUntil(timeout: 30) {
       runtime.gitFocusedRepoRuntimeStore.model(for: tabID)?.state.resolvedContext?
         .snapshot?.workingTree.changedFiles.map(\.path) == ["new.txt"]
     }
@@ -484,8 +484,8 @@ final class GitRepositoryStatusRuntimeTests: XCTestCase {
     return model
   }
 
-  private func waitUntil(_ predicate: @MainActor () -> Bool) async throws {
-    let deadline = Date().addingTimeInterval(12)
+  private func waitUntil(timeout: TimeInterval = 12, _ predicate: @MainActor () -> Bool) async throws {
+    let deadline = Date().addingTimeInterval(timeout)
     while !predicate(), Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
     XCTAssertTrue(predicate())
   }

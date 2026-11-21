@@ -6,6 +6,27 @@ import Testing
 
 @Suite("GitRepositoryRefreshServiceSwiftPMTests", .serialized)
 struct GitRepositoryRefreshServiceSwiftPMTests {
+  @Test(arguments: [
+    Data("? incomplete".utf8),
+    Data("? broken-utf8-".utf8) + Data([0xE2]),
+    Data((
+      "2 R. N... 100644 100644 100644 1111111111111111111111111111111111111111 "
+        + "1111111111111111111111111111111111111111 R100 new.txt\0old"
+    ).utf8),
+  ])
+  func truncatedStatusDropsPartialRecords(tail: Data) async throws {
+    let runner = FixedGitCommandRunner(result: GitCommandResult(
+      stdout: Data("? complete.txt\0".utf8) + tail, stderr: Data(), exitCode: 0,
+      commandSummary: "git status", stdoutTruncated: true))
+    let service = GitRepositoryRefreshService(repositoryStore: GitRepositoryStore(), commandRunner: runner)
+
+    let outcome = await service.refresh(repoRoot: "/repo", slices: [.workingTree])
+    let workingTree = try #require(outcome.snapshot?.workingTree)
+
+    #expect(workingTree.isTruncated)
+    #expect(workingTree.changedFiles.map(\.path) == ["complete.txt"])
+  }
+
   @Test
   func cancelledOwnershipBeforeServiceEntryDoesNotStartGitRead() async {
     let store = GitRepositoryStore()

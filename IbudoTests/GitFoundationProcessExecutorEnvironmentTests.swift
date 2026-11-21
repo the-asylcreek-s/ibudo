@@ -35,10 +35,10 @@ final class GitFoundationProcessExecutorEnvironmentTests: XCTestCase {
         GitProcessInvocation(
           executableURL: URL(fileURLWithPath: "/bin/sh"),
           arguments: [
-            "-c", marker.script(startedThen: "trap '' TERM; while true; do sleep 1; done"),
+            "-c", marker.script(setup: "trap '' TERM", startedThen: "while true; do sleep 1; done"),
           ],
           environment: ProcessInfo.processInfo.environment,
-          timeout: 0.1,
+          timeout: 5,
           terminationGraceInterval: 0.1,
           stdoutLimit: 128,
           stderrLimit: 128
@@ -47,7 +47,7 @@ final class GitFoundationProcessExecutorEnvironmentTests: XCTestCase {
     }
 
     do {
-      try await marker.waitForCreation()
+      try await marker.waitForCreation(timeout: .seconds(30))
     } catch {
       task.cancel()
       _ = await task.value
@@ -56,6 +56,7 @@ final class GitFoundationProcessExecutorEnvironmentTests: XCTestCase {
     let result = await task.value
 
     XCTAssertTrue(result.timedOut)
+    XCTAssertEqual(result.exitCode, SIGKILL)
   }
 
   func testPreservesCancellationWhenTerminateExitsPromptly() async throws {
@@ -128,8 +129,8 @@ private final class ProcessStartMarker: @unchecked Sendable {
     try? FileManager.default.removeItem(at: directory)
   }
 
-  func script(startedThen body: String) -> String {
-    "touch '\(marker.path)'; \(body)"
+  func script(setup: String = ":", startedThen body: String) -> String {
+    "\(setup); touch '\(marker.path)'; \(body)"
   }
 
   func waitForCreation(timeout: Duration = .seconds(1)) async throws {

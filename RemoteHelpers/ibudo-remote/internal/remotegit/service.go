@@ -16,6 +16,7 @@ const MaximumBindings = 4096
 type Service struct {
 	conflictAfterReplace func() // Test seam for external saves between publication and recapture.
 	Executable           string
+	RestrictReadCommands bool
 	mu                   sync.Mutex
 	repositories         map[string]string
 	conflictRoots        map[string]string

@@ -36,7 +36,7 @@ export function highlight(source, language, grammars) {
   } finally {
     grammar.tokenizeLine2 = tokenizeLine;
   }
-  if (!result) return [];
+  if (!result) return null;
   const tokens = [];
   for (const line of result.tokens) {
     for (const token of line) {

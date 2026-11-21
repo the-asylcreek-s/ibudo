@@ -148,7 +148,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
         context: Self.actionContext(fixture.context))
     }
     let checkoutStarted = await fixture.runner.waitUntilCheckoutStarted()
-    XCTAssertTrue(checkoutStarted)
+    XCTAssertTrue(checkoutStarted, "Checkout did not start before termination")
 
     let terminated = await fixture.runtime.applicationWillTerminate().value
     _ = await checkout.value
@@ -177,7 +177,7 @@ extension RuntimeLaunchBootstrapGitHubTests {
       }
     }
     let checkoutStarted = await fixture.runner.waitUntilCheckoutStarted()
-    XCTAssertTrue(checkoutStarted)
+    XCTAssertTrue(checkoutStarted, "Checkout did not start before termination")
 
     let terminated = await fixture.runtime.applicationWillTerminate().value
     _ = await checkout.value
@@ -882,9 +882,9 @@ private actor GitHubProductionModalTerminationRunner: GitHubHTTPExecuting {
   }
 
   func waitUntilCheckoutStarted() async -> Bool {
-    for _ in 0..<200 {
-      if checkoutStarted { return true }
-      try? await Task.sleep(for: .milliseconds(5))
+    let deadline = ContinuousClock.now + .seconds(30)
+    while !checkoutStarted && ContinuousClock.now < deadline {
+      do { try await Task.sleep(for: .milliseconds(5)) } catch { break }
     }
     return checkoutStarted
   }
@@ -895,7 +895,7 @@ private actor GitHubProductionModalTerminationRunner: GitHubHTTPExecuting {
 
   func performCheckout() async -> GitCommandResult {
     checkoutStarted = true
-    do { try await Task.sleep(for: closeDuration) } catch {}
+    do { try await Task.sleep(for: .seconds(30)) } catch {}
     checkoutCancelled = Task.isCancelled
     return GitCommandResult(
       stdout: Data(), stderr: Data(), exitCode: -1,

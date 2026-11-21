@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 @_spi(SSHCapabilityLifecycle) import IbudoCore
 
@@ -16,6 +17,21 @@ public struct SSHUploadSessionOption: Sendable, Identifiable {
 
 public struct SSHCapturedUploadSession: Sendable {
   public let option: SSHUploadSessionOption
+  public var approvalAddress: String {
+    switch launchIdentity {
+    case .profile(_, _, let snapshot):
+      let uri = snapshot.address.hasPrefix("ssh://") ? URLComponents(string: snapshot.address) : nil
+      let target = snapshot.address.split(separator: "@", maxSplits: 1)
+      let user = snapshot.username ?? uri?.user ?? (target.count == 2 ? String(target[0]) : nil)
+      let port = snapshot.port.map(Int.init) ?? uri?.port
+      var address = uri?.host ?? String(target.last ?? Substring(snapshot.address))
+      if address.contains(":"), !address.hasPrefix("[") { address = "[\(address)]" }
+      if let user { address = "\(user)@\(address)" }
+      if let port { address += ":\(port)" }
+      if user == nil || port == nil { address += " (SSH configuration supplies unset fields)" }
+      return address
+    }
+  }
   let processGeneration: SSHProcessGeneration
   let launchIdentity: SSHPaneLaunchIdentity
   let connection: SSHOwnedConnection?
@@ -25,6 +41,10 @@ public struct SSHCapturedUploadSession: Sendable {
 }
 
 extension TerminalRuntimeRegistry {
+  public func uploadApprovalWindow(for pane: PaneContentID) -> NSWindow? {
+    hostViews[pane]?.window
+  }
+
   public func uploadSessionOptions() -> [SSHUploadSessionOption] {
     sshRemoteCWDBindings.compactMap { pane, binding in
       guard binding.managedResource != nil || binding.ownedConnection?.isClosed == false,

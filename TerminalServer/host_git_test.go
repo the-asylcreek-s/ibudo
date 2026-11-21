@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -27,6 +29,63 @@ func gitFixture(t *testing.T) (*hostGit, gitrepository.Repository) {
 	}
 	return g, result.Repositories[0]
 }
+func TestLocalGitReadsSkipRepositoryCommands(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS Git read sandbox")
+	}
+	host, repo := gitFixture(t)
+	run := func(args ...string) {
+		t.Helper()
+		if output, err := exec.Command("git", append([]string{"-C", repo.Root}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git fixture: %v: %s", err, output)
+		}
+	}
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(repo.Root, path), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("tracked.txt", "initial\n")
+	run("add", "tracked.txt")
+	run("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "core.hooksPath=/dev/null", "commit", "--no-gpg-sign", "-m", "fixture")
+	write(".gitattributes", "tracked.txt filter=fixture diff=fixture\n")
+	run("config", "filter.fixture.clean", "/usr/bin/tee .clean-marker")
+	run("config", "filter.fixture.required", "true")
+	run("config", "diff.fixture.textconv", "/usr/bin/touch .textconv-marker")
+	write("tracked.txt", "changed\n")
+
+	for _, read := range []struct {
+		args []string
+		want []byte
+	}{
+		{[]string{"status", "--porcelain=v2"}, []byte("tracked.txt")},
+		{[]string{"diff", "--", "tracked.txt"}, []byte("+changed")},
+	} {
+		var stdout, stderr bytes.Buffer
+		result := host.service.Execute(context.Background(), gitrepository.Request{
+			Method: "git.run", Repository: repo.Token, Root: repo.Root, Arguments: read.args,
+			TimeoutMS: 5000, StdoutLimit: 16384, StderrLimit: 4096,
+		}, nil, func(event gitrepository.Event) error {
+			switch event.Kind {
+			case "stdout":
+				stdout.Write(event.Data)
+			case "stderr":
+				stderr.Write(event.Data)
+			}
+			return nil
+		})
+		if result.ExitCode != 0 || !bytes.Contains(stdout.Bytes(), read.want) {
+			t.Fatalf("%v: %+v stdout=%q stderr=%q", read.args, result, stdout.String(), stderr.String())
+		}
+	}
+	for _, marker := range []string{".clean-marker", ".textconv-marker"} {
+		if _, err := os.Stat(filepath.Join(repo.Root, marker)); !os.IsNotExist(err) {
+			t.Fatalf("expected %s to be absent, stat error: %v", marker, err)
+		}
+	}
+}
+
 func gitCall(g *hostGit, method string, r hostGitRequest) (any, string) {
 	data, _ := json.Marshal(r)
 	return g.execute(context.Background(), method, data)

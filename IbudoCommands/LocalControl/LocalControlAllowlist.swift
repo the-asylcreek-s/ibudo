@@ -55,6 +55,8 @@ public enum LocalControlActionAllowlist {
     "ssh.connect_profile",
     "composer.set_draft",
     "ssh.import_openssh_config.apply",
+    "transfer.start",
+    "transfer.start_replace",
     "transfer.cancel",
     "settings.set",
     "settings.reset",
@@ -154,8 +156,13 @@ public enum LocalControlActionAllowlist {
     return .allowed(canonicalID: canonicalID)
   }
 
+  public static func requiresInAppApproval(actionID: ActionID) -> Bool {
+    actionID == "transfer.start" || actionID == "transfer.start_replace"
+  }
+
   public static func requiresConfirmation(actionID: ActionID, registry: ActionRegistry) -> Bool {
-    registry.canonicalID(for: actionID) == "workspace.delete"
+    requiresInAppApproval(actionID: registry.canonicalID(for: actionID))
+      || registry.canonicalID(for: actionID) == "workspace.delete"
       || registry.descriptor(for: actionID)?.requiresConfirmation == true
   }
 
@@ -168,7 +175,8 @@ public enum LocalControlActionAllowlist {
   ) -> LocalControlResponse {
     switch decision(for: request.id, registry: dispatcher.registry) {
     case .allowed:
-      if dispatcher.registry.canonicalID(for: request.id) == "workspace.delete" {
+      let id = dispatcher.registry.canonicalID(for: request.id)
+      if id == "workspace.delete" || requiresInAppApproval(actionID: id) {
         return .failure(requestID: requestID, code: .confirmationRequired)
       }
       return LocalControlResponse.localControlDispatchResponse(

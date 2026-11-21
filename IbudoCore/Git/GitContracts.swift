@@ -296,6 +296,7 @@ public struct GitBranchSnapshot: Sendable, Codable, Equatable {
 public struct GitWorkingTreeSnapshot: Sendable, Codable, Equatable {
   public let statusBuckets: [GitStatusBucket]
   public let changedFiles: [GitChangedFile]
+  public let isTruncated: Bool
 
   public var hasChanges: Bool {
     !statusBuckets.isEmpty || !changedFiles.isEmpty
@@ -369,9 +370,20 @@ public struct GitWorkingTreeSnapshot: Sendable, Codable, Equatable {
       || hasUntrackedChanges
   }
 
-  public init(statusBuckets: [GitStatusBucket] = [], changedFiles: [GitChangedFile] = []) {
+  public init(
+    statusBuckets: [GitStatusBucket] = [], changedFiles: [GitChangedFile] = [],
+    isTruncated: Bool = false
+  ) {
     self.statusBuckets = statusBuckets
     self.changedFiles = changedFiles
+    self.isTruncated = isTruncated
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    statusBuckets = try container.decode([GitStatusBucket].self, forKey: .statusBuckets)
+    changedFiles = try container.decode([GitChangedFile].self, forKey: .changedFiles)
+    isTruncated = try container.decodeIfPresent(Bool.self, forKey: .isTruncated) ?? false
   }
 }
 
