@@ -243,6 +243,8 @@ struct LocalControlEndpoint {
           requestID: request.requestID, registry: bridge.dispatcher.registry),
         [:]
       )
+    case .composerDraftGet:
+      return composerDraftResponse(request: request)
     case .contextCurrent:
       switch bridge.resolver.resolve(address: request.address, freshness: .none) {
       case .failure(let error):
@@ -270,6 +272,27 @@ struct LocalControlEndpoint {
       )
     case .tmuxRegister, .tmuxUpdate, .tmuxHeartbeat, .tmuxUnregister:
       return tmuxLifecycleResponse(request: request, intent: intent)
+    }
+  }
+
+  private func composerDraftResponse(
+    request: LocalControlRequest
+  ) -> (response: LocalControlResponse, targetHandles: [String: String]) {
+    switch bridge.resolver.resolve(address: request.address, freshness: .workspaceTab) {
+    case .failure(let error):
+      return (failure(requestID: request.requestID, error: error), [:])
+    case .success(let target):
+      guard let tab = target.tabStore.tabs.first(where: { $0.id == target.workspaceTabID }) else {
+        return (.failure(requestID: request.requestID, code: .targetNotFound), [:])
+      }
+      return (
+        .success(
+          requestID: request.requestID,
+          data: ["text": .string(tab.composerState.composerDraft.bodyText)],
+          target: target.canonicalTargetHandles
+        ),
+        target.canonicalTargetHandles
+      )
     }
   }
 

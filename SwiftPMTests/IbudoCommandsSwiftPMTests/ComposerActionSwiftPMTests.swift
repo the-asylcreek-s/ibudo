@@ -1,9 +1,39 @@
 import Foundation
 import IbudoCommands
-@testable import IbudoCore
 import Testing
 
+@testable import IbudoCore
+
 struct ComposerActionSwiftPMTests {
+  @Test
+  func setDraftPassesEmptyTextToTheTargetAndRejectsMismatchedTabs() throws {
+    let recorder = Recorder()
+    recorder.state = Self.state(draft: ComposerDraft(bodyText: "old"))
+    let handlers = ComposerActionHandlers(
+      selectedStateForContext: { _ in recorder.selectedState() },
+      updatePresentation: recorder.updatePresentation,
+      updateDraft: { tabID, text in
+        #expect(tabID == "tab-1")
+        recorder.state = Self.state(draft: ComposerDraft(bodyText: text))
+        return .updated
+      },
+      clearDraft: recorder.clearDraft,
+      clearSubmittedDraft: recorder.clearSubmittedDraft,
+      deliver: recorder.deliver
+    )
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry.builtIns(composerActions: handlers))
+    let wrongTab = ActionRequest(
+      id: "composer.set_draft",
+      payload: ["workspace_tab_id": .string("other"), "text": .string("wrong")])
+    Self.expectUnavailable(dispatcher.dispatch(wrongTab, context: Self.context), "no_workspace_tab")
+    #expect(recorder.state?.draft.bodyText == "old")
+
+    let clear = ActionRequest(id: "composer.set_draft", payload: ["text": .string("")])
+    #expect(dispatcher.dispatch(clear, context: Self.context) == Self.success("composer.set_draft"))
+    #expect(recorder.state?.draft.bodyText == "")
+  }
+
   @Test
   func paletteDraftCommandsWorkOutsideComposerAndHideEmptyDrafts() throws {
     let recorder = Recorder()

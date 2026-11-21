@@ -337,7 +337,7 @@ struct LocalControlDispatchBridge {
       .paneTargetCurrentAppBoot
     case "workspace.delete", "workspace_tab.create", "workspace_tab.select", "workspace_tab.rename",
       "workspace_tab.close", "workspace_tab.goto", "ssh.connect_profile",
-      "diagnostics.copy_action_context",
+      "diagnostics.copy_action_context", "composer.set_draft",
       "workspace.create", "workspace.next", "workspace.previous", "workspace.rename",
       "workspace.select", "workspace_tab.next", "workspace_tab.previous", "workspace_tab.reorder",
       "workspace_tab.toggle_snippets_sidebar", "workspace_tab.toggle_files_sidebar",

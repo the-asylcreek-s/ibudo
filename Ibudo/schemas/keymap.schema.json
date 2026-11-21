@@ -849,6 +849,38 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "composer.set_draft"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "text" : {
+                                "type" : "string"
+                              },
+                              "workspace_tab_id" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "text"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "composer.toggle"
                           }
                         ],
@@ -5351,6 +5383,10 @@
                         {
                           "const" : "composer.send",
                           "description" : "Send Composer"
+                        },
+                        {
+                          "const" : "composer.set_draft",
+                          "description" : "Set Composer Draft"
                         },
                         {
                           "const" : "composer.toggle",
