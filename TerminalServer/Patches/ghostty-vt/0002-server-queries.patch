@@ -3,7 +3,7 @@ All supported capability, DECRQSS and color replies use upstream v1.
 
 --- a/src/terminal/stream_terminal.zig
 +++ b/src/terminal/stream_terminal.zig
-@@ -867,12 +867,29 @@
+@@ -869,12 +869,29 @@
                  if (self.effects.write_pty == null) return;
                  const map = comptime terminfo.ghostty.xtgettcapMap();
                  while (gettcap.next()) |key| {
