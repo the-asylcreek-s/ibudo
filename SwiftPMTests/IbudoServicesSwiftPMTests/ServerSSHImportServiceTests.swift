@@ -5,6 +5,36 @@ import Testing
 @testable import IbudoServices
 
 struct ServerSSHImportServiceTests {
+  @Test(arguments: ["submit", "page"])
+  func interruptedPreviewReleasesItsExchange(phase: String) async throws {
+    let transport = try SSHImportTransport()
+    await transport.interruptPreview(at: phase)
+    let service = ServerSSHService(client: ServerServiceClient(transport: transport))
+    do {
+      _ = try await Task { try await service.previewImport() }.value
+      Issue.record("Expected the preview to fail")
+    } catch {
+      if phase == "submit" {
+        #expect(error is CancellationError)
+      } else {
+        #expect(error as? ServerServiceError == .timeout)
+      }
+    }
+    #expect(await transport.waitForActiveCount(0))
+  }
+
+  @Test
+  func replacementReturnsWithOldPreviewCleanupStillBlocked() async throws {
+    let transport = try SSHImportTransport()
+    let session = ServerSSHImportSession(
+      service: ServerSSHService(client: ServerServiceClient(transport: transport)))
+    _ = try await session.load(ownerPath: "/first")
+    await transport.delayPreviewRelease()
+    _ = try await session.load(ownerPath: "/second")
+    #expect(await transport.activeCount == 2)
+    #expect(await transport.waitForActiveCount(1))
+  }
+
   @Test
   func defaultImportUsesOnlyAcceptedEntriesFromTheRequestedSource() async throws {
     let transport = try SSHImportTransport(includeAccepted: true)
@@ -71,7 +101,7 @@ struct ServerSSHImportServiceTests {
 
     #expect(try await session.confirm(profiles: profiles, selection: .defaults) == 1)
     #expect(await transport.commitCount == 1)
-    #expect(await transport.activeCount == 0)
+    #expect(await transport.waitForActiveCount(0))
   }
 
   @Test(arguments: [false, true])
@@ -173,6 +203,8 @@ private actor SSHImportTransport: ServerServiceTransport {
   private var entries: [String: Entry] = [:]
   private var owner = "owner"
   private var failCommitPage: Bool
+  private var previewInterruption: String?
+  private var previewReleaseDelay = false
   private(set) var commitCount = 0
   private(set) var commitPayload: Data?
   private(set) var previewPath: String?
@@ -195,6 +227,17 @@ private actor SSHImportTransport: ServerServiceTransport {
       outcomes.append(.accepted(try SSHImportAcceptedCandidate(profile: accepted)))
     }
     preview = try SSHImportPreview(outcomes: outcomes)
+  }
+
+  func interruptPreview(at phase: String) { previewInterruption = phase }
+  func delayPreviewRelease() { previewReleaseDelay = true }
+
+  func waitForActiveCount(_ expected: Int) async -> Bool {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+    while entries.count != expected, ContinuousClock.now < deadline {
+      try? await Task.sleep(for: .milliseconds(10))
+    }
+    return entries.count == expected
   }
 
   func replaceOwner() { owner = "replacement" }
@@ -263,6 +306,14 @@ private actor SSHImportTransport: ServerServiceTransport {
         "id": id, "state": entry.state, "received": entry.input.count, "size": entry.output.count,
         "revision": 0,
       ]
+      if entry.method == "ssh.import.preview", method == "ssh.exchange.\(previewInterruption ?? "")" {
+        previewInterruption = nil
+        if method == "ssh.exchange.submit" {
+          withUnsafeCurrentTask { $0?.cancel() }
+          throw CancellationError()
+        }
+        throw ServerServiceError.timeout
+      }
       if method == "ssh.exchange.page" {
         if failCommitPage && entry.method == "ssh.import.commit" {
           throw ServerServiceError.disconnected
@@ -274,7 +325,12 @@ private actor SSHImportTransport: ServerServiceTransport {
             .base64EncodedString(),
         ]
       }
-      if method == "ssh.exchange.release" { entries.removeValue(forKey: id) }
+      if method == "ssh.exchange.release" {
+        if entry.method == "ssh.import.preview", previewReleaseDelay {
+          try await Task.sleep(for: .seconds(1))
+        }
+        entries.removeValue(forKey: id)
+      }
     }
     return try JSONSerialization.data(withJSONObject: [
       "type": "service",

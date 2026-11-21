@@ -29,19 +29,28 @@ public actor ServerSSHImportSession {
       try Task.checkCancellation()
       guard generation == current else { throw CancellationError() }
       if pendingReceiptID != nil {
-        // Settle the old receipt only after confirming that its replacement is usable.
-        _ = try await pendingResult()
+        // Check without consuming the receipt so a cancelled replacement can still be retried.
+        _ = try await pendingResult(releaseResult: false)
+        try Task.checkCancellation()
         guard generation == current else { throw CancellationError() }
       }
     } catch {
-      try? await service.discardImport(loaded)
+      Task.detached { [service] in try? await service.discardImport(loaded) }
       throw error
     }
     let previous = preview
+    let previousReceipt = pendingReceiptID
     preview = loaded
     pendingReceiptID = nil
     pendingSelection = nil
-    if let previous { try? await service.discardImport(previous) }
+    if let previous {
+      Task.detached { [service] in
+        if let previousReceipt, (try? await service.identity()) == previous.cursor.identity {
+          _ = try? await service.importResult(operationID: previousReceipt)
+        }
+        try? await service.discardImport(previous)
+      }
+    }
     return loaded.preview
   }
 
@@ -83,11 +92,11 @@ public actor ServerSSHImportSession {
   /// The pending import's result, or nil once the server cannot answer for it.
   /// A receipt dies with the server run that issued it and expires after ten
   /// minutes, and holding a dead one would block every later import.
-  private func pendingResult() async throws -> [SSHProfile]? {
+  private func pendingResult(releaseResult: Bool = true) async throws -> [SSHProfile]? {
     guard let preview, let pendingReceiptID else { return nil }
     do {
       guard try await service.identity() == preview.cursor.identity else { return nil }
-      return try await service.importResult(operationID: pendingReceiptID)
+      return try await service.importResult(operationID: pendingReceiptID, releaseResult: releaseResult)
     } catch ServerServiceError.remote(let code, _) where code != "operation_pending" {
       return nil
     } catch {
