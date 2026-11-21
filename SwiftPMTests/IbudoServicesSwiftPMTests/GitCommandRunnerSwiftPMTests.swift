@@ -1,6 +1,6 @@
 import Foundation
 import IbudoCore
-import IbudoServices
+@testable import IbudoServices
 import Testing
 
 @Suite("GitCommandRunnerSwiftPMTests")
@@ -152,5 +152,23 @@ private actor GitRunnerRecordingExecutor: GitProcessExecuting {
     invocations.append(invocation)
     return GitProcessExecutionResult(
       stdout: Data(), stderr: Data(), exitCode: 0, timedOut: false)
+  }
+
+  @Test
+  func launcherGitFollowsRequestDeveloperDirectory() throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibd120-devdir-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let app = root.appendingPathComponent("Xcode.app/Contents/Developer/usr/bin")
+    try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+    let git = app.appendingPathComponent("git")
+    FileManager.default.createFile(
+      atPath: git.path, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
+
+    let bundle = root.appendingPathComponent("Xcode.app").path
+    let developer = root.appendingPathComponent("Xcode.app/Contents/Developer").path
+    #expect(GitFoundationProcessExecutor.launcherGitURL(environment: ["DEVELOPER_DIR": bundle])?.path == git.path)
+    #expect(GitFoundationProcessExecutor.launcherGitURL(environment: ["DEVELOPER_DIR": developer])?.path == git.path)
+    #expect(GitFoundationProcessExecutor.launcherGitURL(environment: ["DEVELOPER_DIR": root.path]) == nil)
   }
 }

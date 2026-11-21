@@ -31,6 +31,31 @@ var toolchainGit = sync.OnceValue(func() string {
 	return "/usr/bin/git"
 })
 
+// launcherGit resolves /usr/bin/git the way the launcher would for this environment.
+func launcherGit(env []string) string {
+	for i := len(env) - 1; i >= 0; i-- {
+		if value, ok := strings.CutPrefix(env[i], "DEVELOPER_DIR="); ok {
+			if git := developerDirGit(value); git != "" {
+				return git
+			}
+			break
+		}
+	}
+	return toolchainGit()
+}
+
+func developerDirGit(directory string) string {
+	if !filepath.IsAbs(directory) {
+		return ""
+	}
+	for _, candidate := range []string{"usr/bin/git", "Contents/Developer/usr/bin/git"} {
+		if path, err := exec.LookPath(filepath.Join(directory, candidate)); err == nil {
+			return path
+		}
+	}
+	return ""
+}
+
 func readsWithoutTransport(args []string) bool {
 	if len(args) > 0 && args[0] == "--literal-pathspecs" {
 		args = args[1:]

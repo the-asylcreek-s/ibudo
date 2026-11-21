@@ -505,6 +505,16 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
     return FileManager.default.isExecutableFile(atPath: git.path) ? git : nil
   }()
 
+  /// Resolves /usr/bin/git the way the launcher would for this environment.
+  static func launcherGitURL(environment: [String: String]?) -> URL? {
+    if let directory = environment?["DEVELOPER_DIR"], directory.hasPrefix("/") {
+      return ["usr/bin/git", "Contents/Developer/usr/bin/git"]
+        .map { URL(fileURLWithPath: directory).appendingPathComponent($0) }
+        .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+    return toolchainGitURL
+  }
+
   private static func runProcess(
     _ invocation: GitProcessInvocation,
     processBox: GitProcessBox,
@@ -528,7 +538,8 @@ public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked
       // Enforce this at execution time even if repository config changed after inspection.
       // Git's run-command implementation uses fork for external commands.
       let executable = invocation.executableURL.path == "/usr/bin/git"
-        ? (Self.toolchainGitURL ?? invocation.executableURL) : invocation.executableURL
+        ? (Self.launcherGitURL(environment: invocation.environment) ?? invocation.executableURL)
+        : invocation.executableURL
       process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
       process.arguments = [
         "-p", "(version 1) (allow default) (deny process-fork)", executable.path,
