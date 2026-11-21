@@ -650,6 +650,53 @@ final class GitSidebarDiffStateTests: XCTestCase {
     state.stop()
   }
 
+  func testBinaryDiffCanBeViewedUntilItsBlobChanges() async {
+    let state = GitSidebarDiffState()
+    var provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in self.binaryFile(blob: "aaa") })
+    let context = context([GitChangedFile(path: "same")])
+    await state.reload(context: context, provider: provider)
+    state.select("same", provider: provider)
+    for _ in 0..<100 where !state.canMarkReviewed("same") { await Task.yield() }
+    state.toggleReviewed("same")
+    XCTAssertEqual(state.reviewedPaths, ["same"])
+    await state.reload(context: context, provider: provider)
+    XCTAssertEqual(state.reviewedPaths, ["same"])
+    provider.file = { _, _, _ in self.binaryFile(blob: "bbb") }
+    await state.reload(context: context, provider: provider)
+    for _ in 0..<100 where state.reviewedPaths.contains("same") { await Task.yield() }
+    XCTAssertTrue(state.reviewedPaths.isEmpty, "A new blob ID means the image changed")
+    state.stop()
+  }
+
+  func testRemarkingCollapsedFileAfterChangeUsesCurrentContent() async {
+    let state = GitSidebarDiffState()
+    var provider = GitSidebarDiffProvider(statistics: { _, _ in [:] }, file: { _, _, _ in self.binaryFile(blob: "aaa") })
+    let context = context([GitChangedFile(path: "same")])
+    await state.reload(context: context, provider: provider)
+    state.select("same", provider: provider)
+    for _ in 0..<100 where !state.canMarkReviewed("same") { await Task.yield() }
+    state.toggle("same", fileCount: 1, provider: provider)
+    state.toggleReviewed("same")
+    provider.file = { _, _, _ in self.binaryFile(blob: "bbb") }
+    await state.reload(context: context, provider: provider)
+    for _ in 0..<100 where state.reviewedPaths.contains("same") { await Task.yield() }
+    XCTAssertTrue(state.reviewedPaths.isEmpty)
+    state.toggleReviewed("same")
+    await state.reload(context: context, provider: provider)
+    for _ in 0..<100 { await Task.yield() }
+    XCTAssertEqual(state.reviewedPaths, ["same"], "The re-mark must cover the content revalidation saw")
+    state.stop()
+  }
+
+  private func binaryFile(blob: String) -> DiffFile {
+    let patch = "diff --git a/same b/same\nindex 000..\(blob) 100644\nBinary files a/same and b/same differ\n"
+    return DiffFile(fileID: "same", displayPath: "same", oldDisplayPath: nil, status: .modified,
+      stats: DiffStats(additions: 0, deletions: 0), language: nil, isBinary: true, isGenerated: false,
+      sizeClass: .unrenderable, sizeReasons: [.binary], hunks: nil,
+      fallback: .boundedRawPatch(content: patch, availableBytes: patch.utf8.count,
+        totalBytes: patch.utf8.count, isTruncated: false))
+  }
+
   private func reviewFile(_ content: String) -> DiffFile {
     DiffFile(fileID: "same", displayPath: "same", oldDisplayPath: nil, status: .modified,
       stats: DiffStats(additions: 1, deletions: 0), language: nil, isBinary: false, isGenerated: false,
