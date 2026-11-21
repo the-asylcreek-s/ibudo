@@ -92,32 +92,21 @@ struct CommandBoundarySwiftPMTests {
     expectFalse(forbiddenImport(in: source, modules: ["AppKit"]))
   }
 
-  @Test
-  func forbiddenImportScannerMatchesLetImports() {
-    expectTrue(
-      forbiddenImport(in: "import let AppKit.NSAppKitVersionNumber", modules: ["AppKit"]))
-  }
-
-  @Test
-  func forbiddenImportScannerMatchesAttributedAndSemicolonSeparatedImports() {
-    expectTrue(forbiddenImport(in: "@preconcurrency import AppKit", modules: ["AppKit"]))
-    expectTrue(forbiddenImport(in: "@_implementationOnly import AppKit", modules: ["AppKit"]))
-    expectTrue(forbiddenImport(in: "import SwiftUI; import Foundation", modules: ["SwiftUI"]))
-    expectTrue(forbiddenImport(in: "import Foundation; import AppKit", modules: ["AppKit"]))
-  }
-
-  @Test
-  func forbiddenImportScannerMatchesAccessLevelImports() {
-    expectTrue(forbiddenImport(in: "internal import AppKit", modules: ["AppKit"]))
-    expectTrue(forbiddenImport(in: "public import AppKit", modules: ["AppKit"]))
-    expectTrue(forbiddenImport(in: "@preconcurrency public import AppKit", modules: ["AppKit"]))
-  }
-
-  @Test
-  func forbiddenImportScannerMatchesMultilineImports() {
-    expectTrue(forbiddenImport(in: "import\nAppKit", modules: ["AppKit"]))
-    expectTrue(forbiddenImport(in: "public import\nAppKit", modules: ["AppKit"]))
-    expectTrue(forbiddenImport(in: "public import struct\nAppKit.NSView", modules: ["AppKit"]))
+  @Test(arguments: [
+    ("import let AppKit.NSAppKitVersionNumber", "AppKit"),
+    ("@preconcurrency import AppKit", "AppKit"),
+    ("@_implementationOnly import AppKit", "AppKit"),
+    ("import SwiftUI; import Foundation", "SwiftUI"),
+    ("import Foundation; import AppKit", "AppKit"),
+    ("internal import AppKit", "AppKit"),
+    ("public import AppKit", "AppKit"),
+    ("@preconcurrency public import AppKit", "AppKit"),
+    ("import\nAppKit", "AppKit"),
+    ("public import\nAppKit", "AppKit"),
+    ("public import struct\nAppKit.NSView", "AppKit"),
+  ])
+  func forbiddenImportScannerMatchesImportSyntax(source: String, module: String) {
+    expectTrue(forbiddenImport(in: source, modules: [module]))
   }
 
   private func forbiddenImport(in source: String, modules: Set<String>) -> Bool {

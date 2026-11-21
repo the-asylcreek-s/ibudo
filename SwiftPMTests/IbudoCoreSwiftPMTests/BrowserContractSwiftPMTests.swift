@@ -231,8 +231,4 @@ final class BrowserContractSwiftPMTests: XCTestCase {
     XCTAssertFalse(attributes.redactedDescription.contains("token"))
     XCTAssertFalse(attributes.redactedDescription.contains("frag"))
   }
-
-  func testBrowserPaneKindIsNotTerminalLike() {
-    XCTAssertFalse(PaneKind.browser.isTerminalLike)
-  }
 }

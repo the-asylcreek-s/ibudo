@@ -630,15 +630,20 @@ struct GitChangesDiffServiceSwiftPMTests {
     #expect(snapshot.document.files.allSatisfy { $0.hunks != nil && $0.fallback == nil })
   }
 
-  @Test
-  func binaryDiffRetainsBoundedRawFallback() async throws {
-    let longMetadata = String(repeating: "x", count: 160)
-    let patch = """
-      diff --git a/image.bin b/image.bin
-      index 1111111..2222222 100644
-      Binary files a/image.bin and b/image.bin differ
-      \(longMetadata)
-      """
+  @Test(arguments: [
+    """
+    diff --git a/image.bin b/image.bin
+    index 1111111..2222222 100644
+    Binary files a/image.bin and b/image.bin differ
+    \(String(repeating: "x", count: 160))
+    """,
+    """
+    diff --git a/image.bin b/image.bin
+    Binary files a/image.bin and b/image.bin differ
+    \(String(repeating: "y", count: 80))
+    """,
+  ])
+  func binaryDiffRetainsBoundedRawFallback(patch: String) async throws {
     let status = GitWorkingTreeSnapshot(changedFiles: [
       GitChangedFile(path: "image.bin", unstagedState: .modified)
     ])
@@ -653,36 +658,6 @@ struct GitChangesDiffServiceSwiftPMTests {
 
     #expect(snapshot.classification == .complete)
     #expect(snapshot.document.files.count == 1)
-    #expect(snapshot.document.files.first?.displayPath == "image.bin")
-    guard case .boundedRawPatch? = snapshot.document.files.first?.fallback else {
-      Issue.record("expected binary raw fallback")
-      return
-    }
-    #expect(snapshot.document.fileRail?.rows.first?.contentState == .fallback)
-    #expect(snapshot.fileActionsByID.count == 1)
-  }
-
-  @Test
-  func binaryDiffWithLongMetadataRetainsBoundedRawFallback() async throws {
-    let longMetadata = String(repeating: "y", count: 80)
-    let patch = """
-      diff --git a/image.bin b/image.bin
-      Binary files a/image.bin and b/image.bin differ
-      \(longMetadata)
-      """
-    let status = GitWorkingTreeSnapshot(changedFiles: [
-      GitChangedFile(path: "image.bin", unstagedState: .modified)
-    ])
-    let runner = DiffRecordingRunner(results: [
-      .succeeded(stdout: Data(patch.utf8), stderr: Data())
-    ])
-    let policy = Self.policy
-
-    let snapshot = try await GitChangesDiffService(
-      commandRunner: runner, renderPolicy: policy
-    ).acquire(Self.request(mode: .workingTree, status: status))
-
-    #expect(snapshot.classification == .complete)
     #expect(snapshot.document.files.first?.displayPath == "image.bin")
     guard case .boundedRawPatch? = snapshot.document.files.first?.fallback else {
       Issue.record("expected binary raw fallback")

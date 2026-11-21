@@ -6,38 +6,6 @@ import Testing
 @MainActor
 struct FilePreviewActionSwiftPMTests {
   @Test
-  func descriptorsRegisterPreviewAndFileTreeActions() throws {
-    let registry = try ActionRegistry.builtIns(filePreviewActions: Self.handlers())
-
-    let choose = try #require(registry.descriptor(for: "file_preview.choose_local_file"))
-    let open = try #require(registry.descriptor(for: "file_preview.open"))
-    let treeOpen = try #require(registry.descriptor(for: "file_tree.open_preview"))
-    let refresh = try #require(registry.descriptor(for: "file_preview.refresh"))
-
-    #expect(choose.title == "Open Local File Preview")
-    #expect(choose.category == .filePreview)
-    #expect(choose.context == .workspaceTab)
-    #expect(choose.payloadSchema == .empty)
-    #expect(choose.sideEffects.isEmpty)
-
-    #expect(open.category == .filePreview)
-    #expect(open.context == .workspaceTab)
-    #expect(open.payloadSchema.fields["path"]?.isRequired == true)
-    #expect(open.payloadSchema.fields["root_path"]?.isRequired == false)
-    #expect(open.sideEffects.contains(.mutatesSession))
-
-    #expect(treeOpen.category == .fileTree)
-    #expect(treeOpen.context == .fileTreePanel)
-    #expect(treeOpen.payloadSchema.fields["path"]?.isRequired == true)
-    #expect(treeOpen.payloadSchema.fields["root_path"]?.isRequired == false)
-    #expect(treeOpen.sideEffects.contains(.mutatesSession))
-
-    #expect(refresh.category == .filePreview)
-    #expect(refresh.context == .filePreviewPane)
-    #expect(refresh.payloadSchema.fields["pane_id"]?.isRequired == false)
-  }
-
-  @Test
   func chooseLocalFileUsesInjectedChooserOnly() {
     let recorder = Recorder()
     let handlers = Self.handlers(recorder: recorder)

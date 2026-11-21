@@ -45,56 +45,58 @@ struct LocalPortScannerSwiftPMTests {
     #expect(await runner.ranOnMainThread == [false])
   }
 
-  @Test
-  func unavailableExecutableProducesUnavailableSnapshot() async {
+  private struct ScanFailure: Sendable {
+    let result: LocalPortProcessResult
+    let status: LocalPortScanStatus
+    let diagnostic: LocalPortDiagnostic
+  }
+
+  @Test(arguments: [
+    ScanFailure(
+      result: .unavailable(message: "missing lsof"),
+      status: .unavailable,
+      diagnostic: LocalPortDiagnostic(code: .portsScanUnavailable, message: "missing lsof")),
+    ScanFailure(
+      result: .spawnFailed(message: "posix spawn failed"),
+      status: .failed,
+      diagnostic: LocalPortDiagnostic(code: .portsScanSpawnFailed, message: "posix spawn failed")),
+    ScanFailure(
+      result: .exit(code: 1, stdout: Data(), stderr: Data("lsof: permission denied".utf8)),
+      status: .failed,
+      diagnostic: LocalPortDiagnostic(
+        code: .portsScanCommandFailed, message: "lsof: permission denied")),
+    ScanFailure(
+      result: .timeout(stderr: Data("slow lsof".utf8)),
+      status: .failed,
+      diagnostic: LocalPortDiagnostic(code: .portsScanTimeout, message: "slow lsof")),
+    ScanFailure(
+      result: .exit(
+        code: 0, stdout: Data("p1\ncnode\nn127.0.0.1:1\n".utf8), stderr: Data(),
+        stdoutLimitExceeded: true),
+      status: .failed,
+      diagnostic: LocalPortDiagnostic(
+        code: .portsScanOutputLimit, message: "lsof stdout exceeded output limit")),
+    ScanFailure(
+      result: .exit(code: 1, stdout: Data(), stderr: Data("too much".utf8), stderrLimitExceeded: true),
+      status: .failed,
+      diagnostic: LocalPortDiagnostic(
+        code: .portsScanOutputLimit, message: "lsof stderr exceeded output limit")),
+    ScanFailure(
+      result: .success(stdout: Data("p202\ncBroken\nnnot-an-endpoint".utf8)),
+      status: .failed,
+      diagnostic: LocalPortDiagnostic(
+        code: .portsScanParseFailed,
+        message: "lsof output did not contain valid listener endpoints.")),
+  ])
+  private func scanFailuresReturnExpectedStatusAndDiagnostic(failure: ScanFailure) async {
     let scanner = LocalPortScanner(
-      processRunner: RecordingLocalPortProcessRunner(results: [
-        .unavailable(message: "missing lsof")
-      ])
-    )
+      processRunner: RecordingLocalPortProcessRunner(results: [failure.result]))
 
     let snapshot = await scanner.scan()
 
-    #expect(snapshot.status == .unavailable)
+    #expect(snapshot.status == failure.status)
     #expect(snapshot.listeners.isEmpty)
-    #expect(
-      snapshot.diagnostics == [
-        LocalPortDiagnostic(code: .portsScanUnavailable, message: "missing lsof")
-      ])
-  }
-
-  @Test
-  func spawnFailureProducesSpawnFailedSnapshot() async {
-    let scanner = LocalPortScanner(
-      processRunner: RecordingLocalPortProcessRunner(results: [
-        .spawnFailed(message: "posix spawn failed")
-      ])
-    )
-
-    let snapshot = await scanner.scan()
-
-    #expect(snapshot.status == .failed)
-    #expect(
-      snapshot.diagnostics == [
-        LocalPortDiagnostic(code: .portsScanSpawnFailed, message: "posix spawn failed")
-      ])
-  }
-
-  @Test
-  func realNonZeroLsofFailureProducesCommandFailedSnapshot() async {
-    let scanner = LocalPortScanner(
-      processRunner: RecordingLocalPortProcessRunner(results: [
-        .exit(code: 1, stdout: Data(), stderr: Data("lsof: permission denied".utf8))
-      ])
-    )
-
-    let snapshot = await scanner.scan()
-
-    #expect(snapshot.status == .failed)
-    #expect(
-      snapshot.diagnostics == [
-        LocalPortDiagnostic(code: .portsScanCommandFailed, message: "lsof: permission denied")
-      ])
+    #expect(snapshot.diagnostics == [failure.diagnostic])
   }
 
   @Test
@@ -113,23 +115,6 @@ struct LocalPortScannerSwiftPMTests {
   }
 
   @Test
-  func timeoutProducesTimeoutSnapshot() async {
-    let scanner = LocalPortScanner(
-      processRunner: RecordingLocalPortProcessRunner(results: [
-        .timeout(stderr: Data("slow lsof".utf8))
-      ])
-    )
-
-    let snapshot = await scanner.scan()
-
-    #expect(snapshot.status == .failed)
-    #expect(
-      snapshot.diagnostics == [
-        LocalPortDiagnostic(code: .portsScanTimeout, message: "slow lsof")
-      ])
-  }
-
-  @Test
   func cancellationProducesCancelledSnapshot() async {
     let scanner = LocalPortScanner(
       processRunner: RecordingLocalPortProcessRunner(results: [
@@ -143,65 +128,6 @@ struct LocalPortScannerSwiftPMTests {
     #expect(
       snapshot.diagnostics == [
         LocalPortDiagnostic(code: .portsScanCancelled, message: "cancelled")
-      ])
-  }
-
-  @Test
-  func stdoutLimitFailureProducesOutputLimitSnapshot() async {
-    let scanner = LocalPortScanner(
-      processRunner: RecordingLocalPortProcessRunner(results: [
-        .exit(
-          code: 0, stdout: Data("p1\ncnode\nn127.0.0.1:1\n".utf8), stderr: Data(),
-          stdoutLimitExceeded: true)
-      ])
-    )
-
-    let snapshot = await scanner.scan()
-
-    #expect(snapshot.status == .failed)
-    #expect(
-      snapshot.diagnostics == [
-        LocalPortDiagnostic(
-          code: .portsScanOutputLimit, message: "lsof stdout exceeded output limit")
-      ])
-  }
-
-  @Test
-  func stderrLimitFailureProducesOutputLimitSnapshot() async {
-    let scanner = LocalPortScanner(
-      processRunner: RecordingLocalPortProcessRunner(results: [
-        .exit(code: 1, stdout: Data(), stderr: Data("too much".utf8), stderrLimitExceeded: true)
-      ])
-    )
-
-    let snapshot = await scanner.scan()
-
-    #expect(snapshot.status == .failed)
-    #expect(
-      snapshot.diagnostics == [
-        LocalPortDiagnostic(
-          code: .portsScanOutputLimit, message: "lsof stderr exceeded output limit")
-      ])
-  }
-
-  @Test
-  func parseFailureProducesParseFailedSnapshot() async {
-    let scanner = LocalPortScanner(
-      processRunner: RecordingLocalPortProcessRunner(results: [
-        .success(stdout: Self.lsofData(["p202", "cBroken", "nnot-an-endpoint"]))
-      ])
-    )
-
-    let snapshot = await scanner.scan()
-
-    #expect(snapshot.status == .failed)
-    #expect(snapshot.listeners.isEmpty)
-    #expect(
-      snapshot.diagnostics == [
-        LocalPortDiagnostic(
-          code: .portsScanParseFailed,
-          message: "lsof output did not contain valid listener endpoints."
-        )
       ])
   }
 

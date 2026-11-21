@@ -48,46 +48,40 @@ struct TerminalKeyDeliverySwiftPMTests {
     #expect(sentEvents == cases.map(\.1))
   }
 
-  @Test func registryDeliversSupportedKeyToRunningLocalTerminal() throws {
+  @Test(arguments: [TerminalKind.local, .ssh])
+  private func registryDeliversSupportedKeyToRunningTerminal(kind: TerminalKind) throws {
     let adapter = RecordingKeyDeliveryTerminalRuntimeAdapter()
     let registry = TerminalRuntimeRegistry(adapter: adapter)
-    let request = localLaunchRequest(paneContentID: "terminal-local-key")
-    let key = try #require(InputKeyStroke("ctrl-l"))
+    let paneContentID: PaneContentID
+    let chord: String
+    let event: TerminalKeyInputEvent
 
-    _ = registry.prepareLocalTerminal(request)
+    switch kind {
+    case .local:
+      paneContentID = "terminal-local-key"
+      chord = "ctrl-l"
+      event = TerminalKeyInputEvent(keyCode: 37, modifiers: [.control])
+      _ = registry.prepareLocalTerminal(localLaunchRequest(paneContentID: paneContentID))
+    case .ssh:
+      paneContentID = "terminal-ssh-key"
+      chord = "up"
+      event = TerminalKeyInputEvent(keyCode: 126)
+      _ = registry.prepareSSHTerminal(sshLaunchRequest(paneContentID: paneContentID))
+    }
 
-    let result = registry.sendKey(key, to: request.paneContentID)
+    let key = try #require(InputKeyStroke(chord))
+    let result = registry.sendKey(key, to: paneContentID)
 
-    #expect(result == .delivered(request.paneContentID))
+    #expect(result == .delivered(paneContentID))
     #expect(
       adapter.deliveredKeys == [
-        TerminalKeyDeliveryRecord(
-          paneContentID: request.paneContentID,
-          key: key,
-          input: TerminalKeyInputEvent(keyCode: 37, modifiers: [.control])
-        )
+        TerminalKeyDeliveryRecord(paneContentID: paneContentID, key: key, input: event)
       ])
   }
 
-  @Test func registryDeliversSupportedKeyToRunningSSHTerminalThroughSameAdapterPath() throws {
-    let adapter = RecordingKeyDeliveryTerminalRuntimeAdapter()
-    let registry = TerminalRuntimeRegistry(adapter: adapter)
-    let request = sshLaunchRequest(paneContentID: "terminal-ssh-key")
-    let key = try #require(InputKeyStroke("up"))
-
-    _ = registry.prepareSSHTerminal(request)
-
-    let result = registry.sendKey(key, to: request.paneContentID)
-
-    #expect(result == .delivered(request.paneContentID))
-    #expect(
-      adapter.deliveredKeys == [
-        TerminalKeyDeliveryRecord(
-          paneContentID: request.paneContentID,
-          key: key,
-          input: TerminalKeyInputEvent(keyCode: 126)
-        )
-      ])
+  private enum TerminalKind: Sendable {
+    case local
+    case ssh
   }
 
   @Test func registryReturnsUnsupportedKeyWithoutUsingPasteboard() throws {

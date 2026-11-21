@@ -221,102 +221,62 @@ final class AppShortcutMonitorTests: XCTestCase {
     XCTAssertTrue(context.nativeTextInputFocused)
   }
 
-  func testPaneOwnedFieldEditorKeepsPaneKeyboardFocus() throws {
-    let window = NSWindow()
-    let contentView = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 80))
-    let textField = PaneOwnedRouteTextField(frame: NSRect(x: 20, y: 24, width: 240, height: 24))
-    textField.stringValue = "https://example.com"
-    contentView.addSubview(textField)
-    window.contentView = contentView
-    XCTAssertTrue(window.makeFirstResponder(textField))
-    let firstResponder = try XCTUnwrap(window.firstResponder)
-    let event = try keyDown(characters: "x", keyCode: 7)
-    let pane = PaneActionContext(
-      id: "pane-1",
-      index: 0,
-      kind: .browser,
-      title: "Browser"
-    )
-    let actionContext = ActionContextSnapshot(
-      keyboardOwnerPane: pane,
-      selectedPane: pane,
-      deliveryTargetPane: pane
-    )
-    var recordedAttributes: [String: RuntimeTraceAttributeValue]?
-    AppShellRouteContextProvider.recordRouteContextDiagnostics = { attributes in
-      recordedAttributes = attributes
+  func testOwnedFieldEditorsKeepPaneKeyboardFocus() throws {
+    let cases: [(String, (NSRect) -> NSTextField)] = [
+      ("Pane-owned field editor", { PaneOwnedRouteTextField(frame: $0) }),
+      ("Browser-owned field editor", { BrowserOwnedRouteTextField(frame: $0) }),
+    ]
+
+    for (label, makeField) in cases {
+      try XCTContext.runActivity(named: label) { _ in
+        let window = NSWindow()
+        let contentView = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 80))
+        let textField = makeField(NSRect(x: 20, y: 24, width: 240, height: 24))
+        textField.stringValue = "https://example.com"
+        contentView.addSubview(textField)
+        window.contentView = contentView
+        XCTAssertTrue(window.makeFirstResponder(textField))
+        let firstResponder = try XCTUnwrap(window.firstResponder)
+        let event = try keyDown(characters: "x", keyCode: 7)
+        let pane = PaneActionContext(
+          id: "pane-1",
+          index: 0,
+          kind: .browser,
+          title: "Browser"
+        )
+        let actionContext = ActionContextSnapshot(
+          keyboardOwnerPane: pane,
+          selectedPane: pane,
+          deliveryTargetPane: pane
+        )
+        var recordedAttributes: [String: RuntimeTraceAttributeValue]?
+        AppShellRouteContextProvider.recordRouteContextDiagnostics = { attributes in
+          recordedAttributes = attributes
+        }
+        defer {
+          AppShellRouteContextProvider.recordRouteContextDiagnostics = { _ in }
+        }
+
+        let context = AppShellRouteContextProvider.routeContext(
+          for: event,
+          currentActionContext: { actionContext },
+          firstResponder: firstResponder,
+          focusedWindowID: "window-1"
+        )
+
+        XCTAssertTrue(context.paneKeyboardFocused)
+        XCTAssertFalse(context.nativeTextInputFocused)
+        XCTAssertEqual(context.actionContext.keyboardOwnerPane?.kind, .browser)
+
+        let attributes = try XCTUnwrap(recordedAttributes)
+        XCTAssertEqual(attributes["route.pane_keyboard_focused"], .bool(true))
+        XCTAssertEqual(attributes["route.native_text_input_focused"], .bool(false))
+        XCTAssertEqual(attributes["appkit.first_responder.is_text_input"], .bool(true))
+        XCTAssertEqual(attributes["appkit.first_responder.is_native_text_input"], .bool(false))
+        XCTAssertEqual(attributes["pane.focused.id"], .string("pane-1"))
+        XCTAssertEqual(attributes["pane.focused.kind"], .string(PaneKind.browser.rawValue))
+      }
     }
-    defer {
-      AppShellRouteContextProvider.recordRouteContextDiagnostics = { _ in }
-    }
-
-    let context = AppShellRouteContextProvider.routeContext(
-      for: event,
-      currentActionContext: { actionContext },
-      firstResponder: firstResponder,
-      focusedWindowID: "window-1"
-    )
-
-    XCTAssertTrue(context.paneKeyboardFocused)
-    XCTAssertFalse(context.nativeTextInputFocused)
-    XCTAssertEqual(context.actionContext.keyboardOwnerPane?.kind, .browser)
-
-    let attributes = try XCTUnwrap(recordedAttributes)
-    XCTAssertEqual(attributes["route.pane_keyboard_focused"], .bool(true))
-    XCTAssertEqual(attributes["route.native_text_input_focused"], .bool(false))
-    XCTAssertEqual(attributes["appkit.first_responder.is_text_input"], .bool(true))
-    XCTAssertEqual(attributes["appkit.first_responder.is_native_text_input"], .bool(false))
-    XCTAssertEqual(attributes["pane.focused.id"], .string("pane-1"))
-    XCTAssertEqual(attributes["pane.focused.kind"], .string(PaneKind.browser.rawValue))
-  }
-
-  func testBrowserOwnedFieldEditorKeepsPaneKeyboardFocus() throws {
-    let window = NSWindow()
-    let contentView = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 80))
-    let textField = BrowserOwnedRouteTextField(frame: NSRect(x: 20, y: 24, width: 240, height: 24))
-    textField.stringValue = "https://example.com"
-    contentView.addSubview(textField)
-    window.contentView = contentView
-    XCTAssertTrue(window.makeFirstResponder(textField))
-    let firstResponder = try XCTUnwrap(window.firstResponder)
-    let event = try keyDown(characters: "x", keyCode: 7)
-    let pane = PaneActionContext(
-      id: "pane-1",
-      index: 0,
-      kind: .browser,
-      title: "Browser"
-    )
-    let actionContext = ActionContextSnapshot(
-      keyboardOwnerPane: pane,
-      selectedPane: pane,
-      deliveryTargetPane: pane
-    )
-    var recordedAttributes: [String: RuntimeTraceAttributeValue]?
-    AppShellRouteContextProvider.recordRouteContextDiagnostics = { attributes in
-      recordedAttributes = attributes
-    }
-    defer {
-      AppShellRouteContextProvider.recordRouteContextDiagnostics = { _ in }
-    }
-
-    let context = AppShellRouteContextProvider.routeContext(
-      for: event,
-      currentActionContext: { actionContext },
-      firstResponder: firstResponder,
-      focusedWindowID: "window-1"
-    )
-
-    XCTAssertTrue(context.paneKeyboardFocused)
-    XCTAssertFalse(context.nativeTextInputFocused)
-    XCTAssertEqual(context.actionContext.keyboardOwnerPane?.kind, .browser)
-
-    let attributes = try XCTUnwrap(recordedAttributes)
-    XCTAssertEqual(attributes["route.pane_keyboard_focused"], .bool(true))
-    XCTAssertEqual(attributes["route.native_text_input_focused"], .bool(false))
-    XCTAssertEqual(attributes["appkit.first_responder.is_text_input"], .bool(true))
-    XCTAssertEqual(attributes["appkit.first_responder.is_native_text_input"], .bool(false))
-    XCTAssertEqual(attributes["pane.focused.id"], .string("pane-1"))
-    XCTAssertEqual(attributes["pane.focused.kind"], .string(PaneKind.browser.rawValue))
   }
 
   func testPaneOwnedDescendantTextInputKeepsPaneKeyboardFocus() throws {

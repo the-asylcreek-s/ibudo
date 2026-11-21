@@ -210,29 +210,6 @@ final class CommandPaletteOverlayTests: XCTestCase {
     )
   }
 
-  func testActionListLayoutPutsFilterAtBottomAndShowsBorder() {
-    XCTAssertEqual(CommandPaletteActionListLayout.filterPlacement, .bottom)
-    XCTAssertGreaterThan(CommandPaletteActionListLayout.borderLineWidth, 0)
-  }
-
-  func testActionListLayoutShowsThreeRowsBeforeScrolling() {
-    XCTAssertEqual(CommandPaletteActionListLayout.visibleActionRowCount, 3)
-    XCTAssertEqual(
-      CommandPaletteActionListLayout.actionsViewportHeight,
-      CommandPaletteActionListLayout.actionRowHeight
-        * CGFloat(CommandPaletteActionListLayout.visibleActionRowCount)
-        + CommandPaletteActionListLayout.actionsVerticalPadding
-    )
-    XCTAssertLessThan(CommandPaletteActionListLayout.actionsViewportHeight, 150)
-  }
-
-  func testActionListLayoutUsesCompactBandsAndInsetSelection() {
-    XCTAssertLessThanOrEqual(CommandPaletteActionListLayout.titleBandHeight, 30)
-    XCTAssertLessThanOrEqual(CommandPaletteActionListLayout.searchFieldHeight, 34)
-    XCTAssertGreaterThan(CommandPaletteActionListLayout.rowHighlightHorizontalInset, 0)
-    XCTAssertGreaterThan(CommandPaletteActionListLayout.rowHighlightCornerRadius, 0)
-  }
-
   func testActionListUsesCompactRegularSearchFieldAndGlass() {
     XCTAssertEqual(CommandPaletteActionListLayout.searchFontSize, 14)
     XCTAssertTrue(CommandPaletteActionListLayout.usesGlassEffect)

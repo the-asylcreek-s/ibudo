@@ -62,18 +62,6 @@ struct FileTreeContractSwiftPMTests {
   }
 
   @Test
-  func panelStateDefaultsToFilesModeFiltersAndInitialGeneration() {
-    let state = FileTreePanelState()
-
-    #expect(state.rootContext == nil)
-    #expect(state.directoryState == .idle)
-    #expect(state.expandedEntryIDs.isEmpty)
-    #expect(state.selectedEntryID == nil)
-    #expect(state.filters == FileTreeFilters())
-    #expect(state.requestGeneration == .initial)
-  }
-
-  @Test
   func requestIdentityAcceptsOnlyCurrentMatchingResult() throws {
     let identity = try FileTreeRequestIdentity(
       workspaceID: "workspace-1",

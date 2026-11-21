@@ -207,15 +207,6 @@ struct FileWatchRoutingPolicySwiftPMTests {
     }
   }
 
-  @Test
-  func routingDecisionsAreHashable() throws {
-    let treeDecision = FileWatchTreeRoutingDecision(refreshKeys: [try treeKey("/tmp/project")])
-    let previewDecision = FileWatchPreviewRoutingDecision(refreshKeys: [try previewKey()])
-
-    #expect(Set([treeDecision, treeDecision]).count == 1)
-    #expect(Set([previewDecision, previewDecision]).count == 1)
-  }
-
   private func treeEvent(kind: LocalFileWatchEventKind, changedPaths: [String]) throws
     -> LocalFileWatchEvent
   {

@@ -19,6 +19,9 @@ struct GitStashRefreshSwiftPMTests {
     #expect(stashes.map(\.ref) == (0..<21).map { "stash@{\($0)}" })
     #expect(stashes.first?.subject.contains("stash 20") == true)
     #expect(stashes.last?.subject.contains("stash 0") == true)
+    #expect(stashes.map(\.index) == Array(0..<21))
+    #expect(stashes.allSatisfy { $0.branchName == "main" })
+    #expect(stashes.allSatisfy { $0.createdAt != nil })
     let oldest = try #require(stashes.last)
     let capturedEntry = try await GitCapturedDiffService().currentStashEntry(
       repoRoot: repo.root.path, objectID: oldest.objectID, requestID: GitRequestID("oldest-stash")

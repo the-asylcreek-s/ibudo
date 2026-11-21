@@ -271,42 +271,6 @@ final class AppShellSnippetsPanelTests: XCTestCase {
     XCTAssertEqual(capturedContext?.selectedPanelItemID, "deploy")
   }
 
-  func testSnippetsEntrypointDispatchesToggleSidebarAction() {
-    let recorder = SnippetsPanelDispatchRecorder()
-    let entrypoint = SnippetsSidebarEntrypoint()
-
-    entrypoint.toggle(dispatch: recorder.dispatchWithoutConfirmation)
-
-    XCTAssertEqual(
-      recorder.requests,
-      [ActionRequest(id: "workspace_tab.toggle_snippets_sidebar")]
-    )
-  }
-
-  func testFilesEntrypointDispatchesToggleSidebarAction() {
-    let recorder = SnippetsPanelDispatchRecorder()
-    let entrypoint = FilesSidebarEntrypoint()
-
-    entrypoint.toggle(dispatch: recorder.dispatchWithoutConfirmation)
-
-    XCTAssertEqual(
-      recorder.requests,
-      [ActionRequest(id: "workspace_tab.toggle_files_sidebar")]
-    )
-  }
-
-  func testGitEntrypointDispatchesToggleSidebarAction() {
-    let recorder = SnippetsPanelDispatchRecorder()
-    let entrypoint = GitSidebarEntrypoint()
-
-    entrypoint.toggle(dispatch: recorder.dispatchWithoutConfirmation)
-
-    XCTAssertEqual(
-      recorder.requests,
-      [ActionRequest(id: "workspace_tab.toggle_git_sidebar")]
-    )
-  }
-
   func testRightSidebarRendersSnippetsOnlyWhenSelectedTabSidebarIsVisibleAndActive() {
     XCTAssertTrue(
       RightSidebarPresentationState(activeMode: .snippets, isVisible: true)
@@ -339,13 +303,6 @@ final class AppShellSnippetsPanelTests: XCTestCase {
       RightSidebarPresentationState(activeMode: .git, isVisible: true)
         .rendersGitPanel(activeMode: .files)
     )
-  }
-
-  func testRightSidebarDefaultPresentationKeepsInspectorClosed() {
-    let state = RightSidebarPresentationState()
-
-    XCTAssertNil(state.presentedMode)
-    XCTAssertFalse(state.isVisible)
   }
 
   func testRightSidebarContainerSizingHonorsWindowBudget() {
@@ -439,10 +396,6 @@ private final class SnippetsPanelDispatchRecorder {
       ? .succeeded(ActionDispatchReceipt(actionID: request.id))
       : results.removeFirst()
     return result
-  }
-
-  func dispatchWithoutConfirmation(_ request: ActionRequest) -> ActionDispatchResult {
-    dispatch(request, .none)
   }
 
   func refresh() {

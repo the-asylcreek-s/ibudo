@@ -205,10 +205,6 @@ public struct CommandPaletteActionListRow: Equatable, Identifiable {
   public let isSelected: Bool
 }
 
-enum CommandPaletteActionListFilterPlacement: Equatable {
-  case bottom
-}
-
 enum CommandPaletteListLayout {
   static let rowHeight: CGFloat = 42
   static let resultsViewportHeight: CGFloat = 420
@@ -242,7 +238,6 @@ enum CommandPaletteActionListLayout {
   static let rowHighlightHorizontalInset: CGFloat = 10
   static let rowHighlightCornerRadius: CGFloat = 8
   static let usesGlassEffect = true
-  static let filterPlacement = CommandPaletteActionListFilterPlacement.bottom
 
   static var leadingInset: CGFloat {
     paletteWidth - panelWidth - trailingInset

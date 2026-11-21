@@ -136,8 +136,11 @@ struct ActionDispatcherSwiftPMTests {
     expectEqual(failure.diagnostic.diagnosticCode, "invalid_payload")
   }
 
-  @Test
-  func invalidPayloadWrongTypeThroughAliasUsesCanonicalDiagnosticAndKey() throws {
+  @Test(arguments: [
+    ActionRequest(id: "git.discard", payload: ["target": .bool(false)]),
+    ActionRequest(id: "git.discard"),
+  ])
+  func invalidPayloadThroughAliasUsesCanonicalDiagnosticAndKey(request: ActionRequest) throws {
     let descriptor = Self.descriptor(
       id: "git.discard_selected",
       payloadSchema: ActionPayloadSchema(fields: ["target": ActionPayloadField(.string)])
@@ -149,7 +152,7 @@ struct ActionDispatcherSwiftPMTests {
       ))
 
     let result = dispatcher.dispatch(
-      ActionRequest(id: "git.discard", payload: ["target": .bool(false)]),
+      request,
       context: ActionContextSnapshot()
     )
 
@@ -159,33 +162,9 @@ struct ActionDispatcherSwiftPMTests {
     }
     expectEqual(failure.diagnostic.actionID, "git.discard_selected")
     expectTrue(failure.message.contains("target"))
-    expectTrue(failure.message.contains("string"))
-    expectEqual(failure.diagnostic.message, failure.message)
-  }
-
-  @Test
-  func invalidPayloadMissingRequiredThroughAliasUsesCanonicalDiagnosticAndKey() throws {
-    let descriptor = Self.descriptor(
-      id: "git.discard_selected",
-      payloadSchema: ActionPayloadSchema(fields: ["target": ActionPayloadField(.string)])
-    )
-    let dispatcher = ActionDispatcher(
-      registry: try ActionRegistry(
-        descriptors: [descriptor],
-        deprecatedAliases: ["git.discard": "git.discard_selected"]
-      ))
-
-    let result = dispatcher.dispatch(
-      ActionRequest(id: "git.discard"),
-      context: ActionContextSnapshot()
-    )
-
-    guard case .failed(let failure) = result else {
-      Issue.record("Expected failed result")
-      return
+    if request.payload["target"] == .bool(false) {
+      expectTrue(failure.message.contains("string"))
     }
-    expectEqual(failure.diagnostic.actionID, "git.discard_selected")
-    expectTrue(failure.message.contains("target"))
     expectEqual(failure.diagnostic.message, failure.message)
   }
 
@@ -279,53 +258,52 @@ struct ActionDispatcherSwiftPMTests {
     )
   }
 
-  @Test
-  func unavailableActionDoesNotExecuteHandler() throws {
+  @Test(arguments: blockedActionCases)
+  private func unavailableAndHiddenActionsDoNotExecuteHandler(testCase: BlockedActionCase) throws {
     let executed = ExecutionProbe()
-    let unavailable = ActionUnavailable(
-      reason: "No focused pane is available.",
-      diagnosticCode: "missing_focused_pane"
-    )
     let descriptor = Self.descriptor(
+      id: testCase.id,
+      availability: { _, _ in
+        testCase.isHidden ? .hidden(testCase.unavailable) : .unavailable(testCase.unavailable)
+      },
+      handler: { _, _, _ in
+        executed.markExecuted()
+        return .succeeded(ActionDispatchReceipt(actionID: testCase.id))
+      }
+    )
+    let dispatcher = ActionDispatcher(registry: try ActionRegistry(descriptors: [descriptor]))
+
+    let result = dispatcher.dispatch(
+      ActionRequest(id: testCase.id), context: ActionContextSnapshot())
+
+    expectFalse(executed.didExecute)
+    expectEqual(result, .unavailable(testCase.unavailable))
+  }
+
+  private struct BlockedActionCase: Sendable {
+    let id: ActionID
+    let isHidden: Bool
+    let unavailable: ActionUnavailable
+  }
+
+  private static let blockedActionCases = [
+    BlockedActionCase(
       id: "pane.close",
-      availability: { _, _ in .unavailable(unavailable) },
-      handler: { _, _, _ in
-        executed.markExecuted()
-        return .succeeded(ActionDispatchReceipt(actionID: "pane.close"))
-      }
-    )
-    let dispatcher = ActionDispatcher(registry: try ActionRegistry(descriptors: [descriptor]))
-
-    let result = dispatcher.dispatch(
-      ActionRequest(id: "pane.close"), context: ActionContextSnapshot())
-
-    expectFalse(executed.didExecute)
-    expectEqual(result, .unavailable(unavailable))
-  }
-
-  @Test
-  func hiddenActionReturnsUnavailableAndDoesNotExecuteHandler() throws {
-    let executed = ExecutionProbe()
-    let unavailable = ActionUnavailable(
-      reason: "Hidden in this context.",
-      diagnosticCode: "hidden_in_context"
-    )
-    let descriptor = Self.descriptor(
+      isHidden: false,
+      unavailable: ActionUnavailable(
+        reason: "No focused pane is available.",
+        diagnosticCode: "missing_focused_pane"
+      )
+    ),
+    BlockedActionCase(
       id: "pane.reveal",
-      availability: { _, _ in .hidden(unavailable) },
-      handler: { _, _, _ in
-        executed.markExecuted()
-        return .succeeded(ActionDispatchReceipt(actionID: "pane.reveal"))
-      }
-    )
-    let dispatcher = ActionDispatcher(registry: try ActionRegistry(descriptors: [descriptor]))
-
-    let result = dispatcher.dispatch(
-      ActionRequest(id: "pane.reveal"), context: ActionContextSnapshot())
-
-    expectFalse(executed.didExecute)
-    expectEqual(result, .unavailable(unavailable))
-  }
+      isHidden: true,
+      unavailable: ActionUnavailable(
+        reason: "Hidden in this context.",
+        diagnosticCode: "hidden_in_context"
+      )
+    ),
+  ]
 
   @Test
   func confirmationRequiredActionDoesNotExecuteWithoutConfirmation() throws {

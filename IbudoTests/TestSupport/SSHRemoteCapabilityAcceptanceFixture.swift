@@ -86,13 +86,6 @@ final class SSHRemoteCapabilityAcceptanceFixture: @unchecked Sendable {
       [.posixPermissions: 0o600], ofItemAtPath: userConfigURL.path)
   }
 
-  func writeIncludedConfig(named name: String, source: String) throws -> URL {
-    let url = includeDirectoryURL.appendingPathComponent(name)
-    try Data(source.utf8).write(to: url, options: .atomic)
-    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-    return url
-  }
-
   func setRemoteTemporaryDirectoryMode(_ mode: Int) throws {
     try FileManager.default.setAttributes(
       [.posixPermissions: mode], ofItemAtPath: remoteTemporaryDirectoryURL.path)
@@ -134,14 +127,6 @@ final class SSHRemoteCapabilityAcceptanceFixture: @unchecked Sendable {
       else { throw SSHOpenSSHFixture.FixtureError.unsafePath(socket.path) }
       return directory
     }.filter { FileManager.default.fileExists(atPath: $0.path) }
-  }
-
-  func replaceInstalledHelper(with source: String) throws -> Data {
-    let previous = try Data(contentsOf: installedHelperURL)
-    try Data(source.utf8).write(to: installedHelperURL, options: .atomic)
-    try FileManager.default.setAttributes(
-      [.posixPermissions: 0o755], ofItemAtPath: installedHelperURL.path)
-    return previous
   }
 
   func delayCapabilityInvocations(milliseconds: Int) throws {

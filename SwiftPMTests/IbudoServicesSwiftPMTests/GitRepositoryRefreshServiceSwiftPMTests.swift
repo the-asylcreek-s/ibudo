@@ -438,27 +438,6 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
   }
 
   @Test
-  func stashRefreshPreservesNewestFirstOrderAndPopulatesRecognizedMetadata() async throws {
-    let repo = try RefreshTemporaryGitRepository()
-    defer { try? repo.remove() }
-    try repo.write("tracked.txt", "older\n")
-    try repo.git(["stash", "push", "-m", "older"])
-    try repo.write("tracked.txt", "newer\n")
-    try repo.git(["stash", "push", "-m", "newer"])
-    let service = GitRepositoryRefreshService(repositoryStore: GitRepositoryStore())
-
-    let outcome = await service.refresh(repoRoot: repo.root.path, slices: [.stash])
-    let stashes = try #require(outcome.snapshot?.stashes)
-
-    #expect(stashes.map(\.ref) == ["stash@{0}", "stash@{1}"])
-    #expect(stashes.map(\.index) == [0, 1])
-    #expect(stashes[0].subject.contains("newer"))
-    #expect(stashes[1].subject.contains("older"))
-    #expect(stashes.allSatisfy { $0.branchName == "main" })
-    #expect(stashes.allSatisfy { $0.createdAt != nil })
-  }
-
-  @Test
   func historyAndStashRefreshKeepConfiguredBounds() async throws {
     let repo = try RefreshTemporaryGitRepository()
     defer { try? repo.remove() }

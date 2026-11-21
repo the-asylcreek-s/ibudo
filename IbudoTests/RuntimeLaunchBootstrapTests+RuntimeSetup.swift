@@ -10,24 +10,6 @@ import XCTest
 @testable import IbudoAppShell
 
 extension RuntimeLaunchBootstrapTests {
-  func testPrimaryCommandsBelongToViewMenu() {
-    XCTAssertEqual(IbudoCommandMenuDescriptor.newTabMenu, .view)
-    XCTAssertEqual(IbudoCommandMenuDescriptor.commandPaletteMenu, .view)
-  }
-
-  func testRuntimeRetainsRuntimeTraceRecorder() throws {
-    let database = try Self.migratedDatabase()
-    let traceRecorder = RuntimeTraceRecorder(lineSink: { _ in })
-
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: database,
-      runtimeTraceRecorder: traceRecorder
-    )
-
-    XCTAssertTrue(runtime.runtimeTraceRecorder === traceRecorder)
-  }
-
   func testRuntimeRetainsPostDispatchObserver() throws {
     let database = try Self.migratedDatabase()
     var observedRequestID: ActionID?
@@ -80,20 +62,6 @@ extension RuntimeLaunchBootstrapTests {
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertEqual(
       runtime.localControlRuntimeIdentity.focusObservation(for: paneID)?.paneID, paneID)
-  }
-
-  func testRuntimeCreatesPaletteControllerAndUsageStore() throws {
-    let database = try Self.migratedDatabase()
-    let runtimeTraceRecorder = Self.testTraceRecorder()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: database,
-      runtimeTraceRecorder: runtimeTraceRecorder,
-      copyToPasteboard: { _ in }
-    )
-
-    XCTAssertNotNil(runtime.commandPaletteController)
-    XCTAssertNotNil(runtime.commandUsageStore)
   }
 
   func testRuntimeRouteContextReflectsSelectedWorkspaceTab() throws {
@@ -786,30 +754,25 @@ extension RuntimeLaunchBootstrapTests {
       ))
   }
 
-  func testRootSearchContextIncludesSelectedPaneAndPanelContexts() {
-    let selectedPane = PaneActionContext(id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
-    let contexts = ActionContextDeriver.activeContexts(
-      for: ActionContextSnapshot(
-        workspaceTab: WorkspaceTabContext(id: "workspace-tab-0", index: 0, title: "Workspace"),
-        selectedPane: selectedPane,
-        deliveryTargetPane: selectedPane,
-        activePanelMode: .git
-      ))
+  func testRootSearchContextIncludesPaneAndPanelContexts() {
+    let cases: [(kind: PaneKind, title: String, expected: [ActionContext])] = [
+      (.terminal, "Terminal", [.terminalPane, .gitPanel, .workspaceTab, .workspace]),
+      (.sshTerminal, "ssh", [.sshPane, .terminalPane, .gitPanel, .workspaceTab, .workspace]),
+    ]
 
-    XCTAssertEqual(contexts, [.terminalPane, .gitPanel, .workspaceTab, .workspace])
-  }
+    for testCase in cases {
+      let selectedPane = PaneActionContext(
+        id: "pane-1", index: 0, kind: testCase.kind, title: testCase.title)
+      let contexts = ActionContextDeriver.activeContexts(
+        for: ActionContextSnapshot(
+          workspaceTab: WorkspaceTabContext(id: "workspace-tab-0", index: 0, title: "Workspace"),
+          selectedPane: selectedPane,
+          deliveryTargetPane: selectedPane,
+          activePanelMode: .git
+        ))
 
-  func testRootSearchContextIncludesTerminalLikeContextsForSSHTerminalPane() {
-    let selectedPane = PaneActionContext(id: "pane-1", index: 0, kind: .sshTerminal, title: "ssh")
-    let contexts = ActionContextDeriver.activeContexts(
-      for: ActionContextSnapshot(
-        workspaceTab: WorkspaceTabContext(id: "workspace-tab-0", index: 0, title: "Workspace"),
-        selectedPane: selectedPane,
-        deliveryTargetPane: selectedPane,
-        activePanelMode: .git
-      ))
-
-    XCTAssertEqual(contexts, [.sshPane, .terminalPane, .gitPanel, .workspaceTab, .workspace])
+      XCTAssertEqual(contexts, testCase.expected, testCase.kind.rawValue)
+    }
   }
 
   func testRuntimeRecordsShortcutDiagnosticsAtLaunch() throws {

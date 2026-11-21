@@ -57,26 +57,24 @@ extension AppShellBonsplitLayoutAdapterTests {
     XCTAssertFalse(surface.controller.configuration.allowCrossPaneTabMove)
   }
 
-  func testVisibleSplitRightControlDispatchesSplitRightActionWithWorkspaceTabAndPaneIDs() {
-    let recorder = ActionDispatchRecorder()
-    let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
+  func testVisibleSplitControlsDispatchActionsWithWorkspaceTabAndPaneIDs() {
+    let cases: [(ActionID, (BonsplitWorkspaceTabSurface) -> ActionDispatchResult)] = [
+      ("pane.split_right", { $0.requestSplitRightFromVisibleControl(paneContentID: "pane-1") }),
+      ("pane.split_down", { $0.requestSplitDownFromVisibleControl(paneContentID: "pane-1") }),
+    ]
 
-    _ = surface.requestSplitRightFromVisibleControl(paneContentID: "pane-1")
+    for (actionID, requestSplit) in cases {
+      XCTContext.runActivity(named: actionID.rawValue) { _ in
+        let recorder = ActionDispatchRecorder()
+        let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
 
-    XCTAssertEqual(recorder.requests.map(\.id), [ActionID("pane.split_right")])
-    XCTAssertEqual(recorder.requests[0].payload["workspace_tab_id"], .string("tab-1"))
-    XCTAssertEqual(recorder.requests[0].payload["pane_id"], .string("pane-1"))
-  }
+        _ = requestSplit(surface)
 
-  func testVisibleSplitDownControlDispatchesSplitDownActionWithWorkspaceTabAndPaneIDs() {
-    let recorder = ActionDispatchRecorder()
-    let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
-
-    _ = surface.requestSplitDownFromVisibleControl(paneContentID: "pane-1")
-
-    XCTAssertEqual(recorder.requests.map(\.id), [ActionID("pane.split_down")])
-    XCTAssertEqual(recorder.requests[0].payload["workspace_tab_id"], .string("tab-1"))
-    XCTAssertEqual(recorder.requests[0].payload["pane_id"], .string("pane-1"))
+        XCTAssertEqual(recorder.requests.map(\.id), [actionID])
+        XCTAssertEqual(recorder.requests.first?.payload["workspace_tab_id"], .string("tab-1"))
+        XCTAssertEqual(recorder.requests.first?.payload["pane_id"], .string("pane-1"))
+      }
+    }
   }
 
   func testRejectedVisibleSplitRightRequestDoesNotMutateMappings() {

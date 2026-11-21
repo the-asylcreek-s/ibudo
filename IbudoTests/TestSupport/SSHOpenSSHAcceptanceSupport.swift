@@ -25,10 +25,6 @@ struct SSHOpenSSHTerminalResult {
 enum SSHOpenSSHTerminalHarness {
   private static let destroyedSurfaceRetainer = SSHOpenSSHDestroyedSurfaceRetainer(capacity: 16)
 
-  static var retentionSnapshot: SSHOpenSSHDestroyedSurfaceRetainer.Snapshot {
-    destroyedSurfaceRetainer.snapshot
-  }
-
   static func run(
     fixture: SSHOpenSSHFixture,
     invocation: SSHInvocation,
