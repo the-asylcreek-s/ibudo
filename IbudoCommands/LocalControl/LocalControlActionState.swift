@@ -67,6 +67,10 @@ public struct LocalControlConfirmations: Sendable {
     confirmation: ActionDispatchConfirmation,
     now: ContinuousClock.Instant = ContinuousClock.now
   ) -> UUID {
+    challenges = challenges.filter { _, challenge in
+      challenge.binding.request.id != binding.request.id
+        || challenge.binding.target != binding.target
+    }
     if challenges.count >= Self.capacity,
       let oldest = challenges.min(by: { $0.value.expires < $1.value.expires })?.key
     {

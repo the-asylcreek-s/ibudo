@@ -33,6 +33,25 @@ struct LocalControlActionStateSwiftPMTests {
   }
 
   @Test
+  func newChallengeSupersedesOutstandingTokenForSameActionAndTarget() throws {
+    var confirmations = LocalControlConfirmations()
+    let attemptA = confirmations.issue(binding: binding(), confirmation: .confirmed("prompt"))
+    let other = confirmations.issue(
+      binding: binding(target: ["workspace": "workspace:other"]), confirmation: .none)
+    let attemptB = confirmations.issue(
+      binding: binding(payload: [:]), confirmation: .confirmed("prompt"))
+    #expect(
+      throws: LocalControlRequestError(
+        code: .invalidConfirmation, diagnosticCode: "confirmation_token_unknown_or_used"
+      )
+    ) {
+      try confirmations.take(attemptA).get()
+    }
+    _ = try confirmations.take(attemptB).get()
+    _ = try confirmations.take(other).get()
+  }
+
+  @Test
   func confirmationIsSingleUseAndExpires() throws {
     let now = ContinuousClock.now
     var confirmations = LocalControlConfirmations()
