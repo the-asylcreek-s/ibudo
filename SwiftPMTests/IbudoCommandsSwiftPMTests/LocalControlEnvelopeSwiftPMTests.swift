@@ -49,7 +49,10 @@ import Testing
 }
 
 @Test func localControlDecodesEndpointOwnedIntents() throws {
-  for kind in ["app.ping", "app.identify", "app.capabilities", "context.current"] {
+  for kind in [
+    "app.ping", "app.identify", "app.capabilities", "context.current", "layout.get",
+    "ssh.profiles.list",
+  ] {
     let request = try LocalControlRequest.decode(
       from: requestData(
         """
@@ -860,4 +863,21 @@ import Testing
       """)
     expectEqual(error.code, .invalidRequest)
   }
+}
+
+@Test func localControlEncodesCreatedHandlesAdditively() throws {
+  let target = ["workspace_tab": "tab:source"]
+  let result = ActionDispatchResult.succeeded(
+    ActionDispatchReceipt(actionID: "workspace_tab.create"))
+  let legacy = LocalControlResponse.localControlDispatchResponse(
+    requestID: "create", result: result, canonicalTargetHandles: target)
+  let created = LocalControlResponse.localControlDispatchResponse(
+    requestID: "create", result: result, canonicalTargetHandles: target,
+    createdHandles: ["workspace_tab": LocalControlHandle.tab("new").rawValue])
+  let decoded = try JSONDecoder.localControl.decode(
+    LocalControlResponse.self, from: created.encoded())
+  #expect(decoded.target == legacy.target)
+  #expect(decoded.data?["receipt"] == legacy.data?["receipt"])
+  #expect(legacy.data?["created_handles"] == nil)
+  #expect(decoded.data?["created_handles"] == .object(["workspace_tab": .string("tab:new")]))
 }

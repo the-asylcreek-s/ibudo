@@ -121,13 +121,18 @@ extension LocalControlResponse {
   public static func localControlDispatchResponse(
     requestID: String?,
     result: ActionDispatchResult,
-    canonicalTargetHandles: [String: String] = [:]
+    canonicalTargetHandles: [String: String] = [:],
+    createdHandles: [String: String] = [:]
   ) -> LocalControlResponse {
     switch result {
     case .succeeded(let receipt):
+      var data = actionSuccessBody(receipt: receipt)
+      if !createdHandles.isEmpty {
+        data["created_handles"] = .object(createdHandles.mapValues(LocalControlJSONValue.string))
+      }
       return .success(
         requestID: requestID,
-        data: actionSuccessBody(receipt: receipt),
+        data: data,
         target: canonicalTargetHandles
       )
     case .unavailable(let unavailable):

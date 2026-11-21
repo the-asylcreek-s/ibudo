@@ -65,6 +65,8 @@ public enum LocalControlActionAllowlist {
     .appCapabilities,
     .contextCurrent,
     .operationStatus,
+    .layoutGet,
+    .sshProfilesList,
     .nvimRegister,
     .nvimUpdate,
     .nvimHeartbeat,

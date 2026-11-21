@@ -301,8 +301,7 @@ enum RuntimeLaunchBootstrap {
       semaphore.wait(timeout: .now() + timeout) == .success
     },
     localPortScanner: (any LocalPortScanning)? = nil,
-    localControlEndpointFactory: @escaping LocalControlEndpointFactory =
-      defaultLocalControlEndpointFactory
+    localControlEndpointFactory: LocalControlEndpointFactory? = nil
   ) throws -> IbudoRuntime {
     let connectionService = sshService
     let sshService =
@@ -443,6 +442,14 @@ enum RuntimeLaunchBootstrap {
         tmuxNow: tmuxNow,
         tmuxProviderRefreshWait: tmuxProviderRefreshWait,
         localControlEndpointFactory: localControlEndpointFactory
+          ?? { identity, workspaceStore, runtime, trace, observer, providers, nvim, tmux in
+            try defaultLocalControlEndpointFactory(
+              identity: identity, workspaceStore: workspaceStore, commandRoutingRuntime: runtime,
+              runtimeTraceRecorder: trace, postDispatchObserver: observer,
+              terminalContextProviders: providers, nvimLifecycle: nvim, tmuxLifecycle: tmux,
+              sshProfilesSnapshot: { profileSearchRuntime.snapshot }
+            )
+          }
       ),
       ssh: RuntimeLaunchInputs.SSH(
         profileActions: sshProfileActions,
@@ -513,7 +520,8 @@ extension RuntimeLaunchBootstrap {
     postDispatchObserver: ActionPostDispatchObserver?,
     terminalContextProviders: @escaping @MainActor () -> TerminalContextProviderStoreSnapshot,
     nvimLifecycle: LocalControlNvimProviderLifecycle,
-    tmuxLifecycle: LocalControlTmuxIdentityLifecycle
+    tmuxLifecycle: LocalControlTmuxIdentityLifecycle,
+    sshProfilesSnapshot: @escaping @MainActor () -> SSHProfilesRuntimeSnapshot
   ) throws -> LocalControlEndpointLifecycle? {
     return try LocalControlEndpointRuntime.start(
       store: LocalControlDiscoveryStore(),
@@ -529,6 +537,7 @@ extension RuntimeLaunchBootstrap {
       nvimLifecycle: nvimLifecycle,
       tmuxLifecycle: tmuxLifecycle,
       contextPreflight: tmuxLifecycle.contextPreflight,
+      sshProfilesSnapshot: sshProfilesSnapshot,
       runAction: { request, context, confirmation in
         let result = commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(request) {
           dispatchWithTrace(

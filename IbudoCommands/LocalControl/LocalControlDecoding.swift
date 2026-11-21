@@ -313,7 +313,8 @@ extension LocalControlRequest: Decodable {
         try container.decodeIfPresent(LocalControlNvimSurfacePayloadDecoder.self, forKey: .payload)
         ?? .empty
       return .unregister(decoded.tmuxIdentity?.payload)
-    case .appPing, .appIdentify, .appCapabilities, .contextCurrent, .operationStatus,
+    case .appPing, .appIdentify, .appCapabilities, .contextCurrent, .layoutGet, .sshProfilesList,
+      .operationStatus,
       .tmuxRegister, .tmuxUpdate, .tmuxHeartbeat, .tmuxUnregister:
       return nil
     }
@@ -340,7 +341,8 @@ extension LocalControlRequest: Decodable {
       try container.rejectNullPayloadIfPresent()
       _ = try container.decodeIfPresent(StrictEmptyLocalControlPayload.self, forKey: .payload)
       return .unregister
-    case .appPing, .appIdentify, .appCapabilities, .contextCurrent, .operationStatus,
+    case .appPing, .appIdentify, .appCapabilities, .contextCurrent, .layoutGet, .sshProfilesList,
+      .operationStatus,
       .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
       return nil
     }
@@ -391,6 +393,10 @@ extension LocalControlIntent: Decodable {
 
     guard let kind, let endpoint = LocalControlEndpointIntent(rawValue: kind) else {
       throw LocalControlRequestError(code: .invalidRequest)
+    }
+    if endpoint == .layoutGet || endpoint == .sshProfilesList {
+      try container.rejectNullPayloadIfPresent()
+      _ = try container.decodeIfPresent(StrictEmptyLocalControlPayload.self, forKey: .payload)
     }
     self = .endpoint(endpoint)
   }

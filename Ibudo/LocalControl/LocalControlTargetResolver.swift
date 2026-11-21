@@ -85,7 +85,7 @@ struct LocalControlTargetResolver {
       paneID: pane?.record.id,
       focusedPaneIDAtResolution: tab.record.focusState.selectedPaneContentID,
       actionContext: context,
-      canonicalTargetHandles: canonicalHandles(
+      canonicalTargetHandles: Self.canonicalHandles(
         workspaceID: workspace.record.id,
         tabID: tab.record.id,
         paneID: pane?.record.id
@@ -93,7 +93,7 @@ struct LocalControlTargetResolver {
     )
   }
 
-  private func resolveWindow(_ raw: String?) throws {
+  func resolveWindow(_ raw: String?) throws {
     guard let raw else {
       return
     }
@@ -433,14 +433,14 @@ struct LocalControlTargetResolver {
     return try realPaneID(from: raw)
   }
 
-  private func realWorkspaceID(from raw: String) throws -> WorkspaceID {
+  func realWorkspaceID(from raw: String) throws -> WorkspaceID {
     guard !isSelector(raw), case .workspace(let id) = try LocalControlHandle.parse(raw) else {
       throw LocalControlRequestError(code: .invalidSelector)
     }
     return WorkspaceID(id)
   }
 
-  private func realWorkspaceTabID(from raw: String) throws -> WorkspaceTabID {
+  func realWorkspaceTabID(from raw: String) throws -> WorkspaceTabID {
     guard !isSelector(raw), case .tab(let id) = try LocalControlHandle.parse(raw) else {
       throw LocalControlRequestError(code: .invalidSelector)
     }
@@ -551,18 +551,18 @@ struct LocalControlTargetResolver {
     )
   }
 
-  private func canonicalHandles(
+  static func canonicalHandles(
     workspaceID: WorkspaceID,
     tabID: WorkspaceTabID,
     paneID: PaneContentID?
   ) -> [String: String] {
     var handles = [
-      "window": "window:main",
-      "workspace": "workspace:\(workspaceID.rawValue)",
-      "workspace_tab": "tab:\(tabID.rawValue)",
+      "window": LocalControlHandle.window("main").rawValue,
+      "workspace": LocalControlHandle.workspace(workspaceID.rawValue).rawValue,
+      "workspace_tab": LocalControlHandle.tab(tabID.rawValue).rawValue,
     ]
     if let paneID {
-      handles["pane"] = "pane:\(paneID.rawValue)"
+      handles["pane"] = LocalControlHandle.pane(paneID.rawValue).rawValue
     }
     return handles
   }

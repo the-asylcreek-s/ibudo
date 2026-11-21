@@ -56,6 +56,8 @@ public enum LocalControlEndpointIntent: String, Equatable, Sendable {
   case appCapabilities = "app.capabilities"
   case contextCurrent = "context.current"
   case operationStatus = "operation.status"
+  case layoutGet = "layout.get"
+  case sshProfilesList = "ssh.profiles.list"
   case nvimRegister = "tool_context.nvim.register"
   case nvimUpdate = "tool_context.nvim.update"
   case nvimHeartbeat = "tool_context.nvim.heartbeat"

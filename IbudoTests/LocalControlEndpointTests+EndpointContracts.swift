@@ -670,3 +670,179 @@ private struct WorkspaceDeleteFixture {
       from: endpoint, request: LocalControlEndpointTests.request(address: address, intent: intent))
   }
 }
+
+extension LocalControlEndpointTests {
+  func testLayoutInventoryUsesStoreSelectionAndCanonicalFilters() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint()
+    let intent = ["kind": "layout.get"]
+    let full = try fixture.response(from: endpoint, request: Self.request(intent: intent))
+    let window = try XCTUnwrap(full.data?["windows"]?.arrayValue?.first?.objectValue)
+    XCTAssertEqual(window["focused_pane"], .string("pane:pane-one-a-1"))
+    XCTAssertEqual(window["workspaces"]?.arrayValue?.count, 2)
+    XCTAssertEqual(
+      full.data?["context_generation"], .number(Double(fixture.identity.contextGeneration)))
+
+    let filtered = try fixture.response(
+      from: endpoint,
+      request: Self.request(address: ["workspace_tab": "tab:tab-two-b"], intent: intent))
+    let filteredWindow = filtered.data?["windows"]?.arrayValue?.first?.objectValue
+    let workspaces = try XCTUnwrap(filteredWindow?["workspaces"]?.arrayValue)
+    XCTAssertEqual(workspaces.count, 1)
+    XCTAssertEqual(workspaces.first?.objectValue?["handle"], .string("workspace:workspace-two"))
+    let tabs = try XCTUnwrap(workspaces.first?.objectValue?["tabs"]?.arrayValue)
+    XCTAssertEqual(tabs.count, 1)
+    let tab = try XCTUnwrap(tabs.first?.objectValue)
+    XCTAssertEqual(tab["handle"], .string("tab:tab-two-b"))
+    XCTAssertEqual(tab["selected"], .bool(false))
+    XCTAssertEqual(
+      tab["split_tree"], .object(["kind": .string("leaf"), "slot": .string("slot:slot-two-b-1")]))
+    let pane = tab["slots"]?.arrayValue?.first?.objectValue?["panes"]?.arrayValue?.first
+    XCTAssertEqual(pane?.objectValue?["handle"], .string("pane:pane-two-b-1"))
+
+    let mismatch = try fixture.response(
+      from: endpoint,
+      request: Self.request(
+        address: ["workspace": "workspace:base", "workspace_tab": "tab:tab-two-b"], intent: intent))
+    XCTAssertEqual(mismatch.error?.code, .targetNotFound)
+  }
+
+  func testSSHProfileInventoryProjectsOnlyPublicFields() throws {
+    let fixture = LocalControlEndpointFixture()
+    let profile = try SSHProfile(
+      profileRevision: UInt64(Int64.max), displayName: "Example", address: "example.test",
+      username: "private-user", port: 2222, isFavorite: true,
+      createdAt: fixture.now, updatedAt: fixture.now)
+    let tabStore = fixture.workspaceStore.selectedTabStore
+    let launchIdentity = try SSHPaneLaunchIdentity(profile: profile)
+    guard
+      case .created(let livePaneID) = tabStore.createSSHTerminalPane(launchIdentity: launchIdentity)
+    else { return XCTFail("Expected a live pane fixture") }
+    XCTAssertTrue(tabStore.updateSSHTerminalProcessState(.running, for: livePaneID))
+    guard
+      case .created(let exitedPaneID) = tabStore.createSSHTerminalPane(
+        launchIdentity: launchIdentity)
+    else { return XCTFail("Expected an exited pane fixture") }
+    XCTAssertTrue(tabStore.updateSSHTerminalProcessState(.exited, for: exitedPaneID))
+    let invalidID = UUID()
+    let invalid = try SSHProfilesInvalidRowInput(profileID: invalidID, reasonCodes: [.emptyAddress])
+    var endpoint = fixture.endpoint()
+    endpoint.sshProfilesSnapshot = {
+      .loaded(SSHProfilesLoadedSnapshot(validProfiles: [profile], invalidProfiles: [invalid]))
+    }
+
+    let response = try fixture.response(
+      from: endpoint, request: Self.request(intent: ["kind": "ssh.profiles.list"]))
+    XCTAssertEqual(response.data?["snapshot_state"], .string("loaded"))
+    let profiles = try XCTUnwrap(response.data?["profiles"]?.arrayValue)
+    XCTAssertEqual(
+      profiles.first,
+      .object([
+        "profile_id": .string(profile.id.uuidString),
+        "display_name": .string("Example"),
+        "host_summary": .object(["host": .string("example.test"), "port": .number(2222)]),
+        "favorite": .bool(true),
+        "revision": .string(String(Int64.max)),
+        "usable": .bool(true),
+        "live_panes": .array([
+          .object([
+            "window": .string("window:main"),
+            "workspace": .string("workspace:base"),
+            "workspace_tab": .string("tab:tab-one-a"),
+            "pane": .string(LocalControlHandle.pane(livePaneID.rawValue).rawValue),
+          ])
+        ]),
+      ]))
+    XCTAssertEqual(profiles.last?.objectValue?["profile_id"], .string(invalidID.uuidString))
+    XCTAssertEqual(profiles.last?.objectValue?["usable"], .bool(false))
+  }
+
+  func testCreateReturnsAddressableTabAndPreservesStaleGenerationError() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint(
+      dispatcher: ActionDispatcher(
+        registry: try ActionRegistry(descriptors: [
+          LocalControlEndpointFixture.descriptor(id: "workspace_tab.create", fields: [:]),
+          LocalControlEndpointFixture.descriptor(id: "workspace_tab.select", fields: [:]),
+        ])),
+      runAction: { request, _, _ in
+        if request.id == "workspace_tab.create" {
+          _ = fixture.workspaceStore.selectedTabStore.createTab()
+          fixture.identity.advanceContextGeneration()
+        }
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      })
+    var address = fixture.validTabAddress()
+    let created = try fixture.response(
+      from: endpoint,
+      request: Self.request(
+        address: address, intent: ["kind": "action.run", "action_id": "workspace_tab.create"]))
+    XCTAssertEqual(created.target?["workspace_tab"], "tab:tab-one-a")
+    let handles = try XCTUnwrap(created.data?["created_handles"]?.objectValue)
+    let tab = fixture.workspaceStore.selectedTabStore.selectedTabID
+    XCTAssertEqual(handles["workspace_tab"], .string(LocalControlHandle.tab(tab.rawValue).rawValue))
+    guard case .string(let returnedTab) = handles["workspace_tab"] else {
+      return XCTFail("Expected a returned tab handle")
+    }
+    address["workspace_tab"] = returnedTab
+    address.removeValue(forKey: "origin_workspace_tab")
+    let select = ["kind": "action.run", "action_id": "workspace_tab.select"]
+    let stale = try fixture.response(
+      from: endpoint, request: Self.request(address: address, intent: select))
+    XCTAssertEqual(stale.error?.code, .staleRequest)
+    XCTAssertEqual(stale.error?.diagnosticCode, "context_generation_mismatch")
+    address["context_generation"] = fixture.identity.contextGeneration
+    let success = try fixture.response(
+      from: endpoint, request: Self.request(address: address, intent: select))
+    XCTAssertTrue(success.ok)
+    XCTAssertNil(success.data?["created_handles"])
+  }
+
+  func testSplitReturnsCreatedPaneAndSlotInProjectedTree() throws {
+    let fixture = LocalControlEndpointFixture()
+    let store = fixture.workspaceStore.selectedTabStore
+    let tab = try XCTUnwrap(store.selectedTab)
+    let reserved = store.reservePlaceholderPaneIdentity(for: tab.id)
+    var layout = tab.layoutState
+    layout.root = .split(
+      SerializedSplitLayoutBranch(
+        id: "branch", axis: .horizontal, ratio: 0.5, first: layout.root,
+        second: .leaf(slotID: reserved.slotID)))
+    layout.slotRecords.append(
+      PaneSlotRecord(
+        id: reserved.slotID, contentIDs: [reserved.paneContent.id],
+        selectedContentID: reserved.paneContent.id, createdAt: fixture.now, updatedAt: fixture.now))
+    layout.selectedSlotID = reserved.slotID
+    let registry = try ActionRegistry(descriptors: [
+      LocalControlEndpointFixture.descriptor(id: "pane.split_right", fields: [:])
+    ])
+    let endpoint = fixture.endpoint(
+      dispatcher: ActionDispatcher(registry: registry),
+      runAction: { request, _, _ in
+        XCTAssertEqual(
+          store.applyBonsplitLayoutSnapshot(
+            layout, to: tab.id, appendingPaneContent: reserved.paneContent),
+          .applied(tab.id))
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      })
+    let split = try fixture.response(
+      from: endpoint,
+      request: Self.request(
+        address: fixture.validPaneAddress(),
+        intent: ["kind": "action.run", "action_id": "pane.split_right"]))
+    let handles = try XCTUnwrap(split.data?["created_handles"]?.objectValue)
+    XCTAssertEqual(split.target?["pane"], "pane:pane-one-a-1")
+    XCTAssertEqual(
+      handles["pane"], .string(LocalControlHandle.pane(reserved.paneContent.id.rawValue).rawValue))
+
+    let inventory = try fixture.response(
+      from: endpoint, request: Self.request(intent: ["kind": "layout.get"]))
+    let window = inventory.data?["windows"]?.arrayValue?.first?.objectValue
+    let workspace = window?["workspaces"]?.arrayValue?.first?.objectValue
+    let readTab = workspace?["tabs"]?.arrayValue?.first?.objectValue
+    let tree = readTab?["split_tree"]?.objectValue
+    XCTAssertEqual(tree?["kind"], .string("split"))
+    XCTAssertEqual(tree?["second"]?.objectValue?["slot"], handles["slot"])
+    XCTAssertEqual(window?["focused_pane"], handles["pane"])
+  }
+}

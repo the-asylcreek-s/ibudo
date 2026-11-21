@@ -54,6 +54,7 @@ struct LocalControlEndpoint {
   var tmuxLifecycle = LocalControlTmuxIdentityLifecycle()
   var contextPreflight: LocalControlContextReadPreflight?
   var sourcePolicy = LocalControlSourcePolicy()
+  var sshProfilesSnapshot: @MainActor () -> SSHProfilesRuntimeSnapshot = { .initialLoading }
 
   func handle(_ data: Data) -> Data {
     let request: LocalControlRequest
@@ -231,6 +232,10 @@ struct LocalControlEndpoint {
         ),
         targetHandles
       )
+    case .layoutGet:
+      return (layoutResponse(request), [:])
+    case .sshProfilesList:
+      return (sshProfilesResponse(requestID: request.requestID), [:])
     case .contextCurrent:
       switch bridge.resolver.resolve(address: request.address, freshness: .none) {
       case .failure(let error):

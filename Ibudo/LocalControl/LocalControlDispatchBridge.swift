@@ -185,10 +185,14 @@ struct LocalControlDispatchBridge {
     if let challenge = confirmationRequired(for: action) {
       return challenge
     }
+    let creation = LocalControlCreationSnapshot(action: action)
     let result = WorkspaceDeletionDispatch.$reportsInProgress.withValue(true) {
       runAction(action.request, action.context, action.approvedConfirmation ?? .none)
     }
-    return executions.response(for: action, result: result)
+    return executions.response(
+      for: action, result: result,
+      createdHandles: creation?.createdHandles(in: action.target) ?? [:]
+    )
   }
 
   private func confirmationRequired(for action: LocalControlNormalizedAction)

@@ -10,6 +10,16 @@ public enum LocalControlHandle: Equatable, Sendable {
   case slot(String)
   case pane(String)
 
+  public var rawValue: String {
+    switch self {
+    case .window(let id): "window:\(id)"
+    case .workspace(let id): "workspace:\(id)"
+    case .tab(let id): "tab:\(id)"
+    case .slot(let id): "slot:\(id)"
+    case .pane(let id): "pane:\(id)"
+    }
+  }
+
   public static func parse(_ rawValue: String) throws -> LocalControlHandle {
     guard rawValue.count <= maxRawLength else {
       throw LocalControlRequestError(code: .invalidSelector)
