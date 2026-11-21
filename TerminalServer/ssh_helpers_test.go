@@ -101,6 +101,23 @@ func TestSSHHelperHealth(t *testing.T) {
 	}
 }
 
+func TestSSHHelperHealthDetectionBound(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	client := &testSSHHealthClient{inbound: time.Now(), done: make(chan struct{}), probes: make(chan struct{}, 16)}
+	started := time.Now()
+	// Expected near idle + 3*deadline = 260ms; re-waiting idle after each miss takes 660ms.
+	failed := monitorSSHHelperHealthWithTiming(ctx, client, 200*time.Millisecond, 20*time.Millisecond, 3)
+	select {
+	case <-failed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stalled helper did not fail its health check")
+	}
+	if elapsed := time.Since(started); elapsed > 500*time.Millisecond {
+		t.Fatalf("stalled helper detected after %v", elapsed)
+	}
+}
+
 func TestSSHHelperFailureTraceAllowlist(t *testing.T) {
 	trace := newHostTrace(t.TempDir(), hostIdentity{})
 	s := &server{host: &hostServices{trace: trace}}

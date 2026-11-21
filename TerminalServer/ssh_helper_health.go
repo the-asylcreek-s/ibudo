@@ -70,14 +70,16 @@ func monitorSSHHelperHealthWithTiming(ctx context.Context, primary sshHelperHeal
 			}
 			if activity := primary.LastInbound(); activity.After(lastInbound) {
 				lastInbound, misses = activity, 0
-			} else {
-				misses++
-				if misses >= maxMisses {
-					close(failed)
-					return
-				}
+				nextProbe = time.Now().Add(idle)
+				continue
 			}
-			nextProbe = time.Now().Add(idle)
+			misses++
+			if misses >= maxMisses {
+				close(failed)
+				return
+			}
+			// Consecutive misses probe back to back so detection is idle + misses*deadline.
+			nextProbe = time.Now()
 		}
 	}()
 	return failed
