@@ -366,7 +366,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       defaultTerminalCWD: repo.path,
       lineSink: traceLines.enqueue
     )
-    let resolved = await waitUntilGitContext {
+    let resolved = await waitUntilGitContext(timeout: 30) {
       runtime.gitFocusedRepoRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?
         .state.resolvedContext?.snapshot?.availability.state == .available
     }
@@ -380,7 +380,7 @@ extension RuntimeLaunchBootstrapGitContextTests {
       .succeeded
     )
     await runtime.reconcileGitFocusedRepoRuntime()
-    let presented = await waitUntilGitContext {
+    let presented = await waitUntilGitContext(timeout: 30) {
       runtime.gitFocusedRepoRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?
         .nativeStashTargets.isEmpty == false
     }

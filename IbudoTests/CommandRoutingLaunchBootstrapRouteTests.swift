@@ -262,6 +262,7 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
   }
 
   func testInstalledRouteAcceptsReplacementMainWindowEvents() throws {
+    _ = NSApplication.shared
     let runtime = try CommandRoutingLaunchBootstrap.runtime(
       configuration: bootstrapResult(keymap: .defaults))
     let recorder = InMemoryLifecycleRecorder()
