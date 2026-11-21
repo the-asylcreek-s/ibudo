@@ -56,6 +56,18 @@ extension GitFocusedRepoRuntimeStore {
       guard try self.sidebarBundle(context) === bundle else { throw CancellationError() }
       return result
     }
+    provider.imageData = { [weak self] context, path, mode in
+      guard let self else { throw CancellationError() }
+      let bundle = try self.sidebarBundle(context)
+      do {
+        let data = try await bundle.imagePreview.read(self.sidebarRequest(context, mode: mode), path: path)
+        guard try self.sidebarBundle(context) === bundle else { throw CancellationError() }
+        return data
+      } catch {
+        guard (try? self.sidebarBundle(context)) === bundle else { throw CancellationError() }
+        throw error
+      }
+    }
     provider.commentSession = { [weak self] context, file, lines in
       self?.sidebarCommentSession(context, file: file, contextLines: lines)
     }

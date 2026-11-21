@@ -23,7 +23,12 @@ public struct GitUntrackedDiffLoader: Sendable {
         return fallback(fileID: fileID, path: path.value, reason: info.kind == .symlink ? "symlink" : "unavailable")
       }
       if let byteLimit, info.size > byteLimit {
-        return fallback(fileID: fileID, path: path.value, reason: "sidebar_preview_limit")
+        // Large binaries such as screenshots keep the binary reason so the sidebar can preview images.
+        let head = try? await files.read(
+          repositoryID: repositoryID, path: path.value, offset: 0, maxBytes: GitRemoteLimits.chunkBytes)
+        guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
+        return fallback(fileID: fileID, path: path.value,
+          reason: head?.contains(0) == true ? "binary" : "sidebar_preview_limit")
       }
       var data = Data()
       while true {
@@ -121,17 +126,18 @@ public struct GitUntrackedDiffLoader: Sendable {
   }
 
   private func render(data: Data, path: String, fileID: String, lineLimit: Int? = nil) -> DiffFile {
+    // Classify binaries first: image bytes can hold more newlines than the text line limit.
+    guard let source = String(data: data, encoding: .utf8),
+      !source.contains("\0")
+    else {
+      return fallback(fileID: fileID, path: path, reason: "binary")
+    }
     if let lineLimit {
       let count = data.reduce(0) { $0 + ($1 == 10 ? 1 : 0) }
         + (data.last.map { $0 == 10 ? 0 : 1 } ?? 0)
       if count > lineLimit {
         return fallback(fileID: fileID, path: path, reason: "sidebar_preview_limit")
       }
-    }
-    guard let source = String(data: data, encoding: .utf8),
-      !source.contains("\0")
-    else {
-      return fallback(fileID: fileID, path: path, reason: "binary")
     }
     let sourceLines = source.split(separator: "\n", omittingEmptySubsequences: false)
     let lines =

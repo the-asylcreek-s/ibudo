@@ -24,6 +24,9 @@ public struct GitSidebarDiffProvider: Sendable {
   public var statistics: @MainActor @Sendable (GitFocusedRepoContext, DiffLaneIdentity) async throws -> [String: DiffStats]
   public var file: @MainActor @Sendable (GitFocusedRepoContext, RepositoryRelativePath, DiffLaneIdentity) async throws -> DiffFile
 
+  /// Bytes of the lane's version of a changed file, used to preview binary images.
+  public var imageData: (@MainActor @Sendable (GitFocusedRepoContext, RepositoryRelativePath, DiffLaneIdentity) async throws -> Data)?
+
   public var contextFile: (@MainActor @Sendable (GitFocusedRepoContext, RepositoryRelativePath, DiffLaneIdentity, Int) async throws -> DiffFile)?
 
   public var syntaxHighlight: (@Sendable (String, String) async throws -> [NativeSyntaxToken])?

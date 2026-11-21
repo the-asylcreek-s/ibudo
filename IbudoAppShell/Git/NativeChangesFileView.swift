@@ -33,7 +33,10 @@ struct NativeChangesFileView: View {
             onSelection: { state.selected(file, selection: $0) })
             .frame(width: max(1, width)).id(hunk.hunkID)
         }
-      } else if file.isBinary {
+      } else if file.isBinaryImage, let support = state.presentationSupport, support.provider.imageData != nil {
+        GitSidebarImagePreview(file: file, lane: state.mode, context: support.context, provider: support.provider,
+          width: width, maxHeight: 720, maxPixelSize: 2_048)
+      } else if file.hasBinaryContent {
         Text(GitSidebarDiffFallback.binaryMessage)
           .font(AppChromeStyle.bodyFont(size: 11)).foregroundStyle(AppChromeStyle.secondaryText)
           .frame(maxWidth: .infinity, alignment: .leading).padding(12)
