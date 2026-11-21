@@ -126,7 +126,9 @@ extension ActionPayloadValueType {
     switch (self, value) {
     case (.string, .string), (.number, .number), (.bool, .bool), (.null, .null):
       return true
-    case (.string, _), (.number, _), (.bool, _), (.null, _):
+    case (.scalar, .string), (.scalar, .number), (.scalar, .bool):
+      return true
+    case (.scalar, .null), (.string, _), (.number, _), (.bool, _), (.null, _):
       return false
     }
   }

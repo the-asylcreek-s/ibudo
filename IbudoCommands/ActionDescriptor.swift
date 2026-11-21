@@ -48,6 +48,7 @@ public enum ActionPayloadValueType: Equatable, Sendable {
   case number
   case bool
   case null
+  case scalar
 }
 
 public struct ActionSideEffects: OptionSet, Sendable {

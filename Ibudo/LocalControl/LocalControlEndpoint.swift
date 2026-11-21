@@ -259,7 +259,7 @@ struct LocalControlEndpoint {
           target.canonicalTargetHandles
         )
       }
-    case .gitStatus, .searchQuery, .sshImportPreview, .transferStatus,
+    case .gitStatus, .searchQuery, .sshImportPreview, .transferStatus, .settingsGet,
       .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
       return (
         failure(
@@ -306,7 +306,7 @@ struct LocalControlEndpoint {
       return await readResponse(request: request, intent: intent)
     case .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
       return await nvimLifecycleResponse(request: request, intent: intent)
-    case .sshImportPreview, .transferStatus:
+    case .sshImportPreview, .transferStatus, .settingsGet:
       return await dispatchEndpointRead(request: request, intent: intent)
     default:
       return endpointResponse(request: request, intent: intent)

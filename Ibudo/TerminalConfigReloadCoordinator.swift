@@ -210,6 +210,7 @@ extension TerminalConfigActionHandlers {
     configurationProvider: TerminalConfigReloadConfigurationProvider
   ) -> TerminalConfigActionHandlers {
     TerminalConfigActionHandlers(
+      settings: configurationProvider.owner?.settingsAction,
       reloadConfig: { _ in
         guard Thread.isMainThread else {
           return .failed(

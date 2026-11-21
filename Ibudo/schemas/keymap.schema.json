@@ -3636,6 +3636,80 @@
                       "if" : {
                         "items" : [
                           {
+                            "const" : "settings.reset"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "expected_revision" : {
+                                "type" : "string"
+                              },
+                              "setting" : {
+                                "type" : "string"
+                              }
+                            },
+                            "required" : [
+                              "expected_revision",
+                              "setting"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
+                            "const" : "settings.set"
+                          }
+                        ],
+                        "minItems" : 1
+                      },
+                      "then" : {
+                        "items" : [
+                          {
+
+                          },
+                          {
+                            "additionalProperties" : false,
+                            "properties" : {
+                              "expected_revision" : {
+                                "type" : "string"
+                              },
+                              "setting" : {
+                                "type" : "string"
+                              },
+                              "value" : {
+                                "type" : [
+                                  "string",
+                                  "number",
+                                  "boolean"
+                                ]
+                              }
+                            },
+                            "required" : [
+                              "expected_revision",
+                              "setting",
+                              "value"
+                            ],
+                            "type" : "object"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "if" : {
+                        "items" : [
+                          {
                             "const" : "snippet.copy"
                           }
                         ],
@@ -5885,6 +5959,14 @@
                         {
                           "const" : "settings.open",
                           "description" : "Open Settings"
+                        },
+                        {
+                          "const" : "settings.reset",
+                          "description" : "Reset Setting"
+                        },
+                        {
+                          "const" : "settings.set",
+                          "description" : "Set Setting"
                         },
                         {
                           "const" : "snippet.copy",

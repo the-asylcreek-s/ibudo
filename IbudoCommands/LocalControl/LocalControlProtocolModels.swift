@@ -63,6 +63,7 @@ public enum LocalControlEndpointIntent: String, Equatable, Sendable {
   case sshProfilesList = "ssh.profiles.list"
   case gitStatus = "git.status"
   case searchQuery = "search.query"
+  case settingsGet = "settings.get"
   case transferStatus = "transfer.status"
   case sshImportPreview = "ssh.import_openssh_config.preview"
   case composerDraftGet = "composer.draft.get"
