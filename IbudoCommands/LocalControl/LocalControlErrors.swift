@@ -20,6 +20,7 @@ public enum LocalControlErrorCode: String, Codable, Equatable, Sendable {
   case confirmationRequired = "confirmation_required"
   case invalidConfirmation = "invalid_confirmation"
   case operationNotFound = "operation_not_found"
+  case responseTooLarge = "response_too_large"
   case timeout
   case internalError = "internal_error"
 
@@ -61,6 +62,8 @@ public enum LocalControlErrorCode: String, Codable, Equatable, Sendable {
       return "The confirmation token is invalid."
     case .operationNotFound:
       return "The operation is unknown or has been evicted."
+    case .responseTooLarge:
+      return "The control response exceeds the socket size limit."
     case .timeout:
       return "The control request timed out."
     case .internalError:

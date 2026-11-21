@@ -249,18 +249,22 @@ final class LocalControlSocketServer: @unchecked Sendable {
       operation: { [handler] in try await handler(request) }
     )
     guard result.count <= Self.maxResponseBytes else {
-      return LocalControlResponse.failure(requestID: nil, code: .internalError).encoded()
+      return await socketFailure(
+        code: .responseTooLarge,
+        requestID: LocalControlRequest.safeRequestID(from: request)
+      )
     }
     return result
   }
 
   private func socketFailure(
     code: LocalControlErrorCode,
+    requestID: String? = nil,
     diagnosticCode: String? = nil,
     detail: String? = nil
   ) async -> Data {
     let response = LocalControlResponse.failure(
-      requestID: nil,
+      requestID: requestID,
       code: code,
       diagnosticCode: diagnosticCode,
       detail: detail

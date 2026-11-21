@@ -979,7 +979,7 @@ private final class LocalControlAcceptedDescriptorRecorder: @unchecked Sendable 
   }
 }
 
-private final class LocalControlEndpointTestDirectory {
+final class LocalControlEndpointTestDirectory {
   let url: URL
 
   init() throws {

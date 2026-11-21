@@ -249,7 +249,7 @@ A one-pane layout can return the following data. The window's `focused_pane` is 
 {"context_generation":42,"windows":[{"handle":"window:main","focused_pane":"pane:p1","workspaces":[{"handle":"workspace:base","index":1,"name":"base","selected":true,"tabs":[{"handle":"tab:t1","index":1,"title":"Terminal","selected":true,"selected_slot":"slot:s1","selected_pane":"pane:p1","maximized_pane":null,"split_tree":{"kind":"leaf","slot":"slot:s1"},"slots":[{"handle":"slot:s1","selected_pane":"pane:p1","panes":[{"handle":"pane:p1","index":1,"kind":"terminal","title":"Terminal"}]}]}]}]}]}
 ```
 
-A split node has `kind: "split"` and carries `id`, `axis`, `ratio`, `first`, and `second`. The last two fields are child nodes. Use a workspace or tab filter if the full layout exceeds the socket's 64 KiB response limit.
+A split node has `kind: "split"` and carries `id`, `axis`, `ratio`, `first`, and `second`. The last two fields are child nodes. The socket returns `response_too_large` with the original `request_id` when a response exceeds 64 KiB. Use a workspace or tab filter to narrow an oversized layout response.
 
 Send `{"kind":"ssh.profiles.list"}` as the intent with no payload or address. Its data includes `snapshot_state` and `profiles`. A failed refresh can return the last loaded snapshot with state `refresh_failed`. Initial loading or a failed load without a previous snapshot returns `control_unavailable`. Revisions are decimal strings. Invalid profiles with known IDs have `usable: false` and null display metadata. A usable profile is structurally valid, and connection availability is checked at dispatch.
 

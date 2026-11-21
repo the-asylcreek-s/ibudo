@@ -301,6 +301,7 @@ enum RuntimeLaunchBootstrap {
       semaphore.wait(timeout: .now() + timeout) == .success
     },
     localPortScanner: (any LocalPortScanning)? = nil,
+    localControlDiscoveryStore: LocalControlDiscoveryStore? = nil,
     localControlEndpointFactory: LocalControlEndpointFactory? = nil
   ) throws -> IbudoRuntime {
     let connectionService = sshService
@@ -442,14 +443,10 @@ enum RuntimeLaunchBootstrap {
         tmuxNow: tmuxNow,
         tmuxProviderRefreshWait: tmuxProviderRefreshWait,
         localControlEndpointFactory: localControlEndpointFactory
-          ?? { identity, workspaceStore, runtime, trace, observer, providers, nvim, tmux in
-            try defaultLocalControlEndpointFactory(
-              identity: identity, workspaceStore: workspaceStore, commandRoutingRuntime: runtime,
-              runtimeTraceRecorder: trace, postDispatchObserver: observer,
-              terminalContextProviders: providers, nvimLifecycle: nvim, tmuxLifecycle: tmux,
-              sshProfilesSnapshot: { profileSearchRuntime.snapshot }
-            )
-          }
+          ?? defaultLocalControlEndpointFactory(
+            discoveryStore: localControlDiscoveryStore ?? LocalControlDiscoveryStore(),
+            profileSearchRuntime: profileSearchRuntime
+          )
       ),
       ssh: RuntimeLaunchInputs.SSH(
         profileActions: sshProfileActions,
@@ -512,74 +509,6 @@ enum RuntimeLaunchBootstrap {
 
 @MainActor
 extension RuntimeLaunchBootstrap {
-  private static func defaultLocalControlEndpointFactory(
-    identity: LocalControlRuntimeIdentity,
-    workspaceStore: WorkspaceStore,
-    commandRoutingRuntime: CommandRoutingRuntime,
-    runtimeTraceRecorder: RuntimeTraceRecorder,
-    postDispatchObserver: ActionPostDispatchObserver?,
-    terminalContextProviders: @escaping @MainActor () -> TerminalContextProviderStoreSnapshot,
-    nvimLifecycle: LocalControlNvimProviderLifecycle,
-    tmuxLifecycle: LocalControlTmuxIdentityLifecycle,
-    sshProfilesSnapshot: @escaping @MainActor () -> SSHProfilesRuntimeSnapshot
-  ) throws -> LocalControlEndpointLifecycle? {
-    return try LocalControlEndpointRuntime.start(
-      store: LocalControlDiscoveryStore(),
-      identity: identity,
-      workspaceStore: workspaceStore,
-      dispatcher: commandRoutingRuntime.dispatcher,
-      runtimeTraceRecorder: runtimeTraceRecorder,
-      bundleID: Bundle.main.bundleIdentifier ?? "com.ibudo.app",
-      pid: getpid(),
-      capabilities: LocalControlActionAllowlist.endpointCapabilityStrings,
-      actions: LocalControlActionAllowlist.allowedActionIDs.map(\.rawValue),
-      terminalContextProviders: terminalContextProviders,
-      nvimLifecycle: nvimLifecycle,
-      tmuxLifecycle: tmuxLifecycle,
-      contextPreflight: tmuxLifecycle.contextPreflight,
-      sshProfilesSnapshot: sshProfilesSnapshot,
-      runAction: { request, context, confirmation in
-        let result = commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(request) {
-          dispatchWithTrace(
-            request,
-            context: context,
-            runtime: commandRoutingRuntime,
-            source: "local_control",
-            confirmation: confirmation,
-            tracing: ActionDispatchTraceContext(runtimeTraceRecorder: runtimeTraceRecorder)
-          )
-        }
-        if !SSHSecretInsertionActionID.contains(request.id) {
-          postDispatchObserver?(request, result)
-        }
-        return result
-      },
-      runActionAsync: localControlAsyncRunner(
-        commandRoutingRuntime: commandRoutingRuntime,
-        runtimeTraceRecorder: runtimeTraceRecorder,
-        postDispatchObserver: postDispatchObserver)
-    )
-  }
-
-  static func localControlAsyncRunner(
-    commandRoutingRuntime: CommandRoutingRuntime,
-    runtimeTraceRecorder: RuntimeTraceRecorder,
-    postDispatchObserver: ActionPostDispatchObserver?
-  ) -> LocalControlAsyncActionRunner {
-    return { request, context, confirmation in
-      let result = try await dispatchWithTraceAsync(
-        request,
-        context: context,
-        runtime: commandRoutingRuntime,
-        source: "local_control",
-        confirmation: confirmation,
-        tracing: ActionDispatchTraceContext(runtimeTraceRecorder: runtimeTraceRecorder)
-      )
-      postDispatchObserver?(request, result)
-      return result
-    }
-  }
-
   private static func defaultLocalFilePreviewChooser(
     initialDirectory: URL?
   ) -> LocalFilePreviewChooserResult {
