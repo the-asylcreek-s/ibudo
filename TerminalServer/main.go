@@ -193,6 +193,7 @@ type server struct {
 	managedLedger  map[string]*sshConnectionSnapshot
 	sshConnections map[string]*sshConnection
 	lost           map[string]bool
+	invalidManaged map[string]bool
 }
 
 func (s *server) command(name string, args ...string) *exec.Cmd {
@@ -216,6 +217,9 @@ func (s *server) get(r request, cols, rows int) (*terminal, error) {
 			return nil, err
 		}
 		return t, nil
+	}
+	if s.invalidManaged[id] {
+		return nil, errLost
 	}
 	// Closed managed records are dropped at restart, so the ID prefix is what
 	// still marks them as never recreatable.
@@ -736,7 +740,22 @@ func main() {
 		log.Fatal(err)
 	}
 	*dir = abs
-	for _, p := range []string{*dir, filepath.Dir(*socket), filepath.Join(*dir, "shell-home"), filepath.Join(*dir, "scratch")} {
+	if err := os.MkdirAll(*dir, 0700); err != nil {
+		log.Fatal(err)
+	}
+	ownerLock, err := os.OpenFile(filepath.Join(*dir, "owner.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer ownerLock.Close()
+	if err := syscall.Flock(int(ownerLock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			log.Print("state directory already has a running server owner")
+			os.Exit(4)
+		}
+		log.Fatalf("local server owner lock: %v", err)
+	}
+	for _, p := range []string{filepath.Dir(*socket), filepath.Join(*dir, "shell-home"), filepath.Join(*dir, "scratch")} {
 		if err := os.MkdirAll(p, 0700); err != nil {
 			log.Fatal(err)
 		}
