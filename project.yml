@@ -553,6 +553,7 @@ targets:
           - GitHubCreatePullRequestKeyboardTests.swift
           - GitFoundationProcessExecutorEnvironmentTests.swift
           - LocalControlSSHProfileDispatchTests.swift
+          - LocalControlTransferApprovalTests.swift
           - LocalControlEndpointTests.swift
           - LocalControlEndpointTests+ActionRouting.swift
           - LocalControlEndpointTests+EndpointContracts.swift
@@ -866,6 +867,7 @@ targets:
       - IbudoTests/GitPanelViewTests+GitHub.swift
       - IbudoTests/GitFoundationProcessExecutorEnvironmentTests.swift
       - IbudoTests/LocalControlSSHProfileDispatchTests.swift
+      - IbudoTests/LocalControlTransferApprovalTests.swift
       - IbudoTests/LocalControlEndpointTests.swift
       - IbudoTests/LocalControlEndpointTests+ActionRouting.swift
       - IbudoTests/LocalControlEndpointTests+EndpointContracts.swift

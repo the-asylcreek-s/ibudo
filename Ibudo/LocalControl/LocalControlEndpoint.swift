@@ -440,7 +440,8 @@ struct LocalControlEndpoint {
       }
       return (
         await bridge.dispatchAsync(
-          normalizedAction: action, kind: kind, runInBackground: request.runInBackground),
+          normalizedAction: action, kind: kind, runInBackground: request.runInBackground,
+          sourceTool: request.source.tool),
         action.target.canonicalTargetHandles
       )
     }

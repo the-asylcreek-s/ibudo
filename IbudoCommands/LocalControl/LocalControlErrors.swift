@@ -19,6 +19,9 @@ public enum LocalControlErrorCode: String, Codable, Equatable, Sendable {
   case actionUnavailable = "action_unavailable"
   case confirmationRequired = "confirmation_required"
   case invalidConfirmation = "invalid_confirmation"
+  case approvalDenied = "approval_denied"
+  case approvalExpired = "approval_expired"
+  case approvalMismatch = "approval_mismatch"
   case operationNotFound = "operation_not_found"
   case responseTooLarge = "response_too_large"
   case timeout
@@ -60,6 +63,12 @@ public enum LocalControlErrorCode: String, Codable, Equatable, Sendable {
       return "The requested action requires confirmation."
     case .invalidConfirmation:
       return "The confirmation token is invalid."
+    case .approvalDenied:
+      return "The transfer approval was denied."
+    case .approvalExpired:
+      return "The transfer approval expired."
+    case .approvalMismatch:
+      return "The transfer no longer matches the approval request."
     case .operationNotFound:
       return "The operation is unknown or has been evicted."
     case .responseTooLarge:

@@ -67,6 +67,11 @@ struct LocalControlDispatchBridge {
   ) -> LocalControlNormalizedActionResult {
     let challenge: LocalControlConfirmations.Challenge?
     if let confirmationToken {
+      if LocalControlActionAllowlist.requiresInAppApproval(
+        actionID: dispatcher.registry.canonicalID(for: request.id))
+      {
+        return .failure(LocalControlRequestError(code: .approvalMismatch))
+      }
       switch executions.confirmations.take(confirmationToken) {
       case .success(let candidate): challenge = candidate
       case .failure(let error): return .failure(error)
@@ -144,8 +149,22 @@ struct LocalControlDispatchBridge {
   func dispatchAsync(
     normalizedAction action: LocalControlNormalizedAction,
     kind: LocalControlActionIntentKind,
-    runInBackground: Bool = false
+    runInBackground: Bool = false,
+    sourceTool: String? = nil
   ) async -> LocalControlResponse {
+    if kind == .run,
+      LocalControlActionAllowlist.requiresInAppApproval(actionID: action.request.id)
+    {
+      guard let sourceTool, dispatcher.requiresAsyncDispatch(action.request) else {
+        return .failure(requestID: action.requestID, code: .controlUnavailable)
+      }
+      return executions.start(action) {
+        await LocalControlTransferApproval.$sourceTool.withValue(sourceTool) {
+          // The transfer handler runs the native approval before it starts any copy.
+          await executeAsync(action, confirmation: LocalControlTransferApproval.dispatchConfirmation)
+        }
+      }
+    }
     guard kind == .run, dispatcher.requiresAsyncDispatch(action.request) else {
       return dispatch(normalizedAction: action, kind: kind, runInBackground: runInBackground)
     }
@@ -170,13 +189,19 @@ struct LocalControlDispatchBridge {
     executions.status(requestID: requestID, operationID: operationID)
   }
 
-  private func executeAsync(_ action: LocalControlNormalizedAction) async -> LocalControlResponse {
+  private func executeAsync(
+    _ action: LocalControlNormalizedAction, confirmation: ActionDispatchConfirmation? = nil
+  ) async -> LocalControlResponse {
     do {
       let result = try await WorkspaceDeletionDispatch.$reportsInProgress.withValue(true) {
         try await runActionAsync(
-          action.request, action.context, action.approvedConfirmation ?? .none)
+          action.request, action.context, confirmation ?? action.approvedConfirmation ?? .none)
       }
       return executions.response(for: action, result: result)
+    } catch let error as LocalControlRequestError {
+      return .failure(
+        requestID: action.requestID, code: error.code,
+        diagnosticCode: error.diagnosticCode, detail: error.detail)
     } catch {
       return LocalControlResponse.failure(
         requestID: action.requestID,
@@ -187,6 +212,9 @@ struct LocalControlDispatchBridge {
   }
 
   private func run(_ action: LocalControlNormalizedAction) -> LocalControlResponse {
+    if LocalControlActionAllowlist.requiresInAppApproval(actionID: action.request.id) {
+      return .failure(requestID: action.requestID, code: .confirmationRequired)
+    }
     if let challenge = confirmationRequired(for: action) {
       return challenge
     }

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 @_spi(SSHCapabilityLifecycle) import IbudoCore
 
@@ -16,6 +17,7 @@ public struct SSHUploadSessionOption: Sendable, Identifiable {
 
 public struct SSHCapturedUploadSession: Sendable {
   public let option: SSHUploadSessionOption
+  public var host: String { launchIdentity.address }
   let processGeneration: SSHProcessGeneration
   let launchIdentity: SSHPaneLaunchIdentity
   let connection: SSHOwnedConnection?
@@ -25,6 +27,10 @@ public struct SSHCapturedUploadSession: Sendable {
 }
 
 extension TerminalRuntimeRegistry {
+  public func uploadApprovalWindow(for pane: PaneContentID) -> NSWindow? {
+    hostViews[pane]?.window
+  }
+
   public func uploadSessionOptions() -> [SSHUploadSessionOption] {
     sshRemoteCWDBindings.compactMap { pane, binding in
       guard binding.managedResource != nil || binding.ownedConnection?.isClosed == false,

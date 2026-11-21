@@ -31,12 +31,15 @@ final class UploadPickerTransport {
     destination = nil
     await files.reset()
   }
-  func home(_ side: UploadPickerSide, endpoint: UploadPickerEndpoint) async throws -> String {
+  func home(
+    _ side: UploadPickerSide, endpoint: UploadPickerEndpoint,
+    capturedSession: SSHCapturedUploadSession? = nil
+  ) async throws -> String {
     guard case .remote(let pane) = endpoint else {
       return FileManager.default.homeDirectoryForCurrentUser.path
     }
     let session: SSHCapturedUploadSession
-    do { session = try registry.captureUploadSession(pane) } catch SSHFileUploadError
+    do { session = try capturedSession ?? registry.captureUploadSession(pane) } catch SSHFileUploadError
       .helperUnavailable
     {
       _ = registry.retrySSHRemoteCapability(for: pane)

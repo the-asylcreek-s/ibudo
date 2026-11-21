@@ -112,8 +112,10 @@ struct LocalControlActionCatalogSwiftPMTests {
       #expect(!LocalControlActionAllowlist.requiresConfirmation(actionID: ActionID(id), registry: registry))
       #expect(row["requires_confirmation"] == .bool(false))
     }
-    #expect(!rows.contains { $0["id"] == .string("transfer.start") })
-    #expect(!rows.contains { $0["id"] == .string("transfer.start_replace") })
+    for id in ["transfer.start", "transfer.start_replace"] {
+      let row = try #require(rows.first { $0["id"] == .string(id) })
+      #expect(row["requires_confirmation"] == .bool(true))
+    }
     let settings = try #require(rows.first { $0["id"] == .string("settings.set") })
     guard case .object(let schema)? = settings["payload_schema"],
       case .array(let fields)? = schema["fields"]

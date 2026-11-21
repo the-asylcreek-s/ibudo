@@ -112,6 +112,45 @@ expired, or ambiguous ownership leaves remote actions unavailable.
 A pending operation stays pending until its handler returns. After success,
 `operation.status` returns the action's response data in `data.result`.
 
+### Starting an SSH file transfer
+
+Send an `action.run` for `transfer.start` with `collision_policy` set to
+`skip` or `keepBoth`. For `replace`, use `transfer.start_replace`.
+Supply the workspace, workspace tab, and SSH pane handles in `address` with
+the current `app_boot_id` and `context_generation`.
+The payload takes `source_paths` as an array of 1 to 64
+unique absolute paths and `destination` as an absolute remote directory path.
+
+```json
+{
+  "kind": "action.run",
+  "action_id": "transfer.start",
+  "payload": {
+    "source_paths": ["/tmp/notes.txt"],
+    "destination": "/tmp/inbox",
+    "collision_policy": "skip"
+  }
+}
+```
+
+The response reports `data.status: "pending"` and `data.operation_id`.
+Ibudo attaches an approval sheet to the window hosting the addressed SSH pane.
+The sheet shows the caller-supplied tool name, source paths, host and pane, remote
+directory, and collision policy. Deny is the default and Escape denies.
+
+Poll with `{"kind":"operation.status","operation_id":"<uuid>"}` as the intent.
+The operation stays pending while the sheet is open. Once approved and started,
+`data.status` becomes `succeeded` and `data.result.transfer_id` identifies the
+copy. Use `transfer.status` to track the copy and `transfer.cancel` to stop it.
+
+A rejected operation reports `data.status: "failed"` and `data.error.code`.
+`approval_denied` means the sheet was denied or could not be shown.
+`approval_expired` means the two-minute approval window elapsed.
+`approval_mismatch` means the original SSH session or pane window changed.
+Approval starts exactly the displayed request once. An operation ID only
+supports polling. Supplying a well-formed socket `confirmation_token` to either transfer
+start action returns `approval_mismatch`.
+
 ## Local control reads
 
 Send these intents in a version 1 local-control envelope with an explicit

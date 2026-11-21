@@ -93,7 +93,8 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
 
   func startTransfer(
     paths: [String], destination: String, paneID: PaneContentID,
-    policy: SSHFileUploadCollisionPolicy, originWindowID: String?
+    policy: SSHFileUploadCollisionPolicy, originWindowID: String?,
+    capturedSession: SSHCapturedUploadSession? = nil
   ) async throws -> UUID? {
     guard !startingTransfer, headlessTransfer?.running != true else { return nil }
     startingTransfer = true
@@ -101,7 +102,7 @@ final class UploadPickerCoordinator: NSObject, NSWindowDelegate {
     let transport = UploadPickerTransport(registry: registry)
     let model = makeModel(originWindowID: originWindowID, transport: transport)
     let endpoint = UploadPickerEndpoint.remote(paneID)
-    _ = try await transport.home(.destination, endpoint: endpoint)
+    _ = try await transport.home(.destination, endpoint: endpoint, capturedSession: capturedSession)
     let files = try await transport.captureLocalSources(paths)
     try Task.checkCancellation()
     model.target.endpoint = endpoint
