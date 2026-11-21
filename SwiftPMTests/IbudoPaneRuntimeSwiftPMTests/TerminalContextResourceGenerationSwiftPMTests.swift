@@ -35,6 +35,28 @@ struct TerminalContextResourceGenerationSwiftPMTests {
     #expect(store.snapshot().resourceGeneration(for: "unrelated") == 0)
   }
 
+  @Test func toolFreeRemoteSessionArrivalRevivalAndExpiryKeepResourceEpoch() {
+    var store = TerminalContextProviderStore()
+    let bare = remote()
+    let empty = RemoteToolProviderSnapshot(
+      address: bare.address, revision: 1, registrations: [], receivedAt: bare.receivedAt)
+    store.recordRemoteToolProvider(empty, for: pane)
+    #expect(store.snapshot().generation(for: pane) > 0)
+    #expect(store.snapshot().resourceGeneration(for: pane) == 0)
+    store.recordRemoteToolProvider(
+      .init(address: empty.address, revision: 2, registrations: [],
+        receivedAt: Date(timeIntervalSince1970: 130)), for: pane)
+    store.recordRemoteToolProvider(nil, for: pane)
+    #expect(store.snapshot().resourceGeneration(for: pane) == 0)
+
+    store.recordRemoteToolProvider(empty, for: pane)
+    store.recordRemoteToolProvider(remote(), for: pane)
+    let withTool = store.snapshot().resourceGeneration(for: pane)
+    #expect(withTool > 0)
+    store.recordRemoteToolProvider(empty, for: pane)
+    #expect(store.snapshot().resourceGeneration(for: pane) > withTool)
+  }
+
   @Test func remoteTransportRefreshDoesNotAdvanceEitherEpoch() {
     var store = TerminalContextProviderStore()
     store.recordRemoteToolProvider(remote(), for: pane)
