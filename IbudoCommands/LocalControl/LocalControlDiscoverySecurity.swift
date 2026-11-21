@@ -25,11 +25,16 @@ public enum LocalControlDiscoverySecurity {
   }
 
   public static func isTrustedRecord(_ url: URL, currentUserID: Int) -> Bool {
-    guard isTrustedDirectory(url.deletingLastPathComponent(), currentUserID: currentUserID)
+    let directory = url.deletingLastPathComponent()
+    let root = directory.deletingLastPathComponent()
+    guard isTrustedDirectory(directory, currentUserID: currentUserID),
+      root.lastPathComponent != "ibudo-\(currentUserID)"
+        || isTrustedDirectory(root, currentUserID: currentUserID)
     else { return false }
     var info = stat()
     return lstat(url.path, &info) == 0
       && info.st_mode & S_IFMT == S_IFREG
+      && info.st_mode & 0o022 == 0
       && Int(info.st_uid) == currentUserID
   }
 }
