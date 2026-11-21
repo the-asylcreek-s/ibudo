@@ -197,6 +197,16 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
             localServerSession?.startNewShell()
           })
       }
+      localServerSession.onSnapshotTooLarge = { [weak terminalView, weak localServerSession] in
+        terminalView?.showConnectionStatus(
+          makeStatusView(
+            "Scrollback is too large to restore. Lower scrollback-limit and start a new terminal.",
+            "Retry"
+          ) {
+            terminalView?.window?.makeFirstResponder(terminalView)
+            localServerSession?.retryAttach()
+          })
+      }
       localServerSession.onManagedConnectionLost = {
         [weak self, weak terminalView, paneContentID = request.paneContentID] in
         terminalView?.showConnectionStatus(

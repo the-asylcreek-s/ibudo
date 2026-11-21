@@ -20,6 +20,8 @@ final class LocalServerTerminalSession {
   var onRecreateFailed: ((String) -> Void)?
   /// The managed SSH connection behind this viewer is gone. Nothing reattaches; the pane needs a new connection.
   var onManagedConnectionLost: (() -> Void)?
+  /// The server refused to send a snapshot over the size limit. Nothing reattaches until `retryAttach()`.
+  var onSnapshotTooLarge: (() -> Void)?
   var onExit: ((Int32) -> Void)?
   private(set) var busy = true
   private(set) var hasStarted = false
@@ -34,7 +36,7 @@ final class LocalServerTerminalSession {
   private var connectionTask: Task<Void, Never>?
   private var startupToken: UUID?
   private var lost = false
-  private var snapshotRestoreFailure: String?
+  private var snapshotTooLarge = false
   private var recreate = false
   private var statusTask: Task<Void, Never>?
   private var retryTask: Task<Void, Never>?
@@ -110,8 +112,12 @@ final class LocalServerTerminalSession {
 
   func attachSurface() {
     surfaceAttached = true
-    // Showing the pane again retries once, so a later exit or server restart can still reach it.
-    snapshotRestoreFailure = nil
+    connectWhenReady()
+  }
+
+  /// One attach attempt after `snapshot_too_large`; the shell may have exited or the server restarted since.
+  func retryAttach() {
+    snapshotTooLarge = false
     connectWhenReady()
   }
 
@@ -198,7 +204,7 @@ final class LocalServerTerminalSession {
   }
 
   private func connectWhenReady() {
-    guard !retired, !terminating, !lost, snapshotRestoreFailure == nil, surfaceAttached, connection == nil,
+    guard !retired, !terminating, !lost, !snapshotTooLarge, surfaceAttached, connection == nil,
       connectionTask == nil, retryTask == nil,
       let requestedGrid, requestedGrid == acknowledgedGrid,
       requestedGrid.columns > 0, requestedGrid.rows > 0
@@ -371,9 +377,9 @@ final class LocalServerTerminalSession {
     }
     if type == "error" {
       if event["code"] as? String == "snapshot_too_large" {
-        snapshotRestoreFailure = "Scrollback is too large to restore. Lower scrollback-limit and start a new terminal."
+        snapshotTooLarge = true
         disconnect()
-        onConnectionStatus?(snapshotRestoreFailure)
+        onSnapshotTooLarge?()
         return
       }
       if event["code"] as? String == "attach_retry" {
