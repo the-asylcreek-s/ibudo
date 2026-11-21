@@ -364,6 +364,19 @@ func (s *server) startTerminalLocked(r request, cols, rows int, cmd *exec.Cmd, m
 	s.terminals[id] = t
 	return t, nil
 }
+
+// Requires t.mu and follows the emulator write for these bytes.
+func (t *terminal) sendOutput(b []byte) {
+	t.sequence++
+	if len(t.viewers) == 0 {
+		return
+	}
+	e := t.event("output", slices.Clone(b))
+	for v := range t.viewers {
+		v.send(e)
+	}
+}
+
 func (s *server) read(t *terminal) {
 	b := make([]byte, 32768)
 	for {
@@ -371,11 +384,7 @@ func (s *server) read(t *terminal) {
 		if n > 0 {
 			t.mu.Lock()
 			t.emu.write(b[:n])
-			t.sequence++
-			e := t.event("output", append([]byte(nil), b[:n]...))
-			for v := range t.viewers {
-				v.send(e)
-			}
+			t.sendOutput(b[:n])
 			t.mu.Unlock()
 		}
 		if err != nil {

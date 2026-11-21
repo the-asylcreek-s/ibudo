@@ -208,8 +208,17 @@ func TestNaturalExitPreservesCodeAndTombstone(t *testing.T) {
 	client := connectTest(t, s)
 	client.send(t, request{Op: "attach", Backend: "ghostty", TerminalID: "exit-pane", Cols: 80, Rows: 24})
 	before := client.kind(t, "snapshot")
-	client.send(t, request{Op: "input", Data: []byte("exit 7\r")})
-	exited := client.kind(t, "exited")
+	client.send(t, request{Op: "input", Data: []byte("printf 'exit:%s' tail; exit 7\r")})
+	var output []byte
+	exited := client.until(t, func(e event) bool {
+		if e.Type == "output" {
+			output = append(output, e.Data...)
+		}
+		return e.Type == "exited"
+	})
+	if !bytes.Contains(output, []byte("exit:tail")) {
+		t.Fatalf("missing tail output before exit: %q", output)
+	}
 	if exited.ExitCode == nil || *exited.ExitCode != 7 || !exited.Exited {
 		t.Fatalf("wrong exit: %+v", exited)
 	}

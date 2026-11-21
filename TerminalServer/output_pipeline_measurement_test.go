@@ -220,11 +220,7 @@ func measureOutput(t *testing.T, args []string, expected []byte, attached bool) 
 			parseStart := time.Now()
 			term.emu.write(buffer[:n])
 			parse += time.Since(parseStart)
-			term.sequence++
-			e := term.event("output", append([]byte(nil), buffer[:n]...))
-			for viewer := range term.viewers {
-				viewer.send(e)
-			}
+			term.sendOutput(buffer[:n])
 			term.mu.Unlock()
 			chunks = append(chunks, n)
 			received = append(received, buffer[:n]...)
