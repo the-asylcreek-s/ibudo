@@ -89,6 +89,8 @@ struct LocalServerTerminalSessionTests {
     #expect(offered?.title == "Retry")
     // Neither a resize nor showing the pane again starts another attach.
     session.resizeRequested(grid)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(status == nil)
     session.detachSurface()
     session.attachSurface()
     session.resizeRequested(grid)
