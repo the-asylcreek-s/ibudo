@@ -72,8 +72,10 @@ The helper starts and updates the server:
   server that speaks another protocol is left alone and the helper exits with status 3.
 - `--restart` uses the same output. Before stopping an outdated or incompatible
   server, the helper runs the bundled executable directly with
-  `--self-check --state-dir <dir>`. The check loads Ghostty, reads the state
-  directory and ledger, and validates host storage when bound. It runs without
+  `--self-check --state-dir <dir>`, after confirming it runs from its application
+  bundle. The check loads Ghostty and reads the state directory, ledger and
+  installation identity. Host storage is not checked, because startup tolerates
+  unavailable storage. It runs without
   taking the owner lock or opening a socket. A failure or timeout is reported on
   stderr and leaves the current owner running.
 - Once the check passes, stopping the old owner ends every shell it owns. The

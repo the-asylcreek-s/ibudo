@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -123,19 +122,23 @@ func checkServerState(stateDir string) error {
 	if _, _, err := readLedger(filepath.Join(stateDir, "terminals.json")); err != nil {
 		return fmt.Errorf("read terminal ledger: %w", err)
 	}
-	id, _, err := readHostIdentity(filepath.Join(stateDir, "installation-id"))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	// Host storage is not checked: startup tolerates unavailable storage.
+	if _, _, err := readHostIdentity(filepath.Join(stateDir, "installation-id")); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	storage := newHostStorage(stateDir, id)
-	// Unbound installations can start and bind storage after native bootstrap.
-	if storage.binding != nil {
-		err := storage.withBinding(context.Background(), *storage.binding, true, func(*sql.DB) error { return nil })
-		if err != nil {
-			return fmt.Errorf("validate host storage: %w", err)
-		}
-	}
 	return nil
+}
+
+// serverBundle is the application bundle the server must launch from.
+func serverBundle(executable string) (string, error) {
+	// The server starts as an application of its own. The Dock's Force Quit signals every process
+	// in the app's coalition, however a child detaches, and removes the launchd jobs the app
+	// bootstrapped; an application opened through LaunchServices is neither.
+	bundle := filepath.Dir(filepath.Dir(filepath.Dir(executable)))
+	if filepath.Ext(bundle) != ".app" {
+		return "", fmt.Errorf("the local server must run from its application bundle: %s", executable)
+	}
+	return bundle, nil
 }
 
 func runServerSelfCheck(executable, stateDir string, deadline time.Time) error {
@@ -161,6 +164,10 @@ func ensureServer(socketPath, stateDir string, restart bool) (string, bool, erro
 	return ensureServerWith(socketPath, stateDir, restart, func(dir string, deadline time.Time) error {
 		executable, err := os.Executable()
 		if err != nil {
+			return err
+		}
+		// A replacement that cannot launch must not stop the running owner.
+		if _, err := serverBundle(executable); err != nil {
 			return err
 		}
 		return runServerSelfCheck(executable, dir, deadline)
@@ -231,12 +238,9 @@ func launchServer(socketPath, stateDir string, deadline time.Time) (string, bool
 	if err != nil {
 		return "", false, err
 	}
-	// The server starts as an application of its own. The Dock's Force Quit signals every process
-	// in the app's coalition, however a child detaches, and removes the launchd jobs the app
-	// bootstrapped; an application opened through LaunchServices is neither.
-	bundle := filepath.Dir(filepath.Dir(filepath.Dir(executable)))
-	if filepath.Ext(bundle) != ".app" {
-		return "", false, fmt.Errorf("the local server must run from its application bundle: %s", executable)
+	bundle, err := serverBundle(executable)
+	if err != nil {
+		return "", false, err
 	}
 	// open appends to the log; creating it here keeps it private.
 	logPath := filepath.Join(stateDir, "server.log")
