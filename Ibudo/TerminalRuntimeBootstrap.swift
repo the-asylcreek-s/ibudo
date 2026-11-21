@@ -181,7 +181,8 @@ final class TerminalLaunchCWDResolver {
 public final class TerminalRuntimeBootstrap {
   let registry: TerminalRuntimeRegistry
   var managedSSHRuntime: ManagedSSHConnectionRuntime?
-  var reconnectSSHProfile: @MainActor (UUID) async -> Bool = { _ in false }
+  /// Replaces an SSH pane with a fresh connection to its saved profile.
+  var reconnectSSHPane: @MainActor (PaneContentID) async -> Bool = { _ in false }
   private let defaultTerminalCWD: String
   private let cwdResolver: TerminalLaunchCWDResolver
   private let configuration: ConfigurationBootstrapResult?
@@ -537,8 +538,8 @@ public final class TerminalRuntimeBootstrap {
             isFocused: request.isKeyboardFocused,
             isVisible: request.isVisible,
             sshContext: request.paneContent.sshTerminalContext,
-            reconnectSSHProfile: { [weak self] profileID in
-              await self?.reconnectSSHProfile(profileID) ?? false
+            reconnectSSHPane: { [weak self] paneContentID in
+              await self?.reconnectSSHPane(paneContentID) ?? false
             }
           ))
       },
