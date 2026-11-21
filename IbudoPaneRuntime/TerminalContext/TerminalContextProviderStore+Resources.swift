@@ -53,6 +53,15 @@ struct NvimResourceIdentity: Equatable {
   }
 }
 
+extension RemoteToolProviderSnapshot {
+  /// A session with no selected tool and no tmux owner supplies no resource; its arrival or
+  /// expiry must not invalidate roots that come from the shell's reported cwd.
+  var carriedResourceIdentity: RemoteToolResourceIdentity? {
+    let identity = resourceIdentity
+    return identity.tool == nil && identity.tmuxTool == nil ? nil : identity
+  }
+}
+
 extension TerminalContextProviderStoreSnapshot {
   func resourceIdentity(for paneID: PaneContentID, now: Date? = nil) -> TerminalProviderResourceIdentity {
     let tmux = tmuxProvider(for: paneID)
@@ -62,7 +71,7 @@ extension TerminalContextProviderStoreSnapshot {
       && TerminalContextProviderDetailLimits.acceptedLocalCWD(nvim.workingDirectory) != nil
       && (now.map { $0.timeIntervalSince1970 <= (nvim.staleAfter ?? 0) } ?? true)
     return TerminalProviderResourceIdentity(
-      remote: remoteToolProvider(for: paneID)?.resourceIdentity,
+      remote: remoteToolProvider(for: paneID)?.carriedResourceIdentity,
       tmux: TmuxResourceIdentity(tmux, includesCWD: !nvimOwnsCWD),
       nvim: NvimResourceIdentity(nvim)
     )
