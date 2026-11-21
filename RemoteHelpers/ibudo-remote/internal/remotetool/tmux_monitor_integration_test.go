@@ -15,8 +15,7 @@ import (
 	"time"
 )
 
-// A reattach waits for the previous client's monitor to notice the change on its
-// one-second poll and release the per-client lock; under load this exceeds 2 s.
+// Reattach registration took up to 3.2 s with eight concurrent test processes.
 const registrationPolls = 500 // 10 s at 20 ms
 
 func TestNativeTmuxHooksRegisterDeduplicateDetachAndReattach(t *testing.T) {
